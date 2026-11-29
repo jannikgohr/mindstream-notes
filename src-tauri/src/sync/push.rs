@@ -609,36 +609,94 @@ pub(super) fn drain_tombstones(
     kind: &str,
     scope: Option<&str>,
 ) -> AppResult<()> {
-    let uids: Vec<String> = db.with_conn(|c| {
-        let rows = match scope {
-            None => {
-                let mut stmt = c.prepare(
-                    "SELECT etebase_uid FROM tombstones
-                     WHERE kind = ?1 AND share_scope_id IS NULL",
-                )?;
-                let rows = stmt.query_map(params![kind], |r| r.get::<_, String>(0))?;
-                rows.collect::<rusqlite::Result<Vec<_>>>()?
-            }
-            Some(id) => {
-                let mut stmt = c.prepare(
-                    "SELECT etebase_uid FROM tombstones
-                     WHERE kind = ?1 AND share_scope_id = ?2",
-                )?;
-                let rows = stmt.query_map(params![kind, id], |r| r.get::<_, String>(0))?;
-                rows.collect::<rusqlite::Result<Vec<_>>>()?
-            }
-        };
-        Ok(rows)
+    drain_tombstones_absorbing(db, im, kind, scope, None)
+}
+
+/// A queued delete whose item the server has in a revision this device
+/// never merged. `seen` is the revision it had when it queued the delete;
+/// one queued before revisions were recorded has none and is trusted.
+fn unseen(seen: Option<&str>, item: &Item) -> bool {
+    !item.is_deleted() && seen.is_some_and(|seen| seen != item.etag())
+}
+
+/// [`drain_tombstones`], and where a note this device moved out of the space
+/// has a revision it never merged, that content is taken into the moved row
+/// first. `absorbed` gets those notes' ids so open editors hear of them.
+/// Without it such a delete waits for a sync that can tell them.
+pub(super) fn drain_tombstones_absorbing(
+    db: &Db,
+    im: &ItemManager,
+    kind: &str,
+    scope: Option<&str>,
+    absorbed: Option<&mut Vec<String>>,
+) -> AppResult<()> {
+    type Queued = (String, Option<String>, Option<String>);
+    let queued: Vec<Queued> = db.with_conn(|c| {
+        let mut stmt = c.prepare(
+            "SELECT etebase_uid, seen_etag, row_id FROM tombstones
+             WHERE kind = ?1 AND share_scope_id IS ?2",
+        )?;
+        let rows = stmt.query_map(params![kind, scope], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     })?;
-    if uids.is_empty() {
+    if queued.is_empty() {
         return Ok(());
     }
 
     // Deleting an item takes its revision and none of its content.
-    let named: Vec<&str> = uids.iter().map(String::as_str).collect();
+    let named: Vec<&str> = queued.iter().map(|(uid, ..)| uid.as_str()).collect();
     let mut existing = fetch_existing(im, &named, Existing::Revision)?;
-    let mut items: Vec<Item> = Vec::with_capacity(uids.len());
-    for uid in &uids {
+
+    let changed: Vec<&str> = queued
+        .iter()
+        .filter(|(uid, seen, _)| {
+            kind == "note"
+                && existing
+                    .get(uid)
+                    .is_some_and(|item| unseen(seen.as_deref(), item))
+        })
+        .map(|(uid, ..)| uid.as_str())
+        .collect();
+    let mut waiting: Vec<&str> = Vec::new();
+    if !changed.is_empty() {
+        match absorbed {
+            Some(absorbed) => {
+                for (uid, item) in fetch_existing(im, &changed, Existing::Content)? {
+                    let payload = item
+                        .content()
+                        .ok()
+                        .and_then(|raw| rmp_serde::from_slice::<NotePayload>(&raw).ok());
+                    // What does not decode has nothing to take. Neither has
+                    // an item that names another note than the one it was:
+                    // only the row that left it may take its content.
+                    let moved = queued
+                        .iter()
+                        .find(|(queued_uid, ..)| *queued_uid == uid)
+                        .and_then(|(.., row_id)| row_id.as_deref());
+                    if let Some(payload) = payload.filter(|p| Some(p.id.as_str()) == moved) {
+                        if absorb_unseen_note(db, &payload, &uid)? {
+                            log::info!(
+                                "[sync] note item {uid}: took a revision this device had not seen into the moved note"
+                            );
+                            absorbed.push(payload.id);
+                        }
+                    }
+                    existing.insert(uid, item);
+                }
+            }
+            None => waiting = changed,
+        }
+    }
+
+    let mut uids: Vec<&str> = Vec::with_capacity(queued.len());
+    let mut items: Vec<Item> = Vec::with_capacity(queued.len());
+    for (uid, ..) in &queued {
+        if waiting.contains(&uid.as_str()) {
+            continue;
+        }
+        uids.push(uid);
         match existing.remove(uid) {
             Some(mut item) => {
                 if !item.is_deleted() {
@@ -731,9 +789,10 @@ fn acknowledge_push(conn: &Connection, receipt: PushReceipt<'_>) -> AppResult<()
     )?;
     if changed == 0 {
         conn.execute(
-            "INSERT OR IGNORE INTO tombstones(kind, etebase_uid, share_scope_id, queued_at)
-            VALUES (?1, ?2, ?3, CURRENT_TIMESTAMP)",
-            params![kind, receipt.uid, receipt.scope],
+            "INSERT OR IGNORE INTO tombstones
+                (kind, etebase_uid, share_scope_id, queued_at, seen_etag, row_id)
+            VALUES (?1, ?2, ?3, CURRENT_TIMESTAMP, ?4, ?5)",
+            params![kind, receipt.uid, receipt.scope, receipt.etag, receipt.id],
         )?;
     } else if matches!(receipt.kind, PushedKind::Note) {
         conn.execute(

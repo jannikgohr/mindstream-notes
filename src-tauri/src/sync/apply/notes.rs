@@ -27,6 +27,7 @@ pub(in crate::sync) struct LocalNoteState {
     pub(super) favourite: i64,
     pub(super) note_kind: String,
     pub(super) tags_state: Vec<u8>,
+    pub(super) share_scope_id: Option<String>,
 }
 
 /// A note that a pull wrote to its row.
@@ -89,7 +90,70 @@ pub(in crate::sync) fn apply_note_payload(
     scope: Option<&str>,
     preserve_dirty_local_edits: bool,
 ) -> AppResult<Option<String>> {
+    let home = Home {
+        uid: Some(uid),
+        etag: Some(etag),
+        scope,
+    };
+    db.with_conn_mut(|c| apply_at(c, payload, home, preserve_dirty_local_edits))
+}
+
+/// The item and space a note's row belongs to once a payload is applied.
+struct Home<'a> {
+    uid: Option<&'a str>,
+    etag: Option<&'a str>,
+    scope: Option<&'a str>,
+}
+
+/// Take the content of a revision this device never pulled into a note it
+/// has moved to another space. The row stays where the move put it and goes
+/// up from there with both sides' edits; what cannot merge becomes a
+/// conflict copy. `uid` is the item the note left.
+///
+/// Returns whether there was such a row. A note that was deleted has none,
+/// and neither has one a pull put back under the same item.
+pub(in crate::sync) fn absorb_unseen_note(
+    db: &Db,
+    payload: &NotePayload,
+    uid: &str,
+) -> AppResult<bool> {
     db.with_conn_mut(|c| {
+        type Row = (Option<String>, Option<String>, Option<String>);
+        let row: Option<Row> = c
+            .query_row(
+                "SELECT etebase_uid, etebase_etag, share_scope_id FROM notes WHERE id = ?1",
+                params![payload.id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let Some((row_uid, row_etag, row_scope)) = row else {
+            return Ok(false);
+        };
+        if row_uid.as_deref() == Some(uid) {
+            return Ok(false);
+        }
+        c.execute(
+            "UPDATE notes SET dirty = 1 WHERE id = ?1",
+            params![payload.id],
+        )?;
+        let home = Home {
+            uid: row_uid.as_deref(),
+            etag: row_etag.as_deref(),
+            scope: row_scope.as_deref(),
+        };
+        apply_at(c, payload, home, true)?;
+        Ok(true)
+    })
+}
+
+fn apply_at(
+    c: &mut Connection,
+    payload: &NotePayload,
+    home: Home,
+    preserve_dirty_local_edits: bool,
+) -> AppResult<Option<String>> {
+    let Home { uid, etag, scope } = home;
+    {
         let tx = c.transaction()?;
 
         // Existing local row, if any. We need yrs_state + schema to merge the
@@ -98,7 +162,7 @@ pub(in crate::sync) fn apply_note_payload(
             .query_row(
                 "SELECT yrs_state, dirty, payload_schema, created, modified,
                         parent_collection_id, trashed_at, title, body, position,
-                        favourite, note_kind, tags_state
+                        favourite, note_kind, tags_state, share_scope_id
                  FROM notes WHERE id = ?1",
                 params![payload.id],
                 |r| {
@@ -116,6 +180,7 @@ pub(in crate::sync) fn apply_note_payload(
                         favourite: r.get(10)?,
                         note_kind: r.get(11)?,
                         tags_state: r.get::<_, Option<Vec<u8>>>(12)?.unwrap_or_default(),
+                        share_scope_id: r.get(13)?,
                     })
                 },
             )
@@ -149,8 +214,7 @@ pub(in crate::sync) fn apply_note_payload(
         let mergeable = holds_remote
             || existing.as_ref().is_some_and(|local| {
                 let known = local.schema.max(incoming_schema) <= PAYLOAD_SCHEMA as i64;
-                let same_shape =
-                    known && (local.schema == incoming_schema || !is_markdown(local));
+                let same_shape = known && (local.schema == incoming_schema || !is_markdown(local));
                 let both_edited =
                     preserve_dirty_local_edits && both_edited_plugin_document(local, payload);
                 same_shape && !both_edited
@@ -169,8 +233,33 @@ pub(in crate::sync) fn apply_note_payload(
                         && !yrs_doc::contains_state(&payload.yrs_state, &local.yrs_state)
                 }
         });
+        // A row another space takes over lands where that space has it. Its
+        // old folder belongs to the space it left.
+        let changes_space = existing
+            .as_ref()
+            .is_some_and(|local| local.share_scope_id.as_deref() != scope);
+        // Metadata (parent / trashed_at / title / position / favourite /
+        // note_kind) is last-write-wins, not a CRDT. When the local row has
+        // unpushed changes (dirty), a pull must NOT overwrite that metadata
+        // with the remote's older copy — otherwise a note trashed (or moved /
+        // renamed) locally but not yet pushed silently reverts on the next
+        // pull, e.g. the full re-pull triggered by a bad_stoken reset. Keep
+        // the local metadata and force dirty=1 so the next push reconciles the
+        // server. The body above is still CRDT-merged regardless.
+        let keep_local_meta =
+            preserve_dirty_local_edits && existing.as_ref().is_some_and(|l| l.dirty != 0);
+        let remote_parent = if changes_space || !keep_local_meta {
+            resolve_parent_id(&tx, payload.parent_folder_id.as_deref())?
+        } else {
+            None
+        };
         if let Some(local) = conflict_copy {
-            keep_conflict_copy(&tx, local, &local_tags, scope)?;
+            let parent = if changes_space {
+                &remote_parent
+            } else {
+                &local.parent_collection_id
+            };
+            keep_conflict_copy(&tx, local, parent.as_deref(), &local_tags, scope)?;
         }
         let (merged_state, dirty_after) = match &existing {
             // View-only/read-only shares must discard any local state. Those
@@ -193,16 +282,6 @@ pub(in crate::sync) fn apply_note_payload(
             _ => (payload.yrs_state.clone(), 0),
         };
 
-        // Metadata (parent / trashed_at / title / position / favourite /
-        // note_kind) is last-write-wins, not a CRDT. When the local row has
-        // unpushed changes (dirty), a pull must NOT overwrite that metadata
-        // with the remote's older copy — otherwise a note trashed (or moved /
-        // renamed) locally but not yet pushed silently reverts on the next
-        // pull, e.g. the full re-pull triggered by a bad_stoken reset. Keep
-        // the local metadata and force dirty=1 so the next push reconciles the
-        // server. The body above is still CRDT-merged regardless.
-        let keep_local_meta =
-            preserve_dirty_local_edits && existing.as_ref().is_some_and(|l| l.dirty != 0);
         // Whether this device's CRDT holds edits the remote copy lacks. A
         // dirty row is not proof of that: a server switch dirties every row
         // (`auth::reset_sync_cursors`), and a row dirtied by a rename or a
@@ -314,12 +393,12 @@ pub(in crate::sync) fn apply_note_payload(
         // a dangling reference (see its doc) so one bad parent can't abort the
         // pull with a FOREIGN KEY violation; a kept-local parent is already a
         // valid local id, so it needs no resolving.
-        let final_parent = if keep_local_meta {
+        let final_parent = if keep_local_meta && !changes_space {
             existing
                 .as_ref()
                 .and_then(|l| l.parent_collection_id.clone())
         } else {
-            resolve_parent_id(&tx, payload.parent_folder_id.as_deref())?
+            remote_parent
         };
         let final_title = if keep_local_meta {
             existing
@@ -356,16 +435,16 @@ pub(in crate::sync) fn apply_note_payload(
             tags_crdt::merge_or_resolve(&[], &[], &payload.tags_state, &payload.tags, false)
         } else {
             match &existing {
-            Some(local) => tags_crdt::merge_or_resolve(
-                &local.tags_state,
-                &local_tags,
-                &payload.tags_state,
-                &payload.tags,
-                keep_local_meta,
-            ),
-            None => {
-                tags_crdt::merge_or_resolve(&[], &[], &payload.tags_state, &payload.tags, false)
-            }
+                Some(local) => tags_crdt::merge_or_resolve(
+                    &local.tags_state,
+                    &local_tags,
+                    &payload.tags_state,
+                    &payload.tags,
+                    keep_local_meta,
+                ),
+                None => {
+                    tags_crdt::merge_or_resolve(&[], &[], &payload.tags_state, &payload.tags, false)
+                }
             }
         };
         // Keep dirty=1 when we preserved local metadata so the next push sends
@@ -456,7 +535,7 @@ pub(in crate::sync) fn apply_note_payload(
 
         tx.commit()?;
         Ok(Some(payload.id.clone()))
-    })
+    }
 }
 
 /// Keep a local version of a note that cannot be merged with the pulled
@@ -464,6 +543,7 @@ pub(in crate::sync) fn apply_note_payload(
 fn keep_conflict_copy(
     tx: &Connection,
     local: &LocalNoteState,
+    parent: Option<&str>,
     tags: &[String],
     scope: Option<&str>,
 ) -> AppResult<()> {
@@ -488,7 +568,7 @@ fn keep_conflict_copy(
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, 1, ?9, ?10, ?11, ?12)",
         params![
             id,
-            local.parent_collection_id,
+            parent,
             title,
             local.body,
             local.position,

@@ -568,10 +568,11 @@ fn run(
     // somewhere else (see `claim`).
     if let Some(vault_im) = &vault_im {
         for kind in ["folder", "note", "asset"] {
-            drain_tombstones(db, vault_im, kind, None)?;
+            let absorbed = Some(&mut delta.notes_pulled_ids);
+            drain_tombstones_absorbing(db, vault_im, kind, None, absorbed)?;
         }
     }
-    scopes::drain_scope_tombstones(db, &shared.open);
+    scopes::drain_scope_tombstones(db, &shared.open, &mut delta.notes_pulled_ids);
     scopes::push_scopes(db, &cm, &shared.open, &mut delta, seal);
 
     if let Some(vault_im) = &vault_im {

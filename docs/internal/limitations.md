@@ -123,6 +123,19 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
   editing offline. There is no way to distinguish "I meant to delete" from a
   re-home at the receiving end.
 
+- **A move takes in what it has not seen.** Moving a note between the vault and
+  a shared folder deletes its old item, and the device may not have pulled the
+  item's latest revision. Each queued delete records the revision the device
+  last merged (`tombstones.seen_etag`). When the server has another one, the
+  delete step fetches it and merges it into the moved row first
+  (`absorb_unseen_note`), so the row goes up in its new place with both sides'
+  edits. A real delete has no row to merge into and still wins over an edit the
+  deleting device never saw: bringing the note back would not bring back its
+  images, whose deletes are queued with it.
+- **Placement follows the space.** A row that another space takes over gets its
+  folder from the incoming item, even with unpushed changes. Its old folder
+  belongs to the space it left.
+
 A **clean** (non-dirty) row is still a real delete, with one exception: a clean
 **asset** that a note on this device still shows, from its body or the live part
 of its Yjs state, is kept and re-uploaded the same way (`note_still_drawing` in

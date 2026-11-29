@@ -34,8 +34,9 @@ use crate::sharing::{
 };
 
 use super::{
-    drain_tombstones, pull_space, push_assets, push_folders, push_notes, room_keys, save_stoken,
-    scopes_to_fetch, scopes_with_local_work, Changes, Held, LimitReached, SpacePull, SyncDelta,
+    drain_tombstones_absorbing, pull_space, push_assets, push_folders, push_notes, room_keys,
+    save_stoken, scopes_to_fetch, scopes_with_local_work, Changes, Held, LimitReached, SpacePull,
+    SyncDelta,
 };
 
 /// A shared folder this sync has pulled, and may have to push to.
@@ -218,10 +219,13 @@ fn pull_one_scope(
 /// Push the deletions queued for each shared folder this device may write
 /// to. Runs for every folder before anything new is pushed to any, see
 /// `sync::run`. A folder that fails is logged and the others go on.
-pub(super) fn drain_scope_tombstones(db: &Db, scopes: &[OpenScope]) {
+pub(super) fn drain_scope_tombstones(db: &Db, scopes: &[OpenScope], absorbed: &mut Vec<String>) {
     for open in scopes.iter().filter(|open| open.writable()) {
         for kind in ["folder", "note", "asset"] {
-            if let Err(e) = drain_tombstones(db, &open.im, kind, Some(open.scope())) {
+            let scope = Some(open.scope());
+            if let Err(e) =
+                drain_tombstones_absorbing(db, &open.im, kind, scope, Some(&mut *absorbed))
+            {
                 log::warn!(
                     "[sync] shared folder {}: deleting {kind}s failed: {e}",
                     open.scope()

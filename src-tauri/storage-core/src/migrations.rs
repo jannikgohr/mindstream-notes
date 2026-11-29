@@ -1053,6 +1053,16 @@ const MIGRATIONS: &[Migration] = &[
             );
         "#,
     },
+    Migration {
+        to: 39,
+        // The revision of the item this device had merged when it queued the
+        // delete, and the row the item belonged to. A delete of any other
+        // revision would take content with it that this device never saw.
+        sql: r#"
+            ALTER TABLE tombstones ADD COLUMN seen_etag TEXT;
+            ALTER TABLE tombstones ADD COLUMN row_id TEXT;
+        "#,
+    },
 ];
 
 pub fn run(conn: &mut Connection) -> AppResult<()> {

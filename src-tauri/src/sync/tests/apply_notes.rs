@@ -832,3 +832,140 @@ fn apply_note_keeps_a_newer_app_state_when_an_older_app_sends_nothing_new() {
     let (schema, _, state) = schema_body_state(&db, &id);
     assert_eq!((schema, state), (3, vec![3, 3]));
 }
+
+/// A synced Markdown note in the vault, as the editor saved it.
+fn insert_synced_note(db: &Db, state: &[u8]) {
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO notes(id, parent_collection_id, title, body, position,
+                               created, modified, trashed_at, yrs_state,
+                               etebase_uid, etebase_etag, dirty, payload_schema,
+                               favourite, note_kind)
+             VALUES ('note_x', NULL, 'Plan', 'Draft', 0, 't', 't', NULL, ?1,
+                     'uid_x', 'etag_1', 0, 2, 0, 'markdown')",
+            params![state],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+}
+
+fn insert_shared_folder(db: &Db) {
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO collections(id, parent_collection_id, name, position, created,
+                                     modified, share_scope_id)
+             VALUES ('shared', NULL, 'Shared', 0, 't', 't', 'scope_1')",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+}
+
+fn home_of(db: &Db, id: &str) -> (Option<String>, Option<String>, Option<String>, i64) {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT parent_collection_id, share_scope_id, etebase_uid, dirty
+             FROM notes WHERE id = ?1",
+            params![id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?)
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_moved_note_takes_in_the_edit_it_never_pulled() {
+    let db = open_memory_for_tests();
+    let base = yrs_doc::editor_state_for_tests("Draft");
+    insert_synced_note(&db, &base);
+    insert_shared_folder(&db);
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE notes SET parent_collection_id = 'shared' WHERE id = 'note_x'",
+            [],
+        )?;
+        mindstream_storage_core::sharing::rehome_note_subtree(c, "note_x", Some("scope_1"))?;
+        let seen: Option<String> = c.query_row(
+            "SELECT seen_etag FROM tombstones WHERE etebase_uid = 'uid_x'",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(seen.as_deref(), Some("etag_1"));
+        Ok(())
+    })
+    .unwrap();
+    // Another device edited the note where it was, after this one last pulled.
+    let mut theirs = remote_note("note_x", None, None);
+    theirs.yrs_state = yrs_doc::append_editor_block_for_tests(&base, 7, "Their line", None);
+    theirs.body = "Draft\n\nTheir line".into();
+
+    assert!(absorb_unseen_note(&db, &theirs, "uid_x").unwrap());
+
+    let (_, _, state) = schema_body_state(&db, "note_x");
+    assert!(yrs_doc::live_strings(&state).contains("Their line"));
+    assert_eq!(
+        home_of(&db, "note_x"),
+        (Some("shared".into()), Some("scope_1".into()), None, 1),
+        "it stays where the move put it and still goes up from there"
+    );
+}
+
+#[test]
+fn only_a_note_that_moved_takes_in_an_unseen_revision() {
+    let db = open_memory_for_tests();
+    let base = yrs_doc::editor_state_for_tests("Draft");
+    let mut theirs = remote_note("note_x", None, None);
+    theirs.yrs_state = yrs_doc::append_editor_block_for_tests(&base, 7, "Their line", None);
+
+    // Deleted here: there is no row to take it.
+    assert!(!absorb_unseen_note(&db, &theirs, "uid_x").unwrap());
+    // Still the same item: an ordinary pull deals with it.
+    insert_synced_note(&db, &base);
+    assert!(!absorb_unseen_note(&db, &theirs, "uid_x").unwrap());
+    assert_eq!(schema_body_state(&db, "note_x").2, base);
+}
+
+#[test]
+fn a_note_another_space_takes_over_lands_in_that_space_s_folder() {
+    let db = open_memory_for_tests();
+    insert_dirty_local_note(&db, "local edit");
+    insert_shared_folder(&db);
+    // The vault's delete let the edited row go; the shared folder claims it.
+    db.with_conn(|c| apply_remote_delete(c, "notes", "uid_x", None))
+        .unwrap();
+    let mut moved = remote_note("note_x", Some("shared"), None);
+    moved.schema = 3;
+    moved.body = "converted".into();
+    moved.yrs_state = vec![3, 3];
+
+    apply_note_payload(&db, &moved, "uid_f", "etag_f", Some("scope_1"), true).unwrap();
+
+    for id in note_ids(&db) {
+        let (parent, scope, _, _) = home_of(&db, &id);
+        assert_eq!(
+            (parent.as_deref(), scope.as_deref()),
+            (Some("shared"), Some("scope_1")),
+            "{id}"
+        );
+    }
+    assert_eq!(note_ids(&db).len(), 2, "the note and its conflict copy");
+}
+
+#[test]
+fn a_queued_delete_names_the_row_its_item_belonged_to() {
+    let db = open_memory_for_tests();
+    insert_synced_note(&db, &yrs_doc::editor_state_for_tests("Draft"));
+    db.with_conn(|c| {
+        queue_tombstone(c, "note", "uid_x")?;
+        let row: Option<String> = c.query_row(
+            "SELECT row_id FROM tombstones WHERE etebase_uid = 'uid_x'",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(row.as_deref(), Some("note_x"));
+        Ok(())
+    })
+    .unwrap();
+}
