@@ -570,7 +570,7 @@ fn apply_note_merges_a_plugin_document_whose_push_an_edit_overtook() {
 
     assert_eq!(
         note_ids(&db),
-        [id.clone()],
+        std::slice::from_ref(&id),
         "no copy of the device's own edit"
     );
     let (_, body, _) = schema_body_state(&db, &id);
