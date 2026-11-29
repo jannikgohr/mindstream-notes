@@ -92,9 +92,10 @@ export interface GraphRenderer {
   destroy(): void;
 }
 
-// A link is an instance holding its two node indexes, and reads where they
-// are from a texture. Knowing both ends, it can leave itself out: see
-// `linkEvery`, `leavingEvery` and `throughEvery`.
+// A link is two vertices, each holding both node indexes, and reads where
+// they are from a texture. Knowing both ends, it can leave itself out: see
+// `linkEvery`, `leavingEvery` and `throughEvery`. Not an instance per link:
+// a software renderer takes twice as long over instances of two vertices.
 const LINK_VERTEX = `#version 300 es
 in uvec2 a_ends;
 uniform highp sampler2D u_positions;
@@ -112,9 +113,9 @@ void main() {
   vec2 b = place(a_ends.y);
   int seen = int(all(lessThan(abs(a), vec2(1.0)))) + int(all(lessThan(abs(b), vec2(1.0))));
   int every = seen == 2 ? u_every : seen == 1 ? u_leaving : u_through;
-  bool kept = gl_InstanceID % every == 0;
+  bool kept = (gl_VertexID / 2) % every == 0;
   gl_Position = kept
-    ? vec4(gl_VertexID == 0 ? a : b, 0.0, 1.0)
+    ? vec4(gl_VertexID % 2 == 0 ? a : b, 0.0, 1.0)
     : vec4(2.0, 2.0, 2.0, 1.0);
 }`;
 
@@ -183,12 +184,31 @@ void main() {
   colour = vec4(v_colour.rgb * alpha, alpha);
 }`;
 
+let software: boolean | undefined;
+
+/**
+ * Whether WebGL is rasterised on the CPU, as it is without a GPU. There,
+ * antialiasing the links costs more than drawing them, so it is left off.
+ * `failIfMajorPerformanceCaveat` can't tell: Chrome's SwiftShader passes.
+ */
+function drawsInSoftware(): boolean {
+  if (software !== undefined) return software;
+  const gl = document.createElement('canvas').getContext('webgl2');
+  const info = gl?.getExtension('WEBGL_debug_renderer_info');
+  const name = info
+    ? String(gl?.getParameter(info.UNMASKED_RENDERER_WEBGL))
+    : '';
+  gl?.getExtension('WEBGL_lose_context')?.loseContext();
+  software = /swiftshader|llvmpipe|softpipe|software/i.test(name);
+  return software;
+}
+
 /** `null` where the browser has no WebGL2: the caller draws in 2D then. */
 export function createGraphRenderer(
   canvas: HTMLCanvasElement
 ): GraphRenderer | null {
   const gl = canvas.getContext('webgl2', {
-    antialias: true,
+    antialias: !drawsInSoftware(),
     premultipliedAlpha: true
   });
   if (!gl) return null;
@@ -263,7 +283,6 @@ export function createGraphRenderer(
   const ends = gl.getAttribLocation(linkProgram, 'a_ends');
   gl.enableVertexAttribArray(ends);
   gl.vertexAttribIPointer(ends, 2, gl.UNSIGNED_INT, 0, 0);
-  gl.vertexAttribDivisor(ends, 1);
 
   const litArray = gl.createVertexArray();
   gl.bindVertexArray(litArray);
@@ -336,7 +355,12 @@ export function createGraphRenderer(
       gl.bindBuffer(gl.ARRAY_BUFFER, styleBuffer);
       gl.bufferData(gl.ARRAY_BUFFER, scene.styles, gl.DYNAMIC_DRAW);
       gl.bindBuffer(gl.ARRAY_BUFFER, linkEnds);
-      gl.bufferData(gl.ARRAY_BUFFER, scene.links, gl.STATIC_DRAW);
+      const doubled = new Uint32Array(2 * linkCount);
+      for (let end = 0; end < linkCount; end += 2) {
+        doubled[2 * end] = doubled[2 * end + 2] = scene.links[end];
+        doubled[2 * end + 1] = doubled[2 * end + 3] = scene.links[end + 1];
+      }
+      gl.bufferData(gl.ARRAY_BUFFER, doubled, gl.STATIC_DRAW);
     },
     setStyles(styles) {
       gl.bindBuffer(gl.ARRAY_BUFFER, styleBuffer);
@@ -392,12 +416,7 @@ export function createGraphRenderer(
         gl.bindTexture(gl.TEXTURE_2D, positionTexture);
         gl.uniform1i(linkUniforms.positions, 0);
         gl.bindVertexArray(linkArray);
-        gl.drawArraysInstanced(
-          gl.LINES,
-          0,
-          2,
-          Math.min(linkCount, frame.linkEnds) / 2
-        );
+        gl.drawArrays(gl.LINES, 0, Math.min(linkCount, frame.linkEnds));
       }
       if (litCount) {
         gl.useProgram(litProgram);
