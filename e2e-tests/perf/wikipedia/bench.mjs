@@ -14,14 +14,20 @@
  * runs as its own process, started and quit like an app, so cold starts and
  * memory compare with the Electron apps in ../competitors/.
  *
- * --native runs the desktop app instead, Windows only: a release build with
- * the test-instance seam, from
+ * --native runs the desktop app instead, on Windows or Linux: a release
+ * build with the test-instance seam, from
  *   node src-tauri/scripts/tauri.mjs build --no-bundle --features e2e-data-dir
- * (--exe defaults to src-tauri/target/release/mindstream-notes.exe). It runs
- * as a test instance with its own data and WebView2 folders, so an installed
- * Mindstream, running or not, is left alone. The folder picker is answered
- * by MINDSTREAM_E2E_IMPORT_FOLDER; everything else goes through the same UI
- * as the browser build. Storage timings are the app's IPC commands.
+ * (--exe defaults to src-tauri/target/release/mindstream-notes, .exe on
+ * Windows). It runs as a test instance with its own data and WebView
+ * folders, so an installed Mindstream, running or not, is left alone. The
+ * folder picker is answered by MINDSTREAM_E2E_IMPORT_FOLDER; everything else
+ * goes through the same UI as the browser build. Storage timings are the
+ * app's IPC commands. Windows attaches to WebView2 over CDP. Linux drives
+ * WebKitGTK through tauri-driver (`cargo install tauri-driver --locked`) and
+ * WebKitWebDriver; without a desktop session, run it under
+ * `xvfb-run -a -s '-screen 0 1600x1000x24' dbus-run-session --`, or each
+ * start waits 25 s for a desktop portal (../competitors/README.md). WebKit
+ * reports no JS heap, and --profile needs CDP.
  *
  * --small imports the 28-note vault in ../fixtures/small-vault instead and
  * searches it for "lisbon". --vault imports any folder; give it a --query
@@ -70,6 +76,7 @@ import {
   until,
   zoom
 } from '../measure.mjs';
+import { launchWebKitApp } from './webkit-app.mjs';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const { values } = parseArgs({
@@ -84,7 +91,10 @@ const { values } = parseArgs({
     native: { type: 'boolean', default: false },
     exe: {
       type: 'string',
-      default: join(root, 'src-tauri/target/release/mindstream-notes.exe')
+      default: join(
+        root,
+        `src-tauri/target/release/mindstream-notes${process.platform === 'win32' ? '.exe' : ''}`
+      )
     },
     runs: { type: 'string', default: '3' },
     settle: { type: 'string', default: '300' },
@@ -166,8 +176,11 @@ const vault = values.small
       )
     ).trim());
 const query = values.query ?? (values.small ? 'lisbon' : 'europe');
-if (values.native && process.platform !== 'win32')
-  throw new Error('--native drives WebView2 over CDP, so Windows only');
+const webkit = values.native && process.platform === 'linux';
+if (values.native && !webkit && process.platform !== 'win32')
+  throw new Error('--native runs on Windows and Linux');
+if (webkit && values.profile)
+  throw new Error('--profile needs CDP, which WebKitGTK lacks');
 // A build without the test-instance seam ignores MINDSTREAM_ROOT_DIR and
 // would import into the real vault. This command exists only in one with it,
 // as e2e-tests/app/helpers/preflight.ts checks too.
@@ -185,7 +198,7 @@ const server =
 
 const results = {
   app: values.native
-    ? 'Mindstream desktop (WebView2, native SQLite)'
+    ? `Mindstream desktop (${webkit ? 'WebKitGTK' : 'WebView2'}, native SQLite)`
     : 'Mindstream web (Chromium, OPFS)',
   vault: basename(vault),
   query,
@@ -200,11 +213,28 @@ const save = () =>
 if (values.json) await mkdir(dirname(values.json), { recursive: true });
 
 // Times every storage request, and the graph layout worker's last update:
-// it stops posting once its layout has settled. The desktop app's storage
-// is timed from outside, in `timeIpc`.
+// it stops posting once its layout has settled.
 function instrument() {
   const Native = window.Worker;
   window.__bench = { storage: [], layoutAt: 0, layoutMessages: 0 };
+  const record = (what, t0) => {
+    const ms = Math.round(performance.now() - t0);
+    if (ms > 100) window.__bench.storage.push(`${what} ${ms}`);
+    if (ms > 500) console.log(`[bench] storage ${what}: ${ms} ms`);
+  };
+  // Tauri's invoke can't be wrapped, but each call is a fetch of an ipc URL.
+  const fetch = window.fetch.bind(window);
+  window.fetch = async (input, init) => {
+    const url = String(input?.url ?? input);
+    if (!/^(ipc:\/\/localhost|http:\/\/ipc\.localhost)\//.test(url))
+      return fetch(input, init);
+    const t0 = performance.now();
+    try {
+      return await fetch(input, init);
+    } finally {
+      record(decodeURIComponent(new URL(url).pathname.slice(1)), t0);
+    }
+  };
   window.Worker = class extends Native {
     constructor(url, options) {
       super(url, options);
@@ -223,11 +253,9 @@ function instrument() {
       };
       this.addEventListener('message', ({ data }) => {
         const entry = started.get(data?.id);
-        if (!entry) return;
+        if (!entry || data.partial !== undefined) return;
         started.delete(data.id);
-        const ms = Math.round(performance.now() - entry[1]);
-        if (ms > 100) window.__bench.storage.push(`${entry[0]} ${ms}`);
-        if (ms > 500) console.log(`[bench] storage ${entry[0]}: ${ms} ms`);
+        record(...entry);
       });
     }
   };
@@ -246,49 +274,36 @@ const webviewArgs = JSON.parse(
   await readFile(join(root, 'src-tauri/tauri.conf.json'), 'utf8')
 ).app.windows[0].additionalBrowserArgs;
 
-// Tauri's invoke can't be wrapped, but on Windows each call is a request
-// to ipc.localhost, which the DevTools protocol sees.
-const ipcSlow = [];
-function timeIpc(page) {
-  ipcSlow.length = 0;
-  const started = new Map();
-  page.on('request', (request) => {
-    if (request.url().startsWith('http://ipc.localhost/'))
-      started.set(request, performance.now());
-  });
-  page.on('requestfinished', (request) => {
-    const t = started.get(request);
-    if (t === undefined) return;
-    started.delete(request);
-    const ms = Math.round(performance.now() - t);
-    const command = decodeURIComponent(
-      new URL(request.url()).pathname.slice(1)
-    );
-    if (ms > 100) ipcSlow.push(`${command} ${ms}`);
-    if (ms > 500) console.error(`[bench] ipc ${command}: ${ms} ms`);
-  });
-}
-
 async function startNative() {
-  const app = await launch(values.exe, [], {
-    portFlag: false,
-    port: CDP_PORT,
-    env: {
-      MINDSTREAM_ROOT_DIR: join(profile, 'root'),
-      WEBVIEW2_USER_DATA_FOLDER: join(profile, 'webview'),
-      MINDSTREAM_E2E_IMPORT_FOLDER: vault,
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `${webviewArgs} --enable-precise-memory-info --remote-debugging-port=${CDP_PORT}`
-    },
-    pick: (p) => p.evaluate(() => !!window.__TAURI_INTERNALS__),
-    // Like the window's close button: the app quits when its main window
-    // closes and saves on the way out.
-    quit: (page) =>
-      page.evaluate(() =>
-        window.__TAURI_INTERNALS__.invoke('plugin:window|close', {
-          label: 'main'
-        })
-      )
-  });
+  const app = webkit
+    ? await launchWebKitApp(values.exe, {
+        port: CDP_PORT,
+        env: {
+          MINDSTREAM_ROOT_DIR: join(profile, 'root'),
+          XDG_DATA_HOME: join(profile, 'xdg-data'),
+          XDG_CACHE_HOME: join(profile, 'xdg-cache'),
+          MINDSTREAM_E2E_IMPORT_FOLDER: vault
+        }
+      })
+    : await launch(values.exe, [], {
+        portFlag: false,
+        port: CDP_PORT,
+        env: {
+          MINDSTREAM_ROOT_DIR: join(profile, 'root'),
+          WEBVIEW2_USER_DATA_FOLDER: join(profile, 'webview'),
+          MINDSTREAM_E2E_IMPORT_FOLDER: vault,
+          WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `${webviewArgs} --enable-precise-memory-info --remote-debugging-port=${CDP_PORT}`
+        },
+        pick: (p) => p.evaluate(() => !!window.__TAURI_INTERNALS__),
+        // Like the window's close button: the app quits when its main window
+        // closes and saves on the way out.
+        quit: (page) =>
+          page.evaluate(() =>
+            window.__TAURI_INTERNALS__.invoke('plugin:window|close', {
+              label: 'main'
+            })
+          )
+      });
   const { page } = app;
   page.on('pageerror', (error) => console.error('page error:', error.message));
   page.on('console', (message) => {
@@ -297,7 +312,6 @@ async function startNative() {
   try {
     await page.setViewportSize({ width: 1600, height: 1000 });
     await page.evaluate(instrument);
-    timeIpc(page);
   } catch (error) {
     await app.close();
     throw error;
@@ -533,9 +547,7 @@ try {
   results.graphLateZoomFrames = await frames(page, 2000);
   results.heapMB.graphLate = await heap(page);
   results.pssMB.graphLate = pssMB(app.proc.pid);
-  results.slowStorage = values.native
-    ? ipcSlow
-    : await page.evaluate(() => window.__bench.storage);
+  results.slowStorage = await page.evaluate(() => window.__bench.storage);
 } finally {
   await app.close();
   server.stop();
@@ -556,6 +568,7 @@ async function diagnose(page, step) {
   const shot = join(root, '.output', `bench-vault-${step}.png`);
   await page.screenshot({ path: shot }).catch(() => {});
   console.error(`${step} did not finish; screenshot in ${shot}`);
+  if (webkit) return;
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Profiler.enable');
   await cdp.send('Profiler.start');

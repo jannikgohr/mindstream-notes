@@ -11,9 +11,11 @@ from a run are in [docs/internal/benchmarks](../../../docs/internal/benchmarks/)
 pnpm bench:vault --json .output/bench/competitors/mindstream-web-20000.json
 pnpm bench:vault --small --skip-build --json .output/bench/competitors/mindstream-web-small.json
 
-# Mindstream's desktop app (Windows only), after a test-instance release build
+# Mindstream's desktop app, after a test-instance release build. Linux also
+# needs tauri-driver (`cargo install tauri-driver --locked`) and WebKitWebDriver
 node src-tauri/scripts/tauri.mjs build --no-bundle --features e2e-data-dir
-pnpm bench:vault --native --json .output/bench/competitors/mindstream-native-20000.json
+xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session -- \
+  node e2e-tests/perf/wikipedia/bench.mjs --native --json .output/bench/competitors/mindstream-native-20000.json
 
 # Each competitor: --small for the 28-note vault, --articles N for Wikipedia
 xvfb-run -a -s "-screen 0 1920x1080x24" node e2e-tests/perf/competitors/obsidian.mjs
@@ -23,8 +25,8 @@ xvfb-run -a -s "-screen 0 1920x1080x24" node e2e-tests/perf/competitors/logseq.m
 node e2e-tests/perf/competitors/summary.mjs   # one Markdown table of all results
 ```
 
-On Windows, run the same commands without `xvfb-run`, and pass `--headed` to
-`bench:vault` so Chromium draws on the GPU. The apps open real windows; keep
+On Windows, run the same commands without `xvfb-run` or `dbus-run-session`,
+and pass `--headed` to `bench:vault` so Chromium draws on the GPU. The apps open real windows; keep
 Joplin's uncovered, since it can't be told to keep drawing when hidden.
 
 The first run of each script downloads that app's pinned build into
@@ -50,9 +52,11 @@ Joplin's note list classes, Logseq's search dialog) can break on an update.
   cold start is timed from spawning the process, median of `--runs` (3).
   Mindstream's browser build runs in Playwright's Chromium, storing notes in
   OPFS through WebAssembly. The desktop app (`--native`) is what users
-  install: WebView2 and native SQLite. It runs as a test instance with its
-  own data and WebView2 folders; the window is sized like the others through
-  the DevTools protocol.
+  install: native SQLite, in WebView2 on Windows and WebKitGTK on Linux. It
+  runs as a test instance with its own data and WebView folders, and its
+  window is sized like the others. On Linux it is driven over WebDriver,
+  since WebKitGTK has no DevTools protocol, and its cold start is timed from
+  the request that starts it, which adds the driver's few milliseconds.
 - Steps are timed by polling the page every 50 ms. Memory is summed over the
   app's process tree: PSS on Linux, so Chromium's and Electron's many
   processes count shared pages once; on Windows the private working set
@@ -63,6 +67,14 @@ Joplin's note list classes, Logseq's search dialog) can break on an update.
   then again after it settles or `--settle` seconds (300) pass.
 
 ## Traps
+
+- **No desktop session.** Under Xvfb a GTK app looks for a session manager,
+  then waits 25 s on the session bus for an `xdg-desktop-portal` that can't
+  start. `dbus-run-session` gives the desktop app a bus where the portal
+  starts. Its first quit still waits 25 s, for the keyring, after the
+  import and outside any timing.
+- **WebKit reports less.** No JS heap, no `--profile`, and its WebGL names
+  every GPU "Apple GPU".
 
 - **No GPU.** Under Xvfb every app rasterises in software. Absolute frame
   rates say more about the machine than the app, but the apps share the

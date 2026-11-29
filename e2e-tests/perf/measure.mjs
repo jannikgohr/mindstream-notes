@@ -63,7 +63,7 @@ function processes() {
 }
 
 /** `pid` and all its descendants. */
-function processTree(pid, table = processes()) {
+export function processTree(pid, table = processes()) {
   const children = new Map();
   for (const [p, [ppid]] of table) {
     if (!children.has(ppid)) children.set(ppid, []);
@@ -215,15 +215,16 @@ export function zoom(page, selector) {
 /**
  * Resolves once `proc` and, on Linux and Windows, everything it started
  * have exited: a WebView2 or Chromium process left behind holds the profile
- * the next start wants.
+ * the next start wants. Pass `pids` to wait for a tree listed earlier, before
+ * its root went and its children lost their parent.
  */
-async function exited(proc) {
+export async function exited(proc, pids) {
   if (process.platform !== 'linux' && process.platform !== 'win32') {
     if (proc.exitCode === null && proc.signalCode === null)
       await new Promise((r) => proc.once('exit', r));
     return;
   }
-  const pids = processTree(proc.pid);
+  pids ??= processTree(proc.pid);
   const alive = () =>
     pids.filter((p) => {
       try {
