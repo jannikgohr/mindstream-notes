@@ -71,12 +71,34 @@ Mindstream's search includes its 100 ms debounce.
   `rank_candidates` in `src-tauri/storage-core/src/search.rs` lowercases each
   of the ~2,900 FTS candidates into a `Vec<char>` and builds a regex-cleaned
   snippet for every one before keeping the top 200.
-- **Local graph:** the first open loads every link in the vault
-  (`loadNoteLinks` in `src/lib/notes/note-relations.ts`): 640 ms in
-  `list_note_links`, the rest on the main thread.
-- **Zoom:** not profiled yet. Long tasks took 1.9–3.5 s of each zoom
-  sample, settled or not. A sample is two seconds long but ends on the next
-  frame, which a stall delays.
+- **Local graph:** the first open read every link in the vault
+  (`list_note_links`, 640 ms in the storage worker) and indexed them on the
+  main thread, but that was only half of it. Since 2026-11-29 a graph around
+  a note, and the backlinks panel, ask storage only for the notes within
+  reach, found through the trigram search index (`note_links::around`): about
+  100 ms. On a loaded VM `bench:vault` went from 2.0 s to 1.34 s, the same
+  307 nodes and 3,912 links. Most of the rest is the Graph plugin's render,
+  before any link is read: the browser host copies all 20,000 notes out of
+  the tree's deep `$state` proxies for it (`browserNotes` in
+  `src/lib/plugins/run-script.ts`), the plugin worker spends 400–700 ms
+  copying their strings into the component, and the main thread parses and
+  indexes the 44,824-node view it sends back. The plugin sends every note
+  and tag even for a local graph. The vault's graph tab still reads every
+  link; it used to find them cached by the local graph before it.
+- **Zoom:** no script runs long on zoom; a frame's JavaScript takes 10–30 ms.
+  Without a GPU, Chromium draws WebGL with SwiftShader and composites in
+  software, so each frame's commit waits in `ReadPixels` until the GPU
+  process has drawn it, which was seconds a frame. Two things made the links
+  slow there: each was an instance of two vertices, which SwiftShader draws
+  at about half the speed of a plain line list, and 4× MSAA made them four
+  times dearer again. Over a 20-step zoom with every link drawn, the GPU
+  process spent 747 CPU-seconds; without either, 104. Links are now a line
+  list, and antialiasing is off where the renderer is software
+  (`drawsInSoftware` in `graph-renderer.ts`).
+  In `bench:vault` the worst zoom frame while settling went from 35 s to
+  1.5 s, and after settling from 3.2 s to 1.2 s; the layout settled in 14 s
+  instead of 51 s. The remaining second a burst is still SwiftShader. On a
+  GPU there was no stall to begin with.
 - **Import:** most of the 143 s was the search index. Its triggers made
   FTS5 write a tiny segment for every note and every tag, and each tag
   reindexed its note's whole body. A quarter was the storage worker reading
