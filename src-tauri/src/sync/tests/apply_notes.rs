@@ -386,6 +386,9 @@ fn apply_note_keeps_unpushed_edits_as_a_copy_when_another_schema_arrives() {
     remote.body = "converted".into();
     remote.yrs_state = vec![3, 3];
     apply_note_payload(&db, &remote, "uid_x", "etag_new", None, true).unwrap();
+    // A later pull of the same version copies nothing again and leaves a
+    // state this app cannot read as it came.
+    apply_note_payload(&db, &remote, "uid_x", "etag_new", None, true).unwrap();
 
     let (body, schema, state): (String, i64, Vec<u8>) = db
         .with_conn(|c| {
@@ -397,8 +400,6 @@ fn apply_note_keeps_unpushed_edits_as_a_copy_when_another_schema_arrives() {
         })
         .unwrap();
     assert_eq!((body.as_str(), schema, state), ("converted", 3, vec![3, 3]));
-    // A later pull of the same version must not copy the edits again.
-    apply_note_payload(&db, &remote, "uid_x", "etag_new", None, true).unwrap();
 
     type Copy = (String, String, Vec<u8>, i64, i64, Option<String>);
     let copies: Vec<Copy> = db
@@ -757,4 +758,77 @@ fn apply_note_keeps_a_body_only_edit_its_own_earlier_push_lacks() {
         "no copy of the device's own edit"
     );
     assert_eq!(editor_opens(&db, "note_x"), "Draft, first, second");
+}
+
+#[test]
+fn apply_note_keeps_the_body_when_an_older_app_sends_what_it_already_holds() {
+    let db = open_memory_for_tests();
+    let state = yrs_doc::editor_state_for_tests("Draft");
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO notes(id, parent_collection_id, title, body, position,
+                               created, modified, trashed_at, yrs_state,
+                               etebase_uid, etebase_etag, dirty, payload_schema,
+                               favourite, note_kind)
+             VALUES ('note_x', NULL, 'Plan', 'Draft', 0, 't', 't', NULL, ?1,
+                     'uid_x', 'etag_old', 0, 2, 0, 'markdown')",
+            params![state],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let mut older = remote_note("note_x", None, None);
+    older.schema = 1;
+    older.body = String::new();
+    older.yrs_state = state.clone();
+
+    apply_note_payload(&db, &older, "uid_x", "etag_1", None, true).unwrap();
+
+    assert_eq!(
+        schema_body_state(&db, "note_x"),
+        (2, "Draft".to_string(), state)
+    );
+}
+
+#[test]
+fn apply_note_copies_a_drawing_a_newer_app_changed_only_once() {
+    let db = open_memory_for_tests();
+    let id = create_note_of_kind(&db, "ink");
+    save_state(&db, &id, &[9, 9]);
+    let mut newer = push_overtaken_by_an_edit(&db, &id);
+    newer.schema = 3;
+    newer.yrs_state = vec![3, 3];
+
+    apply_note_payload(&db, &newer, "uid_x", "etag_2", None, true).unwrap();
+    apply_note_payload(&db, &newer, "uid_x", "etag_2", None, true).unwrap();
+
+    assert_eq!(
+        note_ids(&db).len(),
+        2,
+        "one copy, however often it is pulled"
+    );
+    assert_eq!(schema_body_state(&db, &id).2, vec![3, 3]);
+}
+
+#[test]
+fn apply_note_keeps_a_newer_app_state_when_an_older_app_sends_nothing_new() {
+    let db = open_memory_for_tests();
+    let id = create_note_of_kind(&db, "ink");
+    save_state(&db, &id, &[9, 9]);
+    let mut older = push_overtaken_by_an_edit(&db, &id);
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE notes SET yrs_state = X'0303', payload_schema = 3, dirty = 0 WHERE id = ?1",
+            params![id],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    older.schema = 1;
+    older.yrs_state = Vec::new();
+
+    apply_note_payload(&db, &older, "uid_x", "etag_2", None, true).unwrap();
+
+    let (schema, _, state) = schema_body_state(&db, &id);
+    assert_eq!((schema, state), (3, vec![3, 3]));
 }

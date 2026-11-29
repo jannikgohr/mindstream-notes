@@ -144,12 +144,13 @@ pub(in crate::sync) fn apply_note_payload(
         };
         // The schema names the shape of a Markdown note's state. Other kinds
         // keep one shape whatever the number says (a body-only save stamps 1,
-        // a push 2), so for them only a newer app's schema stops a merge.
+        // a push 2). A newer app's state is never merged: this app cannot
+        // read it, and a merge would write it back as an empty document.
         let mergeable = holds_remote
             || existing.as_ref().is_some_and(|local| {
                 let known = local.schema.max(incoming_schema) <= PAYLOAD_SCHEMA as i64;
                 let same_shape =
-                    local.schema == incoming_schema || (!is_markdown(local) && known);
+                    known && (local.schema == incoming_schema || !is_markdown(local));
                 let both_edited =
                     preserve_dirty_local_edits && both_edited_plugin_document(local, payload);
                 same_shape && !both_edited
@@ -164,7 +165,8 @@ pub(in crate::sync) fn apply_note_payload(
                 && if is_markdown(local) {
                     !local.body.trim().is_empty() && local.body != payload.body
                 } else {
-                    !yrs_doc::contains_state(&payload.yrs_state, &local.yrs_state)
+                    local.yrs_state != payload.yrs_state
+                        && !yrs_doc::contains_state(&payload.yrs_state, &local.yrs_state)
                 }
         });
         if let Some(local) = conflict_copy {
@@ -175,6 +177,9 @@ pub(in crate::sync) fn apply_note_payload(
             // local edits should be impossible in the UI; if they appear, the
             // server copy is the only source we are allowed to keep.
             Some(_) if remote_authoritative => (payload.yrs_state.clone(), 0),
+            // Nothing to take, so the bytes stay as they are. A state this
+            // app cannot read would not survive a merge.
+            Some(local) if holds_remote => (local.yrs_state.clone(), local.dirty),
             // CRDT merge: the common case.
             Some(local) if !local.yrs_state.is_empty() && mergeable => {
                 let merged = yrs_doc::merge_remote(&local.yrs_state, &payload.yrs_state);
@@ -254,7 +259,12 @@ pub(in crate::sync) fn apply_note_payload(
                 payload.body.clone()
             }
         } else {
-            yrs_doc::to_markdown(&merged_state)
+            match &existing {
+                // The state kept is this device's editor state, which has
+                // no legacy text to render.
+                Some(local) if holds_remote && local.schema >= 2 => local.body.clone(),
+                _ => yrs_doc::to_markdown(&merged_state),
+            }
         };
         // payload.crypto_key has no column here. `apply_note` hands it on
         // and the sync keeps it sealed in a table of its own, see
