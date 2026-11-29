@@ -198,18 +198,56 @@ pub(super) fn settle_held(db: &Db, held: Vec<Held>, delta: &mut SyncDelta) -> Ap
                     save_stoken(db, &held_key(&space.stoken_key), Some(&count.to_string()))?;
                     continue;
                 }
-                None => log::error!(
-                    "[sync] {}: dropping {} item(s) that name rows of another space ({})",
-                    space.stoken_key,
-                    uids.len(),
-                    uids.join(", ")
-                ),
+                None if make_way(db, &refused, space.scope.as_deref())? => {
+                    // The whole space again, from the start: the note, and
+                    // its attachments, which were passed over while it had
+                    // no note for them here. The hold stays, so that the
+                    // account's cursor waits and the next sync comes back.
+                    log::warn!(
+                        "[sync] {}: a note was moved to two spaces; pulling this one again",
+                        space.stoken_key
+                    );
+                    save_stoken(db, &space.stoken_key, None)?;
+                    continue;
+                }
+                None => {
+                    log::error!(
+                        "[sync] {}: dropping {} item(s) that name rows of another space ({})",
+                        space.stoken_key,
+                        uids.len(),
+                        uids.join(", ")
+                    );
+                    let notes = named_notes(&refused);
+                    db.with_conn(|c| note_passed_over(c, &space.stoken_key, &notes))?;
+                }
             }
         }
         save_stoken(db, &space.stoken_key, space.stoken.as_deref())?;
         clear_holds(db, &space.stoken_key)?;
     }
     Ok(())
+}
+
+/// Let the notes these refused items of `scope` name make way for them
+/// where they should, see [`make_way_for`]. Returns whether any did.
+fn make_way(db: &Db, refused: &[(ItemKind, Item)], scope: Option<&str>) -> AppResult<bool> {
+    let mut any = false;
+    for id in named_notes(refused) {
+        any |= db.with_conn_mut(|c| make_way_for(c, &id, scope))?;
+    }
+    Ok(any)
+}
+
+/// The notes these refused items are for.
+fn named_notes(refused: &[(ItemKind, Item)]) -> Vec<String> {
+    refused
+        .iter()
+        .filter(|(kind, _)| *kind == ItemKind::Note)
+        .filter_map(|(_, item)| {
+            let raw = item.content().ok()?;
+            Some(rmp_serde::from_slice::<NotePayload>(&raw).ok()?.id)
+        })
+        .collect()
 }
 
 /// Pull everything that changed in a space since the last pull. Returns the
@@ -294,6 +332,9 @@ fn pull_space_once(
     if new_stoken != stoken {
         save_stoken(db, space.stoken_key, new_stoken.as_deref())?;
     }
+    // Nothing waits here any more, whatever an earlier sync counted. A
+    // count left behind would hold the account's cursor back for good.
+    clear_holds(db, space.stoken_key)?;
     Ok(None)
 }
 
@@ -489,6 +530,9 @@ impl Applier<'_> {
         let scope = self.space.scope;
         let preserve = self.space.preserve_dirty_local_edits;
         let report = &mut self.delta.report;
+        // An attachment of a note that waits has to wait with it. Passed
+        // over now, nothing would bring it again once the note is applied.
+        let note_waits = self.refused.iter().any(|(of, _)| *of == ItemKind::Note);
         let refused = &mut self.refused;
         let mut refuse = || refused.push((kind, item.clone()));
         let applied = match kind {
@@ -523,6 +567,7 @@ impl Applier<'_> {
                     report.assets_pulled += 1;
                     self.delta.assets_pulled_ids.push(id);
                 }
+                Pulled::Done(ApplyAssetOutcome::Orphaned) if note_waits => refuse(),
                 // Its note is not in this space, or could not be read. The
                 // note was applied before it if it was coming at all, so
                 // waiting would not help.

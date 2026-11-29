@@ -76,6 +76,19 @@ pub(in crate::sync) fn apply_asset_payload(
     db.with_conn_mut(|c| {
         let tx = c.transaction()?;
 
+        // An item queued for deletion here is retired, as for a folder. Its
+        // row waits to go up as a new item, and must not go back under this
+        // one and lose its place in the next push.
+        let retired: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM tombstones
+              WHERE kind = 'asset' AND etebase_uid = ?1 AND share_scope_id IS ?2)",
+            params![uid, scope],
+            |r| r.get(0),
+        )?;
+        if retired {
+            return Ok(ApplyAssetOutcome::Skipped);
+        }
+
         // FK gate: skip orphan assets rather than aborting the whole
         // pull. A pull applies every note it brings before any asset,
         // so an asset that gets here without its note belongs to a note

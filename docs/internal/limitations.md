@@ -132,17 +132,41 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
   edits. A real delete has no row to merge into and still wins over an edit the
   deleting device never saw: bringing the note back would not bring back its
   images, whose deletes are queued with it.
-- **A retired item does not reclaim its note.** A pulled revision of an item
-  queued for deletion here is merged into the note and nothing more
-  (`absorb_retired_note`). If the row went back under that item, as it could
+- **A retired item does not reclaim its row.** A pulled revision of a note
+  item queued for deletion here is merged into the note it was, if that still
+  exists, and nothing more (`absorb_retired_note`). An attachment's is
+  skipped. If the row went back under that item, as it could
   for a note moved out of a space and back in before a sync, the queued delete
   would remove the item under it and the next push would be lost.
-- **One note moved to two spaces at once stays split** — _known limitation_.
-  When two devices of one account move the same note to different spaces
-  while offline, each space gets an item for it and each device refuses the
-  other's (`may_claim`). Both copies keep syncing within their own space, and
-  edits no longer cross between them. Moving one copy again, or deleting it,
-  ends the split.
+- **One note moved to two spaces at once ends up in both.** When two devices
+  of one account move the same note to different spaces while apart, each
+  space has an item for it and each device refuses the other's (`may_claim`).
+  An item still refused after `MAX_HOLDS` syncs is settled by `make_way_for`:
+  the vault stands before a folder this account shares, and two such folders
+  go by their uid. On a device that has the note in the other space, what it
+  holds stays there as a conflict copy and the note itself comes from the
+  space that stands first. Edits made on either side before that stay with
+  their side. The sync merges nothing of the losing row into the winning
+  space, so an item forged under a note's id turns that note into a conflict
+  copy and gains none of its content.
+  - Still split — _known limitation_: when the losing side is a folder shared
+    with this account, which is not this account's to delete from, and for a
+    folder moved to two spaces, which only notes are settled for.
+  - A member of both folders cannot make way and gives up on the second
+    folder's item. The notes it gave up on are kept (`note_passed_over`), and
+    when the first folder lets one go, the second is pulled again from the
+    start (`come_back_for`).
+  - A member's unsynced edit to the note while it makes way stays with the
+    member — _known limitation_. Its row outlives the delete and goes up again
+    under the note's id, which the owner's devices refuse for good: their
+    note is in the space that stands first.
+  - Two devices that settle the same note in the same sync make the same
+    copy and each uploads it — _known limitation_. The folder then has two
+    items for one note, and deleting the copy leaves the second.
+  - The exception — _known limitation_: an editor that has the note open
+    while it makes way still holds its text and merges it into the note that
+    arrives. Between two devices of one account that is harmless. It is the
+    one way a forged item could draw content into its space.
 - **Placement follows the space.** A row that another space takes over gets its
   folder from the incoming item, even with unpushed changes. Its old folder
   belongs to the space it left.

@@ -1013,4 +1013,11 @@ fn a_note_moved_out_and_back_does_not_go_back_under_its_retired_item() {
     );
     // An item nobody queued for deletion is applied the usual way.
     assert!(!absorb_retired_note(&db, &theirs, "uid_other", Some("scope_1")).unwrap());
+    // The item of a note deleted for good does not bring the note back.
+    db.with_conn(|c| {
+        c.execute("DELETE FROM notes WHERE id = 'note_x'", [])?;
+        Ok(())
+    })
+    .unwrap();
+    assert!(absorb_retired_note(&db, &theirs, "uid_x", Some("scope_1")).unwrap());
 }

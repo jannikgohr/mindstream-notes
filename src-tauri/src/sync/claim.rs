@@ -25,7 +25,9 @@ use super::*;
 /// * The row is in another space, has no item there any more and was let go
 ///   by that space (`released`, see [`apply_remote_delete`]): yes.
 /// * Anything else: no. The row has an item in another space, or was put in
-///   another space on this device and is waiting to be uploaded there.
+///   another space on this device and is waiting to be uploaded there. A
+///   note that stays refused is one moved to two spaces at once, which
+///   [`make_way_for`] settles.
 ///
 /// `table` is always a crate-internal literal, never user input.
 pub(super) fn may_claim(
@@ -47,6 +49,221 @@ pub(super) fn may_claim(
         Some((_, None, true)) => true,
         Some(_) => false,
     })
+}
+
+/// Where a space stands when two of them have an item for one note: the
+/// vault before a folder this account shares, before one shared with it.
+/// Only the account can write to its vault, and it decides what its own
+/// folders hold. Two of a kind go by their uid, so that every device picks
+/// the same one.
+fn standing<'a>(conn: &Connection, scope: Option<&'a str>) -> AppResult<(u8, &'a str)> {
+    let Some(scope) = scope else {
+        return Ok((0, ""));
+    };
+    let received: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM collections
+          WHERE share_scope_id = ?1 AND share_id IS NOT NULL
+            AND COALESCE(shared_by_me, 0) = 0)",
+        params![scope],
+        |r| r.get(0),
+    )?;
+    Ok((if received { 2 } else { 1 }, scope))
+}
+
+/// Settle a note that two devices of this account moved to different
+/// spaces while apart. Each space then has an item for it, each device
+/// refuses the other's, and the note is split: the two halves stop
+/// exchanging edits, and nothing says so.
+///
+/// `scope` is the space of the refused item. When it stands before the
+/// space the row `id` is in, see [`standing`], the row makes way: what it
+/// holds stays in its own space as a conflict copy, a note of its own, and
+/// its item there is queued for deletion. The refused item then finds no
+/// row and creates the note. Every device ends up with the note in one
+/// space and the copy in the other.
+///
+/// Nothing of the row goes into the item's space, so an item somebody put
+/// there under the id of a note that is not theirs gets none of it. A row
+/// in a folder shared with this account stays: that folder is not this
+/// account's to tidy.
+///
+/// Returns whether the row made way.
+pub(super) fn make_way_for(
+    conn: &mut Connection,
+    id: &str,
+    scope: Option<&str>,
+) -> AppResult<bool> {
+    type Row = (Option<String>, Option<String>, String);
+    let row: Option<Row> = conn
+        .query_row(
+            "SELECT share_scope_id, etebase_uid, title FROM notes WHERE id = ?1",
+            params![id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let Some((Some(home), uid, title)) = row else {
+        return Ok(false);
+    };
+    let at_home = standing(conn, Some(&home))?;
+    if at_home.0 != 1 || standing(conn, scope)? >= at_home {
+        return Ok(false);
+    }
+    // From the item that makes way: two devices that settle it make one
+    // copy, and the same note settled a second time gets another.
+    let copy = derived_id("note", &[id, &home, uid.as_deref().unwrap_or("")]);
+    let now = Utc::now();
+    let title = format!(
+        "{title} (conflict, {}, {})",
+        auth::device_name(),
+        now.format("%Y-%m-%d")
+    );
+
+    let tx = conn.transaction()?;
+    let made = tx.execute(
+        "INSERT OR IGNORE INTO notes
+                (id, parent_collection_id, title, body, position, created, modified,
+                 trashed_at, yrs_state, dirty, payload_schema, favourite, note_kind,
+                 tags_state, share_scope_id)
+         SELECT ?2, parent_collection_id, ?3, body, position, created, ?4, trashed_at,
+                yrs_state, 1, payload_schema, favourite, note_kind, tags_state,
+                share_scope_id
+           FROM notes WHERE id = ?1",
+        params![id, copy, title, now.to_rfc3339()],
+    )?;
+    if made == 0 {
+        return Ok(false);
+    }
+    tx.execute(
+        "INSERT INTO note_tags(note_id, tag) SELECT ?2, tag FROM note_tags WHERE note_id = ?1",
+        params![id, copy],
+    )?;
+    tx.execute(
+        "UPDATE note_versions SET note_id = ?2 WHERE note_id = ?1",
+        params![id, copy],
+    )?;
+    // The note's attachments have the same ids in both spaces, and a row is
+    // in one of them. The copy gets them under ids of its own, and the rows
+    // leave with the note.
+    let attached: Vec<(String, Option<String>)> = {
+        let mut stmt = tx.prepare(
+            "SELECT id, etebase_uid FROM assets
+              WHERE share_scope_id IS ?2
+                AND (owning_note_id = ?1
+                     OR id IN (SELECT asset_id FROM asset_refs WHERE note_id = ?1))",
+        )?;
+        let rows = stmt.query_map(params![id, home], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    for (asset, asset_uid) in attached {
+        let own = derived_id("asset", &[&asset, &copy]);
+        tx.execute(
+            "INSERT OR IGNORE INTO assets(id, owning_note_id, mime_type, bytes, size, created,
+                                          modified, share_scope_id, content_hash, dirty)
+             SELECT ?2, ?3, mime_type, bytes, size, created, ?4, share_scope_id, content_hash, 1
+               FROM assets WHERE id = ?1",
+            params![asset, own, copy, now.to_rfc3339()],
+        )?;
+        mindstream_storage_core::sharing::rewrite_note_asset_id(&tx, &copy, &asset, &own)?;
+        mindstream_storage_core::assets::add_ref(&tx, &own, &copy)?;
+        // Another note here that shows it goes over to the new one too. Left
+        // behind under the old id, the row would keep out the attachment
+        // the note brings from the other space.
+        let also_shown_in: Vec<String> = {
+            let mut stmt = tx.prepare(
+                "SELECT note_id FROM asset_refs WHERE asset_id = ?1 AND note_id NOT IN (?2, ?3)",
+            )?;
+            let rows = stmt.query_map(params![asset, id, copy], |r| r.get(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        for other in also_shown_in {
+            mindstream_storage_core::sharing::rewrite_note_asset_id(&tx, &other, &asset, &own)?;
+            mindstream_storage_core::assets::add_ref(&tx, &own, &other)?;
+        }
+        if let Some(uid) = asset_uid {
+            mindstream_storage_core::tombstones::queue_tombstone(&tx, "asset", &uid)?;
+        }
+        tx.execute("DELETE FROM assets WHERE id = ?1", params![asset])?;
+    }
+    if let Some(uid) = uid {
+        // Without the row it belonged to: a revision of it that this device
+        // has not seen is not for the note the other space brings.
+        tx.execute(
+            "INSERT OR IGNORE INTO tombstones (kind, etebase_uid, queued_at, share_scope_id)
+             VALUES ('note', ?1, ?2, ?3)",
+            params![uid, now.to_rfc3339(), home],
+        )?;
+    }
+    tx.execute("DELETE FROM notes WHERE id = ?1", params![id])?;
+    tx.commit()?;
+    Ok(true)
+}
+
+/// Where the notes are kept whose items a space's pull gave up on.
+fn passed_over_key(stoken_key: &str) -> String {
+    format!("passed:{stoken_key}")
+}
+
+/// Remember that the pull of `stoken_key` gave up on its items for the
+/// notes `ids`, whose rows were at home in another space. See
+/// [`come_back_for`].
+pub(super) fn note_passed_over(
+    conn: &Connection,
+    stoken_key: &str,
+    ids: &[String],
+) -> AppResult<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    conn.execute(
+        "INSERT INTO sync_state (kind, stoken) VALUES (?1, ?2)
+         ON CONFLICT(kind) DO UPDATE SET stoken = stoken || char(10) || excluded.stoken",
+        params![passed_over_key(stoken_key), ids.join("\n")],
+    )?;
+    Ok(())
+}
+
+/// The note under the item `uid` of `scope` is about to go from that space,
+/// or to be let go by it. A space whose item for the same note was given up
+/// on can have the note now, and nothing would bring that item again: its
+/// cursor has moved past it. So that space is pulled whole by the next
+/// sync. The account's cursor goes too, and waits behind a hold, or the
+/// next sync would not visit a space the server has not changed since.
+///
+/// This is how a member of two folders gets a note that its owner settled
+/// into the second, see [`make_way_for`]: the member cannot make way.
+fn come_back_for(conn: &Connection, uid: &str, scope: Option<&str>) -> AppResult<()> {
+    let waiting: Vec<String> = {
+        let mut stmt = conn.prepare(
+            "SELECT s.kind FROM sync_state s
+               JOIN notes n ON n.etebase_uid = ?1 AND n.share_scope_id IS ?2
+              WHERE s.kind LIKE 'passed:%'
+                AND instr(char(10) || s.stoken || char(10), char(10) || n.id || char(10)) > 0",
+        )?;
+        let rows = stmt.query_map(params![uid, scope], |r| r.get(0))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    for passed in waiting {
+        let stoken_key = &passed["passed:".len()..];
+        conn.execute(
+            "UPDATE sync_state SET stoken = NULL WHERE kind = ?1",
+            params![stoken_key],
+        )?;
+        conn.execute(
+            "INSERT OR IGNORE INTO sync_state (kind, stoken) VALUES (?1, '0')",
+            params![held_key(stoken_key)],
+        )?;
+        conn.execute("DELETE FROM sync_state WHERE kind = ?1", params![passed])?;
+        forget_account_cursor(conn)?;
+    }
+    Ok(())
+}
+
+/// An id made from `parts`, the same on every device that makes it.
+fn derived_id(prefix: &str, parts: &[&str]) -> String {
+    let digest = <Sha256 as sha2::Digest>::digest(parts.join("\n"));
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    format!("{prefix}_{}", uuid::Uuid::from_bytes(bytes))
 }
 
 /// What became of a pulled item.
@@ -98,6 +315,9 @@ pub(super) fn apply_remote_delete(
     etebase_uid: &str,
     scope: Option<&str>,
 ) -> AppResult<()> {
+    if table == "notes" {
+        come_back_for(conn, etebase_uid, scope)?;
+    }
     let detached = conn.execute(
         &format!(
             "UPDATE {table} SET etebase_uid = NULL, etebase_etag = NULL, released = 1

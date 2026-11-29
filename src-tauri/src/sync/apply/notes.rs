@@ -108,28 +108,35 @@ struct Home<'a> {
     scope: Option<&'a str>,
 }
 
-/// A pulled revision of an item this device has queued for deletion because
-/// it moved the note away. The item is retired: the row must not go back
-/// under it, or the queued delete would take the row's item from under it
-/// and the next push would go into a deleted item. That happened to a note
-/// moved out of a space and back in before a sync. Its content is still
-/// taken, as the delete step would take it. Returns whether it was.
+/// A pulled revision of an item this device has queued for deletion. The
+/// item is retired, and no row goes under it: the queued delete would take
+/// the item from under the row, and the next push would go into a deleted
+/// item. That happened to a note moved out of a space and back in before a
+/// sync. Where the note the item was still exists, the revision's content
+/// is taken into it, as the delete step would take it. Returns whether the
+/// item is retired.
 pub(in crate::sync) fn absorb_retired_note(
     db: &Db,
     payload: &NotePayload,
     uid: &str,
     scope: Option<&str>,
 ) -> AppResult<bool> {
-    let retired: bool = db.with_conn(|c| {
+    let retired: Option<Option<String>> = db.with_conn(|c| {
         Ok(c.query_row(
-            "SELECT EXISTS(SELECT 1 FROM tombstones
-              WHERE kind = 'note' AND etebase_uid = ?1 AND share_scope_id IS ?2
-                AND row_id = ?3)",
-            params![uid, scope, payload.id],
+            "SELECT row_id FROM tombstones
+              WHERE kind = 'note' AND etebase_uid = ?1 AND share_scope_id IS ?2",
+            params![uid, scope],
             |r| r.get(0),
-        )?)
+        )
+        .optional()?)
     })?;
-    Ok(retired && absorb_unseen_note(db, payload, uid)?)
+    let Some(left_by) = retired else {
+        return Ok(false);
+    };
+    if left_by.as_deref() == Some(payload.id.as_str()) {
+        absorb_unseen_note(db, payload, uid)?;
+    }
+    Ok(true)
 }
 
 /// Take the content of a revision this device never pulled into a note it

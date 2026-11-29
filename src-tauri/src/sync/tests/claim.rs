@@ -238,3 +238,195 @@ fn cursor_waits_a_bounded_number_of_syncs_for_a_refused_item() {
     assert_eq!(hold_again(MAX_HOLDS), None);
     assert_eq!(held_key("scope:abc"), "held:scope:abc");
 }
+
+/// A folder this account shares (`mine`) or one shared with it.
+fn shared_folder(conn: &Connection, scope: &str, mine: bool) {
+    conn.execute(
+        "INSERT INTO collections(id, name, position, created, modified, share_scope_id,
+                                 share_id, shared_by_me, dirty)
+         VALUES (?1, ?1, 0, 't', 't', ?1, ?1, ?2, 0)",
+        params![scope, mine],
+    )
+    .unwrap();
+}
+
+#[test]
+fn note_moved_to_two_spaces_makes_way_for_the_one_that_stands_first() {
+    let db = open_memory_for_tests();
+    db.with_conn_mut(|c| {
+        shared_folder(c, "share_a", true);
+        shared_folder(c, "share_b", true);
+        shared_folder(c, "share_z", false);
+        note(c, "in_vault", None, Some("uid_v"), 0);
+        note(c, "in_a", Some("share_a"), Some("uid_a"), 0);
+        note(c, "in_b", Some("share_b"), Some("uid_b"), 1);
+        note(c, "in_theirs", Some("share_z"), Some("uid_z"), 0);
+        c.execute(
+            "UPDATE notes SET parent_collection_id = share_scope_id, body = 'mine'",
+            [],
+        )?;
+        c.execute(
+            "INSERT INTO note_tags(note_id, tag) VALUES ('in_b', 'kept')",
+            [],
+        )?;
+        c.execute(
+            "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified,
+                                etebase_uid, share_scope_id, dirty)
+             VALUES ('img', 'in_b', 'image/png', x'00', 1, 't', 't', 'uid_img', 'share_b', 0)",
+            [],
+        )?;
+        // Shown by the note, and by another note of that folder.
+        note(c, "beside_b", Some("share_b"), Some("uid_beside"), 0);
+        c.execute(
+            "UPDATE notes SET body = '![](asset:mindstream/img)' WHERE id IN ('in_b', 'beside_b')",
+            [],
+        )?;
+        c.execute(
+            "INSERT INTO asset_refs(asset_id, note_id) VALUES ('img', 'in_b'), ('img', 'beside_b')",
+            [],
+        )?;
+
+        // Nothing takes a note out of the vault, and a folder shared with
+        // this account takes nothing out of one of its own.
+        assert!(!make_way_for(c, "in_vault", Some("share_a"))?);
+        assert!(!make_way_for(c, "in_a", Some("share_z"))?);
+        // Of two folders of its own, the first by uid keeps the note.
+        assert!(!make_way_for(c, "in_a", Some("share_b"))?);
+        // A folder shared with this account is not its to tidy.
+        assert!(!make_way_for(c, "in_theirs", None)?);
+
+        assert!(make_way_for(c, "in_b", Some("share_a"))?);
+        let gone: bool = c.query_row(
+            "SELECT NOT EXISTS(SELECT 1 FROM notes WHERE id = 'in_b')",
+            [],
+            |r| r.get(0),
+        )?;
+        assert!(
+            gone,
+            "the item of the other folder finds no row and makes the note"
+        );
+        type Copy = (
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            i64,
+        );
+        let (copy, body, parent, scope, uid, dirty): Copy = c.query_row(
+            "SELECT id, body, parent_collection_id, share_scope_id, etebase_uid, dirty
+               FROM notes WHERE title LIKE 'in_b (conflict, %'",
+            [],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
+        )?;
+        assert_eq!(
+            (
+                body.starts_with("![](asset:mindstream/asset_"),
+                parent.as_deref(),
+                scope.as_deref(),
+                uid,
+                dirty
+            ),
+            (true, Some("share_b"), Some("share_b"), None, 1),
+            "what it held stays where it was, as a note of its own"
+        );
+        // The image has the same id in the other folder, where the note
+        // brings it. The copy shows one of its own.
+        let (image, tag): (String, String) = c.query_row(
+            "SELECT a.id, (SELECT tag FROM note_tags WHERE note_id = ?1)
+               FROM assets a WHERE a.owning_note_id = ?1 AND a.dirty = 1",
+            params![copy],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        assert_eq!(tag, "kept");
+        assert_eq!(body, format!("![](asset:mindstream/{image})"));
+        let beside: (String, i64) = c.query_row(
+            "SELECT body, dirty FROM notes WHERE id = 'beside_b'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        assert_eq!(
+            beside,
+            (body.clone(), 1),
+            "the other note shows the new one"
+        );
+        let left: i64 = c.query_row(
+            "SELECT (SELECT COUNT(*) FROM assets WHERE id = 'img')
+                  + (SELECT COUNT(*) FROM tombstones WHERE etebase_uid = 'uid_img') * 10",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(
+            left, 10,
+            "the old row is gone and its item is queued for deletion"
+        );
+        let queued: (Option<String>, Option<String>) = c.query_row(
+            "SELECT share_scope_id, row_id FROM tombstones WHERE etebase_uid = 'uid_b'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        assert_eq!(queued, (Some("share_b".into()), None));
+
+        // The vault stands before any folder, and a note that is settled a
+        // second time gets a second copy.
+        note(c, "in_b", Some("share_b"), Some("uid_b2"), 0);
+        assert!(make_way_for(c, "in_b", None)?);
+        assert!(make_way_for(c, "in_a", None)?);
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A member of two folders has the note in the first when its owner
+/// settles it into the second. The member cannot make way, gives up on the
+/// second folder's item, and has to come back for it once the first lets
+/// the note go.
+#[test]
+fn space_whose_item_was_given_up_on_is_pulled_again_once_the_note_is_free() {
+    let db = open_memory_for_tests();
+    let second = crate::sharing::scope_stoken_key("share_h");
+    db.with_conn(|c| {
+        note(c, "moved", Some("share_g"), Some("uid_g"), 0);
+        note(c, "other", Some("share_g"), Some("uid_other"), 0);
+        for (kind, cursor) in [(second.as_str(), "past the item"), (KIND_ACCOUNT, "now")] {
+            c.execute(
+                "INSERT INTO sync_state (kind, stoken) VALUES (?1, ?2)",
+                params![kind, cursor],
+            )?;
+        }
+        note_passed_over(c, &second, &["moved".to_string()])?;
+        let state = |c: &Connection| -> rusqlite::Result<Vec<(String, Option<String>)>> {
+            c.prepare("SELECT kind, stoken FROM sync_state ORDER BY kind")?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect()
+        };
+        let before = state(c)?;
+
+        // Another note of the first folder going changes nothing.
+        apply_remote_delete(c, "notes", "uid_other", Some("share_g"))?;
+        assert_eq!(state(c)?, before);
+
+        apply_remote_delete(c, "notes", "uid_g", Some("share_g"))?;
+        assert_eq!(
+            state(c)?,
+            [
+                // Held, so the account's cursor is not saved over the gap.
+                (held_key(&second), Some("0".to_string())),
+                // From the start, and no account cursor: the next sync
+                // asks about every space and so visits this one.
+                (second.clone(), None),
+            ]
+        );
+        Ok(())
+    })
+    .unwrap();
+}
