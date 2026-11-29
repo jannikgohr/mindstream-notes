@@ -35,6 +35,22 @@ describe('picked files', () => {
     expect(chunks[0].size).toBe(3);
   });
 
+  it('reads several files in one read, cutting only those past the limit', () => {
+    const { files, reader, chunks } = picked({
+      'a.md': 'abcdefgh',
+      'b.md': 'ab',
+      'c.md': 'abcd'
+    });
+    files.readMany(['a.md', 'b.md', 'c.md'], 4);
+    expect(reader.readAsArrayBuffer).toHaveBeenCalledOnce();
+    expect(chunks[0].size).toBe(4 + 2 + 4);
+    files.readMany(['a.md', 'b.md']);
+    expect(chunks[1].size).toBe(8 + 2);
+    expect(() => files.readMany(['a.md', 'gone.md'])).toThrow(
+      'gone.md is not in the picked files'
+    );
+  });
+
   it('names a file that was not picked', () => {
     const { files } = picked({});
     expect(() => files.readRange('gone.md', 0, 1)).toThrow(
