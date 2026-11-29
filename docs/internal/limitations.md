@@ -174,7 +174,9 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
 A **clean** (non-dirty) row is still a real delete, with one exception: a clean
 **asset** that a note on this device still shows, from its body or the live part
 of its Yjs state, is kept and re-uploaded the same way (`note_still_drawing` in
-`src-tauri/src/sync/claim.rs`). The device that sent the delete judged from its
+`src-tauri/src/sync/claim.rs`). That note becomes its owner: other devices skip
+an asset whose owner they do not have, and the note that created it may be
+deleted later. The device that sent the delete judged from its
 own copy of the note, which can lag. History doesn't count as a reference here:
 it is per-device, and counting it would bring back images that were removed on
 purpose. A device on an older version that keeps deleting such an asset gets it

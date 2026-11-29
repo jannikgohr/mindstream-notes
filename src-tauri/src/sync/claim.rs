@@ -312,6 +312,24 @@ pub(super) fn apply_remote_delete(
     if table == "notes" {
         come_back_for(conn, etebase_uid, scope)?;
     }
+    let drawn_by = if table == "assets" {
+        note_still_drawing(conn, etebase_uid, scope)?
+    } else {
+        None
+    };
+    if let Some(note_id) = &drawn_by {
+        // An asset that is uploaded again goes up under a note that still
+        // shows it. The note that created it may be the one just deleted,
+        // which left `owning_note_id` NULL, and a dirty asset without an
+        // owner is never uploaded. Or it is still here and no longer shows
+        // the asset: once it is deleted, other devices skip an asset that
+        // names it.
+        conn.execute(
+            "UPDATE assets SET owning_note_id = ?3
+             WHERE etebase_uid = ?1 AND share_scope_id IS ?2",
+            params![etebase_uid, scope, note_id],
+        )?;
+    }
     let detached = conn.execute(
         &format!(
             "UPDATE {table} SET etebase_uid = NULL, etebase_etag = NULL, released = 1
@@ -322,20 +340,11 @@ pub(super) fn apply_remote_delete(
     if detached > 0 {
         return Ok(());
     }
-    let drawn_by = if table == "assets" {
-        note_still_drawing(conn, etebase_uid, scope)?
-    } else {
-        None
-    };
-    if let Some(note_id) = drawn_by {
-        // The note that created the asset may be the one just deleted, which
-        // left `owning_note_id` NULL, and a dirty asset without an owner is
-        // never uploaded. The note that still shows it takes over.
+    if drawn_by.is_some() {
         conn.execute(
-            "UPDATE assets SET etebase_uid = NULL, etebase_etag = NULL, released = 1, dirty = 1,
-                               owning_note_id = COALESCE(owning_note_id, ?3)
+            "UPDATE assets SET etebase_uid = NULL, etebase_etag = NULL, released = 1, dirty = 1
              WHERE etebase_uid = ?1 AND share_scope_id IS ?2",
-            params![etebase_uid, scope, note_id],
+            params![etebase_uid, scope],
         )?;
         log::warn!(
             "[sync] kept asset item {etebase_uid}: deleted remotely but a note here still shows it; re-uploading"
