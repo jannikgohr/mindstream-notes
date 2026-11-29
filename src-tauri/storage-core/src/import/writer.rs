@@ -151,6 +151,42 @@ pub fn write_folders(
     })
 }
 
+/// Run `insert`, which adds notes and edits only those, with the search
+/// trigger set aside, then index them with their tags in one statement. FTS5
+/// flushes its pending index at every statement savepoint, and a tag added
+/// later reindexes the whole body. The trigger returns in the same transaction.
+fn index_search_after<T>(conn: &Connection, insert: impl FnOnce() -> AppResult<T>) -> AppResult<T> {
+    let trigger: Option<String> = conn
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE type = 'trigger' AND name = 'note_search_insert'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(trigger) = trigger else {
+        return insert();
+    };
+    let last_rowid: i64 =
+        conn.query_row("SELECT COALESCE(MAX(rowid), 0) FROM notes", [], |row| {
+            row.get(0)
+        })?;
+    conn.execute_batch("DROP TRIGGER note_search_insert")?;
+    let inserted = insert().and_then(|value| {
+        // What the insert trigger and then each tag trigger would leave.
+        conn.execute(
+            "INSERT INTO note_search(rowid, title, body, tags)
+             SELECT rowid, title,
+                    CASE WHEN note_kind IN ('pdf', 'ink') THEN COALESCE(pdf_text, '') ELSE body END,
+                    COALESCE((SELECT group_concat(tag, ' ') FROM note_tags WHERE note_id = notes.id), '')
+             FROM notes WHERE rowid > ?1 ORDER BY rowid",
+            [last_rowid],
+        )?;
+        Ok(value)
+    });
+    conn.execute_batch(&trigger)?;
+    inserted
+}
+
 /// Write one batch of notes, their tags, and their attachments.
 pub fn write_batch(
     store: &impl ImportStore,
@@ -164,53 +200,66 @@ pub fn write_batch(
     }
     store.with_conn_mut(|conn| {
         let tx = Batch::begin(conn)?;
-        let now = chrono::Utc::now().to_rfc3339();
-        let mut outcome = BatchOutcome::default();
-
-        for prepared in batch {
-            let note = &prepared.note;
-            let parent = note.folder_id.as_deref().or(destination);
-            let position = positions.take(&tx, parent, "notes")?;
-            let created = note.created.clone().unwrap_or_else(|| now.clone());
-            let modified = note.modified.clone().unwrap_or_else(|| created.clone());
-
-            // yrs_state is left empty exactly as notes::create leaves it: the
-            // editor hydrates a Y.Doc from the body on first open. Seeding one
-            // per note here would cost a CRDT encode for every note in the
-            // vault to produce state the editor may never look at.
-            tx.prepare_cached(
-                "INSERT INTO notes(id, parent_collection_id, title, body, position,
-                                   created, modified, dirty, note_kind, share_scope_id)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8, ?9)",
-            )?
-            .execute(params![
-                note.note_id,
-                parent,
-                note.title,
-                note.body,
-                position,
-                created,
-                modified,
-                NoteKind::Markdown,
-                share_scope_id,
-            ])?;
-
-            for tag in &note.tags {
-                tx.prepare_cached("INSERT OR IGNORE INTO note_tags(note_id, tag) VALUES (?1, ?2)")?
-                    .execute(params![note.note_id, tag])?;
-            }
-
-            if !prepared.attachments.is_empty() {
-                let stored = store_attachments(&tx, note, &prepared.attachments)?;
-                outcome.attachments += stored.written;
-                outcome.attachments_deduplicated += stored.deduplicated;
-            }
-            outcome.notes += 1;
-        }
-
+        let outcome = index_search_after(&tx, || {
+            write_notes(&tx, batch, destination, share_scope_id, positions)
+        })?;
         tx.commit()?;
         Ok(outcome)
     })
+}
+
+fn write_notes(
+    tx: &Connection,
+    batch: Vec<PreparedNote>,
+    destination: Option<&str>,
+    share_scope_id: Option<&str>,
+    positions: &mut PositionCounters,
+) -> AppResult<BatchOutcome> {
+    let now = chrono::Utc::now().to_rfc3339();
+    let mut outcome = BatchOutcome::default();
+
+    for prepared in batch {
+        let note = &prepared.note;
+        let parent = note.folder_id.as_deref().or(destination);
+        let position = positions.take(tx, parent, "notes")?;
+        let created = note.created.clone().unwrap_or_else(|| now.clone());
+        let modified = note.modified.clone().unwrap_or_else(|| created.clone());
+
+        // yrs_state is left empty exactly as notes::create leaves it: the
+        // editor hydrates a Y.Doc from the body on first open. Seeding one
+        // per note here would cost a CRDT encode for every note in the
+        // vault to produce state the editor may never look at.
+        tx.prepare_cached(
+            "INSERT INTO notes(id, parent_collection_id, title, body, position,
+                               created, modified, dirty, note_kind, share_scope_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8, ?9)",
+        )?
+        .execute(params![
+            note.note_id,
+            parent,
+            note.title,
+            note.body,
+            position,
+            created,
+            modified,
+            NoteKind::Markdown,
+            share_scope_id,
+        ])?;
+
+        for tag in &note.tags {
+            tx.prepare_cached("INSERT OR IGNORE INTO note_tags(note_id, tag) VALUES (?1, ?2)")?
+                .execute(params![note.note_id, tag])?;
+        }
+
+        if !prepared.attachments.is_empty() {
+            let stored = store_attachments(tx, note, &prepared.attachments)?;
+            outcome.attachments += stored.written;
+            outcome.attachments_deduplicated += stored.deduplicated;
+        }
+        outcome.notes += 1;
+    }
+
+    Ok(outcome)
 }
 
 struct StoredAttachments {
@@ -314,7 +363,7 @@ pub fn write_placeholders(
     store.with_conn_mut(|conn| {
         let tx = Batch::begin(conn)?;
         let now = chrono::Utc::now().to_rfc3339();
-        {
+        index_search_after(&tx, || {
             let mut stmt = tx.prepare_cached(
                 "INSERT INTO notes(id, parent_collection_id, title, body, position,
                                    created, modified, dirty, note_kind, share_scope_id)
@@ -337,7 +386,8 @@ pub fn write_placeholders(
                     share_scope_id,
                 ])?;
             }
-        }
+            Ok(())
+        })?;
         tx.commit()?;
         Ok(placeholders.len())
     })
