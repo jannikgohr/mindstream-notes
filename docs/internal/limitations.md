@@ -217,6 +217,33 @@ not by combining.
   it by the end of the pull, it was a delete, and the folder goes up again
   with those notes in it (`reupload_unclaimed_folders`).
 
+### A save names the revision it was made from — _by design_
+
+A sync can change a note while an editor has it open. An editor that then
+saves what it loaded would write old content over the other device's edit.
+So `Note.revision` (the row's `change_seq`) goes back with the save as
+`UpdateNote.base_revision`, and `notes::update` acts on a mismatch:
+
+- **A state is merged** with the stored one (`yrs_doc::merge_remote`). The
+  response carries the merged state, and the Markdown editor applies it before
+  it counts its document as made from the new revision.
+- **A body alone is refused** with the reason `stale_note`. The plugin document
+  editor loads the note, puts its unsaved edits back on top
+  (`rebaseText` in `src/lib/notes/remote-change.ts`) and saves again.
+- **Without a revision the save replaces**, as imports and the history restore
+  of other kinds do.
+
+Editors hear of a sync's changes through `onRemoteNoteChange` in the same
+file. A new editor has to subscribe: without it, it shows stale content until
+it is reopened. The Markdown, Kanban and drawing editors send their revision
+and take a merged state back through `takeInSaved`. The ink and PDF editors
+send none: their state saves always merge, in `save_yrs_state`.
+
+`rebaseText` is a three-way merge by lines. Edits to different lines both
+apply. Where both sides changed the same line, both versions are kept, so a
+concurrent edit of one line shows up twice and is never dropped. The same
+happens to a line one side deleted next to a line the other side changed.
+
 ### A note's rendered body can lag its content after concurrent edits — _known limitation_
 
 When two devices edit a Markdown note offline, the merged Yjs state is right but

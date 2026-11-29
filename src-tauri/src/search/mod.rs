@@ -102,6 +102,7 @@ mod tests {
                     tags: Some(vec!["project-x".into()]),
                     yrs_state: None,
                     favourite: None,
+                    base_revision: None,
                 },
             )
         })

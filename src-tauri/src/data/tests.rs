@@ -186,6 +186,7 @@ fn update_note_parent(id: &str, new_parent: Option<String>) -> crate::notes::Upd
         tags: None,
         yrs_state: None,
         favourite: None,
+        base_revision: None,
     }
 }
 

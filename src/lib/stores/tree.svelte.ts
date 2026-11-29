@@ -245,12 +245,20 @@ export async function moveManyTo(
 export async function setNoteBody(
   id: string,
   body: string,
-  recoveryToken?: string
-): Promise<void> {
-  if (recoveryToken) await api.saveNote({ id, body }, recoveryToken);
-  else await api.saveNote({ id, body });
+  recoveryToken?: string,
+  baseRevision?: number
+): Promise<api.Note> {
+  const input = {
+    id,
+    body,
+    ...(baseRevision === undefined ? {} : { base_revision: baseRevision })
+  };
+  const saved = recoveryToken
+    ? await api.saveNote(input, recoveryToken)
+    : await api.saveNote(input);
   markNoteSaved(id);
   if (inFlight) await loadTree();
+  return saved;
 }
 
 /**

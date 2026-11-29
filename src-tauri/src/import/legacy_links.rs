@@ -125,6 +125,7 @@ pub fn convert_legacy_wikilinks(db: &Db) -> AppResult<LegacyLinkReport> {
                     tags: None,
                     yrs_state: None,
                     favourite: None,
+                    base_revision: None,
                 },
             )
         })?;
