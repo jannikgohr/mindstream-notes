@@ -54,7 +54,10 @@ pub enum VaultRequest {
     SearchNotes {
         query: String,
     },
-    ListNoteLinks {},
+    ListNoteLinks {
+        #[serde(default)]
+        around: Option<note_links::Around>,
+    },
     NoteWordCount {
         note_id: String,
     },
@@ -189,7 +192,7 @@ pub fn dispatch(conn: &mut Connection, request: VaultRequest) -> AppResult<Value
         }
         DeleteCollection { id } => result(collections::delete(conn, &id)?),
         SearchNotes { query } => result(search::search(conn, &query)?),
-        ListNoteLinks {} => result(note_links::list(conn)?),
+        ListNoteLinks { around } => result(note_links::read(conn, around)?),
         NoteWordCount { note_id } => result(content_stats::note_word_count_inner(conn, &note_id)?),
         MoveMany {
             items,
@@ -394,9 +397,18 @@ mod tests {
             })
             .collect();
         links.sort();
-        let mut expected = vec![(a.clone(), vec![b.clone()]), (b, vec![])];
+        let mut expected = vec![(a.clone(), vec![b.clone()]), (b.clone(), vec![])];
         expected.sort();
         assert_eq!(links, expected);
+
+        let near = call(
+            &mut conn,
+            "list_note_links",
+            json!({"around":{"of":[],"linkingTo":[b]}}),
+        )
+        .unwrap();
+        assert_eq!(near.as_array().unwrap().len(), 1);
+        assert_eq!(near[0]["id"], a.as_str());
     }
 
     #[test]

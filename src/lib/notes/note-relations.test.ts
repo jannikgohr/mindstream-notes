@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { NoteSummary } from '$lib/api';
+import type { NoteLinksAround, NoteSummary } from '$lib/api';
+import { indexGraph } from '$lib/plugins/schema-graph';
 import {
   clearNoteRelationsCache,
+  loadLinksAround,
   loadNoteLinks,
   loadNoteRelations,
   noteLinkIds
@@ -41,47 +43,102 @@ describe('noteLinkIds', () => {
   });
 });
 
+/** A lister over fixed links, which reads `around` the way storage does. */
+function listerOf(all: Record<string, string[]>) {
+  return vi.fn(async (around?: NoteLinksAround) =>
+    Object.entries(all)
+      .filter(
+        ([id, targets]) =>
+          !around ||
+          around.of.includes(id) ||
+          targets.some((target) => around.linkingTo.includes(target))
+      )
+      .map(([id, targets]) => ({ id, modified: '', targets }))
+  );
+}
+
 describe('loadNoteRelations', () => {
   it('returns outgoing links and backlinks among live notes', async () => {
-    const bodies: Record<string, string> = {
-      a: '[B](mindstream://note/b)',
-      b: '',
-      c: '[A](mindstream://note/a)'
-    };
-    const loader = vi.fn(async (id: string) => ({ body: bodies[id] ?? '' }));
-
-    const pdfTarget = summary('b');
-    pdfTarget.note_kind = 'pdf';
+    const gone = summary('gone');
+    gone.trashed = true;
+    const lister = listerOf({ a: ['b', 'gone'], b: [], c: ['a'] });
 
     await expect(
-      loadNoteRelations('a', [summary('a'), pdfTarget, summary('c')], loader)
+      loadNoteRelations(
+        'a',
+        [summary('a'), summary('b'), summary('c'), gone],
+        lister
+      )
     ).resolves.toEqual({ outgoing: ['b'], backlinks: ['c'] });
+    expect(lister).toHaveBeenCalledWith({ of: ['a'], linkingTo: ['a'] });
+  });
+});
+
+describe('loadLinksAround', () => {
+  // f links to a and is linked from b; c links to a; t is a tag on c and
+  // d; e is two links away through b.
+  const links: Record<string, string[]> = {
+    f: ['a'],
+    a: [],
+    b: ['f'],
+    c: ['a'],
+    d: [],
+    e: ['b'],
+    far: ['e']
+  };
+  const tags: [string, string][] = [
+    ['c', 'tag:t'],
+    ['d', 'tag:t']
+  ];
+  const notes = Object.keys(links).map(summary);
+  const node = (focus: string, depth: number) => ({
+    nodes: [...Object.keys(links), 'tag:t'].map((id) => ({ id })),
+    links: tags,
+    focus,
+    depth,
+    orphans: true
+  });
+  const drawn = (graph: ReturnType<typeof indexGraph>) => ({
+    nodes: graph.nodes.map((n) => n.id).sort(),
+    pairs: [...graph.pairs]
   });
 
-  it('shares body loads between concurrent sidebar sections', async () => {
-    const loader = vi.fn(async () => ({ body: '' }));
-    const notes = [summary('a'), summary('b')];
+  it.each([
+    ['f', 1],
+    ['f', 2],
+    ['tag:t', 1],
+    ['tag:t', 2]
+  ])(
+    'draws around %s at depth %i as the whole vault would',
+    async (focus, depth) => {
+      const lister = listerOf(links);
+      const near = await loadLinksAround(
+        focus,
+        depth,
+        node(focus, depth).nodes.map((n) => n.id),
+        tags,
+        notes,
+        lister
+      );
+      const whole = new Map(Object.entries(links));
+      expect(drawn(indexGraph(node(focus, depth), near))).toEqual(
+        drawn(indexGraph(node(focus, depth), whole))
+      );
+      expect(lister).not.toHaveBeenCalledWith(undefined);
+    }
+  );
 
-    await Promise.all([
-      loadNoteRelations('a', notes, loader),
-      loadNoteRelations('a', notes, loader)
-    ]);
-
-    expect(loader).toHaveBeenCalledTimes(2);
-  });
-
-  it('does not index links from non-Markdown notes', async () => {
-    const kanban = summary('board');
-    kanban.note_kind = 'kanban';
-    const loader = vi.fn(async () => ({
-      body: '[A](mindstream://note/a)'
-    }));
-
-    await expect(
-      loadNoteRelations('board', [kanban, summary('a')], loader)
-    ).resolves.toEqual({ outgoing: [], backlinks: [] });
-    expect(loader).toHaveBeenCalledOnce();
-    expect(loader).toHaveBeenCalledWith('a');
+  it('reads no further than the depth asks', async () => {
+    const lister = listerOf(links);
+    const near = await loadLinksAround(
+      'f',
+      1,
+      Object.keys(links),
+      [],
+      notes,
+      lister
+    );
+    expect([...near.keys()].sort()).toEqual(['a', 'b', 'f']);
   });
 });
 

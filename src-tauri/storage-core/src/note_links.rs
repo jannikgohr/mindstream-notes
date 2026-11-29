@@ -1,7 +1,9 @@
-//! Links between notes, read from every Markdown body in one query, so the
-//! link graph and backlinks don't load each note on its own.
-use rusqlite::Connection;
-use serde::Serialize;
+//! Links between notes, read from Markdown bodies in one query, so the link
+//! graph and backlinks don't load each note on its own.
+use std::collections::HashSet;
+
+use rusqlite::{Connection, ToSql};
+use serde::{Deserialize, Serialize};
 
 use crate::error::AppResult;
 use crate::import::links::percent_decode;
@@ -51,9 +53,142 @@ pub fn list(conn: &Connection) -> AppResult<Vec<NoteLinks>> {
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+/// Which notes' links to read: those `of`, and those linking to one in `linking_to`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Around {
+    pub of: Vec<String>,
+    pub linking_to: Vec<String>,
+}
+
+/// Every Markdown note's links, or with `around` only those it names.
+pub fn read(conn: &Connection, around: Option<Around>) -> AppResult<Vec<NoteLinks>> {
+    match around {
+        Some(around) => self::around(conn, &around.of, &around.linking_to),
+        None => list(conn),
+    }
+}
+
+/// The links of the Markdown notes in `of`, and of every Markdown note that
+/// links to one in `linking_to`, outside the trash.
+pub fn around(
+    conn: &Connection,
+    of: &[String],
+    linking_to: &[String],
+) -> AppResult<Vec<NoteLinks>> {
+    // The trigram index finds the bodies that mention an ID, so this reads a
+    // few bodies instead of every one. An ID's last 12 characters find the
+    // same bodies at a tenth of the cost. An ID it can't find that way
+    // (shorter than a trigram, or escaped in a link) reads every body.
+    let indexed = linking_to.iter().all(|id| {
+        id.len() >= 3
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.~".contains(&b))
+    });
+    let of_json = serde_json::to_string(of).unwrap_or_default();
+    // Indexed IDs are ASCII, so the byte slice is on a character boundary.
+    let mentions = linking_to
+        .iter()
+        .filter(|_| indexed)
+        .map(|id| format!("\"{}\"", &id[id.len().saturating_sub(12)..]))
+        .collect::<Vec<_>>()
+        .join(" OR ");
+    let mut args: Vec<&dyn ToSql> = vec![&of_json];
+    let mentioning = if mentions.is_empty() {
+        ""
+    } else {
+        args.push(&mentions);
+        " UNION SELECT notes.id FROM notes JOIN note_search
+                ON notes.rowid = note_search.rowid WHERE note_search MATCH ?2"
+    };
+    // CROSS JOIN keeps SQLite from scanning the view first.
+    let sql = if indexed {
+        format!(
+            "SELECT a.id, a.modified, a.body
+             FROM (SELECT value AS id FROM json_each(?1){mentioning}) c
+             CROSS JOIN active_notes a ON a.id = c.id
+             WHERE a.note_kind = 'markdown'"
+        )
+    } else {
+        args.clear();
+        "SELECT id, modified, body FROM active_notes WHERE note_kind = 'markdown'".into()
+    };
+    let mut stmt = conn.prepare(&sql)?;
+    let wanted: HashSet<&str> = of.iter().map(String::as_str).collect();
+    let linked: HashSet<&str> = linking_to.iter().map(String::as_str).collect();
+    let mut found = Vec::new();
+    let mut rows = stmt.query(args.as_slice())?;
+    while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
+        let targets = link_targets(&row.get::<_, String>(2)?);
+        if wanted.contains(id.as_str()) || targets.iter().any(|t| linked.contains(t.as_str())) {
+            found.push(NoteLinks {
+                id,
+                modified: row.get(1)?,
+                targets,
+            });
+        }
+    }
+    Ok(found)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rusqlite::params;
+
+    fn note(conn: &Connection, id: &str, body: &str) {
+        conn.execute(
+            "INSERT INTO notes (id, title, body, created, modified) VALUES (?1, ?1, ?2, 'now', 'now')",
+            params![id, body],
+        )
+        .unwrap();
+    }
+
+    fn ids(links: Vec<NoteLinks>) -> Vec<String> {
+        let mut ids: Vec<String> = links.into_iter().map(|l| l.id).collect();
+        ids.sort();
+        ids
+    }
+
+    #[test]
+    fn around_reads_the_given_notes_and_those_linking_to_others() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::migrations::run(&mut conn).unwrap();
+        let link = |id: &str| format!("[x](mindstream://note/{id})");
+        note(&conn, "note_focus", &link("note_out"));
+        note(&conn, "note_out", "");
+        note(&conn, "note_in", &link("note_focus"));
+        // Names the focus without linking to it.
+        note(&conn, "note_mention", "note_focus");
+        note(&conn, "note_far", &link("note_in"));
+        note(&conn, "b", &link("a"));
+        note(&conn, "note_board", &link("note_focus"));
+        conn.execute(
+            "UPDATE notes SET note_kind = 'kanban' WHERE id = 'note_board'",
+            [],
+        )
+        .unwrap();
+        note(&conn, "a", "");
+        let both = [String::from("note_focus")];
+
+        assert_eq!(
+            ids(around(&conn, &both, &both).unwrap()),
+            ["note_focus", "note_in"]
+        );
+        assert_eq!(
+            ids(around(&conn, &["note_out".into(), "note_in".into()], &[]).unwrap()),
+            ["note_in", "note_out"]
+        );
+        // Too short for the trigram index, or never in a link unescaped.
+        assert_eq!(ids(around(&conn, &[], &["a".into()]).unwrap()), ["b"]);
+        assert!(around(&conn, &[], &["note-üüüüüüüüx".into()])
+            .unwrap()
+            .is_empty());
+        let found = around(&conn, &[], &["note_in".into()]).unwrap();
+        assert_eq!(found[0].targets, ["note_in"]);
+    }
 
     #[test]
     fn reads_note_links_once_each_and_skips_other_links() {
