@@ -132,9 +132,10 @@ pub(in crate::sync) fn apply_note_payload(
         // keep one shape whatever the number says (a body-only save stamps 1,
         // a push 2), so for them only a newer app's schema stops a merge.
         let mergeable = existing.as_ref().is_some_and(|local| {
-            local.schema == incoming_schema
+            (local.schema == incoming_schema
                 || (!is_markdown(local)
-                    && local.schema.max(incoming_schema) <= PAYLOAD_SCHEMA as i64)
+                    && local.schema.max(incoming_schema) <= PAYLOAD_SCHEMA as i64))
+                && !(preserve_dirty_local_edits && both_edited_plugin_document(local, payload))
         });
         // Unpushed edits that cannot be merged with the pulled state go into
         // a copy next to the note, which takes the remote version, instead of
@@ -479,6 +480,17 @@ fn keep_conflict_copy(
     }
     crate::assets::register_body_refs(tx, &id, &local.body)?;
     Ok(())
+}
+
+/// A plugin document is edited as its body, and its state only mirrors the
+/// body. A merge of two sides that both changed would show one body and hide
+/// the other side's text in the state, so they cannot be merged.
+fn both_edited_plugin_document(local: &LocalNoteState, payload: &NotePayload) -> bool {
+    crate::notes::is_valid_plugin_note_kind(&local.note_kind)
+        && local.dirty != 0
+        && local.body != payload.body
+        && !yrs_doc::contains_state(&payload.yrs_state, &local.yrs_state)
+        && !yrs_doc::contains_state(&local.yrs_state, &payload.yrs_state)
 }
 
 fn is_markdown(local: &LocalNoteState) -> bool {

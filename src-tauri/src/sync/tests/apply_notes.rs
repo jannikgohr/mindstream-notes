@@ -683,3 +683,37 @@ fn apply_note_copy_of_a_body_only_edit_opens_with_that_edit() {
     assert_eq!(editor_opens(&db, copy), "Draft, linked");
     assert_eq!(editor_opens(&db, "note_x"), "Draft\nFrom the phone");
 }
+
+#[test]
+fn apply_note_copies_a_plugin_document_both_devices_edited() {
+    let desktop = open_memory_for_tests();
+    let id = create_note_of_kind(&desktop, "plugin.acme.board.doc");
+    save_body(&desktop, &id, "base");
+    let base = push_overtaken_by_an_edit(&desktop, &id);
+    desktop
+        .with_conn(|c| {
+            c.execute(
+                "UPDATE notes SET dirty = 0, payload_schema = 2 WHERE id = ?1",
+                params![id],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let phone = open_memory_for_tests();
+    apply_note_payload(&phone, &base, "uid_x", "etag_1", None, true).unwrap();
+    save_body(&phone, &id, "base\nfrom phone");
+    let from_phone = push_overtaken_by_an_edit(&phone, &id);
+    save_body(&desktop, &id, "base\nfrom desktop");
+
+    apply_note_payload(&desktop, &from_phone, "uid_x", "etag_2", None, true).unwrap();
+
+    // The editor shows only the body, so a merged state would hide one side.
+    let ids = note_ids(&desktop);
+    let mut bodies: Vec<String> = ids
+        .iter()
+        .map(|id| schema_body_state(&desktop, id).1)
+        .collect();
+    bodies.sort();
+    assert_eq!(bodies, ["base\nfrom desktop", "base\nfrom phone"]);
+    assert_eq!(schema_body_state(&desktop, &id).1, "base\nfrom phone");
+}
