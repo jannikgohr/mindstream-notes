@@ -1053,6 +1053,37 @@ const MIGRATIONS: &[Migration] = &[
             );
         "#,
     },
+    Migration {
+        to: 39,
+        // Plugin background jobs and this device's active handwriting
+        // recognizer. Neither syncs. One job per dedupe key may wait; a
+        // running or failed job with the same key is a separate row.
+        // `not_before` is when a retried job may run again, in ms.
+        sql: r#"
+            CREATE TABLE plugin_jobs (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                plugin_id    TEXT NOT NULL,
+                dedupe_key   TEXT NOT NULL,
+                payload      TEXT NOT NULL,
+                prepare      TEXT NOT NULL,
+                continuation TEXT NOT NULL,
+                note_id      TEXT,
+                page_id      TEXT,
+                state        TEXT NOT NULL CHECK (state IN ('queued', 'running', 'failed')),
+                attempts     INTEGER NOT NULL DEFAULT 0,
+                not_before   INTEGER NOT NULL DEFAULT 0,
+                error        TEXT,
+                updated_at   INTEGER NOT NULL
+            );
+            CREATE UNIQUE INDEX idx_plugin_jobs_waiting
+                ON plugin_jobs(plugin_id, dedupe_key) WHERE state = 'queued';
+            CREATE INDEX idx_plugin_jobs_plugin ON plugin_jobs(plugin_id, state, not_before);
+            CREATE TABLE ink_recognizer (
+                id        INTEGER PRIMARY KEY CHECK (id = 1),
+                plugin_id TEXT NOT NULL
+            );
+        "#,
+    },
 ];
 
 pub fn run(conn: &mut Connection) -> AppResult<()> {
