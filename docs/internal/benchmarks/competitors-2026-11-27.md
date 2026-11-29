@@ -77,7 +77,12 @@ Mindstream's search includes its 100 ms debounce.
 - **Zoom:** not profiled yet. Long tasks took 1.9–3.5 s of each zoom
   sample, settled or not. A sample is two seconds long but ends on the next
   frame, which a stall delays.
-- **Import:** not profiled yet.
+- **Import:** most of the 143 s was the search index. Its triggers made
+  FTS5 write a tiny segment for every note and every tag, and each tag
+  reindexed its note's whole body. A quarter was the storage worker reading
+  the picked files, about a millisecond per read with two reads per note. Both are fixed: on 2026-11-29 the same import took 70–81 s
+  against 183 s for this code on a busier VM. What remains is in
+  [Importer performance](../import-performance.md#where-the-time-goes).
 
 ## Caveats
 
