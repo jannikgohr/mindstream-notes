@@ -387,17 +387,7 @@ pub(crate) fn release_owned_scope(db: &Db, scope: &str) -> AppResult<()> {
                 params![scope],
             )?;
         }
-        tx.execute(
-            "DELETE FROM tombstones WHERE share_scope_id = ?1",
-            params![scope],
-        )?;
-        tx.execute(
-            "DELETE FROM sync_state WHERE kind IN (?1, ?2)",
-            params![
-                scope_stoken_key(scope),
-                crate::sync::held_key(&scope_stoken_key(scope)),
-            ],
-        )?;
+        forget_deleted_scope(&tx, scope)?;
         tx.commit()?;
         Ok(())
     })
@@ -489,8 +479,12 @@ async fn stop_sharing_synced(app: AppHandle, collection_id: String) -> CommandRe
         // it is retried, and is not allowed to undo the local step.
         if let Some(uid) = scope.as_deref().or(share_id.as_deref()) {
             match open_space(&cm, uid) {
-                Ok(Some(collection)) => delete_best_effort(&cm, collection),
-                Ok(None) => {}
+                Ok(Some(collection)) => {
+                    if delete_best_effort(&cm, collection) {
+                        db.with_conn(|conn| forget_deleted_scope(conn, uid))?;
+                    }
+                }
+                Ok(None) => db.with_conn(|conn| forget_deleted_scope(conn, uid))?,
                 Err(e) => log::warn!("[sharing] fetch {uid} to stop sharing: {e}"),
             }
         }
@@ -502,13 +496,36 @@ async fn stop_sharing_synced(app: AppHandle, collection_id: String) -> CommandRe
     .map_err(Into::into)
 }
 
-/// Delete a shared collection. Failing is logged and no more.
-fn delete_best_effort(cm: &CollectionManager, mut collection: Collection) {
+/// Delete a shared collection. Failing is logged and no more. Returns
+/// whether it is gone.
+fn delete_best_effort(cm: &CollectionManager, mut collection: Collection) -> bool {
     if let Err(e) = collection.delete() {
         log::warn!("[sharing] mark {} deleted: {e}", collection.uid());
-        return;
+        return false;
     }
-    if let Err(e) = cm.upload(&collection, None) {
-        log::warn!("[sharing] upload delete of {}: {e}", collection.uid());
+    match cm.upload(&collection, None) {
+        Ok(()) => true,
+        Err(e) => {
+            log::warn!("[sharing] upload delete of {}: {e}", collection.uid());
+            false
+        }
     }
+}
+
+/// The deletes queued for a shared collection that is gone, and its
+/// cursors. Its items went with it. Left queued, they name a space with
+/// work to send on every sync, which then never finds it.
+pub(super) fn forget_deleted_scope(conn: &Connection, scope: &str) -> AppResult<()> {
+    conn.execute(
+        "DELETE FROM tombstones WHERE share_scope_id = ?1",
+        params![scope],
+    )?;
+    conn.execute(
+        "DELETE FROM sync_state WHERE kind IN (?1, ?2)",
+        params![
+            scope_stoken_key(scope),
+            crate::sync::held_key(&scope_stoken_key(scope)),
+        ],
+    )?;
+    Ok(())
 }
