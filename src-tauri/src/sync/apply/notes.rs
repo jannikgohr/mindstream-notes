@@ -61,6 +61,9 @@ pub(in crate::sync) fn apply_note(
         .map_err(|e| AppError::InvalidArg(format!("note content: {e}")))?;
     let payload: NotePayload = rmp_serde::from_slice(&raw)
         .map_err(|e| AppError::InvalidArg(format!("note msgpack: {e}")))?;
+    if absorb_retired_note(db, &payload, item.uid(), scope)? {
+        return Ok(Pulled::Done(None));
+    }
     if !db.with_conn(|c| may_claim(c, "notes", &payload.id, scope))? {
         return Ok(Pulled::Refused);
     }
@@ -103,6 +106,30 @@ struct Home<'a> {
     uid: Option<&'a str>,
     etag: Option<&'a str>,
     scope: Option<&'a str>,
+}
+
+/// A pulled revision of an item this device has queued for deletion because
+/// it moved the note away. The item is retired: the row must not go back
+/// under it, or the queued delete would take the row's item from under it
+/// and the next push would go into a deleted item. That happened to a note
+/// moved out of a space and back in before a sync. Its content is still
+/// taken, as the delete step would take it. Returns whether it was.
+pub(in crate::sync) fn absorb_retired_note(
+    db: &Db,
+    payload: &NotePayload,
+    uid: &str,
+    scope: Option<&str>,
+) -> AppResult<bool> {
+    let retired: bool = db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM tombstones
+              WHERE kind = 'note' AND etebase_uid = ?1 AND share_scope_id IS ?2
+                AND row_id = ?3)",
+            params![uid, scope, payload.id],
+            |r| r.get(0),
+        )?)
+    })?;
+    Ok(retired && absorb_unseen_note(db, payload, uid)?)
 }
 
 /// Take the content of a revision this device never pulled into a note it

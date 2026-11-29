@@ -969,3 +969,48 @@ fn a_queued_delete_names_the_row_its_item_belonged_to() {
     })
     .unwrap();
 }
+
+#[test]
+fn a_note_moved_out_and_back_does_not_go_back_under_its_retired_item() {
+    let db = open_memory_for_tests();
+    let base = yrs_doc::editor_state_for_tests("Draft");
+    insert_shared_folder(&db);
+    insert_synced_note(&db, &base);
+    let mine = yrs_doc::append_editor_block_for_tests(&base, 9, "My line", None);
+    db.with_conn(|c| {
+        // In the shared folder, synced; then out to the vault and back in,
+        // edited on the way, all before a sync.
+        c.execute(
+            "UPDATE notes SET parent_collection_id = 'shared', share_scope_id = 'scope_1'
+              WHERE id = 'note_x'",
+            [],
+        )?;
+        mindstream_storage_core::sharing::rehome_note_subtree(c, "note_x", None)?;
+        mindstream_storage_core::sharing::rehome_note_subtree(c, "note_x", Some("scope_1"))?;
+        c.execute(
+            "UPDATE notes SET yrs_state = ?1 WHERE id = 'note_x'",
+            params![mine],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    // The pull brings the old item with another device's edit.
+    let mut theirs = remote_note("note_x", Some("shared"), None);
+    theirs.yrs_state = yrs_doc::append_editor_block_for_tests(&base, 7, "Their line", None);
+
+    assert!(absorb_retired_note(&db, &theirs, "uid_x", Some("scope_1")).unwrap());
+
+    let (_, scope, uid, dirty) = home_of(&db, "note_x");
+    assert_eq!(
+        (scope.as_deref(), uid, dirty),
+        (Some("scope_1"), None, 1),
+        "it goes up as a new item, not into the one being deleted"
+    );
+    let live = yrs_doc::live_strings(&schema_body_state(&db, "note_x").2);
+    assert!(
+        live.contains("Their line") && live.contains("My line"),
+        "{live}"
+    );
+    // An item nobody queued for deletion is applied the usual way.
+    assert!(!absorb_retired_note(&db, &theirs, "uid_other", Some("scope_1")).unwrap());
+}
