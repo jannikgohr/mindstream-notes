@@ -128,25 +128,45 @@ pub(in crate::sync) fn apply_note_payload(
 
         let incoming_schema = payload.schema as i64;
         let remote_authoritative = !preserve_dirty_local_edits;
+        // The schema names the shape of a Markdown note's state. Other kinds
+        // keep one shape whatever the number says (a body-only save stamps 1,
+        // a push 2), so for them only a newer app's schema stops a merge.
+        let mergeable = existing.as_ref().is_some_and(|local| {
+            local.schema == incoming_schema
+                || (!is_markdown(local)
+                    && local.schema.max(incoming_schema) <= PAYLOAD_SCHEMA as i64)
+        });
+        // Unpushed edits that cannot be merged with the pulled state go into
+        // a copy next to the note, which takes the remote version, instead of
+        // being dropped.
+        let conflict_copy = existing.as_ref().filter(|local| {
+            preserve_dirty_local_edits
+                && local.dirty != 0
+                && !mergeable
+                && if is_markdown(local) {
+                    !local.body.trim().is_empty() && local.body != payload.body
+                } else {
+                    !yrs_doc::contains_state(&payload.yrs_state, &local.yrs_state)
+                }
+        });
+        if let Some(local) = conflict_copy {
+            keep_conflict_copy(&tx, local, &local_tags, scope)?;
+        }
         let (merged_state, dirty_after) = match &existing {
             // View-only/read-only shares must discard any local state. Those
             // local edits should be impossible in the UI; if they appear, the
             // server copy is the only source we are allowed to keep.
             Some(_) if remote_authoritative => (payload.yrs_state.clone(), 0),
-            // Same-schema CRDT merge: this is the common case once both
-            // devices are on the same payload version.
-            Some(local) if !local.yrs_state.is_empty() && local.schema == incoming_schema => {
+            // CRDT merge: the common case.
+            Some(local) if !local.yrs_state.is_empty() && mergeable => {
                 let merged = yrs_doc::merge_remote(&local.yrs_state, &payload.yrs_state);
                 // If we had unpushed local edits, the merge contains both sides —
                 // keep dirty=1 so the next push uploads the merged state and lets
                 // the *server* converge with anyone else's offline edits.
                 (merged, local.dirty)
             }
-            // Either no local state, or the schema changed under us
-            // (legacy v1 row got a v2 push from another device, or vice
-            // versa). Take the remote bytes wholesale — yrs can't merge
-            // across formats. Local body becomes whatever the new schema
-            // dictates below.
+            // No local state, or one `mergeable` rules out. Take the remote
+            // bytes wholesale; unpushed edits went into the conflict copy.
             _ => (payload.yrs_state.clone(), 0),
         };
 
@@ -164,10 +184,10 @@ pub(in crate::sync) fn apply_note_payload(
         // dirty row is not proof of that: a server switch dirties every row
         // (`auth::reset_sync_cursors`), and a row dirtied by a rename or a
         // save that changed nothing has no content of its own either. Across
-        // schemas, or without a local state, there is nothing to compare, so
-        // the local side is assumed to carry edits, as it always was.
+        // unmergeable states, or without a local state, there is nothing to
+        // compare, so the local side is assumed to carry edits.
         let local_adds_content = match &existing {
-            Some(local) if !local.yrs_state.is_empty() && local.schema == incoming_schema => {
+            Some(local) if !local.yrs_state.is_empty() && mergeable => {
                 !yrs_doc::contains_state(&payload.yrs_state, &local.yrs_state)
             }
             _ => true,
@@ -181,7 +201,7 @@ pub(in crate::sync) fn apply_note_payload(
         // tell them apart: a rename or a move also moves `modified`.
         let local_renders_more = existing.as_ref().is_some_and(|local| {
             !local_adds_content
-                && local.schema == incoming_schema
+                && mergeable
                 && local.body != payload.body
                 && yrs_doc::contains_state(&local.yrs_state, &payload.yrs_state)
                 && {
@@ -205,8 +225,9 @@ pub(in crate::sync) fn apply_note_payload(
         // the merged state, and the local one is kept until an editor saves
         // the note again. That save leaves the states equal, and
         // `local_renders_more` keeps it through the next pull.
+        // A local body cannot stand next to a state it was not merged with.
         let body = if payload.schema >= 2 {
-            if keep_local_meta && (local_adds_content || local_renders_more) {
+            if keep_local_meta && mergeable && (local_adds_content || local_renders_more) {
                 existing
                     .as_ref()
                     .map(|local| local.body.clone())
@@ -408,6 +429,60 @@ pub(in crate::sync) fn apply_note_payload(
         tx.commit()?;
         Ok(Some(payload.id.clone()))
     })
+}
+
+/// Keep a local version of a note that cannot be merged with the pulled
+/// one as a note of its own, next to it and marked as a conflict.
+fn keep_conflict_copy(
+    tx: &Connection,
+    local: &LocalNoteState,
+    tags: &[String],
+    scope: Option<&str>,
+) -> AppResult<()> {
+    let id = format!("note_{}", uuid::Uuid::new_v4());
+    let now = Utc::now();
+    let title = format!(
+        "{} (conflict, {}, {})",
+        local.title,
+        auth::device_name(),
+        now.format("%Y-%m-%d")
+    );
+    let now = now.to_rfc3339();
+    // A body-only save keeps the editor's old fragment next to its text (see
+    // `yrs_doc::apply_local_edit`), and the copy's first push receipt marks it
+    // schema 2, so the editor would open that fragment. Without a state it
+    // seeds from the body, which holds the edit.
+    let state = (!is_markdown(local) || local.schema >= 2).then_some(&local.yrs_state);
+    tx.execute(
+        "INSERT INTO notes (id, parent_collection_id, title, body, position, created,
+                            modified, trashed_at, yrs_state, dirty, payload_schema,
+                            favourite, note_kind, share_scope_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, 1, ?9, ?10, ?11, ?12)",
+        params![
+            id,
+            local.parent_collection_id,
+            title,
+            local.body,
+            local.position,
+            now,
+            local.trashed_at,
+            state,
+            local.schema,
+            local.favourite,
+            local.note_kind,
+            scope,
+        ],
+    )?;
+    let mut stmt = tx.prepare("INSERT INTO note_tags(note_id, tag) VALUES (?1, ?2)")?;
+    for tag in tags {
+        stmt.execute(params![id, tag])?;
+    }
+    crate::assets::register_body_refs(tx, &id, &local.body)?;
+    Ok(())
+}
+
+fn is_markdown(local: &LocalNoteState) -> bool {
+    local.note_kind == crate::notes::NoteKind::Markdown.as_str()
 }
 
 /// How many of the state's live strings (one per line, see
