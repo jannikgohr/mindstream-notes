@@ -57,6 +57,19 @@ keep their changes. A note's title, its folder and whether it is in the trash
 don't merge. If two devices rename or move the same note while offline, the
 change that syncs last wins.
 
+### Some edits are kept in a conflict copy — _by design_
+
+Most edits merge. These can't:
+
+- **Convert legacy links** changed a Markdown note on this device while
+  another device edited it.
+- Two devices changed the same document from a plugin, such as a Typst
+  document, before either synced.
+
+The note then takes the other device's version. This device's edits go into a
+new note next to it, with "(conflict, …)", this device's name and the date
+after its title. Compare the two and delete the one you don't need.
+
 ### Notes added by setup can't be shared — _by design_
 
 Setup can add a few welcome notes. They can't go into a shared folder: moving

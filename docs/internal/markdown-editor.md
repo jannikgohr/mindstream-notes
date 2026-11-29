@@ -18,7 +18,9 @@ Each Markdown note is stored twice in its `notes` row:
 
 `payload_schema` says which shape `yrs_state` has. Schema 2 is the editor's
 fragment. Schema 1 is the older plain `body` Y.Text, which Rust can turn into
-Markdown itself (`yrs_doc::to_markdown`).
+Markdown itself (`yrs_doc::to_markdown`). Only Markdown notes follow these
+numbers; see
+[limitations](limitations.md#edits-that-cant-merge-go-into-a-conflict-copy--by-design).
 
 **Only a live Milkdown instance can turn a schema 2 document into Markdown.**
 Rust has no renderer for the fragment. The editor does it with Milkdown's
