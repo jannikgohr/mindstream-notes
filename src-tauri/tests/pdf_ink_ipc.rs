@@ -332,20 +332,20 @@ fn search_command_finds_indexed_text_and_answers_a_blank_query_with_nothing() {
         InvokeBody::Json(json!({"noteId": note.summary.id, "text": "searchable kiwi"})),
     )
     .unwrap();
+    // The mock webview drops what the channel sends; the count says how many
+    // hits it was sent.
     let search = |query: &str| {
         call(
             &view,
             "search_notes",
-            InvokeBody::Json(json!({ "query": query })),
+            InvokeBody::Json(json!({ "query": query, "onHits": "__CHANNEL__:2" })),
         )
         .unwrap()
-        .deserialize::<Vec<Value>>()
+        .deserialize::<usize>()
         .unwrap()
     };
-    assert!(search("  ").is_empty());
-    let hits = search("kiwi");
-    assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0]["note"]["id"], json!(note.summary.id));
+    assert_eq!(search("  "), 0);
+    assert_eq!(search("kiwi"), 1);
 }
 
 #[test]

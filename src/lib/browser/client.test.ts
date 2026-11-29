@@ -205,6 +205,24 @@ describe('worker transport', () => {
     client.dispose();
   });
 
+  it('hands partial results to their own request and keeps it pending', async () => {
+    const { client, worker } = setup();
+    const first = vi.fn();
+    const second = vi.fn();
+    const search = client.request('search', { query: 'a' }, undefined, first);
+    const other = client.request('search', { query: 'b' }, undefined, second);
+    worker.reply({ id: 2, partial: ['b1'] });
+    worker.reply({ id: 1, partial: ['a1'] });
+    worker.reply({ id: 1, partial: ['a2'] });
+    worker.reply({ id: 1, ok: true, result: undefined });
+    await expect(search).resolves.toBeUndefined();
+    expect(first.mock.calls).toEqual([[['a1']], [['a2']]]);
+    expect(second.mock.calls).toEqual([[['b1']]]);
+    worker.reply({ id: 2, ok: true, result: undefined });
+    await expect(other).resolves.toBeUndefined();
+    client.dispose();
+  });
+
   it('ignores import progress with no one listening', async () => {
     const { client, worker } = setup();
     const request = client.request('read', undefined);

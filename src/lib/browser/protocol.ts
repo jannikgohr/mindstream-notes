@@ -47,6 +47,8 @@ export interface StorageMethods {
     result: unknown;
   };
   receipt: { args: { id: string }; result: string | null };
+  /** Hits arrive in `partial` messages, best first, before the result. */
+  search: { args: { query: string }; result: void };
   backup: { args: undefined; result: BrowserBackup };
   importBegin: { args: { archive: Blob }; result: unknown };
   importMerge: { args: { token: string }; result: unknown };
@@ -75,6 +77,7 @@ export const STORAGE_METHOD_SCOPE = {
   resetTestVault: 'vault',
   invoke: 'vault',
   receipt: 'vault',
+  search: 'vault',
   backup: 'vault',
   importBegin: 'vault',
   importMerge: 'vault',
@@ -120,6 +123,7 @@ export interface StorageError {
 export type StorageResponse =
   | { id: number; ok: true; result: unknown }
   | { id: number; ok: false; error: StorageError }
+  | { id: number; partial: unknown }
   | { id?: undefined; progress: ImportProgressMessage };
 
 const errorCodes = new Set<StorageErrorCode>(ERROR_CODES);
@@ -201,6 +205,14 @@ export function parseRequest(value: unknown): StorageRequest {
       typeof request.args.id !== 'string'
     )
       throw new Error('receipt requires a note id');
+  } else if (request.method === 'search') {
+    if (
+      !request.args ||
+      typeof request.args !== 'object' ||
+      !('query' in request.args) ||
+      typeof request.args.query !== 'string'
+    )
+      throw new Error('search requires a query');
   } else if (
     request.method === 'notesDetect' ||
     request.method === 'notesImport'

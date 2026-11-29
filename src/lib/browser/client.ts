@@ -12,6 +12,7 @@ type Pending = {
   method: StorageMethod;
   resolve: (result: unknown) => void;
   reject: (error: StorageError) => void;
+  onPartial?: (partial: unknown) => void;
   timer: ReturnType<typeof setTimeout>;
 };
 
@@ -47,6 +48,10 @@ export class BrowserStorageClient {
       }
       const pending = this.pending.get(response.id);
       if (!pending) return;
+      if ('partial' in response) {
+        pending.onPartial?.(response.partial);
+        return;
+      }
       this.pending.delete(response.id);
       clearTimeout(pending.timer);
       if (response.ok === true) pending.resolve(response.result);
@@ -73,7 +78,8 @@ export class BrowserStorageClient {
   async request<K extends StorageMethod>(
     method: K,
     args: StorageMethods[K]['args'],
-    timeoutMs = this.timeoutMs
+    timeoutMs = this.timeoutMs,
+    onPartial?: (partial: unknown) => void
   ): Promise<StorageMethods[K]['result']> {
     if (this.closed)
       throw { code: 'closed', message: 'Storage worker is closed' };
@@ -94,7 +100,7 @@ export class BrowserStorageClient {
             }),
           behind + timeoutMs
         );
-        this.pending.set(id, { method, resolve, reject, timer });
+        this.pending.set(id, { method, resolve, reject, onPartial, timer });
         try {
           this.worker.postMessage({ id, method, args });
         } catch (error) {

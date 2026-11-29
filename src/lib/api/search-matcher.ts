@@ -8,10 +8,12 @@
  *   2. Frontend helpers like `splitByRanges()` for rendering highlight
  *      spans on the dialog list.
  *
- * The Rust side (src-tauri/src/search/mod.rs) is the source of truth.
- * Keep this file's behaviour aligned: AND semantics on whitespace-split
- * terms, case-insensitive match, +10/title-hit +1/body-hit scoring,
- * 200-char snippet of the reading text around the first body match.
+ * The Rust side (src-tauri/storage-core/src/search.rs) is the source of
+ * truth. Keep this file's behaviour aligned: AND semantics on
+ * whitespace-split terms, case-insensitive match, 200-char snippet of the
+ * reading text around the first body match. Ranking differs: Rust ranks
+ * with the FTS5 index's bm25, which this port has no index for, so it
+ * scores +10 per title hit and +1 per body hit.
  */
 
 import type { MatchRange, SearchHit } from './search';
@@ -263,7 +265,7 @@ export function splitByRanges(
 
 /**
  * Drive a full mock search end-to-end so the in-memory store can reuse
- * the same scoring and snippet logic as the Rust side.
+ * the same matching and snippet logic as the Rust side.
  */
 export function mockSearchNotes(
   notes: MatchableNote[],

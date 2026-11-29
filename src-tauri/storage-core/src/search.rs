@@ -2,9 +2,15 @@
 //!
 //! The query is space-tokenised; every token must appear (case-insensitively)
 //! somewhere in title + body + tags for a note to be a hit (AND semantics —
-//! matches Joplin's basic search). Scoring is `+10 per title hit` and
-//! `+1 per body hit` so title matches surface above body-only ones; results
-//! are then ordered by score desc, modified desc.
+//! matches Joplin's basic search).
+//!
+//! FTS5 ranks the hits from its trigram index with bm25, title weighted ten
+//! times the body, so no note body is read to rank them. Bodies are read one
+//! hit at a time, in rank order, to check the terms and cut the snippet, and
+//! hits go to the caller in batches as they are built. A trigram index can't
+//! look up a term shorter than three characters, so a query made only of
+//! those reads the notes' titles instead: those with the most terms in the
+//! title first, then the most recently modified.
 //!
 //! The hit returned to the frontend carries a short body snippet around the
 //! first body match (or the leading body chars for title-only hits), cut
@@ -17,12 +23,12 @@
 use std::sync::OnceLock;
 
 use regex::{Captures, Regex};
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::content_stats::{cached_regex, replace_all_owned};
 use crate::error::AppResult;
-use crate::notes::{NoteKind, NoteSummary};
+use crate::notes::{row_to_summary, NoteSummary};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MatchRange {
@@ -44,146 +50,181 @@ pub struct SearchHit {
 
 const SNIPPET_PRE_CHARS: usize = 40;
 const SNIPPET_LEN_CHARS: usize = 200;
+pub const MAX_HITS: usize = 200;
+/// Enough hits to fill the search dialog, so its first batch paints at once.
+const FIRST_BATCH: usize = 20;
+const BATCH: usize = 60;
 
 /// Search the (non-trashed) notes for `query`. An empty or whitespace-only
 /// query returns an empty result set — the UI shows a hint instead of
 /// dumping every note.
 pub fn search(conn: &Connection, query: &str) -> AppResult<Vec<SearchHit>> {
-    let terms: Vec<Vec<char>> = query
-        .split_whitespace()
-        .map(|t| t.to_lowercase().chars().collect())
-        .filter(|t: &Vec<char>| !t.is_empty())
-        .collect();
-    if terms.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let pool = load_candidates(conn, query)?;
-    Ok(rank_candidates(pool, &terms))
+    let mut hits = Vec::new();
+    search_in_batches(conn, query, &|| false, &mut |batch| hits.extend(batch))?;
+    Ok(hits)
 }
 
-pub type Candidate = (NoteSummary, String);
+/// [`search`], handing the hits to `on_batch` best first, a few at a time.
+/// `stop` is checked before each note is read; once it returns true the
+/// search ends without another batch.
+pub fn search_in_batches(
+    conn: &Connection,
+    query: &str,
+    stop: &dyn Fn() -> bool,
+    on_batch: &mut dyn FnMut(Vec<SearchHit>),
+) -> AppResult<()> {
+    let terms: Vec<String> = query.split_whitespace().map(fold_case).collect();
+    if terms.is_empty() {
+        return Ok(());
+    }
+    let term_chars: Vec<Vec<char>> = terms.iter().map(|t| t.chars().collect()).collect();
+    if stop() {
+        return Ok(());
+    }
 
-pub fn load_candidates(conn: &Connection, query: &str) -> AppResult<Vec<Candidate>> {
-    // Trigrams retain substring matching. Short queries fall back to the
-    // active-note scan because FTS5 cannot index fewer than three characters.
+    let mut text = conn.prepare_cached(NOTE_TEXT)?;
+    let mut load = conn.prepare_cached(LOAD_NOTE)?;
+    let mut batch = Vec::new();
+    let mut found = 0;
+    for rowid in ranked_rowids(conn, query, &terms)? {
+        if stop() {
+            return Ok(());
+        }
+        let Some((title, body, tags)) = text
+            .query_row([rowid], |row| {
+                let tags = serde_json::from_str::<Vec<String>>(&row.get::<_, String>(2)?).map_err(
+                    |err| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            2,
+                            rusqlite::types::Type::Text,
+                            Box::new(err),
+                        )
+                    },
+                )?;
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, tags))
+            })
+            .optional()?
+        else {
+            continue;
+        };
+        if !all_present(&terms, &[&title, &body, &tags.join(" ")]) {
+            continue;
+        }
+        let Some(mut note) = load.query_row([rowid], row_to_summary).optional()? else {
+            continue;
+        };
+        note.tags = tags;
+        let (snippet, snippet_matches) = build_snippet(&snippet_text(&body), &term_chars);
+        let hit = SearchHit {
+            title_matches: find_matches(&note.title, &term_chars),
+            note,
+            snippet,
+            snippet_matches,
+        };
+        batch.push(hit);
+        found += 1;
+        if found == MAX_HITS {
+            break;
+        }
+        let size = if found <= FIRST_BATCH {
+            FIRST_BATCH
+        } else {
+            BATCH
+        };
+        if batch.len() == size {
+            on_batch(std::mem::take(&mut batch));
+        }
+    }
+    if !batch.is_empty() {
+        on_batch(batch);
+    }
+    Ok(())
+}
+
+/// Notes that may match, best first. Every term still has to be checked
+/// against the note: FTS5 folds case its own way, and a short term isn't in
+/// its query at all. Notes in a trashed folder are left to [`LOAD_NOTE`],
+/// which only runs for the notes read: the `active_notes` view runs its
+/// recursive query once for each row it checks.
+fn ranked_rowids(conn: &Connection, query: &str, terms: &[String]) -> AppResult<Vec<i64>> {
     let indexed_terms: Vec<String> = query
         .split_whitespace()
         .filter(|term| term.chars().count() >= 3)
         .map(|term| format!("\"{}\"", term.replace('"', "\"\"")))
         .collect();
-    let fts_query = indexed_terms.join(" AND ");
-    let filter = if fts_query.is_empty() {
-        ""
-    } else {
-        " AND n.id IN (SELECT notes.id FROM notes JOIN note_search ON notes.rowid = note_search.rowid WHERE note_search MATCH ?1)"
-    };
-    let sql = format!(
-        "SELECT n.id, parent_collection_id, title, position, created, modified,
-                trashed_at, favourite, etebase_uid, note_kind, body, pdf_text,
-                (SELECT json_group_array(tag) FROM (SELECT tag FROM note_tags WHERE note_id = n.id ORDER BY tag)) AS tags
-         FROM active_notes n WHERE 1=1{filter}"
-    );
-    let mut stmt = conn.prepare(&sql)?;
-    let values: Vec<&dyn rusqlite::ToSql> = if fts_query.is_empty() {
-        vec![]
-    } else {
-        vec![&fts_query]
-    };
-    let rows = stmt.query_map(values.as_slice(), |row| {
-        let trashed_at: Option<String> = row.get("trashed_at")?;
-        let favourite: i64 = row.get("favourite")?;
-        let etebase_uid: Option<String> = row.get("etebase_uid")?;
-        let note_kind: NoteKind = row.get("note_kind")?;
-        // For PDF notes the `body` column is only a JSON asset pointer; the
-        // searchable text lives in `pdf_text` (extracted from the PDF, NULL
-        // until indexed). Substitute it so the matcher/snippet never sees the
-        // pointer and PDF content becomes searchable.
-        let searchable_body = if matches!(note_kind, NoteKind::Pdf | NoteKind::Ink) {
-            row.get::<_, Option<String>>("pdf_text")?
-                .unwrap_or_default()
-        } else {
-            row.get::<_, String>("body")?
-        };
-        Ok((
-            NoteSummary {
-                id: row.get("id")?,
-                parent_collection_id: row.get("parent_collection_id")?,
-                title: row.get("title")?,
-                position: row.get("position")?,
-                created: row.get("created")?,
-                modified: row.get("modified")?,
-                tags: serde_json::from_str(&row.get::<_, String>("tags")?).map_err(|err| {
-                    rusqlite::Error::FromSqlConversionFailure(
-                        12,
-                        rusqlite::types::Type::Text,
-                        Box::new(err),
-                    )
-                })?,
-                trashed: trashed_at.is_some(),
-                favourite: favourite != 0,
-                pushed: etebase_uid.is_some(),
-                note_kind,
-            },
-            searchable_body,
-        ))
-    })?;
-
-    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-}
-
-pub fn rank_candidates(pool: Vec<Candidate>, terms: &[Vec<char>]) -> Vec<SearchHit> {
-    let mut scored: Vec<(i64, SearchHit)> = Vec::new();
-    for (summary, body) in pool {
-        let title_chars = lowercase_chars(&summary.title);
-        let body_chars = lowercase_chars(&body);
-        let tags_joined = summary.tags.join(" ");
-        let tags_chars = lowercase_chars(&tags_joined);
-
-        // AND match: every term must appear in title ∪ body ∪ tags.
-        let all_present = terms.iter().all(|term| {
-            contains_subslice(&title_chars, term)
-                || contains_subslice(&body_chars, term)
-                || contains_subslice(&tags_chars, term)
-        });
-        if !all_present {
-            continue;
-        }
-
-        let title_matches = find_matches(&summary.title, terms);
-        let body_match_count: usize = terms.iter().map(|t| count_matches(&body_chars, t)).sum();
-
-        let score: i64 = (title_matches.len() as i64) * 10 + (body_match_count as i64);
-
-        let (snippet, snippet_matches) = build_snippet(&snippet_text(&body), terms);
-
-        scored.push((
-            score,
-            SearchHit {
-                note: summary,
-                snippet,
-                title_matches,
-                snippet_matches,
-            },
-        ));
+    if !indexed_terms.is_empty() {
+        let mut stmt = conn.prepare_cached(RANKED_BY_INDEX)?;
+        let rows = stmt.query_map([indexed_terms.join(" AND ")], |row| row.get(0))?;
+        return Ok(rows.collect::<rusqlite::Result<_>>()?);
     }
 
-    // Score desc, modified desc as the tiebreaker (newer first).
-    scored.sort_by(|a, b| {
-        b.0.cmp(&a.0)
-            .then_with(|| b.1.note.modified.cmp(&a.1.note.modified))
-    });
-
-    scored.into_iter().take(200).map(|(_, hit)| hit).collect()
+    // `+` keeps SQLite on the covering index rather than idx_notes_trashed.
+    let mut stmt = conn.prepare_cached(
+        "SELECT rowid, title FROM notes WHERE +trashed_at IS NULL ORDER BY modified DESC",
+    )?;
+    let mut rows = stmt
+        .query_map([], |row| {
+            let title = fold_case(&row.get::<_, String>(1)?);
+            let on_title = terms.iter().filter(|t| title.contains(t.as_str())).count();
+            Ok((on_title, row.get::<_, i64>(0)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    rows.sort_by_key(|&(on_title, _)| std::cmp::Reverse(on_title));
+    Ok(rows.into_iter().map(|(_, rowid)| rowid).collect())
 }
 
-fn lowercase_chars(s: &str) -> Vec<char> {
-    // `flat_map(char::to_lowercase)` handles per-char case folding (incl.
-    // Greek Σ → σ/ς), and may give more chars than it was given (İ → i̇).
-    s.chars().flat_map(|c| c.to_lowercase()).collect()
+// CROSS JOIN keeps the index scan outside: given the choice, SQLite 3.51
+// walks the notes and runs the MATCH once for each.
+const RANKED_BY_INDEX: &str =
+    "SELECT n.rowid FROM note_search s CROSS JOIN notes n ON n.rowid = s.rowid
+     WHERE note_search MATCH ?1 AND n.trashed_at IS NULL
+     ORDER BY bm25(note_search, 10.0, 1.0, 1.0), n.modified DESC";
+
+/// What a note is matched on. For PDF and ink notes the `body` column is
+/// only a JSON asset pointer; their text is in `pdf_text`, NULL until it has
+/// been extracted.
+const NOTE_TEXT: &str = "SELECT title,
+        CASE WHEN note_kind IN ('pdf', 'ink') THEN COALESCE(pdf_text, '') ELSE body END,
+        (SELECT json_group_array(tag) FROM (SELECT tag FROM note_tags WHERE note_id = n.id ORDER BY tag))
+     FROM notes n WHERE rowid = ?1";
+
+/// Nothing for a note in the trash or in a trashed folder.
+const LOAD_NOTE: &str = "SELECT id, parent_collection_id, title, position, created, modified,
+        trashed_at, favourite, etebase_uid, note_kind
+     FROM active_notes WHERE id = (SELECT id FROM notes WHERE rowid = ?1)";
+
+/// Whether every term is in one of `fields`.
+fn all_present(terms: &[String], fields: &[&str]) -> bool {
+    let fields: Vec<String> = fields.iter().map(|f| fold_case(f)).collect();
+    terms
+        .iter()
+        .all(|t| fields.iter().any(|f| f.contains(t.as_str())))
 }
 
-/// `lowercase_chars(s)`, with the UTF-16 span in `s` of the char each one
+/// Per-char case folding (incl. Greek Σ → σ), which may give more chars
+/// than it was given (İ → i̇). Terms and text fold the same way, so a match
+/// in the folded text is a match in the original.
+fn fold_case(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while !rest.is_empty() {
+        let ascii = rest
+            .bytes()
+            .position(|b| !b.is_ascii())
+            .unwrap_or(rest.len());
+        let start = out.len();
+        out.push_str(&rest[..ascii]);
+        out[start..].make_ascii_lowercase();
+        let mut chars = rest[ascii..].chars();
+        if let Some(c) = chars.next() {
+            out.extend(c.to_lowercase());
+        }
+        rest = chars.as_str();
+    }
+    out
+}
+
+/// The chars of `fold_case(s)`, with the UTF-16 span in `s` of the char each one
 /// was folded from.
 fn lowercase_chars_with_spans(s: &str) -> (Vec<char>, Vec<(usize, usize)>) {
     let mut lower = Vec::with_capacity(s.len());
@@ -198,13 +239,6 @@ fn lowercase_chars_with_spans(s: &str) -> (Vec<char>, Vec<(usize, usize)>) {
         at = end;
     }
     (lower, spans)
-}
-
-fn contains_subslice(haystack: &[char], needle: &[char]) -> bool {
-    if needle.is_empty() || needle.len() > haystack.len() {
-        return false;
-    }
-    haystack.windows(needle.len()).any(|w| w == needle)
 }
 
 /// Return the ranges of every term match in `haystack`, case-insensitively,
@@ -230,23 +264,6 @@ fn find_matches(haystack: &str, terms: &[Vec<char>]) -> Vec<MatchRange> {
         }
     }
     merge_ranges(raw)
-}
-
-fn count_matches(lower_chars: &[char], term: &[char]) -> usize {
-    if term.is_empty() || term.len() > lower_chars.len() {
-        return 0;
-    }
-    let mut count = 0;
-    let mut i = 0usize;
-    while i + term.len() <= lower_chars.len() {
-        if lower_chars[i..i + term.len()] == term[..] {
-            count += 1;
-            i += term.len();
-        } else {
-            i += 1;
-        }
-    }
-    count
 }
 
 fn merge_ranges(mut raw: Vec<(usize, usize)>) -> Vec<MatchRange> {
@@ -487,6 +504,82 @@ fn collapse_whitespace(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::{Cell, RefCell};
+
+    fn vault() -> Connection {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::migrations::run(&mut conn).unwrap();
+        conn
+    }
+
+    fn note(conn: &Connection, id: &str, title: &str, body: &str, modified: &str) {
+        crate::migrations::insert_note(conn, id, title, body, None, 0, modified).unwrap();
+    }
+
+    /// Walking the notes instead runs the MATCH once per note, which took a
+    /// search of 20,000 notes from 20 ms to 4 s.
+    #[test]
+    fn ranking_starts_from_the_full_text_index() {
+        let conn = vault();
+        let mut stmt = conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {RANKED_BY_INDEX}"))
+            .unwrap();
+        let first: String = stmt.query_row(["\"x\""], |row| row.get(3)).unwrap();
+        assert!(first.starts_with("SCAN s VIRTUAL TABLE"), "{first}");
+    }
+
+    #[test]
+    fn hits_come_in_batches_until_the_cap_or_a_stop() {
+        let conn = vault();
+        for i in 0..MAX_HITS + 10 {
+            note(
+                &conn,
+                &format!("n{i}"),
+                &format!("Note {i}"),
+                "needle",
+                "2026-01-01T00:00:00Z",
+            );
+        }
+        let sizes = RefCell::new(Vec::new());
+        search_in_batches(&conn, "needle", &|| false, &mut |batch| {
+            sizes.borrow_mut().push(batch.len())
+        })
+        .unwrap();
+        assert_eq!(*sizes.borrow(), [20, 60, 60, 60]);
+
+        let sent = Cell::new(0);
+        search_in_batches(&conn, "needle", &|| sent.get() > 0, &mut |batch| {
+            sent.set(sent.get() + batch.len())
+        })
+        .unwrap();
+        assert_eq!(sent.get(), FIRST_BATCH);
+    }
+
+    #[test]
+    fn a_query_too_short_for_the_index_puts_title_hits_first() {
+        let conn = vault();
+        note(&conn, "title", "Go", "a board game", "2026-01-01T00:00:00Z");
+        note(
+            &conn,
+            "body",
+            "Errands",
+            "go to the shop",
+            "2026-02-01T00:00:00Z",
+        );
+        note(
+            &conn,
+            "neither",
+            "Recipes",
+            "lentils",
+            "2026-03-01T00:00:00Z",
+        );
+        let ids: Vec<String> = search(&conn, "GO")
+            .unwrap()
+            .into_iter()
+            .map(|hit| hit.note.id)
+            .collect();
+        assert_eq!(ids, ["title", "body"]);
+    }
 
     fn highlighted(text: &str, query: &str) -> Vec<String> {
         let terms: Vec<Vec<char>> = query
