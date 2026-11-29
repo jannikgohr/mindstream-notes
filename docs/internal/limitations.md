@@ -169,6 +169,10 @@ pull of the same version merges and copies nothing.
   text in the state until the next save deleted it. Both states must hold
   updates the other lacks (`both_edited_plugin_document`). A device's own push
   coming back fails that test and merges.
+- **A pull that brings nothing new copies nothing.** When the local state holds
+  every update of the pulled one (`holds_remote`), as when a device's own
+  earlier push comes back after a later body-only save, the row keeps its state
+  and schema.
 - **A copy of a schema 1 Markdown row has no state.** A body-only save keeps the
   old fragment next to its text, and the copy's first push receipt marks it
   schema 2, so the editor would open that fragment instead of the edit.

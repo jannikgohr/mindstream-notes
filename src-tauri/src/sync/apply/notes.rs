@@ -128,15 +128,32 @@ pub(in crate::sync) fn apply_note_payload(
 
         let incoming_schema = payload.schema as i64;
         let remote_authoritative = !preserve_dirty_local_edits;
+        // This device already holds every update the pull brings, as when its
+        // own earlier push comes back after a later body-only save. There is
+        // nothing to take: it keeps its state and the schema that names it. A
+        // newer app's schema is never lowered this way.
+        let holds_remote = preserve_dirty_local_edits
+            && incoming_schema <= PAYLOAD_SCHEMA as i64
+            && existing.as_ref().is_some_and(|local| {
+                !local.yrs_state.is_empty()
+                    && yrs_doc::contains_state(&local.yrs_state, &payload.yrs_state)
+            });
+        let stored_schema = match &existing {
+            Some(local) if holds_remote => local.schema,
+            _ => incoming_schema,
+        };
         // The schema names the shape of a Markdown note's state. Other kinds
         // keep one shape whatever the number says (a body-only save stamps 1,
         // a push 2), so for them only a newer app's schema stops a merge.
-        let mergeable = existing.as_ref().is_some_and(|local| {
-            (local.schema == incoming_schema
-                || (!is_markdown(local)
-                    && local.schema.max(incoming_schema) <= PAYLOAD_SCHEMA as i64))
-                && !(preserve_dirty_local_edits && both_edited_plugin_document(local, payload))
-        });
+        let mergeable = holds_remote
+            || existing.as_ref().is_some_and(|local| {
+                let known = local.schema.max(incoming_schema) <= PAYLOAD_SCHEMA as i64;
+                let same_shape =
+                    local.schema == incoming_schema || (!is_markdown(local) && known);
+                let both_edited =
+                    preserve_dirty_local_edits && both_edited_plugin_document(local, payload);
+                same_shape && !both_edited
+            });
         // Unpushed edits that cannot be merged with the pulled state go into
         // a copy next to the note, which takes the remote version, instead of
         // being dropped.
@@ -372,7 +389,7 @@ pub(in crate::sync) fn apply_note_payload(
                     uid,
                     etag,
                     final_dirty,
-                    incoming_schema,
+                    stored_schema,
                     final_favourite,
                     final_note_kind,
                     final_tags_state,
@@ -401,7 +418,7 @@ pub(in crate::sync) fn apply_note_payload(
                     uid,
                     etag,
                     final_dirty,
-                    incoming_schema,
+                    stored_schema,
                     final_favourite,
                     final_note_kind,
                     final_tags_state,

@@ -717,3 +717,44 @@ fn apply_note_copies_a_plugin_document_both_devices_edited() {
     assert_eq!(bodies, ["base\nfrom desktop", "base\nfrom phone"]);
     assert_eq!(schema_body_state(&desktop, &id).1, "base\nfrom phone");
 }
+
+#[test]
+fn apply_note_keeps_a_body_only_edit_its_own_earlier_push_lacks() {
+    let db = open_memory_for_tests();
+    let base = yrs_doc::editor_state_for_tests("Draft");
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO notes(id, parent_collection_id, title, body, position,
+                               created, modified, trashed_at, yrs_state,
+                               etebase_uid, etebase_etag, dirty, payload_schema,
+                               favourite, note_kind)
+             VALUES ('note_x', NULL, 'Plan', 'Draft', 0, 't', 't', NULL, ?1,
+                     'uid_x', 'etag_old', 0, 2, 0, 'markdown')",
+            params![base],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    save_body(&db, "note_x", "Draft, first");
+    let pushed = push_overtaken_by_an_edit(&db, "note_x");
+    // The receipt matched, so the row is clean and schema 2 again.
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE notes SET dirty = 0, payload_schema = 2 WHERE id = 'note_x'",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    save_body(&db, "note_x", "Draft, first, second");
+
+    // The next pull brings this device's own earlier push back.
+    apply_note_payload(&db, &pushed, "uid_x", "etag_1", None, true).unwrap();
+
+    assert_eq!(
+        note_ids(&db),
+        ["note_x"],
+        "no copy of the device's own edit"
+    );
+    assert_eq!(editor_opens(&db, "note_x"), "Draft, first, second");
+}
