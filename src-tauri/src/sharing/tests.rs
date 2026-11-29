@@ -904,21 +904,6 @@ fn folder_the_server_names_as_lost_is_removed_and_the_others_stay() {
 /// is still the owner's. Its rows come back through the vault, so nothing
 /// of it is removed here.
 #[test]
-fn folder_this_account_shares_is_never_removed_as_lost() {
-    let db = crate::db::open_memory_for_tests();
-    db.with_conn(|conn| {
-        insert_shared_root(conn, "mine", "scope_mine", true);
-        insert_note(conn, "n_mine", "mine", Some("scope_mine"));
-        Ok(())
-    })
-    .unwrap();
-
-    purge_lost_shares(&db, &["scope_mine".to_string()]).unwrap();
-
-    assert_eq!(folders_left(&db), vec!["mine"]);
-}
-
-#[test]
 fn nothing_lost_removes_nothing() {
     let db = crate::db::open_memory_for_tests();
     db.with_conn(|conn| {
@@ -930,4 +915,156 @@ fn nothing_lost_removes_nothing() {
     purge_lost_shares(&db, &[]).unwrap();
 
     assert_eq!(folders_left(&db), vec!["kept"]);
+}
+
+#[test]
+fn a_folder_another_device_stopped_sharing_goes_back_to_the_vault() {
+    let db = crate::db::open_memory_for_tests();
+    db.with_conn(|conn| {
+        conn.execute(
+            "INSERT INTO collections(id, parent_collection_id, name, position, created, modified, etebase_uid, share_scope_id, share_id, shared_role, shared_owner, shared_by_me, dirty)
+             VALUES ('root', NULL, 'Shared', 0, 't', 't', 'scope_root_uid', 'scope_1', 'folders_uid', 'admin', 'alice', 1, 0)",
+            [],
+        )?;
+        conn.execute(
+            "INSERT INTO notes(id, parent_collection_id, title, body, position, created, modified, etebase_uid, share_scope_id, dirty)
+             VALUES ('n1', 'root', 'N1', 'unpushed edit', 0, 't', 't', 'scope_n1_uid', 'scope_1', 1)",
+            [],
+        )?;
+        conn.execute(
+            "INSERT INTO tombstones(kind, etebase_uid, queued_at, share_scope_id) VALUES ('note', 'u', 't', 'scope_1')",
+            [],
+        )?;
+        Ok::<(), AppError>(())
+    })
+    .unwrap();
+
+    purge_lost_shares(&db, &["scope_1".to_string()]).unwrap();
+
+    db.with_conn(|conn| {
+        let folder: (Option<String>, Option<String>, i64, i64) = conn.query_row(
+            "SELECT share_scope_id, etebase_uid, shared_by_me, released FROM collections WHERE id = 'root'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?;
+        assert_eq!(folder, (None, None, 0, 0));
+        let note: (String, Option<String>, Option<String>, i64, i64) = conn.query_row(
+            "SELECT body, share_scope_id, etebase_uid, dirty, released FROM notes WHERE id = 'n1'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )?;
+        assert_eq!(note, ("unpushed edit".into(), None, None, 1, 0));
+        let queued: i64 = conn.query_row("SELECT COUNT(*) FROM tombstones", [], |r| r.get(0))?;
+        assert_eq!(queued, 0, "nothing is left on the server to delete");
+        Ok::<(), AppError>(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_folder_taken_away_leaves_the_notes_with_unpushed_changes() {
+    let db = crate::db::open_memory_for_tests();
+    db.with_conn(|conn| {
+        conn.execute(
+            "INSERT INTO collections(id, parent_collection_id, name, position, created, modified, etebase_uid, share_scope_id, share_id, shared_role, shared_owner, shared_by_me, dirty)
+             VALUES ('root', NULL, 'Team', 0, 't', 't', 'scope_root_uid', 'scope_1', 'folders_uid', 'read_write', 'alice', 0, 0)",
+            [],
+        )?;
+        for (id, body, uid, dirty) in [
+            ("synced", "theirs", Some("uid_1"), 0),
+            ("edited", "my edit", Some("uid_2"), 1),
+            ("new", "my note", None, 1),
+        ] {
+            conn.execute(
+                "INSERT INTO notes(id, parent_collection_id, title, body, position, created, modified, etebase_uid, share_scope_id, dirty)
+                 VALUES (?1, 'root', ?1, ?2, 0, 't', 't', ?3, 'scope_1', ?4)",
+                params![id, body, uid, dirty],
+            )?;
+        }
+        Ok::<(), AppError>(())
+    })
+    .unwrap();
+
+    db.with_conn(|conn| {
+        conn.execute(
+            "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified, share_scope_id)
+             VALUES ('image', 'edited', 'image/png', X'01', 1, 't', 't', 'scope_1')",
+            [],
+        )?;
+        conn.execute(
+            "INSERT INTO asset_refs(asset_id, note_id) VALUES ('image', 'edited')",
+            [],
+        )?;
+        Ok::<(), AppError>(())
+    })
+    .unwrap();
+
+    purge_lost_shares(&db, &["scope_1".to_string()]).unwrap();
+
+    let image_kept: bool = db
+        .with_conn(|conn| {
+            Ok::<_, AppError>(conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM asset_refs r
+                   JOIN notes n ON n.id = r.note_id
+                   JOIN assets a ON a.id = r.asset_id AND a.owning_note_id = n.id
+                  WHERE a.id = 'image' AND a.share_scope_id IS NULL
+                    AND n.title LIKE 'edited (unsynced%')",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert!(
+        image_kept,
+        "the kept note still owns and references its image"
+    );
+
+    type Kept = (
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        i64,
+    );
+    let kept: Vec<Kept> = db
+        .with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT title, body, parent_collection_id, share_scope_id, etebase_uid, dirty
+                   FROM notes ORDER BY title",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            })?;
+            Ok::<_, AppError>(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+        .unwrap();
+    assert_eq!(
+        kept,
+        [
+            (
+                "edited (unsynced, from Team)".into(),
+                "my edit".into(),
+                None,
+                None,
+                None,
+                1
+            ),
+            (
+                "new (unsynced, from Team)".into(),
+                "my note".into(),
+                None,
+                None,
+                None,
+                1
+            ),
+        ]
+    );
 }

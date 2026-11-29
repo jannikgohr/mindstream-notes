@@ -60,13 +60,7 @@ fn standing<'a>(conn: &Connection, scope: Option<&'a str>) -> AppResult<(u8, &'a
     let Some(scope) = scope else {
         return Ok((0, ""));
     };
-    let received: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM collections
-          WHERE share_scope_id = ?1 AND share_id IS NOT NULL
-            AND COALESCE(shared_by_me, 0) = 0)",
-        params![scope],
-        |r| r.get(0),
-    )?;
+    let received = crate::sharing::is_received_scope(conn, scope)?;
     Ok((if received { 2 } else { 1 }, scope))
 }
 
@@ -348,9 +342,55 @@ pub(super) fn apply_remote_delete(
         );
         return Ok(());
     }
+    if table == "collections" {
+        keep_unpushed_notes_under(conn, etebase_uid, scope)?;
+    }
     conn.execute(
         &format!("DELETE FROM {table} WHERE etebase_uid = ?1 AND share_scope_id IS ?2"),
         params![etebase_uid, scope],
+    )?;
+    Ok(())
+}
+
+/// Deleting a folder's row deletes the rows of everything in it, and a
+/// note in it may have unpushed changes. Those notes are moved out first.
+///
+/// In a folder shared with this account they become the user's own, see
+/// [`crate::sharing::keep_unpushed_notes`]: the folder is gone or no longer
+/// shared. Anywhere else they only leave the folder and keep their space
+/// and item. The delete may be one half of a move, and then the note's
+/// copy in the other space claims the row and gives it its folder back.
+fn keep_unpushed_notes_under(
+    conn: &Connection,
+    etebase_uid: &str,
+    scope: Option<&str>,
+) -> AppResult<()> {
+    let folder: Option<String> = conn
+        .query_row(
+            "SELECT id FROM collections WHERE etebase_uid = ?1 AND share_scope_id IS ?2",
+            params![etebase_uid, scope],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(folder) = folder else {
+        return Ok(());
+    };
+    if let Some(scope) = scope {
+        if crate::sharing::is_received_scope(conn, scope)? {
+            return crate::sharing::keep_unpushed_notes(conn, scope, Some(&folder));
+        }
+    }
+    conn.execute(
+        "UPDATE notes SET parent_collection_id = NULL
+          WHERE dirty = 1 AND parent_collection_id IN (
+                WITH RECURSIVE subtree(id) AS (
+                    SELECT ?1
+                    UNION ALL
+                    SELECT c.id FROM collections c
+                      JOIN subtree s ON c.parent_collection_id = s.id
+                )
+                SELECT id FROM subtree)",
+        params![folder],
     )?;
     Ok(())
 }

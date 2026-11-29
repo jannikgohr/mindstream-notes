@@ -186,6 +186,32 @@ Known asymmetry: note bodies are CRDT-merged, but note/folder _metadata_
 not merged. A concurrent offline rename on two devices resolves last-writer-wins,
 not by combining.
 
+### Losing a shared folder keeps unpushed work — _by design_
+
+- **Stop sharing syncs first.** `stop_sharing_collection` runs a sync and then
+  pulls the folder once more (`pull_shared_folder`), and fails when either
+  does: a sync alone does not fail for one folder it could not pull. Deleting
+  the collection deletes whatever was not pulled. A second sync right after
+  pushes the vault copies. A member's push that lands between that last pull
+  and the delete is still lost.
+- **The owner's other devices follow.** A device that finds a collection it
+  shares gone releases the rows to the vault (`release_owned_scope`), where the
+  copies of the device that stopped sharing claim them by id and its own
+  unpushed edits merge in.
+- **A member keeps what never synced.** When a folder is taken away (sharing
+  stopped, member removed, folder deleted), notes with `dirty = 1` move to the
+  top of the member's vault before the purge (`keep_unpushed_notes`), as new
+  rows: under its old id a kept note would block the shared one if the folder
+  came back. A kept note holds the whole note, the owner's text included: the
+  member could already read it. Leaving a folder keeps nothing, and neither does a
+  downgrade to Can view, which still discards the member's unpushed edits.
+- **A deleted folder does not take unpushed notes with it.** Deleting a
+  folder's row deletes the rows in it, so a pulled folder delete first moves
+  the notes with `dirty = 1` in its subtree out (`keep_unpushed_notes_under`).
+  In a folder shared with this account they are kept as above. Anywhere else
+  they only lose their folder and keep their item: the delete may be half of
+  a move, and then the copy in the other space claims the row.
+
 ### A note's rendered body can lag its content after concurrent edits — _known limitation_
 
 When two devices edit a Markdown note offline, the merged Yjs state is right but

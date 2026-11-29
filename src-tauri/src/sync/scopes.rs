@@ -147,6 +147,31 @@ pub(super) fn pull_scopes(
     Ok(pulled)
 }
 
+/// Pull one shared folder, and fail when that does not work. For a caller
+/// about to delete the folder's collection, which deletes what was not
+/// pulled. A folder that is gone already has nothing to pull.
+pub(crate) fn pull_shared_folder(
+    db: &Db,
+    cm: &CollectionManager,
+    scope: &str,
+    self_username: Option<&str>,
+) -> AppResult<()> {
+    let Some(collection) = open_space(cm, scope)? else {
+        return Ok(());
+    };
+    let mut delta = SyncDelta::default();
+    let mut held = Vec::new();
+    pull_one_scope(db, cm, collection, &mut delta, self_username, &mut held)?;
+    // An item that could not be applied is content not pulled. Its cursor
+    // has not moved, so the next sync brings it again and settles it.
+    if !held.is_empty() {
+        return Err(AppError::InvalidArg(
+            "the shared folder has changes that could not be applied yet; sync again".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn visit_scope(
     db: &Db,
     cm: &CollectionManager,

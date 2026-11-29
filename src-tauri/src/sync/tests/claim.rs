@@ -430,3 +430,63 @@ fn space_whose_item_was_given_up_on_is_pulled_again_once_the_note_is_free() {
     })
     .unwrap();
 }
+
+#[test]
+fn a_deleted_folder_does_not_take_notes_with_unpushed_changes_with_it() {
+    let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        for (id, scope, uid) in [
+            ("mine", None, "uid_f"),
+            ("theirs", Some("share_a"), "uid_s"),
+        ] {
+            c.execute(
+                "INSERT INTO collections(id, parent_collection_id, name, position, created,
+                                         modified, etebase_uid, share_scope_id, share_id, dirty)
+                 VALUES (?1, NULL, 'Team', 0, 't', 't', ?3, ?2, ?2, 0)",
+                params![id, scope, uid],
+            )?;
+        }
+        note(c, "edited", None, Some("uid_1"), 1);
+        note(c, "clean", None, Some("uid_2"), 0);
+        note(c, "shared_edit", Some("share_a"), Some("uid_3"), 1);
+        c.execute(
+            "UPDATE notes SET parent_collection_id = 'mine' WHERE share_scope_id IS NULL",
+            [],
+        )?;
+        c.execute(
+            "UPDATE notes SET parent_collection_id = 'theirs' WHERE id = 'shared_edit'",
+            [],
+        )?;
+
+        apply_remote_delete(c, "collections", "uid_f", None)?;
+        apply_remote_delete(c, "collections", "uid_s", Some("share_a"))?;
+
+        let mut stmt = c.prepare(
+            "SELECT id = title, title, parent_collection_id, share_scope_id, dirty
+               FROM notes ORDER BY title",
+        )?;
+        type Left = (bool, String, Option<String>, Option<String>, i64);
+        let left: Vec<Left> = stmt
+            .query_map([], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        assert_eq!(
+            left,
+            [
+                // Still the same row: its copy elsewhere may claim it.
+                (true, "edited".into(), None, None, 1),
+                // Out of the shared folder, as a note of the member's own.
+                (
+                    false,
+                    "shared_edit (unsynced, from Team)".into(),
+                    None,
+                    None,
+                    1
+                ),
+            ]
+        );
+        Ok(())
+    })
+    .unwrap();
+}
