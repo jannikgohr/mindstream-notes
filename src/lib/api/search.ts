@@ -1,18 +1,22 @@
 /**
  * Search API. Mirror of src-tauri/src/search/mod.rs.
  *
- * `searchNotes(query)` returns scored hits with a body snippet and
- * char-index match ranges for highlight rendering. Native and browser
- * sessions use the shared Rust search. Disposable UI fixtures use the
- * TypeScript matcher over the in-memory store.
+ * `searchNotes(query, onHits)` returns ranked hits with a body snippet and
+ * UTF-16 match ranges for highlight rendering, and hands each batch to
+ * `onHits` as it arrives, best first. Native and browser sessions use the
+ * shared Rust search. Disposable UI fixtures use the TypeScript matcher over
+ * the in-memory store, all at once.
  */
 
+import { Channel } from '@tauri-apps/api/core';
+import { browserStorageEnabled } from '../browser/commands';
 import {
   assertNumber,
   assertRecord,
   assertString,
-  TauriCommandName,
-  invokeOrFallback
+  invokeTauri,
+  isTauri,
+  TauriCommandName
 } from './core';
 import { mockApi } from './mock-store';
 import { parseNoteSummary, type NoteSummary } from './notes';
@@ -29,13 +33,49 @@ export interface SearchHit {
   snippet_matches: MatchRange[];
 }
 
-export function searchNotes(query: string): Promise<SearchHit[]> {
-  return invokeOrFallback<SearchHit[]>(
-    TauriCommandName.SearchNotes,
-    { query },
-    () => mockApi.searchNotes(query),
-    parseSearchHits
-  );
+export async function searchNotes(
+  query: string,
+  onHits?: (hits: SearchHit[]) => void
+): Promise<SearchHit[]> {
+  const hits: SearchHit[] = [];
+  const receive = (batch: unknown) => {
+    const parsed = parseSearchHits(batch);
+    hits.push(...parsed);
+    onHits?.(parsed);
+  };
+  if (isTauri()) {
+    // Channel messages keep their order but can land after the command's
+    // response, which says how many hits it sent.
+    let failure: unknown;
+    let arrived = () => {};
+    const channel = new Channel<unknown>((batch) => {
+      try {
+        receive(batch);
+      } catch (error) {
+        failure ??= error;
+      }
+      arrived();
+    });
+    const sent = assertNumber(
+      await invokeTauri<unknown>(TauriCommandName.SearchNotes, {
+        query,
+        onHits: channel
+      }),
+      'search hit count'
+    );
+    while (failure === undefined && hits.length < sent)
+      await new Promise<void>((resolve) => (arrived = resolve));
+    if (failure !== undefined) throw failure;
+    return hits;
+  }
+  if (browserStorageEnabled()) {
+    const { searchBrowserNotes } = await import('../browser/vault');
+    await searchBrowserNotes(query, receive);
+    return hits;
+  }
+  const all = await mockApi.searchNotes(query);
+  if (all.length) onHits?.(all);
+  return all;
 }
 
 function parseMatchRange(value: unknown): MatchRange {
@@ -68,7 +108,6 @@ function parseSearchHit(value: unknown): SearchHit {
 }
 
 function parseSearchHits(value: unknown): SearchHit[] {
-  if (!Array.isArray(value))
-    throw new Error('search response must be an array');
+  if (!Array.isArray(value)) throw new Error('search hits must be an array');
   return value.map(parseSearchHit);
 }

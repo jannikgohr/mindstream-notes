@@ -53,20 +53,27 @@
   let inflightSeq = 0;
   $effect(() => {
     const q = debouncedQuery.trim();
+    inflightSeq += 1;
     if (!q) {
       hits = [];
       loading = false;
       selectedIndex = 0;
       return;
     }
-    inflightSeq += 1;
     const mine = inflightSeq;
     loading = true;
-    searchNotes(q)
+    // The previous query's hits stay up until this one's first batch.
+    let first = true;
+    const show = (batch: SearchHit[]) => {
+      if (mine !== inflightSeq) return;
+      hits = first ? batch : [...hits, ...batch];
+      if (first) selectedIndex = 0;
+      first = false;
+    };
+    searchNotes(q, show)
       .then((result) => {
         if (mine !== inflightSeq) return;
-        hits = result;
-        selectedIndex = 0;
+        if (first) show(result);
         loading = false;
       })
       .catch((err) => {

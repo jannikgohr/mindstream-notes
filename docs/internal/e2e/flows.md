@@ -143,12 +143,12 @@ The value is proving the whole frontend↔Rust↔frontend chain.
 
 ### 2.4 Full-text search against the Rust matcher (P2)
 
-- **Why e2e:** production search runs in Rust (`search/mod.rs`); the TS
-  `search-matcher.ts` is only the browser-fallback mirror.
+- **Why e2e:** production search runs in Rust (`storage-core/src/search.rs`);
+  the TS `search-matcher.ts` is only the browser-fallback mirror.
 - **Steps:** seed notes → open search → type a query → assert the
   Rust-ranked results and highlight ranges.
-- **Proves:** the two matchers stay aligned (AND semantics, scoring, snippet
-  windows).
+- **Proves:** the two matchers stay aligned on AND semantics and snippet
+  windows. Ranking differs by design: Rust uses the index's bm25.
 - **Open.** `browser/search.spec.ts` covers the mirror.
 
 ### 2.5 Open vault folder / reveal in OS file manager (P3)

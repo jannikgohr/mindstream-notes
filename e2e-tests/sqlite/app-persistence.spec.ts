@@ -517,6 +517,23 @@ function expectExportedVault(
   expect(Object.keys(files).join()).not.toContain('Thrown away');
 }
 
+test('search hits stream from the worker into the dialog in rank order', async ({
+  page
+}) => {
+  // More notes than the worker's first batch, so the list grows after it.
+  for (let i = 1; i <= 25; i++)
+    await rpc(page, 'create_note', {
+      input: { title: `Streamed result ${String(i).padStart(2, '0')}` }
+    });
+  await rpc(page, 'create_note', { input: { title: 'Streamed' } });
+  await page.getByRole('button', { name: 'Search notes' }).first().click();
+  await page.getByPlaceholder('Search notes').fill('streamed');
+  const rows = page.getByRole('dialog').locator('li button');
+  await expect(rows).toHaveCount(26);
+  await expect(rows.first()).toContainText('Streamed');
+  await expect(rows.first()).not.toContainText('result');
+});
+
 test('the vault downloads as a zip holding its notes and attachment bytes', async ({
   page
 }) => {
