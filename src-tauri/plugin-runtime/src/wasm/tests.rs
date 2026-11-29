@@ -115,6 +115,7 @@ impl Call {
                 native_tools: self.tools.clone(),
                 data_root: self.data_root.clone(),
                 cancel: self.cancel.clone(),
+                ..CallSetup::default()
             },
             limits: self.limits,
             native_allowance: self.native_allowance,

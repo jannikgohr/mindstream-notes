@@ -114,6 +114,10 @@
     void resetSettingValue(setting.id).catch(() => {});
   }
 
+  /** What is being typed into a secret, kept only until it is saved. */
+  let secretDraft = $state('');
+  let secretVisible = $state(false);
+
   function fireAction(event: MouseEvent) {
     if (setting.type !== 'button' || !setting.actionId) return;
     const fn = SETTING_ACTIONS[setting.actionId];
@@ -310,6 +314,44 @@
             : 'translate-x-0.5 bg-background'}"
         ></span>
       </button>
+    {:else if setting.type === 'secret'}
+      <!--
+        The stored value never comes back to the page; in the app the
+        backend only says whether one is set.
+      -->
+      {@const saved =
+        value === true || (typeof value === 'string' && value !== '')}
+      <div class="flex w-full items-center gap-1.5 sm:w-auto">
+        <input
+          type={secretVisible ? 'text' : 'password'}
+          bind:value={secretDraft}
+          onchange={() => {
+            if (secretDraft !== '') commit(secretDraft);
+            secretDraft = '';
+            secretVisible = false;
+          }}
+          placeholder={saved ? tUi('settings.secret.saved') : ''}
+          autocomplete="off"
+          spellcheck="false"
+          aria-label={label}
+          class="h-11 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-sm sm:h-8 sm:w-44 sm:flex-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        />
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={secretDraft === ''}
+          onclick={() => (secretVisible = !secretVisible)}
+        >
+          {secretVisible
+            ? tUi('settings.secret.hide')
+            : tUi('settings.secret.show')}
+        </Button>
+        {#if saved}
+          <Button variant="ghost" size="sm" onclick={reset}>
+            {tUi('settings.secret.clear')}
+          </Button>
+        {/if}
+      </div>
     {:else if setting.type === 'text'}
       {@const s = setting as TextSetting}
       <input

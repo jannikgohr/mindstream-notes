@@ -142,6 +142,51 @@ pub fn with_defaults(
     values
 }
 
+/// Secret values, by plugin and key. Kept apart from `plugin-settings.json`
+/// so no backup reads them, and written without the previous copy root
+/// documents keep, so Clear leaves nothing behind.
+type Secrets = BTreeMap<String, BTreeMap<String, String>>;
+
+const SECRETS_FILE: &str = "plugin-secrets.json";
+
+fn read_secrets(root: &std::path::Path) -> AppResult<Secrets> {
+    match std::fs::read(root.join(SECRETS_FILE)) {
+        Ok(raw) => serde_json::from_slice(&raw).map_err(|_| {
+            // Never echo the file: it holds the values.
+            crate::error::AppError::InvalidArg("plugin secrets file is unreadable".into())
+        }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Secrets::default()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn save_secrets(root: &std::path::Path, secrets: &Secrets) -> AppResult<()> {
+    let bytes = serde_json::to_vec(secrets)
+        .map_err(|e| crate::error::AppError::InvalidArg(e.to_string()))?;
+    crate::atomic_file::write(&root.join(SECRETS_FILE), &bytes)?;
+    Ok(())
+}
+
+/// The stored value of a secret setting. Only the host's own request code
+/// reads it; plugins and the settings UI see `true` when one is set.
+pub fn secret(root: &std::path::Path, plugin_id: &str, key: &str) -> AppResult<Option<String>> {
+    let _lock = crate::storage_locks::RootLock::acquire(root)?;
+    Ok(read_secrets(root)?
+        .get(plugin_id)
+        .and_then(|values| values.get(key))
+        .cloned())
+}
+
+/// Removing a plugin deletes its secrets: it no longer has a UI to clear them.
+pub fn forget_secrets(root: &std::path::Path, plugin_id: &str) -> AppResult<()> {
+    let _lock = crate::storage_locks::RootLock::acquire(root)?;
+    let mut secrets = read_secrets(root)?;
+    if secrets.remove(plugin_id).is_some() {
+        save_secrets(root, &secrets)?;
+    }
+    Ok(())
+}
+
 pub fn effective(
     root: &std::path::Path,
     vault: &std::path::Path,
@@ -150,10 +195,27 @@ pub fn effective(
 ) -> AppResult<PluginSettings> {
     let mut values = all(conn, &plugin.id)?;
     let _lock = crate::storage_locks::RootLock::acquire(root)?;
+    let secret_keys: std::collections::BTreeSet<String> = plugin
+        .manifest
+        .secret_settings()
+        .map(str::to_owned)
+        .collect();
+    if !secret_keys.is_empty() {
+        let secrets = read_secrets(root)?;
+        let stored = secrets.get(&plugin.id);
+        for key in &secret_keys {
+            // A restored backup or a hand-edited file may carry one; only the
+            // secrets file counts.
+            values.remove(key);
+            if stored.is_some_and(|values| values.contains_key(key)) {
+                values.insert(key.clone(), serde_json::Value::Bool(true));
+            }
+        }
+    }
     let mut document = read_device(root)?;
     let owner = vault.canonicalize()?.to_string_lossy() == document.owner;
     let mut changed = false;
-    for key in device_keys(plugin) {
+    for key in device_keys(plugin).difference(&secret_keys).cloned() {
         let legacy = values.remove(&key);
         let receipt = format!("{}:{key}", plugin.id);
         if owner && document.migrated.insert(receipt) {
@@ -188,6 +250,36 @@ pub fn set_scoped(
     key: &str,
     value: Option<&serde_json::Value>,
 ) -> AppResult<()> {
+    if plugin.manifest.secret_settings().any(|id| id == key) {
+        let value = match value {
+            Some(serde_json::Value::String(v)) if !v.is_empty() => Some(v.clone()),
+            None | Some(serde_json::Value::String(_)) => None,
+            Some(_) => {
+                return Err(crate::error::AppError::InvalidArg(
+                    "a secret setting takes text".into(),
+                ))
+            }
+        };
+        let _lock = crate::storage_locks::RootLock::acquire(root)?;
+        let mut secrets = read_secrets(root)?;
+        match value {
+            Some(v) => {
+                secrets
+                    .entry(plugin.id.clone())
+                    .or_default()
+                    .insert(key.into(), v);
+            }
+            None => {
+                if let Some(values) = secrets.get_mut(&plugin.id) {
+                    values.remove(key);
+                    if values.is_empty() {
+                        secrets.remove(&plugin.id);
+                    }
+                }
+            }
+        }
+        return save_secrets(root, &secrets);
+    }
     if !device_keys(plugin).contains(key) {
         return match value {
             Some(value) => set(conn, &plugin.id, key, value),
@@ -284,6 +376,71 @@ pub fn clear(conn: &Connection, plugin_id: &str) -> AppResult<()> {
 mod tests {
     use super::*;
     use crate::db::open_memory_for_tests;
+
+    #[test]
+    fn secrets_reach_neither_plugins_nor_backups_and_clear_completely() {
+        let plugin = super::super::discovery::discover_builtins()
+            .into_iter()
+            .find(|p| p.id == "com.mindstream.handwriting")
+            .unwrap();
+        let root = std::env::temp_dir().join(format!("ms-secrets-{}", uuid::Uuid::new_v4()));
+        let vault = root.join("vault");
+        std::fs::create_dir_all(&vault).unwrap();
+        let db = open_memory_for_tests();
+        db.with_conn(|c| {
+            set_scoped(
+                &root,
+                c,
+                &plugin,
+                "api-key",
+                Some(&serde_json::json!("sk-secret")),
+            )?;
+            set_scoped(
+                &root,
+                c,
+                &plugin,
+                "endpoint",
+                Some(&serde_json::json!("http://h/v1")),
+            )?;
+            let values = effective(&root, &vault, c, &plugin)?;
+            assert_eq!(values["api-key"], serde_json::json!(true));
+            assert_eq!(values["endpoint"], serde_json::json!("http://h/v1"));
+            assert_eq!(
+                secret(&root, &plugin.id, "api-key")?.as_deref(),
+                Some("sk-secret")
+            );
+
+            let backup = serde_json::to_string(&backup_values(&root)?).unwrap();
+            assert!(backup.contains("http://h/v1") && !backup.contains("sk-secret"));
+            // A restore that carries one is ignored.
+            let mut restored = BTreeMap::new();
+            restored.insert(
+                plugin.id.clone(),
+                PluginSettings::from([("api-key".to_string(), serde_json::json!("sk-old"))]),
+            );
+            set_scoped(&root, c, &plugin, "api-key", None)?;
+            restore_backup_values(&root, &restored)?;
+            assert!(!effective(&root, &vault, c, &plugin)?.contains_key("api-key"));
+            assert_eq!(secret(&root, &plugin.id, "api-key")?, None);
+
+            set_scoped(
+                &root,
+                c,
+                &plugin,
+                "api-key",
+                Some(&serde_json::json!("sk-new")),
+            )?;
+            forget_secrets(&root, &plugin.id)?;
+            assert_eq!(secret(&root, &plugin.id, "api-key")?, None);
+            let left = std::fs::read_dir(&root)?
+                .map(|e| std::fs::read(e.unwrap().path()).unwrap_or_default())
+                .any(|bytes| String::from_utf8_lossy(&bytes).contains("sk-new"));
+            assert!(!left, "a cleared secret leaves no copy behind");
+            Ok(())
+        })
+        .unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn round_trips_values_with_their_types() {

@@ -680,6 +680,171 @@ describe('Journal component', { timeout: 60_000 }, () => {
   });
 });
 
+// Mirrors `a_changed_page_is_read_by_the_model_and_its_text_stored` in
+// src-tauri/src/plugins/jobs/tests.rs, without the network.
+describe('Handwriting component', { timeout: 60_000 }, () => {
+  const permissions = [
+    'notes.watch',
+    'ink.read',
+    'ink.writeRecognizedText',
+    'network.settingOrigin'
+  ];
+  const settings = {
+    endpoint: 'http://localhost:11434/v1/',
+    model: 'vision',
+    'api-key': true
+  };
+  const page = (id: string, signature: string, extra = {}) => ({
+    id,
+    signature,
+    ...extra
+  });
+  const load = (ink: HostOptions['ink'], options: HostOptions = {}) =>
+    loadPlugin(component('handwriting'), {
+      permissions,
+      settings,
+      ink,
+      ...options
+    });
+
+  it('queues a job per page whose text is missing or outdated', async () => {
+    const plugin = await load({
+      noteId: 'n',
+      activeRecognizer: true,
+      pages: [
+        page('a', '1:a'),
+        page('b', '1:b', {
+          recognized: { text: 'old', signature: '1:b', plugin: 'p' }
+        }),
+        page('c', '2:c', {
+          recognized: { text: 'old', signature: '1:c', plugin: 'p' }
+        }),
+        page('d', '0:0', { hasStrokes: false })
+      ]
+    });
+    await plugin.call('noteChanged', { noteId: 'n', kind: 'ink' });
+    expect(plugin.effects.jobs.map((j) => [j.dedupeKey, j.page])).toEqual([
+      ['n:a', 'a'],
+      ['n:c', 'c']
+    ]);
+    expect(plugin.effects.jobs[0]).toMatchObject({
+      payload: { noteId: 'n', pageId: 'a' },
+      prepare: 'prepare',
+      continuation: 'recognized',
+      note: 'n'
+    });
+  });
+
+  it('queues nothing until set up, when not active or for a read-only note', async () => {
+    const pages = [page('a', '1:a')];
+    for (const [ink, options] of [
+      [{ noteId: 'n', activeRecognizer: true, pages }, { settings: {} }],
+      [{ noteId: 'n', activeRecognizer: false, pages }, {}],
+      [{ noteId: 'n', activeRecognizer: true, editable: false, pages }, {}]
+    ] as const) {
+      const plugin = await load(ink, options);
+      await plugin.call('noteChanged', { noteId: 'n' });
+      expect(plugin.effects.jobs).toEqual([]);
+    }
+  });
+
+  it('builds a chat completions request with the page and stores the reply', async () => {
+    const ink = {
+      noteId: 'n',
+      pageId: 'a',
+      activeRecognizer: true,
+      pages: [page('a', '1:a')],
+      png: new Uint8Array([0x89, 0x50, 0x4e, 0x47])
+    };
+    const plugin = await load(ink);
+    const payload = { noteId: 'n', pageId: 'a' };
+    const prepared = await plugin.call<{
+      request: Record<string, unknown> & { body: string };
+      context: unknown;
+    }>('prepare', { payload });
+    expect(prepared.request).toMatchObject({
+      method: 'POST',
+      url: 'http://localhost:11434/v1/chat/completions',
+      contentType: 'application/json',
+      headers: [
+        { header: 'authorization', fromSetting: 'api-key', prefix: 'Bearer ' }
+      ]
+    });
+    const body = JSON.parse(prepared.request.body);
+    expect(body.model).toBe('vision');
+    expect(body.messages[1].content[1].image_url.url).toBe(
+      'data:image/png;base64,iVBORw=='
+    );
+    expect(prepared.context).toEqual({ signature: '1:a' });
+
+    const reply = { choices: [{ message: { content: '```\nBuy milk\n```' } }] };
+    await plugin.call('recognized', {
+      payload,
+      context: prepared.context,
+      response: { status: 200, headers: {}, body: JSON.stringify(reply) }
+    });
+    expect(plugin.effects.texts).toEqual([
+      { note: 'n', page: 'a', signature: '1:a', text: 'Buy milk' }
+    ]);
+  });
+
+  it('skips a page read meanwhile and reports server errors', async () => {
+    const read = await load({
+      noteId: 'n',
+      pageId: 'a',
+      activeRecognizer: true,
+      pages: [
+        page('a', '1:a', {
+          recognized: { text: 'x', signature: '1:a', plugin: 'p' }
+        })
+      ]
+    });
+    expect(
+      await read.call('prepare', { payload: { noteId: 'n', pageId: 'a' } })
+    ).toBeNull();
+
+    const failing = await load({
+      noteId: 'n',
+      pageId: 'a',
+      activeRecognizer: true,
+      pages: [page('a', '1:a')]
+    });
+    const payload = { noteId: 'n', pageId: 'a' };
+    const context = { signature: '1:a' };
+    await expect(
+      failing.call('recognized', {
+        payload,
+        context,
+        response: {
+          status: 401,
+          headers: {},
+          body: '{"error":{"message":"bad key"}}'
+        }
+      })
+    ).rejects.toThrow('the server answered 401: bad key');
+    await expect(
+      failing.call('recognized', {
+        payload,
+        context,
+        error: { kind: 'timeout', message: 'no response within 180 s' }
+      })
+    ).rejects.toThrow('timeout: no response within 180 s');
+    // Strokes changed since the image was drawn: nothing stored, no failure.
+    expect(
+      await failing.call('recognized', {
+        payload,
+        context: { signature: '1:old' },
+        response: {
+          status: 200,
+          headers: {},
+          body: '{"choices":[{"message":{"content":"x"}}]}'
+        }
+      })
+    ).toBeNull();
+    expect(failing.effects.texts).toEqual([]);
+  });
+});
+
 it('both builtin packages pass SDK preflight with unchanged contribution IDs', async () => {
   for (const name of ['templates', 'typst']) {
     const dir = join(bundledRoot, name);
@@ -718,6 +883,7 @@ it('every shipped plugin uses v2 and LanguageTool stays declarative', async () =
     .sort();
   expect(directories).toEqual([
     'graph',
+    'handwriting',
     'journal',
     'languagetool',
     'templates',

@@ -48,6 +48,7 @@
   import { sanitizeDockBlob } from '$lib/desktop/dock-layout-restore';
   import { startPdfSearchIndexing } from '$lib/pdf/search-index-backfill';
   import { startNoteEvents } from '$lib/plugins/note-events';
+  import { startPluginJobs } from '$lib/plugins/jobs';
   import { pruneHistoryOnStartup } from '$lib/history/retention';
   import { listen, TauriEventName } from '$lib/api/events';
   import {
@@ -433,6 +434,7 @@
     // in the background so their content becomes searchable without opening them.
     startPdfSearchIndexing();
     startNoteEvents();
+    startPluginJobs();
     // Sweep note history past the user's retention window.
     void pruneHistoryOnStartup();
   }

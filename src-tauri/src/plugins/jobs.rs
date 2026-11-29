@@ -1,0 +1,515 @@
+//! Runs plugin background jobs in the backend. Mirror of
+//! `src/lib/plugins/jobs.ts`; the queue rules and the request check are
+//! shared in `storage-core`'s `plugin_jobs`.
+
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use mindstream_plugin_runtime as runtime;
+use mindstream_storage_core::handwriting;
+use mindstream_storage_core::plugin_jobs::{self, request};
+use serde_json::{json, Value};
+use tauri::{AppHandle, Emitter, Manager};
+
+use super::{discovery, load_runnable, run_export_about, settings};
+use crate::app_events::AppEvent;
+use crate::db::Db;
+use crate::error::{AppError, AppResult};
+
+/// `TICK_MS` in jobs.ts.
+const TICK: Duration = Duration::from_secs(1);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+
+fn now() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+pub fn spawn(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let running = Arc::new(Mutex::new(HashSet::<String>::new()));
+        let mut recovered = false;
+        loop {
+            tokio::time::sleep(TICK).await;
+            let Ok(_job) = app.state::<crate::vault_jobs::Jobs>().enter() else {
+                continue;
+            };
+            let db = app.state::<Db>();
+            if !recovered {
+                recovered = db.with_conn(|c| Ok(plugin_jobs::recover(c)?)).is_ok();
+            }
+            let Ok(ready) = db.with_conn(|c| Ok(plugin_jobs::ready_plugins(c, now())?)) else {
+                continue;
+            };
+            for plugin_id in ready {
+                if !running.lock().unwrap().insert(plugin_id.clone()) {
+                    continue;
+                }
+                let (app, running) = (app.clone(), running.clone());
+                tauri::async_runtime::spawn(async move {
+                    if let Err(err) = run_next(&app, &plugin_id).await {
+                        log::debug!("[plugins] jobs of {plugin_id} paused: {err}");
+                    }
+                    running.lock().unwrap().remove(&plugin_id);
+                });
+            }
+        }
+    });
+}
+
+fn changed(app: &AppHandle, plugin_id: &str) {
+    let _ = app.emit(AppEvent::PluginJobsChanged.as_str(), plugin_id);
+}
+
+/// Stores what a call asked for. Texts are written whatever happens to the
+/// jobs; returns false when the jobs did not fit in the queue.
+pub(crate) fn apply_effects(
+    app: &AppHandle,
+    plugin_id: &str,
+    effects: runtime::host::CallEffects,
+) -> AppResult<bool> {
+    let db = app.state::<Db>();
+    let mut stale_notes = Vec::new();
+    for write in effects.texts {
+        let outcome = db.with_conn_mut(|c| {
+            Ok(handwriting::set_recognized_text(
+                c,
+                plugin_id,
+                &write.note_id,
+                &write.page_id,
+                &write.signature,
+                &write.text,
+            )?)
+        })?;
+        if outcome == handwriting::WriteOutcome::Written {
+            stale_notes.push(write.note_id);
+        } else {
+            log::debug!(
+                "[plugins] {plugin_id}: text for {} {} not stored: {outcome:?}",
+                write.note_id,
+                write.page_id
+            );
+        }
+    }
+    if !stale_notes.is_empty() {
+        let _ = app.emit(AppEvent::IndexStale.as_str(), &stale_notes);
+    }
+    if effects.jobs.is_empty() {
+        return Ok(true);
+    }
+    let jobs: Vec<_> = effects
+        .jobs
+        .into_iter()
+        .map(|j| plugin_jobs::NewJob {
+            dedupe_key: j.dedupe_key,
+            payload: j.payload,
+            prepare: j.prepare,
+            continuation: j.continuation,
+            note_id: j.note_id,
+            page_id: j.page_id,
+        })
+        .collect();
+    let fit = db.with_conn_mut(|c| Ok(plugin_jobs::queue(c, plugin_id, &jobs, now())?))?;
+    changed(app, plugin_id);
+    Ok(fit)
+}
+
+/// Whether a job call failed because the plugin can no longer run, rather
+/// than in the plugin. Its jobs are kept for later or were already dropped.
+fn stopped(app: &AppHandle, plugin_id: &str) -> bool {
+    let Ok(dir) = discovery::third_party_plugins_dir(app) else {
+        return true;
+    };
+    app.state::<crate::vault_jobs::Jobs>().enter().is_err()
+        || app
+            .state::<Db>()
+            .with_conn(|c| load_runnable(c, &dir, plugin_id, None))
+            .is_err()
+}
+
+/// One job of the plugin, from `prepare` to its continuation.
+async fn run_next(app: &AppHandle, plugin_id: &str) -> AppResult<()> {
+    if stopped(app, plugin_id) {
+        return Ok(());
+    }
+    let db = app.state::<Db>();
+    let Some(job) = db.with_conn(|c| Ok(plugin_jobs::claim(c, plugin_id, now())?))? else {
+        return Ok(());
+    };
+    changed(app, plugin_id);
+    // Disabling the plugin cancels this with its other calls.
+    let registration = runtime::cancel::CALLS.register(plugin_id);
+    let outcome = run_job(app, &job, registration.token()).await;
+    match outcome {
+        Ok(()) => {}
+        Err(_) if stopped(app, plugin_id) => {
+            // Gone already if the plugin was turned off.
+            let _ = db.with_conn(|c| Ok(plugin_jobs::release(c, job.id)?));
+        }
+        Err(err) => {
+            let message = err.to_string();
+            db.with_conn(|c| Ok(plugin_jobs::fail(c, job.id, &message, now())?))?;
+        }
+    }
+    changed(app, plugin_id);
+    Ok(())
+}
+
+fn subject(job: &plugin_jobs::Job) -> super::Subject {
+    job.note_id.clone().map(|note| (note, job.page_id.clone()))
+}
+
+async fn run_job(
+    app: &AppHandle,
+    job: &plugin_jobs::Job,
+    cancel: &runtime::cancel::CancelToken,
+) -> AppResult<()> {
+    let db = app.state::<Db>();
+    let payload: Value = serde_json::from_str(&job.payload).unwrap_or(Value::Null);
+    let (output, effects) = run_export_about(
+        app,
+        job.plugin_id.clone(),
+        job.prepare.clone(),
+        json!({ "payload": payload }),
+        subject(job),
+    )
+    .await?;
+    if !apply_effects(app, &job.plugin_id, effects)? {
+        return Err(AppError::InvalidArg(plugin_jobs::QUEUE_FULL.into()));
+    }
+    let (plugin, values) = plugin_settings(app, &job.plugin_id)?;
+    let destination = plugin
+        .manifest
+        .destination_setting()
+        .and_then(|key| values.get(key))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let (request, context) = match request::check(&output, destination.as_deref()) {
+        Ok(request::Prepared::Done) => {
+            db.with_conn(|c| Ok(plugin_jobs::finish(c, job.id)?))?;
+            return Ok(());
+        }
+        Ok(request::Prepared::Send { request, context }) => (request, context),
+        Err(message) => return Err(AppError::InvalidArg(message)),
+    };
+    if !plugin
+        .manifest
+        .declares(super::manifest::PluginPermission::NetworkSettingOrigin)
+        || !granted(app, &job.plugin_id, "network.settingOrigin")?
+    {
+        return Err(AppError::InvalidArg(
+            "sending a request needs the network.settingOrigin permission".into(),
+        ));
+    }
+    let headers = setting_headers(app, &plugin, &values, &request)?;
+    let result = tokio::select! {
+        result = send(&request, headers) => result,
+        _ = cancelled(cancel) => return Ok(()),
+    };
+    let retryable = match &result {
+        Ok(response) => request::retryable_status(response.status),
+        Err(error) => error.kind == "transport" || error.kind == "timeout",
+    };
+    if retryable && db.with_conn(|c| Ok(plugin_jobs::retry_later(c, job.id, now())?))? {
+        return Ok(());
+    }
+    if !db.with_conn(|c| Ok(plugin_jobs::is_running(c, job.id)?))? {
+        return Ok(());
+    }
+    let mut input = json!({ "payload": payload, "context": context });
+    match result {
+        Ok(response) => input["response"] = response.to_json(),
+        Err(error) => input["error"] = json!({ "kind": error.kind, "message": error.message }),
+    }
+    let (_, effects) = run_export_about(
+        app,
+        job.plugin_id.clone(),
+        job.continuation.clone(),
+        input,
+        subject(job),
+    )
+    .await?;
+    // A job cancelled during its continuation leaves no trace.
+    if !db.with_conn(|c| Ok(plugin_jobs::is_running(c, job.id)?))? {
+        return Ok(());
+    }
+    if !apply_effects(app, &job.plugin_id, effects)? {
+        return Err(AppError::InvalidArg(plugin_jobs::QUEUE_FULL.into()));
+    }
+    db.with_conn(|c| Ok(plugin_jobs::finish(c, job.id)?))?;
+    Ok(())
+}
+
+fn granted(app: &AppHandle, plugin_id: &str, permission: &str) -> AppResult<bool> {
+    Ok(app
+        .state::<Db>()
+        .with_conn(|c| super::get(c, plugin_id))?
+        .is_some_and(|r| r.granted_permissions.iter().any(|p| p == permission)))
+}
+
+fn plugin_settings(
+    app: &AppHandle,
+    plugin_id: &str,
+) -> AppResult<(discovery::DiscoveredPlugin, settings::PluginSettings)> {
+    let dir = discovery::third_party_plugins_dir(app)?;
+    let plugin = discovery::find(&dir, plugin_id)
+        .ok_or_else(|| AppError::NotFound(format!("plugin {plugin_id}")))?;
+    let values = app.state::<Db>().with_conn(|c| {
+        settings::effective(
+            &crate::paths::app_data_root(app)?,
+            &crate::paths::app_data_dir(app)?,
+            c,
+            &plugin,
+        )
+    })?;
+    Ok((plugin, values))
+}
+
+/// Headers filled from the plugin's own settings. A setting that is not set
+/// leaves its header out, so a server without a key still works.
+fn setting_headers(
+    app: &AppHandle,
+    plugin: &discovery::DiscoveredPlugin,
+    values: &settings::PluginSettings,
+    request: &request::Request,
+) -> AppResult<Vec<(String, String)>> {
+    let root = crate::paths::app_data_root(app)?;
+    fill_headers(request, |key| {
+        if !plugin.manifest.setting_decls.iter().any(|s| s.id == key) {
+            return Err(AppError::InvalidArg(format!(
+                "a header names '{key}', which is not a setting of this plugin"
+            )));
+        }
+        if plugin.manifest.secret_settings().any(|id| id == key) {
+            settings::secret(&root, &plugin.id, key)
+        } else {
+            Ok(values.get(key).and_then(Value::as_str).map(str::to_owned))
+        }
+    })
+}
+
+pub(crate) fn fill_headers(
+    request: &request::Request,
+    mut setting: impl FnMut(&str) -> AppResult<Option<String>>,
+) -> AppResult<Vec<(String, String)>> {
+    let mut out = Vec::new();
+    for header in &request.headers {
+        if let Some(value) = setting(&header.from_setting)?.filter(|v| !v.is_empty()) {
+            out.push((header.header.clone(), format!("{}{value}", header.prefix)));
+        }
+    }
+    Ok(out)
+}
+
+async fn cancelled(token: &runtime::cancel::CancelToken) {
+    while !token.is_cancelled() {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Response {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: String,
+}
+
+impl Response {
+    fn to_json(&self) -> Value {
+        let headers: serde_json::Map<_, _> = self
+            .headers
+            .iter()
+            .map(|(k, v)| (k.clone(), Value::String(v.clone())))
+            .collect();
+        json!({ "status": self.status, "headers": headers, "body": self.body })
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct SendError {
+    /// `timeout`, `size` or `transport`.
+    pub kind: &'static str,
+    pub message: String,
+}
+
+/// Sends a checked request: no redirects, cookies, proxy or app
+/// credentials, and a capped response.
+pub(crate) async fn send(
+    request: &request::Request,
+    headers: Vec<(String, String)>,
+) -> Result<Response, SendError> {
+    let transport = |message: String| SendError {
+        kind: "transport",
+        message,
+    };
+    let timeout = Duration::from_millis(request.timeout_ms.unwrap_or(request::DEFAULT_TIMEOUT_MS));
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(timeout)
+        .build()
+        .map_err(|e| transport(e.to_string()))?;
+    let method = if request.method == "GET" {
+        reqwest::Method::GET
+    } else {
+        reqwest::Method::POST
+    };
+    let mut builder = client.request(method, &request.url);
+    if let Some(value) = &request.content_type {
+        builder = builder.header(reqwest::header::CONTENT_TYPE, value);
+    }
+    if let Some(value) = &request.accept {
+        builder = builder.header(reqwest::header::ACCEPT, value);
+    }
+    for (name, value) in headers {
+        builder = builder.header(name, value);
+    }
+    if let Some(body) = &request.body {
+        builder = builder.body(body.clone());
+    }
+    let classify = |e: reqwest::Error| {
+        if e.is_timeout() {
+            SendError {
+                kind: "timeout",
+                message: format!("no response within {} s", timeout.as_secs()),
+            }
+        } else {
+            // Without the URL: it is the user's, but errors should not
+            // grow with whatever a plugin put in it.
+            transport(e.without_url().to_string())
+        }
+    };
+    let mut response = builder.send().await.map_err(classify)?;
+    let status = response.status().as_u16();
+    let headers = response
+        .headers()
+        .iter()
+        .take(64)
+        .filter_map(|(k, v)| {
+            Some((
+                k.as_str().to_string(),
+                v.to_str().ok()?.chars().take(1024).collect(),
+            ))
+        })
+        .collect();
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(classify)? {
+        if body.len() + chunk.len() > request::MAX_RESPONSE_BYTES {
+            return Err(SendError {
+                kind: "size",
+                message: format!(
+                    "the response is more than the {} bytes allowed",
+                    request::MAX_RESPONSE_BYTES
+                ),
+            });
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(Response {
+        status,
+        headers,
+        body: String::from_utf8_lossy(&body).into_owned(),
+    })
+}
+
+#[cfg(test)]
+mod tests;
+
+// ---------- Tauri commands for Background work and recognized text ----------
+
+use crate::error::CommandResult;
+
+#[tauri::command]
+pub fn plugin_jobs_counts(
+    db: tauri::State<'_, Db>,
+    plugin_id: String,
+) -> CommandResult<plugin_jobs::Counts> {
+    Ok(db.with_conn(|c| Ok(plugin_jobs::counts(c, &plugin_id)?))?)
+}
+
+#[tauri::command]
+pub fn plugin_jobs_failures(
+    db: tauri::State<'_, Db>,
+    plugin_id: String,
+) -> CommandResult<Vec<plugin_jobs::Failure>> {
+    Ok(db.with_conn(|c| Ok(plugin_jobs::failures(c, &plugin_id)?))?)
+}
+
+#[tauri::command]
+pub fn plugin_jobs_retry(
+    app: AppHandle,
+    db: tauri::State<'_, Db>,
+    plugin_id: String,
+    id: i64,
+) -> CommandResult<()> {
+    db.with_conn(|c| Ok(plugin_jobs::retry(c, &plugin_id, id, now())?))?;
+    changed(&app, &plugin_id);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn plugin_jobs_dismiss(
+    app: AppHandle,
+    db: tauri::State<'_, Db>,
+    plugin_id: String,
+    id: i64,
+) -> CommandResult<()> {
+    db.with_conn(|c| Ok(plugin_jobs::dismiss(c, &plugin_id, id)?))?;
+    changed(&app, &plugin_id);
+    Ok(())
+}
+
+/// Drops queued and running jobs and aborts the request in flight.
+#[tauri::command]
+pub fn plugin_jobs_cancel_all(
+    app: AppHandle,
+    db: tauri::State<'_, Db>,
+    plugin_id: String,
+) -> CommandResult<()> {
+    db.with_conn(|c| Ok(plugin_jobs::cancel_all(c, &plugin_id)?))?;
+    runtime::cancel::CALLS.cancel_plugin(&plugin_id);
+    changed(&app, &plugin_id);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn ink_recognized_text(
+    db: tauri::State<'_, Db>,
+    note_id: String,
+) -> CommandResult<Vec<handwriting::SheetPage>> {
+    Ok(db.with_conn(|c| Ok(handwriting::sheet(c, &note_id)?))?)
+}
+
+/// Counts, or with `apply` removes, recognized text in every note this
+/// account can edit, and clears this device's active recognizer.
+#[tauri::command]
+pub fn ink_remove_recognized_text(
+    app: AppHandle,
+    db: tauri::State<'_, Db>,
+    apply: bool,
+) -> CommandResult<handwriting::Removal> {
+    let _save = app.state::<crate::vault_jobs::Saves>().enter()?;
+    let removal = db.with_conn_mut(|c| Ok(handwriting::remove_all(c, apply)?))?;
+    if apply {
+        let _ = app.emit(AppEvent::IndexStale.as_str(), Vec::<String>::new());
+        let _ = app.emit(AppEvent::PluginsChanged.as_str(), ());
+    }
+    Ok(removal)
+}
+
+#[tauri::command]
+pub fn ink_active_recognizer(db: tauri::State<'_, Db>) -> CommandResult<Option<String>> {
+    Ok(db.with_conn(|c| Ok(handwriting::active_recognizer(c)?))?)
+}
+
+#[tauri::command]
+pub fn ink_set_active_recognizer(
+    app: AppHandle,
+    db: tauri::State<'_, Db>,
+    plugin_id: Option<String>,
+) -> CommandResult<()> {
+    db.with_conn(|c| Ok(handwriting::set_active_recognizer(c, plugin_id.as_deref())?))?;
+    let _ = app.emit(AppEvent::PluginsChanged.as_str(), ());
+    Ok(())
+}

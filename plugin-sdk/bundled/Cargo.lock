@@ -103,6 +103,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mindstream-handwriting-plugin"
+version = "1.0.0"
+dependencies = [
+ "serde_json",
+ "wit-bindgen",
+]
+
+[[package]]
 name = "mindstream-journal-plugin"
 version = "1.0.0"
 dependencies = [

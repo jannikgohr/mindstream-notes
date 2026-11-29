@@ -30,6 +30,28 @@ export interface HostNoteQuery {
   limit?: number;
 }
 
+/** A page of the ink note a call is about, as `ink.pages` returns it. */
+export interface HostInkPage {
+  id: string;
+  signature: string;
+  hasStrokes: boolean;
+  recognized?: { text: string; signature: string; plugin: string };
+}
+
+/**
+ * The ink note a call is about: a note event's note, or a job's note and
+ * page. `note` is absent when it is not an ink note outside the trash.
+ */
+export interface HostInkSubject {
+  noteId: string;
+  pageId?: string;
+  note?: {
+    editable: boolean;
+    pages: HostInkPage[];
+    rendered?: { png: Uint8Array; signature: string };
+  };
+}
+
 /** What one call may reach, decided before the plugin starts. */
 export interface HostCall {
   pluginId: string;
@@ -38,7 +60,33 @@ export interface HostCall {
   notes: HostNote[];
   /** Ids under the manifest's `contributes.nativeTools`. */
   nativeTools: readonly string[];
+  /** The snapshot behind `ink.*`, for a call about an ink note. */
+  ink?: HostInkSubject;
+  /** Whether the plugin is this device's active recognizer. */
+  activeRecognizer?: boolean;
 }
+
+/** `jobs.job` as the host stores it once the call returns. */
+export interface HostQueuedJob {
+  dedupeKey: string;
+  payload: string;
+  prepare: string;
+  continuation: string;
+  noteId?: string;
+  pageId?: string;
+}
+
+/** What a call asked for, applied by the host after it returns. */
+export interface HostEffects {
+  jobs: HostQueuedJob[];
+  texts: { noteId: string; pageId: string; signature: string; text: string }[];
+}
+
+/** `MAX_JOB_PAYLOAD_BYTES`, `MAX_JOBS_PER_CALL` and the text cap in host.rs. */
+const MAX_JOB_PAYLOAD_BYTES = 16 * 1024;
+const MAX_JOBS_PER_CALL = 1000;
+const MAX_RECOGNIZED_TEXT_BYTES = 64 * 1024;
+const OTHER_NOTE = 'ink calls reach only the note this call is about';
 
 type ErrorTag = 'denied' | 'invalid' | 'unavailable' | 'failed';
 type TimeUnit =
@@ -487,11 +535,27 @@ export function countNotesByDay(
     .map((day) => ({ day, notes: counts.get(day)! }));
 }
 
+const utf8Length = (text: string) => new TextEncoder().encode(text).length;
+
+/** A WIT `ink.write-error` value. */
+function refuseWrite(tag: string, val?: string): never {
+  throw Object.assign(new Error(val ?? tag), {
+    payload: val === undefined ? { tag } : { tag, val }
+  });
+}
+
 /** The import object for one call, keyed the way jco's bindings look it up. */
 export function browserHostImports(
-  call: HostCall
+  call: HostCall,
+  effects: HostEffects = { jobs: [], texts: [] }
 ): Record<string, Record<string, unknown>> {
   const granted = new Set(call.granted);
+  const inkNote = (note: string) => {
+    need('ink.read');
+    if (call.ink?.noteId !== note) refuse('invalid', OTHER_NOTE);
+    if (!call.ink.note) refuse('unavailable', `${note} is not an ink note`);
+    return call.ink.note;
+  };
   const need = (permission: string) => {
     if (!granted.has(permission)) refuse('denied', permission);
   };
@@ -547,6 +611,105 @@ export function browserHostImports(
       list: () => noStorage('pluginStorage.read'),
       write: () => noStorage('pluginStorage.write'),
       delete: () => noStorage('pluginStorage.write')
+    },
+    'mindstream:plugin/jobs': {
+      queue(job: {
+        dedupeKey: string;
+        payload: string;
+        prepare: string;
+        continuation: string;
+        note?: string;
+        page?: string;
+      }) {
+        const bytes = utf8Length(job.payload);
+        if (bytes > MAX_JOB_PAYLOAD_BYTES)
+          refuse(
+            'invalid',
+            `jobs.queue: the payload is ${bytes} bytes, more than the ${MAX_JOB_PAYLOAD_BYTES} allowed`
+          );
+        try {
+          JSON.parse(job.payload);
+        } catch {
+          refuse('invalid', 'jobs.queue: the payload is not JSON');
+        }
+        if (job.dedupeKey === '' || utf8Length(job.dedupeKey) > 512)
+          refuse(
+            'invalid',
+            'jobs.queue: the dedupe key must be 1 to 512 bytes'
+          );
+        if (job.prepare === '' || job.continuation === '')
+          refuse(
+            'invalid',
+            'jobs.queue: a job needs a prepare and a continuation export'
+          );
+        if (job.page !== undefined && job.note === undefined)
+          refuse('invalid', 'jobs.queue: a page needs its note');
+        if (effects.jobs.length >= MAX_JOBS_PER_CALL)
+          refuse(
+            'invalid',
+            `jobs.queue: at most ${MAX_JOBS_PER_CALL} jobs per call`
+          );
+        effects.jobs.push({
+          dedupeKey: job.dedupeKey,
+          payload: job.payload,
+          prepare: job.prepare,
+          continuation: job.continuation,
+          noteId: job.note,
+          pageId: job.page
+        });
+      }
+    },
+    'mindstream:plugin/ink': {
+      pages(note: string) {
+        const ink = inkNote(note);
+        return { editable: ink.editable, pages: ink.pages };
+      },
+      renderPage(note: string, page: string) {
+        const ink = inkNote(note);
+        if (call.ink?.pageId !== page)
+          refuse(
+            'invalid',
+            "ink.render-page: only the job's own page can be rendered"
+          );
+        return ink.rendered;
+      },
+      setRecognizedText(
+        note: string,
+        page: string,
+        signature: string,
+        text: string
+      ) {
+        if (!granted.has('ink.writeRecognizedText'))
+          refuseWrite('denied', 'ink.writeRecognizedText');
+        let ink;
+        try {
+          ink = inkNote(note);
+        } catch (error) {
+          const payload = (error as { payload?: { tag: string; val: string } })
+            .payload;
+          if (payload?.tag === 'denied') refuseWrite('denied', payload.val);
+          refuseWrite('invalid', payload?.val ?? String(error));
+        }
+        const bytes = utf8Length(text);
+        if (bytes > MAX_RECOGNIZED_TEXT_BYTES)
+          refuseWrite(
+            'invalid',
+            `ink.set-recognized-text: the text is ${bytes} bytes, more than the ${MAX_RECOGNIZED_TEXT_BYTES} allowed`
+          );
+        if (!call.activeRecognizer) refuseWrite('not-active-recognizer');
+        if (!ink.editable) refuseWrite('read-only');
+        if (
+          !ink.pages.some(
+            (p) => p.id === page && p.hasStrokes && p.signature === signature
+          )
+        )
+          refuseWrite('stale');
+        effects.texts = effects.texts.filter(
+          (w) => !(w.noteId === note && w.pageId === page)
+        );
+        effects.texts.push({ noteId: note, pageId: page, signature, text });
+      },
+      isActiveRecognizer: () => call.activeRecognizer ?? false
     },
     'mindstream:plugin/native-tools': {
       available() {

@@ -7,7 +7,11 @@
  * components ship with the app.
  */
 
-import { browserHostImports, type HostCall } from './browser-host';
+import {
+  browserHostImports,
+  type HostCall,
+  type HostEffects
+} from './browser-host';
 
 type HostImports = ReturnType<typeof browserHostImports>;
 
@@ -43,7 +47,7 @@ export interface PluginRequest {
  */
 export type PluginResponse =
   | { id: number; started: true }
-  | { id: number; output: string }
+  | { id: number; output: string; effects: HostEffects }
   | { id: number; error: string };
 
 // Relative to this file, reaching the repo-root `plugins/` dir.
@@ -89,13 +93,14 @@ function failure(error: unknown): string {
 
 async function invoke(
   { id, exportName, input, call }: PluginRequest,
-  post: (response: PluginResponse) => void
+  post: (response: PluginResponse) => void,
+  effects: HostEffects
 ) {
   const plugin = bundled.find((candidate) => candidate.id === call.pluginId);
   if (!plugin)
     throw new Error('scripted plugins are only available in the app');
   const component = await plugin.load();
-  const imports = browserHostImports(call);
+  const imports = browserHostImports(call, effects);
   const missing = component.componentImports.filter(
     (name) => !(name in imports)
   );
@@ -123,8 +128,10 @@ export function handlePluginRequest(
   post: (response: PluginResponse) => void
 ): Promise<void> {
   queue = queue.then(async () => {
+    const effects: HostEffects = { jobs: [], texts: [] };
     try {
-      post({ id: request.id, output: await invoke(request, post) });
+      const output = await invoke(request, post, effects);
+      post({ id: request.id, output, effects });
     } catch (error) {
       post({ id: request.id, error: failure(error) });
     }

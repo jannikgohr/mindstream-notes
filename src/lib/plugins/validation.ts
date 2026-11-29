@@ -149,7 +149,8 @@ const SETTING_TYPES = new Set<PluginSetting['type']>([
   'text',
   'folder',
   'tag',
-  'note'
+  'note',
+  'secret'
 ]);
 
 const DIAGNOSTIC_KINDS = new Set(['spelling', 'grammar', 'style']);
@@ -1021,6 +1022,13 @@ function validateSetting(
     throw new PluginValidationError(
       pluginId,
       `${path}.type ("${String(s.type)}") is not a supported setting type`
+    );
+  }
+  // A secret never syncs or leaves the device, as `Manifest::parse` checks.
+  if (s.type === 'secret' && s.scope !== 'D') {
+    throw new PluginValidationError(
+      pluginId,
+      `${path} is a secret and needs scope "D"`
     );
   }
   if (s.type === 'select' || s.type === 'radio') {
@@ -2079,6 +2087,41 @@ export function validateManifest(input: unknown): PluginManifest {
   for (const [i, c] of settings.entries()) {
     validateSettingsContribution(pluginId, c, `settings[${i}]`, seenSettingIds);
     claimId(seenSectionIds, c.sectionId, 'settings section id');
+  }
+
+  // ---- Network destinations --------------------------------------------
+  // Mirrors `Manifest::parse`. Only the user of this device picks where
+  // requests go, so the setting is a device text setting without a default.
+  if (m.network !== undefined) {
+    const destinations = m.network?.destinations;
+    if (!Array.isArray(destinations)) {
+      throw new PluginValidationError(
+        pluginId,
+        'manifest.network.destinations must be an array'
+      );
+    }
+    const all = settings.flatMap((c) => c.settings);
+    for (const [i, destination] of destinations.entries()) {
+      const path = `network.destinations[${i}]`;
+      if (!permissions.has('network.settingOrigin')) {
+        throw new PluginValidationError(
+          pluginId,
+          `${path} needs the "network.settingOrigin" permission`
+        );
+      }
+      const setting = all.find((s) => s.id === destination?.setting);
+      const reason = !setting
+        ? 'names no setting'
+        : setting.type !== 'text'
+          ? 'must name a text setting'
+          : setting.scope !== 'D'
+            ? 'must name a setting with scope "D"'
+            : setting.default !== undefined
+              ? 'must name a setting without a default'
+              : undefined;
+      if (reason)
+        throw new PluginValidationError(pluginId, `${path} ${reason}`);
+    }
   }
 
   // ---- Commands --------------------------------------------------------

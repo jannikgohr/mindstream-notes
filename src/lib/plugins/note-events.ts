@@ -10,8 +10,10 @@ import {
   pluginEventsCommit,
   pluginEventsPending
 } from '$lib/api/plugin-events';
+import { inkActiveRecognizer } from '$lib/api/plugin-jobs';
+import { applyEffects } from './jobs';
 import { pluginById, pluginNoteEvents } from './registry.svelte';
-import { browserPluginSettings, runPluginScript } from './run-script';
+import { browserPluginSettings, runBrowserExport } from './run-script';
 
 /** `TICK` and `BATCH` in events.rs. */
 const TICK_MS = 1000;
@@ -23,17 +25,29 @@ const BATCH = 50;
  */
 export async function deliverNoteEvents(): Promise<void> {
   for (const { pluginId, event } of pluginNoteEvents()) {
+    const settings = browserPluginSettings(pluginId);
+    // Becoming the active recognizer starts the cursor over, as in events.rs.
+    if (pluginById(pluginId)?.granted.includes('ink.writeRecognizedText'))
+      settings.$activeRecognizer = (await inkActiveRecognizer()) === pluginId;
     const pending = await pluginEventsPending(
       pluginId,
       event.export,
-      browserPluginSettings(pluginId),
-      event.noteKinds,
+      settings,
+      // The registry's manifest is reactive state, which a Worker cannot clone.
+      event.noteKinds && [...event.noteKinds],
       event.settleMs ?? 0,
       BATCH
     );
     for (const change of pending.changes) {
       try {
-        await runPluginScript(pluginId, event.export, { ...change });
+        const { effects } = await runBrowserExport(
+          pluginId,
+          event.export,
+          { ...change },
+          { noteId: change.noteId }
+        );
+        // A full queue keeps the event until there is room.
+        if (!(await applyEffects(pluginId, effects))) break;
       } catch (err) {
         // Turned off meanwhile, so the export never ran. Keep the event.
         if (!pluginById(pluginId)?.enabled) break;

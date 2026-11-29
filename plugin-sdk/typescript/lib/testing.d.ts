@@ -17,7 +17,27 @@ export interface TestToolOutput {
   timedOut?: boolean;
 }
 
+/** A page of the ink note a call is about. */
+export interface TestInkPage {
+  id: string;
+  signature: string;
+  hasStrokes?: boolean;
+  recognized?: { text: string; signature: string; plugin: string };
+}
+
 export interface HostOptions {
+  /**
+   * The ink note a call is about, behind `ink.*`. `pageId` is the page it
+   * may render, as for a job; `png` is the image `render-page` returns.
+   */
+  ink?: {
+    noteId: string;
+    pageId?: string;
+    editable?: boolean;
+    activeRecognizer?: boolean;
+    pages: TestInkPage[];
+    png?: Uint8Array;
+  };
   /** What the user granted. Nothing by default. */
   permissions?: string[];
   notes?: TestNote[];
@@ -61,6 +81,18 @@ export interface LoadedPlugin {
   exports(): Promise<string[]>;
   logs: { level: string; message: string }[];
   storage: Map<string, string>;
+  /** Jobs queued and text stored by every call so far. */
+  effects: {
+    jobs: {
+      dedupeKey: string;
+      payload: unknown;
+      prepare: string;
+      continuation: string;
+      note?: string;
+      page?: string;
+    }[];
+    texts: { note: string; page: string; signature: string; text: string }[];
+  };
 }
 
 export declare class PluginCallError extends Error {}

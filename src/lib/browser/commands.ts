@@ -23,6 +23,17 @@ import type { SaveSignatureInput, SignatureRecord } from '../api/signatures';
 import type { BatchCounts, TreeItemRef } from '../api/tree-batch';
 import type { DemoNote } from '../api/onboarding';
 import type { PendingNoteEvents } from '../api/plugin-events';
+import type {
+  InkSubject,
+  JobCounts,
+  JobFailure,
+  NewJob,
+  QueuedJobRow,
+  RecognizedPage,
+  Removal,
+  WriteOutcome,
+  CheckedRequest
+} from '../api/plugin-jobs';
 
 type Operation<A, R> = { args: A; result: R };
 type Empty = Record<string, never>;
@@ -111,6 +122,48 @@ export interface BrowserCommands {
     void
   >;
   plugin_events_forget: Operation<{ pluginId: string }, void>;
+  plugin_jobs_queue: Operation<{ pluginId: string; jobs: NewJob[] }, boolean>;
+  plugin_jobs_ready: Operation<Empty, string[]>;
+  plugin_jobs_claim: Operation<{ pluginId: string }, QueuedJobRow | null>;
+  plugin_jobs_is_running: Operation<{ id: number }, boolean>;
+  plugin_jobs_finish: Operation<{ id: number }, void>;
+  plugin_jobs_fail: Operation<{ id: number; error: string }, void>;
+  plugin_jobs_retry_later: Operation<{ id: number }, boolean>;
+  plugin_jobs_recover: Operation<Empty, void>;
+  plugin_jobs_release: Operation<{ id: number }, void>;
+  plugin_jobs_check_request: Operation<
+    { output: unknown; destination?: string },
+    CheckedRequest
+  >;
+  plugin_jobs_counts: Operation<{ pluginId: string }, JobCounts>;
+  plugin_jobs_failures: Operation<{ pluginId: string }, JobFailure[]>;
+  plugin_jobs_retry: Operation<{ pluginId: string; id: number }, void>;
+  plugin_jobs_dismiss: Operation<{ pluginId: string; id: number }, void>;
+  plugin_jobs_cancel_all: Operation<{ pluginId: string }, void>;
+  plugin_jobs_forget: Operation<{ pluginId: string }, void>;
+  ink_subject: Operation<
+    { pluginId: string; noteId: string; render?: string },
+    InkSubject | null
+  >;
+  ink_set_recognized_text: Operation<
+    {
+      pluginId: string;
+      noteId: string;
+      pageId: string;
+      signature: string;
+      text: string;
+    },
+    WriteOutcome
+  >;
+  ink_recognized_text: Operation<{ noteId: string }, RecognizedPage[]>;
+  ink_remove_recognized_text: Operation<{ apply: boolean }, Removal>;
+  ink_active_recognizer: Operation<Empty, string | null>;
+  ink_set_active_recognizer: Operation<{ pluginId: string | null }, void>;
+  ink_recognizer_enabled: Operation<{ pluginId: string }, void>;
+  ink_recognizer_disabled: Operation<
+    { pluginId: string; others: string[] },
+    void
+  >;
 }
 export type BrowserCommand = keyof BrowserCommands;
 export type BrowserRequest = {
@@ -159,7 +212,31 @@ const commands = {
   drawing_save_ink_state: true,
   plugin_events_pending: true,
   plugin_events_commit: true,
-  plugin_events_forget: true
+  plugin_events_forget: true,
+  plugin_jobs_queue: true,
+  plugin_jobs_ready: true,
+  plugin_jobs_claim: true,
+  plugin_jobs_is_running: true,
+  plugin_jobs_finish: true,
+  plugin_jobs_fail: true,
+  plugin_jobs_retry_later: true,
+  plugin_jobs_recover: true,
+  plugin_jobs_release: true,
+  plugin_jobs_check_request: true,
+  plugin_jobs_counts: true,
+  plugin_jobs_failures: true,
+  plugin_jobs_retry: true,
+  plugin_jobs_dismiss: true,
+  plugin_jobs_cancel_all: true,
+  plugin_jobs_forget: true,
+  ink_subject: true,
+  ink_set_recognized_text: true,
+  ink_recognized_text: true,
+  ink_remove_recognized_text: true,
+  ink_active_recognizer: true,
+  ink_set_active_recognizer: true,
+  ink_recognizer_enabled: true,
+  ink_recognizer_disabled: true
 } satisfies Record<BrowserCommand, true>;
 export function isBrowserCommand(command: unknown): command is BrowserCommand {
   return typeof command === 'string' && Object.hasOwn(commands, command);

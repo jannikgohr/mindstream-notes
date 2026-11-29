@@ -4,6 +4,7 @@
     captureBrowserAcknowledgement
   } from '$lib/browser/recovery';
   import InkPageManager from '$lib/ink/InkPageManager.svelte';
+  import RecognizedTextSheet from '$lib/ink/RecognizedTextSheet.svelte';
   import { migratePdfInk, upgradePdfBackgrounds } from '$lib/ink/pdf-import';
   import type { PageImageProgress } from '$lib/ink/page-images';
   import {
@@ -68,6 +69,7 @@
     Settings2,
     Square,
     Sun,
+    ScanText,
     Shredder,
     Trash2,
     Undo2
@@ -229,6 +231,7 @@
     onBack
   }: Props = $props();
   let pageManagerOpen = $state(false);
+  let recognizedTextOpen = $state(false);
   let pageSorterButton = $state<HTMLButtonElement | null>(null);
   let sorterPageId = $state<string | null>(null);
   let documentPages = $state<InkPage[]>([]);
@@ -3118,6 +3121,18 @@
               <button
                 type="button"
                 role="menuitem"
+                class="flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-sm hover:bg-accent hover:text-accent-foreground"
+                onclick={() => {
+                  toolbarMenuOpen = null;
+                  recognizedTextOpen = true;
+                }}
+              >
+                <ScanText class="size-4" aria-hidden="true" />
+                <span>{tUi('ink.recognizedText.title')}</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
                 class="flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-sm text-destructive hover:bg-destructive/10 disabled:pointer-events-none disabled:opacity-50"
                 disabled={isTrashed || strokeCount === 0}
                 onclick={() => {
@@ -3148,6 +3163,8 @@
     <PanelsTopLeft aria-hidden="true" />
   </ToolbarButton>
 {/snippet}
+
+<RecognizedTextSheet bind:open={recognizedTextOpen} {noteId} />
 
 <div
   bind:this={hostEl}

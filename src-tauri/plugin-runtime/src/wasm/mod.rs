@@ -38,7 +38,7 @@ use wasmtime::component::{Component, Linker};
 use wasmtime::{CallHook, Engine, Store, UpdateDeadline};
 
 use crate::error::{HostError, HostResult};
-use crate::host::{CallSetup, HostContext};
+use crate::host::{CallEffects, CallSetup, HostContext};
 use crate::limits::Limits;
 
 use bindings::{CallState, Plugin, PluginPre};
@@ -378,6 +378,18 @@ impl WasmRuntime {
         verified: Option<&VerifiedComponent>,
         bundled: Option<&TrustedPrecompiled<'_>>,
     ) -> HostResult<(serde_json::Value, Timings)> {
+        self.invoke_with_effects(call, verified, bundled)
+            .map(|(value, timings, _)| (value, timings))
+    }
+
+    /// [`invoke_verified_timed`](Self::invoke_verified_timed), also returning
+    /// what the call asked the host to do once it returned successfully.
+    pub fn invoke_with_effects(
+        &self,
+        call: WasmCall<'_>,
+        verified: Option<&VerifiedComponent>,
+        bundled: Option<&TrustedPrecompiled<'_>>,
+    ) -> HostResult<(serde_json::Value, Timings, CallEffects)> {
         let plugin_id = call.setup.plugin_id.clone();
         let fail = |detail: String| HostError::Invalid(format!("wasm ({plugin_id}): {detail}"));
 
@@ -483,7 +495,7 @@ impl WasmRuntime {
         }
         let value = serde_json::from_str(&output)
             .map_err(|e| fail(format!("returned something that is not JSON: {e}")))?;
-        Ok((value, timings))
+        Ok((value, timings, state.host.take_effects()))
     }
 }
 

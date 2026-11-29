@@ -11,6 +11,7 @@
   import PluginActions from '$lib/plugins/PluginActions.svelte';
   import PluginNativeToolsSection from '$lib/plugins/PluginNativeToolsSection.svelte';
   import PluginTextCheckersSection from '$lib/plugins/PluginTextCheckersSection.svelte';
+  import PluginBackgroundWorkSection from '$lib/plugins/PluginBackgroundWorkSection.svelte';
   import {
     SCHEMA,
     closeSettings,
@@ -473,6 +474,7 @@
               {#if isPluginsCategory && activePluginId}
                 <PluginNativeToolsSection pluginId={activePluginId} />
                 <PluginTextCheckersSection pluginId={activePluginId} />
+                <PluginBackgroundWorkSection pluginId={activePluginId} />
               {/if}
             {/if}
           {/if}

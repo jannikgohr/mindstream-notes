@@ -1024,6 +1024,9 @@
     "plugins.permission.notes.create": "Create notes from its templates",
     "plugins.permission.notes.read": "Read your notes' metadata (title, tags, folder)",
     "plugins.permission.notes.watch": "Be told when notes change",
+    "plugins.permission.ink.read": "Read the handwritten pages of notes it is told about",
+    "plugins.permission.ink.writeRecognizedText": "Store recognized text in handwritten notes",
+    "plugins.permission.network.settingOrigin": "Send data to the server URL you enter in its settings",
     "plugins.permission.pluginArtifacts.download": "Download verified plugin artifacts",
     "plugins.permission.pluginStorage.read": "Read its isolated plugin data",
     "plugins.permission.pluginStorage.write": "Write its isolated plugin data",
@@ -1120,6 +1123,35 @@
     "plugins.textCheckers.reachable": "Server reachable",
     "plugins.textCheckers.unreachable": "Server unreachable",
     "plugins.textCheckers.noEndpoint": "No server URL configured",
+    "plugins.jobs.title": "Background work",
+    "plugins.jobs.counts": "{queued} waiting · {running} running · {failed} failed",
+    "plugins.jobs.cancelAll": "Cancel all",
+    "plugins.jobs.retry": "Retry",
+    "plugins.jobs.dismiss": "Dismiss",
+    "settings.secret.saved": "Saved",
+    "settings.secret.show": "Show",
+    "settings.secret.hide": "Hide",
+    "settings.secret.clear": "Clear",
+    "data.recognizedText.active": "Recognizer on this device",
+    "data.recognizedText.none": "None",
+    "data.recognizedText.remove.button": "Remove recognized text",
+    "data.recognizedText.remove.description": "Deletes recognized handwriting from every ink note you can edit.",
+    "data.recognizedText.remove.confirm.title": "Remove recognized text?",
+    "data.recognizedText.remove.confirm.message": "This removes the recognized text from {notes} notes on every device they sync to, and this device stops reading pages until you choose a recognizer again. A device that still has recognition on reads the pages again.",
+    "data.recognizedText.remove.confirm.button": "Remove",
+    "data.recognizedText.remove.none.title": "No recognized text",
+    "data.recognizedText.remove.none.message": "No note has recognized text.",
+    "data.recognizedText.remove.readOnly.title": "Some text was kept",
+    "data.recognizedText.remove.readOnly.message": "{notes} shared notes you can’t edit keep their recognized text.",
+    "data.recognizedText.remove.failed": "Couldn’t remove recognized text",
+    "ink.recognizedText.title": "Recognized text",
+    "ink.recognizedText.page": "Page {page}",
+    "ink.recognizedText.current": "Current",
+    "ink.recognizedText.outdated": "Outdated: the page changed since it was read",
+    "ink.recognizedText.notRead": "Not read yet",
+    "ink.recognizedText.blank": "Blank",
+    "ink.recognizedText.empty": "Nothing recognized",
+    "ink.recognizedText.loading": "Loading…",
     "plugins.textCheckers.state.idle": "Not used yet",
     "plugins.textCheckers.state.unconfigured": "Inactive — no server URL",
     "plugins.textCheckers.state.active": "Active",
@@ -1572,6 +1604,9 @@
     "data.backup": {
       "label": "Backup, import & export"
     },
+    "data.search": {
+      "label": "Search"
+    },
     "data.maintenance": {
       "label": "Maintenance"
     },
@@ -1713,6 +1748,10 @@
     "editor.freeform.penMode": {
       "label": "Stylus / pen mode",
       "description": "When on, only stylus input draws — finger touches pan and zoom. Helps prevent stray marks from your palm on tablets."
+    },
+    "data.recognizedText": {
+      "label": "Recognized handwriting",
+      "description": "Text a recognizer plugin read from your ink pages, so search finds them."
     },
     "editor.freeform.embedAllowedHosts": {
       "label": "Embeds in shared folders",

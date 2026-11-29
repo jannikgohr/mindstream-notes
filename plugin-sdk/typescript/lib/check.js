@@ -23,7 +23,11 @@ export const KNOWN_PERMISSIONS = [
   'pluginStorage.read',
   'pluginStorage.write',
   'nativeTools.runDeclared',
-  'nativeServices.run'
+  'nativeServices.run',
+  'notes.watch',
+  'ink.read',
+  'ink.writeRecognizedText',
+  'network.settingOrigin'
 ];
 
 /** The app's plugin id rule: dotted, lowercase, at least two segments. */
@@ -55,6 +59,7 @@ export function referencedExports(manifest) {
   for (const kind of c.noteKinds ?? []) names.add(kind.render?.export);
   for (const exporter of c.noteExporters ?? []) names.add(exporter.export);
   for (const template of c.noteTemplates ?? []) names.add(template.render);
+  for (const event of c.noteEvents ?? []) names.add(event.export);
   names.delete(undefined);
   return [...names];
 }

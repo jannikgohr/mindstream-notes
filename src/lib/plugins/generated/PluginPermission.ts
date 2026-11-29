@@ -20,4 +20,7 @@ export type PluginPermission =
   | 'pluginStorage.write'
   | 'nativeTools.runDeclared'
   | 'nativeServices.run'
-  | 'notes.watch';
+  | 'notes.watch'
+  | 'ink.read'
+  | 'ink.writeRecognizedText'
+  | 'network.settingOrigin';

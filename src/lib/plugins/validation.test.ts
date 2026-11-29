@@ -3051,3 +3051,53 @@ describe('validateManifest — note events', () => {
     );
   });
 });
+
+// Mirrors `destinations_name_a_device_text_setting_without_default_and_secrets_stay_on_device`
+// in manifest.rs.
+describe('validateManifest — network destinations and secrets', () => {
+  const withNetwork = (
+    endpoint: Record<string, unknown>,
+    permissions = ['network.settingOrigin'],
+    secretScope = 'D'
+  ) => ({
+    ...scripted(
+      {
+        settings: [
+          {
+            sectionId: 's',
+            titleKey: 'k.label',
+            settings: [
+              { id: 'endpoint', labelKey: 'k.label', ...endpoint },
+              {
+                id: 'key',
+                labelKey: 'k.label',
+                scope: secretScope,
+                type: 'secret'
+              }
+            ]
+          }
+        ]
+      },
+      permissions
+    ),
+    network: { destinations: [{ setting: 'endpoint' }] }
+  });
+  const text = { scope: 'D', type: 'text' };
+
+  it('accepts a device text setting without default', () => {
+    expect(validateManifest(withNetwork(text)).network).toEqual({
+      destinations: [{ setting: 'endpoint' }]
+    });
+  });
+
+  it('refuses what the backend refuses', () => {
+    for (const [manifest, message] of [
+      [withNetwork(text, []), /network.settingOrigin/],
+      [withNetwork({ ...text, scope: 'V' }), /scope "D"/],
+      [withNetwork({ ...text, default: 'http://x' }), /without a default/],
+      [withNetwork({ ...text, type: 'toggle' }), /text setting/],
+      [withNetwork(text, ['network.settingOrigin'], 'V'), /secret/]
+    ] as const)
+      expect(() => validateManifest(manifest)).toThrow(message);
+  });
+});
