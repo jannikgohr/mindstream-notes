@@ -234,6 +234,9 @@ doing anything, it is not a permission.
 | `nativeTools.runDeclared`  | run the plugin's declared PATH binaries, directly and never through a shell. Desktop-only        |
 | `nativeServices.run`       | run a declared binary as a long-lived local preview server. Desktop-only                         |
 | `notes.watch`              | be called when notes change (`contributes.noteEvents`), with ids and kinds, never content        |
+| `ink.read`                 | read the pages of the ink note an event or job is about, and render the job's page as an image   |
+| `ink.writeRecognizedText`  | store recognized text for ink pages. Only this device's active recognizer's text is stored       |
+| `network.settingOrigin`    | send job requests to the origin of a URL the user typed into one of the plugin's settings        |
 
 There is deliberately no `notes.write`: the app performs every note write, from
 data the plugin returns.
@@ -446,8 +449,72 @@ kind. Each export may be used by one subscription.
 - Trashing, restoring or deleting a note sends nothing. A change made just
   before a note went to the trash may only be reported once the restored note
   changes again.
-- A handler that fails is logged and not retried.
+- A handler that fails is logged and not retried. One whose jobs do not fit
+  in the queue keeps its event until there is room.
 - The browser delivers events only in the tab that has the vault open.
+
+## Background jobs, scoped HTTP and ink pages
+
+Slow work runs as a job, so no call waits on the network. Rust plugins import
+the `jobs` and `ink` interfaces from the WIT world; the TypeScript SDK declares
+them but has no wrappers yet. `jobs.queue` takes a dedupe key, a JSON payload
+of at most 16 KiB, the names of two exports and optionally the ink note and
+page the job is about. The jobs a call queues are stored when it returns
+without an error.
+
+1. When the job's turn comes, the host calls `prepare` with `{ payload }`.
+   It returns `null` to finish, or `{ request, context }`, with up to 64 KiB
+   of context.
+2. The host sends the request and calls the continuation with
+   `{ payload, context, response }`, where `response` is
+   `{ status, headers, body }`, or with `error: { kind, message }`, where
+   `kind` is `timeout`, `size` or `transport`. An error the continuation
+   returns fails the job.
+
+A request is
+`{ method, url, contentType?, accept?, headers?, body?, timeoutMs? }`: `GET`
+or `POST`, a UTF-8 body of at most 8 MiB, at most 300 s. `headers` lists
+`{ header, fromSetting, prefix? }`, filled by the host from one of the
+plugin's settings and left out when that setting is empty. Responses are
+capped at 1 MiB and redirects are not followed.
+
+The URL's origin must equal the origin of the setting named in the manifest
+when the request is sent:
+
+```json
+"permissions": ["network.settingOrigin"],
+"network": { "destinations": [{ "setting": "endpoint" }] }
+```
+
+That setting is a `text` setting with `scope: "D"` and no default. Until the
+user fills it in, jobs fail with "server URL not set"; after they change it,
+older requests fail with "server URL changed".
+
+- A waiting job with the same dedupe key is replaced. One job of a plugin runs
+  at a time.
+- Network errors, timeouts, 5xx, 408 and 429 are retried after 1, 5 and 30
+  minutes; the continuation sees only the final outcome. Jobs are delivered
+  at least once, so a request must be safe to send again.
+- A plugin may have 10,000 jobs and 16 MiB of payload queued, failed jobs
+  included. Past that, the call that queued them fails with `queue-full`.
+- Disabling the plugin aborts the request in flight and drops its jobs.
+  Settings → Plugins shows them under **Background work**.
+
+`ink.pages`, `ink.render-page` and `ink.set-recognized-text` reach only the
+ink note the call is about: the note of a note event, or the note a job
+names. Only the job's own page can be rendered, as PNG strokes on white,
+cropped with 24 px of padding and at most 1600 px per side, with the stroke
+signature it was drawn from. Store text under that signature.
+`set-recognized-text` is checked against the page when the call starts and
+written after it returns, and text whose strokes changed meanwhile is
+dropped. It fails with `stale`, `not-active-recognizer` or `read-only`.
+
+### Secret settings
+
+`type: "secret"` is a device setting (`scope: "D"`) for keys and tokens. The
+settings UI masks it, it is left out of backups, and removing the plugin
+deletes it. Your exports see `true` when it is set, never the value; use it
+through a request header's `fromSetting`.
 
 ## Source editor language modes
 
