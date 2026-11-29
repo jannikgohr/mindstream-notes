@@ -559,6 +559,7 @@ fn run(
     // Every space has been pulled now, so a row that was moving has been
     // let go by the space it left.
     settle_held(db, held, &mut delta)?;
+    db.with_conn(reupload_unclaimed_folders)?;
 
     // --- Push phase ---
     // Deletions first, in every space, and only then what is new. A row

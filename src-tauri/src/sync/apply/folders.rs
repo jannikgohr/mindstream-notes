@@ -80,16 +80,23 @@ pub(in crate::sync) fn apply_folder_payload(
     // overwrite that metadata with the remote's older copy — otherwise an
     // offline rename / move / reorder silently reverts. Mirrors the note
     // metadata-preservation path in `apply_note_payload`.
-    let existing: Option<(i64, String, String)> = db.with_conn(|c| {
+    type Existing = (i64, String, String, Option<String>);
+    let existing: Option<Existing> = db.with_conn(|c| {
         Ok(c.query_row(
-            "SELECT dirty, created, modified FROM collections WHERE id = ?1",
+            "SELECT dirty, created, modified, share_scope_id FROM collections WHERE id = ?1",
             params![payload.id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()?)
     })?;
+    // A row another space takes over lands where that space has it, as a
+    // note does (`apply_note_payload`). Its old parent belongs to the space
+    // it left. A name changed here is still kept.
+    let changes_space = existing
+        .as_ref()
+        .is_some_and(|(.., local_scope)| local_scope.as_deref() != scope);
     let keep_local_meta =
-        preserve_dirty_local_edits && matches!(existing, Some((dirty, _, _)) if dirty != 0);
+        preserve_dirty_local_edits && matches!(existing, Some((dirty, ..)) if dirty != 0);
     let remote_created = payload
         .created
         .as_deref()
@@ -102,7 +109,7 @@ pub(in crate::sync) fn apply_folder_payload(
         .unwrap_or_else(|| {
             existing
                 .as_ref()
-                .map(|(_, _, modified)| modified.as_str())
+                .map(|(_, _, modified, _)| modified.as_str())
                 .unwrap_or(&now)
         });
 
@@ -123,9 +130,11 @@ pub(in crate::sync) fn apply_folder_payload(
                 c.execute(
                     "UPDATE collections
                      SET etebase_uid = ?1, etebase_etag = ?2, dirty = 1, share_scope_id = ?3,
-                         released = 0
+                         released = 0,
+                         parent_collection_id =
+                             CASE WHEN ?5 THEN ?6 ELSE parent_collection_id END
                      WHERE id = ?4",
-                    params![uid, etag, scope, payload.id],
+                    params![uid, etag, scope, payload.id, changes_space, resolved_parent],
                 )?;
             }
             Some(_) => {
@@ -169,13 +178,51 @@ pub(in crate::sync) fn apply_folder_payload(
                 )?;
             }
         }
+        if changes_space {
+            // What was made in the folder and never went up has no item to
+            // follow it with: subfolders, the notes in them and in the
+            // folder itself, and their attachments. It goes where the
+            // folder went. A subfolder that was let go has an item coming,
+            // which claims it and brings its name.
+            const UNPUSHED_FOLDERS: &str = "WITH RECURSIVE moved(id) AS (
+                    SELECT ?2
+                    UNION ALL
+                    SELECT c.id FROM collections c JOIN moved m ON c.parent_collection_id = m.id
+                     WHERE c.etebase_uid IS NULL AND c.released = 0
+                )";
+            c.execute(
+                &format!(
+                    "{UNPUSHED_FOLDERS} UPDATE assets SET share_scope_id = ?1
+                      WHERE etebase_uid IS NULL AND owning_note_id IN
+                            (SELECT id FROM notes
+                              WHERE etebase_uid IS NULL
+                                AND parent_collection_id IN (SELECT id FROM moved))"
+                ),
+                params![scope, payload.id],
+            )?;
+            c.execute(
+                &format!(
+                    "{UNPUSHED_FOLDERS} UPDATE notes SET share_scope_id = ?1, dirty = 1
+                      WHERE etebase_uid IS NULL
+                        AND parent_collection_id IN (SELECT id FROM moved)"
+                ),
+                params![scope, payload.id],
+            )?;
+            c.execute(
+                &format!(
+                    "{UNPUSHED_FOLDERS} UPDATE collections SET share_scope_id = ?1, dirty = 1
+                      WHERE id != ?2 AND id IN (SELECT id FROM moved)"
+                ),
+                params![scope, payload.id],
+            )?;
+        }
         Ok(())
     })?;
 
     // When we preserved local metadata, the local parent is authoritative —
     // return None so `repair_folder_parents` won't reattach it from the remote
     // payload (a folder moved to root offline must stay at root).
-    if keep_local_meta {
+    if keep_local_meta && !changes_space {
         Ok(None)
     } else {
         Ok(Some(payload))

@@ -167,9 +167,9 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
     while it makes way still holds its text and merges it into the note that
     arrives. Between two devices of one account that is harmless. It is the
     one way a forged item could draw content into its space.
-- **Placement follows the space.** A row that another space takes over gets its
-  folder from the incoming item, even with unpushed changes. Its old folder
-  belongs to the space it left.
+- **Placement follows the space.** A note or folder that another space takes
+  over gets its parent from the incoming item, even with unpushed changes. Its
+  old parent belongs to the space it left. A name changed here is still kept.
 
 A **clean** (non-dirty) row is still a real delete, with one exception: a clean
 **asset** that a note on this device still shows, from its body or the live part
@@ -209,8 +209,11 @@ not by combining.
   folder's row deletes the rows in it, so a pulled folder delete first moves
   the notes with `dirty = 1` in its subtree out (`keep_unpushed_notes_under`).
   In a folder shared with this account they are kept as above. Anywhere else
-  they only lose their folder and keep their item: the delete may be half of
-  a move, and then the copy in the other space claims the row.
+  the folder itself is let go. If the delete was half of a move, the folder's
+  copy in the other space claims the row, and what was made in it and never
+  went up follows it there (`apply_folder_payload`). If no space has claimed
+  it by the end of the pull, it was a delete, and the folder goes up again
+  with those notes in it (`reupload_unclaimed_folders`).
 
 ### A note's rendered body can lag its content after concurrent edits — _known limitation_
 

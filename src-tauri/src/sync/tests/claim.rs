@@ -447,10 +447,9 @@ fn a_deleted_folder_does_not_take_notes_with_unpushed_changes_with_it() {
             )?;
         }
         note(c, "edited", None, Some("uid_1"), 1);
-        note(c, "clean", None, Some("uid_2"), 0);
         note(c, "shared_edit", Some("share_a"), Some("uid_3"), 1);
         c.execute(
-            "UPDATE notes SET parent_collection_id = 'mine' WHERE share_scope_id IS NULL",
+            "UPDATE notes SET parent_collection_id = 'mine' WHERE id = 'edited'",
             [],
         )?;
         c.execute(
@@ -461,6 +460,21 @@ fn a_deleted_folder_does_not_take_notes_with_unpushed_changes_with_it() {
         apply_remote_delete(c, "collections", "uid_f", None)?;
         apply_remote_delete(c, "collections", "uid_s", Some("share_a"))?;
 
+        // The user's own folder stays with the note in it, ready to go up
+        // again or to be claimed by the space it moved to.
+        let kept: (Option<String>, i64, i64) = c.query_row(
+            "SELECT etebase_uid, released, dirty FROM collections WHERE id = 'mine'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        assert_eq!(kept, (None, 1, 0), "not changed here: a claim renames it");
+        // No space claimed it by the end of the pull, so it was a delete.
+        reupload_unclaimed_folders(c)?;
+        let dirty: i64 =
+            c.query_row("SELECT dirty FROM collections WHERE id = 'mine'", [], |r| {
+                r.get(0)
+            })?;
+        assert_eq!(dirty, 1, "it goes up again with the note in it");
         let mut stmt = c.prepare(
             "SELECT id = title, title, parent_collection_id, share_scope_id, dirty
                FROM notes ORDER BY title",
@@ -474,9 +488,9 @@ fn a_deleted_folder_does_not_take_notes_with_unpushed_changes_with_it() {
         assert_eq!(
             left,
             [
-                // Still the same row: its copy elsewhere may claim it.
-                (true, "edited".into(), None, None, 1),
-                // Out of the shared folder, as a note of the member's own.
+                (true, "edited".into(), Some("mine".into()), None, 1),
+                // Out of the folder shared with this account, which is
+                // gone, as a note of the member's own.
                 (
                     false,
                     "shared_edit (unsynced, from Team)".into(),

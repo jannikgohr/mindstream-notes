@@ -342,8 +342,8 @@ pub(super) fn apply_remote_delete(
         );
         return Ok(());
     }
-    if table == "collections" {
-        keep_unpushed_notes_under(conn, etebase_uid, scope)?;
+    if table == "collections" && keep_unpushed_notes_under(conn, etebase_uid, scope)? {
+        return Ok(());
     }
     conn.execute(
         &format!("DELETE FROM {table} WHERE etebase_uid = ?1 AND share_scope_id IS ?2"),
@@ -353,18 +353,21 @@ pub(super) fn apply_remote_delete(
 }
 
 /// Deleting a folder's row deletes the rows of everything in it, and a
-/// note in it may have unpushed changes. Those notes are moved out first.
+/// note in it may have unpushed changes. Returns whether the folder was
+/// kept for that reason, and then nothing is to be deleted.
 ///
-/// In a folder shared with this account they become the user's own, see
-/// [`crate::sharing::keep_unpushed_notes`]: the folder is gone or no longer
-/// shared. Anywhere else they only leave the folder and keep their space
-/// and item. The delete may be one half of a move, and then the note's
-/// copy in the other space claims the row and gives it its folder back.
+/// In a folder shared with this account the notes become the user's own,
+/// see [`crate::sharing::keep_unpushed_notes`], and the folder goes: it is
+/// gone or no longer shared. Anywhere else the folder is let go. The delete
+/// may be one half of a move, and then the folder's copy in the other space
+/// claims the row with its notes still in it. If it was a delete, the
+/// folder goes up again with them, see [`reupload_unclaimed_folders`]: an
+/// edit wins over a delete.
 fn keep_unpushed_notes_under(
     conn: &Connection,
     etebase_uid: &str,
     scope: Option<&str>,
-) -> AppResult<()> {
+) -> AppResult<bool> {
     let folder: Option<String> = conn
         .query_row(
             "SELECT id FROM collections WHERE etebase_uid = ?1 AND share_scope_id IS ?2",
@@ -373,15 +376,16 @@ fn keep_unpushed_notes_under(
         )
         .optional()?;
     let Some(folder) = folder else {
-        return Ok(());
+        return Ok(false);
     };
     if let Some(scope) = scope {
         if crate::sharing::is_received_scope(conn, scope)? {
-            return crate::sharing::keep_unpushed_notes(conn, scope, Some(&folder));
+            crate::sharing::keep_unpushed_notes(conn, scope, Some(&folder))?;
+            return Ok(false);
         }
     }
-    conn.execute(
-        "UPDATE notes SET parent_collection_id = NULL
+    let unpushed: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM notes
           WHERE dirty = 1 AND parent_collection_id IN (
                 WITH RECURSIVE subtree(id) AS (
                     SELECT ?1
@@ -389,8 +393,31 @@ fn keep_unpushed_notes_under(
                     SELECT c.id FROM collections c
                       JOIN subtree s ON c.parent_collection_id = s.id
                 )
-                SELECT id FROM subtree)",
+                SELECT id FROM subtree))",
         params![folder],
+        |r| r.get(0),
+    )?;
+    if unpushed {
+        conn.execute(
+            "UPDATE collections
+                SET etebase_uid = NULL, etebase_etag = NULL, released = 1
+              WHERE id = ?1",
+            params![folder],
+        )?;
+    }
+    Ok(unpushed)
+}
+
+/// Once every space has been pulled and the items that waited have been
+/// applied, a folder that was let go for the notes in it and that no space
+/// claimed was deleted, not moved. It goes up again with those notes. Until
+/// here it was not marked changed, so a space claiming it gives it that
+/// space's name and place.
+pub(super) fn reupload_unclaimed_folders(conn: &Connection) -> AppResult<()> {
+    conn.execute(
+        "UPDATE collections SET dirty = 1
+          WHERE released = 1 AND etebase_uid IS NULL AND dirty = 0",
+        [],
     )?;
     Ok(())
 }
