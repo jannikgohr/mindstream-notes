@@ -420,6 +420,32 @@ pub(super) fn keep_item_the_record_names(
     Ok(())
 }
 
+/// An attachment belongs in the space its note is in. One that has an
+/// item elsewhere once every space has been pulled was not known to the
+/// device that moved the note: added on another device before that one
+/// heard of the move. Nothing else will move it, so this device does, as a
+/// move here would. Not into a folder this account can only read.
+pub(super) fn bring_attachments_along(conn: &Connection) -> AppResult<()> {
+    let notes: Vec<(String, Option<String>)> = {
+        let mut stmt = conn.prepare(
+            "SELECT DISTINCT n.id, n.share_scope_id FROM notes n
+               JOIN assets a ON a.owning_note_id = n.id
+              WHERE n.released = 0 AND a.released = 0
+                AND a.share_scope_id IS NOT n.share_scope_id
+                AND NOT EXISTS(SELECT 1 FROM collections o
+                                WHERE o.share_scope_id = n.share_scope_id
+                                  AND o.shared_role = 'read_only'
+                                  AND COALESCE(o.shared_by_me, 0) = 0)",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    for (id, scope) in notes {
+        mindstream_storage_core::sharing::rehome_assets_for_notes(conn, &[id], scope.as_deref())?;
+    }
+    Ok(())
+}
+
 /// Have the space `scope` pulled whole by the next sync: an item of it
 /// that was refused, and that its cursor may have moved past, can be
 /// applied now. The request is carried out once this sync's pulls are

@@ -382,6 +382,23 @@ fn item_takes_a_note_from_another_space_only_where_the_account_moved_it() {
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
         assert_eq!(left, (Some("share_a".into()), Some("moved".into())));
+        // An image another device added before it heard of the move has an
+        // item in the folder the note left, and nothing to move it.
+        c.execute(
+            "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified,
+                                etebase_uid, share_scope_id, dirty)
+             VALUES ('late', 'moved', 'image/png', x'00', 1, 't', 't', 'uid_late', 'share_a', 0)",
+            [],
+        )?;
+        bring_attachments_along(c)?;
+        let late: (Option<String>, Option<String>, i64) = c.query_row(
+            "SELECT share_scope_id, etebase_uid,
+                    (SELECT COUNT(*) FROM tombstones WHERE etebase_uid = 'uid_late')
+               FROM assets WHERE id = 'late'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        assert_eq!(late, (Some("share_b".into()), None, 1));
         let image: (Option<String>, Option<String>, i64, i64) = c.query_row(
             "SELECT share_scope_id, etebase_uid, dirty,
                     (SELECT COUNT(*) FROM tombstones WHERE etebase_uid = 'uid_img')
