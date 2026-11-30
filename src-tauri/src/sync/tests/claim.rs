@@ -633,9 +633,23 @@ fn move_of_a_note_wins_over_a_folder_carrying_it_unless_the_folder_knew() {
     })
     .unwrap();
 
-    let item = remote_note("moved", None, None);
+    // It was trashed where it was put, and arrives trashed.
+    let item = remote_note("moved", Some("trash"), Some("2026-05-03T12:00:00Z"));
     let pulled = claim_note(&db, &item, "uid_v", "etag", None, true).unwrap();
     assert!(matches!(pulled, Pulled::Done(Some(_))));
+    let trashed: (Option<String>, Option<String>) = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT parent_collection_id, trashed_at FROM notes WHERE id = 'moved'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(
+        trashed,
+        (Some("trash".into()), Some("2026-05-03T12:00:00Z".into()))
+    );
 
     db.with_conn(|c| {
         c.execute(

@@ -489,7 +489,9 @@ fn apply_at(
         } else {
             payload.position
         };
-        let final_trashed_at = if keep_local_meta {
+        // Whether it is in the trash goes with where it is: a note that
+        // lands in the trash of the space taking it over is trashed.
+        let final_trashed_at = if keep_local_meta && !changes_space {
             existing.as_ref().and_then(|l| l.trashed_at.clone())
         } else {
             payload.trashed_at.clone()
