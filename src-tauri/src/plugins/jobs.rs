@@ -133,13 +133,19 @@ async fn run_next(app: &AppHandle, plugin_id: &str) -> AppResult<()> {
         return Ok(());
     }
     let db = app.state::<Db>();
+    // Registered before the claim, so Cancel all or disabling the plugin
+    // cannot fall between the two.
+    let registration = runtime::cancel::CALLS.register(plugin_id);
     let Some(job) = db.with_conn(|c| Ok(plugin_jobs::claim(c, plugin_id, now())?))? else {
         return Ok(());
     };
+    if registration.token().is_cancelled() {
+        let _ = db.with_conn(|c| Ok(plugin_jobs::release(c, job.id)?));
+        return Ok(());
+    }
     changed(app, plugin_id);
-    // Disabling the plugin cancels this with its other calls.
-    let registration = runtime::cancel::CALLS.register(plugin_id);
-    let outcome = run_job(app, &job, registration.token()).await;
+    let mut secrets = Vec::new();
+    let outcome = run_job(app, &job, registration.token(), &mut secrets).await;
     match outcome {
         Ok(()) => {}
         Err(_) if stopped(app, plugin_id) => {
@@ -147,7 +153,7 @@ async fn run_next(app: &AppHandle, plugin_id: &str) -> AppResult<()> {
             let _ = db.with_conn(|c| Ok(plugin_jobs::release(c, job.id)?));
         }
         Err(err) => {
-            let message = err.to_string();
+            let message = redact(&err.to_string(), &secrets);
             db.with_conn(|c| Ok(plugin_jobs::fail(c, job.id, &message, now())?))?;
         }
     }
@@ -163,6 +169,7 @@ async fn run_job(
     app: &AppHandle,
     job: &plugin_jobs::Job,
     cancel: &runtime::cancel::CancelToken,
+    secrets: &mut Vec<String>,
 ) -> AppResult<()> {
     let db = app.state::<Db>();
     let payload: Value = serde_json::from_str(&job.payload).unwrap_or(Value::Null);
@@ -201,7 +208,11 @@ async fn run_job(
             "sending a request needs the network.settingOrigin permission".into(),
         ));
     }
-    let headers = setting_headers(app, &plugin, &values, &request)?;
+    let (headers, used) = setting_headers(app, &plugin, &values, &request)?;
+    *secrets = used;
+    if cancel.is_cancelled() {
+        return Ok(());
+    }
     let result = tokio::select! {
         result = send(&request, headers) => result,
         _ = cancelled(cancel) => return Ok(()),
@@ -265,17 +276,21 @@ fn plugin_settings(
     Ok((plugin, values))
 }
 
-/// Headers filled from the plugin's own settings. A setting that is not set
-/// leaves its header out, so a server without a key still works.
+type Headers = Vec<(String, String)>;
+
+/// Headers filled from the plugin's own settings, and the secret values among
+/// them. A setting that is not set leaves its header out, so a server without
+/// a key still works.
 fn setting_headers(
     app: &AppHandle,
     plugin: &discovery::DiscoveredPlugin,
     values: &settings::PluginSettings,
     request: &request::Request,
-) -> AppResult<Vec<(String, String)>> {
+) -> AppResult<(Headers, Vec<String>)> {
     let root = crate::paths::app_data_root(app)?;
     let mut keystore = None;
-    fill_headers(request, |key| {
+    let mut secrets = Vec::new();
+    let headers = fill_headers(request, |key| {
         if !plugin.manifest.setting_decls.iter().any(|s| s.id == key) {
             return Err(AppError::InvalidArg(format!(
                 "a header names '{key}', which is not a setting of this plugin"
@@ -283,11 +298,25 @@ fn setting_headers(
         }
         if plugin.manifest.secret_settings().any(|id| id == key) {
             let entry = keystore.get_or_insert_with(|| settings::secrets_key(app));
-            settings::secret(&root, entry.as_ref(), &plugin.id, key)
+            let value = settings::secret(&root, entry.as_ref(), &plugin.id, key)?;
+            secrets.extend(value.clone());
+            Ok(value)
         } else {
             Ok(values.get(key).and_then(Value::as_str).map(str::to_owned))
         }
-    })
+    })?;
+    Ok((headers, secrets))
+}
+
+/// A server may echo a key back in an error, and the plugin may repeat it in
+/// the error the job keeps.
+pub(crate) fn redact(message: &str, secrets: &[String]) -> String {
+    secrets
+        .iter()
+        .filter(|s| !s.is_empty())
+        .fold(message.to_owned(), |message, secret| {
+            message.replace(secret.as_str(), "[redacted]")
+        })
 }
 
 pub(crate) fn fill_headers(

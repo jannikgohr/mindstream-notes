@@ -12,8 +12,10 @@ import {
   assertString,
   assertVoid,
   invokeOrFallback,
+  isTauri,
   TauriCommandName
 } from './core';
+import { emit, TauriEventName } from './events';
 
 export interface NewJob {
   dedupeKey: string;
@@ -205,8 +207,10 @@ export function inkRecognizedText(noteId: string): Promise<RecognizedPage[]> {
   );
 }
 
-export function inkRemoveRecognizedText(apply: boolean): Promise<Removal> {
-  return invokeOrFallback(
+export async function inkRemoveRecognizedText(
+  apply: boolean
+): Promise<Removal> {
+  const removal = await invokeOrFallback(
     TauriCommandName.InkRemoveRecognizedText,
     { apply },
     () => ({ notes: 0, readOnly: 0 }),
@@ -218,6 +222,12 @@ export function inkRemoveRecognizedText(apply: boolean): Promise<Removal> {
       };
     }
   );
+  // The backend emits these itself.
+  if (apply && !isTauri()) {
+    await emit(TauriEventName.IndexStale, []);
+    await emit(TauriEventName.PluginsChanged, null);
+  }
+  return removal;
 }
 
 export function inkActiveRecognizer(): Promise<string | null> {

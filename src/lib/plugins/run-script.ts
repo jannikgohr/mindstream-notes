@@ -20,6 +20,7 @@ import { tree } from '$lib/stores/tree.svelte';
 import { ancestorIsTrash } from '$lib/editor/trash';
 import { inkActiveRecognizer, inkSubject } from '$lib/api/plugin-jobs';
 import type { HostEffects, HostInkSubject, HostNote } from './browser-host';
+import { applyEffects, QUEUE_FULL } from './jobs';
 import { runBundledPluginWithEffects } from './plugin-runner';
 import { pluginById } from './registry.svelte';
 import { pluginSettingId } from './settings-store.svelte';
@@ -124,7 +125,13 @@ export async function runPluginScript(
   input: unknown
 ): Promise<unknown> {
   if (isTauri()) return pluginsRunScript(pluginId, exportName, input);
-  return (await runBrowserExport(pluginId, exportName, input)).output;
+  const { output, effects } = await runBrowserExport(
+    pluginId,
+    exportName,
+    input
+  );
+  if (!(await applyEffects(pluginId, effects))) throw new Error(QUEUE_FULL);
+  return output;
 }
 
 /** The ink note, and the page it may render, a call is about. */

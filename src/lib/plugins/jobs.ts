@@ -105,9 +105,15 @@ export async function send(
 ): Promise<
   { response: SendResponse } | { error: SendError } | { aborted: true }
 > {
-  const init = new Headers(headers);
-  if (request.contentType) init.set('content-type', request.contentType);
-  if (request.accept) init.set('accept', request.accept);
+  let init: Headers;
+  try {
+    init = new Headers(headers);
+    if (request.contentType) init.set('content-type', request.contentType);
+    if (request.accept) init.set('accept', request.accept);
+  } catch {
+    // Some browsers put the value, which may be a key, in the message.
+    throw new Error('a request header has a value that is not valid');
+  }
   const timeout = request.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   let response: Response;
   try {
@@ -193,6 +199,13 @@ export async function send(
   };
 }
 
+/** `redact` in jobs.rs. */
+export function redact(message: string, secrets: string[]): string {
+  return secrets
+    .filter(Boolean)
+    .reduce((out, secret) => out.replaceAll(secret, '[redacted]'), message);
+}
+
 /** `fill_headers`: a setting that is not set leaves its header out. */
 export function fillHeaders(
   request: JobRequest,
@@ -213,7 +226,11 @@ function subject(job: QueuedJobRow): CallSubject | undefined {
     : undefined;
 }
 
-async function runJob(job: QueuedJobRow, signal: AbortSignal): Promise<void> {
+async function runJob(
+  job: QueuedJobRow,
+  signal: AbortSignal,
+  secrets: string[]
+): Promise<void> {
   const plugin = pluginById(job.pluginId);
   if (!plugin) throw new Error(`plugin ${job.pluginId} is not installed`);
   let payload: unknown = null;
@@ -256,9 +273,21 @@ async function runJob(job: QueuedJobRow, signal: AbortSignal): Promise<void> {
       throw new Error(
         `a header names '${header.fromSetting}', which is not a setting of this plugin`
       );
-  const headers = fillHeaders(checked.request, (key) =>
-    browserSettingValue(job.pluginId, key)
+  // The check awaited the vault worker; the URL may have changed meanwhile.
+  const current = destinationKey
+    ? browserPluginSettings(job.pluginId)[destinationKey]
+    : undefined;
+  if (current !== destination) throw new Error('server URL changed');
+  const secretKeys = new Set(
+    (plugin.manifest.contributes.settings ?? []).flatMap((section) =>
+      section.settings.filter((s) => s.type === 'secret').map((s) => s.id)
+    )
   );
+  const headers = fillHeaders(checked.request, (key) => {
+    const value = browserSettingValue(job.pluginId, key);
+    if (secretKeys.has(key) && typeof value === 'string') secrets.push(value);
+    return value;
+  });
   const sent = await send(checked.request, headers, signal);
   if ('aborted' in sent) return;
   const retryable =
@@ -289,20 +318,30 @@ async function runJob(job: QueuedJobRow, signal: AbortSignal): Promise<void> {
 /** One job of the plugin, from `prepare` to its continuation. */
 export async function runNextJob(pluginId: string): Promise<void> {
   if (stopped(pluginId)) return;
-  const job = await pluginJobsClaim(pluginId);
-  if (!job) return;
-  await emit(TauriEventName.PluginJobsChanged, pluginId);
+  // Registered before the claim, so Cancel all or turning the plugin off
+  // cannot fall between the two.
   const controller = new AbortController();
   controllers.set(pluginId, controller);
+  const job = await pluginJobsClaim(pluginId).catch((error: unknown) => {
+    controllers.delete(pluginId);
+    throw error;
+  });
+  if (!job || controller.signal.aborted) {
+    controllers.delete(pluginId);
+    if (job) await pluginJobsRelease(job.id);
+    return;
+  }
+  await emit(TauriEventName.PluginJobsChanged, pluginId);
+  const secrets: string[] = [];
   try {
-    await runJob(job, controller.signal);
+    await runJob(job, controller.signal, secrets);
   } catch (error) {
     if (stopped(pluginId)) {
       await pluginJobsRelease(job.id);
     } else {
       await pluginJobsFail(
         job.id,
-        error instanceof Error ? error.message : String(error)
+        redact(error instanceof Error ? error.message : String(error), secrets)
       );
     }
   } finally {

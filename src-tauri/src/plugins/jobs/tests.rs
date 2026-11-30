@@ -337,6 +337,25 @@ fn unset_settings_leave_their_headers_out() {
 }
 
 /// Block capitals as pen strokes, each letter in a 60 × 100 box.
+#[test]
+fn a_key_the_server_echoes_is_redacted_from_the_job_error() {
+    let message = "the server answered 401: invalid key dev\"key";
+    assert_eq!(
+        redact(message, &["dev\"key".into(), String::new()]),
+        "the server answered 401: invalid key [redacted]"
+    );
+}
+
+#[test]
+fn a_malformed_key_stays_out_of_the_error() {
+    let error = block_on(send(
+        &post("http://127.0.0.1:9/x"),
+        vec![("authorization".into(), "Bearer sk-live-123\nx: 1".into())],
+    ))
+    .unwrap_err();
+    assert!(!error.message.contains("sk-live-123"), "{}", error.message);
+}
+
 fn block_letters(word: &str) -> Vec<Vec<(f32, f32)>> {
     let mut strokes = Vec::new();
     for (i, letter) in word.chars().enumerate() {

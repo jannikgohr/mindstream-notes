@@ -1087,9 +1087,13 @@ pub(crate) async fn run_export(
     export: String,
     input: serde_json::Value,
 ) -> AppResult<serde_json::Value> {
-    run_export_about(app, id, export, input, None)
-        .await
-        .map(|(value, _)| value)
+    let (value, effects) = run_export_about(app, id.clone(), export, input, None).await?;
+    if !jobs::apply_effects(app, &id, effects)? {
+        return Err(AppError::InvalidArg(
+            mindstream_storage_core::plugin_jobs::QUEUE_FULL.into(),
+        ));
+    }
+    Ok(value)
 }
 
 /// The ink note, and the page it may render, a call is about.

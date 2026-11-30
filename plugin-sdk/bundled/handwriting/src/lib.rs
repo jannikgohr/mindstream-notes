@@ -126,7 +126,8 @@ pub fn reply_text(response: &Value) -> Result<String, String> {
             .as_str()
             .or_else(|| body["error"].as_str())
             .unwrap_or_default();
-        let detail: String = detail.chars().take(300).collect();
+        // Uncut: the host takes any key the server echoed out of the whole
+        // message before it caps the length.
         return Err(if detail.is_empty() {
             format!("the server answered {status}")
         } else {
@@ -285,5 +286,9 @@ mod tests {
         assert_eq!(err.unwrap_err(), "the server answered 401: bad key");
         let err = reply_text(&json!({ "status": 404, "body": "not json" }));
         assert_eq!(err.unwrap_err(), "the server answered 404");
+        // Whole, so the host can find an echoed key anywhere in it.
+        let long = format!("{} sk-live-123", "x".repeat(400));
+        let err = reply_text(&reply(401, json!({ "error": { "message": long } })));
+        assert!(err.unwrap_err().ends_with("sk-live-123"));
     }
 }

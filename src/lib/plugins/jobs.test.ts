@@ -99,6 +99,16 @@ describe('send', () => {
     expect(result).toMatchObject({ error: { kind: 'transport' } });
   });
 
+  it('keeps a malformed key out of the error', async () => {
+    const send_ = send(
+      post('http://127.0.0.1:9/x'),
+      [['authorization', 'Bearer sk-live-123\nx-other: 1']],
+      new AbortController().signal
+    );
+    await expect(send_).rejects.toThrow('not valid');
+    await expect(send_).rejects.not.toThrow('sk-live-123');
+  });
+
   it('stops when aborted', async () => {
     const server = await mockServer(200, '{}');
     const controller = new AbortController();
