@@ -488,10 +488,11 @@ fn folder_the_account_moved_elsewhere_takes_what_is_in_it_along() {
 }
 
 /// One device moved a folder to a shared folder, the other moved a note
-/// out of that folder to the vault. The note's own move decides, and the
-/// device that carried it along gives it up.
+/// out of that folder to the vault afterwards. The folder took the note
+/// along here, which is a move of the note like any other, and the later
+/// one wins.
 #[test]
-fn note_moved_on_its_own_is_taken_from_the_folder_this_device_moved() {
+fn note_moved_on_its_own_later_is_taken_from_the_folder_that_carried_it() {
     let db = open_memory_for_tests();
     db.with_conn(|c| {
         shared_folder(c, "share_a", true);
@@ -499,50 +500,34 @@ fn note_moved_on_its_own_is_taken_from_the_folder_this_device_moved() {
         c.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position, created,
                                      modified, etebase_uid, share_scope_id, dirty)
-             VALUES ('folder', 'share_a', 'folder', 0, 't', 't', 'uid_f', 'share_a', 0)",
+             VALUES ('folder', 'share_b', 'folder', 0, 't', 't', 'uid_f', 'share_a', 0)",
             [],
         )?;
-        for id in ["mine", "theirs"] {
+        for id in ["later", "earlier"] {
             note(c, id, Some("share_a"), Some(&format!("uid_{id}")), 0);
         }
         c.execute("UPDATE notes SET parent_collection_id = 'folder'", [])?;
-        c.execute(
-            "UPDATE collections SET parent_collection_id = 'share_b' WHERE id = 'folder'",
-            [],
-        )?;
         crate::sharing::rehome_folder_subtree(c, "folder", Some("share_b"))?;
-        record(c, "mine", None, 1, 50);
-
-        // A folder this device only followed says nothing about who put a
-        // note in it.
-        c.execute("UPDATE placements SET own = 0 WHERE id = 'folder'", [])?;
-        record(c, "theirs", None, 1, 50);
-        let taken_from = |id: &str| -> rusqlite::Result<String> {
+        record(c, "later", None, 1, i64::MAX);
+        record(c, "earlier", None, 1, 50);
+        let held = |id: &str| -> rusqlite::Result<(Option<String>, String)> {
             c.query_row(
-                "SELECT taken_from FROM placements WHERE id = ?1",
+                "SELECT share_scope_id, taken_from FROM placements WHERE id = ?1",
                 params![id],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
         };
-        assert_eq!(taken_from("mine")?, r#"["share_b"]"#);
-        assert_eq!(taken_from("theirs")?, "[]");
+        assert_eq!(held("later")?, (None, r#"["share_b"]"#.into()));
+        assert_eq!(held("earlier")?, (Some("share_b".into()), "[]".into()));
         Ok(())
     })
     .unwrap();
 
-    let item = remote_note("mine", None, None);
-    let taken = claim_note(&db, &item, "uid_v", "etag", None, true).unwrap();
-    assert!(matches!(taken, Pulled::Done(Some(_))));
-    let scope: Option<String> = db
-        .with_conn(|c| {
-            Ok(c.query_row(
-                "SELECT share_scope_id FROM notes WHERE id = 'mine'",
-                [],
-                |r| r.get(0),
-            )?)
-        })
-        .unwrap();
-    assert_eq!(scope, None);
+    for (id, taken) in [("later", true), ("earlier", false)] {
+        let item = remote_note(id, None, None);
+        let pulled = claim_note(&db, &item, &format!("uid_v_{id}"), "etag", None, true).unwrap();
+        assert_eq!(matches!(pulled, Pulled::Done(Some(_))), taken, "{id}");
+    }
 }
 
 #[test]
@@ -598,10 +583,9 @@ fn later_of_two_records_for_a_row_stays() {
     .unwrap();
 }
 
-/// A note that rides along in a moved folder has no record of its own. One
-/// it has from an earlier move must not go on naming the space it left.
+/// A folder's move is a move of everything in it.
 #[test]
-fn move_is_written_down_for_what_moved_and_for_what_already_had_a_record() {
+fn move_of_a_folder_is_written_down_for_every_row_it_takes_along() {
     let db = open_memory_for_tests();
     db.with_conn(|c| {
         c.execute(
@@ -621,7 +605,11 @@ fn move_is_written_down_for_what_moved_and_for_what_already_had_a_record() {
             .collect::<rusqlite::Result<_>>()?;
         assert_eq!(
             records,
-            [("folder".into(), None, 1, 1), ("placed".into(), None, 2, 1)]
+            [
+                ("folder".into(), None, 1, 1),
+                ("placed".into(), None, 2, 1),
+                ("rider".into(), None, 1, 1)
+            ]
         );
         Ok(())
     })

@@ -129,6 +129,9 @@ fn purge_lost_scope(db: &Db, scope: &str) -> AppResult<()> {
     log::info!("[sharing] shared folder {scope} is no longer accessible; removing it locally");
     db.with_conn_mut(|conn| {
         let tx = conn.transaction()?;
+        // Before the notes with unpushed changes get new ids: it goes by
+        // the ids they have.
+        crate::sync::come_back_for_scope(&tx, scope)?;
         keep_unpushed_notes(&tx, scope, None)?;
         purge_scope_rows(&tx, scope)?;
         tx.commit()?;
@@ -247,7 +250,10 @@ pub(crate) fn reconcile_revoked_shares(db: &Db, live_scopes: &HashSet<String>) -
     for scope in scopes_to_purge(&owned_scopes, live_scopes) {
         release_owned_scope(db, scope)?;
     }
-    Ok(())
+    // A folder whose root never arrived here has no rows to go by.
+    db.with_conn(|conn| {
+        crate::sync::forget_pull_markers(conn, &|scope| live_scopes.contains(scope))
+    })
 }
 
 /// Before rows of a shared folder that was shared with this account are
@@ -415,7 +421,9 @@ pub(crate) fn purge_lost_shares(db: &Db, lost: &[String]) -> AppResult<()> {
     {
         release_owned_scope(db, scope)?;
     }
-    Ok(())
+    db.with_conn(|conn| {
+        crate::sync::forget_pull_markers(conn, &|scope| !lost.iter().any(|gone| gone == scope))
+    })
 }
 
 /// Stop sharing a folder the current user owns. The owner keeps the folder:

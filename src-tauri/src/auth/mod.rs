@@ -72,6 +72,12 @@ pub struct SessionInfo {
     pub server_url: String,
 }
 
+/// What tells one account from another on this device: its server and its
+/// user there.
+pub(crate) fn account_identity(info: &SessionInfo) -> String {
+    format!("{}\n{}", info.server_url, info.username)
+}
+
 #[derive(Debug, Serialize)]
 pub struct ServerCheckResult {
     pub ok: bool,
@@ -396,7 +402,7 @@ fn clear_local_state(path: &Path, keyring_account: &CredentialIdentity) {
 /// yet pushed are dropped, so those items come back on the re-pull.
 /// That's the lesser evil compared to the alternative — silent "my
 /// notes vanished" on a server switch.
-fn reset_sync_cursors(db: &Db) -> AppResult<()> {
+fn reset_sync_cursors(db: &Db, account: Option<&str>) -> AppResult<()> {
     db.with_conn_mut(|c| {
         let tx = c.transaction()?;
         tx.execute(
@@ -411,6 +417,9 @@ fn reset_sync_cursors(db: &Db) -> AppResult<()> {
             "UPDATE placements SET etebase_uid = NULL, etebase_etag = NULL, dirty = 1",
             [],
         )?;
+        if let Some(account) = account {
+            crate::sync::keep_own_placements(&tx, account)?;
+        }
         // The room keys kept here were sealed for the session that is
         // ending. Nothing can open them once its secret is gone, and the
         // next sign-in brings them again.
@@ -484,7 +493,7 @@ pub fn end_session_locally(app: &AppHandle) {
     };
     clear_local_state(&path, &active_keyring_account(app));
     if let Some(db) = app.try_state::<Db>() {
-        if let Err(err) = reset_sync_cursors(db.inner()) {
+        if let Err(err) = reset_sync_cursors(db.inner(), Some(&account_identity(&info))) {
             log::warn!("[auth] reset_sync_cursors after the session ended: {err}");
         }
     }
@@ -564,6 +573,9 @@ pub async fn etebase_logout(app: AppHandle) -> CommandResult<()> {
     let path = session_path(&app).map_err(String::from)?;
     let stored = read_stored(&path).map_err(String::from)?;
     let keyring_account = active_keyring_account(&app);
+    let account = stored
+        .as_ref()
+        .map(|stored| format!("{}\n{}", stored.server_url, stored.username));
 
     if let Some(stored) = stored {
         // Both `restore_account` and `account.logout()` end up
@@ -608,7 +620,7 @@ pub async fn etebase_logout(app: AppHandle) -> CommandResult<()> {
     // retry. Worst case: pull_folders self-heals from bad_stoken on
     // the next login.
     if let Some(db) = app.try_state::<Db>() {
-        if let Err(err) = reset_sync_cursors(db.inner()) {
+        if let Err(err) = reset_sync_cursors(db.inner(), account.as_deref()) {
             log::warn!("[auth] reset_sync_cursors on logout: {err}");
         }
     }
@@ -949,7 +961,7 @@ mod tests {
         })
         .unwrap();
 
-        reset_sync_cursors(&db).unwrap();
+        reset_sync_cursors(&db, None).unwrap();
 
         db.with_conn(|c| {
             let room_keys: i64 = c
@@ -1012,7 +1024,7 @@ mod tests {
         // reset_sync_cursors doesn't disturb that — the trash
         // collection is a local-only construct and must never be
         // pushed to a server.
-        reset_sync_cursors(&db).unwrap();
+        reset_sync_cursors(&db, None).unwrap();
         db.with_conn(|c| {
             let dirty: i64 = c
                 .query_row(

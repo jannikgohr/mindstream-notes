@@ -514,17 +514,30 @@ pub(super) fn push_signatures(db: &Db, im: &ItemManager, report: &mut SyncReport
 /// of. On a conflict the local record goes over the server's: a later one
 /// there comes back with the next pull and wins then.
 pub(super) fn push_placements(db: &Db, im: &ItemManager, conflicts: &mut usize) -> AppResult<()> {
-    let dirty = load_dirty_placements(db)?;
-    if dirty.is_empty() {
-        return Ok(());
+    // A folder's move writes one for every row in it. They go a few
+    // hundred at a time, so that a large folder is not one request.
+    for dirty in load_dirty_placements(db)?.chunks(200) {
+        push_placement_batch(db, im, dirty, conflicts)?;
     }
+    Ok(())
+}
+
+fn push_placement_batch(
+    db: &Db,
+    im: &ItemManager,
+    dirty: &[(
+        mindstream_storage_core::placements::Placement,
+        Option<String>,
+    )],
+    conflicts: &mut usize,
+) -> AppResult<()> {
     let mut existing = fetch_existing(
         im,
         &uids_on_server(dirty.iter().map(|(_, uid)| uid)),
         Existing::Revision,
     )?;
     let mut items: Vec<Item> = Vec::with_capacity(dirty.len());
-    for (record, uid) in &dirty {
+    for (record, uid) in dirty {
         let payload = PlacementPayload {
             schema: 1,
             id: record.id.clone(),
@@ -558,7 +571,7 @@ pub(super) fn push_placements(db: &Db, im: &ItemManager, conflicts: &mut usize) 
     transact_or_resolve(im, &mut items, conflicts)
         .map_err(|e| AppError::from_server("transaction placements", e))?;
     db.with_conn(|c| {
-        for (item, (record, _)) in items.iter().zip(&dirty) {
+        for (item, (record, _)) in items.iter().zip(dirty) {
             c.execute(
                 "UPDATE placements
                     SET etebase_uid = ?2, etebase_etag = ?3,

@@ -250,11 +250,9 @@ pub(crate) fn come_back_for_scope(conn: &Connection, scope: &str) -> AppResult<(
 /// Records of moves belong to the account that made them. A device that
 /// signs out keeps them, for signing back in, see `auth::reset_sync_cursors`.
 /// Another account signing in here must not send them as its own, nor go
-/// by them.
-pub(super) fn keep_own_placements(conn: &Connection, username: Option<&str>) -> AppResult<()> {
-    let Some(username) = username else {
-        return Ok(());
-    };
+/// by them. `account` is the server and user of the session that syncs.
+pub(crate) fn keep_own_placements(conn: &Connection, account: &str) -> AppResult<()> {
+    let username = account;
     let owner: Option<String> = conn
         .query_row(
             "SELECT stoken FROM sync_state WHERE kind = ?1",
@@ -266,6 +264,9 @@ pub(super) fn keep_own_placements(conn: &Connection, username: Option<&str>) -> 
     if owner.as_deref() == Some(username) {
         return Ok(());
     }
+    // With no owner on record they are from before this account's first
+    // sync here, which is whoever made them: this account, or one that
+    // signed out since, and that sign-out would have named it.
     if owner.is_some() {
         conn.execute("DELETE FROM placements", [])?;
     }
@@ -673,4 +674,29 @@ fn note_still_drawing(
         )?),
         None => Ok(None),
     }
+}
+
+/// Forget what sync keeps about the pulls of a shared folder this account
+/// no longer has. A hold left behind would keep the account's cursor from
+/// ever moving on: nothing visits the folder again to clear it.
+pub(crate) fn forget_pull_markers(
+    conn: &Connection,
+    live_scopes: &dyn Fn(&str) -> bool,
+) -> AppResult<()> {
+    let markers: Vec<String> = {
+        let mut stmt = conn.prepare(
+            "SELECT kind FROM sync_state
+              WHERE kind LIKE 'held:scope:%' OR kind LIKE 'replay:scope:%'
+                 OR kind LIKE 'passed:scope:%'",
+        )?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    for marker in markers {
+        let scope = marker.splitn(3, ':').nth(2).unwrap_or_default();
+        if !live_scopes(scope) {
+            conn.execute("DELETE FROM sync_state WHERE kind = ?1", params![marker])?;
+        }
+    }
+    Ok(())
 }

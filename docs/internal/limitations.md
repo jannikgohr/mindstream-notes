@@ -163,20 +163,24 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
     item forged there.
   - An item never moves a row on its own word. Whoever can write to a shared
     folder can put an item there under any id, and a placement item found in
-    a shared folder is ignored. A row that rides along in a moved folder gets
-    no record of its own, and one it already has is brought up to date
-    (`placements::moved_along`), so no record goes on naming a space the
-    account has since taken the row out of.
+    a shared folder is ignored.
+  - A folder's move is a move of every row in it, and each gets a record
+    (`placements::moved_along`). So a note one device moved on its own while
+    another moved the folder it was in goes by the same rule: the later of
+    the two wins, whichever kind it was. It also keeps any record from
+    naming a space the account has since taken the row out of. Sharing a
+    folder is such a move, so a large folder writes as many records as it
+    has rows.
   - The record goes up before anything else in a push. A device that pulls
     the item first refuses it and holds that space's cursor (`settle_held`),
     and the next sync brings the record. A record that comes after the
     cursor has moved past the item has that space pulled whole again
     (`replay_space`), once the sync's pulls are over.
-  - What is in a followed folder goes with it, except a row the account
-    moved to a third space on its own. That one stays for the item of its
-    own space to take.
+  - What is in a followed folder goes with it, except a row whose own
+    record names a third space. That one stays for the item of that space
+    to take.
   - Records are never deleted, so a vault keeps one small item for every
-    note or folder that was ever moved between spaces.
+    note or folder that was ever in a move between spaces.
   - A member of both folders has no record to go by. It keeps the row where
     it first saw it and gives up on the other folder's item. The notes and
     folders it gave up on are kept (`note_passed_over`), and when the first
@@ -197,8 +201,8 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
     and does not delete it — _known limitation_. Another device that holds
     the row there does. If none does, members of that folder keep seeing
     the note.
-  - The records on a device belong to the account that wrote them
-    (`sync_state` row `placements-owner`). They survive a sign-out, so that
+  - The records on a device belong to the account that wrote them, by
+    server and user (`sync_state` row `placements-owner`). They survive a sign-out, so that
     a move that lost can still give way after signing back in, and are
     dropped when another account signs in.
   - A move made by an app from before the records has none, and two such

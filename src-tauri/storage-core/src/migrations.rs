@@ -1067,10 +1067,9 @@ const MIGRATIONS: &[Migration] = &[
         to: 40,
         // Where this account last put a note or folder that it moved from
         // one space to another, see `placements`. `moves`, `moved_at` and
-        // `nonce` order two records for one row. `taken_from` and `own` are
-        // this device's and do not sync: a JSON list of the spaces (null
-        // for the vault) that the row may be taken from, and whether the
-        // record is of a move made here. `released` on a
+        // `nonce` order two records for one row. `taken_from` is this
+        // device's own and does not sync: a JSON list of the spaces (null
+        // for the vault) that the row may be taken from. `released` on a
         // note gets
         // a second value, for a note that waits one sync before it goes up
         // again; the column needs no change for that.
@@ -1082,7 +1081,6 @@ const MIGRATIONS: &[Migration] = &[
                 moved_at       INTEGER NOT NULL,
                 nonce          TEXT NOT NULL,
                 taken_from     TEXT NOT NULL DEFAULT '[]',
-                own            INTEGER NOT NULL DEFAULT 0,
                 etebase_uid    TEXT,
                 etebase_etag   TEXT,
                 dirty          INTEGER NOT NULL DEFAULT 1

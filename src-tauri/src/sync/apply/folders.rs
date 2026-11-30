@@ -195,15 +195,17 @@ pub(in crate::sync) fn apply_folder_payload(
             }
         }
         if changes_space {
+            let left = existing.as_ref().and_then(|(.., left)| left.clone());
             // What was made in the folder and never went up has no item to
             // follow it with: subfolders, the notes in them and in the
             // folder itself, and their attachments. It goes where the
             // folder went. A subfolder that was let go has an item coming,
             // which claims it and brings its name.
-            // Not a row the account moved to another space on its own. Its
-            // record says where it belongs, and an item there will take it.
+            // Not a row whose own record names a third space. That record
+            // says where it belongs, and an item there will take it.
             const UNPUSHED_FOLDERS: &str = "WITH RECURSIVE placed_elsewhere(id) AS (
-                    SELECT id FROM placements WHERE share_scope_id IS NOT ?1
+                    SELECT id FROM placements
+                     WHERE share_scope_id IS NOT ?1 AND share_scope_id IS NOT ?3
                 ), moved(id) AS (
                     SELECT ?2
                     UNION ALL
@@ -220,7 +222,32 @@ pub(in crate::sync) fn apply_folder_payload(
                                 AND id NOT IN (SELECT id FROM placed_elsewhere)
                                 AND parent_collection_id IN (SELECT id FROM moved))"
                 ),
-                params![scope, payload.id],
+                params![scope, payload.id, left],
+            )?;
+            // Only this device knows of them, so it is the one to write
+            // down that they went. A record that went on naming the space
+            // they left would be the account's word for a place it has
+            // taken them out of.
+            c.execute(
+                &format!(
+                    "{UNPUSHED_FOLDERS} UPDATE placements
+                        SET share_scope_id = ?1, moves = moves + 1, moved_at = ?4, nonce = ?5,
+                            taken_from = '[]', dirty = 1
+                      WHERE share_scope_id IS ?3 AND ?1 IS NOT ?3
+                        AND (id IN (SELECT id FROM moved WHERE id != ?2
+                                       AND id IN (SELECT id FROM collections
+                                                   WHERE etebase_uid IS NULL))
+                             OR id IN (SELECT id FROM notes
+                                        WHERE etebase_uid IS NULL
+                                          AND parent_collection_id IN (SELECT id FROM moved)))"
+                ),
+                params![
+                    scope,
+                    payload.id,
+                    left,
+                    Utc::now().timestamp_millis(),
+                    uuid::Uuid::new_v4().to_string()
+                ],
             )?;
             c.execute(
                 &format!(
@@ -229,14 +256,14 @@ pub(in crate::sync) fn apply_folder_payload(
                         AND id NOT IN (SELECT id FROM placed_elsewhere)
                         AND parent_collection_id IN (SELECT id FROM moved)"
                 ),
-                params![scope, payload.id],
+                params![scope, payload.id, left],
             )?;
             c.execute(
                 &format!(
                     "{UNPUSHED_FOLDERS} UPDATE collections SET share_scope_id = ?1, dirty = 1
                       WHERE id != ?2 AND id IN (SELECT id FROM moved)"
                 ),
-                params![scope, payload.id],
+                params![scope, payload.id, left],
             )?;
         }
         Ok(())

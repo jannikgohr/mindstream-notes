@@ -61,7 +61,9 @@ use apply::*;
 pub(crate) use changes::forget_account_cursor;
 use changes::*;
 use claim::*;
-pub(crate) use claim::{come_back_for_scope, PLACEMENTS_OWNER};
+pub(crate) use claim::{
+    come_back_for_scope, forget_pull_markers, keep_own_placements, PLACEMENTS_OWNER,
+};
 use collections::*;
 use limits::LimitReached;
 use local_rows::*;
@@ -238,6 +240,16 @@ pub(crate) fn run_session(
     self_username: Option<&str>,
 ) -> Result<Option<SyncDelta>, String> {
     let seal = auth::room_key_seal(app);
+    // The session this sync runs as, read once. Without it the records of
+    // moves cannot be told to be this account's, and nothing is synced.
+    let owned = auth::read_session_info(app)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "not signed in".to_string())
+        .and_then(|info| {
+            db.with_conn(|c| keep_own_placements(c, &auth::account_identity(&info)))
+                .map_err(|e| e.to_string())
+        });
+    owned?;
     match run(db, account, self_username, seal.as_ref()) {
         Ok(mut delta) => {
             // What the sync saw of the notes' keys is kept for the next
@@ -506,7 +518,6 @@ fn run(
     seal: Option<&room_keys::Seal>,
 ) -> Result<SyncDelta, RunError> {
     let mut delta = SyncDelta::default();
-    db.with_conn(|c| keep_own_placements(c, self_username))?;
     let cm = account
         .collection_manager()
         .map_err(|e| AppError::InvalidArg(format!("collection_manager: {e}")))?;

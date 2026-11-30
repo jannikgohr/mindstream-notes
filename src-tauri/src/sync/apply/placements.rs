@@ -53,35 +53,20 @@ pub(in crate::sync) fn take_placement(
     uid: &str,
     etag: &str,
 ) -> AppResult<()> {
-    let home: Option<(Option<String>, &str)> = conn
+    let home: Option<Option<String>> = conn
         .query_row(
-            "SELECT share_scope_id, 'notes' FROM notes WHERE id = ?1
-             UNION ALL SELECT share_scope_id, 'collections' FROM collections WHERE id = ?1",
+            "SELECT share_scope_id FROM notes WHERE id = ?1
+             UNION ALL SELECT share_scope_id FROM collections WHERE id = ?1",
             params![incoming.id],
-            |r| {
-                Ok((
-                    r.get(0)?,
-                    if r.get::<_, String>(1)? == "notes" {
-                        "notes"
-                    } else {
-                        "collections"
-                    },
-                ))
-            },
+            |r| r.get(0),
         )
         .optional()?;
     // Where an item of the space `stays` names may take the row from, given
     // the record that lost to it, if one did.
     let sources = |stays: &Placement, loses: Option<&Placement>, known: &[Option<String>]| {
         let mut taken_from = known.to_vec();
-        if let Some((home, table)) = &home {
-            let put_there = loses.is_some_and(|loses| loses.scope == *home)
-                || mindstream_storage_core::placements::rides_own_move(
-                    conn,
-                    table,
-                    &incoming.id,
-                    home.as_deref(),
-                )?;
+        if let Some(home) = &home {
+            let put_there = loses.is_some_and(|loses| loses.scope == *home);
             if put_there && !taken_from.contains(home) {
                 taken_from.push(home.clone());
             }
@@ -161,7 +146,7 @@ pub(in crate::sync) fn take_placement(
     conn.execute(
         "UPDATE placements
             SET share_scope_id = ?2, moves = ?3, moved_at = ?4, nonce = ?5,
-                etebase_uid = ?6, etebase_etag = ?7, dirty = 0, taken_from = ?8, own = 0
+                etebase_uid = ?6, etebase_etag = ?7, dirty = 0, taken_from = ?8
           WHERE id = ?1",
         params![
             incoming.id,

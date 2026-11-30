@@ -82,8 +82,8 @@ pub fn ensure_subtree_writable(conn: &Connection, id: &str) -> AppResult<()> {
 use chrono::Utc;
 use std::collections::HashSet;
 /// Move the folder `root_folder_id` and what is under it into
-/// `target_scope`, as the user's own move, which is written down as one
-/// (see [`crate::placements`]).
+/// `target_scope`, as the user's own move, which is written down for every
+/// row that goes (see [`crate::placements`]).
 pub fn rehome_folder_subtree(
     conn: &Connection,
     root_folder_id: &str,
@@ -98,8 +98,8 @@ pub fn rehome_folder_subtree(
 /// down: the move is another device's, which sync follows. `following`
 /// is the space the folder is leaving. The folder itself then stays as it
 /// is, for the item of the target space to take, and only what is under it
-/// in that same space goes. A row the account moved somewhere else on its
-/// own stays, with what is under it: its own record says where it belongs.
+/// in that same space goes. A row whose own record names a third space
+/// stays, with what is under it: that record says where it belongs.
 pub fn carry_folder_subtree(
     conn: &Connection,
     root_folder_id: &str,
@@ -109,7 +109,8 @@ pub fn carry_folder_subtree(
     // `?3` says this is the user's own move, `?4` is the space a followed
     // folder leaves.
     const MOVING: &str = "WITH RECURSIVE placed_elsewhere(id) AS (
-            SELECT id FROM placements WHERE share_scope_id IS NOT ?2
+            SELECT id FROM placements
+             WHERE share_scope_id IS NOT ?2 AND share_scope_id IS NOT ?4
         ), subtree(id) AS (
             SELECT ?1
             UNION ALL
