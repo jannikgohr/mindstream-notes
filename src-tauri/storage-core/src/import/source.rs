@@ -6,9 +6,9 @@
 //!    and mints its note id. Cheap, and it means every id exists before any
 //!    link is rewritten — so notes that reference each other need no second
 //!    pass.
-//! 2. [`ImportSource::load`] parses one item. Called once per item, with only
-//!    that item's body resident, which is what keeps a million-note vault
-//!    inside a sane memory budget.
+//! 2. [`ImportSource::load`] parses one item. Called once per item, in index
+//!    order, so a source holds at most what it chose to read ahead, which is
+//!    what keeps a million-note vault inside a sane memory budget.
 //!
 //! Adding a format is one module here plus a [`super::detect`] rule. Nothing
 //! in the writer or the link index needs to know it exists.

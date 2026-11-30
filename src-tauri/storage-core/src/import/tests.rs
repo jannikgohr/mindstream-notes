@@ -187,6 +187,223 @@ fn a_vault_imports_with_its_links_and_attachments() {
 }
 
 #[test]
+fn search_indexes_each_note_as_it_was_written() {
+    let files = MemoryFiles::new(&[
+        (
+            "Tagged.md",
+            b"---\ntags:\n  - beta\n  - alpha\n---\nAbout gardening, #gamma and [[Nowhere]].",
+        ),
+        ("Pictured.md", b"Look at ![[photo.png]] here."),
+        ("pics/photo.png", &[137, 80, 78, 71]),
+        (".obsidian/app.json", b"{}"),
+    ]);
+    let mut conn = migrated_memory_db();
+    let mut source = build_source(ImportSourceKind::Obsidian, Box::new(files), "");
+    let report = run_import_in_one_transaction(
+        &mut conn,
+        source.as_mut(),
+        &ImportOptions {
+            unresolved_links: UnresolvedLinks::CreatePlaceholder,
+            ..options(ImportSourceKind::Obsidian)
+        },
+        &AtomicBool::new(false),
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!((report.notes_created, report.placeholders_created), (2, 1));
+
+    // The body after its attachment was stored, and every tag.
+    let indexed: Vec<(String, bool, String)> = conn
+        .prepare(
+            "SELECT n.title, s.title = n.title AND s.body = n.body, s.tags
+             FROM notes n JOIN note_search s ON s.rowid = n.rowid ORDER BY n.title",
+        )
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        indexed,
+        [
+            ("Nowhere".into(), true, String::new()),
+            ("Pictured".into(), true, String::new()),
+            ("Tagged".into(), true, "alpha beta gamma".into()),
+        ]
+    );
+    let pictured: String = conn
+        .query_row(
+            "SELECT body FROM note_search WHERE note_search MATCH 'asset'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(pictured.contains("asset:mindstream/"), "{pictured}");
+    conn.execute(
+        "INSERT INTO note_search(note_search) VALUES ('integrity-check')",
+        [],
+    )
+    .unwrap();
+
+    // A note written after the import is indexed as usual.
+    conn.execute(
+        "INSERT INTO notes(id, title, body, position, created, modified)
+         VALUES ('later', 'Later', 'written after the import', 0, 't', 't')",
+        [],
+    )
+    .unwrap();
+    let later: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM note_search WHERE note_search MATCH 'after the import'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(later, 1);
+}
+
+/// Counts its reads, reads in groups when `group` is set, as the browser
+/// does, and lists `vanished` though it can't be read.
+struct CountedFiles {
+    files: MemoryFiles,
+    reads: Rc<RefCell<usize>>,
+    group: bool,
+    vanished: &'static str,
+}
+
+impl ImportFiles for CountedFiles {
+    fn walk(&self, skip: &dyn Fn(&str) -> bool) -> Vec<ImportEntry> {
+        let mut entries = self.files.walk(skip);
+        entries.insert(
+            entries.len() / 2,
+            ImportEntry {
+                path: self.vanished.into(),
+                is_dir: false,
+            },
+        );
+        entries
+    }
+    fn root_files(&self) -> io::Result<Vec<String>> {
+        self.files.root_files()
+    }
+    fn read(&self, path: &str) -> io::Result<Vec<u8>> {
+        *self.reads.borrow_mut() += 1;
+        self.files.read(path)
+    }
+    fn read_range(&self, path: &str, start: u64, length: usize) -> io::Result<Vec<u8>> {
+        *self.reads.borrow_mut() += 1;
+        self.files.read_range(path, start, length)
+    }
+    fn read_ahead(
+        &self,
+        paths: &[&str],
+        limit: Option<usize>,
+        budget: usize,
+    ) -> Vec<io::Result<Vec<u8>>> {
+        *self.reads.borrow_mut() += 1;
+        let mut total = 0;
+        let mut out = Vec::new();
+        for path in paths {
+            let bytes = match limit {
+                Some(limit) => self.files.read_range(path, 0, limit),
+                None => self.files.read(path),
+            };
+            total += bytes.as_ref().map_or(0, Vec::len);
+            if !out.is_empty() && (!self.group || total > budget) {
+                break;
+            }
+            out.push(bytes);
+        }
+        out
+    }
+    fn stream(&self, path: &str) -> io::Result<Box<dyn Read>> {
+        self.files.stream(path)
+    }
+    fn is_file(&self, path: &str) -> bool {
+        self.files.is_file(path)
+    }
+    fn is_dir(&self, path: &str) -> bool {
+        self.files.is_dir(path)
+    }
+    fn modified(&self, path: &str) -> Option<String> {
+        self.files.modified(path)
+    }
+}
+
+/// Every note as its title and body, with each note link spelled as the
+/// title it reaches, so two imports compare despite their random ids.
+fn imported_notes(store: &MemoryStore) -> Vec<(String, String)> {
+    let conn = store.0.borrow();
+    let titles: Vec<(String, String)> = conn
+        .prepare("SELECT id, title FROM notes")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let mut notes: Vec<(String, String)> = conn
+        .prepare("SELECT title, body FROM notes")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .map(|row| {
+            let (title, mut body): (String, String) = row.unwrap();
+            for (id, target) in &titles {
+                body = body.replace(id, target);
+            }
+            (title, body)
+        })
+        .collect();
+    notes.sort();
+    notes
+}
+
+#[test]
+fn reading_files_in_groups_imports_the_same_notes() {
+    // More than two groups of notes, and a file that can't be read in the
+    // middle.
+    let mut owned: Vec<(String, Vec<u8>)> = (0..150)
+        .map(|i| {
+            let body = format!(
+                "---\ntitle: Note {i}\naliases: [Alias {i}]\n---\nNext is [[Alias {}]].",
+                i + 1
+            );
+            (format!("{:02}/N{i}.md", i % 7), body.into_bytes())
+        })
+        .collect();
+    owned.push((".obsidian/app.json".into(), b"{}".to_vec()));
+    let files: Vec<(&str, &[u8])> = owned
+        .iter()
+        .map(|(path, bytes)| (path.as_str(), bytes.as_slice()))
+        .collect();
+    let memory = MemoryFiles::new(&files);
+    let import = |group: bool| {
+        let reads = Rc::new(RefCell::new(0));
+        let files = CountedFiles {
+            files: memory.clone(),
+            reads: Rc::clone(&reads),
+            group,
+            vanished: "03/N101b.md",
+        };
+        let store = MemoryStore::new();
+        let report = run(&store, ImportSourceKind::Obsidian, Box::new(files), "");
+        let reads = *reads.borrow();
+        (report, imported_notes(&store), reads)
+    };
+
+    let (expected, expected_notes, one_by_one) = import(false);
+    let (report, notes, grouped) = import(true);
+
+    assert_eq!(report, expected);
+    assert_eq!((report.notes_created, report.errors), (150, 1));
+    assert_eq!(notes, expected_notes);
+    assert!(
+        grouped * 10 < one_by_one,
+        "{grouped} grouped reads against {one_by_one} one by one"
+    );
+}
+
+#[test]
 fn a_jex_archive_is_read_in_place() {
     let archive = jex_with(&[
         (
@@ -634,6 +851,14 @@ fn a_failed_write_rolls_back_the_whole_import() {
     assert!(result.is_err());
     assert!(conn.is_autocommit());
     assert_eq!(counts(&conn), before);
+    let trigger: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_schema WHERE name = 'note_search_insert'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(trigger, 1, "the search trigger is back");
 }
 
 /// SQLite's heap: what it holds now, and its peak since the last call.
