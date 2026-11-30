@@ -77,14 +77,16 @@ Mindstream's search includes its 100 ms debounce.
   a note, and the backlinks panel, ask storage only for the notes within
   reach, found through the trigram search index (`note_links::around`): about
   100 ms. On a loaded VM `bench:vault` went from 2.0 s to 1.34 s, the same
-  307 nodes and 3,912 links. Most of the rest is the Graph plugin's render,
+  307 nodes and 3,912 links; on the Windows desktop app, from 1.13–1.29 s to
+  0.58–0.60 s. Most of the rest is the Graph plugin's render,
   before any link is read: the browser host copies all 20,000 notes out of
   the tree's deep `$state` proxies for it (`browserNotes` in
   `src/lib/plugins/run-script.ts`), the plugin worker spends 400–700 ms
   copying their strings into the component, and the main thread parses and
   indexes the 44,824-node view it sends back. The plugin sends every note
   and tag even for a local graph. The vault's graph tab still reads every
-  link; it used to find them cached by the local graph before it.
+  link; it used to find them cached by the local graph before it, so in the
+  bench its first draw now pays for that read (about 0.5 s on desktop).
 - **Zoom:** no script runs long on zoom; a frame's JavaScript takes 10–30 ms.
   Without a GPU, Chromium draws WebGL with SwiftShader and composites in
   software, so each frame's commit waits in `ReadPixels` until the GPU
