@@ -90,12 +90,6 @@ pub fn rehome_folder_subtree(
     target_scope: Option<&str>,
 ) -> AppResult<()> {
     carry_folder_subtree(conn, root_folder_id, target_scope)?;
-    // Into the trash is a delete, which is not written down as a move.
-    if crate::placements::folder_of(conn, "collections", root_folder_id)?.as_deref()
-        == Some("trash")
-    {
-        return Ok(());
-    }
     crate::placements::moved_along(conn, root_folder_id, target_scope)?;
     crate::placements::moved(conn, root_folder_id, target_scope)
 }
@@ -195,10 +189,6 @@ pub fn rehome_note_subtree(
         params![note_id, target_scope],
     )?;
     rehome_assets_for_notes(conn, &[note_id.to_string()], target_scope)?;
-    // Into the trash is a delete, which is not written down as a move.
-    if crate::placements::folder_of(conn, "notes", note_id)?.as_deref() == Some("trash") {
-        return Ok(());
-    }
     crate::placements::moved(conn, note_id, target_scope)
 }
 

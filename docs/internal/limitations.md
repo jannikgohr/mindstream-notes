@@ -233,10 +233,11 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
     server and user (`sync_state` row `placements-owner`). They survive a sign-out, so that
     a move that lost can still give way after signing back in, and are
     dropped when another account signs in.
-  - A delete is not a move. A note deleted on one device, permanently or
-    to the trash, comes back when another device moved the folder it was in
-    without having seen the delete: that device sends the note up again in
-    the folder's new place — _known limitation_.
+  - A delete is not a move. A note deleted for good on one device, or
+    trashed inside the vault, comes back when another device moved the
+    folder it was in without having seen that: that device sends the note
+    up again in the folder's new place — _known limitation_. A note trashed
+    out of a shared folder stays trashed, since that is a move to the vault.
   - A move inside one space is written down too (`placements::moved_within`),
     though it changes no space: it is the user putting the row somewhere on
     purpose. A note filed in another vault folder on one device stays there
@@ -244,8 +245,10 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
     folder and carries it off. The device that carried it keeps the item it
     was about to delete (`keep_item_the_record_names`), and a row that was
     let go is not claimed by a space whose record lost (`placements.lost`,
-    `may_claim`). Moving a row into the trash is not written down, whether
-    the trash is in the same space or not.
+    `may_claim`). Moving a row into the trash inside its space is not written
+    down. Out of a shared folder it is: the trash is the vault's, so that is
+    a move between spaces like any other, and without a record the note
+    would be trashed on one device and carried off live on another.
   - A move made by an app from before the records has none, and two such
     moves of one row stay split — _known limitation_.
   - A first sync that pulls a shared folder before the space a note is
