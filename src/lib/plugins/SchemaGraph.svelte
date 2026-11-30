@@ -336,12 +336,14 @@
   // are read and cached by the host; a redraw only reloads the notes whose
   // `modified` changed.
   const focused = $derived(node.focus !== undefined);
-  // What `outgoing` was read for: links near a note don't draw the vault.
-  let linksFocused = false;
+  // The view `outgoing` was read around, if any: links near one note draw
+  // neither another's graph nor the vault's.
+  let linksFor: typeof node | undefined;
   $effect(() => {
     const summaries = Object.values(tree.notesById);
     // Read only when focused: the vault's graph needn't reload on a redraw.
-    const focus = focused ? node.focus : undefined;
+    const around = focused ? node : undefined;
+    const focus = around?.focus;
     const load =
       focus !== undefined
         ? loadLinksAround(
@@ -356,7 +358,7 @@
     void load
       .then((next) => {
         if (cancelled) return;
-        linksFocused = focus !== undefined;
+        linksFor = around;
         outgoing = next;
         linksLoaded = true;
       })
@@ -369,7 +371,7 @@
   $effect(() => {
     const [given, links, titles] = [node, outgoing, tree.notesById];
     // Laying out before the links are in would only be thrown away.
-    if (!linksLoaded || linksFocused !== focused) return;
+    if (!linksLoaded || linksFor !== (focused ? given : undefined)) return;
     untrack(() =>
       relayout(
         indexGraph(given, links, (id) => Date.parse(titles[id]?.created ?? '')),
