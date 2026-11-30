@@ -137,5 +137,7 @@ pub(super) struct PlacementPayload {
     pub(super) depth: i64,
     #[serde(default)]
     pub(super) gen: i64,
+    #[serde(default)]
+    pub(super) deleted: bool,
     pub(super) nonce: String,
 }

@@ -684,6 +684,7 @@ pub fn update(conn: &mut Connection, input: UpdateNote) -> AppResult<Note> {
 pub fn trash(conn: &Connection, id: &str) -> AppResult<()> {
     crate::sharing::ensure_note_writable(conn, id)?;
     let now = Utc::now().to_rfc3339();
+    let was_in = crate::placements::folder_of(conn, "notes", id)?;
     let n = conn.execute(
         "UPDATE notes SET parent_collection_id = 'trash', trashed_at = ?1, modified = ?1, dirty = 1 WHERE id = ?2",
         params![now, id],
@@ -691,7 +692,7 @@ pub fn trash(conn: &Connection, id: &str) -> AppResult<()> {
     if n == 0 {
         return Err(AppError::NotFound(format!("note {id}")));
     }
-    Ok(())
+    crate::placements::moved_within(conn, "notes", id, was_in.as_deref())
 }
 
 /// Take a note out of the trash, back into the folder it was in when it
@@ -723,6 +724,13 @@ pub fn purge(conn: &Connection, id: &str) -> AppResult<()> {
         tx.commit()?;
         return Ok(());
     }
+    crate::placements::deleted(conn, "notes", id)?;
+    purge_unrecorded(conn, id)
+}
+
+/// [`purge`] with nothing written down, for sync, which deletes a row
+/// because of a record.
+pub fn purge_unrecorded(conn: &Connection, id: &str) -> AppResult<()> {
     let etebase_uid: Option<String> = conn
         .query_row(
             "SELECT etebase_uid FROM notes WHERE id = ?1",

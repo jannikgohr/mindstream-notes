@@ -1067,7 +1067,8 @@ const MIGRATIONS: &[Migration] = &[
         to: 40,
         // Where this account last put a note or folder that it moved from
         // one space to another, see `placements`. `moved_at`, `gen`, `depth`,
-        // `carried_at` and `nonce` order two records for one row. `seen_gen`
+        // `carried_at` and `nonce` order two records for one row. `deleted`
+        // says the move was a delete for good. `seen_gen`
         // and `lost` are this device's own, like `taken_from`. `taken_from` is this
         // device's own and does not sync: a JSON list of the spaces (null
         // for the vault) that the row may be taken from. `released` on a
@@ -1084,6 +1085,7 @@ const MIGRATIONS: &[Migration] = &[
                 gen            INTEGER NOT NULL DEFAULT 0,
                 seen_gen       INTEGER NOT NULL DEFAULT 0,
                 lost           TEXT NOT NULL DEFAULT '[]',
+                deleted        INTEGER NOT NULL DEFAULT 0,
                 nonce          TEXT NOT NULL,
                 taken_from     TEXT NOT NULL DEFAULT '[]',
                 etebase_uid    TEXT,

@@ -53,7 +53,9 @@ Delete the note again once both devices are in sync.
 In a shared folder the edited note comes back as a new note in the same
 folder. That also happens when someone moved the note out of the folder
 instead of deleting it: the moved note stays where it was put, and your edit
-is kept next to where it used to be.
+is kept next to where it used to be. If the note, or the folder it is in, was
+moved to another shared folder you can edit, your edit goes into the moved
+note instead.
 
 ### Renames and moves don't merge — _by design_
 
@@ -66,7 +68,9 @@ A move into, out of or between shared folders is decided by when it was made,
 not when it synced: if two of your devices move the same note or folder to
 different places while offline, it ends up where the later move put it, with
 the edits from both. A note you moved yourself stays where you put it even if
-another device moves the folder it used to be in afterwards.
+another device moves the folder it used to be in afterwards. The same goes for
+a note you put in the trash or deleted: it stays there or stays deleted. Only
+an edit made to it after you deleted it brings it back, in the moved folder.
 
 ### Some edits are kept in a conflict copy — _by design_
 

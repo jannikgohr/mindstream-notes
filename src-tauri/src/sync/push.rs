@@ -560,6 +560,7 @@ fn push_placement_batch(
                     depth: there.depth,
                     gen: there.gen,
                     nonce: there.nonce,
+                    deleted: there.deleted,
                     taken_from: Vec::new(),
                     lost: Vec::new(),
                 };
@@ -579,6 +580,7 @@ fn push_placement_batch(
             carried_at: record.carried_at,
             depth: record.depth,
             gen: record.gen,
+            deleted: record.deleted,
             nonce: record.nonce.clone(),
         };
         let bytes = rmp_serde::to_vec_named(&payload)

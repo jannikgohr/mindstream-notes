@@ -279,7 +279,7 @@ fn carried_here(conn: &Connection, id: &str, scope: Option<&str>, depth: i64) ->
          ON CONFLICT(id) DO UPDATE SET
             share_scope_id = excluded.share_scope_id,
             carried_at = MAX(excluded.carried_at, carried_at + 1),
-            depth = excluded.depth, gen = seen_gen + 1,
+            depth = excluded.depth, gen = seen_gen + 1, deleted = 0,
             nonce = excluded.nonce, taken_from = '[]', dirty = 1",
         params![
             id,
@@ -435,6 +435,105 @@ pub(super) fn keep_item_the_record_names(
               WHERE etebase_uid = ?1 AND share_scope_id IS ?2 AND row_id = ?3",
             params![uid, scope, id],
         )?;
+    }
+    Ok(())
+}
+
+/// The account deleted a row for good, and a move that lost to that had
+/// taken it to another space: a folder carried it off on a device that had
+/// not heard of the delete. The row that move left here goes, and its item
+/// with it. That is so on the device that deleted it too, where the item
+/// of the other space made the row again.
+///
+/// Not a note changed since the delete, by its own date: an edit wins over
+/// a delete. It stays where it is, as a carry made knowing of the delete.
+/// So does a folder that still has something in it. Nor in a folder this
+/// account can only read.
+pub(super) fn drop_rows_deleted_elsewhere(conn: &mut Connection) -> AppResult<()> {
+    let deleted = |t: &str| {
+        format!(
+            "SELECT {t}.id, {t}.share_scope_id, {t}.etebase_uid, {t}.modified, p.moved_at
+               FROM {t} JOIN placements p ON p.id = {t}.id AND p.deleted = 1
+              WHERE EXISTS(SELECT 1 FROM json_each(p.lost) l
+                            WHERE l.value IS {t}.share_scope_id)
+                AND NOT EXISTS(SELECT 1 FROM collections o
+                                WHERE o.share_scope_id = {t}.share_scope_id
+                                  AND o.shared_role = 'read_only'
+                                  AND COALESCE(o.shared_by_me, 0) = 0)"
+        )
+    };
+    type Row = (String, Option<String>, Option<String>, String, i64);
+    let tx = conn.transaction()?;
+    let rows = |sql: &str| -> AppResult<Vec<Row>> {
+        let mut stmt = tx.prepare(sql)?;
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    };
+    let stays = |table: &str, id: &str, scope: Option<&str>| -> AppResult<()> {
+        tx.execute(
+            &format!(
+                "UPDATE {table}
+                    SET released = 0,
+                        dirty = CASE WHEN etebase_uid IS NULL THEN 1 ELSE dirty END
+                  WHERE id = ?1"
+            ),
+            params![id],
+        )?;
+        carried_here(&tx, id, scope, 1)
+    };
+    // Nothing is left to take from the space it was in.
+    let gone = |id: &str| -> AppResult<()> {
+        tx.execute(
+            "UPDATE placements SET taken_from = '[]' WHERE id = ?1",
+            params![id],
+        )?;
+        Ok(())
+    };
+    let mut dropped = 0;
+    for (id, scope, _, modified, deleted_at) in rows(&deleted("notes"))? {
+        let changed_since = chrono::DateTime::parse_from_rfc3339(&modified)
+            .map_or(true, |at| at.timestamp_millis() > deleted_at);
+        if changed_since {
+            stays("notes", &id, scope.as_deref())?;
+        } else {
+            mindstream_storage_core::notes::purge_unrecorded(&tx, &id)?;
+            gone(&id)?;
+            dropped += 1;
+        }
+    }
+    // A folder inside another goes first, as often as they are nested.
+    let empty = format!(
+        "{} AND collections.share_id IS NULL
+            AND NOT EXISTS(SELECT 1 FROM notes n WHERE n.parent_collection_id = collections.id)
+            AND NOT EXISTS(SELECT 1 FROM collections c
+                            WHERE c.parent_collection_id = collections.id)",
+        deleted("collections")
+    );
+    loop {
+        let folders = rows(&empty)?;
+        if folders.is_empty() {
+            break;
+        }
+        for (id, _, uid, ..) in folders {
+            if let Some(uid) = uid {
+                mindstream_storage_core::tombstones::queue_tombstone(&tx, "folder", &uid)?;
+            }
+            tx.execute("DELETE FROM collections WHERE id = ?1", params![id])?;
+            gone(&id)?;
+            dropped += 1;
+        }
+    }
+    for (id, scope, ..) in rows(&format!(
+        "{} AND collections.share_id IS NULL",
+        deleted("collections")
+    ))? {
+        stays("collections", &id, scope.as_deref())?;
+    }
+    tx.commit()?;
+    if dropped > 0 {
+        log::info!("[sync] dropped {dropped} row(s) the account had deleted before a folder carried them off");
     }
     Ok(())
 }
@@ -975,13 +1074,12 @@ pub(super) fn apply_remote_delete(
 /// note in it may have unpushed changes. Returns whether the folder was
 /// kept for that reason, and then nothing is to be deleted.
 ///
-/// In a folder shared with this account the notes become the user's own,
-/// see [`crate::sharing::keep_unpushed_notes`], and the folder goes: it is
-/// gone or no longer shared. Anywhere else the folder is let go. The delete
-/// may be one half of a move, and then the folder's copy in the other space
-/// claims the row with its notes still in it. If it was a delete, the
-/// folder goes up again with them, see [`reupload_unclaimed_folders`]: an
-/// edit wins over a delete.
+/// The folder is let go. The delete may be one half of a move, and then
+/// the folder's copy in the other space claims the row with its notes
+/// still in it. If it was a delete, the folder goes up again with them,
+/// see [`reupload_unclaimed_folders`]: an edit wins over a delete. Not in a
+/// folder shared with this account, where the notes become the user's own
+/// instead, see [`keep_notes_of_unclaimed_folders`].
 fn keep_unpushed_notes_under(
     conn: &Connection,
     etebase_uid: &str,
@@ -997,12 +1095,6 @@ fn keep_unpushed_notes_under(
     let Some(folder) = folder else {
         return Ok(false);
     };
-    if let Some(scope) = scope {
-        if crate::sharing::is_received_scope(conn, scope)? {
-            crate::sharing::keep_unpushed_notes(conn, scope, Some(&folder))?;
-            return Ok(false);
-        }
-    }
     let unpushed: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM notes
           WHERE dirty = 1 AND parent_collection_id IN (
@@ -1025,6 +1117,40 @@ fn keep_unpushed_notes_under(
         )?;
     }
     Ok(unpushed)
+}
+
+/// A folder in a folder shared with this account that was let go for the
+/// notes in it, see [`keep_unpushed_notes_under`], and that no space
+/// claimed: its owner deleted it, or moved it to where this account cannot
+/// see. The notes with unpushed changes become the user's own, see
+/// [`crate::sharing::keep_unpushed_notes`], and the folder goes.
+///
+/// It waits one sync first (`released = 2`), as a note does and for the
+/// same reason, see [`recover_unclaimed_notes`]. The notes in it are not
+/// sent meanwhile.
+pub(super) fn keep_notes_of_unclaimed_folders(conn: &mut Connection) -> AppResult<()> {
+    const UNCLAIMED: &str = "etebase_uid IS NULL AND dirty = 0
+        AND EXISTS(SELECT 1 FROM collections o
+                    WHERE o.share_scope_id = collections.share_scope_id
+                      AND o.share_id IS NOT NULL AND COALESCE(o.shared_by_me, 0) = 0)";
+    let tx = conn.transaction()?;
+    let waited: Vec<(String, String)> = {
+        let mut stmt = tx.prepare(&format!(
+            "SELECT id, share_scope_id FROM collections WHERE released = 2 AND {UNCLAIMED}"
+        ))?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    tx.execute(
+        &format!("UPDATE collections SET released = 2 WHERE released = 1 AND {UNCLAIMED}"),
+        [],
+    )?;
+    for (id, scope) in &waited {
+        crate::sharing::keep_unpushed_notes(&tx, scope, Some(id))?;
+        tx.execute("DELETE FROM collections WHERE id = ?1", params![id])?;
+    }
+    tx.commit()?;
+    Ok(())
 }
 
 /// Once every space has been pulled and the items that waited have been

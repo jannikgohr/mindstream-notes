@@ -187,7 +187,7 @@ export function placements(d: Device) {
 export function syncedPlacements(d: Device) {
   return JSON.stringify(
     d.query(
-      `SELECT id, share_scope_id, moved_at, gen, depth, carried_at, nonce
+      `SELECT id, share_scope_id, moved_at, gen, depth, carried_at, nonce, deleted
          FROM placements ORDER BY id`
     )
   );

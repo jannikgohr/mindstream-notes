@@ -6,12 +6,15 @@
 //   D5 moved to the vault and back before m syncs: merges, same id.
 //   D6 in subfolder F/S, and the owner moves S to the vault: m's edit goes
 //   to m's own vault as "(unsynced, from …)" (documented).
+//   D8 in subfolder F/T, and the owner moves T into G: m's edit merges, and
+//   D9, which m made in T while offline, goes along.
 // a2, a second owner device, signs in only at the end.
 import {
   accept,
   append,
   appendImage,
   createFolder,
+  createNote,
   moveFolder,
   moveNote,
   purge,
@@ -29,9 +32,11 @@ await scenario(
     const g = await createFolder(a1, 'SL G');
     const r = await createFolder(a1, 'SL R');
     const s = await createFolder(a1, 'SL S', f);
+    const t = await createFolder(a1, 'SL T', f);
     const ids = {
       ...(await seededNotes(a1, f, ['D1', 'D2', 'D4', 'D5', 'D7', 'Q7'])),
-      ...(await seededNotes(a1, s, ['D6']))
+      ...(await seededNotes(a1, s, ['D6'])),
+      ...(await seededNotes(a1, t, ['D8']))
     };
     const seedImages = [
       await appendImage(a1, ids.D1, '#284972', 'IMG-A1-D1'),
@@ -48,6 +53,8 @@ await scenario(
     for (const [key, id] of Object.entries(ids))
       await append(m, id, `M-${key}`);
     await appendImage(m, ids.D1, '#d9711e', 'IMG-M-D1');
+    const d9 = await createNote(m, 'SL D9', t);
+    await append(m, d9, 'M-D9');
 
     await trash(a1, ids.D1);
     await purge(a1, ids.D1);
@@ -58,6 +65,8 @@ await scenario(
     await append(a1, ids.D5, 'A1-D5');
     await moveFolder(a1, s, null);
     await append(a1, ids.D6, 'A1-D6');
+    await moveFolder(a1, t, g);
+    await append(a1, ids.D8, 'A1-D8');
     await moveNote(a1, ids.D7, null);
     await append(a1, ids.D7, 'A1-D7');
     await moveNote(a1, ids.Q7, r);
@@ -132,13 +141,21 @@ await scenario(
           marks: ['SEED-Q7', 'A1-Q7'],
           absent: ['M-Q7']
         },
-        { title: 'SL Q7', notId: ids.Q7, at: 'S:/SL F', marks: ['M-Q7'] }
+        { title: 'SL Q7', notId: ids.Q7, at: 'S:/SL F', marks: ['M-Q7'] },
+        {
+          title: 'SL D8',
+          id: ids.D8,
+          at: 'S:/SL G/SL T',
+          marks: ['SEED-D8', 'A1-D8', 'M-D8']
+        },
+        { title: 'SL D9', id: d9, at: 'S:/SL G/SL T', marks: ['M-D9'] }
       ],
       folders: [
         { name: 'SL F', at: 'S:/SL F' },
         { name: 'SL G', at: 'S:/SL G' },
         { name: 'SL R', at: 'S:/SL R' },
-        { name: 'SL S', at: '/SL S', seen: owners }
+        { name: 'SL S', at: '/SL S', seen: owners },
+        { name: 'SL T', at: 'S:/SL G/SL T' }
       ]
     };
   }

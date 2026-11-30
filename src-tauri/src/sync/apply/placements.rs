@@ -34,6 +34,7 @@ pub(in crate::sync) fn apply_placement(db: &Db, item: &Item) -> AppResult<()> {
         depth: payload.depth,
         gen: payload.gen,
         nonce: payload.nonce,
+        deleted: payload.deleted,
         taken_from: Vec::new(),
         lost: Vec::new(),
     };
@@ -94,8 +95,8 @@ pub(in crate::sync) fn take_placement(
         conn.execute(
             "INSERT INTO placements
                 (id, share_scope_id, moved_at, nonce, etebase_uid, etebase_etag, dirty,
-                 taken_from, carried_at, depth, gen, seen_gen)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, ?8, ?9, ?10, ?10)",
+                 taken_from, carried_at, depth, gen, seen_gen, deleted)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, ?8, ?9, ?10, ?10, ?11)",
             params![
                 incoming.id,
                 incoming.scope,
@@ -106,7 +107,8 @@ pub(in crate::sync) fn take_placement(
                 taken_from,
                 incoming.carried_at,
                 incoming.depth,
-                incoming.gen
+                incoming.gen,
+                incoming.deleted
             ],
         )?;
         return Ok(());
@@ -178,7 +180,8 @@ pub(in crate::sync) fn take_placement(
         "UPDATE placements
             SET share_scope_id = ?2, moved_at = ?3, nonce = ?4,
                 etebase_uid = ?5, etebase_etag = ?6, dirty = 0, taken_from = ?7,
-                carried_at = ?8, depth = ?9, gen = ?10, seen_gen = ?11, lost = ?12
+                carried_at = ?8, depth = ?9, gen = ?10, seen_gen = ?11, lost = ?12,
+                deleted = ?13
           WHERE id = ?1",
         params![
             incoming.id,
@@ -192,7 +195,8 @@ pub(in crate::sync) fn take_placement(
             incoming.depth,
             incoming.gen,
             seen_gen,
-            lost
+            lost,
+            incoming.deleted
         ],
     )?;
     Ok(())

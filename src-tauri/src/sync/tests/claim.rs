@@ -277,6 +277,7 @@ fn record(conn: &Connection, id: &str, scope: Option<&str>, at: i64) {
         depth: 0,
         gen: 0,
         nonce: "n".into(),
+        deleted: false,
         taken_from: Vec::new(),
         lost: Vec::new(),
     };
@@ -756,9 +757,8 @@ fn note_filed_elsewhere_in_the_vault_does_not_leave_with_its_old_folder() {
         .unwrap()
     };
 
-    // Dropped where it already is, or into the trash: not a move.
+    // Dropped where it already is: not a move.
     moved_to(&db, "old");
-    moved_to(&db, "trash");
     assert_eq!(record_of(&db), None);
     moved_to(&db, "new");
     assert_eq!(record_of(&db), Some((None, 0)));
@@ -774,6 +774,7 @@ fn note_filed_elsewhere_in_the_vault_does_not_leave_with_its_old_folder() {
             depth: 1,
             gen: 1,
             nonce: "n".into(),
+            deleted: false,
             taken_from: Vec::new(),
             lost: Vec::new(),
         };
@@ -850,6 +851,7 @@ fn carry_by_the_nearer_folder_wins_over_a_later_one_from_further_up() {
         depth,
         gen,
         nonce: "n".into(),
+        deleted: false,
         taken_from: Vec::new(),
         lost: Vec::new(),
     };
@@ -898,6 +900,7 @@ fn folder_moved_after_one_inside_it_was_takes_that_ones_contents_along() {
             depth: 1,
             gen: 1,
             nonce: "n".into(),
+            deleted: false,
             taken_from: Vec::new(),
             lost: Vec::new(),
         };
@@ -1205,47 +1208,82 @@ fn space_whose_item_was_given_up_on_is_pulled_again_once_the_note_is_free() {
 #[test]
 fn a_deleted_folder_does_not_take_notes_with_unpushed_changes_with_it() {
     let db = open_memory_for_tests();
-    db.with_conn(|c| {
-        for (id, scope, uid) in [
-            ("mine", None, "uid_f"),
-            ("theirs", Some("share_a"), "uid_s"),
+    db.with_conn_mut(|c| {
+        shared_folder(c, "Team", false);
+        shared_folder(c, "share_b", false);
+        for (id, parent, scope, uid) in [
+            ("mine", None, None, "uid_f"),
+            ("gone", Some("Team"), Some("Team"), "uid_g"),
+            ("moved", Some("Team"), Some("Team"), "uid_m"),
         ] {
             c.execute(
                 "INSERT INTO collections(id, parent_collection_id, name, position, created,
-                                         modified, etebase_uid, share_scope_id, share_id, dirty)
-                 VALUES (?1, NULL, 'Team', 0, 't', 't', ?3, ?2, ?2, 0)",
-                params![id, scope, uid],
+                                         modified, etebase_uid, share_scope_id, dirty)
+                 VALUES (?1, ?2, ?1, 0, 't', 't', ?4, ?3, 0)",
+                params![id, parent, scope, uid],
             )?;
         }
-        note(c, "edited", None, Some("uid_1"), 1);
-        note(c, "shared_edit", Some("share_a"), Some("uid_3"), 1);
-        c.execute(
-            "UPDATE notes SET parent_collection_id = 'mine' WHERE id = 'edited'",
-            [],
-        )?;
-        c.execute(
-            "UPDATE notes SET parent_collection_id = 'theirs' WHERE id = 'shared_edit'",
-            [],
-        )?;
+        for (id, folder, scope, uid) in [
+            ("edited", "mine", None, "uid_1"),
+            ("shared_edit", "gone", Some("Team"), "uid_2"),
+            ("moved_edit", "moved", Some("Team"), "uid_3"),
+        ] {
+            note(c, id, scope, Some(uid), 1);
+            c.execute(
+                "UPDATE notes SET parent_collection_id = ?2 WHERE id = ?1",
+                params![id, folder],
+            )?;
+        }
 
         apply_remote_delete(c, "collections", "uid_f", None)?;
-        apply_remote_delete(c, "collections", "uid_s", Some("share_a"))?;
+        for uid in ["uid_g", "uid_m"] {
+            apply_remote_delete(c, "collections", uid, Some("Team"))?;
+        }
+        apply_remote_delete(c, "notes", "uid_3", Some("Team"))?;
 
-        // The user's own folder stays with the note in it, ready to go up
-        // again or to be claimed by the space it moved to.
-        let kept: (Option<String>, i64, i64) = c.query_row(
-            "SELECT etebase_uid, released, dirty FROM collections WHERE id = 'mine'",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )?;
-        assert_eq!(kept, (None, 1, 0), "not changed here: a claim renames it");
-        // No space claimed it by the end of the pull, so it was a delete.
+        // Each stays with the note in it, ready to be claimed by the space
+        // it moved to.
+        let kept = |c: &Connection, id: &str| -> rusqlite::Result<(Option<String>, i64, i64)> {
+            c.query_row(
+                "SELECT etebase_uid, released, dirty FROM collections WHERE id = ?1",
+                params![id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+        };
+        for id in ["mine", "gone", "moved"] {
+            assert_eq!(kept(c, id)?, (None, 1, 0), "{id}: a claim renames it");
+        }
+        Ok(())
+    })
+    .unwrap();
+
+    // The owner moved one folder to another one this account can write.
+    let item = remote_folder("moved", Some("share_b"), "moved");
+    let taken = claim_folder(&db, item, "uid_mb", "etag", Some("share_b"), true).unwrap();
+    assert!(matches!(taken, Pulled::Done(Some(_))));
+    let item = remote_note("moved_edit", Some("moved"), None);
+    let taken = claim_note(&db, &item, "uid_3b", "etag", Some("share_b"), true).unwrap();
+    assert!(matches!(taken, Pulled::Done(Some(_))));
+
+    db.with_conn_mut(|c| {
+        // No space claimed the others by the end of the pull, so they were
+        // deleted. The user's own goes up again with the note in it. The
+        // one shared with this account waits a sync, in case its item in
+        // another space is still on its way.
+        keep_notes_of_unclaimed_folders(c)?;
         reupload_unclaimed_folders(c)?;
-        let dirty: i64 =
-            c.query_row("SELECT dirty FROM collections WHERE id = 'mine'", [], |r| {
-                r.get(0)
-            })?;
-        assert_eq!(dirty, 1, "it goes up again with the note in it");
+        let state = |c: &Connection, id: &str| -> rusqlite::Result<(i64, i64)> {
+            c.query_row(
+                "SELECT released, dirty FROM collections WHERE id = ?1",
+                params![id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+        };
+        assert_eq!(state(c, "mine")?, (1, 1));
+        assert_eq!(state(c, "gone")?, (2, 0));
+        assert_eq!(state(c, "moved")?, (0, 0));
+        keep_notes_of_unclaimed_folders(c)?;
+
         let mut stmt = c.prepare(
             "SELECT id = title, title, parent_collection_id, share_scope_id, dirty
                FROM notes ORDER BY title",
@@ -1260,6 +1298,14 @@ fn a_deleted_folder_does_not_take_notes_with_unpushed_changes_with_it() {
             left,
             [
                 (true, "edited".into(), Some("mine".into()), None, 1),
+                // With its folder, and what was changed here goes up there.
+                (
+                    true,
+                    "moved_edit".into(),
+                    Some("moved".into()),
+                    Some("share_b".into()),
+                    1
+                ),
                 // Out of the folder shared with this account, which is
                 // gone, as a note of the member's own.
                 (
@@ -1271,6 +1317,125 @@ fn a_deleted_folder_does_not_take_notes_with_unpushed_changes_with_it() {
                 ),
             ]
         );
+        let gone: i64 = c.query_row(
+            "SELECT COUNT(*) FROM collections WHERE id = 'gone'",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(gone, 0);
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// One device deleted notes and a folder for good. Another, not knowing,
+/// moved the folder they were in to a shared folder and carried them off.
+#[test]
+fn row_deleted_for_good_stays_deleted_when_a_folder_carried_it_off() {
+    const DELETED_AT: i64 = 1_780_000_000_000;
+    let db = open_memory_for_tests();
+    db.with_conn_mut(|c| {
+        shared_folder(c, "share_a", true);
+        for (id, parent) in [("folder", None), ("empty", Some("folder"))] {
+            c.execute(
+                "INSERT INTO collections(id, parent_collection_id, name, position, created,
+                                         modified, etebase_uid, dirty)
+                 VALUES (?1, ?2, ?1, 0, 't', 't', 'uid_' || ?1, 0)",
+                params![id, parent],
+            )?;
+        }
+        for (id, modified) in [
+            ("gone", "2020-01-01T00:00:00+00:00"),
+            ("edited", "2999-01-01T00:00:00+00:00"),
+        ] {
+            note(c, id, None, Some(&format!("uid_{id}")), 0);
+            c.execute(
+                "UPDATE notes SET parent_collection_id = 'folder', modified = ?2 WHERE id = ?1",
+                params![id, modified],
+            )?;
+        }
+        crate::sharing::rehome_folder_subtree(c, "folder", Some("share_a"))?;
+        // One of the copies has gone up already.
+        c.execute(
+            "UPDATE notes SET etebase_uid = 'uid_gone_a', dirty = 0 WHERE id = 'gone'",
+            [],
+        )?;
+
+        for id in ["gone", "edited", "empty"] {
+            let deleted = Placement {
+                id: id.into(),
+                scope: None,
+                moved_at: DELETED_AT,
+                carried_at: 0,
+                depth: 0,
+                gen: 0,
+                nonce: "n".into(),
+                deleted: true,
+                taken_from: Vec::new(),
+                lost: Vec::new(),
+            };
+            take_placement(c, &deleted, &format!("uid_record_{id}"), "etag")?;
+        }
+        drop_rows_deleted_elsewhere(c)?;
+
+        let left: Vec<String> = c
+            .prepare(
+                "SELECT id FROM notes
+                 UNION ALL SELECT id FROM collections WHERE id IN ('folder', 'empty')
+                 ORDER BY 1",
+            )?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        // Changed after the delete, by its date: the edit wins.
+        assert_eq!(left, ["edited", "folder"]);
+        let retired: i64 = c.query_row(
+            "SELECT COUNT(*) FROM tombstones
+              WHERE etebase_uid = 'uid_gone_a' AND share_scope_id = 'share_a'",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(retired, 1, "the copy in the shared folder is deleted too");
+        let taking: i64 = c.query_row(
+            "SELECT COUNT(*) FROM placements WHERE taken_from != '[]'",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(taking, 0);
+        // It stays as a carry made knowing of the delete, which that wins.
+        let stays = mindstream_storage_core::placements::of(c, "edited")?.unwrap();
+        assert_eq!(
+            (
+                stays.scope.as_deref(),
+                stays.deleted,
+                stays.moved_at,
+                stays.gen
+            ),
+            (Some("share_a"), false, DELETED_AT, 1)
+        );
+        drop_rows_deleted_elsewhere(c)?;
+        let still: i64 = c.query_row("SELECT COUNT(*) FROM notes", [], |r| r.get(0))?;
+        assert_eq!(still, 1);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn trash_and_delete_for_good_are_written_down() {
+    let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        note(c, "synced", None, Some("uid_s"), 0);
+        note(c, "local", None, None, 1);
+        let record = |c: &Connection, id: &str| -> AppResult<Option<(Option<String>, bool)>> {
+            Ok(mindstream_storage_core::placements::of(c, id)?.map(|r| (r.scope, r.deleted)))
+        };
+        mindstream_storage_core::notes::trash(c, "synced")?;
+        assert_eq!(record(c, "synced")?, Some((None, false)));
+        mindstream_storage_core::notes::purge(c, "synced")?;
+        assert_eq!(record(c, "synced")?, Some((None, true)));
+        // No other device has this one, so there is nothing to tell them.
+        mindstream_storage_core::notes::purge(c, "local")?;
+        assert_eq!(record(c, "local")?, None);
         Ok(())
     })
     .unwrap();

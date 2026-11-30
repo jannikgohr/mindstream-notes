@@ -26,6 +26,11 @@
 //! itself wins over being carried, whichever came later: someone put that
 //! note somewhere on purpose. Only a folder moved by a device that knew of
 //! that move takes the note along again.
+//!
+//! Deleting a row for good is written down the same way, as a move that
+//! ends nowhere (`deleted`). It wins over a folder that carries the row off
+//! without knowing, as a move of the row does, and the copy that folder
+//! made is deleted too, see `sync::claim::drop_rows_deleted_elsewhere`.
 
 use crate::error::AppResult;
 use chrono::Utc;
@@ -64,6 +69,8 @@ pub struct Placement {
     /// it does.
     pub depth: i64,
     pub nonce: String,
+    /// The row was deleted for good in `scope`.
+    pub deleted: bool,
     /// The spaces an item of `scope` may take the row from on this device.
     /// Not part of the record that syncs.
     pub taken_from: Vec<Option<String>>,
@@ -117,6 +124,7 @@ pub fn moved(conn: &Connection, id: &str, scope: Option<&str>) -> AppResult<()> 
             gen = 0,
             seen_gen = 0,
             lost = '[]',
+            deleted = 0,
             nonce = excluded.nonce,
             taken_from = '[]',
             dirty = 1",
@@ -134,7 +142,7 @@ pub fn moved(conn: &Connection, id: &str, scope: Option<&str>) -> AppResult<()> 
 /// folder `from` to the folder it is in now, inside one space. Such a move
 /// changes no space, but it is the user putting the row somewhere on
 /// purpose, and has to win over a folder that carries the row off without
-/// knowing. Not a move into the trash: a delete is not a move.
+/// knowing. So is a move into the trash.
 ///
 /// `table` is a crate-internal literal.
 pub fn moved_within(conn: &Connection, table: &str, id: &str, from: Option<&str>) -> AppResult<()> {
@@ -146,9 +154,7 @@ pub fn moved_within(conn: &Connection, table: &str, id: &str, from: Option<&str>
         )
         .optional()?;
     match now {
-        Some((parent, scope))
-            if parent.as_deref() != from && parent.as_deref() != Some("trash") =>
-        {
+        Some((parent, scope)) if parent.as_deref() != from => {
             // Filed on purpose while it waited for an item of another
             // space: it stays here, and goes up from here.
             conn.execute(
@@ -159,6 +165,32 @@ pub fn moved_within(conn: &Connection, table: &str, id: &str, from: Option<&str>
         }
         _ => Ok(()),
     }
+}
+
+/// Write down that this device is about to delete the row `id` of `table`
+/// for good. Not for a row no other device can have: one that never had an
+/// item and was never moved.
+pub fn deleted(conn: &Connection, table: &str, id: &str) -> AppResult<()> {
+    let known: Option<Option<String>> = conn
+        .query_row(
+            &format!(
+                "SELECT share_scope_id FROM {table}
+                  WHERE id = ?1 AND (etebase_uid IS NOT NULL
+                        OR EXISTS(SELECT 1 FROM placements p WHERE p.id = {table}.id))"
+            ),
+            params![id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(scope) = known else {
+        return Ok(());
+    };
+    moved(conn, id, scope.as_deref())?;
+    conn.execute(
+        "UPDATE placements SET deleted = 1 WHERE id = ?1",
+        params![id],
+    )?;
+    Ok(())
 }
 
 /// The folder the row `id` of `table` is in.
@@ -196,6 +228,7 @@ pub fn moved_along(conn: &Connection, root: &str, scope: Option<&str>) -> AppRes
             carried_at = MAX(excluded.carried_at, carried_at + 1),
             depth = excluded.depth,
             gen = seen_gen + 1,
+            deleted = 0,
             nonce = excluded.nonce,
             taken_from = '[]',
             dirty = 1",
@@ -214,7 +247,7 @@ pub fn of(conn: &Connection, id: &str) -> AppResult<Option<Placement>> {
     Ok(conn
         .query_row(
             "SELECT id, share_scope_id, moved_at, carried_at, nonce, taken_from, depth, gen,
-                    lost
+                    lost, deleted
                FROM placements WHERE id = ?1",
             params![id],
             read,
@@ -223,7 +256,7 @@ pub fn of(conn: &Connection, id: &str) -> AppResult<Option<Placement>> {
 }
 
 /// A record from a row of `id, share_scope_id, moved_at, carried_at, nonce,
-/// taken_from, depth, gen, lost`.
+/// taken_from, depth, gen, lost, deleted`.
 pub fn read(r: &rusqlite::Row<'_>) -> rusqlite::Result<Placement> {
     let taken_from: String = r.get(5)?;
     let lost: String = r.get(8)?;
@@ -235,6 +268,7 @@ pub fn read(r: &rusqlite::Row<'_>) -> rusqlite::Result<Placement> {
         depth: r.get(6)?,
         gen: r.get(7)?,
         nonce: r.get(4)?,
+        deleted: r.get(9)?,
         taken_from: serde_json::from_str(&taken_from).unwrap_or_default(),
         lost: serde_json::from_str(&lost).unwrap_or_default(),
     })

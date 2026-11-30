@@ -208,7 +208,8 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
     upload an item for it, and a later move out deletes only the one the
     moving device holds — _known limitation_.
   - Records are never deleted, so a vault keeps one small item for every
-    note or folder that was ever in a move between spaces.
+    note or folder that was ever moved, trashed or deleted after it had
+    synced.
   - A member of both folders has no record to go by. It keeps the row where
     it first saw it and gives up on the other folder's item. The notes and
     folders it gave up on are kept (`note_passed_over`), and when the first
@@ -243,11 +244,27 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
     never seen in the folder by the device that moved it. Once every space
     has been pulled it follows its folder (`follow_parent_space`), as a
     carry that the record of filing it does not beat.
-  - A delete is not a move. A note deleted for good on one device, or
-    trashed inside the vault, comes back when another device moved the
-    folder it was in without having seen that: that device sends the note
-    up again in the folder's new place — _known limitation_. A note trashed
-    out of a shared folder stays trashed, since that is a move to the vault.
+  - A delete counts as a move. A note trashed on one device stays in the
+    trash when another moved the folder it was in without having seen
+    that: the trash is written down like any move of the note itself. A
+    note or folder deleted for good is written down too, as a record with
+    `deleted` set (`placements::deleted`), which wins over the carry the
+    same way. The copy the carry made is deleted, by any device of the
+    account that holds it in a space the record beat
+    (`drop_rows_deleted_elsewhere`). That includes the device that deleted
+    it, where the item of the other space makes the row again for the
+    length of one pull.
+    - A note changed after the delete, going by the two devices' clocks,
+      stays where the folder took it: an edit wins over a delete. One
+      changed before it, on the device that carried it and not yet sent,
+      is deleted with what was changed — _known limitation_, and the one
+      place a delete wins over an edit. A folder stays while something is
+      in it.
+    - Only this account's devices go by the record. A member who moved the
+      folder without having seen the delete brings the note back —
+      _known limitation_.
+    - A row that never had an item and was never moved gets no record:
+      no other device has it.
   - A move inside one space is written down too (`placements::moved_within`),
     though it changes no space: it is the user putting the row somewhere on
     purpose. A note filed in another vault folder on one device stays there
@@ -255,10 +272,8 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
     folder and carries it off. The device that carried it keeps the item it
     was about to delete (`keep_item_the_record_names`), and a row that was
     let go is not claimed by a space whose record lost (`placements.lost`,
-    `may_claim`). Moving a row into the trash inside its space is not written
-    down. Out of a shared folder it is: the trash is the vault's, so that is
-    a move between spaces like any other, and without a record the note
-    would be trashed on one device and carried off live on another.
+    `may_claim`). Moving a row into the trash is such a move. Out of a
+    shared folder it is one between spaces: the trash is the vault's.
   - A move made by an app from before the records has none, and two such
     moves of one row stay split — _known limitation_.
   - A first sync that pulls a shared folder before the space a note is
@@ -279,12 +294,14 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
     note made or edited here in a folder that the owner moved into such a
     folder. With its folder gone from the space it is in, the new note goes
     to the top of the shared folder.
-  - A folder the owner moved out takes a different road: the notes in it
-    with unpushed changes go to the top of the member's own vault
-    (`keep_unpushed_notes`), as for a folder that was deleted. That is so
-    even when the folder went to another shared folder the member can
-    write, where a note moved on its own would have merged the edit —
-    _known limitation_.
+  - A folder the owner took out is let go with the changed notes in it
+    (`keep_unpushed_notes_under`). When it went to another shared folder
+    the member can write, its item there claims it and the changes merge
+    into the notes, as for a note moved on its own. When no space claims
+    it, it was deleted or went where the member cannot see, and the changed
+    notes go to the top of the member's own vault (`keep_unpushed_notes`).
+    It waits one sync for that too (`released = 2` on the folder), and the
+    notes in it are not sent meanwhile.
   - **TODO**: an editor that has the note open closes when the note gets
     its new id, with no word of why, and the note has to be opened again
     from the tree. Nothing typed is lost that was saved. The sync should

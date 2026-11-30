@@ -338,17 +338,6 @@ pub(crate) fn keep_unpushed_notes(
     Ok(())
 }
 
-/// Whether `scope` is a folder shared with this account, not by it.
-pub(crate) fn is_received_scope(conn: &Connection, scope: &str) -> AppResult<bool> {
-    Ok(conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM collections
-          WHERE share_scope_id = ?1 AND share_id IS NOT NULL
-            AND COALESCE(shared_by_me, 0) = 0)",
-        params![scope],
-        |r| r.get(0),
-    )?)
-}
-
 /// Every scope this device holds a shared folder of.
 pub(crate) fn local_shared_scopes(db: &Db) -> AppResult<Vec<String>> {
     let mut scopes = local_received_scopes(db)?;

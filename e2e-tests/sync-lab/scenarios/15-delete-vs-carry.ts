@@ -1,0 +1,121 @@
+// a1 trashes and deletes notes while a2, not knowing, moves the vault
+// folder they are in into F, which is shared with m. The delete wins: a2's
+// folder move does not bring them back. Folder P syncs a1 first, R a2 first.
+//   gone: deleted for good. Stays deleted, on m too.
+//   bin: trashed. Stays in the trash.
+//   kept: deleted for good, and a2 edits it afterwards. The edit wins, and
+//     it goes with the folder.
+//   stay: untouched, goes with the folder.
+//   Q, an empty subfolder deleted for good: stays deleted.
+//   T, a subfolder with the note deep, trashed: both stay in the trash.
+import {
+  accept,
+  append,
+  createFolder,
+  moveFolder,
+  purge,
+  seededNotes,
+  share,
+  trash
+} from '../helpers/data.js';
+import { scenario } from '../helpers/scenario.js';
+import { later, step, steps } from '../helpers/sync.js';
+
+await scenario(
+  { devices: { a1: 'owner', a2: 'owner', m: 'member' }, fresh: 'owner' },
+  async ({ d: { a1, a2, m }, devices, accounts, problems }) => {
+    const f = await createFolder(a1, 'SL F');
+    const sets = [
+      { key: 'P', order: [a1, a2] },
+      { key: 'R', order: [a2, a1] }
+    ];
+    const folder: Record<string, string> = {};
+    const empty: Record<string, string> = {};
+    const binned: Record<string, string> = {};
+    const ids: Record<string, string> = {};
+    for (const { key } of sets) {
+      folder[key] = await createFolder(a1, `SL ${key}`);
+      empty[key] = await createFolder(a1, `SL ${key}Q`, folder[key]);
+      binned[key] = await createFolder(a1, `SL ${key}T`, folder[key]);
+      Object.assign(ids, await seededNotes(a1, binned[key], [`${key}deep`]));
+      Object.assign(
+        ids,
+        await seededNotes(
+          a1,
+          folder[key],
+          ['gone', 'bin', 'kept', 'stay'].map((n) => `${key}${n}`)
+        )
+      );
+    }
+    await step(a1);
+    await share(a1, f, accounts.member.username);
+    await step(a1);
+    await accept(m);
+    await steps([m, a1, a2, m]);
+
+    for (const { key, order } of sets) {
+      await trash(a1, ids[`${key}gone`]);
+      await purge(a1, ids[`${key}gone`]);
+      await trash(a1, ids[`${key}bin`]);
+      await trash(a1, ids[`${key}kept`]);
+      await purge(a1, ids[`${key}kept`]);
+      await purge(a1, empty[key], 'folder');
+      await trash(a1, binned[key], 'folder');
+      await later();
+      await moveFolder(a2, folder[key], f);
+      await append(a2, ids[`${key}kept`], `A2-${key}kept`);
+      await steps(order);
+      await steps([a1, a2, m], 3);
+    }
+    for (const d of devices) {
+      for (const { key } of sets) {
+        const left = d.query(
+          'SELECT id FROM notes WHERE id = ? UNION ALL SELECT id FROM collections WHERE id = ?',
+          ids[`${key}gone`],
+          empty[key]
+        );
+        if (left.length)
+          problems.push(`${d.name}: ${key} still has a deleted row`);
+      }
+    }
+
+    const owners = ['a1', 'a2'];
+    return {
+      notes: sets.flatMap(({ key }) => [
+        {
+          title: `SL ${key}bin`,
+          id: ids[`${key}bin`],
+          at: '/Trash [trashed]',
+          seen: owners,
+          marks: [`SEED-${key}bin`]
+        },
+        {
+          title: `SL ${key}deep`,
+          id: ids[`${key}deep`],
+          at: `/Trash/SL ${key}T`,
+          seen: owners,
+          marks: [`SEED-${key}deep`]
+        },
+        {
+          title: `SL ${key}kept`,
+          id: ids[`${key}kept`],
+          at: `S:/SL F/SL ${key}`,
+          marks: [`SEED-${key}kept`, `A2-${key}kept`]
+        },
+        {
+          title: `SL ${key}stay`,
+          id: ids[`${key}stay`],
+          at: `S:/SL F/SL ${key}`,
+          marks: [`SEED-${key}stay`]
+        }
+      ]),
+      folders: [
+        { name: 'SL F', at: 'S:/SL F' },
+        ...sets.flatMap(({ key }) => [
+          { name: `SL ${key}`, at: `S:/SL F/SL ${key}` },
+          { name: `SL ${key}T`, at: `/Trash/SL ${key}T`, seen: owners }
+        ])
+      ]
+    };
+  }
+);

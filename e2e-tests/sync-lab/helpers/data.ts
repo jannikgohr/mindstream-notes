@@ -61,12 +61,20 @@ export async function moveFolder(d: Device, id: string, target: string | null) {
   });
 }
 
-export async function trash(d: Device, id: string) {
-  await d.invoke('trash_many', { items: [{ kind: 'note', id }] });
+export async function trash(
+  d: Device,
+  id: string,
+  kind: 'note' | 'folder' = 'note'
+) {
+  await d.invoke('trash_many', { items: [{ kind, id }] });
 }
 
-export async function purge(d: Device, id: string) {
-  await d.invoke('purge_many', { items: [{ kind: 'note', id }] });
+export async function purge(
+  d: Device,
+  id: string,
+  kind: 'note' | 'folder' = 'note'
+) {
+  await d.invoke('purge_many', { items: [{ kind, id }] });
 }
 
 export async function share(
@@ -322,7 +330,9 @@ export async function importPdf(
 ) {
   const note = await d.invoke<{ id?: string; summary?: { id: string } }>(
     'import_pdf_note',
-    { input: { title, parent_collection_id: parent, bytes: minimalPdf(title) } }
+    {
+      input: { title, parent_collection_id: parent, bytes: minimalPdf(title) }
+    }
   );
   return note.id ?? note.summary!.id;
 }
