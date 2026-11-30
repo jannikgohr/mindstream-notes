@@ -1063,6 +1063,31 @@ const MIGRATIONS: &[Migration] = &[
             ALTER TABLE tombstones ADD COLUMN row_id TEXT;
         "#,
     },
+    Migration {
+        to: 40,
+        // Where this account last put a note or folder that it moved from
+        // one space to another, see `placements`. `moves`, `moved_at` and
+        // `nonce` order two records for one row. `taken_from` is this
+        // device's own and does not sync: a JSON list of the spaces (null
+        // for the vault) that the row may be taken from. `released` on a
+        // note gets
+        // a second value, for a note that waits one sync before it goes up
+        // again; the column needs no change for that.
+        sql: r#"
+            CREATE TABLE placements (
+                id             TEXT PRIMARY KEY,
+                share_scope_id TEXT,
+                moves          INTEGER NOT NULL,
+                moved_at       INTEGER NOT NULL,
+                nonce          TEXT NOT NULL,
+                taken_from     TEXT NOT NULL DEFAULT '[]',
+                etebase_uid    TEXT,
+                etebase_etag   TEXT,
+                dirty          INTEGER NOT NULL DEFAULT 1
+            );
+            CREATE INDEX idx_placements_dirty ON placements(dirty) WHERE dirty = 1;
+        "#,
+    },
 ];
 
 pub fn run(conn: &mut Connection) -> AppResult<()> {

@@ -120,3 +120,17 @@ pub(super) struct SignaturePayload {
     pub(super) created: String,
     pub(super) modified: String,
 }
+
+/// What ends up in `Item::content` for a placement record, see
+/// `mindstream_storage_core::placements`. `id` is the note or folder it is
+/// for, and one row has one record.
+#[derive(Debug, Serialize, Deserialize)]
+pub(super) struct PlacementPayload {
+    pub(super) schema: u32,
+    pub(super) id: String,
+    /// The shared folder's scope, or `None` for the vault.
+    pub(super) scope: Option<String>,
+    pub(super) moves: i64,
+    pub(super) moved_at: i64,
+    pub(super) nonce: String,
+}

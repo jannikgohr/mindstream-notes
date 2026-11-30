@@ -13,6 +13,16 @@
 //! as a second device sees it: the old home deletes the row's item, and the
 //! new home has an item with the same id. The row may be claimed once the
 //! old home has said it is gone, and not before.
+//!
+//! One thing more lets a row go: the account's own word. Every move
+//! between spaces that a device of this account makes is written down and
+//! synced through the vault, which nobody else can write (see
+//! `mindstream_storage_core::placements`). When two devices move one row
+//! to two spaces while apart, each space has an item for it and neither
+//! old home ever lets go. The later record says where the account wants
+//! the row, and an item of that space takes it from the space the move
+//! that lost put it in, see [`follow_record`]. An item of any other space never
+//! does, whatever it carries.
 
 use super::*;
 
@@ -25,9 +35,9 @@ use super::*;
 /// * The row is in another space, has no item there any more and was let go
 ///   by that space (`released`, see [`apply_remote_delete`]): yes.
 /// * Anything else: no. The row has an item in another space, or was put in
-///   another space on this device and is waiting to be uploaded there. A
-///   note that stays refused is one moved to two spaces at once, which
-///   [`make_way_for`] settles.
+///   another space on this device and is waiting to be uploaded there.
+///   [`follow_record`] lets such a row go first where the account moved it
+///   to the item's space.
 ///
 /// `table` is always a crate-internal literal, never user input.
 pub(super) fn may_claim(
@@ -51,145 +61,188 @@ pub(super) fn may_claim(
     })
 }
 
-/// Where a space stands when two of them have an item for one note: the
-/// vault before a folder this account shares, before one shared with it.
-/// Only the account can write to its vault, and it decides what its own
-/// folders hold. Two of a kind go by their uid, so that every device picks
-/// the same one.
-fn standing<'a>(conn: &Connection, scope: Option<&'a str>) -> AppResult<(u8, &'a str)> {
-    let Some(scope) = scope else {
-        return Ok((0, ""));
-    };
-    let received = crate::sharing::is_received_scope(conn, scope)?;
-    Ok((if received { 2 } else { 1 }, scope))
-}
-
-/// Settle a note that two devices of this account moved to different
-/// spaces while apart. Each space then has an item for it, each device
-/// refuses the other's, and the note is split: the two halves stop
-/// exchanging edits, and nothing says so.
+/// Let the row `id` of `table` go to the space `scope`, whose item for it
+/// is about to be applied, when that is where the account last moved it
+/// and the row is still where a move of the account that lost had put it.
+/// The item then claims it as it would a row its old home had deleted,
+/// see [`may_claim`]: content is merged and the row lands where the item
+/// has it.
 ///
-/// `scope` is the space of the refused item. When it stands before the
-/// space the row `id` is in, see [`standing`], the row makes way: what it
-/// holds stays in its own space as a conflict copy, a note of its own, and
-/// its item there is queued for deletion. The refused item then finds no
-/// row and creates the note. Every device ends up with the note in one
-/// space and the copy in the other.
+/// The item the row has in the space it leaves is queued for deletion, as
+/// a move on this device would queue it, and the row is marked changed so
+/// that what it holds and the item lacks goes up to the new space.
 ///
-/// Nothing of the row goes into the item's space, so an item somebody put
-/// there under the id of a note that is not theirs gets none of it. A row
-/// in a folder shared with this account stays: that folder is not this
-/// account's to tidy.
-///
-/// Returns whether the row made way.
-pub(super) fn make_way_for(
-    conn: &mut Connection,
+/// Returns whether the row was let go. `table` is a crate-internal
+/// literal.
+pub(super) fn follow_record(
+    conn: &Connection,
+    table: &str,
     id: &str,
     scope: Option<&str>,
 ) -> AppResult<bool> {
-    type Row = (Option<String>, Option<String>, String);
-    let row: Option<Row> = conn
-        .query_row(
-            "SELECT share_scope_id, etebase_uid, title FROM notes WHERE id = ?1",
-            params![id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .optional()?;
-    let Some((Some(home), uid, title)) = row else {
+    let Some(record) = mindstream_storage_core::placements::of(conn, id)? else {
         return Ok(false);
     };
-    let at_home = standing(conn, Some(&home))?;
-    if at_home.0 != 1 || standing(conn, scope)? >= at_home {
+    if record.scope.as_deref() != scope {
         return Ok(false);
     }
-    // From the item that makes way: two devices that settle it make one
-    // copy, and the same note settled a second time gets another.
-    let copy = derived_id("note", &[id, &home, uid.as_deref().unwrap_or("")]);
-    let now = Utc::now();
-    let title = format!(
-        "{title} (conflict, {}, {})",
-        auth::device_name(),
-        now.format("%Y-%m-%d")
-    );
+    let row: Option<(Option<String>, Option<String>)> = conn
+        .query_row(
+            &format!("SELECT share_scope_id, etebase_uid FROM {table} WHERE id = ?1"),
+            params![id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((home, uid)) = row else {
+        return Ok(false);
+    };
+    // Only from where a move of the account that lost had it. Wherever
+    // else the row is, somebody else moved it there since.
+    if home.as_deref() == scope || !record.taken_from.contains(&home) {
+        return Ok(false);
+    }
+    if let Some(uid) = uid {
+        let kind = if table == "notes" { "note" } else { "folder" };
+        mindstream_storage_core::tombstones::queue_tombstone(conn, kind, &uid)?;
+    }
+    conn.execute(
+        &format!(
+            "UPDATE {table}
+                SET etebase_uid = NULL, etebase_etag = NULL, released = 1, dirty = 1
+              WHERE id = ?1"
+        ),
+        params![id],
+    )?;
+    log::info!("[sync] {table} row {id} follows the account's move to another space");
+    Ok(true)
+}
 
+/// A note in a shared folder whose item was deleted while it had unpushed
+/// changes, and that no other space claimed, see [`apply_remote_delete`].
+/// Someone deleted the note, or moved it to where this device cannot see.
+/// The changes are kept, as a new note in the same folder: under its old id
+/// the note would go up as an item that the devices of whoever moved it
+/// refuse, visible to some members and not to others.
+///
+/// It waits one sync first (`released = 2`, which the push leaves alone).
+/// A move deletes the old item before it makes the new one, and a device
+/// that syncs in between sees only the delete. The next sync brings the
+/// new item, which claims the row and merges the changes into the note.
+///
+/// A note the account itself moved elsewhere, going by its record, keeps
+/// its id and goes up where it is. The item of the space it was moved to
+/// takes it from there, see [`follow_record`].
+pub(super) fn recover_unclaimed_notes(conn: &mut Connection) -> AppResult<()> {
+    const UNCLAIMED: &str = "etebase_uid IS NULL AND dirty = 1 AND share_scope_id IS NOT NULL";
+    const MOVED_ELSEWHERE: &str = "EXISTS(SELECT 1 FROM placements p
+          WHERE p.id = notes.id AND p.share_scope_id IS NOT notes.share_scope_id)";
     let tx = conn.transaction()?;
-    let made = tx.execute(
-        "INSERT OR IGNORE INTO notes
+    tx.execute(
+        &format!("UPDATE notes SET released = 1 WHERE released = 2 AND {MOVED_ELSEWHERE}"),
+        [],
+    )?;
+    let waited: Vec<String> = {
+        let mut stmt = tx.prepare(&format!(
+            "SELECT id FROM notes WHERE released = 2 AND {UNCLAIMED}"
+        ))?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    tx.execute(
+        &format!(
+            "UPDATE notes SET released = 2
+              WHERE released = 1 AND {UNCLAIMED} AND NOT {MOVED_ELSEWHERE}"
+        ),
+        [],
+    )?;
+    for id in &waited {
+        recover_as_new_note(&tx, id)?;
+    }
+    tx.commit()?;
+    if !waited.is_empty() {
+        log::info!(
+            "[sync] kept {} note(s) with unpushed changes whose shared item was deleted, as new notes",
+            waited.len()
+        );
+    }
+    Ok(())
+}
+
+/// Give the note `id` a new id, and its attachments with it. An attachment
+/// keeps its id for the other notes that show it, and goes otherwise: under
+/// the old id it would stand in the way of the one the note has wherever it
+/// was moved to.
+fn recover_as_new_note(tx: &Connection, id: &str) -> AppResult<()> {
+    let new = format!("note_{}", uuid::Uuid::new_v4());
+    let now = Utc::now().to_rfc3339();
+    tx.execute(
+        "INSERT INTO notes
                 (id, parent_collection_id, title, body, position, created, modified,
                  trashed_at, yrs_state, dirty, payload_schema, favourite, note_kind,
                  tags_state, share_scope_id)
-         SELECT ?2, parent_collection_id, ?3, body, position, created, ?4, trashed_at,
+         SELECT ?2, parent_collection_id, title, body, position, created, modified, trashed_at,
                 yrs_state, 1, payload_schema, favourite, note_kind, tags_state,
                 share_scope_id
            FROM notes WHERE id = ?1",
-        params![id, copy, title, now.to_rfc3339()],
+        params![id, new],
     )?;
-    if made == 0 {
-        return Ok(false);
-    }
     tx.execute(
         "INSERT INTO note_tags(note_id, tag) SELECT ?2, tag FROM note_tags WHERE note_id = ?1",
-        params![id, copy],
+        params![id, new],
     )?;
     tx.execute(
         "UPDATE note_versions SET note_id = ?2 WHERE note_id = ?1",
-        params![id, copy],
+        params![id, new],
     )?;
-    // The note's attachments have the same ids in both spaces, and a row is
-    // in one of them. The copy gets them under ids of its own, and the rows
-    // leave with the note.
     let attached: Vec<(String, Option<String>)> = {
         let mut stmt = tx.prepare(
-            "SELECT id, etebase_uid FROM assets
-              WHERE share_scope_id IS ?2
-                AND (owning_note_id = ?1
-                     OR id IN (SELECT asset_id FROM asset_refs WHERE note_id = ?1))",
+            "SELECT a.id, a.etebase_uid FROM assets a
+               JOIN notes n ON n.id = ?1 AND a.share_scope_id IS n.share_scope_id
+              WHERE a.owning_note_id = ?1
+                 OR a.id IN (SELECT asset_id FROM asset_refs WHERE note_id = ?1)",
         )?;
-        let rows = stmt.query_map(params![id, home], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let rows = stmt.query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?)))?;
         rows.collect::<rusqlite::Result<_>>()?
     };
     for (asset, asset_uid) in attached {
-        let own = derived_id("asset", &[&asset, &copy]);
+        let own = format!("asset_{}", uuid::Uuid::new_v4());
         tx.execute(
-            "INSERT OR IGNORE INTO assets(id, owning_note_id, mime_type, bytes, size, created,
-                                          modified, share_scope_id, content_hash, dirty)
+            "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created,
+                                modified, share_scope_id, content_hash, dirty)
              SELECT ?2, ?3, mime_type, bytes, size, created, ?4, share_scope_id, content_hash, 1
                FROM assets WHERE id = ?1",
-            params![asset, own, copy, now.to_rfc3339()],
+            params![asset, own, new, now],
         )?;
-        mindstream_storage_core::sharing::rewrite_note_asset_id(&tx, &copy, &asset, &own)?;
-        mindstream_storage_core::assets::add_ref(&tx, &own, &copy)?;
-        // Another note here that shows it goes over to the new one too. Left
-        // behind under the old id, the row would keep out the attachment
-        // the note brings from the other space.
-        let also_shown_in: Vec<String> = {
-            let mut stmt = tx.prepare(
-                "SELECT note_id FROM asset_refs WHERE asset_id = ?1 AND note_id NOT IN (?2, ?3)",
-            )?;
-            let rows = stmt.query_map(params![asset, id, copy], |r| r.get(0))?;
-            rows.collect::<rusqlite::Result<_>>()?
-        };
-        for other in also_shown_in {
-            mindstream_storage_core::sharing::rewrite_note_asset_id(&tx, &other, &asset, &own)?;
-            mindstream_storage_core::assets::add_ref(&tx, &own, &other)?;
-        }
-        if let Some(uid) = asset_uid {
-            mindstream_storage_core::tombstones::queue_tombstone(&tx, "asset", &uid)?;
-        }
-        tx.execute("DELETE FROM assets WHERE id = ?1", params![asset])?;
-    }
-    if let Some(uid) = uid {
-        // Without the row it belonged to: a revision of it that this device
-        // has not seen is not for the note the other space brings.
+        mindstream_storage_core::sharing::rewrite_note_asset_id(tx, &new, &asset, &own)?;
+        mindstream_storage_core::assets::add_ref(tx, &own, &new)?;
         tx.execute(
-            "INSERT OR IGNORE INTO tombstones (kind, etebase_uid, queued_at, share_scope_id)
-             VALUES ('note', ?1, ?2, ?3)",
-            params![uid, now.to_rfc3339(), home],
+            "DELETE FROM asset_refs WHERE asset_id = ?1 AND note_id = ?2",
+            params![asset, id],
         )?;
+        let shown_by: Option<String> = tx
+            .query_row(
+                "SELECT note_id FROM asset_refs WHERE asset_id = ?1 LIMIT 1",
+                params![asset],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match shown_by {
+            Some(other) => {
+                tx.execute(
+                    "UPDATE assets SET owning_note_id = ?2 WHERE id = ?1 AND owning_note_id = ?3",
+                    params![asset, other, id],
+                )?;
+            }
+            None => {
+                if let Some(uid) = asset_uid {
+                    mindstream_storage_core::tombstones::queue_tombstone(tx, "asset", &uid)?;
+                }
+                tx.execute("DELETE FROM assets WHERE id = ?1", params![asset])?;
+            }
+        }
     }
     tx.execute("DELETE FROM notes WHERE id = ?1", params![id])?;
-    tx.commit()?;
-    Ok(true)
+    Ok(())
 }
 
 /// Where the notes are kept whose items a space's pull gave up on.
@@ -223,8 +276,9 @@ pub(super) fn note_passed_over(
 /// sync. The account's cursor goes too, and waits behind a hold, or the
 /// next sync would not visit a space the server has not changed since.
 ///
-/// This is how a member of two folders gets a note that its owner settled
-/// into the second, see [`make_way_for`]: the member cannot make way.
+/// This is how a member of two folders gets a note that its owner moved
+/// to both at once and whose devices then settled on the second, see
+/// [`follow_record`]: the member has no record to go by.
 fn come_back_for(conn: &Connection, uid: &str, scope: Option<&str>) -> AppResult<()> {
     let waiting: Vec<String> = {
         let mut stmt = conn.prepare(
@@ -250,14 +304,6 @@ fn come_back_for(conn: &Connection, uid: &str, scope: Option<&str>) -> AppResult
         forget_account_cursor(conn)?;
     }
     Ok(())
-}
-
-/// An id made from `parts`, the same on every device that makes it.
-fn derived_id(prefix: &str, parts: &[&str]) -> String {
-    let digest = <Sha256 as sha2::Digest>::digest(parts.join("\n"));
-    let mut bytes = [0u8; 16];
-    bytes.copy_from_slice(&digest[..16]);
-    format!("{prefix}_{}", uuid::Uuid::from_bytes(bytes))
 }
 
 /// What became of a pulled item.

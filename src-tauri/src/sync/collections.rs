@@ -184,6 +184,7 @@ pub(super) fn switch_to_collection(db: &Db, kind: &str, winner_uid: &str) -> App
              UPDATE assets SET dirty = 1, etebase_uid = NULL, etebase_etag = NULL
               WHERE share_scope_id IS NULL;
              UPDATE signatures SET dirty = 1, etebase_uid = NULL, etebase_etag = NULL;
+             UPDATE placements SET dirty = 1, etebase_uid = NULL, etebase_etag = NULL;
              -- Deletions queued against the collection this device is leaving
              -- name items the winner never had.
              DELETE FROM tombstones WHERE share_scope_id IS NULL;",

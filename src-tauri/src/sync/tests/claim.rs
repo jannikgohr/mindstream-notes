@@ -1,6 +1,8 @@
 //! Which space may write a row, and how a row is let go.
 
+use super::fixtures::{remote_folder, remote_note};
 use super::*;
+use mindstream_storage_core::placements::Placement;
 
 /// A note row with the given home. `uid` is its item in that home, if it
 /// has one.
@@ -266,137 +268,358 @@ fn shared_folder(conn: &Connection, scope: &str, mine: bool) {
     .unwrap();
 }
 
+fn record(conn: &Connection, id: &str, scope: Option<&str>, moves: i64, moved_at: i64) {
+    let record = Placement {
+        id: id.into(),
+        scope: scope.map(str::to_string),
+        moves,
+        moved_at,
+        nonce: "n".into(),
+        taken_from: Vec::new(),
+    };
+    take_placement(
+        conn,
+        &record,
+        &format!("uid_record_{moves}_{moved_at}"),
+        "etag",
+    )
+    .unwrap();
+}
+
+/// Two devices moved one note to two folders while apart. Each folder has
+/// an item for it, and this device has the row in the folder that lost.
 #[test]
-fn note_moved_to_two_spaces_makes_way_for_the_one_that_stands_first() {
+fn item_takes_a_note_from_another_space_only_where_the_account_moved_it() {
     let db = open_memory_for_tests();
-    db.with_conn_mut(|c| {
+    db.with_conn(|c| {
         shared_folder(c, "share_a", true);
         shared_folder(c, "share_b", true);
-        shared_folder(c, "share_z", false);
-        note(c, "in_vault", None, Some("uid_v"), 0);
-        note(c, "in_a", Some("share_a"), Some("uid_a"), 0);
-        note(c, "in_b", Some("share_b"), Some("uid_b"), 1);
-        note(c, "in_theirs", Some("share_z"), Some("uid_z"), 0);
+        note(c, "moved", Some("share_a"), Some("uid_a"), 0);
         c.execute(
-            "UPDATE notes SET parent_collection_id = share_scope_id, body = 'mine'",
-            [],
-        )?;
-        c.execute(
-            "INSERT INTO note_tags(note_id, tag) VALUES ('in_b', 'kept')",
+            "UPDATE notes SET parent_collection_id = 'share_a', body = 'here' WHERE id = 'moved'",
             [],
         )?;
         c.execute(
             "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified,
                                 etebase_uid, share_scope_id, dirty)
-             VALUES ('img', 'in_b', 'image/png', x'00', 1, 't', 't', 'uid_img', 'share_b', 0)",
-            [],
-        )?;
-        // Shown by the note, and by another note of that folder.
-        note(c, "beside_b", Some("share_b"), Some("uid_beside"), 0);
-        c.execute(
-            "UPDATE notes SET body = '![](asset:mindstream/img)' WHERE id IN ('in_b', 'beside_b')",
+             VALUES ('img', 'moved', 'image/png', x'00', 1, 't', 't', 'uid_img', 'share_a', 0)",
             [],
         )?;
         c.execute(
-            "INSERT INTO asset_refs(asset_id, note_id) VALUES ('img', 'in_b'), ('img', 'beside_b')",
+            "INSERT INTO asset_refs(asset_id, note_id) VALUES ('img', 'moved')",
             [],
         )?;
+        Ok(())
+    })
+    .unwrap();
+    let from_b = |db: &Db| {
+        let item = remote_note("moved", Some("share_b"), None);
+        claim_note(db, &item, "uid_b", "etag_b", Some("share_b"), true).unwrap()
+    };
 
-        // Nothing takes a note out of the vault, and a folder shared with
-        // this account takes nothing out of one of its own.
-        assert!(!make_way_for(c, "in_vault", Some("share_a"))?);
-        assert!(!make_way_for(c, "in_a", Some("share_z"))?);
-        // Of two folders of its own, the first by uid keeps the note.
-        assert!(!make_way_for(c, "in_a", Some("share_b"))?);
-        // A folder shared with this account is not its to tidy.
-        assert!(!make_way_for(c, "in_theirs", None)?);
+    // An item alone says nothing, and neither does the record of this
+    // device's own move into the folder the row is in.
+    assert!(matches!(from_b(&db), Pulled::Refused));
+    db.with_conn(|c| {
+        record(c, "moved", Some("share_a"), 1, 50);
+        Ok(())
+    })
+    .unwrap();
+    assert!(matches!(from_b(&db), Pulled::Refused));
 
-        assert!(make_way_for(c, "in_b", Some("share_a"))?);
-        let gone: bool = c.query_row(
-            "SELECT NOT EXISTS(SELECT 1 FROM notes WHERE id = 'in_b')",
+    // The other device's move was the later one.
+    db.with_conn(|c| {
+        record(c, "moved", Some("share_b"), 1, 60);
+        // A note the account once moved to the same folder, and that
+        // somebody else has moved on since.
+        note(c, "moved_on", Some("share_c"), Some("uid_c"), 0);
+        record(c, "moved_on", Some("share_b"), 1, 60);
+        Ok(())
+    })
+    .unwrap();
+    let forged = remote_note("moved_on", Some("share_b"), None);
+    let taken = claim_note(&db, &forged, "uid_x", "etag", Some("share_b"), true).unwrap();
+    assert!(
+        matches!(taken, Pulled::Refused),
+        "a record does not bring back a row that left on someone else's word"
+    );
+    assert!(matches!(from_b(&db), Pulled::Done(Some(_))));
+    db.with_conn(|c| {
+        type Row = (Option<String>, Option<String>, Option<String>, i64, i64);
+        let row: Row = c.query_row(
+            "SELECT share_scope_id, parent_collection_id, etebase_uid, dirty, released
+               FROM notes WHERE id = 'moved'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )?;
+        let taken_from: String = c.query_row(
+            "SELECT taken_from FROM placements WHERE id = 'moved'",
             [],
             |r| r.get(0),
         )?;
-        assert!(
-            gone,
-            "the item of the other folder finds no row and makes the note"
-        );
-        type Copy = (
-            String,
-            String,
-            Option<String>,
-            Option<String>,
-            Option<String>,
-            i64,
-        );
-        let (copy, body, parent, scope, uid, dirty): Copy = c.query_row(
-            "SELECT id, body, parent_collection_id, share_scope_id, etebase_uid, dirty
-               FROM notes WHERE title LIKE 'in_b (conflict, %'",
-            [],
-            |r| {
-                Ok((
-                    r.get(0)?,
-                    r.get(1)?,
-                    r.get(2)?,
-                    r.get(3)?,
-                    r.get(4)?,
-                    r.get(5)?,
-                ))
-            },
-        )?;
+        assert_eq!(taken_from, "[]", "once there, it is taken from nowhere");
         assert_eq!(
+            row,
             (
-                body.starts_with("![](asset:mindstream/asset_"),
-                parent.as_deref(),
-                scope.as_deref(),
-                uid,
-                dirty
-            ),
-            (true, Some("share_b"), Some("share_b"), None, 1),
-            "what it held stays where it was, as a note of its own"
+                Some("share_b".into()),
+                Some("share_b".into()),
+                Some("uid_b".into()),
+                // What it held in the other folder goes up to this one.
+                1,
+                0
+            )
         );
-        // The image has the same id in the other folder, where the note
-        // brings it. The copy shows one of its own.
-        let (image, tag): (String, String) = c.query_row(
-            "SELECT a.id, (SELECT tag FROM note_tags WHERE note_id = ?1)
-               FROM assets a WHERE a.owning_note_id = ?1 AND a.dirty = 1",
-            params![copy],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
-        assert_eq!(tag, "kept");
-        assert_eq!(body, format!("![](asset:mindstream/{image})"));
-        let beside: (String, i64) = c.query_row(
-            "SELECT body, dirty FROM notes WHERE id = 'beside_b'",
+        let left: (Option<String>, Option<String>) = c.query_row(
+            "SELECT share_scope_id, row_id FROM tombstones WHERE etebase_uid = 'uid_a'",
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        assert_eq!(left, (Some("share_a".into()), Some("moved".into())));
+        let image: (Option<String>, Option<String>, i64, i64) = c.query_row(
+            "SELECT share_scope_id, etebase_uid, dirty,
+                    (SELECT COUNT(*) FROM tombstones WHERE etebase_uid = 'uid_img')
+               FROM assets WHERE id = 'img'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )?;
         assert_eq!(
-            beside,
-            (body.clone(), 1),
-            "the other note shows the new one"
+            image,
+            (Some("share_b".into()), None, 1, 1),
+            "the attachment goes with the note"
         );
-        let left: i64 = c.query_row(
-            "SELECT (SELECT COUNT(*) FROM assets WHERE id = 'img')
-                  + (SELECT COUNT(*) FROM tombstones WHERE etebase_uid = 'uid_img') * 10",
-            [],
-            |r| r.get(0),
-        )?;
-        assert_eq!(
-            left, 10,
-            "the old row is gone and its item is queued for deletion"
-        );
-        let queued: (Option<String>, Option<String>) = c.query_row(
-            "SELECT share_scope_id, row_id FROM tombstones WHERE etebase_uid = 'uid_b'",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
-        assert_eq!(queued, (Some("share_b".into()), None));
+        Ok(())
+    })
+    .unwrap();
+}
 
-        // The vault stands before any folder, and a note that is settled a
-        // second time gets a second copy.
-        note(c, "in_b", Some("share_b"), Some("uid_b2"), 0);
-        assert!(make_way_for(c, "in_b", None)?);
-        assert!(make_way_for(c, "in_a", None)?);
+#[test]
+fn folder_the_account_moved_elsewhere_takes_what_is_in_it_along() {
+    let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        shared_folder(c, "share_a", true);
+        shared_folder(c, "share_b", true);
+        for (id, parent, uid) in [("moved", "share_a", "uid_f"), ("inner", "moved", "uid_i")] {
+            c.execute(
+                "INSERT INTO collections(id, parent_collection_id, name, position, created,
+                                         modified, etebase_uid, share_scope_id, dirty)
+                 VALUES (?1, ?2, ?1, 0, 't', 't', ?3, 'share_a', 0)",
+                params![id, parent, uid],
+            )?;
+        }
+        note(c, "kid", Some("share_a"), Some("uid_kid"), 0);
+        // Made here after the move, so the other folder has no item for it.
+        note(c, "late", Some("share_a"), Some("uid_late"), 0);
+        note(c, "beside", Some("share_a"), Some("uid_beside"), 0);
+        c.execute(
+            "UPDATE notes SET parent_collection_id = 'inner' WHERE id IN ('kid', 'late')",
+            [],
+        )?;
+        record(c, "moved", Some("share_a"), 1, 50);
+        record(c, "moved", Some("share_b"), 1, 60);
+        Ok(())
+    })
+    .unwrap();
+
+    let item = remote_folder("moved", Some("share_b"), "moved");
+    let taken = claim_folder(&db, item, "uid_fb", "etag", Some("share_b"), true).unwrap();
+    assert!(matches!(taken, Pulled::Done(Some(_))));
+    // The note's item of the new folder now finds the row in its own space.
+    let kid = remote_note("kid", Some("inner"), None);
+    let taken = claim_note(&db, &kid, "uid_kid_b", "etag", Some("share_b"), true).unwrap();
+    assert!(matches!(taken, Pulled::Done(Some(_))));
+
+    db.with_conn(|c| {
+        let rows: Vec<(String, Option<String>, Option<String>)> = c
+            .prepare(
+                "SELECT id, share_scope_id, etebase_uid FROM collections WHERE id IN ('moved', 'inner')
+                 UNION ALL
+                 SELECT id, share_scope_id, etebase_uid FROM notes ORDER BY 1",
+            )?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let b = || Some("share_b".to_string());
+        assert_eq!(
+            rows,
+            [
+                ("beside".into(), Some("share_a".into()), Some("uid_beside".into())),
+                ("inner".into(), b(), None),
+                ("kid".into(), b(), Some("uid_kid_b".into())),
+                ("late".into(), b(), None),
+                ("moved".into(), b(), Some("uid_fb".into())),
+            ]
+        );
+        let queued: Vec<String> = c
+            .prepare("SELECT etebase_uid FROM tombstones WHERE share_scope_id = 'share_a' ORDER BY 1")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        assert_eq!(queued, ["uid_f", "uid_i", "uid_kid", "uid_late"]);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn later_of_two_records_for_a_row_stays() {
+    let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        let held = |c: &Connection,
+                    id: &str|
+         -> rusqlite::Result<(Option<String>, i64, Option<String>, i64)> {
+            c.query_row(
+                "SELECT share_scope_id, moves, etebase_uid, dirty FROM placements WHERE id = ?1",
+                params![id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+        };
+        record(c, "row", Some("share_a"), 1, 50);
+        // Device time decides between moves made while apart.
+        record(c, "row", Some("share_b"), 1, 60);
+        record(c, "row", None, 1, 40);
+        assert_eq!(
+            held(c, "row")?,
+            (Some("share_b".into()), 1, Some("uid_record_1_60".into()), 0)
+        );
+        // A move made knowing of another wins whatever the clocks say.
+        record(c, "row", None, 2, 10);
+        assert_eq!(
+            held(c, "row")?,
+            (None, 2, Some("uid_record_2_10".into()), 0)
+        );
+        let retired: Vec<String> = c
+            .prepare("SELECT etebase_uid FROM tombstones WHERE kind = 'placement' ORDER BY 1")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        assert_eq!(
+            retired,
+            ["uid_record_1_40", "uid_record_1_50", "uid_record_1_60"],
+            "one row keeps one item"
+        );
+
+        // A move here counts on from what is known, and goes up over the
+        // item the earlier record has.
+        mindstream_storage_core::placements::moved(c, "row", Some("share_a"))?;
+        assert_eq!(
+            held(c, "row")?,
+            (Some("share_a".into()), 3, Some("uid_record_2_10".into()), 1)
+        );
+        // Its own earlier revision, pulled before the push, changes nothing.
+        record(c, "row", None, 2, 10);
+        assert_eq!(held(c, "row")?.0, Some("share_a".into()));
+        assert_eq!(held(c, "row")?.3, 1);
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A note that rides along in a moved folder has no record of its own. One
+/// it has from an earlier move must not go on naming the space it left.
+#[test]
+fn move_is_written_down_for_what_moved_and_for_what_already_had_a_record() {
+    let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO collections(id, name, position, created, modified, share_scope_id, dirty)
+             VALUES ('folder', 'folder', 0, 't', 't', 'share_a', 0)",
+            [],
+        )?;
+        note(c, "rider", Some("share_a"), Some("uid_r"), 0);
+        note(c, "placed", Some("share_a"), Some("uid_p"), 0);
+        c.execute("UPDATE notes SET parent_collection_id = 'folder'", [])?;
+        record(c, "placed", Some("share_a"), 1, 50);
+
+        crate::sharing::rehome_folder_subtree(c, "folder", None)?;
+        let records: Vec<(String, Option<String>, i64, i64)> = c
+            .prepare("SELECT id, share_scope_id, moves, dirty FROM placements ORDER BY id")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        assert_eq!(
+            records,
+            [("folder".into(), None, 1, 1), ("placed".into(), None, 2, 1)]
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A member edited a note offline that its owner meanwhile took out of the
+/// folder. The edit is kept, as a note of its own.
+#[test]
+fn note_deleted_from_a_shared_folder_under_unpushed_changes_comes_back_as_a_new_one() {
+    let db = open_memory_for_tests();
+    let ids = |c: &Connection| -> rusqlite::Result<Vec<(String, i64)>> {
+        c.prepare("SELECT id, released FROM notes ORDER BY title")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect()
+    };
+    db.with_conn_mut(|c| {
+        shared_folder(c, "share_a", false);
+        note(c, "edited", Some("share_a"), Some("uid_e"), 1);
+        note(c, "moved_by_me", Some("share_a"), Some("uid_m"), 1);
+        note(c, "mine", None, Some("uid_v"), 1);
+        c.execute(
+            "UPDATE notes SET body = '![](asset:mindstream/img)' WHERE id = 'edited'",
+            [],
+        )?;
+        c.execute(
+            "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified,
+                                etebase_uid, share_scope_id, dirty)
+             VALUES ('img', 'edited', 'image/png', x'00', 1, 't', 't', 'uid_img', 'share_a', 0)",
+            [],
+        )?;
+        c.execute(
+            "INSERT INTO asset_refs(asset_id, note_id) VALUES ('img', 'edited')",
+            [],
+        )?;
+        record(c, "moved_by_me", None, 1, 50);
+        for (uid, scope) in [
+            ("uid_e", Some("share_a")),
+            ("uid_m", Some("share_a")),
+            ("uid_v", None),
+        ] {
+            apply_remote_delete(c, "notes", uid, scope)?;
+        }
+
+        // The first sync only waits: the delete may be half of a move whose
+        // other half this device has not pulled yet.
+        recover_unclaimed_notes(c)?;
+        assert_eq!(
+            ids(c)?,
+            [
+                ("edited".into(), 2),
+                ("mine".into(), 1),
+                ("moved_by_me".into(), 1)
+            ]
+        );
+        Ok(())
+    })
+    .unwrap();
+    let going_up: Vec<String> = load_dirty_notes(&db, Some("share_a"))
+        .unwrap()
+        .into_iter()
+        .map(|row| row.id)
+        .collect();
+    assert_eq!(
+        going_up,
+        ["moved_by_me"],
+        "a note that waits does not go up"
+    );
+
+    db.with_conn_mut(|c| {
+        recover_unclaimed_notes(c)?;
+        let after = ids(c)?;
+        assert_eq!(after[1..], [("mine".into(), 1), ("moved_by_me".into(), 1)]);
+        let (new, released) = &after[0];
+        assert!(new != "edited" && *released == 0, "{after:?}");
+        let (body, image, old_image): (String, String, i64) = c.query_row(
+            "SELECT n.body, a.id,
+                    (SELECT COUNT(*) FROM assets WHERE id = 'img')
+                      + (SELECT COUNT(*) FROM tombstones WHERE etebase_uid = 'uid_img') * 10
+               FROM notes n JOIN assets a ON a.owning_note_id = n.id WHERE n.id = ?1",
+            params![new],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        assert_eq!(body, format!("![](asset:mindstream/{image})"));
+        assert_eq!(old_image, 10, "the image under its old id goes");
         Ok(())
     })
     .unwrap();

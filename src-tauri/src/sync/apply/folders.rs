@@ -32,11 +32,8 @@ pub(in crate::sync) fn apply_folder(
         .map_err(|e| AppError::InvalidArg(format!("folder content: {e}")))?;
     let payload: FolderPayload = rmp_serde::from_slice(&raw)
         .map_err(|e| AppError::InvalidArg(format!("folder msgpack: {e}")))?;
-    if !db.with_conn(|c| may_claim(c, "collections", &payload.id, scope))? {
-        return Ok(Pulled::Refused);
-    }
     let etag = item.etag().to_string();
-    apply_folder_payload(
+    claim_folder(
         db,
         payload,
         item.uid(),
@@ -44,7 +41,35 @@ pub(in crate::sync) fn apply_folder(
         scope,
         preserve_dirty_local_edits,
     )
-    .map(Pulled::Done)
+}
+
+/// Apply a decoded folder payload if its space may write the row it names,
+/// see [`crate::sync::claim`].
+pub(in crate::sync) fn claim_folder(
+    db: &Db,
+    payload: FolderPayload,
+    uid: &str,
+    etag: &str,
+    scope: Option<&str>,
+    preserve_dirty_local_edits: bool,
+) -> AppResult<Pulled<Option<FolderPayload>>> {
+    let followed = db.with_conn(|c| follow_record(c, "collections", &payload.id, scope))?;
+    if !db.with_conn(|c| may_claim(c, "collections", &payload.id, scope))? {
+        return Ok(Pulled::Refused);
+    }
+    let id = payload.id.clone();
+    let applied = apply_folder_payload(db, payload, uid, etag, scope, preserve_dirty_local_edits)?;
+    db.with_conn(|c| Ok(mindstream_storage_core::placements::arrived(c, &id, scope)?))?;
+    if followed {
+        // What is in the folder has items in the space it left, and no
+        // record of its own to be let go by. It goes with the folder, as in
+        // a move here, and the items the new space has for it find it there.
+        db.with_conn(|c| {
+            mindstream_storage_core::sharing::carry_folder_subtree(c, &id, scope, false)?;
+            Ok(())
+        })?;
+    }
+    Ok(Pulled::Done(applied))
 }
 
 /// Apply a decoded folder payload to local SQLite. Split out from

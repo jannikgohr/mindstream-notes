@@ -10,6 +10,8 @@
 //!     parent/position/tags/trash.
 //!   * `ms-md-asset` — an attachment, as an `AssetPayload`.
 //!   * `ms-md-signature` — a saved signature.
+//!   * `ms-md-placement` — where the account last moved a note or folder
+//!     to, a `PlacementPayload`. Only the vault's count, see [`claim`].
 //!
 //! On every sync we (1) find or create the collection, (2) pull by its one
 //! stoken and apply remote items to SQLite in an order they can be applied
@@ -79,6 +81,7 @@ const ITEM_TYPE_NOTE: &str = "ms-md-note";
 const ITEM_TYPE_FOLDER: &str = "ms-md-folder";
 const ITEM_TYPE_ASSET: &str = "ms-md-asset";
 const ITEM_TYPE_SIGNATURE: &str = "ms-md-signature";
+const ITEM_TYPE_PLACEMENT: &str = "ms-md-placement";
 
 /// The `sync_state` row of the vault collection: its uid and its cursor.
 const KIND_VAULT: &str = "vault";
@@ -87,6 +90,7 @@ const KIND_NOTES: &str = "notes";
 const KIND_FOLDERS: &str = "folders";
 const KIND_ASSETS: &str = "assets";
 const KIND_SIGNATURES: &str = "signatures";
+const KIND_PLACEMENTS: &str = "placements";
 
 const PAYLOAD_SCHEMA: u32 = 2;
 // v2: a room's key comes from the note's key and uid alone. v1 also took
@@ -270,6 +274,7 @@ fn mark_local_by_remote_uid_dirty(db: &Db, kind: &str, etebase_uid: &str) -> App
         KIND_NOTES => "notes",
         KIND_ASSETS => "assets",
         KIND_SIGNATURES => "signatures",
+        KIND_PLACEMENTS => "placements",
         _ => return Ok(false),
     };
     db.with_conn(|c| {
@@ -560,6 +565,7 @@ fn run(
     // let go by the space it left.
     settle_held(db, held, &mut delta)?;
     db.with_conn(reupload_unclaimed_folders)?;
+    db.with_conn_mut(recover_unclaimed_notes)?;
 
     // --- Push phase ---
     // Deletions first, in every space, and only then what is new. A row
@@ -568,7 +574,10 @@ fn run(
     // both, which is what lets a pull refuse an item whose row is at home
     // somewhere else (see `claim`).
     if let Some(vault_im) = &vault_im {
-        for kind in ["folder", "note", "asset"] {
+        // Before anything else: a record has to be on the server by the
+        // time the item it speaks for is, see `claim`.
+        push_placements(db, vault_im, &mut delta.report.conflicts_resolved)?;
+        for kind in ["placement", "folder", "note", "asset"] {
             let absorbed = Some(&mut delta.notes_pulled_ids);
             drain_tombstones_absorbing(db, vault_im, kind, None, absorbed)?;
         }

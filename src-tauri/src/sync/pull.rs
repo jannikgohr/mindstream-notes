@@ -50,12 +50,16 @@ pub(super) enum ItemKind {
     Note,
     Asset,
     Signature,
+    Placement,
 }
 
 impl ItemKind {
     /// The order items can be applied in: a note's folder before the note,
-    /// an asset's note before the asset. Signatures depend on nothing.
-    pub(super) const IN_ORDER: [ItemKind; 4] = [
+    /// an asset's note before the asset. Signatures depend on nothing. The
+    /// records of where rows were moved to come first, since they decide
+    /// which of the items after them may take a row.
+    pub(super) const IN_ORDER: [ItemKind; 5] = [
+        ItemKind::Placement,
         ItemKind::Folder,
         ItemKind::Note,
         ItemKind::Asset,
@@ -68,6 +72,7 @@ impl ItemKind {
             ITEM_TYPE_NOTE => Some(ItemKind::Note),
             ITEM_TYPE_ASSET => Some(ItemKind::Asset),
             ITEM_TYPE_SIGNATURE => Some(ItemKind::Signature),
+            ITEM_TYPE_PLACEMENT => Some(ItemKind::Placement),
             _ => None,
         }
     }
@@ -84,6 +89,7 @@ impl ItemKind {
             ItemKind::Note => KIND_NOTES,
             ItemKind::Asset => KIND_ASSETS,
             ItemKind::Signature => KIND_SIGNATURES,
+            ItemKind::Placement => KIND_PLACEMENTS,
         }
     }
 
@@ -96,14 +102,15 @@ impl ItemKind {
             ItemKind::Note => 50,
             ItemKind::Asset => 5,
             ItemKind::Signature => 20,
+            ItemKind::Placement => 200,
         }
     }
 }
 
 /// Sort a listing into what can be applied, kind by kind. Items of no known
 /// kind are left out: another app's, or a newer version's.
-pub(super) fn by_kind<T>(items: impl IntoIterator<Item = (Option<ItemKind>, T)>) -> [Vec<T>; 4] {
-    let mut sorted: [Vec<T>; 4] = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+pub(super) fn by_kind<T>(items: impl IntoIterator<Item = (Option<ItemKind>, T)>) -> [Vec<T>; 5] {
+    let mut sorted: [Vec<T>; 5] = Default::default();
     for (kind, item) in items {
         if let Some(kind) = kind {
             sorted[kind as usize].push(item);
@@ -126,8 +133,10 @@ pub(super) struct Held {
 
 /// How many syncs in a row a space's cursor may wait for an item that
 /// cannot be applied. A row that is moving between spaces is settled by the
-/// next sync at the latest. An item that is still refused after this many
-/// is not one of those: somebody put it there to take over a row that is
+/// next sync at the latest: the old space has let it go by then, or the
+/// record that the account moved it has come. An item that is still refused
+/// after this many is not one of those. The account moved the row somewhere
+/// else since, or somebody put the item there to take over a row that is
 /// not theirs, and it is dropped.
 pub(super) const MAX_HOLDS: u32 = 3;
 
@@ -198,18 +207,6 @@ pub(super) fn settle_held(db: &Db, held: Vec<Held>, delta: &mut SyncDelta) -> Ap
                     save_stoken(db, &held_key(&space.stoken_key), Some(&count.to_string()))?;
                     continue;
                 }
-                None if make_way(db, &refused, space.scope.as_deref())? => {
-                    // The whole space again, from the start: the note, and
-                    // its attachments, which were passed over while it had
-                    // no note for them here. The hold stays, so that the
-                    // account's cursor waits and the next sync comes back.
-                    log::warn!(
-                        "[sync] {}: a note was moved to two spaces; pulling this one again",
-                        space.stoken_key
-                    );
-                    save_stoken(db, &space.stoken_key, None)?;
-                    continue;
-                }
                 None => {
                     log::error!(
                         "[sync] {}: dropping {} item(s) that name rows of another space ({})",
@@ -226,16 +223,6 @@ pub(super) fn settle_held(db: &Db, held: Vec<Held>, delta: &mut SyncDelta) -> Ap
         clear_holds(db, &space.stoken_key)?;
     }
     Ok(())
-}
-
-/// Let the notes these refused items of `scope` name make way for them
-/// where they should, see [`make_way_for`]. Returns whether any did.
-fn make_way(db: &Db, refused: &[(ItemKind, Item)], scope: Option<&str>) -> AppResult<bool> {
-    let mut any = false;
-    for id in named_notes(refused) {
-        any |= db.with_conn_mut(|c| make_way_for(c, &id, scope))?;
-    }
-    Ok(any)
 }
 
 /// The notes these refused items are for.
@@ -480,7 +467,7 @@ impl Applier<'_> {
     ) -> AppResult<Option<String>> {
         let what = self.space.stoken_key;
         let mut cursor = since.map(str::to_string);
-        let mut wanted: [Vec<String>; 4] = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+        let mut wanted: [Vec<String>; 5] = Default::default();
         loop {
             let opts = FetchOptions::new()
                 .stoken(cursor.as_deref())
@@ -579,7 +566,11 @@ impl Applier<'_> {
                 Pulled::Refused => refuse(),
             }),
             // Signatures are the account's own. A shared folder has none.
-            ItemKind::Signature if scope.is_some() => Ok(()),
+            // Nor has it a say in where the account's rows belong: a record
+            // counts for coming through the vault, which members cannot
+            // write.
+            ItemKind::Signature | ItemKind::Placement if scope.is_some() => Ok(()),
+            ItemKind::Placement => apply_placement(self.db, item),
             ItemKind::Signature => apply_signature(self.db, item).map(|applied| {
                 if applied {
                     report.signatures_pulled += 1;

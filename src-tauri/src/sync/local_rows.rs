@@ -101,7 +101,7 @@ pub(super) fn load_dirty_notes(db: &Db, scope: Option<&str>) -> AppResult<Vec<Di
             "SELECT id, parent_collection_id, title, position, created, modified,
                     trashed_at, yrs_state, etebase_uid, body, favourite, note_kind,
                     tags_state, payload_schema
-             FROM notes WHERE dirty = 1
+             FROM notes WHERE dirty = 1 AND released < 2
                AND ((?1 IS NULL AND share_scope_id IS NULL) OR share_scope_id = ?1)",
         )?;
         let rows = stmt.query_map(params![scope], |r| {
@@ -228,6 +228,27 @@ pub(super) fn load_dirty_signatures(db: &Db) -> AppResult<Vec<DirtySignature>> {
     })
 }
 
+/// The placement records that have not gone up, with the item each has.
+pub(super) fn load_dirty_placements(
+    db: &Db,
+) -> AppResult<
+    Vec<(
+        mindstream_storage_core::placements::Placement,
+        Option<String>,
+    )>,
+> {
+    db.with_conn(|c| {
+        let mut stmt = c.prepare(
+            "SELECT id, share_scope_id, moves, moved_at, nonce, taken_from, etebase_uid
+               FROM placements WHERE dirty = 1",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((mindstream_storage_core::placements::read(r)?, r.get(6)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    })
+}
+
 // ---------- sync_state helpers ----------
 
 pub(super) fn load_stoken(db: &Db, kind: &str) -> AppResult<Option<String>> {
@@ -273,6 +294,7 @@ pub(super) fn vault_has_local_work(db: &Db) -> AppResult<bool> {
                             WHERE dirty = 1 AND owning_note_id IS NOT NULL
                               AND share_scope_id IS NULL)
                  OR EXISTS(SELECT 1 FROM signatures WHERE dirty = 1)
+                 OR EXISTS(SELECT 1 FROM placements WHERE dirty = 1)
                  OR EXISTS(SELECT 1 FROM tombstones WHERE share_scope_id IS NULL)",
             [],
             |r| r.get(0),

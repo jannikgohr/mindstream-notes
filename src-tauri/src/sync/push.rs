@@ -510,6 +510,67 @@ pub(super) fn push_signatures(db: &Db, im: &ItemManager, report: &mut SyncReport
     drain_tombstones(db, im, "signature", None)
 }
 
+/// Send the placement records this device wrote or has the later version
+/// of. On a conflict the local record goes over the server's: a later one
+/// there comes back with the next pull and wins then.
+pub(super) fn push_placements(db: &Db, im: &ItemManager, conflicts: &mut usize) -> AppResult<()> {
+    let dirty = load_dirty_placements(db)?;
+    if dirty.is_empty() {
+        return Ok(());
+    }
+    let mut existing = fetch_existing(
+        im,
+        &uids_on_server(dirty.iter().map(|(_, uid)| uid)),
+        Existing::Revision,
+    )?;
+    let mut items: Vec<Item> = Vec::with_capacity(dirty.len());
+    for (record, uid) in &dirty {
+        let payload = PlacementPayload {
+            schema: 1,
+            id: record.id.clone(),
+            scope: record.scope.clone(),
+            moves: record.moves,
+            moved_at: record.moved_at,
+            nonce: record.nonce.clone(),
+        };
+        let bytes = rmp_serde::to_vec_named(&payload)
+            .map_err(|e| AppError::InvalidArg(format!("encode placement: {e}")))?;
+        let mut meta = ItemMetadata::new();
+        meta.set_item_type(Some(ITEM_TYPE_PLACEMENT))
+            .set_name(Some(record.id.clone()))
+            .set_mtime(Some(now_unix_ms()));
+        // A record whose item is gone from the server gets a new one.
+        let held = uid.as_ref().and_then(|uid| existing.remove(uid));
+        let item = match held.filter(|item| !item.is_deleted()) {
+            Some(mut item) => {
+                item.set_meta(&meta)
+                    .map_err(|e| AppError::InvalidArg(format!("set_meta placement: {e}")))?;
+                item.set_content(&bytes)
+                    .map_err(|e| AppError::InvalidArg(format!("set_content placement: {e}")))?;
+                item
+            }
+            None => im
+                .create(&meta, &bytes)
+                .map_err(|e| AppError::InvalidArg(format!("create placement item: {e}")))?,
+        };
+        items.push(item);
+    }
+    transact_or_resolve(im, &mut items, conflicts)
+        .map_err(|e| AppError::from_server("transaction placements", e))?;
+    db.with_conn(|c| {
+        for (item, (record, _)) in items.iter().zip(&dirty) {
+            c.execute(
+                "UPDATE placements
+                    SET etebase_uid = ?2, etebase_etag = ?3,
+                        dirty = CASE WHEN nonce = ?4 THEN 0 ELSE dirty END
+                  WHERE id = ?1",
+                params![record.id, item.uid(), item.etag(), record.nonce],
+            )?;
+        }
+        Ok(())
+    })
+}
+
 /// Try a transaction; on `Error::Conflict`, refetch the colliding items,
 /// CRDT-merge any note bodies, and retry. Bounded retry count so a
 /// pathological case doesn't loop forever.

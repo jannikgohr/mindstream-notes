@@ -64,11 +64,8 @@ pub(in crate::sync) fn apply_note(
     if absorb_retired_note(db, &payload, item.uid(), scope)? {
         return Ok(Pulled::Done(None));
     }
-    if !db.with_conn(|c| may_claim(c, "notes", &payload.id, scope))? {
-        return Ok(Pulled::Refused);
-    }
     let etag = item.etag().to_string();
-    let written = apply_note_payload(
+    let written = claim_note(
         db,
         &payload,
         item.uid(),
@@ -76,10 +73,50 @@ pub(in crate::sync) fn apply_note(
         scope,
         preserve_dirty_local_edits,
     )?;
-    Ok(Pulled::Done(written.map(|id| AppliedNote {
-        id,
-        room_key: payload.crypto_key,
-    })))
+    Ok(match written {
+        Pulled::Refused => Pulled::Refused,
+        Pulled::Done(written) => Pulled::Done(written.map(|id| AppliedNote {
+            id,
+            room_key: payload.crypto_key,
+        })),
+    })
+}
+
+/// Apply a decoded note payload if its space may write the row it names,
+/// see [`crate::sync::claim`].
+pub(in crate::sync) fn claim_note(
+    db: &Db,
+    payload: &NotePayload,
+    uid: &str,
+    etag: &str,
+    scope: Option<&str>,
+    preserve_dirty_local_edits: bool,
+) -> AppResult<Pulled<Option<String>>> {
+    let followed = db.with_conn(|c| follow_record(c, "notes", &payload.id, scope))?;
+    if !db.with_conn(|c| may_claim(c, "notes", &payload.id, scope))? {
+        return Ok(Pulled::Refused);
+    }
+    let written = apply_note_payload(db, payload, uid, etag, scope, preserve_dirty_local_edits)?;
+    db.with_conn(|c| {
+        Ok(mindstream_storage_core::placements::arrived(
+            c,
+            &payload.id,
+            scope,
+        )?)
+    })?;
+    if followed {
+        // Its attachments have items in the space it left and no one to
+        // delete them there. They go with the note, as in a move here.
+        db.with_conn(|c| {
+            mindstream_storage_core::sharing::rehome_assets_for_notes(
+                c,
+                std::slice::from_ref(&payload.id),
+                scope,
+            )?;
+            Ok(())
+        })?;
+    }
+    Ok(Pulled::Done(written))
 }
 
 /// Apply a decoded note payload to local SQLite. Split out from `apply_note`
