@@ -32,7 +32,8 @@ use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
 
 /// One row's record. Two for the same row are ordered by `moved_at`, then
-/// `carried_at`, then `nonce`.
+/// whether it is a carry, then by the smaller `depth`, then `carried_at`,
+/// then `nonce`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Placement {
     pub id: String,
@@ -50,6 +51,12 @@ pub struct Placement {
     /// row itself, which is how that wins over a carry made without
     /// knowing of it.
     pub carried_at: i64,
+    /// For a carry, how many folders up the folder that was moved is: one
+    /// for the folder the row is in. Of two carries the one by the nearer
+    /// folder wins, whichever was later. That folder was moved on purpose,
+    /// which wins over a folder further up taking it along, and what is in
+    /// it has to end up where it does.
+    pub depth: i64,
     pub nonce: String,
     /// The spaces an item of `scope` may take the row from on this device.
     /// Not part of the record that syncs.
@@ -61,8 +68,14 @@ impl Placement {
         self.order() > other.order()
     }
 
-    fn order(&self) -> (i64, i64, &str) {
-        (self.moved_at, self.carried_at, &self.nonce)
+    fn order(&self) -> (i64, bool, i64, i64, &str) {
+        (
+            self.moved_at,
+            self.carried_at > 0,
+            -self.depth,
+            self.carried_at,
+            &self.nonce,
+        )
     }
 }
 
@@ -91,6 +104,7 @@ pub fn moved(conn: &Connection, id: &str, scope: Option<&str>) -> AppResult<()> 
             share_scope_id = excluded.share_scope_id,
             moved_at = MAX(excluded.moved_at, moved_at + 1),
             carried_at = 0,
+            depth = 0,
             nonce = excluded.nonce,
             taken_from = '[]',
             dirty = 1",
@@ -145,21 +159,23 @@ pub fn folder_of(conn: &Connection, table: &str, id: &str) -> AppResult<Option<S
 /// is written down for each, as a carry.
 pub fn moved_along(conn: &Connection, root: &str, scope: Option<&str>) -> AppResult<()> {
     conn.execute(
-        "WITH RECURSIVE subtree(id) AS (
-            SELECT ?1
+        "WITH RECURSIVE subtree(id, depth) AS (
+            SELECT ?1, 0
             UNION ALL
-            SELECT c.id FROM collections c JOIN subtree s ON c.parent_collection_id = s.id
+            SELECT c.id, s.depth + 1
+              FROM collections c JOIN subtree s ON c.parent_collection_id = s.id
              WHERE c.share_id IS NULL
         )
-        INSERT INTO placements (id, share_scope_id, moved_at, carried_at, nonce, dirty)
-        SELECT id, ?2, 0, ?3, ?4, 1 FROM (
-            SELECT id FROM subtree WHERE id != ?1
+        INSERT INTO placements (id, share_scope_id, moved_at, carried_at, depth, nonce, dirty)
+        SELECT id, ?2, 0, ?3, depth, ?4, 1 FROM (
+            SELECT id, depth FROM subtree WHERE id != ?1
             UNION ALL
-            SELECT id FROM notes WHERE parent_collection_id IN (SELECT id FROM subtree)
+            SELECT n.id, s.depth + 1 FROM notes n JOIN subtree s ON s.id = n.parent_collection_id
         ) WHERE true
         ON CONFLICT(id) DO UPDATE SET
             share_scope_id = excluded.share_scope_id,
             carried_at = MAX(excluded.carried_at, carried_at + 1),
+            depth = excluded.depth,
             nonce = excluded.nonce,
             taken_from = '[]',
             dirty = 1",
@@ -177,7 +193,7 @@ pub fn moved_along(conn: &Connection, root: &str, scope: Option<&str>) -> AppRes
 pub fn of(conn: &Connection, id: &str) -> AppResult<Option<Placement>> {
     Ok(conn
         .query_row(
-            "SELECT id, share_scope_id, moved_at, carried_at, nonce, taken_from
+            "SELECT id, share_scope_id, moved_at, carried_at, nonce, taken_from, depth
                FROM placements WHERE id = ?1",
             params![id],
             read,
@@ -186,7 +202,7 @@ pub fn of(conn: &Connection, id: &str) -> AppResult<Option<Placement>> {
 }
 
 /// A record from a row of `id, share_scope_id, moved_at, carried_at, nonce,
-/// taken_from`.
+/// taken_from, depth`.
 pub fn read(r: &rusqlite::Row<'_>) -> rusqlite::Result<Placement> {
     let taken_from: String = r.get(5)?;
     Ok(Placement {
@@ -194,6 +210,7 @@ pub fn read(r: &rusqlite::Row<'_>) -> rusqlite::Result<Placement> {
         scope: r.get(1)?,
         moved_at: r.get(2)?,
         carried_at: r.get(3)?,
+        depth: r.get(6)?,
         nonce: r.get(4)?,
         taken_from: serde_json::from_str(&taken_from).unwrap_or_default(),
     })

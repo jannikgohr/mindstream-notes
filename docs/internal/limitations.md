@@ -146,8 +146,8 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
   is decided by the account's own record of it: every move between spaces a
   device makes is written to `placements` and synced as an `ms-md-placement`
   item of the vault, which nobody else can write. Records for one row are
-  ordered by the time of the row's own last move, then the time a folder
-  last carried it since, then a nonce. A move is stamped no earlier than a
+  ordered by the time of the row's own last move, then by whether a folder
+  carried it since, how near that folder was and when, then a nonce. A move is stamped no earlier than a
   millisecond after the record the device knew when it made it, so a move
   made knowing of another wins whatever the clocks say and device time
   decides only between moves made while apart. An item of the space the latest
@@ -171,7 +171,10 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
     wins over a carry, whichever came later: a note one device moved out of
     a folder stays where it was put when another device moves that folder
     without knowing. A folder moved by a device that knew of the note's
-    move takes it along again. Two carries go by the later one. The records
+    move takes it along again. Of two carries the one by the nearer folder
+    wins (`depth`), then the later: with a folder moved on one device and
+    the folder it is in on another, what is in the inner folder goes where
+    the inner folder went. The records
     also keep any of them from naming a space the account has since taken
     the row out of. Sharing a folder carries what is in it, so a large
     folder writes as many records as it has rows.

@@ -273,11 +273,15 @@ fn let_go_of_contents(
                 params![id, target],
             )?;
             conn.execute(
-                "INSERT INTO placements (id, share_scope_id, moved_at, carried_at, nonce, dirty)
-                 VALUES (?1, ?2, 0, ?3, ?4, 1)
+                // The folder that was moved carries it, as it did where the
+                // row had a record of that already: its depth stays.
+                "INSERT INTO placements
+                    (id, share_scope_id, moved_at, carried_at, depth, nonce, dirty)
+                 VALUES (?1, ?2, 0, ?3, 1, ?4, 1)
                  ON CONFLICT(id) DO UPDATE SET
                     share_scope_id = excluded.share_scope_id,
                     carried_at = MAX(excluded.carried_at, carried_at + 1),
+                    depth = MAX(depth, 1),
                     nonce = excluded.nonce, taken_from = '[]', dirty = 1",
                 params![id, target, now, nonce],
             )?;

@@ -274,6 +274,7 @@ fn record(conn: &Connection, id: &str, scope: Option<&str>, at: i64) {
         scope: scope.map(str::to_string),
         moved_at: at,
         carried_at: 0,
+        depth: 0,
         nonce: "n".into(),
         taken_from: Vec::new(),
     };
@@ -719,6 +720,7 @@ fn note_filed_elsewhere_in_the_vault_does_not_leave_with_its_old_folder() {
             scope: Some("share_a".into()),
             moved_at: 0,
             carried_at: i64::MAX / 2,
+            depth: 0,
             nonce: "n".into(),
             taken_from: Vec::new(),
         };
@@ -780,6 +782,32 @@ fn keep_item_and_claim(db: &Db, item: &NotePayload) {
     assert!(!absorb_retired_note(db, item, "uid_filed", None).unwrap());
     let pulled = claim_note(db, item, "uid_filed", "etag", None, true).unwrap();
     assert!(matches!(pulled, Pulled::Done(Some(_))));
+}
+
+/// One device moved a folder, another the folder that one is in. What is
+/// in the inner folder goes where the inner folder went: its move was made
+/// on purpose and wins, and the rows in it must not be parted from it.
+#[test]
+fn carry_by_the_nearer_folder_wins_over_a_later_one_from_further_up() {
+    let carry = |depth: i64, at: i64, moved_at: i64| Placement {
+        id: "row".into(),
+        scope: None,
+        moved_at,
+        carried_at: at,
+        depth,
+        nonce: "n".into(),
+        taken_from: Vec::new(),
+    };
+    let inner = carry(1, 50, 0);
+    let outer = carry(2, 60, 0);
+    assert!(inner.is_later_than(&outer));
+    // Two moves of the same folder go by the later.
+    assert!(carry(1, 60, 0).is_later_than(&inner));
+    // A move of the row itself wins over both, and loses to a carry by a
+    // device that knew of it.
+    let own = carry(0, 0, 40);
+    assert!(own.is_later_than(&inner) && own.is_later_than(&outer));
+    assert!(carry(2, 70, 40).is_later_than(&own));
 }
 
 #[test]

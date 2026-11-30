@@ -534,16 +534,48 @@ fn push_placement_batch(
     let mut existing = fetch_existing(
         im,
         &uids_on_server(dirty.iter().map(|(_, uid)| uid)),
-        Existing::Revision,
+        Existing::Content,
     )?;
+    // A record another device put there since the pull, later than the one
+    // going up, is taken in and not written over.
+    let mut sent: Vec<&(
+        mindstream_storage_core::placements::Placement,
+        Option<String>,
+    )> = Vec::with_capacity(dirty.len());
     let mut items: Vec<Item> = Vec::with_capacity(dirty.len());
-    for (record, uid) in dirty {
+    for entry in dirty {
+        let (record, uid) = entry;
+        let newer = uid
+            .as_ref()
+            .and_then(|uid| existing.get(uid))
+            .filter(|item| !item.is_deleted() && !item.is_missing_content())
+            .and_then(|item| {
+                let raw = item.content().ok()?;
+                let there = rmp_serde::from_slice::<PlacementPayload>(&raw).ok()?;
+                let there = mindstream_storage_core::placements::Placement {
+                    id: there.id,
+                    scope: there.scope,
+                    moved_at: there.moved_at,
+                    carried_at: there.carried_at,
+                    depth: there.depth,
+                    nonce: there.nonce,
+                    taken_from: Vec::new(),
+                };
+                (there.id == record.id && there.is_later_than(record))
+                    .then(|| (there, item.uid().to_string(), item.etag().to_string()))
+            });
+        if let Some((there, uid, etag)) = newer {
+            db.with_conn(|c| take_placement(c, &there, &uid, &etag))?;
+            continue;
+        }
+        sent.push(entry);
         let payload = PlacementPayload {
             schema: 1,
             id: record.id.clone(),
             scope: record.scope.clone(),
             moved_at: record.moved_at,
             carried_at: record.carried_at,
+            depth: record.depth,
             nonce: record.nonce.clone(),
         };
         let bytes = rmp_serde::to_vec_named(&payload)
@@ -568,10 +600,13 @@ fn push_placement_batch(
         };
         items.push(item);
     }
+    if items.is_empty() {
+        return Ok(());
+    }
     transact_or_resolve(im, &mut items, conflicts)
         .map_err(|e| AppError::from_server("transaction placements", e))?;
     db.with_conn(|c| {
-        for (item, (record, _)) in items.iter().zip(dirty) {
+        for (item, (record, _)) in items.iter().zip(sent) {
             c.execute(
                 "UPDATE placements
                     SET etebase_uid = ?2, etebase_etag = ?3,

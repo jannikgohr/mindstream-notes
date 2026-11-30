@@ -1066,8 +1066,8 @@ const MIGRATIONS: &[Migration] = &[
     Migration {
         to: 40,
         // Where this account last put a note or folder that it moved from
-        // one space to another, see `placements`. `moved_at`, `carried_at` and
-        // `nonce` order two records for one row. `taken_from` is this
+        // one space to another, see `placements`. `moved_at`, `carried_at`,
+        // `depth` and `nonce` order two records for one row. `taken_from` is this
         // device's own and does not sync: a JSON list of the spaces (null
         // for the vault) that the row may be taken from. `released` on a
         // note gets
@@ -1079,6 +1079,7 @@ const MIGRATIONS: &[Migration] = &[
                 share_scope_id TEXT,
                 moved_at       INTEGER NOT NULL,
                 carried_at     INTEGER NOT NULL DEFAULT 0,
+                depth          INTEGER NOT NULL DEFAULT 0,
                 nonce          TEXT NOT NULL,
                 taken_from     TEXT NOT NULL DEFAULT '[]',
                 etebase_uid    TEXT,

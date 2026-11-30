@@ -239,11 +239,12 @@ pub(super) fn load_dirty_placements(
 > {
     db.with_conn(|c| {
         let mut stmt = c.prepare(
-            "SELECT id, share_scope_id, moved_at, carried_at, nonce, taken_from, etebase_uid
+            "SELECT id, share_scope_id, moved_at, carried_at, nonce, taken_from, depth,
+                    etebase_uid
                FROM placements WHERE dirty = 1",
         )?;
         let rows = stmt.query_map([], |r| {
-            Ok((mindstream_storage_core::placements::read(r)?, r.get(6)?))
+            Ok((mindstream_storage_core::placements::read(r)?, r.get(7)?))
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     })
