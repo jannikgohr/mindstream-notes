@@ -32,22 +32,23 @@ The core workflows. If one of these breaks, the app is broken.
 - **Covered:** `single/editor-roundtrip.e2e.ts` (across reopen and restart);
   `browser/editor-roundtrip.spec.ts` for the UI half.
 
-### 1.2 Export the vault to disk (P1)
+### 1.2 Back up the vault to disk (P1)
 
 - **Why e2e:** `backup_now` pops a native save dialog, `VACUUM INTO`s the live
   DB, zips it and writes atomically. The `run_backup` orchestration needs a
   real `AppHandle` and file system.
-- **Steps:** seed a few notes/folders → **Settings → Data → Export vault** →
-  choose a destination → assert a `.zip` is written and the result dialog
-  reports the correct counts.
+- **Steps:** seed a few notes/folders → **Settings → Data & Backup → Back up
+  now** → choose a destination → assert a `.zip` is written and the result
+  dialog reports the correct counts. (**Export vault** is the Markdown folder
+  export, not this.)
 - **Proves:** the export chain end to end, including the manifest/counts the
   dialog builders (unit-tested in `export-result-dialog.svelte.test.ts`)
   render.
-- **Open:** `single/backup.e2e.ts` is a stub that skips unless
-  `MINDSTREAM_E2E_DIALOG_HOOK=1`; it needs a path-injection seam for the save
-  and open pickers. `src-tauri/scripts/supervised-backup-check.py` covers the
-  portable backup through the real Rust helpers in the meantime (see
-  [harness.md](harness.md#concurrent-vault-checks)).
+- **Covered:** `single/backup.e2e.ts`, which answers the pickers through the
+  [picker seam](harness.md#test-seams) and also checks that a cancelled picker
+  returns nothing. The supervised runtime and the portable payload are
+  `src-tauri/scripts/supervised-backup-check.py`
+  ([harness.md](harness.md#concurrent-vault-checks)).
 
 ### 1.3 Import / restore a backup (P1)
 
@@ -59,7 +60,9 @@ The core workflows. If one of these breaks, the app is broken.
   notes/folders are present and the live DB was swapped.
 - **Proves:** `import_begin` → `import_restore` → `apply_pending_restore_if_any`
   across a real restart.
-- **Open:** as 1.2.
+- **Covered:** `single/backup.e2e.ts`. It picks **Later** and restarts through
+  the harness: **Restart now** calls plugin-process `relaunch()`, which starts
+  an app WebDriver isn't attached to, so that button is untested.
 
 ### 1.4 Import / merge a backup (P2)
 
@@ -68,7 +71,10 @@ The core workflows. If one of these breaks, the app is broken.
   merge-result dialog counts match.
 - **Proves:** the in-process `merge_into` path wired through the real IPC and
   dialog (the SQL merge itself is unit-tested).
-- **Open:** as 1.2.
+- **Covered:** `single/backup.e2e.ts`. An app-made backup can't hold a note
+  whose folder is missing, because foreign keys hold, so the reroute it can
+  reach is a folder whose parent was the trash. The orphaned-note count is
+  `merge_reroutes_orphan_note_parents_to_root` in `src-tauri/src/backup/tests.rs`.
 
 ### 1.5 Trash → restore → purge a note (P1)
 
@@ -121,9 +127,12 @@ The value is proving the whole frontend↔Rust↔frontend chain.
   signature → export the annotated PDF → assert the output file exists and
   reopens.
 - **Proves:** asset IPC, pdf.js rendering and the annotation→PDF pipeline.
-- **Open:** in the packaged app, blocked on the picker seam (1.2).
-  `browser/ink-pdf.spec.ts` and `browser/note-exports.spec.ts` cover import
-  and export against the mock store.
+- **Open:** in the packaged app. The annotated export's save dialog
+  (`pick_save_path`) takes the [picker seam](harness.md#test-seams). The import
+  is an HTML file input, which WebKitWebDriver can't fill through send-keys, so
+  the spec has to set its files from the page. `browser/ink-pdf.spec.ts` and
+  `browser/note-exports.spec.ts` cover import and export against the mock
+  store.
 
 ### 2.3 Signature photo import → place → export (P2)
 

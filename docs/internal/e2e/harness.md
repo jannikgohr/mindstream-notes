@@ -48,7 +48,6 @@ Behaviour switches:
 | `MINDSTREAM_E2E_MULTI_WORKERS`        | `1` or `2` spec workers for the two-client suite. Local default 1; CI uses 2.                                 |
 | `MINDSTREAM_E2E_MULTI_SHARD`          | `sharing` runs only `multi/sharing*.e2e.ts`, `rest` everything else. CI runs both as separate jobs.           |
 | `MINDSTREAM_E2E_EDGE_LIMITS=1`        | Opt into the rate-limit specs; they drain the shared auth bucket.                                             |
-| `MINDSTREAM_E2E_DIALOG_HOOK=1`        | Enable specs waiting on the native-dialog seam (`single/backup.e2e.ts`).                                      |
 | `MINDSTREAM_E2E_SERVER_CONTAINER`     | Container the admin-command specs `docker exec` into; default `mindstream-test-server`.                       |
 | `MINDSTREAM_E2E_PLUGIN_COMPONENT`     | A prebuilt conformance component for `plugin-lifecycle.e2e.ts`; without it the spec builds one.               |
 | `MINDSTREAM_E2E_PLUGIN_FIXTURE`       | A folder with an already signed plugin package for the same spec.                                             |
@@ -93,17 +92,20 @@ build by hand:
   never copies it. The harness isolates the store through the XDG and WebView2
   variables above instead.
 - **Native dialogs.** WebDriver can't click native pickers. Notes import has
-  the feature-gated path overrides above; backup, export and PDF pickers have
-  none yet. `supervised-backup-check.py` (below) covers portable backup through
-  the real Rust helpers.
+  the feature-gated path overrides above. Back up now, backup import and the
+  shared save dialog (`pick_save_path`, used by `export_finish`) instead read
+  an answer the spec queues with the `e2e_answer_next_picker` command
+  (`src-tauri/src/e2e_picker.rs`): a path, or `null` to cancel. One answer
+  serves one picker. With nothing queued the real dialog opens and the spec
+  hangs, so queue before every click. The command and its queue exist only in
+  `e2e-data-dir` builds. The Export vault folder picker, the recovery-key save
+  and the plugin folder picker have no answer yet.
 - **macOS native shell.** Menu bar, Dock and window-decoration flows need a
   real macOS runner; Linux `xvfb` proves IPC but not App-menu semantics,
   traffic lights or Dock reopen.
 
 ### Still missing
 
-- [ ] Path-injection seams for the backup, export and PDF pickers (flows 1.2–1.4,
-      2.2).
 - [ ] A hook to back-date `trashed_at` (flow 3.3).
 - [ ] Session injection: specs sign each client in through the app's own form.
       Seeding a signed-in session into each profile would skip that, but needs a
