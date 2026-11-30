@@ -114,17 +114,27 @@ test.describe('plugin framework — bundled Templates plugin', () => {
     await expect(dialog.getByText('Template folder')).toBeVisible();
     // The clicked button is gone, so focus moves to the new pane rather than
     // falling back to the search box.
-    await expect(
-      dialog.getByRole('region', { name: 'Templates' })
-    ).toBeFocused();
+    const pane = dialog.getByRole('region', { name: 'Templates' });
+    await expect(pane).toBeFocused();
 
+    // The page links to the plugin's other shortcuts without going back.
+    await pane.getByRole('button', { name: 'View documentation' }).click();
+    const docs = page.getByRole('dialog', { name: 'Templates' });
+    await expect(docs).toBeVisible();
+    await docs.getByRole('button', { name: 'Close' }).click();
+    await expect(docs).toBeHidden();
+
+    await pane.getByRole('button', { name: 'Permissions' }).click();
+    await expect(
+      page.getByText('Create notes from its templates')
+    ).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    // Templates publishes no commands; Graph does.
+    await dialog.getByRole('button', { name: 'Graph', exact: true }).click();
     await dialog
-      .getByRole('button', { name: 'Plugins', exact: true })
-      .first()
-      .click();
-    await dialog
+      .getByRole('region', { name: 'Graph' })
       .getByRole('button', { name: 'Plugin hotkeys' })
-      .first()
       .click();
     await expect(
       dialog.getByRole('region', { name: 'Hotkeys', exact: true })

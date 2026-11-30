@@ -5,30 +5,15 @@
    * list: name + version + author + description on the left, a row of action
    * icons on the right.
    *
-   * Right-side icons, left→right, each shown only when it applies:
-   *   - docs (book)      — opens the read-only documentation modal (if the
-   *     plugin ships `contributes.documentation`);
-   *   - permissions      — a popover listing what the plugin may do;
-   *   - settings (gear)  — jumps to the plugin's settings pane (enabled +
-   *     contributes settings; navigation supplied by the host shell);
-   *   - hotkeys (keyboard) — jumps to the hotkeys panel (enabled + publishes
-   *     commands; desktop only — the host omits the callback on mobile);
-   *   - trash            — uninstalls a third-party plugin (behind a confirm);
-   *   - toggle           — enable/disable, or an Approve button when the
-   *     integrity gate disabled a third-party plugin.
+   * Right side: the shortcut icons (PluginActions), then a trash button that
+   * uninstalls a third-party plugin (behind a confirm), then the enable toggle,
+   * or an Approve button when the integrity gate disabled a third-party plugin.
    *
    * Toggling is optimistic + reactive (see manage.svelte.ts) so a plugin's
    * settings, create-menu templates and hotkeys appear/vanish live.
    */
   import { onMount } from 'svelte';
-  import { Popover } from 'bits-ui';
-  import {
-    BookOpen,
-    Keyboard,
-    Settings as SettingsIcon,
-    Shield,
-    Trash2
-  } from '@lucide/svelte';
+  import { Trash2 } from '@lucide/svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
   import { tooltip } from '$lib/actions/tooltip';
   import { confirm, alert } from '$lib/components/confirm-dialog.svelte';
@@ -46,11 +31,7 @@
   import { listProfiles } from '$lib/api/profiles';
   import { loadPlugins } from './load';
   import { SOURCE_BUILTIN, SOURCE_INSTALLED } from './source';
-  import type { PluginDocSection } from './types';
-  import PluginDocsDialog from './PluginDocsDialog.svelte';
-  import PluginPermissionsSheet, {
-    type PermissionItem
-  } from './PluginPermissionsSheet.svelte';
+  import PluginActions from './PluginActions.svelte';
 
   interface Props {
     /** Jump to a plugin's own settings pane. Omit to hide the settings icon. */
@@ -65,34 +46,6 @@
   });
 
   const entries = $derived(pluginOverview());
-
-  // Documentation modal (read-only Milkdown), opened per plugin. Content is
-  // loaded lazily from the plugin's bundled .md files by the dialog itself.
-  let docsOpen = $state(false);
-  let docsTitle = $state('');
-  let docsPluginId = $state('');
-  let docsSections = $state<PluginDocSection[]>([]);
-  function openDocs(entry: PluginOverviewEntry) {
-    docsTitle = entry.name;
-    docsPluginId = entry.id;
-    docsSections = entry.documentation;
-    docsOpen = true;
-  }
-
-  // Phones show permissions in a bottom sheet instead of the popover.
-  const mobile = isMobile();
-  let permsOpen = $state(false);
-  let permsName = $state('');
-  let permsItems = $state<PermissionItem[]>([]);
-  function openPermissions(entry: PluginOverviewEntry) {
-    permsName = entry.name;
-    permsItems = entry.permissions.map((perm) => ({
-      id: perm,
-      label: permissionLabel(perm),
-      binaries: permissionBinaries(entry, perm)
-    }));
-    permsOpen = true;
-  }
 
   /** Confirm, then uninstall a third-party plugin. */
   async function requestDelete(entry: PluginOverviewEntry) {
@@ -140,25 +93,6 @@
     } finally {
       installing = false;
     }
-  }
-
-  /** Human label for a permission id (falls back to the raw id if untranslated). */
-  function permissionLabel(perm: string): string {
-    return tUi(`plugins.permission.${perm}`);
-  }
-
-  /**
-   * The concrete binary names a native-execution permission covers, so the user
-   * sees exactly which PATH executables a plugin may run — listed as sub-bullets
-   * under the permission. Empty for every other permission.
-   */
-  function permissionBinaries(
-    entry: PluginOverviewEntry,
-    perm: string
-  ): string[] {
-    if (perm === 'nativeTools.runDeclared') return entry.nativeToolBinaries;
-    if (perm === 'nativeServices.run') return entry.nativeServiceBinaries;
-    return [];
   }
 
   function sourceLabel(source: string): string {
@@ -227,10 +161,6 @@
           !entry.enabled &&
           !!entry.loadError &&
           entry.source === SOURCE_INSTALLED}
-        {@const showSettings =
-          entry.enabled && entry.hasSettings && !!onOpenSettings}
-        {@const showHotkeys =
-          entry.enabled && entry.hasCommands && !!onOpenHotkeys}
         {@const showTrash = entry.source === SOURCE_INSTALLED}
         <!-- On phones the details sit on top and the actions run below them
              as one row, the switch at its end; wider screens keep them side
@@ -283,102 +213,7 @@
           </div>
 
           <div class="-ml-2.5 flex shrink-0 items-center gap-0.5 sm:ml-0">
-            {#if entry.documentation.length > 0}
-              <button
-                type="button"
-                class={iconButton}
-                aria-label={tUi('plugins.docs.view')}
-                use:tooltip={tUi('plugins.docs.view')}
-                onclick={() => openDocs(entry)}
-              >
-                <BookOpen class="size-4" />
-              </button>
-            {/if}
-
-            {#if mobile}
-              <button
-                type="button"
-                class={iconButton}
-                aria-label={tUi('plugins.permissions.title')}
-                onclick={() => openPermissions(entry)}
-              >
-                <Shield class="size-4" />
-              </button>
-            {:else}
-              <Popover.Root>
-                <Popover.Trigger>
-                  {#snippet child({ props })}
-                    <button
-                      {...props}
-                      class={iconButton}
-                      aria-label={tUi('plugins.permissions.title')}
-                      use:tooltip={tUi('plugins.permissions.title')}
-                    >
-                      <Shield class="size-4" />
-                    </button>
-                  {/snippet}
-                </Popover.Trigger>
-                <Popover.Portal>
-                  <Popover.Content
-                    sideOffset={6}
-                    class="z-[400] w-64 rounded-md border border-border bg-popover p-3 text-popover-foreground shadow-md focus:outline-none"
-                  >
-                    <p class="text-xs font-semibold">
-                      {tUi('plugins.permissions.title')}
-                    </p>
-                    {#if entry.permissions.length > 0}
-                      <ul
-                        class="mt-1.5 list-disc space-y-1 pl-4 text-xs text-muted-foreground"
-                      >
-                        {#each entry.permissions as perm (perm)}
-                          {@const binaries = permissionBinaries(entry, perm)}
-                          <li>
-                            {permissionLabel(perm)}
-                            {#if binaries.length > 0}
-                              <ul class="mt-0.5 list-disc space-y-0.5 pl-4">
-                                {#each binaries as binary (binary)}
-                                  <li>
-                                    <code class="font-mono">{binary}</code>
-                                  </li>
-                                {/each}
-                              </ul>
-                            {/if}
-                          </li>
-                        {/each}
-                      </ul>
-                    {:else}
-                      <p class="mt-1.5 text-xs text-muted-foreground">
-                        {tUi('plugins.permissions.none')}
-                      </p>
-                    {/if}
-                  </Popover.Content>
-                </Popover.Portal>
-              </Popover.Root>
-            {/if}
-
-            {#if showSettings}
-              <button
-                type="button"
-                class={iconButton}
-                aria-label={tUi('plugins.settings.open')}
-                use:tooltip={tUi('plugins.settings.open')}
-                onclick={() => onOpenSettings?.(entry.id)}
-              >
-                <SettingsIcon class="size-4" />
-              </button>
-            {/if}
-
-            {#if showHotkeys}
-              <button
-                type="button"
-                class={iconButton}
-                aria-label={tUi('plugins.hotkeys.open')}
-                use:tooltip={tUi('plugins.hotkeys.open')}
-                onclick={() => onOpenHotkeys?.(entry.id)}
-              >
-                <Keyboard class="size-4" />
-              </button>
-            {/if}
+            <PluginActions {entry} {onOpenSettings} {onOpenHotkeys} />
 
             {#if showTrash}
               <button
@@ -431,18 +266,3 @@
     </div>
   {/if}
 </div>
-
-<PluginDocsDialog
-  bind:open={docsOpen}
-  title={docsTitle}
-  pluginId={docsPluginId}
-  sections={docsSections}
-/>
-
-{#if mobile}
-  <PluginPermissionsSheet
-    bind:open={permsOpen}
-    pluginName={permsName}
-    permissions={permsItems}
-  />
-{/if}
