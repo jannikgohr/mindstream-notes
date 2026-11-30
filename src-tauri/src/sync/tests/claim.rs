@@ -487,6 +487,64 @@ fn folder_the_account_moved_elsewhere_takes_what_is_in_it_along() {
     .unwrap();
 }
 
+/// One device moved a folder to a shared folder, the other moved a note
+/// out of that folder to the vault. The note's own move decides, and the
+/// device that carried it along gives it up.
+#[test]
+fn note_moved_on_its_own_is_taken_from_the_folder_this_device_moved() {
+    let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        shared_folder(c, "share_a", true);
+        shared_folder(c, "share_b", true);
+        c.execute(
+            "INSERT INTO collections(id, parent_collection_id, name, position, created,
+                                     modified, etebase_uid, share_scope_id, dirty)
+             VALUES ('folder', 'share_a', 'folder', 0, 't', 't', 'uid_f', 'share_a', 0)",
+            [],
+        )?;
+        for id in ["mine", "theirs"] {
+            note(c, id, Some("share_a"), Some(&format!("uid_{id}")), 0);
+        }
+        c.execute("UPDATE notes SET parent_collection_id = 'folder'", [])?;
+        c.execute(
+            "UPDATE collections SET parent_collection_id = 'share_b' WHERE id = 'folder'",
+            [],
+        )?;
+        crate::sharing::rehome_folder_subtree(c, "folder", Some("share_b"))?;
+        record(c, "mine", None, 1, 50);
+
+        // A folder this device only followed says nothing about who put a
+        // note in it.
+        c.execute("UPDATE placements SET own = 0 WHERE id = 'folder'", [])?;
+        record(c, "theirs", None, 1, 50);
+        let taken_from = |id: &str| -> rusqlite::Result<String> {
+            c.query_row(
+                "SELECT taken_from FROM placements WHERE id = ?1",
+                params![id],
+                |r| r.get(0),
+            )
+        };
+        assert_eq!(taken_from("mine")?, r#"["share_b"]"#);
+        assert_eq!(taken_from("theirs")?, "[]");
+        Ok(())
+    })
+    .unwrap();
+
+    let item = remote_note("mine", None, None);
+    let taken = claim_note(&db, &item, "uid_v", "etag", None, true).unwrap();
+    assert!(matches!(taken, Pulled::Done(Some(_))));
+    let scope: Option<String> = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT share_scope_id FROM notes WHERE id = 'mine'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(scope, None);
+}
+
 #[test]
 fn later_of_two_records_for_a_row_stays() {
     let db = open_memory_for_tests();

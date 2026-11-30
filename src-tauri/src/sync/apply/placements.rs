@@ -53,11 +53,58 @@ pub(in crate::sync) fn take_placement(
     uid: &str,
     etag: &str,
 ) -> AppResult<()> {
+    let home: Option<(Option<String>, &str)> = conn
+        .query_row(
+            "SELECT share_scope_id, 'notes' FROM notes WHERE id = ?1
+             UNION ALL SELECT share_scope_id, 'collections' FROM collections WHERE id = ?1",
+            params![incoming.id],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    if r.get::<_, String>(1)? == "notes" {
+                        "notes"
+                    } else {
+                        "collections"
+                    },
+                ))
+            },
+        )
+        .optional()?;
+    // Where an item of the space `stays` names may take the row from, given
+    // the record that lost to it, if one did.
+    let sources = |stays: &Placement, loses: Option<&Placement>, known: &[Option<String>]| {
+        let mut taken_from = known.to_vec();
+        if let Some((home, table)) = &home {
+            let put_there = loses.is_some_and(|loses| loses.scope == *home)
+                || mindstream_storage_core::placements::rides_own_move(
+                    conn,
+                    table,
+                    &incoming.id,
+                    home.as_deref(),
+                )?;
+            if put_there && !taken_from.contains(home) {
+                taken_from.push(home.clone());
+            }
+        }
+        taken_from.retain(|scope| *scope != stays.scope);
+        if taken_from.iter().any(|scope| !known.contains(scope)) {
+            // The item that can take the row now may have been refused and
+            // passed already. Asked for once: the same record pulled again
+            // changes nothing.
+            replay_space(conn, stays.scope.as_deref())?;
+        }
+        AppResult::Ok(mindstream_storage_core::placements::taken_from_column(
+            &taken_from,
+        ))
+    };
+
     let Some(local) = mindstream_storage_core::placements::of(conn, &incoming.id)? else {
+        let taken_from = sources(incoming, None, &[])?;
         conn.execute(
             "INSERT INTO placements
-                (id, share_scope_id, moves, moved_at, nonce, etebase_uid, etebase_etag, dirty)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0)",
+                (id, share_scope_id, moves, moved_at, nonce, etebase_uid, etebase_etag, dirty,
+                 taken_from)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8)",
             params![
                 incoming.id,
                 incoming.scope,
@@ -65,7 +112,8 @@ pub(in crate::sync) fn take_placement(
                 incoming.moved_at,
                 incoming.nonce,
                 uid,
-                etag
+                etag,
+                taken_from
             ],
         )?;
         return Ok(());
@@ -85,30 +133,7 @@ pub(in crate::sync) fn take_placement(
     } else {
         (&local, incoming)
     };
-
-    let home: Option<Option<String>> = conn
-        .query_row(
-            "SELECT share_scope_id FROM notes WHERE id = ?1
-             UNION ALL SELECT share_scope_id FROM collections WHERE id = ?1",
-            params![incoming.id],
-            |r| r.get(0),
-        )
-        .optional()?;
-    let mut taken_from: Vec<Option<String>> = local.taken_from.clone();
-    if home.as_ref() == Some(&loses.scope) && !taken_from.contains(&loses.scope) {
-        taken_from.push(loses.scope.clone());
-    }
-    taken_from.retain(|scope| *scope != stays.scope);
-    if taken_from
-        .iter()
-        .any(|scope| !local.taken_from.contains(scope))
-    {
-        // The item that can take the row now may have been refused and
-        // passed already. Asked for once: the same record pulled again
-        // changes nothing.
-        replay_space(conn, stays.scope.as_deref())?;
-    }
-    let taken_from = mindstream_storage_core::placements::taken_from_column(&taken_from);
+    let taken_from = sources(stays, Some(loses), &local.taken_from)?;
 
     if ours_stays {
         match other_item {
@@ -136,7 +161,7 @@ pub(in crate::sync) fn take_placement(
     conn.execute(
         "UPDATE placements
             SET share_scope_id = ?2, moves = ?3, moved_at = ?4, nonce = ?5,
-                etebase_uid = ?6, etebase_etag = ?7, dirty = 0, taken_from = ?8
+                etebase_uid = ?6, etebase_etag = ?7, dirty = 0, taken_from = ?8, own = 0
           WHERE id = ?1",
         params![
             incoming.id,

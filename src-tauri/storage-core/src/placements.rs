@@ -21,6 +21,11 @@
 //! row is, the account did not put it, and the usual rule holds: the space
 //! it is in has to let it go.
 //!
+//! A move of a folder puts everything in it somewhere too. So a row is
+//! also taken from the space it is in when it is there inside a folder that
+//! this device itself moved there (`own`): the row's own record, of a move
+//! made elsewhere at the same time, then wins over the ride.
+//!
 //! A row that moves along with its folder gets no record of its own. One
 //! it already has is brought up to date, so that no record ever names a
 //! space the account has since taken the row out of.
@@ -93,9 +98,10 @@ pub fn arrived(conn: &Connection, id: &str, scope: Option<&str>) -> AppResult<()
 /// Write down that this device moved the row `id` into `scope`.
 pub fn moved(conn: &Connection, id: &str, scope: Option<&str>) -> AppResult<()> {
     conn.execute(
-        "INSERT INTO placements (id, share_scope_id, moves, moved_at, nonce, dirty)
-         VALUES (?1, ?2, 1, ?3, ?4, 1)
+        "INSERT INTO placements (id, share_scope_id, moves, moved_at, nonce, dirty, own)
+         VALUES (?1, ?2, 1, ?3, ?4, 1, 1)
          ON CONFLICT(id) DO UPDATE SET
+            own = 1,
             share_scope_id = excluded.share_scope_id,
             moves = moves + 1,
             moved_at = excluded.moved_at,
@@ -123,7 +129,7 @@ pub fn moved_along(conn: &Connection, root: &str, scope: Option<&str>) -> AppRes
         )
         UPDATE placements SET
             share_scope_id = ?2, moves = moves + 1, moved_at = ?3, nonce = ?4,
-            taken_from = '[]', dirty = 1
+            taken_from = '[]', dirty = 1, own = 1
          WHERE id != ?1
            AND (id IN (SELECT id FROM subtree)
                 OR id IN (SELECT id FROM notes
@@ -162,4 +168,33 @@ pub fn read(r: &rusqlite::Row<'_>) -> rusqlite::Result<Placement> {
         nonce: r.get(4)?,
         taken_from: serde_json::from_str(&taken_from).unwrap_or_default(),
     })
+}
+
+/// Whether the row `id` of `table` is in the space `home` inside a folder
+/// that this device itself moved there: the nearest folder above it that
+/// has a record has one of a move made here, into `home`.
+pub fn rides_own_move(
+    conn: &Connection,
+    table: &str,
+    id: &str,
+    home: Option<&str>,
+) -> AppResult<bool> {
+    let nearest: Option<(Option<String>, bool)> = conn
+        .query_row(
+            &format!(
+                "WITH RECURSIVE above(id, depth) AS (
+                    SELECT parent_collection_id, 0 FROM {table} WHERE id = ?1
+                    UNION ALL
+                    SELECT c.parent_collection_id, a.depth + 1
+                      FROM collections c JOIN above a ON c.id = a.id
+                     WHERE a.depth < 64
+                )
+                SELECT p.share_scope_id, p.own FROM above a JOIN placements p ON p.id = a.id
+                 ORDER BY a.depth LIMIT 1"
+            ),
+            params![id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    Ok(matches!(nearest, Some((scope, true)) if scope.as_deref() == home))
 }
