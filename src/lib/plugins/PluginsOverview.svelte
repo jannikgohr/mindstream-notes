@@ -212,7 +212,7 @@
             {/if}
           </div>
 
-          <div class="-ml-2.5 flex shrink-0 items-center gap-0.5 sm:ml-0">
+          <div class="-ml-2 flex shrink-0 items-center gap-0.5 sm:ml-0">
             <PluginActions {entry} {onOpenSettings} {onOpenHotkeys} />
 
             {#if showTrash}
@@ -223,7 +223,7 @@
                 use:tooltip={tUi('plugins.delete')}
                 onclick={() => void requestDelete(entry)}
               >
-                <Trash2 class="size-4" />
+                <Trash2 class="size-5 sm:size-4" />
               </button>
             {/if}
 

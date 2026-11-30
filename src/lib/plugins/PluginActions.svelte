@@ -80,7 +80,7 @@
     use:tooltip={tUi('plugins.docs.view')}
     onclick={() => (docsOpen = true)}
   >
-    <BookOpen class="size-4" />
+    <BookOpen class="size-5 sm:size-4" />
   </button>
 {/if}
 
@@ -91,7 +91,7 @@
     aria-label={tUi('plugins.permissions.title')}
     onclick={() => (permsOpen = true)}
   >
-    <Shield class="size-4" />
+    <Shield class="size-5 sm:size-4" />
   </button>
 {:else}
   <Popover.Root>
@@ -103,7 +103,7 @@
           aria-label={tUi('plugins.permissions.title')}
           use:tooltip={tUi('plugins.permissions.title')}
         >
-          <Shield class="size-4" />
+          <Shield class="size-5 sm:size-4" />
         </button>
       {/snippet}
     </Popover.Trigger>
@@ -152,7 +152,7 @@
     use:tooltip={tUi('plugins.settings.open')}
     onclick={() => onOpenSettings?.(entry.id)}
   >
-    <SettingsIcon class="size-4" />
+    <SettingsIcon class="size-5 sm:size-4" />
   </button>
 {/if}
 
@@ -164,7 +164,7 @@
     use:tooltip={tUi('plugins.hotkeys.open')}
     onclick={() => onOpenHotkeys?.(entry.id)}
   >
-    <Keyboard class="size-4" />
+    <Keyboard class="size-5 sm:size-4" />
   </button>
 {/if}
 

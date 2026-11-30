@@ -289,7 +289,7 @@
             <!-- The icons sit at the end of the row like a setting's control;
                  their touch targets overhang so the glyphs line up with the
                  toggles below. -->
-            <div class="flex items-center gap-3 pl-4 pr-0.5 pt-4">
+            <div class="flex items-center gap-3 pl-4 pr-1 pt-4">
               <p class="min-w-0 flex-1 text-sm text-muted-foreground">
                 {pageDescription}
               </p>
