@@ -943,12 +943,15 @@ test('stopping an import keeps nothing of it and the vault stays usable', async 
   const notesBefore = (await noteTitles(page)).length;
   const foldersBefore = (await rpc(page, 'list_collections', {})).length;
   // Large enough that Stop lands before the run ends, even in a fast browser.
+  // Indexing the bodies for search is most of the run: with one-line notes
+  // it ended a few seconds after the first progress ping.
   const total = 5_000;
+  const body = 'lorem ipsum dolor sit amet '.repeat(150);
   const vault = await mkdtemp(join(tmpdir(), 'large-vault-'));
   try {
     await Promise.all(
       Array.from({ length: total }, (_, index) =>
-        writeFile(join(vault, `Note ${index}.md`), `Body ${index}`)
+        writeFile(join(vault, `Note ${index}.md`), `Body ${index} ${body}`)
       )
     );
     const settings = await openDataSettings(page);
