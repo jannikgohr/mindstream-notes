@@ -65,7 +65,8 @@ change that syncs last wins.
 A move into, out of or between shared folders is decided by when it was made,
 not when it synced: if two of your devices move the same note or folder to
 different places while offline, it ends up where the later move put it, with
-the edits from both.
+the edits from both. A note you moved yourself stays where you put it even if
+another device moves the folder it used to be in afterwards.
 
 ### Some edits are kept in a conflict copy — _by design_
 

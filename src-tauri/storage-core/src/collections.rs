@@ -192,6 +192,7 @@ pub fn update(conn: &Connection, input: UpdateCollection) -> AppResult<Collectio
                 ));
             }
         }
+        let was_in = crate::placements::folder_of(conn, "collections", &input.id)?;
         conn.execute(
             "UPDATE collections SET parent_collection_id = ?1, modified = ?2 WHERE id = ?3",
             params![parent, now, input.id],
@@ -222,6 +223,8 @@ pub fn update(conn: &Connection, input: UpdateCollection) -> AppResult<Collectio
             let old_scope = crate::sharing::collection_scope(conn, &input.id)?;
             if new_scope != old_scope {
                 crate::sharing::rehome_folder_subtree(conn, &input.id, new_scope.as_deref())?;
+            } else {
+                crate::placements::moved_within(conn, "collections", &input.id, was_in.as_deref())?;
             }
         }
     }

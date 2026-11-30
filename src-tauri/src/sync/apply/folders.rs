@@ -53,6 +53,7 @@ pub(in crate::sync) fn claim_folder(
     scope: Option<&str>,
     preserve_dirty_local_edits: bool,
 ) -> AppResult<Pulled<Option<FolderPayload>>> {
+    db.with_conn(|c| keep_item_the_record_names(c, "collections", &payload.id, uid, scope))?;
     // A local delete or re-home has already retired this remote identity.
     // Pull runs before the queued delete is pushed, so the server can still
     // return its old copy. Reattaching that copy would undo the new scope and

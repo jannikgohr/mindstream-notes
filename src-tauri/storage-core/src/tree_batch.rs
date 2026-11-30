@@ -215,6 +215,7 @@ pub fn move_note(
     target_collection_id: Option<&str>,
     now: &str,
 ) -> AppResult<()> {
+    let was_in = crate::placements::folder_of(conn, "notes", id)?;
     let changed = conn.execute(
         "UPDATE notes
          SET parent_collection_id = ?1, modified = ?2, dirty = 1
@@ -231,7 +232,9 @@ pub fn move_note(
         target_collection_id,
         now,
     )?;
-    rehome_note_if_scope_changed(conn, id, target_collection_id)?;
+    if !rehome_note_if_scope_changed(conn, id, target_collection_id)? {
+        crate::placements::moved_within(conn, "notes", id, was_in.as_deref())?;
+    }
     Ok(())
 }
 
@@ -242,7 +245,7 @@ pub fn rehome_note_if_scope_changed(
     conn: &Connection,
     id: &str,
     target_collection_id: Option<&str>,
-) -> AppResult<()> {
+) -> AppResult<bool> {
     let new_scope = match target_collection_id {
         Some(parent) => crate::sharing::collection_scope(conn, parent)?,
         None => None,
@@ -251,7 +254,7 @@ pub fn rehome_note_if_scope_changed(
     if new_scope != old_scope {
         crate::sharing::rehome_note_subtree(conn, id, new_scope.as_deref())?;
     }
-    Ok(())
+    Ok(new_scope != old_scope)
 }
 
 pub fn move_folder(
@@ -260,6 +263,7 @@ pub fn move_folder(
     target_collection_id: Option<&str>,
     now: &str,
 ) -> AppResult<()> {
+    let was_in = crate::placements::folder_of(conn, "collections", id)?;
     let changed = conn.execute(
         "UPDATE collections
          SET parent_collection_id = ?1, modified = ?2, dirty = 1
@@ -286,6 +290,8 @@ pub fn move_folder(
         let old_scope = crate::sharing::collection_scope(conn, id)?;
         if new_scope != old_scope {
             crate::sharing::rehome_folder_subtree(conn, id, new_scope.as_deref())?;
+        } else {
+            crate::placements::moved_within(conn, "collections", id, was_in.as_deref())?;
         }
     }
     Ok(())

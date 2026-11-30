@@ -59,13 +59,17 @@ pub(super) fn may_claim(
         Some((home_scope, _, _)) if home_scope.as_deref() == scope => true,
         // Let go for the space its record names, and for no other. An
         // item of a space whose move lost would otherwise take it first.
-        Some((_, None, released)) if released >= WAITS => {
+        // Nor does a row leave the space its record says it belongs in for
+        // having lost its item there: that was the other half of a move
+        // that lost, and the row goes up again where it is.
+        Some((home_scope, None, released)) if released != 0 => {
             match mindstream_storage_core::placements::of(conn, id)? {
-                Some(record) => record.scope.as_deref() == scope,
-                None => true,
+                Some(record) if released >= WAITS || record.scope == home_scope => {
+                    record.scope.as_deref() == scope
+                }
+                _ => true,
             }
         }
-        Some((_, None, released)) if released != 0 => true,
         Some(_) => false,
     })
 }
@@ -363,6 +367,43 @@ pub(super) fn carry_waited_out_rows(conn: &mut Connection) -> AppResult<()> {
         )?;
     }
     tx.commit()?;
+    Ok(())
+}
+
+/// The item `uid` of `scope` is queued for deletion here, as the old half
+/// of a move this device made, and the account's record now says the row
+/// `id` belongs in `scope` after all: the move lost. The item is kept, so
+/// that it can take the row back, see [`follow_record`].
+pub(super) fn keep_item_the_record_names(
+    conn: &Connection,
+    table: &str,
+    id: &str,
+    uid: &str,
+    scope: Option<&str>,
+) -> AppResult<()> {
+    let Some(record) = mindstream_storage_core::placements::of(conn, id)? else {
+        return Ok(());
+    };
+    let home: Option<Option<String>> = conn
+        .query_row(
+            &format!("SELECT share_scope_id FROM {table} WHERE id = ?1"),
+            params![id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(home) = home else {
+        return Ok(());
+    };
+    if record.scope.as_deref() == scope
+        && home.as_deref() != scope
+        && record.taken_from.contains(&home)
+    {
+        conn.execute(
+            "DELETE FROM tombstones
+              WHERE etebase_uid = ?1 AND share_scope_id IS ?2 AND row_id = ?3",
+            params![uid, scope, id],
+        )?;
+    }
     Ok(())
 }
 

@@ -231,10 +231,14 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
     to the trash, comes back when another device moved the folder it was in
     without having seen the delete: that device sends the note up again in
     the folder's new place — _known limitation_.
-  - A move inside one space writes no record, so it does not compete with
-    a move between spaces: a note moved to another vault folder on one
-    device and carried into a shared folder with its old folder on another
-    ends up in the shared folder, whichever was later — _known limitation_.
+  - A move inside one space is written down too (`placements::moved_within`),
+    though it changes no space: it is the user putting the row somewhere on
+    purpose. A note filed in another vault folder on one device stays there
+    when another device moves the folder it used to be in into a shared
+    folder and carries it off. The device that carried it keeps the item it
+    was about to delete (`keep_item_the_record_names`), and a row that lost
+    its item in the space its record names is not claimed out of it
+    (`may_claim`). Moving a row into the trash is not written down.
   - A move made by an app from before the records has none, and two such
     moves of one row stay split — _known limitation_.
   - A first sync that pulls a shared folder before the space a note is

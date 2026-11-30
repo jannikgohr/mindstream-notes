@@ -661,6 +661,127 @@ fn move_of_a_note_wins_over_a_folder_carrying_it_unless_the_folder_knew() {
     .unwrap();
 }
 
+/// A note filed in another folder of the vault on one device, while
+/// another device moved the folder it used to be in into a shared folder
+/// and carried the note off with it. The note stays where it was filed.
+#[test]
+fn note_filed_elsewhere_in_the_vault_does_not_leave_with_its_old_folder() {
+    let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        shared_folder(c, "share_a", true);
+        for id in ["old", "new"] {
+            c.execute(
+                "INSERT INTO collections(id, name, position, created, modified, etebase_uid, dirty)
+                 VALUES (?1, ?1, 0, 't', 't', 'uid_' || ?1, 0)",
+                params![id],
+            )?;
+        }
+        note(c, "filed", None, Some("uid_filed"), 0);
+        c.execute("UPDATE notes SET parent_collection_id = 'old'", [])?;
+        Ok(())
+    })
+    .unwrap();
+    let moved_to = |db: &Db, folder: &str| {
+        db.with_conn(|c| {
+            Ok(mindstream_storage_core::tree_batch::move_note(
+                c,
+                "filed",
+                Some(folder),
+                "now",
+            )?)
+        })
+        .unwrap();
+    };
+    let record_of = |db: &Db| -> Option<(Option<String>, i64)> {
+        db.with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT share_scope_id, carried_at FROM placements WHERE id = 'filed'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
+        })
+        .unwrap()
+    };
+
+    // Dropped where it already is, or into the trash: not a move.
+    moved_to(&db, "old");
+    moved_to(&db, "trash");
+    assert_eq!(record_of(&db), None);
+    moved_to(&db, "new");
+    assert_eq!(record_of(&db), Some((None, 0)));
+
+    db.with_conn(|c| {
+        // The other device's carry into the shared folder loses to it, and
+        // its delete of the vault item arrives with the row changed here.
+        let carry = Placement {
+            id: "filed".into(),
+            scope: Some("share_a".into()),
+            moved_at: 0,
+            carried_at: i64::MAX / 2,
+            nonce: "n".into(),
+            taken_from: Vec::new(),
+        };
+        take_placement(c, &carry, "uid_carry", "etag")?;
+        apply_remote_delete(c, "notes", "uid_filed", None)?;
+        // The row was let go by the vault, and stays the vault's.
+        assert!(!may_claim(c, "notes", "filed", Some("share_a"))?);
+        assert!(may_claim(c, "notes", "filed", None)?);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(record_of(&db), Some((None, 0)));
+}
+
+/// The same from the other device: it carried the note off, queued the
+/// vault item for deletion, and then learns the note was filed elsewhere.
+/// The vault item is kept and takes the note back.
+#[test]
+fn carry_that_lost_gives_the_note_back_to_the_item_it_was_about_to_delete() {
+    let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        shared_folder(c, "share_a", true);
+        c.execute(
+            "INSERT INTO collections(id, name, position, created, modified, etebase_uid, dirty)
+             VALUES ('old', 'old', 0, 't', 't', 'uid_old', 0)",
+            [],
+        )?;
+        note(c, "filed", None, Some("uid_filed"), 0);
+        c.execute("UPDATE notes SET parent_collection_id = 'old'", [])?;
+        c.execute(
+            "UPDATE collections SET parent_collection_id = 'share_a' WHERE id = 'old'",
+            [],
+        )?;
+        crate::sharing::rehome_folder_subtree(c, "old", Some("share_a"))?;
+        record(c, "filed", None, 50);
+        Ok(())
+    })
+    .unwrap();
+
+    let item = remote_note("filed", None, None);
+    keep_item_and_claim(&db, &item);
+    db.with_conn(|c| {
+        let row: (Option<String>, Option<String>, i64) = c.query_row(
+            "SELECT share_scope_id, etebase_uid,
+                    (SELECT COUNT(*) FROM tombstones WHERE etebase_uid = 'uid_filed')
+               FROM notes WHERE id = 'filed'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        assert_eq!(row, (None, Some("uid_filed".into()), 0));
+        Ok(())
+    })
+    .unwrap();
+}
+
+fn keep_item_and_claim(db: &Db, item: &NotePayload) {
+    db.with_conn(|c| keep_item_the_record_names(c, "notes", &item.id, "uid_filed", None))
+        .unwrap();
+    assert!(!absorb_retired_note(db, item, "uid_filed", None).unwrap());
+    let pulled = claim_note(db, item, "uid_filed", "etag", None, true).unwrap();
+    assert!(matches!(pulled, Pulled::Done(Some(_))));
+}
+
 #[test]
 fn later_of_two_records_for_a_row_stays() {
     let db = open_memory_for_tests();

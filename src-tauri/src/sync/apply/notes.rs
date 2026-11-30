@@ -61,6 +61,7 @@ pub(in crate::sync) fn apply_note(
         .map_err(|e| AppError::InvalidArg(format!("note content: {e}")))?;
     let payload: NotePayload = rmp_serde::from_slice(&raw)
         .map_err(|e| AppError::InvalidArg(format!("note msgpack: {e}")))?;
+    db.with_conn(|c| keep_item_the_record_names(c, "notes", &payload.id, item.uid(), scope))?;
     if absorb_retired_note(db, &payload, item.uid(), scope)? {
         return Ok(Pulled::Done(None));
     }

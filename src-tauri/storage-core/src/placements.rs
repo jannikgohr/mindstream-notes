@@ -104,6 +104,43 @@ pub fn moved(conn: &Connection, id: &str, scope: Option<&str>) -> AppResult<()> 
     Ok(())
 }
 
+/// Write down that this device moved the row `id` of `table` from the
+/// folder `from` to the folder it is in now, inside one space. Such a move
+/// changes no space, but it is the user putting the row somewhere on
+/// purpose, and has to win over a folder that carries the row off without
+/// knowing. Not a move into the trash: a delete is not a move.
+///
+/// `table` is a crate-internal literal.
+pub fn moved_within(conn: &Connection, table: &str, id: &str, from: Option<&str>) -> AppResult<()> {
+    let now: Option<(Option<String>, Option<String>)> = conn
+        .query_row(
+            &format!("SELECT parent_collection_id, share_scope_id FROM {table} WHERE id = ?1"),
+            params![id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    match now {
+        Some((parent, scope))
+            if parent.as_deref() != from && parent.as_deref() != Some("trash") =>
+        {
+            moved(conn, id, scope.as_deref())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The folder the row `id` of `table` is in.
+pub fn folder_of(conn: &Connection, table: &str, id: &str) -> AppResult<Option<String>> {
+    Ok(conn
+        .query_row(
+            &format!("SELECT parent_collection_id FROM {table} WHERE id = ?1"),
+            params![id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten())
+}
+
 /// The rows under the folder `root` went into `scope` with it, and that
 /// is written down for each, as a carry.
 pub fn moved_along(conn: &Connection, root: &str, scope: Option<&str>) -> AppResult<()> {
