@@ -109,8 +109,24 @@ fn deletion_lets_go_of_an_edited_row_and_removes_a_clean_one() {
     db.with_conn(|c| {
         note(c, "edited", None, Some("uid_edited"), 1);
         note(c, "clean", None, Some("uid_clean"), 0);
+        for (id, owner) in [("img_edited", "edited"), ("img_clean", "clean")] {
+            c.execute(
+                "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified,
+                                    etebase_uid, dirty)
+                 VALUES (?1, ?2, 'image/png', x'00', 1, 't', 't', 'uid_' || ?1, 0)",
+                params![id, owner],
+            )?;
+        }
         apply_remote_delete(c, "notes", "uid_edited", None)?;
         apply_remote_delete(c, "notes", "uid_clean", None)?;
+
+        // The note goes up again, and its image with it: a device that
+        // pulled while the note was gone has passed the image over.
+        let again: Vec<String> = c
+            .prepare("SELECT id FROM assets WHERE dirty = 1")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        assert_eq!(again, ["img_edited"]);
 
         let (uid, released, dirty): (Option<String>, i64, i64) = c.query_row(
             "SELECT etebase_uid, released, dirty FROM notes WHERE id = 'edited'",

@@ -311,6 +311,21 @@ pub(super) fn apply_remote_delete(
 ) -> AppResult<()> {
     if table == "notes" {
         come_back_for(conn, etebase_uid, scope)?;
+        // A note that outlives its delete goes up again as a new item. Its
+        // attachments go up again with it: a device that pulled while the
+        // note was gone passed them over, and nothing else brings them.
+        conn.execute(
+            "UPDATE assets SET dirty = 1
+              WHERE share_scope_id IS ?2
+                AND (owning_note_id IN (SELECT id FROM notes
+                                         WHERE etebase_uid = ?1 AND share_scope_id IS ?2
+                                           AND dirty = 1)
+                     OR id IN (SELECT r.asset_id FROM asset_refs r
+                                 JOIN notes n ON n.id = r.note_id
+                                WHERE n.etebase_uid = ?1 AND n.share_scope_id IS ?2
+                                  AND n.dirty = 1))",
+            params![etebase_uid, scope],
+        )?;
     }
     let drawn_by = if table == "assets" {
         note_still_drawing(conn, etebase_uid, scope)?
