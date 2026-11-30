@@ -1085,6 +1085,8 @@ const MIGRATIONS: &[Migration] = &[
                 dirty          INTEGER NOT NULL DEFAULT 1
             );
             CREATE INDEX idx_placements_dirty ON placements(dirty) WHERE dirty = 1;
+            CREATE INDEX idx_placements_etebase_uid ON placements(etebase_uid)
+                WHERE etebase_uid IS NOT NULL;
         "#,
     },
 ];

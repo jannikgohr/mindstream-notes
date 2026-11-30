@@ -420,6 +420,7 @@ fn folder_the_account_moved_elsewhere_takes_what_is_in_it_along() {
               WHERE id IN ('kid', 'late', 'moved_on')",
             [],
         )?;
+        record(c, "moved_on", Some("share_a"), 50);
         record(c, "moved_on", Some("share_c"), 70);
         // The same, never uploaded from here.
         note(c, "moved_on_new", Some("share_a"), None, 1);
@@ -427,6 +428,7 @@ fn folder_the_account_moved_elsewhere_takes_what_is_in_it_along() {
             "UPDATE notes SET parent_collection_id = 'inner' WHERE id = 'moved_on_new'",
             [],
         )?;
+        record(c, "moved_on_new", Some("share_a"), 50);
         record(c, "moved_on_new", Some("share_c"), 70);
         record(c, "moved", Some("share_a"), 50);
         record(c, "moved", Some("share_b"), 60);
@@ -437,10 +439,23 @@ fn folder_the_account_moved_elsewhere_takes_what_is_in_it_along() {
     let item = remote_folder("moved", Some("share_b"), "moved");
     let taken = claim_folder(&db, item, "uid_fb", "etag", Some("share_b"), true).unwrap();
     assert!(matches!(taken, Pulled::Done(Some(_))));
-    // The note's item of the new folder now finds the row in its own space.
-    let kid = remote_note("kid", Some("inner"), None);
+    // What is in it was let go, for the new folder's items to claim.
+    let let_go: i64 = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT (SELECT COUNT(*) FROM notes WHERE released = 1 AND share_scope_id = 'share_a')
+                      + (SELECT COUNT(*) FROM collections WHERE released = 1)",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(let_go, 3);
+    let kid = remote_note("kid", Some("moved"), None);
     let taken = claim_note(&db, &kid, "uid_kid_b", "etag", Some("share_b"), true).unwrap();
     assert!(matches!(taken, Pulled::Done(Some(_))));
+    // The new folder has no item for the rest. It follows its folder.
+    db.with_conn_mut(adopt_parent_space).unwrap();
 
     db.with_conn(|c| {
         let rows: Vec<(String, Option<String>, Option<String>)> = c
@@ -451,6 +466,12 @@ fn folder_the_account_moved_elsewhere_takes_what_is_in_it_along() {
             )?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
             .collect::<rusqlite::Result<_>>()?;
+        let kid_parent: Option<String> = c.query_row(
+            "SELECT parent_collection_id FROM notes WHERE id = 'kid'",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(kid_parent.as_deref(), Some("moved"), "placed where its item has it");
         let b = || Some("share_b".to_string());
         assert_eq!(
             rows,

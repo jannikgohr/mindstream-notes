@@ -72,9 +72,13 @@ pub(super) fn may_claim(
 /// a move on this device would queue it, and the row is marked changed so
 /// that what it holds and the item lacks goes up to the new space. What
 /// belongs to the row has items in the space it leaves too, and nothing
-/// there to let it go: a note's attachments, and what is in a folder. It
-/// goes ahead to the new space, where its own items find it. All of it in
-/// one transaction, so that a sync cut short leaves nothing half moved.
+/// there to let it go. A note's attachments go ahead to the new space. What
+/// is in a folder is let go with it, see [`let_go_of_contents`]. All of it
+/// in one transaction, so that a sync cut short leaves nothing half moved.
+///
+/// Never into a folder this account can only read (`writable` false). Such
+/// a folder takes what the server has and keeps nothing of the row, and the
+/// item the row has where it is would be deleted with what only it holds.
 ///
 /// Returns whether the row was let go. `table` is a crate-internal
 /// literal.
@@ -83,7 +87,11 @@ pub(super) fn follow_record(
     table: &str,
     id: &str,
     scope: Option<&str>,
+    writable: bool,
 ) -> AppResult<bool> {
+    if !writable {
+        return Ok(false);
+    }
     let Some(record) = mindstream_storage_core::placements::of(conn, id)? else {
         return Ok(false);
     };
@@ -121,13 +129,7 @@ pub(super) fn follow_record(
     if table == "notes" {
         mindstream_storage_core::sharing::rehome_assets_for_notes(&tx, &[id.to_string()], scope)?;
     } else {
-        yield_rows_placed_elsewhere(&tx, id, home.as_deref(), scope)?;
-        mindstream_storage_core::sharing::carry_folder_subtree(
-            &tx,
-            id,
-            scope,
-            Some(home.as_deref()),
-        )?;
+        let_go_of_contents(&tx, id, home.as_deref(), scope)?;
     }
     tx.commit()?;
     log::info!("[sync] {table} row {id} follows the account's move to another space");
@@ -135,38 +137,134 @@ pub(super) fn follow_record(
 }
 
 /// The folder `root` is leaving `home` for `target`, and what is in it
-/// goes along, see [`follow_record`]. Not a row the account moved to a
-/// third space on its own: that one stays, to be taken from here by the
-/// item of the space its own record names. It came here with the folder,
-/// by the same move of the account that lost.
-fn yield_rows_placed_elsewhere(
+/// goes along, see [`follow_record`]: the folders and notes under it that
+/// are in `home` too, and the notes' attachments. Each is let go, as its
+/// old home deleting it would let it go, and the item `target` has for it
+/// claims it like any row that is moving. What `target` has no item for
+/// follows the folder once the pulls are over, see [`adopt_parent_space`].
+///
+/// Not a row whose own record names another space than `target`. Its own
+/// move is settled on its own, and it stays with what is under it.
+fn let_go_of_contents(
     conn: &Connection,
     root: &str,
     home: Option<&str>,
     target: Option<&str>,
 ) -> AppResult<()> {
-    let placed: Vec<(String, Option<String>)> = {
-        let mut stmt = conn.prepare(
-            "WITH RECURSIVE subtree(id) AS (
-                SELECT ?1
-                UNION ALL
-                SELECT c.id FROM collections c JOIN subtree s ON c.parent_collection_id = s.id
-            )
-            SELECT p.id, p.share_scope_id FROM placements p
-             WHERE p.share_scope_id IS NOT ?2 AND p.share_scope_id IS NOT ?3 AND p.id != ?1
-               AND (p.id IN (SELECT c.id FROM collections c JOIN subtree s ON s.id = c.id
-                              WHERE c.share_scope_id IS ?3)
-                    OR p.id IN (SELECT n.id FROM notes n
-                                  JOIN subtree s ON s.id = n.parent_collection_id
-                                 WHERE n.share_scope_id IS ?3))",
+    const CONTENTS: &str = "WITH RECURSIVE keeps(id) AS (
+            SELECT id FROM placements WHERE share_scope_id IS NOT ?2
+        ), subtree(id) AS (
+            SELECT ?1
+            UNION ALL
+            SELECT c.id FROM collections c JOIN subtree s ON c.parent_collection_id = s.id
+             WHERE c.share_scope_id IS ?3 AND c.id NOT IN (SELECT id FROM keeps)
+        ), folders(id) AS (
+            SELECT id FROM subtree WHERE id != ?1
+        ), going(id) AS (
+            SELECT n.id FROM notes n JOIN subtree s ON s.id = n.parent_collection_id
+             WHERE n.share_scope_id IS ?3 AND n.id NOT IN (SELECT id FROM keeps)
+        ), attached(id) AS (
+            SELECT a.id FROM assets a
+             WHERE a.share_scope_id IS ?3
+               AND (a.owning_note_id IN (SELECT id FROM going)
+                    OR a.id IN (SELECT asset_id FROM asset_refs
+                                 WHERE note_id IN (SELECT id FROM going)))
+        )";
+    let leaving = params![root, target, home];
+    for (table, kind, rows) in [
+        ("collections", "folder", "folders"),
+        ("notes", "note", "going"),
+        ("assets", "asset", "attached"),
+    ] {
+        let uids: Vec<String> = {
+            let mut stmt = conn.prepare(&format!(
+                "{CONTENTS} SELECT etebase_uid FROM {table}
+                  WHERE id IN (SELECT id FROM {rows}) AND etebase_uid IS NOT NULL"
+            ))?;
+            let found = stmt.query_map(leaving, |r| r.get(0))?;
+            found.collect::<rusqlite::Result<_>>()?
+        };
+        for uid in uids {
+            mindstream_storage_core::tombstones::queue_tombstone(conn, kind, &uid)?;
+        }
+    }
+    for (table, rows) in [
+        ("assets", "attached"),
+        ("notes", "going"),
+        ("collections", "folders"),
+    ] {
+        conn.execute(
+            &format!(
+                "{CONTENTS} UPDATE {table}
+                    SET etebase_uid = NULL, etebase_etag = NULL, released = 1, dirty = 1
+                  WHERE id IN (SELECT id FROM {rows})"
+            ),
+            leaving,
         )?;
-        let rows = stmt.query_map(params![root, target, home], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    }
+    Ok(())
+}
+
+/// A row that was let go and that no space claimed, in a folder that is in
+/// another space by now: its folder moved and the new space had no item
+/// for it, as for a note made in the folder on a device whose own move of
+/// it lost. It goes where its folder is. Not into a folder this account
+/// can only read, which would drop it: a note there is kept as a new one
+/// where it was, see [`recover_unclaimed_notes`].
+pub(super) fn adopt_parent_space(conn: &mut Connection) -> AppResult<()> {
+    // Of the row of table `t`: its folder is in another space, and one
+    // this account can write to.
+    let parent_elsewhere = |t: &str| {
+        format!(
+            "{t}.released = 1 AND {t}.etebase_uid IS NULL
+             AND {t}.parent_collection_id IS NOT NULL AND {t}.parent_collection_id != 'trash'
+             AND EXISTS(SELECT 1 FROM collections p
+                         WHERE p.id = {t}.parent_collection_id AND p.released = 0
+                           AND p.share_scope_id IS NOT {t}.share_scope_id
+                           AND NOT EXISTS(SELECT 1 FROM collections o
+                                           WHERE o.share_scope_id = p.share_scope_id
+                                             AND o.shared_role = 'read_only'
+                                             AND COALESCE(o.shared_by_me, 0) = 0))"
+        )
+    };
+    let parent_scope = |t: &str| {
+        format!(
+            "(SELECT p.share_scope_id FROM collections p WHERE p.id = {t}.parent_collection_id)"
+        )
+    };
+    let tx = conn.transaction()?;
+    // A folder first, so that what is in it finds it in its new space.
+    for _ in 0..64 {
+        let adopted = tx.execute(
+            &format!(
+                "UPDATE collections SET share_scope_id = {}, released = 0, dirty = 1
+                  WHERE collections.share_id IS NULL AND {}",
+                parent_scope("collections"),
+                parent_elsewhere("collections")
+            ),
+            [],
+        )?;
+        if adopted == 0 {
+            break;
+        }
+    }
+    let notes: Vec<(String, Option<String>)> = {
+        let mut stmt = tx.prepare(&format!(
+            "SELECT id, {} FROM notes WHERE {}",
+            parent_scope("notes"),
+            parent_elsewhere("notes")
+        ))?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
         rows.collect::<rusqlite::Result<_>>()?
     };
-    for (id, wanted) in placed {
-        mindstream_storage_core::placements::take_from(conn, &id, home)?;
-        replay_space(conn, wanted.as_deref())?;
+    for (id, scope) in notes {
+        tx.execute(
+            "UPDATE notes SET share_scope_id = ?2, released = 0, dirty = 1 WHERE id = ?1",
+            params![id, scope],
+        )?;
+        mindstream_storage_core::sharing::rehome_assets_for_notes(&tx, &[id], scope.as_deref())?;
     }
+    tx.commit()?;
     Ok(())
 }
 
@@ -355,6 +453,18 @@ fn recover_as_new_note(tx: &Connection, id: &str) -> AppResult<()> {
                 share_scope_id
            FROM notes WHERE id = ?1",
         params![id, new],
+    )?;
+    // Its folder may have left for a space the note could not follow to.
+    // It then goes to the top of the shared folder it is in.
+    tx.execute(
+        "UPDATE notes SET parent_collection_id =
+                (SELECT r.id FROM collections r
+                  WHERE r.share_scope_id = notes.share_scope_id AND r.share_id IS NOT NULL)
+          WHERE id = ?1 AND parent_collection_id != 'trash'
+            AND EXISTS(SELECT 1 FROM collections p
+                        WHERE p.id = notes.parent_collection_id
+                          AND p.share_scope_id IS NOT notes.share_scope_id)",
+        params![new],
     )?;
     tx.execute(
         "INSERT INTO note_tags(note_id, tag) SELECT ?2, tag FROM note_tags WHERE note_id = ?1",

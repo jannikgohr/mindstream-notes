@@ -108,7 +108,7 @@ pub(in crate::sync) fn claim_note(
     if would_drop_edits {
         return Ok(Pulled::Refused);
     }
-    db.with_conn(|c| follow_record(c, "notes", &payload.id, scope))?;
+    db.with_conn(|c| follow_record(c, "notes", &payload.id, scope, preserve_dirty_local_edits))?;
     if !db.with_conn(|c| may_claim(c, "notes", &payload.id, scope))? {
         return Ok(Pulled::Refused);
     }

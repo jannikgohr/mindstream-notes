@@ -177,9 +177,20 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
     and the next sync brings the record. A record that comes after the
     cursor has moved past the item has that space pulled whole again
     (`replay_space`), once the sync's pulls are over.
-  - What is in a followed folder goes with it, except a row whose own
-    record names a third space. That one stays for the item of that space
-    to take.
+  - What is in a followed folder is let go with it (`let_go_of_contents`)
+    and claimed by the new space's item for it, like any row that moves. A
+    row the new space has no item for, such as a note made in the folder on
+    the device whose move lost, follows its folder once the pulls are over
+    (`adopt_parent_space`). A row whose own record names another space
+    stays, for the item of that space to take.
+  - A row is never followed into a folder this account can only read. That
+    folder takes what the server has, and the item in the space the row is
+    in would be deleted with whatever only it holds. For a member with two
+    devices that moved one note to two folders, one of them read-only since,
+    the note stays in both — _known limitation_.
+  - Two devices that move one row into the same space while apart each
+    upload an item for it, and a later move out deletes only the one the
+    moving device holds — _known limitation_.
   - Records are never deleted, so a vault keeps one small item for every
     note or folder that was ever in a move between spaces.
   - A member of both folders has no record to go by. It keeps the row where
@@ -230,7 +241,10 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
   id do not follow. In the vault the note still comes back under its id.
   - A note the owner moved into a folder this account can only read is kept
     the same way: that folder's item would replace what the row holds, so
-    it is refused until the edit has its new id (`claim_note`).
+    it is refused until the edit has its new id (`claim_note`). So is a
+    note made or edited here in a folder that the owner moved into such a
+    folder. With its folder gone from the space it is in, the new note goes
+    to the top of the shared folder.
   - A folder the owner moved out takes a different road: the notes in it
     with unpushed changes go to the top of the member's own vault
     (`keep_unpushed_notes`), as for a folder that was deleted.

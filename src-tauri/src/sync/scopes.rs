@@ -119,9 +119,20 @@ pub(super) fn pull_scopes(
         // A folder shared or accepted while this sync ran is absent too,
         // for having come after the list, so each one is asked for itself.
         for scope in crate::sharing::local_shared_scopes(db)? {
-            if !live.contains(&scope) && !matches!(open_space(cm, &scope), Ok(None)) {
-                live.insert(scope);
+            if live.contains(&scope) {
+                continue;
             }
+            match open_space(cm, &scope) {
+                Ok(None) => continue,
+                Ok(Some(_)) => {}
+                // Not known either way. The folder stays, and the account's
+                // cursor with it, so the next sync lists everything again.
+                Err(e) => {
+                    log::warn!("[sync] shared folder {scope} could not be confirmed gone: {e}");
+                    pulled.complete = false;
+                }
+            }
+            live.insert(scope);
         }
         reconcile_revoked_shares(db, &live)?;
         return Ok(pulled);

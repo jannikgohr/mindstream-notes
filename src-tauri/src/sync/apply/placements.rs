@@ -71,7 +71,10 @@ pub(in crate::sync) fn take_placement(
             }
         }
         taken_from.retain(|scope| *scope != stays.scope);
-        if taken_from.iter().any(|scope| !known.contains(scope)) {
+        let moved_on = loses.is_some_and(|loses| loses.scope != stays.scope);
+        if !taken_from.is_empty()
+            && (moved_on || taken_from.iter().any(|scope| !known.contains(scope)))
+        {
             // The item that can take the row now may have been refused and
             // passed already. Asked for once: the same record pulled again
             // changes nothing.
