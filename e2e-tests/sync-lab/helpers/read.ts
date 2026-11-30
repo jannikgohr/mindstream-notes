@@ -1,0 +1,221 @@
+// Reading a device's notes, folders and sync bookkeeping from its SQLite.
+import * as Y from 'yjs';
+import type { Device } from '../lab.js';
+
+/** Every note and folder a scenario makes is named with this prefix. */
+export const PREFIX = 'SL ';
+
+export interface NoteRow {
+  id: string;
+  title: string;
+  body: string;
+  dirty: number;
+  payload_schema: number;
+  etebase_uid: string | null;
+  trashed_at: string | null;
+  parent_collection_id: string | null;
+  share_scope_id: string | null;
+  released: number;
+  note_kind: string;
+  yrs_state: Uint8Array | null;
+}
+
+const COLUMNS =
+  'id, title, body, dirty, payload_schema, etebase_uid, trashed_at, parent_collection_id, share_scope_id, released, note_kind, yrs_state';
+
+export function notes(d: Device) {
+  return d.query<NoteRow>(
+    `SELECT ${COLUMNS} FROM notes WHERE title LIKE ? ORDER BY title, id`,
+    `${PREFIX}%`
+  );
+}
+
+export function row(d: Device, id: string): NoteRow | undefined {
+  return d.query<NoteRow>(`SELECT ${COLUMNS} FROM notes WHERE id = ?`, id)[0];
+}
+
+export interface FolderRow {
+  id: string;
+  name: string;
+  parent_collection_id: string | null;
+  share_scope_id: string | null;
+  shared_by_me: number;
+  dirty: number;
+}
+
+export function folders(d: Device) {
+  return d.query<FolderRow>(
+    'SELECT id, name, parent_collection_id, share_scope_id, shared_by_me, dirty FROM collections WHERE name LIKE ? ORDER BY name',
+    `${PREFIX}%`
+  );
+}
+
+/** `S:` for a shared space, then the folder names; `/` is the vault root. */
+export function path(
+  d: Device,
+  r: { parent_collection_id: string | null; share_scope_id: string | null }
+) {
+  const names: string[] = [];
+  let current = r.parent_collection_id;
+  for (let depth = 0; current && depth < 20; depth++) {
+    const folder = d.query<{ name: string; parent: string | null }>(
+      'SELECT name, parent_collection_id AS parent FROM collections WHERE id = ?',
+      current
+    )[0];
+    if (!folder) {
+      names.unshift(`?${current}`);
+      break;
+    }
+    names.unshift(folder.name);
+    current = folder.parent;
+  }
+  return `${r.share_scope_id ? 'S:' : ''}/${names.join('/')}`;
+}
+
+export function folderPath(d: Device, f: FolderRow) {
+  return path(d, {
+    parent_collection_id: f.id,
+    share_scope_id: f.share_scope_id
+  });
+}
+
+/** Markdown of a ProseMirror fragment: paragraphs and image blocks. */
+export function fragmentText(fragment: Y.XmlFragment): string[] {
+  return fragment.toArray().flatMap((child) => {
+    if (!(child instanceof Y.XmlElement)) return [];
+    if (child.nodeName === 'image-block') {
+      return [`![img](${child.getAttribute('src')})`];
+    }
+    return [
+      child
+        .toArray()
+        .map((t) =>
+          t instanceof Y.XmlText ? t.toString().replace(/<[^>]+>/g, '') : ''
+        )
+        .join('')
+    ];
+  });
+}
+
+function withDoc<T>(r: NoteRow, read: (doc: Y.Doc) => T): T {
+  const doc = new Y.Doc();
+  try {
+    if (r.yrs_state?.length) Y.applyUpdate(doc, new Uint8Array(r.yrs_state));
+    return read(doc);
+  } finally {
+    doc.destroy();
+  }
+}
+
+function drawingFiles(doc: Y.Doc) {
+  return [...doc.getMap<{ assetId: string }>('excalidraw:files').values()].map(
+    (file) => String(file.assetId)
+  );
+}
+
+/** What the note's editor shows, as text. */
+export function text(r: NoteRow): string {
+  switch (r.note_kind) {
+    case 'kanban':
+      return withDoc(r, (doc) =>
+        doc
+          .getArray<Y.Map<unknown>>('kanban:cards')
+          .toArray()
+          .map((card) => String(card.get('label')))
+          .join('\n')
+      );
+    case 'freeform':
+      return withDoc(r, (doc) =>
+        [
+          ...doc.getMap('excalidraw:elements').keys(),
+          ...drawingFiles(doc).map((asset) => `file:${asset}`)
+        ].join('\n')
+      );
+    case 'pdf':
+      return withDoc(r, (doc) =>
+        [...doc.getMap<{ body: string }>('pdf_annotations').values()]
+          .map((annotation) => annotation.body)
+          .join('\n')
+      );
+    case 'markdown':
+      if (r.payload_schema === 2 && r.yrs_state?.length) {
+        const shown = withDoc(r, (doc) => {
+          const fragment = doc.getXmlFragment('prosemirror');
+          return fragment.length ? fragmentText(fragment).join('\n\n') : null;
+        });
+        if (shown !== null) return shown;
+      }
+      return r.body;
+    default:
+      return r.body;
+  }
+}
+
+/** Ids of the images the note shows. */
+export function imagesOf(r: NoteRow): string[] {
+  if (r.note_kind === 'freeform') return withDoc(r, drawingFiles);
+  const found = `${r.body}\n${text(r)}`.matchAll(
+    /asset:mindstream\/([A-Za-z0-9_-]+)/g
+  );
+  return [...new Set([...found].map((m) => m[1]))];
+}
+
+export function assetRow(d: Device, id: string) {
+  return d.query<{ owner: string | null; size: number; len: number }>(
+    'SELECT owning_note_id AS owner, size, length(bytes) AS len FROM assets WHERE id = ?',
+    id
+  )[0];
+}
+
+export interface Placement {
+  id: string;
+  share_scope_id: string | null;
+  moved_at: number;
+  carried_at: number;
+  nonce: string;
+  taken_from: string;
+  etebase_uid: string | null;
+  etebase_etag: string | null;
+  dirty: number;
+}
+
+export function placements(d: Device) {
+  return d.query<Placement>('SELECT * FROM placements ORDER BY id');
+}
+
+/** The part of every move record that syncs. The rest is the device's own. */
+export function syncedPlacements(d: Device) {
+  return JSON.stringify(
+    d.query(
+      `SELECT id, share_scope_id, moved_at, gen, depth, carried_at, nonce
+         FROM placements ORDER BY id`
+    )
+  );
+}
+
+/** Where a row is, as expectations name it: path plus `[trashed]`. */
+export function where(d: Device, r: NoteRow) {
+  return `${path(d, r)}${r.trashed_at ? ' [trashed]' : ''}`;
+}
+
+/** One line per note and folder, for a failure report. */
+export function describe(d: Device) {
+  const lines = notes(d).map((r) => {
+    const markers = text(r)
+      .split('\n')
+      .filter((line) => /^[A-Z0-9]+-|^file:/.test(line))
+      .join(' ');
+    const flags = [
+      r.dirty ? 'dirty' : '',
+      r.released ? `released=${r.released}` : '',
+      r.etebase_uid ? '' : 'unpushed'
+    ].filter(Boolean);
+    return `  ${r.id.slice(0, 13)} ${r.title} @${where(d, r)}${flags.length ? ` (${flags.join(', ')})` : ''} | ${markers}`;
+  });
+  for (const f of folders(d)) {
+    lines.push(
+      `  folder ${f.name} @${folderPath(d, f)}${f.dirty ? ' (dirty)' : ''}`
+    );
+  }
+  return lines;
+}
