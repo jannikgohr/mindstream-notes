@@ -13,6 +13,7 @@ import type {
   CreateNoteInput,
   Note,
   NoteLinks,
+  NoteLinksAround,
   NoteKind,
   NoteSummary,
   UpdateNoteInput
@@ -325,8 +326,8 @@ export const mockApi = {
     const arr = [...notes.values()].filter((n) => includeTrashed || !n.trashed);
     return arr.map(summary);
   },
-  async listNoteLinks(): Promise<NoteLinks[]> {
-    return [...notes.values()]
+  async listNoteLinks(around?: NoteLinksAround): Promise<NoteLinks[]> {
+    const all = [...notes.values()]
       .filter((n) => !n.trashed && n.note_kind === 'markdown')
       .map((n) => ({
         id: n.id,
@@ -339,6 +340,12 @@ export const mockApi = {
           )
         ]
       }));
+    if (!around) return all;
+    return all.filter(
+      (n) =>
+        around.of.includes(n.id) ||
+        n.targets.some((id) => around.linkingTo.includes(id))
+    );
   },
   async loadNote(id: string): Promise<Note> {
     const n = notes.get(id);
