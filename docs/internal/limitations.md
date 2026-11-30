@@ -169,13 +169,19 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
     account has since taken the row out of.
   - The record goes up before anything else in a push. A device that pulls
     the item first refuses it and holds that space's cursor (`settle_held`),
-    and the next sync brings the record.
+    and the next sync brings the record. A record that comes after the
+    cursor has moved past the item has that space pulled whole again
+    (`replay_space`), once the sync's pulls are over.
+  - What is in a followed folder goes with it, except a row the account
+    moved to a third space on its own. That one stays for the item of its
+    own space to take.
   - Records are never deleted, so a vault keeps one small item for every
     note or folder that was ever moved between spaces.
-  - A member of both folders has no record to go by. It keeps the note where
-    it first saw it and gives up on the other folder's item. The notes it
-    gave up on are kept (`note_passed_over`), and when the first folder lets
-    one go, the second is pulled again from the start (`come_back_for`).
+  - A member of both folders has no record to go by. It keeps the row where
+    it first saw it and gives up on the other folder's item. The notes and
+    folders it gave up on are kept (`note_passed_over`), and when the first
+    folder lets one go, the second is pulled again from the start
+    (`come_back_for`).
   - A device that does not hold the row in the losing space does not delete
     the item there. That is left to one that does, which is at least the
     device that moved it. Until that device syncs, members of the losing
@@ -199,9 +205,8 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
     deletes the old item before it makes the new one, and a device that
     syncs in between sees only the delete. If the move takes longer than
     that, the edit ends up in a new note next to the moved one.
-  - A note the account itself moved elsewhere, going by its record, keeps
-    its id and goes up where it is. The item of the space it was moved to
-    takes it from there.
+  - A note that the item of another space can take from here, going by
+    the account's record, keeps its id and goes up where it is.
 - **Placement follows the space.** A note or folder that another space takes
   over gets its parent from the incoming item, even with unpushed changes. Its
   old parent belongs to the space it left. A name changed here is still kept.

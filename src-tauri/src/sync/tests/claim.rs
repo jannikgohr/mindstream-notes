@@ -410,10 +410,14 @@ fn folder_the_account_moved_elsewhere_takes_what_is_in_it_along() {
         // Made here after the move, so the other folder has no item for it.
         note(c, "late", Some("share_a"), Some("uid_late"), 0);
         note(c, "beside", Some("share_a"), Some("uid_beside"), 0);
+        // The other device moved this one on to a third folder afterwards.
+        note(c, "moved_on", Some("share_a"), Some("uid_on"), 0);
         c.execute(
-            "UPDATE notes SET parent_collection_id = 'inner' WHERE id IN ('kid', 'late')",
+            "UPDATE notes SET parent_collection_id = 'inner'
+              WHERE id IN ('kid', 'late', 'moved_on')",
             [],
         )?;
+        record(c, "moved_on", Some("share_c"), 1, 70);
         record(c, "moved", Some("share_a"), 1, 50);
         record(c, "moved", Some("share_b"), 1, 60);
         Ok(())
@@ -446,7 +450,24 @@ fn folder_the_account_moved_elsewhere_takes_what_is_in_it_along() {
                 ("kid".into(), b(), Some("uid_kid_b".into())),
                 ("late".into(), b(), None),
                 ("moved".into(), b(), Some("uid_fb".into())),
+                (
+                    "moved_on".into(),
+                    Some("share_a".into()),
+                    Some("uid_on".into())
+                ),
             ]
+        );
+        let waits: (String, i64) = c.query_row(
+            "SELECT taken_from,
+                    (SELECT COUNT(*) FROM sync_state WHERE kind = 'replay:scope:share_c')
+               FROM placements WHERE id = 'moved_on'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        assert_eq!(
+            waits,
+            (r#"["share_a"]"#.into(), 1),
+            "its own move decides, and the item of that folder is asked for again"
         );
         let queued: Vec<String> = c
             .prepare("SELECT etebase_uid FROM tombstones WHERE share_scope_id = 'share_a' ORDER BY 1")?
@@ -570,7 +591,13 @@ fn note_deleted_from_a_shared_folder_under_unpushed_changes_comes_back_as_a_new_
             "INSERT INTO asset_refs(asset_id, note_id) VALUES ('img', 'edited')",
             [],
         )?;
+        // This device moved it into the folder, and another moved it out
+        // again later. The vault's item takes it from here.
+        record(c, "moved_by_me", Some("share_a"), 1, 40);
         record(c, "moved_by_me", None, 1, 50);
+        // An old record of a move to somewhere else says nothing about
+        // where the note is going now.
+        record(c, "edited", Some("share_b"), 1, 50);
         for (uid, scope) in [
             ("uid_e", Some("share_a")),
             ("uid_m", Some("share_a")),
@@ -605,8 +632,20 @@ fn note_deleted_from_a_shared_folder_under_unpushed_changes_comes_back_as_a_new_
     );
 
     db.with_conn_mut(|c| {
+        // A folder took a waiting note along into the vault meanwhile.
+        note(c, "taken_along", None, None, 1);
+        c.execute("UPDATE notes SET released = 2 WHERE id = 'taken_along'", [])?;
         recover_unclaimed_notes(c)?;
-        let after = ids(c)?;
+        let after: Vec<(String, i64)> = ids(c)?
+            .into_iter()
+            .filter(|(id, _)| id != "taken_along")
+            .collect();
+        let goes_up: i64 = c.query_row(
+            "SELECT released FROM notes WHERE id = 'taken_along'",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(goes_up, 1);
         assert_eq!(after[1..], [("mine".into(), 1), ("moved_by_me".into(), 1)]);
         let (new, released) = &after[0];
         assert!(new != "edited" && *released == 0, "{after:?}");
@@ -655,6 +694,10 @@ fn space_whose_item_was_given_up_on_is_pulled_again_once_the_note_is_free() {
         assert_eq!(state(c)?, before);
 
         apply_remote_delete(c, "notes", "uid_g", Some("share_g"))?;
+        // Not before the pulls are over: one of them may be this space's,
+        // and it saves the cursor it reached when it ends.
+        assert_eq!(state(c)?.len(), before.len());
+        replay_requested_spaces(c)?;
         assert_eq!(
             state(c)?,
             [

@@ -566,6 +566,7 @@ fn run(
     settle_held(db, held, &mut delta)?;
     db.with_conn(reupload_unclaimed_folders)?;
     db.with_conn_mut(recover_unclaimed_notes)?;
+    db.with_conn(replay_requested_spaces)?;
 
     // --- Push phase ---
     // Deletions first, in every space, and only then what is new. A row

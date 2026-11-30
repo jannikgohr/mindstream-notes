@@ -401,9 +401,13 @@ fn reset_sync_cursors(db: &Db) -> AppResult<()> {
         let tx = c.transaction()?;
         tx.execute("DELETE FROM sync_state", [])?;
         tx.execute("DELETE FROM tombstones", [])?;
-        // They name the shared folders of the account that is signing
-        // out, and the next sign-in brings its own from its vault.
-        tx.execute("DELETE FROM placements", [])?;
+        // Kept, like the rows they are for: signing back in, a move this
+        // device made and that lost still has to give way to the one that
+        // won, and the record of it is how the device knows.
+        tx.execute(
+            "UPDATE placements SET etebase_uid = NULL, etebase_etag = NULL, dirty = 1",
+            [],
+        )?;
         // The room keys kept here were sealed for the session that is
         // ending. Nothing can open them once its secret is gone, and the
         // next sign-in brings them again.

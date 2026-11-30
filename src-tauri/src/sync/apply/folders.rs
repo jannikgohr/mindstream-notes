@@ -53,22 +53,13 @@ pub(in crate::sync) fn claim_folder(
     scope: Option<&str>,
     preserve_dirty_local_edits: bool,
 ) -> AppResult<Pulled<Option<FolderPayload>>> {
-    let followed = db.with_conn(|c| follow_record(c, "collections", &payload.id, scope))?;
+    db.with_conn(|c| follow_record(c, "collections", &payload.id, scope))?;
     if !db.with_conn(|c| may_claim(c, "collections", &payload.id, scope))? {
         return Ok(Pulled::Refused);
     }
     let id = payload.id.clone();
     let applied = apply_folder_payload(db, payload, uid, etag, scope, preserve_dirty_local_edits)?;
     db.with_conn(|c| Ok(mindstream_storage_core::placements::arrived(c, &id, scope)?))?;
-    if followed {
-        // What is in the folder has items in the space it left, and no
-        // record of its own to be let go by. It goes with the folder, as in
-        // a move here, and the items the new space has for it find it there.
-        db.with_conn(|c| {
-            mindstream_storage_core::sharing::carry_folder_subtree(c, &id, scope, false)?;
-            Ok(())
-        })?;
-    }
     Ok(Pulled::Done(applied))
 }
 

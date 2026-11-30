@@ -62,6 +62,23 @@ pub fn taken_from_column(taken_from: &[Option<String>]) -> String {
     serde_json::to_string(taken_from).unwrap_or_else(|_| "[]".into())
 }
 
+/// The row `id` may be taken from `home` by an item of the space its record
+/// names.
+pub fn take_from(conn: &Connection, id: &str, home: Option<&str>) -> AppResult<()> {
+    let Some(mut record) = of(conn, id)? else {
+        return Ok(());
+    };
+    let home = home.map(str::to_string);
+    if record.scope != home && !record.taken_from.contains(&home) {
+        record.taken_from.push(home);
+        conn.execute(
+            "UPDATE placements SET taken_from = ?2 WHERE id = ?1",
+            params![id, taken_from_column(&record.taken_from)],
+        )?;
+    }
+    Ok(())
+}
+
 /// The row `id` is in the space its record names, so there is nowhere left
 /// to take it from.
 pub fn arrived(conn: &Connection, id: &str, scope: Option<&str>) -> AppResult<()> {

@@ -92,7 +92,7 @@ pub(in crate::sync) fn claim_note(
     scope: Option<&str>,
     preserve_dirty_local_edits: bool,
 ) -> AppResult<Pulled<Option<String>>> {
-    let followed = db.with_conn(|c| follow_record(c, "notes", &payload.id, scope))?;
+    db.with_conn(|c| follow_record(c, "notes", &payload.id, scope))?;
     if !db.with_conn(|c| may_claim(c, "notes", &payload.id, scope))? {
         return Ok(Pulled::Refused);
     }
@@ -104,18 +104,6 @@ pub(in crate::sync) fn claim_note(
             scope,
         )?)
     })?;
-    if followed {
-        // Its attachments have items in the space it left and no one to
-        // delete them there. They go with the note, as in a move here.
-        db.with_conn(|c| {
-            mindstream_storage_core::sharing::rehome_assets_for_notes(
-                c,
-                std::slice::from_ref(&payload.id),
-                scope,
-            )?;
-            Ok(())
-        })?;
-    }
     Ok(Pulled::Done(written))
 }
 

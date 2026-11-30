@@ -89,39 +89,47 @@ pub fn rehome_folder_subtree(
     root_folder_id: &str,
     target_scope: Option<&str>,
 ) -> AppResult<()> {
-    carry_folder_subtree(conn, root_folder_id, target_scope, true)?;
+    carry_folder_subtree(conn, root_folder_id, target_scope, None)?;
     crate::placements::moved_along(conn, root_folder_id, target_scope)?;
     crate::placements::moved(conn, root_folder_id, target_scope)
 }
 
 /// What [`rehome_folder_subtree`] does to the rows, and nothing written
-/// down: the move is another device's, which sync follows. Without
-/// `with_root` the folder itself stays as it is and only what is under it
-/// goes, for a folder that an item of the target space has just taken.
+/// down: the move is another device's, which sync follows. `following`
+/// is the space the folder is leaving. The folder itself then stays as it
+/// is, for the item of the target space to take, and only what is under it
+/// in that same space goes. A row the account moved somewhere else on its
+/// own stays, with what is under it: its own record says where it belongs.
 pub fn carry_folder_subtree(
     conn: &Connection,
     root_folder_id: &str,
     target_scope: Option<&str>,
-    with_root: bool,
+    following: Option<Option<&str>>,
 ) -> AppResult<()> {
-    // `?3` is `with_root`. Following a folder leaves alone what is in the
-    // target space already: its items there have taken those rows.
-    const MOVING: &str = "WITH RECURSIVE subtree(id) AS (
+    // `?3` says this is the user's own move, `?4` is the space a followed
+    // folder leaves.
+    const MOVING: &str = "WITH RECURSIVE placed_elsewhere(id) AS (
+            SELECT id FROM placements WHERE share_scope_id IS NOT ?2
+        ), subtree(id) AS (
             SELECT ?1
             UNION ALL
             SELECT c.id FROM collections c JOIN subtree s ON c.parent_collection_id = s.id
+             WHERE ?3 OR c.id NOT IN (SELECT id FROM placed_elsewhere)
         ), folders(id) AS (
             SELECT c.id FROM collections c JOIN subtree s ON s.id = c.id
-             WHERE ?3 OR (c.id != ?1 AND c.share_scope_id IS NOT ?2)
+             WHERE ?3 OR (c.id != ?1 AND c.share_scope_id IS ?4)
         ), moving(id) AS (
             SELECT n.id FROM notes n JOIN subtree s ON s.id = n.parent_collection_id
-             WHERE ?3 OR n.share_scope_id IS NOT ?2
+             WHERE ?3 OR (n.share_scope_id IS ?4
+                          AND n.id NOT IN (SELECT id FROM placed_elsewhere))
         )";
+    let with_root = following.is_none();
+    let from = following.flatten();
 
     if with_root && target_scope.is_some() {
         crate::demo_notes::ensure_folder_shareable(conn, root_folder_id)?;
     }
-    let moving = params![root_folder_id, target_scope, with_root];
+    let moving = params![root_folder_id, target_scope, with_root, from];
     let column = |sql: &str| -> AppResult<Vec<String>> {
         let mut stmt = conn.prepare(&format!("{MOVING} {sql}"))?;
         let rows = stmt.query_map(moving, |r| r.get(0))?;

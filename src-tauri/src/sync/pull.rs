@@ -214,8 +214,8 @@ pub(super) fn settle_held(db: &Db, held: Vec<Held>, delta: &mut SyncDelta) -> Ap
                         uids.len(),
                         uids.join(", ")
                     );
-                    let notes = named_notes(&refused);
-                    db.with_conn(|c| note_passed_over(c, &space.stoken_key, &notes))?;
+                    let rows = named_rows(&refused);
+                    db.with_conn(|c| note_passed_over(c, &space.stoken_key, &rows))?;
                 }
             }
         }
@@ -225,14 +225,17 @@ pub(super) fn settle_held(db: &Db, held: Vec<Held>, delta: &mut SyncDelta) -> Ap
     Ok(())
 }
 
-/// The notes these refused items are for.
-fn named_notes(refused: &[(ItemKind, Item)]) -> Vec<String> {
+/// The notes and folders these refused items are for.
+fn named_rows(refused: &[(ItemKind, Item)]) -> Vec<String> {
     refused
         .iter()
-        .filter(|(kind, _)| *kind == ItemKind::Note)
-        .filter_map(|(_, item)| {
+        .filter_map(|(kind, item)| {
             let raw = item.content().ok()?;
-            Some(rmp_serde::from_slice::<NotePayload>(&raw).ok()?.id)
+            match kind {
+                ItemKind::Note => Some(rmp_serde::from_slice::<NotePayload>(&raw).ok()?.id),
+                ItemKind::Folder => Some(rmp_serde::from_slice::<FolderPayload>(&raw).ok()?.id),
+                _ => None,
+            }
         })
         .collect()
 }

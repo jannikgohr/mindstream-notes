@@ -99,6 +99,11 @@ pub(in crate::sync) fn take_placement(
         taken_from.push(loses.scope.clone());
     }
     taken_from.retain(|scope| *scope != stays.scope);
+    if !taken_from.is_empty() {
+        // The item that can take the row now may have been refused and
+        // passed already.
+        replay_space(conn, stays.scope.as_deref())?;
+    }
     let taken_from = mindstream_storage_core::placements::taken_from_column(&taken_from);
 
     if ours_stays {

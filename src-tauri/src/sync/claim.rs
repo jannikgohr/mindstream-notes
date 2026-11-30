@@ -70,7 +70,11 @@ pub(super) fn may_claim(
 ///
 /// The item the row has in the space it leaves is queued for deletion, as
 /// a move on this device would queue it, and the row is marked changed so
-/// that what it holds and the item lacks goes up to the new space.
+/// that what it holds and the item lacks goes up to the new space. What
+/// belongs to the row has items in the space it leaves too, and nothing
+/// there to let it go: a note's attachments, and what is in a folder. It
+/// goes ahead to the new space, where its own items find it. All of it in
+/// one transaction, so that a sync cut short leaves nothing half moved.
 ///
 /// Returns whether the row was let go. `table` is a crate-internal
 /// literal.
@@ -101,11 +105,12 @@ pub(super) fn follow_record(
     if home.as_deref() == scope || !record.taken_from.contains(&home) {
         return Ok(false);
     }
+    let tx = conn.unchecked_transaction()?;
     if let Some(uid) = uid {
         let kind = if table == "notes" { "note" } else { "folder" };
-        mindstream_storage_core::tombstones::queue_tombstone(conn, kind, &uid)?;
+        mindstream_storage_core::tombstones::queue_tombstone(&tx, kind, &uid)?;
     }
-    conn.execute(
+    tx.execute(
         &format!(
             "UPDATE {table}
                 SET etebase_uid = NULL, etebase_etag = NULL, released = 1, dirty = 1
@@ -113,8 +118,102 @@ pub(super) fn follow_record(
         ),
         params![id],
     )?;
+    if table == "notes" {
+        mindstream_storage_core::sharing::rehome_assets_for_notes(&tx, &[id.to_string()], scope)?;
+    } else {
+        yield_rows_placed_elsewhere(&tx, id, home.as_deref(), scope)?;
+        mindstream_storage_core::sharing::carry_folder_subtree(
+            &tx,
+            id,
+            scope,
+            Some(home.as_deref()),
+        )?;
+    }
+    tx.commit()?;
     log::info!("[sync] {table} row {id} follows the account's move to another space");
     Ok(true)
+}
+
+/// The folder `root` is leaving `home` for `target`, and what is in it
+/// goes along, see [`follow_record`]. Not a row the account moved to a
+/// third space on its own: that one stays, to be taken from here by the
+/// item of the space its own record names. It came here with the folder,
+/// by the same move of the account that lost.
+fn yield_rows_placed_elsewhere(
+    conn: &Connection,
+    root: &str,
+    home: Option<&str>,
+    target: Option<&str>,
+) -> AppResult<()> {
+    let placed: Vec<(String, Option<String>)> = {
+        let mut stmt = conn.prepare(
+            "WITH RECURSIVE subtree(id) AS (
+                SELECT ?1
+                UNION ALL
+                SELECT c.id FROM collections c JOIN subtree s ON c.parent_collection_id = s.id
+            )
+            SELECT p.id, p.share_scope_id FROM placements p
+             WHERE p.share_scope_id IS NOT ?2 AND p.share_scope_id IS NOT ?3 AND p.id != ?1
+               AND (p.id IN (SELECT c.id FROM collections c JOIN subtree s ON s.id = c.id
+                              WHERE c.share_scope_id IS ?3)
+                    OR p.id IN (SELECT n.id FROM notes n
+                                  JOIN subtree s ON s.id = n.parent_collection_id
+                                 WHERE n.share_scope_id IS ?3))",
+        )?;
+        let rows = stmt.query_map(params![root, target, home], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    for (id, wanted) in placed {
+        mindstream_storage_core::placements::take_from(conn, &id, home)?;
+        replay_space(conn, wanted.as_deref())?;
+    }
+    Ok(())
+}
+
+/// Have the space `scope` pulled whole by the next sync: an item of it
+/// that was refused, and that its cursor may have moved past, can be
+/// applied now. The request is carried out once this sync's pulls are
+/// over, see [`replay_requested_spaces`]. A pull that is under way saves
+/// the cursor it reached when it ends, and would undo it.
+pub(super) fn replay_space(conn: &Connection, scope: Option<&str>) -> AppResult<()> {
+    let stoken_key = match scope {
+        Some(scope) => crate::sharing::scope_stoken_key(scope),
+        None => KIND_VAULT.to_string(),
+    };
+    replay(conn, &stoken_key)
+}
+
+fn replay(conn: &Connection, stoken_key: &str) -> AppResult<()> {
+    conn.execute(
+        "INSERT OR IGNORE INTO sync_state (kind, stoken) VALUES (?1, NULL)",
+        params![format!("replay:{stoken_key}")],
+    )?;
+    Ok(())
+}
+
+/// Carry out what [`replay_space`] asked for. The space's cursor goes, and
+/// the account's with it. A hold makes the account's cursor wait, or the
+/// next sync would not visit a space the server has not changed since.
+pub(super) fn replay_requested_spaces(conn: &Connection) -> AppResult<()> {
+    let requested: Vec<String> = {
+        let mut stmt = conn.prepare("SELECT kind FROM sync_state WHERE kind LIKE 'replay:%'")?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    for request in requested {
+        let stoken_key = &request["replay:".len()..];
+        conn.execute(
+            "UPDATE sync_state SET stoken = NULL WHERE kind = ?1",
+            params![stoken_key],
+        )?;
+        conn.execute(
+            "INSERT OR IGNORE INTO sync_state (kind, stoken) VALUES (?1, '0')",
+            params![held_key(stoken_key)],
+        )?;
+        conn.execute("DELETE FROM sync_state WHERE kind = ?1", params![request])?;
+        forget_account_cursor(conn)?;
+    }
+    Ok(())
 }
 
 /// A note in a shared folder whose item was deleted while it had unpushed
@@ -129,16 +228,21 @@ pub(super) fn follow_record(
 /// that syncs in between sees only the delete. The next sync brings the
 /// new item, which claims the row and merges the changes into the note.
 ///
-/// A note the account itself moved elsewhere, going by its record, keeps
-/// its id and goes up where it is. The item of the space it was moved to
-/// takes it from there, see [`follow_record`].
+/// A note that the item of another space can take from here, going by the
+/// account's record of moving it, keeps its id and goes up where it is, see
+/// [`follow_record`].
 pub(super) fn recover_unclaimed_notes(conn: &mut Connection) -> AppResult<()> {
     const UNCLAIMED: &str = "etebase_uid IS NULL AND dirty = 1 AND share_scope_id IS NOT NULL";
-    const MOVED_ELSEWHERE: &str = "EXISTS(SELECT 1 FROM placements p
-          WHERE p.id = notes.id AND p.share_scope_id IS NOT notes.share_scope_id)";
+    // The item of the space the account moved it to can take it from here.
+    const BEING_MOVED: &str = "EXISTS(SELECT 1 FROM placements p, json_each(p.taken_from) f
+          WHERE p.id = notes.id AND f.value IS notes.share_scope_id)";
     let tx = conn.transaction()?;
+    // Nor does a note wait that a folder took along into the vault.
     tx.execute(
-        &format!("UPDATE notes SET released = 1 WHERE released = 2 AND {MOVED_ELSEWHERE}"),
+        &format!(
+            "UPDATE notes SET released = 1
+              WHERE released = 2 AND (share_scope_id IS NULL OR {BEING_MOVED})"
+        ),
         [],
     )?;
     let waited: Vec<String> = {
@@ -151,7 +255,7 @@ pub(super) fn recover_unclaimed_notes(conn: &mut Connection) -> AppResult<()> {
     tx.execute(
         &format!(
             "UPDATE notes SET released = 2
-              WHERE released = 1 AND {UNCLAIMED} AND NOT {MOVED_ELSEWHERE}"
+              WHERE released = 1 AND {UNCLAIMED} AND NOT {BEING_MOVED}"
         ),
         [],
     )?;
@@ -251,7 +355,7 @@ fn passed_over_key(stoken_key: &str) -> String {
 }
 
 /// Remember that the pull of `stoken_key` gave up on its items for the
-/// notes `ids`, whose rows were at home in another space. See
+/// notes and folders `ids`, whose rows were at home in another space. See
 /// [`come_back_for`].
 pub(super) fn note_passed_over(
     conn: &Connection,
@@ -269,39 +373,29 @@ pub(super) fn note_passed_over(
     Ok(())
 }
 
-/// The note under the item `uid` of `scope` is about to go from that space,
-/// or to be let go by it. A space whose item for the same note was given up
-/// on can have the note now, and nothing would bring that item again: its
-/// cursor has moved past it. So that space is pulled whole by the next
-/// sync. The account's cursor goes too, and waits behind a hold, or the
-/// next sync would not visit a space the server has not changed since.
+/// The row of `table` under the item `uid` of `scope` is about to go from
+/// that space, or to be let go by it. A space whose item for the same row
+/// was given up on can have it now, and nothing would bring that item
+/// again: its cursor has moved past it. So that space is pulled whole by
+/// the next sync, see [`replay_space`].
 ///
 /// This is how a member of two folders gets a note that its owner moved
 /// to both at once and whose devices then settled on the second, see
 /// [`follow_record`]: the member has no record to go by.
-fn come_back_for(conn: &Connection, uid: &str, scope: Option<&str>) -> AppResult<()> {
+fn come_back_for(conn: &Connection, table: &str, uid: &str, scope: Option<&str>) -> AppResult<()> {
     let waiting: Vec<String> = {
-        let mut stmt = conn.prepare(
+        let mut stmt = conn.prepare(&format!(
             "SELECT s.kind FROM sync_state s
-               JOIN notes n ON n.etebase_uid = ?1 AND n.share_scope_id IS ?2
+               JOIN {table} n ON n.etebase_uid = ?1 AND n.share_scope_id IS ?2
               WHERE s.kind LIKE 'passed:%'
-                AND instr(char(10) || s.stoken || char(10), char(10) || n.id || char(10)) > 0",
-        )?;
+                AND instr(char(10) || s.stoken || char(10), char(10) || n.id || char(10)) > 0"
+        ))?;
         let rows = stmt.query_map(params![uid, scope], |r| r.get(0))?;
         rows.collect::<rusqlite::Result<_>>()?
     };
     for passed in waiting {
-        let stoken_key = &passed["passed:".len()..];
-        conn.execute(
-            "UPDATE sync_state SET stoken = NULL WHERE kind = ?1",
-            params![stoken_key],
-        )?;
-        conn.execute(
-            "INSERT OR IGNORE INTO sync_state (kind, stoken) VALUES (?1, '0')",
-            params![held_key(stoken_key)],
-        )?;
+        replay(conn, &passed["passed:".len()..])?;
         conn.execute("DELETE FROM sync_state WHERE kind = ?1", params![passed])?;
-        forget_account_cursor(conn)?;
     }
     Ok(())
 }
@@ -355,8 +449,10 @@ pub(super) fn apply_remote_delete(
     etebase_uid: &str,
     scope: Option<&str>,
 ) -> AppResult<()> {
+    if table != "assets" {
+        come_back_for(conn, table, etebase_uid, scope)?;
+    }
     if table == "notes" {
-        come_back_for(conn, etebase_uid, scope)?;
         // A note that outlives its delete goes up again as a new item. Its
         // attachments go up again with it: a device that pulled while the
         // note was gone passed them over, and nothing else brings them.
