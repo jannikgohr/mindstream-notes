@@ -608,15 +608,27 @@ fn push_placement_batch(
     }
     transact_or_resolve(im, &mut items, conflicts)
         .map_err(|e| AppError::from_server("transaction placements", e))?;
+    // A carry made while this one was going up counted from what the
+    // server held before it. It comes after this one, so its `gen` moves up.
     db.with_conn(|c| {
         for (item, (record, _)) in items.iter().zip(sent) {
             c.execute(
                 "UPDATE placements
                     SET etebase_uid = ?2, etebase_etag = ?3,
-                        seen_gen = CASE WHEN nonce = ?4 THEN MAX(seen_gen, ?5) ELSE seen_gen END,
+                        gen = CASE WHEN nonce != ?4 AND moved_at = ?6 AND gen > 0 AND gen <= ?5
+                                   THEN ?5 + 1 ELSE gen END,
+                        seen_gen = CASE WHEN moved_at = ?6 THEN MAX(seen_gen, ?5)
+                                        ELSE seen_gen END,
                         dirty = CASE WHEN nonce = ?4 THEN 0 ELSE dirty END
                   WHERE id = ?1",
-                params![record.id, item.uid(), item.etag(), record.nonce, record.gen],
+                params![
+                    record.id,
+                    item.uid(),
+                    item.etag(),
+                    record.nonce,
+                    record.gen,
+                    record.moved_at
+                ],
             )?;
         }
         Ok(())

@@ -383,9 +383,12 @@ fn discard_read_only_scope_edits(db: &Db, scope: &str) -> AppResult<ReadOnlyScop
             params![scope],
         )?;
         let assets_discarded = tx.execute(
+            // An image added to a note that waits to leave waits with it.
             "DELETE FROM assets
              WHERE share_scope_id = ?1 AND dirty = 1 AND etebase_uid IS NULL
-               AND released < 3",
+               AND released < 3
+               AND NOT EXISTS(SELECT 1 FROM notes n
+                               WHERE n.id = assets.owning_note_id AND n.released >= 3)",
             params![scope],
         )?;
         let notes_discarded = tx.execute(
@@ -416,7 +419,9 @@ fn discard_read_only_scope_edits(db: &Db, scope: &str) -> AppResult<ReadOnlyScop
         let assets_reset = tx.execute(
             "UPDATE assets
                 SET dirty = 0
-              WHERE share_scope_id = ?1 AND dirty = 1 AND released < 3",
+              WHERE share_scope_id = ?1 AND dirty = 1 AND released < 3
+                AND NOT EXISTS(SELECT 1 FROM notes n
+                                WHERE n.id = assets.owning_note_id AND n.released >= 3)",
             params![scope],
         )?;
 

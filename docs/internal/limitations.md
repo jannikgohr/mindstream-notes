@@ -233,6 +233,10 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
     server and user (`sync_state` row `placements-owner`). They survive a sign-out, so that
     a move that lost can still give way after signing back in, and are
     dropped when another account signs in.
+  - A note that another device trashed out of a shared folder arrives in
+    the trash without the folder it came from, which only the device that
+    trashed it knows. Restored here it goes to the top of the vault —
+    _known limitation_.
   - A delete is not a move. A note deleted for good on one device, or
     trashed inside the vault, comes back when another device moved the
     folder it was in without having seen that: that device sends the note

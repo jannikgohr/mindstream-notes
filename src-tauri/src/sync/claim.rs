@@ -307,6 +307,9 @@ pub(super) fn carry_waited_out_rows(conn: &mut Connection) -> AppResult<()> {
              AND EXISTS(SELECT 1 FROM collections p
                          WHERE p.id = {t}.parent_collection_id AND p.released = 0
                            AND p.share_scope_id IS NOT {t}.share_scope_id
+                           AND NOT EXISTS(SELECT 1 FROM placements r
+                                           WHERE r.id = {t}.id
+                                             AND r.share_scope_id IS NOT p.share_scope_id)
                            AND NOT EXISTS(SELECT 1 FROM collections o
                                            WHERE o.share_scope_id = p.share_scope_id
                                              AND o.shared_role = 'read_only'
@@ -373,6 +376,20 @@ pub(super) fn carry_waited_out_rows(conn: &mut Connection) -> AppResult<()> {
         )?;
         mindstream_storage_core::sharing::rehome_assets_for_notes(&tx, &[id], scope.as_deref())?;
     }
+    // A row its own record sends somewhere else again was moved on purpose
+    // while it waited. It goes on waiting, for the item of that space.
+    for table in ["collections", "notes"] {
+        tx.execute(
+            &format!(
+                "UPDATE {table} SET released = {WAITS}
+                  WHERE released >= {WAITED_OUT}
+                    AND EXISTS(SELECT 1 FROM placements r
+                                WHERE r.id = {table}.id
+                                  AND r.share_scope_id IS NOT {table}.share_scope_id)"
+            ),
+            [],
+        )?;
+    }
     for table in ["collections", "notes", "assets"] {
         tx.execute(
             &format!("UPDATE {table} SET released = 1 WHERE released >= {WAITED_OUT}"),
@@ -426,10 +443,14 @@ pub(super) fn keep_item_the_record_names(
 /// heard of the move. Nothing else will move it, so this device does, as a
 /// move here would. Not into a folder this account can only read.
 pub(super) fn bring_attachments_along(conn: &Connection) -> AppResult<()> {
+    // By what the note shows as well as by who owns it: a note that was
+    // deleted and made again by the item of its new space is no owner any
+    // more, and an image that another note has too has that one for owner.
     let notes: Vec<(String, Option<String>)> = {
         let mut stmt = conn.prepare(
             "SELECT DISTINCT n.id, n.share_scope_id FROM notes n
                JOIN assets a ON a.owning_note_id = n.id
+                             OR a.id IN (SELECT asset_id FROM asset_refs WHERE note_id = n.id)
               WHERE n.released = 0 AND a.released = 0
                 AND a.share_scope_id IS NOT n.share_scope_id
                 AND NOT EXISTS(SELECT 1 FROM collections o

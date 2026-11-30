@@ -390,7 +390,25 @@ fn item_takes_a_note_from_another_space_only_where_the_account_moved_it() {
              VALUES ('late', 'moved', 'image/png', x'00', 1, 't', 't', 'uid_late', 'share_a', 0)",
             [],
         )?;
+        // The same with nobody for owner: the note's row was deleted and
+        // made again, and only shows it.
+        c.execute(
+            "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified,
+                                etebase_uid, share_scope_id, dirty)
+             VALUES ('shown', NULL, 'image/png', x'01', 1, 't', 't', 'uid_shown', 'share_a', 0)",
+            [],
+        )?;
+        c.execute(
+            "INSERT INTO asset_refs(asset_id, note_id) VALUES ('shown', 'moved')",
+            [],
+        )?;
         bring_attachments_along(c)?;
+        let shown: (Option<String>, Option<String>) = c.query_row(
+            "SELECT share_scope_id, owning_note_id FROM assets WHERE id = 'shown'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        assert_eq!(shown, (Some("share_b".into()), Some("moved".into())));
         let late: (Option<String>, Option<String>, i64) = c.query_row(
             "SELECT share_scope_id, etebase_uid,
                     (SELECT COUNT(*) FROM tombstones WHERE etebase_uid = 'uid_late')

@@ -97,8 +97,8 @@ pub fn taken_from_column(taken_from: &[Option<String>]) -> String {
 /// to take it from.
 pub fn arrived(conn: &Connection, id: &str, scope: Option<&str>) -> AppResult<()> {
     conn.execute(
-        "UPDATE placements SET taken_from = '[]'
-          WHERE id = ?1 AND share_scope_id IS ?2 AND taken_from != '[]'",
+        "UPDATE placements SET taken_from = '[]', lost = '[]'
+          WHERE id = ?1 AND share_scope_id IS ?2 AND (taken_from != '[]' OR lost != '[]')",
         params![id, scope],
     )?;
     Ok(())
