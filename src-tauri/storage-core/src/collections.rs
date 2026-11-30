@@ -266,6 +266,34 @@ pub fn delete(conn: &Connection, id: &str) -> AppResult<()> {
     if let Some(uid) = etebase_uid {
         crate::tombstones::queue_tombstone(conn, "folder", &uid)?;
     }
+    // The row takes everything in the folder with it, and each of those has
+    // an item of its own on the server. Left there, they come back as live
+    // notes on the next device that syncs. Their attachments are left to
+    // the sweep, as before: it checks what other notes still show.
+    for (kind, table) in [("note", "notes"), ("folder", "collections")] {
+        let parent = if kind == "note" {
+            "parent_collection_id"
+        } else {
+            "id"
+        };
+        let uids: Vec<String> = {
+            let mut stmt = conn.prepare(&format!(
+                "WITH RECURSIVE inside(id) AS (
+                    SELECT ?1
+                    UNION ALL
+                    SELECT c.id FROM collections c JOIN inside i ON c.parent_collection_id = i.id
+                 )
+                 SELECT etebase_uid FROM {table}
+                  WHERE etebase_uid IS NOT NULL AND id != ?1
+                    AND {parent} IN (SELECT id FROM inside)"
+            ))?;
+            let rows = stmt.query_map(params![id], |r| r.get(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        for uid in uids {
+            crate::tombstones::queue_tombstone(conn, kind, &uid)?;
+        }
+    }
     let n = conn.execute("DELETE FROM collections WHERE id = ?1", params![id])?;
     if n == 0 {
         return Err(AppError::NotFound(format!("collection {id}")));
