@@ -265,6 +265,10 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
       _known limitation_.
     - A row that never had an item and was never moved gets no record:
       no other device has it.
+    - The device that deleted the note deletes the copy the carry made
+      with it. A member's edit to that copy that lands between that
+      device's pull and its push is deleted too — _known limitation_, as
+      for any delete that races an edit by seconds.
   - A move inside one space is written down too (`placements::moved_within`),
     though it changes no space: it is the user putting the row somewhere on
     purpose. A note filed in another vault folder on one device stays there
@@ -300,8 +304,11 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
     into the notes, as for a note moved on its own. When no space claims
     it, it was deleted or went where the member cannot see, and the changed
     notes go to the top of the member's own vault (`keep_unpushed_notes`).
-    It waits one sync for that too (`released = 2` on the folder), and the
-    notes in it are not sent meanwhile.
+    It waits one sync for that too (`released = 2` on the folder), and
+    nothing in it is sent meanwhile. When the folder arrives in the other
+    space within that sync and a changed note in it only later, the note
+    has waited out and becomes a new note at the top of the folder it was
+    shared in — _known limitation_, as for a note moved on its own.
   - **TODO**: an editor that has the note open closes when the note gets
     its new id, with no word of why, and the note has to be opened again
     from the tree. Nothing typed is lost that was saved. The sync should

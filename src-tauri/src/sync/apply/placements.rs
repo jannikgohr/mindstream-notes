@@ -147,10 +147,12 @@ pub(in crate::sync) fn take_placement(
         (true, false) => seen_before,
         (false, _) => incoming.gen,
     };
-    if loses.scope != stays.scope && !lost.contains(&loses.scope) {
+    // A delete loses nothing to a move that ends where it was made: the
+    // row that move left there is deleted too.
+    if (stays.deleted || loses.scope != stays.scope) && !lost.contains(&loses.scope) {
         lost.push(loses.scope.clone());
     }
-    lost.retain(|scope| *scope != stays.scope);
+    lost.retain(|scope| stays.deleted || *scope != stays.scope);
     let lost = mindstream_storage_core::placements::taken_from_column(&lost);
 
     if ours_stays {

@@ -1282,6 +1282,25 @@ fn a_deleted_folder_does_not_take_notes_with_unpushed_changes_with_it() {
         assert_eq!(state(c, "mine")?, (1, 1));
         assert_eq!(state(c, "gone")?, (2, 0));
         assert_eq!(state(c, "moved")?, (0, 0));
+        // What is made or renamed in it meanwhile waits with it.
+        c.execute(
+            "INSERT INTO collections(id, parent_collection_id, name, position, created,
+                                     modified, share_scope_id, dirty)
+             VALUES ('sub', 'gone', 'sub', 0, 't', 't', 'Team', 1)",
+            [],
+        )?;
+        note(c, "deep", Some("Team"), None, 1);
+        c.execute(
+            "UPDATE notes SET parent_collection_id = 'sub' WHERE id = 'deep'",
+            [],
+        )?;
+        c.execute("UPDATE collections SET dirty = 1 WHERE id = 'gone'", [])?;
+        Ok(())
+    })
+    .unwrap();
+    assert!(load_dirty_folders(&db, Some("Team")).unwrap().is_empty());
+    assert!(load_dirty_notes(&db, Some("Team")).unwrap().is_empty());
+    db.with_conn_mut(|c| {
         keep_notes_of_unclaimed_folders(c)?;
 
         let mut stmt = c.prepare(
@@ -1297,6 +1316,7 @@ fn a_deleted_folder_does_not_take_notes_with_unpushed_changes_with_it() {
         assert_eq!(
             left,
             [
+                (false, "deep (unsynced, from Team)".into(), None, None, 1),
                 (true, "edited".into(), Some("mine".into()), None, 1),
                 // With its folder, and what was changed here goes up there.
                 (
@@ -1376,6 +1396,28 @@ fn row_deleted_for_good_stays_deleted_when_a_folder_carried_it_off() {
             };
             take_placement(c, &deleted, &format!("uid_record_{id}"), "etag")?;
         }
+        // A carry that ends in the space the row was deleted in loses too.
+        note(c, "back", None, Some("uid_back"), 0);
+        c.execute(
+            "UPDATE notes SET modified = '2020-01-01T00:00:00+00:00' WHERE id = 'back'",
+            [],
+        )?;
+        for (deleted, gen) in [(false, 1), (true, 0)] {
+            let record = Placement {
+                id: "back".into(),
+                scope: None,
+                moved_at: if deleted { DELETED_AT } else { 0 },
+                carried_at: 0,
+                depth: gen,
+                gen,
+                nonce: "n".into(),
+                deleted,
+                taken_from: Vec::new(),
+                lost: Vec::new(),
+            };
+            take_placement(c, &record, "uid_record_back", "etag")?;
+        }
+        mindstream_storage_core::placements::arrived(c, "back", None)?;
         drop_rows_deleted_elsewhere(c)?;
 
         let left: Vec<String> = c

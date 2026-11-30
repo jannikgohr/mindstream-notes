@@ -250,6 +250,7 @@ fn sweep(conn: &mut Connection, days: u32) -> AppResult<u32> {
 
     // Tombstone-then-delete pass mirrors empty().
     for id in &note_ids {
+        mindstream_storage_core::placements::deleted(&tx, "notes", id)?;
         let note_uid: Option<String> = tx
             .query_row(
                 "SELECT etebase_uid FROM notes WHERE id = ?1",
@@ -271,6 +272,7 @@ fn sweep(conn: &mut Connection, days: u32) -> AppResult<u32> {
         }
     }
     for id in &folder_ids {
+        mindstream_storage_core::placements::deleted(&tx, "collections", id)?;
         let folder_uid: Option<String> = tx
             .query_row(
                 "SELECT etebase_uid FROM collections WHERE id = ?1",

@@ -69,17 +69,33 @@ pub(super) fn load_tags_for_note(conn: &Connection, note_id: &str) -> AppResult<
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
+/// Whether a folder from `{parent}` up waits to learn what became of it,
+/// see `claim::keep_notes_of_unclaimed_folders`. Nothing in it is sent
+/// meanwhile.
+fn in_waiting_folder(parent: &str) -> String {
+    format!(
+        "EXISTS(WITH RECURSIVE up(id) AS (
+                    SELECT {parent}
+                    UNION
+                    SELECT c.parent_collection_id FROM collections c JOIN up ON c.id = up.id
+                )
+                SELECT 1 FROM up JOIN collections w ON w.id = up.id WHERE w.released = 2)"
+    )
+}
+
 pub(super) fn load_dirty_folders(db: &Db, scope: Option<&str>) -> AppResult<Vec<DirtyFolder>> {
     db.with_conn(|c| {
         // The 'trash' built-in is local-only; never push it. The scope
         // predicate routes each row to its home collection: a NULL `scope`
         // matches only unscoped (vault) rows, a scope id matches only that
         // scope's rows.
-        let mut stmt = c.prepare(
+        let mut stmt = c.prepare(&format!(
             "SELECT id, parent_collection_id, name, position, created, modified, etebase_uid
              FROM collections WHERE dirty = 1 AND id <> 'trash' AND released < 3
+               AND NOT {}
                AND ((?1 IS NULL AND share_scope_id IS NULL) OR share_scope_id = ?1)",
-        )?;
+            in_waiting_folder("collections.id")
+        ))?;
         let rows = stmt.query_map(params![scope], |r| {
             Ok(DirtyFolder {
                 id: r.get(0)?,
@@ -97,15 +113,15 @@ pub(super) fn load_dirty_folders(db: &Db, scope: Option<&str>) -> AppResult<Vec<
 
 pub(super) fn load_dirty_notes(db: &Db, scope: Option<&str>) -> AppResult<Vec<DirtyNote>> {
     let rows: Vec<DirtyNote> = db.with_conn(|c| {
-        let mut stmt = c.prepare(
+        let mut stmt = c.prepare(&format!(
             "SELECT id, parent_collection_id, title, position, created, modified,
                     trashed_at, yrs_state, etebase_uid, body, favourite, note_kind,
                     tags_state, payload_schema
              FROM notes WHERE dirty = 1 AND released < 2
-               AND NOT EXISTS(SELECT 1 FROM collections p
-                               WHERE p.id = notes.parent_collection_id AND p.released = 2)
+               AND NOT {}
                AND ((?1 IS NULL AND share_scope_id IS NULL) OR share_scope_id = ?1)",
-        )?;
+            in_waiting_folder("notes.parent_collection_id")
+        ))?;
         let rows = stmt.query_map(params![scope], |r| {
             Ok(DirtyNote {
                 id: r.get(0)?,
@@ -176,7 +192,7 @@ pub(super) struct DirtyAsset {
 
 pub(super) fn load_dirty_assets(db: &Db, scope: Option<&str>) -> AppResult<Vec<DirtyAsset>> {
     db.with_conn(|c| {
-        let mut stmt = c.prepare(
+        let mut stmt = c.prepare(&format!(
             // owning_note_id IS NOT NULL filters out assets orphaned by a
             // note delete that hasn't been swept yet. AssetPayload requires a
             // live anchor, and an orphan is about to be freed anyway — the
@@ -187,11 +203,12 @@ pub(super) fn load_dirty_assets(db: &Db, scope: Option<&str>) -> AppResult<Vec<D
                AND owning_note_id IS NOT NULL
                AND NOT EXISTS(SELECT 1 FROM notes n
                                WHERE n.id = assets.owning_note_id AND n.released >= 3)
-               AND NOT EXISTS(SELECT 1 FROM notes n
-                                JOIN collections p ON p.id = n.parent_collection_id
-                               WHERE n.id = assets.owning_note_id AND p.released = 2)
+               AND NOT {}
                AND ((?1 IS NULL AND share_scope_id IS NULL) OR share_scope_id = ?1)",
-        )?;
+            in_waiting_folder(
+                "(SELECT n.parent_collection_id FROM notes n WHERE n.id = assets.owning_note_id)"
+            )
+        ))?;
         let rows = stmt.query_map(params![scope], |r| {
             Ok(DirtyAsset {
                 id: r.get(0)?,

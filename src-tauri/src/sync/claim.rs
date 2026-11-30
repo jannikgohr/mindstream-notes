@@ -1129,7 +1129,7 @@ fn keep_unpushed_notes_under(
 /// same reason, see [`recover_unclaimed_notes`]. The notes in it are not
 /// sent meanwhile.
 pub(super) fn keep_notes_of_unclaimed_folders(conn: &mut Connection) -> AppResult<()> {
-    const UNCLAIMED: &str = "etebase_uid IS NULL AND dirty = 0
+    const UNCLAIMED: &str = "etebase_uid IS NULL
         AND EXISTS(SELECT 1 FROM collections o
                     WHERE o.share_scope_id = collections.share_scope_id
                       AND o.share_id IS NOT NULL AND COALESCE(o.shared_by_me, 0) = 0)";
@@ -1142,7 +1142,10 @@ pub(super) fn keep_notes_of_unclaimed_folders(conn: &mut Connection) -> AppResul
         rows.collect::<rusqlite::Result<_>>()?
     };
     tx.execute(
-        &format!("UPDATE collections SET released = 2 WHERE released = 1 AND {UNCLAIMED}"),
+        &format!(
+            "UPDATE collections SET released = 2
+              WHERE released = 1 AND dirty = 0 AND {UNCLAIMED}"
+        ),
         [],
     )?;
     for (id, scope) in &waited {
