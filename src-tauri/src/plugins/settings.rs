@@ -7,7 +7,12 @@ use std::collections::BTreeMap;
 use chrono::Utc;
 use rusqlite::{params, Connection};
 
-use crate::error::AppResult;
+use base64::{engine::general_purpose::STANDARD, Engine};
+use chacha20poly1305::aead::{Aead, AeadCore, KeyInit, OsRng, Payload};
+use chacha20poly1305::{XChaCha20Poly1305, XNonce};
+use zeroize::Zeroizing;
+
+use crate::error::{AppError, AppResult};
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -19,7 +24,7 @@ struct DeviceSettings {
 
 fn parse_device(raw: &[u8]) -> AppResult<DeviceSettings> {
     serde_json::from_slice(raw)
-        .map_err(|e| crate::error::AppError::InvalidArg(format!("device plugin settings: {e}")))
+        .map_err(|e| AppError::InvalidArg(format!("device plugin settings: {e}")))
 }
 
 fn read_device(root: &std::path::Path) -> AppResult<DeviceSettings> {
@@ -37,8 +42,8 @@ fn read_device(root: &std::path::Path) -> AppResult<DeviceSettings> {
 }
 
 fn save_device(root: &std::path::Path, document: &DeviceSettings) -> AppResult<()> {
-    let bytes = serde_json::to_vec_pretty(document)
-        .map_err(|e| crate::error::AppError::InvalidArg(e.to_string()))?;
+    let bytes =
+        serde_json::to_vec_pretty(document).map_err(|e| AppError::InvalidArg(e.to_string()))?;
     crate::root_documents::write(&root.join("plugin-settings.json"), &bytes, |raw| {
         parse_device(raw).map(|_| ())
     })
@@ -142,47 +147,219 @@ pub fn with_defaults(
     values
 }
 
-/// Secret values, by plugin and key. Kept apart from `plugin-settings.json`
-/// so no backup reads them, and written without the previous copy root
-/// documents keep, so Clear leaves nothing behind.
+/// Secret values, by plugin and key, each sealed under a key the system
+/// keystore holds, so a copy of the file alone reveals nothing. Kept apart
+/// from `plugin-settings.json` so no backup reads them, and written without
+/// the previous copy root documents keep, so Clear leaves nothing behind.
+/// Which keys are set stays readable without the keystore.
 type Secrets = BTreeMap<String, BTreeMap<String, String>>;
 
 const SECRETS_FILE: &str = "plugin-secrets.json";
+const SECRETS_KEY_ACCOUNT: &str = "plugin-secrets-key";
+const NONCE_BYTES: usize = 24;
+
+/// The keystore entry holding the key secret values are sealed under, or
+/// `None` when this system has no keystore.
+pub fn secrets_key(app: &tauri::AppHandle) -> Option<keyring_core::Entry> {
+    use tauri::Manager;
+    let service = app
+        .try_state::<crate::environment::Environment>()
+        .map(|environment| environment.credential_service.clone())
+        .unwrap_or_else(|| "mindstream-notes".into());
+    keyring_core::Entry::new(&service, SECRETS_KEY_ACCOUNT).ok()
+}
+
+fn keystore_unavailable() -> AppError {
+    AppError::InvalidArg(
+        "the system keystore is not available, so secret settings cannot be saved or read. \
+         On Linux this needs a Secret Service provider such as GNOME Keyring or KeePassXC."
+            .into(),
+    )
+}
+
+fn unreadable(key: &str) -> AppError {
+    AppError::InvalidArg(format!(
+        "the saved '{key}' cannot be read on this device. Enter it again in the plugin's settings."
+    ))
+}
+
+/// `None` when the keystore holds no key and `create` is false.
+fn sealing_key(entry: &keyring_core::Entry, create: bool) -> AppResult<Option<XChaCha20Poly1305>> {
+    let key: Zeroizing<[u8; 32]> = match entry.get_password() {
+        Ok(stored) => {
+            let stored = Zeroizing::new(stored);
+            let bytes = Zeroizing::new(
+                STANDARD
+                    .decode(stored.as_bytes())
+                    .map_err(|_| keystore_unavailable())?,
+            );
+            Zeroizing::new(
+                bytes
+                    .as_slice()
+                    .try_into()
+                    .map_err(|_| keystore_unavailable())?,
+            )
+        }
+        Err(keyring_core::Error::NoEntry) if !create => return Ok(None),
+        Err(keyring_core::Error::NoEntry) => {
+            let key = Zeroizing::new(<[u8; 32]>::from(XChaCha20Poly1305::generate_key(
+                &mut OsRng,
+            )));
+            let encoded = Zeroizing::new(STANDARD.encode(key.as_slice()));
+            entry
+                .set_password(&encoded)
+                .map_err(|_| keystore_unavailable())?;
+            key
+        }
+        Err(_) => return Err(keystore_unavailable()),
+    };
+    Ok(Some(XChaCha20Poly1305::new(key.as_slice().into())))
+}
+
+/// Binds a sealed value to its plugin and key, so one moved elsewhere in the
+/// file does not open.
+fn aad(plugin_id: &str, key: &str) -> Vec<u8> {
+    format!("mindstream-plugin-secret-v1\0{plugin_id}\0{key}").into_bytes()
+}
+
+fn seal(cipher: &XChaCha20Poly1305, plugin_id: &str, key: &str, value: &str) -> AppResult<String> {
+    let nonce = XChaCha20Poly1305::generate_nonce(&mut OsRng);
+    let sealed = cipher
+        .encrypt(
+            &nonce,
+            Payload {
+                msg: value.as_bytes(),
+                aad: &aad(plugin_id, key),
+            },
+        )
+        .map_err(|_| keystore_unavailable())?;
+    let mut out = nonce.to_vec();
+    out.extend_from_slice(&sealed);
+    Ok(STANDARD.encode(out))
+}
+
+fn open(cipher: &XChaCha20Poly1305, plugin_id: &str, key: &str, sealed: &str) -> Option<String> {
+    let sealed = STANDARD.decode(sealed).ok()?;
+    if sealed.len() <= NONCE_BYTES {
+        return None;
+    }
+    let (nonce, body) = sealed.split_at(NONCE_BYTES);
+    let plain = cipher
+        .decrypt(
+            XNonce::from_slice(nonce),
+            Payload {
+                msg: body,
+                aad: &aad(plugin_id, key),
+            },
+        )
+        .ok()?;
+    String::from_utf8(plain).ok()
+}
 
 fn read_secrets(root: &std::path::Path) -> AppResult<Secrets> {
     match std::fs::read(root.join(SECRETS_FILE)) {
-        Ok(raw) => serde_json::from_slice(&raw).map_err(|_| {
-            // Never echo the file: it holds the values.
-            crate::error::AppError::InvalidArg("plugin secrets file is unreadable".into())
-        }),
+        Ok(raw) => serde_json::from_slice(&raw)
+            .map_err(|_| AppError::InvalidArg("plugin secrets file is unreadable".into())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Secrets::default()),
         Err(e) => Err(e.into()),
     }
 }
 
-fn save_secrets(root: &std::path::Path, secrets: &Secrets) -> AppResult<()> {
-    let bytes = serde_json::to_vec(secrets)
-        .map_err(|e| crate::error::AppError::InvalidArg(e.to_string()))?;
-    crate::atomic_file::write(&root.join(SECRETS_FILE), &bytes)?;
+/// With nothing left to seal, the file and the keystore key both go.
+fn save_secrets(
+    root: &std::path::Path,
+    entry: Option<&keyring_core::Entry>,
+    secrets: &Secrets,
+) -> AppResult<()> {
+    let path = root.join(SECRETS_FILE);
+    if secrets.is_empty() {
+        match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
+        if let Some(entry) = entry {
+            let _ = entry.delete_credential();
+        }
+        return Ok(());
+    }
+    let bytes = serde_json::to_vec(secrets).map_err(|e| AppError::InvalidArg(e.to_string()))?;
+    crate::atomic_file::write_private(&path, &bytes)?;
     Ok(())
 }
 
 /// The stored value of a secret setting. Only the host's own request code
 /// reads it; plugins and the settings UI see `true` when one is set.
-pub fn secret(root: &std::path::Path, plugin_id: &str, key: &str) -> AppResult<Option<String>> {
+pub fn secret(
+    root: &std::path::Path,
+    entry: Option<&keyring_core::Entry>,
+    plugin_id: &str,
+    key: &str,
+) -> AppResult<Option<String>> {
     let _lock = crate::storage_locks::RootLock::acquire(root)?;
-    Ok(read_secrets(root)?
-        .get(plugin_id)
-        .and_then(|values| values.get(key))
-        .cloned())
+    let secrets = read_secrets(root)?;
+    let Some(sealed) = secrets.get(plugin_id).and_then(|values| values.get(key)) else {
+        return Ok(None);
+    };
+    let entry = entry.ok_or_else(keystore_unavailable)?;
+    let cipher = sealing_key(entry, false)?.ok_or_else(|| unreadable(key))?;
+    open(&cipher, plugin_id, key, sealed)
+        .map(Some)
+        .ok_or_else(|| unreadable(key))
+}
+
+/// Saves or, with `None` or empty text, clears a secret setting. Clearing
+/// works without a keystore.
+pub fn set_secret(
+    root: &std::path::Path,
+    entry: Option<&keyring_core::Entry>,
+    plugin: &super::discovery::DiscoveredPlugin,
+    key: &str,
+    value: Option<&serde_json::Value>,
+) -> AppResult<()> {
+    if !plugin.manifest.secret_settings().any(|id| id == key) {
+        return Err(AppError::InvalidArg(format!(
+            "'{key}' is not a secret setting"
+        )));
+    }
+    let value = match value {
+        Some(serde_json::Value::String(v)) if !v.is_empty() => Some(v.as_str()),
+        None | Some(serde_json::Value::String(_)) => None,
+        Some(_) => return Err(AppError::InvalidArg("a secret setting takes text".into())),
+    };
+    let _lock = crate::storage_locks::RootLock::acquire(root)?;
+    let mut secrets = read_secrets(root)?;
+    match value {
+        Some(v) => {
+            let entry = entry.ok_or_else(keystore_unavailable)?;
+            let cipher = sealing_key(entry, true)?.ok_or_else(keystore_unavailable)?;
+            let sealed = seal(&cipher, &plugin.id, key, v)?;
+            secrets
+                .entry(plugin.id.clone())
+                .or_default()
+                .insert(key.into(), sealed);
+        }
+        None => {
+            if let Some(values) = secrets.get_mut(&plugin.id) {
+                values.remove(key);
+                if values.is_empty() {
+                    secrets.remove(&plugin.id);
+                }
+            }
+        }
+    }
+    save_secrets(root, entry, &secrets)
 }
 
 /// Removing a plugin deletes its secrets: it no longer has a UI to clear them.
-pub fn forget_secrets(root: &std::path::Path, plugin_id: &str) -> AppResult<()> {
+pub fn forget_secrets(
+    root: &std::path::Path,
+    entry: Option<&keyring_core::Entry>,
+    plugin_id: &str,
+) -> AppResult<()> {
     let _lock = crate::storage_locks::RootLock::acquire(root)?;
     let mut secrets = read_secrets(root)?;
     if secrets.remove(plugin_id).is_some() {
-        save_secrets(root, &secrets)?;
+        save_secrets(root, entry, &secrets)?;
     }
     Ok(())
 }
@@ -251,34 +428,9 @@ pub fn set_scoped(
     value: Option<&serde_json::Value>,
 ) -> AppResult<()> {
     if plugin.manifest.secret_settings().any(|id| id == key) {
-        let value = match value {
-            Some(serde_json::Value::String(v)) if !v.is_empty() => Some(v.clone()),
-            None | Some(serde_json::Value::String(_)) => None,
-            Some(_) => {
-                return Err(crate::error::AppError::InvalidArg(
-                    "a secret setting takes text".into(),
-                ))
-            }
-        };
-        let _lock = crate::storage_locks::RootLock::acquire(root)?;
-        let mut secrets = read_secrets(root)?;
-        match value {
-            Some(v) => {
-                secrets
-                    .entry(plugin.id.clone())
-                    .or_default()
-                    .insert(key.into(), v);
-            }
-            None => {
-                if let Some(values) = secrets.get_mut(&plugin.id) {
-                    values.remove(key);
-                    if values.is_empty() {
-                        secrets.remove(&plugin.id);
-                    }
-                }
-            }
-        }
-        return save_secrets(root, &secrets);
+        return Err(AppError::InvalidArg(format!(
+            "'{key}' is a secret setting, saved with set_secret"
+        )));
     }
     if !device_keys(plugin).contains(key) {
         return match value {
@@ -344,7 +496,7 @@ pub fn set(
     value: &serde_json::Value,
 ) -> AppResult<()> {
     let encoded = serde_json::to_string(value)
-        .map_err(|e| crate::error::AppError::InvalidArg(format!("plugin setting value: {e}")))?;
+        .map_err(|e| AppError::InvalidArg(format!("plugin setting value: {e}")))?;
     conn.execute(
         "INSERT INTO plugin_settings(plugin_id, key, value, updated_at)
          VALUES (?1, ?2, ?3, ?4)
@@ -377,8 +529,22 @@ mod tests {
     use super::*;
     use crate::db::open_memory_for_tests;
 
+    fn mock_keystore() -> keyring_core::Entry {
+        keyring_core::Entry::new_with_credential(std::sync::Arc::new(keyring_core::mock::Cred {
+            specifiers: ("disposable-service".into(), SECRETS_KEY_ACCOUNT.into()),
+            inner: std::sync::Mutex::new(std::cell::RefCell::new(Default::default())),
+        }))
+    }
+
+    fn root_holds(root: &std::path::Path, text: &str) -> bool {
+        std::fs::read_dir(root)
+            .unwrap()
+            .map(|e| std::fs::read(e.unwrap().path()).unwrap_or_default())
+            .any(|bytes| String::from_utf8_lossy(&bytes).contains(text))
+    }
+
     #[test]
-    fn secrets_reach_neither_plugins_nor_backups_and_clear_completely() {
+    fn secrets_are_sealed_and_reach_neither_plugins_nor_backups() {
         let plugin = super::super::discovery::discover_builtins()
             .into_iter()
             .find(|p| p.id == "com.mindstream.handwriting")
@@ -386,15 +552,13 @@ mod tests {
         let root = std::env::temp_dir().join(format!("ms-secrets-{}", uuid::Uuid::new_v4()));
         let vault = root.join("vault");
         std::fs::create_dir_all(&vault).unwrap();
+        let keystore = mock_keystore();
+        let key = Some(&keystore);
         let db = open_memory_for_tests();
         db.with_conn(|c| {
-            set_scoped(
-                &root,
-                c,
-                &plugin,
-                "api-key",
-                Some(&serde_json::json!("sk-secret")),
-            )?;
+            let secret_value = serde_json::json!("sk-secret");
+            assert!(set_scoped(&root, c, &plugin, "api-key", Some(&secret_value)).is_err());
+            set_secret(&root, key, &plugin, "api-key", Some(&secret_value))?;
             set_scoped(
                 &root,
                 c,
@@ -406,9 +570,28 @@ mod tests {
             assert_eq!(values["api-key"], serde_json::json!(true));
             assert_eq!(values["endpoint"], serde_json::json!("http://h/v1"));
             assert_eq!(
-                secret(&root, &plugin.id, "api-key")?.as_deref(),
+                secret(&root, key, &plugin.id, "api-key")?.as_deref(),
                 Some("sk-secret")
             );
+            assert!(
+                !root_holds(&root, "sk-secret"),
+                "the file holds only sealed values"
+            );
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = std::fs::metadata(root.join(SECRETS_FILE))?
+                    .permissions()
+                    .mode();
+                assert_eq!(mode & 0o777, 0o600);
+            }
+
+            // A sealed value moved to another plugin does not open.
+            let mut secrets = read_secrets(&root)?;
+            let moved = secrets[&plugin.id].clone();
+            secrets.insert("com.example.other".into(), moved);
+            save_secrets(&root, key, &secrets)?;
+            assert!(secret(&root, key, "com.example.other", "api-key").is_err());
 
             let backup = serde_json::to_string(&backup_values(&root)?).unwrap();
             assert!(backup.contains("http://h/v1") && !backup.contains("sk-secret"));
@@ -418,27 +601,49 @@ mod tests {
                 plugin.id.clone(),
                 PluginSettings::from([("api-key".to_string(), serde_json::json!("sk-old"))]),
             );
-            set_scoped(&root, c, &plugin, "api-key", None)?;
+            forget_secrets(&root, key, "com.example.other")?;
+            set_secret(&root, key, &plugin, "api-key", None)?;
             restore_backup_values(&root, &restored)?;
             assert!(!effective(&root, &vault, c, &plugin)?.contains_key("api-key"));
-            assert_eq!(secret(&root, &plugin.id, "api-key")?, None);
-
-            set_scoped(
-                &root,
-                c,
-                &plugin,
-                "api-key",
-                Some(&serde_json::json!("sk-new")),
-            )?;
-            forget_secrets(&root, &plugin.id)?;
-            assert_eq!(secret(&root, &plugin.id, "api-key")?, None);
-            let left = std::fs::read_dir(&root)?
-                .map(|e| std::fs::read(e.unwrap().path()).unwrap_or_default())
-                .any(|bytes| String::from_utf8_lossy(&bytes).contains("sk-new"));
-            assert!(!left, "a cleared secret leaves no copy behind");
+            assert_eq!(secret(&root, key, &plugin.id, "api-key")?, None);
             Ok(())
         })
         .unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn secrets_need_the_keystore_to_save_or_read_but_not_to_clear() {
+        let plugin = super::super::discovery::discover_builtins()
+            .into_iter()
+            .find(|p| p.id == "com.mindstream.handwriting")
+            .unwrap();
+        let root = std::env::temp_dir().join(format!("ms-secrets-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let keystore = mock_keystore();
+        let value = serde_json::json!("sk-new");
+
+        assert!(set_secret(&root, None, &plugin, "api-key", Some(&value)).is_err());
+        set_secret(&root, Some(&keystore), &plugin, "api-key", Some(&value)).unwrap();
+        assert!(secret(&root, None, &plugin.id, "api-key").is_err());
+
+        // A keystore that lost its key reads as unreadable, not as unset.
+        let key = keystore.get_password().unwrap();
+        keystore.delete_credential().unwrap();
+        let err = secret(&root, Some(&keystore), &plugin.id, "api-key").unwrap_err();
+        assert!(err.to_string().contains("Enter it again"));
+        keystore.set_password(&key).unwrap();
+
+        set_secret(&root, None, &plugin, "api-key", None).unwrap();
+        assert_eq!(secret(&root, None, &plugin.id, "api-key").unwrap(), None);
+
+        set_secret(&root, Some(&keystore), &plugin, "api-key", Some(&value)).unwrap();
+        forget_secrets(&root, Some(&keystore), &plugin.id).unwrap();
+        assert!(!root.join(SECRETS_FILE).exists());
+        assert!(matches!(
+            keystore.get_password(),
+            Err(keyring_core::Error::NoEntry)
+        ));
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -513,8 +513,9 @@ dropped. It fails with `stale`, `not-active-recognizer` or `read-only`.
 
 `type: "secret"` is a device setting (`scope: "D"`) for keys and tokens. The
 settings UI masks it, it is left out of backups, and removing the plugin
-deletes it. Your exports see `true` when it is set, never the value; use it
-through a request header's `fromSetting`.
+deletes it. The app encrypts it under a key in the system keystore; the browser
+keeps it in the site's storage. Your exports see `true` when it is set, never
+the value; use it through a request header's `fromSetting`.
 
 ## Source editor language modes
 

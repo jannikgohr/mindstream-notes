@@ -1395,7 +1395,11 @@ pub fn plugins_remove(app: AppHandle, db: State<'_, Db>, id: String) -> CommandR
     }
 
     packages::uninstall(&crate::paths::app_data_root(&app)?, &id)?;
-    settings::forget_secrets(&crate::paths::app_data_root(&app)?, &id)?;
+    settings::forget_secrets(
+        &crate::paths::app_data_root(&app)?,
+        settings::secrets_key(&app).as_ref(),
+        &id,
+    )?;
     // Configuration and approvals remain in their vault. A future install has
     // a new generation and cannot inherit these approvals.
     db.with_conn(|c| disable_crashed(c, &id, "package removed from this device"))?;
@@ -1611,7 +1615,12 @@ pub fn plugins_settings_set(
         require(c, &id)?;
         let plugin = discovery::find(&discovery::third_party_plugins_dir(&app)?, &id)
             .ok_or_else(|| AppError::NotFound(format!("plugin {id}")))?;
-        settings::set_scoped(&crate::paths::app_data_root(&app)?, c, &plugin, &key, Some(&value))
+        let root = crate::paths::app_data_root(&app)?;
+        if plugin.manifest.secret_settings().any(|id| id == key) {
+            settings::set_secret(&root, settings::secrets_key(&app).as_ref(), &plugin, &key, Some(&value))
+        } else {
+            settings::set_scoped(&root, c, &plugin, &key, Some(&value))
+        }
     })?;
     settings::notify(&app);
     Ok(())
@@ -1623,7 +1632,12 @@ pub fn plugins_settings_remove(app: AppHandle, db: State<'_, Db>, id: String, ke
     let _save = app.state::<crate::vault_jobs::Saves>().enter()?;
     let plugin = discovery::find(&discovery::third_party_plugins_dir(&app)?, &id)
         .ok_or_else(|| AppError::NotFound(format!("plugin {id}")))?;
-    db.with_conn(|c| settings::set_scoped(&crate::paths::app_data_root(&app)?, c, &plugin, &key, None))?;
+    let root = crate::paths::app_data_root(&app)?;
+    if plugin.manifest.secret_settings().any(|id| id == key) {
+        settings::set_secret(&root, settings::secrets_key(&app).as_ref(), &plugin, &key, None)?;
+    } else {
+        db.with_conn(|c| settings::set_scoped(&root, c, &plugin, &key, None))?;
+    }
     settings::notify(&app);
     Ok(())
 }

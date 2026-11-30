@@ -274,6 +274,7 @@ fn setting_headers(
     request: &request::Request,
 ) -> AppResult<Vec<(String, String)>> {
     let root = crate::paths::app_data_root(app)?;
+    let mut keystore = None;
     fill_headers(request, |key| {
         if !plugin.manifest.setting_decls.iter().any(|s| s.id == key) {
             return Err(AppError::InvalidArg(format!(
@@ -281,7 +282,8 @@ fn setting_headers(
             )));
         }
         if plugin.manifest.secret_settings().any(|id| id == key) {
-            settings::secret(&root, &plugin.id, key)
+            let entry = keystore.get_or_insert_with(|| settings::secrets_key(app));
+            settings::secret(&root, entry.as_ref(), &plugin.id, key)
         } else {
             Ok(values.get(key).and_then(Value::as_str).map(str::to_owned))
         }

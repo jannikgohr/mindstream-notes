@@ -297,9 +297,16 @@ A new plugin setting type, available to every plugin:
   inserts it through `fromSetting` in a job request or through a text
   checker's `apiKeySetting`. LanguageTool's `api-key`, already device-scoped,
   switches to it without a migration.
-- Values never appear in job rows, errors, logs or diagnostics. In the
-  browser they sit in the origin's storage, where any script on that origin
-  can read them.
+- Values never appear in job rows, errors, logs or diagnostics.
+- The app keeps them in `plugin-secrets.json` at the app data root, each
+  value sealed with XChaCha20-Poly1305 under one random key in the system
+  keystore and bound to its plugin and setting. The file says which settings
+  are set without the keystore, so masking and Clear work without it; saving
+  and sending need it, and fail with a clear error where there is none. The
+  last Clear removes the file and the keystore key.
+- In the browser they sit in the origin's storage, where any script on that
+  origin can read them. A page has no system keystore, and a WebCrypto key
+  would not stop a script on the same origin.
 
 ### Ink pages and recognized text
 
@@ -377,9 +384,9 @@ Ways to see and undo the state:
 - Pruning `ink:handwriting` when the editor deletes a page or clears its
   strokes. The host prunes on each write it makes, and search reads only
   visible pages.
-- LanguageTool's `api-key` switching to a `secret`. Secret values live in
-  `plugin-secrets.json` at the app data root, apart from
-  `plugin-settings.json`, so that switch needs a one-time move.
+- LanguageTool's `api-key` switching to a `secret`. Secret values are sealed
+  in `plugin-secrets.json`, apart from `plugin-settings.json`, so that switch
+  needs a one-time move.
 
 A host write bumps the note's `modified` time like any synced edit, because
 sync clears `dirty` only when `modified` did not change during a push. Turning
