@@ -22,26 +22,34 @@
 //! it is in has to let it go.
 //!
 //! A folder that moves takes everything in it along, and each of those
-//! rows gets a record too. So one rule covers a note that one device moved
-//! on its own while another moved the folder it was in: the later of the
-//! two moves of that note wins, like any other.
+//! rows gets a record too, of having been carried. A move of the row
+//! itself wins over being carried, whichever came later: someone put that
+//! note somewhere on purpose. Only a folder moved by a device that knew of
+//! that move takes the note along again.
 
 use crate::error::AppResult;
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
 
 /// One row's record. Two for the same row are ordered by `moved_at`, then
-/// `nonce`: the later move wins.
+/// `carried_at`, then `nonce`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Placement {
     pub id: String,
     /// `None` is the vault.
     pub scope: Option<String>,
-    /// Device time of the move, in milliseconds, and never less than a
-    /// millisecond after the record the device knew when it moved. So a
-    /// move made knowing of another is the later one whatever its clock
-    /// says, and clocks only decide between moves made while apart.
+    /// When the row itself was last moved, as far as the device that wrote
+    /// this knew: its own time in milliseconds for a move it made, and
+    /// never less than a millisecond after the record it had. So a move
+    /// made knowing of another is the later one whatever its clock says,
+    /// and clocks only decide between moves made while apart. Zero when the
+    /// row was only ever carried.
     pub moved_at: i64,
+    /// When a folder last carried the row along since then, kept ahead of
+    /// the record the device had in the same way. Zero for a move of the
+    /// row itself, which is how that wins over a carry made without
+    /// knowing of it.
+    pub carried_at: i64,
     pub nonce: String,
     /// The spaces an item of `scope` may take the row from on this device.
     /// Not part of the record that syncs.
@@ -53,8 +61,8 @@ impl Placement {
         self.order() > other.order()
     }
 
-    fn order(&self) -> (i64, &str) {
-        (self.moved_at, &self.nonce)
+    fn order(&self) -> (i64, i64, &str) {
+        (self.moved_at, self.carried_at, &self.nonce)
     }
 }
 
@@ -82,6 +90,7 @@ pub fn moved(conn: &Connection, id: &str, scope: Option<&str>) -> AppResult<()> 
          ON CONFLICT(id) DO UPDATE SET
             share_scope_id = excluded.share_scope_id,
             moved_at = MAX(excluded.moved_at, moved_at + 1),
+            carried_at = 0,
             nonce = excluded.nonce,
             taken_from = '[]',
             dirty = 1",
@@ -96,7 +105,7 @@ pub fn moved(conn: &Connection, id: &str, scope: Option<&str>) -> AppResult<()> 
 }
 
 /// The rows under the folder `root` went into `scope` with it, and that
-/// is written down for each.
+/// is written down for each, as a carry.
 pub fn moved_along(conn: &Connection, root: &str, scope: Option<&str>) -> AppResult<()> {
     conn.execute(
         "WITH RECURSIVE subtree(id) AS (
@@ -104,15 +113,15 @@ pub fn moved_along(conn: &Connection, root: &str, scope: Option<&str>) -> AppRes
             UNION ALL
             SELECT c.id FROM collections c JOIN subtree s ON c.parent_collection_id = s.id
         )
-        INSERT INTO placements (id, share_scope_id, moved_at, nonce, dirty)
-        SELECT id, ?2, ?3, ?4, 1 FROM (
+        INSERT INTO placements (id, share_scope_id, moved_at, carried_at, nonce, dirty)
+        SELECT id, ?2, 0, ?3, ?4, 1 FROM (
             SELECT id FROM subtree WHERE id != ?1
             UNION ALL
             SELECT id FROM notes WHERE parent_collection_id IN (SELECT id FROM subtree)
         ) WHERE true
         ON CONFLICT(id) DO UPDATE SET
             share_scope_id = excluded.share_scope_id,
-            moved_at = MAX(excluded.moved_at, moved_at + 1),
+            carried_at = MAX(excluded.carried_at, carried_at + 1),
             nonce = excluded.nonce,
             taken_from = '[]',
             dirty = 1",
@@ -130,7 +139,7 @@ pub fn moved_along(conn: &Connection, root: &str, scope: Option<&str>) -> AppRes
 pub fn of(conn: &Connection, id: &str) -> AppResult<Option<Placement>> {
     Ok(conn
         .query_row(
-            "SELECT id, share_scope_id, moved_at, nonce, taken_from
+            "SELECT id, share_scope_id, moved_at, carried_at, nonce, taken_from
                FROM placements WHERE id = ?1",
             params![id],
             read,
@@ -138,15 +147,16 @@ pub fn of(conn: &Connection, id: &str) -> AppResult<Option<Placement>> {
         .optional()?)
 }
 
-/// A record from a row of `id, share_scope_id, moved_at, nonce,
+/// A record from a row of `id, share_scope_id, moved_at, carried_at, nonce,
 /// taken_from`.
 pub fn read(r: &rusqlite::Row<'_>) -> rusqlite::Result<Placement> {
-    let taken_from: String = r.get(4)?;
+    let taken_from: String = r.get(5)?;
     Ok(Placement {
         id: r.get(0)?,
         scope: r.get(1)?,
         moved_at: r.get(2)?,
-        nonce: r.get(3)?,
+        carried_at: r.get(3)?,
+        nonce: r.get(4)?,
         taken_from: serde_json::from_str(&taken_from).unwrap_or_default(),
     })
 }

@@ -146,7 +146,8 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
   is decided by the account's own record of it: every move between spaces a
   device makes is written to `placements` and synced as an `ms-md-placement`
   item of the vault, which nobody else can write. Records for one row are
-  ordered by device time, then a nonce. A move is stamped no earlier than a
+  ordered by the time of the row's own last move, then the time a folder
+  last carried it since, then a nonce. A move is stamped no earlier than a
   millisecond after the record the device knew when it made it, so a move
   made knowing of another wins whatever the clocks say and device time
   decides only between moves made while apart. An item of the space the latest
@@ -165,13 +166,15 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
   - An item never moves a row on its own word. Whoever can write to a shared
     folder can put an item there under any id, and a placement item found in
     a shared folder is ignored.
-  - A folder's move is a move of every row in it, and each gets a record
-    (`placements::moved_along`). So a note one device moved on its own while
-    another moved the folder it was in goes by the same rule: the later of
-    the two wins, whichever kind it was. It also keeps any record from
-    naming a space the account has since taken the row out of. Sharing a
-    folder is such a move, so a large folder writes as many records as it
-    has rows.
+  - A folder's move carries every row in it, and each gets a record of
+    that (`placements::moved_along`, `carried_at`). A move of the row itself
+    wins over a carry, whichever came later: a note one device moved out of
+    a folder stays where it was put when another device moves that folder
+    without knowing. A folder moved by a device that knew of the note's
+    move takes it along again. Two carries go by the later one. The records
+    also keep any of them from naming a space the account has since taken
+    the row out of. Sharing a folder carries what is in it, so a large
+    folder writes as many records as it has rows.
   - The record goes up before anything else in a push. A device that pulls
     the item first refuses it and holds that space's cursor (`settle_held`),
     and the next sync brings the record. A record that comes after the
@@ -248,6 +251,11 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
   - A folder the owner moved out takes a different road: the notes in it
     with unpushed changes go to the top of the member's own vault
     (`keep_unpushed_notes`), as for a folder that was deleted.
+  - **TODO**: an editor that has the note open closes when the note gets
+    its new id, with no word of why, and the note has to be opened again
+    from the tree. Nothing typed is lost that was saved. The sync should
+    tell the frontend which id became which (`SyncCompletedEvent`), and the
+    tab should carry on with the new note.
   - It waits one sync first (`released = 2`, which the push skips). A move
     deletes the old item before it makes the new one, and a device that
     syncs in between sees only the delete. If the move takes longer than

@@ -395,6 +395,10 @@ pub(crate) const PLACEMENTS_OWNER: &str = "placements-owner";
 /// A note that the item of another space can take from here, going by the
 /// account's record of moving it, keeps its id and goes up where it is, see
 /// [`follow_record`].
+///
+/// FIXME: an editor open on the note closes when its id changes. The sync
+/// should report old and new id so the tab can carry on, see
+/// docs/internal/limitations.md.
 pub(super) fn recover_unclaimed_notes(conn: &mut Connection) -> AppResult<()> {
     const UNCLAIMED: &str = "etebase_uid IS NULL AND dirty = 1 AND share_scope_id IS NOT NULL";
     // The item of the space the account moved it to can take it from here.

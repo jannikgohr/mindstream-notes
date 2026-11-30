@@ -131,5 +131,7 @@ pub(super) struct PlacementPayload {
     /// The shared folder's scope, or `None` for the vault.
     pub(super) scope: Option<String>,
     pub(super) moved_at: i64,
+    #[serde(default)]
+    pub(super) carried_at: i64,
     pub(super) nonce: String,
 }

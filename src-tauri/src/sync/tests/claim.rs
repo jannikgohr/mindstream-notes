@@ -273,6 +273,7 @@ fn record(conn: &Connection, id: &str, scope: Option<&str>, at: i64) {
         id: id.into(),
         scope: scope.map(str::to_string),
         moved_at: at,
+        carried_at: 0,
         nonce: "n".into(),
         taken_from: Vec::new(),
     };
@@ -512,11 +513,11 @@ fn folder_the_account_moved_elsewhere_takes_what_is_in_it_along() {
 }
 
 /// One device moved a folder to a shared folder, the other moved a note
-/// out of that folder to the vault afterwards. The folder took the note
-/// along here, which is a move of the note like any other, and the later
-/// one wins.
+/// out of that folder to the vault. Someone put that note there on purpose,
+/// so that wins over the folder taking it along, even when the folder
+/// moved later. A folder moved knowing of it takes the note along again.
 #[test]
-fn note_moved_on_its_own_later_is_taken_from_the_folder_that_carried_it() {
+fn move_of_a_note_wins_over_a_folder_carrying_it_unless_the_folder_knew() {
     let db = open_memory_for_tests();
     db.with_conn(|c| {
         shared_folder(c, "share_a", true);
@@ -527,31 +528,48 @@ fn note_moved_on_its_own_later_is_taken_from_the_folder_that_carried_it() {
              VALUES ('folder', 'share_b', 'folder', 0, 't', 't', 'uid_f', 'share_a', 0)",
             [],
         )?;
-        for id in ["later", "earlier"] {
-            note(c, id, Some("share_a"), Some(&format!("uid_{id}")), 0);
-        }
+        note(c, "moved", Some("share_a"), Some("uid_moved"), 0);
         c.execute("UPDATE notes SET parent_collection_id = 'folder'", [])?;
         crate::sharing::rehome_folder_subtree(c, "folder", Some("share_b"))?;
-        record(c, "later", None, i64::MAX);
-        record(c, "earlier", None, 50);
-        let held = |id: &str| -> rusqlite::Result<(Option<String>, String)> {
-            c.query_row(
-                "SELECT share_scope_id, taken_from FROM placements WHERE id = ?1",
-                params![id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-        };
-        assert_eq!(held("later")?, (None, r#"["share_b"]"#.into()));
-        assert_eq!(held("earlier")?, (Some("share_b".into()), "[]".into()));
+        // Earlier than the folder's move, by any clock.
+        record(c, "moved", None, 50);
+        let held: (Option<String>, String) = c.query_row(
+            "SELECT share_scope_id, taken_from FROM placements WHERE id = 'moved'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        assert_eq!(held, (None, r#"["share_b"]"#.into()));
         Ok(())
     })
     .unwrap();
 
-    for (id, taken) in [("later", true), ("earlier", false)] {
-        let item = remote_note(id, None, None);
-        let pulled = claim_note(&db, &item, &format!("uid_v_{id}"), "etag", None, true).unwrap();
-        assert_eq!(matches!(pulled, Pulled::Done(Some(_))), taken, "{id}");
-    }
+    let item = remote_note("moved", None, None);
+    let pulled = claim_note(&db, &item, "uid_v", "etag", None, true).unwrap();
+    assert!(matches!(pulled, Pulled::Done(Some(_))));
+
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE notes SET parent_collection_id = 'folder' WHERE id = 'moved'",
+            [],
+        )?;
+        crate::sharing::rehome_folder_subtree(c, "folder", Some("share_a"))?;
+        let carried: (Option<String>, i64, bool) = c.query_row(
+            "SELECT share_scope_id, moved_at, carried_at > 0 FROM placements WHERE id = 'moved'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        assert_eq!(carried, (Some("share_a".into()), 50, true));
+        // The same move of the note, arriving again, no longer wins.
+        record(c, "moved", None, 50);
+        let scope: Option<String> = c.query_row(
+            "SELECT share_scope_id FROM placements WHERE id = 'moved'",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(scope.as_deref(), Some("share_a"));
+        Ok(())
+    })
+    .unwrap();
 }
 
 #[test]
@@ -625,7 +643,7 @@ fn move_of_a_folder_is_written_down_for_every_row_it_takes_along() {
 
         crate::sharing::rehome_folder_subtree(c, "folder", None)?;
         let records: Vec<(String, Option<String>, i64, i64)> = c
-            .prepare("SELECT id, share_scope_id, moved_at > 50, dirty FROM placements ORDER BY id")?
+            .prepare("SELECT id, share_scope_id, moved_at + carried_at > 50, dirty FROM placements ORDER BY id")?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
             .collect::<rusqlite::Result<_>>()?;
         assert_eq!(

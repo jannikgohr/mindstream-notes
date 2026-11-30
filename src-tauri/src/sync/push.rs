@@ -543,6 +543,7 @@ fn push_placement_batch(
             id: record.id.clone(),
             scope: record.scope.clone(),
             moved_at: record.moved_at,
+            carried_at: record.carried_at,
             nonce: record.nonce.clone(),
         };
         let bytes = rmp_serde::to_vec_named(&payload)

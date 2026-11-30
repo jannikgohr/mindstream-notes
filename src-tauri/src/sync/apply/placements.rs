@@ -30,6 +30,7 @@ pub(in crate::sync) fn apply_placement(db: &Db, item: &Item) -> AppResult<()> {
         id: payload.id,
         scope: payload.scope,
         moved_at: payload.moved_at,
+        carried_at: payload.carried_at,
         nonce: payload.nonce,
         taken_from: Vec::new(),
     };
@@ -90,8 +91,8 @@ pub(in crate::sync) fn take_placement(
         conn.execute(
             "INSERT INTO placements
                 (id, share_scope_id, moved_at, nonce, etebase_uid, etebase_etag, dirty,
-                 taken_from)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7)",
+                 taken_from, carried_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, ?8)",
             params![
                 incoming.id,
                 incoming.scope,
@@ -99,7 +100,8 @@ pub(in crate::sync) fn take_placement(
                 incoming.nonce,
                 uid,
                 etag,
-                taken_from
+                taken_from,
+                incoming.carried_at
             ],
         )?;
         return Ok(());
@@ -147,7 +149,8 @@ pub(in crate::sync) fn take_placement(
     conn.execute(
         "UPDATE placements
             SET share_scope_id = ?2, moved_at = ?3, nonce = ?4,
-                etebase_uid = ?5, etebase_etag = ?6, dirty = 0, taken_from = ?7
+                etebase_uid = ?5, etebase_etag = ?6, dirty = 0, taken_from = ?7,
+                carried_at = ?8
           WHERE id = ?1",
         params![
             incoming.id,
@@ -156,7 +159,8 @@ pub(in crate::sync) fn take_placement(
             incoming.nonce,
             uid,
             etag,
-            taken_from
+            taken_from,
+            incoming.carried_at
         ],
     )?;
     Ok(())
