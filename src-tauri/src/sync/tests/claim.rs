@@ -912,6 +912,56 @@ fn folder_moved_after_one_inside_it_was_takes_that_ones_contents_along() {
     .unwrap();
 }
 
+/// A note filed into a folder on one device while another moved the folder
+/// into a shared folder without knowing. Its record of being filed there
+/// beat the folder's carry, so it is still in the vault, inside a folder
+/// that is not. It goes where its folder is.
+#[test]
+fn note_in_a_folder_of_another_space_follows_the_folder() {
+    let db = open_memory_for_tests();
+    db.with_conn_mut(|c| {
+        shared_folder(c, "share_a", true);
+        c.execute(
+            "INSERT INTO collections(id, parent_collection_id, name, position, created,
+                                     modified, etebase_uid, share_scope_id, dirty)
+             VALUES ('folder', 'share_a', 'folder', 0, 't', 't', 'uid_f', 'share_a', 0)",
+            [],
+        )?;
+        note(c, "filed", None, Some("uid_filed"), 0);
+        note(c, "beside", None, Some("uid_beside"), 0);
+        c.execute(
+            "UPDATE notes SET parent_collection_id = 'folder' WHERE id = 'filed'",
+            [],
+        )?;
+        record(c, "filed", None, 50);
+
+        follow_parent_space(c)?;
+        type Row = (Option<String>, Option<String>, i64, i64);
+        let filed: Row = c.query_row(
+            "SELECT share_scope_id, etebase_uid, dirty,
+                    (SELECT COUNT(*) FROM tombstones WHERE etebase_uid = 'uid_filed')
+               FROM notes WHERE id = 'filed'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?;
+        assert_eq!(filed, (Some("share_a".into()), None, 1, 1));
+        // As a carry made knowing of the filing, which it comes after.
+        let after = mindstream_storage_core::placements::of(c, "filed")?.unwrap();
+        assert_eq!(
+            (after.scope.as_deref(), after.moved_at, after.gen),
+            (Some("share_a"), 50, 1)
+        );
+        let beside: Option<String> = c.query_row(
+            "SELECT share_scope_id FROM notes WHERE id = 'beside'",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(beside, None);
+        Ok(())
+    })
+    .unwrap();
+}
+
 #[test]
 fn later_of_two_records_for_a_row_stays() {
     let db = open_memory_for_tests();

@@ -528,7 +528,14 @@ fn apply_at(
         // Keep dirty=1 when we preserved local metadata so the next push sends
         // it to the server; otherwise follow the body-merge's dirty decision.
         let tags_need_push = payload.tags_state.is_empty() || final_tags != payload.tags;
-        let final_dirty = if keep_local_meta || (preserve_dirty_local_edits && tags_need_push) {
+        // A row another space takes over may hold what that space's item
+        // lacks: edits made where it was. Those go up, without its name and
+        // place going with them.
+        let brings_content = preserve_dirty_local_edits && changes_space && local_adds_content;
+        let final_dirty = if keep_local_meta
+            || brings_content
+            || (preserve_dirty_local_edits && tags_need_push)
+        {
             1
         } else {
             dirty_after

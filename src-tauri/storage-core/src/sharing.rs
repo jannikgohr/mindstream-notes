@@ -94,7 +94,9 @@ pub fn rehome_folder_subtree(
     crate::placements::moved(conn, root_folder_id, target_scope)
 }
 
-fn carry_folder_subtree(
+/// [`rehome_folder_subtree`] with nothing written down, for sync, which
+/// writes its own record of why the folder went.
+pub fn carry_folder_subtree(
     conn: &Connection,
     root_folder_id: &str,
     target_scope: Option<&str>,

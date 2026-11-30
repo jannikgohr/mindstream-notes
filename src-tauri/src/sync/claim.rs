@@ -91,8 +91,10 @@ const WAITED_OUT: i64 = WAITS + 3;
 /// has it.
 ///
 /// The item the row has in the space it leaves is queued for deletion, as
-/// a move on this device would queue it, and the row is marked changed so
-/// that what it holds and the item lacks goes up to the new space. What
+/// a move on this device would queue it. What the row holds and the item
+/// lacks goes up to the new space (`apply_at`). The row is not marked
+/// changed for it: its name and place are not this device's to push over
+/// what others have set since. What
 /// belongs to the row has items in the space it leaves too, and nothing
 /// there to let it go. A note's attachments go ahead to the new space. What
 /// is in a folder goes with it, see [`let_go_of_contents`]. All of it
@@ -143,7 +145,7 @@ pub(super) fn follow_record(
     tx.execute(
         &format!(
             "UPDATE {table}
-                SET etebase_uid = NULL, etebase_etag = NULL, released = 1, dirty = 1
+                SET etebase_uid = NULL, etebase_etag = NULL, released = 1
               WHERE id = ?1"
         ),
         params![id],
@@ -240,7 +242,7 @@ fn let_go_of_contents(
             conn.execute(
                 &format!(
                     "UPDATE {table}
-                        SET etebase_uid = NULL, etebase_etag = NULL, released = {WAITS}, dirty = 1
+                        SET etebase_uid = NULL, etebase_etag = NULL, released = {WAITS}
                       WHERE id = ?1"
                 ),
                 params![id],
@@ -434,6 +436,78 @@ pub(super) fn keep_item_the_record_names(
             params![uid, scope, id],
         )?;
     }
+    Ok(())
+}
+
+/// A row belongs in the space its folder is in. Once every space has been
+/// pulled, one that is not there was put into the folder on one device
+/// while another moved or shared the folder without knowing: its own
+/// record, of being filed there, beat the folder's carry, or the other
+/// device never saw it in the folder at all. It goes where its folder is,
+/// as a carry by that folder, which the record of filing it does not beat.
+///
+/// Not the top of a share, whose space is its own. Not a row that was let
+/// go or waits, nor into a folder this account can only read.
+pub(super) fn follow_parent_space(conn: &mut Connection) -> AppResult<()> {
+    let elsewhere = |t: &str| {
+        format!(
+            "SELECT {t}.id, p.share_scope_id FROM {t}
+               JOIN collections p ON p.id = {t}.parent_collection_id
+              WHERE {t}.released = 0 AND p.released = 0 AND p.id != 'trash'
+                AND {t}.share_scope_id IS NOT p.share_scope_id
+                AND NOT EXISTS(SELECT 1 FROM collections o
+                                WHERE o.share_scope_id = p.share_scope_id
+                                  AND o.shared_role = 'read_only'
+                                  AND COALESCE(o.shared_by_me, 0) = 0)"
+        )
+    };
+    let tx = conn.transaction()?;
+    loop {
+        let folders: Vec<(String, Option<String>)> = {
+            let mut stmt = tx.prepare(&format!(
+                "{} AND collections.share_id IS NULL AND collections.id != 'trash'",
+                elsewhere("collections")
+            ))?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let Some((id, scope)) = folders.into_iter().next() else {
+            break;
+        };
+        mindstream_storage_core::sharing::carry_folder_subtree(&tx, &id, scope.as_deref())?;
+        mindstream_storage_core::placements::moved_along(&tx, &id, scope.as_deref())?;
+        carried_here(&tx, &id, scope.as_deref(), 1)?;
+        log::info!("[sync] folder {id} follows the folder it is in to its space");
+    }
+    let notes: Vec<(String, Option<String>)> = {
+        let mut stmt = tx.prepare(&elsewhere("notes"))?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    for (id, scope) in notes {
+        let uid: Option<String> = tx.query_row(
+            "SELECT etebase_uid FROM notes WHERE id = ?1",
+            params![id],
+            |r| r.get(0),
+        )?;
+        if let Some(uid) = uid {
+            mindstream_storage_core::tombstones::queue_tombstone(&tx, "note", &uid)?;
+        }
+        tx.execute(
+            "UPDATE notes SET share_scope_id = ?2, etebase_uid = NULL, etebase_etag = NULL,
+                    dirty = 1
+              WHERE id = ?1",
+            params![id, scope],
+        )?;
+        mindstream_storage_core::sharing::rehome_assets_for_notes(
+            &tx,
+            std::slice::from_ref(&id),
+            scope.as_deref(),
+        )?;
+        carried_here(&tx, &id, scope.as_deref(), 1)?;
+        log::info!("[sync] note {id} follows the folder it is in to its space");
+    }
+    tx.commit()?;
     Ok(())
 }
 

@@ -237,6 +237,12 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
     the trash without the folder it came from, which only the device that
     trashed it knows. Restored here it goes to the top of the vault —
     _known limitation_.
+  - A row is in the space its folder is in. A note filed or restored into a
+    folder on one device, while another moved or shared that folder without
+    knowing, has a record of its own that beats the folder's carry, or was
+    never seen in the folder by the device that moved it. Once every space
+    has been pulled it follows its folder (`follow_parent_space`), as a
+    carry that the record of filing it does not beat.
   - A delete is not a move. A note deleted for good on one device, or
     trashed inside the vault, comes back when another device moved the
     folder it was in without having seen that: that device sends the note
@@ -275,7 +281,10 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
     to the top of the shared folder.
   - A folder the owner moved out takes a different road: the notes in it
     with unpushed changes go to the top of the member's own vault
-    (`keep_unpushed_notes`), as for a folder that was deleted.
+    (`keep_unpushed_notes`), as for a folder that was deleted. That is so
+    even when the folder went to another shared folder the member can
+    write, where a note moved on its own would have merged the edit —
+    _known limitation_.
   - **TODO**: an editor that has the note open closes when the note gets
     its new id, with no word of why, and the note has to be opened again
     from the tree. Nothing typed is lost that was saved. The sync should
