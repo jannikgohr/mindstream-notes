@@ -146,9 +146,10 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
   is decided by the account's own record of it: every move between spaces a
   device makes is written to `placements` and synced as an `ms-md-placement`
   item of the vault, which nobody else can write. Records for one row are
-  ordered by a move counter, then device time, then a nonce, so a move made
-  knowing of another wins whatever the clocks say and device time decides
-  only between moves made while apart. An item of the space the latest
+  ordered by device time, then a nonce. A move is stamped no earlier than a
+  millisecond after the record the device knew when it made it, so a move
+  made knowing of another wins whatever the clocks say and device time
+  decides only between moves made while apart. An item of the space the latest
   record names takes the row from the space the move that lost put it in
   (`follow_record`): content is merged, the item in the other space is
   queued for deletion, and a folder takes what is in it along. Nothing is
@@ -205,6 +206,14 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
     server and user (`sync_state` row `placements-owner`). They survive a sign-out, so that
     a move that lost can still give way after signing back in, and are
     dropped when another account signs in.
+  - A delete is not a move. A note deleted on one device, permanently or
+    to the trash, comes back when another device moved the folder it was in
+    without having seen the delete: that device sends the note up again in
+    the folder's new place — _known limitation_.
+  - A move inside one space writes no record, so it does not compete with
+    a move between spaces: a note moved to another vault folder on one
+    device and carried into a shared folder with its old folder on another
+    ends up in the shared folder, whichever was later — _known limitation_.
   - A move made by an app from before the records has none, and two such
     moves of one row stay split — _known limitation_.
   - A first sync that pulls a shared folder before the space a note is
@@ -219,6 +228,12 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
   a shared folder that was let go and that no space claimed gets a new id,
   and its attachments with it (`recover_unclaimed_notes`). Links to the old
   id do not follow. In the vault the note still comes back under its id.
+  - A note the owner moved into a folder this account can only read is kept
+    the same way: that folder's item would replace what the row holds, so
+    it is refused until the edit has its new id (`claim_note`).
+  - A folder the owner moved out takes a different road: the notes in it
+    with unpushed changes go to the top of the member's own vault
+    (`keep_unpushed_notes`), as for a folder that was deleted.
   - It waits one sync first (`released = 2`, which the push skips). A move
     deletes the old item before it makes the new one, and a device that
     syncs in between sees only the delete. If the move takes longer than

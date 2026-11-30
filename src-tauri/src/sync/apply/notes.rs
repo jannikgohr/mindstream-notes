@@ -92,6 +92,22 @@ pub(in crate::sync) fn claim_note(
     scope: Option<&str>,
     preserve_dirty_local_edits: bool,
 ) -> AppResult<Pulled<Option<String>>> {
+    // A folder this account can only read takes what the server has and
+    // drops what the row holds. A note that comes into one from another
+    // space with unpushed changes is left to be kept as a new note where it
+    // was, see `recover_unclaimed_notes`. The item creates it afterwards.
+    let would_drop_edits = !preserve_dirty_local_edits
+        && db.with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM notes
+                  WHERE id = ?1 AND dirty = 1 AND share_scope_id IS NOT ?2)",
+                params![payload.id, scope],
+                |r| r.get::<_, bool>(0),
+            )?)
+        })?;
+    if would_drop_edits {
+        return Ok(Pulled::Refused);
+    }
     db.with_conn(|c| follow_record(c, "notes", &payload.id, scope))?;
     if !db.with_conn(|c| may_claim(c, "notes", &payload.id, scope))? {
         return Ok(Pulled::Refused);

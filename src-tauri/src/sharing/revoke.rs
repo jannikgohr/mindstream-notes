@@ -349,6 +349,31 @@ pub(crate) fn is_received_scope(conn: &Connection, scope: &str) -> AppResult<boo
     )?)
 }
 
+/// Every scope this device holds a shared folder of.
+pub(crate) fn local_shared_scopes(db: &Db) -> AppResult<Vec<String>> {
+    let mut scopes = local_received_scopes(db)?;
+    scopes.extend(local_owned_scopes(db)?);
+    Ok(scopes)
+}
+
+/// [`forget_deleted_scope`] for a scope the server no longer has and that
+/// no row here is in any more. Returns whether that was so.
+pub(crate) fn forget_emptied_scope(db: &Db, scope: &str) -> AppResult<bool> {
+    db.with_conn(|conn| {
+        let in_use: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM collections WHERE share_scope_id = ?1)
+                 OR EXISTS(SELECT 1 FROM notes WHERE share_scope_id = ?1)
+                 OR EXISTS(SELECT 1 FROM assets WHERE share_scope_id = ?1)",
+            params![scope],
+            |r| r.get(0),
+        )?;
+        if !in_use {
+            forget_deleted_scope(conn, scope)?;
+        }
+        Ok(!in_use)
+    })
+}
+
 /// The scopes of the folders this device holds as shared by this account.
 fn local_owned_scopes(db: &Db) -> AppResult<Vec<String>> {
     db.with_conn(|conn| {

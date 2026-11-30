@@ -542,7 +542,6 @@ fn push_placement_batch(
             schema: 1,
             id: record.id.clone(),
             scope: record.scope.clone(),
-            moves: record.moves,
             moved_at: record.moved_at,
             nonce: record.nonce.clone(),
         };

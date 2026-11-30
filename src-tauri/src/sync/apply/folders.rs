@@ -231,7 +231,7 @@ pub(in crate::sync) fn apply_folder_payload(
             c.execute(
                 &format!(
                     "{UNPUSHED_FOLDERS} UPDATE placements
-                        SET share_scope_id = ?1, moves = moves + 1, moved_at = ?4, nonce = ?5,
+                        SET share_scope_id = ?1, moved_at = MAX(?4, moved_at + 1), nonce = ?5,
                             taken_from = '[]', dirty = 1
                       WHERE share_scope_id IS ?3 AND ?1 IS NOT ?3
                         AND (id IN (SELECT id FROM moved WHERE id != ?2

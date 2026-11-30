@@ -1066,8 +1066,8 @@ const MIGRATIONS: &[Migration] = &[
     Migration {
         to: 40,
         // Where this account last put a note or folder that it moved from
-        // one space to another, see `placements`. `moves`, `moved_at` and
-        // `nonce` order two records for one row. `taken_from` is this
+        // one space to another, see `placements`. `moved_at` and `nonce` order
+        // two records for one row. `taken_from` is this
         // device's own and does not sync: a JSON list of the spaces (null
         // for the vault) that the row may be taken from. `released` on a
         // note gets
@@ -1077,7 +1077,6 @@ const MIGRATIONS: &[Migration] = &[
             CREATE TABLE placements (
                 id             TEXT PRIMARY KEY,
                 share_scope_id TEXT,
-                moves          INTEGER NOT NULL,
                 moved_at       INTEGER NOT NULL,
                 nonce          TEXT NOT NULL,
                 taken_from     TEXT NOT NULL DEFAULT '[]',

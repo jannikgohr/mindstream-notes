@@ -268,22 +268,15 @@ fn shared_folder(conn: &Connection, scope: &str, mine: bool) {
     .unwrap();
 }
 
-fn record(conn: &Connection, id: &str, scope: Option<&str>, moves: i64, moved_at: i64) {
+fn record(conn: &Connection, id: &str, scope: Option<&str>, at: i64) {
     let record = Placement {
         id: id.into(),
         scope: scope.map(str::to_string),
-        moves,
-        moved_at,
+        moved_at: at,
         nonce: "n".into(),
         taken_from: Vec::new(),
     };
-    take_placement(
-        conn,
-        &record,
-        &format!("uid_record_{moves}_{moved_at}"),
-        "etag",
-    )
-    .unwrap();
+    take_placement(conn, &record, &format!("uid_record_{at}"), "etag").unwrap();
 }
 
 /// Two devices moved one note to two folders while apart. Each folder has
@@ -321,7 +314,7 @@ fn item_takes_a_note_from_another_space_only_where_the_account_moved_it() {
     // device's own move into the folder the row is in.
     assert!(matches!(from_b(&db), Pulled::Refused));
     db.with_conn(|c| {
-        record(c, "moved", Some("share_a"), 1, 50);
+        record(c, "moved", Some("share_a"), 50);
         Ok(())
     })
     .unwrap();
@@ -329,14 +322,24 @@ fn item_takes_a_note_from_another_space_only_where_the_account_moved_it() {
 
     // The other device's move was the later one.
     db.with_conn(|c| {
-        record(c, "moved", Some("share_b"), 1, 60);
+        record(c, "moved", Some("share_b"), 60);
         // A note the account once moved to the same folder, and that
         // somebody else has moved on since.
         note(c, "moved_on", Some("share_c"), Some("uid_c"), 0);
-        record(c, "moved_on", Some("share_b"), 1, 60);
+        record(c, "moved_on", Some("share_b"), 60);
         Ok(())
     })
     .unwrap();
+    // A folder this account can only read would drop what the row holds.
+    // The row stays, to be kept as a new note where it is.
+    db.with_conn(|c| Ok(c.execute("UPDATE notes SET dirty = 1 WHERE id = 'moved'", [])?))
+        .unwrap();
+    let read_only = remote_note("moved", Some("share_b"), None);
+    let taken = claim_note(&db, &read_only, "uid_b", "etag_b", Some("share_b"), false).unwrap();
+    assert!(matches!(taken, Pulled::Refused));
+    db.with_conn(|c| Ok(c.execute("UPDATE notes SET dirty = 0 WHERE id = 'moved'", [])?))
+        .unwrap();
+
     let forged = remote_note("moved_on", Some("share_b"), None);
     let taken = claim_note(&db, &forged, "uid_x", "etag", Some("share_b"), true).unwrap();
     assert!(
@@ -417,16 +420,16 @@ fn folder_the_account_moved_elsewhere_takes_what_is_in_it_along() {
               WHERE id IN ('kid', 'late', 'moved_on')",
             [],
         )?;
-        record(c, "moved_on", Some("share_c"), 1, 70);
+        record(c, "moved_on", Some("share_c"), 70);
         // The same, never uploaded from here.
         note(c, "moved_on_new", Some("share_a"), None, 1);
         c.execute(
             "UPDATE notes SET parent_collection_id = 'inner' WHERE id = 'moved_on_new'",
             [],
         )?;
-        record(c, "moved_on_new", Some("share_c"), 1, 70);
-        record(c, "moved", Some("share_a"), 1, 50);
-        record(c, "moved", Some("share_b"), 1, 60);
+        record(c, "moved_on_new", Some("share_c"), 70);
+        record(c, "moved", Some("share_a"), 50);
+        record(c, "moved", Some("share_b"), 60);
         Ok(())
     })
     .unwrap();
@@ -508,8 +511,8 @@ fn note_moved_on_its_own_later_is_taken_from_the_folder_that_carried_it() {
         }
         c.execute("UPDATE notes SET parent_collection_id = 'folder'", [])?;
         crate::sharing::rehome_folder_subtree(c, "folder", Some("share_b"))?;
-        record(c, "later", None, 1, i64::MAX);
-        record(c, "earlier", None, 1, 50);
+        record(c, "later", None, i64::MAX);
+        record(c, "earlier", None, 50);
         let held = |id: &str| -> rusqlite::Result<(Option<String>, String)> {
             c.query_row(
                 "SELECT share_scope_id, taken_from FROM placements WHERE id = ?1",
@@ -534,28 +537,21 @@ fn note_moved_on_its_own_later_is_taken_from_the_folder_that_carried_it() {
 fn later_of_two_records_for_a_row_stays() {
     let db = open_memory_for_tests();
     db.with_conn(|c| {
-        let held = |c: &Connection,
-                    id: &str|
-         -> rusqlite::Result<(Option<String>, i64, Option<String>, i64)> {
+        type Held = (Option<String>, i64, Option<String>, i64);
+        let held = |c: &Connection, id: &str| -> rusqlite::Result<Held> {
             c.query_row(
-                "SELECT share_scope_id, moves, etebase_uid, dirty FROM placements WHERE id = ?1",
+                "SELECT share_scope_id, moved_at, etebase_uid, dirty FROM placements
+                  WHERE id = ?1",
                 params![id],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
         };
-        record(c, "row", Some("share_a"), 1, 50);
-        // Device time decides between moves made while apart.
-        record(c, "row", Some("share_b"), 1, 60);
-        record(c, "row", None, 1, 40);
+        record(c, "row", Some("share_a"), 50);
+        record(c, "row", Some("share_b"), 60);
+        record(c, "row", None, 40);
         assert_eq!(
             held(c, "row")?,
-            (Some("share_b".into()), 1, Some("uid_record_1_60".into()), 0)
-        );
-        // A move made knowing of another wins whatever the clocks say.
-        record(c, "row", None, 2, 10);
-        assert_eq!(
-            held(c, "row")?,
-            (None, 2, Some("uid_record_2_10".into()), 0)
+            (Some("share_b".into()), 60, Some("uid_record_60".into()), 0)
         );
         let retired: Vec<String> = c
             .prepare("SELECT etebase_uid FROM tombstones WHERE kind = 'placement' ORDER BY 1")?
@@ -563,19 +559,27 @@ fn later_of_two_records_for_a_row_stays() {
             .collect::<rusqlite::Result<_>>()?;
         assert_eq!(
             retired,
-            ["uid_record_1_40", "uid_record_1_50", "uid_record_1_60"],
+            ["uid_record_40", "uid_record_50"],
             "one row keeps one item"
         );
 
-        // A move here counts on from what is known, and goes up over the
-        // item the earlier record has.
+        // A device whose clock is far ahead moved it. A move made here
+        // knowing of that one is still the later of the two, and goes up
+        // over the item the record has.
+        let ahead = i64::MAX / 2;
+        record(c, "row", None, ahead);
         mindstream_storage_core::placements::moved(c, "row", Some("share_a"))?;
         assert_eq!(
             held(c, "row")?,
-            (Some("share_a".into()), 3, Some("uid_record_2_10".into()), 1)
+            (
+                Some("share_a".into()),
+                ahead + 1,
+                Some(format!("uid_record_{ahead}")),
+                1
+            )
         );
         // Its own earlier revision, pulled before the push, changes nothing.
-        record(c, "row", None, 2, 10);
+        record(c, "row", None, ahead);
         assert_eq!(held(c, "row")?.0, Some("share_a".into()));
         assert_eq!(held(c, "row")?.3, 1);
         Ok(())
@@ -596,18 +600,18 @@ fn move_of_a_folder_is_written_down_for_every_row_it_takes_along() {
         note(c, "rider", Some("share_a"), Some("uid_r"), 0);
         note(c, "placed", Some("share_a"), Some("uid_p"), 0);
         c.execute("UPDATE notes SET parent_collection_id = 'folder'", [])?;
-        record(c, "placed", Some("share_a"), 1, 50);
+        record(c, "placed", Some("share_a"), 50);
 
         crate::sharing::rehome_folder_subtree(c, "folder", None)?;
         let records: Vec<(String, Option<String>, i64, i64)> = c
-            .prepare("SELECT id, share_scope_id, moves, dirty FROM placements ORDER BY id")?
+            .prepare("SELECT id, share_scope_id, moved_at > 50, dirty FROM placements ORDER BY id")?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
             .collect::<rusqlite::Result<_>>()?;
         assert_eq!(
             records,
             [
                 ("folder".into(), None, 1, 1),
-                ("placed".into(), None, 2, 1),
+                ("placed".into(), None, 1, 1),
                 ("rider".into(), None, 1, 1)
             ]
         );
@@ -647,11 +651,11 @@ fn note_deleted_from_a_shared_folder_under_unpushed_changes_comes_back_as_a_new_
         )?;
         // This device moved it into the folder, and another moved it out
         // again later. The vault's item takes it from here.
-        record(c, "moved_by_me", Some("share_a"), 1, 40);
-        record(c, "moved_by_me", None, 1, 50);
+        record(c, "moved_by_me", Some("share_a"), 40);
+        record(c, "moved_by_me", None, 50);
         // An old record of a move to somewhere else says nothing about
         // where the note is going now.
-        record(c, "edited", Some("share_b"), 1, 50);
+        record(c, "edited", Some("share_b"), 50);
         for (uid, scope) in [
             ("uid_e", Some("share_a")),
             ("uid_m", Some("share_a")),

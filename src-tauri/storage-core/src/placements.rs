@@ -30,17 +30,17 @@ use crate::error::AppResult;
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
 
-/// One row's record. Two for the same row are ordered by `moves`, then
-/// `moved_at`, then `nonce`: a move made knowing of another counts one
-/// higher and so wins whatever the clocks say, and device time only
-/// decides between moves made while apart.
+/// One row's record. Two for the same row are ordered by `moved_at`, then
+/// `nonce`: the later move wins.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Placement {
     pub id: String,
     /// `None` is the vault.
     pub scope: Option<String>,
-    pub moves: i64,
-    /// Device time of the move, in milliseconds.
+    /// Device time of the move, in milliseconds, and never less than a
+    /// millisecond after the record the device knew when it moved. So a
+    /// move made knowing of another is the later one whatever its clock
+    /// says, and clocks only decide between moves made while apart.
     pub moved_at: i64,
     pub nonce: String,
     /// The spaces an item of `scope` may take the row from on this device.
@@ -53,8 +53,8 @@ impl Placement {
         self.order() > other.order()
     }
 
-    fn order(&self) -> (i64, i64, &str) {
-        (self.moves, self.moved_at, &self.nonce)
+    fn order(&self) -> (i64, &str) {
+        (self.moved_at, &self.nonce)
     }
 }
 
@@ -94,12 +94,11 @@ pub fn arrived(conn: &Connection, id: &str, scope: Option<&str>) -> AppResult<()
 /// Write down that this device moved the row `id` into `scope`.
 pub fn moved(conn: &Connection, id: &str, scope: Option<&str>) -> AppResult<()> {
     conn.execute(
-        "INSERT INTO placements (id, share_scope_id, moves, moved_at, nonce, dirty)
-         VALUES (?1, ?2, 1, ?3, ?4, 1)
+        "INSERT INTO placements (id, share_scope_id, moved_at, nonce, dirty)
+         VALUES (?1, ?2, ?3, ?4, 1)
          ON CONFLICT(id) DO UPDATE SET
             share_scope_id = excluded.share_scope_id,
-            moves = moves + 1,
-            moved_at = excluded.moved_at,
+            moved_at = MAX(excluded.moved_at, moved_at + 1),
             nonce = excluded.nonce,
             taken_from = '[]',
             dirty = 1",
@@ -122,16 +121,15 @@ pub fn moved_along(conn: &Connection, root: &str, scope: Option<&str>) -> AppRes
             UNION ALL
             SELECT c.id FROM collections c JOIN subtree s ON c.parent_collection_id = s.id
         )
-        INSERT INTO placements (id, share_scope_id, moves, moved_at, nonce, dirty)
-        SELECT id, ?2, 1, ?3, ?4, 1 FROM (
+        INSERT INTO placements (id, share_scope_id, moved_at, nonce, dirty)
+        SELECT id, ?2, ?3, ?4, 1 FROM (
             SELECT id FROM subtree WHERE id != ?1
             UNION ALL
             SELECT id FROM notes WHERE parent_collection_id IN (SELECT id FROM subtree)
         ) WHERE true
         ON CONFLICT(id) DO UPDATE SET
             share_scope_id = excluded.share_scope_id,
-            moves = moves + 1,
-            moved_at = excluded.moved_at,
+            moved_at = MAX(excluded.moved_at, moved_at + 1),
             nonce = excluded.nonce,
             taken_from = '[]',
             dirty = 1",
@@ -149,7 +147,7 @@ pub fn moved_along(conn: &Connection, root: &str, scope: Option<&str>) -> AppRes
 pub fn of(conn: &Connection, id: &str) -> AppResult<Option<Placement>> {
     Ok(conn
         .query_row(
-            "SELECT id, share_scope_id, moves, moved_at, nonce, taken_from
+            "SELECT id, share_scope_id, moved_at, nonce, taken_from
                FROM placements WHERE id = ?1",
             params![id],
             read,
@@ -157,16 +155,15 @@ pub fn of(conn: &Connection, id: &str) -> AppResult<Option<Placement>> {
         .optional()?)
 }
 
-/// A record from a row of `id, share_scope_id, moves, moved_at, nonce,
+/// A record from a row of `id, share_scope_id, moved_at, nonce,
 /// taken_from`.
 pub fn read(r: &rusqlite::Row<'_>) -> rusqlite::Result<Placement> {
-    let taken_from: String = r.get(5)?;
+    let taken_from: String = r.get(4)?;
     Ok(Placement {
         id: r.get(0)?,
         scope: r.get(1)?,
-        moves: r.get(2)?,
-        moved_at: r.get(3)?,
-        nonce: r.get(4)?,
+        moved_at: r.get(2)?,
+        nonce: r.get(3)?,
         taken_from: serde_json::from_str(&taken_from).unwrap_or_default(),
     })
 }

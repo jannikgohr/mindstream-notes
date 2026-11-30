@@ -116,6 +116,13 @@ pub(super) fn pull_scopes(
     if changes.full {
         // The list ran to its end, or `account_changes` would have failed.
         // That matters: a folder is removed here for being absent from it.
+        // A folder shared or accepted while this sync ran is absent too,
+        // for having come after the list, so each one is asked for itself.
+        for scope in crate::sharing::local_shared_scopes(db)? {
+            if !live.contains(&scope) && !matches!(open_space(cm, &scope), Ok(None)) {
+                live.insert(scope);
+            }
+        }
         reconcile_revoked_shares(db, &live)?;
         return Ok(pulled);
     }
@@ -133,6 +140,11 @@ pub(super) fn pull_scopes(
             // Gone without the list saying so. Left for the next full list
             // to remove, which does not act on one answer alone.
             Ok(None) => {
+                // Deletes queued for a folder whose rows this device has
+                // let go of already have nothing left to delete.
+                if crate::sharing::forget_emptied_scope(db, &scope)? {
+                    continue;
+                }
                 log::warn!("[sync] shared folder {scope} has work to send and is gone");
                 pulled.complete = false;
             }

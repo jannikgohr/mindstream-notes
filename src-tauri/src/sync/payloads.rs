@@ -130,7 +130,6 @@ pub(super) struct PlacementPayload {
     pub(super) id: String,
     /// The shared folder's scope, or `None` for the vault.
     pub(super) scope: Option<String>,
-    pub(super) moves: i64,
     pub(super) moved_at: i64,
     pub(super) nonce: String,
 }
