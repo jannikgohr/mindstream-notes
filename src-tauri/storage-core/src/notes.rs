@@ -701,6 +701,7 @@ pub fn restore(conn: &Connection, id: &str) -> AppResult<()> {
     let now = Utc::now().to_rfc3339();
     let origin = crate::tree_batch::trashed_from(conn, "notes", id)?;
     let target = crate::tree_batch::restore_target(conn, origin, None)?;
+    let was_in = crate::placements::folder_of(conn, "notes", id)?;
     let n = conn.execute(
         "UPDATE notes SET parent_collection_id = ?1, trashed_at = NULL, modified = ?2, dirty = 1 WHERE id = ?3",
         params![target, now, id],
@@ -708,7 +709,9 @@ pub fn restore(conn: &Connection, id: &str) -> AppResult<()> {
     if n == 0 {
         return Err(AppError::NotFound(format!("note {id}")));
     }
-    crate::tree_batch::rehome_note_if_scope_changed(conn, id, target.as_deref())?;
+    if !crate::tree_batch::rehome_note_if_scope_changed(conn, id, target.as_deref())? {
+        crate::placements::moved_within(conn, "notes", id, was_in.as_deref())?;
+    }
     Ok(())
 }
 

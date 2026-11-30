@@ -215,17 +215,18 @@ pub(in crate::sync) fn apply_folder_payload(
             const UNPUSHED: &str = "WITH RECURSIVE placed_elsewhere(id) AS (
                     SELECT id FROM placements
                      WHERE share_scope_id IS NOT ?1 AND share_scope_id IS NOT ?3
-                ), moved(id) AS (
-                    SELECT ?2
+                ), moved(id, depth) AS (
+                    SELECT ?2, 0
                     UNION ALL
-                    SELECT c.id FROM collections c JOIN moved m ON c.parent_collection_id = m.id
+                    SELECT c.id, m.depth + 1
+                      FROM collections c JOIN moved m ON c.parent_collection_id = m.id
                      WHERE c.etebase_uid IS NULL AND c.released = 0
                        AND c.id NOT IN (SELECT id FROM placed_elsewhere)
-                ), unsent(id) AS (
-                    SELECT id FROM notes
-                     WHERE etebase_uid IS NULL AND released = 0
-                       AND id NOT IN (SELECT id FROM placed_elsewhere)
-                       AND parent_collection_id IN (SELECT id FROM moved)
+                ), unsent(id, depth) AS (
+                    SELECT n.id, m.depth + 1
+                      FROM notes n JOIN moved m ON m.id = n.parent_collection_id
+                     WHERE n.etebase_uid IS NULL AND n.released = 0
+                       AND n.id NOT IN (SELECT id FROM placed_elsewhere)
                 )";
             let moved = params![scope, payload.id, left];
             if !preserve_dirty_local_edits {
@@ -257,7 +258,11 @@ pub(in crate::sync) fn apply_folder_payload(
                 &format!(
                     "{UNPUSHED} UPDATE placements
                         SET share_scope_id = ?1, carried_at = MAX(?4, carried_at + 1),
-                            depth = MAX(depth, 1), nonce = ?5,
+                            gen = seen_gen + 1,
+                            depth = COALESCE(
+                                (SELECT depth FROM moved WHERE id = placements.id),
+                                (SELECT depth FROM unsent WHERE id = placements.id), 1),
+                            nonce = ?5,
                             taken_from = '[]', dirty = 1
                       WHERE share_scope_id IS ?3 AND ?1 IS NOT ?3
                         AND (id IN (SELECT id FROM moved WHERE id != ?2)

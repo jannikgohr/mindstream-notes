@@ -59,15 +59,15 @@ pub(super) fn may_claim(
         Some((home_scope, _, _)) if home_scope.as_deref() == scope => true,
         // Let go for the space its record names, and for no other. An
         // item of a space whose move lost would otherwise take it first.
-        // Nor does a row leave the space its record says it belongs in for
-        // having lost its item there: that was the other half of a move
-        // that lost, and the row goes up again where it is.
-        Some((home_scope, None, released)) if released != 0 => {
+        // For the same reason no row that was let go is claimed by a space
+        // a record of the account named and lost with: the delete that let
+        // it go was the other half of that move, and the row goes up again
+        // where it is.
+        Some((_, None, released)) if released != 0 => {
             match mindstream_storage_core::placements::of(conn, id)? {
-                Some(record) if released >= WAITS || record.scope == home_scope => {
-                    record.scope.as_deref() == scope
-                }
-                _ => true,
+                Some(record) if released >= WAITS => record.scope.as_deref() == scope,
+                Some(record) => !record.lost.contains(&scope.map(str::to_string)),
+                None => true,
             }
         }
         Some(_) => false,
@@ -180,59 +180,48 @@ fn let_go_of_contents(
     target: Option<&str>,
 ) -> AppResult<()> {
     // `waits` is 1 for a row the other device carried, or under one.
+    // `depth` counts the folders up to the one that moved.
     const CONTENTS: &str = "WITH RECURSIVE carried(id) AS (
             SELECT id FROM placements WHERE share_scope_id IS ?2
         ), keeps(id) AS (
             SELECT id FROM placements
              WHERE share_scope_id IS NOT ?2 AND share_scope_id IS NOT ?3
-        ), subtree(id, waits) AS (
-            SELECT ?1, 0
+        ), subtree(id, waits, depth) AS (
+            SELECT ?1, 0, 0
             UNION ALL
-            SELECT c.id, s.waits OR c.id IN (SELECT id FROM carried)
+            SELECT c.id, s.waits OR c.id IN (SELECT id FROM carried), s.depth + 1
               FROM collections c JOIN subtree s ON c.parent_collection_id = s.id
              WHERE c.share_scope_id IS ?3 AND c.share_id IS NULL
                AND c.id NOT IN (SELECT id FROM keeps)
-        ), folders(id, waits) AS (
-            SELECT id, waits FROM subtree WHERE id != ?1
-        ), going(id, waits) AS (
-            SELECT n.id, s.waits OR n.id IN (SELECT id FROM carried)
+        ), folders(id, waits, depth) AS (
+            SELECT id, waits, depth FROM subtree WHERE id != ?1
+        ), going(id, waits, depth) AS (
+            SELECT n.id, s.waits OR n.id IN (SELECT id FROM carried), s.depth + 1
               FROM notes n JOIN subtree s ON s.id = n.parent_collection_id
              WHERE n.share_scope_id IS ?3 AND n.id NOT IN (SELECT id FROM keeps)
-        ), attached(id) AS (
-            SELECT a.id FROM assets a
+        ), attached(id, depth) AS (
+            SELECT a.id, 0 FROM assets a
              WHERE a.share_scope_id IS ?3
                AND (a.owning_note_id IN (SELECT id FROM going WHERE waits)
                     OR a.id IN (SELECT asset_id FROM asset_refs
                                  WHERE note_id IN (SELECT id FROM going WHERE waits)))
         )";
     let leaving = params![root, target, home];
-    let column = |sql: &str| -> AppResult<Vec<String>> {
-        let mut stmt = conn.prepare(&format!("{CONTENTS} {sql}"))?;
-        let rows = stmt.query_map(leaving, |r| r.get(0))?;
+    let rows = |sql: &str| -> AppResult<Vec<(String, i64)>> {
+        let mut stmt = conn.prepare(&format!("{CONTENTS} SELECT id, depth FROM {sql}"))?;
+        let rows = stmt.query_map(leaving, |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     };
     // Read before anything is written: the records written below would
     // make every row look carried.
     let waiting = [
-        ("assets", "asset", column("SELECT id FROM attached")?),
-        ("notes", "note", column("SELECT id FROM going WHERE waits")?),
-        (
-            "collections",
-            "folder",
-            column("SELECT id FROM folders WHERE waits")?,
-        ),
+        ("assets", "asset", rows("attached")?),
+        ("notes", "note", rows("going WHERE waits")?),
+        ("collections", "folder", rows("folders WHERE waits")?),
     ];
     let taken = [
-        (
-            "notes",
-            "note",
-            column("SELECT id FROM going WHERE NOT waits")?,
-        ),
-        (
-            "collections",
-            "folder",
-            column("SELECT id FROM folders WHERE NOT waits")?,
-        ),
+        ("notes", "note", rows("going WHERE NOT waits")?),
+        ("collections", "folder", rows("folders WHERE NOT waits")?),
     ];
     let retire = |table: &str, kind: &str, id: &str| -> AppResult<()> {
         let uid: Option<String> = conn.query_row(
@@ -246,7 +235,7 @@ fn let_go_of_contents(
         Ok(())
     };
     for (table, kind, ids) in &waiting {
-        for id in ids {
+        for (id, _) in ids {
             retire(table, kind, id)?;
             conn.execute(
                 &format!(
@@ -258,10 +247,8 @@ fn let_go_of_contents(
             )?;
         }
     }
-    let now = Utc::now().timestamp_millis();
-    let nonce = uuid::Uuid::new_v4().to_string();
     for (table, kind, ids) in &taken {
-        for id in ids {
+        for (id, depth) in ids {
             retire(table, kind, id)?;
             conn.execute(
                 &format!(
@@ -272,22 +259,34 @@ fn let_go_of_contents(
                 ),
                 params![id, target],
             )?;
-            conn.execute(
-                // The folder that was moved carries it, as it did where the
-                // row had a record of that already: its depth stays.
-                "INSERT INTO placements
-                    (id, share_scope_id, moved_at, carried_at, depth, nonce, dirty)
-                 VALUES (?1, ?2, 0, ?3, 1, ?4, 1)
-                 ON CONFLICT(id) DO UPDATE SET
-                    share_scope_id = excluded.share_scope_id,
-                    carried_at = MAX(excluded.carried_at, carried_at + 1),
-                    depth = MAX(depth, 1),
-                    nonce = excluded.nonce, taken_from = '[]', dirty = 1",
-                params![id, target, now, nonce],
-            )?;
+            carried_here(conn, id, target, *depth)?;
         }
     }
-    mindstream_storage_core::sharing::rehome_assets_for_notes(conn, &taken[0].2, target)?;
+    let notes: Vec<String> = taken[0].2.iter().map(|(id, _)| id.clone()).collect();
+    mindstream_storage_core::sharing::rehome_assets_for_notes(conn, &notes, target)?;
+    Ok(())
+}
+
+/// Write down that this device took the row `id` to `scope` on behalf of
+/// a folder move it follows: a carry by the folder `depth` levels up.
+fn carried_here(conn: &Connection, id: &str, scope: Option<&str>, depth: i64) -> AppResult<()> {
+    conn.execute(
+        "INSERT INTO placements
+            (id, share_scope_id, moved_at, carried_at, depth, gen, nonce, dirty)
+         VALUES (?1, ?2, 0, ?3, ?4, 1, ?5, 1)
+         ON CONFLICT(id) DO UPDATE SET
+            share_scope_id = excluded.share_scope_id,
+            carried_at = MAX(excluded.carried_at, carried_at + 1),
+            depth = excluded.depth, gen = seen_gen + 1,
+            nonce = excluded.nonce, taken_from = '[]', dirty = 1",
+        params![
+            id,
+            scope,
+            Utc::now().timestamp_millis(),
+            depth,
+            uuid::Uuid::new_v4().to_string()
+        ],
+    )?;
     Ok(())
 }
 
@@ -327,19 +326,28 @@ pub(super) fn carry_waited_out_rows(conn: &mut Connection) -> AppResult<()> {
         )?;
     }
     // A folder first, so that what is in it finds it in its new space, and
-    // as often as there are folders one inside the other.
+    // as often as there are folders one inside the other. Each is a carry
+    // by the folder it is in, and written down as one.
     loop {
-        let carried = tx.execute(
-            &format!(
-                "UPDATE collections SET share_scope_id = {}, released = 0, dirty = 1
-                  WHERE {}",
+        let folders: Vec<(String, Option<String>)> = {
+            let mut stmt = tx.prepare(&format!(
+                "SELECT id, {} FROM collections WHERE {}",
                 parent_scope("collections"),
                 parent_elsewhere("collections")
-            ),
-            [],
-        )?;
-        if carried == 0 {
+            ))?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        if folders.is_empty() {
             break;
+        }
+        for (id, scope) in folders {
+            tx.execute(
+                "UPDATE collections SET share_scope_id = ?2, released = 0, dirty = 1
+                  WHERE id = ?1",
+                params![id, scope],
+            )?;
+            carried_here(&tx, &id, scope.as_deref(), 1)?;
         }
     }
     let notes: Vec<(String, Option<String>)> = {
@@ -356,6 +364,7 @@ pub(super) fn carry_waited_out_rows(conn: &mut Connection) -> AppResult<()> {
             "UPDATE notes SET share_scope_id = ?2, released = 0, dirty = 1 WHERE id = ?1",
             params![id, scope],
         )?;
+        carried_here(&tx, &id, scope.as_deref(), 1)?;
         tx.execute(
             "UPDATE assets SET released = 1
               WHERE released >= ?2 AND (owning_note_id = ?1

@@ -32,8 +32,10 @@ pub(in crate::sync) fn apply_placement(db: &Db, item: &Item) -> AppResult<()> {
         moved_at: payload.moved_at,
         carried_at: payload.carried_at,
         depth: payload.depth,
+        gen: payload.gen,
         nonce: payload.nonce,
         taken_from: Vec::new(),
+        lost: Vec::new(),
     };
     db.with_conn(|c| take_placement(c, &incoming, item.uid(), item.etag()))
 }
@@ -92,8 +94,8 @@ pub(in crate::sync) fn take_placement(
         conn.execute(
             "INSERT INTO placements
                 (id, share_scope_id, moved_at, nonce, etebase_uid, etebase_etag, dirty,
-                 taken_from, carried_at, depth)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, ?8, ?9)",
+                 taken_from, carried_at, depth, gen, seen_gen)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, ?8, ?9, ?10, ?10)",
             params![
                 incoming.id,
                 incoming.scope,
@@ -103,7 +105,8 @@ pub(in crate::sync) fn take_placement(
                 etag,
                 taken_from,
                 incoming.carried_at,
-                incoming.depth
+                incoming.depth,
+                incoming.gen
             ],
         )?;
         return Ok(());
@@ -124,6 +127,29 @@ pub(in crate::sync) fn take_placement(
         (&local, incoming)
     };
     let taken_from = sources(stays, Some(loses), &local.taken_from)?;
+    // What the server is known to have for the move that stays, and the
+    // spaces that lost to it.
+    let (seen_before, mut lost): (i64, Vec<Option<String>>) = (
+        conn.query_row(
+            "SELECT seen_gen FROM placements WHERE id = ?1",
+            params![incoming.id],
+            |r| r.get(0),
+        )?,
+        local.lost.clone(),
+    );
+    let seen_gen = match (
+        local.moved_at == stays.moved_at,
+        incoming.moved_at == stays.moved_at,
+    ) {
+        (true, true) => seen_before.max(incoming.gen),
+        (true, false) => seen_before,
+        (false, _) => incoming.gen,
+    };
+    if loses.scope != stays.scope && !lost.contains(&loses.scope) {
+        lost.push(loses.scope.clone());
+    }
+    lost.retain(|scope| *scope != stays.scope);
+    let lost = mindstream_storage_core::placements::taken_from_column(&lost);
 
     if ours_stays {
         match other_item {
@@ -140,8 +166,8 @@ pub(in crate::sync) fn take_placement(
             None => {}
         }
         conn.execute(
-            "UPDATE placements SET taken_from = ?2 WHERE id = ?1",
-            params![incoming.id, taken_from],
+            "UPDATE placements SET taken_from = ?2, seen_gen = ?3, lost = ?4 WHERE id = ?1",
+            params![incoming.id, taken_from, seen_gen, lost],
         )?;
         return Ok(());
     }
@@ -152,7 +178,7 @@ pub(in crate::sync) fn take_placement(
         "UPDATE placements
             SET share_scope_id = ?2, moved_at = ?3, nonce = ?4,
                 etebase_uid = ?5, etebase_etag = ?6, dirty = 0, taken_from = ?7,
-                carried_at = ?8, depth = ?9
+                carried_at = ?8, depth = ?9, gen = ?10, seen_gen = ?11, lost = ?12
           WHERE id = ?1",
         params![
             incoming.id,
@@ -163,7 +189,10 @@ pub(in crate::sync) fn take_placement(
             etag,
             taken_from,
             incoming.carried_at,
-            incoming.depth
+            incoming.depth,
+            incoming.gen,
+            seen_gen,
+            lost
         ],
     )?;
     Ok(())

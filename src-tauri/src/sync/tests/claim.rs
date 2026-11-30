@@ -275,8 +275,10 @@ fn record(conn: &Connection, id: &str, scope: Option<&str>, at: i64) {
         moved_at: at,
         carried_at: 0,
         depth: 0,
+        gen: 0,
         nonce: "n".into(),
         taken_from: Vec::new(),
+        lost: Vec::new(),
     };
     take_placement(conn, &record, &format!("uid_record_{at}"), "etag").unwrap();
 }
@@ -734,9 +736,11 @@ fn note_filed_elsewhere_in_the_vault_does_not_leave_with_its_old_folder() {
             scope: Some("share_a".into()),
             moved_at: 0,
             carried_at: i64::MAX / 2,
-            depth: 0,
+            depth: 1,
+            gen: 1,
             nonce: "n".into(),
             taken_from: Vec::new(),
+            lost: Vec::new(),
         };
         take_placement(c, &carry, "uid_carry", "etag")?;
         apply_remote_delete(c, "notes", "uid_filed", None)?;
@@ -803,25 +807,74 @@ fn keep_item_and_claim(db: &Db, item: &NotePayload) {
 /// on purpose and wins, and the rows in it must not be parted from it.
 #[test]
 fn carry_by_the_nearer_folder_wins_over_a_later_one_from_further_up() {
-    let carry = |depth: i64, at: i64, moved_at: i64| Placement {
+    let carry = |gen: i64, depth: i64, at: i64, moved_at: i64| Placement {
         id: "row".into(),
         scope: None,
         moved_at,
         carried_at: at,
         depth,
+        gen,
         nonce: "n".into(),
         taken_from: Vec::new(),
+        lost: Vec::new(),
     };
-    let inner = carry(1, 50, 0);
-    let outer = carry(2, 60, 0);
+    let inner = carry(1, 1, 50, 0);
+    let outer = carry(1, 2, 60, 0);
     assert!(inner.is_later_than(&outer));
     // Two moves of the same folder go by the later.
-    assert!(carry(1, 60, 0).is_later_than(&inner));
-    // A move of the row itself wins over both, and loses to a carry by a
-    // device that knew of it.
-    let own = carry(0, 0, 40);
-    assert!(own.is_later_than(&inner) && own.is_later_than(&outer));
-    assert!(carry(2, 70, 40).is_later_than(&own));
+    assert!(carry(1, 1, 60, 0).is_later_than(&inner));
+    // The outer folder moved by a device that had synced the inner one's
+    // move takes the row along, further up as it is.
+    assert!(carry(2, 2, 60, 0).is_later_than(&inner));
+    // A move of the row itself wins over all of them, and loses to a carry
+    // by a device that knew of it.
+    let own = carry(0, 0, 0, 40);
+    assert!(own.is_later_than(&inner) && own.is_later_than(&carry(2, 2, 60, 0)));
+    assert!(carry(1, 2, 70, 40).is_later_than(&own));
+}
+
+/// A folder is moved into another and that is synced. Moving the outer
+/// folder afterwards takes along what is in the inner one.
+#[test]
+fn folder_moved_after_one_inside_it_was_takes_that_ones_contents_along() {
+    let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        shared_folder(c, "share_a", true);
+        shared_folder(c, "share_b", true);
+        for (id, parent) in [("outer", "share_a"), ("inner", "outer")] {
+            c.execute(
+                "INSERT INTO collections(id, parent_collection_id, name, position, created,
+                                         modified, etebase_uid, share_scope_id, dirty)
+                 VALUES (?1, ?2, ?1, 0, 't', 't', 'uid_' || ?1, 'share_a', 0)",
+                params![id, parent],
+            )?;
+        }
+        note(c, "kept", None, Some("uid_kept"), 0);
+        c.execute("UPDATE notes SET parent_collection_id = 'inner'", [])?;
+        // The inner folder's move carried the note, one folder up, and the
+        // server has that.
+        crate::sharing::rehome_note_subtree(c, "kept", Some("share_a"))?;
+        c.execute("DELETE FROM placements", [])?;
+        let synced = Placement {
+            id: "kept".into(),
+            scope: Some("share_a".into()),
+            moved_at: 0,
+            carried_at: 50,
+            depth: 1,
+            gen: 1,
+            nonce: "n".into(),
+            taken_from: Vec::new(),
+            lost: Vec::new(),
+        };
+        take_placement(c, &synced, "uid_record", "etag")?;
+
+        crate::sharing::rehome_folder_subtree(c, "outer", Some("share_b"))?;
+        let after = mindstream_storage_core::placements::of(c, "kept")?.unwrap();
+        assert_eq!((after.scope.as_deref(), after.depth), (Some("share_b"), 2));
+        assert!(after.is_later_than(&synced));
+        Ok(())
+    })
+    .unwrap();
 }
 
 #[test]

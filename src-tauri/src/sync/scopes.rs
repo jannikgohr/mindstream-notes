@@ -384,36 +384,39 @@ fn discard_read_only_scope_edits(db: &Db, scope: &str) -> AppResult<ReadOnlyScop
         )?;
         let assets_discarded = tx.execute(
             "DELETE FROM assets
-             WHERE share_scope_id = ?1 AND dirty = 1 AND etebase_uid IS NULL",
+             WHERE share_scope_id = ?1 AND dirty = 1 AND etebase_uid IS NULL
+               AND released < 3",
             params![scope],
         )?;
         let notes_discarded = tx.execute(
             "DELETE FROM notes
-             WHERE share_scope_id = ?1 AND dirty = 1 AND etebase_uid IS NULL",
+             WHERE share_scope_id = ?1 AND dirty = 1 AND etebase_uid IS NULL
+               AND released < 3",
             params![scope],
         )?;
         let folders_discarded = tx.execute(
             "DELETE FROM collections
-             WHERE share_scope_id = ?1 AND dirty = 1 AND etebase_uid IS NULL",
+             WHERE share_scope_id = ?1 AND dirty = 1 AND etebase_uid IS NULL
+               AND released < 3",
             params![scope],
         )?;
 
         let notes_reset = tx.execute(
             "UPDATE notes
                 SET dirty = 0, yrs_state = NULL, tags_state = NULL
-              WHERE share_scope_id = ?1 AND dirty = 1",
+              WHERE share_scope_id = ?1 AND dirty = 1 AND released < 3",
             params![scope],
         )?;
         let folders_reset = tx.execute(
             "UPDATE collections
                 SET dirty = 0
-              WHERE share_scope_id = ?1 AND dirty = 1",
+              WHERE share_scope_id = ?1 AND dirty = 1 AND released < 3",
             params![scope],
         )?;
         let assets_reset = tx.execute(
             "UPDATE assets
                 SET dirty = 0
-              WHERE share_scope_id = ?1 AND dirty = 1",
+              WHERE share_scope_id = ?1 AND dirty = 1 AND released < 3",
             params![scope],
         )?;
 

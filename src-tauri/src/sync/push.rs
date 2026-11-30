@@ -558,8 +558,10 @@ fn push_placement_batch(
                     moved_at: there.moved_at,
                     carried_at: there.carried_at,
                     depth: there.depth,
+                    gen: there.gen,
                     nonce: there.nonce,
                     taken_from: Vec::new(),
+                    lost: Vec::new(),
                 };
                 (there.id == record.id && there.is_later_than(record))
                     .then(|| (there, item.uid().to_string(), item.etag().to_string()))
@@ -576,6 +578,7 @@ fn push_placement_batch(
             moved_at: record.moved_at,
             carried_at: record.carried_at,
             depth: record.depth,
+            gen: record.gen,
             nonce: record.nonce.clone(),
         };
         let bytes = rmp_serde::to_vec_named(&payload)
@@ -610,9 +613,10 @@ fn push_placement_batch(
             c.execute(
                 "UPDATE placements
                     SET etebase_uid = ?2, etebase_etag = ?3,
+                        seen_gen = CASE WHEN nonce = ?4 THEN MAX(seen_gen, ?5) ELSE seen_gen END,
                         dirty = CASE WHEN nonce = ?4 THEN 0 ELSE dirty END
                   WHERE id = ?1",
-                params![record.id, item.uid(), item.etag(), record.nonce],
+                params![record.id, item.uid(), item.etag(), record.nonce, record.gen],
             )?;
         }
         Ok(())

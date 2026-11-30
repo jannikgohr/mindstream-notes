@@ -32,8 +32,7 @@ use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
 
 /// One row's record. Two for the same row are ordered by `moved_at`, then
-/// whether it is a carry, then by the smaller `depth`, then `carried_at`,
-/// then `nonce`.
+/// `gen`, then by the smaller `depth`, then `carried_at`, then `nonce`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Placement {
     pub id: String,
@@ -51,16 +50,26 @@ pub struct Placement {
     /// row itself, which is how that wins over a carry made without
     /// knowing of it.
     pub carried_at: i64,
+    /// Zero for a move of the row itself. For a carry, one more than the
+    /// highest the device had seen come from the server for this
+    /// `moved_at`. So a carry made knowing of another is the later of the
+    /// two, and carries a device makes in a row before it syncs count as
+    /// one.
+    pub gen: i64,
     /// For a carry, how many folders up the folder that was moved is: one
-    /// for the folder the row is in. Of two carries the one by the nearer
-    /// folder wins, whichever was later. That folder was moved on purpose,
-    /// which wins over a folder further up taking it along, and what is in
-    /// it has to end up where it does.
+    /// for the folder the row is in. Of two carries made without knowing
+    /// of each other the one by the nearer folder wins, whichever was
+    /// later. That folder was moved on purpose, which wins over a folder
+    /// further up taking it along, and what is in it has to end up where
+    /// it does.
     pub depth: i64,
     pub nonce: String,
     /// The spaces an item of `scope` may take the row from on this device.
     /// Not part of the record that syncs.
     pub taken_from: Vec<Option<String>>,
+    /// The spaces records that lost to this one named. Their items do not
+    /// get the row when it is let go. Not part of the record that syncs.
+    pub lost: Vec<Option<String>>,
 }
 
 impl Placement {
@@ -68,10 +77,10 @@ impl Placement {
         self.order() > other.order()
     }
 
-    fn order(&self) -> (i64, bool, i64, i64, &str) {
+    fn order(&self) -> (i64, i64, i64, i64, &str) {
         (
             self.moved_at,
-            self.carried_at > 0,
+            self.gen,
             -self.depth,
             self.carried_at,
             &self.nonce,
@@ -105,6 +114,9 @@ pub fn moved(conn: &Connection, id: &str, scope: Option<&str>) -> AppResult<()> 
             moved_at = MAX(excluded.moved_at, moved_at + 1),
             carried_at = 0,
             depth = 0,
+            gen = 0,
+            seen_gen = 0,
+            lost = '[]',
             nonce = excluded.nonce,
             taken_from = '[]',
             dirty = 1",
@@ -137,6 +149,12 @@ pub fn moved_within(conn: &Connection, table: &str, id: &str, from: Option<&str>
         Some((parent, scope))
             if parent.as_deref() != from && parent.as_deref() != Some("trash") =>
         {
+            // Filed on purpose while it waited for an item of another
+            // space: it stays here, and goes up from here.
+            conn.execute(
+                &format!("UPDATE {table} SET released = 0 WHERE id = ?1 AND released >= 3"),
+                params![id],
+            )?;
             moved(conn, id, scope.as_deref())
         }
         _ => Ok(()),
@@ -166,8 +184,9 @@ pub fn moved_along(conn: &Connection, root: &str, scope: Option<&str>) -> AppRes
               FROM collections c JOIN subtree s ON c.parent_collection_id = s.id
              WHERE c.share_id IS NULL
         )
-        INSERT INTO placements (id, share_scope_id, moved_at, carried_at, depth, nonce, dirty)
-        SELECT id, ?2, 0, ?3, depth, ?4, 1 FROM (
+        INSERT INTO placements
+            (id, share_scope_id, moved_at, carried_at, depth, gen, nonce, dirty)
+        SELECT id, ?2, 0, ?3, depth, 1, ?4, 1 FROM (
             SELECT id, depth FROM subtree WHERE id != ?1
             UNION ALL
             SELECT n.id, s.depth + 1 FROM notes n JOIN subtree s ON s.id = n.parent_collection_id
@@ -176,6 +195,7 @@ pub fn moved_along(conn: &Connection, root: &str, scope: Option<&str>) -> AppRes
             share_scope_id = excluded.share_scope_id,
             carried_at = MAX(excluded.carried_at, carried_at + 1),
             depth = excluded.depth,
+            gen = seen_gen + 1,
             nonce = excluded.nonce,
             taken_from = '[]',
             dirty = 1",
@@ -193,7 +213,8 @@ pub fn moved_along(conn: &Connection, root: &str, scope: Option<&str>) -> AppRes
 pub fn of(conn: &Connection, id: &str) -> AppResult<Option<Placement>> {
     Ok(conn
         .query_row(
-            "SELECT id, share_scope_id, moved_at, carried_at, nonce, taken_from, depth
+            "SELECT id, share_scope_id, moved_at, carried_at, nonce, taken_from, depth, gen,
+                    lost
                FROM placements WHERE id = ?1",
             params![id],
             read,
@@ -202,16 +223,19 @@ pub fn of(conn: &Connection, id: &str) -> AppResult<Option<Placement>> {
 }
 
 /// A record from a row of `id, share_scope_id, moved_at, carried_at, nonce,
-/// taken_from, depth`.
+/// taken_from, depth, gen, lost`.
 pub fn read(r: &rusqlite::Row<'_>) -> rusqlite::Result<Placement> {
     let taken_from: String = r.get(5)?;
+    let lost: String = r.get(8)?;
     Ok(Placement {
         id: r.get(0)?,
         scope: r.get(1)?,
         moved_at: r.get(2)?,
         carried_at: r.get(3)?,
         depth: r.get(6)?,
+        gen: r.get(7)?,
         nonce: r.get(4)?,
         taken_from: serde_json::from_str(&taken_from).unwrap_or_default(),
+        lost: serde_json::from_str(&lost).unwrap_or_default(),
     })
 }

@@ -542,7 +542,8 @@ fn apply_at(
                      created = ?5, modified = ?6, trashed_at = ?7, yrs_state = ?8,
                      etebase_uid = ?9, etebase_etag = ?10, dirty = ?11,
                      payload_schema = ?12, favourite = ?13, note_kind = ?14,
-                     tags_state = ?15, share_scope_id = ?16, released = 0
+                     tags_state = ?15, share_scope_id = ?16,
+                     released = CASE WHEN ?9 IS NULL THEN released ELSE 0 END
                  WHERE id = ?17",
                 params![
                     final_parent,
