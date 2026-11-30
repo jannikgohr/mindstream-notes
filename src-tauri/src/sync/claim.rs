@@ -193,28 +193,93 @@ fn replay(conn: &Connection, stoken_key: &str) -> AppResult<()> {
 
 /// Carry out what [`replay_space`] asked for. The space's cursor goes, and
 /// the account's with it. A hold makes the account's cursor wait, or the
-/// next sync would not visit a space the server has not changed since.
+/// next sync would not visit a space the server has not changed since. A
+/// space this device no longer has gets none: nothing would ever clear it.
 pub(super) fn replay_requested_spaces(conn: &Connection) -> AppResult<()> {
     let requested: Vec<String> = {
         let mut stmt = conn.prepare("SELECT kind FROM sync_state WHERE kind LIKE 'replay:%'")?;
         let rows = stmt.query_map([], |r| r.get(0))?;
         rows.collect::<rusqlite::Result<_>>()?
     };
+    if requested.is_empty() {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
     for request in requested {
         let stoken_key = &request["replay:".len()..];
-        conn.execute(
+        let known = tx.execute(
             "UPDATE sync_state SET stoken = NULL WHERE kind = ?1",
             params![stoken_key],
         )?;
-        conn.execute(
-            "INSERT OR IGNORE INTO sync_state (kind, stoken) VALUES (?1, '0')",
-            params![held_key(stoken_key)],
+        if known > 0 {
+            tx.execute(
+                "INSERT OR IGNORE INTO sync_state (kind, stoken) VALUES (?1, '0')",
+                params![held_key(stoken_key)],
+            )?;
+            forget_account_cursor(&tx)?;
+        }
+        tx.execute("DELETE FROM sync_state WHERE kind = ?1", params![request])?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Every row of `scope` is about to go from this device. What
+/// [`come_back_for`] does for one deleted item, for all of them.
+pub(crate) fn come_back_for_scope(conn: &Connection, scope: &str) -> AppResult<()> {
+    let waiting: Vec<String> = {
+        let mut stmt = conn.prepare(
+            "SELECT s.kind FROM sync_state s
+              WHERE s.kind LIKE 'passed:%'
+                AND EXISTS(SELECT 1 FROM (SELECT id FROM notes WHERE share_scope_id = ?1
+                                          UNION ALL
+                                          SELECT id FROM collections WHERE share_scope_id = ?1) r
+                            WHERE instr(char(10) || s.stoken || char(10),
+                                        char(10) || r.id || char(10)) > 0)",
         )?;
-        conn.execute("DELETE FROM sync_state WHERE kind = ?1", params![request])?;
-        forget_account_cursor(conn)?;
+        let rows = stmt.query_map(params![scope], |r| r.get(0))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    for passed in waiting {
+        replay(conn, &passed["passed:".len()..])?;
+        conn.execute("DELETE FROM sync_state WHERE kind = ?1", params![passed])?;
     }
     Ok(())
 }
+
+/// Records of moves belong to the account that made them. A device that
+/// signs out keeps them, for signing back in, see `auth::reset_sync_cursors`.
+/// Another account signing in here must not send them as its own, nor go
+/// by them.
+pub(super) fn keep_own_placements(conn: &Connection, username: Option<&str>) -> AppResult<()> {
+    let Some(username) = username else {
+        return Ok(());
+    };
+    let owner: Option<String> = conn
+        .query_row(
+            "SELECT stoken FROM sync_state WHERE kind = ?1",
+            params![PLACEMENTS_OWNER],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten();
+    if owner.as_deref() == Some(username) {
+        return Ok(());
+    }
+    if owner.is_some() {
+        conn.execute("DELETE FROM placements", [])?;
+    }
+    conn.execute(
+        "INSERT INTO sync_state (kind, stoken) VALUES (?1, ?2)
+         ON CONFLICT(kind) DO UPDATE SET stoken = excluded.stoken",
+        params![PLACEMENTS_OWNER, username],
+    )?;
+    Ok(())
+}
+
+/// The `sync_state` row that names the account the placement records on
+/// this device belong to. It outlives a sign-out.
+pub(crate) const PLACEMENTS_OWNER: &str = "placements-owner";
 
 /// A note in a shared folder whose item was deleted while it had unpushed
 /// changes, and that no other space claimed, see [`apply_remote_delete`].

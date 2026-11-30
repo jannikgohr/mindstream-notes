@@ -16,7 +16,7 @@ fn stale_vault_pull_does_not_undo_a_local_folder_rehome() {
     })
     .unwrap();
 
-    let repaired = apply_folder_payload(
+    let repaired = claim_folder(
         &db,
         remote_folder("rehome", None, "Original Name"),
         "old-vault-uid",
@@ -25,7 +25,7 @@ fn stale_vault_pull_does_not_undo_a_local_folder_rehome() {
         true,
     )
     .unwrap();
-    assert!(repaired.is_none());
+    assert!(matches!(repaired, Pulled::Done(None)));
     db.with_conn(|c| {
         let state: (String, Option<String>, Option<String>, i64) = c.query_row(
             "SELECT name, share_scope_id, etebase_uid, dirty FROM collections WHERE id = 'rehome'",

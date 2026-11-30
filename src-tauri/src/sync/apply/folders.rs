@@ -53,6 +53,21 @@ pub(in crate::sync) fn claim_folder(
     scope: Option<&str>,
     preserve_dirty_local_edits: bool,
 ) -> AppResult<Pulled<Option<FolderPayload>>> {
+    // A local delete or re-home has already retired this remote identity.
+    // Pull runs before the queued delete is pushed, so the server can still
+    // return its old copy. Reattaching that copy would undo the new scope and
+    // let the subsequent vault tombstone delete the re-homed folder.
+    let retired = db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM tombstones
+             WHERE kind = 'folder' AND etebase_uid = ?1 AND share_scope_id IS ?2)",
+            params![uid, scope],
+            |r| r.get::<_, bool>(0),
+        )?)
+    })?;
+    if retired {
+        return Ok(Pulled::Done(None));
+    }
     db.with_conn(|c| follow_record(c, "collections", &payload.id, scope))?;
     if !db.with_conn(|c| may_claim(c, "collections", &payload.id, scope))? {
         return Ok(Pulled::Refused);
@@ -74,21 +89,6 @@ pub(in crate::sync) fn apply_folder_payload(
     scope: Option<&str>,
     preserve_dirty_local_edits: bool,
 ) -> AppResult<Option<FolderPayload>> {
-    // A local delete or re-home has already retired this remote identity.
-    // Pull runs before the queued delete is pushed, so the server can still
-    // return its old copy. Reattaching that copy would undo the new scope and
-    // let the subsequent vault tombstone delete the re-homed folder.
-    let retired = db.with_conn(|c| {
-        Ok(c.query_row(
-            "SELECT EXISTS(SELECT 1 FROM tombstones
-             WHERE kind = 'folder' AND etebase_uid = ?1 AND share_scope_id IS ?2)",
-            params![uid, scope],
-            |r| r.get::<_, bool>(0),
-        )?)
-    })?;
-    if retired {
-        return Ok(None);
-    }
     let now = Utc::now().to_rfc3339();
 
     // Folder metadata (parent / name / position) is last-write-wins, not a
@@ -200,11 +200,16 @@ pub(in crate::sync) fn apply_folder_payload(
             // folder itself, and their attachments. It goes where the
             // folder went. A subfolder that was let go has an item coming,
             // which claims it and brings its name.
-            const UNPUSHED_FOLDERS: &str = "WITH RECURSIVE moved(id) AS (
+            // Not a row the account moved to another space on its own. Its
+            // record says where it belongs, and an item there will take it.
+            const UNPUSHED_FOLDERS: &str = "WITH RECURSIVE placed_elsewhere(id) AS (
+                    SELECT id FROM placements WHERE share_scope_id IS NOT ?1
+                ), moved(id) AS (
                     SELECT ?2
                     UNION ALL
                     SELECT c.id FROM collections c JOIN moved m ON c.parent_collection_id = m.id
                      WHERE c.etebase_uid IS NULL AND c.released = 0
+                       AND c.id NOT IN (SELECT id FROM placed_elsewhere)
                 )";
             c.execute(
                 &format!(
@@ -212,6 +217,7 @@ pub(in crate::sync) fn apply_folder_payload(
                       WHERE etebase_uid IS NULL AND owning_note_id IN
                             (SELECT id FROM notes
                               WHERE etebase_uid IS NULL
+                                AND id NOT IN (SELECT id FROM placed_elsewhere)
                                 AND parent_collection_id IN (SELECT id FROM moved))"
                 ),
                 params![scope, payload.id],
@@ -220,6 +226,7 @@ pub(in crate::sync) fn apply_folder_payload(
                 &format!(
                     "{UNPUSHED_FOLDERS} UPDATE notes SET share_scope_id = ?1, dirty = 1
                       WHERE etebase_uid IS NULL
+                        AND id NOT IN (SELECT id FROM placed_elsewhere)
                         AND parent_collection_id IN (SELECT id FROM moved)"
                 ),
                 params![scope, payload.id],

@@ -187,6 +187,20 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
     device that moved it. Until that device syncs, members of the losing
     folder still see the note, and a device that has it nowhere yet shows it
     in whichever space it pulled first.
+  - A member who renamed such a folder offline sends it back to the first
+    folder under its id before the second is pulled again, and it stays
+    split for that member — _known limitation_. A note waits a sync
+    (below); a folder does not, since the notes in it would arrive at other
+    devices without it.
+  - A device that pushed a move, signed out before learning that it lost
+    and signs back in no longer knows the item it left in the losing space,
+    and does not delete it — _known limitation_. Another device that holds
+    the row there does. If none does, members of that folder keep seeing
+    the note.
+  - The records on a device belong to the account that wrote them
+    (`sync_state` row `placements-owner`). They survive a sign-out, so that
+    a move that lost can still give way after signing back in, and are
+    dropped when another account signs in.
   - A move made by an app from before the records has none, and two such
     moves of one row stay split — _known limitation_.
   - A first sync that pulls a shared folder before the space a note is

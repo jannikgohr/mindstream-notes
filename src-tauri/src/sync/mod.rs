@@ -61,6 +61,7 @@ use apply::*;
 pub(crate) use changes::forget_account_cursor;
 use changes::*;
 use claim::*;
+pub(crate) use claim::{come_back_for_scope, PLACEMENTS_OWNER};
 use collections::*;
 use limits::LimitReached;
 use local_rows::*;
@@ -505,6 +506,7 @@ fn run(
     seal: Option<&room_keys::Seal>,
 ) -> Result<SyncDelta, RunError> {
     let mut delta = SyncDelta::default();
+    db.with_conn(|c| keep_own_placements(c, self_username))?;
     let cm = account
         .collection_manager()
         .map_err(|e| AppError::InvalidArg(format!("collection_manager: {e}")))?;

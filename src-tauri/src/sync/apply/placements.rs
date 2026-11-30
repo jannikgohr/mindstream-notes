@@ -99,9 +99,13 @@ pub(in crate::sync) fn take_placement(
         taken_from.push(loses.scope.clone());
     }
     taken_from.retain(|scope| *scope != stays.scope);
-    if !taken_from.is_empty() {
+    if taken_from
+        .iter()
+        .any(|scope| !local.taken_from.contains(scope))
+    {
         // The item that can take the row now may have been refused and
-        // passed already.
+        // passed already. Asked for once: the same record pulled again
+        // changes nothing.
         replay_space(conn, stays.scope.as_deref())?;
     }
     let taken_from = mindstream_storage_core::placements::taken_from_column(&taken_from);

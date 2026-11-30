@@ -399,7 +399,10 @@ fn clear_local_state(path: &Path, keyring_account: &CredentialIdentity) {
 fn reset_sync_cursors(db: &Db) -> AppResult<()> {
     db.with_conn_mut(|c| {
         let tx = c.transaction()?;
-        tx.execute("DELETE FROM sync_state", [])?;
+        tx.execute(
+            "DELETE FROM sync_state WHERE kind != ?1",
+            rusqlite::params![crate::sync::PLACEMENTS_OWNER],
+        )?;
         tx.execute("DELETE FROM tombstones", [])?;
         // Kept, like the rows they are for: signing back in, a move this
         // device made and that lost still has to give way to the one that

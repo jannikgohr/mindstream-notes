@@ -418,6 +418,13 @@ fn folder_the_account_moved_elsewhere_takes_what_is_in_it_along() {
             [],
         )?;
         record(c, "moved_on", Some("share_c"), 1, 70);
+        // The same, never uploaded from here.
+        note(c, "moved_on_new", Some("share_a"), None, 1);
+        c.execute(
+            "UPDATE notes SET parent_collection_id = 'inner' WHERE id = 'moved_on_new'",
+            [],
+        )?;
+        record(c, "moved_on_new", Some("share_c"), 1, 70);
         record(c, "moved", Some("share_a"), 1, 50);
         record(c, "moved", Some("share_b"), 1, 60);
         Ok(())
@@ -455,6 +462,7 @@ fn folder_the_account_moved_elsewhere_takes_what_is_in_it_along() {
                     Some("share_a".into()),
                     Some("uid_on".into())
                 ),
+                ("moved_on_new".into(), Some("share_a".into()), None),
             ]
         );
         let waits: (String, i64) = c.query_row(
@@ -697,6 +705,8 @@ fn space_whose_item_was_given_up_on_is_pulled_again_once_the_note_is_free() {
         // Not before the pulls are over: one of them may be this space's,
         // and it saves the cursor it reached when it ends.
         assert_eq!(state(c)?.len(), before.len());
+        // A space this device no longer has is not waited for.
+        replay_space(c, Some("gone"))?;
         replay_requested_spaces(c)?;
         assert_eq!(
             state(c)?,

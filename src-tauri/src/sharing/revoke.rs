@@ -137,6 +137,7 @@ fn purge_lost_scope(db: &Db, scope: &str) -> AppResult<()> {
 }
 
 fn purge_scope_rows(tx: &Connection, scope: &str) -> AppResult<()> {
+    crate::sync::come_back_for_scope(tx, scope)?;
     tx.execute(
         "DELETE FROM assets WHERE share_scope_id = ?1",
         params![scope],
