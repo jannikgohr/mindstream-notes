@@ -33,7 +33,8 @@ use super::*;
 /// * The row is in that same space: yes. What two items of one space do
 ///   with one id is that space's business, as it always was.
 /// * The row is in another space, has no item there any more and was let go
-///   by that space (`released`, see [`apply_remote_delete`]): yes.
+///   by that space (`released`, see [`apply_remote_delete`]): yes. A row
+///   that was let go for one space in particular only for that one.
 /// * Anything else: no. The row has an item in another space, or was put in
 ///   another space on this device and is waiting to be uploaded there.
 ///   [`follow_record`] lets such a row go first where the account moved it
@@ -46,20 +47,37 @@ pub(super) fn may_claim(
     id: &str,
     scope: Option<&str>,
 ) -> AppResult<bool> {
-    let home: Option<(Option<String>, Option<String>, bool)> = conn
+    let home: Option<(Option<String>, Option<String>, i64)> = conn
         .query_row(
             &format!("SELECT share_scope_id, etebase_uid, released FROM {table} WHERE id = ?1"),
             params![id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? != 0)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?;
     Ok(match home {
         None => true,
         Some((home_scope, _, _)) if home_scope.as_deref() == scope => true,
-        Some((_, None, true)) => true,
+        // Let go for the space its record names, and for no other. An
+        // item of a space whose move lost would otherwise take it first.
+        Some((_, None, released)) if released >= WAITS => {
+            match mindstream_storage_core::placements::of(conn, id)? {
+                Some(record) => record.scope.as_deref() == scope,
+                None => true,
+            }
+        }
+        Some((_, None, released)) if released != 0 => true,
         Some(_) => false,
     })
 }
+
+/// `released` from this value up: the row was let go for the item of the
+/// space its record names, see [`let_go_of_contents`]. Nothing sends it
+/// anywhere while it waits. The value counts the syncs it has waited, up to
+/// [`WAITED_OUT`].
+pub(super) const WAITS: i64 = 3;
+/// A row that has waited this long has no item coming, and follows its
+/// folder, see [`carry_waited_out_rows`].
+const WAITED_OUT: i64 = WAITS + 3;
 
 /// Let the row `id` of `table` go to the space `scope`, whose item for it
 /// is about to be applied, when that is where the account last moved it
@@ -73,7 +91,7 @@ pub(super) fn may_claim(
 /// that what it holds and the item lacks goes up to the new space. What
 /// belongs to the row has items in the space it leaves too, and nothing
 /// there to let it go. A note's attachments go ahead to the new space. What
-/// is in a folder is let go with it, see [`let_go_of_contents`]. All of it
+/// is in a folder goes with it, see [`let_go_of_contents`]. All of it
 /// in one transaction, so that a sync cut short leaves nothing half moved.
 ///
 /// Never into a folder this account can only read (`writable` false). Such
@@ -138,85 +156,146 @@ pub(super) fn follow_record(
 
 /// The folder `root` is leaving `home` for `target`, and what is in it
 /// goes along, see [`follow_record`]: the folders and notes under it that
-/// are in `home` too, and the notes' attachments. Each is let go, as its
-/// old home deleting it would let it go, and the item `target` has for it
-/// claims it like any row that is moving. What `target` has no item for
-/// follows the folder once the pulls are over, see [`adopt_parent_space`].
+/// are in `home` too, and the notes' attachments.
 ///
-/// Not a row whose own record names another space than `target`. Its own
-/// move is settled on its own, and it stays with what is under it.
+/// The records say which of them the device that moved the folder there
+/// carried: those whose own record names `target`. That device sends an
+/// item for each, so they are let go and wait for it ([`WAITS`]), and the
+/// item claims them like any row that is moving. The others it never saw:
+/// made here since, or carried here by the move that lost. No item is
+/// coming for them, so this device takes them to `target` itself and
+/// writes that down as a carry. What is under a folder that waits waits
+/// with it, so that nothing goes up before the folder it is in.
+///
+/// Not a row whose own record names a third space. Its own move is settled
+/// on its own, and it stays with what is under it.
 fn let_go_of_contents(
     conn: &Connection,
     root: &str,
     home: Option<&str>,
     target: Option<&str>,
 ) -> AppResult<()> {
-    const CONTENTS: &str = "WITH RECURSIVE keeps(id) AS (
-            SELECT id FROM placements WHERE share_scope_id IS NOT ?2
-        ), subtree(id) AS (
-            SELECT ?1
+    // `waits` is 1 for a row the other device carried, or under one.
+    const CONTENTS: &str = "WITH RECURSIVE carried(id) AS (
+            SELECT id FROM placements WHERE share_scope_id IS ?2
+        ), keeps(id) AS (
+            SELECT id FROM placements
+             WHERE share_scope_id IS NOT ?2 AND share_scope_id IS NOT ?3
+        ), subtree(id, waits) AS (
+            SELECT ?1, 0
             UNION ALL
-            SELECT c.id FROM collections c JOIN subtree s ON c.parent_collection_id = s.id
-             WHERE c.share_scope_id IS ?3 AND c.id NOT IN (SELECT id FROM keeps)
-        ), folders(id) AS (
-            SELECT id FROM subtree WHERE id != ?1
-        ), going(id) AS (
-            SELECT n.id FROM notes n JOIN subtree s ON s.id = n.parent_collection_id
+            SELECT c.id, s.waits OR c.id IN (SELECT id FROM carried)
+              FROM collections c JOIN subtree s ON c.parent_collection_id = s.id
+             WHERE c.share_scope_id IS ?3 AND c.share_id IS NULL
+               AND c.id NOT IN (SELECT id FROM keeps)
+        ), folders(id, waits) AS (
+            SELECT id, waits FROM subtree WHERE id != ?1
+        ), going(id, waits) AS (
+            SELECT n.id, s.waits OR n.id IN (SELECT id FROM carried)
+              FROM notes n JOIN subtree s ON s.id = n.parent_collection_id
              WHERE n.share_scope_id IS ?3 AND n.id NOT IN (SELECT id FROM keeps)
         ), attached(id) AS (
             SELECT a.id FROM assets a
              WHERE a.share_scope_id IS ?3
-               AND (a.owning_note_id IN (SELECT id FROM going)
+               AND (a.owning_note_id IN (SELECT id FROM going WHERE waits)
                     OR a.id IN (SELECT asset_id FROM asset_refs
-                                 WHERE note_id IN (SELECT id FROM going)))
+                                 WHERE note_id IN (SELECT id FROM going WHERE waits)))
         )";
     let leaving = params![root, target, home];
-    for (table, kind, rows) in [
-        ("collections", "folder", "folders"),
-        ("notes", "note", "going"),
-        ("assets", "asset", "attached"),
-    ] {
-        let uids: Vec<String> = {
-            let mut stmt = conn.prepare(&format!(
-                "{CONTENTS} SELECT etebase_uid FROM {table}
-                  WHERE id IN (SELECT id FROM {rows}) AND etebase_uid IS NOT NULL"
-            ))?;
-            let found = stmt.query_map(leaving, |r| r.get(0))?;
-            found.collect::<rusqlite::Result<_>>()?
-        };
-        for uid in uids {
+    let column = |sql: &str| -> AppResult<Vec<String>> {
+        let mut stmt = conn.prepare(&format!("{CONTENTS} {sql}"))?;
+        let rows = stmt.query_map(leaving, |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    };
+    // Read before anything is written: the records written below would
+    // make every row look carried.
+    let waiting = [
+        ("assets", "asset", column("SELECT id FROM attached")?),
+        ("notes", "note", column("SELECT id FROM going WHERE waits")?),
+        (
+            "collections",
+            "folder",
+            column("SELECT id FROM folders WHERE waits")?,
+        ),
+    ];
+    let taken = [
+        (
+            "notes",
+            "note",
+            column("SELECT id FROM going WHERE NOT waits")?,
+        ),
+        (
+            "collections",
+            "folder",
+            column("SELECT id FROM folders WHERE NOT waits")?,
+        ),
+    ];
+    let retire = |table: &str, kind: &str, id: &str| -> AppResult<()> {
+        let uid: Option<String> = conn.query_row(
+            &format!("SELECT etebase_uid FROM {table} WHERE id = ?1"),
+            params![id],
+            |r| r.get(0),
+        )?;
+        if let Some(uid) = uid {
             mindstream_storage_core::tombstones::queue_tombstone(conn, kind, &uid)?;
         }
+        Ok(())
+    };
+    for (table, kind, ids) in &waiting {
+        for id in ids {
+            retire(table, kind, id)?;
+            conn.execute(
+                &format!(
+                    "UPDATE {table}
+                        SET etebase_uid = NULL, etebase_etag = NULL, released = {WAITS}, dirty = 1
+                      WHERE id = ?1"
+                ),
+                params![id],
+            )?;
+        }
     }
-    for (table, rows) in [
-        ("assets", "attached"),
-        ("notes", "going"),
-        ("collections", "folders"),
-    ] {
-        conn.execute(
-            &format!(
-                "{CONTENTS} UPDATE {table}
-                    SET etebase_uid = NULL, etebase_etag = NULL, released = 1, dirty = 1
-                  WHERE id IN (SELECT id FROM {rows})"
-            ),
-            leaving,
-        )?;
+    let now = Utc::now().timestamp_millis();
+    let nonce = uuid::Uuid::new_v4().to_string();
+    for (table, kind, ids) in &taken {
+        for id in ids {
+            retire(table, kind, id)?;
+            conn.execute(
+                &format!(
+                    "UPDATE {table}
+                        SET share_scope_id = ?2, etebase_uid = NULL, etebase_etag = NULL,
+                            released = 0, dirty = 1
+                      WHERE id = ?1"
+                ),
+                params![id, target],
+            )?;
+            conn.execute(
+                "INSERT INTO placements (id, share_scope_id, moved_at, carried_at, nonce, dirty)
+                 VALUES (?1, ?2, 0, ?3, ?4, 1)
+                 ON CONFLICT(id) DO UPDATE SET
+                    share_scope_id = excluded.share_scope_id,
+                    carried_at = MAX(excluded.carried_at, carried_at + 1),
+                    nonce = excluded.nonce, taken_from = '[]', dirty = 1",
+                params![id, target, now, nonce],
+            )?;
+        }
     }
+    mindstream_storage_core::sharing::rehome_assets_for_notes(conn, &taken[0].2, target)?;
     Ok(())
 }
 
-/// A row that was let go and that no space claimed, in a folder that is in
-/// another space by now: its folder moved and the new space had no item
-/// for it, as for a note made in the folder on a device whose own move of
-/// it lost. It goes where its folder is. Not into a folder this account
-/// can only read, which would drop it: a note there is kept as a new one
-/// where it was, see [`recover_unclaimed_notes`].
-pub(super) fn adopt_parent_space(conn: &mut Connection) -> AppResult<()> {
+/// A row that waited for an item of the space its record names
+/// ([`WAITS`]) counts one more sync. One that has waited [`WAITED_OUT`]
+/// has none coming: the device that carried it deleted it since, say. It
+/// goes where its folder is and is sent from here. Not into a folder this
+/// account can only read, which would drop it. There, and with a folder
+/// that is not elsewhere after all, it is an ordinary row that was let go
+/// again, see [`apply_remote_delete`].
+pub(super) fn carry_waited_out_rows(conn: &mut Connection) -> AppResult<()> {
     // Of the row of table `t`: its folder is in another space, and one
     // this account can write to.
     let parent_elsewhere = |t: &str| {
         format!(
-            "{t}.released = 1 AND {t}.etebase_uid IS NULL
+            "{t}.released >= {WAITED_OUT} AND {t}.etebase_uid IS NULL
              AND {t}.parent_collection_id IS NOT NULL AND {t}.parent_collection_id != 'trash'
              AND EXISTS(SELECT 1 FROM collections p
                          WHERE p.id = {t}.parent_collection_id AND p.released = 0
@@ -233,18 +312,25 @@ pub(super) fn adopt_parent_space(conn: &mut Connection) -> AppResult<()> {
         )
     };
     let tx = conn.transaction()?;
-    // A folder first, so that what is in it finds it in its new space.
-    for _ in 0..64 {
-        let adopted = tx.execute(
+    for table in ["collections", "notes", "assets"] {
+        tx.execute(
+            &format!("UPDATE {table} SET released = released + 1 WHERE released >= {WAITS}"),
+            [],
+        )?;
+    }
+    // A folder first, so that what is in it finds it in its new space, and
+    // as often as there are folders one inside the other.
+    loop {
+        let carried = tx.execute(
             &format!(
                 "UPDATE collections SET share_scope_id = {}, released = 0, dirty = 1
-                  WHERE collections.share_id IS NULL AND {}",
+                  WHERE {}",
                 parent_scope("collections"),
                 parent_elsewhere("collections")
             ),
             [],
         )?;
-        if adopted == 0 {
+        if carried == 0 {
             break;
         }
     }
@@ -262,7 +348,19 @@ pub(super) fn adopt_parent_space(conn: &mut Connection) -> AppResult<()> {
             "UPDATE notes SET share_scope_id = ?2, released = 0, dirty = 1 WHERE id = ?1",
             params![id, scope],
         )?;
+        tx.execute(
+            "UPDATE assets SET released = 1
+              WHERE released >= ?2 AND (owning_note_id = ?1
+                    OR id IN (SELECT asset_id FROM asset_refs WHERE note_id = ?1))",
+            params![id, WAITS],
+        )?;
         mindstream_storage_core::sharing::rehome_assets_for_notes(&tx, &[id], scope.as_deref())?;
+    }
+    for table in ["collections", "notes", "assets"] {
+        tx.execute(
+            &format!("UPDATE {table} SET released = 1 WHERE released >= {WAITED_OUT}"),
+            [],
+        )?;
     }
     tx.commit()?;
     Ok(())

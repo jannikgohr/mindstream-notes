@@ -112,6 +112,7 @@ pub fn moved_along(conn: &Connection, root: &str, scope: Option<&str>) -> AppRes
             SELECT ?1
             UNION ALL
             SELECT c.id FROM collections c JOIN subtree s ON c.parent_collection_id = s.id
+             WHERE c.share_id IS NULL
         )
         INSERT INTO placements (id, share_scope_id, moved_at, carried_at, nonce, dirty)
         SELECT id, ?2, 0, ?3, ?4, 1 FROM (

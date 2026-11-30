@@ -99,10 +99,13 @@ fn carry_folder_subtree(
     root_folder_id: &str,
     target_scope: Option<&str>,
 ) -> AppResult<()> {
+    // A folder inside that is the top of a share of its own stays in its
+    // space, with what is in it.
     const MOVING: &str = "WITH RECURSIVE subtree(id) AS (
             SELECT ?1
             UNION ALL
             SELECT c.id FROM collections c JOIN subtree s ON c.parent_collection_id = s.id
+             WHERE c.share_id IS NULL
         ), folders(id) AS (
             SELECT id FROM subtree
         ), moving(id) AS (

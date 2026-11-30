@@ -577,7 +577,7 @@ fn run(
     // Every space has been pulled now, so a row that was moving has been
     // let go by the space it left.
     settle_held(db, held, &mut delta)?;
-    db.with_conn_mut(adopt_parent_space)?;
+    db.with_conn_mut(carry_waited_out_rows)?;
     db.with_conn(reupload_unclaimed_folders)?;
     db.with_conn_mut(recover_unclaimed_notes)?;
     db.with_conn(replay_requested_spaces)?;

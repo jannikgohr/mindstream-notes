@@ -77,7 +77,7 @@ pub(super) fn load_dirty_folders(db: &Db, scope: Option<&str>) -> AppResult<Vec<
         // scope's rows.
         let mut stmt = c.prepare(
             "SELECT id, parent_collection_id, name, position, created, modified, etebase_uid
-             FROM collections WHERE dirty = 1 AND id <> 'trash'
+             FROM collections WHERE dirty = 1 AND id <> 'trash' AND released < 3
                AND ((?1 IS NULL AND share_scope_id IS NULL) OR share_scope_id = ?1)",
         )?;
         let rows = stmt.query_map(params![scope], |r| {
@@ -181,7 +181,7 @@ pub(super) fn load_dirty_assets(db: &Db, scope: Option<&str>) -> AppResult<Vec<D
             // sweep queues its tombstone when it goes.
             "SELECT id, owning_note_id, mime_type, bytes, size,
                     created, modified, etebase_uid
-             FROM assets WHERE dirty = 1
+             FROM assets WHERE dirty = 1 AND released < 3
                AND owning_note_id IS NOT NULL
                AND ((?1 IS NULL AND share_scope_id IS NULL) OR share_scope_id = ?1)",
         )?;

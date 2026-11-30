@@ -396,6 +396,8 @@ fn item_takes_a_note_from_another_space_only_where_the_account_moved_it() {
     .unwrap();
 }
 
+/// Two devices moved one folder to two shared folders, and the other one's
+/// move was the later. This device follows.
 #[test]
 fn folder_the_account_moved_elsewhere_takes_what_is_in_it_along() {
     let db = open_memory_for_tests();
@@ -410,8 +412,9 @@ fn folder_the_account_moved_elsewhere_takes_what_is_in_it_along() {
                 params![id, parent, uid],
             )?;
         }
+        // The other device had it and carried it to its folder.
         note(c, "kid", Some("share_a"), Some("uid_kid"), 0);
-        // Made here after the move, so the other folder has no item for it.
+        // Made here after this device's move, so the other never saw it.
         note(c, "late", Some("share_a"), Some("uid_late"), 0);
         note(c, "beside", Some("share_a"), Some("uid_beside"), 0);
         // The other device moved this one on to a third folder afterwards.
@@ -421,18 +424,20 @@ fn folder_the_account_moved_elsewhere_takes_what_is_in_it_along() {
               WHERE id IN ('kid', 'late', 'moved_on')",
             [],
         )?;
-        record(c, "moved_on", Some("share_a"), 50);
-        record(c, "moved_on", Some("share_c"), 70);
-        // The same, never uploaded from here.
-        note(c, "moved_on_new", Some("share_a"), None, 1);
+        // Carried by the other device too, and deleted there since.
+        note(c, "gone", Some("share_a"), Some("uid_gone"), 0);
         c.execute(
-            "UPDATE notes SET parent_collection_id = 'inner' WHERE id = 'moved_on_new'",
+            "UPDATE notes SET parent_collection_id = 'moved' WHERE id IN ('kid', 'gone')",
             [],
         )?;
-        record(c, "moved_on_new", Some("share_a"), 50);
-        record(c, "moved_on_new", Some("share_c"), 70);
-        record(c, "moved", Some("share_a"), 50);
-        record(c, "moved", Some("share_b"), 60);
+        // This device's own move carried them all to the first folder.
+        for id in ["moved", "inner", "kid", "gone", "late", "moved_on"] {
+            record(c, id, Some("share_a"), 50);
+        }
+        for id in ["moved", "inner", "kid", "gone"] {
+            record(c, id, Some("share_b"), 60);
+        }
+        record(c, "moved_on", Some("share_c"), 70);
         Ok(())
     })
     .unwrap();
@@ -440,73 +445,157 @@ fn folder_the_account_moved_elsewhere_takes_what_is_in_it_along() {
     let item = remote_folder("moved", Some("share_b"), "moved");
     let taken = claim_folder(&db, item, "uid_fb", "etag", Some("share_b"), true).unwrap();
     assert!(matches!(taken, Pulled::Done(Some(_))));
-    // What is in it was let go, for the new folder's items to claim.
-    let let_go: i64 = db
-        .with_conn(|c| {
-            Ok(c.query_row(
-                "SELECT (SELECT COUNT(*) FROM notes WHERE released = 1 AND share_scope_id = 'share_a')
-                      + (SELECT COUNT(*) FROM collections WHERE released = 1)",
-                [],
-                |r| r.get(0),
-            )?)
-        })
-        .unwrap();
-    assert_eq!(let_go, 3);
+    type Row = (String, Option<String>, Option<String>, i64);
+    let rows = |c: &Connection| -> rusqlite::Result<Vec<Row>> {
+        c.prepare(
+            "SELECT id, share_scope_id, etebase_uid, released FROM collections
+              WHERE id IN ('moved', 'inner')
+             UNION ALL
+             SELECT id, share_scope_id, etebase_uid, released FROM notes ORDER BY 1",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect()
+    };
+    let a = || Some("share_a".to_string());
+    let b = || Some("share_b".to_string());
+    db.with_conn(|c| {
+        assert_eq!(
+            rows(c)?,
+            [
+                ("beside".into(), a(), Some("uid_beside".into()), 0),
+                // The other device sends items for these. They wait, and
+                // what is under one that waits waits with it.
+                ("gone".into(), a(), None, WAITS),
+                ("inner".into(), a(), None, WAITS),
+                ("kid".into(), a(), None, WAITS),
+                ("late".into(), a(), None, WAITS),
+                ("moved".into(), b(), Some("uid_fb".into()), 0),
+                ("moved_on".into(), a(), Some("uid_on".into()), 0),
+            ]
+        );
+        // Not for another folder whose move lost, and nothing sends them
+        // meanwhile.
+        assert!(!may_claim(c, "notes", "kid", Some("share_c"))?);
+        assert!(may_claim(c, "notes", "kid", Some("share_b"))?);
+        Ok(())
+    })
+    .unwrap();
+    assert!(load_dirty_folders(&db, Some("share_a")).unwrap().is_empty());
+
     let kid = remote_note("kid", Some("moved"), None);
     let taken = claim_note(&db, &kid, "uid_kid_b", "etag", Some("share_b"), true).unwrap();
     assert!(matches!(taken, Pulled::Done(Some(_))));
-    // The new folder has no item for the rest. It follows its folder.
-    db.with_conn_mut(adopt_parent_space).unwrap();
-
-    db.with_conn(|c| {
-        let rows: Vec<(String, Option<String>, Option<String>)> = c
-            .prepare(
-                "SELECT id, share_scope_id, etebase_uid FROM collections WHERE id IN ('moved', 'inner')
-                 UNION ALL
-                 SELECT id, share_scope_id, etebase_uid FROM notes ORDER BY 1",
-            )?
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-            .collect::<rusqlite::Result<_>>()?;
+    let inner = remote_folder("inner", Some("moved"), "inner");
+    let taken = claim_folder(&db, inner, "uid_ib", "etag", Some("share_b"), true).unwrap();
+    assert!(matches!(taken, Pulled::Done(Some(_))));
+    // The subfolder's item let go of what is in it in turn, and the note
+    // the other device never saw went along at once. No item comes for the
+    // note it deleted. That one follows its folder once it has waited.
+    db.with_conn_mut(|c| {
+        for _ in 0..2 {
+            carry_waited_out_rows(c)?;
+        }
+        assert_eq!(rows(c)?[1], ("gone".into(), a(), None, WAITS + 2));
+        carry_waited_out_rows(c)?;
+        assert_eq!(
+            rows(c)?,
+            [
+                ("beside".into(), a(), Some("uid_beside".into()), 0),
+                ("gone".into(), b(), None, 0),
+                ("inner".into(), b(), Some("uid_ib".into()), 0),
+                ("kid".into(), b(), Some("uid_kid_b".into()), 0),
+                ("late".into(), b(), None, 0),
+                ("moved".into(), b(), Some("uid_fb".into()), 0),
+                ("moved_on".into(), a(), Some("uid_on".into()), 0),
+            ]
+        );
         let kid_parent: Option<String> = c.query_row(
             "SELECT parent_collection_id FROM notes WHERE id = 'kid'",
             [],
             |r| r.get(0),
         )?;
-        assert_eq!(kid_parent.as_deref(), Some("moved"), "placed where its item has it");
-        let b = || Some("share_b".to_string());
         assert_eq!(
-            rows,
-            [
-                ("beside".into(), Some("share_a".into()), Some("uid_beside".into())),
-                ("inner".into(), b(), None),
-                ("kid".into(), b(), Some("uid_kid_b".into())),
-                ("late".into(), b(), None),
-                ("moved".into(), b(), Some("uid_fb".into())),
-                (
-                    "moved_on".into(),
-                    Some("share_a".into()),
-                    Some("uid_on".into())
-                ),
-                ("moved_on_new".into(), Some("share_a".into()), None),
-            ]
-        );
-        let waits: (String, i64) = c.query_row(
-            "SELECT taken_from,
-                    (SELECT COUNT(*) FROM sync_state WHERE kind = 'replay:scope:share_c')
-               FROM placements WHERE id = 'moved_on'",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
-        assert_eq!(
-            waits,
-            (r#"["share_a"]"#.into(), 1),
-            "its own move decides, and the item of that folder is asked for again"
+            kid_parent.as_deref(),
+            Some("moved"),
+            "placed where its item has it"
         );
         let queued: Vec<String> = c
-            .prepare("SELECT etebase_uid FROM tombstones WHERE share_scope_id = 'share_a' ORDER BY 1")?
+            .prepare(
+                "SELECT etebase_uid FROM tombstones WHERE share_scope_id = 'share_a' ORDER BY 1",
+            )?
             .query_map([], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
-        assert_eq!(queued, ["uid_f", "uid_i", "uid_kid", "uid_late"]);
+        assert_eq!(
+            queued,
+            ["uid_f", "uid_gone", "uid_i", "uid_kid", "uid_late"]
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A note made in the folder on the device whose move lost, right in the
+/// folder that follows. The other device never saw it, so this one takes
+/// it along at once.
+#[test]
+fn note_only_this_device_has_goes_with_the_followed_folder_at_once() {
+    let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        shared_folder(c, "share_a", true);
+        shared_folder(c, "share_b", true);
+        c.execute(
+            "INSERT INTO collections(id, parent_collection_id, name, position, created,
+                                     modified, etebase_uid, share_scope_id, dirty)
+             VALUES ('moved', 'share_a', 'moved', 0, 't', 't', 'uid_f', 'share_a', 0)",
+            [],
+        )?;
+        note(c, "late", Some("share_a"), Some("uid_late"), 0);
+        c.execute("UPDATE notes SET parent_collection_id = 'moved'", [])?;
+        for id in ["moved", "late"] {
+            record(c, id, Some("share_a"), 50);
+        }
+        record(c, "moved", Some("share_b"), 60);
+        Ok(())
+    })
+    .unwrap();
+    let item = remote_folder("moved", Some("share_b"), "moved");
+    claim_folder(&db, item, "uid_fb", "etag", Some("share_b"), true).unwrap();
+    db.with_conn(|c| {
+        type Late = (
+            Option<String>,
+            Option<String>,
+            i64,
+            i64,
+            Option<String>,
+            i64,
+        );
+        let late: Late = c.query_row(
+            "SELECT n.share_scope_id, n.etebase_uid, n.released, n.dirty, p.share_scope_id,
+                    p.carried_at > 0
+               FROM notes n JOIN placements p ON p.id = n.id WHERE n.id = 'late'",
+            [],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
+        )?;
+        assert_eq!(
+            late,
+            (
+                Some("share_b".into()),
+                None,
+                0,
+                1,
+                Some("share_b".into()),
+                1
+            )
+        );
         Ok(())
     })
     .unwrap();

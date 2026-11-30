@@ -180,12 +180,19 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
     and the next sync brings the record. A record that comes after the
     cursor has moved past the item has that space pulled whole again
     (`replay_space`), once the sync's pulls are over.
-  - What is in a followed folder is let go with it (`let_go_of_contents`)
-    and claimed by the new space's item for it, like any row that moves. A
-    row the new space has no item for, such as a note made in the folder on
-    the device whose move lost, follows its folder once the pulls are over
-    (`adopt_parent_space`). A row whose own record names another space
-    stays, for the item of that space to take.
+  - What is in a followed folder goes with it (`let_go_of_contents`), and
+    the records say how. A row whose own record names the new space was
+    carried there by the device that moved the folder, which sends an item
+    for it: the row is let go and waits for that item (`released` from 3
+    up, which no push sends and only an item of that space may claim), and
+    is claimed like any row that moves. A row with no such record that
+    device never saw, such as a note made in the folder on the device whose
+    move lost: this device takes it along itself and writes that down. A
+    row whose own record names a third space stays, for the item of that
+    space to take.
+  - A row that has waited three syncs has no item coming, because the other
+    device deleted it since. It then goes where its folder is and is sent
+    from here (`carry_waited_out_rows`).
   - A row is never followed into a folder this account can only read. That
     folder takes what the server has, and the item in the space the row is
     in would be deleted with whatever only it holds. For a member with two
