@@ -8,6 +8,7 @@
   import SettingControl from './SettingControl.svelte';
   import PluginsOverview from '$lib/plugins/PluginsOverview.svelte';
   import PluginIcon from '$lib/plugins/PluginIcon.svelte';
+  import PluginActions from '$lib/plugins/PluginActions.svelte';
   import PluginNativeToolsSection from '$lib/plugins/PluginNativeToolsSection.svelte';
   import PluginTextCheckersSection from '$lib/plugins/PluginTextCheckersSection.svelte';
   import {
@@ -38,7 +39,10 @@
     pluginSettingsSectionsFor
   } from '$lib/plugins/settings-bridge';
   import { pluginCommandLabel } from '$lib/plugins/hotkeys';
-  import { pluginsWithSettings } from '$lib/plugins/manage.svelte';
+  import {
+    pluginOverview,
+    pluginsWithSettings
+  } from '$lib/plugins/manage.svelte';
   import { allPlugins, pluginById } from '$lib/plugins/registry.svelte';
   import { resolvePluginStringOptional } from '$lib/plugins/plugin-i18n';
 
@@ -212,6 +216,18 @@
     );
   });
 
+  const activePluginEntry = $derived(
+    isPluginsCategory && activePluginId
+      ? pluginOverview().find((entry) => entry.id === activePluginId)
+      : undefined
+  );
+
+  function openHotkeys(): void {
+    query = '';
+    selectCategory('hotkeys');
+    focusPane();
+  }
+
   function categoryIcon(name: string | undefined) {
     if (!name) return FALLBACK_ICON;
     return SETTINGS_ICONS[name] ?? FALLBACK_ICON;
@@ -381,9 +397,19 @@
           class="themed-scrollbar overflow-y-auto px-6 pb-12 pt-5 focus:outline-none [mask-image:linear-gradient(to_bottom,black_calc(100%-1rem),transparent)]"
         >
           {#if activeCategory}
-            <h2 id={paneHeadingId} class="text-base font-semibold">
-              {paneHeading}
-            </h2>
+            <div class="flex items-center justify-between gap-4">
+              <h2 id={paneHeadingId} class="text-base font-semibold">
+                {paneHeading}
+              </h2>
+              {#if activePluginEntry}
+                <div class="-mr-2 flex shrink-0 items-center gap-0.5">
+                  <PluginActions
+                    entry={activePluginEntry}
+                    onOpenHotkeys={openHotkeys}
+                  />
+                </div>
+              {/if}
+            </div>
             {#if paneDescription}
               <p class="mt-1 text-sm text-muted-foreground">
                 {paneDescription}
@@ -401,11 +427,7 @@
                   selectPlugin(id);
                   focusPane();
                 }}
-                onOpenHotkeys={() => {
-                  query = '';
-                  selectCategory('hotkeys');
-                  focusPane();
-                }}
+                onOpenHotkeys={openHotkeys}
               />
             {:else}
               {#each sectionsToRender as sec (sec.id)}
