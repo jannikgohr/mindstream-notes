@@ -29,7 +29,8 @@ pub struct Db(
 /// that wrote it to export. A database of a newer app is refused here and
 /// stays as it is, WAL included: updating the app brings it back.
 fn set_aside_obsolete(path: &Path) -> AppResult<()> {
-    if !path.try_exists()? {
+    // Not `try_exists`: Windows rejects the name `:memory:` with an error.
+    if !path.exists() {
         return Ok(());
     }
     {
