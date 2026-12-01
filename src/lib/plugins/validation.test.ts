@@ -2052,21 +2052,37 @@ describe('validateManifest — text checker failures', () => {
     }
   });
 
+  function withKeySetting(type: string): Record<string, unknown> {
+    const m = checkerManifest({
+      ...goodChecker(),
+      apiKeySetting: 'api-key',
+      usernameSetting: 'username',
+      spellingSetting: 'spelling',
+      defaultKind: 'grammar',
+      labelKey: 'checker.label',
+      categoryKinds: { TYPOS: 'spelling' },
+      disabledCategories: ['WHITESPACE'],
+      spellingCategories: ['TYPOS']
+    });
+    (m.contributes as Record<string, unknown>).settings = [
+      {
+        sectionId: 'server',
+        titleKey: 'server',
+        settings: [{ id: 'api-key', labelKey: 'key', type, scope: 'D' }]
+      }
+    ];
+    return m;
+  }
+
   it('accepts optional setting ids that are well-formed', () => {
-    const result = validateManifest(
-      checkerManifest({
-        ...goodChecker(),
-        apiKeySetting: 'api-key',
-        usernameSetting: 'username',
-        spellingSetting: 'spelling',
-        defaultKind: 'grammar',
-        labelKey: 'checker.label',
-        categoryKinds: { TYPOS: 'spelling' },
-        disabledCategories: ['WHITESPACE'],
-        spellingCategories: ['TYPOS']
-      })
-    );
+    const result = validateManifest(withKeySetting('secret'));
     expect(result.contributes.textCheckers).toHaveLength(1);
+  });
+
+  it('needs the key setting to be a secret', () => {
+    expect(() => validateManifest(withKeySetting('text'))).toThrow(
+      /apiKeySetting must name a secret setting/
+    );
   });
 
   it('rejects non-array category lists', () => {

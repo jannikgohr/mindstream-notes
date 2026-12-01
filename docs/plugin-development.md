@@ -621,7 +621,8 @@ also reaches self-hosted servers on plain HTTP or the local network.
 
   // Settings the user fills in. The endpoint is a setting, not a manifest
   // value, because it is the user's choice — their own server, or a public one
-  // with very different privacy implications.
+  // with very different privacy implications. The key must be a `secret`
+  // setting; the backend reads it, and the page only knows it is set.
   "endpointSetting": "endpoint",
   "apiKeySetting": "api-key",
   "usernameSetting": "username",

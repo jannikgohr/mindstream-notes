@@ -1601,7 +1601,14 @@ pub fn plugins_settings_all(
 ) -> CommandResult<settings::PluginSettings> {
     let plugin = discovery::find(&discovery::third_party_plugins_dir(&app)?, &id)
         .ok_or_else(|| AppError::NotFound(format!("plugin {id}")))?;
-    db.with_conn(|c| settings::effective(&crate::paths::app_data_root(&app)?, &crate::paths::app_data_dir(&app)?, c, &plugin)).map_err(Into::into)
+    let root = crate::paths::app_data_root(&app)?;
+    db.with_conn(|c| {
+        if let Err(e) = settings::seal_plain_secrets(&root, c, settings::secrets_key(&app).as_ref(), &plugin) {
+            log::warn!("[plugins] could not seal {id}'s secret settings: {e}");
+        }
+        settings::effective(&root, &crate::paths::app_data_dir(&app)?, c, &plugin)
+    })
+    .map_err(Into::into)
 }
 
 /// Store one plugin setting. Requires the plugin to exist, so a typo'd id

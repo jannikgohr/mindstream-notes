@@ -290,13 +290,19 @@ A new plugin setting type, available to every plugin:
 - `type: "secret"` is valid only with `scope: "D"`, so it never syncs.
   Backups leave secret values out, unlike other device settings, and a
   restore ignores any it finds.
-- The settings UI masks it, with show/hide and Clear. Removing a plugin
+- The settings UI masks it, with an eye in the field to show what you type,
+  and Clear. A typed value saves on Enter or when focus leaves the field and
+  its eye. Removing a plugin
   deletes its secret values, though it keeps its other settings, because a
   removed plugin's settings have no UI to clear them from.
 - Plugin calls receive only whether it is set, never the value. The host
   inserts it through `fromSetting` in a job request or through a text
-  checker's `apiKeySetting`. LanguageTool's `api-key`, already device-scoped,
-  switches to it without a migration.
+  checker's `apiKeySetting`, which must name a secret.
+- A setting a plugin update turns into a secret, like LanguageTool's
+  `api-key`, keeps its plain value in `plugin-settings.json` or the database
+  until the app next loads that plugin's settings. Then it is sealed and the
+  plain copies, including the root document's previous copy, are removed.
+  Without a keystore the plain value stays where it was.
 - Values never appear in job rows, errors, logs or diagnostics.
 - The app keeps them in `plugin-secrets.json` at the app data root, each
   value sealed with XChaCha20-Poly1305 under one random key in the system
@@ -384,9 +390,6 @@ Ways to see and undo the state:
 - Pruning `ink:handwriting` when the editor deletes a page or clears its
   strokes. The host prunes on each write it makes, and search reads only
   visible pages.
-- LanguageTool's `api-key` switching to a `secret`. Secret values are sealed
-  in `plugin-secrets.json`, apart from `plugin-settings.json`, so that switch
-  needs a one-time move.
 
 A host write bumps the note's `modified` time like any synced edit, because
 sync clears `dirty` only when `modified` did not change during a push. Turning

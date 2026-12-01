@@ -364,6 +364,59 @@ pub fn forget_secrets(
     Ok(())
 }
 
+/// A setting a plugin update turned into a secret keeps its plain value in
+/// `plugin-settings.json` or the database until this seals it. Without a
+/// keystore the value stays where it is.
+pub fn seal_plain_secrets(
+    root: &std::path::Path,
+    conn: &Connection,
+    entry: Option<&keyring_core::Entry>,
+    plugin: &super::discovery::DiscoveredPlugin,
+) -> AppResult<()> {
+    let Some(entry) = entry else { return Ok(()) };
+    let rows = all(conn, &plugin.id)?;
+    for key in plugin.manifest.secret_settings() {
+        let plain = {
+            let _lock = crate::storage_locks::RootLock::acquire(root)?;
+            let document = read_device(root)?;
+            let stored = read_secrets(root)?;
+            if stored
+                .get(&plugin.id)
+                .is_some_and(|values| values.contains_key(key))
+            {
+                None
+            } else {
+                document
+                    .values
+                    .get(&plugin.id)
+                    .and_then(|values| values.get(key))
+                    .or_else(|| rows.get(key))
+                    .cloned()
+            }
+        };
+        if let Some(serde_json::Value::String(value)) = &plain {
+            if !value.is_empty() {
+                set_secret(root, Some(entry), plugin, key, plain.as_ref())?;
+            }
+        }
+        remove(conn, &plugin.id, key)?;
+        let _lock = crate::storage_locks::RootLock::acquire(root)?;
+        let mut document = read_device(root)?;
+        let Some(values) = document.values.get_mut(&plugin.id) else {
+            continue;
+        };
+        if values.remove(key).is_some() {
+            if values.is_empty() {
+                document.values.remove(&plugin.id);
+            }
+            // Twice, so the previous copy `root_documents::write` keeps drops it too.
+            save_device(root, &document)?;
+            save_device(root, &document)?;
+        }
+    }
+    Ok(())
+}
+
 pub fn effective(
     root: &std::path::Path,
     vault: &std::path::Path,
@@ -606,6 +659,50 @@ mod tests {
             restore_backup_values(&root, &restored)?;
             assert!(!effective(&root, &vault, c, &plugin)?.contains_key("api-key"));
             assert_eq!(secret(&root, key, &plugin.id, "api-key")?, None);
+            Ok(())
+        })
+        .unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_setting_that_became_a_secret_is_sealed_and_its_plain_copies_removed() {
+        let plugin = super::super::discovery::discover_builtins()
+            .into_iter()
+            .find(|p| p.id == "com.mindstream.languagetool")
+            .unwrap();
+        let root = std::env::temp_dir().join(format!("ms-secrets-{}", uuid::Uuid::new_v4()));
+        let vault = root.join("vault");
+        std::fs::create_dir_all(&vault).unwrap();
+        let keystore = mock_keystore();
+        let db = open_memory_for_tests();
+        db.with_conn(|c| {
+            let mut document = read_device(&root)?;
+            document.values.insert(
+                plugin.id.clone(),
+                PluginSettings::from([("api-key".to_string(), serde_json::json!("sk-plain"))]),
+            );
+            save_device(&root, &document)?;
+            save_device(&root, &document)?;
+            set(c, &plugin.id, "api-key", &serde_json::json!("sk-row"))?;
+
+            seal_plain_secrets(&root, c, None, &plugin)?;
+            assert!(
+                root_holds(&root, "sk-plain"),
+                "kept until a keystore can seal it"
+            );
+
+            seal_plain_secrets(&root, c, Some(&keystore), &plugin)?;
+            assert_eq!(
+                secret(&root, Some(&keystore), &plugin.id, "api-key")?.as_deref(),
+                Some("sk-plain")
+            );
+            assert!(!root_holds(&root, "sk-plain"));
+            assert!(all(c, &plugin.id)?.is_empty());
+            assert_eq!(
+                effective(&root, &vault, c, &plugin)?["api-key"],
+                serde_json::json!(true)
+            );
             Ok(())
         })
         .unwrap();

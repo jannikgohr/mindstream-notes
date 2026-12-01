@@ -2088,6 +2088,25 @@ export function validateManifest(input: unknown): PluginManifest {
     validateSettingsContribution(pluginId, c, `settings[${i}]`, seenSettingIds);
     claimId(seenSectionIds, c.sectionId, 'settings section id');
   }
+  // The backend reads a checker's key from the sealed secrets, never from
+  // the page.
+  const secretIds = new Set(
+    settings
+      .flatMap((c) => c.settings)
+      .filter((s) => s.type === 'secret')
+      .map((s) => s.id)
+  );
+  for (const [i, checker] of textCheckers.entries()) {
+    if (
+      checker.apiKeySetting !== undefined &&
+      !secretIds.has(checker.apiKeySetting)
+    ) {
+      throw new PluginValidationError(
+        pluginId,
+        `textCheckers[${i}].apiKeySetting must name a secret setting`
+      );
+    }
+  }
 
   // ---- Network destinations --------------------------------------------
   // Mirrors `Manifest::parse`. Only the user of this device picks where

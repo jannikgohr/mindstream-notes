@@ -537,22 +537,53 @@ fn language_codes(body: &Value, probe: &ProbeSpec) -> Vec<String> {
         .collect()
 }
 
+/// The plugin's secret setting that holds the key. The page only knows one is
+/// set, so the backend reads it here.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeySetting {
+    plugin_id: String,
+    setting: String,
+}
+
+fn read_key(app: &tauri::AppHandle, key: Option<KeySetting>) -> AppResult<Option<String>> {
+    let Some(key) = key else { return Ok(None) };
+    crate::plugins::settings::secret(
+        &crate::paths::app_data_root(app)?,
+        crate::plugins::settings::secrets_key(app).as_ref(),
+        &key.plugin_id,
+        &key.setting,
+    )
+}
+
 #[tauri::command]
 pub async fn text_checker_test_connection(
+    app: tauri::AppHandle,
+    endpoint: String,
+    api_key: Option<KeySetting>,
+    username: Option<String>,
+    wanted_languages: Vec<String>,
+    protocol: CheckerProtocol,
+) -> CommandResult<TestConnectionResult> {
+    let api_key = read_key(&app, api_key)?;
+    Ok(test_connection_command(endpoint, api_key, username, wanted_languages, protocol).await)
+}
+
+async fn test_connection_command(
     endpoint: String,
     api_key: Option<String>,
     username: Option<String>,
     wanted_languages: Vec<String>,
     protocol: CheckerProtocol,
-) -> CommandResult<TestConnectionResult> {
-    Ok(test_connection(
+) -> TestConnectionResult {
+    test_connection(
         &endpoint,
         api_key.as_deref(),
         username.as_deref(),
         &wanted_languages,
         &protocol,
     )
-    .await)
+    .await
 }
 
 // Tauri injects each call argument individually, so the arg count is the
@@ -560,6 +591,32 @@ pub async fn text_checker_test_connection(
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn text_checker_check(
+    app: tauri::AppHandle,
+    endpoint: String,
+    api_key: Option<KeySetting>,
+    username: Option<String>,
+    language: String,
+    text: String,
+    disabled_categories: Vec<String>,
+    preferred_variants: Vec<String>,
+    protocol: CheckerProtocol,
+) -> CommandResult<Vec<CheckerMatch>> {
+    let api_key = read_key(&app, api_key)?;
+    Ok(check_command(
+        endpoint,
+        api_key,
+        username,
+        language,
+        text,
+        disabled_categories,
+        preferred_variants,
+        protocol,
+    )
+    .await?)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn check_command(
     endpoint: String,
     api_key: Option<String>,
     username: Option<String>,
@@ -568,8 +625,8 @@ pub async fn text_checker_check(
     disabled_categories: Vec<String>,
     preferred_variants: Vec<String>,
     protocol: CheckerProtocol,
-) -> CommandResult<Vec<CheckerMatch>> {
-    Ok(check(
+) -> AppResult<Vec<CheckerMatch>> {
+    check(
         CheckInput {
             endpoint: &endpoint,
             api_key: api_key.as_deref(),
@@ -581,7 +638,7 @@ pub async fn text_checker_check(
         },
         &protocol,
     )
-    .await?)
+    .await
 }
 
 #[cfg(test)]
@@ -1524,7 +1581,7 @@ mod tests {
         // ones out — and getting it wrong drops a field silently.
         let server = serve(vec![ok(sample())]);
 
-        let found = block_on(text_checker_check(
+        let found = block_on(check_command(
             server.base.clone(),
             Some("key".into()),
             Some("user".into()),
@@ -1551,14 +1608,13 @@ mod tests {
     fn the_test_connection_command_carries_its_arguments_through() {
         let server = serve(vec![ok(r#"[{"longCode":"de-DE","code":"de"}]"#)]);
 
-        let result = block_on(text_checker_test_connection(
+        let result = block_on(test_connection_command(
             server.base.clone(),
             None,
             None,
             vec!["en-US".into()],
             languagetool(),
-        ))
-        .unwrap();
+        ));
 
         assert_eq!(server.next().path, "/v2/languages");
         assert!(result.ok);

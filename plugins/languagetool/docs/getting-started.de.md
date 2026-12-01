@@ -75,8 +75,9 @@ Drittanbieter nach dessen Datenschutzerklärung verarbeitet, nicht nach deiner.
 Die Server-URL darf `/v2` oder einen abschließenden Schrägstrich enthalten,
 beides wird akzeptiert.
 
-E-Mail und Schlüssel werden auf diesem Gerät gespeichert und nie mit deinen
-Notizen synchronisiert.
+E-Mail und Schlüssel bleiben auf diesem Gerät und werden nie mit deinen Notizen
+synchronisiert. Die Desktop-App verschlüsselt den Schlüssel mit einem Schlüssel
+aus dem Schlüsselbund des Systems und lässt ihn in Backups weg.
 
 ## Was du siehst
 
