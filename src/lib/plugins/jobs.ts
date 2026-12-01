@@ -295,6 +295,7 @@ async function runJob(
     'response' in sent
       ? retryableStatus(sent.response.status)
       : sent.error.kind === 'transport' || sent.error.kind === 'timeout';
+  // TODO: pass the error along, as `plugin_jobs::retry_later` should keep it.
   if (retryable && (await pluginJobsRetryLater(job.id))) return;
   if (!(await pluginJobsIsRunning(job.id))) return;
   const input: Record<string, unknown> = {
