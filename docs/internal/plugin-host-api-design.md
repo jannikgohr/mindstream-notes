@@ -191,7 +191,7 @@ A plugin subscribes with a contribution, which needs `notes.watch`:
   the new cursor.
 - Trashing, restoring or deleting a note sends no event, so a change made
   just before trashing waits for the restored note's next change. Restores
-  only touch trash columns, and a restored folder restores its notes without
+  change no content, and a restored folder restores its notes without
   touching them at all.
 - When a handler fails with `queue-full`, the cursor stays put and the event
   is delivered again once the queue has room. A large backlog is read in

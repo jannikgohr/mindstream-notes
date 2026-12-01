@@ -234,10 +234,6 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
     server and user (`sync_state` row `placements-owner`). They survive a sign-out, so that
     a move that lost can still give way after signing back in, and are
     dropped when another account signs in.
-  - A note that another device trashed out of a shared folder arrives in
-    the trash without the folder it came from, which only the device that
-    trashed it knows. Restored here it goes to the top of the vault —
-    _known limitation_.
   - A row is in the space its folder is in. A note filed or restored into a
     folder on one device, while another moved or shared that folder without
     knowing, has a record of its own that beats the folder's carry, or was
@@ -288,8 +284,8 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
     folder and carries it off. The device that carried it keeps the item it
     was about to delete (`keep_item_the_record_names`), and a row that was
     let go is not claimed by a space whose record lost (`placements.lost`,
-    `may_claim`). Moving a row into the trash is such a move. Out of a
-    shared folder it is one between spaces: the trash is the vault's.
+    `may_claim`). Trashing or restoring a row is written down the same way
+    (`placements::put`), in the space the row is in.
   - A move made by an app from before the records has none, and two such
     moves of one row stay split — _known limitation_.
   - A first sync that pulls a shared folder before the space a note is
@@ -387,6 +383,26 @@ not by combining.
   went up follows it there (`apply_folder_payload`). If no space has claimed
   it by the end of the pull, it was a delete, and the folder goes up again
   with those notes in it (`reupload_unclaimed_folders`).
+
+### The trash is a mark on the row — _by design_
+
+- **Trashing leaves a row where it is.** It sets `trashed_at`. What is in a
+  trashed folder is in the trash through it (`active_notes`), so restoring the
+  folder brings back what it hid and nothing that was trashed on its own. A
+  trashed row in a shared folder stays in that folder and syncs there, and its
+  members see it in their trash.
+- **Restore leaves it where it is too.** A row whose folder is gone, in the
+  trash or in another space goes to the top of its own space: the root for the
+  vault, the shared folder for a share (`tree_batch::restore_row`). It never
+  changes space.
+- **Only the owner purges a shared folder's trash.** Empty Trash and the
+  retention sweep purge in the vault and in folders this account shares
+  (`trash::purge_before`). A member's trashed rows in someone else's folder
+  stay marked until the owner's devices purge them. Delete Permanently on one
+  row still works for anyone who can write to it. Sharing a folder takes its
+  trashed notes along, and the share dialog says how many.
+- **One trash view shows everything** — _known limitation_. Owned and
+  shared-with-me items are mixed. TODO: separate trash views for the two.
 
 ### A save names the revision it was made from — _by design_
 
