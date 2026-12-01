@@ -51,7 +51,13 @@ Running and configuring it is in [self-hosting](../self-hosting.md),
   step.
 - **A version handshake.** Self-hosters upgrade the app and the server
   separately, so each side learns the other's protocol level and says clearly
-  when one of them needs updating.
+  when one of them needs updating. The app reads the server's level from
+  `/mindstream/info/` before it signs in. The client library names its own in
+  a `Mindstream-Protocol` header on every request, and the server answers one
+  on another level with 426 and `client_protocol_too_old` or
+  `client_protocol_too_new`. A request without the header passes, so curl, a
+  web view's room socket and health checks keep working.
+- **A format per space, held by the server.** See [Formats](#formats).
 
 ## Data layout
 
@@ -195,6 +201,34 @@ is a write.
   authenticator secrets is created the same way and by a hard link, which
   fails if the name is taken, so two servers starting at once cannot each
   write their own.
+
+## Formats
+
+Each collection has one integer format, the shape of the items in it, in the
+`format` column and in every collection the server lists. It rises only for
+changes an older app cannot read; an added optional field does not raise it.
+Format 1 is the first.
+
+- **A write names its format.** The client library sends the format it reads
+  and writes in a `Mindstream-Format` header. An item write that names a lower
+  format than the collection's is refused with 426 and `format_too_old`, one
+  that names a higher one with 403 and `format_not_raised`. A missing header
+  counts as 0. So an app too old for a space cannot damage it even when its
+  own check fails. A new collection starts at its creator's format.
+- **Only the owner raises it, and never down.**
+  `POST /collection/{uid}/format/` raises it to the caller's format, moves the
+  collection's cursor so the other devices list it, and refuses anyone but the
+  owner, admins of a shared folder included, the way deleting the folder is
+  refused. For the vault the owner is the account, so any of its devices may.
+  A member cannot lock the others out of a folder by raising it.
+- **The app decides per space** (`src-tauri/src/sync/format.rs`). A space at a
+  newer format is paused: no pull, no push, its local edits wait, and the
+  other spaces sync. One at an older format is raised by its owner's app, after
+  the upgrade steps for each format in between have run; a member's app pulls
+  it and holds its own changes back until the owner's app has raised it. The
+  window gets a notice for each, in the `formats` of `sync-completed`.
+- **Not tied to the server's version.** One server holds spaces of every
+  format, and the rules above are the same for all of them.
 
 ## Live rooms
 

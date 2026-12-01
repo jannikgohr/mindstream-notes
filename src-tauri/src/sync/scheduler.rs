@@ -221,6 +221,7 @@ async fn tick(app: &AppHandle) -> Result<(), String> {
         assets_pulled_ids: delta.assets_pulled_ids,
         tree_changed: delta.tree_changed,
         limits: delta.limits,
+        formats: delta.formats,
     };
     let event_name = AppEvent::SyncCompleted.as_str();
     if let Err(err) = app.emit(event_name, &event) {

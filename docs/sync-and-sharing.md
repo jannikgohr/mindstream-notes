@@ -85,6 +85,13 @@ A server can set storage limits for an account. Changes that would go past a
 limit stay on the device, a notification names the limit, and the app sends
 them once there is room.
 
+A newer version of the app may upgrade your notes or a shared folder to a
+format older versions cannot read. A device with an older version then stops
+syncing that space only, keeps its changes, and asks you to update the app.
+Only a shared folder's owner can upgrade it. Until they have updated, a member
+with a newer app sees the folder's changes but its own wait on the device, and
+a notification says so.
+
 ## Editing together live
 
 When a note is open on more than one device, or by more than one person, each

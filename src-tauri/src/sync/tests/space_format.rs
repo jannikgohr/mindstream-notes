@@ -1,0 +1,132 @@
+//! A space at a newer format than this app's is paused, and the others go
+//! on syncing. Against a running sync server from this tree, like the push
+//! test beside it: MINDSTREAM_TEST_SERVER_URL selects it (defaults to
+//! http://127.0.0.1:13735).
+
+use super::*;
+use crate::sharing::{ShareManifest, COLLECTION_TYPE_SHARED, SHARE_MANIFEST_SCHEMA};
+
+fn server_url() -> String {
+    std::env::var("MINDSTREAM_TEST_SERVER_URL").unwrap_or_else(|_| "http://127.0.0.1:13735".into())
+}
+
+fn new_note(db: &Db, id: &str, scope: Option<&str>, folder: Option<&str>) {
+    db.with_conn(|conn| {
+        conn.execute(
+            "INSERT INTO notes (id, title, body, position, created, modified, dirty,
+                                share_scope_id, parent_collection_id)
+             VALUES (?1, ?1, 'body', 0, 1, 1, 1, ?2, ?3)",
+            params![id, scope, folder],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+}
+
+fn dirty(db: &Db, id: &str) -> bool {
+    db.with_conn(|conn| {
+        Ok(conn.query_row(
+            "SELECT dirty FROM notes WHERE id = ?1",
+            params![id],
+            |row| row.get(0),
+        )?)
+    })
+    .unwrap()
+}
+
+fn run_ok(db: &Db, account: &Account, username: &str) -> SyncDelta {
+    match run(db, account, Some(username), None) {
+        Ok(delta) => delta,
+        Err(RunError::Unreachable(detail)) => panic!("server unreachable: {detail}"),
+        Err(RunError::Failed(err)) => panic!("sync failed: {err}"),
+    }
+}
+
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_space_raised_past_this_app_pauses_alone() {
+    let url = server_url();
+    let username = format!("format-{}", uuid::Uuid::new_v4());
+    let key = randombytes(32);
+    let client = etebase::Client::new_with_format("format-test", &url, format::SPACE_FORMAT);
+    let account = Account::signup_key(
+        client.unwrap(),
+        &etebase::User::new(&username, "test@example.com"),
+        &key,
+    )
+    .unwrap();
+    let cm = account.collection_manager().unwrap();
+
+    // A shared folder this account owns, with its root on this device.
+    let manifest = ShareManifest {
+        schema: SHARE_MANIFEST_SCHEMA,
+        root_folder_id: "root".into(),
+        owner_username: Some(username.clone()),
+    };
+    let space = cm
+        .create(
+            COLLECTION_TYPE_SHARED,
+            &ItemMetadata::new(),
+            &serde_json::to_vec(&manifest).unwrap(),
+        )
+        .unwrap();
+    cm.upload(&space, None).unwrap();
+    let scope = space.uid().to_string();
+    let db = open_memory_for_tests();
+    db.with_conn(|conn| {
+        conn.execute(
+            "INSERT INTO collections (id, name, created, modified, dirty, share_scope_id,
+                                      share_id, shared_role, shared_owner, shared_by_me)
+             VALUES ('root', 'Shared', 1, 1, 1, ?1, ?1, 'admin', ?2, 1)",
+            params![scope, username],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    new_note(&db, "vault-first", None, None);
+    new_note(&db, "shared-first", Some(&scope), Some("root"));
+    let delta = run_ok(&db, &account, &username);
+    assert!(delta.formats.is_empty());
+    assert!(!dirty(&db, "vault-first") && !dirty(&db, "shared-first"));
+
+    // Another device of the account runs a newer app and raises the vault.
+    let vault_uid = load_collection_state(&db, KIND_VAULT).unwrap().0.unwrap();
+    let newer = Account::login_key(
+        etebase::Client::new_with_format("format-test-newer", &url, format::SPACE_FORMAT + 1)
+            .unwrap(),
+        &username,
+        &key,
+    )
+    .unwrap();
+    newer.mindstream().raise_format(&vault_uid).unwrap();
+
+    new_note(&db, "vault-later", None, None);
+    new_note(&db, "shared-later", Some(&scope), Some("root"));
+    let delta = run_ok(&db, &account, &username);
+    assert_eq!(
+        delta.formats,
+        [format::FormatHold {
+            reason: "app_too_old",
+            folder_id: None,
+            folder_name: None,
+            owner: None,
+        }]
+    );
+    assert!(dirty(&db, "vault-later"), "the paused vault took a push");
+    assert!(
+        !dirty(&db, "shared-later"),
+        "the shared folder stopped syncing"
+    );
+
+    // The server holds the line even for an app that does not check.
+    let vault = cm.fetch(&vault_uid, None).unwrap();
+    assert_eq!(vault.format(), Some(format::SPACE_FORMAT + 1));
+    let items = cm.item_manager(&vault).unwrap();
+    let item = items.create(&ItemMetadata::new(), b"old shape").unwrap();
+    match items.batch([&item].into_iter(), None) {
+        Err(EtebaseError::Refused {
+            status: 426, code, ..
+        }) => assert_eq!(code, "format_too_old"),
+        other => panic!("an older app wrote into the raised vault: {other:?}"),
+    }
+}

@@ -35,7 +35,7 @@ const REASON_NOT_A_SERVER: &str = "not_a_mindstream_server";
 const SERVER_INFO_TIMEOUT: Duration = Duration::from_secs(8);
 /// Compatibility is determined by the protocol, independently of release versions.
 /// See PROTOCOL_LEVEL in backend/server/src/lib.rs.
-const SUPPORTED_PROTOCOL: u32 = 1;
+const SUPPORTED_PROTOCOL: u32 = 2;
 /// Side of the QR code in pixels, before the page scales it.
 const QR_SIZE: u32 = 220;
 
@@ -606,12 +606,12 @@ mod tests {
     #[test]
     fn server_info_is_read_and_anything_else_is_not_a_server() {
         let body =
-            br#"{"server":"mindstream-server","version":"0.1.0","protocol":1,"signup":"invite"}"#;
+            br#"{"server":"mindstream-server","version":"0.1.0","protocol":2,"signup":"invite"}"#;
         assert_eq!(
             parse_server_info(200, body).unwrap(),
             ServerInfo {
                 signup: "invite".into(),
-                protocol: 1,
+                protocol: 2,
                 version: "0.1.0".into(),
             }
         );
@@ -636,13 +636,13 @@ mod tests {
     fn compatibility_depends_on_protocol_not_release_version() {
         for version in ["0.1.0", "0.2.0", "2.0.0"] {
             let body = format!(
-                r#"{{"server":"mindstream-server","version":"{version}","protocol":1,"signup":"open"}}"#
+                r#"{{"server":"mindstream-server","version":"{version}","protocol":2,"signup":"open"}}"#
             );
             assert!(parse_server_info(200, body.as_bytes()).is_ok());
         }
         for (protocol, reason) in [
-            (0, "server_protocol_too_old"),
-            (2, "server_protocol_too_new"),
+            (1, "server_protocol_too_old"),
+            (3, "server_protocol_too_new"),
         ] {
             let body = format!(
                 r#"{{"server":"mindstream-server","version":"0.1.0","protocol":{protocol},"signup":"open"}}"#

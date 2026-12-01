@@ -52,6 +52,8 @@ export type TauriEventKey = `${TauriEventName}`;
  *   limits            — the spaces the server took nothing new for,
  *                       because a limit of the plan that pays for them
  *                       was reached. Empty when everything went up.
+ *   formats           — the spaces left alone or not pushed to because
+ *                       of their format. Empty when every space synced.
  *
  * Keep this enum in sync with Rust's `app_events::AppEvent`.
  */
@@ -61,6 +63,22 @@ export interface SyncCompletedPayload {
   assets_pulled_ids: string[];
   tree_changed: boolean;
   limits?: SyncLimitReached[];
+  formats?: SyncFormatHold[];
+}
+
+/**
+ * A space this sync did not push to because of its format. Mirrors
+ * `sync::format::FormatHold`.
+ */
+export interface SyncFormatHold {
+  /** `app_too_old`: a newer app upgraded the space, and this one leaves it
+   *  alone. `waiting_for_owner`: the space is older, and only its owner's
+   *  app can upgrade it. */
+  reason: 'app_too_old' | 'waiting_for_owner';
+  /** The shared folder's root. Null for the vault. */
+  folder_id: string | null;
+  folder_name: string | null;
+  owner: string | null;
 }
 
 /**
