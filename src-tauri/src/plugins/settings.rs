@@ -373,6 +373,8 @@ pub fn seal_plain_secrets(
     entry: Option<&keyring_core::Entry>,
     plugin: &super::discovery::DiscoveredPlugin,
 ) -> AppResult<()> {
+    // FIXME: without a keystore the plain value stays in `plugin-settings.json`
+    // and its backups, while the settings field shows no key.
     let Some(entry) = entry else { return Ok(()) };
     let rows = all(conn, &plugin.id)?;
     for key in plugin.manifest.secret_settings() {

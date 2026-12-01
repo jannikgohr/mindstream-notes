@@ -129,6 +129,19 @@ export function registerExternalSettingStore(
   externalStore = store;
 }
 
+type WriteObserver = (id: string) => (() => void) | void;
+let writeObserver: WriteObserver | null = null;
+
+/**
+ * Told the id of each setting about to be written or reset, in both hosts.
+ * What it returns runs if the save fails.
+ */
+export function registerSettingWriteObserver(
+  observer: WriteObserver | null
+): void {
+  writeObserver = observer;
+}
+
 /** Static schema first, then any dynamically-registered (plugin) setting. */
 function settingDef(id: string): Setting | undefined {
   return BY_ID[id] ?? dynamicSettingResolver?.(id);
@@ -597,7 +610,13 @@ export function hasSettingValue(id: string): boolean {
  * if the binding throws so a failed Tauri call doesn't leave the UI lying.
  */
 export function setSettingValue(id: string, value: unknown): Promise<void> {
-  return acceptedWrites.track(persistSettingValue(id, value));
+  const undo = writeObserver?.(id);
+  return acceptedWrites.track(
+    persistSettingValue(id, value).catch((err) => {
+      undo?.();
+      throw err;
+    })
+  );
 }
 
 async function persistSettingValue(id: string, value: unknown): Promise<void> {
@@ -672,7 +691,13 @@ async function persistSettingValue(id: string, value: unknown): Promise<void> {
 }
 
 export function resetSettingValue(id: string): Promise<void> {
-  return acceptedWrites.track(persistResetSettingValue(id));
+  const undo = writeObserver?.(id);
+  return acceptedWrites.track(
+    persistResetSettingValue(id).catch((err) => {
+      undo?.();
+      throw err;
+    })
+  );
 }
 
 async function persistResetSettingValue(id: string): Promise<void> {
@@ -779,8 +804,10 @@ export const settingsDialog = $state<{
   open: boolean;
   /** A category id to jump to on open (deep-link), consumed by the dialog. */
   requestedCategory: string | null;
-}>({ open: false, requestedCategory: null });
-export function openSettings(category?: string) {
+  /** With the Plugins category, the plugin whose settings to show. */
+  requestedPlugin: string | null;
+}>({ open: false, requestedCategory: null, requestedPlugin: null });
+export function openSettings(category?: string, pluginId?: string) {
   void refreshNativeSettings().catch((err) =>
     console.warn('[settings] document refresh failed', err)
   );
@@ -789,6 +816,7 @@ export function openSettings(category?: string) {
   // window, …). Fire-and-forget — the cache update is reactive.
   void hydrateSettings('all');
   settingsDialog.requestedCategory = category ?? null;
+  settingsDialog.requestedPlugin = pluginId ?? null;
   settingsDialog.open = true;
 }
 export function closeSettings() {

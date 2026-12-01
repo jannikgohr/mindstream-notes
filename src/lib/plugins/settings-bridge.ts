@@ -19,10 +19,11 @@
  */
 
 import { isTauri } from '$lib/api/core';
-import { registerSettingsLabelResolver } from '$lib/settings/i18n.svelte';
+import { registerSettingsLabelResolver, tUi } from '$lib/settings/i18n.svelte';
 import {
   registerDynamicSettingResolver,
-  registerExternalSettingStore
+  registerExternalSettingStore,
+  registerSettingWriteObserver
 } from '$lib/settings/store.svelte';
 import {
   hasPluginSettingValue,
@@ -32,7 +33,9 @@ import {
   setPluginSettingValue
 } from './settings-store.svelte';
 import type { Category, Section, Setting } from '$lib/settings/types';
-import { pluginSettingsSections } from './registry.svelte';
+import { pluginById, pluginSettingsSections } from './registry.svelte';
+import { destinationProblem } from './destination-check';
+import { armFailureToast } from './failure-toast';
 import {
   resolvePluginString,
   resolvePluginStringOptional
@@ -64,6 +67,14 @@ function toCoreSetting(pluginId: string, s: PluginSetting): Setting {
   for (const bound of ['min', 'max', 'step'] as const) {
     if (s[bound] !== undefined) base[bound] = s[bound];
   }
+  const destination = pluginById(pluginId)?.manifest.network?.destinations.some(
+    (d) => d.setting === s.id
+  );
+  if (destination && !isTauri())
+    base.warning = (value: unknown) => {
+      const problem = destinationProblem(value, location.protocol);
+      return problem ? tUi(`plugins.network.${problem}`) : null;
+    };
   return base as unknown as Setting;
 }
 
@@ -163,6 +174,10 @@ export function installPluginSettingsBridge(): void {
       clear: resetPluginSettingValue
     });
 
+  registerSettingWriteObserver((id) => {
+    const parsed = parsePluginSettingId(id);
+    return parsed ? armFailureToast(parsed.pluginId) : undefined;
+  });
   registerDynamicSettingResolver(pluginSettingDef);
   registerSettingsLabelResolver({
     label(scope, id) {
@@ -201,6 +216,7 @@ export function installPluginSettingsBridge(): void {
 
 /** Remove the bridge's resolvers. Test-only. */
 export function uninstallPluginSettingsBridge(): void {
+  registerSettingWriteObserver(null);
   registerDynamicSettingResolver(null);
   registerSettingsLabelResolver(null);
 }

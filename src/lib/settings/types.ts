@@ -92,6 +92,8 @@ export interface TextSetting extends SettingBase {
   minLength?: number;
   maxLength?: number;
   multiline?: boolean;
+  /** A problem with the value as typed, shown under the description. */
+  warning?: (value: unknown) => string | null;
 }
 export interface NumericSetting extends SettingBase {
   type: 'number' | 'slider';

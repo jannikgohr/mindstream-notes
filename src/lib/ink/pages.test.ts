@@ -76,6 +76,52 @@ describe('explicit ink pages', () => {
     }
   });
 
+  it('drops recognized text when its page is deleted or loses its last stroke', () => {
+    const ink = new InkDocument();
+    const page = { width: 200, height: 300 };
+    ink.restorePages([
+      { id: 'a', ...page },
+      { id: 'b', ...page },
+      { id: 'c', ...page }
+    ]);
+    const onPage = (index: number) => ({
+      ...stroke,
+      points: stroke.points.map((p) => ({
+        ...p,
+        y: p.y + index * (page.height + DEFAULT_PAGE_GAP)
+      }))
+    });
+    const [, b1, b2] = ink.addStrokes([onPage(0), onPage(1), onPage(1)]).value;
+    const recognized = ink.doc.getMap('ink:handwriting');
+    for (const id of ['a', 'b', 'c'])
+      recognized.set(id, { text: id, signature: 's', plugin: 'p' });
+    try {
+      ink.deletePage('a');
+      ink.deleteStrokes([b1]);
+      expect([...recognized.keys()].sort()).toEqual(['b']);
+      ink.deleteStrokes([b2]);
+      expect(recognized.size).toBe(0);
+    } finally {
+      ink.doc.destroy();
+    }
+  });
+
+  it('keeps recognized text when a history restore leaves its page written', () => {
+    const ink = new InkDocument();
+    ink.restorePages([{ id: 'a', width: 200, height: 300 }]);
+    ink.addStrokes([stroke]);
+    const snapshot = InkDocument.fromBytes(ink.encode());
+    const recognized = ink.doc.getMap('ink:handwriting');
+    recognized.set('a', { text: 'a', signature: 's', plugin: 'p' });
+    try {
+      ink.restoreSnapshot(snapshot);
+      expect([...recognized.keys()]).toEqual(['a']);
+    } finally {
+      ink.doc.destroy();
+      snapshot.doc.destroy();
+    }
+  });
+
   it('redos page reordering while preserving page-local strokes', () => {
     const ink = new InkDocument();
     try {

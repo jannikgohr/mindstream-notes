@@ -1,5 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { getSettingValue } from '$lib/settings/store.svelte';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  getSettingValue,
+  resetSettingValue,
+  setSettingValue
+} from '$lib/settings/store.svelte';
 import {
   setLanguage,
   tDescription,
@@ -19,6 +23,9 @@ import {
   pluginSettingsSectionsFor,
   uninstallPluginSettingsBridge
 } from './settings-bridge';
+
+const arm = vi.hoisted(() => vi.fn(() => () => {}));
+vi.mock('./failure-toast', () => ({ armFailureToast: arm }));
 
 const PLUGIN_ID = 'com.example.templates';
 const SETTING_ID = `plugins.${PLUGIN_ID}.open-on-create`;
@@ -95,6 +102,7 @@ afterEach(() => {
   uninstallPluginSettingsBridge();
   resetPluginRegistry();
   setLanguage('en');
+  arm.mockClear();
 });
 
 describe('pluginSettingsCategory', () => {
@@ -116,6 +124,18 @@ describe('pluginSettingsCategory', () => {
 describe('store integration', () => {
   it('resolves a plugin setting default through the store', () => {
     expect(getSettingValue(SETTING_ID)).toBe(true);
+  });
+
+  it('arms the failure toast when a plugin setting is written or reset', async () => {
+    const mode = `plugins.${PLUGIN_ID}.default-mode`;
+    await setSettingValue(mode, 'wysiwyg');
+    expect(arm).toHaveBeenCalledWith(PLUGIN_ID);
+    arm.mockClear();
+    await resetSettingValue(mode);
+    expect(arm).toHaveBeenCalledWith(PLUGIN_ID);
+    arm.mockClear();
+    await setSettingValue('editor.fontSize', 14);
+    expect(arm).not.toHaveBeenCalled();
   });
 
   it('stops resolving once the plugin is disabled', () => {

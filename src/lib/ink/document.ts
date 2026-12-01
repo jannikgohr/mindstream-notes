@@ -74,7 +74,8 @@ import {
   INK_PAGE_ORDER,
   INK_DELETED_PAGES,
   INK_META,
-  INK_SCHEMA
+  INK_SCHEMA,
+  INK_HANDWRITING
 } from './page-document';
 import { tUi } from '$lib/settings/i18n.svelte';
 
@@ -115,6 +116,7 @@ export class InkDocument {
   private strokeMapCache: Map<string, Y.Map<unknown>> | null = null;
   private spatialIndexCache: StrokeSpatialIndex | null = null;
   private pageOffsetsCache: Map<string, { x: number; y: number }> | null = null;
+  private localDepth = 0;
   readonly undo: UndoOp[] = [];
   readonly redo: UndoOp[] = [];
 
@@ -412,13 +414,48 @@ export class InkDocument {
     const before = Y.encodeStateVector(this.doc);
     let value!: T;
     this.doc.transact(() => {
-      value = fn();
+      this.localDepth++;
+      try {
+        value = fn();
+      } finally {
+        this.localDepth--;
+      }
+      // A nested mutation, such as the clear inside a history restore,
+      // may leave pages blank only for a moment.
+      if (this.localDepth === 0) this.pruneRecognizedText();
     });
     const update = Y.encodeStateAsUpdate(this.doc, before);
     return {
       value,
       update: update.byteLength > 2 ? update : null
     };
+  }
+
+  /**
+   * Text read from a page that is gone or blank goes with it, in the same
+   * edit, so it does not sync on. `handwriting.rs` prunes the same way on
+   * each write it makes.
+   */
+  private pruneRecognizedText(): void {
+    const recognized = this.doc.getMap(INK_HANDWRITING);
+    if (recognized.size === 0) return;
+    const pages = this.pages();
+    const layout = this.layout();
+    const rects = pages.map((_, i) => {
+      const [minX, minY, maxX, maxY] = pageRect(layout, i)!;
+      return { minX, minY, maxX, maxY };
+    });
+    const written = new Set<string>();
+    for (const meta of this.ensureVisibleStrokeCache()) {
+      const owner = this.findStrokeMap(meta.id)?.get('pageId');
+      if (typeof owner === 'string') written.add(owner);
+      else
+        pages.forEach((page, i) => {
+          if (boundsIntersect(meta.bounds, rects[i], 0)) written.add(page.id);
+        });
+    }
+    for (const pageId of [...recognized.keys()])
+      if (!written.has(pageId)) recognized.delete(pageId);
   }
 
   visibleStrokes(): InkStroke[] {
