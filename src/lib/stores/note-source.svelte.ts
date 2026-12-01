@@ -333,6 +333,20 @@ function untrashed(
   return out;
 }
 
+/** Whether this account may restore or delete `item` from the trash: not in
+ *  a folder shared with it read-only. */
+export function trashItemWritable(
+  item: TreeItemRef,
+  notesById: Record<string, NoteSummary>,
+  collectionsById: Record<string, Collection>
+): boolean {
+  const folder =
+    item.kind === 'note'
+      ? (notesById[item.id]?.parent_collection_id ?? null)
+      : item.id;
+  return !collectionScopeIsReadOnly(folder, collectionsById);
+}
+
 /** How many notes in the trash sharing the folder `folderId` takes along:
  *  trashed ones and those in a trashed folder under it, not counting a share
  *  of its own further down. */

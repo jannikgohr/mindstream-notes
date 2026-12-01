@@ -421,3 +421,36 @@ fn sweep_purges_the_vault_and_owned_folders_only() {
     let kept = db.with_conn(|c| crate::notes::load(c, &in_theirs)).unwrap();
     assert!(kept.summary.trashed);
 }
+
+#[test]
+fn empty_trash_keeps_a_trashed_folder_holding_someone_elses_share() {
+    let db = open_memory_for_tests();
+    let (_, _, in_theirs) = trash_in_every_space(&db);
+    let theirs = db
+        .with_conn(|c| crate::notes::load(c, &in_theirs))
+        .unwrap()
+        .summary
+        .parent_collection_id
+        .unwrap();
+    let holder = make_folder(&db, "holder", None);
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE collections SET parent_collection_id = ?1 WHERE id = ?2",
+            params![holder, theirs],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    trash(&db, TreeItemRef::Folder { id: holder.clone() });
+
+    assert_eq!(db.with_conn(counts).unwrap().folders, 0);
+    db.with_conn_mut(empty).unwrap();
+    db.with_conn(|c| crate::collections::get(c, &holder))
+        .unwrap();
+    db.with_conn(|c| crate::collections::get(c, &theirs))
+        .unwrap();
+    let tombstones: i64 = db
+        .with_conn(|c| Ok(c.query_row("SELECT COUNT(*) FROM tombstones", [], |r| r.get(0))?))
+        .unwrap();
+    assert_eq!(tombstones, 0);
+}

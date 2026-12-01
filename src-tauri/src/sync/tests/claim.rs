@@ -914,7 +914,7 @@ fn folder_moved_after_one_inside_it_was_takes_that_ones_contents_along() {
 /// A note filed into a folder on one device while another moved the folder
 /// into a shared folder without knowing. Its record of being filed there
 /// beat the folder's carry, so it is still in the vault, inside a folder
-/// that is not. It goes where its folder is.
+/// that is not. It goes where its folder is, unless it is in the trash.
 #[test]
 fn note_in_a_folder_of_another_space_follows_the_folder() {
     let db = open_memory_for_tests();
@@ -928,11 +928,14 @@ fn note_in_a_folder_of_another_space_follows_the_folder() {
         )?;
         note(c, "filed", None, Some("uid_filed"), 0);
         note(c, "beside", None, Some("uid_beside"), 0);
+        note(c, "binned", None, Some("uid_binned"), 0);
         c.execute(
-            "UPDATE notes SET parent_collection_id = 'folder' WHERE id = 'filed'",
+            "UPDATE notes SET parent_collection_id = 'folder' WHERE id IN ('filed', 'binned')",
             [],
         )?;
+        c.execute("UPDATE notes SET trashed_at = 5 WHERE id = 'binned'", [])?;
         record(c, "filed", None, 50);
+        record(c, "binned", None, 50);
 
         follow_parent_space(c)?;
         type Row = (Option<String>, Option<String>, i64, i64);
@@ -956,6 +959,12 @@ fn note_in_a_folder_of_another_space_follows_the_folder() {
             |r| r.get(0),
         )?;
         assert_eq!(beside, None);
+        let binned: (Option<String>, Option<String>) = c.query_row(
+            "SELECT share_scope_id, etebase_uid FROM notes WHERE id = 'binned'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        assert_eq!(binned, (None, Some("uid_binned".into())));
         Ok(())
     })
     .unwrap();

@@ -49,7 +49,8 @@
   import { sortTree } from '$lib/sort';
   import {
     nodesForDesktopSource,
-    purgeableTrash
+    purgeableTrash,
+    trashItemWritable
   } from '$lib/stores/note-source.svelte';
   import {
     clearTagFilter,
@@ -185,6 +186,14 @@
   );
   const batchMode = $derived(mobileBatchSelection.active);
   const hasBatchSelection = $derived(mobileBatchSelection.items.length > 0);
+  // Read-only shared items in the trash can't be restored or deleted.
+  const batchActionable = $derived(
+    hasBatchSelection &&
+      (mobileState.view !== 'trash' ||
+        mobileBatchSelection.items.every((item) =>
+          trashItemWritable(item, tree.notesById, tree.collectionsById)
+        ))
+  );
   const allVisibleSelected = $derived(
     visibleItems.length > 0 &&
       visibleItems.every((item) => isMobileBatchSelected(item))
@@ -497,6 +506,8 @@
     // restoring the item or purging it; rename / move-to don't apply
     // until something is rescued back out of the trash.
     if (mobileState.view === 'trash') {
+      if (!trashItemWritable(t, tree.notesById, tree.collectionsById))
+        return [selectItem];
       return [
         selectItem,
         'separator',
@@ -774,7 +785,7 @@
       type="button"
       class="inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-md border border-border bg-background px-3 text-sm font-semibold hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
       onclick={startBatchMove}
-      disabled={!hasBatchSelection}
+      disabled={!batchActionable}
     >
       <FolderInput class="size-4" />
       {tUi(
@@ -787,7 +798,7 @@
       type="button"
       class="inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-md bg-destructive px-3 text-sm font-semibold text-destructive-foreground hover:bg-destructive/90 disabled:cursor-not-allowed disabled:opacity-50"
       onclick={() => void startBatchDelete()}
-      disabled={!hasBatchSelection}
+      disabled={!batchActionable}
     >
       <Trash2 class="size-4" />
       {tUi('mobile.menu.delete')}

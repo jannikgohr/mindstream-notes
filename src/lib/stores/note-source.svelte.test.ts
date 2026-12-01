@@ -17,7 +17,8 @@ import {
   sharedFolderIsEditable,
   sharedMoveIsLegal,
   sharedRootIdFor,
-  trashedNotesIn
+  trashedNotesIn,
+  trashItemWritable
 } from './note-source.svelte';
 
 type SharedMeta = {
@@ -450,6 +451,24 @@ describe('trashedNotesIn', () => {
       e: note('e', 'elsewhere')
     };
     expect(trashedNotesIn('top', notesById, cols)).toBe(2);
+  });
+});
+
+describe('trashItemWritable', () => {
+  it('is false in a folder shared with this account read-only', () => {
+    const cols = byId([
+      collection('viewed', null, { shared_role: 'read_only' }),
+      collection('mine')
+    ]);
+    const notesById = {
+      seen: note('seen', 'viewed', { trashed: true }),
+      own: note('own', 'mine', { trashed: true })
+    };
+    const writable = (item: TreeItemRef) =>
+      trashItemWritable(item, notesById, cols);
+    expect(writable({ kind: 'note', id: 'seen' })).toBe(false);
+    expect(writable({ kind: 'folder', id: 'viewed' })).toBe(false);
+    expect(writable({ kind: 'note', id: 'own' })).toBe(true);
   });
 });
 

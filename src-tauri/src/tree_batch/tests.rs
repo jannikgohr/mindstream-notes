@@ -396,6 +396,44 @@ fn restore_in_a_shared_folder_goes_to_its_top_and_stays_in_its_space() {
 }
 
 #[test]
+fn restoring_a_folder_and_a_note_in_it_brings_back_both() {
+    let db = open_memory_for_tests();
+    let folder = collection(&db, "Folder", None);
+    let note = note(&db, Some(folder.id.clone()));
+    let note_item = TreeItemRef::Note {
+        id: note.summary.id.clone(),
+    };
+    let folder_item = TreeItemRef::Folder {
+        id: folder.id.clone(),
+    };
+    trash(&db, vec![note_item.clone()]);
+    trash(&db, vec![folder_item.clone()]);
+
+    restore(&db, vec![note_item, folder_item]);
+    assert!(listed(&db, &note.summary.id));
+    assert_eq!(note_parent_of(&db, &note.summary.id), Some(folder.id));
+}
+
+#[test]
+fn restore_under_a_trashed_shared_folder_is_refused() {
+    let db = open_memory_for_tests();
+    let (anchor, inside) = shared_space(&db);
+    let note = note(&db, Some(inside.clone()));
+    let item = TreeItemRef::Note {
+        id: note.summary.id.clone(),
+    };
+    trash(&db, vec![item.clone()]);
+    trash(&db, vec![TreeItemRef::Folder { id: inside.clone() }]);
+    trash(&db, vec![TreeItemRef::Folder { id: anchor }]);
+
+    assert!(db
+        .with_conn_mut(|conn| restore_many_items(conn, vec![item]))
+        .is_err());
+    assert!(note_trashed(&db, &note.summary.id));
+    assert_eq!(note_parent_of(&db, &note.summary.id), Some(inside));
+}
+
+#[test]
 fn trashing_is_written_down_as_the_rows_own_move() {
     // So it wins over a folder that carried the row off without knowing.
     let db = open_memory_for_tests();

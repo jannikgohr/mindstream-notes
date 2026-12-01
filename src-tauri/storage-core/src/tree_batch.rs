@@ -114,13 +114,37 @@ pub fn trash_row(conn: &Connection, table: &str, id: &str, now: i64) -> AppResul
 
 /// Take items out of the trash. Each stays in its folder, or goes to the top
 /// of its space when that folder is gone, in the trash, or in another space.
-/// No item changes space.
+/// No item changes space. A selected folder is restored before what was
+/// selected in it, so that stays in it.
 pub fn restore_many_items(
     conn: &mut Connection,
     items: Vec<TreeItemRef>,
 ) -> AppResult<BatchCounts> {
     let tx = conn.transaction()?;
-    let items = normalize_items(&tx, items)?;
+    let mut seen = HashSet::new();
+    let depth = |item: &TreeItemRef| -> AppResult<(bool, usize)> {
+        let (note, folder) = match item {
+            TreeItemRef::Note { id } => (true, note_parent(&tx, id)?),
+            TreeItemRef::Folder { id } => (false, Some(id.clone())),
+        };
+        let mut depth = 0;
+        let mut current = folder;
+        let mut up = HashSet::new();
+        while let Some(id) = current {
+            if !up.insert(id.clone()) {
+                break;
+            }
+            depth += 1;
+            current = collection_parent(&tx, &id)?;
+        }
+        Ok((note, depth))
+    };
+    let mut keyed = Vec::new();
+    for item in items.into_iter().filter(|item| seen.insert(item.clone())) {
+        keyed.push((depth(&item)?, item));
+    }
+    keyed.sort_by_key(|(key, _)| *key);
+    let items: Vec<_> = keyed.into_iter().map(|(_, item)| item).collect();
     for item in &items {
         match item {
             TreeItemRef::Note { id } => crate::sharing::ensure_note_writable(&tx, id)?,
@@ -185,6 +209,13 @@ pub fn restore_row(conn: &Connection, table: &str, id: &str, now: i64) -> AppRes
     } else {
         top_of_space(conn, scope.as_deref())?
     };
+    if let Some(top) = target.as_deref().filter(|_| !stays) {
+        if crate::trash::collection_is_trashed(conn, top)? {
+            return Err(AppError::InvalidArg(
+                "restore the shared folder it is in first".into(),
+            ));
+        }
+    }
     conn.execute(
         &format!(
             "UPDATE {table} SET trashed_at = NULL, parent_collection_id = ?1, modified = ?2,

@@ -46,7 +46,8 @@ import {
   itemSharedRootId,
   noteIsUnderShared,
   noteIsUnderTrash,
-  sharedFolderIsEditable
+  sharedFolderIsEditable,
+  trashItemWritable
 } from '$lib/stores/note-source.svelte';
 import { openCollectionShareDialog } from './share-dialog.svelte';
 import { openJoinLinkDialog } from './join-link-dialog.svelte';
@@ -230,6 +231,10 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
     const count = { count: items.length };
 
     if (ctx.source === 'trash') {
+      const writable = items.every((item) =>
+        trashItemWritable(item, tree.notesById, tree.collectionsById)
+      );
+      if (!writable) return [];
       return [
         {
           label: tUiFormat('fileTree.menu.batch.restore', count),
@@ -378,12 +383,15 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
         ctx.source === 'trash' ||
         (note && noteIsUnderTrash(note, tree.collectionsById))
       ) {
+        const open: MenuItem = {
+          label: tUi('fileTree.menu.open'),
+          icon: ExternalLink,
+          onSelect: () => ctx.onOpenNote(id)
+        };
+        if (!trashItemWritable(target, tree.notesById, tree.collectionsById))
+          return [open];
         return [
-          {
-            label: tUi('fileTree.menu.open'),
-            icon: ExternalLink,
-            onSelect: () => ctx.onOpenNote(id)
-          },
+          open,
           'separator',
           {
             label: tUi('fileTree.menu.restore'),
@@ -549,6 +557,8 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
         ctx.source === 'trash' ||
         collectionIsUnderTrash(id, tree.collectionsById)
       ) {
+        if (!trashItemWritable(target, tree.notesById, tree.collectionsById))
+          return [];
         return [
           {
             label: tUi('fileTree.menu.restore'),
