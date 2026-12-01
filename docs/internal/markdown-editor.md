@@ -66,8 +66,7 @@ Each of these parses Markdown with the editor's own parser:
 - **Restoring a version** and leaving source mode go through `applyTemplate`.
 
 On the Rust side, `yrs_doc::init_with_markdown` builds **schema 1**
-documents. A save that sends a body without `yrs_state` (the
-legacy-link conversion in `src-tauri/src/import/legacy_links.rs`, the browser
+documents. A save that sends a body without `yrs_state` (the browser
 fallback) diffs the text into a schema 1 Y.Text and **downgrades the note to
 schema 1**. The editor then has no fragment to open and seeds from `body`
 again. Anything that edits a Markdown note's text outside the editor goes

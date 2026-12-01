@@ -385,7 +385,7 @@ fn resource_restore_resumes_after_preservation_installation_and_device_publicati
 }
 
 #[test]
-fn legacy_zip_restore_does_not_replace_vault_files() {
+fn database_only_backup_restore_does_not_replace_vault_files() {
     let fixture = Fixture::new();
     let (root, vault, conn) = fixture.target();
     fs::create_dir_all(vault.join("plugin-data")).unwrap();

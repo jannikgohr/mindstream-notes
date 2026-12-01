@@ -1544,9 +1544,8 @@
   });
 
   onMount(async () => {
-    // Ensure the shared signature library is loaded (migrates any legacy
-    // localStorage signatures on first run). The reconciling effect arms a
-    // default selection once it populates; activeSignatureId stays per-viewer.
+    // The reconciling effect arms a default selection once the shared
+    // signature library populates; activeSignatureId stays per-viewer.
     void ensureSignaturesLoaded();
     await tick();
     if (hostEl) {

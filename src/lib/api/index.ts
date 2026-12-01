@@ -31,9 +31,7 @@ export * from './sharing';
 export { pickExportDir } from './notes-export';
 export {
   cancelImport,
-  convertLegacyWikilinks,
   detectImportSource,
-  legacyWikilinkCount,
   pickImportFile,
   pickImportFolder,
   runImport,
@@ -46,7 +44,6 @@ export type {
   ImportProgress,
   ImportReport,
   ImportSourceKind,
-  LegacyLinkReport,
   UnresolvedLinksPolicy
 } from './notes-import';
 export {

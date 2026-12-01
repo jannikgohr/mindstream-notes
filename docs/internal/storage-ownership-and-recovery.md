@@ -134,8 +134,7 @@ Select the vault and acquire its lifetime lock before restore or SQLite opens.
 Desktop settings then validate/recover and migrate before database mutation.
 Restore recovery runs next; only successful reconciliation permits SQLite and
 normal services to start. Supervised workers register their exact launch identity
-and report readiness only after native settings initialization. Legacy browser
-export/classification finishes before isolated worker stores open.
+and report readiness only after native settings initialization.
 
 Index and desktop-settings writes validate the current file, publish its
 `.previous` copy, then atomically publish the new file. An ordinary save never

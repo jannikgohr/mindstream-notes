@@ -18,9 +18,8 @@
 // and its coordinator OS glue (autostart login registration, signed-update
 // installation, cross-process revival leases, window-state views), the
 // worker's main-thread window glue (worker_shutdown close orchestration,
-// update_windows snapshot/restore) and the legacy browser export window
-// (legacy_export), plus the trivial system/error/i18n/path shims and the
-// migration runner. The pure helpers in these files still have unit tests
+// update_windows snapshot/restore), plus the trivial system/error/i18n/path
+// shims and the migration runner. The pure helpers in these files still have unit tests
 // that run (worker_shutdown's close book, for one); they're just not part of
 // the line-coverage denominator.
 // The Linux adapter in tray/linux_menu.rs stays in the measured set: its
@@ -40,7 +39,7 @@ const IGNORE_REGEX = [
   'drawing[/\\\\]mod\\.rs$',
   '(tray|native_menu|hotkeys|desktop_settings|save_dialog|system|error|i18n|paths)\\.rs$',
   '(vault_supervisor|vault_window_state)\\.rs$',
-  '(worker_shutdown|update_windows|legacy_export)\\.rs$',
+  '(worker_shutdown|update_windows)\\.rs$',
   'coordinator_(autostart|updater|revival)\\.rs$',
   '(lib|main)\\.rs$',
   'migrations\\.rs$'

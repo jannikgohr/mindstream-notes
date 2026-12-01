@@ -58,10 +58,6 @@ WebKit web process of 240–270 MB with no tabs open. The `e2e-data-dir` build
 the app harness launches runs a single direct process, so it does not show
 the coordinator, and its numbers are not a release build's.
 
-The first launch after the browser-storage migration is not representative
-either: the migration page leaves the coordinator with a WebKit network
-process until it exits. Measure the second launch.
-
 ## What moved it
 
 ### WebView2 process configuration

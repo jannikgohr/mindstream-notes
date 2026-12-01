@@ -386,7 +386,7 @@ fn apply_pending_restore_swaps_db_and_saves_a_safety_copy() {
     restore_fixture(&app_data, PENDING_DB_FILE, "new")
         .close()
         .unwrap();
-    fs::write(&sentinel, b"").unwrap();
+    prepared_sentinel(&app_data);
 
     apply_pending_restore(&app_data, &pending, &sentinel).unwrap();
 
@@ -417,6 +417,29 @@ fn restore_probe(path: &Path) -> String {
         .unwrap()
         .query_row("SELECT value FROM restore_probe", [], |row| row.get(0))
         .unwrap()
+}
+
+/// The sentinel `stage_restore` writes for the pending database in `root`.
+fn prepared_sentinel(root: &Path) {
+    use super::restore::{restore_file_hash, RestoreOperation, RestorePhase};
+    let pending = root.join(PENDING_DB_FILE);
+    RestoreOperation {
+        format_version: 2,
+        phase: RestorePhase::Prepared,
+        safety_filename: root
+            .join("mindstream.db")
+            .exists()
+            .then(|| "mindstream-pre-restore-test.db".into()),
+        pending_sha256: if pending.exists() {
+            restore_file_hash(&pending).unwrap()
+        } else {
+            "0".repeat(64)
+        },
+        portable_sha256: None,
+        include_device: false,
+    }
+    .save(&root.join(SENTINEL_FILE))
+    .unwrap();
 }
 
 fn restore_root() -> PathBuf {
@@ -457,7 +480,7 @@ fn restore_safety_copy_preserves_commits_from_a_crashed_wal_writer() {
     restore_fixture(&root, PENDING_DB_FILE, "replacement")
         .close()
         .unwrap();
-    fs::write(root.join(SENTINEL_FILE), b"pending").unwrap();
+    prepared_sentinel(&root);
     reconcile_pending_restore(&root).unwrap();
     assert_eq!(restore_probe(&root.join("mindstream.db")), "replacement");
     let safety = fs::read_dir(&root)
@@ -490,7 +513,7 @@ fn restore_refuses_a_busy_database_without_moving_live_data() {
     restore_fixture(&root, PENDING_DB_FILE, "replacement")
         .close()
         .unwrap();
-    fs::write(root.join(SENTINEL_FILE), b"pending").unwrap();
+    prepared_sentinel(&root);
     assert!(reconcile_pending_restore(&root).is_err());
     assert!(root.join("mindstream.db").exists());
     assert!(root.join(PENDING_DB_FILE).exists());
@@ -510,17 +533,17 @@ fn invalid_pending_restore_preserves_live_database_and_marker() {
         .close()
         .unwrap();
     fs::write(root.join(PENDING_DB_FILE), b"not SQLite").unwrap();
-    fs::write(root.join(SENTINEL_FILE), b"pending").unwrap();
+    prepared_sentinel(&root);
     assert!(reconcile_pending_restore(&root).is_err());
     assert_eq!(restore_probe(&root.join("mindstream.db")), "original");
-    assert_eq!(fs::read(root.join(SENTINEL_FILE)).unwrap(), b"pending");
+    assert!(root.join(SENTINEL_FILE).exists());
     fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
 fn missing_pending_restore_does_not_clear_marker_or_create_database() {
     let root = restore_root();
-    fs::write(root.join(SENTINEL_FILE), b"pending").unwrap();
+    prepared_sentinel(&root);
     assert!(reconcile_pending_restore(&root).is_err());
     assert!(root.join(SENTINEL_FILE).exists());
     assert!(!root.join("mindstream.db").exists());
@@ -552,7 +575,7 @@ fn restore_resumes_after_each_database_move_and_phase_write() {
             _ => RestorePhase::Installed,
         };
         RestoreOperation {
-            format_version: 1,
+            format_version: 2,
             phase,
             safety_filename: Some(safety_filename.into()),
             pending_sha256: hash,
@@ -581,7 +604,7 @@ fn restore_rejects_mismatched_installed_database_without_clearing_recovery_state
         .close()
         .unwrap();
     RestoreOperation {
-        format_version: 1,
+        format_version: 2,
         phase: RestorePhase::OldPreserved,
         safety_filename: None,
         pending_sha256: restore_file_hash(&root.join("expected.db")).unwrap(),
@@ -607,7 +630,7 @@ fn restore_retains_unexpected_wal_even_when_main_file_hash_matches() {
         .execute("UPDATE restore_probe SET value = 'later WAL commit'", [])
         .unwrap();
     RestoreOperation {
-        format_version: 1,
+        format_version: 2,
         phase: RestorePhase::Installed,
         safety_filename: None,
         pending_sha256: hash.clone(),

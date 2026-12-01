@@ -229,8 +229,7 @@ impl RestoreOperation {
     }
 
     fn validate(&self) -> AppResult<()> {
-        if !matches!(self.format_version, 1 | 2)
-            || (self.portable_sha256.is_some() && self.format_version != 2)
+        if self.format_version != 2
             || self.pending_sha256.len() != 64
             || !self
                 .pending_sha256
@@ -387,25 +386,8 @@ pub(super) fn apply_pending_restore_with_root(
 ) -> AppResult<()> {
     let live = app_data.join("mindstream.db");
     let raw = fs::read(sentinel)?;
-    let mut operation = if raw.is_empty() || raw == b"pending" {
-        // Upgrade the old sentinel only after proving its replacement exists
-        // and is valid. Missing inputs remain an error, not a cleared flag.
-        validate_restore_database(pending)?;
-        checkpoint_for_move(pending)?;
-        let operation = RestoreOperation {
-            format_version: 1,
-            phase: RestorePhase::Prepared,
-            safety_filename: safety_filename(live.exists()),
-            pending_sha256: restore_file_hash(pending)?,
-            portable_sha256: None,
-            include_device: false,
-        };
-        operation.save(sentinel)?;
-        operation
-    } else {
-        serde_json::from_slice::<RestoreOperation>(&raw)
-            .map_err(|err| AppError::InvalidArg(format!("restore operation corrupt: {err}")))?
-    };
+    let mut operation = serde_json::from_slice::<RestoreOperation>(&raw)
+        .map_err(|err| AppError::InvalidArg(format!("restore operation corrupt: {err}")))?;
     operation.validate()?;
     if let Some(hash) = &operation.portable_sha256 {
         portable::pending_index(app_data, hash)?;

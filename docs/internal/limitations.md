@@ -518,5 +518,5 @@ The user-facing entries are in
   has to store both when two devices attached the same file offline (see the
   comment above the index in `src-tauri/storage-core/src/migrations.rs`).
 - **Title links pick the most recently edited note:** `resolveNoteIdByTitle` in
-  `src/lib/editor/plugins/prose/wikilink/note-resolve.ts`, deprecated. It can go
-  once **Convert legacy links** (`src-tauri/src/import/legacy_links.rs`) has run.
+  `src/lib/editor/plugins/prose/wikilink/note-resolve.ts`, which resolves a
+  typed `[[Title]]` when it is clicked.
