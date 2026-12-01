@@ -70,8 +70,9 @@ privacy policy rather than yours.
 
 The server URL may include `/v2` or a trailing slash — both are accepted.
 
-The e-mail and key are stored on this device and are never synced with your
-notes.
+The e-mail and key stay on this device and are never synced with your notes.
+The desktop app encrypts the key with a key from the system keystore and leaves
+it out of backups.
 
 ## What you will see
 

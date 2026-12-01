@@ -22,7 +22,7 @@ import {
   clearCheckerStatus,
   reportCheckerStatus
 } from './checker-status.svelte';
-import { textCheckerCheck } from '$lib/api/spellcheck';
+import { textCheckerCheck, type KeySetting } from '$lib/api/spellcheck';
 import { pluginById, pluginTextCheckers } from '$lib/plugins/registry.svelte';
 import { getSettingValue } from '$lib/settings/store.svelte';
 import type { DiagnosticKind } from './types';
@@ -43,6 +43,18 @@ function pluginSetting(
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
+}
+
+/** A saved secret reads as `true` in the app and as its text in the browser. */
+export function savedSecret(
+  pluginId: string,
+  setting: string | undefined
+): KeySetting | undefined {
+  if (!setting) return undefined;
+  const value = getSettingValue(`plugins.${pluginId}.${setting}`);
+  return value === true || (typeof value === 'string' && value !== '')
+    ? { pluginId, setting }
+    : undefined;
 }
 
 /** Stable id for a contribution, namespaced like every other plugin id. */
@@ -84,9 +96,7 @@ export function syncPluginTextCheckers(): void {
           if (!endpoint) return null;
           return {
             endpoint,
-            apiKey: checker.apiKeySetting
-              ? pluginSetting(pluginId, checker.apiKeySetting)
-              : undefined,
+            apiKey: savedSecret(pluginId, checker.apiKeySetting),
             username: checker.usernameSetting
               ? pluginSetting(pluginId, checker.usernameSetting)
               : undefined,

@@ -13,6 +13,7 @@ import type {
   CreateNoteInput,
   Note,
   NoteLinks,
+  NoteLinksAround,
   NoteKind,
   NoteSummary,
   UpdateNoteInput
@@ -325,8 +326,8 @@ export const mockApi = {
     const arr = [...notes.values()].filter((n) => includeTrashed || !n.trashed);
     return arr.map(summary);
   },
-  async listNoteLinks(): Promise<NoteLinks[]> {
-    return [...notes.values()]
+  async listNoteLinks(around?: NoteLinksAround): Promise<NoteLinks[]> {
+    const all = [...notes.values()]
       .filter((n) => !n.trashed && n.note_kind === 'markdown')
       .map((n) => ({
         id: n.id,
@@ -339,6 +340,12 @@ export const mockApi = {
           )
         ]
       }));
+    if (!around) return all;
+    return all.filter(
+      (n) =>
+        around.of.includes(n.id) ||
+        n.targets.some((id) => around.linkingTo.includes(id))
+    );
   },
   async loadNote(id: string): Promise<Note> {
     const n = notes.get(id);
@@ -388,9 +395,13 @@ export const mockApi = {
         const before = InkDocument.fromBytes(n.yrs_state),
           after = InkDocument.fromBytes(input.yrs_state);
         try {
+          const { readRecognizedText } = await import('$lib/ink/page-document');
           if (
-            backgroundSignature(before.pages()) !==
-            backgroundSignature(after.pages())
+            backgroundSignature(
+              before.pages(),
+              readRecognizedText(before.doc)
+            ) !==
+            backgroundSignature(after.pages(), readRecognizedText(after.doc))
           )
             pdfTexts.delete(n.id);
         } finally {
@@ -526,7 +537,11 @@ export const mockApi = {
       const { backgroundSignature } = await import('$lib/ink/pdf-backgrounds');
       const doc = InkDocument.fromBytes(n.yrs_state);
       try {
-        if (backgroundSignature(doc.pages()) === expectedSignature)
+        const { readRecognizedText } = await import('$lib/ink/page-document');
+        if (
+          backgroundSignature(doc.pages(), readRecognizedText(doc.doc)) ===
+          expectedSignature
+        )
           pdfTexts.set(noteId, text);
       } finally {
         doc.doc.destroy();

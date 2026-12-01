@@ -208,6 +208,15 @@ export async function discardBrowserBackup(token: string): Promise<void> {
   await connection.request('importCleanup', { token });
 }
 
+/** Each batch of hits goes to `onHits` as the worker builds it. */
+export async function searchBrowserNotes(
+  query: string,
+  onHits: (hits: unknown) => void
+): Promise<void> {
+  const connection = await connect();
+  await connection.request('search', { query }, undefined, onHits);
+}
+
 export async function detectBrowserNotes(
   source: PickedSource
 ): Promise<unknown> {

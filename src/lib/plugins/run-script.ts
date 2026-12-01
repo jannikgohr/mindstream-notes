@@ -18,8 +18,10 @@ import { pluginsRunScript } from '$lib/api/plugins';
 import { getSettingValue } from '$lib/settings/store.svelte';
 import { tree } from '$lib/stores/tree.svelte';
 import { ancestorIsTrash } from '$lib/editor/trash';
-import type { HostNote } from './browser-host';
-import { runBundledPlugin } from './plugin-runner';
+import { inkActiveRecognizer, inkSubject } from '$lib/api/plugin-jobs';
+import type { HostEffects, HostInkSubject, HostNote } from './browser-host';
+import { applyEffects, QUEUE_FULL } from './jobs';
+import { runBundledPluginWithEffects } from './plugin-runner';
 import { pluginById } from './registry.svelte';
 import { pluginSettingId } from './settings-store.svelte';
 import type { PluginPermission } from './types';
@@ -28,7 +30,10 @@ function granted(pluginId: string, permission: PluginPermission): boolean {
   return pluginById(pluginId)?.granted.includes(permission) ?? false;
 }
 
-/** The plugin's settings as the browser passes them to its exports. */
+/**
+ * The plugin's settings as the browser passes them to its exports. A secret
+ * is `true` when set, as `settings::effective` gives it in the app.
+ */
 export function browserPluginSettings(
   pluginId: string
 ): Record<string, unknown> {
@@ -36,9 +41,20 @@ export function browserPluginSettings(
   const sections = pluginById(pluginId)?.manifest.contributes.settings ?? [];
   for (const setting of sections.flatMap((section) => section.settings)) {
     const value = getSettingValue(pluginSettingId(pluginId, setting.id));
-    if (value !== undefined) settings[setting.id] = value;
+    if (setting.type === 'secret') {
+      if (typeof value === 'string' && value !== '')
+        settings[setting.id] = true;
+    } else if (value !== undefined) settings[setting.id] = value;
   }
   return settings;
+}
+
+/** A setting's stored value, secrets included. Only the job host reads it. */
+export function browserSettingValue(
+  pluginId: string,
+  settingId: string
+): unknown {
+  return getSettingValue(pluginSettingId(pluginId, settingId));
 }
 
 /** The context `backend_script_context` builds, from the browser's own state. */
@@ -109,6 +125,61 @@ export async function runPluginScript(
   input: unknown
 ): Promise<unknown> {
   if (isTauri()) return pluginsRunScript(pluginId, exportName, input);
+  const { output, effects } = await runBrowserExport(
+    pluginId,
+    exportName,
+    input
+  );
+  if (!(await applyEffects(pluginId, effects))) throw new Error(QUEUE_FULL);
+  return output;
+}
+
+/** The ink note, and the page it may render, a call is about. */
+export interface CallSubject {
+  noteId: string;
+  pageId?: string;
+}
+
+/** `ink_subject` in run_export: the snapshot behind `ink.*`. */
+async function browserInk(
+  pluginId: string,
+  subject: CallSubject
+): Promise<HostInkSubject> {
+  const snapshot = await inkSubject(pluginId, subject.noteId, subject.pageId);
+  return {
+    noteId: subject.noteId,
+    pageId: subject.pageId,
+    note: snapshot
+      ? {
+          editable: snapshot.editable,
+          pages: snapshot.pages.map((p) => ({
+            id: p.id,
+            signature: p.signature,
+            hasStrokes: p.hasStrokes,
+            recognized: p.recognized ?? undefined
+          })),
+          rendered: snapshot.render
+            ? {
+                png: new Uint8Array(snapshot.render.png),
+                signature: snapshot.render.signature
+              }
+            : undefined
+        }
+      : undefined
+  };
+}
+
+/**
+ * Run a bundled plugin's export in the browser, optionally about one ink
+ * note, and return its output and the effects the caller applies once it
+ * decides the call counted. Mirror of `run_export_about`.
+ */
+export async function runBrowserExport(
+  pluginId: string,
+  exportName: string,
+  input: unknown,
+  subject?: CallSubject
+): Promise<{ output: unknown; effects: HostEffects }> {
   const plugin = pluginById(pluginId);
   if (plugin && !plugin.enabled)
     throw new Error(`plugin ${pluginId} is not enabled`);
@@ -118,12 +189,22 @@ export async function runPluginScript(
     input && typeof input === 'object' && !Array.isArray(input)
       ? { ...input, ...context }
       : context;
-  return runBundledPlugin(exportName, merged, {
+  const granted = [...(plugin?.granted ?? [])];
+  const ink =
+    subject && granted.includes('ink.read')
+      ? await browserInk(pluginId, subject)
+      : undefined;
+  const activeRecognizer =
+    granted.includes('ink.writeRecognizedText') &&
+    (await inkActiveRecognizer()) === pluginId;
+  return runBundledPluginWithEffects(exportName, merged, {
     pluginId,
-    granted: [...(plugin?.granted ?? [])],
+    granted,
     notes: browserNotes(pluginId),
     nativeTools: (plugin?.manifest.contributes.nativeTools ?? []).map(
       (tool) => tool.id
-    )
+    ),
+    ink,
+    activeRecognizer
   });
 }

@@ -7,7 +7,7 @@ use std::time::Duration;
 use mindstream_storage_core::note_events;
 use tauri::{AppHandle, Manager};
 
-use super::{discovery, load_runnable, manifest, run_export, settings, PERM_NOTES_WATCH};
+use super::{discovery, load_runnable, manifest, run_export_about, settings, PERM_NOTES_WATCH};
 use crate::db::Db;
 use crate::error::AppResult;
 
@@ -57,8 +57,19 @@ fn subscriptions(app: &AppHandle) -> AppResult<Vec<Subscription>> {
                 &plugin,
                 settings::effective(&root, &vault, conn, &plugin)?,
             );
-            let settings = serde_json::to_value(values)
+            let mut settings = serde_json::to_value(values)
                 .map_err(|e| crate::error::AppError::InvalidArg(e.to_string()))?;
+            // Becoming the active recognizer starts the cursor over, as a
+            // settings change does. `$` keeps it apart from setting ids.
+            if record
+                .granted_permissions
+                .iter()
+                .any(|p| p == mindstream_plugin_runtime::host::PERM_INK_WRITE)
+            {
+                let active = mindstream_storage_core::handwriting::active_recognizer(conn)?;
+                settings["$activeRecognizer"] =
+                    serde_json::Value::Bool(active.as_deref() == Some(record.id.as_str()));
+            }
             for event in &plugin.manifest.contributes.note_events {
                 out.push(Subscription {
                     plugin_id: record.id.clone(),
@@ -111,18 +122,28 @@ async fn deliver(app: &AppHandle) -> AppResult<()> {
         for change in pending.changes {
             let input = serde_json::to_value(&change)
                 .map_err(|e| crate::error::AppError::InvalidArg(e.to_string()))?;
-            if let Err(err) = run_export(app, plugin_id.clone(), event.export.clone(), input).await
+            let subject = Some((change.note_id.clone(), None));
+            match run_export_about(app, plugin_id.clone(), event.export.clone(), input, subject)
+                .await
             {
-                // The export never ran: the plugin was turned off or needs
-                // approval, or vault work paused. Keep the event for later.
-                if !runnable(app, &plugin_id) {
-                    break;
+                Ok((_, effects)) => {
+                    // A full queue keeps the event until there is room.
+                    if !super::jobs::apply_effects(app, &plugin_id, effects)? {
+                        break;
+                    }
                 }
-                log::warn!(
-                    "[plugins] {plugin_id} {} failed for {}: {err}",
-                    event.export,
-                    change.note_id
-                );
+                Err(err) => {
+                    // The export never ran: the plugin was turned off or needs
+                    // approval, or vault work paused. Keep the event for later.
+                    if !runnable(app, &plugin_id) {
+                        break;
+                    }
+                    log::warn!(
+                        "[plugins] {plugin_id} {} failed for {}: {err}",
+                        event.export,
+                        change.note_id
+                    );
+                }
             }
             db.with_conn(|conn| {
                 Ok(note_events::commit(

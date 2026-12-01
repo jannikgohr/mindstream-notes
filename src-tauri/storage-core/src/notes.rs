@@ -241,7 +241,7 @@ pub struct UpdateNote {
     pub base_revision: Option<i64>,
 }
 
-fn row_to_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<NoteSummary> {
+pub(crate) fn row_to_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<NoteSummary> {
     let trashed_at: Option<String> = row.get("trashed_at")?;
     let favourite: i64 = row.get("favourite")?;
     let etebase_uid: Option<String> = row.get("etebase_uid")?;

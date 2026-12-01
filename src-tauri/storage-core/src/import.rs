@@ -24,9 +24,10 @@
 //!
 //! # Memory
 //!
-//! Only one body is resident at a time. The structure that does scale with
-//! vault size is the alias index in [`links::LinkIndex`] — several entries per
-//! note, held for the whole run.
+//! A run holds one batch of notes and what the source read ahead, both
+//! bounded by count and bytes. The structure that does scale with vault size
+//! is the alias index in [`links::LinkIndex`] — several entries per note,
+//! held for the whole run.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 

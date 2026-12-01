@@ -224,12 +224,21 @@ export interface NoteLinks {
   targets: string[];
 }
 
-/** The links of every Markdown note outside the trash, in one read. */
-export function listNoteLinks(): Promise<NoteLinks[]> {
+/** Which notes' links to read: those `of`, and those linking to one in `linkingTo`. */
+export interface NoteLinksAround {
+  of: string[];
+  linkingTo: string[];
+}
+
+/**
+ * The links of the Markdown notes outside the trash, in one read: every
+ * one of them, or with `around` only those it names.
+ */
+export function listNoteLinks(around?: NoteLinksAround): Promise<NoteLinks[]> {
   return invokeOrFallback<NoteLinks[]>(
     TauriCommandName.ListNoteLinks,
-    {},
-    () => mockApi.listNoteLinks(),
+    around ? { around } : {},
+    () => mockApi.listNoteLinks(around),
     (value) => {
       if (!Array.isArray(value))
         throw new Error('list_note_links response must be an array');

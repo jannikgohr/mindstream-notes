@@ -20,6 +20,7 @@ import type {
   DiagnosticProvider
 } from './types';
 import { toErrorMessage } from '$lib/api/errors';
+import type { KeySetting } from '$lib/api/spellcheck';
 
 /**
  * A service's rule categories mapped to diagnostic kinds.
@@ -148,7 +149,7 @@ async function inParallel<T, R>(
  */
 export interface CheckerConfig {
   endpoint: string;
-  apiKey?: string;
+  apiKey?: KeySetting;
   username?: string;
   language: string;
   disabledCategories: string[];

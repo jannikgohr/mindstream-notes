@@ -43,10 +43,10 @@ arbitrary networking. The existing `notes` interface returns metadata, while
 note writes use validated effects.
 
 Note events, background jobs, a first form of scoped HTTP, secret settings and
-ink page access are decided, for handwriting recognition as their first user.
+ink page access are built, for handwriting recognition as their first user.
 They are described under
-[Note events, jobs and ink pages](#note-events-jobs-and-ink-pages) and are not
-implemented yet. The rest of this table is still a proposal:
+[Note events, jobs and ink pages](#note-events-jobs-and-ink-pages). The rest of
+this table is still a proposal:
 
 | Capability                                         | Useful for                                                         | Host contract to define                                                                                                                               |
 | -------------------------------------------------- | ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -108,10 +108,33 @@ transfer more effectively than mirroring every small helper in the host.
 
 ## Note events, jobs and ink pages
 
-Decided on 2026-11-20 with handwriting recognition as the first user. Note
-events are implemented; the rest is not yet. Every contract here is implemented in both hosts,
-the Rust backend and `src/lib/plugins/browser-host.ts`, with mirrored tests,
-so neither host gets a contract the other cannot meet. iOS is out of scope.
+Decided on 2026-11-20 with handwriting recognition as the first user, and
+built on 2026-11-29 except for the gaps listed under
+[Not built yet](#not-built-yet). Every contract here is implemented in both
+hosts, the Rust backend and `src/lib/plugins/browser-host.ts`, with mirrored
+tests, so neither host gets a contract the other cannot meet. iOS is out of
+scope.
+
+### Calls see a snapshot of one note
+
+A browser plugin runs in a Worker whose imports are synchronous, so they
+cannot reach the vault's SQLite worker mid-call. Both hosts therefore answer
+`ink.*` from a snapshot taken before the call, and the Rust host does not use
+its direct database access, so the two cannot drift:
+
+- A call is about one ink note: a note event's note, or the note and page
+  a job names in `jobs.queue`. `ink.*` refuses any other note as `invalid`,
+  and `ink.render-page` renders only the job's page, so a job costs one page
+  render. Handwriting recognition queues one job per page.
+- `jobs.queue` and `ink.set-recognized-text` are collected during the call
+  and applied after it returns without an error. Text is checked against the
+  snapshot during the call, so `stale`, `not-active-recognizer` and
+  `read-only` still reach the plugin, and again in the transaction that
+  writes it, where a late `stale` drops the text. Jobs that do not fit fail
+  the whole batch with `queue-full`: a note event then keeps its cursor, a
+  job fails.
+
+Widening either rule later extends the contract rather than replacing it.
 
 ### Handwriting recognition is a plugin
 
@@ -267,16 +290,29 @@ A new plugin setting type, available to every plugin:
 - `type: "secret"` is valid only with `scope: "D"`, so it never syncs.
   Backups leave secret values out, unlike other device settings, and a
   restore ignores any it finds.
-- The settings UI masks it, with show/hide and Clear. Removing a plugin
+- The settings UI masks it, with an eye in the field to show what you type,
+  and Clear. A typed value saves on Enter or when focus leaves the field and
+  its eye. Removing a plugin
   deletes its secret values, though it keeps its other settings, because a
   removed plugin's settings have no UI to clear them from.
 - Plugin calls receive only whether it is set, never the value. The host
   inserts it through `fromSetting` in a job request or through a text
-  checker's `apiKeySetting`. LanguageTool's `api-key`, already device-scoped,
-  switches to it without a migration.
-- Values never appear in job rows, errors, logs or diagnostics. In the
-  browser they sit in the origin's storage, where any script on that origin
-  can read them.
+  checker's `apiKeySetting`, which must name a secret.
+- A setting a plugin update turns into a secret, like LanguageTool's
+  `api-key`, keeps its plain value in `plugin-settings.json` or the database
+  until the app next loads that plugin's settings. Then it is sealed and the
+  plain copies, including the root document's previous copy, are removed.
+  Without a keystore the plain value stays where it was.
+- Values never appear in job rows, errors, logs or diagnostics.
+- The app keeps them in `plugin-secrets.json` at the app data root, each
+  value sealed with XChaCha20-Poly1305 under one random key in the system
+  keystore and bound to its plugin and setting. The file says which settings
+  are set without the keystore, so masking and Clear work without it; saving
+  and sending need it, and fail with a clear error where there is none. The
+  last Clear removes the file and the keystore key.
+- In the browser they sit in the origin's storage, where any script on that
+  origin can read them. A page has no system keystore, and a WebCrypto key
+  would not stop a script on the same origin.
 
 ### Ink pages and recognized text
 
@@ -303,7 +339,8 @@ undo. The host prunes entries for pages that were deleted or have no strokes.
 A recognizer is a plugin granted `ink.writeRecognizedText`. Each vault has
 at most one active recognizer on each device; like plugin settings, the
 choice does not sync. Settings → Search shows the choice, including none,
-whenever a recognizer is enabled. Enabling a recognizer while none is
+whenever a recognizer is enabled; it is the Search section under Data &
+Backup. Enabling a recognizer while none is
 active makes it active. Disabling the active one clears the choice, and if
 exactly one other recognizer is enabled it takes over.
 `ink.is-active-recognizer()` lets `prepare` skip the request when the result
@@ -334,13 +371,30 @@ Ways to see and undo the state:
 
 - The ink note menu gets "Recognized text", a read-only sheet with each page's
   text and whether it is current, outdated or not read yet.
-- Settings → Search gets "Remove recognized text", which says how many notes
+- Settings → Data & Backup → Search gets "Remove recognized text", which says
+  how many notes
   it touches, deletes `ink:handwriting` from every ink note in the vault this
   account can edit as a synced edit, and clears this device's active
   recognizer so the text does not return until the user picks one again. It
   reports shared notes it could not edit. Another device with an active
   recognizer reads the pages again, including results it finishes offline,
   and the confirmation says so.
+
+### Not built yet
+
+- The toast for the first background failure after a plugin setting changed.
+- The browser's check of a URL's shape when it is entered. Its failures carry
+  the CORS and mixed-content hint only.
+- Pausing jobs while the Android app is in the background, beyond the vault
+  pausing its work.
+- Pruning `ink:handwriting` when the editor deletes a page or clears its
+  strokes. The host prunes on each write it makes, and search reads only
+  visible pages.
+
+A host write bumps the note's `modified` time like any synced edit, because
+sync clears `dirty` only when `modified` did not change during a push. Turning
+recognition on in a vault with existing ink notes therefore touches each of
+them once.
 
 ## Why fewer crossings can take longer
 

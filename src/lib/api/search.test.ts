@@ -1,8 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const invoke = vi.fn();
+const { invoke, Channel } = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  Channel: class {
+    constructor(public onmessage: (message: unknown) => void) {}
+  }
+}));
 vi.mock('@tauri-apps/api/core', () => ({
-  invoke: (command: string, args?: unknown) => invoke(command, args)
+  invoke: (command: string, args?: unknown) => invoke(command, args),
+  Channel
 }));
 
 import { searchNotes } from './search';
@@ -48,32 +54,69 @@ describe('searchNotes — Tauri (parse path)', () => {
   });
   afterEach(() => setTauri(false));
 
-  it('parses a well-formed hit with match ranges', async () => {
-    invoke.mockResolvedValue([HIT]);
-    const hits = await searchNotes('milk');
-    expect(hits).toHaveLength(1);
-    expect(hits[0].note.id).toBe('n1');
-    expect(hits[0].snippet).toBe('buy milk');
+  type Args = { query: string; onHits: InstanceType<typeof Channel> };
+
+  /** Sends `batches` on the channel, then answers with their hit count. */
+  function answer(...batches: unknown[]) {
+    invoke.mockImplementation(async (_command: string, args: Args) => {
+      for (const batch of batches) args.onHits.onmessage(batch);
+      return batches.flat().length;
+    });
+  }
+
+  it('hands over each batch and resolves with all the hits', async () => {
+    const second = { ...HIT, note: { ...NOTE, id: 'n2' } };
+    answer([HIT], [second]);
+    const batches: string[][] = [];
+    const hits = await searchNotes('milk', (batch) =>
+      batches.push(batch.map((hit) => hit.note.id))
+    );
+    expect(batches).toEqual([['n1'], ['n2']]);
+    expect(hits.map((hit) => hit.note.id)).toEqual(['n1', 'n2']);
     expect(hits[0].title_matches).toEqual([{ start: 0, end: 3 }]);
-    expect(invoke).toHaveBeenCalledWith('search_notes', { query: 'milk' });
+    expect(invoke).toHaveBeenCalledWith('search_notes', {
+      query: 'milk',
+      onHits: expect.any(Channel)
+    });
   });
 
-  it('throws when the response is not an array', async () => {
-    invoke.mockResolvedValue({});
+  it('waits for batches that arrive after the response', async () => {
+    let deliver = () => {};
+    invoke.mockImplementation(async (_command: string, args: Args) => {
+      deliver = () => args.onHits.onmessage([HIT]);
+      return 1;
+    });
+    let settled = false;
+    const pending = searchNotes('milk').then((hits) => {
+      settled = true;
+      return [...hits];
+    });
+    // Lets the response through, and everything it would resolve.
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(settled).toBe(false);
+    deliver();
+    expect(await pending).toHaveLength(1);
+  });
+
+  it('throws when a batch is not an array', async () => {
+    invoke.mockImplementation(async (_command: string, args: Args) => {
+      args.onHits.onmessage({});
+      return 1;
+    });
     await expect(searchNotes('x')).rejects.toThrow(
-      /search response must be an array/
+      /search hits must be an array/
     );
   });
 
   it('throws when a match-range list is not an array', async () => {
-    invoke.mockResolvedValue([{ ...HIT, title_matches: 'nope' }]);
+    answer([{ ...HIT, title_matches: 'nope' }]);
     await expect(searchNotes('x')).rejects.toThrow(
       /title_matches must be an array/
     );
   });
 
   it('throws when a match range is missing an endpoint', async () => {
-    invoke.mockResolvedValue([{ ...HIT, snippet_matches: [{ start: 1 }] }]);
+    answer([{ ...HIT, snippet_matches: [{ start: 1 }] }]);
     await expect(searchNotes('x')).rejects.toThrow(/match range.end/);
   });
 });

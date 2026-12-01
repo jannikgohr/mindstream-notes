@@ -1,27 +1,53 @@
 //! Native commands for the shared search implementation.
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use crate::db::Db;
-use crate::error::{AppResult, CommandResult};
-use mindstream_storage_core::search::{load_candidates, rank_candidates};
+use crate::error::{AppResult, CommandError, CommandResult};
 pub use mindstream_storage_core::search::{MatchRange, SearchHit};
 use rusqlite::Connection;
+use tauri::ipc::Channel;
+use tauri::Manager;
 
 pub fn search(conn: &Connection, query: &str) -> AppResult<Vec<SearchHit>> {
     mindstream_storage_core::search::search(conn, query).map_err(Into::into)
 }
 
+/// The last search started. One window searches per process, and each
+/// keystroke starts a search, so a newer one stops the one before it rather
+/// than queueing behind it for the connection.
+static LATEST_SEARCH: AtomicU64 = AtomicU64::new(0);
+
 // ---------- Tauri command ----------
 
+/// Sends the hits to `on_hits` best first, a batch at a time, and returns
+/// how many it sent: the batches can arrive after the command's response.
 #[tauri::command]
-pub fn search_notes(db: tauri::State<'_, Db>, query: String) -> CommandResult<Vec<SearchHit>> {
-    let terms: Vec<Vec<char>> = query
-        .split_whitespace()
-        .map(|term| term.to_lowercase().chars().collect())
-        .collect();
-    if terms.is_empty() {
-        return Ok(Vec::new());
-    }
-    let candidates = db.with_conn(|c| load_candidates(c, &query).map_err(Into::into))?;
-    Ok(rank_candidates(candidates, &terms))
+pub async fn search_notes<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    query: String,
+    on_hits: Channel<Vec<SearchHit>>,
+) -> CommandResult<usize> {
+    let this_search = LATEST_SEARCH.fetch_add(1, Ordering::SeqCst) + 1;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut sent = 0;
+        app.state::<Db>().with_conn(|c| {
+            mindstream_storage_core::search::search_in_batches(
+                c,
+                &query,
+                &|| LATEST_SEARCH.load(Ordering::SeqCst) != this_search,
+                &mut |batch| {
+                    let count = batch.len();
+                    if on_hits.send(batch).is_ok() {
+                        sent += count;
+                    }
+                },
+            )
+            .map_err(Into::into)
+        })?;
+        Ok(sent)
+    })
+    .await
+    .map_err(|e| CommandError::task(format!("Search task: {e}")))?
 }
 
 #[cfg(test)]
@@ -305,7 +331,7 @@ mod tests {
         let id = seed_note(&db, "pineapple", "quote\"mark");
         seed_note(&db, "unrelated", &"large irrelevant content ".repeat(1000));
         db.with_conn(|c| {
-            assert_eq!(load_candidates(c, "apple")?.len(), 1);
+            assert_eq!(search(c, "apple")?.len(), 1);
             assert_eq!(search(c, "pi")?.len(), 1);
             assert_eq!(search(c, "quote\"mark")?.len(), 1);
             c.execute(

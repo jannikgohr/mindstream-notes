@@ -16,12 +16,14 @@ export enum TauriEventName {
   EnvironmentQuitFailed = 'environment-quit-failed',
   FullscreenNote = 'fullscreen-note',
   ImportProgress = 'import-progress',
+  IndexStale = 'index-stale',
   InvitationsChanged = 'invitations-changed',
   InviteLinkOpened = 'invite-link-opened',
   NativeMenuCommand = 'native-menu-command',
   NoteSummaryChanged = 'note-summary-changed',
   NoteWindowRequested = 'note-window-requested',
   OnboardingChanged = 'onboarding-changed',
+  PluginJobsChanged = 'plugin-jobs-changed',
   PluginsChanged = 'plugins-changed',
   SessionEnded = 'session-ended',
   ShowApp = 'show-app',
@@ -96,6 +98,14 @@ export type TauriEvents = {
    * can't flood this channel. Mirrors `app_events::AppEvent::ImportProgress`.
    */
   'import-progress': { phase: string; done: number; total: number };
+  /**
+   * Recognized text was written to these notes, or removed from all of them
+   * (empty), so their cached search text must be rebuilt. Mirrors
+   * `app_events::AppEvent::IndexStale`.
+   */
+  'index-stale': string[];
+  /** A plugin's background jobs changed. Carries its id. */
+  'plugin-jobs-changed': string;
   /**
    * Fired from Rust when the server says an invitation to or from this
    * account appeared or went away. The notification center lists the

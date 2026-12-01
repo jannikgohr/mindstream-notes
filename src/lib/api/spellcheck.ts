@@ -24,6 +24,12 @@ import {
 } from './core';
 import type { PluginCheckerProtocol } from '$lib/plugins/types';
 
+/** The plugin's secret setting holding the key, which only the backend reads. */
+export interface KeySetting {
+  pluginId: string;
+  setting: string;
+}
+
 export interface InstalledDictionary {
   id: string;
   bytes: number;
@@ -165,7 +171,7 @@ export interface CheckerMatch {
  */
 export function textCheckerCheck(args: {
   endpoint: string;
-  apiKey?: string;
+  apiKey?: KeySetting;
   username?: string;
   language: string;
   text: string;
@@ -221,7 +227,7 @@ export interface TestConnectionResult {
  */
 export function textCheckerTestConnection(args: {
   endpoint: string;
-  apiKey?: string;
+  apiKey?: KeySetting;
   username?: string;
   /** BCP-47 tags the user writes in, so the server can be checked for them. */
   wantedLanguages?: string[];

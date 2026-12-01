@@ -16,6 +16,12 @@
  */
 
 import { pluginEventsForget } from '$lib/api/plugin-events';
+import {
+  inkRecognizerDisabled,
+  inkRecognizerEnabled,
+  pluginJobsForget
+} from '$lib/api/plugin-jobs';
+import { abortPluginJobs } from './jobs';
 import { isTauri } from '$lib/api/core';
 import {
   pluginsApprove,
@@ -174,12 +180,35 @@ export async function setPluginEnabledAdmin(
   setPluginEnabled(id, enabled);
   if (!isTauri()) {
     saveBrowserPluginEnabled(id, enabled);
-    // As the backend does: a disabled plugin starts over when enabled again.
-    // A tab without the vault cannot, which only means a repeat later.
-    if (!enabled && pluginById(id)?.manifest.contributes.noteEvents?.length)
-      await pluginEventsForget(id).catch((err) =>
-        console.debug('[plugins] could not forget note events', err)
-      );
+    // As the backend does: a disabled plugin starts over when enabled again,
+    // its request in flight stops and its jobs go. A tab without the vault
+    // cannot, which only means a repeat later.
+    const quiet = (what: string) => (err: unknown) =>
+      console.debug(`[plugins] could not ${what}`, err);
+    const recognizer = pluginById(id)?.granted.includes(
+      'ink.writeRecognizedText'
+    );
+    if (!enabled) {
+      abortPluginJobs(id);
+      if (pluginById(id)?.manifest.contributes.noteEvents?.length)
+        await pluginEventsForget(id).catch(quiet('forget note events'));
+      await pluginJobsForget(id).catch(quiet('forget jobs'));
+      if (recognizer) {
+        const others = allPlugins()
+          .filter(
+            (p) =>
+              p.manifest.id !== id &&
+              p.enabled &&
+              p.granted.includes('ink.writeRecognizedText')
+          )
+          .map((p) => p.manifest.id);
+        await inkRecognizerDisabled(id, others).catch(
+          quiet('hand on the recognizer')
+        );
+      }
+    } else if (recognizer) {
+      await inkRecognizerEnabled(id).catch(quiet('activate the recognizer'));
+    }
     return;
   }
   try {

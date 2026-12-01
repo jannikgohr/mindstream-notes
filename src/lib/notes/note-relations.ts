@@ -3,6 +3,7 @@ import {
   loadNote,
   type Note,
   type NoteLinks,
+  type NoteLinksAround,
   type NoteSummary
 } from '$lib/api';
 import { parseNoteHref } from '$lib/editor/plugins/wikilink-href';
@@ -13,7 +14,7 @@ export interface NoteRelations {
 }
 
 type NoteLoader = (id: string) => Promise<Pick<Note, 'body'>>;
-type LinkLister = () => Promise<NoteLinks[]>;
+type LinkLister = (around?: NoteLinksAround) => Promise<NoteLinks[]>;
 
 // Past this many notes to read, one read of every note's links is cheaper
 // than loading each body.
@@ -97,22 +98,87 @@ export async function loadNoteLinks(
   );
 }
 
-/** Build outgoing links and backlinks for one note from the current vault. */
+/** Outgoing links and backlinks of one note, among live notes. */
 export async function loadNoteRelations(
   noteId: string,
   summaries: NoteSummary[],
-  loader: NoteLoader = loadNote
+  lister: LinkLister = listNoteLinks
 ): Promise<NoteRelations> {
-  const links = await loadNoteLinks(summaries, loader);
+  const live = new Set(
+    summaries.filter((note) => !note.trashed).map((note) => note.id)
+  );
+  const links = await lister({ of: [noteId], linkingTo: [noteId] });
   return {
-    outgoing: links.get(noteId) ?? [],
-    backlinks: [...links]
+    outgoing: (links.find((note) => note.id === noteId)?.targets ?? []).filter(
+      (id) => live.has(id)
+    ),
+    backlinks: links
       .filter(
-        ([sourceId, targetIds]) =>
-          sourceId !== noteId && targetIds.includes(noteId)
+        (note) =>
+          note.id !== noteId &&
+          live.has(note.id) &&
+          note.targets.includes(noteId)
       )
-      .map(([sourceId]) => sourceId)
+      .map((note) => note.id)
   };
+}
+
+/**
+ * The links a graph needs to draw what lies within `depth` links of
+ * `focus`, read for those notes alone instead of the whole vault: each
+ * step reads the links of the notes it reached and of the notes linking to
+ * them. `nodes` are the graph's nodes and `links` its other links, a note's
+ * to its tags say, which a step can follow too.
+ */
+export async function loadLinksAround(
+  focus: string,
+  depth: number,
+  nodes: string[],
+  links: [string, string][],
+  summaries: NoteSummary[],
+  lister: LinkLister = listNoteLinks
+): Promise<Map<string, string[]>> {
+  const given = new Set(nodes);
+  const notes = new Set(
+    summaries.filter((note) => !note.trashed).map((note) => note.id)
+  );
+  const other = new Map<string, string[]>();
+  for (const [a, b] of links) {
+    (other.get(a) ?? other.set(a, []).get(a)!).push(b);
+    (other.get(b) ?? other.set(b, []).get(b)!).push(a);
+  }
+  const outgoing = new Map<string, string[]>();
+  const read = async (of: string[], linkingTo: string[]) => {
+    if (!of.length && !linkingTo.length) return;
+    for (const { id, targets } of await lister({ of, linkingTo }))
+      outgoing.set(id, targets);
+  };
+  const unread = (ids: Iterable<string>) =>
+    [...ids].filter((id) => notes.has(id) && !outgoing.has(id));
+
+  const shown = new Set([focus]);
+  let frontier = [focus];
+  for (let step = 0; step < depth && frontier.length; step++) {
+    const asked = frontier.filter((id) => notes.has(id));
+    await read(unread(asked), asked);
+    const next: string[] = [];
+    const reach = (id: string) => {
+      if (!given.has(id) || shown.has(id)) return;
+      shown.add(id);
+      next.push(id);
+    };
+    for (const id of frontier) {
+      for (const target of outgoing.get(id) ?? []) reach(target);
+      for (const linked of other.get(id) ?? []) reach(linked);
+    }
+    const reached = new Set(frontier);
+    for (const [source, targets] of outgoing)
+      if (targets.some((target) => reached.has(target))) reach(source);
+    frontier = next;
+  }
+  // The links between the notes reached last.
+  await read(unread(shown), []);
+  return outgoing;
 }
 
 export function clearNoteRelationsCache(): void {

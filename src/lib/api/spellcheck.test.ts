@@ -193,7 +193,7 @@ describe('spellcheck API — desktop path', () => {
 
     await textCheckerCheck({
       endpoint: 'https://lt.example.test',
-      apiKey: 'k',
+      apiKey: { pluginId: 'p', setting: 'api-key' },
       username: 'u',
       language: 'auto',
       text: 'text',
@@ -205,7 +205,7 @@ describe('spellcheck API — desktop path', () => {
     expect(invoke).toHaveBeenCalledWith(
       'text_checker_check',
       expect.objectContaining({
-        apiKey: 'k',
+        apiKey: { pluginId: 'p', setting: 'api-key' },
         username: 'u',
         preferredVariants: ['de-DE']
       })
@@ -314,7 +314,7 @@ describe('spellcheck API — desktop path', () => {
 
     await textCheckerTestConnection({
       endpoint: 'https://lt.example.test',
-      apiKey: 'k',
+      apiKey: { pluginId: 'p', setting: 'api-key' },
       username: 'u',
       protocol: PROTOCOL
     });
@@ -323,7 +323,7 @@ describe('spellcheck API — desktop path', () => {
       'text_checker_test_connection',
       expect.objectContaining({
         wantedLanguages: [],
-        apiKey: 'k',
+        apiKey: { pluginId: 'p', setting: 'api-key' },
         username: 'u'
       })
     );

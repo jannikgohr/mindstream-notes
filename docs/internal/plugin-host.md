@@ -87,10 +87,9 @@ fields (`activeNoteId`, `locale`) come from the frontend.
 **Reserved namespaces.** The ABI reserves future `mindstream:ai` and
 `mindstream:ocr` capability namespaces for models the host itself would run.
 They are design boundaries only. Handwriting recognition, which is planned,
-will not use them: it is to be a plugin that sends rendered pages to a model
-server the user picks, through the note events, jobs and ink APIs in the
+does not use them: it is a plugin that sends rendered pages to a model server
+the user picks, through the note events, jobs and ink APIs in the
 [host API design](plugin-host-api-design.md#note-events-jobs-and-ink-pages).
-None of those exist yet.
 
 **Why the host makes text-checker requests.** Besides keeping note text away
 from plugin code, it is the only way the request works at all. A self-hosted
@@ -140,12 +139,18 @@ itself in the app through its manifest's `descriptionKey` and `documentation`.
 - **Graph** (`com.mindstream.graph`) is a compiled Rust component with a
   sidebar view and a tab view. It names the notes and tags to draw, their
   colour groups and the note-to-tag links; the host adds the links between
-  notes from one read of every body (`list_note_links`), lays the graph out in
-  a worker and draws it.
+  notes (`list_note_links`), lays the graph out in a worker and draws it. The
+  vault's graph reads every body once; a graph around a note reads only the
+  notes within its depth, found through the search index.
 - **Journal** (`com.mindstream.journal`) is a compiled Rust component. It
   turns days into daily-note titles and buckets notes by local day; the host
   finds or creates the note (`openOrCreateNote`) and renders its template
   through Templates.
+- **Handwriting recognition** (`com.mindstream.handwriting`) is a compiled
+  Rust component, off by default. Its note event queues one job per ink page
+  whose text is missing or outdated; the job renders the page, builds an
+  OpenAI chat completions request and stores the reply. The host owns
+  rendering, the request, the API key and the stored text.
 - **LanguageTool** (`com.mindstream.languagetool`) is manifest-only.
 
 Rebuild the committed components with `pnpm plugins:build`, using the pinned

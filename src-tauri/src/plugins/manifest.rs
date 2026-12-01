@@ -139,6 +139,18 @@ pub enum PluginPermission {
     /// only; reading the note is a separate grant.
     #[serde(rename = "notes.watch")]
     NotesWatch,
+    /// Read the pages of the ink note a note event or job is about, and
+    /// render one as an image.
+    #[serde(rename = "ink.read")]
+    InkRead,
+    /// Store recognized text for ink pages. Only the active recognizer's
+    /// text is stored.
+    #[serde(rename = "ink.writeRecognizedText")]
+    InkWriteRecognizedText,
+    /// Send job requests to the origin of a URL the user typed into one of
+    /// the plugin's settings (`network.destinations`).
+    #[serde(rename = "network.settingOrigin")]
+    NetworkSettingOrigin,
 }
 
 impl PluginPermission {
@@ -154,6 +166,9 @@ impl PluginPermission {
             Self::NativeToolsRunDeclared => "nativeTools.runDeclared",
             Self::NativeServicesRun => "nativeServices.run",
             Self::NotesWatch => "notes.watch",
+            Self::InkRead => "ink.read",
+            Self::InkWriteRecognizedText => "ink.writeRecognizedText",
+            Self::NetworkSettingOrigin => "network.settingOrigin",
         }
     }
 }
@@ -213,6 +228,22 @@ pub struct NoteEventDecl {
     pub note_kinds: Option<Vec<String>>,
     #[ts(optional)]
     pub settle_ms: Option<u32>,
+}
+
+/// Where job requests may go: the origin of a device setting the user types.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "../../src/lib/plugins/generated/")]
+pub struct NetworkDecl {
+    pub destinations: Vec<DestinationDecl>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "../../src/lib/plugins/generated/")]
+pub struct DestinationDecl {
+    /// A `text` setting with `scope: "D"` and no default.
+    pub setting: String,
 }
 
 /// A PATH-resolved binary the plugin may run one shot at a time.
@@ -370,6 +401,21 @@ pub struct Manifest {
     /// The contributions the backend acts on.
     #[serde(default)]
     pub contributes: BackendContributions,
+    #[serde(default)]
+    pub network: Option<NetworkDecl>,
+    /// The ids and types of the plugin's settings, for the checks that need
+    /// them. The frontend validates the rest.
+    #[serde(skip)]
+    pub setting_decls: Vec<SettingDecl>,
+}
+
+/// What the backend needs to know about one setting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingDecl {
+    pub id: String,
+    pub kind: String,
+    pub device: bool,
+    pub has_default: bool,
 }
 
 fn default_true() -> bool {
@@ -396,6 +442,10 @@ pub enum ManifestError {
     UnexpectedEntry,
     #[error("contributes.noteEvents[{index}]: {reason}")]
     BadNoteEvent { index: usize, reason: &'static str },
+    #[error("network.destinations[{index}]: {reason}")]
+    BadDestination { index: usize, reason: &'static str },
+    #[error("setting '{0}': a secret needs scope \"D\"")]
+    DeviceOnlySecret(String),
 }
 
 /// A plugin id: dotted, lowercase, at least two segments.
@@ -456,7 +506,22 @@ impl Manifest {
     /// contributes something it did not ask permission for. What is here is
     /// what the backend would otherwise have had to assume.
     pub fn parse(bytes: &[u8]) -> Result<Self, ManifestError> {
-        let manifest: Manifest = serde_json::from_slice(bytes)?;
+        let mut manifest: Manifest = serde_json::from_slice(bytes)?;
+        let raw: serde_json::Value = serde_json::from_slice(bytes)?;
+        manifest.setting_decls = raw["contributes"]["settings"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|section| section["settings"].as_array().into_iter().flatten())
+            .filter_map(|setting| {
+                Some(SettingDecl {
+                    id: setting["id"].as_str()?.to_string(),
+                    kind: setting["type"].as_str().unwrap_or_default().to_string(),
+                    device: setting["scope"] == "D",
+                    has_default: setting.get("default").is_some(),
+                })
+            })
+            .collect();
         if manifest.manifest_version > CURRENT_MANIFEST_VERSION {
             return Err(ManifestError::TooNew {
                 found: manifest.manifest_version,
@@ -512,7 +577,55 @@ impl Manifest {
                 return Err(ManifestError::BadNoteEvent { index, reason });
             }
         }
+        if let Some(setting) = manifest
+            .setting_decls
+            .iter()
+            .find(|s| s.kind == "secret" && !s.device)
+        {
+            return Err(ManifestError::DeviceOnlySecret(setting.id.clone()));
+        }
+        let destinations = manifest
+            .network
+            .as_ref()
+            .map_or(&[][..], |n| &n.destinations);
+        for (index, destination) in destinations.iter().enumerate() {
+            let setting = manifest
+                .setting_decls
+                .iter()
+                .find(|s| s.id == destination.setting);
+            let reason = if !manifest.declares(PluginPermission::NetworkSettingOrigin) {
+                Some("needs the network.settingOrigin permission")
+            } else {
+                match setting {
+                    None => Some("names no setting"),
+                    Some(s) if s.kind != "text" => Some("the setting must be a text setting"),
+                    Some(s) if !s.device => Some("the setting needs scope \"D\""),
+                    Some(s) if s.has_default => Some("the setting must have no default"),
+                    _ => None,
+                }
+            };
+            if let Some(reason) = reason {
+                return Err(ManifestError::BadDestination { index, reason });
+            }
+        }
         Ok(manifest)
+    }
+
+    /// The setting whose origin job requests go to, if any.
+    pub fn destination_setting(&self) -> Option<&str> {
+        self.network
+            .as_ref()?
+            .destinations
+            .first()
+            .map(|d| d.setting.as_str())
+    }
+
+    /// Ids of the plugin's `secret` settings.
+    pub fn secret_settings(&self) -> impl Iterator<Item = &str> {
+        self.setting_decls
+            .iter()
+            .filter(|s| s.kind == "secret")
+            .map(|s| s.id.as_str())
     }
 
     /// Whether this manifest was granted `permission`.
@@ -635,6 +748,70 @@ mod tests {
             )),
             Err(ManifestError::Parse(_))
         ));
+    }
+
+    #[test]
+    fn destinations_name_a_device_text_setting_without_default_and_secrets_stay_on_device() {
+        let with = |setting: serde_json::Value, permissions: serde_json::Value| {
+            let mut v = base();
+            v["runtime"] = "wasm".into();
+            v["entry"] = "plugin.wasm".into();
+            v["permissions"] = permissions;
+            v["network"] = serde_json::json!({ "destinations": [{ "setting": "endpoint" }] });
+            v["contributes"] = serde_json::json!({ "settings": [{
+                "sectionId": "s", "titleKey": "t", "settings": [setting,
+                    { "id": "key", "labelKey": "k", "scope": "D", "type": "secret" }]
+            }] });
+            v
+        };
+        let granted = serde_json::json!(["network.settingOrigin"]);
+        let ok = with(
+            serde_json::json!({ "id": "endpoint", "labelKey": "e", "scope": "D", "type": "text" }),
+            granted.clone(),
+        );
+        let m = parse(ok.clone()).unwrap();
+        assert_eq!(m.destination_setting(), Some("endpoint"));
+        assert_eq!(m.secret_settings().collect::<Vec<_>>(), vec!["key"]);
+
+        let mut ungranted = ok.clone();
+        ungranted["permissions"] = serde_json::json!([]);
+        let mut vault_secret = ok.clone();
+        vault_secret["contributes"]["settings"][0]["settings"][1]["scope"] = "V".into();
+        for (manifest, why) in [
+            (ungranted, "network.settingOrigin"),
+            (
+                with(
+                    serde_json::json!({ "id": "endpoint", "labelKey": "e", "scope": "V", "type": "text" }),
+                    granted.clone(),
+                ),
+                "scope",
+            ),
+            (
+                with(
+                    serde_json::json!({ "id": "endpoint", "labelKey": "e", "scope": "D", "type": "text", "default": "http://x" }),
+                    granted.clone(),
+                ),
+                "no default",
+            ),
+            (
+                with(
+                    serde_json::json!({ "id": "endpoint", "labelKey": "e", "scope": "D", "type": "toggle" }),
+                    granted.clone(),
+                ),
+                "text setting",
+            ),
+            (
+                with(
+                    serde_json::json!({ "id": "other", "labelKey": "e", "scope": "D", "type": "text" }),
+                    granted.clone(),
+                ),
+                "names no setting",
+            ),
+            (vault_secret, "secret"),
+        ] {
+            let error = parse(manifest).unwrap_err().to_string();
+            assert!(error.contains(why), "{why}: {error}");
+        }
     }
 
     #[test]

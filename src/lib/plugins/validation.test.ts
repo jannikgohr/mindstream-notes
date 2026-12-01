@@ -2052,21 +2052,37 @@ describe('validateManifest — text checker failures', () => {
     }
   });
 
+  function withKeySetting(type: string): Record<string, unknown> {
+    const m = checkerManifest({
+      ...goodChecker(),
+      apiKeySetting: 'api-key',
+      usernameSetting: 'username',
+      spellingSetting: 'spelling',
+      defaultKind: 'grammar',
+      labelKey: 'checker.label',
+      categoryKinds: { TYPOS: 'spelling' },
+      disabledCategories: ['WHITESPACE'],
+      spellingCategories: ['TYPOS']
+    });
+    (m.contributes as Record<string, unknown>).settings = [
+      {
+        sectionId: 'server',
+        titleKey: 'server',
+        settings: [{ id: 'api-key', labelKey: 'key', type, scope: 'D' }]
+      }
+    ];
+    return m;
+  }
+
   it('accepts optional setting ids that are well-formed', () => {
-    const result = validateManifest(
-      checkerManifest({
-        ...goodChecker(),
-        apiKeySetting: 'api-key',
-        usernameSetting: 'username',
-        spellingSetting: 'spelling',
-        defaultKind: 'grammar',
-        labelKey: 'checker.label',
-        categoryKinds: { TYPOS: 'spelling' },
-        disabledCategories: ['WHITESPACE'],
-        spellingCategories: ['TYPOS']
-      })
-    );
+    const result = validateManifest(withKeySetting('secret'));
     expect(result.contributes.textCheckers).toHaveLength(1);
+  });
+
+  it('needs the key setting to be a secret', () => {
+    expect(() => validateManifest(withKeySetting('text'))).toThrow(
+      /apiKeySetting must name a secret setting/
+    );
   });
 
   it('rejects non-array category lists', () => {
@@ -3049,5 +3065,55 @@ describe('validateManifest — note events', () => {
     expect(() => validateManifest(declarative)).toThrow(
       /require a scripted runtime/
     );
+  });
+});
+
+// Mirrors `destinations_name_a_device_text_setting_without_default_and_secrets_stay_on_device`
+// in manifest.rs.
+describe('validateManifest — network destinations and secrets', () => {
+  const withNetwork = (
+    endpoint: Record<string, unknown>,
+    permissions = ['network.settingOrigin'],
+    secretScope = 'D'
+  ) => ({
+    ...scripted(
+      {
+        settings: [
+          {
+            sectionId: 's',
+            titleKey: 'k.label',
+            settings: [
+              { id: 'endpoint', labelKey: 'k.label', ...endpoint },
+              {
+                id: 'key',
+                labelKey: 'k.label',
+                scope: secretScope,
+                type: 'secret'
+              }
+            ]
+          }
+        ]
+      },
+      permissions
+    ),
+    network: { destinations: [{ setting: 'endpoint' }] }
+  });
+  const text = { scope: 'D', type: 'text' };
+
+  it('accepts a device text setting without default', () => {
+    expect(validateManifest(withNetwork(text)).network).toEqual({
+      destinations: [{ setting: 'endpoint' }]
+    });
+  });
+
+  it('refuses what the backend refuses', () => {
+    for (const [manifest, message] of [
+      [withNetwork(text, []), /network.settingOrigin/],
+      [withNetwork({ ...text, scope: 'V' }), /scope "D"/],
+      [withNetwork({ ...text, default: 'http://x' }), /without a default/],
+      [withNetwork({ ...text, type: 'toggle' }), /text setting/],
+      [withNetwork(text, ['network.settingOrigin'], 'V'), /secret/]
+    ] as const)
+      expect(() => validateManifest(manifest)).toThrow(message);
   });
 });

@@ -539,6 +539,73 @@ export function createMockHost(options = {}) {
     }
   };
 
+  // `jobs` and `ink` collect what a call asks for, as the app's hosts do:
+  // the app stores queued jobs and text only after the export returns.
+  const effects = { jobs: [], texts: [] };
+  const ink = options.ink;
+  const inkNote = (note) => {
+    need('ink.read');
+    if (!ink || ink.noteId !== note)
+      refuse('invalid', 'ink calls reach only the note this call is about');
+    return ink;
+  };
+  imports['mindstream:plugin/jobs@0.1.0'] = {
+    queue(job) {
+      if (job.payload.length > 16 * 1024)
+        refuse('invalid', 'jobs.queue: the payload is more than 16384 bytes');
+      effects.jobs.push({
+        dedupeKey: job.dedupeKey,
+        payload: JSON.parse(job.payload),
+        prepare: job.prepare,
+        continuation: job.continuation,
+        note: job.note ?? undefined,
+        page: job.page ?? undefined
+      });
+    }
+  };
+  imports['mindstream:plugin/ink@0.1.0'] = {
+    pages(note) {
+      const subject = inkNote(note);
+      return {
+        editable: subject.editable ?? true,
+        pages: subject.pages.map((p) => ({
+          id: p.id,
+          signature: p.signature,
+          hasStrokes: p.hasStrokes ?? true,
+          recognized: p.recognized ?? undefined
+        }))
+      };
+    },
+    renderPage(note, page) {
+      const subject = inkNote(note);
+      if (subject.pageId !== page)
+        refuse(
+          'invalid',
+          "ink.render-page: only the job's own page can be rendered"
+        );
+      const p = subject.pages.find((candidate) => candidate.id === page);
+      if (!p || p.hasStrokes === false) return undefined;
+      return { png: subject.png ?? new Uint8Array(), signature: p.signature };
+    },
+    setRecognizedText(note, page, signature, text) {
+      const fail = (tag, val) => {
+        throw Object.assign(new Error(tag), {
+          payload: val === undefined ? { tag } : { tag, val }
+        });
+      };
+      if (!granted.has('ink.writeRecognizedText'))
+        fail('denied', 'ink.writeRecognizedText');
+      if (!ink || ink.noteId !== note)
+        fail('invalid', 'ink calls reach only the note this call is about');
+      if (!ink.activeRecognizer) fail('not-active-recognizer');
+      if (ink.editable === false) fail('read-only');
+      const p = ink.pages.find((candidate) => candidate.id === page);
+      if (!p || p.hasStrokes === false || p.signature !== signature)
+        fail('stale');
+      effects.texts.push({ note, page, signature, text });
+    },
+    isActiveRecognizer: () => ink?.activeRecognizer ?? false
+  };
   imports['mindstream:plugin/batch@0.1.0'] = createBatchHost(imports);
 
   // Transpiled bindings look interfaces up without their version; the
@@ -546,5 +613,5 @@ export function createMockHost(options = {}) {
   for (const name of Object.keys(imports)) {
     imports[name.replace(/@[^@]+$/, '')] = imports[name];
   }
-  return { imports, logs, storage: files };
+  return { imports, logs, storage: files, effects };
 }

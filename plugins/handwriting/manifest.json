@@ -1,0 +1,87 @@
+{
+  "manifestVersion": 2,
+  "id": "com.mindstream.handwriting",
+  "name": "Handwriting recognition (OpenAI-compatible)",
+  "version": "1.0.0",
+  "author": "Mindstream",
+  "enabledByDefault": false,
+  "runtime": "wasm",
+  "entry": "plugin.wasm",
+  "descriptionKey": "plugin.description",
+  "icon": "icons/pen-line.svg",
+  "permissions": [
+    "notes.watch",
+    "ink.read",
+    "ink.writeRecognizedText",
+    "network.settingOrigin"
+  ],
+  "network": {
+    "destinations": [{ "setting": "endpoint" }]
+  },
+  "contributes": {
+    "documentation": [
+      {
+        "file": "docs/getting-started.md"
+      }
+    ],
+    "noteEvents": [
+      {
+        "on": "note.changed",
+        "export": "noteChanged",
+        "noteKinds": ["ink"],
+        "settleMs": 5000
+      }
+    ],
+    "settings": [
+      {
+        "sectionId": "server",
+        "titleKey": "settings.server.title",
+        "settings": [
+          {
+            "id": "endpoint",
+            "labelKey": "settings.endpoint.label",
+            "descriptionKey": "settings.endpoint.description",
+            "scope": "D",
+            "type": "text"
+          },
+          {
+            "id": "model",
+            "labelKey": "settings.model.label",
+            "descriptionKey": "settings.model.description",
+            "scope": "D",
+            "type": "text"
+          },
+          {
+            "id": "api-key",
+            "labelKey": "settings.apiKey.label",
+            "descriptionKey": "settings.apiKey.description",
+            "scope": "D",
+            "type": "secret"
+          }
+        ]
+      }
+    ],
+    "i18n": {
+      "en": {
+        "plugin.description": "Reads handwritten ink pages with a vision model on a server you choose, so search finds them.",
+        "settings.server.title": "Model server",
+        "settings.endpoint.label": "Server URL",
+        "settings.endpoint.description": "The base URL of an OpenAI-compatible API, ending before /chat/completions, such as http://localhost:11434/v1 for Ollama. Pages are sent only here.",
+        "settings.model.label": "Model",
+        "settings.model.description": "A model that reads images, such as qwen2.5vl or gpt-4o-mini.",
+        "settings.apiKey.label": "API key",
+        "settings.apiKey.description": "Sent as a bearer token. Leave it empty for a local server without one. It stays on this device and is not included in backups."
+      },
+      "de": {
+        "plugin.description": "Liest handschriftliche Seiten mit einem Bildmodell auf einem Server deiner Wahl, damit die Suche sie findet.",
+        "settings.server.title": "Modellserver",
+        "settings.endpoint.label": "Server-URL",
+        "settings.endpoint.description": "Die Basis-URL einer OpenAI-kompatiblen API, ohne /chat/completions, etwa http://localhost:11434/v1 für Ollama. Seiten werden nur hierhin gesendet.",
+        "settings.model.label": "Modell",
+        "settings.model.description": "Ein Modell, das Bilder liest, etwa qwen2.5vl oder gpt-4o-mini.",
+        "settings.apiKey.label": "API-Schlüssel",
+        "settings.apiKey.description": "Wird als Bearer-Token gesendet. Leer lassen für einen lokalen Server ohne Schlüssel. Er bleibt auf diesem Gerät und ist nicht Teil von Backups."
+      }
+    }
+  }
+}

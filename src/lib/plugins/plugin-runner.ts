@@ -9,7 +9,7 @@
  * loaded, so a slow first download does not count against the plugin.
  */
 
-import type { HostCall } from './browser-host';
+import type { HostCall, HostEffects } from './browser-host';
 import {
   bundledTimeoutMs,
   type PluginRequest,
@@ -17,7 +17,7 @@ import {
 } from './browser-runtime';
 
 interface Pending {
-  resolve(output: string): void;
+  resolve(result: { output: string; effects: HostEffects }): void;
   reject(error: Error): void;
   start(): void;
   timer?: ReturnType<typeof setTimeout>;
@@ -46,7 +46,8 @@ function spawn(pluginId: string): Running {
     if ('started' in data) return entry.start();
     running.pending.delete(data.id);
     clearTimeout(entry.timer);
-    if ('output' in data) entry.resolve(data.output);
+    if ('output' in data)
+      entry.resolve({ output: data.output, effects: data.effects });
     else entry.reject(new Error(data.error));
   };
   // A Worker that fails to load must not leave its callers waiting forever.
@@ -74,6 +75,15 @@ export async function runBundledPlugin(
   input: unknown,
   call: HostCall
 ): Promise<unknown> {
+  return (await runBundledPluginWithEffects(exportName, input, call)).output;
+}
+
+/** {@link runBundledPlugin}, also returning what the call asked the host to do. */
+export async function runBundledPluginWithEffects(
+  exportName: string,
+  input: unknown,
+  call: HostCall
+): Promise<{ output: unknown; effects: HostEffects }> {
   const { worker, pending } = spawn(call.pluginId);
   const id = nextId++;
   const request: PluginRequest = {
@@ -82,22 +92,24 @@ export async function runBundledPlugin(
     input: JSON.stringify(input),
     call
   };
-  const output = await new Promise<string>((resolve, reject) => {
-    const entry: Pending = {
-      resolve,
-      reject,
-      start() {
-        entry.timer = setTimeout(() => {
-          pending.delete(id);
-          reject(new Error('script exceeded its time budget'));
-          kill(call.pluginId, 'plugin call was cancelled');
-        }, bundledTimeoutMs(call.pluginId));
-      }
-    };
-    pending.set(id, entry);
-    worker.postMessage(request);
-  });
-  return JSON.parse(output);
+  const result = await new Promise<{ output: string; effects: HostEffects }>(
+    (resolve, reject) => {
+      const entry: Pending = {
+        resolve,
+        reject,
+        start() {
+          entry.timer = setTimeout(() => {
+            pending.delete(id);
+            reject(new Error('script exceeded its time budget'));
+            kill(call.pluginId, 'plugin call was cancelled');
+          }, bundledTimeoutMs(call.pluginId));
+        }
+      };
+      pending.set(id, entry);
+      worker.postMessage(request);
+    }
+  );
+  return { output: JSON.parse(result.output), effects: result.effects };
 }
 
 /** Terminate every plugin Worker. For tests. */

@@ -1,0 +1,67 @@
+package mindstream:plugin@0.1.0;
+
+/// Handwritten pages of the ink note a call is about: the note of a note
+/// event, or the note and page a job names. Other notes are refused as
+/// `invalid`. Reading needs `ink.read`; storing text needs
+/// `ink.writeRecognizedText`.
+interface ink {
+    use types.{error};
+
+    /// Text stored for a page.
+    record recognized {
+        text: string,
+        /// The stroke signature the text was read from.
+        signature: string,
+        /// The plugin that stored it.
+        plugin: string,
+    }
+
+    record page {
+        id: string,
+        /// Changes when the page's strokes move, appear or disappear.
+        signature: string,
+        has-strokes: bool,
+        recognized: option<recognized>,
+    }
+
+    record note-pages {
+        /// Visible pages in order.
+        pages: list<page>,
+        /// Whether this account may edit the note. Text for a shared note it
+        /// may not edit cannot be stored.
+        editable: bool,
+    }
+
+    pages: func(note: string) -> result<note-pages, error>;
+
+    record rendered {
+        png: list<u8>,
+        /// The signature of the strokes drawn. Store text under this one.
+        signature: string,
+    }
+
+    /// The page's strokes as PNG: cropped to their bounds with 24 px of
+    /// padding, on white, at most 1600 px per side. None when the page has
+    /// no strokes. Only the job's own page can be rendered.
+    render-page: func(note: string, page: string) -> result<option<rendered>, error>;
+
+    variant write-error {
+        /// The page's strokes no longer match the signature.
+        stale,
+        /// Another plugin is this device's active recognizer.
+        not-active-recognizer,
+        /// A shared note this account may not edit.
+        read-only,
+        denied(string),
+        invalid(string),
+    }
+
+    /// Store text for a page, replacing what it had. The host checks the
+    /// signature again when it writes, after the export returns, and drops
+    /// text that went stale meanwhile.
+    set-recognized-text: func(note: string, page: string, signature: string, text: string) -> result<_, write-error>;
+
+    /// Whether this plugin is this device's active recognizer, so `prepare`
+    /// can skip a request whose result could not be stored.
+    is-active-recognizer: func() -> bool;
+}

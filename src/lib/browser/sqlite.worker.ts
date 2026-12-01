@@ -13,6 +13,7 @@ import {
 interface WasmDatabase {
   invoke(request: unknown, recoveryToken?: string): unknown;
   receipt(noteId: string): string | undefined;
+  search(query: string, onHits: (hits: unknown) => void): void;
   backup(): BackupParts;
   import_begin(
     manifest: string,
@@ -186,6 +187,10 @@ async function handle(request: StorageRequest): Promise<unknown> {
       );
     case 'receipt':
       return database.receipt(request.args.id) ?? null;
+    case 'search':
+      return database.search(request.args.query, (hits) =>
+        worker.postMessage({ id: request.id, partial: hits })
+      );
     case 'backup':
       return packBackup(database.backup());
     case 'importBegin': {

@@ -1,8 +1,8 @@
 //! The files the user picked, as the importer reads them.
 //!
 //! The bytes stay in the browser's file handles, and each read asks for one
-//! range through a `FileReaderSync` on the worker, so a large export is never
-//! held in memory whole.
+//! range, or a group of small files, through a `FileReaderSync` on the
+//! worker, so a large export is never held in memory whole.
 
 use std::collections::BTreeSet;
 use std::io::{self, BufReader, Read};
@@ -34,6 +34,13 @@ extern "C" {
         path: &str,
         start: f64,
         length: f64,
+    ) -> Result<Vec<u8>, JsValue>;
+
+    #[wasm_bindgen(method, catch, js_name = readMany)]
+    fn read_many(
+        this: &PickedFiles,
+        paths: Vec<String>,
+        limit: Option<f64>,
     ) -> Result<Vec<u8>, JsValue>;
 }
 
@@ -96,6 +103,54 @@ impl ImportFiles for BrowserFiles {
 
     fn read_range(&self, path: &str, start: u64, length: usize) -> io::Result<Vec<u8>> {
         read_picked(&self.picked, path, start, length)
+    }
+
+    fn read_ahead(
+        &self,
+        paths: &[&str],
+        limit: Option<usize>,
+        budget: usize,
+    ) -> Vec<io::Result<Vec<u8>>> {
+        let mut group = Vec::new();
+        let mut total = 0usize;
+        for path in paths {
+            let Some(size) = self.picked.size(path) else {
+                break;
+            };
+            let length = limit.map_or(size as usize, |limit| limit.min(size as usize));
+            if !group.is_empty() && total.checked_add(length).is_none_or(|sum| sum > budget) {
+                break;
+            }
+            group.push((path.to_string(), length));
+            total += length;
+        }
+        let one = |path: &str| match limit {
+            Some(limit) => self.read_range(path, 0, limit),
+            None => self.read(path),
+        };
+        if group.len() < 2 {
+            return paths.first().map(|path| one(path)).into_iter().collect();
+        }
+        let names = group.iter().map(|(path, _)| path.clone()).collect();
+        match self
+            .picked
+            .read_many(names, limit.map(|limit| limit as f64))
+        {
+            Ok(bytes) if bytes.len() == total => {
+                let mut rest = bytes.as_slice();
+                group
+                    .iter()
+                    .map(|(_, length)| {
+                        let (file, after) = rest.split_at(*length);
+                        rest = after;
+                        Ok(file.to_vec())
+                    })
+                    .collect()
+            }
+            // A file changed or went away since it was picked: read each on
+            // its own, so only that one fails.
+            _ => group.iter().map(|(path, _)| one(path)).collect(),
+        }
     }
 
     fn stream(&self, path: &str) -> io::Result<Box<dyn Read>> {

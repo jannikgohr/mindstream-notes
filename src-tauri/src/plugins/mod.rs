@@ -34,6 +34,7 @@ use crate::error::{AppError, AppResult, CommandResult};
 
 pub mod discovery;
 pub mod events;
+pub mod jobs;
 pub mod manifest;
 pub mod packages;
 mod precompiled;
@@ -410,11 +411,33 @@ fn cancel_running(id: &str) {
     }
 }
 
+/// Disabling a plugin is removing it for everything the host runs on its
+/// behalf: running calls and the request in flight stop, and its jobs and
+/// cursors go. A recognizer hands the active choice on.
+fn stop_background(conn: &Connection, id: &str) -> AppResult<()> {
+    cancel_running(id);
+    // A disabled plugin is told about every note again once enabled.
+    mindstream_storage_core::note_events::forget(conn, id)?;
+    mindstream_storage_core::plugin_jobs::forget(conn, id)?;
+    let others: Vec<String> = list(conn)?
+        .into_iter()
+        .filter(|r| r.id != id && r.enabled && is_recognizer(r))
+        .map(|r| r.id)
+        .collect();
+    mindstream_storage_core::handwriting::recognizer_disabled(conn, id, &others)?;
+    Ok(())
+}
+
+fn is_recognizer(record: &PluginRecord) -> bool {
+    record
+        .granted_permissions
+        .iter()
+        .any(|p| p == runtime::host::PERM_INK_WRITE)
+}
+
 fn set_enabled(conn: &Connection, id: &str, enabled: bool) -> AppResult<PluginRecord> {
     if !enabled {
-        cancel_running(id);
-        // A disabled plugin is told about every note again once enabled.
-        mindstream_storage_core::note_events::forget(conn, id)?;
+        stop_background(conn, id)?;
     }
     let now = Utc::now().to_rfc3339();
     let changed = conn.execute(
@@ -424,7 +447,11 @@ fn set_enabled(conn: &Connection, id: &str, enabled: bool) -> AppResult<PluginRe
     if changed == 0 {
         return Err(AppError::NotFound(format!("plugin {id}")));
     }
-    require(conn, id)
+    let record = require(conn, id)?;
+    if enabled && is_recognizer(&record) {
+        mindstream_storage_core::handwriting::recognizer_enabled(conn, id)?;
+    }
+    Ok(record)
 }
 
 /// Accept the current on-disk manifest for a plugin (re-approval after a change
@@ -461,7 +488,11 @@ pub fn approve(
     if changed == 0 {
         return Err(AppError::NotFound(format!("plugin {id}")));
     }
-    require(conn, id)
+    let record = require(conn, id)?;
+    if is_recognizer(&record) {
+        mindstream_storage_core::handwriting::recognizer_enabled(conn, id)?;
+    }
+    Ok(record)
 }
 
 pub fn set_load_error(conn: &Connection, id: &str, error: Option<&str>) -> AppResult<()> {
@@ -478,8 +509,7 @@ pub fn set_load_error(conn: &Connection, id: &str, error: Option<&str>) -> AppRe
 /// app down *or* keep re-triggering the fault, so it stays disabled until the
 /// user re-enables it — surfaced in the plugins UI via `last_load_error`.
 pub fn disable_crashed(conn: &Connection, id: &str, reason: &str) -> AppResult<()> {
-    cancel_running(id);
-    mindstream_storage_core::note_events::forget(conn, id)?;
+    stop_background(conn, id)?;
     let now = Utc::now().to_rfc3339();
     conn.execute(
         "UPDATE plugins SET enabled = 0, last_load_error = ?2, updated_at = ?3 WHERE id = ?1",
@@ -489,8 +519,8 @@ pub fn disable_crashed(conn: &Connection, id: &str, reason: &str) -> AppResult<(
 }
 
 pub fn remove(conn: &Connection, id: &str) -> AppResult<()> {
+    stop_background(conn, id)?;
     conn.execute("DELETE FROM plugins WHERE id = ?1", params![id])?;
-    mindstream_storage_core::note_events::forget(conn, id)?;
     Ok(())
 }
 
@@ -865,6 +895,9 @@ pub struct ScriptCall {
     pub notes: Vec<runtime::host::NoteMeta>,
     pub data_root: Option<PathBuf>,
     pub cancel: runtime::cancel::CancelToken,
+    /// Snapshot behind `ink.*`, for a call about one ink note.
+    pub ink: Option<runtime::host::InkSubject>,
+    pub active_recognizer: bool,
     /// The plugin's component as read when its checksum was verified
     /// (`DiscoveredPlugin::entry_bytes`). Required for every call, including
     /// embedded plugins; a call without it is refused.
@@ -883,6 +916,15 @@ pub fn run_plugin_script(
     manifest: &manifest::Manifest,
     call: ScriptCall,
 ) -> AppResult<serde_json::Value> {
+    run_plugin_script_with_effects(files, manifest, call).map(|(value, _)| value)
+}
+
+/// [`run_plugin_script`], also returning what the call asked the host to do.
+pub fn run_plugin_script_with_effects(
+    files: &discovery::PluginFiles,
+    manifest: &manifest::Manifest,
+    call: ScriptCall,
+) -> AppResult<(serde_json::Value, runtime::host::CallEffects)> {
     if !manifest.runtime.is_scripted() {
         return Err(AppError::InvalidArg(
             "plugin runtime is not executable".into(),
@@ -912,28 +954,29 @@ pub fn run_plugin_script(
         .then(|| precompiled::find(&component))
         .flatten();
     let wasm = runtime::wasm::WasmRuntime::global()?;
-    Ok(wasm
-        .invoke_verified_timed(
-            runtime::wasm::WasmCall {
-                component: &component,
-                export: &call.export,
-                input: &call.input,
-                setup: runtime::host::CallSetup {
-                    plugin_id: manifest.id.clone(),
-                    permissions: call.granted,
-                    notes: call.notes,
-                    native_tools,
-                    data_root: call.data_root,
-                    cancel: call.cancel,
-                },
-                limits,
-                native_allowance: runtime::limits::NATIVE_ALLOWANCE,
-                cache_dir: call.cache_dir.as_deref(),
+    let (value, _, effects) = wasm.invoke_with_effects(
+        runtime::wasm::WasmCall {
+            component: &component,
+            export: &call.export,
+            input: &call.input,
+            setup: runtime::host::CallSetup {
+                plugin_id: manifest.id.clone(),
+                permissions: call.granted,
+                notes: call.notes,
+                native_tools,
+                data_root: call.data_root,
+                cancel: call.cancel,
+                ink: call.ink,
+                active_recognizer: call.active_recognizer,
             },
-            Some(&component),
-            bundled.as_ref(),
-        )?
-        .0)
+            limits,
+            native_allowance: runtime::limits::NATIVE_ALLOWANCE,
+            cache_dir: call.cache_dir.as_deref(),
+        },
+        Some(&component),
+        bundled.as_ref(),
+    )?;
+    Ok((value, effects))
 }
 
 /// The half of a script's context the **backend** owns.
@@ -1044,6 +1087,60 @@ pub(crate) async fn run_export(
     export: String,
     input: serde_json::Value,
 ) -> AppResult<serde_json::Value> {
+    let (value, effects) = run_export_about(app, id.clone(), export, input, None).await?;
+    if !jobs::apply_effects(app, &id, effects)? {
+        return Err(AppError::InvalidArg(
+            mindstream_storage_core::plugin_jobs::QUEUE_FULL.into(),
+        ));
+    }
+    Ok(value)
+}
+
+/// The ink note, and the page it may render, a call is about.
+pub(crate) type Subject = Option<(String, Option<String>)>;
+
+pub(crate) fn ink_subject(
+    conn: &Connection,
+    plugin_id: &str,
+    (note_id, page_id): (String, Option<String>),
+) -> AppResult<runtime::host::InkSubject> {
+    use mindstream_storage_core::handwriting;
+    let note = handwriting::subject(conn, plugin_id, &note_id, page_id.as_deref())?.map(|s| {
+        runtime::host::InkNote {
+            editable: s.editable,
+            pages: s
+                .pages
+                .into_iter()
+                .map(|p| runtime::host::InkPageInfo {
+                    id: p.id,
+                    signature: p.signature,
+                    has_strokes: p.has_strokes,
+                    recognized: p.recognized.map(|r| runtime::host::InkRecognized {
+                        text: r.text,
+                        signature: r.signature,
+                        plugin: r.plugin,
+                    }),
+                })
+                .collect(),
+            rendered: s.render.map(|r| (r.png, r.signature)),
+        }
+    });
+    Ok(runtime::host::InkSubject {
+        note_id,
+        page_id,
+        note,
+    })
+}
+
+/// [`run_export`] for a call about an ink note, returning the effects the
+/// caller applies once it decides the call counted.
+pub(crate) async fn run_export_about(
+    app: &AppHandle,
+    id: String,
+    export: String,
+    input: serde_json::Value,
+    subject: Subject,
+) -> AppResult<(serde_json::Value, runtime::host::CallEffects)> {
     use tauri::Manager;
     let db = app.state::<Db>();
     let job = app.state::<crate::vault_jobs::Jobs>().enter()?;
@@ -1065,6 +1162,17 @@ pub(crate) async fn run_export(
     } else {
         Vec::new()
     };
+    let ink = match subject {
+        Some(subject) if granted.iter().any(|p| p == runtime::host::PERM_INK_READ) => {
+            Some(db.with_conn(|c| ink_subject(c, &id, subject))?)
+        }
+        _ => None,
+    };
+    let active_recognizer = granted.iter().any(|p| p == runtime::host::PERM_INK_WRITE)
+        && db
+            .with_conn(|c| Ok(mindstream_storage_core::handwriting::active_recognizer(c)?))?
+            .as_deref()
+            == Some(id.as_str());
     // Settings, folders and the clock are the backend's to supply — see
     // `backend_script_context`. The caller's `input` carries only what is
     // genuinely call-specific (which note, which format, which locale).
@@ -1103,7 +1211,7 @@ pub(crate) async fn run_export(
     let outcome = tauri::async_runtime::spawn_blocking(move || {
         let _job = blocking_job;
         let _lease = lease;
-        run_plugin_script(
+        run_plugin_script_with_effects(
             &files,
             &manifest,
             ScriptCall {
@@ -1113,6 +1221,8 @@ pub(crate) async fn run_export(
                 notes,
                 data_root,
                 cancel: registration.token().clone(),
+                ink,
+                active_recognizer,
                 verified_entry,
                 cache_dir,
             },
@@ -1289,6 +1399,11 @@ pub fn plugins_remove(app: AppHandle, db: State<'_, Db>, id: String) -> CommandR
     }
 
     packages::uninstall(&crate::paths::app_data_root(&app)?, &id)?;
+    settings::forget_secrets(
+        &crate::paths::app_data_root(&app)?,
+        settings::secrets_key(&app).as_ref(),
+        &id,
+    )?;
     // Configuration and approvals remain in their vault. A future install has
     // a new generation and cannot inherit these approvals.
     db.with_conn(|c| disable_crashed(c, &id, "package removed from this device"))?;
@@ -1486,7 +1601,14 @@ pub fn plugins_settings_all(
 ) -> CommandResult<settings::PluginSettings> {
     let plugin = discovery::find(&discovery::third_party_plugins_dir(&app)?, &id)
         .ok_or_else(|| AppError::NotFound(format!("plugin {id}")))?;
-    db.with_conn(|c| settings::effective(&crate::paths::app_data_root(&app)?, &crate::paths::app_data_dir(&app)?, c, &plugin)).map_err(Into::into)
+    let root = crate::paths::app_data_root(&app)?;
+    db.with_conn(|c| {
+        if let Err(e) = settings::seal_plain_secrets(&root, c, settings::secrets_key(&app).as_ref(), &plugin) {
+            log::warn!("[plugins] could not seal {id}'s secret settings: {e}");
+        }
+        settings::effective(&root, &crate::paths::app_data_dir(&app)?, c, &plugin)
+    })
+    .map_err(Into::into)
 }
 
 /// Store one plugin setting. Requires the plugin to exist, so a typo'd id
@@ -1504,7 +1626,12 @@ pub fn plugins_settings_set(
         require(c, &id)?;
         let plugin = discovery::find(&discovery::third_party_plugins_dir(&app)?, &id)
             .ok_or_else(|| AppError::NotFound(format!("plugin {id}")))?;
-        settings::set_scoped(&crate::paths::app_data_root(&app)?, c, &plugin, &key, Some(&value))
+        let root = crate::paths::app_data_root(&app)?;
+        if plugin.manifest.secret_settings().any(|id| id == key) {
+            settings::set_secret(&root, settings::secrets_key(&app).as_ref(), &plugin, &key, Some(&value))
+        } else {
+            settings::set_scoped(&root, c, &plugin, &key, Some(&value))
+        }
     })?;
     settings::notify(&app);
     Ok(())
@@ -1516,7 +1643,12 @@ pub fn plugins_settings_remove(app: AppHandle, db: State<'_, Db>, id: String, ke
     let _save = app.state::<crate::vault_jobs::Saves>().enter()?;
     let plugin = discovery::find(&discovery::third_party_plugins_dir(&app)?, &id)
         .ok_or_else(|| AppError::NotFound(format!("plugin {id}")))?;
-    db.with_conn(|c| settings::set_scoped(&crate::paths::app_data_root(&app)?, c, &plugin, &key, None))?;
+    let root = crate::paths::app_data_root(&app)?;
+    if plugin.manifest.secret_settings().any(|id| id == key) {
+        settings::set_secret(&root, settings::secrets_key(&app).as_ref(), &plugin, &key, None)?;
+    } else {
+        db.with_conn(|c| settings::set_scoped(&root, c, &plugin, &key, None))?;
+    }
     settings::notify(&app);
     Ok(())
 }

@@ -26,6 +26,15 @@ pub const PERM_NOTES_READ: &str = "notes.read";
 pub const PERM_STORAGE_READ: &str = "pluginStorage.read";
 pub const PERM_STORAGE_WRITE: &str = "pluginStorage.write";
 pub const PERM_NATIVE_TOOLS: &str = "nativeTools.runDeclared";
+pub const PERM_INK_READ: &str = "ink.read";
+pub const PERM_INK_WRITE: &str = "ink.writeRecognizedText";
+
+/// Largest job payload, and the most jobs one call may queue.
+pub const MAX_JOB_PAYLOAD_BYTES: usize = 16 * 1024;
+pub const MAX_JOBS_PER_CALL: usize = 1000;
+/// Longest text stored for one page.
+pub const MAX_RECOGNIZED_TEXT_BYTES: usize = 64 * 1024;
+const OTHER_NOTE: &str = "ink calls reach only the note this call is about";
 
 /// Largest single file storage reads or writes. Plugin storage is for a
 /// plugin's own state, not a corpus, and an unbounded read would pull an
@@ -141,6 +150,78 @@ pub struct ToolRunOutput {
     pub timed_out: bool,
 }
 
+/// A job a call asked to queue. Stored by the host after the call returns.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueuedJob {
+    pub dedupe_key: String,
+    pub payload: String,
+    pub prepare: String,
+    pub continuation: String,
+    pub note_id: Option<String>,
+    pub page_id: Option<String>,
+}
+
+/// Text a call asked to store. Written after the call returns, in a
+/// transaction that checks the signature again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecognizedWrite {
+    pub note_id: String,
+    pub page_id: String,
+    pub signature: String,
+    pub text: String,
+}
+
+/// What a call asked the host to do once it returns.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CallEffects {
+    pub jobs: Vec<QueuedJob>,
+    pub texts: Vec<RecognizedWrite>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InkRecognized {
+    pub text: String,
+    pub signature: String,
+    pub plugin: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InkPageInfo {
+    pub id: String,
+    pub signature: String,
+    pub has_strokes: bool,
+    pub recognized: Option<InkRecognized>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InkNote {
+    pub editable: bool,
+    pub pages: Vec<InkPageInfo>,
+    /// The page's PNG and the signature of the strokes drawn, when the call
+    /// may render a page and it has strokes.
+    pub rendered: Option<(Vec<u8>, String)>,
+}
+
+/// The ink note a call is about: a note event's note, or a job's note and
+/// page. `note` is `None` when it is not an ink note outside the trash.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct InkSubject {
+    pub note_id: String,
+    pub page_id: Option<String>,
+    pub note: Option<InkNote>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InkWriteError {
+    Stale,
+    NotActiveRecognizer,
+    ReadOnly,
+    Denied(&'static str),
+    Invalid(String),
+}
+
 /// Everything the host needs to set up one call.
 #[derive(Debug, Clone, Default)]
 pub struct CallSetup {
@@ -157,6 +238,10 @@ pub struct CallSetup {
     /// directory of native tools. `None` turns both off.
     pub data_root: Option<PathBuf>,
     pub cancel: CancelToken,
+    /// Snapshot behind `ink.*`. `None` when the call is about no note.
+    pub ink: Option<InkSubject>,
+    /// Whether the plugin is this device's active recognizer.
+    pub active_recognizer: bool,
 }
 
 /// The host side of one plugin call.
@@ -171,6 +256,9 @@ pub struct HostContext {
     cancel: CancelToken,
     log_lines: Cell<u32>,
     dated: std::cell::OnceCell<Vec<NoteDates>>,
+    ink: Option<InkSubject>,
+    active_recognizer: bool,
+    effects: std::cell::RefCell<CallEffects>,
 }
 
 impl HostContext {
@@ -186,7 +274,15 @@ impl HostContext {
             cancel: setup.cancel,
             log_lines: Cell::new(0),
             dated: std::cell::OnceCell::new(),
+            ink: setup.ink,
+            active_recognizer: setup.active_recognizer,
+            effects: Default::default(),
         }
+    }
+
+    /// What the call asked the host to do once it returns.
+    pub fn take_effects(&self) -> CallEffects {
+        self.effects.take()
     }
 
     pub fn plugin_id(&self) -> &str {
@@ -400,6 +496,114 @@ impl HostContext {
             .collect())
     }
 
+    // ---- jobs ---------------------------------------------------------------
+
+    pub fn jobs_queue(&self, job: QueuedJob) -> HostResult<()> {
+        if job.payload.len() > MAX_JOB_PAYLOAD_BYTES {
+            return Err(HostError::Invalid(format!(
+                "jobs.queue: the payload is {} bytes, more than the {MAX_JOB_PAYLOAD_BYTES} allowed",
+                job.payload.len()
+            )));
+        }
+        if serde_json::from_str::<serde_json::Value>(&job.payload).is_err() {
+            return Err(HostError::Invalid(
+                "jobs.queue: the payload is not JSON".into(),
+            ));
+        }
+        if job.dedupe_key.is_empty() || job.dedupe_key.len() > 512 {
+            return Err(HostError::Invalid(
+                "jobs.queue: the dedupe key must be 1 to 512 bytes".into(),
+            ));
+        }
+        if job.prepare.is_empty() || job.continuation.is_empty() {
+            return Err(HostError::Invalid(
+                "jobs.queue: a job needs a prepare and a continuation export".into(),
+            ));
+        }
+        if job.page_id.is_some() && job.note_id.is_none() {
+            return Err(HostError::Invalid(
+                "jobs.queue: a page needs its note".into(),
+            ));
+        }
+        let mut effects = self.effects.borrow_mut();
+        if effects.jobs.len() >= MAX_JOBS_PER_CALL {
+            return Err(HostError::Invalid(format!(
+                "jobs.queue: at most {MAX_JOBS_PER_CALL} jobs per call"
+            )));
+        }
+        effects.jobs.push(job);
+        Ok(())
+    }
+
+    // ---- ink.read / ink.writeRecognizedText --------------------------------
+
+    fn ink_note(&self, note: &str) -> HostResult<&InkNote> {
+        self.require(PERM_INK_READ)?;
+        let subject = self
+            .ink
+            .as_ref()
+            .filter(|s| s.note_id == note)
+            .ok_or_else(|| HostError::Invalid(OTHER_NOTE.into()))?;
+        subject
+            .note
+            .as_ref()
+            .ok_or_else(|| HostError::Unavailable(format!("{note} is not an ink note")))
+    }
+
+    pub fn ink_pages(&self, note: &str) -> HostResult<&InkNote> {
+        self.ink_note(note)
+    }
+
+    pub fn ink_render_page(&self, note: &str, page: &str) -> HostResult<Option<(Vec<u8>, String)>> {
+        let ink = self.ink_note(note)?;
+        if self.ink.as_ref().and_then(|s| s.page_id.as_deref()) != Some(page) {
+            return Err(HostError::Invalid(
+                "ink.render-page: only the job's own page can be rendered".into(),
+            ));
+        }
+        Ok(ink.rendered.clone())
+    }
+
+    pub fn ink_is_active_recognizer(&self) -> bool {
+        self.active_recognizer
+    }
+
+    /// Checked against the snapshot now and against the vault when written.
+    pub fn ink_set_recognized_text(&self, write: RecognizedWrite) -> Result<(), InkWriteError> {
+        if !self.granted(PERM_INK_WRITE) {
+            return Err(InkWriteError::Denied(PERM_INK_WRITE));
+        }
+        let ink = self.ink_note(&write.note_id).map_err(|e| match e {
+            HostError::Denied(p) => InkWriteError::Denied(p),
+            other => InkWriteError::Invalid(other.to_string()),
+        })?;
+        if write.text.len() > MAX_RECOGNIZED_TEXT_BYTES {
+            return Err(InkWriteError::Invalid(format!(
+                "ink.set-recognized-text: the text is {} bytes, more than the {MAX_RECOGNIZED_TEXT_BYTES} allowed",
+                write.text.len()
+            )));
+        }
+        if !self.active_recognizer {
+            return Err(InkWriteError::NotActiveRecognizer);
+        }
+        if !ink.editable {
+            return Err(InkWriteError::ReadOnly);
+        }
+        if !ink
+            .pages
+            .iter()
+            .any(|p| p.id == write.page_id && p.has_strokes && p.signature == write.signature)
+        {
+            return Err(InkWriteError::Stale);
+        }
+        let mut effects = self.effects.borrow_mut();
+        effects
+            .texts
+            .retain(|w| !(w.note_id == write.note_id && w.page_id == write.page_id));
+        effects.texts.push(write);
+        Ok(())
+    }
+
     // ---- pluginStorage.read / .write --------------------------------------
 
     fn storage_root(&self) -> HostResult<&PathBuf> {
@@ -585,6 +789,120 @@ mod tests {
             limits::WASM.resolve(None, None),
             limits::NATIVE_ALLOWANCE,
         )
+    }
+
+    fn ink_ctx(permissions: &[&str], active: bool, editable: bool) -> HostContext {
+        HostContext::new(
+            CallSetup {
+                plugin_id: "com.test.plugin".into(),
+                permissions: permissions.iter().map(|p| p.to_string()).collect(),
+                ink: Some(InkSubject {
+                    note_id: "n".into(),
+                    page_id: Some("a".into()),
+                    note: Some(InkNote {
+                        editable,
+                        pages: vec![
+                            InkPageInfo {
+                                id: "a".into(),
+                                signature: "1:a".into(),
+                                has_strokes: true,
+                                recognized: None,
+                            },
+                            InkPageInfo {
+                                id: "b".into(),
+                                signature: "0:0".into(),
+                                has_strokes: false,
+                                recognized: None,
+                            },
+                        ],
+                        rendered: Some((vec![1, 2], "1:a".into())),
+                    }),
+                }),
+                active_recognizer: active,
+                ..CallSetup::default()
+            },
+            limits::WASM.resolve(None, None),
+            limits::NATIVE_ALLOWANCE,
+        )
+    }
+
+    fn text(page: &str, signature: &str) -> RecognizedWrite {
+        RecognizedWrite {
+            note_id: "n".into(),
+            page_id: page.into(),
+            signature: signature.into(),
+            text: "hi".into(),
+        }
+    }
+
+    #[test]
+    fn ink_calls_reach_only_the_subject_and_its_page() {
+        let host = ink_ctx(&[PERM_INK_READ], false, true);
+        assert_eq!(host.ink_pages("n").unwrap().pages.len(), 2);
+        assert!(matches!(
+            host.ink_pages("other"),
+            Err(HostError::Invalid(_))
+        ));
+        assert_eq!(host.ink_render_page("n", "a").unwrap().unwrap().1, "1:a");
+        assert!(matches!(
+            host.ink_render_page("n", "b"),
+            Err(HostError::Invalid(_))
+        ));
+        let denied = ink_ctx(&[], false, true);
+        assert!(matches!(
+            denied.ink_pages("n"),
+            Err(HostError::Denied(PERM_INK_READ))
+        ));
+    }
+
+    #[test]
+    fn recognized_text_is_checked_against_the_snapshot_and_kept_for_later() {
+        let both = [PERM_INK_READ, PERM_INK_WRITE];
+        assert_eq!(
+            ink_ctx(&[PERM_INK_READ], true, true).ink_set_recognized_text(text("a", "1:a")),
+            Err(InkWriteError::Denied(PERM_INK_WRITE))
+        );
+        assert_eq!(
+            ink_ctx(&both, false, true).ink_set_recognized_text(text("a", "1:a")),
+            Err(InkWriteError::NotActiveRecognizer)
+        );
+        assert_eq!(
+            ink_ctx(&both, true, false).ink_set_recognized_text(text("a", "1:a")),
+            Err(InkWriteError::ReadOnly)
+        );
+        let host = ink_ctx(&both, true, true);
+        for (page, signature) in [("a", "1:old"), ("b", "0:0"), ("gone", "1:a")] {
+            assert_eq!(
+                host.ink_set_recognized_text(text(page, signature)),
+                Err(InkWriteError::Stale),
+                "{page}"
+            );
+        }
+        host.ink_set_recognized_text(text("a", "1:a")).unwrap();
+        host.ink_set_recognized_text(text("a", "1:a")).unwrap();
+        assert_eq!(host.take_effects().texts, vec![text("a", "1:a")]);
+    }
+
+    #[test]
+    fn queued_jobs_are_checked_and_collected() {
+        let host = ctx(&[], None);
+        let job = |payload: &str| QueuedJob {
+            dedupe_key: "k".into(),
+            payload: payload.into(),
+            prepare: "prepare".into(),
+            continuation: "done".into(),
+            note_id: Some("n".into()),
+            page_id: None,
+        };
+        host.jobs_queue(job("{}")).unwrap();
+        assert!(host.jobs_queue(job("not json")).is_err());
+        let big = format!("\"{}\"", "x".repeat(MAX_JOB_PAYLOAD_BYTES));
+        assert!(host.jobs_queue(job(&big)).is_err());
+        let mut orphan = job("{}");
+        orphan.note_id = None;
+        orphan.page_id = Some("a".into());
+        assert!(host.jobs_queue(orphan).is_err());
+        assert_eq!(host.take_effects().jobs, vec![job("{}")]);
     }
 
     fn scratch() -> PathBuf {

@@ -37,8 +37,11 @@
   import { tLabel, tUi } from '$lib/settings/i18n.svelte';
   import type { Category, Setting } from '$lib/settings/types';
   import PluginsOverview from '$lib/plugins/PluginsOverview.svelte';
+  import PluginActions from '$lib/plugins/PluginActions.svelte';
+  import { pluginOverview } from '$lib/plugins/manage.svelte';
   import PluginNativeToolsSection from '$lib/plugins/PluginNativeToolsSection.svelte';
   import PluginTextCheckersSection from '$lib/plugins/PluginTextCheckersSection.svelte';
+  import PluginBackgroundWorkSection from '$lib/plugins/PluginBackgroundWorkSection.svelte';
   import {
     PLUGINS_CATEGORY_ID,
     pluginSettingsCategory,
@@ -111,6 +114,12 @@
       pluginById(activePluginId)?.manifest.descriptionKey
     );
   });
+
+  const activePluginEntry = $derived(
+    isPluginsCategory && activePluginId
+      ? pluginOverview().find((entry) => entry.id === activePluginId)
+      : undefined
+  );
 
   /** Back steps plugin page → plugin list → category list. */
   function back() {
@@ -277,10 +286,18 @@
                 onOpenSettings={(id: string) => (activePluginId = id)}
               />
             </div>
-          {:else if pageDescription}
-            <p class="px-4 pt-6 text-sm text-muted-foreground">
-              {pageDescription}
-            </p>
+          {:else if activePluginEntry}
+            <!-- The icons sit at the end of the row like a setting's control;
+                 their touch targets overhang so the glyphs line up with the
+                 toggles below. -->
+            <div class="flex items-center gap-3 pl-4 pr-1 pt-4">
+              <p class="min-w-0 flex-1 text-sm text-muted-foreground">
+                {pageDescription}
+              </p>
+              <div class="flex shrink-0 items-center gap-0.5">
+                <PluginActions entry={activePluginEntry} />
+              </div>
+            </div>
           {:else if !isPluginsCategory && visibleSettings(activeCategory).length === 0}
             <p class="px-4 py-6 text-center text-sm text-muted-foreground">
               {tUi('empty')}
@@ -311,6 +328,7 @@
             <div class="mb-6 px-4 pt-6">
               <PluginNativeToolsSection pluginId={activePluginId} />
               <PluginTextCheckersSection pluginId={activePluginId} />
+              <PluginBackgroundWorkSection pluginId={activePluginId} />
             </div>
           {/if}
         </section>

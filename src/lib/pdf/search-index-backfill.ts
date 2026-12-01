@@ -107,4 +107,8 @@ export function startPdfSearchIndexing(): void {
     listenerArmed = false;
     console.warn('[pdf-index] sync listener registration failed', err);
   });
+  // Recognized handwriting was written or removed; its notes' text is gone.
+  void listen(TauriEventName.IndexStale, resweep.request).catch((err) =>
+    console.warn('[pdf-index] index-stale listener registration failed', err)
+  );
 }

@@ -7,7 +7,10 @@
 
 use crate::dates::{DateInput, TimeUnit};
 use crate::error::HostError;
-use crate::host::{FolderScope, HostContext, LogLevel, NoteMeta, NoteQuery, ToolRunOptions};
+use crate::host::{
+    FolderScope, HostContext, InkWriteError, LogLevel, NoteMeta, NoteQuery, QueuedJob,
+    RecognizedWrite, ToolRunOptions,
+};
 
 use super::limiter::CallLimiter;
 
@@ -20,7 +23,9 @@ wasmtime::component::bindgen!({
     },
 });
 
-use mindstream::plugin::{batch, clock, markdown, native_tools, notes, runtime, storage, types};
+use mindstream::plugin::{
+    batch, clock, ink, jobs, markdown, native_tools, notes, runtime, storage, types,
+};
 
 /// What a store holds for one call.
 pub struct CallState {
@@ -247,5 +252,80 @@ impl batch::Host for CallState {
         commands: Vec<batch::Command>,
     ) -> wasmtime::Result<Result<Vec<batch::Reply>, batch::Failure>> {
         super::batch::execute(&self.host, commands).map_err(trap)
+    }
+}
+
+impl jobs::Host for CallState {
+    fn queue(&mut self, job: jobs::Job) -> Result<(), HostError> {
+        self.host.jobs_queue(QueuedJob {
+            dedupe_key: job.dedupe_key,
+            payload: job.payload,
+            prepare: job.prepare,
+            continuation: job.continuation,
+            note_id: job.note,
+            page_id: job.page,
+        })
+    }
+}
+
+impl ink::Host for CallState {
+    fn pages(&mut self, note: String) -> Result<ink::NotePages, HostError> {
+        let ink = self.host.ink_pages(&note)?;
+        Ok(ink::NotePages {
+            editable: ink.editable,
+            pages: ink
+                .pages
+                .iter()
+                .map(|page| ink::Page {
+                    id: page.id.clone(),
+                    signature: page.signature.clone(),
+                    has_strokes: page.has_strokes,
+                    recognized: page.recognized.as_ref().map(|r| ink::Recognized {
+                        text: r.text.clone(),
+                        signature: r.signature.clone(),
+                        plugin: r.plugin.clone(),
+                    }),
+                })
+                .collect(),
+        })
+    }
+
+    fn render_page(
+        &mut self,
+        note: String,
+        page: String,
+    ) -> Result<Option<ink::Rendered>, HostError> {
+        Ok(self
+            .host
+            .ink_render_page(&note, &page)?
+            .map(|(png, signature)| ink::Rendered { png, signature }))
+    }
+
+    fn set_recognized_text(
+        &mut self,
+        note: String,
+        page: String,
+        signature: String,
+        text: String,
+    ) -> wasmtime::Result<Result<(), ink::WriteError>> {
+        Ok(self
+            .host
+            .ink_set_recognized_text(RecognizedWrite {
+                note_id: note,
+                page_id: page,
+                signature,
+                text,
+            })
+            .map_err(|e| match e {
+                InkWriteError::Stale => ink::WriteError::Stale,
+                InkWriteError::NotActiveRecognizer => ink::WriteError::NotActiveRecognizer,
+                InkWriteError::ReadOnly => ink::WriteError::ReadOnly,
+                InkWriteError::Denied(p) => ink::WriteError::Denied(p.to_string()),
+                InkWriteError::Invalid(m) => ink::WriteError::Invalid(m),
+            }))
+    }
+
+    fn is_active_recognizer(&mut self) -> wasmtime::Result<bool> {
+        Ok(self.host.ink_is_active_recognizer())
     }
 }

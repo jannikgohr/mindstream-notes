@@ -8,7 +8,8 @@ import {
   parseRfc3339,
   queryNotes,
   toRfc3339,
-  type HostCall
+  type HostCall,
+  type HostEffects
 } from './browser-host';
 
 // Cases mirror `src-tauri/plugin-runtime/src/dates.rs`, `markdown.rs` and
@@ -335,5 +336,122 @@ describe('browserHostImports', () => {
     expect(() => runtime.randomBytes(65537)).toThrow(
       'random-bytes: at most 65536 bytes per call'
     );
+  });
+});
+
+// Mirrors `ink_calls_reach_only_the_subject_and_its_page`,
+// `recognized_text_is_checked_against_the_snapshot_and_kept_for_later` and
+// `queued_jobs_are_checked_and_collected` in host.rs.
+describe('jobs and ink imports', () => {
+  const inkCall = (
+    granted: string[],
+    activeRecognizer: boolean,
+    editable: boolean
+  ): HostCall => ({
+    pluginId: 'com.test.plugin',
+    granted,
+    notes: [],
+    nativeTools: [],
+    activeRecognizer,
+    ink: {
+      noteId: 'n',
+      pageId: 'a',
+      note: {
+        editable,
+        pages: [
+          { id: 'a', signature: '1:a', hasStrokes: true },
+          { id: 'b', signature: '0:0', hasStrokes: false }
+        ],
+        rendered: { png: new Uint8Array([1, 2]), signature: '1:a' }
+      }
+    }
+  });
+  const ink = (call: HostCall, effects?: HostEffects) =>
+    browserHostImports(call, effects)['mindstream:plugin/ink'] as Record<
+      string,
+      (...args: unknown[]) => unknown
+    >;
+
+  it('reach only the subject and render only its page', () => {
+    const host = ink(inkCall(['ink.read'], false, true));
+    expect((host.pages('n') as { pages: unknown[] }).pages).toHaveLength(2);
+    expect(refusal(() => host.pages('other'))).toMatchObject({
+      tag: 'invalid'
+    });
+    expect(host.renderPage('n', 'a')).toMatchObject({ signature: '1:a' });
+    expect(refusal(() => host.renderPage('n', 'b'))).toMatchObject({
+      tag: 'invalid'
+    });
+    expect(refusal(() => ink(inkCall([], false, true)).pages('n'))).toEqual({
+      tag: 'denied',
+      val: 'ink.read'
+    });
+  });
+
+  it('check recognized text against the snapshot and keep it for later', () => {
+    const both = ['ink.read', 'ink.writeRecognizedText'];
+    const write = (call: HostCall, page: string, signature: string) =>
+      refusal(() => ink(call).setRecognizedText('n', page, signature, 'hi'));
+    expect(write(inkCall(['ink.read'], true, true), 'a', '1:a')).toEqual({
+      tag: 'denied',
+      val: 'ink.writeRecognizedText'
+    });
+    expect(write(inkCall(both, false, true), 'a', '1:a')).toEqual({
+      tag: 'not-active-recognizer'
+    });
+    expect(write(inkCall(both, true, false), 'a', '1:a')).toEqual({
+      tag: 'read-only'
+    });
+    for (const [page, signature] of [
+      ['a', '1:old'],
+      ['b', '0:0'],
+      ['gone', '1:a']
+    ])
+      expect(write(inkCall(both, true, true), page, signature)).toEqual({
+        tag: 'stale'
+      });
+    const effects: HostEffects = { jobs: [], texts: [] };
+    const host = ink(inkCall(both, true, true), effects);
+    host.setRecognizedText('n', 'a', '1:a', 'hi');
+    host.setRecognizedText('n', 'a', '1:a', 'hi');
+    expect(effects.texts).toEqual([
+      { noteId: 'n', pageId: 'a', signature: '1:a', text: 'hi' }
+    ]);
+  });
+
+  it('check and collect queued jobs', () => {
+    const effects: HostEffects = { jobs: [], texts: [] };
+    const jobs = browserHostImports(
+      { pluginId: 'p', granted: [], notes: [], nativeTools: [] },
+      effects
+    )['mindstream:plugin/jobs'] as { queue(job: unknown): void };
+    const job = (payload: string, extra = {}) => ({
+      dedupeKey: 'k',
+      payload,
+      prepare: 'prepare',
+      continuation: 'done',
+      note: 'n',
+      ...extra
+    });
+    jobs.queue(job('{}'));
+    expect(refusal(() => jobs.queue(job('not json')))).toMatchObject({
+      tag: 'invalid'
+    });
+    expect(
+      refusal(() => jobs.queue(job(`"${'x'.repeat(16 * 1024)}"`)))
+    ).toMatchObject({ tag: 'invalid' });
+    expect(
+      refusal(() => jobs.queue(job('{}', { note: undefined, page: 'a' })))
+    ).toMatchObject({ tag: 'invalid' });
+    expect(effects.jobs).toEqual([
+      {
+        dedupeKey: 'k',
+        payload: '{}',
+        prepare: 'prepare',
+        continuation: 'done',
+        noteId: 'n',
+        pageId: undefined
+      }
+    ]);
   });
 });

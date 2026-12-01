@@ -2,8 +2,8 @@
 //!
 //! The formats only need to walk a tree and read bytes, so they do it through
 //! this trait. The app reads from disk. A browser reads from the files the
-//! user picked, which it can do lazily, so that only one note's body is
-//! resident at a time on either platform.
+//! user picked, which it can do lazily, so that what a run holds of a source
+//! is bounded on either platform, not the source's size.
 //!
 //! Paths are relative to the source's root, with forward slashes everywhere.
 
@@ -34,6 +34,28 @@ pub trait ImportFiles {
 
     /// Up to `length` bytes from `start`, fewer at the end of the file.
     fn read_range(&self, path: &str, start: u64, length: usize) -> io::Result<Vec<u8>>;
+
+    /// Read the files at the front of `paths`, each whole or its first
+    /// `limit` bytes, and return the results in order: the first file's, and
+    /// those of as many after it as fit in `budget` bytes, when reading them
+    /// together is cheaper. In a browser each read costs about a millisecond
+    /// however small the file, and a group read costs a third of that per
+    /// file. The default reads only the first.
+    fn read_ahead(
+        &self,
+        paths: &[&str],
+        limit: Option<usize>,
+        _budget: usize,
+    ) -> Vec<io::Result<Vec<u8>>> {
+        paths
+            .first()
+            .map(|path| match limit {
+                Some(limit) => self.read_range(path, 0, limit),
+                None => self.read(path),
+            })
+            .into_iter()
+            .collect()
+    }
 
     /// The whole file as a stream, for one too large to hold in memory.
     fn stream(&self, path: &str) -> io::Result<Box<dyn Read>>;

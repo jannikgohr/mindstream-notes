@@ -141,6 +141,25 @@ impl BrowserDatabase {
         receipts::read(self.connection()?, note_id).map_err(error)
     }
 
+    /// `search_notes`, calling `on_hits` with each batch as it is built.
+    pub fn search(&mut self, query: &str, on_hits: &js_sys::Function) -> Result<(), JsValue> {
+        mindstream_storage_core::search::search_in_batches(
+            self.connection()?,
+            query,
+            &|| false,
+            &mut |batch| {
+                // One string and JSON.parse, as in `invoke`.
+                if let Some(batch) = serde_json::to_string(&batch)
+                    .ok()
+                    .and_then(|text| js_sys::JSON::parse(&text).ok())
+                {
+                    let _ = on_hits.call1(&JsValue::NULL, &batch);
+                }
+            },
+        )
+        .map_err(command_error)
+    }
+
     /// Proof-only interrupted-write probe. The worker must be terminated after
     /// this returns, so cache-spilled uncommitted pages require hot-journal undo.
     pub fn prepare_interrupted_write(&mut self) -> Result<(), JsValue> {

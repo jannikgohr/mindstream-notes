@@ -517,6 +517,23 @@ function expectExportedVault(
   expect(Object.keys(files).join()).not.toContain('Thrown away');
 }
 
+test('search hits stream from the worker into the dialog in rank order', async ({
+  page
+}) => {
+  // More notes than the worker's first batch, so the list grows after it.
+  for (let i = 1; i <= 25; i++)
+    await rpc(page, 'create_note', {
+      input: { title: `Streamed result ${String(i).padStart(2, '0')}` }
+    });
+  await rpc(page, 'create_note', { input: { title: 'Streamed' } });
+  await page.getByRole('button', { name: 'Search notes' }).first().click();
+  await page.getByPlaceholder('Search notes').fill('streamed');
+  const rows = page.getByRole('dialog').locator('li button');
+  await expect(rows).toHaveCount(26);
+  await expect(rows.first()).toContainText('Streamed');
+  await expect(rows.first()).not.toContainText('result');
+});
+
 test('the vault downloads as a zip holding its notes and attachment bytes', async ({
   page
 }) => {
@@ -926,12 +943,15 @@ test('stopping an import keeps nothing of it and the vault stays usable', async 
   const notesBefore = (await noteTitles(page)).length;
   const foldersBefore = (await rpc(page, 'list_collections', {})).length;
   // Large enough that Stop lands before the run ends, even in a fast browser.
+  // Indexing the bodies for search is most of the run: with one-line notes
+  // it ended a few seconds after the first progress ping.
   const total = 5_000;
+  const body = 'lorem ipsum dolor sit amet '.repeat(150);
   const vault = await mkdtemp(join(tmpdir(), 'large-vault-'));
   try {
     await Promise.all(
       Array.from({ length: total }, (_, index) =>
-        writeFile(join(vault, `Note ${index}.md`), `Body ${index}`)
+        writeFile(join(vault, `Note ${index}.md`), `Body ${index} ${body}`)
       )
     );
     const settings = await openDataSettings(page);

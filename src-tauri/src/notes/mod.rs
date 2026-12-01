@@ -43,16 +43,18 @@ pub fn purge(conn: &Connection, id: &str) -> AppResult<()> {
 
 // ---------- Tauri commands ----------
 
-/// Reads every Markdown body, so it runs off the main thread: a vault of
-/// tens of thousands of notes would stall the window for the length of it.
+/// Without `around` it reads every Markdown body, so it runs off the main
+/// thread: a vault of tens of thousands of notes would stall the window for
+/// the length of it.
 #[tauri::command]
 pub async fn list_note_links<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
+    around: Option<mindstream_storage_core::note_links::Around>,
 ) -> CommandResult<Vec<mindstream_storage_core::note_links::NoteLinks>> {
     use tauri::Manager;
     tauri::async_runtime::spawn_blocking(move || {
         app.state::<Db>()
-            .with_conn(|c| mindstream_storage_core::note_links::list(c).map_err(Into::into))
+            .with_conn(|c| mindstream_storage_core::note_links::read(c, around).map_err(Into::into))
             .map_err(Into::into)
     })
     .await
