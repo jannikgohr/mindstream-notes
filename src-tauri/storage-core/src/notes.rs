@@ -609,9 +609,7 @@ pub fn update(conn: &mut Connection, input: UpdateNote) -> AppResult<Note> {
             params![parent, now, input.id],
         )?;
         // Mirror of the collection path: stamp `trashed_at` when the note
-        // moves into the trash, clear it on the way out. The soft-delete
-        // path in `notes::trash` keeps its own behaviour (writes
-        // `trashed_at` without moving) for direct-trash operations.
+        // moves into the trash, clear it on the way out.
         crate::collections::stamp_trashed_at_on_parent_change(
             &tx,
             crate::collections::TrashTable::Notes,

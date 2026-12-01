@@ -465,13 +465,16 @@ pub(super) fn drop_rows_deleted_elsewhere(conn: &mut Connection) -> AppResult<()
     type Row = (String, Option<String>, Option<String>, String, i64);
     let tx = conn.transaction()?;
     // A copy whose item this device gave up on while it had the row is
-    // not coming again by itself, so its space is pulled once more.
+    // not coming again by itself, so its space is pulled once more. Not
+    // while the row is here again: the item would be given up on again.
     let passed: Vec<String> = {
         let mut stmt = tx.prepare(
             "SELECT DISTINCT s.kind FROM sync_state s
                JOIN placements p ON p.deleted = 1 AND p.strays != '[]'
               WHERE s.kind LIKE 'passed:%'
-                AND instr(char(10) || s.stoken || char(10), char(10) || p.id || char(10)) > 0",
+                AND instr(char(10) || s.stoken || char(10), char(10) || p.id || char(10)) > 0
+                AND NOT EXISTS(SELECT 1 FROM notes n WHERE n.id = p.id)
+                AND NOT EXISTS(SELECT 1 FROM collections c WHERE c.id = p.id)",
         )?;
         let rows = stmt.query_map([], |r| r.get(0))?;
         rows.collect::<rusqlite::Result<_>>()?

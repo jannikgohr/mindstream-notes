@@ -516,10 +516,22 @@ pub(super) fn push_signatures(db: &Db, im: &ItemManager, report: &mut SyncReport
 pub(super) fn push_placements(db: &Db, im: &ItemManager, conflicts: &mut usize) -> AppResult<()> {
     // A folder's move writes one for every row in it. They go a few
     // hundred at a time, so that a large folder is not one request.
-    for dirty in load_dirty_placements(db)?.chunks(200) {
-        push_placement_batch(db, im, dirty, conflicts)?;
+    // A batch that met a conflict is fetched and met again. Nothing else
+    // goes up before the records have: a record has to be on the server
+    // by the time the item it speaks for is.
+    for _ in 0..5 {
+        let before = *conflicts;
+        for dirty in load_dirty_placements(db)?.chunks(200) {
+            push_placement_batch(db, im, dirty, conflicts)?;
+        }
+        if *conflicts == before {
+            return Ok(());
+        }
     }
-    Ok(())
+    Err(AppError::from_server(
+        "transaction placements",
+        EtebaseError::Conflict("records kept changing on the server".into()),
+    ))
 }
 
 fn push_placement_batch(
@@ -621,11 +633,11 @@ fn push_placement_batch(
         return Ok(());
     }
     // A record that changed on the server since it was fetched has to be
-    // met before it is written over. The next sync pulls it and does.
+    // met before it is written over, see `push_placements`.
     match im.transaction(items.iter(), None) {
         Ok(()) => {}
         Err(EtebaseError::Conflict(msg)) => {
-            log::warn!("[sync] placement records changed on the server, waiting a sync: {msg}");
+            log::warn!("[sync] placement records changed on the server: {msg}");
             *conflicts += 1;
             return Ok(());
         }
