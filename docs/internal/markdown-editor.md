@@ -16,13 +16,11 @@ Each Markdown note is stored twice in its `notes` row:
 - **`body`**: the note rendered as Markdown text. Search, exports, backlinks,
   templates and attachment bookkeeping read this copy.
 
-`payload_schema` says which shape `yrs_state` has. Schema 2 is the editor's
-fragment. Schema 1 is the older plain `body` Y.Text, which Rust can turn into
-Markdown itself (`yrs_doc::to_markdown`). Only Markdown notes follow these
-numbers; see
+A Markdown note's `yrs_state` is always the editor's fragment, or nothing for
+a note no editor has opened yet. Other kinds keep other shapes; see
 [limitations](limitations.md#edits-that-cant-merge-go-into-a-conflict-copy--by-design).
 
-**Only a live Milkdown instance can turn a schema 2 document into Markdown.**
+**Only a live Milkdown instance can turn the fragment into Markdown.**
 Rust has no renderer for the fragment. The editor does it with Milkdown's
 serializer (`getMarkdown` in `NoteEditor.svelte`, from `serializerCtx`). So
 `body` is only as fresh as the last save from an open editor.
@@ -33,7 +31,7 @@ The editor writes `body` in these places only:
 
 - **Saving.** `currentNoteSaveInput` in `NoteEditor.svelte` sends the serialized
   Markdown together with `Y.encodeStateAsUpdate(yDoc)`. The backend stores both
-  and stamps schema 2 (`notes::update` in `src-tauri/storage-core/src/notes.rs`).
+  (`notes::update` in `src-tauri/storage-core/src/notes.rs`).
 - **Version history.** Markdown note versions hold the serialized Markdown
   (`captureHistoryMarkdown`), not Yjs bytes.
 - **Source mode.** The CodeMirror mirror is filled from the serializer and
@@ -65,12 +63,10 @@ Each of these parses Markdown with the editor's own parser:
   the command palette's **Insert template into note** and plugin effects.
 - **Restoring a version** and leaving source mode go through `applyTemplate`.
 
-On the Rust side, `yrs_doc::init_with_markdown` builds **schema 1**
-documents. A save that sends a body without `yrs_state` (the browser
-fallback) diffs the text into a schema 1 Y.Text and **downgrades the note to
-schema 1**. The editor then has no fragment to open and seeds from `body`
-again. Anything that edits a Markdown note's text outside the editor goes
-through this path today.
+Rust cannot build a fragment. A save that sends a body without `yrs_state`
+writes only the body of a Markdown note that has no state yet, and is refused
+with `markdown_state_required` for one that has a state. Nothing outside the
+editor edits the text of a Markdown note the editor has opened.
 
 ## What reads `body`
 
@@ -131,5 +127,5 @@ output consistent with it:
   across typed characters.
 - Seeding from Markdown with a fixed client id, so independently seeded copies
   of one note merge cleanly.
-- An answer for body-only writers. Either they keep producing schema 1, or they
-  get a way to edit the fragment directly.
+- An answer for body-only writers. Today they may only write notes no editor
+  has opened; to edit others they need a way to edit the fragment directly.

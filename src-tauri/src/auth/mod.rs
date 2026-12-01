@@ -198,8 +198,12 @@ fn describe_device(machine: &str, os: &str) -> String {
 
 pub(crate) fn client_for(server_url: &str) -> AppResult<Client> {
     parse_server_url(server_url)?;
-    Client::new(&device_name(), server_url)
-        .map_err(|e| AppError::InvalidArg(format!("etebase client: {e}")))
+    Client::new_with_format(
+        &device_name(),
+        server_url,
+        crate::sync::format::SPACE_FORMAT,
+    )
+    .map_err(|e| AppError::InvalidArg(format!("etebase client: {e}")))
 }
 
 /// Parse a sync server address. Plain http is only for a server on this
@@ -540,6 +544,7 @@ pub fn has_session(app: &AppHandle) -> bool {
 pub async fn etebase_login(args: LoginArgs, app: AppHandle) -> CommandResult<SessionInfo> {
     let job = app.state::<crate::vault_jobs::Jobs>().enter()?;
     let server_url = resolve_server_url(&args.server_type, args.server_url.as_deref())?;
+    account::compatible_server(&server_url).await?;
     let path = session_path(&app)?;
     let keyring_account = active_keyring_account(&app);
 
@@ -750,17 +755,17 @@ mod tests {
         for (info_status, body, reason) in [
             (
                 200,
-                r#"{"server":"mindstream-server","version":"0.2.0","protocol":1,"signup":"open"}"#,
+                r#"{"server":"mindstream-server","version":"0.2.0","protocol":2,"signup":"open"}"#,
                 None,
             ),
             (
                 200,
-                r#"{"server":"mindstream-server","version":"0.1.0","protocol":2,"signup":"open"}"#,
+                r#"{"server":"mindstream-server","version":"0.1.0","protocol":3,"signup":"open"}"#,
                 Some("server_protocol_too_new"),
             ),
             (
                 200,
-                r#"{"server":"mindstream-server","version":"0.1.0","protocol":0,"signup":"open"}"#,
+                r#"{"server":"mindstream-server","version":"0.1.0","protocol":1,"signup":"open"}"#,
                 Some("server_protocol_too_old"),
             ),
             (

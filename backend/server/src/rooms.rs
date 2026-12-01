@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, State};
+use axum::http::HeaderMap;
 use axum::response::Response;
 use serde::Serialize;
 
@@ -22,6 +23,7 @@ use crate::auth::AuthUser;
 use crate::collections::membership;
 use crate::edge::SocketPermit;
 use crate::error::{ApiError, ApiResult};
+use crate::format;
 use crate::hub::{
     Joined, RoomKey, CLASS_PRESENCE, CLASS_REPLY, CLASS_SYNC, CLASS_UPDATE, CLOSE_BAD_FRAME,
     CLOSE_REMOVED, CLOSE_UNAUTHORIZED, CLOSE_UNAVAILABLE, FRAME_HELLO,
@@ -62,15 +64,19 @@ pub struct TicketResponse {
 }
 
 /// Issue a ticket for the room of one item. Asking is how a client finds
-/// out whether it may enter at all.
+/// out whether it may enter at all. A room carries edits like a write, so
+/// it takes the same format as one.
 pub async fn room_ticket(
     State(state): State<AppState>,
     user: AuthUser,
+    headers: HeaderMap,
     Path((collection_uid, item_uid)): Path<(String, String)>,
 ) -> ApiResult<Msgpack<TicketResponse>> {
     check_uid(&item_uid)?;
+    let declared = format::declared(&headers)?;
     let mut conn = state.pool.acquire().await?;
     let collection = membership(&mut conn, user.account_id, &collection_uid, false).await?;
+    format::check_write(&collection, declared)?;
     let item_id: Option<i64> = sqlx::query_scalar(&format!(
         "SELECT i.id FROM items i {NOT_DELETED} WHERE i.collection_id = $1 AND i.uid = $2"
     ))
@@ -85,6 +91,7 @@ pub async fn room_ticket(
             session_id: user.session_id,
             collection_id: collection.id,
             item_id,
+            format: i64::from(collection.format),
         }),
         expires_in: Keys::ROOM_TICKET_TTL_SECS,
         access_level: collection.access_level,
@@ -141,6 +148,7 @@ async fn standing(state: &AppState, ticket: &RoomTicket) -> Result<(i16, String)
          JOIN accounts a ON a.id = m.account_id AND NOT a.disabled
          JOIN sessions s ON s.account_id = a.id AND s.id = $4
          JOIN items i ON i.collection_id = m.collection_id AND i.id = $3
+         JOIN collections c ON c.id = m.collection_id AND c.format = $5
          {NOT_DELETED}
          WHERE m.collection_id = $1 AND m.account_id = $2"
     ))
@@ -148,6 +156,7 @@ async fn standing(state: &AppState, ticket: &RoomTicket) -> Result<(i16, String)
     .bind(ticket.account_id)
     .bind(ticket.item_id)
     .bind(ticket.session_id)
+    .bind(ticket.format)
     .fetch_optional(&state.pool)
     .await
     .map_err(|err| {

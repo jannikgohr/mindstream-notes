@@ -23,7 +23,7 @@
 use std::collections::HashSet;
 
 use etebase::managers::{CollectionManager, ItemManager};
-use etebase::{Collection, CollectionAccessLevel};
+use etebase::{Account, Collection, CollectionAccessLevel};
 use rusqlite::{params, OptionalExtension};
 
 use crate::db::Db;
@@ -33,6 +33,7 @@ use crate::sharing::{
     scope_stoken_key, share_access_level_to_db, ShareAccessLevel, ShareManifest,
 };
 
+use super::format::{self, FormatHold, Standing};
 use super::{
     drain_tombstones_absorbing, pull_space, push_assets, push_folders, push_notes, room_keys,
     save_stoken, scopes_to_fetch, scopes_with_local_work, Changes, Held, LimitReached, SpacePull,
@@ -45,6 +46,9 @@ pub(super) struct OpenScope {
     im: ItemManager,
     access: CollectionAccessLevel,
     root_folder_id: String,
+    /// The folder is at an older format that only its owner can raise, see
+    /// [`format`]. What this device changed in it waits.
+    waits_for_owner: bool,
 }
 
 impl OpenScope {
@@ -57,6 +61,10 @@ impl OpenScope {
     /// retry the same doomed push. Such a member pulls and never pushes.
     fn writable(&self) -> bool {
         !matches!(self.access, CollectionAccessLevel::ReadOnly)
+    }
+
+    fn pushes(&self) -> bool {
+        self.writable() && !self.waits_for_owner
     }
 }
 
@@ -83,6 +91,7 @@ pub(super) struct PulledScopes {
 ///   push. The server names the folders the account lost.
 pub(super) fn pull_scopes(
     db: &Db,
+    account: &Account,
     cm: &CollectionManager,
     changes: &Changes,
     delta: &mut SyncDelta,
@@ -104,6 +113,7 @@ pub(super) fn pull_scopes(
         live.insert(collection.uid().to_string());
         visit_scope(
             db,
+            account,
             cm,
             collection.clone(),
             delta,
@@ -145,9 +155,16 @@ pub(super) fn pull_scopes(
             continue;
         }
         match open_space(cm, &scope) {
-            Ok(Some(collection)) => {
-                visit_scope(db, cm, collection, delta, self_username, held, &mut pulled)
-            }
+            Ok(Some(collection)) => visit_scope(
+                db,
+                account,
+                cm,
+                collection,
+                delta,
+                self_username,
+                held,
+                &mut pulled,
+            ),
             // Gone without the list saying so. Left for the next full list
             // to remove, which does not act on one answer alone.
             Ok(None) => {
@@ -182,9 +199,22 @@ pub(crate) fn pull_shared_folder(
     let Some(collection) = open_space(cm, scope)? else {
         return Ok(());
     };
+    if format::standing(collection.format()) == Standing::AppTooOld {
+        return Err(AppError::InvalidArg(
+            "a newer app upgraded this shared folder; update the app first".into(),
+        ));
+    }
     let mut delta = SyncDelta::default();
     let mut held = Vec::new();
-    pull_one_scope(db, cm, collection, &mut delta, self_username, &mut held)?;
+    pull_one_scope(
+        db,
+        cm,
+        collection,
+        false,
+        &mut delta,
+        self_username,
+        &mut held,
+    )?;
     // An item that could not be applied is content not pulled. Its cursor
     // has not moved, so the next sync brings it again and settles it.
     if !held.is_empty() {
@@ -195,8 +225,10 @@ pub(crate) fn pull_shared_folder(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn visit_scope(
     db: &Db,
+    account: &Account,
     cm: &CollectionManager,
     collection: Collection,
     delta: &mut SyncDelta,
@@ -205,7 +237,29 @@ fn visit_scope(
     pulled: &mut PulledScopes,
 ) {
     let uid = collection.uid().to_string();
-    match pull_one_scope(db, cm, collection, delta, self_username, held) {
+    let standing = match format::settle(db, account, &collection, Some(&uid)) {
+        Ok(standing) => standing,
+        Err(e) => {
+            log::warn!("[sync] shared folder {uid}: {e}");
+            pulled.complete = false;
+            return;
+        }
+    };
+    if standing != Standing::Current {
+        let root = decode_manifest(&collection)
+            .ok()
+            .map(|manifest| manifest.root_folder_id);
+        delta
+            .formats
+            .extend(FormatHold::new(db, standing, root.as_deref()));
+    }
+    // Left alone until the app is updated. Its cursor stays where it is, so
+    // the update pulls what came meanwhile.
+    if standing == Standing::AppTooOld {
+        return;
+    }
+    let waits = standing == Standing::WaitingForOwner;
+    match pull_one_scope(db, cm, collection, waits, delta, self_username, held) {
         Ok(scope) => pulled.open.push(scope),
         Err(e) => {
             log::warn!("[sync] shared folder {uid} pull failed: {e}");
@@ -218,6 +272,7 @@ fn pull_one_scope(
     db: &Db,
     cm: &CollectionManager,
     collection: Collection,
+    waits_for_owner: bool,
     delta: &mut SyncDelta,
     self_username: Option<&str>,
     held: &mut Vec<Held>,
@@ -231,6 +286,7 @@ fn pull_one_scope(
         root_folder_id: manifest.root_folder_id.clone(),
         collection,
         im,
+        waits_for_owner,
     };
     let scope = open.scope();
 
@@ -268,7 +324,7 @@ fn pull_one_scope(
 /// to. Runs for every folder before anything new is pushed to any, see
 /// `sync::run`. A folder that fails is logged and the others go on.
 pub(super) fn drain_scope_tombstones(db: &Db, scopes: &[OpenScope], absorbed: &mut Vec<String>) {
-    for open in scopes.iter().filter(|open| open.writable()) {
+    for open in scopes.iter().filter(|open| open.pushes()) {
         for kind in ["folder", "note", "asset"] {
             let scope = Some(open.scope());
             if let Err(e) =
@@ -313,21 +369,22 @@ fn push_one_scope(
     delta: &mut SyncDelta,
     seal: Option<&room_keys::Seal>,
 ) -> AppResult<()> {
-    let scope = open.scope();
-    if open.writable() {
-        // Folders first, so nobody pulls a note whose folder the server has
-        // not been told about.
-        push_folders(db, &open.im, &mut delta.report, Some(scope))?;
-        push_notes(
-            db,
-            &open.im,
-            &mut delta.report,
-            Some(scope),
-            &mut delta.room_keys,
-            seal,
-        )?;
-        push_assets(db, &open.im, &mut delta.report, Some(scope))?;
+    if !open.pushes() {
+        return Ok(());
     }
+    let scope = open.scope();
+    // Folders first, so nobody pulls a note whose folder the server has not
+    // been told about.
+    push_folders(db, &open.im, &mut delta.report, Some(scope))?;
+    push_notes(
+        db,
+        &open.im,
+        &mut delta.report,
+        Some(scope),
+        &mut delta.room_keys,
+        seal,
+    )?;
+    push_assets(db, &open.im, &mut delta.report, Some(scope))?;
 
     // An invitation shows the collection's name, so it follows the root
     // folder's. Only an admin may change it.

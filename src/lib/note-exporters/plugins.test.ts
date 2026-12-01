@@ -99,8 +99,7 @@ describe('runPluginNoteExporter', () => {
       title: 'Letter',
       note_kind: typstKind,
       body: '= Hello',
-      yrs_state: [],
-      payload_schema: 2
+      yrs_state: []
     });
     pluginsNativeToolStatus.mockResolvedValue({
       pluginId: 'com.example.typst',
@@ -143,8 +142,7 @@ describe('runPluginNoteExporter', () => {
       title: 'Letter',
       note_kind: typstKind,
       body: '= Hello',
-      yrs_state: [],
-      payload_schema: 2
+      yrs_state: []
     });
     pluginsNativeToolStatus.mockResolvedValue({
       pluginId: 'com.example.typst',
@@ -168,8 +166,7 @@ describe('runPluginNoteExporter', () => {
       title: 'Letter',
       note_kind: typstKind,
       body: '= Hello',
-      yrs_state: [],
-      payload_schema: 2
+      yrs_state: []
     });
     pluginsNativeToolStatus.mockResolvedValue({
       pluginId: 'com.example.typst',
@@ -216,8 +213,7 @@ describe('runPluginNoteExporter', () => {
       title: 'Letter',
       note_kind: 'markdown',
       body: 'x',
-      yrs_state: [],
-      payload_schema: 2
+      yrs_state: []
     });
     await expect(runPluginNoteExporter(ref, 'n1')).rejects.toThrow(
       /exporter is for/i

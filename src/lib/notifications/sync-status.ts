@@ -16,7 +16,7 @@
 import { refreshAuthSession } from '$lib/api/auth.svelte';
 import { isTauri } from '$lib/api/core';
 import { listen, TauriEventName } from '$lib/api/events';
-import type { SyncLimitReached } from '$lib/api/events';
+import type { SyncFormatHold, SyncLimitReached } from '$lib/api/events';
 import { syncNow } from '$lib/api/sync';
 import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
 import {
@@ -182,6 +182,65 @@ export function clearSyncLimits(): void {
   clearNotificationsByKind(SYNC_LIMIT_KIND);
 }
 
+const SYNC_FORMAT_KIND = 'sync-format' as const;
+
+/** Every `ui` key the format notice can ask for. */
+export const SYNC_FORMAT_UI_KEYS: readonly string[] = [
+  'notifications.sync.format.vaultTooNew.title',
+  'notifications.sync.format.vaultTooNew.message',
+  'notifications.sync.format.folderTooNew.title',
+  'notifications.sync.format.folderTooNew.message',
+  'notifications.sync.format.waitingForOwner.title',
+  'notifications.sync.format.waitingForOwner.message'
+];
+
+function formatId(hold: SyncFormatHold): string {
+  return `sync:format:${hold.folder_id ?? 'vault'}:${hold.reason}`;
+}
+
+function formatSentence(hold: SyncFormatHold): string {
+  if (hold.reason === 'waiting_for_owner') {
+    return 'notifications.sync.format.waitingForOwner';
+  }
+  return hold.folder_id === null
+    ? 'notifications.sync.format.vaultTooNew'
+    : 'notifications.sync.format.folderTooNew';
+}
+
+/**
+ * Say which spaces the last sync left alone or did not push to for their
+ * format, and take back what no longer holds. A newer app upgraded a space
+ * this one cannot read: update the app. A shared folder is older than this
+ * app and only its owner can upgrade it: this device's changes wait.
+ */
+export function reportFormatHolds(holds: readonly SyncFormatHold[]): void {
+  const current = new Set(holds.map(formatId));
+  for (const item of notificationState.items) {
+    if (item.kind === SYNC_FORMAT_KIND && !current.has(item.id)) {
+      dismissNotification(item.id);
+    }
+  }
+  for (const hold of holds) {
+    const id = formatId(hold);
+    const shown = notificationState.items.find((item) => item.id === id);
+    const base = formatSentence(hold);
+    const words = {
+      owner: hold.owner ?? '',
+      folder: hold.folder_name ?? tUi('notifications.sync.limit.unnamedFolder')
+    };
+    upsertNotification({
+      id,
+      kind: SYNC_FORMAT_KIND,
+      widgetType: 'generic',
+      createdAt: shown?.createdAt ?? Date.now(),
+      data: {
+        title: tUiFormat(`${base}.title`, words),
+        message: tUiFormat(`${base}.message`, words)
+      }
+    });
+  }
+}
+
 /**
  * Wire the Rust sync reachability signals to the notification centre.
  * Installed once from the root layout. No-op (returns a noop teardown)
@@ -199,6 +258,7 @@ export function installSyncStatusBridge(): () => void {
     reportSessionEnded(payload.server_url);
     // The limits were those of an account this device no longer syncs.
     clearSyncLimits();
+    clearNotificationsByKind(SYNC_FORMAT_KIND);
     // The session is gone on the Rust side already. Have the UI catch up,
     // so the sign-in form shows and the sync schedule stops.
     void refreshAuthSession();
@@ -208,6 +268,7 @@ export function installSyncStatusBridge(): () => void {
     // A sync that completed means someone signed in again.
     clearSessionEnded();
     reportSyncLimits(payload.limits ?? []);
+    reportFormatHolds(payload.formats ?? []);
   });
   return () => {
     void unlistenUnreachable.then((unlisten) => unlisten());

@@ -76,7 +76,7 @@ fn item(uid: &str) -> WireItem {
 impl Device {
     pub async fn signup(url: &str, role: &str) -> Self {
         let name = super::username(role);
-        let http = reqwest::Client::new();
+        let http = super::http();
         let body = serde_json::json!({
             "user": { "username": name, "email": format!("{name}@test.local") },
         });
@@ -126,7 +126,7 @@ impl Device {
             url: url.to_owned(),
             name: name.to_owned(),
             token: token.to_owned(),
-            http: reqwest::Client::new(),
+            http: super::http(),
         }
     }
 

@@ -26,7 +26,7 @@ const CHALLENGE_TTL_SECS: u64 = 300;
 /// How far ahead of this server's clock a challenge may claim to be issued.
 /// Covers ordinary skew; anything more is a clock that jumped backwards.
 const CHALLENGE_SKEW_SECS: u64 = 60;
-const ROOM_TICKET_BODY_LEN: usize = 40;
+const ROOM_TICKET_BODY_LEN: usize = 48;
 const GRANT_BODY_LEN: usize = 16;
 const GRANT_TAG_LEN: usize = 32;
 /// How long a user has to choose a new password once the recovery key has
@@ -86,6 +86,9 @@ pub struct RoomTicket {
     pub session_id: i64,
     pub collection_id: i64,
     pub item_id: i64,
+    /// The collection's format when the ticket was issued. The room closes
+    /// once it is another, see [`crate::format`].
+    pub format: i64,
 }
 
 impl Keys {
@@ -234,6 +237,7 @@ impl Keys {
         out.extend_from_slice(&ticket.session_id.to_be_bytes());
         out.extend_from_slice(&ticket.collection_id.to_be_bytes());
         out.extend_from_slice(&ticket.item_id.to_be_bytes());
+        out.extend_from_slice(&ticket.format.to_be_bytes());
         let mut mac = HmacSha256::new_from_slice(&self.room_ticket).expect("any key length works");
         mac.update(&out);
         out.extend_from_slice(&mac.finalize().into_bytes());
@@ -265,6 +269,7 @@ impl Keys {
             session_id: i64::from_be_bytes(field(2)),
             collection_id: i64::from_be_bytes(field(3)),
             item_id: i64::from_be_bytes(field(4)),
+            format: i64::from_be_bytes(field(5)),
         })
     }
 
@@ -405,6 +410,7 @@ mod tests {
             session_id: 4,
             collection_id: 5,
             item_id: 8,
+            format: 1,
         };
         let token = keys.room_ticket(ticket);
         assert_eq!(keys.verify_room_ticket(&token), Some(ticket));
@@ -437,6 +443,7 @@ mod tests {
             session_id: 1,
             collection_id: 1,
             item_id: 1,
+            format: 1,
         });
         assert_eq!(keys.verify_recovery_grant(&ticket), None);
     }

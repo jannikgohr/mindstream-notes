@@ -1533,6 +1533,15 @@ impl Collection {
         self.col.access_level()
     }
 
+    /// The format of the collection on a Mindstream server: what shape the
+    /// items in it take. It only rises, and an item write from a client that
+    /// declares another format is refused. `None` for a collection that was
+    /// not fetched from a Mindstream server, such as one just created here,
+    /// which the server creates at the format of the client that uploads it.
+    pub fn format(&self) -> Option<u32> {
+        self.col.format()
+    }
+
     /// Return the collection as an [`Item`]
     pub fn item(&self) -> Result<Item> {
         let encrypted_item = self.col.item();

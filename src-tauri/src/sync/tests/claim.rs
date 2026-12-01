@@ -1,6 +1,6 @@
 //! Which space may write a row, and how a row is let go.
 
-use super::fixtures::{remote_folder, remote_note};
+use super::fixtures::{at, remote_folder, remote_note};
 use super::*;
 use mindstream_storage_core::placements::Placement;
 
@@ -213,14 +213,13 @@ fn asset_is_not_attached_to_a_note_of_another_space() {
     })
     .unwrap();
     let asset = |id: &str, note_id: &str| AssetPayload {
-        schema: 1,
         id: id.into(),
         owning_note_id: note_id.into(),
         mime_type: "image/png".into(),
         bytes: vec![1, 2, 3],
         size: 3,
-        created: "t".into(),
-        modified: "t".into(),
+        created: 1,
+        modified: 1,
     };
 
     let foreign =
@@ -686,10 +685,7 @@ fn move_of_a_note_wins_over_a_folder_carrying_it_unless_the_folder_knew() {
         .unwrap();
     assert_eq!(
         trashed,
-        (
-            Some("trash".into()),
-            wire_time(Some("2026-05-03T12:00:00Z"))
-        )
+        (Some("trash".into()), Some(at("2026-05-03T12:00:00Z")))
     );
 
     db.with_conn(|c| {

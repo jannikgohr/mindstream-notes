@@ -33,10 +33,10 @@ fn insert_note(
     conn.execute(
         "INSERT INTO notes(id, parent_collection_id, title, body, position,
                            created, modified, trashed_at, yrs_state,
-                           etebase_uid, etebase_etag, dirty, payload_schema,
+                           etebase_uid, etebase_etag, dirty,
                            favourite, note_kind)
          VALUES (?1, NULL, 'Happy Burpday', ?2, 0, 1, 1, NULL, ?3,
-                 ?4, 'etag', ?5, 2, 0, 'markdown')",
+                 ?4, 'etag', ?5, 0, 'markdown')",
         params![id, body, state, uid, dirty],
     )
     .unwrap();
@@ -190,7 +190,7 @@ fn same_state_note(
         insert_note(c, "note_ichi", local_body, &state, Some("uid"), 1);
         c.execute(
             "UPDATE notes SET modified = ?1 WHERE id = 'note_ichi'",
-            params![wire_time(Some(local_modified))],
+            params![at(local_modified)],
         )?;
         Ok(())
     })
@@ -198,7 +198,7 @@ fn same_state_note(
     let mut remote = remote_note("note_ichi", None, None);
     remote.body = remote_body.into();
     remote.yrs_state = state;
-    remote.modified = Some("2026-05-02T12:00:00Z".into());
+    remote.modified = at("2026-05-02T12:00:00Z");
     remote
 }
 

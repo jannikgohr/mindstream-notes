@@ -17,7 +17,7 @@ use serde::Serialize;
 use crate::auth::{self, AuthUser};
 use crate::edge::SocketPermit;
 use crate::hub::{FeedSignal, CLOSE_TOO_MANY, CLOSE_UNAUTHORIZED, CLOSE_UNAVAILABLE};
-use crate::{AppState, PROTOCOL_LEVEL};
+use crate::AppState;
 
 const PING_INTERVAL: Duration = Duration::from_secs(30);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
@@ -26,6 +26,10 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 const SETTLE: Duration = Duration::from_millis(150);
 /// or once the news has waited this long, whatever is still coming.
 const SETTLE_AT_MOST: Duration = Duration::from_secs(1);
+
+/// The feed's own level, apart from the server's: the messages on the feed
+/// have not changed since the first.
+const FEED_PROTOCOL: u32 = 1;
 
 #[derive(Serialize)]
 struct Hello {
@@ -114,7 +118,7 @@ async fn serve(state: AppState, user: AuthUser, mut socket: WebSocket) {
             }
         }
         let hello = Hello {
-            protocol: PROTOCOL_LEVEL,
+            protocol: FEED_PROTOCOL,
         };
         if socket.send(binary(&hello)).await.is_err() {
             break 'serving None;

@@ -30,6 +30,7 @@ mod claim;
 pub mod collab_room;
 mod collections;
 pub mod feed;
+pub(crate) mod format;
 pub mod limits;
 mod local_rows;
 mod payloads;
@@ -95,7 +96,6 @@ const KIND_ASSETS: &str = "assets";
 const KIND_SIGNATURES: &str = "signatures";
 const KIND_PLACEMENTS: &str = "placements";
 
-const PAYLOAD_SCHEMA: u32 = 2;
 // v2: a room's key comes from the note's key and uid alone. v1 also took
 // eight bytes of an epoch, and a salt for a note in a shared folder.
 const LIVE_COLLAB_KEY_INFO: &[u8] = b"mindstream-live-collab-key/v2";
@@ -339,6 +339,9 @@ pub struct SyncCompletedEvent {
     /// Empty when everything went up, which is also what takes an earlier
     /// notice away.
     pub limits: Vec<LimitReached>,
+    /// The spaces this sync left alone or did not push to for their format,
+    /// see [`format`]. Empty takes an earlier notice away.
+    pub formats: Vec<format::FormatHold>,
 }
 
 /// Emitted when the pre-sync reachability probe fails — the active
@@ -459,6 +462,7 @@ pub async fn sync_now(app: AppHandle) -> CommandResult<SyncReport> {
         assets_pulled_ids: delta.assets_pulled_ids,
         tree_changed: delta.tree_changed,
         limits: delta.limits,
+        formats: delta.formats,
     };
     let event_name = AppEvent::SyncCompleted.as_str();
     if let Err(err) = app.emit(event_name, &event) {
@@ -491,6 +495,8 @@ pub struct SyncDelta {
     /// The spaces whose push the server refused for a limit. Their rows
     /// stay dirty and go up with the first sync that has room.
     pub limits: Vec<LimitReached>,
+    /// See [`SyncCompletedEvent::formats`].
+    pub formats: Vec<format::FormatHold>,
     /// The key of each note this sync pulled or pushed, to be sealed and
     /// kept once it is over. See [`room_keys`].
     pub room_keys: room_keys::Learned,
@@ -527,13 +533,26 @@ fn run(
     // visited. When that is every space, the sync ends here.
     let changes = account_changes(db, &cm)?;
 
+    let mut vault_writable = false;
     let vault_im = match open_vault(db, &cm, &changes)? {
-        Some(vault_col) => Some(
-            cm.item_manager(&vault_col)
-                .map_err(|e| AppError::InvalidArg(format!("item_manager(vault): {e}")))?,
-        ),
+        Some(vault_col) => {
+            let standing = format::settle(db, account, &vault_col, None)?;
+            delta
+                .formats
+                .extend(format::FormatHold::new(db, standing, None));
+            vault_writable = standing == format::Standing::Current;
+            if standing == format::Standing::AppTooOld {
+                None
+            } else {
+                Some(
+                    cm.item_manager(&vault_col)
+                        .map_err(|e| AppError::InvalidArg(format!("item_manager(vault): {e}")))?,
+                )
+            }
+        }
         None => None,
     };
+    let vault_push = vault_im.as_ref().filter(|_| vault_writable);
 
     // --- Pull phase ---
     // Every space that is visited is pulled before anything is pushed, the
@@ -561,8 +580,16 @@ fn run(
     // there (a manifest that does not decode, a folder that cannot be
     // fetched) is logged and must never stop the user's own notes from
     // syncing.
-    let shared = match scopes::pull_scopes(db, &cm, &changes, &mut delta, self_username, &mut held)
-    {
+    let pulled = scopes::pull_scopes(
+        db,
+        account,
+        &cm,
+        &changes,
+        &mut delta,
+        self_username,
+        &mut held,
+    );
+    let shared = match pulled {
         Ok(shared) => shared,
         Err(e) => {
             log::error!("[sync] shared folders not synced (vault sync unaffected): {e}");
@@ -592,7 +619,7 @@ fn run(
     // creation in the second. In this order no device ever finds it in
     // both, which is what lets a pull refuse an item whose row is at home
     // somewhere else (see `claim`).
-    if let Some(vault_im) = &vault_im {
+    if let Some(vault_im) = vault_push {
         // Before anything else: a record has to be on the server by the
         // time the item it speaks for is, see `claim`.
         push_placements(db, vault_im, &mut delta.report.conflicts_resolved)?;
@@ -604,7 +631,7 @@ fn run(
     scopes::drain_scope_tombstones(db, &shared.open, &mut delta.notes_pulled_ids);
     scopes::push_scopes(db, &cm, &shared.open, &mut delta, seal);
 
-    if let Some(vault_im) = &vault_im {
+    if let Some(vault_im) = vault_push {
         if let Err(err) = push_vault(db, vault_im, &mut delta.report, &mut delta.room_keys, seal) {
             // A full vault is not a sync that failed. Everything was
             // pulled, the shared folders were pushed, and what could not go
@@ -624,7 +651,10 @@ fn run(
     //
     // What this sync pushed is past the cursor, so the next sync is told
     // those spaces changed and pulls its own changes back once.
-    if shared.complete && !holds_remain(db)? {
+    //
+    // A space held back for its format keeps it back too, so every sync
+    // visits that space again and says so until the hold ends.
+    if shared.complete && !holds_remain(db)? && delta.formats.is_empty() {
         save_stoken(db, KIND_ACCOUNT, changes.stoken.as_deref())?;
     }
 

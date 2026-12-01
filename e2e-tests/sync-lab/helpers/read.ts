@@ -10,7 +10,6 @@ export interface NoteRow {
   title: string;
   body: string;
   dirty: number;
-  payload_schema: number;
   etebase_uid: string | null;
   trashed_at: string | null;
   parent_collection_id: string | null;
@@ -21,7 +20,7 @@ export interface NoteRow {
 }
 
 const COLUMNS =
-  'id, title, body, dirty, payload_schema, etebase_uid, trashed_at, parent_collection_id, share_scope_id, released, note_kind, yrs_state';
+  'id, title, body, dirty, etebase_uid, trashed_at, parent_collection_id, share_scope_id, released, note_kind, yrs_state';
 
 export function notes(d: Device) {
   return d.query<NoteRow>(
@@ -138,7 +137,7 @@ export function text(r: NoteRow): string {
           .join('\n')
       );
     case 'markdown':
-      if (r.payload_schema === 2 && r.yrs_state?.length) {
+      if (r.yrs_state?.length) {
         const shown = withDoc(r, (doc) => {
           const fragment = doc.getXmlFragment('prosemirror');
           return fragment.length ? fragmentText(fragment).join('\n\n') : null;

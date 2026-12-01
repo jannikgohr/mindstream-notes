@@ -123,13 +123,12 @@ pub(super) fn push_folders(
     let mut prepared: Vec<(Item, String)> = Vec::with_capacity(dirty.len());
     for row in &dirty {
         let payload = FolderPayload {
-            schema: PAYLOAD_SCHEMA,
             id: row.id.clone(),
             parent_folder_id: row.parent_collection_id.clone(),
             name: row.name.clone(),
             position: row.position,
-            created: Some(time_on_wire(row.created)),
-            modified: Some(time_on_wire(row.modified)),
+            created: row.created,
+            modified: row.modified,
         };
         let bytes = rmp_serde::to_vec_named(&payload)
             .map_err(|e| AppError::InvalidArg(format!("encode folder: {e}")))?;
@@ -264,16 +263,14 @@ pub(super) fn push_notes(
         };
 
         let payload = NotePayload {
-            schema: pushed_schema(row.schema),
             id: row.id.clone(),
             parent_folder_id: row.parent_collection_id.clone(),
             title: row.title.clone(),
             position: row.position,
-            created: Some(time_on_wire(row.created)),
-            modified: Some(time_on_wire(row.modified)),
-            tags: row.tags.clone(),
+            created: row.created,
+            modified: row.modified,
             tags_state: row.tags_state.clone(),
-            trashed_at: row.trashed_at.map(time_on_wire),
+            trashed_at: row.trashed_at,
             yrs_state: row.yrs_state.clone(),
             body: row.body.clone(),
             crypto_key: key_for_payload.clone(),
@@ -340,8 +337,7 @@ pub(super) fn push_notes(
 /// Upload dirty asset rows to the assets Etebase collection.
 ///
 /// Mirrors push_notes but simpler: no key/encryption metadata to roll
-/// over (Etebase's per-collection key handles E2EE itself), and no
-/// schema flip-flop (assets have one payload version for now). After
+/// over (Etebase's per-collection key handles E2EE itself). After
 /// the batch transaction we clear `dirty` and stamp the assigned
 /// etebase_uid / etag on each local row.
 ///
@@ -369,14 +365,13 @@ pub(super) fn push_assets(
     let mut prepared: Vec<(Item, String)> = Vec::with_capacity(dirty.len());
     for row in &dirty {
         let payload = AssetPayload {
-            schema: 1,
             id: row.id.clone(),
             owning_note_id: row.owning_note_id.clone(),
             mime_type: row.mime_type.clone(),
             bytes: row.bytes.clone(),
             size: row.size,
-            created: time_on_wire(row.created),
-            modified: time_on_wire(row.modified),
+            created: row.created,
+            modified: row.modified,
         };
         let bytes = rmp_serde::to_vec_named(&payload)
             .map_err(|e| AppError::InvalidArg(format!("encode asset: {e}")))?;
@@ -452,11 +447,10 @@ pub(super) fn push_signatures(db: &Db, im: &ItemManager, report: &mut SyncReport
     let mut prepared: Vec<(Item, String)> = Vec::with_capacity(dirty.len());
     for row in &dirty {
         let payload = SignaturePayload {
-            schema: 1,
             id: row.id.clone(),
             data: row.data.clone(),
-            created: time_on_wire(row.created),
-            modified: time_on_wire(row.modified),
+            created: row.created,
+            modified: row.modified,
         };
         let bytes = rmp_serde::to_vec_named(&payload)
             .map_err(|e| AppError::InvalidArg(format!("encode signature: {e}")))?;
@@ -597,7 +591,6 @@ fn push_placement_batch(
         }
         sent.push(entry);
         let payload = PlacementPayload {
-            schema: 1,
             id: record.id.clone(),
             scope: record.scope.clone(),
             moved_at: record.moved_at,
@@ -727,18 +720,8 @@ pub(super) fn refetch_and_remerge(
             if let Ok(mut local_payload) = rmp_serde::from_slice::<NotePayload>(&local_bytes) {
                 local_payload.yrs_state =
                     yrs_doc::merge_remote(&local_payload.yrs_state, &server_payload.yrs_state);
-                let local_tags_state = if local_payload.tags_state.is_empty() {
-                    tags_crdt::init(&local_payload.tags)
-                } else {
-                    local_payload.tags_state.clone()
-                };
-                let server_tags_state = if server_payload.tags_state.is_empty() {
-                    tags_crdt::init(&server_payload.tags)
-                } else {
-                    server_payload.tags_state
-                };
-                local_payload.tags_state = tags_crdt::merge(&local_tags_state, &server_tags_state);
-                local_payload.tags = tags_crdt::tags(&local_payload.tags_state);
+                local_payload.tags_state =
+                    tags_crdt::merge(&local_payload.tags_state, &server_payload.tags_state);
                 let merged = rmp_serde::to_vec_named(&local_payload)
                     .map_err(|e| EtebaseError::Generic(format!("re-encode merged note: {e}")))?;
                 *item = server;
@@ -885,12 +868,6 @@ pub(super) fn drain_tombstones_absorbing(
     Ok(())
 }
 
-/// The schema a note goes up in. A note a newer app wrote keeps its own,
-/// so this app never passes off content it cannot read as its own format.
-fn pushed_schema(row_schema: i64) -> u32 {
-    u32::try_from(row_schema).map_or(PAYLOAD_SCHEMA, |schema| schema.max(PAYLOAD_SCHEMA))
-}
-
 #[derive(Clone, Copy)]
 enum PushedKind {
     Folder,
@@ -963,14 +940,8 @@ fn acknowledge_push(conn: &Connection, receipt: PushReceipt<'_>) -> AppResult<()
         )?;
     } else if matches!(receipt.kind, PushedKind::Note) {
         conn.execute(
-            "UPDATE notes SET payload_schema = MAX(payload_schema, ?1), tags_state = ?2
-            WHERE id = ?3 AND modified = ?4",
-            params![
-                PAYLOAD_SCHEMA as i64,
-                receipt.tags_state,
-                receipt.id,
-                receipt.modified
-            ],
+            "UPDATE notes SET tags_state = ?1 WHERE id = ?2 AND modified = ?3",
+            params![receipt.tags_state, receipt.id, receipt.modified],
         )?;
     }
     Ok(())
@@ -1044,54 +1015,6 @@ mod receipt_tests {
                 )?,
                 0
             );
-            Ok(())
-        })
-        .unwrap();
-    }
-
-    #[test]
-    fn a_push_keeps_the_schema_of_a_note_from_a_newer_app() {
-        let db = crate::db::open_memory_for_tests();
-        db.with_conn(|c| {
-            for schema in [1, 3] {
-                let note = crate::notes::create(
-                    c,
-                    crate::notes::CreateNote {
-                        title: None,
-                        body: None,
-                        parent_collection_id: None,
-                        note_kind: None,
-                    },
-                )?;
-                c.execute(
-                    "UPDATE notes SET payload_schema = ?1 WHERE id = ?2",
-                    params![schema, note.summary.id],
-                )?;
-                acknowledge_push(
-                    c,
-                    PushReceipt {
-                        kind: PushedKind::Note,
-                        id: &note.summary.id,
-                        modified: pushed_at(&note),
-                        previous_uid: None,
-                        scope: None,
-                        uid: &format!("uid-{schema}"),
-                        etag: "etag",
-                        tags_state: &[],
-                    },
-                )?;
-                let stored: i64 = c.query_row(
-                    "SELECT payload_schema FROM notes WHERE id = ?1",
-                    params![note.summary.id],
-                    |r| r.get(0),
-                )?;
-                // An older note goes up in today's schema, a newer one in its own.
-                assert_eq!(stored, schema.max(PAYLOAD_SCHEMA as i64));
-                assert_eq!(
-                    pushed_schema(schema),
-                    schema.max(PAYLOAD_SCHEMA as i64) as u32
-                );
-            }
             Ok(())
         })
         .unwrap();

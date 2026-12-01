@@ -45,7 +45,7 @@ vi.mock('$lib/api/auth.svelte', () => ({ refreshAuthSession }));
 
 import de from '$lib/settings/i18n/de.json';
 import en from '$lib/settings/i18n/en.json';
-import type { SyncLimitReached } from '$lib/api/events';
+import type { SyncFormatHold, SyncLimitReached } from '$lib/api/events';
 import { notificationState } from './store.svelte';
 import {
   clearServerUnreachable,
@@ -54,7 +54,9 @@ import {
   installSyncStatusBridge,
   reportServerUnreachable,
   reportSessionEnded,
+  reportFormatHolds,
   reportSyncLimits,
+  SYNC_FORMAT_UI_KEYS,
   SYNC_LIMIT_UI_KEYS
 } from './sync-status';
 
@@ -265,6 +267,52 @@ describe('reportSyncLimits', () => {
   it('has every sentence in both languages, with the same slots', () => {
     const slots = (text: string) => (text.match(/\{\w+\}/g) ?? []).sort();
     for (const key of SYNC_LIMIT_UI_KEYS) {
+      const english = (en.ui as Record<string, string>)[key];
+      const german = (de.ui as Record<string, string>)[key];
+      expect(english, `en ${key}`).toBeTypeOf('string');
+      expect(german, `de ${key}`).toBeTypeOf('string');
+      expect(slots(german), key).toEqual(slots(english));
+    }
+  });
+});
+
+describe('reportFormatHolds', () => {
+  const VAULT_PAUSED: SyncFormatHold = {
+    reason: 'app_too_old',
+    folder_id: null,
+    folder_name: null,
+    owner: null
+  };
+  const ADAS_FOLDER_WAITS: SyncFormatHold = {
+    reason: 'waiting_for_owner',
+    folder_id: 'root_1',
+    folder_name: 'Trip plans',
+    owner: 'ada'
+  };
+
+  it('tells the user to update, or whose update a folder waits for', () => {
+    reportFormatHolds([VAULT_PAUSED, ADAS_FOLDER_WAITS]);
+    expect(
+      texts()
+        .map((n) => n.title)
+        .sort()
+    ).toEqual([
+      'Update the app to keep syncing',
+      '“Trip plans” waits for ada to update'
+    ]);
+    reportFormatHolds([
+      { ...VAULT_PAUSED, folder_id: 'root_2', folder_name: 'Recipes' }
+    ]);
+    expect(texts().map((n) => n.title)).toEqual([
+      'Update the app to keep syncing “Recipes”'
+    ]);
+    reportFormatHolds([]);
+    expect(notificationState.items).toHaveLength(0);
+  });
+
+  it('has every sentence in both languages, with the same slots', () => {
+    const slots = (text: string) => (text.match(/\{\w+\}/g) ?? []).sort();
+    for (const key of SYNC_FORMAT_UI_KEYS) {
       const english = (en.ui as Record<string, string>)[key];
       const german = (de.ui as Record<string, string>)[key];
       expect(english, `en ${key}`).toBeTypeOf('string');

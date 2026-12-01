@@ -47,7 +47,8 @@ pub enum Error {
     /// can act on. The Mindstream calls return this for every refusal. The
     /// Etebase ones keep the variants above, except for a write that would
     /// go over a limit, see `mindstream::refusal::limit`, and an answer that
-    /// would not fit, see `mindstream::refusal::TOO_MUCH_AT_ONCE`.
+    /// would not fit, see `mindstream::refusal::TOO_MUCH_AT_ONCE`, and one
+    /// that says which side needs updating (status 426).
     Refused {
         /// The HTTP status of the answer
         status: u16,

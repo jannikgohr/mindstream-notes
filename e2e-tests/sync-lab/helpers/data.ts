@@ -125,7 +125,7 @@ export async function removeMember(
   );
 }
 
-// ---- Markdown: the editor saves its ProseMirror fragment (schema 2) ----
+// ---- Markdown: the editor saves its ProseMirror fragment ----
 
 function paragraph(text: string) {
   const element = new Y.XmlElement('paragraph');
@@ -144,7 +144,7 @@ async function saveFragment(
   try {
     if (note.yrs_state?.length) Y.applyUpdate(doc, note.yrs_state);
     const fragment = doc.getXmlFragment('prosemirror');
-    if (note.payload_schema !== 2 || fragment.length === 0) {
+    if (fragment.length === 0) {
       if (fragment.length) fragment.delete(0, fragment.length);
       const paragraphs = note.body.split(/\n\n+/).filter(Boolean);
       fragment.insert(0, paragraphs.map(paragraph));

@@ -37,6 +37,13 @@ pub mod refusal {
     pub const CODE_THROTTLED: &str = "totp_throttled";
     /// Too many attempts from this address.
     pub const THROTTLED: &str = "throttled";
+    /// The server is on a newer protocol level than this library.
+    pub const CLIENT_PROTOCOL_TOO_OLD: &str = "client_protocol_too_old";
+    /// The server is on an older protocol level than this library.
+    pub const CLIENT_PROTOCOL_TOO_NEW: &str = "client_protocol_too_new";
+    /// The collection is at a newer format than the client declares. The
+    /// client may not write to it.
+    pub const FORMAT_TOO_OLD: &str = "format_too_old";
     /// The items named are too large to send together. Ask for fewer. One
     /// item at a time is always answered.
     pub const TOO_MUCH_AT_ONCE: &str = "too_much_at_once";

@@ -20,10 +20,10 @@ fn apply_note_keeps_local_trash_when_dirty() {
         c.execute(
             "INSERT INTO notes(id, parent_collection_id, title, body, position,
                                created, modified, trashed_at, yrs_state,
-                               etebase_uid, etebase_etag, dirty, payload_schema,
+                               etebase_uid, etebase_etag, dirty,
                                favourite, note_kind)
              VALUES ('note_x', 'coll_work', 'Local Title', '', 0, 1, 1,
-                     1780272000000, NULL, 'uid_x', 'etag_old', 1, 2,
+                     1780272000000, NULL, 'uid_x', 'etag_old', 1,
                      0, 'markdown')",
             [],
         )?;
@@ -84,10 +84,10 @@ fn apply_note_takes_remote_metadata_when_clean() {
         c.execute(
             "INSERT INTO notes(id, parent_collection_id, title, body, position,
                                created, modified, trashed_at, yrs_state,
-                               etebase_uid, etebase_etag, dirty, payload_schema,
+                               etebase_uid, etebase_etag, dirty,
                                favourite, note_kind)
              VALUES ('note_y', NULL, 'Old', '', 0, 1, 1, NULL, NULL,
-                     'uid_y', 'etag_old', 0, 2, 0, 'markdown')",
+                     'uid_y', 'etag_old', 0, 0, 'markdown')",
             [],
         )?;
         Ok(())
@@ -116,12 +116,12 @@ fn apply_note_takes_remote_metadata_when_clean() {
     );
     assert_eq!(
         created,
-        wire_time(Some("2026-05-01T12:00:00Z")).unwrap(),
+        at("2026-05-01T12:00:00Z"),
         "clean row takes remote created date"
     );
     assert_eq!(
         modified,
-        wire_time(Some("2026-05-02T12:00:00Z")).unwrap(),
+        at("2026-05-02T12:00:00Z"),
         "clean row takes remote modified date"
     );
 }
@@ -141,8 +141,8 @@ fn apply_note_inserts_remote_dates_for_new_rows() {
             )?)
         })
         .unwrap();
-    assert_eq!(created, wire_time(Some("2026-05-01T12:00:00Z")).unwrap());
-    assert_eq!(modified, wire_time(Some("2026-05-02T12:00:00Z")).unwrap());
+    assert_eq!(created, at("2026-05-01T12:00:00Z"));
+    assert_eq!(modified, at("2026-05-02T12:00:00Z"));
 }
 
 #[test]
@@ -154,10 +154,10 @@ fn apply_note_merges_tag_crdts_even_when_local_metadata_is_dirty() {
         c.execute(
             "INSERT INTO notes(id, parent_collection_id, title, body, position,
                                created, modified, trashed_at, yrs_state,
-                               etebase_uid, etebase_etag, dirty, payload_schema,
+                               etebase_uid, etebase_etag, dirty,
                                favourite, note_kind, tags_state)
              VALUES ('note_tags', NULL, 'Local Title', '', 0, 1, 1, NULL, NULL,
-                     'uid_tags', 'etag_old', 1, 2, 0, 'markdown', ?1)",
+                     'uid_tags', 'etag_old', 1, 0, 'markdown', ?1)",
             params![local_state],
         )?;
         c.execute(
@@ -169,8 +169,7 @@ fn apply_note_merges_tag_crdts_even_when_local_metadata_is_dirty() {
     .unwrap();
 
     let mut remote = remote_note("note_tags", None, None);
-    remote.tags = vec!["remote".into()];
-    remote.tags_state = tags_crdt::init(&remote.tags);
+    remote.tags_state = tags_crdt::init(&["remote".to_string()]);
     apply_note_payload(&db, &remote, "uid_tags", "etag_new", None, true).unwrap();
 
     let (title, dirty): (String, i64) = db
@@ -201,10 +200,10 @@ fn apply_note_keeps_dirty_v2_rendered_body() {
         c.execute(
             "INSERT INTO notes(id, parent_collection_id, title, body, position,
                                created, modified, trashed_at, yrs_state,
-                               etebase_uid, etebase_etag, dirty, payload_schema,
+                               etebase_uid, etebase_etag, dirty,
                                favourite, note_kind)
              VALUES ('note_body', NULL, 'Local Title', 'local rendered body', 0,
-                     1, 1, NULL, NULL, 'uid_body', 'etag_old', 1, 2,
+                     1, 1, NULL, NULL, 'uid_body', 'etag_old', 1,
                      0, 'markdown')",
             [],
         )?;
@@ -239,10 +238,10 @@ fn apply_note_read_only_pull_discards_local_crdt_edits() {
         c.execute(
             "INSERT INTO notes(id, parent_collection_id, title, body, position,
                                created, modified, trashed_at, yrs_state,
-                               etebase_uid, etebase_etag, dirty, payload_schema,
+                               etebase_uid, etebase_etag, dirty,
                                favourite, note_kind, tags_state, share_scope_id)
              VALUES ('note_read_only', NULL, 'Local Title', 'local rendered', 0,
-                     1, 1, NULL, ?1, 'uid_ro', 'etag_old', 1, 1,
+                     1, 1, NULL, ?1, 'uid_ro', 'etag_old', 1,
                      1, 'markdown', ?2, 'scope_1')",
             params![local_state, local_tags_state],
         )?;
@@ -256,14 +255,12 @@ fn apply_note_read_only_pull_discards_local_crdt_edits() {
 
     let remote_tags = vec!["remote".to_string()];
     let remote = NotePayload {
-        schema: 2,
         id: "note_read_only".into(),
         parent_folder_id: None,
         title: "Remote Title".into(),
         position: 7,
-        created: Some("2026-05-01T12:00:00Z".into()),
-        modified: Some("2026-05-02T12:00:00Z".into()),
-        tags: remote_tags.clone(),
+        created: at("2026-05-01T12:00:00Z"),
+        modified: at("2026-05-02T12:00:00Z"),
         tags_state: tags_crdt::init(&remote_tags),
         trashed_at: None,
         yrs_state: yrs_doc::init_with_markdown("remote"),
@@ -323,10 +320,10 @@ fn apply_note_relinks_a_row_whose_etebase_uid_was_cleared() {
         c.execute(
             "INSERT INTO notes(id, parent_collection_id, title, body, position,
                                created, modified, trashed_at, yrs_state,
-                               etebase_uid, etebase_etag, dirty, payload_schema,
+                               etebase_uid, etebase_etag, dirty,
                                favourite, note_kind)
              VALUES ('note_x', 'coll_work', 'Local Title', 'local body', 0, 1, 1,
-                     NULL, NULL, NULL, NULL, 1, 2, 0, 'markdown')",
+                     NULL, NULL, NULL, NULL, 1, 0, 'markdown')",
             [],
         )?;
         Ok(())
@@ -362,16 +359,17 @@ fn apply_note_relinks_a_row_whose_etebase_uid_was_cleared() {
     );
 }
 
-/// A local row with unpushed edits, in the schema of today's editor.
+/// A local row with unpushed edits that no editor has opened: its body is
+/// all there is of it.
 fn insert_dirty_local_note(db: &Db, body: &str) {
     db.with_conn(|c| {
         c.execute(
             "INSERT INTO notes(id, parent_collection_id, title, body, position,
                                created, modified, trashed_at, yrs_state,
-                               etebase_uid, etebase_etag, dirty, payload_schema,
+                               etebase_uid, etebase_etag, dirty,
                                favourite, note_kind)
-             VALUES ('note_x', NULL, 'Plan', ?1, 0, 1, 1, NULL, X'0A0B',
-                     'uid_x', 'etag_old', 1, 2, 0, 'markdown')",
+             VALUES ('note_x', NULL, 'Plan', ?1, 0, 1, 1, NULL, NULL,
+                     'uid_x', 'etag_old', 1, 0, 'markdown')",
             params![body],
         )?;
         Ok(())
@@ -380,61 +378,41 @@ fn insert_dirty_local_note(db: &Db, body: &str) {
 }
 
 #[test]
-fn apply_note_keeps_unpushed_edits_as_a_copy_when_another_schema_arrives() {
+fn apply_note_keeps_an_unopened_note_s_edit_as_a_copy_when_a_fragment_arrives() {
     let db = open_memory_for_tests();
     insert_dirty_local_note(&db, "local edit");
+    let fragment = yrs_doc::editor_state_for_tests("converted");
     let mut remote = remote_note("note_x", None, None);
-    remote.schema = 3;
     remote.body = "converted".into();
-    remote.yrs_state = vec![3, 3];
+    remote.yrs_state = fragment.clone();
     apply_note_payload(&db, &remote, "uid_x", "etag_new", None, true).unwrap();
-    // A later pull of the same version copies nothing again and leaves a
-    // state this app cannot read as it came.
+    // A later pull of the same version copies nothing again.
     apply_note_payload(&db, &remote, "uid_x", "etag_new", None, true).unwrap();
 
-    let (body, schema, state): (String, i64, Vec<u8>) = db
-        .with_conn(|c| {
-            Ok(c.query_row(
-                "SELECT body, payload_schema, yrs_state FROM notes WHERE id = 'note_x'",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )?)
-        })
-        .unwrap();
-    assert_eq!((body.as_str(), schema, state), ("converted", 3, vec![3, 3]));
+    assert_eq!(
+        body_state(&db, "note_x"),
+        ("converted".to_string(), fragment)
+    );
 
-    type Copy = (String, String, Vec<u8>, i64, i64, Option<String>);
+    type Copy = (String, String, Option<Vec<u8>>, i64, Option<String>);
     let copies: Vec<Copy> = db
         .with_conn(|c| {
             let mut stmt = c.prepare(
-                "SELECT title, body, yrs_state, payload_schema, dirty, etebase_uid
+                "SELECT title, body, yrs_state, dirty, etebase_uid
                  FROM notes WHERE id != 'note_x'",
             )?;
             let rows = stmt.query_map([], |r| {
-                Ok((
-                    r.get(0)?,
-                    r.get(1)?,
-                    r.get(2)?,
-                    r.get(3)?,
-                    r.get(4)?,
-                    r.get(5)?,
-                ))
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
             })?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
         })
         .unwrap();
     assert_eq!(copies.len(), 1, "one copy keeps the local edits");
-    let (title, body, state, schema, dirty, uid) = &copies[0];
+    let (title, body, state, dirty, uid) = &copies[0];
     assert!(title.starts_with("Plan (conflict, "), "{title}");
     assert_eq!(
-        (
-            body.as_str(),
-            state.as_slice(),
-            *schema,
-            *dirty,
-            uid.as_deref()
-        ),
-        ("local edit", &[0x0A, 0x0B][..], 2, 1, None)
+        (body.as_str(), state.as_deref(), *dirty, uid.as_deref()),
+        ("local edit", None, 1, None)
     );
 }
 
@@ -443,8 +421,8 @@ fn apply_note_makes_no_copy_when_the_local_text_is_already_remote() {
     let db = open_memory_for_tests();
     insert_dirty_local_note(&db, "same text");
     let mut remote = remote_note("note_x", None, None);
-    remote.schema = 3;
     remote.body = "same text".into();
+    remote.yrs_state = yrs_doc::editor_state_for_tests("same text");
     apply_note_payload(&db, &remote, "uid_x", "etag_new", None, true).unwrap();
     let notes: i64 = db
         .with_conn(|c| Ok(c.query_row("SELECT count(*) FROM notes", [], |r| r.get(0))?))
@@ -469,8 +447,7 @@ fn create_note_of_kind(db: &Db, kind: &str) -> String {
     .unwrap()
 }
 
-/// A save that sends only a body, as a plugin document or the legacy-link
-/// conversion does.
+/// A save that sends only a body, as a plugin document does.
 fn save_body(db: &Db, id: &str, body: &str) {
     db.with_conn_mut(|c| {
         crate::notes::update(
@@ -496,9 +473,9 @@ fn save_state(db: &Db, id: &str, state: &[u8]) {
         .unwrap();
 }
 
-/// The row as a push sends it today: every note goes up as schema 2. The
-/// receipt of a push that an edit overtook gives the row its server identity
-/// but leaves it dirty and in its own schema (`acknowledge_push`).
+/// The row as a push sends it. The receipt of a push that an edit overtook
+/// gives the row its server identity but leaves it dirty
+/// (`acknowledge_push`).
 fn push_overtaken_by_an_edit(db: &Db, id: &str) -> NotePayload {
     let (title, body, state, kind): (String, String, Vec<u8>, String) = db
         .with_conn(|c| {
@@ -534,12 +511,12 @@ fn note_ids(db: &Db) -> Vec<String> {
     .unwrap()
 }
 
-fn schema_body_state(db: &Db, id: &str) -> (i64, String, Vec<u8>) {
+fn body_state(db: &Db, id: &str) -> (String, Vec<u8>) {
     db.with_conn(|c| {
         Ok(c.query_row(
-            "SELECT payload_schema, body, COALESCE(yrs_state, X'') FROM notes WHERE id = ?1",
+            "SELECT body, COALESCE(yrs_state, X'') FROM notes WHERE id = ?1",
             params![id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )?)
     })
     .unwrap()
@@ -576,7 +553,7 @@ fn apply_note_merges_a_plugin_document_whose_push_an_edit_overtook() {
         std::slice::from_ref(&id),
         "no copy of the device's own edit"
     );
-    let (_, body, _) = schema_body_state(&db, &id);
+    let (body, _) = body_state(&db, &id);
     assert_eq!(body, "first\nsecond");
 }
 
@@ -591,101 +568,11 @@ fn apply_note_keeps_strokes_drawn_while_the_first_push_was_out() {
 
     apply_note_payload(&db, &pushed, "uid_x", "etag_1", None, true).unwrap();
 
-    let (_, _, state) = schema_body_state(&db, &id);
+    let (_, state) = body_state(&db, &id);
     assert!(
         yrs_doc::contains_state(&state, &both),
         "the second stroke is gone"
     );
-}
-
-#[test]
-fn apply_note_copies_strokes_a_newer_app_cannot_merge() {
-    let db = open_memory_for_tests();
-    let (first, both) = strokes();
-    let id = create_note_of_kind(&db, "ink");
-    save_state(&db, &id, &first);
-    let mut newer = push_overtaken_by_an_edit(&db, &id);
-    save_state(&db, &id, &both);
-    newer.schema = 3;
-
-    apply_note_payload(&db, &newer, "uid_x", "etag_2", None, true).unwrap();
-
-    let ids = note_ids(&db);
-    assert_eq!(ids.len(), 2, "a copy keeps the unpushed stroke");
-    let (_, _, state) = schema_body_state(&db, &ids[1]);
-    assert!(yrs_doc::contains_state(&state, &both));
-}
-
-/// The text of a state's editor fragment, one line per text node.
-fn fragment_text(state: &[u8]) -> String {
-    use yrs::updates::decoder::Decode;
-    use yrs::{GetString, Transact, Update, XmlFragment, XmlOut};
-    let doc = yrs::Doc::new();
-    if let Ok(update) = Update::decode_v1(state) {
-        doc.transact_mut().apply_update(update).unwrap();
-    }
-    let fragment = doc.get_or_insert_xml_fragment("prosemirror");
-    let txn = doc.transact();
-    fragment
-        .successors(&txn)
-        .filter_map(|node| match node {
-            XmlOut::Text(text) => Some(text.get_string(&txn)),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// What `NoteEditor.svelte` shows on open: the fragment of a schema 2 state
-/// that has one, the body otherwise.
-fn editor_opens(db: &Db, id: &str) -> String {
-    let (schema, body, state) = schema_body_state(db, id);
-    let fragment = fragment_text(&state);
-    if schema == 2 && !fragment.is_empty() {
-        fragment
-    } else {
-        body
-    }
-}
-
-#[test]
-fn apply_note_copy_of_a_body_only_edit_opens_with_that_edit() {
-    let db = open_memory_for_tests();
-    let base = yrs_doc::editor_state_for_tests("Draft");
-    db.with_conn(|c| {
-        c.execute(
-            "INSERT INTO notes(id, parent_collection_id, title, body, position,
-                               created, modified, trashed_at, yrs_state,
-                               etebase_uid, etebase_etag, dirty, payload_schema,
-                               favourite, note_kind)
-             VALUES ('note_x', NULL, 'Plan', 'Draft', 0, 1, 1, NULL, ?1,
-                     'uid_x', 'etag_old', 0, 2, 0, 'markdown')",
-            params![base],
-        )?;
-        Ok(())
-    })
-    .unwrap();
-    save_body(&db, "note_x", "Draft, linked");
-    let mut remote = remote_note("note_x", None, None);
-    remote.body = "Draft\n\nFrom the phone".into();
-    remote.yrs_state = yrs_doc::append_editor_block_for_tests(&base, 101, "From the phone", None);
-
-    apply_note_payload(&db, &remote, "uid_x", "etag_new", None, true).unwrap();
-
-    let ids = note_ids(&db);
-    assert_eq!(ids.len(), 2);
-    let copy = ids.iter().find(|id| *id != "note_x").unwrap();
-    // The receipt of the copy's first push.
-    db.with_conn(|c| {
-        c.execute(
-            "UPDATE notes SET payload_schema = MAX(payload_schema, 2) WHERE id = ?1",
-            params![copy],
-        )?;
-        Ok(())
-    })
-    .unwrap();
-    assert_eq!(editor_opens(&db, copy), "Draft, linked");
-    assert_eq!(editor_opens(&db, "note_x"), "Draft\nFrom the phone");
 }
 
 #[test]
@@ -696,10 +583,7 @@ fn apply_note_copies_a_plugin_document_both_devices_edited() {
     let base = push_overtaken_by_an_edit(&desktop, &id);
     desktop
         .with_conn(|c| {
-            c.execute(
-                "UPDATE notes SET dirty = 0, payload_schema = 2 WHERE id = ?1",
-                params![id],
-            )?;
+            c.execute("UPDATE notes SET dirty = 0 WHERE id = ?1", params![id])?;
             Ok(())
         })
         .unwrap();
@@ -713,127 +597,10 @@ fn apply_note_copies_a_plugin_document_both_devices_edited() {
 
     // The editor shows only the body, so a merged state would hide one side.
     let ids = note_ids(&desktop);
-    let mut bodies: Vec<String> = ids
-        .iter()
-        .map(|id| schema_body_state(&desktop, id).1)
-        .collect();
+    let mut bodies: Vec<String> = ids.iter().map(|id| body_state(&desktop, id).0).collect();
     bodies.sort();
     assert_eq!(bodies, ["base\nfrom desktop", "base\nfrom phone"]);
-    assert_eq!(schema_body_state(&desktop, &id).1, "base\nfrom phone");
-}
-
-#[test]
-fn apply_note_keeps_a_body_only_edit_its_own_earlier_push_lacks() {
-    let db = open_memory_for_tests();
-    let base = yrs_doc::editor_state_for_tests("Draft");
-    db.with_conn(|c| {
-        c.execute(
-            "INSERT INTO notes(id, parent_collection_id, title, body, position,
-                               created, modified, trashed_at, yrs_state,
-                               etebase_uid, etebase_etag, dirty, payload_schema,
-                               favourite, note_kind)
-             VALUES ('note_x', NULL, 'Plan', 'Draft', 0, 1, 1, NULL, ?1,
-                     'uid_x', 'etag_old', 0, 2, 0, 'markdown')",
-            params![base],
-        )?;
-        Ok(())
-    })
-    .unwrap();
-    save_body(&db, "note_x", "Draft, first");
-    let pushed = push_overtaken_by_an_edit(&db, "note_x");
-    // The receipt matched, so the row is clean and schema 2 again.
-    db.with_conn(|c| {
-        c.execute(
-            "UPDATE notes SET dirty = 0, payload_schema = 2 WHERE id = 'note_x'",
-            [],
-        )?;
-        Ok(())
-    })
-    .unwrap();
-    save_body(&db, "note_x", "Draft, first, second");
-
-    // The next pull brings this device's own earlier push back.
-    apply_note_payload(&db, &pushed, "uid_x", "etag_1", None, true).unwrap();
-
-    assert_eq!(
-        note_ids(&db),
-        ["note_x"],
-        "no copy of the device's own edit"
-    );
-    assert_eq!(editor_opens(&db, "note_x"), "Draft, first, second");
-}
-
-#[test]
-fn apply_note_keeps_the_body_when_an_older_app_sends_what_it_already_holds() {
-    let db = open_memory_for_tests();
-    let state = yrs_doc::editor_state_for_tests("Draft");
-    db.with_conn(|c| {
-        c.execute(
-            "INSERT INTO notes(id, parent_collection_id, title, body, position,
-                               created, modified, trashed_at, yrs_state,
-                               etebase_uid, etebase_etag, dirty, payload_schema,
-                               favourite, note_kind)
-             VALUES ('note_x', NULL, 'Plan', 'Draft', 0, 1, 1, NULL, ?1,
-                     'uid_x', 'etag_old', 0, 2, 0, 'markdown')",
-            params![state],
-        )?;
-        Ok(())
-    })
-    .unwrap();
-    let mut older = remote_note("note_x", None, None);
-    older.schema = 1;
-    older.body = String::new();
-    older.yrs_state = state.clone();
-
-    apply_note_payload(&db, &older, "uid_x", "etag_1", None, true).unwrap();
-
-    assert_eq!(
-        schema_body_state(&db, "note_x"),
-        (2, "Draft".to_string(), state)
-    );
-}
-
-#[test]
-fn apply_note_copies_a_drawing_a_newer_app_changed_only_once() {
-    let db = open_memory_for_tests();
-    let id = create_note_of_kind(&db, "ink");
-    save_state(&db, &id, &[9, 9]);
-    let mut newer = push_overtaken_by_an_edit(&db, &id);
-    newer.schema = 3;
-    newer.yrs_state = vec![3, 3];
-
-    apply_note_payload(&db, &newer, "uid_x", "etag_2", None, true).unwrap();
-    apply_note_payload(&db, &newer, "uid_x", "etag_2", None, true).unwrap();
-
-    assert_eq!(
-        note_ids(&db).len(),
-        2,
-        "one copy, however often it is pulled"
-    );
-    assert_eq!(schema_body_state(&db, &id).2, vec![3, 3]);
-}
-
-#[test]
-fn apply_note_keeps_a_newer_app_state_when_an_older_app_sends_nothing_new() {
-    let db = open_memory_for_tests();
-    let id = create_note_of_kind(&db, "ink");
-    save_state(&db, &id, &[9, 9]);
-    let mut older = push_overtaken_by_an_edit(&db, &id);
-    db.with_conn(|c| {
-        c.execute(
-            "UPDATE notes SET yrs_state = X'0303', payload_schema = 3, dirty = 0 WHERE id = ?1",
-            params![id],
-        )?;
-        Ok(())
-    })
-    .unwrap();
-    older.schema = 1;
-    older.yrs_state = Vec::new();
-
-    apply_note_payload(&db, &older, "uid_x", "etag_2", None, true).unwrap();
-
-    let (schema, _, state) = schema_body_state(&db, &id);
-    assert_eq!((schema, state), (3, vec![3, 3]));
+    assert_eq!(body_state(&desktop, &id).0, "base\nfrom phone");
 }
 
 /// A synced Markdown note in the vault, as the editor saved it.
@@ -842,10 +609,10 @@ fn insert_synced_note(db: &Db, state: &[u8]) {
         c.execute(
             "INSERT INTO notes(id, parent_collection_id, title, body, position,
                                created, modified, trashed_at, yrs_state,
-                               etebase_uid, etebase_etag, dirty, payload_schema,
+                               etebase_uid, etebase_etag, dirty,
                                favourite, note_kind)
              VALUES ('note_x', NULL, 'Plan', 'Draft', 0, 1, 1, NULL, ?1,
-                     'uid_x', 'etag_1', 0, 2, 0, 'markdown')",
+                     'uid_x', 'etag_1', 0, 0, 'markdown')",
             params![state],
         )?;
         Ok(())
@@ -906,7 +673,7 @@ fn a_moved_note_takes_in_the_edit_it_never_pulled() {
 
     assert!(absorb_unseen_note(&db, &theirs, "uid_x").unwrap());
 
-    let (_, _, state) = schema_body_state(&db, "note_x");
+    let (_, state) = body_state(&db, "note_x");
     assert!(yrs_doc::live_strings(&state).contains("Their line"));
     assert_eq!(
         home_of(&db, "note_x"),
@@ -927,7 +694,7 @@ fn only_a_note_that_moved_takes_in_an_unseen_revision() {
     // Still the same item: an ordinary pull deals with it.
     insert_synced_note(&db, &base);
     assert!(!absorb_unseen_note(&db, &theirs, "uid_x").unwrap());
-    assert_eq!(schema_body_state(&db, "note_x").2, base);
+    assert_eq!(body_state(&db, "note_x").1, base);
 }
 
 #[test]
@@ -939,9 +706,8 @@ fn a_note_another_space_takes_over_lands_in_that_space_s_folder() {
     db.with_conn(|c| apply_remote_delete(c, "notes", "uid_x", None))
         .unwrap();
     let mut moved = remote_note("note_x", Some("shared"), None);
-    moved.schema = 3;
     moved.body = "converted".into();
-    moved.yrs_state = vec![3, 3];
+    moved.yrs_state = yrs_doc::editor_state_for_tests("converted");
 
     apply_note_payload(&db, &moved, "uid_f", "etag_f", Some("scope_1"), true).unwrap();
 
@@ -1009,7 +775,7 @@ fn a_note_moved_out_and_back_does_not_go_back_under_its_retired_item() {
         (Some("scope_1"), None, 1),
         "it goes up as a new item, not into the one being deleted"
     );
-    let live = yrs_doc::live_strings(&schema_body_state(&db, "note_x").2);
+    let live = yrs_doc::live_strings(&body_state(&db, "note_x").1);
     assert!(
         live.contains("Their line") && live.contains("My line"),
         "{live}"

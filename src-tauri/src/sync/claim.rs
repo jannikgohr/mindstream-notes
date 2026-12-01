@@ -829,10 +829,10 @@ fn recover_as_new_note(tx: &Connection, id: &str) -> AppResult<()> {
     tx.execute(
         "INSERT INTO notes
                 (id, parent_collection_id, title, body, position, created, modified,
-                 trashed_at, yrs_state, dirty, payload_schema, favourite, note_kind,
+                 trashed_at, yrs_state, dirty, favourite, note_kind,
                  tags_state, share_scope_id)
          SELECT ?2, parent_collection_id, title, body, position, created, modified, trashed_at,
-                yrs_state, 1, payload_schema, favourite, note_kind, tags_state,
+                yrs_state, 1, favourite, note_kind, tags_state,
                 share_scope_id
            FROM notes WHERE id = ?1",
         params![id, new],

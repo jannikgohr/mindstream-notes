@@ -11,7 +11,7 @@
 use std::collections::{HashMap, HashSet};
 
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use serde_bytes::ByteBuf;
 use sqlx::PgConnection;
 
@@ -21,6 +21,7 @@ use crate::chunks;
 use crate::edge::ResponseRoom;
 use crate::error::{ApiError, ApiResult, FieldError};
 use crate::events::{self, Event};
+use crate::format;
 use crate::limits;
 use crate::sharing;
 use crate::wire::{
@@ -88,6 +89,8 @@ pub(crate) struct Membership {
     pub access_level: i16,
     /// Whether the collection's own item is deleted, which is for good.
     pub deleted: bool,
+    /// See [`crate::format`].
+    pub format: i32,
 }
 
 impl Membership {
@@ -145,8 +148,8 @@ pub(crate) async fn membership(
     // Never in the statement that locks. One that waits for the lock goes on
     // with the other rows as they were when it started, so a membership
     // taken away by whoever held the lock would still let this through.
-    let row: Option<(i64, i64, i64, i16, bool)> = sqlx::query_as(
-        "SELECT c.id, c.owner_id, c.stoken, m.access_level, COALESCE(r.deleted, FALSE)
+    let row: Option<(i64, i64, i64, i16, bool, i32)> = sqlx::query_as(
+        "SELECT c.id, c.owner_id, c.stoken, m.access_level, COALESCE(r.deleted, FALSE), c.format
          FROM collections c
          JOIN members m ON m.collection_id = c.id AND m.account_id = $2
          LEFT JOIN items i ON i.collection_id = c.id AND i.is_main
@@ -157,7 +160,7 @@ pub(crate) async fn membership(
     .bind(account_id)
     .fetch_optional(conn)
     .await?;
-    let (id, owner_id, stoken, access_level, deleted) =
+    let (id, owner_id, stoken, access_level, deleted, format) =
         row.ok_or_else(|| ApiError::not_found("Collection"))?;
     Ok(Membership {
         id,
@@ -166,6 +169,7 @@ pub(crate) async fn membership(
         stoken,
         access_level,
         deleted,
+        format,
     })
 }
 
@@ -235,6 +239,7 @@ struct ItemRow {
 #[derive(sqlx::FromRow)]
 struct CollectionRow {
     col_stoken: i64,
+    format: i32,
     access_level: i16,
     member_key: Vec<u8>,
     collection_type: Vec<u8>,
@@ -347,7 +352,7 @@ pub(crate) async fn main_items(
 
 // ---------- collections ----------
 
-const COLLECTION_COLUMNS: &str = "c.stoken AS col_stoken, m.access_level, \
+const COLLECTION_COLUMNS: &str = "c.stoken AS col_stoken, c.format, m.access_level, \
      m.encryption_key AS member_key, m.collection_type, \
      i.uid, i.version, i.encryption_key, i.stoken, \
      r.uid AS rev_uid, r.meta, r.deleted, r.chunk_ids";
@@ -383,6 +388,7 @@ fn to_wire_collections(
                 collection_key: ByteBuf::from(row.member_key),
                 collection_type: ByteBuf::from(row.collection_type),
                 stoken: state.keys.stoken(row.col_stoken),
+                format: row.format,
                 item: to_wire_item(row.item, &mut loaded)?,
             })
         })
@@ -560,8 +566,10 @@ pub async fn fetch_collection(
 pub async fn create_collection(
     State(state): State<AppState>,
     user: AuthUser,
+    headers: HeaderMap,
     Msgpack(body): Msgpack<CollectionCreate>,
 ) -> ApiResult<StatusCode> {
+    let format = format::new_space_format(&headers)?;
     validate_items(std::slice::from_ref(&body.item))?;
     sharing::validate_membership_keys(&body.collection_key, &body.collection_type)?;
     let collection_uid = body.item.uid.clone();
@@ -569,11 +577,12 @@ pub async fn create_collection(
     let mut tx = state.pool.begin().await?;
     limits::check_new_space(&mut tx, user.account_id).await?;
     let id: Option<i64> = sqlx::query_scalar(
-        "INSERT INTO collections (uid, owner_id, stoken) VALUES ($1, $2, 0)
+        "INSERT INTO collections (uid, owner_id, stoken, format) VALUES ($1, $2, 0, $3)
          ON CONFLICT (uid) DO NOTHING RETURNING id",
     )
     .bind(&collection_uid)
     .bind(user.account_id)
+    .bind(format)
     .fetch_optional(&mut *tx)
     .await?;
     let id = id.ok_or_else(|| {
@@ -586,6 +595,7 @@ pub async fn create_collection(
         stoken: 0,
         access_level: ACCESS_ADMIN,
         deleted: false,
+        format,
     };
 
     // The owner's copy of the collection key and type is stored beside the
@@ -1453,9 +1463,11 @@ async fn write_items(
     user: AuthUser,
     collection_uid: String,
     query: FetchQuery,
+    headers: HeaderMap,
     body: ItemBatch,
     mode: WriteMode,
 ) -> ApiResult<StatusCode> {
+    let declared = format::declared(&headers)?;
     validate_items(&body.items)?;
     let deps = body.deps.unwrap_or_default();
     if deps.len() > MAX_ITEMS_PER_REQUEST {
@@ -1465,6 +1477,7 @@ async fn write_items(
     let mut tx = state.pool.begin().await?;
     let collection = membership(&mut tx, user.account_id, &collection_uid, true).await?;
     collection.require_write()?;
+    format::check_write(&collection, declared)?;
     // The collection's own item holds its name, and for a shared folder who
     // shared which folder. Like inviting and removing members, changing it
     // is for an admin.
@@ -1577,16 +1590,7 @@ pub async fn batch(
     user: AuthUser,
     Path(collection_uid): Path<String>,
     Query(query): Query<FetchQuery>,
-    Msgpack(body): Msgpack<ItemBatch>,
-) -> ApiResult<StatusCode> {
-    write_items(state, user, collection_uid, query, body, WriteMode::Batch).await
-}
-
-pub async fn transaction(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Path(collection_uid): Path<String>,
-    Query(query): Query<FetchQuery>,
+    headers: HeaderMap,
     Msgpack(body): Msgpack<ItemBatch>,
 ) -> ApiResult<StatusCode> {
     write_items(
@@ -1594,6 +1598,27 @@ pub async fn transaction(
         user,
         collection_uid,
         query,
+        headers,
+        body,
+        WriteMode::Batch,
+    )
+    .await
+}
+
+pub async fn transaction(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(collection_uid): Path<String>,
+    Query(query): Query<FetchQuery>,
+    headers: HeaderMap,
+    Msgpack(body): Msgpack<ItemBatch>,
+) -> ApiResult<StatusCode> {
+    write_items(
+        state,
+        user,
+        collection_uid,
+        query,
+        headers,
         body,
         WriteMode::Transaction,
     )

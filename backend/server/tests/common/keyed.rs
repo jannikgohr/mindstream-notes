@@ -78,7 +78,7 @@ async fn request(
 ) -> Reply {
     // A client per request. One shared between tests would hand a test a
     // connection whose other end lives on a finished test's runtime.
-    let mut request = reqwest::Client::new()
+    let mut request = super::http()
         .request(method, format!("{url}/api/v1{path}"))
         .header("User-Agent", device);
     if let Some(token) = token {

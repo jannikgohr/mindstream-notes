@@ -14,4 +14,5 @@ mod collections;
 mod feed;
 mod fixtures;
 mod push;
+mod space_format;
 mod stale_body;

@@ -4,7 +4,6 @@ use crate::db::open_memory_for_tests;
 
 fn manifest(root_folder_id: &str, owner: Option<&str>) -> ShareManifest {
     ShareManifest {
-        schema: crate::sharing::SHARE_MANIFEST_SCHEMA,
         root_folder_id: root_folder_id.into(),
         owner_username: owner.map(str::to_string),
     }
@@ -36,10 +35,10 @@ fn discard_read_only_scope_edits_removes_local_rows_and_rewinds_stokens() {
         c.execute(
             "INSERT INTO notes(id, parent_collection_id, title, body, position,
                                created, modified, trashed_at, yrs_state,
-                               etebase_uid, etebase_etag, dirty, payload_schema,
+                               etebase_uid, etebase_etag, dirty,
                                favourite, note_kind, tags_state, share_scope_id)
              VALUES ('remote_note', NULL, 'Local title', 'local body', 0,
-                     1, 1, NULL, x'0102', 'uid_note', 'etag_note', 1, 2,
+                     1, 1, NULL, x'0102', 'uid_note', 'etag_note', 1,
                      1, 'markdown', x'0304', 'scope_1')",
             [],
         )?;
@@ -49,10 +48,10 @@ fn discard_read_only_scope_edits_removes_local_rows_and_rewinds_stokens() {
         )?;
         c.execute(
             "INSERT INTO notes(id, parent_collection_id, title, body, position,
-                               created, modified, dirty, payload_schema,
+                               created, modified, dirty,
                                favourite, note_kind, share_scope_id)
              VALUES ('local_note', NULL, 'Bad local note', '', 1, 1, 1,
-                     1, 2, 0, 'markdown', 'scope_1')",
+                     1, 0, 'markdown', 'scope_1')",
             [],
         )?;
         c.execute(

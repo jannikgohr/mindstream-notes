@@ -152,8 +152,6 @@ export interface Note extends NoteSummary {
    * number array — wasteful for large docs but avoids a base64 hop.
    */
   yrs_state: number[];
-  /** 1 = legacy Y.Text, 2 = y-prosemirror XmlFragment (current). */
-  payload_schema: number;
   /**
    * The number of the note's latest change to its title or content. An
    * editor hands it back as `UpdateNoteInput.base_revision`. Absent in the
@@ -184,8 +182,8 @@ export interface UpdateNoteInput {
   /**
    * When the live editor is the source of truth, it ships its computed
    * yjs state alongside the rendered markdown so Rust skips the
-   * markdown-diff path. Presence of this field also flips the row's
-   * payload_schema to 2 (see src-tauri/src/notes/mod.rs::update).
+   * markdown-diff path. A Markdown note that has a state refuses a body
+   * without one.
    */
   yrs_state?: number[];
   favourite?: boolean;
@@ -401,7 +399,6 @@ export function parseNote(value: unknown): Note {
     ...parseNoteSummary(raw),
     body: assertString(raw.body, 'Note.body'),
     yrs_state: assertNumberArray(raw.yrs_state, 'Note.yrs_state'),
-    payload_schema: assertNumber(raw.payload_schema, 'Note.payload_schema'),
     ...(typeof raw.revision === 'number' ? { revision: raw.revision } : {})
   };
 }

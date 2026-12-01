@@ -693,8 +693,8 @@ mod tests {
                                        login_pubkey, pubkey, encrypted_content)
                  VALUES ($1, $1, '', 1, '', '', '', '') RETURNING id
              ), collection AS (
-                 INSERT INTO collections (uid, owner_id, stoken)
-                 SELECT $1, id, 0 FROM owner RETURNING id
+                 INSERT INTO collections (uid, owner_id, stoken, format)
+                 SELECT $1, id, 0, 1 FROM owner RETURNING id
              ), chunk AS (
                  INSERT INTO chunks (collection_id, uid, size, blob_key, blob_offset)
                  SELECT id, 'chunk', 4, $2, 0 FROM collection

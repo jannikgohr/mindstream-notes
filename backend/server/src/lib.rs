@@ -17,6 +17,7 @@ mod edge;
 mod error;
 mod events;
 mod feed;
+mod format;
 mod hub;
 mod join;
 mod keys;
@@ -196,8 +197,12 @@ async fn healthz() -> &'static str {
 
 /// Bumped when the server stops understanding older clients or starts
 /// requiring something of them. A client compares it with the levels it
-/// knows and tells the user which side needs updating.
-pub const PROTOCOL_LEVEL: u32 = 1;
+/// knows and tells the user which side needs updating, and the server does
+/// the same with the level a client names, see [`format`].
+///
+/// 2: integer millisecond times in payloads, no per-item schema, and a
+/// format per space.
+pub const PROTOCOL_LEVEL: u32 = 2;
 
 #[derive(Serialize)]
 struct ServerInfo {
@@ -295,6 +300,7 @@ pub fn router(state: AppState) -> Router {
             "/collection/{collection}/",
             get(collections::fetch_collection),
         )
+        .route("/collection/{collection}/format/", post(format::raise))
         .route(
             "/collection/{collection}/item/",
             get(collections::list_items),
@@ -366,6 +372,7 @@ pub fn router(state: AppState) -> Router {
     if state.config.test_reset {
         api = api.route("/test/authentication/reset/", post(test_reset::reset));
     }
+    let api = api.layer(middleware::from_fn(format::check_protocol));
 
     let mut admin = Router::new();
     if state.config.admin_token().is_some() {

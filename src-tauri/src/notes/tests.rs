@@ -289,40 +289,36 @@ fn create_marks_note_dirty_with_empty_yrs_state() {
 }
 
 #[test]
-fn collab_save_path_writes_state_and_bumps_schema() {
-    // When the live editor supplies yrs_state, update() takes the
-    // bytes verbatim (no markdown diff) and flips payload_schema to 2.
+fn a_markdown_note_takes_a_body_alone_only_until_the_editor_gave_it_a_state() {
     let db = open_memory_for_tests();
     let n = empty_note(&db, None);
-    let supplied = vec![0xCA, 0xFE, 0xBA, 0xBE];
-    db.with_conn_mut(|c| {
-        update(
-            c,
-            UpdateNote {
-                id: n.summary.id.clone(),
-                title: None,
-                body: Some("body via collab".into()),
-                parent_collection_id: None,
-                position: None,
-                tags: None,
-                yrs_state: Some(supplied.clone()),
-                favourite: None,
-                base_revision: None,
-            },
-        )
-    })
-    .unwrap();
-    let (state, schema) = db
-        .with_conn(|c| {
-            Ok(c.query_row(
-                "SELECT yrs_state, payload_schema FROM notes WHERE id = ?1",
-                params![n.summary.id],
-                |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, i64>(1)?)),
-            )?)
-        })
-        .unwrap();
-    assert_eq!(state, supplied);
-    assert_eq!(schema, 2);
+    let id = &n.summary.id;
+    let saved = save(&db, id, "imported", None, None).unwrap();
+    assert_eq!(
+        (saved.body.as_str(), saved.yrs_state.len()),
+        ("imported", 0)
+    );
+
+    let fragment = crate::sync::yrs_doc::editor_state_for_tests("from the editor");
+    save(&db, id, "from the editor", Some(fragment.clone()), None).unwrap();
+    // A body alone once wrote a Y.Text next to the fragment, and the editor
+    // opened the fragment's older text over it after the next push.
+    let refused = save(&db, id, "a body alone", None, None).unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            AppError::Refused {
+                reason: "markdown_state_required",
+                ..
+            }
+        ),
+        "{refused:?}"
+    );
+    let loaded = db.with_conn(|c| load(c, id)).unwrap();
+    assert_eq!(
+        (loaded.body.as_str(), loaded.yrs_state),
+        ("from the editor", fragment)
+    );
 }
 
 #[test]

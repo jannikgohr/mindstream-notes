@@ -122,7 +122,6 @@ beforeEach(() => {
     ...seedNote({ id: input.id }),
     body: '',
     yrs_state: [],
-    payload_schema: 2,
     ...input
   }));
   updateCollectionMock.mockReset().mockImplementation(async (input) => ({

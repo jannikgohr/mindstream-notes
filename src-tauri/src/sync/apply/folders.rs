@@ -122,8 +122,8 @@ pub(in crate::sync) fn apply_folder_payload(
         .is_some_and(|(.., local_scope)| local_scope.as_deref() != scope);
     let keep_local_meta =
         preserve_dirty_local_edits && matches!(existing, Some((dirty, ..)) if dirty != 0);
-    let remote_created = wire_time(payload.created.as_deref()).unwrap_or(now);
-    let remote_modified = wire_time(payload.modified.as_deref()).unwrap_or_else(|| {
+    let remote_created = wire_time(payload.created).unwrap_or(now);
+    let remote_modified = wire_time(payload.modified).unwrap_or_else(|| {
         existing
             .as_ref()
             .map_or(now, |(_, _, modified, _)| *modified)

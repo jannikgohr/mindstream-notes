@@ -186,7 +186,7 @@ async fn concurrent_writes_to_different_collections_share_one_budget() {
     let mut tasks = Vec::new();
     for collection in &collections {
         let barrier = barrier.clone();
-        let client = reqwest::Client::new();
+        let client = common::http();
         let token = device.token.clone();
         let url = device.url.clone();
         let collection = collection.clone();
@@ -239,7 +239,7 @@ async fn oversized_chunk_upload_is_refused_up_front() {
 }
 
 async fn upload_bytes(device: &Device, collection: &str, bytes: usize) -> u16 {
-    reqwest::Client::new()
+    common::http()
         .put(format!(
             "{}/api/v1/collection/{collection}/item/{}/chunk/{}/",
             device.url,
@@ -551,7 +551,7 @@ async fn content_past_the_budget_goes_out_as_references() {
             uid: &'a str,
         }
         let body: Vec<Wanted> = wanted.iter().map(|uid| Wanted { uid }).collect();
-        let response = reqwest::Client::new()
+        let response = common::http()
             .post(format!(
                 "{}/api/v1/collection/{collection}/item/fetch_updates/",
                 device.url
@@ -589,7 +589,7 @@ async fn content_past_the_budget_goes_out_as_references() {
 
 /// What the account's usage page reports.
 async fn usage(device: &Device) -> serde_json::Value {
-    reqwest::Client::new()
+    common::http()
         .get(format!("{}/api/v1/mindstream/usage/", device.url))
         .header("Authorization", format!("Token {}", device.token))
         .send()
@@ -601,7 +601,7 @@ async fn usage(device: &Device) -> serde_json::Value {
 }
 
 async fn put_chunk(device: &Device, collection: &str, content: Vec<u8>) -> u16 {
-    reqwest::Client::new()
+    common::http()
         .put(format!(
             "{}/api/v1/collection/{collection}/item/{}/chunk/{}/",
             device.url,
@@ -855,7 +855,7 @@ async fn medium_prefetch_page_is_held_to_the_budget() {
         .collect();
     assert_eq!(push(&device, &collection, items).await.0, 200);
 
-    let response = reqwest::Client::new()
+    let response = common::http()
         .get(format!(
             "{}/api/v1/collection/{collection}/item/?prefetch=medium&limit=1000",
             device.url
@@ -898,7 +898,7 @@ async fn invitation_previews_are_held_to_the_page_budget() {
     );
     owner.invite(&collection, &guest, READ_ONLY).await;
 
-    let response = reqwest::Client::new()
+    let response = common::http()
         .get(format!(
             "{}/api/v1/invitation/incoming/?limit=1000",
             guest.url
@@ -990,7 +990,7 @@ struct ItemRef<'a> {
 
 async fn fetch_updates(device: &Device, collection: &str, uids: &[String]) -> (u16, Vec<u8>) {
     let refs: Vec<ItemRef> = uids.iter().map(|uid| ItemRef { uid }).collect();
-    let response = reqwest::Client::new()
+    let response = common::http()
         .post(format!(
             "{}/api/v1/collection/{collection}/item/fetch_updates/?prefetch=medium",
             device.url
@@ -1075,7 +1075,7 @@ async fn pages_weigh_metadata_and_reach_every_item() {
         .collect();
     assert_eq!(push(&device, &collection, items).await.0, 200);
 
-    let client = reqwest::Client::new();
+    let client = common::http();
     let (mut seen, mut stoken, mut pages) = (0, None::<String>, 0);
     loop {
         let mut request = client
@@ -1207,7 +1207,7 @@ async fn a_cap_as_low_as_a_page_still_lets_a_full_page_out() {
         .collect();
     assert_eq!(push(&device, &collection, items).await.0, 200);
 
-    let response = reqwest::Client::new()
+    let response = common::http()
         .get(format!(
             "{url}/api/v1/collection/{collection}/item/?limit=1000"
         ))
@@ -1261,7 +1261,7 @@ async fn responses_are_held_to_the_room_the_server_has() {
     let (status, _) = park_on_a_page(&device, "203.0.113.2", &collection).await;
     assert_eq!(status, 503);
 
-    let client = reqwest::Client::new();
+    let client = common::http();
     let get = |path: String| {
         client
             .get(format!("{url}/api/v1{path}"))

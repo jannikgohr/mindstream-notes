@@ -31,7 +31,7 @@ fn admin(method: reqwest::Method, path: &str, body: Option<&str>, token: &str) -
         .build()
         .unwrap()
         .block_on(async move {
-            let mut request = reqwest::Client::new()
+            let mut request = common::http()
                 .request(method, url)
                 .header("Authorization", format!("Bearer {token}"));
             if let Some(body) = body {
@@ -291,7 +291,7 @@ fn admin_interface_needs_its_token_and_reports_usage() {
         .build()
         .unwrap()
         .block_on(async {
-            reqwest::Client::new()
+            common::http()
                 .get(closed)
                 .header("Authorization", format!("Bearer {ADMIN_TOKEN}"))
                 .send()

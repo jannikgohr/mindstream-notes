@@ -25,9 +25,19 @@ pub(super) struct Client {
 }
 
 impl Client {
-    pub fn new(client_name: &str) -> Result<Self> {
+    pub fn new(client_name: &str, space_format: u32) -> Result<Self> {
+        let mut headers = header::HeaderMap::new();
+        headers.insert(
+            crate::mindstream::PROTOCOL_HEADER,
+            header::HeaderValue::from(crate::mindstream::PROTOCOL_LEVEL),
+        );
+        headers.insert(
+            crate::mindstream::FORMAT_HEADER,
+            header::HeaderValue::from(space_format),
+        );
         let req_client = ReqwestClient::builder()
             .user_agent(format!("{} {}", client_name, APP_USER_AGENT))
+            .default_headers(headers)
             .redirect(Policy::none())
             .build()?;
 

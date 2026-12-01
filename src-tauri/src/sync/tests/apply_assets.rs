@@ -5,14 +5,13 @@ use super::*;
 
 fn remote_asset(id: &str, owner: &str, bytes: &[u8]) -> AssetPayload {
     AssetPayload {
-        schema: 2,
         id: id.into(),
         owning_note_id: owner.into(),
         mime_type: "image/png".into(),
         bytes: bytes.to_vec(),
         size: bytes.len() as i64,
-        created: "2026-05-01T12:00:00Z".into(),
-        modified: "2026-05-02T12:00:00Z".into(),
+        created: at("2026-05-01T12:00:00Z"),
+        modified: at("2026-05-02T12:00:00Z"),
     }
 }
 

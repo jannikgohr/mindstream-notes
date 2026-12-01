@@ -60,6 +60,9 @@ pub(super) fn room_entry_refused(error: &EtebaseError) -> bool {
         EtebaseError::NotFound(_)
             | EtebaseError::Unauthorized(_)
             | EtebaseError::PermissionDenied(_)
+            // The space is at another format than this app's, see
+            // `sync::format`.
+            | EtebaseError::Refused { status: 426, .. }
     )
 }
 

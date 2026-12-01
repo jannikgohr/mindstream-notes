@@ -66,7 +66,7 @@ fn info_route_says_what_the_server_is() {
     let open = http_get(common::server(), "/api/v1/mindstream/info/");
     assert!(open.starts_with("HTTP/1.1 200"), "{open}");
     assert!(open.contains("\"server\":\"mindstream-server\""), "{open}");
-    assert!(open.contains("\"protocol\":1"), "{open}");
+    assert!(open.contains("\"protocol\":2"), "{open}");
     assert!(open.contains("\"signup\":\"open\""), "{open}");
 
     let closed = http_get(
@@ -86,7 +86,7 @@ fn info_route_says_what_the_server_is() {
 /// answer including refusals.
 #[tokio::test]
 async fn every_answer_carries_the_security_headers() {
-    let http = reqwest::Client::new();
+    let http = common::http();
     for path in [
         "/healthz",
         "/api/v1/mindstream/info/",

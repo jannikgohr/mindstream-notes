@@ -879,7 +879,7 @@ async fn one_use_signup_link_admits_one_person_either_way_round() {
 
 #[tokio::test]
 async fn landing_page_tells_a_browser_what_to_do_with_a_link() {
-    let http = reqwest::Client::new();
+    let http = common::http();
     let address = format!("{}/join/some-link-uid", url());
     let response = http.get(&address).send().await.unwrap();
     assert_eq!(response.status(), 200);

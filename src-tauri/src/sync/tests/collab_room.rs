@@ -41,6 +41,11 @@ fn only_a_refusal_ends_the_attempts_to_enter_a_room() {
         EtebaseError::NotFound("gone".into()),
         EtebaseError::Unauthorized("signed out".into()),
         EtebaseError::PermissionDenied("no".into()),
+        EtebaseError::Refused {
+            status: 426,
+            code: "format_too_old".into(),
+            detail: "update".into(),
+        },
     ] {
         assert!(room_entry_refused(&refusal), "{refusal}");
     }

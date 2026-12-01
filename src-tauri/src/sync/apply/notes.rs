@@ -9,14 +9,13 @@
 
 use super::*;
 
-/// Local note fields read before applying a pulled item: yrs_state + schema
-/// drive the CRDT body merge, and the rest is the last-write-wins metadata we
+/// Local note fields read before applying a pulled item: yrs_state and
+/// note_kind drive the CRDT body merge, and the rest is the last-write-wins metadata we
 /// must preserve when the row is locally dirty so a pull can't clobber an
 /// unpushed trash / move / rename / favourite change.
 pub(in crate::sync) struct LocalNoteState {
     pub(super) yrs_state: Vec<u8>,
     pub(super) dirty: i64,
-    pub(super) schema: i64,
     pub(super) created: i64,
     pub(super) modified: i64,
     pub(super) parent_collection_id: Option<String>,
@@ -232,11 +231,11 @@ fn apply_at(
     {
         let tx = c.transaction()?;
 
-        // Existing local row, if any. We need yrs_state + schema to merge the
-        // body, plus the LWW metadata to preserve when the row is dirty.
+        // Existing local row, if any. We need yrs_state and note_kind to merge
+        // the body, plus the LWW metadata to preserve when the row is dirty.
         let existing: Option<LocalNoteState> = tx
             .query_row(
-                "SELECT yrs_state, dirty, payload_schema, created, modified,
+                "SELECT yrs_state, dirty, created, modified,
                         parent_collection_id, trashed_at, title, body, position,
                         favourite, note_kind, tags_state, share_scope_id
                  FROM notes WHERE id = ?1",
@@ -245,18 +244,17 @@ fn apply_at(
                     Ok(LocalNoteState {
                         yrs_state: r.get::<_, Option<Vec<u8>>>(0)?.unwrap_or_default(),
                         dirty: r.get(1)?,
-                        schema: r.get(2)?,
-                        created: r.get(3)?,
-                        modified: r.get(4)?,
-                        parent_collection_id: r.get(5)?,
-                        trashed_at: r.get(6)?,
-                        title: r.get(7)?,
-                        body: r.get(8)?,
-                        position: r.get(9)?,
-                        favourite: r.get(10)?,
-                        note_kind: r.get(11)?,
-                        tags_state: r.get::<_, Option<Vec<u8>>>(12)?.unwrap_or_default(),
-                        share_scope_id: r.get(13)?,
+                        created: r.get(2)?,
+                        modified: r.get(3)?,
+                        parent_collection_id: r.get(4)?,
+                        trashed_at: r.get(5)?,
+                        title: r.get(6)?,
+                        body: r.get(7)?,
+                        position: r.get(8)?,
+                        favourite: r.get(9)?,
+                        note_kind: r.get(10)?,
+                        tags_state: r.get::<_, Option<Vec<u8>>>(11)?.unwrap_or_default(),
+                        share_scope_id: r.get(12)?,
                     })
                 },
             )
@@ -267,30 +265,22 @@ fn apply_at(
             Vec::new()
         };
 
-        let incoming_schema = payload.schema as i64;
         let remote_authoritative = !preserve_dirty_local_edits;
         // This device already holds every update the pull brings, as when its
-        // own earlier push comes back after a later body-only save. There is
-        // nothing to take: it keeps its state and the schema that names it. A
-        // newer app's schema is never lowered this way.
+        // own earlier push comes back after a later save. There is nothing to
+        // take: it keeps its state.
         let holds_remote = preserve_dirty_local_edits
-            && incoming_schema <= PAYLOAD_SCHEMA as i64
             && existing.as_ref().is_some_and(|local| {
                 !local.yrs_state.is_empty()
                     && yrs_doc::contains_state(&local.yrs_state, &payload.yrs_state)
             });
-        let stored_schema = match &existing {
-            Some(local) if holds_remote => local.schema,
-            _ => incoming_schema,
-        };
-        // The schema names the shape of a Markdown note's state. Other kinds
-        // keep one shape whatever the number says (a body-only save stamps 1,
-        // a push 2). A newer app's state is never merged: this app cannot
-        // read it, and a merge would write it back as an empty document.
+        // A Markdown note without a state has not been opened in an editor
+        // yet, and its body is all there is of it. That body cannot be merged
+        // with an editor's fragment.
         let mergeable = holds_remote
             || existing.as_ref().is_some_and(|local| {
-                let known = local.schema.max(incoming_schema) <= PAYLOAD_SCHEMA as i64;
-                let same_shape = known && (local.schema == incoming_schema || !is_markdown(local));
+                let same_shape = !is_markdown(local)
+                    || local.yrs_state.is_empty() == payload.yrs_state.is_empty();
                 let both_edited =
                     preserve_dirty_local_edits && both_edited_plugin_document(local, payload);
                 same_shape && !both_edited
@@ -387,46 +377,35 @@ fn apply_at(
                     rendered_share(&live, &local.body) > rendered_share(&live, &payload.body)
                 }
         });
-        // For v2 payloads the remote ships the rendered markdown alongside
-        // the prosemirror state — Rust can't render markdown from XmlFragment.
-        // If this row has unpushed local *content*, keep the local rendered
+        // The remote ships the rendered markdown alongside the prosemirror
+        // state — Rust can't render markdown from XmlFragment. If this row has unpushed local *content*, keep the local rendered
         // body through the pull-before-push cycle; otherwise the next push
         // would upload the stale remote body even though the merged Yjs state
         // still contains the local edit. A dirty row with nothing to add takes
         // the remote rendering: it is the rendering of the merged state, and
         // keeping the local one would push an older text over every device's
         // newer one (how a second device logging into a new server rolled a
-        // note's body back by weeks). For v1 we still have the Rust-side
-        // Y.Text → markdown helper.
+        // note's body back by weeks).
         //
         // Still open: when BOTH sides carry edits, neither rendering matches
         // the merged state, and the local one is kept until an editor saves
         // the note again. That save leaves the states equal, and
         // `local_renders_more` keeps it through the next pull.
         // A local body cannot stand next to a state it was not merged with.
-        let body = if payload.schema >= 2 {
-            if keep_local_meta && mergeable && (local_adds_content || local_renders_more) {
-                existing
-                    .as_ref()
-                    .map(|local| local.body.clone())
-                    .unwrap_or_else(|| payload.body.clone())
-            } else {
-                payload.body.clone()
-            }
+        let body = if keep_local_meta && mergeable && (local_adds_content || local_renders_more) {
+            existing
+                .as_ref()
+                .map(|local| local.body.clone())
+                .unwrap_or_else(|| payload.body.clone())
         } else {
-            match &existing {
-                // The state kept is this device's editor state, which has
-                // no legacy text to render.
-                Some(local) if holds_remote && local.schema >= 2 => local.body.clone(),
-                _ => yrs_doc::to_markdown(&merged_state),
-            }
+            payload.body.clone()
         };
         // payload.crypto_key has no column here. `apply_note` hands it on
         // and the sync keeps it sealed in a table of its own, see
         // `room_keys`.
         let now = mindstream_storage_core::time::now_ms();
-        let remote_created = wire_time(payload.created.as_deref());
-        let remote_modified = wire_time(payload.modified.as_deref());
+        let remote_created = wire_time(payload.created);
+        let remote_modified = wire_time(payload.modified);
         let (final_created, final_modified) = match &existing {
             Some(local) if keep_local_meta => (local.created, local.modified),
             Some(local) => (
@@ -469,11 +448,9 @@ fn apply_at(
         let final_trashed_at = if keep_local_meta && !changes_space {
             existing.as_ref().and_then(|l| l.trashed_at)
         } else {
-            // A time this device cannot read still says the note is trashed.
-            payload
-                .trashed_at
-                .as_deref()
-                .map(|at| wire_time(Some(at)).unwrap_or(now))
+            // A time that cannot stand in a row still says the note is
+            // trashed.
+            payload.trashed_at.map(|at| wire_time(at).unwrap_or(now))
         };
         let final_favourite = if keep_local_meta {
             existing.as_ref().map_or(0, |l| l.favourite)
@@ -488,25 +465,18 @@ fn apply_at(
         } else {
             payload.note_kind.clone()
         };
-        let (final_tags_state, final_tags) = if remote_authoritative {
-            tags_crdt::merge_or_resolve(&[], &[], &payload.tags_state, &payload.tags, false)
-        } else {
-            match &existing {
-                Some(local) => tags_crdt::merge_or_resolve(
-                    &local.tags_state,
-                    &local_tags,
-                    &payload.tags_state,
-                    &payload.tags,
-                    keep_local_meta,
-                ),
-                None => {
-                    tags_crdt::merge_or_resolve(&[], &[], &payload.tags_state, &payload.tags, false)
-                }
+        let remote_tags = tags_crdt::tags(&payload.tags_state);
+        let (final_tags_state, final_tags) = match &existing {
+            Some(local) if !remote_authoritative && !local.tags_state.is_empty() => {
+                let merged = tags_crdt::merge(&local.tags_state, &payload.tags_state);
+                let tags = tags_crdt::tags(&merged);
+                (merged, tags)
             }
+            _ => (payload.tags_state.clone(), remote_tags.clone()),
         };
         // Keep dirty=1 when we preserved local metadata so the next push sends
         // it to the server; otherwise follow the body-merge's dirty decision.
-        let tags_need_push = payload.tags_state.is_empty() || final_tags != payload.tags;
+        let tags_need_push = final_tags != remote_tags;
         // A row another space takes over may hold what that space's item
         // lacks: edits made where it was. Those go up, without its name and
         // place going with them.
@@ -527,10 +497,10 @@ fn apply_at(
                  SET parent_collection_id = ?1, title = ?2, body = ?3, position = ?4,
                      created = ?5, modified = ?6, trashed_at = ?7, yrs_state = ?8,
                      etebase_uid = ?9, etebase_etag = ?10, dirty = ?11,
-                     payload_schema = ?12, favourite = ?13, note_kind = ?14,
-                     tags_state = ?15, share_scope_id = ?16,
+                     favourite = ?12, note_kind = ?13,
+                     tags_state = ?14, share_scope_id = ?15,
                      released = CASE WHEN ?9 IS NULL THEN released ELSE 0 END
-                 WHERE id = ?17",
+                 WHERE id = ?16",
                 params![
                     final_parent,
                     final_title,
@@ -543,7 +513,6 @@ fn apply_at(
                     uid,
                     etag,
                     final_dirty,
-                    stored_schema,
                     final_favourite,
                     final_note_kind,
                     final_tags_state,
@@ -556,9 +525,8 @@ fn apply_at(
                 "INSERT INTO notes (id, parent_collection_id, title, body, position,
                                     created, modified, trashed_at, yrs_state,
                                     etebase_uid, etebase_etag, dirty,
-                                    payload_schema, favourite, note_kind, tags_state,
-                                    share_scope_id)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+                                    favourite, note_kind, tags_state, share_scope_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
                 params![
                     payload.id,
                     final_parent,
@@ -572,7 +540,6 @@ fn apply_at(
                     uid,
                     etag,
                     final_dirty,
-                    stored_schema,
                     final_favourite,
                     final_note_kind,
                     final_tags_state,
@@ -621,16 +588,12 @@ fn keep_conflict_copy(
         now.format("%Y-%m-%d")
     );
     let now = now.timestamp_millis();
-    // A body-only save keeps the editor's old fragment next to its text (see
-    // `yrs_doc::apply_local_edit`), and the copy's first push receipt marks it
-    // schema 2, so the editor would open that fragment. Without a state it
-    // seeds from the body, which holds the edit.
-    let state = (!is_markdown(local) || local.schema >= 2).then_some(&local.yrs_state);
+    let state = (!local.yrs_state.is_empty()).then_some(&local.yrs_state);
     tx.execute(
         "INSERT INTO notes (id, parent_collection_id, title, body, position, created,
-                            modified, trashed_at, yrs_state, dirty, payload_schema,
+                            modified, trashed_at, yrs_state, dirty,
                             favourite, note_kind, share_scope_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, 1, ?9, ?10, ?11, ?12)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, 1, ?9, ?10, ?11)",
         params![
             id,
             parent,
@@ -640,7 +603,6 @@ fn keep_conflict_copy(
             now,
             local.trashed_at,
             state,
-            local.schema,
             local.favourite,
             local.note_kind,
             scope,

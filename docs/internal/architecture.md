@@ -147,9 +147,9 @@ before the baseline. The old file keeps its notes for the app version that
 wrote it to export. A database with a higher `user_version` than the app knows
 is refused with a message to update the app, and stays where it is.
 
-Every time column holds integer milliseconds since the Unix epoch. Commands
-hand times to the frontend as RFC 3339 strings, converted in the row mappers
-(`storage-core/src/time.rs`).
+Every time column holds integer milliseconds since the Unix epoch, and so does
+every time in a sync payload. Commands hand times to the frontend as RFC 3339
+strings, converted in the row mappers (`storage-core/src/time.rs`).
 
 - **Assets.** An asset is kept while any note references it (the `asset_refs`
   table, not the note that created it) and is stored by content hash, so
@@ -196,19 +196,20 @@ imports `yrs`. The wire format is the **v1** update encoding to match what the
 JS editor produces. This encoded state is the source of truth that travels in
 sync.
 
-Markdown notes are schema 2: the editor owns a `prosemirror` XML fragment and
-saves its own Yjs state through `y-prosemirror`. Schema 1 is a single `body`
-Y.Text. Writers that only send a new body, such as programmatic edits, take
-that path: Rust diffs old against new with `similar` and replays the edits on
-the Y.Text, and the row is stamped schema 1 so the editor does not try to read
-it as a fragment (`storage-core/src/notes.rs`).
+A note's kind names the shape of its state. A Markdown note's is the editor's
+`prosemirror` XML fragment, saved through `y-prosemirror`, and only the editor
+writes it: a save with a body and no state is refused once a note has one
+(`storage-core/src/notes.rs`). Plugin documents keep a single `body` Y.Text.
+A body-only save to one diffs old against new with `similar` and replays the
+edits on the Y.Text.
 
 ## Sync
 
 - **Vault sync — [`sync/mod.rs`](../../src-tauri/src/sync/mod.rs).** One Etebase
   collection, `mindstream.vault`, backs the local store. What an item is sits in
   its metadata: a folder (placement metadata), a note (a msgpack `NotePayload`
-  carrying the yrs CRDT state plus parent/position/tags/trash), an attachment or
+  carrying the yrs CRDT state and the tags' CRDT state plus
+  parent/position/trash), an attachment or
   a signature. Each sync finds or creates the collection, pulls by its one
   `stoken` and applies what came kind by kind
   ([`sync/pull.rs`](../../src-tauri/src/sync/pull.rs)), so a note's folder is in

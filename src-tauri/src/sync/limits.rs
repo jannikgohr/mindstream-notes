@@ -64,7 +64,7 @@ impl LimitReached {
 }
 
 /// The folder's name, and its owner when that is not this account.
-fn folder_and_owner(
+pub(super) fn folder_and_owner(
     db: &Db,
     root_folder_id: &str,
 ) -> crate::error::AppResult<(Option<String>, Option<String>)> {

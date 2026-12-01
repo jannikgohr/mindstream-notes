@@ -77,44 +77,6 @@ pub fn tags(state: &[u8]) -> Vec<String> {
     )
 }
 
-pub fn merge_or_resolve(
-    local_state: &[u8],
-    local_tags: &[String],
-    remote_state: &[u8],
-    remote_tags: &[String],
-    keep_local_for_legacy_remote: bool,
-) -> (Vec<u8>, Vec<String>) {
-    match (local_state.is_empty(), remote_state.is_empty()) {
-        (false, false) => {
-            let merged = merge(local_state, remote_state);
-            let tags = tags(&merged);
-            (merged, tags)
-        }
-        (false, true) if keep_local_for_legacy_remote => {
-            let tags = tags(local_state);
-            (local_state.to_vec(), tags)
-        }
-        (false, true) => {
-            let updated = apply_full_list(local_state, local_tags, remote_tags);
-            let tags = tags(&updated);
-            (updated, tags)
-        }
-        (true, false) => {
-            let tags = tags(remote_state);
-            (remote_state.to_vec(), tags)
-        }
-        (true, true) => {
-            let state = init(if keep_local_for_legacy_remote {
-                local_tags
-            } else {
-                remote_tags
-            });
-            let tags = tags(&state);
-            (state, tags)
-        }
-    }
-}
-
 fn load(state: &[u8]) -> Doc {
     let doc = Doc::new();
     if state.is_empty() {
@@ -197,36 +159,5 @@ mod tests {
 
         let state = init(&s(&[" work ", "", "urgent", "work"]));
         assert_eq!(tags(&state), s(&["urgent", "work"]));
-    }
-
-    #[test]
-    fn merge_or_resolve_handles_legacy_and_empty_states() {
-        let local_state = init(&s(&["local"]));
-        let remote_state = init(&s(&["remote"]));
-
-        let (kept_state, kept_tags) =
-            merge_or_resolve(&local_state, &s(&["local"]), &[], &s(&["remote"]), true);
-        assert_eq!(kept_state, local_state);
-        assert_eq!(kept_tags, s(&["local"]));
-
-        let (updated_state, updated_tags) =
-            merge_or_resolve(&local_state, &s(&["local"]), &[], &s(&["remote"]), false);
-        assert_eq!(updated_tags, s(&["remote"]));
-        assert_eq!(tags(&updated_state), s(&["remote"]));
-
-        let (remote_only_state, remote_only_tags) =
-            merge_or_resolve(&[], &s(&["local"]), &remote_state, &s(&["remote"]), false);
-        assert_eq!(remote_only_state, remote_state);
-        assert_eq!(remote_only_tags, s(&["remote"]));
-
-        let (local_seeded_state, local_seeded_tags) =
-            merge_or_resolve(&[], &s(&["local"]), &[], &s(&["remote"]), true);
-        assert_eq!(local_seeded_tags, s(&["local"]));
-        assert_eq!(tags(&local_seeded_state), s(&["local"]));
-
-        let (remote_seeded_state, remote_seeded_tags) =
-            merge_or_resolve(&[], &s(&["local"]), &[], &s(&["remote"]), false);
-        assert_eq!(remote_seeded_tags, s(&["remote"]));
-        assert_eq!(tags(&remote_seeded_state), s(&["remote"]));
     }
 }

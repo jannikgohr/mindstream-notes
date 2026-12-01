@@ -189,6 +189,12 @@ The steps are in the
 
 Changes that need you to act before an upgrade are listed here, newest first.
 
+**Coming from a server on protocol 1.** `/api/v1/mindstream/info/` reports
+protocol 2 from this release on. What a protocol 1 server stores cannot be read
+by the apps that speak protocol 2, and those apps refuse a protocol 1 server.
+There is no upgrade path: export the notes from the old app, start the new
+server on empty volumes, and import them into the new app.
+
 **Coming from a server older than 0.3.0.** Storage counts keys, names and
 references besides content, so the first start recounts every collection and
 accounts show a little more in use. An account close to its limit may end up

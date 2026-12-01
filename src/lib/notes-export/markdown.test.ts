@@ -108,7 +108,6 @@ describe('renderMarkdownFile', () => {
       favourite: false,
       body: '# Heading',
       yrs_state: [],
-      payload_schema: 2,
       parent_collection_id: null,
       position: 0,
       trashed: false,

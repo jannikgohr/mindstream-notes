@@ -251,7 +251,6 @@ describe('mock-store notes', () => {
 
     const loaded = await mockApi.loadNote(n.id);
     expect(loaded.yrs_state).toEqual([1, 2, 3]);
-    expect(loaded.payload_schema).toBe(2);
   });
 
   it('throws loading or saving a missing note', async () => {
