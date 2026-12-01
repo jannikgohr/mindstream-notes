@@ -54,6 +54,11 @@ Each of these parses Markdown with the editor's own parser:
   The editor seeds it from `body` with a fixed client id
   (`seedDeterministicTemplate` in `src/lib/editor/seed-template.ts`), so devices
   that seed independently converge rather than duplicating the text.
+  - **TODO**: build the note's Yjs document in Rust when the note is created
+    or its text changes outside the editor. Rust cannot do that today because
+    only the editor's parser turns Markdown into the `prosemirror` fragment.
+    Once it can, no note syncs without a document, the fixed client id goes,
+    and a body-only save no longer leaves the editor to seed from `body` again.
 - **Demo notes** (`src/lib/onboarding/demo-notes.ts`) build their state up
   front. They are ordinary notes, each with an id and a document of its own.
 - **Inserting a snippet** at the caret (`src/lib/editor/insert-markdown.ts`):

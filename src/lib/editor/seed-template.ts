@@ -17,6 +17,10 @@
  * byte-identical origin bytes, so the merge collapses them to one. Live edits
  * are unaffected: they run on the live doc, which keeps its own (random)
  * client id — only the shared origin baseline is pinned.
+ *
+ * TODO: build the document in Rust when the note is created, so no note
+ * syncs without one and this fixed id can go. See "Where Markdown becomes
+ * Yjs" in docs/internal/markdown-editor.md.
  */
 
 import { getDoc, parserCtx, schemaCtx } from '@milkdown/kit/core';
