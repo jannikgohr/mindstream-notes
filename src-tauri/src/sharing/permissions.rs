@@ -3,7 +3,6 @@ pub fn ensure_note_writable(conn: &Connection, id: &str) -> AppResult<()> {
     mindstream_storage_core::sharing::ensure_note_writable(conn, id).map_err(Into::into)
 }
 
-#[cfg(test)]
 pub fn ensure_subtree_writable(conn: &Connection, id: &str) -> AppResult<()> {
     mindstream_storage_core::sharing::ensure_subtree_writable(conn, id).map_err(Into::into)
 }

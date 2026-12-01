@@ -17,10 +17,8 @@ pub mod assets;
 mod atomic_file;
 pub mod auth;
 pub mod backup;
-pub mod browser_archive;
 #[cfg(desktop)]
 pub mod browser_identity;
-pub mod browser_migration;
 pub mod client_errors;
 pub mod collections;
 pub mod content_stats;
@@ -57,9 +55,6 @@ pub mod i18n;
 pub mod import;
 #[cfg(test)]
 mod ink_pages_tests;
-pub mod legacy_content;
-#[cfg(desktop)]
-pub mod legacy_export;
 #[cfg(desktop)]
 pub mod native_menu;
 pub mod notes;
@@ -492,7 +487,6 @@ pub fn run() {
             plugins::packages::prepare(&app_data_root, &app_data)?;
             plugins::settings::prepare(&app_data_root, &app_data)?;
             ui_settings::prepare_device_appearance(&app_data_root, &app_data, &active_id)?;
-            legacy_content::initialize_owner(&app_data_root, &active_id, &app_data)?;
             app.manage(paths::ActiveProfile {
                 id: active_id.clone(),
                 dir: app_data.clone(),
@@ -501,14 +495,6 @@ pub fn run() {
             if matches!(role, vault_runtime::Role::Worker { .. }) {
                 let browser =
                     browser_identity::Identity::for_vault(&app_data_root, &active_id, &app_data)?;
-                let environment = app.state::<environment::Environment>();
-                let source = browser_archive::load(
-                    &app_data_root,
-                    &environment.credential_service,
-                    &legacy_export::origin(app.handle())?,
-                )?
-                .ok_or("worker legacy export is missing")?;
-                app.manage(browser_migration::Source(source));
                 app.manage(browser);
                 vault_supervisor::register_worker(app.handle(), &role, &ownership)?;
             }
@@ -806,8 +792,6 @@ pub fn run() {
                 #[cfg(not(desktop))]
                 get_worker_browser_options,
                 #[cfg(desktop)]
-                legacy_export::finish_legacy_browser_export,
-                #[cfg(desktop)]
                 vault_supervisor::vault_worker_ready,
                 #[cfg(desktop)]
                 vault_supervisor::vault_worker_failed,
@@ -833,7 +817,6 @@ pub fn run() {
                 vault_worker_ready,
                 #[cfg(not(desktop))]
                 vault_worker_failed,
-                legacy_content::migrate_legacy_content,
                 ui_settings::load_ui_settings,
                 theme_presets::list_theme_presets,
                 theme_presets::get_theme_appearance,
@@ -907,8 +890,6 @@ pub fn run() {
                 backup::import_cleanup,
                 backup::import_restore,
                 backup::import_merge,
-                import::legacy_links::legacy_wikilink_count,
-                import::legacy_links::convert_legacy_wikilinks_command,
                 import::notes_import_pick_folder,
                 import::notes_import_pick_file,
                 import::notes_import_detect,

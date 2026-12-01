@@ -11,8 +11,8 @@ test.describe.configure({ retries: 0, timeout: 20_000 });
 test.use({ trace: 'retain-on-failure', screenshot: 'only-on-failure' });
 
 /**
- * Settings → Data & Backup: the vault importer and the legacy-link
- * conversion, driven through the browser-fallback SPA.
+ * Settings → Data & Backup: the vault importer, driven through the
+ * browser-fallback SPA.
  *
  * A small IPC stub reaches configuration to check focus across stage changes.
  * The packaged-app and Rust suites cover the actual import and persistence.
@@ -291,19 +291,4 @@ test('Stop keeps the running dialog open until the partial report arrives', asyn
     settings.getByRole('button', { name: 'Import notes', exact: true })
   ).toBeFocused();
   expect(errors).toEqual([]);
-});
-
-test('Convert legacy links says when there is nothing to convert', async ({
-  page
-}) => {
-  const settings = await openDataSettings(page);
-
-  await settings
-    .getByRole('button', { name: 'Convert legacy links', exact: true })
-    .click();
-
-  // The browser fallback reports no [[Title]] links, so the action stops at
-  // the "nothing to do" notice rather than asking to rewrite anything.
-  const notice = page.getByRole('alertdialog');
-  await expect(notice.getByText('Nothing to convert')).toBeVisible();
 });

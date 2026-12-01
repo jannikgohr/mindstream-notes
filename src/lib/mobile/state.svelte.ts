@@ -19,15 +19,9 @@ import { tree } from '$lib/stores/tree.svelte';
 import { setActiveNote } from '$lib/state.svelte';
 import { isTauri } from '$lib/api/core';
 import { writeNativeDeviceUi } from '$lib/native-device-ui.svelte';
-import { migrateLegacyContent } from '$lib/api/legacy-content';
-import {
-  readAppStorage,
-  writeAppStorage,
-  removeAppStorage
-} from '$lib/storage/app-storage';
+import { readAppStorage, writeAppStorage } from '$lib/storage/app-storage';
 
 const DISPLAY_MODE_KEY = 'notes-app:mobile:displayMode';
-const LEGACY_FAVOURITES_KEY = 'notes-app:mobile:favourites';
 
 export type MobileScreen = 'home' | 'editor' | 'view';
 
@@ -146,56 +140,6 @@ export function isFavourite(noteId: string): boolean {
 export function toggleFavourite(noteId: string) {
   const current = isFavourite(noteId);
   void setNoteFavourite(noteId, !current);
-}
-
-/**
- * One-shot migration: hoist any localStorage favourites left over from
- * the pre-database mobile build into the backend. Native builds retain the key
- * and commit a DB receipt with the favourite edits; browser previews clear it.
- * Safe to call on every load — the predicate skips notes that are
- * already favourited and waits until the tree is hydrated.
- */
-export async function migrateLegacyFavourites(): Promise<void> {
-  if (typeof localStorage === 'undefined') return;
-  const raw = readAppStorage(LEGACY_FAVOURITES_KEY);
-  if (!raw) return;
-  if (isTauri()) {
-    try {
-      const ids = await migrateLegacyContent('favourites', raw);
-      for (const id of ids) {
-        const note = tree.notesById[id];
-        if (note) tree.notesById[id] = { ...note, favourite: true };
-      }
-    } catch (err) {
-      console.warn(
-        '[mobile] legacy favourite import failed; source retained',
-        err
-      );
-    }
-    return;
-  }
-  let ids: string[];
-  try {
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) {
-      removeAppStorage(LEGACY_FAVOURITES_KEY);
-      return;
-    }
-    ids = parsed.filter((x): x is string => typeof x === 'string');
-  } catch {
-    removeAppStorage(LEGACY_FAVOURITES_KEY);
-    return;
-  }
-  for (const id of ids) {
-    const note = tree.notesById[id];
-    if (!note || note.favourite) continue;
-    try {
-      await setNoteFavourite(id, true);
-    } catch (err) {
-      console.warn('[mobile] failed to migrate favourite for', id, err);
-    }
-  }
-  removeAppStorage(LEGACY_FAVOURITES_KEY);
 }
 
 export function setMobileScreen(screen: MobileScreen) {

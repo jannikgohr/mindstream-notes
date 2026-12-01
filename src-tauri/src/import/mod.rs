@@ -13,7 +13,6 @@ use crate::error::{AppError, AppResult, CommandResult};
 
 pub mod detect;
 mod disk;
-pub mod legacy_links;
 
 #[cfg(test)]
 mod tests;

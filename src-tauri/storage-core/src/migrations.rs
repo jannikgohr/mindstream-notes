@@ -415,14 +415,6 @@ const MIGRATIONS: &[Migration] = &[Migration {
             sealed  BLOB NOT NULL
         ) STRICT, WITHOUT ROWID;
 
-        -- Receipts of the legacy imports. They commit with the imported rows
-        -- and survive a restore.
-        CREATE TABLE local_migrations (
-            id          TEXT PRIMARY KEY,
-            completed   INTEGER NOT NULL CHECK (completed > 0),
-            source_hash TEXT NOT NULL
-        ) STRICT;
-
         -- `accepted_hash` is the manifest checksum that was approved; a
         -- mismatch on load disables an installed plugin until it is approved
         -- again. `signer` is the fingerprint of the accepted signing key,

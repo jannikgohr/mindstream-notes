@@ -74,7 +74,6 @@
   import { tUi } from '$lib/settings/i18n.svelte';
   import {
     installMobileHistoryNav,
-    migrateLegacyFavourites,
     mobileState,
     navigateToEditor,
     navigateToTabView
@@ -90,11 +89,7 @@
   onMount(() => {
     const onboardingNote = takeOnboardingNote();
     if (onboardingNote) void loadTree().then(() => openNote(onboardingNote));
-    if (!tree.ready) {
-      void ensureTreeLoaded().then(() => migrateLegacyFavourites());
-    } else {
-      void migrateLegacyFavourites();
-    }
+    if (!tree.ready) void ensureTreeLoaded();
     // Backfill PDF search text for un-indexed PDFs in the background so their
     // content is searchable without opening each one (see search-index-backfill).
     startPdfSearchIndexing();

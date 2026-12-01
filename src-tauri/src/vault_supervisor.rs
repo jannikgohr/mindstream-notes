@@ -1306,145 +1306,135 @@ fn begin_host_startup(
     crate::plugins::packages::prepare(&root, &vault)?;
     crate::plugins::settings::prepare(&root, &vault)?;
     crate::ui_settings::prepare_device_appearance(&root, &vault, &initial)?;
-    crate::legacy_content::initialize_owner(&root, &initial, &vault)?;
 
     let background_recovery = crate::coordinator_revival::background_launch();
     let activate_initial = !background_recovery
         && (!crate::was_started_by_autostart()
             || !crate::desktop_settings::should_start_in_tray(app));
-    crate::legacy_export::begin(
-        app,
-        initial.clone(),
-        Box::new(move |app| {
-            let task_app = app.clone();
-            let job = match app.state::<Host>().jobs.enter() {
-                Ok(job) => job,
+    let task_app = app.clone();
+    let job = match app.state::<Host>().jobs.enter() {
+        Ok(job) => job,
+        Err(error) => {
+            startup_failed(app, operation_id, error);
+            return Ok(());
+        }
+    };
+    if let Err(error) = std::thread::Builder::new()
+        .name("vault-recovery".into())
+        .spawn(move || {
+            let _job = job;
+            if let Err(error) = recover_workers(&task_app) {
+                log::error!("[vaults] worker discovery failed: {error}");
+                startup_failed(&task_app, operation_id, error);
+                return;
+            }
+            let mut target = initial;
+            if let Some(host) = task_app.try_state::<Host>() {
+                if let Ok(mut book) = host.book.lock() {
+                    book.exported = true;
+                    book.had_ready_worker |=
+                        background_recovery || book.workers.values().any(|launch| launch.ready);
+                    if book.last.is_none() {
+                        let recovered = book
+                            .workers
+                            .get(&target)
+                            .filter(|launch| launch.ready && launch.error.is_none())
+                            .map(|_| target.clone())
+                            .or_else(|| {
+                                book.workers
+                                    .iter()
+                                    .find(|(_, launch)| launch.ready && launch.error.is_none())
+                                    .map(|(id, _)| id.clone())
+                            });
+                        if let Some(id) = recovered {
+                            book.focus_order.push(id.clone());
+                            book.last = Some(id);
+                        }
+                    }
+                    if let Some(id) = &book.last {
+                        target = id.clone();
+                    }
+                }
+            }
+            quarantine_unresumable_records(&task_app);
+            let mut startup_result = Ok(());
+            let mut open_initial = !background_recovery;
+            let recovery_finished = match resume_handoff(&task_app) {
+                Ok(true) => {
+                    open_initial = false;
+                    true
+                }
+                Ok(false) => {
+                    match resume_update(&task_app, Instant::now() + RECOVERY_LIMIT) {
+                        Ok(resumed) => open_initial &= !resumed,
+                        // Vaults stay reachable: startup continues normally.
+                        Err(error) => report_recovery_failure(&task_app, &error),
+                    }
+                    true
+                }
                 Err(error) => {
-                    startup_failed(&app, operation_id, error);
-                    return;
+                    log::error!("[vaults] handoff recovery failed: {error}");
+                    // The lifetime monitor retries a pinned intent a bounded
+                    // number of times. Without one nothing would ever unblock.
+                    let pinned = task_app
+                        .state::<Host>()
+                        .book
+                        .lock()
+                        .is_ok_and(|book| book.handoff.is_some());
+                    if !pinned {
+                        report_recovery_failure(&task_app, &error);
+                    }
+                    startup_result = Err(AppError::InvalidArg(error.to_string()));
+                    !pinned
                 }
             };
-            if let Err(error) = std::thread::Builder::new()
-                .name("vault-recovery".into())
-                .spawn(move || {
-                    let _job = job;
-                    if let Err(error) = recover_workers(&task_app) {
-                        log::error!("[vaults] worker discovery failed: {error}");
-                        startup_failed(&task_app, operation_id, error);
-                        return;
-                    }
-                    let mut target = initial;
-                    if let Some(host) = task_app.try_state::<Host>() {
-                        if let Ok(mut book) = host.book.lock() {
-                            book.exported = true;
-                            book.had_ready_worker |= background_recovery
-                                || book.workers.values().any(|launch| launch.ready);
-                            if book.last.is_none() {
-                                let recovered = book
-                                    .workers
-                                    .get(&target)
-                                    .filter(|launch| launch.ready && launch.error.is_none())
-                                    .map(|_| target.clone())
-                                    .or_else(|| {
-                                        book.workers
-                                            .iter()
-                                            .find(|(_, launch)| {
-                                                launch.ready && launch.error.is_none()
-                                            })
-                                            .map(|(id, _)| id.clone())
-                                    });
-                                if let Some(id) = recovered {
-                                    book.focus_order.push(id.clone());
-                                    book.last = Some(id);
-                                }
-                            }
-                            if let Some(id) = &book.last {
-                                target = id.clone();
-                            }
-                        }
-                    }
-                    quarantine_unresumable_records(&task_app);
-                    let mut startup_result = Ok(());
-                    let mut open_initial = !background_recovery;
-                    let recovery_finished = match resume_handoff(&task_app) {
-                        Ok(true) => {
-                            open_initial = false;
-                            true
-                        }
-                        Ok(false) => {
-                            match resume_update(&task_app, Instant::now() + RECOVERY_LIMIT) {
-                                Ok(resumed) => open_initial &= !resumed,
-                                // Vaults stay reachable: startup continues normally.
-                                Err(error) => report_recovery_failure(&task_app, &error),
-                            }
-                            true
-                        }
-                        Err(error) => {
-                            log::error!("[vaults] handoff recovery failed: {error}");
-                            // The lifetime monitor retries a pinned intent a bounded
-                            // number of times. Without one nothing would ever unblock.
-                            let pinned = task_app
-                                .state::<Host>()
-                                .book
-                                .lock()
-                                .is_ok_and(|book| book.handoff.is_some());
-                            if !pinned {
-                                report_recovery_failure(&task_app, &error);
-                            }
-                            startup_result = Err(AppError::InvalidArg(error.to_string()));
-                            !pinned
-                        }
-                    };
-                    if recovery_finished && open_initial {
-                        if let Err(error) =
-                            open_and_wait_with_activation(&task_app, &target, activate_initial)
-                        {
-                            log::error!("[vaults] initial launch failed: {error}");
-                            startup_result = Err(error);
-                            let picker = task_app.clone();
-                            let _ = task_app.run_on_main_thread(move || {
-                                let _ = show_picker(&picker);
-                            });
-                        }
-                    }
-                    if let Some(id) = operation_id {
-                        if let Ok(mut book) = task_app.state::<Host>().book.lock() {
-                            book.complete_open(id, startup_result);
-                        }
-                    }
-                    if recovery_finished {
-                        let activate =
-                            task_app
-                                .state::<Host>()
-                                .book
-                                .lock()
-                                .ok()
-                                .and_then(|mut book| {
-                                    book.recovering = false;
-                                    if book.quitting.is_none()
-                                        && std::mem::take(&mut book.activate_after_startup)
-                                    {
-                                        book.last.clone()
-                                    } else {
-                                        None
-                                    }
-                                });
-                        if let Some(id) = activate {
-                            if let Err(error) = open_and_wait(&task_app, &id) {
-                                log::warn!("[vaults] deferred launch activation failed: {error}");
-                            }
-                        }
-                        deliver_pending_invite_link(&task_app);
-                    }
-                    broadcast_device_settings(&task_app);
-                    crate::coordinator_shortcuts::refresh(&task_app);
-                })
-            {
-                log::error!("[vaults] recovery thread unavailable: {error}");
-                startup_failed(&app, operation_id, AppError::InvalidArg(error.to_string()));
+            if recovery_finished && open_initial {
+                if let Err(error) =
+                    open_and_wait_with_activation(&task_app, &target, activate_initial)
+                {
+                    log::error!("[vaults] initial launch failed: {error}");
+                    startup_result = Err(error);
+                    let picker = task_app.clone();
+                    let _ = task_app.run_on_main_thread(move || {
+                        let _ = show_picker(&picker);
+                    });
+                }
             }
-        }),
-    )?;
+            if let Some(id) = operation_id {
+                if let Ok(mut book) = task_app.state::<Host>().book.lock() {
+                    book.complete_open(id, startup_result);
+                }
+            }
+            if recovery_finished {
+                let activate = task_app
+                    .state::<Host>()
+                    .book
+                    .lock()
+                    .ok()
+                    .and_then(|mut book| {
+                        book.recovering = false;
+                        if book.quitting.is_none()
+                            && std::mem::take(&mut book.activate_after_startup)
+                        {
+                            book.last.clone()
+                        } else {
+                            None
+                        }
+                    });
+                if let Some(id) = activate {
+                    if let Err(error) = open_and_wait(&task_app, &id) {
+                        log::warn!("[vaults] deferred launch activation failed: {error}");
+                    }
+                }
+                deliver_pending_invite_link(&task_app);
+            }
+            broadcast_device_settings(&task_app);
+            crate::coordinator_shortcuts::refresh(&task_app);
+        })
+    {
+        log::error!("[vaults] recovery thread unavailable: {error}");
+        startup_failed(app, operation_id, AppError::InvalidArg(error.to_string()));
+    }
     Ok(())
 }
 
@@ -1554,15 +1544,11 @@ fn native_text(app: &AppHandle, key: &str) -> String {
 }
 
 pub(crate) fn allows_host_invoke(label: &str, command: &str) -> bool {
-    command == "finish_legacy_browser_export"
-        || (label == "vault-picker"
-            && matches!(
-                command,
-                "get_picker_vaults"
-                    | "open_picker_vault"
-                    | "create_profile"
-                    | "get_theme_appearance"
-            ))
+    label == "vault-picker"
+        && matches!(
+            command,
+            "get_picker_vaults" | "open_picker_vault" | "create_profile" | "get_theme_appearance"
+        )
 }
 
 fn picker_caller(app: &AppHandle, window: &WebviewWindow) -> AppResult<()> {
@@ -5466,7 +5452,6 @@ mod tests {
         for command in ["get_picker_vaults", "open_picker_vault", "create_profile"] {
             assert!(allows_host_invoke("vault-picker", command));
             assert!(!allows_host_invoke("main", command));
-            assert!(!allows_host_invoke("legacy-browser-export", command));
         }
         for command in [
             "list_notes",
@@ -5476,10 +5461,6 @@ mod tests {
         ] {
             assert!(!allows_host_invoke("vault-picker", command));
         }
-        assert!(allows_host_invoke(
-            "legacy-browser-export",
-            "finish_legacy_browser_export"
-        ));
     }
 
     #[test]
@@ -5749,7 +5730,6 @@ mod tests {
         for (launch, window) in [
             (launch_id, "main"),
             (Uuid::new_v4(), "main"),
-            (launch_id, "legacy-browser-export"),
             (launch_id, "plugin-preview"),
         ] {
             assert!(book

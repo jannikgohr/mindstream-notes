@@ -74,12 +74,8 @@ an edit made to it after you deleted it brings it back, in the moved folder.
 
 ### Some edits are kept in a conflict copy — _by design_
 
-Most edits merge. These can't:
-
-- **Convert legacy links** changed a Markdown note on this device while
-  another device edited it.
-- Two devices changed the same document from a plugin, such as a Typst
-  document, before either synced.
+Most edits merge. One kind can't: two devices changed the same document from a
+plugin, such as a Typst document, before either synced.
 
 The note then takes the other device's version. This device's edits go into a
 new note next to it, with "(conflict, …)", this device's name and the date
@@ -140,10 +136,8 @@ added by hand. Two devices that attach the same file while offline each keep
 their copy after they sync, because merging them would mean rewriting the notes
 that point at them.
 
-### Old title links pick the most recently edited note — _deprecated_
+### Title links pick the most recently edited note
 
-Notes written by older versions can contain a bare `[[Title]]` link, which the
-app follows by title. If several notes share that title, it opens the one edited
-most recently, so the target can change as you rename notes. **Settings → Data &
-Backup → Maintenance → Convert legacy links** turns them into links that always
-reach the same note. Links whose title matches no note are left as they are.
+A bare `[[Title]]` link typed into a note is followed by title. If several notes
+share that title, it opens the one edited most recently, so the target can
+change as you rename notes.

@@ -44,6 +44,7 @@ mod invite;
 mod links;
 mod local_state;
 mod members;
+#[cfg(test)]
 mod permissions;
 mod pins;
 mod revoke;
@@ -55,7 +56,6 @@ pub use invite::*;
 pub use links::*;
 pub(crate) use local_state::*;
 pub use members::*;
-pub(crate) use permissions::*;
 pub use pins::*;
 pub use revoke::*;
 pub(crate) use space::*;

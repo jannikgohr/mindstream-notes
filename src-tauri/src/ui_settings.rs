@@ -255,7 +255,6 @@ pub(crate) fn restore_backup_values(
     crate::atomic_file::write(&marker(&path), b"1")?;
     if !device {
         crate::atomic_file::write(&directory.join(".dock-layout-migrated"), b"1")?;
-        crate::atomic_file::write(&directory.join(".ui-content-preferences-migrated"), b"1")?;
     }
     Ok(())
 }
@@ -389,12 +388,11 @@ fn migrate_shortcut_scope(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             if let Some(value) = device.values.get(GLOBAL_SHORTCUTS) {
                 let enabled = value.as_bool().ok_or_else(invalid)?;
-                let (owner_id, directory) = crate::legacy_content::settings_owner(root)?
-                    .unwrap_or((vault_id.into(), fs::canonicalize(vault)?));
+                let owner = appearance_owner(root, vault, vault_id)?;
                 let record = ShortcutMigration {
                     version: 1,
-                    vault_id: owner_id,
-                    directory,
+                    vault_id: owner.vault_id,
+                    directory: owner.directory,
                     enabled,
                 };
                 let raw = serde_json::to_vec(&record).map_err(|_| invalid())?;
@@ -466,9 +464,14 @@ pub(crate) fn shortcut_eligible(root: &Path, vault_id: &str, vault: &Path) -> Ap
             let Some(value) = device.values.get(GLOBAL_SHORTCUTS) else {
                 return Ok(false);
             };
+            let owner = match fs::read(root.join(APPEARANCE_OWNER)) {
+                Ok(raw) => appearance_owner_bytes(&raw)?,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+                Err(error) => return Err(error.into()),
+            };
             Ok(value.as_bool().ok_or_else(invalid)?
-                && crate::legacy_content::settings_owner(root)?
-                    .is_some_and(|(id, path)| id == vault_id && path == directory))
+                && owner.vault_id == vault_id
+                && owner.directory == directory)
         }
         Err(error) => Err(error.into()),
     }
@@ -493,7 +496,6 @@ fn initialize_with_browser_state(
             vault_raw,
             preferences_raw,
             layout_raw,
-            archive_owner: None,
         },
     )
 }
@@ -503,7 +505,6 @@ struct BrowserState<'a> {
     vault_raw: Option<&'a str>,
     preferences_raw: Option<&'a str>,
     layout_raw: Option<&'a str>,
-    archive_owner: Option<bool>,
 }
 
 fn initialize_classified(
@@ -517,7 +518,6 @@ fn initialize_classified(
         vault_raw,
         preferences_raw,
         layout_raw,
-        archive_owner,
     } = input;
     let _lock = RootLock::acquire(root)?;
     let device_path = root.join("ui-settings.json");
@@ -579,14 +579,6 @@ fn initialize_classified(
         AppError::InvalidArg("invalid UI preferences migration record".into())
     })?;
     let need_preferences = preferences_receipt.is_none();
-    let content_preferences_marker = vault.join(".ui-content-preferences-migrated");
-    let need_content_preferences = match archive_owner {
-        None => need_preferences,
-        Some(false) => false,
-        // Version 1 already imported all preferences in the live legacy store.
-        Some(true) if preferences_receipt.as_deref() == Some(b"1") => false,
-        Some(true) => read_receipt(&content_preferences_marker, &[b"1"], invalid)?.is_none(),
-    };
     let mut device_changed = false;
     let mut vault_changed = false;
     let appearance_receipt = root.join(APPEARANCE_RECEIPT);
@@ -630,14 +622,14 @@ fn initialize_classified(
     }
     if let Some(sort) = device.values.remove("appearance.sortStrategy") {
         device_changed = true;
-        if need_content_preferences && !vault_doc.values.contains_key("appearance.sortStrategy") {
+        if need_preferences && !vault_doc.values.contains_key("appearance.sortStrategy") {
             vault_doc
                 .values
                 .insert("appearance.sortStrategy".into(), sort);
             vault_changed = true;
         }
     }
-    if need_preferences || need_content_preferences {
+    if need_preferences {
         let preferences = legacy(preferences_raw)?;
         for (key, id, is_device) in [
             ("leftSidebarWidth", "appearance.leftSidebarWidth", true),
@@ -647,9 +639,6 @@ fn initialize_classified(
             ("sortStrategy", "appearance.sortStrategy", false),
             ("sortDirection", "ui.sortDirection", false),
         ] {
-            if (is_device && !need_preferences) || (!is_device && !need_content_preferences) {
-                continue;
-            }
             if let Some(value) = preferences.get(key) {
                 validate_preference(id, value)?;
                 let document = if is_device {
@@ -698,13 +687,7 @@ fn initialize_classified(
         }
     }
     if need_preferences {
-        crate::atomic_file::write(
-            &preferences_marker,
-            if archive_owner.is_some() { b"2" } else { b"1" },
-        )?;
-    }
-    if need_content_preferences && archive_owner == Some(true) {
-        crate::atomic_file::write(&content_preferences_marker, b"1")?;
+        crate::atomic_file::write(&preferences_marker, b"1")?;
     }
     if need_layout {
         crate::atomic_file::write(&layout_marker, b"1")?;
@@ -871,44 +854,13 @@ fn access(
     Ok(snapshot(device, content))
 }
 
-/// A retained browser export, when there is one, replaces whatever the window
-/// sent; only its recorded owner imports the unscoped preferences.
 fn initialize_from(
     root: &Path,
     vault: &Path,
     vault_id: &str,
-    source: Option<&crate::browser_migration::Source>,
     window: BrowserState<'_>,
     device_ui: Option<DeviceBrowserState>,
 ) -> AppResult<Snapshot> {
-    if let Some(source) = source {
-        let owner = crate::legacy_content::is_owner(root, vault_id, vault)?;
-        initialize_classified(
-            root,
-            vault,
-            vault_id,
-            BrowserState {
-                device_raw: source.raw("notes-app:settings:v1"),
-                vault_raw: source.vault_settings(vault_id),
-                preferences_raw: source.raw("notes-app:preferences:v1"),
-                layout_raw: source.layout(vault_id),
-                archive_owner: Some(owner),
-            },
-        )?;
-        migrate_device_ui(
-            root,
-            &DeviceBrowserState {
-                toolbar_raw: source
-                    .raw("notes-app:file-tree-create-toolbar:v1")
-                    .map(str::to_owned),
-                had_existing_data: source.had_existing_data(),
-                display_mode_raw: source
-                    .raw("notes-app:mobile:displayMode")
-                    .map(str::to_owned),
-            },
-        )?;
-        return access(root, vault, None);
-    }
     let snapshot = initialize_classified(root, vault, vault_id, window)?;
     match device_ui {
         Some(input) => {
@@ -947,18 +899,15 @@ pub async fn initialize_ui_settings(
     let notify = app.clone();
     let snapshot = tauri::async_runtime::spawn_blocking(move || {
         let _job = job;
-        let source = app.try_state::<crate::browser_migration::Source>();
         initialize_from(
             &root,
             &vault,
             &expected_vault_id,
-            source.as_deref(),
             BrowserState {
                 device_raw: device_raw.as_deref(),
                 vault_raw: vault_raw.as_deref(),
                 preferences_raw: preferences_raw.as_deref(),
                 layout_raw: layout_raw.as_deref(),
-                archive_owner: None,
             },
             device_ui,
         )
@@ -1179,7 +1128,7 @@ mod tests {
             r#"{"version":1,"revision":7,"values":{"hotkeys.globalShortcuts":true,"hotkey.global.newMarkdownNote":"mod+alt+n"}}"#,
         )
         .unwrap();
-        crate::legacy_content::initialize_owner(&dirs.root, "default", &dirs.a).unwrap();
+        prepare_device_appearance(&dirs.root, &dirs.a, "default").unwrap();
     }
 
     #[test]
@@ -1271,9 +1220,9 @@ mod tests {
     }
 
     #[test]
-    fn unscoped_browser_shortcut_toggle_belongs_to_recorded_owner_even_if_other_opens_first() {
+    fn unscoped_browser_shortcut_toggle_belongs_to_pinned_owner_even_if_other_opens_first() {
         let dirs = TestDirs::new();
-        crate::legacy_content::initialize_owner(&dirs.root, "other", &dirs.b).unwrap();
+        prepare_device_appearance(&dirs.root, &dirs.b, "other").unwrap();
         let first = initialize(
             &dirs.root,
             &dirs.a,
@@ -1291,121 +1240,6 @@ mod tests {
             .contains_key(GLOBAL_SHORTCUTS));
     }
 
-    #[test]
-    fn archive_owner_imports_content_even_when_another_vault_opens_first() {
-        let dirs = TestDirs::new();
-        let raw = r#"{"leftSidebarWidth":350,"sortStrategy":"modified","leftSidebarOpen":false}"#;
-        let initialize = |vault: &Path, id: &str, owner, preferences| {
-            initialize_classified(
-                &dirs.root,
-                vault,
-                id,
-                BrowserState {
-                    device_raw: Some(r#"{"appearance.reduceMotion":"on"}"#),
-                    vault_raw: None,
-                    preferences_raw: preferences,
-                    layout_raw: None,
-                    archive_owner: Some(owner),
-                },
-            )
-        };
-        let other = initialize(&dirs.b, "other", false, Some(raw)).unwrap();
-        assert_eq!(other.values["appearance.leftSidebarWidth"], 350);
-        assert!(!other.values.contains_key("ui.leftSidebarOpen"));
-        assert!(!other.values.contains_key("appearance.sortStrategy"));
-        assert_eq!(
-            fs::read(dirs.root.join(".ui-preferences-migrated")).unwrap(),
-            b"2"
-        );
-        assert!(!dirs.a.join(".ui-content-preferences-migrated").exists());
-        access(
-            &dirs.root,
-            &dirs.b,
-            Some(("appearance.leftSidebarWidth".into(), Some(Value::from(400)))),
-        )
-        .unwrap();
-        let owner = initialize(&dirs.a, "default", true, Some(raw)).unwrap();
-        assert_eq!(owner.values["appearance.leftSidebarWidth"], 400);
-        assert_eq!(owner.values["appearance.sortStrategy"], "modified");
-        assert_eq!(owner.values["ui.leftSidebarOpen"], false);
-        assert_eq!(
-            fs::read(dirs.a.join(".ui-content-preferences-migrated")).unwrap(),
-            b"1"
-        );
-        access(
-            &dirs.root,
-            &dirs.a,
-            Some(("ui.leftSidebarOpen".into(), None)),
-        )
-        .unwrap();
-        let retry = initialize(&dirs.a, "default", true, Some("malformed stale source")).unwrap();
-        assert!(!retry.values.contains_key("ui.leftSidebarOpen"));
-    }
-
-    #[test]
-    fn completed_live_preferences_do_not_reseed_from_archive_and_failed_owner_import_stays_pending()
-    {
-        let dirs = TestDirs::new();
-        initialize_with_preferences(
-            &dirs.root,
-            &dirs.a,
-            "default",
-            None,
-            None,
-            Some(r#"{"sortStrategy":"modified"}"#),
-        )
-        .unwrap();
-        access(
-            &dirs.root,
-            &dirs.a,
-            Some(("appearance.sortStrategy".into(), None)),
-        )
-        .unwrap();
-        let result = initialize_classified(
-            &dirs.root,
-            &dirs.a,
-            "default",
-            BrowserState {
-                device_raw: None,
-                vault_raw: None,
-                preferences_raw: Some("malformed stale source"),
-                layout_raw: None,
-                archive_owner: Some(true),
-            },
-        )
-        .unwrap();
-        assert!(!result.values.contains_key("appearance.sortStrategy"));
-
-        let fresh = TestDirs::new();
-        initialize_classified(
-            &fresh.root,
-            &fresh.b,
-            "other",
-            BrowserState {
-                device_raw: None,
-                vault_raw: None,
-                preferences_raw: Some(r#"{"sortStrategy":"invalid"}"#),
-                layout_raw: None,
-                archive_owner: Some(false),
-            },
-        )
-        .unwrap();
-        assert!(initialize_classified(
-            &fresh.root,
-            &fresh.a,
-            "default",
-            BrowserState {
-                device_raw: None,
-                vault_raw: None,
-                preferences_raw: Some(r#"{"sortStrategy":"invalid"}"#),
-                layout_raw: None,
-                archive_owner: Some(true),
-            }
-        )
-        .is_err());
-        assert!(!fresh.a.join(".ui-content-preferences-migrated").exists());
-        assert!(!fresh.a.join("content-settings.json").exists());
-    }
     #[test]
     fn device_ui_migration_preserves_custom_plugin_ids_and_never_reseeds() {
         let dirs = TestDirs::new();
@@ -2033,7 +1867,7 @@ mod tests {
 
     #[cfg(desktop)]
     #[test]
-    fn shortcut_eligibility_follows_vault_choice_receipt_and_recorded_owner() {
+    fn shortcut_eligibility_follows_vault_choice_receipt_and_pinned_owner() {
         let dirs = TestDirs::new();
         let eligible = |vault: &Path, id: &str| shortcut_eligible(&dirs.root, id, vault);
         // Nothing recorded anywhere: not eligible, and nothing is written.
@@ -2046,7 +1880,7 @@ mod tests {
         )
         .unwrap();
         assert!(!eligible(&dirs.a, "default").unwrap());
-        // The old device-wide flag belongs to the recorded settings owner only.
+        // The old device-wide flag belongs to the startup-pinned owner only.
         old_shortcut_root(&dirs);
         assert!(eligible(&dirs.a, "default").unwrap());
         assert!(!eligible(&dirs.b, "other").unwrap());
@@ -2142,60 +1976,21 @@ mod tests {
     }
 
     #[test]
-    fn a_retained_export_replaces_what_the_window_sent() {
-        let dirs = TestDirs::new();
-        crate::legacy_content::initialize_owner(&dirs.root, "default", &dirs.a).unwrap();
-        let source = crate::browser_migration::Source(
-            serde_json::from_value(serde_json::json!({
-                "origin": "http://localhost:1420", "vaultId": "default", "checksum": "test",
-                "values": {
-                    "notes-app:settings:v1": r#"{"appearance.reduceMotion":"on"}"#,
-                    "notes-app:settings:v1:vault:default": r#"{"appearance.editorFontSize":20}"#,
-                    "notes-app:mobile:displayMode": "grid"
-                }
-            }))
-            .unwrap(),
-        );
+    fn the_window_seeds_the_vault_and_device_ui_migrates_only_when_sent() {
         let window = || BrowserState {
             device_raw: Some(r#"{"appearance.reduceMotion":"off"}"#),
             vault_raw: Some(r#"{"appearance.editorFontSize":14}"#),
             preferences_raw: None,
             layout_raw: None,
-            archive_owner: None,
         };
-        let imported = initialize_from(
-            &dirs.root,
-            &dirs.a,
-            "default",
-            Some(&source),
-            window(),
-            None,
-        )
-        .unwrap();
-        assert_eq!(imported.values["appearance.reduceMotion"], "on");
-        assert_eq!(imported.values["appearance.editorFontSize"], 20);
-        assert_eq!(imported.values["ui.mobileDisplayMode"], "grid");
-        assert_eq!(
-            imported.values["ui.fileTreeToolbar"]["toolbar"]
-                .as_array()
-                .unwrap()
-                .len(),
-            6,
-            "an export with app data keeps the existing installation toolbar"
-        );
-
-        // Without an export the window's values seed the vault, and the device
-        // UI migration runs only when the window sent its inputs.
         let fresh = TestDirs::new();
-        let seeded =
-            initialize_from(&fresh.root, &fresh.a, "default", None, window(), None).unwrap();
+        let seeded = initialize_from(&fresh.root, &fresh.a, "default", window(), None).unwrap();
         assert_eq!(seeded.values["appearance.reduceMotion"], "off");
         assert!(!seeded.values.contains_key("ui.mobileDisplayMode"));
         let migrated = initialize_from(
             &fresh.root,
             &fresh.b,
             "other",
-            None,
             window(),
             Some(DeviceBrowserState {
                 toolbar_raw: None,

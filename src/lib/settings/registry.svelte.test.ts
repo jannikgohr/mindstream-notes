@@ -60,8 +60,7 @@ vi.mock('./actions/data', () => ({
     'backup-now': dataAction,
     'restore-backup': dataAction,
     'export-vault': dataAction,
-    'import-notes': dataAction,
-    'convert-legacy-links': dataAction
+    'import-notes': dataAction
   }
 }));
 vi.mock('$lib/updater', () => ({ checkForUpdatesInteractively }));
@@ -305,7 +304,6 @@ describe('SETTING_ACTIONS', () => {
       'restore-backup',
       'export-vault',
       'import-notes',
-      'convert-legacy-links',
       'check-updates'
     ]) {
       expect(typeof SETTING_ACTIONS[id]).toBe('function');
@@ -349,8 +347,7 @@ describe('SETTING_ACTIONS', () => {
       'backup-now',
       'restore-backup',
       'export-vault',
-      'import-notes',
-      'convert-legacy-links'
+      'import-notes'
     ]) {
       dataAction.mockClear().mockResolvedValue(undefined);
       await SETTING_ACTIONS[id]();
