@@ -269,7 +269,7 @@ fn rehome_detaches_then_scope_pull_reclaims_with_local_edits() {
         c.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position,
                                      created, modified, dirty)
-             VALUES ('folder_f', NULL, 'F', 0, 't', 't', 0)",
+             VALUES ('folder_f', NULL, 'F', 0, 1, 1, 0)",
             [],
         )?;
         c.execute(
@@ -277,7 +277,7 @@ fn rehome_detaches_then_scope_pull_reclaims_with_local_edits() {
                                created, modified, trashed_at, yrs_state,
                                etebase_uid, etebase_etag, dirty, payload_schema,
                                favourite, note_kind)
-             VALUES ('note_n', 'folder_f', 'A offline title', '', 0, 't', 't', NULL,
+             VALUES ('note_n', 'folder_f', 'A offline title', '', 0, 1, 1, NULL,
                      NULL, 'uid_vault', 'etag_old', 1, 2, 0, 'markdown')",
             [],
         )?;
@@ -359,21 +359,21 @@ fn switch_to_collection_rehomes_vault_rows_only() {
         // A deletion queued against the loser, and one against a share.
         c.execute(
             "INSERT INTO tombstones (kind, etebase_uid, queued_at, share_scope_id)
-             VALUES ('note', 'gone_v', 't', NULL), ('note', 'gone_s', 't', 'scope_1')",
+             VALUES ('note', 'gone_v', 1, NULL), ('note', 'gone_s', 1, 'scope_1')",
             [],
         )?;
         // Vault note synced to the loser collection.
         c.execute(
             "INSERT INTO notes(id, title, body, position, created, modified,
                                etebase_uid, etebase_etag, dirty, note_kind)
-             VALUES ('note_vault', 'V', '', 0, 't', 't', 'item_v', 'etag_v', 0, 'markdown')",
+             VALUES ('note_vault', 'V', '', 0, 1, 1, 'item_v', 'etag_v', 0, 'markdown')",
             [],
         )?;
         // Scoped (shared) note — must keep its own routing.
         c.execute(
             "INSERT INTO notes(id, title, body, position, created, modified,
                                etebase_uid, etebase_etag, dirty, note_kind, share_scope_id)
-             VALUES ('note_scoped', 'S', '', 0, 't', 't', 'item_s', 'etag_s', 0, 'markdown', 'scope_1')",
+             VALUES ('note_scoped', 'S', '', 0, 1, 1, 'item_s', 'etag_s', 0, 'markdown', 'scope_1')",
             [],
         )?;
         Ok(())
@@ -460,7 +460,7 @@ fn switch_to_collection_leaves_trash_folder_local() {
         c.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position,
                                      created, modified, etebase_uid, etebase_etag, dirty)
-             VALUES ('coll_real', NULL, 'Real', 0, 't', 't', 'item_r', 'etag_r', 0)",
+             VALUES ('coll_real', NULL, 'Real', 0, 1, 1, 'item_r', 'etag_r', 0)",
             [],
         )?;
         Ok(())

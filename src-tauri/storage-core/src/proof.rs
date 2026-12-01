@@ -8,7 +8,6 @@ use serde::Serialize;
 #[serde(rename_all = "camelCase")]
 pub struct ProofReport {
     pub schema_version: u32,
-    pub upgrades: usize,
     pub sqlite_version: String,
     pub journal_mode: String,
     pub fts5: bool,
@@ -26,7 +25,6 @@ fn require(condition: bool, message: &str) -> AppResult<()> {
 }
 
 pub fn verify(conn: &mut Connection) -> AppResult<ProofReport> {
-    let upgrades = migrations::verify_upgrades()?;
     migrations::run(conn)?;
     let before: u32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     migrations::run(conn)?;
@@ -41,7 +39,7 @@ pub fn verify(conn: &mut Connection) -> AppResult<ProofReport> {
 
     // A savepoint restores the pre-check data even when an assertion fails.
     let tx = conn.savepoint()?;
-    tx.execute("INSERT INTO notes(id, title, body, created, modified) VALUES ('sqlite_proof_transaction', 'Proof', 'trigram persistence', 'proof', 'proof')", [])?;
+    tx.execute("INSERT INTO notes(id, title, body, created, modified) VALUES ('sqlite_proof_transaction', 'Proof', 'trigram persistence', 1, 1)", [])?;
     let hits: i64 = tx.query_row(
         "SELECT COUNT(*) FROM note_search WHERE note_search MATCH 'igram'",
         [],
@@ -72,14 +70,13 @@ pub fn verify(conn: &mut Connection) -> AppResult<ProofReport> {
         |r| r.get(0),
     )?;
     require(surviving == 0, "Transaction rollback failed")?;
-    let state = yrs_doc::init_seed_state("shared CRDT");
+    let state = yrs_doc::init_with_markdown("shared CRDT");
     require(
         yrs_doc::to_markdown(&yrs_doc::merge_remote(&state, &state)) == "shared CRDT",
         "CRDT origin round trip failed",
     )?;
     Ok(ProofReport {
         schema_version: after,
-        upgrades,
         sqlite_version: rusqlite::version().into(),
         journal_mode: conn.query_row("PRAGMA journal_mode", [], |r| r.get(0))?,
         fts5: true,
@@ -91,8 +88,8 @@ pub fn verify(conn: &mut Connection) -> AppResult<ProofReport> {
 
 pub fn write_marker(conn: &mut Connection, body: &str) -> AppResult<()> {
     let tx = conn.transaction()?;
-    let state = yrs_doc::init_seed_state(body);
-    tx.execute("INSERT INTO notes(id, title, body, created, modified, yrs_state) VALUES ('sqlite_proof_marker', 'Persistence marker', ?1, 'proof', 'proof', ?2) ON CONFLICT(id) DO UPDATE SET body = excluded.body, yrs_state = excluded.yrs_state", params![body, state])?;
+    let state = yrs_doc::init_with_markdown(body);
+    tx.execute("INSERT INTO notes(id, title, body, created, modified, yrs_state) VALUES ('sqlite_proof_marker', 'Persistence marker', ?1, 1, 1, ?2) ON CONFLICT(id) DO UPDATE SET body = excluded.body, yrs_state = excluded.yrs_state", params![body, state])?;
     tx.commit()?;
     Ok(())
 }
@@ -117,11 +114,6 @@ mod tests {
         let report = verify(&mut conn).unwrap();
         assert!(report.fts5 && report.transactions && report.foreign_keys && report.crdt);
         assert_eq!(report.schema_version, migrations::latest_version());
-        // Version 1 plus every version from 24 below the latest.
-        assert_eq!(
-            report.upgrades,
-            1 + (24..migrations::latest_version()).count()
-        );
         assert!(read_marker(&conn).unwrap().is_none());
         write_marker(&mut conn, "first").unwrap();
         write_marker(&mut conn, "second").unwrap();

@@ -17,10 +17,10 @@ pub(in crate::sync) struct LocalNoteState {
     pub(super) yrs_state: Vec<u8>,
     pub(super) dirty: i64,
     pub(super) schema: i64,
-    pub(super) created: String,
-    pub(super) modified: String,
+    pub(super) created: i64,
+    pub(super) modified: i64,
     pub(super) parent_collection_id: Option<String>,
-    pub(super) trashed_at: Option<String>,
+    pub(super) trashed_at: Option<i64>,
     pub(super) title: String,
     pub(super) body: String,
     pub(super) position: i64,
@@ -424,44 +424,19 @@ fn apply_at(
         // payload.crypto_key has no column here. `apply_note` hands it on
         // and the sync keeps it sealed in a table of its own, see
         // `room_keys`.
-        let now = Utc::now().to_rfc3339();
-        let final_created = if keep_local_meta {
-            existing
-                .as_ref()
-                .map(|l| l.created.clone())
-                .unwrap_or_else(|| {
-                    payload
-                        .created
-                        .clone()
-                        .filter(|value| !value.is_empty())
-                        .unwrap_or_else(|| now.clone())
-                })
-        } else {
-            payload
-                .created
-                .clone()
-                .filter(|value| !value.is_empty())
-                .or_else(|| existing.as_ref().map(|l| l.created.clone()))
-                .unwrap_or_else(|| now.clone())
-        };
-        let final_modified = if keep_local_meta {
-            existing
-                .as_ref()
-                .map(|l| l.modified.clone())
-                .unwrap_or_else(|| {
-                    payload
-                        .modified
-                        .clone()
-                        .filter(|value| !value.is_empty())
-                        .unwrap_or_else(|| now.clone())
-                })
-        } else {
-            payload
-                .modified
-                .clone()
-                .filter(|value| !value.is_empty())
-                .or_else(|| existing.as_ref().map(|l| l.modified.clone()))
-                .unwrap_or_else(|| now.clone())
+        let now = mindstream_storage_core::time::now_ms();
+        let remote_created = wire_time(payload.created.as_deref());
+        let remote_modified = wire_time(payload.modified.as_deref());
+        let (final_created, final_modified) = match &existing {
+            Some(local) if keep_local_meta => (local.created, local.modified),
+            Some(local) => (
+                remote_created.unwrap_or(local.created),
+                remote_modified.unwrap_or(local.modified),
+            ),
+            None => (
+                remote_created.unwrap_or(now),
+                remote_modified.unwrap_or(now),
+            ),
         };
 
         // Pick each metadata field from local (when dirty) or remote. For the
@@ -492,9 +467,13 @@ fn apply_at(
         // Whether it is in the trash goes with where it is: a note that
         // lands in the trash of the space taking it over is trashed.
         let final_trashed_at = if keep_local_meta && !changes_space {
-            existing.as_ref().and_then(|l| l.trashed_at.clone())
+            existing.as_ref().and_then(|l| l.trashed_at)
         } else {
-            payload.trashed_at.clone()
+            // A time this device cannot read still says the note is trashed.
+            payload
+                .trashed_at
+                .as_deref()
+                .map(|at| wire_time(Some(at)).unwrap_or(now))
         };
         let final_favourite = if keep_local_meta {
             existing.as_ref().map_or(0, |l| l.favourite)
@@ -641,7 +620,7 @@ fn keep_conflict_copy(
         auth::device_name(),
         now.format("%Y-%m-%d")
     );
-    let now = now.to_rfc3339();
+    let now = now.timestamp_millis();
     // A body-only save keeps the editor's old fragment next to its text (see
     // `yrs_doc::apply_local_edit`), and the copy's first push receipt marks it
     // schema 2, so the editor would open that fragment. Without a state it

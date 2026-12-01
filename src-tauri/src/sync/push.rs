@@ -128,8 +128,8 @@ pub(super) fn push_folders(
             parent_folder_id: row.parent_collection_id.clone(),
             name: row.name.clone(),
             position: row.position,
-            created: Some(row.created.clone()),
-            modified: Some(row.modified.clone()),
+            created: Some(time_on_wire(row.created)),
+            modified: Some(time_on_wire(row.modified)),
         };
         let bytes = rmp_serde::to_vec_named(&payload)
             .map_err(|e| AppError::InvalidArg(format!("encode folder: {e}")))?;
@@ -167,7 +167,7 @@ pub(super) fn push_folders(
                 PushReceipt {
                     kind: PushedKind::Folder,
                     id: &row.id,
-                    modified: &row.modified,
+                    modified: row.modified,
                     previous_uid: row.etebase_uid.as_deref(),
                     scope,
                     uid: item.uid(),
@@ -269,11 +269,11 @@ pub(super) fn push_notes(
             parent_folder_id: row.parent_collection_id.clone(),
             title: row.title.clone(),
             position: row.position,
-            created: Some(row.created.clone()),
-            modified: Some(row.modified.clone()),
+            created: Some(time_on_wire(row.created)),
+            modified: Some(time_on_wire(row.modified)),
             tags: row.tags.clone(),
             tags_state: row.tags_state.clone(),
-            trashed_at: row.trashed_at.clone(),
+            trashed_at: row.trashed_at.map(time_on_wire),
             yrs_state: row.yrs_state.clone(),
             body: row.body.clone(),
             crypto_key: key_for_payload.clone(),
@@ -320,7 +320,7 @@ pub(super) fn push_notes(
                 PushReceipt {
                     kind: PushedKind::Note,
                     id: &row.id,
-                    modified: &row.modified,
+                    modified: row.modified,
                     previous_uid: row.etebase_uid.as_deref(),
                     scope,
                     uid: item.uid(),
@@ -375,8 +375,8 @@ pub(super) fn push_assets(
             mime_type: row.mime_type.clone(),
             bytes: row.bytes.clone(),
             size: row.size,
-            created: row.created.clone(),
-            modified: row.modified.clone(),
+            created: time_on_wire(row.created),
+            modified: time_on_wire(row.modified),
         };
         let bytes = rmp_serde::to_vec_named(&payload)
             .map_err(|e| AppError::InvalidArg(format!("encode asset: {e}")))?;
@@ -416,7 +416,7 @@ pub(super) fn push_assets(
                 PushReceipt {
                     kind: PushedKind::Asset,
                     id: &row.id,
-                    modified: &row.modified,
+                    modified: row.modified,
                     previous_uid: row.etebase_uid.as_deref(),
                     scope,
                     uid: item.uid(),
@@ -455,8 +455,8 @@ pub(super) fn push_signatures(db: &Db, im: &ItemManager, report: &mut SyncReport
             schema: 1,
             id: row.id.clone(),
             data: row.data.clone(),
-            created: row.created.clone(),
-            modified: row.modified.clone(),
+            created: time_on_wire(row.created),
+            modified: time_on_wire(row.modified),
         };
         let bytes = rmp_serde::to_vec_named(&payload)
             .map_err(|e| AppError::InvalidArg(format!("encode signature: {e}")))?;
@@ -493,7 +493,7 @@ pub(super) fn push_signatures(db: &Db, im: &ItemManager, report: &mut SyncReport
                 PushReceipt {
                     kind: PushedKind::Signature,
                     id: &row.id,
-                    modified: &row.modified,
+                    modified: row.modified,
                     previous_uid: row.etebase_uid.as_deref(),
                     scope: None,
                     uid: item.uid(),
@@ -902,7 +902,7 @@ enum PushedKind {
 struct PushReceipt<'a> {
     kind: PushedKind,
     id: &'a str,
-    modified: &'a str,
+    modified: i64,
     previous_uid: Option<&'a str>,
     scope: Option<&'a str>,
     uid: &'a str,
@@ -951,8 +951,15 @@ fn acknowledge_push(conn: &Connection, receipt: PushReceipt<'_>) -> AppResult<()
         conn.execute(
             "INSERT OR IGNORE INTO tombstones
                 (kind, etebase_uid, share_scope_id, queued_at, seen_etag, row_id)
-            VALUES (?1, ?2, ?3, CURRENT_TIMESTAMP, ?4, ?5)",
-            params![kind, receipt.uid, receipt.scope, receipt.etag, receipt.id],
+            VALUES (?1, ?2, ?3, ?6, ?4, ?5)",
+            params![
+                kind,
+                receipt.uid,
+                receipt.scope,
+                receipt.etag,
+                receipt.id,
+                mindstream_storage_core::time::now_ms()
+            ],
         )?;
     } else if matches!(receipt.kind, PushedKind::Note) {
         conn.execute(
@@ -973,6 +980,10 @@ fn acknowledge_push(conn: &Connection, receipt: PushReceipt<'_>) -> AppResult<()
 mod receipt_tests {
     use super::*;
 
+    fn pushed_at(note: &crate::notes::Note) -> i64 {
+        mindstream_storage_core::time::from_rfc3339(&note.summary.modified).unwrap()
+    }
+
     #[test]
     fn concurrent_edits_keep_dirty_and_tags_but_receive_the_first_push_identity() {
         let db = crate::db::open_memory_for_tests();
@@ -986,16 +997,17 @@ mod receipt_tests {
                     note_kind: None,
                 },
             )?;
+            let newer = pushed_at(&note) + 1;
             c.execute(
-                "UPDATE notes SET modified = 'newer', tags_state = X'CAFE' WHERE id = ?1",
-                params![note.summary.id],
+                "UPDATE notes SET modified = ?2, tags_state = X'CAFE' WHERE id = ?1",
+                params![note.summary.id, newer],
             )?;
             acknowledge_push(
                 c,
                 PushReceipt {
                     kind: PushedKind::Note,
                     id: &note.summary.id,
-                    modified: &note.summary.modified,
+                    modified: pushed_at(&note),
                     previous_uid: None,
                     scope: None,
                     uid: "new-uid",
@@ -1016,7 +1028,7 @@ mod receipt_tests {
                 PushReceipt {
                     kind: PushedKind::Note,
                     id: &note.summary.id,
-                    modified: "newer",
+                    modified: newer,
                     previous_uid: Some("new-uid"),
                     scope: None,
                     uid: "new-uid",
@@ -1060,7 +1072,7 @@ mod receipt_tests {
                     PushReceipt {
                         kind: PushedKind::Note,
                         id: &note.summary.id,
-                        modified: &note.summary.modified,
+                        modified: pushed_at(&note),
                         previous_uid: None,
                         scope: None,
                         uid: &format!("uid-{schema}"),
@@ -1111,7 +1123,7 @@ mod receipt_tests {
                     PushReceipt {
                         kind: PushedKind::Note,
                         id,
-                        modified: &note.summary.modified,
+                        modified: pushed_at(&note),
                         previous_uid: None,
                         scope: Some("old-scope"),
                         uid,

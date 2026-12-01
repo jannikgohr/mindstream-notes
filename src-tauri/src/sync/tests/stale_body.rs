@@ -35,7 +35,7 @@ fn insert_note(
                            created, modified, trashed_at, yrs_state,
                            etebase_uid, etebase_etag, dirty, payload_schema,
                            favourite, note_kind)
-         VALUES (?1, NULL, 'Happy Burpday', ?2, 0, 't', 't', NULL, ?3,
+         VALUES (?1, NULL, 'Happy Burpday', ?2, 0, 1, 1, NULL, ?3,
                  ?4, 'etag', ?5, 2, 0, 'markdown')",
         params![id, body, state, uid, dirty],
     )
@@ -190,7 +190,7 @@ fn same_state_note(
         insert_note(c, "note_ichi", local_body, &state, Some("uid"), 1);
         c.execute(
             "UPDATE notes SET modified = ?1 WHERE id = 'note_ichi'",
-            params![local_modified],
+            params![wire_time(Some(local_modified))],
         )?;
         Ok(())
     })
@@ -231,9 +231,9 @@ fn a_stale_local_rendering_takes_the_repaired_remote_one() {
 fn insert_asset(conn: &Connection, scope: Option<&str>) {
     conn.execute(
         "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified,
-                            etebase_uid, etebase_etag, dirty, share_scope_id)
-         VALUES (?1, 'note_ichi', 'image/gif', X'474946', 3, 't', 't',
-                 'uid_gif', 'etag_gif', 0, ?2)",
+                            etebase_uid, etebase_etag, dirty, share_scope_id, content_hash)
+         VALUES (?1, 'note_ichi', 'image/gif', X'474946', 3, 1, 1,
+                 'uid_gif', 'etag_gif', 0, ?2, 'hash_' || ?1)",
         params![GIF, scope],
     )
     .unwrap();
@@ -335,7 +335,7 @@ fn a_remote_asset_delete_removes_an_image_no_note_shows_any_more() {
         // History is local, so it does not veto a delete.
         c.execute(
             "INSERT INTO note_versions(id, note_id, created, note_kind, body, size)
-             VALUES ('ver_1', 'note_ichi', 't', 'markdown', ?1, 1)",
+             VALUES ('ver_1', 'note_ichi', 1, 'markdown', ?1, 1)",
             params![
                 mindstream_storage_core::history::compress(&format!("![]({})", gif_link()))
                     .unwrap()

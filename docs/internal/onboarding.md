@@ -58,15 +58,16 @@ dialog leaves the workspace ready to use.
 The welcome content lives in `src/lib/onboarding/demo-notes/<slug>/<lang>.md`,
 in the setup language (English where a note has no file in it). See
 `src/lib/onboarding/demo-notes/README.md` for how to add or change one. Setup
-renders each file in a hidden editor with fixed options and hands the document to
-`finish_onboarding`, which names the note after a hash of it and adds it only if
-no note has that id. An app update never changes an existing demo note.
+renders each file in a hidden editor with fixed options, gives it a random note
+id, and hands the document to `finish_onboarding`, which adds it as an ordinary
+note. A retried request carries the same ids and adds nothing twice. Running
+setup again adds another set.
 
 The "Welcome notes" choice adds an introduction, sync and live collaboration,
 import/export and backup, and everyday tips in English or German. The welcome
-note opens first. Links between demo notes are resolved to the target note's
-content-derived ID before rendering, so they keep working after a rename. The
-browser build uses the same IDs and editor state as native setup.
+note opens first. Links between demo notes are resolved to the target note's id
+before rendering, so they keep working after a rename. The browser build
+stores the same ids and editor state as native setup.
 
 ## Tests
 

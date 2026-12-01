@@ -433,7 +433,13 @@ fn frontmatter_supplies_title_tags_and_timestamps() {
             Ok(c.query_row(
                 "SELECT created, body FROM notes WHERE title = 'Real Title'",
                 [],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)
+                            .map(mindstream_storage_core::time::to_rfc3339)?,
+                        r.get::<_, String>(1)?,
+                    ))
+                },
             )?)
         })
         .unwrap();
@@ -1106,7 +1112,13 @@ fn joplin_notes_land_in_their_folder_with_their_timestamps() {
                  JOIN collections p ON p.id = n.parent_collection_id
                  WHERE n.title = 'First note'",
                 [],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, i64>(1)
+                            .map(mindstream_storage_core::time::to_rfc3339)?,
+                    ))
+                },
             )?)
         })
         .unwrap();
@@ -1450,7 +1462,14 @@ fn enml_becomes_markdown_with_tags_and_timestamps() {
             Ok(c.query_row(
                 "SELECT created, modified FROM notes WHERE title = 'Meeting notes'",
                 [],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)
+                            .map(mindstream_storage_core::time::to_rfc3339)?,
+                        r.get::<_, i64>(1)
+                            .map(mindstream_storage_core::time::to_rfc3339)?,
+                    ))
+                },
             )?)
         })
         .unwrap();
@@ -1760,7 +1779,7 @@ fn importing_directly_into_a_read_only_share_writes_nothing() {
         .write("Sub/Source.md", "# Source\n![pic](pic.png)")
         .write_bytes("Sub/pic.png", &[1, 2, 3]);
     db.with_conn(|c| {
-        c.execute("INSERT INTO collections(id, name, created, modified, share_scope_id, shared_role, shared_by_me) VALUES ('locked', 'Read only', 'old', 'old', 'scope', 'read_only', 0)", [])?;
+        c.execute("INSERT INTO collections(id, name, created, modified, share_scope_id, shared_role, shared_by_me) VALUES ('locked', 'Read only', 1, 1, 'scope', 'read_only', 0)", [])?;
         Ok(())
     }).unwrap();
     let counts = || {

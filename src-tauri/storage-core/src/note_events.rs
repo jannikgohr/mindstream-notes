@@ -47,7 +47,7 @@ pub fn pending(
     let kinds = kinds.map(|kinds| serde_json::to_string(kinds).unwrap_or_default());
     let mut stmt = conn.prepare(
         "SELECT id, note_kind, change_seq,
-                changed_at > CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) - ?3
+                changed_at > CAST(ROUND(unixepoch('subsec') * 1000) AS INTEGER) - ?3
          FROM active_notes
          WHERE change_seq > ?1
            AND (?2 IS NULL OR note_kind IN (SELECT value FROM json_each(?2)))

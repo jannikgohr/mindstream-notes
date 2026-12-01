@@ -120,8 +120,8 @@ fn row_to_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<PluginRecord> {
         last_load_error: row.get("last_load_error")?,
         signer: row.get("signer")?,
         signature_status: row.get("signature_status")?,
-        installed_at: row.get("installed_at")?,
-        updated_at: row.get("updated_at")?,
+        installed_at: mindstream_storage_core::time::column(row, "installed_at")?,
+        updated_at: mindstream_storage_core::time::column(row, "updated_at")?,
     })
 }
 
@@ -164,7 +164,7 @@ fn require(conn: &Connection, id: &str) -> AppResult<PluginRecord> {
 ///   different signer) → disabled with a load error, the old accepted hash +
 ///   pinned signer retained, pending re-approval via [`approve`].
 pub fn upsert(conn: &Connection, input: UpsertPlugin) -> AppResult<PluginRecord> {
-    let now = Utc::now().to_rfc3339();
+    let now = mindstream_storage_core::time::now_ms();
     let permissions_json =
         serde_json::to_string(&input.permissions).unwrap_or_else(|_| "[]".into());
 
@@ -439,7 +439,7 @@ fn set_enabled(conn: &Connection, id: &str, enabled: bool) -> AppResult<PluginRe
     if !enabled {
         stop_background(conn, id)?;
     }
-    let now = Utc::now().to_rfc3339();
+    let now = mindstream_storage_core::time::now_ms();
     let changed = conn.execute(
         "UPDATE plugins SET enabled = ?2, updated_at = ?3 WHERE id = ?1",
         params![id, enabled as i64, now],
@@ -470,7 +470,7 @@ pub fn approve(
     signer: Option<&str>,
     signature_status: &str,
 ) -> AppResult<PluginRecord> {
-    let now = Utc::now().to_rfc3339();
+    let now = mindstream_storage_core::time::now_ms();
     let permissions_json = serde_json::to_string(permissions).unwrap_or_else(|_| "[]".into());
     let changed = conn.execute(
         "UPDATE plugins SET accepted_hash = ?2, signer = ?3, signature_status = ?4,
@@ -496,7 +496,7 @@ pub fn approve(
 }
 
 pub fn set_load_error(conn: &Connection, id: &str, error: Option<&str>) -> AppResult<()> {
-    let now = Utc::now().to_rfc3339();
+    let now = mindstream_storage_core::time::now_ms();
     conn.execute(
         "UPDATE plugins SET last_load_error = ?2, updated_at = ?3 WHERE id = ?1",
         params![id, error, now],
@@ -510,7 +510,7 @@ pub fn set_load_error(conn: &Connection, id: &str, error: Option<&str>) -> AppRe
 /// user re-enables it — surfaced in the plugins UI via `last_load_error`.
 pub fn disable_crashed(conn: &Connection, id: &str, reason: &str) -> AppResult<()> {
     stop_background(conn, id)?;
-    let now = Utc::now().to_rfc3339();
+    let now = mindstream_storage_core::time::now_ms();
     conn.execute(
         "UPDATE plugins SET enabled = 0, last_load_error = ?2, updated_at = ?3 WHERE id = ?1",
         params![id, reason, now],

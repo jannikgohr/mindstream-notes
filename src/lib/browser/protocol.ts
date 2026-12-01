@@ -3,7 +3,6 @@ import { isTestVaultId } from './namespace';
 import type { ImportReport } from '../api/notes-import';
 export interface ProofReport {
   schemaVersion: number;
-  upgrades: number;
   sqliteVersion: string;
   journalMode: string;
   fts5: boolean;
@@ -305,7 +304,6 @@ export function parseResult<K extends StorageMethod>(
     if (
       !r ||
       !Number.isSafeInteger(r.schemaVersion) ||
-      !Number.isSafeInteger(r.upgrades) ||
       typeof r.sqliteVersion !== 'string' ||
       typeof r.journalMode !== 'string' ||
       ['fts5', 'transactions', 'foreignKeys', 'crdt'].some(

@@ -378,7 +378,7 @@ fn startup_sweep_is_noop_when_asset_still_referenced() {
     db.with_conn(|c| {
         c.execute(
             "UPDATE notes SET body = 'pulled', yrs_state = NULL,
-                              modified = '2000-01-01T00:00:00Z'
+                              modified = 946684800000
              WHERE id = ?1",
             params![note_id],
         )?;
@@ -536,7 +536,7 @@ fn markdown_cleanup_keeps_history_referenced_asset_until_history_pruned() {
         "history snapshot keeps the asset alive"
     );
 
-    let old = (Utc::now() - chrono::Duration::days(100)).to_rfc3339();
+    let old = mindstream_storage_core::time::now_ms() - 100 * 86_400_000;
     db.with_conn(|c| {
         c.execute(
             "UPDATE note_versions SET created = ?2 WHERE id = ?1",
@@ -1033,44 +1033,6 @@ fn the_sweep_frees_an_image_whose_last_reference_went_with_a_folder() {
     assert!(db.with_conn(|c| load(c, &asset_id)).is_err());
 }
 
-// ---------- migration 25 backfill ----------
-
-#[test]
-fn backfill_hashes_rows_that_predate_content_addressing() {
-    let db = open_memory_for_tests();
-    let note_id = make_markdown_note(&db);
-    let asset_id = db
-        .with_conn(|c| store_deduped(c, &note_id, "image/png", &[3, 1, 4]))
-        .unwrap()
-        .id;
-    // Simulate a row written before migration 25.
-    db.with_conn(|c| {
-        c.execute(
-            "UPDATE assets SET content_hash = NULL WHERE id = ?1",
-            params![asset_id],
-        )?;
-        Ok::<(), AppError>(())
-    })
-    .unwrap();
-
-    let hashed = db.with_conn(backfill_content_hashes).unwrap();
-    assert_eq!(hashed, 1);
-
-    let stored: Option<String> = db
-        .with_conn(|c| {
-            Ok(c.query_row(
-                "SELECT content_hash FROM assets WHERE id = ?1",
-                params![asset_id],
-                |r| r.get(0),
-            )?)
-        })
-        .unwrap();
-    assert_eq!(stored.as_deref(), Some(content_hash(&[3, 1, 4]).as_str()));
-
-    // Second run has nothing left to do.
-    assert_eq!(db.with_conn(backfill_content_hashes).unwrap(), 0);
-}
-
 #[test]
 fn stale_save_after_scope_move_uses_remap_after_original_blob_is_purged() {
     let db = open_memory_for_tests();
@@ -1079,7 +1041,7 @@ fn stale_save_after_scope_move_uses_remap_after_original_blob_is_purged() {
     db.with_conn(|c| {
         c.execute(
             "INSERT INTO collections(id, name, position, created, modified, share_scope_id)
-             VALUES ('shared_folder', 'Shared', 0, 't', 't', 'scope_x')",
+             VALUES ('shared_folder', 'Shared', 0, 1, 1, 'scope_x')",
             [],
         )?;
         Ok::<(), AppError>(())

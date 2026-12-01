@@ -694,7 +694,6 @@ surfaced on Android but is covered by Rust tests on `unknown_words`.
 | `single/plugin-lifecycle.e2e.ts` | a signed Wasm plugin's approval, storage, disable and remove, without blocking frames or another plugin   |
 | `single/import-notes.e2e.ts`     | an Obsidian vault import with links, assets and counts, across a restart                                  |
 | `multi/collab-confirm.e2e.ts`    | restore asks for confirmation with a peer present (markdown/PDF), not when solo, and not for ink/freeform |
-| `multi/seed-merge.e2e.ts`        | demo notes seeded on two devices of one account converge without duplicated bodies                        |
 | `multi/sync-history.e2e.ts`      | history stays per device: B converges on A's restore without a "reverted" entry of its own                |
 
 History for drawing, handwriting and PDF notes is not covered in the packaged

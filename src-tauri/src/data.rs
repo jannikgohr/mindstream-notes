@@ -183,11 +183,7 @@ pub fn spawn_retention_sweep(app: AppHandle) {
 /// retention-aged item lands in the sync layer's outgoing tombstones
 /// the same way a manual purge would.
 fn sweep(conn: &mut Connection, days: u32) -> AppResult<u32> {
-    // Cutoff is "now minus N days" rendered as RFC3339 so the
-    // SQLite TEXT comparison on `trashed_at` (also RFC3339) works
-    // lexicographically. UTC throughout — same format the rest of
-    // the schema uses.
-    let cutoff = (chrono::Utc::now() - chrono::Duration::days(days as i64)).to_rfc3339();
+    let cutoff = mindstream_storage_core::time::now_ms() - i64::from(days) * 86_400_000;
 
     let tx = conn.transaction()?;
 

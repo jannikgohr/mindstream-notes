@@ -115,7 +115,7 @@ use tauri::Manager;
 #[cfg(desktop)]
 use tauri_plugin_window_state::{StateFlags, WindowExt};
 
-use crate::db::{migrations, Db};
+use crate::db::Db;
 
 #[cfg(desktop)]
 const AUTOSTART_ARG: &str = "--mindstream-autostart";
@@ -541,18 +541,15 @@ pub fn run() {
             let db = Db::open_owned(&db_path, ownership)?;
 
             // First-run seed.
-            db.with_conn(|c| {
-                if migrations::was_freshly_created(c)?
-                    && onboarding::should_seed_demo(
-                        &app_data_root,
-                        app.state::<environment::Environment>().kind,
-                    )?
-                {
-                    log::info!("[boot] empty database — seeding demo content");
-                    migrations::seed(c)?;
-                }
-                Ok(())
-            })?;
+            if db.was_created()
+                && onboarding::should_seed_demo(
+                    &app_data_root,
+                    app.state::<environment::Environment>().kind,
+                )?
+            {
+                log::info!("[boot] new database — seeding demo content");
+                db.with_conn(demo_notes::seed)?;
+            }
 
             app.manage(db);
             app.manage(hotkeys::NativeHotkeyDisplays::default());

@@ -827,14 +827,14 @@ mod tests {
             .unwrap();
             tx.execute(
                 "INSERT INTO tombstones (kind, etebase_uid, queued_at)
-                 VALUES ('note', 'old-dead-note', '2025-01-01T00:00:00Z')",
+                 VALUES ('note', 'old-dead-note', 1)",
                 [],
             )
             .unwrap();
             tx.execute(
                 "INSERT INTO notes (id, title, body, created, modified,
                                     etebase_uid, etebase_etag, dirty)
-                 VALUES ('n1', 'Note', '', '2025-01-01', '2025-01-01',
+                 VALUES ('n1', 'Note', '', 1, 1,
                          'old-note-uid', 'old-note-etag', 0)",
                 [],
             )
@@ -843,7 +843,7 @@ mod tests {
                 "INSERT INTO collections (id, name, parent_collection_id,
                                          created, modified,
                                          etebase_uid, etebase_etag, dirty)
-                 VALUES ('c1', 'Folder', NULL, '2025-01-01', '2025-01-01',
+                 VALUES ('c1', 'Folder', NULL, 1, 1,
                          'old-col-uid', 'old-col-etag', 0)",
                 [],
             )
@@ -851,10 +851,10 @@ mod tests {
             tx.execute(
                 "INSERT INTO assets (id, owning_note_id, mime_type, bytes, size,
                                     created, modified,
-                                    etebase_uid, etebase_etag, dirty)
+                                    etebase_uid, etebase_etag, dirty, content_hash)
                  VALUES ('a1', 'n1', 'image/png', X'89504E47', 4,
-                         '2025-01-01', '2025-01-01',
-                         'old-asset-uid', 'old-asset-etag', 0)",
+                         1, 1,
+                         'old-asset-uid', 'old-asset-etag', 0, 'hash_' || 'a1')",
                 [],
             )
             .unwrap();

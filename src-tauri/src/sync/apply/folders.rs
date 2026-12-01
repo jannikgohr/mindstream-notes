@@ -98,14 +98,14 @@ pub(in crate::sync) fn apply_folder_payload(
     scope: Option<&str>,
     preserve_dirty_local_edits: bool,
 ) -> AppResult<Option<FolderPayload>> {
-    let now = Utc::now().to_rfc3339();
+    let now = mindstream_storage_core::time::now_ms();
 
     // Folder metadata (parent / name / position) is last-write-wins, not a
     // CRDT. When the local row has unpushed edits (dirty), a pull must NOT
     // overwrite that metadata with the remote's older copy — otherwise an
     // offline rename / move / reorder silently reverts. Mirrors the note
     // metadata-preservation path in `apply_note_payload`.
-    type Existing = (i64, String, String, Option<String>);
+    type Existing = (i64, i64, i64, Option<String>);
     let existing: Option<Existing> = db.with_conn(|c| {
         Ok(c.query_row(
             "SELECT dirty, created, modified, share_scope_id FROM collections WHERE id = ?1",
@@ -122,21 +122,12 @@ pub(in crate::sync) fn apply_folder_payload(
         .is_some_and(|(.., local_scope)| local_scope.as_deref() != scope);
     let keep_local_meta =
         preserve_dirty_local_edits && matches!(existing, Some((dirty, ..)) if dirty != 0);
-    let remote_created = payload
-        .created
-        .as_deref()
-        .filter(|value| !value.is_empty())
-        .unwrap_or(&now);
-    let remote_modified = payload
-        .modified
-        .as_deref()
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| {
-            existing
-                .as_ref()
-                .map(|(_, _, modified, _)| modified.as_str())
-                .unwrap_or(&now)
-        });
+    let remote_created = wire_time(payload.created.as_deref()).unwrap_or(now);
+    let remote_modified = wire_time(payload.modified.as_deref()).unwrap_or_else(|| {
+        existing
+            .as_ref()
+            .map_or(now, |(_, _, modified, _)| *modified)
+    });
 
     db.with_conn(|c| {
         // Defensive: if the payload's parent folder isn't in collections

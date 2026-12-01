@@ -64,17 +64,23 @@ nothing else. Settings, plugin data, plugin packages and device preferences stay
 as they are, and the shared-device option does not apply. A merged note whose
 folder is missing ends up at the root of the vault.
 
-### Older backups
+### Backups from other versions
 
-Backups from earlier versions of the app hold only the database. Restoring one
-replaces the notes and clears third-party plugin approvals, and leaves vault
-files and device preferences alone. An older app refuses a backup made by a
-newer one rather than restoring part of it.
+This version stores notes in a new format and cannot read a backup made before
+it. The app refuses such a backup and says so. To bring those notes over, open
+the backup in the version that made it, export the notes there, and import them
+here.
+
+A backup made in the browser holds only the database. Restoring one replaces the
+notes and clears third-party plugin approvals, and leaves vault files and device
+preferences alone. An older app refuses a backup made by a newer one rather than
+restoring part of it.
 
 ## When a restore fails
 
 The app checks the whole backup before it changes anything. It refuses a damaged
-file, a backup from a newer app version, and a backup that holds unsafe paths,
+file, a backup from a newer app version, a backup from before the new storage
+format, and a backup that holds unsafe paths,
 links or invalid settings.
 
 If the app closes or crashes during the restart that applies a restore, it

@@ -14,7 +14,7 @@ fn apply_note_keeps_local_trash_when_dirty() {
         c.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position,
                                      created, modified, dirty)
-             VALUES ('coll_work', NULL, 'Work', 0, 't', 't', 0)",
+             VALUES ('coll_work', NULL, 'Work', 0, 1, 1, 0)",
             [],
         )?;
         c.execute(
@@ -22,8 +22,8 @@ fn apply_note_keeps_local_trash_when_dirty() {
                                created, modified, trashed_at, yrs_state,
                                etebase_uid, etebase_etag, dirty, payload_schema,
                                favourite, note_kind)
-             VALUES ('note_x', 'coll_work', 'Local Title', '', 0, 't', 't',
-                     '2026-06-01T00:00:00Z', NULL, 'uid_x', 'etag_old', 1, 2,
+             VALUES ('note_x', 'coll_work', 'Local Title', '', 0, 1, 1,
+                     1780272000000, NULL, 'uid_x', 'etag_old', 1, 2,
                      0, 'markdown')",
             [],
         )?;
@@ -35,7 +35,7 @@ fn apply_note_keeps_local_trash_when_dirty() {
     let remote = remote_note("note_x", None, None);
     apply_note_payload(&db, &remote, "uid_x", "etag_new", None, true).unwrap();
 
-    let (trashed_at, parent, dirty, title): (Option<String>, Option<String>, i64, String) = db
+    let (trashed_at, parent, dirty, title): (Option<i64>, Option<String>, i64, String) = db
         .with_conn(|c| {
             Ok(c.query_row(
                 "SELECT trashed_at, parent_collection_id, dirty, title
@@ -59,7 +59,7 @@ fn apply_note_keeps_local_trash_when_dirty() {
         title, "Local Title",
         "local metadata is preserved wholesale"
     );
-    let (created, modified): (String, String) = db
+    let (created, modified): (i64, i64) = db
         .with_conn(|c| {
             Ok(c.query_row(
                 "SELECT created, modified FROM notes WHERE id = 'note_x'",
@@ -68,9 +68,9 @@ fn apply_note_keeps_local_trash_when_dirty() {
             )?)
         })
         .unwrap();
-    assert_eq!(created, "t", "dirty note must keep local created date");
+    assert_eq!(created, 1, "dirty note must keep local created date");
     assert_eq!(
-        modified, "t",
+        modified, 1,
         "dirty note must keep local modified date until pushed"
     );
 }
@@ -86,7 +86,7 @@ fn apply_note_takes_remote_metadata_when_clean() {
                                created, modified, trashed_at, yrs_state,
                                etebase_uid, etebase_etag, dirty, payload_schema,
                                favourite, note_kind)
-             VALUES ('note_y', NULL, 'Old', '', 0, 't', 't', NULL, NULL,
+             VALUES ('note_y', NULL, 'Old', '', 0, 1, 1, NULL, NULL,
                      'uid_y', 'etag_old', 0, 2, 0, 'markdown')",
             [],
         )?;
@@ -97,7 +97,7 @@ fn apply_note_takes_remote_metadata_when_clean() {
     let remote = remote_note("note_y", None, Some("2026-06-10T00:00:00Z"));
     apply_note_payload(&db, &remote, "uid_y", "etag_new", None, true).unwrap();
 
-    let (title, trashed_at, created, modified): (String, Option<String>, String, String) = db
+    let (title, trashed_at, created, modified): (String, Option<i64>, i64, i64) = db
         .with_conn(|c| {
             Ok(c.query_row(
                 "SELECT title, trashed_at, created, modified FROM notes WHERE id = 'note_y'",
@@ -115,11 +115,13 @@ fn apply_note_takes_remote_metadata_when_clean() {
         "a remote-side trash applies to a clean local row"
     );
     assert_eq!(
-        created, "2026-05-01T12:00:00Z",
+        created,
+        wire_time(Some("2026-05-01T12:00:00Z")).unwrap(),
         "clean row takes remote created date"
     );
     assert_eq!(
-        modified, "2026-05-02T12:00:00Z",
+        modified,
+        wire_time(Some("2026-05-02T12:00:00Z")).unwrap(),
         "clean row takes remote modified date"
     );
 }
@@ -130,7 +132,7 @@ fn apply_note_inserts_remote_dates_for_new_rows() {
     let remote = remote_note("note_remote_dates", None, None);
     apply_note_payload(&db, &remote, "uid_dates", "etag_dates", None, true).unwrap();
 
-    let (created, modified): (String, String) = db
+    let (created, modified): (i64, i64) = db
         .with_conn(|c| {
             Ok(c.query_row(
                 "SELECT created, modified FROM notes WHERE id = 'note_remote_dates'",
@@ -139,8 +141,8 @@ fn apply_note_inserts_remote_dates_for_new_rows() {
             )?)
         })
         .unwrap();
-    assert_eq!(created, "2026-05-01T12:00:00Z");
-    assert_eq!(modified, "2026-05-02T12:00:00Z");
+    assert_eq!(created, wire_time(Some("2026-05-01T12:00:00Z")).unwrap());
+    assert_eq!(modified, wire_time(Some("2026-05-02T12:00:00Z")).unwrap());
 }
 
 #[test]
@@ -154,7 +156,7 @@ fn apply_note_merges_tag_crdts_even_when_local_metadata_is_dirty() {
                                created, modified, trashed_at, yrs_state,
                                etebase_uid, etebase_etag, dirty, payload_schema,
                                favourite, note_kind, tags_state)
-             VALUES ('note_tags', NULL, 'Local Title', '', 0, 't', 't', NULL, NULL,
+             VALUES ('note_tags', NULL, 'Local Title', '', 0, 1, 1, NULL, NULL,
                      'uid_tags', 'etag_old', 1, 2, 0, 'markdown', ?1)",
             params![local_state],
         )?;
@@ -202,7 +204,7 @@ fn apply_note_keeps_dirty_v2_rendered_body() {
                                etebase_uid, etebase_etag, dirty, payload_schema,
                                favourite, note_kind)
              VALUES ('note_body', NULL, 'Local Title', 'local rendered body', 0,
-                     't', 't', NULL, NULL, 'uid_body', 'etag_old', 1, 2,
+                     1, 1, NULL, NULL, 'uid_body', 'etag_old', 1, 2,
                      0, 'markdown')",
             [],
         )?;
@@ -240,7 +242,7 @@ fn apply_note_read_only_pull_discards_local_crdt_edits() {
                                etebase_uid, etebase_etag, dirty, payload_schema,
                                favourite, note_kind, tags_state, share_scope_id)
              VALUES ('note_read_only', NULL, 'Local Title', 'local rendered', 0,
-                     't', 't', NULL, ?1, 'uid_ro', 'etag_old', 1, 1,
+                     1, 1, NULL, ?1, 'uid_ro', 'etag_old', 1, 1,
                      1, 'markdown', ?2, 'scope_1')",
             params![local_state, local_tags_state],
         )?;
@@ -314,7 +316,7 @@ fn apply_note_relinks_a_row_whose_etebase_uid_was_cleared() {
         c.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position,
                                      created, modified, dirty)
-             VALUES ('coll_work', NULL, 'Work', 0, 't', 't', 1)",
+             VALUES ('coll_work', NULL, 'Work', 0, 1, 1, 1)",
             [],
         )?;
         // Post-logout shape: content intact, server identity stripped.
@@ -323,7 +325,7 @@ fn apply_note_relinks_a_row_whose_etebase_uid_was_cleared() {
                                created, modified, trashed_at, yrs_state,
                                etebase_uid, etebase_etag, dirty, payload_schema,
                                favourite, note_kind)
-             VALUES ('note_x', 'coll_work', 'Local Title', 'local body', 0, 't', 't',
+             VALUES ('note_x', 'coll_work', 'Local Title', 'local body', 0, 1, 1,
                      NULL, NULL, NULL, NULL, 1, 2, 0, 'markdown')",
             [],
         )?;
@@ -368,7 +370,7 @@ fn insert_dirty_local_note(db: &Db, body: &str) {
                                created, modified, trashed_at, yrs_state,
                                etebase_uid, etebase_etag, dirty, payload_schema,
                                favourite, note_kind)
-             VALUES ('note_x', NULL, 'Plan', ?1, 0, 't', 't', NULL, X'0A0B',
+             VALUES ('note_x', NULL, 'Plan', ?1, 0, 1, 1, NULL, X'0A0B',
                      'uid_x', 'etag_old', 1, 2, 0, 'markdown')",
             params![body],
         )?;
@@ -656,7 +658,7 @@ fn apply_note_copy_of_a_body_only_edit_opens_with_that_edit() {
                                created, modified, trashed_at, yrs_state,
                                etebase_uid, etebase_etag, dirty, payload_schema,
                                favourite, note_kind)
-             VALUES ('note_x', NULL, 'Plan', 'Draft', 0, 't', 't', NULL, ?1,
+             VALUES ('note_x', NULL, 'Plan', 'Draft', 0, 1, 1, NULL, ?1,
                      'uid_x', 'etag_old', 0, 2, 0, 'markdown')",
             params![base],
         )?;
@@ -730,7 +732,7 @@ fn apply_note_keeps_a_body_only_edit_its_own_earlier_push_lacks() {
                                created, modified, trashed_at, yrs_state,
                                etebase_uid, etebase_etag, dirty, payload_schema,
                                favourite, note_kind)
-             VALUES ('note_x', NULL, 'Plan', 'Draft', 0, 't', 't', NULL, ?1,
+             VALUES ('note_x', NULL, 'Plan', 'Draft', 0, 1, 1, NULL, ?1,
                      'uid_x', 'etag_old', 0, 2, 0, 'markdown')",
             params![base],
         )?;
@@ -771,7 +773,7 @@ fn apply_note_keeps_the_body_when_an_older_app_sends_what_it_already_holds() {
                                created, modified, trashed_at, yrs_state,
                                etebase_uid, etebase_etag, dirty, payload_schema,
                                favourite, note_kind)
-             VALUES ('note_x', NULL, 'Plan', 'Draft', 0, 't', 't', NULL, ?1,
+             VALUES ('note_x', NULL, 'Plan', 'Draft', 0, 1, 1, NULL, ?1,
                      'uid_x', 'etag_old', 0, 2, 0, 'markdown')",
             params![state],
         )?;
@@ -842,7 +844,7 @@ fn insert_synced_note(db: &Db, state: &[u8]) {
                                created, modified, trashed_at, yrs_state,
                                etebase_uid, etebase_etag, dirty, payload_schema,
                                favourite, note_kind)
-             VALUES ('note_x', NULL, 'Plan', 'Draft', 0, 't', 't', NULL, ?1,
+             VALUES ('note_x', NULL, 'Plan', 'Draft', 0, 1, 1, NULL, ?1,
                      'uid_x', 'etag_1', 0, 2, 0, 'markdown')",
             params![state],
         )?;
@@ -856,7 +858,7 @@ fn insert_shared_folder(db: &Db) {
         c.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position, created,
                                      modified, share_scope_id)
-             VALUES ('shared', NULL, 'Shared', 0, 't', 't', 'scope_1')",
+             VALUES ('shared', NULL, 'Shared', 0, 1, 1, 'scope_1')",
             [],
         )?;
         Ok(())

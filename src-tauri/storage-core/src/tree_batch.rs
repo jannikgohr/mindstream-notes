@@ -2,7 +2,6 @@
 
 use std::collections::HashSet;
 
-use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
@@ -44,7 +43,7 @@ pub fn move_many_items(
         }
     }
 
-    let now = Utc::now().to_rfc3339();
+    let now = crate::time::now_ms();
     let mut counts = BatchCounts {
         notes: 0,
         folders: 0,
@@ -52,11 +51,11 @@ pub fn move_many_items(
     for item in items {
         match item {
             TreeItemRef::Note { id } => {
-                move_note(&tx, &id, target_collection_id.as_deref(), &now)?;
+                move_note(&tx, &id, target_collection_id.as_deref(), now)?;
                 counts.notes += 1;
             }
             TreeItemRef::Folder { id } => {
-                move_folder(&tx, &id, target_collection_id.as_deref(), &now)?;
+                move_folder(&tx, &id, target_collection_id.as_deref(), now)?;
                 counts.folders += 1;
             }
         }
@@ -85,7 +84,7 @@ pub fn restore_many_items(
         }
     }
 
-    let now = Utc::now().to_rfc3339();
+    let now = crate::time::now_ms();
     let mut counts = BatchCounts {
         notes: 0,
         folders: 0,
@@ -94,13 +93,13 @@ pub fn restore_many_items(
         match item {
             TreeItemRef::Note { id } => {
                 let target = restore_target(&tx, trashed_from(&tx, "notes", &id)?, None)?;
-                move_note(&tx, &id, target.as_deref(), &now)?;
+                move_note(&tx, &id, target.as_deref(), now)?;
                 counts.notes += 1;
             }
             TreeItemRef::Folder { id } => {
                 let target =
                     restore_target(&tx, trashed_from(&tx, "collections", &id)?, Some(&id))?;
-                move_folder(&tx, &id, target.as_deref(), &now)?;
+                move_folder(&tx, &id, target.as_deref(), now)?;
                 counts.folders += 1;
             }
         }
@@ -213,7 +212,7 @@ pub fn move_note(
     conn: &Connection,
     id: &str,
     target_collection_id: Option<&str>,
-    now: &str,
+    now: i64,
 ) -> AppResult<()> {
     let was_in = crate::placements::folder_of(conn, "notes", id)?;
     let changed = conn.execute(
@@ -261,7 +260,7 @@ pub fn move_folder(
     conn: &Connection,
     id: &str,
     target_collection_id: Option<&str>,
-    now: &str,
+    now: i64,
 ) -> AppResult<()> {
     let was_in = crate::placements::folder_of(conn, "collections", id)?;
     let changed = conn.execute(

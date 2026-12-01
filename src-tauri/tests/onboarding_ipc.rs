@@ -259,13 +259,13 @@ fn demo_notes_are_stored_through_ipc_and_retries_preserve_edits() {
         "skipped": false,
         "initialNote": null,
         "demoNotes": [{
-            "slug": "welcome", "lang": "en", "title": "Welcome",
+            "id": "note_00000000-0000-4000-8000-000000000001", "title": "Welcome",
             "body": "Hello\n", "yrsState": state
         }]
     });
     let finished = call(&window, "finish_onboarding", args.clone()).unwrap();
     let note_id = finished["noteId"].as_str().unwrap();
-    assert!(note_id.starts_with("demo_welcome_en_"));
+    assert_eq!(note_id, "note_00000000-0000-4000-8000-000000000001");
     assert_eq!(finished["progress"]["status"], "completed");
     assert_eq!(root.progress()["initialNoteId"], note_id);
     app.state::<Db>()
@@ -283,7 +283,7 @@ fn demo_notes_are_stored_through_ipc_and_retries_preserve_edits() {
                     ))
                 },
             )?;
-            assert_eq!(stored, ("Welcome".into(), "Hello\n".into(), state, 2, 0));
+            assert_eq!(stored, ("Welcome".into(), "Hello\n".into(), state, 2, 1));
             conn.execute(
                 "UPDATE notes SET title = 'Mine', dirty = 1 WHERE id = ?1",
                 [note_id],

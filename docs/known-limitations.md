@@ -133,11 +133,12 @@ file embeds such as `![[diagram.png]]` are imported as attachments.
 Obsidian `.canvas` files and the Excalidraw plugin's drawings are skipped. They
 could become drawing canvases, but that import has not been written.
 
-### Older duplicate attachments are not merged — _by design_
+### Some duplicate attachments are not merged — _by design_
 
 Identical attachments are stored once, whether they come from an import or are
-added by hand. Copies saved by older versions of the app stay separate, because
-merging them would mean rewriting the notes that point at them.
+added by hand. Two devices that attach the same file while offline each keep
+their copy after they sync, because merging them would mean rewriting the notes
+that point at them.
 
 ### Old title links pick the most recently edited note — _deprecated_
 

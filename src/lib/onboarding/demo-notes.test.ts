@@ -1,12 +1,7 @@
 /**
- * Demo notes are named after the document they start from (see
- * ./demo-notes.ts and src-tauri/src/demo_notes.rs). That only works if
- *
- *   - the same text always renders to the same bytes, and
- *   - opening the note in the real editor writes nothing: an edit made on
- *     open would carry each device's own client id, and two devices holding
- *     the same note would merge two copies of it (a second trailing
- *     paragraph, say).
+ * A demo note is stored as the document the editor would settle on (see
+ * ./demo-notes.ts), so that opening one writes nothing: a note the user has
+ * not touched should not show up as changed and sync again.
  *
  * These run the editor the app runs, on every file under `./demo-notes/`.
  */
@@ -36,7 +31,6 @@ import {
   parseDemoSource,
   renderDemoNote
 } from './demo-notes';
-import { demoNoteId } from './demo-note-id';
 
 /** Every node a demo note may use: plain Markdown that every version of the
  *  app knows. An editor deletes a node it doesn't know, and the deletion
@@ -149,7 +143,9 @@ describe('the demo-notes directory', () => {
   it.each(AVAILABLE_LANGUAGES.flatMap((lang) => demoSources(lang)))(
     '$slug in $lang opens without a change and uses plain Markdown',
     async ({ slug, lang }) => {
-      const note = rendered.get(lang)!.find((note) => note.slug === slug)!;
+      const sources = demoSources(lang);
+      const note =
+        rendered.get(lang)![sources.findIndex((note) => note.slug === slug)];
       for (const node of nodeNames(note.yrsState)) {
         expect(PLAIN_NODES, node).toContain(node);
       }
@@ -163,17 +159,6 @@ describe('the demo-notes directory', () => {
 });
 
 describe('renderDemoNote', () => {
-  it('renders the same text to the same bytes', async () => {
-    const markdown = '# Title\n\nSome **text**.\n\n- a list\n';
-    const first = await renderDemoNote(markdown);
-    const second = await renderDemoNote(markdown);
-    expect(second).toEqual(first);
-    expect(first.body).toContain('# Title');
-    expect((await renderDemoNote('# Other\n')).yrsState).not.toEqual(
-      first.yrsState
-    );
-  });
-
   it('settles what opening would otherwise change', async () => {
     // The check above would pass for nothing if opening never wrote
     // anything. Unsettled, this text gets a heading id and a trailing
@@ -261,12 +246,15 @@ describe('demoNotes', () => {
     'renders linked notes in %s for the backend',
     async (lang) => {
       const notes = await demoNotes(lang);
-      expect(notes.map(({ slug, lang }) => ({ slug, lang }))).toEqual(
-        demoSources(lang).map(({ slug, lang }) => ({ slug, lang }))
+      const sources = demoSources(lang);
+      expect(notes.map((note) => note.title)).toEqual(
+        sources.map((source) => source.title)
       );
-      expect(notes[0].slug).toBe('welcome');
-      const ids = new Set(await Promise.all(notes.map(demoNoteId)));
+      expect(sources[0].slug).toBe('welcome');
+      const ids = new Set(notes.map((note) => note.id));
+      expect(ids.size).toBe(notes.length);
       for (const note of notes) {
+        expect(note.id).toMatch(/^note_[\da-f-]{36}$/);
         expect(note.title).not.toBe('');
         expect(note.yrsState.length).toBeGreaterThan(0);
         expect(note.body).toContain('#');
@@ -274,14 +262,12 @@ describe('demoNotes', () => {
         for (const match of note.body.matchAll(
           /mindstream:\/\/note\/([^\s)]+)/g
         ))
-          expect(ids.has(match[1]), `${note.slug} links to ${match[1]}`).toBe(
+          expect(ids.has(match[1]), `${note.title} links to ${match[1]}`).toBe(
             true
           );
       }
-      const sync = notes.find((note) => note.slug === 'sync')!;
-      expect(notes[0].body).toContain(
-        `mindstream://note/${await demoNoteId(sync)}`
-      );
+      const sync = notes[sources.findIndex((note) => note.slug === 'sync')];
+      expect(notes[0].body).toContain(`mindstream://note/${sync.id}`);
     }
   );
 
@@ -295,38 +281,32 @@ describe('demoNotes', () => {
 
   it('links to the English fallback and leaves code examples untouched', async () => {
     const notes = await demoNotes('de', files);
-    expect(notes.map((note) => note.lang)).toEqual(['de', 'en']);
-    expect(notes[0].body).toContain(
-      `mindstream://note/${await demoNoteId(notes[1])}`
-    );
+    expect(notes.map((note) => note.title)).toEqual(['Willkommen', 'Sync']);
+    expect(notes[0].body).toContain(`mindstream://note/${notes[1].id}`);
     expect(notes[0].body).toContain('`[Example](demo:missing)`');
-    expect(await demoNotes('de', files)).toEqual(notes);
   });
 
-  it('updates links and the source ID when the target content changes', async () => {
+  it('gives every run its own notes', async () => {
     const first = await demoNotes('en', files);
-    const changed = await demoNotes('en', {
-      ...files,
-      './demo-notes/sync/en.md':
-        '---\ntitle: Sync\n---\n# Updated explanation\n'
-    });
-    expect(changed[0].body).toContain(
-      `mindstream://note/${await demoNoteId(changed[1])}`
+    const second = await demoNotes('en', files);
+    expect(second.map((note) => note.id)).not.toEqual(
+      first.map((note) => note.id)
     );
-    expect(await demoNoteId(changed[0])).not.toBe(await demoNoteId(first[0]));
+    expect(second[0].body).toContain(`mindstream://note/${second[1].id}`);
   });
 
-  it.each([
-    ['[Missing](demo:missing)', 'unknown demo note'],
-    ['[Self](demo:welcome)', 'cyclic demo link'],
-    ['[Sync](demo:sync)', 'cyclic demo link']
-  ])('rejects invalid links: %s', async (markdown, error) => {
-    await expect(
+  it('links notes to each other and rejects a link to none', async () => {
+    const linked = (welcome: string) =>
       demoNotes('en', {
-        './demo-notes/welcome/en.md': `---\ntitle: Welcome\n---\n${markdown}\n`,
+        './demo-notes/welcome/en.md': `---\ntitle: Welcome\n---\n${welcome}\n`,
         './demo-notes/sync/en.md':
           '---\ntitle: Sync\n---\n[Welcome](demo:welcome)\n'
-      })
-    ).rejects.toThrow(error);
+      });
+    await expect(linked('[Missing](demo:missing)')).rejects.toThrow(
+      'unknown demo note'
+    );
+    const [welcome, sync] = await linked('[Sync](demo:sync)');
+    expect(welcome.body).toContain(`mindstream://note/${sync.id}`);
+    expect(sync.body).toContain(`mindstream://note/${welcome.id}`);
   });
 });

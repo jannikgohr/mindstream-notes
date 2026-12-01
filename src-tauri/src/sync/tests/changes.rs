@@ -5,7 +5,7 @@ use super::*;
 fn folder(conn: &Connection, id: &str, scope: Option<&str>, dirty: i64) {
     conn.execute(
         "INSERT INTO collections(id, name, position, created, modified, share_scope_id, dirty)
-         VALUES (?1, ?1, 0, 't', 't', ?2, ?3)",
+         VALUES (?1, ?1, 0, 1, 1, ?2, ?3)",
         params![id, scope, dirty],
     )
     .unwrap();
@@ -14,7 +14,7 @@ fn folder(conn: &Connection, id: &str, scope: Option<&str>, dirty: i64) {
 fn note(conn: &Connection, id: &str, scope: Option<&str>, dirty: i64) {
     conn.execute(
         "INSERT INTO notes(id, title, body, position, created, modified, share_scope_id, dirty)
-         VALUES (?1, ?1, '', 0, 't', 't', ?2, ?3)",
+         VALUES (?1, ?1, '', 0, 1, 1, ?2, ?3)",
         params![id, scope, dirty],
     )
     .unwrap();
@@ -23,8 +23,8 @@ fn note(conn: &Connection, id: &str, scope: Option<&str>, dirty: i64) {
 fn asset(conn: &Connection, id: &str, owner: Option<&str>, scope: Option<&str>, dirty: i64) {
     conn.execute(
         "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified,
-                            share_scope_id, dirty)
-         VALUES (?1, ?2, 'image/png', x'00', 1, 't', 't', ?3, ?4)",
+                            share_scope_id, dirty, content_hash)
+         VALUES (?1, ?2, 'image/png', x'00', 1, 1, 1, ?3, ?4, 'hash_' || ?1)",
         params![id, owner, scope, dirty],
     )
     .unwrap();
@@ -33,7 +33,7 @@ fn asset(conn: &Connection, id: &str, owner: Option<&str>, scope: Option<&str>, 
 fn tombstone(conn: &Connection, kind: &str, uid: &str, scope: Option<&str>) {
     conn.execute(
         "INSERT INTO tombstones(kind, etebase_uid, queued_at, share_scope_id)
-         VALUES (?1, ?2, 't', ?3)",
+         VALUES (?1, ?2, 1, ?3)",
         params![kind, uid, scope],
     )
     .unwrap();
@@ -141,7 +141,7 @@ fn signature_waiting_is_work_for_the_vault() {
     db.with_conn(|c| {
         c.execute(
             "INSERT INTO signatures(id, data, created, modified, dirty)
-             VALUES ('s1', 'data', 't', 't', 1)",
+             VALUES ('s1', 'data', 1, 1, 1)",
             [],
         )?;
         Ok(())

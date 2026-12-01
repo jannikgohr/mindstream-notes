@@ -29,6 +29,9 @@ pub(in crate::sync) fn apply_signature(db: &Db, item: &Item) -> AppResult<bool> 
         .map_err(|e| AppError::InvalidArg(format!("signature msgpack: {e}")))?;
     let etag = item.etag().to_string();
     let uid = item.uid().to_string();
+    let now = mindstream_storage_core::time::now_ms();
+    let created = wire_time(Some(&payload.created)).unwrap_or(now);
+    let modified = wire_time(Some(&payload.modified)).unwrap_or(now);
 
     db.with_conn_mut(|c| {
         let tx = c.transaction()?;
@@ -47,21 +50,14 @@ pub(in crate::sync) fn apply_signature(db: &Db, item: &Item) -> AppResult<bool> 
                  SET data = ?1, modified = ?2, etebase_uid = ?3,
                      etebase_etag = ?4, dirty = 0
                  WHERE id = ?5",
-                params![payload.data, payload.modified, uid, etag, payload.id],
+                params![payload.data, modified, uid, etag, payload.id],
             )?;
         } else {
             tx.execute(
                 "INSERT INTO signatures(id, data, created, modified,
                                         etebase_uid, etebase_etag, dirty)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0)",
-                params![
-                    payload.id,
-                    payload.data,
-                    payload.created,
-                    payload.modified,
-                    uid,
-                    etag,
-                ],
+                params![payload.id, payload.data, created, modified, uid, etag,],
             )?;
         }
         tx.commit()?;

@@ -1,6 +1,5 @@
 //! Collections (folders) — CRUD + Tauri commands.
 
-use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
@@ -69,7 +68,7 @@ pub fn stamp_trashed_at_on_parent_change(
     table: TrashTable,
     id: &str,
     new_parent: Option<&str>,
-    now: &str,
+    now: i64,
 ) -> AppResult<()> {
     let table = match table {
         TrashTable::Notes => "notes",
@@ -91,8 +90,8 @@ pub fn row_to_collection(row: &rusqlite::Row<'_>) -> rusqlite::Result<Collection
         parent_collection_id: row.get("parent_collection_id")?,
         name: row.get("name")?,
         position: row.get("position")?,
-        created: row.get("created")?,
-        modified: row.get("modified")?,
+        created: crate::time::column(row, "created")?,
+        modified: crate::time::column(row, "modified")?,
         share_id: row.get("share_id")?,
         shared_role: row.get("shared_role")?,
         shared_owner: row.get("shared_owner")?,
@@ -114,13 +113,13 @@ pub fn list(conn: &Connection) -> AppResult<Vec<Collection>> {
 pub fn create(conn: &Connection, input: CreateCollection) -> AppResult<Collection> {
     crate::sharing::ensure_parent_writable(conn, input.parent_collection_id.as_deref())?;
     let id = format!("coll_{}", uuid::Uuid::new_v4());
-    let now = Utc::now().to_rfc3339();
+    let now = crate::time::now_ms();
     let position = next_position(conn, input.parent_collection_id.as_deref())?;
     // Stamp `trashed_at` if the new folder is being created straight
     // into the trash (mirrors the create-note path) so retention has a
     // timestamp to compare against.
-    let trashed_at: Option<&str> = if input.parent_collection_id.as_deref() == Some(TRASH_ID) {
-        Some(&now)
+    let trashed_at: Option<i64> = if input.parent_collection_id.as_deref() == Some(TRASH_ID) {
+        Some(now)
     } else {
         None
     };
@@ -170,7 +169,7 @@ pub fn update(conn: &Connection, input: UpdateCollection) -> AppResult<Collectio
             "the trash collection cannot be modified".into(),
         ));
     }
-    let now = Utc::now().to_rfc3339();
+    let now = crate::time::now_ms();
     if let Some(name) = &input.name {
         conn.execute(
             "UPDATE collections SET name = ?1, modified = ?2 WHERE id = ?3",
@@ -207,7 +206,7 @@ pub fn update(conn: &Connection, input: UpdateCollection) -> AppResult<Collectio
             TrashTable::Collections,
             &input.id,
             parent.as_deref(),
-            &now,
+            now,
         )?;
         // Re-home the subtree if the move crossed a share-scope boundary: the
         // destination's scope wins (NULL for a root / vault parent). Skip when

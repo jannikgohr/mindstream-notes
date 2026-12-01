@@ -23,6 +23,7 @@ pub mod serde_helpers;
 pub mod sharing;
 pub mod signatures;
 pub mod tags_crdt;
+pub mod time;
 pub mod tombstones;
 pub mod trash;
 pub mod tree_batch;

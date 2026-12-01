@@ -253,10 +253,24 @@ pub fn check_manifest(manifest: &Manifest, entries: &[String]) -> AppResult<()> 
     Ok(())
 }
 
-/// Refuse future schemas and migrate older ones forward. This has to happen
-/// before anything reads the staged DB, so that its table shapes match what a
-/// restore or merge will encounter.
+/// The reason on the refusal of a backup from before the baseline.
+pub const REASON_BACKUP_OBSOLETE: &str = "backup_obsolete";
+
+/// Refuse a backup this app cannot read and migrate an older one forward.
+/// This has to happen before anything reads the staged DB, so that its table
+/// shapes match what a restore or merge will encounter.
 pub fn prepare_staged(staged: &mut Connection, live: &Connection) -> AppResult<()> {
+    // By lineage first: a database from before the baseline has a higher
+    // schema version than any current one and would pass for a newer app's.
+    if migrations::lineage(staged)? == migrations::Lineage::Obsolete {
+        return Err(AppError::Refused {
+            reason: REASON_BACKUP_OBSOLETE,
+            message: "This backup was made by an older version of Mindstream, which this \
+                      version cannot read. Open it in the version that made it, export the \
+                      notes there and import them here."
+                .into(),
+        });
+    }
     let staged_version: u32 = staged.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     let live_version: u32 = live.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     if staged_version > live_version {
@@ -448,7 +462,7 @@ mod tests {
         conn.execute(
             "INSERT INTO plugins (id, version, source_path, accepted_hash, signer, installed_at,
                                   updated_at)
-             VALUES (?1, '1.0.0', '/plugins', 'hash', 'signer', 'now', 'now')",
+             VALUES (?1, '1.0.0', '/plugins', 'hash', 'signer', 1, 1)",
             [id],
         )
         .unwrap();
@@ -504,7 +518,7 @@ mod tests {
         let conn = snapshot();
         conn.execute(
             "INSERT INTO collections (id, name, created, modified)
-             VALUES ('folder', 'Folder', 'now', 'now')",
+             VALUES ('folder', 'Folder', 1, 1)",
             [],
         )
         .unwrap();

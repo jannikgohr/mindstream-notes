@@ -101,7 +101,7 @@ mod tests {
                 "INSERT INTO collections(id, parent_collection_id, name, position,
                                          created, modified, dirty, share_scope_id,
                                          shared_owner, shared_by_me)
-                 VALUES (?1, NULL, ?2, 0, 't', 't', 0, 'scope_1', ?3, ?4)",
+                 VALUES (?1, NULL, ?2, 0, 1, 1, 0, 'scope_1', ?3, ?4)",
                 params![id, name, owner, by_me],
             )?;
             Ok(())

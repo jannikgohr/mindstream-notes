@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as notes from './notes';
-import { demoNoteId } from '$lib/onboarding/demo-note-id';
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 const browserStorage = vi.hoisted(() => ({ enabled: false, invoke: vi.fn() }));
@@ -69,19 +68,18 @@ describe('browser onboarding', () => {
     expect(await notes.listNotes()).toHaveLength(before.length + 1);
   });
 
-  it('keeps native demo IDs and editor state, opens the first, and preserves edits on retry', async () => {
+  it('keeps demo ids and editor state and opens the first', async () => {
     const started = await restartOnboarding();
     const before = await notes.listNotes();
-    const demo = (slug: string, title: string) => ({
-      slug,
-      lang: 'en',
+    const demo = (title: string) => ({
+      id: `note_${crypto.randomUUID()}`,
       title,
       body: `# ${title}`,
       yrsState: [1, 2, 3]
     });
-    const demos = [demo('basics', 'Basics'), demo('welcome', 'Welcome')];
+    const demos = [demo('Basics'), demo('Welcome')];
     const finished = await finishOnboarding(started.id, false, null, demos);
-    expect(finished.noteId).toBe(await demoNoteId(demos[0]));
+    expect(finished.noteId).toBe(demos[0].id);
     expect(await notes.loadNote(finished.noteId!)).toMatchObject({
       title: 'Basics',
       body: '# Basics',
@@ -89,29 +87,23 @@ describe('browser onboarding', () => {
       payload_schema: 2
     });
     expect(await notes.listNotes()).toHaveLength(before.length + 2);
-    await notes.saveNote({ id: finished.noteId!, title: 'Renamed' });
-    const restarted = await restartOnboarding();
-    await finishOnboarding(restarted.id, false, null, demos);
-    expect((await notes.loadNote(finished.noteId!)).title).toBe('Renamed');
-    expect(await notes.listNotes()).toHaveLength(before.length + 2);
   });
 
   it('puts demo notes in the browser vault and opens the first', async () => {
     const started = await restartOnboarding();
     const demos = [
       {
-        slug: 'basics',
-        lang: 'en',
+        id: 'note_basics',
         title: 'Basics',
         body: '# Basics',
         yrsState: [1, 2, 3]
       }
     ];
     browserStorage.enabled = true;
-    browserStorage.invoke.mockResolvedValue(['demo_basics', 'demo_welcome']);
+    browserStorage.invoke.mockResolvedValue(['note_basics', 'note_welcome']);
     expect(await finishOnboarding(started.id, false, null, demos)).toEqual({
       progress: { ...started, status: 'completed' },
-      noteId: 'demo_basics'
+      noteId: 'note_basics'
     });
     expect(browserStorage.invoke).toHaveBeenCalledWith('insert_demo_notes', {
       notes: demos
@@ -121,7 +113,7 @@ describe('browser onboarding', () => {
   it('keeps progress resumable if the browser vault answers with something else', async () => {
     const started = await restartOnboarding();
     browserStorage.enabled = true;
-    for (const answer of [null, ['demo_basics', 7]]) {
+    for (const answer of [null, ['note_basics', 7]]) {
       browserStorage.invoke.mockResolvedValueOnce(answer);
       await expect(finishOnboarding(started.id, false, null)).rejects.toThrow(
         'Invalid demo note response'

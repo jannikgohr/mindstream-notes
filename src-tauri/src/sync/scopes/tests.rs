@@ -22,14 +22,14 @@ fn discard_read_only_scope_edits_removes_local_rows_and_rewinds_stokens() {
             "INSERT INTO collections(id, parent_collection_id, name, position,
                                      created, modified, dirty, etebase_uid,
                                      share_scope_id)
-             VALUES ('remote_folder', NULL, 'Local rename', 0, 't', 't', 1,
+             VALUES ('remote_folder', NULL, 'Local rename', 0, 1, 1, 1,
                      'uid_folder', 'scope_1')",
             [],
         )?;
         c.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position,
                                      created, modified, dirty, share_scope_id)
-             VALUES ('local_folder', NULL, 'Bad local folder', 1, 't', 't', 1,
+             VALUES ('local_folder', NULL, 'Bad local folder', 1, 1, 1, 1,
                      'scope_1')",
             [],
         )?;
@@ -39,7 +39,7 @@ fn discard_read_only_scope_edits_removes_local_rows_and_rewinds_stokens() {
                                etebase_uid, etebase_etag, dirty, payload_schema,
                                favourite, note_kind, tags_state, share_scope_id)
              VALUES ('remote_note', NULL, 'Local title', 'local body', 0,
-                     't', 't', NULL, x'0102', 'uid_note', 'etag_note', 1, 2,
+                     1, 1, NULL, x'0102', 'uid_note', 'etag_note', 1, 2,
                      1, 'markdown', x'0304', 'scope_1')",
             [],
         )?;
@@ -51,23 +51,23 @@ fn discard_read_only_scope_edits_removes_local_rows_and_rewinds_stokens() {
             "INSERT INTO notes(id, parent_collection_id, title, body, position,
                                created, modified, dirty, payload_schema,
                                favourite, note_kind, share_scope_id)
-             VALUES ('local_note', NULL, 'Bad local note', '', 1, 't', 't',
+             VALUES ('local_note', NULL, 'Bad local note', '', 1, 1, 1,
                      1, 2, 0, 'markdown', 'scope_1')",
             [],
         )?;
         c.execute(
             "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size,
                                 created, modified, dirty, etebase_uid,
-                                share_scope_id)
+                                share_scope_id, content_hash)
              VALUES ('remote_asset', 'remote_note', 'text/plain', x'01', 1,
-                     't', 't', 1, 'uid_asset', 'scope_1')",
+                     1, 1, 1, 'uid_asset', 'scope_1', 'hash_' || 'remote_asset')",
             [],
         )?;
         c.execute(
             "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size,
-                                created, modified, dirty, share_scope_id)
+                                created, modified, dirty, share_scope_id, content_hash)
              VALUES ('local_asset', 'local_note', 'text/plain', x'02', 1,
-                     't', 't', 1, 'scope_1')",
+                     1, 1, 1, 'scope_1', 'hash_' || 'local_asset')",
             [],
         )?;
         for (kind, uid) in [
@@ -77,7 +77,7 @@ fn discard_read_only_scope_edits_removes_local_rows_and_rewinds_stokens() {
         ] {
             c.execute(
                 "INSERT INTO tombstones(kind, etebase_uid, queued_at, share_scope_id)
-                 VALUES (?1, ?2, 't', 'scope_1')",
+                 VALUES (?1, ?2, 1, 'scope_1')",
                 params![kind, uid],
             )?;
         }
@@ -164,7 +164,7 @@ fn project_shared_root_marks_recipient_root_as_shared() {
         c.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position,
                                      created, modified, dirty, share_scope_id)
-             VALUES ('folder_root', NULL, 'Shared', 0, 't', 't', 0, 'scope_1')",
+             VALUES ('folder_root', NULL, 'Shared', 0, 1, 1, 0, 'scope_1')",
             [],
         )?;
         Ok(())
@@ -208,13 +208,13 @@ fn project_shared_root_leaves_a_folder_outside_the_share_alone() {
         c.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position,
                                      created, modified, dirty)
-             VALUES ('my_folder', NULL, 'Mine', 0, 't', 't', 0)",
+             VALUES ('my_folder', NULL, 'Mine', 0, 1, 1, 0)",
             [],
         )?;
         c.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position,
                                      created, modified, dirty, share_scope_id)
-             VALUES ('other_share', NULL, 'Theirs', 1, 't', 't', 0, 'scope_2')",
+             VALUES ('other_share', NULL, 'Theirs', 1, 1, 1, 0, 'scope_2')",
             [],
         )?;
         Ok(())
@@ -257,7 +257,7 @@ fn project_shared_root_leaves_owner_row_untouched() {
             "INSERT INTO collections(id, parent_collection_id, name, position,
                                      created, modified, dirty, share_scope_id,
                                      shared_by_me, shared_role, shared_owner)
-             VALUES ('folder_root', NULL, 'Shared', 0, 't', 't', 0, 'scope_1',
+             VALUES ('folder_root', NULL, 'Shared', 0, 1, 1, 0, 'scope_1',
                      1, 'admin', 'alice')",
             [],
         )?;
@@ -304,7 +304,7 @@ fn project_shared_root_stamps_owner_second_device() {
         c.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position,
                                      created, modified, dirty, share_scope_id)
-             VALUES ('folder_root', NULL, 'Shared', 0, 't', 't', 0, 'scope_1')",
+             VALUES ('folder_root', NULL, 'Shared', 0, 1, 1, 0, 'scope_1')",
             [],
         )?;
         Ok(())

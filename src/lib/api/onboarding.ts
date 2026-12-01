@@ -31,9 +31,9 @@ export interface InitialNote {
 }
 /** A demo note as the editor rendered it, see $lib/onboarding/demo-notes. */
 export interface DemoNote extends InitialNote {
-  slug: string;
-  lang: string;
-  /** The editor document the note starts from. Its hash names the note. */
+  /** `note_<uuid>`, made up front so that demo notes can link to each other. */
+  id: string;
+  /** The editor document the note starts from. */
   yrsState: number[];
 }
 const STORAGE_KEY = 'mindstream:onboarding:v1';

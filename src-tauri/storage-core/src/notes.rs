@@ -242,7 +242,7 @@ pub struct UpdateNote {
 }
 
 pub(crate) fn row_to_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<NoteSummary> {
-    let trashed_at: Option<String> = row.get("trashed_at")?;
+    let trashed_at: Option<i64> = row.get("trashed_at")?;
     let favourite: i64 = row.get("favourite")?;
     let etebase_uid: Option<String> = row.get("etebase_uid")?;
     Ok(NoteSummary {
@@ -250,8 +250,8 @@ pub(crate) fn row_to_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<NoteSu
         parent_collection_id: row.get("parent_collection_id")?,
         title: row.get("title")?,
         position: row.get("position")?,
-        created: row.get("created")?,
-        modified: row.get("modified")?,
+        created: crate::time::column(row, "created")?,
+        modified: crate::time::column(row, "modified")?,
         tags: Vec::new(),
         trashed: trashed_at.is_some(),
         favourite: favourite != 0,
@@ -362,7 +362,6 @@ pub fn load(conn: &Connection, id: &str) -> AppResult<Note> {
 }
 
 use crate::{tags_crdt, yrs_doc};
-use chrono::Utc;
 /// Cheap-write helper for ink notes: merges incoming Yrs bytes into
 /// the existing `yrs_state`, then updates JUST that column plus
 /// `modified` / `dirty`, no body / tags / parent shuffling.
@@ -382,7 +381,7 @@ use chrono::Utc;
 /// update.
 pub fn save_yrs_state(conn: &mut Connection, id: &str, bytes: &[u8]) -> AppResult<bool> {
     crate::sharing::ensure_note_writable(conn, id)?;
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::time::now_ms();
     let tx = conn.transaction()?;
     let existing_row: Option<Option<Vec<u8>>> = tx
         .query_row(
@@ -414,26 +413,36 @@ pub fn save_yrs_state(conn: &mut Connection, id: &str, bytes: &[u8]) -> AppResul
 }
 
 pub fn create(conn: &Connection, input: CreateNote) -> AppResult<Note> {
+    create_as(conn, format!("note_{}", uuid::Uuid::new_v4()), input, None)
+}
+
+/// [`create`] for a caller that had to name the note before it existed, and
+/// may have its editor document (`payload_schema` 2) already.
+pub fn create_as(
+    conn: &Connection,
+    id: String,
+    input: CreateNote,
+    yrs_state: Option<Vec<u8>>,
+) -> AppResult<Note> {
     crate::sharing::ensure_parent_writable(conn, input.parent_collection_id.as_deref())?;
-    let id = format!("note_{}", uuid::Uuid::new_v4());
-    let now = Utc::now().to_rfc3339();
+    let now = crate::time::now_ms();
     let position = next_position(conn, input.parent_collection_id.as_deref())?;
     let title = input.title.unwrap_or_else(|| "Untitled".to_string());
     let body = input.body.unwrap_or_default();
     let note_kind = input.note_kind.unwrap_or_else(default_note_kind);
-    // Leave yrs_state empty for new notes — the live editor (markdown OR
-    // freeform) will hydrate a fresh Y.Doc on first open and write the
-    // resulting v2 state back through `update`. Pre-seeding a v1 Y.Text
-    // here would fight the editor's initialisation, and is meaningless
-    // for freeform notes anyway.
+    // Without a state the live editor (markdown OR freeform) hydrates a
+    // fresh Y.Doc on first open and writes the resulting v2 state back
+    // through `update`. Pre-seeding a v1 Y.Text here would fight the
+    // editor's initialisation, and is meaningless for freeform notes anyway.
+    let payload_schema = if yrs_state.is_some() { 2 } else { 1 };
     // If the new note is being created directly under the trash
     // collection (rare in practice — UI normally moves an existing note
     // there), stamp `trashed_at` up front so the retention sweep can
     // age it out. Saves a separate stamping pass through the
     // collections::stamp_trashed_at_on_parent_change helper.
-    let trashed_at: Option<&str> =
+    let trashed_at: Option<i64> =
         if input.parent_collection_id.as_deref() == Some(crate::collections::TRASH_ID) {
-            Some(&now)
+            Some(now)
         } else {
             None
         };
@@ -446,8 +455,9 @@ pub fn create(conn: &Connection, input: CreateNote) -> AppResult<Note> {
     };
     conn.execute(
         "INSERT INTO notes(id, parent_collection_id, title, body, position,
-                            created, modified, dirty, note_kind, trashed_at, share_scope_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, 1, ?7, ?8, ?9)",
+                            created, modified, dirty, note_kind, trashed_at, share_scope_id,
+                            yrs_state, payload_schema)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, 1, ?7, ?8, ?9, ?10, ?11)",
         params![
             id,
             input.parent_collection_id,
@@ -458,6 +468,8 @@ pub fn create(conn: &Connection, input: CreateNote) -> AppResult<Note> {
             note_kind,
             trashed_at,
             share_scope_id,
+            yrs_state,
+            payload_schema,
         ],
     )?;
     load(conn, &id)
@@ -468,7 +480,7 @@ pub fn update(conn: &mut Connection, input: UpdateNote) -> AppResult<Note> {
     if let Some(parent) = &input.parent_collection_id {
         crate::sharing::ensure_parent_writable(conn, parent.as_deref())?;
     }
-    let now = Utc::now().to_rfc3339();
+    let now = crate::time::now_ms();
     let tx = conn.transaction()?;
 
     // The edit was made from a revision that is no longer the latest, see
@@ -615,7 +627,7 @@ pub fn update(conn: &mut Connection, input: UpdateNote) -> AppResult<Note> {
             crate::collections::TrashTable::Notes,
             &input.id,
             parent.as_deref(),
-            &now,
+            now,
         )?;
         // Re-home the note (and its assets) if the move crossed a share-scope
         // boundary — same reasoning as the collection move path. A note is
@@ -684,15 +696,15 @@ pub fn update(conn: &mut Connection, input: UpdateNote) -> AppResult<Note> {
 /// down.
 pub fn trash(conn: &Connection, id: &str) -> AppResult<()> {
     crate::sharing::ensure_note_writable(conn, id)?;
-    let now = Utc::now().to_rfc3339();
-    crate::tree_batch::move_note(conn, id, Some(crate::collections::TRASH_ID), &now)
+    let now = crate::time::now_ms();
+    crate::tree_batch::move_note(conn, id, Some(crate::collections::TRASH_ID), now)
 }
 
 /// Take a note out of the trash, back into the folder it was in when it
 /// went there if it can still go there. See `tree_batch::restore_target`.
 pub fn restore(conn: &Connection, id: &str) -> AppResult<()> {
     crate::sharing::ensure_note_writable(conn, id)?;
-    let now = Utc::now().to_rfc3339();
+    let now = crate::time::now_ms();
     let origin = crate::tree_batch::trashed_from(conn, "notes", id)?;
     let target = crate::tree_batch::restore_target(conn, origin, None)?;
     let was_in = crate::placements::folder_of(conn, "notes", id)?;

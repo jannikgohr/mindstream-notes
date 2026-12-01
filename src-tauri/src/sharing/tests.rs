@@ -93,29 +93,29 @@ fn rehome_folder_subtree_stamps_detaches_and_tombstones() {
     db.with_conn(|conn| {
         conn.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position, created, modified, etebase_uid, dirty)
-             VALUES ('root', NULL, 'Root', 0, 't', 't', 'vault_root', 0)",
+             VALUES ('root', NULL, 'Root', 0, 1, 1, 'vault_root', 0)",
             [],
         )?;
         conn.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position, created, modified, etebase_uid, dirty)
-             VALUES ('child', 'root', 'Child', 0, 't', 't', 'vault_child', 0)",
+             VALUES ('child', 'root', 'Child', 0, 1, 1, 'vault_child', 0)",
             [],
         )?;
         conn.execute(
             "INSERT INTO notes(id, parent_collection_id, title, body, position, created, modified, etebase_uid, dirty)
-             VALUES ('n1', 'child', 'N1', '', 0, 't', 't', 'vault_n1', 0)",
+             VALUES ('n1', 'child', 'N1', '', 0, 1, 1, 'vault_n1', 0)",
             [],
         )?;
         // n2 was never pushed (no etebase_uid) — it must still get stamped
         // but queue no tombstone.
         conn.execute(
             "INSERT INTO notes(id, parent_collection_id, title, body, position, created, modified, dirty)
-             VALUES ('n2', 'root', 'N2', '', 0, 't', 't', 0)",
+             VALUES ('n2', 'root', 'N2', '', 0, 1, 1, 0)",
             [],
         )?;
         conn.execute(
-            "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified, etebase_uid, dirty)
-             VALUES ('a1', 'n1', 'image/png', x'00', 1, 't', 't', 'vault_a1', 0)",
+            "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified, etebase_uid, dirty, content_hash)
+             VALUES ('a1', 'n1', 'image/png', x'00', 1, 1, 1, 'vault_a1', 0, 'hash_' || 'a1')",
             [],
         )?;
         Ok::<(), AppError>(())
@@ -164,7 +164,7 @@ fn rehome_folder_subtree_stamps_detaches_and_tombstones() {
 fn insert_rehome_note(conn: &rusqlite::Connection, id: &str, folder: Option<&str>) {
     conn.execute(
         "INSERT INTO notes(id, parent_collection_id, title, body, position, created, modified, dirty)
-         VALUES (?1, ?2, ?1, '', 0, 't', 't', 0)",
+         VALUES (?1, ?2, ?1, '', 0, 1, 1, 0)",
         params![id, folder],
     )
     .unwrap();
@@ -270,7 +270,7 @@ fn moving_entire_folder_keeps_asset_id_and_unrelated_blobs() {
     db.with_conn(|conn| {
         conn.execute(
             "INSERT INTO collections(id, name, position, created, modified, dirty)
-             VALUES ('moving_folder', 'Moving', 0, 't', 't', 0)",
+             VALUES ('moving_folder', 'Moving', 0, 1, 1, 0)",
             [],
         )?;
         insert_rehome_note(conn, "first", Some("moving_folder"));
@@ -446,7 +446,7 @@ fn share_manifest_reads_one_that_still_carries_the_old_key_material() {
 fn insert_folder(conn: &rusqlite::Connection, id: &str, parent: Option<&str>, scope: Option<&str>) {
     conn.execute(
         "INSERT INTO collections(id, parent_collection_id, name, position, created, modified, share_scope_id, dirty)
-         VALUES (?1, ?2, ?1, 0, 't', 't', ?3, 0)",
+         VALUES (?1, ?2, ?1, 0, 1, 1, ?3, 0)",
         params![id, parent, scope],
     )
     .unwrap();
@@ -455,7 +455,7 @@ fn insert_folder(conn: &rusqlite::Connection, id: &str, parent: Option<&str>, sc
 fn insert_note(conn: &rusqlite::Connection, id: &str, folder: &str, scope: Option<&str>) {
     conn.execute(
         "INSERT INTO notes(id, parent_collection_id, title, body, position, created, modified, share_scope_id, dirty)
-         VALUES (?1, ?2, ?1, '', 0, 't', 't', ?3, 0)",
+         VALUES (?1, ?2, ?1, '', 0, 1, 1, ?3, 0)",
         params![id, folder, scope],
     )
     .unwrap();
@@ -521,21 +521,21 @@ fn purge_local_scope_removes_scoped_rows_and_cursors() {
     db.with_conn(|conn| {
         conn.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position, created, modified, share_scope_id, dirty)
-             VALUES ('c', NULL, 'C', 0, 't', 't', 'scope_x', 0)",
+             VALUES ('c', NULL, 'C', 0, 1, 1, 'scope_x', 0)",
             [],
         )?;
         conn.execute(
             "INSERT INTO notes(id, parent_collection_id, title, body, position, created, modified, share_scope_id, dirty)
-             VALUES ('n', 'c', 'N', '', 0, 't', 't', 'scope_x', 0)",
+             VALUES ('n', 'c', 'N', '', 0, 1, 1, 'scope_x', 0)",
             [],
         )?;
         conn.execute(
-            "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified, share_scope_id, dirty)
-             VALUES ('a', 'n', 'text/plain', x'00', 1, 't', 't', 'scope_x', 0)",
+            "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified, share_scope_id, dirty, content_hash)
+             VALUES ('a', 'n', 'text/plain', x'00', 1, 1, 1, 'scope_x', 0, 'hash_' || 'a')",
             [],
         )?;
         conn.execute(
-            "INSERT INTO tombstones(kind, etebase_uid, queued_at, share_scope_id) VALUES ('note', 'u', 't', 'scope_x')",
+            "INSERT INTO tombstones(kind, etebase_uid, queued_at, share_scope_id) VALUES ('note', 'u', 1, 'scope_x')",
             [],
         )?;
         for kind in [
@@ -585,33 +585,33 @@ fn purge_local_subtree_removes_root_and_descendants_even_without_scope() {
     db.with_conn(|conn| {
         conn.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position, created, modified, share_id, shared_role, dirty)
-             VALUES ('root', NULL, 'Shared', 0, 't', 't', 'folders_uid', 'read_write', 0)",
+             VALUES ('root', NULL, 'Shared', 0, 1, 1, 'folders_uid', 'read_write', 0)",
             [],
         )?;
         conn.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position, created, modified, dirty)
-             VALUES ('child', 'root', 'Child', 0, 't', 't', 0)",
+             VALUES ('child', 'root', 'Child', 0, 1, 1, 0)",
             [],
         )?;
         conn.execute(
             "INSERT INTO notes(id, parent_collection_id, title, body, position, created, modified, etebase_uid, dirty)
-             VALUES ('n1', 'child', 'N1', '', 0, 't', 't', 'note_uid', 0)",
+             VALUES ('n1', 'child', 'N1', '', 0, 1, 1, 'note_uid', 0)",
             [],
         )?;
         conn.execute(
-            "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified, dirty)
-             VALUES ('a1', 'n1', 'image/png', x'00', 1, 't', 't', 0)",
+            "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified, dirty, content_hash)
+             VALUES ('a1', 'n1', 'image/png', x'00', 1, 1, 1, 0, 'hash_' || 'a1')",
             [],
         )?;
         // A stale tombstone keyed on the note's uid must be cleared too.
         conn.execute(
-            "INSERT INTO tombstones(kind, etebase_uid, queued_at) VALUES ('note', 'note_uid', 't')",
+            "INSERT INTO tombstones(kind, etebase_uid, queued_at) VALUES ('note', 'note_uid', 1)",
             [],
         )?;
         // An unrelated personal folder must survive.
         conn.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position, created, modified, dirty)
-             VALUES ('keep', NULL, 'Keep', 1, 't', 't', 0)",
+             VALUES ('keep', NULL, 'Keep', 1, 1, 1, 0)",
             [],
         )?;
         Ok::<(), AppError>(())
@@ -651,12 +651,12 @@ fn detach_owner_share_rehomes_to_vault_and_clears_share_metadata() {
     db.with_conn(|conn| {
         conn.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position, created, modified, etebase_uid, share_scope_id, share_id, shared_role, shared_owner, shared_by_me, dirty)
-             VALUES ('root', NULL, 'Shared', 0, 't', 't', 'scope_root_uid', 'scope_1', 'folders_uid', 'read_write', 'alice', 1, 0)",
+             VALUES ('root', NULL, 'Shared', 0, 1, 1, 'scope_root_uid', 'scope_1', 'folders_uid', 'read_write', 'alice', 1, 0)",
             [],
         )?;
         conn.execute(
             "INSERT INTO notes(id, parent_collection_id, title, body, position, created, modified, etebase_uid, share_scope_id, dirty)
-             VALUES ('n1', 'root', 'N1', '', 0, 't', 't', 'scope_n1_uid', 'scope_1', 0)",
+             VALUES ('n1', 'root', 'N1', '', 0, 1, 1, 'scope_n1_uid', 'scope_1', 0)",
             [],
         )?;
         Ok::<(), AppError>(())
@@ -716,7 +716,7 @@ fn detach_owner_share_clears_metadata_on_null_scope_without_rehome() {
     db.with_conn(|conn| {
         conn.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position, created, modified, etebase_uid, share_id, shared_role, shared_owner, shared_by_me, dirty)
-             VALUES ('root', NULL, 'Broken share', 0, 't', 't', 'vault_root', 'folders_uid', 'read_write', 'me', 1, 0)",
+             VALUES ('root', NULL, 'Broken share', 0, 1, 1, 'vault_root', 'folders_uid', 'read_write', 'me', 1, 0)",
             [],
         )?;
         Ok::<(), AppError>(())
@@ -858,7 +858,7 @@ fn insert_shared_root(conn: &rusqlite::Connection, id: &str, scope: &str, by_me:
     conn.execute(
         "INSERT INTO collections(id, parent_collection_id, name, position, created, modified,
                                  share_scope_id, share_id, shared_role, shared_by_me, dirty)
-         VALUES (?1, NULL, ?1, 0, 't', 't', ?2, ?2, ?3, ?4, 0)",
+         VALUES (?1, NULL, ?1, 0, 1, 1, ?2, ?2, ?3, ?4, 0)",
         params![id, scope, if by_me { "admin" } else { "read_write" }, by_me],
     )
     .unwrap();
@@ -923,16 +923,16 @@ fn a_folder_another_device_stopped_sharing_goes_back_to_the_vault() {
     db.with_conn(|conn| {
         conn.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position, created, modified, etebase_uid, share_scope_id, share_id, shared_role, shared_owner, shared_by_me, dirty)
-             VALUES ('root', NULL, 'Shared', 0, 't', 't', 'scope_root_uid', 'scope_1', 'folders_uid', 'admin', 'alice', 1, 0)",
+             VALUES ('root', NULL, 'Shared', 0, 1, 1, 'scope_root_uid', 'scope_1', 'folders_uid', 'admin', 'alice', 1, 0)",
             [],
         )?;
         conn.execute(
             "INSERT INTO notes(id, parent_collection_id, title, body, position, created, modified, etebase_uid, share_scope_id, dirty)
-             VALUES ('n1', 'root', 'N1', 'unpushed edit', 0, 't', 't', 'scope_n1_uid', 'scope_1', 1)",
+             VALUES ('n1', 'root', 'N1', 'unpushed edit', 0, 1, 1, 'scope_n1_uid', 'scope_1', 1)",
             [],
         )?;
         conn.execute(
-            "INSERT INTO tombstones(kind, etebase_uid, queued_at, share_scope_id) VALUES ('note', 'u', 't', 'scope_1')",
+            "INSERT INTO tombstones(kind, etebase_uid, queued_at, share_scope_id) VALUES ('note', 'u', 1, 'scope_1')",
             [],
         )?;
         Ok::<(), AppError>(())
@@ -967,7 +967,7 @@ fn a_folder_taken_away_leaves_the_notes_with_unpushed_changes() {
     db.with_conn(|conn| {
         conn.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position, created, modified, etebase_uid, share_scope_id, share_id, shared_role, shared_owner, shared_by_me, dirty)
-             VALUES ('root', NULL, 'Team', 0, 't', 't', 'scope_root_uid', 'scope_1', 'folders_uid', 'read_write', 'alice', 0, 0)",
+             VALUES ('root', NULL, 'Team', 0, 1, 1, 'scope_root_uid', 'scope_1', 'folders_uid', 'read_write', 'alice', 0, 0)",
             [],
         )?;
         for (id, body, uid, dirty) in [
@@ -977,7 +977,7 @@ fn a_folder_taken_away_leaves_the_notes_with_unpushed_changes() {
         ] {
             conn.execute(
                 "INSERT INTO notes(id, parent_collection_id, title, body, position, created, modified, etebase_uid, share_scope_id, dirty)
-                 VALUES (?1, 'root', ?1, ?2, 0, 't', 't', ?3, 'scope_1', ?4)",
+                 VALUES (?1, 'root', ?1, ?2, 0, 1, 1, ?3, 'scope_1', ?4)",
                 params![id, body, uid, dirty],
             )?;
         }
@@ -987,8 +987,8 @@ fn a_folder_taken_away_leaves_the_notes_with_unpushed_changes() {
 
     db.with_conn(|conn| {
         conn.execute(
-            "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified, share_scope_id)
-             VALUES ('image', 'edited', 'image/png', X'01', 1, 't', 't', 'scope_1')",
+            "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified, share_scope_id, content_hash)
+             VALUES ('image', 'edited', 'image/png', X'01', 1, 1, 1, 'scope_1', 'hash_' || 'image')",
             [],
         )?;
         conn.execute(

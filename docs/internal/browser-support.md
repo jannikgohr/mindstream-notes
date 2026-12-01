@@ -155,8 +155,15 @@ COOP/COEP headers. There is no in-memory fallback after an OPFS failure.
 
 The app uses `.mindstream-browser-vault/notes.sqlite3` in the origin's private
 filesystem. The proof uses `.mindstream-sqlite-proof/proof.sqlite3`. Neither can
-open a native vault. Fresh app databases receive the shared seed once. Emptying
-an existing vault does not seed it again.
+open a native vault. Fresh app databases receive the shared seed once, as
+ordinary notes. Emptying an existing vault does not seed it again.
+
+A database from before the schema baseline has no `application_id` and is never
+opened as a vault. The worker renames it to `obsolete-<time>-notes.sqlite3` in
+the same pool and starts a fresh one. Nothing in the app reads the old file
+again. It stays because deleting a vault is not the worker's call, and it goes
+when the site data is cleared. A database written by a newer build is refused
+and left in place.
 Browser storage belongs to the origin, so changing hostname, scheme, or port
 selects different storage. Clearing site data deletes it. Browser eviction
 policy and private browsing behavior still need product-level handling.
@@ -165,8 +172,7 @@ policy and private browsing behavior still need product-level handling.
 
 The native and Wasm builds call the same migration runner and behaviour check,
 and the browser tests run the compiled Rust against real OPFS with no mocked
-SQLite: fresh migration, upgrades from populated older schemas, FTS5,
-rollback and CRDT seed merging. Playwright covers reload and close persistence
+SQLite: fresh migration, FTS5, rollback and a CRDT round trip. Playwright covers reload and close persistence
 through the real editor (including edits still inside the save debounce),
 second-tab refusal, ownership transfer and owner-tab termination.
 
@@ -181,7 +187,9 @@ Safari on real devices, mobile browsers, storage exhaustion, and
 interrupted-write recovery need further validation before browser support
 ships.
 
-The pinned VFS is patched locally in `src-tauri/vendor/sqlite-wasm-vfs`.
+The pinned VFS is patched locally in `src-tauri/vendor/sqlite-wasm-vfs`. One
+patch adds `rename_db`, which sets an old database aside without copying it
+through memory.
 Its upstream reserved-lock callback always reports a competing connection,
 which prevents hot-journal rollback after an interrupted write. The patch uses
 the app's one-connection-per-file rule to permit recovery and flushes pool
@@ -264,9 +272,10 @@ the journal back, so nothing is imported. A terminated worker releases the
 vault lock a moment later, so reopening after one waits briefly for that, or
 the next call would report another tab.
 
-`e2e-tests/sqlite/fixtures/native-backup.zip` is a real native backup. Generate a
-new one from `run_backup_at` when the format changes, and keep it readable by
-the browser tests.
+`e2e-tests/sqlite/fixtures/native-backup.zip` is a real native backup. When the
+format or the schema changes, write a new one with
+`NATIVE_BACKUP_FIXTURE=<path> cargo test -p mindstream-notes --lib produce_native_backup -- --ignored`
+from `src-tauri`, and keep it readable by the browser tests.
 
 ## Plugins
 

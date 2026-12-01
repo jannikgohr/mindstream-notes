@@ -13,7 +13,7 @@ pub(super) fn record_outgoing_share(
     scope: &str,
     owner: Option<&str>,
 ) -> AppResult<()> {
-    let now = Utc::now().to_rfc3339();
+    let now = mindstream_storage_core::time::now_ms();
     let role_db = share_access_level_to_db(ShareAccessLevel::Admin);
     conn.execute(
         "UPDATE collections
@@ -106,7 +106,7 @@ pub(super) fn detach_owner_share(conn: &Connection, root_folder_id: &str) -> App
         // share_scope_id across the subtree, and marks dirty for the vault push.
         rehome_folder_subtree(conn, root_folder_id, None)?;
     }
-    let now = Utc::now().to_rfc3339();
+    let now = mindstream_storage_core::time::now_ms();
     conn.execute(
         "UPDATE collections
             SET shared_by_me = 0,

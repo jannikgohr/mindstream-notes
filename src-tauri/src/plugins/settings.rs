@@ -4,7 +4,6 @@
 
 use std::collections::BTreeMap;
 
-use chrono::Utc;
 use rusqlite::{params, Connection};
 
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -556,7 +555,12 @@ pub fn set(
         "INSERT INTO plugin_settings(plugin_id, key, value, updated_at)
          VALUES (?1, ?2, ?3, ?4)
          ON CONFLICT(plugin_id, key) DO UPDATE SET value = ?3, updated_at = ?4",
-        params![plugin_id, key, encoded, Utc::now().to_rfc3339()],
+        params![
+            plugin_id,
+            key,
+            encoded,
+            mindstream_storage_core::time::now_ms()
+        ],
     )?;
     Ok(())
 }
@@ -820,7 +824,7 @@ mod tests {
             set(c, "com.a.p", "good", &serde_json::json!("v"))?;
             c.execute(
                 "INSERT INTO plugin_settings(plugin_id, key, value, updated_at)
-                 VALUES ('com.a.p', 'bad', 'not json', '2026-01-01T00:00:00Z')",
+                 VALUES ('com.a.p', 'bad', 'not json', 1)",
                 [],
             )?;
             let stored = all(c, "com.a.p")?;

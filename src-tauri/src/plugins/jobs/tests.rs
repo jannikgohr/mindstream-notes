@@ -167,8 +167,8 @@ fn a_changed_page_is_read_by_the_model_and_its_text_stored() {
     };
     let claimed = db
         .with_conn_mut(|c| {
-            assert!(plugin_jobs::queue(c, ID, &[new_job], 0)?);
-            Ok(plugin_jobs::claim(c, ID, 0)?.unwrap())
+            assert!(plugin_jobs::queue(c, ID, &[new_job], 1)?);
+            Ok(plugin_jobs::claim(c, ID, 1)?.unwrap())
         })
         .unwrap();
     let payload: Value = serde_json::from_str(&claimed.payload).unwrap();

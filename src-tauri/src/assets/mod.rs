@@ -83,10 +83,6 @@ pub fn sweep_unreferenced_markdown_assets_inner(conn: &Connection) -> AppResult<
         .map_err(Into::into)
 }
 
-#[cfg(test)]
-pub fn backfill_content_hashes(conn: &Connection) -> AppResult<usize> {
-    mindstream_storage_core::asset_hash::backfill_content_hashes(conn).map_err(Into::into)
-}
 #[tauri::command]
 pub fn import_ink_pdf_note(
     db: tauri::State<'_, Db>,
@@ -122,6 +118,3 @@ pub fn sweep_unreferenced_markdown_assets(db: tauri::State<'_, Db>) -> CommandRe
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-use chrono::Utc;

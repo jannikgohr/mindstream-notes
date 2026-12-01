@@ -7,7 +7,7 @@ mod receipts;
 
 use mindstream_storage_core::error::AppError;
 use mindstream_storage_core::import::{self, ImportFiles, ImportSourceKind};
-use mindstream_storage_core::{asset_hash, backup, migrations, proof, vault_api};
+use mindstream_storage_core::{asset_hash, backup, demo_notes, migrations, proof, vault_api};
 use picked_files::{BrowserFiles, PickedFiles};
 use rusqlite::backup::{Backup, StepResult};
 use rusqlite::Connection;
@@ -46,8 +46,32 @@ fn delete_scratch(pool: &OpfsSAHPoolUtil, name: &str) {
     let _ = pool.delete_db(&format!("{name}-journal"));
 }
 
+/// Give a database from before the baseline another name, so that a fresh one
+/// is started in its place. Nothing in the app reads it again; it is kept
+/// because deleting a vault is not this code's call. A database of a newer
+/// app stays, and opening it fails.
+fn set_aside_obsolete(
+    pool: &OpfsSAHPoolUtil,
+    name: &str,
+) -> Result<(), mindstream_storage_core::error::AppError> {
+    if !pool.exists(name).unwrap_or(false) {
+        return Ok(());
+    }
+    // Opening it rolls back a write that was interrupted, journal and all.
+    let conn = Connection::open(name)?;
+    if migrations::lineage(&conn)? != migrations::Lineage::Obsolete {
+        return Ok(());
+    }
+    conn.close().map_err(|(_, err)| err)?;
+    let aside = format!("obsolete-{}-{name}", chrono::Utc::now().timestamp_millis());
+    pool.rename_db(name, &aside)
+        .map_err(|err| AppError::InvalidArg(format!("set the old database aside: {err}")))?;
+    Ok(())
+}
+
 /// A restore holds the vault, a staged backup and a safety snapshot at once,
-/// and each can need a journal. The pool's default of 6 would be just enough.
+/// and each can need a journal, and a database set aside takes one more. The
+/// pool's default of 6 would not be enough.
 const POOL_CAPACITY: u32 = 8;
 
 /// The snapshot is read into Wasm memory whole, and a failed allocation aborts
@@ -387,24 +411,27 @@ impl BrowserDatabase {
             .await
             .map_err(error)?;
         let opened = (|| {
-            let mut conn = Connection::open(if is_proof {
+            let name = if is_proof {
                 "proof.sqlite3"
             } else {
                 "notes.sqlite3"
-            })?;
+            };
+            set_aside_obsolete(&pool, name)?;
+            let mut conn = Connection::open(name)?;
+            // First, so that a database of a newer app is refused before a
+            // pragma writes to it.
             let before: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-            let fresh = before == 0;
+            let fresh = migrations::run(&mut conn)?;
             // SAH pools do not coordinate shared-memory WAL. Use durable
             // rollback journals, with all access serialized by one worker.
             conn.pragma_update(None, "journal_mode", "DELETE")?;
             conn.pragma_update(None, "synchronous", "FULL")?;
-            migrations::run(&mut conn)?;
             if fresh && !is_proof {
                 let tx = conn.transaction()?;
                 if test_id == Some("pages-demo") {
                     demo::seed(&tx)?;
                 } else {
-                    migrations::seed(&tx)?;
+                    demo_notes::seed(&tx)?;
                 }
                 tx.commit()?;
             }

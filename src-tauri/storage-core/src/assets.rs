@@ -43,7 +43,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
-use chrono::Utc;
 use regex::Regex;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -162,8 +161,8 @@ pub fn row_to_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<AssetSummary>
         owning_note_id: row.get("owning_note_id")?,
         mime_type: row.get("mime_type")?,
         size: row.get("size")?,
-        created: row.get("created")?,
-        modified: row.get("modified")?,
+        created: crate::time::column(row, "created")?,
+        modified: crate::time::column(row, "modified")?,
         pushed: etebase_uid.is_some(),
     })
 }
@@ -305,7 +304,7 @@ pub fn insert_asset(
     content_hash: &str,
     share_scope_id: Option<String>,
 ) -> AppResult<()> {
-    let now = Utc::now().to_rfc3339();
+    let now = crate::time::now_ms();
     conn.execute(
         "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size,
                             created, modified, share_scope_id, content_hash)
@@ -451,7 +450,7 @@ pub fn release_note_assets(conn: &Connection, note_id: &str) -> AppResult<usize>
             // Still referenced. Re-anchor if we were the creator so the sync
             // payload keeps a live owning_note_id.
             Some(other_note) => {
-                let now = Utc::now().to_rfc3339();
+                let now = crate::time::now_ms();
                 conn.execute(
                     "UPDATE assets
                      SET owning_note_id = ?1, modified = ?4, dirty = 1

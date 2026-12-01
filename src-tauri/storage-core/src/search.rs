@@ -513,7 +513,11 @@ mod tests {
     }
 
     fn note(conn: &Connection, id: &str, title: &str, body: &str, modified: &str) {
-        crate::migrations::insert_note(conn, id, title, body, None, 0, modified).unwrap();
+        conn.execute(
+            "INSERT INTO notes(id, title, body, created, modified) VALUES (?1, ?2, ?3, ?4, ?4)",
+            rusqlite::params![id, title, body, crate::time::from_rfc3339(modified)],
+        )
+        .unwrap();
     }
 
     /// Walking the notes instead runs the MATCH once per note, which took a

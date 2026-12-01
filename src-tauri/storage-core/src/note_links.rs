@@ -46,7 +46,7 @@ pub fn list(conn: &Connection) -> AppResult<Vec<NoteLinks>> {
         let body: String = row.get(2)?;
         Ok(NoteLinks {
             id: row.get(0)?,
-            modified: row.get(1)?,
+            modified: row.get::<_, i64>(1).map(crate::time::to_rfc3339)?,
             targets: link_targets(&body),
         })
     })?;
@@ -125,7 +125,7 @@ pub fn around(
         if wanted.contains(id.as_str()) || targets.iter().any(|t| linked.contains(t.as_str())) {
             found.push(NoteLinks {
                 id,
-                modified: row.get(1)?,
+                modified: row.get::<_, i64>(1).map(crate::time::to_rfc3339)?,
                 targets,
             });
         }
@@ -140,7 +140,7 @@ mod tests {
 
     fn note(conn: &Connection, id: &str, body: &str) {
         conn.execute(
-            "INSERT INTO notes (id, title, body, created, modified) VALUES (?1, ?1, ?2, 'now', 'now')",
+            "INSERT INTO notes (id, title, body, created, modified) VALUES (?1, ?1, ?2, 1, 1)",
             params![id, body],
         )
         .unwrap();

@@ -167,7 +167,7 @@ fn import(
     if array_raw.is_none() && single_raw.is_none() {
         return Ok(Vec::new());
     }
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = mindstream_storage_core::time::now_ms();
     let mut changed = Vec::new();
     match kind {
         Kind::Signatures => {
@@ -364,22 +364,41 @@ mod tests {
     fn favourites_commit_together_with_receipt_and_do_not_override_later_unfavourite() {
         let db = crate::db::open_memory_for_tests();
         db.with_conn_mut(|conn| {
-            conn.execute("INSERT INTO notes(id,title,created,modified,dirty) VALUES ('note','N','before','before',0)", [])?;
+            conn.execute(
+                "INSERT INTO notes(id,title,created,modified,dirty) VALUES ('note','N',1,1,0)",
+                [],
+            )?;
             assert!(import(conn, Kind::Favourites, Some(r#"["note",42]"#), None).is_err());
-            let favourite: bool = conn.query_row("SELECT favourite FROM notes WHERE id = 'note'", [], |r| r.get(0))?;
+            let favourite: bool =
+                conn.query_row("SELECT favourite FROM notes WHERE id = 'note'", [], |r| {
+                    r.get(0)
+                })?;
             assert!(!favourite);
             assert_eq!(receipts(conn), 0);
-            let changed = import(conn, Kind::Favourites, Some(r#"["note","missing","note"]"#), None)?;
+            let changed = import(
+                conn,
+                Kind::Favourites,
+                Some(r#"["note","missing","note"]"#),
+                None,
+            )?;
             assert_eq!(changed, ["note"]);
-            let state: (bool, bool, String) = conn.query_row("SELECT favourite,dirty,modified FROM notes WHERE id = 'note'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            let state: (bool, bool, i64) = conn.query_row(
+                "SELECT favourite,dirty,modified FROM notes WHERE id = 'note'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?;
             assert!(state.0 && state.1);
-            assert_ne!(state.2, "before");
+            assert_ne!(state.2, 1);
             conn.execute("UPDATE notes SET favourite = 0 WHERE id = 'note'", [])?;
             assert!(import(conn, Kind::Favourites, Some(r#"["note"]"#), None)?.is_empty());
-            let favourite: bool = conn.query_row("SELECT favourite FROM notes WHERE id = 'note'", [], |r| r.get(0))?;
+            let favourite: bool =
+                conn.query_row("SELECT favourite FROM notes WHERE id = 'note'", [], |r| {
+                    r.get(0)
+                })?;
             assert!(!favourite);
             Ok(())
-        }).unwrap();
+        })
+        .unwrap();
     }
 
     #[test]

@@ -14,7 +14,6 @@
 //! Keeping it opaque here means the stroke shape can evolve without a DB
 //! migration.
 
-use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
@@ -44,8 +43,8 @@ pub fn row_to_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<SignatureRecor
     Ok(SignatureRecord {
         id: row.get("id")?,
         data: row.get("data")?,
-        created: row.get("created")?,
-        modified: row.get("modified")?,
+        created: crate::time::column(row, "created")?,
+        modified: crate::time::column(row, "modified")?,
         pushed: etebase_uid.is_some(),
     })
 }
@@ -73,7 +72,7 @@ pub fn load(conn: &Connection, id: &str) -> AppResult<SignatureRecord> {
 /// the row is marked dirty so the next sync pushes it. `created` is set on
 /// first insert and preserved on update.
 pub fn upsert(conn: &Connection, input: SaveSignature) -> AppResult<SignatureRecord> {
-    let now = Utc::now().to_rfc3339();
+    let now = crate::time::now_ms();
     conn.execute(
         "INSERT INTO signatures(id, data, created, modified, dirty)
          VALUES (?1, ?2, ?3, ?3, 1)

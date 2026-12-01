@@ -1,13 +1,11 @@
 /**
- * Demo notes: the example notes setup can add to a new vault.
+ * Demo notes: the example notes setup can add to a vault.
  *
  * Their text lives alongside this file under `demo-notes/<slug>/<lang>.md`.
  * The build picks up every file there. At setup the editor turns each file into
- * the document the note starts from, and the backend names the note after a
- * hash of that document (src-tauri/src/demo_notes.rs). Two devices that render
- * the same bytes therefore hold the same note and sync merges their edits,
- * while changed text or another editor version makes a separate note. An app
- * update never touches a note that exists.
+ * the document the note starts from, and the backend adds it as an ordinary
+ * note (src-tauri/storage-core/src/demo_notes.rs). The ids are made here,
+ * because the notes link to each other.
  */
 
 import {
@@ -23,9 +21,7 @@ import type { DemoNote } from '$lib/api/onboarding';
 import type { AssetBridge } from '$lib/assets/bridge';
 import { buildCrepe } from '$lib/editor/crepe-setup';
 import { createMarkdownSearchBridge } from '$lib/editor/plugins';
-import { TEMPLATE_ORIGIN_CLIENT_ID } from '$lib/editor/seed-template';
 import { noteHref } from '$lib/editor/plugins/wikilink-href';
-import { demoNoteId } from './demo-note-id';
 
 /** A note without a file in the chosen language comes in this one. */
 const FALLBACK_LANGUAGE = 'en';
@@ -97,13 +93,12 @@ export function demoSources(
 /**
  * The editor document a demo note starts from, and its markdown.
  *
- * Nothing here may depend on the device or the user's settings, or two
- * devices would name the same text differently. Math stays off, so a `$` in
- * the text never becomes a node that an editor without math would delete.
+ * Math stays off, so a `$` in the text never becomes a node that an editor
+ * without math would delete.
  */
 export async function renderDemoNote(
   markdown: string,
-  resolveLink?: (slug: string) => Promise<string>
+  resolveLink?: (slug: string) => string
 ): Promise<{ yrsState: number[]; body: string }> {
   const crepe = buildCrepe({
     host: document.createElement('div'),
@@ -142,7 +137,7 @@ export async function renderDemoNote(
     });
     for (const [href, slug] of links) {
       if (!resolveLink) throw new Error(`unresolved demo link: ${href}`);
-      links.set(href, noteHref(await resolveLink(slug)));
+      links.set(href, noteHref(resolveLink(slug)));
     }
     return crepe.editor.action((ctx) => {
       const view = ctx.get(editorViewCtx);
@@ -169,7 +164,6 @@ export async function renderDemoNote(
       });
       view.dispatch(transaction);
       const yDoc = new Y.Doc();
-      yDoc.clientID = TEMPLATE_ORIGIN_CLIENT_ID;
       prosemirrorToYXmlFragment(
         view.state.doc,
         yDoc.getXmlFragment('prosemirror')
@@ -183,39 +177,26 @@ export async function renderDemoNote(
   }
 }
 
-/** The demo notes for a new vault in `lang`, ready for `finishOnboarding`. */
+/** The demo notes for a vault in `lang`, ready for `finishOnboarding`. */
 export async function demoNotes(
   lang: string,
   files: Record<string, string> = FILES
 ): Promise<DemoNote[]> {
   const sources = demoSources(lang, files);
-  const bySlug = new Map(sources.map((source) => [source.slug, source]));
-  const notes = new Map<string, DemoNote>();
-  const ids = new Map<string, string>();
-  const visiting = new Set<string>();
-  async function build(slug: string): Promise<string> {
+  const ids = new Map(
+    sources.map(({ slug }) => [slug, `note_${crypto.randomUUID()}`])
+  );
+  const linked = (slug: string) => {
     const id = ids.get(slug);
-    if (id) return id;
-    const source = bySlug.get(slug);
-    if (!source) throw new Error(`unknown demo note: ${slug}`);
-    if (visiting.has(slug)) throw new Error(`cyclic demo link: ${slug}`);
-    visiting.add(slug);
-    try {
-      const rendered = await renderDemoNote(source.markdown, build);
-      const note = {
-        slug,
-        lang: source.lang,
-        title: source.title,
-        ...rendered
-      };
-      const id = await demoNoteId(note);
-      notes.set(slug, note);
-      ids.set(slug, id);
-      return id;
-    } finally {
-      visiting.delete(slug);
-    }
-  }
-  for (const source of sources) await build(source.slug);
-  return sources.map(({ slug }) => notes.get(slug)!);
+    if (!id) throw new Error(`unknown demo note: ${slug}`);
+    return id;
+  };
+  const notes: DemoNote[] = [];
+  for (const source of sources)
+    notes.push({
+      id: linked(source.slug),
+      title: source.title,
+      ...(await renderDemoNote(source.markdown, linked))
+    });
+  return notes;
 }
