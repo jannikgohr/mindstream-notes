@@ -72,10 +72,31 @@ export function path(
 }
 
 export function folderPath(d: Device, f: FolderRow) {
-  return path(d, {
+  const at = path(d, {
     parent_collection_id: f.id,
     share_scope_id: f.share_scope_id
   });
+  return `${at}${folderTrashed(d, f.id) ? ' [trashed]' : ''}`;
+}
+
+/** Whether the folder `id` or one above it is in the trash. */
+function folderTrashed(d: Device, id: string | null): boolean {
+  let current = id;
+  for (let depth = 0; current && depth < 20; depth++) {
+    const folder = d.query<{ trashed: number; parent: string | null }>(
+      'SELECT trashed_at IS NOT NULL AS trashed, parent_collection_id AS parent FROM collections WHERE id = ?',
+      current
+    )[0];
+    if (!folder) return false;
+    if (folder.trashed) return true;
+    current = folder.parent;
+  }
+  return false;
+}
+
+/** In the trash, itself or through a folder it is in. */
+export function inTrash(d: Device, r: NoteRow) {
+  return !!r.trashed_at || folderTrashed(d, r.parent_collection_id);
 }
 
 /** Markdown of a ProseMirror fragment: paragraphs and image blocks. */
@@ -194,7 +215,7 @@ export function syncedPlacements(d: Device) {
 
 /** Where a row is, as expectations name it: path plus `[trashed]`. */
 export function where(d: Device, r: NoteRow) {
-  return `${path(d, r)}${r.trashed_at ? ' [trashed]' : ''}`;
+  return `${path(d, r)}${inTrash(d, r) ? ' [trashed]' : ''}`;
 }
 
 /** One line per note and folder, for a failure report. */
