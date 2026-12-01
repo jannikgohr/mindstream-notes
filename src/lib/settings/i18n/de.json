@@ -1431,7 +1431,6 @@
     "account.refusal.storageFull": "Auf dem Server ist dafür kein Platz mehr.",
     "account.refusal.itemTooLarge": "Das ist größer, als der Tarif erlaubt.",
     "account.refusal.planLapsed": "Der Tarif, über den das läuft, ist abgelaufen. Es kann nichts Neues gespeichert werden.",
-    "account.refusal.demoNoteNotShareable": "Notizen aus der Einrichtung können nicht in einem geteilten Ordner liegen. Kopiere den Text in eine neue Notiz, um ihn zu teilen.",
     "onboarding.language": "Sprache",
     "onboarding.progress": "Einrichtungsschritte",
     "onboarding.step.account": "Konto",

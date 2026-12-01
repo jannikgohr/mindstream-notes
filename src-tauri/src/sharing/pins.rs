@@ -109,7 +109,7 @@ pub(super) fn remember_key(
             server_id(server_url),
             name_id(username),
             pubkey,
-            Utc::now().to_rfc3339()
+            mindstream_storage_core::time::now_ms()
         ],
     )?;
     Ok(())
@@ -374,13 +374,13 @@ mod tests {
         let db = crate::db::open_memory_for_tests();
         db.with_conn(|conn| {
             remember_key(conn, SERVER, "ann", KEY_ONE)?;
-            conn.execute("UPDATE known_keys SET first_seen = 'then'", [])?;
+            conn.execute("UPDATE known_keys SET first_seen = 1", [])?;
 
             remember_key(conn, SERVER, "ann", KEY_ONE)?;
 
-            let seen: String =
+            let seen: i64 =
                 conn.query_row("SELECT first_seen FROM known_keys", [], |row| row.get(0))?;
-            assert_eq!(seen, "then");
+            assert_eq!(seen, 1);
             Ok(())
         })
         .unwrap();

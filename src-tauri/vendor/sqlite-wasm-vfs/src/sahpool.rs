@@ -371,6 +371,20 @@ impl OpfsSAHPool {
         }
     }
 
+    fn rename_file(&self, from: &str, to: &str) -> Result<bool> {
+        let mut map_filename_to_file = self.map_filename_to_file.borrow_mut();
+        if map_filename_to_file.contains_key(to) {
+            return Err(OpfsSAHError::Generic(format!("{to} file already exists")));
+        }
+        let Some(file) = map_filename_to_file.remove(from) else {
+            return Ok(false);
+        };
+        let renamed = self.set_associated_filename(&file.handle, Some(to), SQLITE_OPEN_MAIN_DB);
+        let name = if renamed.is_ok() { to } else { from };
+        map_filename_to_file.insert(name.into(), file);
+        renamed.map(|()| true)
+    }
+
     fn has_filename(&self, filename: &str) -> bool {
         self.map_filename_to_file.borrow().contains_key(filename)
     }
@@ -896,6 +910,11 @@ impl OpfsSAHPoolUtil {
     /// Delete the specified database, make sure that the database is closed.
     pub fn delete_db(&self, filename: &str) -> Result<bool> {
         self.pool.delete_file(filename)
+    }
+
+    /// Give the specified database another name, make sure that the database is closed.
+    pub fn rename_db(&self, from: &str, to: &str) -> Result<bool> {
+        self.pool.rename_file(from, to)
     }
 
     /// Delete all database, make sure that all database is closed.

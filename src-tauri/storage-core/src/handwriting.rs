@@ -178,7 +178,7 @@ fn save(conn: &Connection, note_id: &str, state: &[u8]) -> AppResult<()> {
         "UPDATE notes SET yrs_state = ?2, modified = ?3, dirty = 1,
                 pdf_text = NULL, pdf_text_signature = NULL
          WHERE id = ?1",
-        params![note_id, state, chrono::Utc::now().to_rfc3339()],
+        params![note_id, state, crate::time::now_ms()],
     )?;
     Ok(())
 }

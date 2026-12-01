@@ -125,7 +125,7 @@ pub fn write_folders(
     }
     store.with_conn_mut(|conn| {
         let tx = Batch::begin(conn)?;
-        let now = chrono::Utc::now().to_rfc3339();
+        let now = crate::time::now_ms();
         let mut positions = PositionCounters::default();
         {
             let mut stmt = tx.prepare_cached(
@@ -215,15 +215,22 @@ fn write_notes(
     share_scope_id: Option<&str>,
     positions: &mut PositionCounters,
 ) -> AppResult<BatchOutcome> {
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::time::now_ms();
     let mut outcome = BatchOutcome::default();
 
     for prepared in batch {
         let note = &prepared.note;
         let parent = note.folder_id.as_deref().or(destination);
         let position = positions.take(tx, parent, "notes")?;
-        let created = note.created.clone().unwrap_or_else(|| now.clone());
-        let modified = note.modified.clone().unwrap_or_else(|| created.clone());
+        // A source can carry a time from before 1970, which no column takes.
+        let time = |value: &Option<String>| {
+            value
+                .as_deref()
+                .and_then(crate::time::from_rfc3339)
+                .filter(|ms| *ms > 0)
+        };
+        let created = time(&note.created).unwrap_or(now);
+        let modified = time(&note.modified).unwrap_or(created);
 
         // yrs_state is left empty exactly as notes::create leaves it: the
         // editor hydrates a Y.Doc from the body on first open. Seeding one
@@ -362,7 +369,7 @@ pub fn write_placeholders(
     }
     store.with_conn_mut(|conn| {
         let tx = Batch::begin(conn)?;
-        let now = chrono::Utc::now().to_rfc3339();
+        let now = crate::time::now_ms();
         index_search_after(&tx, || {
             let mut stmt = tx.prepare_cached(
                 "INSERT INTO notes(id, parent_collection_id, title, body, position,

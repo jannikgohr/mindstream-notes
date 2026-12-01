@@ -259,7 +259,10 @@ fn signed_ink_index_commands_reject_stale_text_without_dirtying_the_note() {
             c.query_row(
                 "SELECT pdf_text, pdf_text_signature, dirty, modified FROM notes WHERE id = ?1",
                 [&note.summary.id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                |r| {
+                    let modified = mindstream_storage_core::time::to_rfc3339(r.get(3)?);
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, modified))
+                },
             )
             .map_err(Into::into)
         })

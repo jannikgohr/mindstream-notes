@@ -79,7 +79,6 @@ pub fn ensure_subtree_writable(conn: &Connection, id: &str) -> AppResult<()> {
     Ok(())
 }
 
-use chrono::Utc;
 use std::collections::HashSet;
 /// Move the folder `root_folder_id` and what is under it into
 /// `target_scope`, as the user's own move, which is written down for every
@@ -114,9 +113,6 @@ pub fn carry_folder_subtree(
             SELECT n.id FROM notes n JOIN subtree s ON s.id = n.parent_collection_id
         )";
 
-    if target_scope.is_some() {
-        crate::demo_notes::ensure_folder_shareable(conn, root_folder_id)?;
-    }
     let moving = params![root_folder_id, target_scope];
     let column = |sql: &str| -> AppResult<Vec<String>> {
         let mut stmt = conn.prepare(&format!("{MOVING} {sql}"))?;
@@ -166,15 +162,11 @@ pub fn carry_folder_subtree(
 /// crosses a share boundary without its folder moving (e.g. dragged out of a
 /// shared folder into the vault). Same tombstone-in-current-scope-then-restamp
 /// ordering; same caller contract (only invoke on an actual scope change).
-/// A demo note is refused a shared target, as in [`rehome_folder_subtree`].
 pub fn rehome_note_subtree(
     conn: &Connection,
     note_id: &str,
     target_scope: Option<&str>,
 ) -> AppResult<()> {
-    if target_scope.is_some() {
-        crate::demo_notes::ensure_note_shareable(note_id)?;
-    }
     if let Some(uid) = conn
         .query_row(
             "SELECT etebase_uid FROM notes WHERE id = ?1",
@@ -201,7 +193,7 @@ pub struct RehomeAsset {
     mime_type: String,
     bytes: Vec<u8>,
     size: i64,
-    created: String,
+    created: i64,
     etebase_uid: Option<String>,
     scope: Option<String>,
     content_hash: String,
@@ -232,9 +224,9 @@ pub fn rehome_assets_for_notes(
         }
     }
     for asset_id in asset_ids {
-        let mut asset = conn.query_row(
+        let asset = conn.query_row(
             "SELECT id, owning_note_id, mime_type, bytes, size, created,
-                    etebase_uid, share_scope_id, COALESCE(content_hash, '')
+                    etebase_uid, share_scope_id, content_hash
                FROM assets WHERE id = ?1",
             params![asset_id],
             |r| {
@@ -253,13 +245,6 @@ pub fn rehome_assets_for_notes(
         )?;
         if asset.scope.as_deref() == target_scope {
             continue;
-        }
-        if asset.content_hash.is_empty() {
-            asset.content_hash = crate::assets::content_hash(&asset.bytes);
-            conn.execute(
-                "UPDATE assets SET content_hash = ?1 WHERE id = ?2",
-                params![asset.content_hash, asset.id],
-            )?;
         }
         let mut refs: Vec<String> = {
             let mut stmt = conn.prepare("SELECT note_id FROM asset_refs WHERE asset_id = ?1")?;
@@ -284,7 +269,7 @@ pub fn rehome_assets_for_notes(
             .iter()
             .filter(|id| !moving.contains(id.as_str()))
             .collect();
-        let now = Utc::now().to_rfc3339();
+        let now = crate::time::now_ms();
 
         if stationary.is_empty() {
             // Keep existing ids stable, including identical destination blobs.

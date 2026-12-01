@@ -224,9 +224,6 @@ mod tests;
 use crate::error::AppError;
 
 #[cfg(test)]
-use chrono::Utc;
-
-#[cfg(test)]
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 #[cfg(test)]
 use rusqlite::params;

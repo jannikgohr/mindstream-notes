@@ -248,7 +248,7 @@ fn search_indexes_each_note_as_it_was_written() {
     // A note written after the import is indexed as usual.
     conn.execute(
         "INSERT INTO notes(id, title, body, position, created, modified)
-         VALUES ('later', 'Later', 'written after the import', 0, 't', 't')",
+         VALUES ('later', 'Later', 'written after the import', 0, 1, 1)",
         [],
     )
     .unwrap();
@@ -832,7 +832,7 @@ fn a_failed_write_rolls_back_the_whole_import() {
     // batch fails after the first was written.
     conn.execute(
         "INSERT INTO notes(id, title, body, position, created, modified)
-         VALUES (?1, 'Existing', '', 0, 't', 't')",
+         VALUES (?1, 'Existing', '', 0, 1, 1)",
         [format!("{:032x}", 700)],
     )
     .unwrap();

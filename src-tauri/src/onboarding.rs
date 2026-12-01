@@ -275,14 +275,16 @@ fn finish(
                 |row| row.get(0),
             )?;
             if !exists {
-                crate::db::migrations::insert_note(
+                mindstream_storage_core::notes::create_as(
                     conn,
-                    &note_id,
-                    &note.title,
-                    &note.body,
+                    note_id.clone(),
+                    mindstream_storage_core::notes::CreateNote {
+                        title: Some(note.title),
+                        body: Some(note.body),
+                        parent_collection_id: None,
+                        note_kind: None,
+                    },
                     None,
-                    0,
-                    &chrono::Utc::now().to_rfc3339(),
                 )?;
             }
             Ok(())
@@ -291,10 +293,9 @@ fn finish(
     } else if demo_notes.is_empty() {
         None
     } else {
-        let now = chrono::Utc::now().to_rfc3339();
         let ids = db.with_conn_mut(|conn| {
             let tx = conn.transaction()?;
-            let ids = crate::demo_notes::insert(&tx, &demo_notes, &now)?;
+            let ids = crate::demo_notes::insert(&tx, demo_notes)?;
             tx.commit()?;
             Ok(ids)
         })?;
@@ -419,8 +420,7 @@ mod tests {
         let db = crate::db::open_memory_for_tests();
         let demo = |slug: &str| -> crate::demo_notes::DemoNote {
             serde_json::from_value(serde_json::json!({
-                "slug": slug,
-                "lang": "en",
+                "id": format!("note_{}", Uuid::from_u128(slug.len() as u128)),
                 "title": "Welcome",
                 "body": "Hello\n",
                 "yrsState": crate::sync::yrs_doc::editor_state_for_tests("Hello"),
@@ -451,7 +451,7 @@ mod tests {
         )
         .unwrap();
         let note_id = finished.note_id.unwrap();
-        assert!(note_id.starts_with("demo_welcome_en_"));
+        assert_eq!(note_id, format!("note_{}", Uuid::from_u128(7)));
         assert_eq!(read(&root).unwrap().initial_note_id, Some(note_id));
         db.with_conn(|conn| {
             let count: u32 = conn.query_row("SELECT COUNT(*) FROM notes", [], |row| row.get(0))?;

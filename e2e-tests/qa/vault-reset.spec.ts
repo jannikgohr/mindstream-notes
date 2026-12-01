@@ -202,6 +202,8 @@ test('QA edits survive reload, then reset seeds only the selected test vault', a
   ).toBeVisible({ timeout: 20_000 });
   const after = (await rpc(page, 'qa', 'list_notes', {})) as NoteSummary[];
   expect(after.some((note) => note.id === qaOnly.id)).toBe(false);
+  // Seed notes are ordinary notes, so the reset makes a new one.
+  const reseeded = after.find((note) => note.title === 'Welcome')!;
   const copies = await page.evaluate(() =>
     Object.fromEntries(
       Object.keys(localStorage).map((key) => [key, localStorage.getItem(key)])
@@ -223,7 +225,7 @@ test('QA edits survive reload, then reset seeds only the selected test vault', a
     )
     .toEqual([]);
   expect(
-    ((await rpc(page, 'qa', 'load_note', { id: initial.id })) as Note).body
+    ((await rpc(page, 'qa', 'load_note', { id: reseeded.id })) as Note).body
   ).toBe(original.body);
   const local = Object.keys(copies);
   for (const names of scopes.slice(0, 2)) {
@@ -247,7 +249,7 @@ test('QA edits survive reload, then reset seeds only the selected test vault', a
       .getByRole('button', { name: 'Welcome', exact: true })
   ).toBeVisible();
   const final = (await rpc(page, 'qa', 'load_note', {
-    id: initial.id
+    id: reseeded.id
   })) as Note;
   expect(final.body).toBe(original.body);
   expect(final.body).not.toContain('Discard this pending QA edit');

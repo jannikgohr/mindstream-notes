@@ -9,7 +9,7 @@ fn stale_vault_pull_does_not_undo_a_local_folder_rehome() {
     db.with_conn(|c| {
         c.execute(
             "INSERT INTO collections(id, name, position, created, modified, etebase_uid, dirty)
-             VALUES ('rehome', 'Renamed Offline', 0, 't', 't', 'old-vault-uid', 1)",
+             VALUES ('rehome', 'Renamed Offline', 0, 1, 1, 'old-vault-uid', 1)",
             [],
         )?;
         crate::sharing::rehome_folder_subtree(c, "rehome", Some("new-scope"))
@@ -50,7 +50,7 @@ fn apply_folder_keeps_local_metadata_when_dirty() {
         c.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position,
                                      created, modified, etebase_uid, etebase_etag, dirty)
-             VALUES ('folder_r', NULL, 'Local Name', 0, 't', 't', 'uid_r', 'etag_old', 1)",
+             VALUES ('folder_r', NULL, 'Local Name', 0, 1, 1, 'uid_r', 'etag_old', 1)",
             [],
         )?;
         Ok(())
@@ -81,7 +81,7 @@ fn apply_folder_keeps_local_metadata_when_dirty() {
         Some("scope_1"),
         "the folder is still re-homed into the scope"
     );
-    let (created, modified): (String, String) = db
+    let (created, modified): (i64, i64) = db
         .with_conn(|c| {
             Ok(c.query_row(
                 "SELECT created, modified FROM collections WHERE id = 'folder_r'",
@@ -90,8 +90,8 @@ fn apply_folder_keeps_local_metadata_when_dirty() {
             )?)
         })
         .unwrap();
-    assert_eq!(created, "t", "dirty folder keeps local created date");
-    assert_eq!(modified, "t", "dirty folder keeps local modified date");
+    assert_eq!(created, 1, "dirty folder keeps local created date");
+    assert_eq!(modified, 1, "dirty folder keeps local modified date");
 }
 
 #[test]
@@ -101,7 +101,7 @@ fn apply_folder_takes_remote_metadata_when_clean() {
         c.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position,
                                      created, modified, etebase_uid, etebase_etag, dirty)
-             VALUES ('folder_c', NULL, 'Old', 0, 't', 't', 'uid_c', 'etag_old', 0)",
+             VALUES ('folder_c', NULL, 'Old', 0, 1, 1, 'uid_c', 'etag_old', 0)",
             [],
         )?;
         Ok(())
@@ -111,7 +111,7 @@ fn apply_folder_takes_remote_metadata_when_clean() {
     let remote = remote_folder("folder_c", None, "Renamed Remotely");
     apply_folder_payload(&db, remote, "uid_c", "etag_new", None, true).unwrap();
 
-    let (name, created, modified): (String, String, String) = db
+    let (name, created, modified): (String, i64, i64) = db
         .with_conn(|c| {
             Ok(c.query_row(
                 "SELECT name, created, modified FROM collections WHERE id = 'folder_c'",
@@ -124,8 +124,8 @@ fn apply_folder_takes_remote_metadata_when_clean() {
         name, "Renamed Remotely",
         "a clean folder takes remote metadata"
     );
-    assert_eq!(created, "2026-04-01T12:00:00Z");
-    assert_eq!(modified, "2026-04-02T12:00:00Z");
+    assert_eq!(created, wire_time(Some("2026-04-01T12:00:00Z")).unwrap());
+    assert_eq!(modified, wire_time(Some("2026-04-02T12:00:00Z")).unwrap());
 }
 
 #[test]
@@ -138,7 +138,7 @@ fn apply_remote_delete_removes_a_clean_row() {
                                created, modified, trashed_at, yrs_state,
                                etebase_uid, etebase_etag, dirty, payload_schema,
                                favourite, note_kind)
-             VALUES ('n_clean', NULL, 'T', '', 0, 't', 't', NULL, NULL,
+             VALUES ('n_clean', NULL, 'T', '', 0, 1, 1, NULL, NULL,
                      'uid_clean', 'etag', 0, 2, 0, 'markdown')",
             [],
         )?;
@@ -172,7 +172,7 @@ fn apply_remote_delete_detaches_a_dirty_row() {
                                created, modified, trashed_at, yrs_state,
                                etebase_uid, etebase_etag, dirty, payload_schema,
                                favourite, note_kind)
-             VALUES ('n_dirty', NULL, 'Local edit', '', 0, 't', 't', NULL, NULL,
+             VALUES ('n_dirty', NULL, 'Local edit', '', 0, 1, 1, NULL, NULL,
                      'uid_dirty', 'etag', 1, 2, 0, 'markdown')",
             [],
         )?;
@@ -209,7 +209,7 @@ fn a_folder_another_space_takes_over_brings_its_unpushed_notes_along() {
         c.execute(
             "INSERT INTO collections(id, name, position, created, modified, share_scope_id,
                                      etebase_uid, dirty)
-             VALUES ('shared', 'Shared', 0, 't', 't', 'scope_1', 'uid_root', 0)",
+             VALUES ('shared', 'Shared', 0, 1, 1, 'scope_1', 'uid_root', 0)",
             [],
         )?;
         // A subfolder another device moved out of the shared folder, let go
@@ -217,26 +217,26 @@ fn a_folder_another_space_takes_over_brings_its_unpushed_notes_along() {
         c.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position, created,
                                      modified, share_scope_id, released, dirty)
-             VALUES ('sub', 'shared', 'Sub', 0, 't', 't', 'scope_1', 1, 0)",
+             VALUES ('sub', 'shared', 'Sub', 0, 1, 1, 'scope_1', 1, 0)",
             [],
         )?;
         c.execute(
             "INSERT INTO notes(id, parent_collection_id, title, body, position, created,
                                modified, share_scope_id, dirty)
-             VALUES ('new', 'sub', 'New', 'made offline', 0, 't', 't', 'scope_1', 1)",
+             VALUES ('new', 'sub', 'New', 'made offline', 0, 1, 1, 'scope_1', 1)",
             [],
         )?;
         // And a folder made inside it offline, with a note of its own.
         c.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position, created,
                                      modified, share_scope_id, dirty)
-             VALUES ('inner', 'sub', 'Inner', 0, 't', 't', 'scope_1', 1)",
+             VALUES ('inner', 'sub', 'Inner', 0, 1, 1, 'scope_1', 1)",
             [],
         )?;
         c.execute(
             "INSERT INTO notes(id, parent_collection_id, title, body, position, created,
                                modified, share_scope_id, dirty)
-             VALUES ('deep', 'inner', 'Deep', 'made offline', 0, 't', 't', 'scope_1', 1)",
+             VALUES ('deep', 'inner', 'Deep', 'made offline', 0, 1, 1, 'scope_1', 1)",
             [],
         )?;
         Ok(())

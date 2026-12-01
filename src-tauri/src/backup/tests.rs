@@ -94,6 +94,39 @@ fn a_backup_from_a_browser_opens_here_and_merges_its_notes() {
     assert_eq!(body, "Kept safe");
 }
 
+/// The browser backup this fixture was before the schema baseline: a real
+/// file of an app version whose data this one cannot read.
+const PRE_BASELINE_BACKUP: &[u8] = include_bytes!("fixtures/pre-baseline-backup.zip");
+
+#[test]
+fn a_backup_from_before_the_baseline_is_refused_and_says_so() {
+    let vault = tempfile::tempdir().unwrap();
+    let source = vault.path().join("old-backup.zip");
+    fs::write(&source, PRE_BASELINE_BACKUP).unwrap();
+    let db = open_memory_for_tests();
+    seed_notes_and_folders(&db);
+
+    let err = db
+        .with_conn(|live| stage_import_at(vault.path(), &source, live, None))
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            AppError::Refused {
+                reason: mindstream_storage_core::backup::REASON_BACKUP_OBSOLETE,
+                ..
+            }
+        ),
+        "{err}"
+    );
+    assert!(err.to_string().contains("older version"), "{err}");
+    // Nothing of it reached the vault, and nothing is left staged.
+    let counts = db.with_conn(|c| Ok(read_counts(c)?)).unwrap();
+    assert_eq!((counts.notes, counts.folders), (2, 1));
+    let staged = vault.path().join("imports/.staging");
+    assert!(!staged.exists() || fs::read_dir(staged).unwrap().next().is_none());
+}
+
 #[test]
 fn read_counts_excludes_the_trash_folder() {
     let db = open_memory_for_tests();
@@ -617,7 +650,7 @@ fn backup_copy_leaves_the_room_keys_out_of_the_table_and_the_file() {
     let sealed: Vec<u8>;
     {
         let live = open_fresh_disk_db(&tmp, "live.db");
-        let now = chrono::Utc::now().to_rfc3339();
+        let now = mindstream_storage_core::time::now_ms();
         live.execute(
             "INSERT INTO notes(id, parent_collection_id, title, body, position,
                                 created, modified, dirty, note_kind)
@@ -699,7 +732,7 @@ fn sanitize_clears_sync_metadata_and_tombstones() {
     let db_path = tmp.join("data.db");
     {
         let conn = open_fresh_disk_db(&tmp, "data.db");
-        let now = chrono::Utc::now().to_rfc3339();
+        let now = mindstream_storage_core::time::now_ms();
         conn.execute(
             "INSERT INTO notes(id, parent_collection_id, title, body, position,
                                 created, modified, dirty, note_kind,
@@ -782,7 +815,7 @@ fn sanitize_clears_sync_metadata_and_tombstones() {
 }
 
 fn seed_backup_db(conn: &Connection, label: &str) {
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = mindstream_storage_core::time::now_ms();
     conn.execute(
         "INSERT INTO collections(id, parent_collection_id, name, position,
                                   created, modified, dirty,
@@ -811,8 +844,8 @@ fn seed_backup_db(conn: &Connection, label: &str) {
     .unwrap();
     conn.execute(
         "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size,
-                             created, modified, dirty, etebase_uid)
-         VALUES (?1, ?2, 'image/png', X'8950', 2, ?3, ?3, 0, 'eu-a')",
+                             created, modified, dirty, etebase_uid, content_hash)
+         VALUES (?1, ?2, 'image/png', X'8950', 2, ?3, ?3, 0, 'eu-a', 'hash_' || ?1)",
         params![format!("asset_{label}"), format!("note_{label}"), now],
     )
     .unwrap();
@@ -931,7 +964,7 @@ fn merge_reroutes_orphan_note_parents_to_root() {
         // *after* it so the deliberately dangling reference can be
         // inserted for this test.
         conn.pragma_update(None, "foreign_keys", "OFF").unwrap();
-        let now = chrono::Utc::now().to_rfc3339();
+        let now = mindstream_storage_core::time::now_ms();
         conn.execute(
             "INSERT INTO notes(id, parent_collection_id, title, body, position,
                                 created, modified, dirty, note_kind)
@@ -968,11 +1001,11 @@ fn merge_preserves_assets_with_a_deleted_creator_and_skips_unreferenced_blobs() 
     backup
         .execute_batch(
             "INSERT INTO notes(id, title, body, created, modified)
-         VALUES ('survivor', 'Survivor', '![pic](asset:mindstream/asset_BACKUP)', 'old', 'old');
+         VALUES ('survivor', 'Survivor', '![pic](asset:mindstream/asset_BACKUP)', 1, 1);
          INSERT INTO asset_refs(asset_id, note_id) VALUES ('asset_BACKUP', 'survivor');
          DELETE FROM notes WHERE id = 'note_BACKUP';
-         INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified)
-         VALUES ('orphan', NULL, 'image/png', X'01', 1, 'old', 'old');",
+         INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified, content_hash)
+         VALUES ('orphan', NULL, 'image/png', X'01', 1, 1, 1, 'hash_' || 'orphan');",
         )
         .unwrap();
     live_db
@@ -1008,7 +1041,7 @@ fn merge_restores_every_referrer_of_a_deduplicated_asset() {
     backup
         .execute_batch(
             "INSERT INTO notes(id, title, body, created, modified)
-         VALUES ('survivor', 'Survivor', '![pic](asset:mindstream/asset_BACKUP)', 'old', 'old');
+         VALUES ('survivor', 'Survivor', '![pic](asset:mindstream/asset_BACKUP)', 1, 1);
          INSERT INTO asset_refs(asset_id, note_id) VALUES ('asset_BACKUP', 'survivor');",
         )
         .unwrap();
@@ -1041,11 +1074,11 @@ fn merge_skips_assets_whose_owner_isnt_present() {
         // Toggle FKs off *after* migrations so the dangling
         // owning_note_id can be inserted.
         conn.pragma_update(None, "foreign_keys", "OFF").unwrap();
-        let now = chrono::Utc::now().to_rfc3339();
+        let now = mindstream_storage_core::time::now_ms();
         conn.execute(
             "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size,
-                                 created, modified, dirty)
-             VALUES ('asset_orphan_blob', 'note_missing', 'image/png', X'8950', 2, ?1, ?1, 0)",
+                                 created, modified, dirty, content_hash)
+             VALUES ('asset_orphan_blob', 'note_missing', 'image/png', X'8950', 2, ?1, ?1, 0, 'hash_' || 'asset_orphan_blob')",
             params![now],
         )
         .unwrap();
@@ -1065,7 +1098,7 @@ fn merge_does_not_overwrite_existing_local_notes() {
     let live_db = open_memory_for_tests();
     live_db
         .with_conn(|c| {
-            let now = chrono::Utc::now().to_rfc3339();
+            let now = mindstream_storage_core::time::now_ms();
             c.execute(
                 "INSERT INTO notes(id, parent_collection_id, title, body, position,
                                     created, modified, dirty, note_kind)
@@ -1079,7 +1112,7 @@ fn merge_does_not_overwrite_existing_local_notes() {
         let mut conn = Connection::open_in_memory().unwrap();
         conn.pragma_update(None, "foreign_keys", "ON").unwrap();
         migrations::run(&mut conn).unwrap();
-        let now = chrono::Utc::now().to_rfc3339();
+        let now = mindstream_storage_core::time::now_ms();
         conn.execute(
             "INSERT INTO notes(id, parent_collection_id, title, body, position,
                                 created, modified, dirty, note_kind)

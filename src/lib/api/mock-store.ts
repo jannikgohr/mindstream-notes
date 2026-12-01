@@ -25,7 +25,6 @@ import type { SaveSignatureInput, SignatureRecord } from './signatures';
 import type { Version, VersionAction, VersionSummary } from './history';
 import { mockSearchNotes } from './search-matcher';
 import type { DemoNote } from './onboarding';
-import { demoNoteId } from '$lib/onboarding/demo-note-id';
 import { serializeYjsSnapshot } from '$lib/history/snapshot';
 import {
   countWords,
@@ -308,18 +307,15 @@ export const mockApi = {
 
   // ---- Notes ----
   async insertDemoNote(input: DemoNote): Promise<Note> {
-    const id = await demoNoteId(input);
-    const existing = notes.get(id);
-    if (existing) return { ...existing };
     const created = await this.createNote(input);
     notes.delete(created.id);
     const note = {
       ...created,
-      id,
+      id: input.id,
       yrs_state: input.yrsState,
       payload_schema: 2
     };
-    notes.set(id, note);
+    notes.set(note.id, note);
     return { ...note };
   },
   async listNotes(includeTrashed: boolean): Promise<NoteSummary[]> {

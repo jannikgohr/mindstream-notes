@@ -139,6 +139,18 @@ adapters around it. Natively, one SQLite `Connection` sits behind a `Mutex` on
 the app state ([`db/mod.rs`](../../src-tauri/src/db/mod.rs)), held only for a
 single query.
 
+The schema is one baseline at `user_version` 1, marked with a fixed
+`application_id`. Later changes append to the migration list. Opening a vault
+moves a `mindstream.db` without that id to `mindstream-obsolete-<time>-<uuid>.db`
+next to it and starts a fresh database, since nothing can upgrade a file from
+before the baseline. The old file keeps its notes for the app version that
+wrote it to export. A database with a higher `user_version` than the app knows
+is refused with a message to update the app, and stays where it is.
+
+Every time column holds integer milliseconds since the Unix epoch. Commands
+hand times to the frontend as RFC 3339 strings, converted in the row mappers
+(`storage-core/src/time.rs`).
+
 - **Assets.** An asset is kept while any note references it (the `asset_refs`
   table, not the note that created it) and is stored by content hash, so
   identical bytes within one share scope are stored once.

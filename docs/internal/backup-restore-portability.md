@@ -66,10 +66,18 @@ than silently restoring only its database.
 
 ## Validation and recovery
 
-Import rejects future formats/schemas, missing or duplicated entries, checksum
-failures, unsafe or platform-dependent paths, file/directory collisions,
+Import rejects a database from before the schema baseline, future
+formats/schemas, missing or duplicated entries, checksum failures, unsafe or platform-dependent paths, file/directory collisions,
 symlinks, special files and invalid settings/themes/packages before committing
 a restore. Settings JSON, entry counts and expanded archive sizes are bounded.
+A database is of the current lineage when it carries the `application_id` in
+`storage-core/src/migrations.rs`. One without it was written before the
+baseline. `prepare_staged` refuses it with the reason `backup_obsolete` and
+never migrates it, because no upgrade path from those schemas exists. The
+lineage check runs before the version check: an old database has a higher
+`user_version` than a current one and would otherwise be reported as coming
+from a newer app.
+
 Each import has a UUID staging directory. Cleanup validates the token and never
 sweeps another active import.
 

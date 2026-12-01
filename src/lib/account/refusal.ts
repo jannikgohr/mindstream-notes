@@ -52,10 +52,7 @@ const SENTENCES: Record<string, string> = {
   member_limit: 'account.refusal.memberLimit',
   storage_full: 'account.refusal.storageFull',
   item_too_large: 'account.refusal.itemTooLarge',
-  plan_lapsed: 'account.refusal.planLapsed',
-  // Not the server: this app keeps demo notes out of shared folders, see
-  // src-tauri/src/demo_notes.rs.
-  demo_note_not_shareable: 'account.refusal.demoNoteNotShareable'
+  plan_lapsed: 'account.refusal.planLapsed'
 };
 
 const WRONG_SIGN_IN = 'account.refusal.wrongSignIn';

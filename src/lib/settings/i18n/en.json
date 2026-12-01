@@ -1431,7 +1431,6 @@
     "account.refusal.storageFull": "There is no room left on the server for this.",
     "account.refusal.itemTooLarge": "This is larger than the plan allows.",
     "account.refusal.planLapsed": "The plan this runs on has ended, so nothing new can be stored.",
-    "account.refusal.demoNoteNotShareable": "Notes added by setup can't be in a shared folder. Copy the text into a new note to share it.",
     "onboarding.language": "Language",
     "onboarding.progress": "Setup progress",
     "onboarding.step.account": "Account",

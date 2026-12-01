@@ -166,7 +166,7 @@ fn delete_cascades_to_child_collections() {
             c.execute(
                 "INSERT INTO notes(id, parent_collection_id, title, body, position, created,
                                    modified, etebase_uid, dirty)
-                 VALUES (?1, ?2, ?1, '', 0, 't', 't', 'uid_' || ?1, 0)",
+                 VALUES (?1, ?2, ?1, '', 0, 1, 1, 'uid_' || ?1, 0)",
                 rusqlite::params![id, folder],
             )?;
         }

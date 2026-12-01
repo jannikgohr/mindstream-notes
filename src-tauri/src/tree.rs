@@ -69,8 +69,8 @@ mod tests {
     fn snapshot_includes_nested_and_trashed_notes_without_bodies() {
         let db = crate::db::open_memory_for_tests();
         db.with_conn(|conn| {
-            conn.execute("INSERT INTO collections (id, name, position, created, modified) VALUES ('folder', 'Folder', 0, 'now', 'now')", [])?;
-            conn.execute("INSERT INTO notes (id, title, body, parent_collection_id, position, created, modified) VALUES ('nested', 'Nested', 'private body', 'folder', 0, 'now', 'now'), ('deleted', 'Deleted', '', 'trash', 0, 'now', 'now')", [])?;
+            conn.execute("INSERT INTO collections (id, name, position, created, modified) VALUES ('folder', 'Folder', 0, 1, 1)", [])?;
+            conn.execute("INSERT INTO notes (id, title, body, parent_collection_id, position, created, modified) VALUES ('nested', 'Nested', 'private body', 'folder', 0, 1, 1), ('deleted', 'Deleted', '', 'trash', 0, 1, 1)", [])?;
             Ok(())
         }).unwrap();
         let result = snapshot(&db).unwrap();
@@ -96,7 +96,7 @@ mod tests {
     fn fingerprint_moves_only_when_the_tree_does() {
         let db = crate::db::open_memory_for_tests();
         db.with_conn(|conn| {
-            conn.execute("INSERT INTO notes (id, title, body, position, created, modified) VALUES ('note', 'Note', 'body', 0, 'now', 'now')", [])?;
+            conn.execute("INSERT INTO notes (id, title, body, position, created, modified) VALUES ('note', 'Note', 'body', 0, 1, 1)", [])?;
             Ok(())
         }).unwrap();
         let before = fingerprint(&db);
@@ -131,7 +131,7 @@ mod tests {
 
         // Pulled by a sync that failed afterwards.
         db.with_conn(|conn| {
-            conn.execute("INSERT INTO notes (id, title, body, position, created, modified) VALUES ('note', 'Note', '', 0, 'now', 'now')", [])?;
+            conn.execute("INSERT INTO notes (id, title, body, position, created, modified) VALUES ('note', 'Note', '', 0, 1, 1)", [])?;
             Ok(())
         })
         .unwrap();

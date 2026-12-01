@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
@@ -181,7 +182,10 @@ fn settle_visible_positions(app: &AppHandle, vault: &Vault) -> AppResult<()> {
         .iter()
         .filter(|window| window.visible && !window.minimized && !window.maximized)
     {
-        let window = app.get_webview_window(&saved.label).ok_or_else(invalid)?;
+        // `restore` leaves out a window whose note is gone.
+        let Some(window) = app.get_webview_window(&saved.label) else {
+            continue;
+        };
         loop {
             let size = window.inner_size()?;
             if (window.is_visible()? && size.width == saved.width && size.height == saved.height)
@@ -207,14 +211,21 @@ fn restore(app: &AppHandle, vault: &Vault) -> AppResult<()> {
                     window
                 } else {
                     let note_id = saved.note_id.as_deref().ok_or_else(invalid)?;
-                    let title: String = handle
+                    // The note can be gone after the restart, as when the
+                    // update set aside a database from before the schema
+                    // baseline. Its window is not reopened.
+                    let title: Option<String> = handle
                         .state::<crate::db::Db>()
                         .0
                         .lock()
                         .map_err(|_| invalid())?
                         .query_row("SELECT title FROM notes WHERE id=?1", [note_id], |row| {
                             row.get(0)
-                        })?;
+                        })
+                        .optional()?;
+                    let Some(title) = title else {
+                        continue;
+                    };
                     let config = handle
                         .config()
                         .app

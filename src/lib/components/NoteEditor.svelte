@@ -718,11 +718,12 @@
         if (!hydratedFragment) {
           // Empty doc → seed the fragment from the markdown body. Use a
           // DETERMINISTIC origin (fixed client id) instead of cs.applyTemplate,
-          // whose throwaway doc gets a random client id: seeded/demo notes are
-          // created independently on every device, so a random origin makes a
-          // merge stack both copies and duplicate the body. A shared origin
-          // collapses to one; live edits still diverge on the live doc's own
-          // client id. See $lib/editor/seed-template.
+          // whose throwaway doc gets a random client id: a note that syncs as
+          // Markdown without a fragment (an import, say) is seeded on every
+          // device that opens it, so a random origin makes a merge stack the
+          // copies and duplicate the body. A shared origin collapses to one;
+          // live edits still diverge on the live doc's own client id. See
+          // $lib/editor/seed-template.
           seedDeterministicTemplate(ctx, yDoc!, note.body);
         }
         cs.connect();

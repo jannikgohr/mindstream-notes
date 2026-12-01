@@ -10,7 +10,7 @@ fn note(conn: &Connection, id: &str, scope: Option<&str>, uid: Option<&str>, dir
     conn.execute(
         "INSERT INTO notes(id, title, body, position, created, modified,
                            share_scope_id, etebase_uid, etebase_etag, dirty)
-         VALUES (?1, ?1, '', 0, 't', 't', ?2, ?3, 'etag', ?4)",
+         VALUES (?1, ?1, '', 0, 1, 1, ?2, ?3, 'etag', ?4)",
         params![id, scope, uid, dirty],
     )
     .unwrap();
@@ -114,8 +114,8 @@ fn deletion_lets_go_of_an_edited_row_and_removes_a_clean_one() {
         for (id, owner) in [("img_edited", "edited"), ("img_clean", "clean")] {
             c.execute(
                 "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified,
-                                    etebase_uid, dirty)
-                 VALUES (?1, ?2, 'image/png', x'00', 1, 't', 't', 'uid_' || ?1, 0)",
+                                    etebase_uid, dirty, content_hash)
+                 VALUES (?1, ?2, 'image/png', x'00', 1, 1, 1, 'uid_' || ?1, 0, 'hash_' || ?1)",
                 params![id, owner],
             )?;
         }
@@ -181,7 +181,7 @@ fn moving_a_released_row_locally_takes_the_mark_off() {
     db.with_conn(|c| {
         c.execute(
             "INSERT INTO collections(id, name, position, created, modified, dirty)
-             VALUES ('folder', 'F', 0, 't', 't', 0)",
+             VALUES ('folder', 'F', 0, 1, 1, 0)",
             [],
         )?;
         note(c, "moving", None, Some("uid_v"), 1);
@@ -262,7 +262,7 @@ fn shared_folder(conn: &Connection, scope: &str, mine: bool) {
     conn.execute(
         "INSERT INTO collections(id, name, position, created, modified, share_scope_id,
                                  share_id, shared_by_me, dirty)
-         VALUES (?1, ?1, 0, 't', 't', ?1, ?1, ?2, 0)",
+         VALUES (?1, ?1, 0, 1, 1, ?1, ?1, ?2, 0)",
         params![scope, mine],
     )
     .unwrap();
@@ -299,8 +299,8 @@ fn item_takes_a_note_from_another_space_only_where_the_account_moved_it() {
         )?;
         c.execute(
             "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified,
-                                etebase_uid, share_scope_id, dirty)
-             VALUES ('img', 'moved', 'image/png', x'00', 1, 't', 't', 'uid_img', 'share_a', 0)",
+                                etebase_uid, share_scope_id, dirty, content_hash)
+             VALUES ('img', 'moved', 'image/png', x'00', 1, 1, 1, 'uid_img', 'share_a', 0, 'hash_' || 'img')",
             [],
         )?;
         c.execute(
@@ -387,16 +387,16 @@ fn item_takes_a_note_from_another_space_only_where_the_account_moved_it() {
         // item in the folder the note left, and nothing to move it.
         c.execute(
             "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified,
-                                etebase_uid, share_scope_id, dirty)
-             VALUES ('late', 'moved', 'image/png', x'00', 1, 't', 't', 'uid_late', 'share_a', 0)",
+                                etebase_uid, share_scope_id, dirty, content_hash)
+             VALUES ('late', 'moved', 'image/png', x'00', 1, 1, 1, 'uid_late', 'share_a', 0, 'hash_' || 'late')",
             [],
         )?;
         // The same with nobody for owner: the note's row was deleted and
         // made again, and only shows it.
         c.execute(
             "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified,
-                                etebase_uid, share_scope_id, dirty)
-             VALUES ('shown', NULL, 'image/png', x'01', 1, 't', 't', 'uid_shown', 'share_a', 0)",
+                                etebase_uid, share_scope_id, dirty, content_hash)
+             VALUES ('shown', NULL, 'image/png', x'01', 1, 1, 1, 'uid_shown', 'share_a', 0, 'hash_' || 'shown')",
             [],
         )?;
         c.execute(
@@ -447,7 +447,7 @@ fn folder_the_account_moved_elsewhere_takes_what_is_in_it_along() {
             c.execute(
                 "INSERT INTO collections(id, parent_collection_id, name, position, created,
                                          modified, etebase_uid, share_scope_id, dirty)
-                 VALUES (?1, ?2, ?1, 0, 't', 't', ?3, 'share_a', 0)",
+                 VALUES (?1, ?2, ?1, 0, 1, 1, ?3, 'share_a', 0)",
                 params![id, parent, uid],
             )?;
         }
@@ -585,7 +585,7 @@ fn note_only_this_device_has_goes_with_the_followed_folder_at_once() {
         c.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position, created,
                                      modified, etebase_uid, share_scope_id, dirty)
-             VALUES ('moved', 'share_a', 'moved', 0, 't', 't', 'uid_f', 'share_a', 0)",
+             VALUES ('moved', 'share_a', 'moved', 0, 1, 1, 'uid_f', 'share_a', 0)",
             [],
         )?;
         note(c, "late", Some("share_a"), Some("uid_late"), 0);
@@ -653,7 +653,7 @@ fn move_of_a_note_wins_over_a_folder_carrying_it_unless_the_folder_knew() {
         c.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position, created,
                                      modified, etebase_uid, share_scope_id, dirty)
-             VALUES ('folder', 'share_b', 'folder', 0, 't', 't', 'uid_f', 'share_a', 0)",
+             VALUES ('folder', 'share_b', 'folder', 0, 1, 1, 'uid_f', 'share_a', 0)",
             [],
         )?;
         note(c, "moved", Some("share_a"), Some("uid_moved"), 0);
@@ -675,7 +675,7 @@ fn move_of_a_note_wins_over_a_folder_carrying_it_unless_the_folder_knew() {
     let item = remote_note("moved", Some("trash"), Some("2026-05-03T12:00:00Z"));
     let pulled = claim_note(&db, &item, "uid_v", "etag", None, true).unwrap();
     assert!(matches!(pulled, Pulled::Done(Some(_))));
-    let trashed: (Option<String>, Option<String>) = db
+    let trashed: (Option<String>, Option<i64>) = db
         .with_conn(|c| {
             Ok(c.query_row(
                 "SELECT parent_collection_id, trashed_at FROM notes WHERE id = 'moved'",
@@ -686,7 +686,10 @@ fn move_of_a_note_wins_over_a_folder_carrying_it_unless_the_folder_knew() {
         .unwrap();
     assert_eq!(
         trashed,
-        (Some("trash".into()), Some("2026-05-03T12:00:00Z".into()))
+        (
+            Some("trash".into()),
+            wire_time(Some("2026-05-03T12:00:00Z"))
+        )
     );
 
     db.with_conn(|c| {
@@ -725,7 +728,7 @@ fn note_filed_elsewhere_in_the_vault_does_not_leave_with_its_old_folder() {
         for id in ["old", "new"] {
             c.execute(
                 "INSERT INTO collections(id, name, position, created, modified, etebase_uid, dirty)
-                 VALUES (?1, ?1, 0, 't', 't', 'uid_' || ?1, 0)",
+                 VALUES (?1, ?1, 0, 1, 1, 'uid_' || ?1, 0)",
                 params![id],
             )?;
         }
@@ -740,7 +743,7 @@ fn note_filed_elsewhere_in_the_vault_does_not_leave_with_its_old_folder() {
                 c,
                 "filed",
                 Some(folder),
-                "now",
+                1,
             )?)
         })
         .unwrap();
@@ -799,7 +802,7 @@ fn carry_that_lost_gives_the_note_back_to_the_item_it_was_about_to_delete() {
         shared_folder(c, "share_a", true);
         c.execute(
             "INSERT INTO collections(id, name, position, created, modified, etebase_uid, dirty)
-             VALUES ('old', 'old', 0, 't', 't', 'uid_old', 0)",
+             VALUES ('old', 'old', 0, 1, 1, 'uid_old', 0)",
             [],
         )?;
         note(c, "filed", None, Some("uid_filed"), 0);
@@ -882,7 +885,7 @@ fn folder_moved_after_one_inside_it_was_takes_that_ones_contents_along() {
             c.execute(
                 "INSERT INTO collections(id, parent_collection_id, name, position, created,
                                          modified, etebase_uid, share_scope_id, dirty)
-                 VALUES (?1, ?2, ?1, 0, 't', 't', 'uid_' || ?1, 'share_a', 0)",
+                 VALUES (?1, ?2, ?1, 0, 1, 1, 'uid_' || ?1, 'share_a', 0)",
                 params![id, parent],
             )?;
         }
@@ -927,7 +930,7 @@ fn note_in_a_folder_of_another_space_follows_the_folder() {
         c.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position, created,
                                      modified, etebase_uid, share_scope_id, dirty)
-             VALUES ('folder', 'share_a', 'folder', 0, 't', 't', 'uid_f', 'share_a', 0)",
+             VALUES ('folder', 'share_a', 'folder', 0, 1, 1, 'uid_f', 'share_a', 0)",
             [],
         )?;
         note(c, "filed", None, Some("uid_filed"), 0);
@@ -1026,7 +1029,7 @@ fn move_of_a_folder_is_written_down_for_every_row_it_takes_along() {
     db.with_conn(|c| {
         c.execute(
             "INSERT INTO collections(id, name, position, created, modified, share_scope_id, dirty)
-             VALUES ('folder', 'folder', 0, 't', 't', 'share_a', 0)",
+             VALUES ('folder', 'folder', 0, 1, 1, 'share_a', 0)",
             [],
         )?;
         note(c, "rider", Some("share_a"), Some("uid_r"), 0);
@@ -1073,8 +1076,8 @@ fn note_deleted_from_a_shared_folder_under_unpushed_changes_comes_back_as_a_new_
         )?;
         c.execute(
             "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified,
-                                etebase_uid, share_scope_id, dirty)
-             VALUES ('img', 'edited', 'image/png', x'00', 1, 't', 't', 'uid_img', 'share_a', 0)",
+                                etebase_uid, share_scope_id, dirty, content_hash)
+             VALUES ('img', 'edited', 'image/png', x'00', 1, 1, 1, 'uid_img', 'share_a', 0, 'hash_' || 'img')",
             [],
         )?;
         c.execute(
@@ -1219,7 +1222,7 @@ fn a_deleted_folder_does_not_take_notes_with_unpushed_changes_with_it() {
             c.execute(
                 "INSERT INTO collections(id, parent_collection_id, name, position, created,
                                          modified, etebase_uid, share_scope_id, dirty)
-                 VALUES (?1, ?2, ?1, 0, 't', 't', ?4, ?3, 0)",
+                 VALUES (?1, ?2, ?1, 0, 1, 1, ?4, ?3, 0)",
                 params![id, parent, scope, uid],
             )?;
         }
@@ -1286,7 +1289,7 @@ fn a_deleted_folder_does_not_take_notes_with_unpushed_changes_with_it() {
         c.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position, created,
                                      modified, share_scope_id, dirty)
-             VALUES ('sub', 'gone', 'sub', 0, 't', 't', 'Team', 1)",
+             VALUES ('sub', 'gone', 'sub', 0, 1, 1, 'Team', 1)",
             [],
         )?;
         note(c, "deep", Some("Team"), None, 1);
@@ -1360,13 +1363,13 @@ fn row_deleted_for_good_stays_deleted_when_a_folder_carried_it_off() {
             c.execute(
                 "INSERT INTO collections(id, parent_collection_id, name, position, created,
                                          modified, etebase_uid, dirty)
-                 VALUES (?1, ?2, ?1, 0, 't', 't', 'uid_' || ?1, 0)",
+                 VALUES (?1, ?2, ?1, 0, 1, 1, 'uid_' || ?1, 0)",
                 params![id, parent],
             )?;
         }
         for (id, modified) in [
-            ("gone", "2020-01-01T00:00:00+00:00"),
-            ("edited", "2999-01-01T00:00:00+00:00"),
+            ("gone", 1_577_836_800_000_i64),
+            ("edited", 32_472_144_000_000),
         ] {
             note(c, id, None, Some(&format!("uid_{id}")), 0);
             c.execute(
@@ -1384,7 +1387,7 @@ fn row_deleted_for_good_stays_deleted_when_a_folder_carried_it_off() {
         // device that deleted it made a second item, so it had seen neither.
         note(c, "twice", Some("share_a"), Some("uid_twice"), 0);
         c.execute(
-            "UPDATE notes SET modified = '2020-01-01T00:00:00+00:00' WHERE id = 'twice'",
+            "UPDATE notes SET modified = 1577836800000 WHERE id = 'twice'",
             [],
         )?;
         let carry = Placement {

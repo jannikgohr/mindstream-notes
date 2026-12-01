@@ -16,6 +16,6 @@ Synchronisierte Notizinhalte werden auf deinen Geräten Ende-zu-Ende verschlüss
 
 ## Gemeinsam schreiben
 
-Teile einen Ordner mit einem anderen Konto auf demselben Server und erteile Schreibzugriff. Wenn ihr dieselbe Notiz bei bestehender Verbindung öffnet, könnt ihr gemeinsam schreiben und Änderungen sofort sehen. Erstelle zum Ausprobieren eine neue Notiz, denn diese Willkommensnotizen können nicht geteilt werden.
+Teile einen Ordner mit einem anderen Konto auf demselben Server und erteile Schreibzugriff. Wenn ihr dieselbe Notiz bei bestehender Verbindung öffnet, könnt ihr gemeinsam schreiben und Änderungen sofort sehen.
 
 Die Synchronisation überträgt auch Löschungen zwischen Geräten. Erstelle ein separates Backup von allem, was du später wiederherstellen möchtest.

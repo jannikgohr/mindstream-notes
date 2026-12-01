@@ -1,32 +1,17 @@
-//! Demo notes: the example notes setup can add to a vault.
+//! Example notes: the ones setup can add to a vault, and the ones a dev
+//! build or a browser vault starts with. All are ordinary notes.
 //!
-//! Their text lives under `src/lib/onboarding/demo-notes/<slug>/<lang>.md`.
-//! At setup the editor turns each file into the document the note starts from (see
-//! src/lib/onboarding/demo-notes.ts), and this module names the note after
-//! that document: `demo_<slug>_<lang>_<hash>`, the hash covering the title and
-//! the encoded Yjs state.
-//!
-//! Two devices that hold the same id therefore started from identical bytes,
-//! and sync merges their edits like any other note's. Text that renders
-//! differently (edited demo text, another editor version) gets another id and
-//! becomes a separate note, so a duplicate is the worst case, never lost
-//! content. A note that exists is never touched again, by setup or by an app
-//! update.
-//!
-//! The one rule this needs elsewhere: a demo note never enters a shared
-//! folder. Sync matches notes by id, so someone else holding the same demo
-//! note could not take in the shared one.
+//! Setup's notes come from `src/lib/onboarding/demo-notes/<slug>/<lang>.md`.
+//! The editor turns each file into the document the note starts from (see
+//! src/lib/onboarding/demo-notes.ts) and names it, because the notes link to
+//! each other by id.
 
-use rusqlite::{params, Connection};
+use rusqlite::Connection;
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 
+use crate::collections::{self, CreateCollection};
 use crate::error::{AppError, AppResult};
-
-pub const ID_PREFIX: &str = "demo_";
-
-/// The UI translates this word, see src/lib/account/refusal.ts.
-pub const REASON_NOT_SHAREABLE: &str = "demo_note_not_shareable";
+use crate::notes::{self, CreateNote};
 
 pub const MAX_NOTES: usize = 32;
 pub const MAX_TITLE: usize = 512;
@@ -37,10 +22,8 @@ pub const MAX_STATE: usize = 1024 * 1024;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DemoNote {
-    /// The note's directory under `src/lib/onboarding/demo-notes/`.
-    pub slug: String,
-    /// The language of the file the note came from.
-    pub lang: String,
+    /// `note_<uuid>`, as [`notes::create`] makes them.
+    pub id: String,
     pub title: String,
     /// The markdown the editor serialised from `yrs_state`.
     pub body: String,
@@ -49,28 +32,12 @@ pub struct DemoNote {
 }
 
 impl DemoNote {
-    pub fn id(&self) -> String {
-        let mut hash = Sha256::new();
-        hash.update((self.title.len() as u64).to_le_bytes());
-        hash.update(self.title.as_bytes());
-        hash.update(&self.yrs_state);
-        let hex: String = hash.finalize()[..8]
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
-        format!("{ID_PREFIX}{}_{}_{hex}", self.slug, self.lang)
-    }
-
     pub fn validate(&self) -> AppResult<()> {
-        let slug_ok = (1..=64).contains(&self.slug.len())
-            && self
-                .slug
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-        let lang_ok =
-            (2..=3).contains(&self.lang.len()) && self.lang.bytes().all(|b| b.is_ascii_lowercase());
-        if !slug_ok
-            || !lang_ok
+        let id_ok = self
+            .id
+            .strip_prefix("note_")
+            .is_some_and(|uuid| uuid.len() == 36 && uuid::Uuid::parse_str(uuid).is_ok());
+        if !id_ok
             || self.title.is_empty()
             || self.title.len() > MAX_TITLE
             || self.body.len() > MAX_BODY
@@ -78,87 +45,165 @@ impl DemoNote {
             || !crate::yrs_doc::has_editor_content(&self.yrs_state)
         {
             return Err(AppError::InvalidArg(format!(
-                "invalid demo note {}/{}",
-                self.slug, self.lang
+                "invalid demo note {}",
+                self.title
             )));
         }
         Ok(())
     }
 }
 
-pub fn is_demo_note(id: &str) -> bool {
-    id.starts_with(ID_PREFIX)
-}
-
-/// Add each note unless one with its id exists, and return the ids in order.
-/// A note that exists is left exactly as it is, edits and all.
-pub fn insert(conn: &Connection, notes: &[DemoNote], now: &str) -> AppResult<Vec<String>> {
-    if notes.len() > MAX_NOTES {
+/// Add the notes and return their ids in order. One that is there already
+/// was added by this same request before, when setup was retried, and is
+/// left as it is.
+pub fn insert(conn: &Connection, demo: Vec<DemoNote>) -> AppResult<Vec<String>> {
+    if demo.len() > MAX_NOTES {
         return Err(AppError::InvalidArg("too many demo notes".into()));
     }
-    for note in notes {
+    for note in &demo {
         note.validate()?;
     }
-    let mut ids = Vec::with_capacity(notes.len());
-    for (position, note) in notes.iter().enumerate() {
-        let id = note.id();
-        // dirty = 0: an unedited demo note stays on this device. Pushed, its
-        // demo title would win over a rename another device made to the same
-        // note, because a dirty row keeps its own metadata through a pull.
-        // The first change marks it dirty like any note's.
-        conn.execute(
-            "INSERT INTO notes(id, title, body, position, created, modified, yrs_state,
-                               payload_schema, dirty)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, 2, 0)
-             ON CONFLICT(id) DO NOTHING",
-            params![
-                id,
-                note.title,
-                note.body,
-                position as i64,
-                now,
-                note.yrs_state
-            ],
+    for note in &demo {
+        let exists: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM notes WHERE id = ?1)",
+            [&note.id],
+            |row| row.get(0),
         )?;
-        ids.push(id);
+        if !exists {
+            notes::create_as(
+                conn,
+                note.id.clone(),
+                markdown(&note.title, note.body.clone(), None),
+                Some(note.yrs_state.clone()),
+            )?;
+        }
     }
-    Ok(ids)
+    Ok(demo.into_iter().map(|note| note.id).collect())
 }
 
-/// Refuse to move a demo note into a shared folder.
-pub fn ensure_note_shareable(note_id: &str) -> AppResult<()> {
-    if is_demo_note(note_id) {
-        return Err(not_shareable());
+fn markdown(title: &str, body: String, parent: Option<&str>) -> CreateNote {
+    CreateNote {
+        title: Some(title.into()),
+        body: Some(body),
+        parent_collection_id: parent.map(str::to_string),
+        note_kind: None,
     }
-    Ok(())
 }
 
-/// Refuse to share a folder, or to move it into a shared one, while a demo
-/// note is in it.
-pub fn ensure_folder_shareable(conn: &Connection, root_folder_id: &str) -> AppResult<()> {
-    let holds_demo_note: bool = conn.query_row(
-        "WITH RECURSIVE subtree(id) AS (
-            SELECT ?1
-            UNION ALL
-            SELECT c.id FROM collections c JOIN subtree s ON c.parent_collection_id = s.id
+/// What a dev build or a browser vault starts with, so that it isn't empty.
+pub fn seed(conn: &Connection) -> AppResult<()> {
+    let folder = |name: &str| {
+        collections::create(
+            conn,
+            CreateCollection {
+                name: name.into(),
+                parent_collection_id: None,
+            },
         )
-        SELECT EXISTS(
-            SELECT 1 FROM notes
-             WHERE parent_collection_id IN (SELECT id FROM subtree)
-               AND substr(id, 1, length(?2)) = ?2
-        )",
-        params![root_folder_id, ID_PREFIX],
-        |row| row.get(0),
+    };
+    let work = folder("Work")?;
+    let personal = folder("Personal")?;
+    notes::create(conn, markdown("Welcome", WELCOME_BODY.into(), None))?;
+    notes::create(
+        conn,
+        markdown(
+            "Sprint planning",
+            "# Sprint planning\n\n## Agenda\n\n1. Carry-over from last sprint\n2. Capacity check\n3. Commit\n".into(),
+            Some(&work.id),
+        ),
     )?;
-    if holds_demo_note {
-        return Err(not_shareable());
-    }
+    notes::create(
+        conn,
+        markdown(
+            "Ideas",
+            "# Ideas\n\n- Try a graph view\n- Backlinks panel\n- Daily notes\n".into(),
+            Some(&personal.id),
+        ),
+    )?;
     Ok(())
 }
 
-pub fn not_shareable() -> AppError {
-    AppError::Refused {
-        reason: REASON_NOT_SHAREABLE,
-        message: "demo notes can't be shared".into(),
+const WELCOME_BODY: &str = "# Welcome\n\nThis is a **local-first** note-taking boilerplate built on Tauri v2, SvelteKit\n(SPA mode), Svelte 5 runes, dockview, and Milkdown's Crepe editor.\n\n- The left sidebar is the file tree\n- The right sidebar shows metadata for the active note\n- The middle area is a `dockview` instance — drag tabs to split panes\n\n> Notes now live in a SQLite database under your app data folder.\n";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::yrs_doc::editor_state_for_tests;
+
+    fn conn() -> Connection {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        crate::migrations::run(&mut conn).unwrap();
+        conn
+    }
+
+    fn note(title: &str, text: &str) -> DemoNote {
+        DemoNote {
+            id: format!("note_{}", uuid::Uuid::new_v4()),
+            title: title.into(),
+            body: format!("{text}\n"),
+            yrs_state: editor_state_for_tests(text),
+        }
+    }
+
+    #[test]
+    fn rejects_what_the_editor_cannot_have_made() {
+        for bad in [
+            note("", "Hello"),
+            DemoNote {
+                id: "demo_welcome_en_0011223344556677".into(),
+                ..note("Welcome", "Hello")
+            },
+            DemoNote {
+                id: "note_1".into(),
+                ..note("Welcome", "Hello")
+            },
+            DemoNote {
+                yrs_state: crate::yrs_doc::init_with_markdown("Hello"),
+                ..note("Welcome", "Hello")
+            },
+            DemoNote {
+                yrs_state: Vec::new(),
+                ..note("Welcome", "Hello")
+            },
+        ] {
+            assert!(bad.validate().is_err(), "accepted {}", bad.id);
+        }
+        assert!(note("Welcome", "Hello").validate().is_ok());
+    }
+
+    /// A demo note is a note like any other: it syncs, and a second device
+    /// that adds the same text gets a note of its own.
+    #[test]
+    fn demo_and_seed_notes_are_ordinary_notes() {
+        let conn = conn();
+        let demo = || DemoNote {
+            id: "note_00000000-0000-4000-8000-000000000001".into(),
+            ..note("Welcome", "Hello")
+        };
+        let id = demo().id;
+        let state = demo().yrs_state;
+        assert_eq!(insert(&conn, vec![demo()]).unwrap(), vec![id.clone()]);
+        // Setup retried with the same request.
+        assert_eq!(insert(&conn, vec![demo()]).unwrap(), vec![id.clone()]);
+        let row: (String, Vec<u8>, i64, i64) = conn
+            .query_row(
+                "SELECT body, yrs_state, payload_schema, dirty FROM notes WHERE id = ?1",
+                [&id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(row, ("Hello\n".into(), state, 2, 1));
+
+        seed(&conn).unwrap();
+        seed(&conn).unwrap();
+        let (notes, ordinary): (i64, i64) = conn
+            .query_row(
+                "SELECT COUNT(*), SUM(id LIKE 'note\\_%' ESCAPE '\\' AND dirty = 1) FROM notes",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((notes, ordinary), (7, 7));
     }
 }

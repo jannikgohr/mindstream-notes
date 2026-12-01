@@ -6,6 +6,16 @@
 
 use super::*;
 
+/// A time on the wire is an RFC 3339 string, and integer milliseconds in a
+/// row. One that is missing, empty or unreadable counts as not sent.
+pub(super) fn wire_time(value: Option<&str>) -> Option<i64> {
+    value
+        .and_then(mindstream_storage_core::time::from_rfc3339)
+        .filter(|ms| *ms > 0)
+}
+
+pub(super) use mindstream_storage_core::time::to_rfc3339 as time_on_wire;
+
 /// What ends up in `Item::content` for a note. We keep our own `id`
 /// (the local SQLite UUID) inside the payload so we can correlate
 /// pulled items back to existing local rows even if the etebase_uid

@@ -49,7 +49,11 @@ pub fn add(conn: &Connection, word: &str) -> AppResult<()> {
     conn.execute(
         "INSERT OR IGNORE INTO custom_dictionary (word, word_folded, created)
          VALUES (?1, ?2, ?3)",
-        params![trimmed, fold(trimmed), chrono::Utc::now().to_rfc3339()],
+        params![
+            trimmed,
+            fold(trimmed),
+            mindstream_storage_core::time::now_ms()
+        ],
     )?;
     Ok(())
 }

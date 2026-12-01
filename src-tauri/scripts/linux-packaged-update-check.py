@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 import threading
 
@@ -108,7 +109,9 @@ def main():
         fixture = Fixture(args.output, args.old.resolve(), args.identifier)
         fixture.operation("open", vault_id="target")
         main_window = next(w for w in fixture.windows("source") if w["label"] == "main")
-        source_windows = [main_window, {**main_window, "label": "note_seed_welcome", "note_id": "seed_welcome",
+        with sqlite3.connect(fixture.root / "profiles" / "source" / "mindstream.db") as db:
+            welcome = db.execute("select id from notes where title = 'Welcome'").fetchone()[0]
+        source_windows = [main_window, {**main_window, "label": "note_" + welcome, "note_id": welcome,
                                        "width": 900, "height": 620, "x": 170, "y": 120}]
         restore = h.uid()
         assert "Ok" in fixture.private("source", "restoreWindows", restore, vault={
@@ -145,7 +148,7 @@ def main():
         assert digest(fixture.exe) == digest(args.new)
         source = fixture.windows("source")
         target = fixture.windows("target")
-        assert {w["label"] for w in source} == {"main", "note_seed_welcome"}
+        assert {w["label"] for w in source} == {"main", "note_" + welcome}
         assert all(w["visible"] for w in source)
         assert not next(w for w in target if w["label"] == "main")["visible"]
         for name in old_launches:

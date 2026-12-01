@@ -111,10 +111,10 @@ describe('describeRefusal', () => {
 describe('toastRefusal', () => {
   it('shows a refusal and throws anything else on', () => {
     const before = toasts.items.length;
-    toastRefusal(refused('demo_note_not_shareable'));
+    toastRefusal(refused('already_member'));
     expect(toasts.items.at(-1)).toMatchObject({
       variant: 'error',
-      message: expect.stringMatching(/shared folder/)
+      message: expect.stringMatching(/already belong/)
     });
     const failure = new Error('disk full');
     expect(() => toastRefusal(failure)).toThrow(failure);

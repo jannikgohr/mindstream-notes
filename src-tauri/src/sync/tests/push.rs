@@ -11,7 +11,7 @@ fn dirty_notes_load_only_their_own_sorted_tags_in_the_requested_space() {
         for (id, dirty, scope) in [("vault", 1, None), ("shared", 1, Some("space")), ("clean", 0, None)] {
             conn.execute(
                 "INSERT INTO notes (id, title, body, position, created, modified, dirty, share_scope_id)
-                 VALUES (?1, 'N', '', 0, 't', 't', ?2, ?3)",
+                 VALUES (?1, 'N', '', 0, 1, 1, ?2, ?3)",
                 params![id, dirty, scope],
             )?;
             for tag in ["z", "a"] {
@@ -73,7 +73,7 @@ fn push_preserves_keys_with_a_current_stale_missing_or_unreadable_cache() {
         db.with_conn(|conn| {
             conn.execute(
                 "INSERT INTO notes (id, title, body, position, created, modified, dirty, etebase_uid)
-                 VALUES (?1, 'Local title', 'new body', 0, 't', 't', 1, ?2)",
+                 VALUES (?1, 'Local title', 'new body', 0, 1, 1, 1, ?2)",
                 params![mode, item.uid()],
             )?;
             Ok(())

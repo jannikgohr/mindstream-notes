@@ -457,26 +457,38 @@ pull of the same version merges and copies nothing.
   and this app's editors open it as their own. A push never lowers its schema
   (`pushed_schema`). Holding such notes until the app is updated is planned.
 
-### Demo notes can duplicate across app versions and can't be shared — _by design_
+### Demo and seed notes are separate on every device — _by design_
 
-A demo note (the welcome content setup can add) is named after the document it
-starts from: `demo_<slug>_<lang>_<hash>`, where the hash covers its title and
-encoded Yjs state (`src-tauri/src/demo_notes.rs`). Devices holding the same id
-started from identical bytes, so sync merges their edits like any note's and
-nothing is lost. Two consequences:
+The welcome notes setup can add, and the notes a dev build or a browser vault
+starts with, are ordinary notes with random ids
+(`src-tauri/storage-core/src/demo_notes.rs`). Two devices of one account that
+each add them hold two copies after a sync, like any two notes with the same
+text. Delete the copy you don't want. Nothing ties a copy to the text it came
+from, so an app update never changes one, and it can be shared and moved like
+any note.
 
-- **Duplicates across versions.** Two devices set up on app versions whose demo
-  text or editor renders differently get two different notes. That is the cost
-  of never rewriting an existing note: an app update only changes what new
-  setups create.
-- **No sharing.** Sync matches notes by id, so another person holding the same
-  demo note could not take in a shared copy. Moving a demo note into a shared
-  folder, or sharing a folder that holds one, is refused with a message;
-  copying the text into a new note works.
+### A push can miss an edit made in the same millisecond — _known limitation_
 
-An unedited demo note also stays on its device (`dirty = 0`) until it changes.
+After a push, `acknowledge_push` (`src-tauri/src/sync/push.rs`) clears a row's
+`dirty` flag only if its `modified` time still equals the one it uploaded.
+Times are whole milliseconds, so an edit that lands in the same millisecond as
+the uploaded one, after the push read the row, looks unchanged and stays
+unsent until the row changes again. Nothing is lost on the device. The planned
+`rev` / `pushed_rev` pair replaces the comparison.
 
 ## Persistence & backend
+
+### A vault from another version of the app — _known limitation_
+
+A vault written before the schema baseline is moved aside as
+`mindstream-obsolete-<time>-<uuid>.db` and the app starts an empty one. The app
+only logs this. It shows no notice, and the old notes come back only through
+the version that wrote them, by export and import.
+
+A vault written by a newer version is refused with a message to update the
+app. On the desktop the vault's window process exits with that message in its
+log, and the vault picker reports only that the vault did not open, as for any
+database that fails to open.
 
 ### Single SQLite connection behind one mutex — _known limitation_
 
@@ -500,10 +512,11 @@ The user-facing entries are in
 - **Obsidian note embeds become plain links:** the wikilink rewrite in
   `src-tauri/storage-core/src/import/links.rs`. **Canvas and Excalidraw files**
   are not Markdown, so the vault source never picks them up.
-- **Older duplicate attachments are not merged:** `idx_assets_scope_hash` is
-  deliberately not unique, because merging would mean rewriting
-  `asset:mindstream/<id>` URLs in note bodies from inside a migration (see the
-  comment above it in `src-tauri/storage-core/src/migrations.rs`).
+- **Duplicate attachments are not merged:** `idx_assets_scope_hash` is
+  deliberately not unique. Notes name an attachment by id, so merging two rows
+  would mean rewriting `asset:mindstream/<id>` URLs in note bodies, and a pull
+  has to store both when two devices attached the same file offline (see the
+  comment above the index in `src-tauri/storage-core/src/migrations.rs`).
 - **Title links pick the most recently edited note:** `resolveNoteIdByTitle` in
   `src/lib/editor/plugins/prose/wikilink/note-resolve.ts`, deprecated. It can go
   once **Convert legacy links** (`src-tauri/src/import/legacy_links.rs`) has run.

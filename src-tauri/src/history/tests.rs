@@ -194,7 +194,7 @@ fn prune_removes_old_and_forever_keeps_all() {
     let note = make_note(&db);
     let v = cap(&db, &note, "edited", None, "content").unwrap();
     // Backdate it 100 days.
-    let old = (Utc::now() - chrono::Duration::days(100)).to_rfc3339();
+    let old = mindstream_storage_core::time::now_ms() - 100 * 86_400_000;
     db.with_conn(|c| {
         c.execute(
             "UPDATE note_versions SET created = ?2 WHERE id = ?1",

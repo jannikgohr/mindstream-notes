@@ -16,7 +16,6 @@
 use std::io::{Read, Write};
 
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
-use chrono::Utc;
 use flate2::read::DeflateDecoder;
 use flate2::write::DeflateEncoder;
 use flate2::Compression;
@@ -243,12 +242,12 @@ pub fn row_to_summary(r: &Row<'_>) -> rusqlite::Result<VersionSummary> {
     Ok(VersionSummary {
         id: r.get("id")?,
         note_id: r.get("note_id")?,
-        created: r.get("created")?,
+        created: crate::time::column(r, "created")?,
         note_kind: r.get("note_kind")?,
         action: r.get("action")?,
         label: r.get("label")?,
         ref_version_id: r.get("ref_version_id")?,
-        ref_created: r.get("ref_created")?,
+        ref_created: crate::time::optional_column(r, "ref_created")?,
         words_added: r.get("words_added")?,
         words_removed: r.get("words_removed")?,
         tokens_added: r.get("tokens_added")?,
@@ -275,7 +274,7 @@ pub fn latest_version_blob(conn: &Connection, note_id: &str) -> AppResult<Option
 pub struct PreparedVersion {
     id: String,
     note_id: String,
-    created: String,
+    created: i64,
     note_kind: NoteKind,
     action: VersionAction,
     ref_version_id: Option<String>,
@@ -331,7 +330,7 @@ pub fn prepare_version(
     Ok(Some(PreparedVersion {
         id: format!("ver_{}", uuid::Uuid::new_v4()),
         note_id: note_id.to_string(),
-        created: Utc::now().to_rfc3339(),
+        created: crate::time::now_ms(),
         note_kind,
         action,
         ref_version_id: ref_version_id.map(str::to_string),
@@ -354,13 +353,13 @@ pub fn insert_prepared(conn: &Connection, prepared: PreparedVersion) -> AppResul
         tx.commit()?;
         return Ok(summary);
     }
-    let ref_created: Option<String> = if prepared.action == VersionAction::Reverted {
+    let ref_created: Option<i64> = if prepared.action == VersionAction::Reverted {
         match prepared.ref_version_id.as_deref() {
             Some(target) => conn
                 .query_row(
                     "SELECT created FROM note_versions WHERE id = ?1",
                     params![target],
-                    |r| r.get::<_, String>(0),
+                    |r| r.get(0),
                 )
                 .optional()?,
             None => None,
@@ -397,12 +396,12 @@ pub fn insert_prepared(conn: &Connection, prepared: PreparedVersion) -> AppResul
     Ok(VersionSummary {
         id: prepared.id,
         note_id: prepared.note_id,
-        created: prepared.created,
+        created: crate::time::to_rfc3339(prepared.created),
         note_kind: prepared.note_kind,
         action: prepared.action,
         label: None,
         ref_version_id: prepared.ref_version_id,
-        ref_created,
+        ref_created: ref_created.map(crate::time::to_rfc3339),
         words_added: prepared.words_added,
         words_removed: prepared.words_removed,
         tokens_added: prepared.tokens_added,
@@ -503,7 +502,7 @@ pub fn prune(conn: &Connection, retention_days: Option<u32>) -> AppResult<usize>
     let Some(days) = retention_days else {
         return Ok(0);
     };
-    let cutoff = (Utc::now() - chrono::Duration::days(days as i64)).to_rfc3339();
+    let cutoff = crate::time::now_ms() - i64::from(days) * 86_400_000;
     let removed = conn.execute(
         "DELETE FROM note_versions WHERE created < ?1",
         params![cutoff],

@@ -11,6 +11,7 @@ import hashlib
 import os
 from pathlib import Path
 import socket
+import sqlite3
 import subprocess
 import urllib.error
 import urllib.request
@@ -133,11 +134,13 @@ try:
     source = h.wait(lambda: find_window("source"))
     check_windows([source], "warm", 14, False)
     geometry = next(window for window in fixture.windows("source") if window["label"] == "main")
-    popout = {**geometry, "label": "note_seed_sprint", "note_id": "seed_sprint", "visible": True}
+    with sqlite3.connect(fixture.root / "profiles" / "source" / "mindstream.db") as db:
+        sprint = db.execute("select id from notes where title = 'Sprint planning'").fetchone()[0]
+    popout = {**geometry, "label": "note_" + sprint, "note_id": sprint, "visible": True}
     operation = h.uid()
     assert "Ok" in fixture.private("source", "restoreWindows", operation, vault={"id": "source", "directory": fixture.identity("source")["directory"], "windows": [geometry, popout]})
     h.wait(lambda: fixture.private("source", "restoreStatus", operation_id=operation)["Ok"]["state"] == "ready")
-    note = h.wait(lambda: find_window("source", "seed_sprint"))
+    note = h.wait(lambda: find_window("source", sprint))
     fixture.operation("open", vault_id="target")
     attach("target")
     target = h.wait(lambda: find_window("target"))

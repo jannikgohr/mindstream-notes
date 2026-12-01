@@ -6,11 +6,12 @@
  * Milkdown's `applyTemplate` converts the markdown to a ProseMirror node and
  * then `prosemirrorToYDoc(node)` — which mints a brand-new `Y.Doc` with a
  * *random* client id — before applying that update into the live doc. That's
- * fine for a note that only ever exists on one device. But seeded/demo notes
- * (deterministic ids like `seed_welcome`) are created independently on every
- * fresh device, so each device would tag its "insert the seed body" ops with
- * a different client id. A CRDT merge then keeps BOTH origins and the body
- * duplicates ("WelcomeWelcome…"), compounding across sync rounds.
+ * fine for a note that only ever exists on one device. But a note can reach
+ * several devices as Markdown without a fragment (an import, a body-only
+ * save), and each device that opens it seeds its own. With random client ids
+ * each would tag its "insert the body" ops differently, a CRDT merge would
+ * keep every origin, and the body would duplicate ("WelcomeWelcome…"),
+ * compounding across sync rounds.
  *
  * Building the template doc with a FIXED client id makes every device produce
  * byte-identical origin bytes, so the merge collapses them to one. Live edits
@@ -32,8 +33,7 @@ const FRAGMENT = 'prosemirror';
  * the seeded baseline is one shared operation. Live edits use the live doc's
  * own random client id, so a stray collision with this constant would at
  * worst affect a single note's own history — never cross-note — and is a
- * 1-in-2^32 event regardless. Mirrors the intent of
- * src-tauri/src/sync/yrs_doc.rs::SEED_ORIGIN_CLIENT_ID (a separate v1 path).
+ * 1-in-2^32 event regardless.
  */
 export const TEMPLATE_ORIGIN_CLIENT_ID = 0x5eed;
 

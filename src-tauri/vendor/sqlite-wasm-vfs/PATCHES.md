@@ -10,6 +10,10 @@ The upstream MIT license is retained in LICENSE.
   connections would require tracking locks per file instead.
 - Pool filename assignment and deletion flush their handle metadata, so a commit
   does not return with an unflushed logical journal deletion.
+- `rename_db` gives a closed database file another name by rewriting the name in
+  its handle's header. Mindstream sets a database from before the schema
+  baseline aside with it. Copying through `export_db` and `import_db` would hold
+  the whole file in Wasm memory, and a failed allocation aborts the worker.
 
 The same reserved-lock defect and SQLite's recovery behavior are documented in
 https://sqlite.org/forum/info/ccf76ca4225ab38f. This Rust port contains the original

@@ -489,6 +489,15 @@ fn device_import_preserves_an_explicit_plugin_setting_reset() {
     );
 }
 
+/// Writes the native backup the browser tests restore,
+/// `e2e-tests/sqlite/fixtures/native-backup.zip`.
+#[test]
+#[ignore = "fixture producer; requires NATIVE_BACKUP_FIXTURE"]
+fn produce_native_backup_for_the_browser_tests() {
+    let target = std::env::var("NATIVE_BACKUP_FIXTURE").expect("fixture path required");
+    fs::copy(&Fixture::new().zip, target).unwrap();
+}
+
 /// Used by supervised-backup-check.py before it launches the owned native app.
 #[test]
 #[ignore = "native fixture producer; requires MINDSTREAM_BACKUP_FIXTURE_ROOT"]

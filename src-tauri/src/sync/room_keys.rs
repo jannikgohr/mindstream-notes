@@ -268,7 +268,7 @@ mod tests {
         db.with_conn(|conn| {
             conn.execute(
                 "INSERT INTO notes(id, title, body, position, created, modified)
-                 VALUES (?1, 'N', '', 0, 't', 't')",
+                 VALUES (?1, 'N', '', 0, 1, 1)",
                 params![id],
             )?;
             Ok(())

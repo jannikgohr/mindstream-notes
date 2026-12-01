@@ -290,9 +290,8 @@ test('appearance updates live, setup resumes, and shortcuts work in the practice
     page.locator('.dv-active-tab').filter({ hasText: 'Welcome to Mindstream' })
   ).toBeVisible();
   const syncLink = page
-    .locator(
-      '.ProseMirror .wikilink-note-link[data-note-id^="demo_sync_en_"]:visible'
-    )
+    .locator('.ProseMirror .wikilink-note-link[data-note-id^="note_"]:visible')
+    .filter({ hasText: 'Sync and live collaboration' })
     .first();
   await expect(syncLink).toBeVisible();
   await syncLink.click({ modifiers: ['Control'] });

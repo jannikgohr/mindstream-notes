@@ -576,18 +576,18 @@ fn purging_note_with_synced_assets_queues_asset_tombstones() {
     db.with_conn(|c| {
         c.execute(
             "INSERT INTO assets(id, owning_note_id, mime_type, bytes,
-                                size, created, modified, etebase_uid)
+                                size, created, modified, etebase_uid, content_hash)
              VALUES (?1, ?2, 'image/png', X'89504E47', 4,
-                     '2024-01-01T00:00:00Z', '2024-01-01T00:00:00Z',
-                     'eb-uid-synced')",
+                     1704067200000, 1704067200000,
+                     'eb-uid-synced', 'hash_' || ?1)",
             params!["asset_synced", note.summary.id],
         )?;
         c.execute(
             "INSERT INTO assets(id, owning_note_id, mime_type, bytes,
-                                size, created, modified, etebase_uid)
+                                size, created, modified, etebase_uid, content_hash)
              VALUES (?1, ?2, 'image/png', X'89504E47', 4,
-                     '2024-01-01T00:00:00Z', '2024-01-01T00:00:00Z',
-                     NULL)",
+                     1704067200000, 1704067200000,
+                     NULL, 'hash_' || ?1)",
             params!["asset_local_only", note.summary.id],
         )?;
         Ok(())
@@ -708,8 +708,8 @@ fn moving_a_note_out_of_a_share_rehomes_note_and_assets_and_tombstones() {
             params![note.summary.id],
         )?;
         c.execute(
-            "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified, etebase_uid, share_scope_id, dirty)
-             VALUES ('a1', ?1, 'image/png', x'00', 1, 't', 't', 'scope_asset', 'scope_1', 0)",
+            "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified, etebase_uid, share_scope_id, dirty, content_hash)
+             VALUES ('a1', ?1, 'image/png', x'00', 1, 1, 1, 'scope_asset', 'scope_1', 0, 'hash_' || 'a1')",
             params![note.summary.id],
         )?;
         Ok::<(), AppError>(())

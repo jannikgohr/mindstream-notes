@@ -462,7 +462,7 @@ pub(super) fn drop_rows_deleted_elsewhere(conn: &mut Connection) -> AppResult<()
                                   AND COALESCE(o.shared_by_me, 0) = 0)"
         )
     };
-    type Row = (String, Option<String>, Option<String>, String, i64);
+    type Row = (String, Option<String>, Option<String>, i64, i64);
     let tx = conn.transaction()?;
     // A copy whose item this device gave up on while it had the row is
     // not coming again by itself, so its space is pulled once more. Not
@@ -504,9 +504,7 @@ pub(super) fn drop_rows_deleted_elsewhere(conn: &mut Connection) -> AppResult<()
     };
     let mut dropped = 0;
     for (id, scope, _, modified, deleted_at) in rows(&deleted("notes"))? {
-        let changed_since = chrono::DateTime::parse_from_rfc3339(&modified)
-            .map_or(true, |at| at.timestamp_millis() > deleted_at);
-        if changed_since {
+        if modified > deleted_at {
             stays("notes", &id, scope.as_deref())?;
         } else {
             mindstream_storage_core::notes::purge_unrecorded(&tx, &id)?;
@@ -827,7 +825,7 @@ pub(super) fn recover_unclaimed_notes(conn: &mut Connection) -> AppResult<()> {
 /// was moved to.
 fn recover_as_new_note(tx: &Connection, id: &str) -> AppResult<()> {
     let new = format!("note_{}", uuid::Uuid::new_v4());
-    let now = Utc::now().to_rfc3339();
+    let now = mindstream_storage_core::time::now_ms();
     tx.execute(
         "INSERT INTO notes
                 (id, parent_collection_id, title, body, position, created, modified,

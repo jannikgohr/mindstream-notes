@@ -120,29 +120,33 @@ fn retention_scheduler_starts_disabled() {
     assert_eq!(defaulted.days.load(Ordering::Relaxed), 0);
 }
 
-fn trashed_at_of_note(db: &Db, id: &str) -> Option<String> {
+fn trashed_at_of_note(db: &Db, id: &str) -> Option<i64> {
     db.with_conn(|c| {
         Ok(c.query_row(
             "SELECT trashed_at FROM notes WHERE id = ?1",
             params![id],
-            |r| r.get::<_, Option<String>>(0),
+            |r| r.get(0),
         )?)
     })
     .unwrap()
 }
 
-fn trashed_at_of_folder(db: &Db, id: &str) -> Option<String> {
+fn trashed_at_of_folder(db: &Db, id: &str) -> Option<i64> {
     db.with_conn(|c| {
         Ok(c.query_row(
             "SELECT trashed_at FROM collections WHERE id = ?1",
             params![id],
-            |r| r.get::<_, Option<String>>(0),
+            |r| r.get(0),
         )?)
     })
     .unwrap()
 }
 
-fn force_trashed_at_note(db: &Db, id: &str, at: &str) {
+fn days_ago(days: i64) -> i64 {
+    mindstream_storage_core::time::now_ms() - days * 86_400_000
+}
+
+fn force_trashed_at_note(db: &Db, id: &str, at: i64) {
     db.with_conn(|c| {
         c.execute(
             "UPDATE notes SET trashed_at = ?1 WHERE id = ?2",
@@ -153,7 +157,7 @@ fn force_trashed_at_note(db: &Db, id: &str, at: &str) {
     .unwrap();
 }
 
-fn force_trashed_at_folder(db: &Db, id: &str, at: &str) {
+fn force_trashed_at_folder(db: &Db, id: &str, at: i64) {
     db.with_conn(|c| {
         c.execute(
             "UPDATE collections SET trashed_at = ?1 WHERE id = ?2",
@@ -258,7 +262,7 @@ fn reparenting_inside_trash_preserves_original_trashed_at() {
     // retention clock — the original timestamp is what matters.
     let db = open_memory_for_tests();
     let inner = make_folder(&db, "inner", Some(TRASH_ID.into()));
-    let stamp = "2020-01-01T00:00:00+00:00";
+    let stamp = 1_577_836_800_000;
     force_trashed_at_folder(&db, &inner, stamp);
 
     // No-op-style update that keeps parent at trash. Triggers the
@@ -267,7 +271,7 @@ fn reparenting_inside_trash_preserves_original_trashed_at() {
 
     assert_eq!(
         trashed_at_of_folder(&db, &inner),
-        Some(stamp.to_string()),
+        Some(stamp),
         "the original timestamp should survive an intra-trash move"
     );
 }
@@ -280,8 +284,8 @@ fn sweep_purges_only_items_older_than_retention() {
     let untouched = make_note(&db, None);
 
     // 60 days ago vs. now — with retention=30 only the old one ages out.
-    let long_ago = (chrono::Utc::now() - chrono::Duration::days(60)).to_rfc3339();
-    force_trashed_at_note(&db, &old_note, &long_ago);
+    let long_ago = days_ago(60);
+    force_trashed_at_note(&db, &old_note, long_ago);
 
     let purged = db.with_conn_mut(|c| sweep(c, 30)).unwrap();
     assert_eq!(purged, 1, "only one item past the cutoff");
@@ -299,11 +303,7 @@ fn sweep_cascades_through_trashed_folder_descendants() {
     let nested_sub = make_folder(&db, "nested", Some(folder.clone()));
     let deep_note = make_note(&db, Some(nested_sub.clone()));
 
-    force_trashed_at_folder(
-        &db,
-        &folder,
-        &(chrono::Utc::now() - chrono::Duration::days(90)).to_rfc3339(),
-    );
+    force_trashed_at_folder(&db, &folder, days_ago(90));
 
     let purged = db.with_conn_mut(|c| sweep(c, 30)).unwrap();
     // top-level: one folder + zero notes (the nested ones don't
@@ -329,11 +329,7 @@ fn sweep_with_zero_days_via_command_is_noop() {
     // that as "do nothing" rather than "purge everything".
     let db = open_memory_for_tests();
     let id = make_note(&db, Some(TRASH_ID.into()));
-    force_trashed_at_note(
-        &db,
-        &id,
-        &(chrono::Utc::now() - chrono::Duration::days(365)).to_rfc3339(),
-    );
+    force_trashed_at_note(&db, &id, days_ago(365));
 
     // Hitting the inner function with days=0 isn't reachable from
     // the command path (the command short-circuits), but exercise
@@ -393,12 +389,13 @@ fn set_folder_uid(db: &Db, id: &str, uid: &str) {
 }
 
 fn add_pushed_asset(db: &Db, note_id: &str, uid: &str) {
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = mindstream_storage_core::time::now_ms();
     db.with_conn(|c| {
         c.execute(
             "INSERT INTO assets
-                 (id, owning_note_id, mime_type, bytes, size, created, modified, etebase_uid)
-             VALUES (?1, ?2, 'image/png', ?3, 3, ?4, ?4, ?5)",
+                 (id, owning_note_id, mime_type, bytes, size, created, modified, etebase_uid,
+                  content_hash)
+             VALUES (?1, ?2, 'image/png', ?3, 3, ?4, ?4, ?5, 'hash_' || ?1)",
             params![
                 uuid::Uuid::new_v4().to_string(),
                 note_id,
@@ -452,16 +449,16 @@ fn empty_trash_queues_tombstones_only_for_pushed_items() {
 #[test]
 fn sweep_queues_tombstones_for_aged_pushed_items() {
     let db = open_memory_for_tests();
-    let long_ago = (chrono::Utc::now() - chrono::Duration::days(60)).to_rfc3339();
+    let long_ago = days_ago(60);
 
     let note = make_note(&db, Some(TRASH_ID.into()));
     set_note_uid(&db, &note, "s-note-1");
     add_pushed_asset(&db, &note, "s-asset-1");
-    force_trashed_at_note(&db, &note, &long_ago);
+    force_trashed_at_note(&db, &note, long_ago);
 
     let folder = make_folder(&db, "aged", Some(TRASH_ID.into()));
     set_folder_uid(&db, &folder, "s-folder-1");
-    force_trashed_at_folder(&db, &folder, &long_ago);
+    force_trashed_at_folder(&db, &folder, long_ago);
     let inside = make_folder(&db, "inside", Some(folder.clone()));
     set_folder_uid(&db, &inside, "s-folder-2");
 

@@ -1,5 +1,4 @@
 use crate::error::AppResult;
-use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
 pub fn queue_tombstone(conn: &Connection, kind: &str, etebase_uid: &str) -> AppResult<()> {
     let table = match kind {
@@ -29,7 +28,7 @@ pub fn queue_tombstone(conn: &Connection, kind: &str, etebase_uid: &str) -> AppR
         params![
             kind,
             etebase_uid,
-            Utc::now().to_rfc3339(),
+            crate::time::now_ms(),
             share_scope_id,
             seen_etag,
             row_id

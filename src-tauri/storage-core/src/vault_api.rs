@@ -235,10 +235,6 @@ pub enum VaultRequest {
     },
 }
 
-fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
-}
-
 fn result<T: Serialize>(value: T) -> AppResult<Value> {
     serde_json::to_value(value)
         .map_err(|e| AppError::InvalidArg(format!("Cannot encode response: {e}")))
@@ -335,7 +331,7 @@ pub fn dispatch(conn: &mut Connection, request: VaultRequest) -> AppResult<Value
         DeleteSignature { id } => result(signatures::delete(conn, &id)?),
         InsertDemoNotes { notes } => {
             let tx = conn.transaction()?;
-            let ids = demo_notes::insert(&tx, &notes, &chrono::Utc::now().to_rfc3339())?;
+            let ids = demo_notes::insert(&tx, notes)?;
             tx.commit()?;
             result(ids)
         }
@@ -371,15 +367,24 @@ pub fn dispatch(conn: &mut Connection, request: VaultRequest) -> AppResult<Value
             revision,
         )?),
         PluginEventsForget { plugin_id } => result(note_events::forget(conn, &plugin_id)?),
-        PluginJobsQueue { plugin_id, jobs } => {
-            result(plugin_jobs::queue(conn, &plugin_id, &jobs, now_ms())?)
+        PluginJobsQueue { plugin_id, jobs } => result(plugin_jobs::queue(
+            conn,
+            &plugin_id,
+            &jobs,
+            crate::time::now_ms(),
+        )?),
+        PluginJobsReady {} => result(plugin_jobs::ready_plugins(conn, crate::time::now_ms())?),
+        PluginJobsClaim { plugin_id } => {
+            result(plugin_jobs::claim(conn, &plugin_id, crate::time::now_ms())?)
         }
-        PluginJobsReady {} => result(plugin_jobs::ready_plugins(conn, now_ms())?),
-        PluginJobsClaim { plugin_id } => result(plugin_jobs::claim(conn, &plugin_id, now_ms())?),
         PluginJobsIsRunning { id } => result(plugin_jobs::is_running(conn, id)?),
         PluginJobsFinish { id } => result(plugin_jobs::finish(conn, id)?),
-        PluginJobsFail { id, error } => result(plugin_jobs::fail(conn, id, &error, now_ms())?),
-        PluginJobsRetryLater { id } => result(plugin_jobs::retry_later(conn, id, now_ms())?),
+        PluginJobsFail { id, error } => {
+            result(plugin_jobs::fail(conn, id, &error, crate::time::now_ms())?)
+        }
+        PluginJobsRetryLater { id } => {
+            result(plugin_jobs::retry_later(conn, id, crate::time::now_ms())?)
+        }
         PluginJobsRecover {} => result(plugin_jobs::recover(conn)?),
         PluginJobsRelease { id } => result(plugin_jobs::release(conn, id)?),
         PluginJobsCheckRequest {
@@ -396,9 +401,12 @@ pub fn dispatch(conn: &mut Connection, request: VaultRequest) -> AppResult<Value
         ),
         PluginJobsCounts { plugin_id } => result(plugin_jobs::counts(conn, &plugin_id)?),
         PluginJobsFailures { plugin_id } => result(plugin_jobs::failures(conn, &plugin_id)?),
-        PluginJobsRetry { plugin_id, id } => {
-            result(plugin_jobs::retry(conn, &plugin_id, id, now_ms())?)
-        }
+        PluginJobsRetry { plugin_id, id } => result(plugin_jobs::retry(
+            conn,
+            &plugin_id,
+            id,
+            crate::time::now_ms(),
+        )?),
         PluginJobsDismiss { plugin_id, id } => result(plugin_jobs::dismiss(conn, &plugin_id, id)?),
         PluginJobsCancelAll { plugin_id } => result(plugin_jobs::cancel_all(conn, &plugin_id)?),
         PluginJobsForget { plugin_id } => result(plugin_jobs::forget(conn, &plugin_id)?),

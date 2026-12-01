@@ -139,7 +139,7 @@ fn a_read_only_share_is_refused() {
     recognizer_enabled(&conn, P).unwrap();
     conn.execute_batch(
         "INSERT INTO collections(id, name, position, created, modified, share_scope_id, shared_role, shared_by_me)
-         VALUES ('shared', 'Shared', 0, '', '', 'scope', 'read_only', 0);",
+         VALUES ('shared', 'Shared', 0, 1, 1, 'scope', 'read_only', 0);",
     )
     .unwrap();
     conn.execute(

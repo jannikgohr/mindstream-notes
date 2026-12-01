@@ -14,8 +14,8 @@ pub(super) struct DirtyFolder {
     pub(super) parent_collection_id: Option<String>,
     pub(super) name: String,
     pub(super) position: i64,
-    pub(super) created: String,
-    pub(super) modified: String,
+    pub(super) created: i64,
+    pub(super) modified: i64,
     pub(super) etebase_uid: Option<String>,
 }
 
@@ -48,9 +48,9 @@ pub(super) struct DirtyNote {
     pub(super) parent_collection_id: Option<String>,
     pub(super) title: String,
     pub(super) position: i64,
-    pub(super) created: String,
-    pub(super) modified: String,
-    pub(super) trashed_at: Option<String>,
+    pub(super) created: i64,
+    pub(super) modified: i64,
+    pub(super) trashed_at: Option<i64>,
     pub(super) yrs_state: Vec<u8>,
     pub(super) etebase_uid: Option<String>,
     pub(super) tags: Vec<String>,
@@ -185,8 +185,8 @@ pub(super) struct DirtyAsset {
     pub(super) mime_type: String,
     pub(super) bytes: Vec<u8>,
     pub(super) size: i64,
-    pub(super) created: String,
-    pub(super) modified: String,
+    pub(super) created: i64,
+    pub(super) modified: i64,
     pub(super) etebase_uid: Option<String>,
 }
 
@@ -224,8 +224,8 @@ pub(super) fn load_dirty_assets(db: &Db, scope: Option<&str>) -> AppResult<Vec<D
 pub(super) struct DirtySignature {
     pub(super) id: String,
     pub(super) data: String,
-    pub(super) created: String,
-    pub(super) modified: String,
+    pub(super) created: i64,
+    pub(super) modified: i64,
     pub(super) etebase_uid: Option<String>,
 }
 

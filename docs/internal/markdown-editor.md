@@ -55,13 +55,13 @@ Each of these parses Markdown with the editor's own parser:
   (`seedDeterministicTemplate` in `src/lib/editor/seed-template.ts`), so devices
   that seed independently converge rather than duplicating the text.
 - **Demo notes** (`src/lib/onboarding/demo-notes.ts`) build their state up
-  front with the same fixed origin.
+  front. They are ordinary notes, each with an id and a document of its own.
 - **Inserting a snippet** at the caret (`src/lib/editor/insert-markdown.ts`):
   the command palette's **Insert template into note** and plugin effects.
 - **Restoring a version** and leaving source mode go through `applyTemplate`.
 
-On the Rust side, `yrs_doc::init_seed_state` and `init_with_markdown` build
-**schema 1** documents. A save that sends a body without `yrs_state` (the
+On the Rust side, `yrs_doc::init_with_markdown` builds **schema 1**
+documents. A save that sends a body without `yrs_state` (the
 legacy-link conversion in `src-tauri/src/import/legacy_links.rs`, the browser
 fallback) diffs the text into a schema 1 Y.Text and **downgrades the note to
 schema 1**. The editor then has no fragment to open and seeds from `body`

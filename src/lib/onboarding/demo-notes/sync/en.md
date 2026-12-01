@@ -16,6 +16,6 @@ Synced note content is end-to-end encrypted on your devices. The server stores a
 
 ## Write together
 
-Share a folder with another account on the same server and give them editing access. When you open the same note while connected, you can edit it together and see changes as they happen. Create a new note to try this, since these welcome notes cannot be shared.
+Share a folder with another account on the same server and give them editing access. When you open the same note while connected, you can edit it together and see changes as they happen.
 
 Sync carries changes between devices, including deletions. Keep a separate backup of anything you want to recover later.
