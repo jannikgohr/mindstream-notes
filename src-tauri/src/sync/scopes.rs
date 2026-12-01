@@ -34,8 +34,9 @@ use crate::sharing::{
 };
 
 use super::{
-    drain_tombstones, pull_space, push_assets, push_folders, push_notes, room_keys, save_stoken,
-    scopes_to_fetch, scopes_with_local_work, Changes, Held, LimitReached, SpacePull, SyncDelta,
+    drain_tombstones_absorbing, pull_space, push_assets, push_folders, push_notes, room_keys,
+    save_stoken, scopes_to_fetch, scopes_with_local_work, Changes, Held, LimitReached, SpacePull,
+    SyncDelta,
 };
 
 /// A shared folder this sync has pulled, and may have to push to.
@@ -115,6 +116,24 @@ pub(super) fn pull_scopes(
     if changes.full {
         // The list ran to its end, or `account_changes` would have failed.
         // That matters: a folder is removed here for being absent from it.
+        // A folder shared or accepted while this sync ran is absent too,
+        // for having come after the list, so each one is asked for itself.
+        for scope in crate::sharing::local_shared_scopes(db)? {
+            if live.contains(&scope) {
+                continue;
+            }
+            match open_space(cm, &scope) {
+                Ok(None) => continue,
+                Ok(Some(_)) => {}
+                // Not known either way. The folder stays, and the account's
+                // cursor with it, so the next sync lists everything again.
+                Err(e) => {
+                    log::warn!("[sync] shared folder {scope} could not be confirmed gone: {e}");
+                    pulled.complete = false;
+                }
+            }
+            live.insert(scope);
+        }
         reconcile_revoked_shares(db, &live)?;
         return Ok(pulled);
     }
@@ -132,6 +151,11 @@ pub(super) fn pull_scopes(
             // Gone without the list saying so. Left for the next full list
             // to remove, which does not act on one answer alone.
             Ok(None) => {
+                // Deletes queued for a folder whose rows this device has
+                // let go of already have nothing left to delete.
+                if crate::sharing::forget_emptied_scope(db, &scope)? {
+                    continue;
+                }
                 log::warn!("[sync] shared folder {scope} has work to send and is gone");
                 pulled.complete = false;
             }
@@ -144,6 +168,31 @@ pub(super) fn pull_scopes(
 
     purge_lost_shares(db, &gone)?;
     Ok(pulled)
+}
+
+/// Pull one shared folder, and fail when that does not work. For a caller
+/// about to delete the folder's collection, which deletes what was not
+/// pulled. A folder that is gone already has nothing to pull.
+pub(crate) fn pull_shared_folder(
+    db: &Db,
+    cm: &CollectionManager,
+    scope: &str,
+    self_username: Option<&str>,
+) -> AppResult<()> {
+    let Some(collection) = open_space(cm, scope)? else {
+        return Ok(());
+    };
+    let mut delta = SyncDelta::default();
+    let mut held = Vec::new();
+    pull_one_scope(db, cm, collection, &mut delta, self_username, &mut held)?;
+    // An item that could not be applied is content not pulled. Its cursor
+    // has not moved, so the next sync brings it again and settles it.
+    if !held.is_empty() {
+        return Err(AppError::InvalidArg(
+            "the shared folder has changes that could not be applied yet; sync again".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn visit_scope(
@@ -218,10 +267,13 @@ fn pull_one_scope(
 /// Push the deletions queued for each shared folder this device may write
 /// to. Runs for every folder before anything new is pushed to any, see
 /// `sync::run`. A folder that fails is logged and the others go on.
-pub(super) fn drain_scope_tombstones(db: &Db, scopes: &[OpenScope]) {
+pub(super) fn drain_scope_tombstones(db: &Db, scopes: &[OpenScope], absorbed: &mut Vec<String>) {
     for open in scopes.iter().filter(|open| open.writable()) {
         for kind in ["folder", "note", "asset"] {
-            if let Err(e) = drain_tombstones(db, &open.im, kind, Some(open.scope())) {
+            let scope = Some(open.scope());
+            if let Err(e) =
+                drain_tombstones_absorbing(db, &open.im, kind, scope, Some(&mut *absorbed))
+            {
                 log::warn!(
                     "[sync] shared folder {}: deleting {kind}s failed: {e}",
                     open.scope()
@@ -331,37 +383,45 @@ fn discard_read_only_scope_edits(db: &Db, scope: &str) -> AppResult<ReadOnlyScop
             params![scope],
         )?;
         let assets_discarded = tx.execute(
+            // An image added to a note that waits to leave waits with it.
             "DELETE FROM assets
-             WHERE share_scope_id = ?1 AND dirty = 1 AND etebase_uid IS NULL",
+             WHERE share_scope_id = ?1 AND dirty = 1 AND etebase_uid IS NULL
+               AND released < 3
+               AND NOT EXISTS(SELECT 1 FROM notes n
+                               WHERE n.id = assets.owning_note_id AND n.released >= 3)",
             params![scope],
         )?;
         let notes_discarded = tx.execute(
             "DELETE FROM notes
-             WHERE share_scope_id = ?1 AND dirty = 1 AND etebase_uid IS NULL",
+             WHERE share_scope_id = ?1 AND dirty = 1 AND etebase_uid IS NULL
+               AND released < 3",
             params![scope],
         )?;
         let folders_discarded = tx.execute(
             "DELETE FROM collections
-             WHERE share_scope_id = ?1 AND dirty = 1 AND etebase_uid IS NULL",
+             WHERE share_scope_id = ?1 AND dirty = 1 AND etebase_uid IS NULL
+               AND released < 3",
             params![scope],
         )?;
 
         let notes_reset = tx.execute(
             "UPDATE notes
                 SET dirty = 0, yrs_state = NULL, tags_state = NULL
-              WHERE share_scope_id = ?1 AND dirty = 1",
+              WHERE share_scope_id = ?1 AND dirty = 1 AND released < 3",
             params![scope],
         )?;
         let folders_reset = tx.execute(
             "UPDATE collections
                 SET dirty = 0
-              WHERE share_scope_id = ?1 AND dirty = 1",
+              WHERE share_scope_id = ?1 AND dirty = 1 AND released < 3",
             params![scope],
         )?;
         let assets_reset = tx.execute(
             "UPDATE assets
                 SET dirty = 0
-              WHERE share_scope_id = ?1 AND dirty = 1",
+              WHERE share_scope_id = ?1 AND dirty = 1 AND released < 3
+                AND NOT EXISTS(SELECT 1 FROM notes n
+                                WHERE n.id = assets.owning_note_id AND n.released >= 3)",
             params![scope],
         )?;
 

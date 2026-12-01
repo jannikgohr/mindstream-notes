@@ -154,6 +154,12 @@ export interface Note extends NoteSummary {
   yrs_state: number[];
   /** 1 = legacy Y.Text, 2 = y-prosemirror XmlFragment (current). */
   payload_schema: number;
+  /**
+   * The number of the note's latest change to its title or content. An
+   * editor hands it back as `UpdateNoteInput.base_revision`. Absent in the
+   * mock store, which does not check it.
+   */
+  revision?: number;
 }
 
 export interface CreateNoteInput {
@@ -183,6 +189,13 @@ export interface UpdateNoteInput {
    */
   yrs_state?: number[];
   favourite?: boolean;
+  /**
+   * The `Note.revision` this edit was made from. If the note has changed
+   * since, a state is merged with the stored one and a body alone is
+   * refused with the reason `stale_note` (see `$lib/notes/remote-change`).
+   * Without it the save replaces what is there.
+   */
+  base_revision?: number;
 }
 
 export function listNotes(includeTrashed = false): Promise<NoteSummary[]> {
@@ -388,7 +401,8 @@ export function parseNote(value: unknown): Note {
     ...parseNoteSummary(raw),
     body: assertString(raw.body, 'Note.body'),
     yrs_state: assertNumberArray(raw.yrs_state, 'Note.yrs_state'),
-    payload_schema: assertNumber(raw.payload_schema, 'Note.payload_schema')
+    payload_schema: assertNumber(raw.payload_schema, 'Note.payload_schema'),
+    ...(typeof raw.revision === 'number' ? { revision: raw.revision } : {})
   };
 }
 

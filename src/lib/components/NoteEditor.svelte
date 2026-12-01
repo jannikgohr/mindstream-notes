@@ -19,6 +19,7 @@
   import { collabServiceCtx } from '@milkdown/plugin-collab';
   import type { Node as ProseMirrorNode } from '@milkdown/kit/prose/model';
   import * as Y from 'yjs';
+  import { takeInSaved, type StoredRevision } from '$lib/notes/remote-change';
   import { Awareness } from 'y-protocols/awareness';
   import {
     loadNote,
@@ -516,6 +517,7 @@
       activeSurface = 'wysiwyg';
       const note = await loadNote(noteId);
       if (!host) return; // unmounted while awaiting
+      storedRevision = { id: note.id, revision: note.revision };
 
       // Build the live Doc + Awareness BEFORE we ask Crepe to materialise
       // the editor — the collab plugin needs them at bind time.
@@ -976,6 +978,9 @@
     if (notesPulledIds.includes(noteId) && yDoc) {
       try {
         const fresh = await loadNote(noteId);
+        if (fresh.id === storedRevision.id) {
+          storedRevision = { id: fresh.id, revision: fresh.revision };
+        }
         if (yDoc && fresh.yrs_state.length > 0) {
           // Tag the origin so yDocUpdateHandler skips the redundant re-save:
           // these bytes came straight from SQLite, so the row is already
@@ -1568,9 +1573,18 @@
     return {
       id: noteId,
       body: markdown,
-      yrs_state: yDoc ? Array.from(Y.encodeStateAsUpdate(yDoc)) : undefined
+      yrs_state: yDoc ? Array.from(Y.encodeStateAsUpdate(yDoc)) : undefined,
+      // Names what this document was made from. If a sync changed the note
+      // since and the editor has not taken that in yet, the save is merged
+      // with it and does not replace it.
+      ...(storedRevision.id === noteId && storedRevision.revision !== undefined
+        ? { base_revision: storedRevision.revision }
+        : {})
     };
   }
+
+  /** The revision of the note as last loaded, saved or merged in here. */
+  let storedRevision: StoredRevision = { id: '' };
 
   function captureCurrentNoteSave(
     opts: { updateStatus?: boolean } = {}
@@ -1581,7 +1595,15 @@
     const capturedNoteId = input.id;
     const acknowledge = captureBrowserAcknowledgement(capturedNoteId);
     return async () => {
-      await apiSaveNote(input, acknowledge.token);
+      const saved = await apiSaveNote(input, acknowledge.token);
+      if (yDoc && noteId === saved.id && storedRevision.id === saved.id) {
+        storedRevision = takeInSaved(
+          yDoc,
+          input.yrs_state,
+          saved,
+          REMOTE_SYNC_ORIGIN
+        );
+      }
       acknowledge();
       // Mirror the new modified timestamp in every window's cache so the
       // metadata panel reflects the save without a tree refetch.

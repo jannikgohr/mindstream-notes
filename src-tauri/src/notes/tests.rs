@@ -72,6 +72,7 @@ fn save_updates_body_and_modified_changes() {
                 tags: None,
                 yrs_state: None,
                 favourite: None,
+                base_revision: None,
             },
         )
     })
@@ -110,6 +111,7 @@ fn move_note_into_collection_then_back_to_root() {
                 parent_collection_id: Some(Some(coll.id.clone())),
                 yrs_state: None,
                 favourite: None,
+                base_revision: None,
             },
         )
     })
@@ -133,6 +135,7 @@ fn move_note_into_collection_then_back_to_root() {
                 parent_collection_id: Some(None),
                 yrs_state: None,
                 favourite: None,
+                base_revision: None,
             },
         )
     })
@@ -197,6 +200,7 @@ fn list_attaches_tags_per_note_without_a_query_each() {
                     tags: Some(tags.clone()),
                     yrs_state: None,
                     favourite: None,
+                    base_revision: None,
                 },
             )
         })
@@ -239,6 +243,7 @@ fn save_with_tags_persists_them() {
                 tags: Some(vec!["work".into(), "urgent".into()]),
                 yrs_state: None,
                 favourite: None,
+                base_revision: None,
             },
         )
     })
@@ -302,6 +307,7 @@ fn collab_save_path_writes_state_and_bumps_schema() {
                 tags: None,
                 yrs_state: Some(supplied.clone()),
                 favourite: None,
+                base_revision: None,
             },
         )
     })
@@ -461,6 +467,7 @@ fn body_edit_re_marks_dirty_and_updates_yrs_state() {
                 tags: None,
                 yrs_state: None,
                 favourite: None,
+                base_revision: None,
             },
         )
     })
@@ -653,6 +660,7 @@ fn move_note(db: &Db, id: &str, parent: Option<&str>) {
                 tags: None,
                 yrs_state: None,
                 favourite: None,
+                base_revision: None,
             },
         )
     })
@@ -775,4 +783,113 @@ fn direct_trash_and_restore_move_the_note_in_the_tree() {
         Ok(())
     })
     .unwrap();
+}
+
+fn save(
+    db: &Db,
+    id: &str,
+    body: &str,
+    state: Option<Vec<u8>>,
+    base_revision: Option<i64>,
+) -> AppResult<Note> {
+    db.with_conn_mut(|c| {
+        update(
+            c,
+            UpdateNote {
+                id: id.into(),
+                title: None,
+                body: Some(body.into()),
+                parent_collection_id: None,
+                position: None,
+                tags: None,
+                yrs_state: state,
+                favourite: None,
+                base_revision,
+            },
+        )
+    })
+}
+
+#[test]
+fn a_body_saved_from_an_older_revision_is_refused_and_not_written() {
+    let db = open_memory_for_tests();
+    let opened = empty_note(&db, None);
+    let id = opened.summary.id.clone();
+    // Another device's text arrives while the document is open.
+    let theirs = save(&db, &id, "their line", None, None).unwrap();
+    assert!(theirs.revision > opened.revision);
+
+    let stale = save(&db, &id, "my line", None, Some(opened.revision));
+
+    assert!(
+        matches!(
+            stale,
+            Err(AppError::Refused {
+                reason: "stale_note",
+                ..
+            })
+        ),
+        "{stale:?}"
+    );
+    assert_eq!(db.with_conn(|c| load(c, &id)).unwrap().body, "their line");
+    // Made from what is there now, it is taken, and so is the one after it.
+    let mine = save(&db, &id, "their line\nmy line", None, Some(theirs.revision)).unwrap();
+    save(&db, &id, "their line\nmy line 2", None, Some(mine.revision)).unwrap();
+    // A title in the same save does not make it stale against itself.
+    let latest = db.with_conn(|c| load(c, &id)).unwrap().revision;
+    db.with_conn_mut(|c| {
+        update(
+            c,
+            UpdateNote {
+                id: id.clone(),
+                title: Some("Renamed".into()),
+                body: Some("renamed and edited".into()),
+                parent_collection_id: None,
+                position: None,
+                tags: None,
+                yrs_state: None,
+                favourite: None,
+                base_revision: Some(latest),
+            },
+        )
+    })
+    .unwrap();
+}
+
+#[test]
+fn an_editor_state_saved_from_an_older_revision_is_merged_with_what_arrived() {
+    use mindstream_storage_core::yrs_doc;
+    let db = open_memory_for_tests();
+    let id = empty_note(&db, None).summary.id;
+    let base = yrs_doc::editor_state_for_tests("Draft");
+    let opened = save(&db, &id, "Draft", Some(base.clone()), None).unwrap();
+    // A sync merges another device's paragraph in under the open editor.
+    let theirs = yrs_doc::append_editor_block_for_tests(&base, 7, "Their line", None);
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE notes SET yrs_state = ?1 WHERE id = ?2",
+            params![theirs, id],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+
+    let mine = yrs_doc::append_editor_block_for_tests(&base, 9, "My line", None);
+    let saved = save(
+        &db,
+        &id,
+        "Draft\n\nMy line",
+        Some(mine.clone()),
+        Some(opened.revision),
+    )
+    .unwrap();
+
+    let live = yrs_doc::live_strings(&saved.yrs_state);
+    assert!(
+        live.contains("Their line") && live.contains("My line"),
+        "{live}"
+    );
+    // Without a revision the state replaces what is there, as an import does.
+    let replaced = save(&db, &id, "Draft\n\nMy line", Some(mine), None).unwrap();
+    assert!(!yrs_doc::live_strings(&replaced.yrs_state).contains("Their line"));
 }

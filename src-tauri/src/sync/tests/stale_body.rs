@@ -379,3 +379,52 @@ fn a_reference_from_another_space_does_not_keep_an_asset() {
 
     assert_eq!(asset_row(&db), None);
 }
+
+#[test]
+fn a_kept_asset_belongs_to_the_note_that_shows_it() {
+    let base = yrs_doc::editor_state_for_tests("Heyo Ichi");
+    let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        // The note that uploaded the GIF no longer shows it. Another one does.
+        insert_note(c, "note_ichi", "", &base, Some("uid_note"), 0);
+        insert_note(
+            c,
+            "note_ni",
+            &format!("![]({})", gif_link()),
+            &base,
+            Some("uid_ni"),
+            0,
+        );
+        insert_asset(c, None);
+        Ok(())
+    })
+    .unwrap();
+
+    // Another device swept the GIF, judging from the first note alone. An
+    // asset waiting to go up is kept for that alone, and changes hands too.
+    for dirty in [0, 1] {
+        db.with_conn(|c| {
+            c.execute(
+                "UPDATE assets SET etebase_uid = 'uid_gif', owning_note_id = 'note_ichi',
+                                   dirty = ?1",
+                params![dirty],
+            )?;
+            apply_remote_delete(c, "assets", "uid_gif", None)
+        })
+        .unwrap();
+        assert_eq!(owner_of_gif(&db).as_deref(), Some("note_ni"), "{dirty}");
+    }
+}
+
+fn owner_of_gif(db: &Db) -> Option<String> {
+    let owner: Option<String> = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT owning_note_id FROM assets WHERE id = ?1",
+                params![GIF],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    owner
+}

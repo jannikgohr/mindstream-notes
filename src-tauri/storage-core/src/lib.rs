@@ -14,6 +14,7 @@ pub mod note_events;
 pub mod note_links;
 pub mod notes;
 pub mod pdf_text;
+pub mod placements;
 pub mod plugin_jobs;
 #[cfg(any(test, feature = "storage-proof"))]
 pub mod proof;

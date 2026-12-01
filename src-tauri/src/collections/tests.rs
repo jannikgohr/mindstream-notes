@@ -156,9 +156,39 @@ fn delete_cascades_to_child_collections() {
             )
         })
         .unwrap();
+    // Everything in it has an item of its own on the server.
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE collections SET etebase_uid = 'uid_' || name WHERE id IN (?1, ?2)",
+            rusqlite::params![parent.id, child.id],
+        )?;
+        for (id, folder) in [("n_top", &parent.id), ("n_deep", &child.id)] {
+            c.execute(
+                "INSERT INTO notes(id, parent_collection_id, title, body, position, created,
+                                   modified, etebase_uid, dirty)
+                 VALUES (?1, ?2, ?1, '', 0, 't', 't', 'uid_' || ?1, 0)",
+                rusqlite::params![id, folder],
+            )?;
+        }
+        Ok(())
+    })
+    .unwrap();
+
     db.with_conn(|c| delete(c, &parent.id)).unwrap();
     let res = db.with_conn(|c| get(c, &child.id));
     assert!(res.is_err(), "child should have been cascaded");
+    let queued: Vec<String> = db
+        .with_conn(|c| {
+            let mut stmt = c.prepare("SELECT etebase_uid FROM tombstones ORDER BY 1")?;
+            let rows = stmt.query_map([], |r| r.get(0))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+        .unwrap();
+    assert_eq!(
+        queued,
+        ["uid_Child", "uid_Parent", "uid_n_deep", "uid_n_top"],
+        "or what was in the folder comes back on the next device"
+    );
 }
 
 #[test]

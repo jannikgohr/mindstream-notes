@@ -11,6 +11,7 @@ when the change filter selects them. A manual Test workflow run or the
 | `backend/` (health)    | `pnpm test:e2e:backend`   | the test backend stack up         |
 | `app/` single (T3)     | `pnpm test:e2e:app`       | the `tauri-driver` toolchain      |
 | `app/` two-client (T4) | `pnpm test:e2e:app:multi` | the toolchain **+** backend stack |
+| `sync-lab/` (manual)   | `pnpm test:sync-lab`      | the toolchain **+** backend stack |
 | `sqlite/`              | `pnpm test:sqlite`        | the Wasm toolchain                |
 | `qa/`                  | `pnpm test:qa`            | the Wasm toolchain                |
 | `demo/`                | `pnpm test:demo`          | a `pnpm build:demo` build         |
@@ -95,6 +96,44 @@ start timing out or behaving oddly, reset the stack (`pnpm backend:test:reset`)
 
 The two-client harness and the full env-flag reference are in
 [docs/internal/e2e/harness.md](../docs/internal/e2e/harness.md).
+
+## Multi-device sync lab (manual, before a release)
+
+Starts real app instances as devices of one or two accounts against the
+backend stack, cuts their connections, restarts them and signs them out and
+in. Each scenario then reads every device's database and checks that each
+note is there once, in the right place, with every device's edits, that its
+images decode, and that nothing is left dirty, queued or held. The scenarios
+cover moves between spaces made offline on several devices, member edits to
+notes the owner moved or deleted, delete and recovery, a delete against a
+folder move, sign-out, sharing during a sync and every note kind. Expected results follow
+[Sync & sharing](../docs/internal/limitations.md#sync--sharing). Where that
+section accepts a limitation, the scenario expects the documented result.
+
+Run it by hand before a release. It is not part of CI: a full run takes
+about 35 minutes and starts up to three apps at a time.
+
+You need the packaged e2e binary (`pnpm test:e2e:app:build`), the
+`tauri-driver` toolchain and the backend stack (`pnpm backend:test:up`).
+Without a `DISPLAY`, each scenario runs under `xvfb-run`.
+
+```sh
+pnpm test:sync-lab                  # every scenario, one after another
+pnpm test:sync-lab member carry     # those whose file name contains a word
+```
+
+`SYNC_LAB_APP` points at another binary, `SYNC_LAB_BACKEND` at another
+stack (default `http://localhost:18080`), and `SYNC_LAB_PORT_BASE` moves the
+ports (default 5300, up to 5332). Don't run two labs on the same ports.
+
+A failing scenario prints its problems, then each device's notes and
+folders, one per line. `S:/SL G` is folder G in a shared space and `/` the
+vault root. Text markers name who wrote what: `SEED-K` is note K's first
+line, `A1-K` an edit on device a1, `M-K` one on the member's device m. The
+run's directory stays in the system temp directory, with each device's
+profile, its driver log (the app's own output) and `scenario.log` (every
+sync report). Run a failing scenario again on its own before you call it a
+bug, and check the limitations doc first.
 
 ## Backend benchmark
 

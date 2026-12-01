@@ -7,7 +7,12 @@
   import { onDestroy, untrack } from 'svelte';
   import type { EditorView } from '@codemirror/view';
   import { AlertTriangle, Loader2, RefreshCw } from '@lucide/svelte';
-  import { loadNote } from '$lib/api';
+  import { loadNote, type Note } from '$lib/api';
+  import {
+    isStaleNote,
+    onRemoteNoteChange,
+    rebaseText
+  } from '$lib/notes/remote-change';
   import type { NoteKind } from '$lib/api';
   import { createHistoryCapture } from '$lib/history/capture-scheduler';
   import { noteHistoryEnabled } from '$lib/history/enabled';
@@ -602,6 +607,7 @@
         const note = await loadNote(id);
         if (destroyed || token !== loadToken) return;
         source = note.body ?? '';
+        stored = { id, body: source, revision: note.revision };
         if (kind && note.note_kind !== kind) {
           loadError = `Expected ${kind}, found ${note.note_kind}.`;
           return;
@@ -743,13 +749,113 @@
     const capturedNoteId = noteId;
     const capturedSource = source;
     const acknowledge = captureBrowserAcknowledgement(capturedNoteId);
+    // What this text was made from goes with it. By the time the save runs,
+    // a sync may have moved `stored` on, or another note may be open.
+    let base =
+      stored.id === capturedNoteId
+        ? { body: stored.body, revision: stored.revision }
+        : undefined;
+    const capturedFrom = base?.revision;
+    let text = capturedSource;
     return async () => {
       savingState = 'saving';
-      await setNoteBody(capturedNoteId, capturedSource, acknowledge.token);
+      // A save captured while an earlier one was on its way was typed on
+      // top of that one's text. Its own edits are what it added since, and
+      // they go on top of what the earlier save stored.
+      const earlier = lastSave;
+      if (
+        base &&
+        earlier?.noteId === capturedNoteId &&
+        earlier.from === base.revision &&
+        earlier.revision !== earlier.from
+      ) {
+        text = rebaseText(earlier.draft, text, earlier.body);
+        base = { body: earlier.body, revision: earlier.revision };
+      }
+      for (;;) {
+        try {
+          const saved = await setNoteBody(
+            capturedNoteId,
+            text,
+            acknowledge.token,
+            base?.revision
+          );
+          if (capturedFrom !== undefined && saved.revision !== undefined) {
+            lastSave = {
+              noteId: capturedNoteId,
+              from: capturedFrom,
+              draft: capturedSource,
+              body: text,
+              revision: saved.revision
+            };
+          }
+          if (stored.id === capturedNoteId) {
+            stored = {
+              id: capturedNoteId,
+              body: text,
+              revision: saved.revision
+            };
+          }
+          break;
+        } catch (error) {
+          if (!base || !isStaleNote(error)) throw error;
+          // A sync changed the note since. Put this edit on top of what is
+          // there now and save that. It finishes here: the editor may be
+          // closing, with nothing left to schedule another save.
+          const fresh = await loadNote(capturedNoteId);
+          takeIn(fresh);
+          const theirs = fresh.body ?? '';
+          text = rebaseText(base.body, text, theirs);
+          base = { body: theirs, revision: fresh.revision };
+        }
+      }
       acknowledge();
       savingState = 'saved';
     };
   }
+
+  /**
+   * This editor's latest save: the revision its text was captured at, that
+   * text (`draft`), and what was stored for it, which differs when a sync
+   * had changed the note.
+   */
+  let lastSave:
+    | {
+        noteId: string;
+        from: number;
+        draft: string;
+        body: string;
+        revision: number;
+      }
+    | undefined;
+
+  /** The note as last loaded or saved here: what the next save is made from. */
+  let stored: { id: string; body: string; revision?: number } = {
+    id: '',
+    body: ''
+  };
+
+  /**
+   * The note changed in the database, by a sync. Show the new text, with the
+   * edits made here since the last save put back on top of it.
+   */
+  function takeIn(fresh: Note): void {
+    if (fresh.id !== noteId || stored.id !== noteId) return;
+    if (fresh.revision === stored.revision) return;
+    sourceEditor?.flush();
+    const theirs = fresh.body ?? '';
+    const merged = rebaseText(stored.body, source, theirs);
+    stored = { id: fresh.id, body: theirs, revision: fresh.revision };
+    if (merged !== source) {
+      source = merged;
+      sourceEditor?.setText(merged);
+      if (serviceController) serviceController.updateBody(merged);
+      else scheduleRender(0);
+    }
+    if (merged !== theirs) scheduleSave();
+  }
+
+  $effect(() => onRemoteNoteChange(() => noteId, takeIn));
 
   function scheduleRender(delay: number) {
     if (renderTimer) clearTimeout(renderTimer);

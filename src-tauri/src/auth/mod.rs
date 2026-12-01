@@ -72,6 +72,12 @@ pub struct SessionInfo {
     pub server_url: String,
 }
 
+/// What tells one account from another on this device: its server and its
+/// user there.
+pub(crate) fn account_identity(info: &SessionInfo) -> String {
+    format!("{}\n{}", info.server_url, info.username)
+}
+
 #[derive(Debug, Serialize)]
 pub struct ServerCheckResult {
     pub ok: bool,
@@ -159,7 +165,7 @@ fn resolve_server_url(server_type: &str, server_url: Option<&str>) -> AppResult<
 /// user tell their devices apart: the app, the machine's name where the
 /// system gives one, and the system. No word of any language, because the
 /// list shows it as it is to a user of any.
-fn device_name() -> String {
+pub(crate) fn device_name() -> String {
     let machine = ["COMPUTERNAME", "HOSTNAME"]
         .iter()
         .find_map(|name| std::env::var(name).ok())
@@ -396,11 +402,24 @@ fn clear_local_state(path: &Path, keyring_account: &CredentialIdentity) {
 /// yet pushed are dropped, so those items come back on the re-pull.
 /// That's the lesser evil compared to the alternative — silent "my
 /// notes vanished" on a server switch.
-fn reset_sync_cursors(db: &Db) -> AppResult<()> {
+fn reset_sync_cursors(db: &Db, account: Option<&str>) -> AppResult<()> {
     db.with_conn_mut(|c| {
         let tx = c.transaction()?;
-        tx.execute("DELETE FROM sync_state", [])?;
+        tx.execute(
+            "DELETE FROM sync_state WHERE kind != ?1",
+            rusqlite::params![crate::sync::PLACEMENTS_OWNER],
+        )?;
         tx.execute("DELETE FROM tombstones", [])?;
+        // Kept, like the rows they are for: signing back in, a move this
+        // device made and that lost still has to give way to the one that
+        // won, and the record of it is how the device knows.
+        tx.execute(
+            "UPDATE placements SET etebase_uid = NULL, etebase_etag = NULL, dirty = 1",
+            [],
+        )?;
+        if let Some(account) = account {
+            crate::sync::keep_own_placements(&tx, account)?;
+        }
         // The room keys kept here were sealed for the session that is
         // ending. Nothing can open them once its secret is gone, and the
         // next sign-in brings them again.
@@ -474,7 +493,7 @@ pub fn end_session_locally(app: &AppHandle) {
     };
     clear_local_state(&path, &active_keyring_account(app));
     if let Some(db) = app.try_state::<Db>() {
-        if let Err(err) = reset_sync_cursors(db.inner()) {
+        if let Err(err) = reset_sync_cursors(db.inner(), Some(&account_identity(&info))) {
             log::warn!("[auth] reset_sync_cursors after the session ended: {err}");
         }
     }
@@ -554,6 +573,9 @@ pub async fn etebase_logout(app: AppHandle) -> CommandResult<()> {
     let path = session_path(&app).map_err(String::from)?;
     let stored = read_stored(&path).map_err(String::from)?;
     let keyring_account = active_keyring_account(&app);
+    let account = stored
+        .as_ref()
+        .map(|stored| format!("{}\n{}", stored.server_url, stored.username));
 
     if let Some(stored) = stored {
         // Both `restore_account` and `account.logout()` end up
@@ -598,7 +620,7 @@ pub async fn etebase_logout(app: AppHandle) -> CommandResult<()> {
     // retry. Worst case: pull_folders self-heals from bad_stoken on
     // the next login.
     if let Some(db) = app.try_state::<Db>() {
-        if let Err(err) = reset_sync_cursors(db.inner()) {
+        if let Err(err) = reset_sync_cursors(db.inner(), account.as_deref()) {
             log::warn!("[auth] reset_sync_cursors on logout: {err}");
         }
     }
@@ -939,7 +961,7 @@ mod tests {
         })
         .unwrap();
 
-        reset_sync_cursors(&db).unwrap();
+        reset_sync_cursors(&db, None).unwrap();
 
         db.with_conn(|c| {
             let room_keys: i64 = c
@@ -1002,7 +1024,7 @@ mod tests {
         // reset_sync_cursors doesn't disturb that — the trash
         // collection is a local-only construct and must never be
         // pushed to a server.
-        reset_sync_cursors(&db).unwrap();
+        reset_sync_cursors(&db, None).unwrap();
         db.with_conn(|c| {
             let dirty: i64 = c
                 .query_row(

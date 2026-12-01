@@ -1084,6 +1084,52 @@ const MIGRATIONS: &[Migration] = &[
             );
         "#,
     },
+    Migration {
+        to: 40,
+        // The revision of the item this device had merged when it queued the
+        // delete, and the row the item belonged to. A delete of any other
+        // revision would take content with it that this device never saw.
+        sql: r#"
+            ALTER TABLE tombstones ADD COLUMN seen_etag TEXT;
+            ALTER TABLE tombstones ADD COLUMN row_id TEXT;
+        "#,
+    },
+    Migration {
+        to: 41,
+        // Where this account last put a note or folder that it moved from
+        // one space to another, see `placements`. `moved_at`, `gen`, `depth`,
+        // `carried_at` and `nonce` order two records for one row. `deleted`
+        // says the move was a delete for good, and `strays`, this device's
+        // own, where a move that delete did not know of left the row. `seen_gen`
+        // and `lost` are this device's own, like `taken_from`. `taken_from` is this
+        // device's own and does not sync: a JSON list of the spaces (null
+        // for the vault) that the row may be taken from. `released` on a
+        // note gets
+        // a second value, for a note that waits one sync before it goes up
+        // again; the column needs no change for that.
+        sql: r#"
+            CREATE TABLE placements (
+                id             TEXT PRIMARY KEY,
+                share_scope_id TEXT,
+                moved_at       INTEGER NOT NULL,
+                carried_at     INTEGER NOT NULL DEFAULT 0,
+                depth          INTEGER NOT NULL DEFAULT 0,
+                gen            INTEGER NOT NULL DEFAULT 0,
+                seen_gen       INTEGER NOT NULL DEFAULT 0,
+                lost           TEXT NOT NULL DEFAULT '[]',
+                deleted        INTEGER NOT NULL DEFAULT 0,
+                strays         TEXT NOT NULL DEFAULT '[]',
+                nonce          TEXT NOT NULL,
+                taken_from     TEXT NOT NULL DEFAULT '[]',
+                etebase_uid    TEXT,
+                etebase_etag   TEXT,
+                dirty          INTEGER NOT NULL DEFAULT 1
+            );
+            CREATE INDEX idx_placements_dirty ON placements(dirty) WHERE dirty = 1;
+            CREATE INDEX idx_placements_etebase_uid ON placements(etebase_uid)
+                WHERE etebase_uid IS NOT NULL;
+        "#,
+    },
 ];
 
 pub fn run(conn: &mut Connection) -> AppResult<()> {

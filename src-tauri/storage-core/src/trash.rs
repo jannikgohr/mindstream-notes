@@ -81,6 +81,7 @@ pub fn empty(conn: &mut Connection) -> AppResult<TrashCounts> {
     // pattern as `notes::purge` — read the etebase_uids *before* the
     // DELETE, since the cascade on `assets` would otherwise drop them.
     for id in &note_ids {
+        crate::placements::deleted(&tx, "notes", id)?;
         let note_uid: Option<String> = tx
             .query_row(
                 "SELECT etebase_uid FROM notes WHERE id = ?1",
@@ -102,6 +103,7 @@ pub fn empty(conn: &mut Connection) -> AppResult<TrashCounts> {
         }
     }
     for id in &folder_ids {
+        crate::placements::deleted(&tx, "collections", id)?;
         let folder_uid: Option<String> = tx
             .query_row(
                 "SELECT etebase_uid FROM collections WHERE id = ?1",

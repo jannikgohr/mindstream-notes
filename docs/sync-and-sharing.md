@@ -120,8 +120,15 @@ removed cannot come back by a link, not even a new one, until you invite them.
 If the folder has invite links that can still be used, the app then asks whether
 to remove those too. Anyone holding one can still use it, and that includes the
 person you removed if they have another account.
-**Stop sharing…** does that for everyone at once, and you keep the folder.
+**Stop sharing…** does that for everyone at once, and you keep the folder. It
+syncs first, so it needs the server: what the others wrote reaches you before
+they lose access.
 Someone you shared with can choose **Leave shared folder…**.
+
+When a folder is taken off a device, notes there with changes that had not
+synced yet are not deleted with it. They stay as that person's own notes at the
+top of **Home**, named `<title> (unsynced, from <folder>)`. Leaving a folder
+yourself removes everything in it.
 
 ### Invite links
 

@@ -116,32 +116,55 @@ pub(crate) fn scope_stoken_key(scope: &str) -> String {
 pub(crate) fn purge_local_scope(db: &Db, scope: &str) -> AppResult<()> {
     db.with_conn_mut(|conn| {
         let tx = conn.transaction()?;
-        tx.execute(
-            "DELETE FROM assets WHERE share_scope_id = ?1",
-            params![scope],
-        )?;
-        tx.execute(
-            "DELETE FROM notes WHERE share_scope_id = ?1",
-            params![scope],
-        )?;
-        tx.execute(
-            "DELETE FROM collections WHERE share_scope_id = ?1",
-            params![scope],
-        )?;
-        tx.execute(
-            "DELETE FROM tombstones WHERE share_scope_id = ?1",
-            params![scope],
-        )?;
-        tx.execute(
-            "DELETE FROM sync_state WHERE kind IN (?1, ?2)",
-            params![
-                scope_stoken_key(scope),
-                crate::sync::held_key(&scope_stoken_key(scope)),
-            ],
-        )?;
+        purge_scope_rows(&tx, scope)?;
         tx.commit()?;
         Ok(())
     })
+}
+
+/// [`purge_local_scope`] for a folder that was taken away: the notes with
+/// unpushed changes are moved out first, see [`keep_unpushed_notes`]. One
+/// transaction, so no save can land between the two.
+fn purge_lost_scope(db: &Db, scope: &str) -> AppResult<()> {
+    log::info!("[sharing] shared folder {scope} is no longer accessible; removing it locally");
+    db.with_conn_mut(|conn| {
+        let tx = conn.transaction()?;
+        // Before the notes with unpushed changes get new ids: it goes by
+        // the ids they have.
+        crate::sync::come_back_for_scope(&tx, scope)?;
+        keep_unpushed_notes(&tx, scope, None)?;
+        purge_scope_rows(&tx, scope)?;
+        tx.commit()?;
+        Ok(())
+    })
+}
+
+fn purge_scope_rows(tx: &Connection, scope: &str) -> AppResult<()> {
+    crate::sync::come_back_for_scope(tx, scope)?;
+    tx.execute(
+        "DELETE FROM assets WHERE share_scope_id = ?1",
+        params![scope],
+    )?;
+    tx.execute(
+        "DELETE FROM notes WHERE share_scope_id = ?1",
+        params![scope],
+    )?;
+    tx.execute(
+        "DELETE FROM collections WHERE share_scope_id = ?1",
+        params![scope],
+    )?;
+    tx.execute(
+        "DELETE FROM tombstones WHERE share_scope_id = ?1",
+        params![scope],
+    )?;
+    tx.execute(
+        "DELETE FROM sync_state WHERE kind IN (?1, ?2)",
+        params![
+            scope_stoken_key(scope),
+            crate::sync::held_key(&scope_stoken_key(scope)),
+        ],
+    )?;
+    Ok(())
 }
 
 /// Delete a folder subtree locally: the root, the folders under it, their
@@ -221,17 +244,181 @@ pub(super) fn scopes_to_purge<'a>(
 pub(crate) fn reconcile_revoked_shares(db: &Db, live_scopes: &HashSet<String>) -> AppResult<()> {
     let local_scopes = local_received_scopes(db)?;
     for scope in scopes_to_purge(&local_scopes, live_scopes) {
-        log::info!("[sharing] shared folder {scope} is no longer accessible; removing it locally");
-        purge_local_scope(db, scope)?;
+        purge_lost_scope(db, scope)?;
+    }
+    let owned_scopes = local_owned_scopes(db)?;
+    for scope in scopes_to_purge(&owned_scopes, live_scopes) {
+        release_owned_scope(db, scope)?;
+    }
+    // A folder whose root never arrived here has no rows to go by.
+    db.with_conn(|conn| {
+        crate::sync::forget_pull_markers(conn, &|scope| live_scopes.contains(scope))
+    })
+}
+
+/// Before rows of a shared folder that was shared with this account are
+/// removed here because the folder, or a folder in it, was taken away, keep
+/// the notes with unpushed changes. Each becomes a note of the user's own at
+/// the top of the vault, named after the shared folder it came from, and
+/// goes up with the next sync. The folder's owner never sees it: what was
+/// written here and never arrived is not lost with the access. `under`
+/// narrows it to one folder's subtree.
+///
+/// The kept note is a new row, as a conflict copy is. Under its old id it
+/// would stand in the way of the shared note if the folder came back.
+///
+/// Leaving a folder does not do this. That is the user's own choice.
+pub(crate) fn keep_unpushed_notes(
+    conn: &Connection,
+    scope: &str,
+    under: Option<&str>,
+) -> AppResult<()> {
+    let folder: String = conn
+        .query_row(
+            "SELECT name FROM collections WHERE share_scope_id = ?1 AND share_id IS NOT NULL",
+            params![scope],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or_default();
+    let unpushed: Vec<String> = {
+        let mut stmt = conn.prepare(
+            "SELECT id FROM notes
+              WHERE share_scope_id = ?1 AND dirty = 1
+                AND (?2 IS NULL OR parent_collection_id IN (
+                    WITH RECURSIVE subtree(id) AS (
+                        SELECT ?2
+                        UNION ALL
+                        SELECT c.id FROM collections c
+                          JOIN subtree s ON c.parent_collection_id = s.id
+                    )
+                    SELECT id FROM subtree))",
+        )?;
+        let rows = stmt.query_map(params![scope, under], |r| r.get(0))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    for old in &unpushed {
+        let kept = format!("note_{}", uuid::Uuid::new_v4());
+        conn.execute(
+            "INSERT INTO notes (id, parent_collection_id, title, body, position, created,
+                                modified, trashed_at, yrs_state, dirty, payload_schema,
+                                favourite, note_kind, tags_state)
+             SELECT ?2, NULL, title || ' (unsynced, from ' || ?3 || ')', body, position,
+                    created, modified, trashed_at, yrs_state, 1, payload_schema, favourite,
+                    note_kind, tags_state
+               FROM notes WHERE id = ?1",
+            params![old, kept, folder],
+        )?;
+        conn.execute(
+            "INSERT INTO note_tags(note_id, tag) SELECT ?2, tag FROM note_tags WHERE note_id = ?1",
+            params![old, kept],
+        )?;
+        conn.execute(
+            "UPDATE assets
+                SET owning_note_id = ?2, share_scope_id = NULL, etebase_uid = NULL,
+                    etebase_etag = NULL, released = 0, dirty = 1
+              WHERE owning_note_id = ?1",
+            params![old, kept],
+        )?;
+        // The old row takes its references with it, and an attachment
+        // nothing references is swept.
+        conn.execute(
+            "INSERT OR IGNORE INTO asset_refs(asset_id, note_id)
+             SELECT asset_id, ?2 FROM asset_refs WHERE note_id = ?1",
+            params![old, kept],
+        )?;
+        conn.execute("DELETE FROM notes WHERE id = ?1", params![old])?;
+    }
+    if !unpushed.is_empty() {
+        log::info!(
+            "[sharing] kept {} note(s) with unpushed changes from {scope}",
+            unpushed.len()
+        );
     }
     Ok(())
 }
 
-/// Remove the shared folders the server named as lost: ones the account was
-/// taken out of, or whose collection was deleted. Of those, only folders
-/// that were shared with this account are removed. A folder this account
-/// shares is the owner's own content, and when its collection goes the
-/// rows come back through the vault.
+/// Every scope this device holds a shared folder of.
+pub(crate) fn local_shared_scopes(db: &Db) -> AppResult<Vec<String>> {
+    let mut scopes = local_received_scopes(db)?;
+    scopes.extend(local_owned_scopes(db)?);
+    Ok(scopes)
+}
+
+/// [`forget_deleted_scope`] for a scope the server no longer has and that
+/// no row here is in any more. Returns whether that was so.
+pub(crate) fn forget_emptied_scope(db: &Db, scope: &str) -> AppResult<bool> {
+    db.with_conn(|conn| {
+        let in_use: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM collections WHERE share_scope_id = ?1)
+                 OR EXISTS(SELECT 1 FROM notes WHERE share_scope_id = ?1)
+                 OR EXISTS(SELECT 1 FROM assets WHERE share_scope_id = ?1)",
+            params![scope],
+            |r| r.get(0),
+        )?;
+        if !in_use {
+            forget_deleted_scope(conn, scope)?;
+        }
+        Ok(!in_use)
+    })
+}
+
+/// The scopes of the folders this device holds as shared by this account.
+fn local_owned_scopes(db: &Db) -> AppResult<Vec<String>> {
+    db.with_conn(|conn| {
+        let mut stmt = conn.prepare(
+            "SELECT DISTINCT share_scope_id
+               FROM collections
+              WHERE COALESCE(shared_by_me, 0) = 1
+                AND share_scope_id IS NOT NULL",
+        )?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    })
+}
+
+/// A folder this account shared is shared no more: another of its devices
+/// stopped sharing it and the collection is gone. The rows are the owner's
+/// own content, so they stay and are let go to the vault, where that
+/// device's copies claim them by id and unpushed edits here merge in (see
+/// `sync::claim`). Nothing is deleted on the server: there is nothing left
+/// there to delete.
+pub(crate) fn release_owned_scope(db: &Db, scope: &str) -> AppResult<()> {
+    log::info!(
+        "[sharing] shared folder {scope} is no longer shared; its rows go back to the vault"
+    );
+    db.with_conn_mut(|conn| {
+        let tx = conn.transaction()?;
+        tx.execute(
+            "UPDATE collections
+                SET shared_by_me = 0, share_id = NULL, shared_role = NULL, shared_owner = NULL
+              WHERE share_scope_id = ?1",
+            params![scope],
+        )?;
+        for table in ["collections", "notes", "assets"] {
+            tx.execute(
+                &format!(
+                    "UPDATE {table}
+                        SET share_scope_id = NULL, etebase_uid = NULL, etebase_etag = NULL,
+                            released = 0
+                      WHERE share_scope_id = ?1"
+                ),
+                params![scope],
+            )?;
+        }
+        forget_deleted_scope(&tx, scope)?;
+        tx.commit()?;
+        Ok(())
+    })
+}
+
+/// Deal with the shared folders the server named as lost: ones the account
+/// was taken out of, or whose collection was deleted. A folder that was
+/// shared with this account is removed. A folder this account shares is the
+/// owner's own content and goes back to the vault, see
+/// [`release_owned_scope`].
 pub(crate) fn purge_lost_shares(db: &Db, lost: &[String]) -> AppResult<()> {
     if lost.is_empty() {
         return Ok(());
@@ -240,10 +427,17 @@ pub(crate) fn purge_lost_shares(db: &Db, lost: &[String]) -> AppResult<()> {
         .iter()
         .filter(|scope| lost.contains(scope))
     {
-        log::info!("[sharing] shared folder {scope} is no longer accessible; removing it locally");
-        purge_local_scope(db, scope)?;
+        purge_lost_scope(db, scope)?;
     }
-    Ok(())
+    for scope in local_owned_scopes(db)?
+        .iter()
+        .filter(|scope| lost.contains(scope))
+    {
+        release_owned_scope(db, scope)?;
+    }
+    db.with_conn(|conn| {
+        crate::sync::forget_pull_markers(conn, &|scope| !lost.iter().any(|gone| gone == scope))
+    })
 }
 
 /// Stop sharing a folder the current user owns. The owner keeps the folder:
@@ -252,6 +446,26 @@ pub(crate) fn purge_lost_shares(db: &Db, lost: &[String]) -> AppResult<()> {
 /// to drop its copy.
 #[tauri::command]
 pub async fn stop_sharing_collection(app: AppHandle, collection_id: String) -> CommandResult<()> {
+    // What the members pushed has to be here before the folder leaves the
+    // shared space: deleting the collection deletes what was not pulled.
+    crate::sync::sync_now(app.clone())
+        .await
+        .map_err(|e| format!("Sync before you stop sharing: {e}"))?;
+    {
+        // No other sync between the pull below and the delete.
+        let scheduler = app.state::<crate::sync::scheduler::SyncScheduler>();
+        let _guard = scheduler.acquire_in_flight().await;
+        stop_sharing_synced(app.clone(), collection_id).await?;
+    }
+    // The vault copies go up now, so the owner's other devices find them
+    // when they notice the folder is no longer shared.
+    if let Err(e) = crate::sync::sync_now(app).await {
+        log::warn!("[sharing] sync after stop sharing: {e:?}");
+    }
+    Ok(())
+}
+
+async fn stop_sharing_synced(app: AppHandle, collection_id: String) -> CommandResult<()> {
     let job = app.state::<crate::vault_jobs::Jobs>().enter()?;
     let blocking_job = job.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -267,19 +481,33 @@ pub async fn stop_sharing_collection(app: AppHandle, collection_id: String) -> C
             ));
         }
 
+        let cm = account
+            .collection_manager()
+            .map_err(|e| AppError::InvalidArg(format!("collection_manager: {e}")))?;
+        // A sync does not fail for one shared folder it could not pull, so
+        // this folder is pulled once more, and this time it has to work.
+        if let Some(scope) = scope.as_deref() {
+            let username = crate::auth::read_session_info(&app)
+                .ok()
+                .flatten()
+                .map(|info| info.username);
+            crate::sync::scopes::pull_shared_folder(&db, &cm, scope, username.as_deref())?;
+        }
+
         // Locally first, so the owner has their content whatever the server
         // call below does.
         db.with_conn(|conn| detach_owner_share(conn, &collection_id))?;
 
         // Then the collection. A failure leaves the others with access until
         // it is retried, and is not allowed to undo the local step.
-        let cm = account
-            .collection_manager()
-            .map_err(|e| AppError::InvalidArg(format!("collection_manager: {e}")))?;
         if let Some(uid) = scope.as_deref().or(share_id.as_deref()) {
             match open_space(&cm, uid) {
-                Ok(Some(collection)) => delete_best_effort(&cm, collection),
-                Ok(None) => {}
+                Ok(Some(collection)) => {
+                    if delete_best_effort(&cm, collection) {
+                        db.with_conn(|conn| forget_deleted_scope(conn, uid))?;
+                    }
+                }
+                Ok(None) => db.with_conn(|conn| forget_deleted_scope(conn, uid))?,
                 Err(e) => log::warn!("[sharing] fetch {uid} to stop sharing: {e}"),
             }
         }
@@ -291,13 +519,36 @@ pub async fn stop_sharing_collection(app: AppHandle, collection_id: String) -> C
     .map_err(Into::into)
 }
 
-/// Delete a shared collection. Failing is logged and no more.
-fn delete_best_effort(cm: &CollectionManager, mut collection: Collection) {
+/// Delete a shared collection. Failing is logged and no more. Returns
+/// whether it is gone.
+fn delete_best_effort(cm: &CollectionManager, mut collection: Collection) -> bool {
     if let Err(e) = collection.delete() {
         log::warn!("[sharing] mark {} deleted: {e}", collection.uid());
-        return;
+        return false;
     }
-    if let Err(e) = cm.upload(&collection, None) {
-        log::warn!("[sharing] upload delete of {}: {e}", collection.uid());
+    match cm.upload(&collection, None) {
+        Ok(()) => true,
+        Err(e) => {
+            log::warn!("[sharing] upload delete of {}: {e}", collection.uid());
+            false
+        }
     }
+}
+
+/// The deletes queued for a shared collection that is gone, and its
+/// cursors. Its items went with it. Left queued, they name a space with
+/// work to send on every sync, which then never finds it.
+pub(super) fn forget_deleted_scope(conn: &Connection, scope: &str) -> AppResult<()> {
+    conn.execute(
+        "DELETE FROM tombstones WHERE share_scope_id = ?1",
+        params![scope],
+    )?;
+    conn.execute(
+        "DELETE FROM sync_state WHERE kind IN (?1, ?2)",
+        params![
+            scope_stoken_key(scope),
+            crate::sync::held_key(&scope_stoken_key(scope)),
+        ],
+    )?;
+    Ok(())
 }

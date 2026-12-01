@@ -186,6 +186,7 @@ fn update_note_parent(id: &str, new_parent: Option<String>) -> crate::notes::Upd
         tags: None,
         yrs_state: None,
         favourite: None,
+        base_revision: None,
     }
 }
 
@@ -461,11 +462,15 @@ fn sweep_queues_tombstones_for_aged_pushed_items() {
     let folder = make_folder(&db, "aged", Some(TRASH_ID.into()));
     set_folder_uid(&db, &folder, "s-folder-1");
     force_trashed_at_folder(&db, &folder, &long_ago);
+    let inside = make_folder(&db, "inside", Some(folder.clone()));
+    set_folder_uid(&db, &inside, "s-folder-2");
 
     let purged = db.with_conn_mut(|c| sweep(c, 30)).unwrap();
     assert_eq!(purged, 2, "the aged note and folder");
 
     let kinds = tombstone_kinds(&db);
+    let folders = kinds.iter().filter(|kind| *kind == "folder").count();
+    assert_eq!(folders, 2, "the folder inside has an item of its own");
     assert!(kinds.contains(&"note".to_string()));
     assert!(kinds.contains(&"asset".to_string()));
     assert!(kinds.contains(&"folder".to_string()));

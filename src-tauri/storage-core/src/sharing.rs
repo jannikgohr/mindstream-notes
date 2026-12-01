@@ -81,55 +81,81 @@ pub fn ensure_subtree_writable(conn: &Connection, id: &str) -> AppResult<()> {
 
 use chrono::Utc;
 use std::collections::HashSet;
+/// Move the folder `root_folder_id` and what is under it into
+/// `target_scope`, as the user's own move, which is written down for every
+/// row that goes (see [`crate::placements`]).
 pub fn rehome_folder_subtree(
     conn: &Connection,
     root_folder_id: &str,
     target_scope: Option<&str>,
 ) -> AppResult<()> {
-    const SUBTREE_CTE: &str = "WITH RECURSIVE subtree(id) AS (
+    carry_folder_subtree(conn, root_folder_id, target_scope)?;
+    crate::placements::moved_along(conn, root_folder_id, target_scope)?;
+    crate::placements::moved(conn, root_folder_id, target_scope)
+}
+
+/// [`rehome_folder_subtree`] with nothing written down, for sync, which
+/// writes its own record of why the folder went.
+pub fn carry_folder_subtree(
+    conn: &Connection,
+    root_folder_id: &str,
+    target_scope: Option<&str>,
+) -> AppResult<()> {
+    // A folder inside that is the top of a share of its own stays in its
+    // space, with what is in it.
+    const MOVING: &str = "WITH RECURSIVE subtree(id) AS (
             SELECT ?1
             UNION ALL
             SELECT c.id FROM collections c JOIN subtree s ON c.parent_collection_id = s.id
+             WHERE c.share_id IS NULL
+        ), folders(id) AS (
+            SELECT id FROM subtree
+        ), moving(id) AS (
+            SELECT n.id FROM notes n JOIN subtree s ON s.id = n.parent_collection_id
         )";
 
     if target_scope.is_some() {
         crate::demo_notes::ensure_folder_shareable(conn, root_folder_id)?;
     }
+    let moving = params![root_folder_id, target_scope];
+    let column = |sql: &str| -> AppResult<Vec<String>> {
+        let mut stmt = conn.prepare(&format!("{MOVING} {sql}"))?;
+        let rows = stmt.query_map(params![root_folder_id], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    };
 
     // 1. Queue tombstones for already-pushed rows before we stamp/detach, so
     //    each delete routes to the row's current (source) scope collection.
-    let folder_uids = collect_uids(
-        conn,
-        &format!("{SUBTREE_CTE} SELECT etebase_uid FROM collections WHERE id IN (SELECT id FROM subtree) AND etebase_uid IS NOT NULL"),
-        root_folder_id,
-    )?;
-    for uid in &folder_uids {
-        crate::tombstones::queue_tombstone(conn, "folder", uid)?;
+    for uid in column(
+        "SELECT etebase_uid FROM collections
+          WHERE id IN (SELECT id FROM folders) AND etebase_uid IS NOT NULL",
+    )? {
+        crate::tombstones::queue_tombstone(conn, "folder", &uid)?;
     }
-    let note_uids = collect_uids(
-        conn,
-        &format!("{SUBTREE_CTE} SELECT etebase_uid FROM notes WHERE parent_collection_id IN (SELECT id FROM subtree) AND etebase_uid IS NOT NULL"),
-        root_folder_id,
-    )?;
-    for uid in &note_uids {
-        crate::tombstones::queue_tombstone(conn, "note", uid)?;
+    for uid in column(
+        "SELECT etebase_uid FROM notes
+          WHERE id IN (SELECT id FROM moving) AND etebase_uid IS NOT NULL",
+    )? {
+        crate::tombstones::queue_tombstone(conn, "note", &uid)?;
     }
-    let moving_notes: Vec<String> = {
-        let mut stmt = conn.prepare(&format!(
-            "{SUBTREE_CTE} SELECT id FROM notes WHERE parent_collection_id IN (SELECT id FROM subtree)"
-        ))?;
-        let rows = stmt.query_map(params![root_folder_id], |r| r.get(0))?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()?
-    };
+    let moving_notes = column("SELECT id FROM moving")?;
 
     // 2. Stamp the target scope, detach from the source, and mark dirty.
     conn.execute(
-        &format!("{SUBTREE_CTE} UPDATE collections SET share_scope_id = ?2, etebase_uid = NULL, dirty = 1, released = 0 WHERE id IN (SELECT id FROM subtree)"),
-        params![root_folder_id, target_scope],
+        &format!(
+            "{MOVING} UPDATE collections
+                SET share_scope_id = ?2, etebase_uid = NULL, dirty = 1, released = 0
+              WHERE id IN (SELECT id FROM folders)"
+        ),
+        moving,
     )?;
     conn.execute(
-        &format!("{SUBTREE_CTE} UPDATE notes SET share_scope_id = ?2, etebase_uid = NULL, dirty = 1, released = 0 WHERE parent_collection_id IN (SELECT id FROM subtree)"),
-        params![root_folder_id, target_scope],
+        &format!(
+            "{MOVING} UPDATE notes
+                SET share_scope_id = ?2, etebase_uid = NULL, dirty = 1, released = 0
+              WHERE id IN (SELECT id FROM moving)"
+        ),
+        moving,
     )?;
     rehome_assets_for_notes(conn, &moving_notes, target_scope)?;
     Ok(())
@@ -165,7 +191,7 @@ pub fn rehome_note_subtree(
         params![note_id, target_scope],
     )?;
     rehome_assets_for_notes(conn, &[note_id.to_string()], target_scope)?;
-    Ok(())
+    crate::placements::moved(conn, note_id, target_scope)
 }
 
 #[derive(Debug)]
@@ -367,13 +393,8 @@ pub fn rewrite_note_asset_id(
     let rewritten_state =
         state.map(|bytes| crate::yrs_doc::replace_asset_id(&bytes, old_id, new_id));
     conn.execute(
-        "UPDATE notes SET body = ?1, yrs_state = ?2, modified = ?3, dirty = 1 WHERE id = ?4",
-        params![
-            rewritten_body,
-            rewritten_state,
-            Utc::now().to_rfc3339(),
-            note_id
-        ],
+        "UPDATE notes SET body = ?1, yrs_state = ?2, dirty = 1 WHERE id = ?3",
+        params![rewritten_body, rewritten_state, note_id],
     )?;
     crate::history::rewrite_asset_id_in_snapshots(conn, note_id, old_id, new_id)
 }
@@ -420,12 +441,4 @@ pub fn is_share_anchor(conn: &Connection, id: &str) -> AppResult<bool> {
         .optional()?
         .flatten()
         .is_some())
-}
-
-// `sql` is always a crate-internal literal built from `SUBTREE_CTE` above (no
-// user input in the query text); `root_folder_id` is bound as a parameter.
-pub fn collect_uids(conn: &Connection, sql: &str, root_folder_id: &str) -> AppResult<Vec<String>> {
-    let mut stmt = conn.prepare(sql)?;
-    let rows = stmt.query_map(params![root_folder_id], |r| r.get::<_, String>(0))?;
-    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }

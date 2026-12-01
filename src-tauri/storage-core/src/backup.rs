@@ -376,6 +376,7 @@ pub fn sanitize_for_foreign_account(staged: &mut Connection) -> AppResult<()> {
     // queued tombstones for the foreign account.
     tx.execute("DELETE FROM sync_state", [])?;
     tx.execute("DELETE FROM tombstones", [])?;
+    tx.execute("DELETE FROM placements", [])?;
     tx.commit()?;
     Ok(())
 }

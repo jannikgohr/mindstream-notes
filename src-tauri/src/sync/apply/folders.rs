@@ -32,11 +32,8 @@ pub(in crate::sync) fn apply_folder(
         .map_err(|e| AppError::InvalidArg(format!("folder content: {e}")))?;
     let payload: FolderPayload = rmp_serde::from_slice(&raw)
         .map_err(|e| AppError::InvalidArg(format!("folder msgpack: {e}")))?;
-    if !db.with_conn(|c| may_claim(c, "collections", &payload.id, scope))? {
-        return Ok(Pulled::Refused);
-    }
     let etag = item.etag().to_string();
-    apply_folder_payload(
+    claim_folder(
         db,
         payload,
         item.uid(),
@@ -44,20 +41,19 @@ pub(in crate::sync) fn apply_folder(
         scope,
         preserve_dirty_local_edits,
     )
-    .map(Pulled::Done)
 }
 
-/// Apply a decoded folder payload to local SQLite. Split out from
-/// `apply_folder` so the local-vs-remote metadata logic can be unit-tested
-/// without constructing an etebase `Item`.
-pub(in crate::sync) fn apply_folder_payload(
+/// Apply a decoded folder payload if its space may write the row it names,
+/// see [`crate::sync::claim`].
+pub(in crate::sync) fn claim_folder(
     db: &Db,
     payload: FolderPayload,
     uid: &str,
     etag: &str,
     scope: Option<&str>,
     preserve_dirty_local_edits: bool,
-) -> AppResult<Option<FolderPayload>> {
+) -> AppResult<Pulled<Option<FolderPayload>>> {
+    db.with_conn(|c| keep_item_the_record_names(c, "collections", &payload.id, uid, scope))?;
     // A local delete or re-home has already retired this remote identity.
     // Pull runs before the queued delete is pushed, so the server can still
     // return its old copy. Reattaching that copy would undo the new scope and
@@ -71,8 +67,37 @@ pub(in crate::sync) fn apply_folder_payload(
         )?)
     })?;
     if retired {
-        return Ok(None);
+        return Ok(Pulled::Done(None));
     }
+    db.with_conn(|c| {
+        follow_record(
+            c,
+            "collections",
+            &payload.id,
+            scope,
+            preserve_dirty_local_edits,
+        )
+    })?;
+    if !db.with_conn(|c| may_claim(c, "collections", &payload.id, scope))? {
+        return Ok(Pulled::Refused);
+    }
+    let id = payload.id.clone();
+    let applied = apply_folder_payload(db, payload, uid, etag, scope, preserve_dirty_local_edits)?;
+    db.with_conn(|c| Ok(mindstream_storage_core::placements::arrived(c, &id, scope)?))?;
+    Ok(Pulled::Done(applied))
+}
+
+/// Apply a decoded folder payload to local SQLite. Split out from
+/// `apply_folder` so the local-vs-remote metadata logic can be unit-tested
+/// without constructing an etebase `Item`.
+pub(in crate::sync) fn apply_folder_payload(
+    db: &Db,
+    payload: FolderPayload,
+    uid: &str,
+    etag: &str,
+    scope: Option<&str>,
+    preserve_dirty_local_edits: bool,
+) -> AppResult<Option<FolderPayload>> {
     let now = Utc::now().to_rfc3339();
 
     // Folder metadata (parent / name / position) is last-write-wins, not a
@@ -80,16 +105,23 @@ pub(in crate::sync) fn apply_folder_payload(
     // overwrite that metadata with the remote's older copy — otherwise an
     // offline rename / move / reorder silently reverts. Mirrors the note
     // metadata-preservation path in `apply_note_payload`.
-    let existing: Option<(i64, String, String)> = db.with_conn(|c| {
+    type Existing = (i64, String, String, Option<String>);
+    let existing: Option<Existing> = db.with_conn(|c| {
         Ok(c.query_row(
-            "SELECT dirty, created, modified FROM collections WHERE id = ?1",
+            "SELECT dirty, created, modified, share_scope_id FROM collections WHERE id = ?1",
             params![payload.id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()?)
     })?;
+    // A row another space takes over lands where that space has it, as a
+    // note does (`apply_note_payload`). Its old parent belongs to the space
+    // it left. A name changed here is still kept.
+    let changes_space = existing
+        .as_ref()
+        .is_some_and(|(.., local_scope)| local_scope.as_deref() != scope);
     let keep_local_meta =
-        preserve_dirty_local_edits && matches!(existing, Some((dirty, _, _)) if dirty != 0);
+        preserve_dirty_local_edits && matches!(existing, Some((dirty, ..)) if dirty != 0);
     let remote_created = payload
         .created
         .as_deref()
@@ -102,7 +134,7 @@ pub(in crate::sync) fn apply_folder_payload(
         .unwrap_or_else(|| {
             existing
                 .as_ref()
-                .map(|(_, _, modified)| modified.as_str())
+                .map(|(_, _, modified, _)| modified.as_str())
                 .unwrap_or(&now)
         });
 
@@ -123,9 +155,11 @@ pub(in crate::sync) fn apply_folder_payload(
                 c.execute(
                     "UPDATE collections
                      SET etebase_uid = ?1, etebase_etag = ?2, dirty = 1, share_scope_id = ?3,
-                         released = 0
+                         released = 0,
+                         parent_collection_id =
+                             CASE WHEN ?5 THEN ?6 ELSE parent_collection_id END
                      WHERE id = ?4",
-                    params![uid, etag, scope, payload.id],
+                    params![uid, etag, scope, payload.id, changes_space, resolved_parent],
                 )?;
             }
             Some(_) => {
@@ -169,13 +203,101 @@ pub(in crate::sync) fn apply_folder_payload(
                 )?;
             }
         }
+        if changes_space {
+            let left = existing.as_ref().and_then(|(.., left)| left.clone());
+            // What was made in the folder and never went up has no item to
+            // follow it with: subfolders, the notes in them and in the
+            // folder itself, and their attachments. It goes where the
+            // folder went. A row that was let go has an item coming, which
+            // claims it and brings its name and place.
+            // Not a row whose own record names a third space. That record
+            // says where it belongs, and an item there will take it.
+            const UNPUSHED: &str = "WITH RECURSIVE placed_elsewhere(id) AS (
+                    SELECT id FROM placements
+                     WHERE share_scope_id IS NOT ?1 AND share_scope_id IS NOT ?3
+                ), moved(id, depth) AS (
+                    SELECT ?2, 0
+                    UNION ALL
+                    SELECT c.id, m.depth + 1
+                      FROM collections c JOIN moved m ON c.parent_collection_id = m.id
+                     WHERE c.etebase_uid IS NULL AND c.released = 0
+                       AND c.id NOT IN (SELECT id FROM placed_elsewhere)
+                ), unsent(id, depth) AS (
+                    SELECT n.id, m.depth + 1
+                      FROM notes n JOIN moved m ON m.id = n.parent_collection_id
+                     WHERE n.etebase_uid IS NULL AND n.released = 0
+                       AND n.id NOT IN (SELECT id FROM placed_elsewhere)
+                )";
+            let moved = params![scope, payload.id, left];
+            if !preserve_dirty_local_edits {
+                // A folder this account can only read would drop them. They
+                // are let go where they are, to be kept as new notes there
+                // (`recover_unclaimed_notes`).
+                c.execute(
+                    &format!(
+                        "{UNPUSHED} UPDATE notes SET released = 1, dirty = 1
+                          WHERE id IN (SELECT id FROM unsent)"
+                    ),
+                    moved,
+                )?;
+                return Ok(());
+            }
+            c.execute(
+                &format!(
+                    "{UNPUSHED} UPDATE assets SET share_scope_id = ?1
+                      WHERE etebase_uid IS NULL
+                        AND owning_note_id IN (SELECT id FROM unsent)"
+                ),
+                moved,
+            )?;
+            // Only this device knows of them, so it is the one to write
+            // down that they went. A record that went on naming the space
+            // they left would be the account's word for a place it has
+            // taken them out of.
+            c.execute(
+                &format!(
+                    "{UNPUSHED} UPDATE placements
+                        SET share_scope_id = ?1, carried_at = MAX(?4, carried_at + 1),
+                            gen = seen_gen + 1,
+                            depth = COALESCE(
+                                (SELECT depth FROM moved WHERE id = placements.id),
+                                (SELECT depth FROM unsent WHERE id = placements.id), 1),
+                            nonce = ?5, deleted = 0, strays = '[]',
+                            taken_from = '[]', dirty = 1
+                      WHERE share_scope_id IS ?3 AND ?1 IS NOT ?3
+                        AND (id IN (SELECT id FROM moved WHERE id != ?2)
+                             OR id IN (SELECT id FROM unsent))"
+                ),
+                params![
+                    scope,
+                    payload.id,
+                    left,
+                    Utc::now().timestamp_millis(),
+                    uuid::Uuid::new_v4().to_string()
+                ],
+            )?;
+            c.execute(
+                &format!(
+                    "{UNPUSHED} UPDATE notes SET share_scope_id = ?1, dirty = 1
+                      WHERE id IN (SELECT id FROM unsent)"
+                ),
+                moved,
+            )?;
+            c.execute(
+                &format!(
+                    "{UNPUSHED} UPDATE collections SET share_scope_id = ?1, dirty = 1
+                      WHERE id != ?2 AND id IN (SELECT id FROM moved)"
+                ),
+                moved,
+            )?;
+        }
         Ok(())
     })?;
 
     // When we preserved local metadata, the local parent is authoritative —
     // return None so `repair_folder_parents` won't reattach it from the remote
     // payload (a folder moved to root offline must stay at root).
-    if keep_local_meta {
+    if keep_local_meta && !changes_space {
         Ok(None)
     } else {
         Ok(Some(payload))

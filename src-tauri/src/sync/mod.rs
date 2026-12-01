@@ -10,6 +10,8 @@
 //!     parent/position/tags/trash.
 //!   * `ms-md-asset` — an attachment, as an `AssetPayload`.
 //!   * `ms-md-signature` — a saved signature.
+//!   * `ms-md-placement` — where the account last moved a note or folder
+//!     to, a `PlacementPayload`. Only the vault's count, see [`claim`].
 //!
 //! On every sync we (1) find or create the collection, (2) pull by its one
 //! stoken and apply remote items to SQLite in an order they can be applied
@@ -59,6 +61,9 @@ use apply::*;
 pub(crate) use changes::forget_account_cursor;
 use changes::*;
 use claim::*;
+pub(crate) use claim::{
+    come_back_for_scope, forget_pull_markers, keep_own_placements, PLACEMENTS_OWNER,
+};
 use collections::*;
 use limits::LimitReached;
 use local_rows::*;
@@ -79,6 +84,7 @@ const ITEM_TYPE_NOTE: &str = "ms-md-note";
 const ITEM_TYPE_FOLDER: &str = "ms-md-folder";
 const ITEM_TYPE_ASSET: &str = "ms-md-asset";
 const ITEM_TYPE_SIGNATURE: &str = "ms-md-signature";
+const ITEM_TYPE_PLACEMENT: &str = "ms-md-placement";
 
 /// The `sync_state` row of the vault collection: its uid and its cursor.
 const KIND_VAULT: &str = "vault";
@@ -87,6 +93,7 @@ const KIND_NOTES: &str = "notes";
 const KIND_FOLDERS: &str = "folders";
 const KIND_ASSETS: &str = "assets";
 const KIND_SIGNATURES: &str = "signatures";
+const KIND_PLACEMENTS: &str = "placements";
 
 const PAYLOAD_SCHEMA: u32 = 2;
 // v2: a room's key comes from the note's key and uid alone. v1 also took
@@ -233,6 +240,16 @@ pub(crate) fn run_session(
     self_username: Option<&str>,
 ) -> Result<Option<SyncDelta>, String> {
     let seal = auth::room_key_seal(app);
+    // The session this sync runs as, read once. Without it the records of
+    // moves cannot be told to be this account's, and nothing is synced.
+    let owned = auth::read_session_info(app)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "not signed in".to_string())
+        .and_then(|info| {
+            db.with_conn(|c| keep_own_placements(c, &auth::account_identity(&info)))
+                .map_err(|e| e.to_string())
+        });
+    owned?;
     match run(db, account, self_username, seal.as_ref()) {
         Ok(mut delta) => {
             // What the sync saw of the notes' keys is kept for the next
@@ -270,6 +287,7 @@ fn mark_local_by_remote_uid_dirty(db: &Db, kind: &str, etebase_uid: &str) -> App
         KIND_NOTES => "notes",
         KIND_ASSETS => "assets",
         KIND_SIGNATURES => "signatures",
+        KIND_PLACEMENTS => "placements",
         _ => return Ok(false),
     };
     db.with_conn(|c| {
@@ -559,6 +577,14 @@ fn run(
     // Every space has been pulled now, so a row that was moving has been
     // let go by the space it left.
     settle_held(db, held, &mut delta)?;
+    db.with_conn_mut(drop_rows_deleted_elsewhere)?;
+    db.with_conn_mut(carry_waited_out_rows)?;
+    db.with_conn_mut(follow_parent_space)?;
+    db.with_conn(bring_attachments_along)?;
+    db.with_conn_mut(keep_notes_of_unclaimed_folders)?;
+    db.with_conn(reupload_unclaimed_folders)?;
+    db.with_conn_mut(recover_unclaimed_notes)?;
+    db.with_conn(replay_requested_spaces)?;
 
     // --- Push phase ---
     // Deletions first, in every space, and only then what is new. A row
@@ -567,11 +593,15 @@ fn run(
     // both, which is what lets a pull refuse an item whose row is at home
     // somewhere else (see `claim`).
     if let Some(vault_im) = &vault_im {
-        for kind in ["folder", "note", "asset"] {
-            drain_tombstones(db, vault_im, kind, None)?;
+        // Before anything else: a record has to be on the server by the
+        // time the item it speaks for is, see `claim`.
+        push_placements(db, vault_im, &mut delta.report.conflicts_resolved)?;
+        for kind in ["placement", "folder", "note", "asset"] {
+            let absorbed = Some(&mut delta.notes_pulled_ids);
+            drain_tombstones_absorbing(db, vault_im, kind, None, absorbed)?;
         }
     }
-    scopes::drain_scope_tombstones(db, &shared.open);
+    scopes::drain_scope_tombstones(db, &shared.open, &mut delta.notes_pulled_ids);
     scopes::push_scopes(db, &cm, &shared.open, &mut delta, seal);
 
     if let Some(vault_im) = &vault_im {

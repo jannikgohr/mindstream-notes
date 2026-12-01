@@ -182,6 +182,11 @@ pub struct Note {
     /// The editor reads this to decide whether to migrate.
     #[serde(default = "default_payload_schema")]
     pub payload_schema: u32,
+    /// The number of the note's latest change to its title or content
+    /// (`change_seq`). A save hands it back as `UpdateNote::base_revision`
+    /// to say what it was made from.
+    #[serde(default)]
+    pub revision: i64,
 }
 
 fn default_payload_schema() -> u32 {
@@ -226,6 +231,14 @@ pub struct UpdateNote {
     /// Toggle the favourite bit. Some(true)/Some(false) writes; None
     /// leaves the existing value untouched.
     pub favourite: Option<bool>,
+    /// The [`Note::revision`] this edit was made from. When the note has
+    /// changed since, as when a sync merged another device's edit under an
+    /// open editor, the content is not written over what is there: a state
+    /// is merged with the stored one, and a body alone is refused with the
+    /// reason `stale_note`, for the caller to load the note and apply its
+    /// change again. Without it the save replaces, as an import does.
+    #[serde(default)]
+    pub base_revision: Option<i64>,
 }
 
 pub(crate) fn row_to_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<NoteSummary> {
@@ -319,7 +332,7 @@ pub fn load(conn: &Connection, id: &str) -> AppResult<Note> {
     let mut stmt = conn.prepare(
         "SELECT id, parent_collection_id, title, position, created, modified,
                 trashed_at, favourite, etebase_uid, note_kind,
-                body, yrs_state, payload_schema
+                body, yrs_state, payload_schema, change_seq
          FROM notes WHERE id = ?1",
     )?;
     let row_data = stmt
@@ -328,18 +341,20 @@ pub fn load(conn: &Connection, id: &str) -> AppResult<Note> {
             let body: String = row.get("body")?;
             let yrs_state: Option<Vec<u8>> = row.get("yrs_state")?;
             let payload_schema: i64 = row.get("payload_schema")?;
-            Ok((summary, body, yrs_state, payload_schema))
+            let revision: i64 = row.get("change_seq")?;
+            Ok((summary, body, yrs_state, payload_schema, revision))
         })
         .optional()?;
 
     match row_data {
-        Some((mut summary, body, yrs_state, payload_schema)) => {
+        Some((mut summary, body, yrs_state, payload_schema, revision)) => {
             summary.tags = load_tags(conn, id)?;
             Ok(Note {
                 summary,
                 body,
                 yrs_state: yrs_state.unwrap_or_default(),
                 payload_schema: payload_schema.max(1) as u32,
+                revision,
             })
         }
         None => Err(AppError::NotFound(format!("note {id}"))),
@@ -456,6 +471,40 @@ pub fn update(conn: &mut Connection, input: UpdateNote) -> AppResult<Note> {
     let now = Utc::now().to_rfc3339();
     let tx = conn.transaction()?;
 
+    // The edit was made from a revision that is no longer the latest, see
+    // `UpdateNote::base_revision`. Asked before anything is written: a title
+    // in the same save moves the revision on.
+    let stale = match input.base_revision {
+        Some(base) if input.body.is_some() || input.yrs_state.is_some() => {
+            let latest: i64 = tx.query_row(
+                "SELECT change_seq FROM notes WHERE id = ?1",
+                params![input.id],
+                |r| r.get(0),
+            )?;
+            latest != base
+        }
+        _ => false,
+    };
+    if stale && input.yrs_state.is_none() {
+        return Err(AppError::Refused {
+            reason: "stale_note",
+            message: "The note changed since it was opened.".into(),
+        });
+    }
+    // What a stale state is merged with. Nothing when the save is not stale.
+    let stored_state = |tx: &Connection| -> AppResult<Vec<u8>> {
+        if !stale {
+            return Ok(Vec::new());
+        }
+        Ok(tx
+            .query_row(
+                "SELECT yrs_state FROM notes WHERE id = ?1",
+                params![input.id],
+                |r| r.get::<_, Option<Vec<u8>>>(0),
+            )?
+            .unwrap_or_default())
+    };
+
     if let Some(title) = &input.title {
         tx.execute(
             "UPDATE notes SET title = ?1, modified = ?2 WHERE id = ?3",
@@ -479,6 +528,10 @@ pub fn update(conn: &mut Connection, input: UpdateNote) -> AppResult<Note> {
         //     granularity and replay against the v1 Y.Text Doc for CRDT
         //     correctness on offline-edit reconciliation.
         if let Some(supplied_state) = &supplied_state {
+            let supplied_state = match stored_state(&tx)? {
+                stored if !stored.is_empty() => yrs_doc::merge_remote(&stored, supplied_state),
+                _ => supplied_state.clone(),
+            };
             tx.execute(
                 "UPDATE notes
                  SET body = ?1, yrs_state = ?2, modified = ?3, payload_schema = 2
@@ -535,23 +588,28 @@ pub fn update(conn: &mut Connection, input: UpdateNote) -> AppResult<Note> {
             &body,
             Some(supplied_state),
         )?;
+        let state = match (normalized_state, stored_state(&tx)?) {
+            (Some(state), stored) if !stored.is_empty() => {
+                Some(yrs_doc::merge_remote(&stored, &state))
+            }
+            (state, _) => state,
+        };
         tx.execute(
             "UPDATE notes
              SET yrs_state = ?1, modified = ?2
              WHERE id = ?3",
-            params![normalized_state, now, input.id],
+            params![state, now, input.id],
         )?;
     }
     crate::assets::register_body_refs(&tx, &input.id, "")?;
     if let Some(parent) = &input.parent_collection_id {
+        let was_in = crate::placements::folder_of(&tx, "notes", &input.id)?;
         tx.execute(
             "UPDATE notes SET parent_collection_id = ?1, modified = ?2 WHERE id = ?3",
             params![parent, now, input.id],
         )?;
         // Mirror of the collection path: stamp `trashed_at` when the note
-        // moves into the trash, clear it on the way out. The soft-delete
-        // path in `notes::trash` keeps its own behaviour (writes
-        // `trashed_at` without moving) for direct-trash operations.
+        // moves into the trash, clear it on the way out.
         crate::collections::stamp_trashed_at_on_parent_change(
             &tx,
             crate::collections::TrashTable::Notes,
@@ -569,6 +627,8 @@ pub fn update(conn: &mut Connection, input: UpdateNote) -> AppResult<Note> {
         let old_scope = crate::sharing::note_scope(&tx, &input.id)?;
         if new_scope != old_scope {
             crate::sharing::rehome_note_subtree(&tx, &input.id, new_scope.as_deref())?;
+        } else {
+            crate::placements::moved_within(&tx, "notes", &input.id, was_in.as_deref())?;
         }
     }
     if let Some(position) = input.position {
@@ -619,17 +679,13 @@ pub fn update(conn: &mut Connection, input: UpdateNote) -> AppResult<Note> {
     load(conn, &input.id)
 }
 
+/// Move a note to the trash, as a batch move there does: out of a shared
+/// folder it goes to the vault, whose trash it is, and the move is written
+/// down.
 pub fn trash(conn: &Connection, id: &str) -> AppResult<()> {
     crate::sharing::ensure_note_writable(conn, id)?;
     let now = Utc::now().to_rfc3339();
-    let n = conn.execute(
-        "UPDATE notes SET parent_collection_id = 'trash', trashed_at = ?1, modified = ?1, dirty = 1 WHERE id = ?2",
-        params![now, id],
-    )?;
-    if n == 0 {
-        return Err(AppError::NotFound(format!("note {id}")));
-    }
-    Ok(())
+    crate::tree_batch::move_note(conn, id, Some(crate::collections::TRASH_ID), &now)
 }
 
 /// Take a note out of the trash, back into the folder it was in when it
@@ -639,6 +695,7 @@ pub fn restore(conn: &Connection, id: &str) -> AppResult<()> {
     let now = Utc::now().to_rfc3339();
     let origin = crate::tree_batch::trashed_from(conn, "notes", id)?;
     let target = crate::tree_batch::restore_target(conn, origin, None)?;
+    let was_in = crate::placements::folder_of(conn, "notes", id)?;
     let n = conn.execute(
         "UPDATE notes SET parent_collection_id = ?1, trashed_at = NULL, modified = ?2, dirty = 1 WHERE id = ?3",
         params![target, now, id],
@@ -646,7 +703,9 @@ pub fn restore(conn: &Connection, id: &str) -> AppResult<()> {
     if n == 0 {
         return Err(AppError::NotFound(format!("note {id}")));
     }
-    crate::tree_batch::rehome_note_if_scope_changed(conn, id, target.as_deref())?;
+    if !crate::tree_batch::rehome_note_if_scope_changed(conn, id, target.as_deref())? {
+        crate::placements::moved_within(conn, "notes", id, was_in.as_deref())?;
+    }
     Ok(())
 }
 
@@ -658,6 +717,13 @@ pub fn purge(conn: &Connection, id: &str) -> AppResult<()> {
         tx.commit()?;
         return Ok(());
     }
+    crate::placements::deleted(conn, "notes", id)?;
+    purge_unrecorded(conn, id)
+}
+
+/// [`purge`] with nothing written down, for sync, which deletes a row
+/// because of a record.
+pub fn purge_unrecorded(conn: &Connection, id: &str) -> AppResult<()> {
     let etebase_uid: Option<String> = conn
         .query_row(
             "SELECT etebase_uid FROM notes WHERE id = ?1",

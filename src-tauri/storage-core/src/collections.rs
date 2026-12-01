@@ -192,6 +192,7 @@ pub fn update(conn: &Connection, input: UpdateCollection) -> AppResult<Collectio
                 ));
             }
         }
+        let was_in = crate::placements::folder_of(conn, "collections", &input.id)?;
         conn.execute(
             "UPDATE collections SET parent_collection_id = ?1, modified = ?2 WHERE id = ?3",
             params![parent, now, input.id],
@@ -222,6 +223,8 @@ pub fn update(conn: &Connection, input: UpdateCollection) -> AppResult<Collectio
             let old_scope = crate::sharing::collection_scope(conn, &input.id)?;
             if new_scope != old_scope {
                 crate::sharing::rehome_folder_subtree(conn, &input.id, new_scope.as_deref())?;
+            } else {
+                crate::placements::moved_within(conn, "collections", &input.id, was_in.as_deref())?;
             }
         }
     }
@@ -265,6 +268,38 @@ pub fn delete(conn: &Connection, id: &str) -> AppResult<()> {
         .flatten();
     if let Some(uid) = etebase_uid {
         crate::tombstones::queue_tombstone(conn, "folder", &uid)?;
+    }
+    // The row takes everything in the folder with it, and each of those has
+    // an item of its own on the server. Left there, they come back as live
+    // notes on the next device that syncs. Their attachments are left to
+    // the sweep, as before: it checks what other notes still show.
+    // Each is written down as deleted too, the folder with them.
+    crate::placements::deleted(conn, "collections", id)?;
+    for (kind, table) in [("note", "notes"), ("folder", "collections")] {
+        let parent = if kind == "note" {
+            "parent_collection_id"
+        } else {
+            "id"
+        };
+        let inside: Vec<(String, Option<String>)> = {
+            let mut stmt = conn.prepare(&format!(
+                "WITH RECURSIVE inside(id) AS (
+                    SELECT ?1
+                    UNION ALL
+                    SELECT c.id FROM collections c JOIN inside i ON c.parent_collection_id = i.id
+                 )
+                 SELECT id, etebase_uid FROM {table}
+                  WHERE id != ?1 AND {parent} IN (SELECT id FROM inside)"
+            ))?;
+            let rows = stmt.query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        for (inside, uid) in inside {
+            crate::placements::deleted(conn, table, &inside)?;
+            if let Some(uid) = uid {
+                crate::tombstones::queue_tombstone(conn, kind, &uid)?;
+            }
+        }
     }
     let n = conn.execute("DELETE FROM collections WHERE id = ?1", params![id])?;
     if n == 0 {

@@ -264,7 +264,7 @@ pub(super) fn push_notes(
         };
 
         let payload = NotePayload {
-            schema: PAYLOAD_SCHEMA,
+            schema: pushed_schema(row.schema),
             id: row.id.clone(),
             parent_folder_id: row.parent_collection_id.clone(),
             title: row.title.clone(),
@@ -510,6 +510,166 @@ pub(super) fn push_signatures(db: &Db, im: &ItemManager, report: &mut SyncReport
     drain_tombstones(db, im, "signature", None)
 }
 
+/// Send the placement records this device wrote or has the later version
+/// of. On a conflict the local record goes over the server's: a later one
+/// there comes back with the next pull and wins then.
+pub(super) fn push_placements(db: &Db, im: &ItemManager, conflicts: &mut usize) -> AppResult<()> {
+    // A folder's move writes one for every row in it. They go a few
+    // hundred at a time, so that a large folder is not one request.
+    // A batch that met a conflict is fetched and met again. Nothing else
+    // goes up before the records have: a record has to be on the server
+    // by the time the item it speaks for is.
+    for _ in 0..5 {
+        let before = *conflicts;
+        for dirty in load_dirty_placements(db)?.chunks(200) {
+            push_placement_batch(db, im, dirty, conflicts)?;
+        }
+        if *conflicts == before {
+            return Ok(());
+        }
+    }
+    Err(AppError::from_server(
+        "transaction placements",
+        EtebaseError::Conflict("records kept changing on the server".into()),
+    ))
+}
+
+fn push_placement_batch(
+    db: &Db,
+    im: &ItemManager,
+    dirty: &[(
+        mindstream_storage_core::placements::Placement,
+        Option<String>,
+    )],
+    conflicts: &mut usize,
+) -> AppResult<()> {
+    let mut existing = fetch_existing(
+        im,
+        &uids_on_server(dirty.iter().map(|(_, uid)| uid)),
+        Existing::Content,
+    )?;
+    // A record another device put there since the pull is met before it is
+    // written over. A later one is taken in and stays.
+    let mut sent: Vec<&(
+        mindstream_storage_core::placements::Placement,
+        Option<String>,
+    )> = Vec::with_capacity(dirty.len());
+    let mut items: Vec<Item> = Vec::with_capacity(dirty.len());
+    for entry in dirty {
+        let (record, uid) = entry;
+        let newer = uid
+            .as_ref()
+            .and_then(|uid| existing.get(uid))
+            .filter(|item| !item.is_deleted() && !item.is_missing_content())
+            .and_then(|item| {
+                let raw = item.content().ok()?;
+                let there = rmp_serde::from_slice::<PlacementPayload>(&raw).ok()?;
+                let there = mindstream_storage_core::placements::Placement {
+                    id: there.id,
+                    scope: there.scope,
+                    moved_at: there.moved_at,
+                    carried_at: there.carried_at,
+                    depth: there.depth,
+                    gen: there.gen,
+                    nonce: there.nonce,
+                    deleted: there.deleted,
+                    taken_from: Vec::new(),
+                    lost: Vec::new(),
+                };
+                (there.id == record.id)
+                    .then(|| (there, item.uid().to_string(), item.etag().to_string()))
+            });
+        if let Some((there, uid, etag)) = newer {
+            let seen: Option<String> = db.with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT etebase_etag FROM placements WHERE id = ?1",
+                    params![record.id],
+                    |r| r.get(0),
+                )?)
+            })?;
+            let later = there.is_later_than(record);
+            if later || seen.as_deref() != Some(etag.as_str()) {
+                db.with_conn(|c| take_placement(c, &there, &uid, &etag))?;
+            }
+            if later {
+                continue;
+            }
+        }
+        sent.push(entry);
+        let payload = PlacementPayload {
+            schema: 1,
+            id: record.id.clone(),
+            scope: record.scope.clone(),
+            moved_at: record.moved_at,
+            carried_at: record.carried_at,
+            depth: record.depth,
+            gen: record.gen,
+            deleted: record.deleted,
+            nonce: record.nonce.clone(),
+        };
+        let bytes = rmp_serde::to_vec_named(&payload)
+            .map_err(|e| AppError::InvalidArg(format!("encode placement: {e}")))?;
+        let mut meta = ItemMetadata::new();
+        meta.set_item_type(Some(ITEM_TYPE_PLACEMENT))
+            .set_name(Some(record.id.clone()))
+            .set_mtime(Some(now_unix_ms()));
+        // A record whose item is gone from the server gets a new one.
+        let held = uid.as_ref().and_then(|uid| existing.remove(uid));
+        let item = match held.filter(|item| !item.is_deleted()) {
+            Some(mut item) => {
+                item.set_meta(&meta)
+                    .map_err(|e| AppError::InvalidArg(format!("set_meta placement: {e}")))?;
+                item.set_content(&bytes)
+                    .map_err(|e| AppError::InvalidArg(format!("set_content placement: {e}")))?;
+                item
+            }
+            None => im
+                .create(&meta, &bytes)
+                .map_err(|e| AppError::InvalidArg(format!("create placement item: {e}")))?,
+        };
+        items.push(item);
+    }
+    if items.is_empty() {
+        return Ok(());
+    }
+    // A record that changed on the server since it was fetched has to be
+    // met before it is written over, see `push_placements`.
+    match im.transaction(items.iter(), None) {
+        Ok(()) => {}
+        Err(EtebaseError::Conflict(msg)) => {
+            log::warn!("[sync] placement records changed on the server: {msg}");
+            *conflicts += 1;
+            return Ok(());
+        }
+        Err(e) => return Err(AppError::from_server("transaction placements", e)),
+    }
+    // A carry made while this one was going up counted from what the
+    // server held before it. It comes after this one, so its `gen` moves up.
+    db.with_conn(|c| {
+        for (item, (record, _)) in items.iter().zip(sent) {
+            c.execute(
+                "UPDATE placements
+                    SET etebase_uid = ?2, etebase_etag = ?3,
+                        gen = CASE WHEN nonce != ?4 AND moved_at = ?6 AND gen > 0 AND gen <= ?5
+                                   THEN ?5 + 1 ELSE gen END,
+                        seen_gen = CASE WHEN moved_at = ?6 THEN MAX(seen_gen, ?5)
+                                        ELSE seen_gen END,
+                        dirty = CASE WHEN nonce = ?4 THEN 0 ELSE dirty END
+                  WHERE id = ?1",
+                params![
+                    record.id,
+                    item.uid(),
+                    item.etag(),
+                    record.nonce,
+                    record.gen,
+                    record.moved_at
+                ],
+            )?;
+        }
+        Ok(())
+    })
+}
+
 /// Try a transaction; on `Error::Conflict`, refetch the colliding items,
 /// CRDT-merge any note bodies, and retry. Bounded retry count so a
 /// pathological case doesn't loop forever.
@@ -609,36 +769,94 @@ pub(super) fn drain_tombstones(
     kind: &str,
     scope: Option<&str>,
 ) -> AppResult<()> {
-    let uids: Vec<String> = db.with_conn(|c| {
-        let rows = match scope {
-            None => {
-                let mut stmt = c.prepare(
-                    "SELECT etebase_uid FROM tombstones
-                     WHERE kind = ?1 AND share_scope_id IS NULL",
-                )?;
-                let rows = stmt.query_map(params![kind], |r| r.get::<_, String>(0))?;
-                rows.collect::<rusqlite::Result<Vec<_>>>()?
-            }
-            Some(id) => {
-                let mut stmt = c.prepare(
-                    "SELECT etebase_uid FROM tombstones
-                     WHERE kind = ?1 AND share_scope_id = ?2",
-                )?;
-                let rows = stmt.query_map(params![kind, id], |r| r.get::<_, String>(0))?;
-                rows.collect::<rusqlite::Result<Vec<_>>>()?
-            }
-        };
-        Ok(rows)
+    drain_tombstones_absorbing(db, im, kind, scope, None)
+}
+
+/// A queued delete whose item the server has in a revision this device
+/// never merged. `seen` is the revision it had when it queued the delete;
+/// one queued before revisions were recorded has none and is trusted.
+fn unseen(seen: Option<&str>, item: &Item) -> bool {
+    !item.is_deleted() && seen.is_some_and(|seen| seen != item.etag())
+}
+
+/// [`drain_tombstones`], and where a note this device moved out of the space
+/// has a revision it never merged, that content is taken into the moved row
+/// first. `absorbed` gets those notes' ids so open editors hear of them.
+/// Without it such a delete waits for a sync that can tell them.
+pub(super) fn drain_tombstones_absorbing(
+    db: &Db,
+    im: &ItemManager,
+    kind: &str,
+    scope: Option<&str>,
+    absorbed: Option<&mut Vec<String>>,
+) -> AppResult<()> {
+    type Queued = (String, Option<String>, Option<String>);
+    let queued: Vec<Queued> = db.with_conn(|c| {
+        let mut stmt = c.prepare(
+            "SELECT etebase_uid, seen_etag, row_id FROM tombstones
+             WHERE kind = ?1 AND share_scope_id IS ?2",
+        )?;
+        let rows = stmt.query_map(params![kind, scope], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     })?;
-    if uids.is_empty() {
+    if queued.is_empty() {
         return Ok(());
     }
 
     // Deleting an item takes its revision and none of its content.
-    let named: Vec<&str> = uids.iter().map(String::as_str).collect();
+    let named: Vec<&str> = queued.iter().map(|(uid, ..)| uid.as_str()).collect();
     let mut existing = fetch_existing(im, &named, Existing::Revision)?;
-    let mut items: Vec<Item> = Vec::with_capacity(uids.len());
-    for uid in &uids {
+
+    let changed: Vec<&str> = queued
+        .iter()
+        .filter(|(uid, seen, _)| {
+            kind == "note"
+                && existing
+                    .get(uid)
+                    .is_some_and(|item| unseen(seen.as_deref(), item))
+        })
+        .map(|(uid, ..)| uid.as_str())
+        .collect();
+    let mut waiting: Vec<&str> = Vec::new();
+    if !changed.is_empty() {
+        match absorbed {
+            Some(absorbed) => {
+                for (uid, item) in fetch_existing(im, &changed, Existing::Content)? {
+                    let payload = item
+                        .content()
+                        .ok()
+                        .and_then(|raw| rmp_serde::from_slice::<NotePayload>(&raw).ok());
+                    // What does not decode has nothing to take. Neither has
+                    // an item that names another note than the one it was:
+                    // only the row that left it may take its content.
+                    let moved = queued
+                        .iter()
+                        .find(|(queued_uid, ..)| *queued_uid == uid)
+                        .and_then(|(.., row_id)| row_id.as_deref());
+                    if let Some(payload) = payload.filter(|p| Some(p.id.as_str()) == moved) {
+                        if absorb_unseen_note(db, &payload, &uid)? {
+                            log::info!(
+                                "[sync] note item {uid}: took a revision this device had not seen into the moved note"
+                            );
+                            absorbed.push(payload.id);
+                        }
+                    }
+                    existing.insert(uid, item);
+                }
+            }
+            None => waiting = changed,
+        }
+    }
+
+    let mut uids: Vec<&str> = Vec::with_capacity(queued.len());
+    let mut items: Vec<Item> = Vec::with_capacity(queued.len());
+    for (uid, ..) in &queued {
+        if waiting.contains(&uid.as_str()) {
+            continue;
+        }
+        uids.push(uid);
         match existing.remove(uid) {
             Some(mut item) => {
                 if !item.is_deleted() {
@@ -665,6 +883,12 @@ pub(super) fn drain_tombstones(
         Ok(())
     })?;
     Ok(())
+}
+
+/// The schema a note goes up in. A note a newer app wrote keeps its own,
+/// so this app never passes off content it cannot read as its own format.
+fn pushed_schema(row_schema: i64) -> u32 {
+    u32::try_from(row_schema).map_or(PAYLOAD_SCHEMA, |schema| schema.max(PAYLOAD_SCHEMA))
 }
 
 #[derive(Clone, Copy)]
@@ -725,13 +949,14 @@ fn acknowledge_push(conn: &Connection, receipt: PushReceipt<'_>) -> AppResult<()
     )?;
     if changed == 0 {
         conn.execute(
-            "INSERT OR IGNORE INTO tombstones(kind, etebase_uid, share_scope_id, queued_at)
-            VALUES (?1, ?2, ?3, CURRENT_TIMESTAMP)",
-            params![kind, receipt.uid, receipt.scope],
+            "INSERT OR IGNORE INTO tombstones
+                (kind, etebase_uid, share_scope_id, queued_at, seen_etag, row_id)
+            VALUES (?1, ?2, ?3, CURRENT_TIMESTAMP, ?4, ?5)",
+            params![kind, receipt.uid, receipt.scope, receipt.etag, receipt.id],
         )?;
     } else if matches!(receipt.kind, PushedKind::Note) {
         conn.execute(
-            "UPDATE notes SET payload_schema = ?1, tags_state = ?2
+            "UPDATE notes SET payload_schema = MAX(payload_schema, ?1), tags_state = ?2
             WHERE id = ?3 AND modified = ?4",
             params![
                 PAYLOAD_SCHEMA as i64,
@@ -807,6 +1032,54 @@ mod receipt_tests {
                 )?,
                 0
             );
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_push_keeps_the_schema_of_a_note_from_a_newer_app() {
+        let db = crate::db::open_memory_for_tests();
+        db.with_conn(|c| {
+            for schema in [1, 3] {
+                let note = crate::notes::create(
+                    c,
+                    crate::notes::CreateNote {
+                        title: None,
+                        body: None,
+                        parent_collection_id: None,
+                        note_kind: None,
+                    },
+                )?;
+                c.execute(
+                    "UPDATE notes SET payload_schema = ?1 WHERE id = ?2",
+                    params![schema, note.summary.id],
+                )?;
+                acknowledge_push(
+                    c,
+                    PushReceipt {
+                        kind: PushedKind::Note,
+                        id: &note.summary.id,
+                        modified: &note.summary.modified,
+                        previous_uid: None,
+                        scope: None,
+                        uid: &format!("uid-{schema}"),
+                        etag: "etag",
+                        tags_state: &[],
+                    },
+                )?;
+                let stored: i64 = c.query_row(
+                    "SELECT payload_schema FROM notes WHERE id = ?1",
+                    params![note.summary.id],
+                    |r| r.get(0),
+                )?;
+                // An older note goes up in today's schema, a newer one in its own.
+                assert_eq!(stored, schema.max(PAYLOAD_SCHEMA as i64));
+                assert_eq!(
+                    pushed_schema(schema),
+                    schema.max(PAYLOAD_SCHEMA as i64) as u32
+                );
+            }
             Ok(())
         })
         .unwrap();

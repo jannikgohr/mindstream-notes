@@ -73,7 +73,11 @@
     onSessionChange,
     authSession
   } from '$lib/api';
-  import { listen, TauriEventName } from '$lib/api/events';
+  import {
+    onRemoteNoteChange,
+    takeInSaved,
+    type StoredRevision
+  } from '$lib/notes/remote-change';
   import {
     horizontalInsertionIndex,
     moveItemToIndex
@@ -1178,20 +1182,41 @@
     savingState = saveScheduler.pending ? 'pending' : 'idle';
   }
 
+  /** The revision of the note as last loaded, saved or merged in here. */
+  let storedRevision: StoredRevision = { id: '' };
+
   function captureSave(): (() => Promise<void>) | null {
     if (!yDoc || isTrashed) return null;
     const capturedNoteId = noteId;
     const renderSnapshot = captureKanbanSave(yDoc);
     const acknowledge = captureBrowserAcknowledgement(capturedNoteId);
+    // A sync may store another state before this one lands. Naming the
+    // revision it was made from has the two merged.
+    const base =
+      storedRevision.id === capturedNoteId
+        ? storedRevision.revision
+        : undefined;
     return async () => {
       savingState = 'saving';
       try {
         const captured = await renderSnapshot();
         if (isTrashed) return;
-        await apiSaveNote(
-          { id: capturedNoteId, ...captured },
+        const saved = await apiSaveNote(
+          {
+            id: capturedNoteId,
+            ...captured,
+            ...(base !== undefined ? { base_revision: base } : {})
+          },
           acknowledge.token
         );
+        if (yDoc && noteId === saved.id && storedRevision.id === saved.id) {
+          storedRevision = takeInSaved(
+            yDoc,
+            captured.yrs_state,
+            saved,
+            REMOTE_SYNC_ORIGIN
+          );
+        }
         acknowledge();
         markNoteSaved(capturedNoteId);
         savingState = 'saved';
@@ -1266,6 +1291,7 @@
 
       const localYDoc = new Y.Doc();
       yDoc = localYDoc;
+      storedRevision = { id: note.id, revision: note.revision };
       const restoreUndo =
         savedUndo && loadRetainedYjsUndo(localYDoc, savedUndo);
       if (note.yrs_state.length > 0) {
@@ -1327,23 +1353,19 @@
 
       // Merge freshly-synced state into the live doc (CRDT-safe). Tagged so the
       // update handler doesn't re-save what just came off disk.
-      void listen(TauriEventName.SyncCompleted, async (payload) => {
-        if (!payload.notes_pulled_ids.includes(noteId) || !yDoc) return;
-        try {
-          const fresh = await loadNote(noteId);
+      unsubSync = onRemoteNoteChange(
+        () => noteId,
+        (fresh) => {
           if (yDoc && fresh.yrs_state.length > 0) {
             Y.applyUpdate(
               yDoc,
               new Uint8Array(fresh.yrs_state),
               REMOTE_SYNC_ORIGIN
             );
+            storedRevision = { id: fresh.id, revision: fresh.revision };
           }
-        } catch (err) {
-          console.warn('[KanbanNoteEditor] sync-completed merge failed', err);
         }
-      }).then((unlisten) => {
-        unsubSync = unlisten;
-      });
+      );
 
       // Command-bus listener: handle app-level active-note search and displace
       // any hidden editor listener so markdown/pdf commands don't leak across

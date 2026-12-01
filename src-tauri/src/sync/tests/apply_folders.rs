@@ -16,7 +16,7 @@ fn stale_vault_pull_does_not_undo_a_local_folder_rehome() {
     })
     .unwrap();
 
-    let repaired = apply_folder_payload(
+    let repaired = claim_folder(
         &db,
         remote_folder("rehome", None, "Original Name"),
         "old-vault-uid",
@@ -25,7 +25,7 @@ fn stale_vault_pull_does_not_undo_a_local_folder_rehome() {
         true,
     )
     .unwrap();
-    assert!(repaired.is_none());
+    assert!(matches!(repaired, Pulled::Done(None)));
     db.with_conn(|c| {
         let state: (String, Option<String>, Option<String>, i64) = c.query_row(
             "SELECT name, share_scope_id, etebase_uid, dirty FROM collections WHERE id = 'rehome'",
@@ -61,8 +61,8 @@ fn apply_folder_keeps_local_metadata_when_dirty() {
     let repaired =
         apply_folder_payload(&db, remote, "uid_r", "etag_new", Some("scope_1"), true).unwrap();
     assert!(
-        repaired.is_none(),
-        "a dirty folder keeps local parent; skip the parent-repair pass"
+        repaired.is_some(),
+        "taken over by another space, it gets its parent from there"
     );
 
     let (name, dirty, scope): (String, i64, Option<String>) = db
@@ -200,4 +200,90 @@ fn apply_remote_delete_detaches_a_dirty_row() {
         title, "Local edit",
         "the unpushed edit is preserved, not destroyed"
     );
+}
+
+#[test]
+fn a_folder_another_space_takes_over_brings_its_unpushed_notes_along() {
+    let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO collections(id, name, position, created, modified, share_scope_id,
+                                     etebase_uid, dirty)
+             VALUES ('shared', 'Shared', 0, 't', 't', 'scope_1', 'uid_root', 0)",
+            [],
+        )?;
+        // A subfolder another device moved out of the shared folder, let go
+        // by the pulled delete of its item because of the new note in it.
+        c.execute(
+            "INSERT INTO collections(id, parent_collection_id, name, position, created,
+                                     modified, share_scope_id, released, dirty)
+             VALUES ('sub', 'shared', 'Sub', 0, 't', 't', 'scope_1', 1, 0)",
+            [],
+        )?;
+        c.execute(
+            "INSERT INTO notes(id, parent_collection_id, title, body, position, created,
+                               modified, share_scope_id, dirty)
+             VALUES ('new', 'sub', 'New', 'made offline', 0, 't', 't', 'scope_1', 1)",
+            [],
+        )?;
+        // And a folder made inside it offline, with a note of its own.
+        c.execute(
+            "INSERT INTO collections(id, parent_collection_id, name, position, created,
+                                     modified, share_scope_id, dirty)
+             VALUES ('inner', 'sub', 'Inner', 0, 't', 't', 'scope_1', 1)",
+            [],
+        )?;
+        c.execute(
+            "INSERT INTO notes(id, parent_collection_id, title, body, position, created,
+                               modified, share_scope_id, dirty)
+             VALUES ('deep', 'inner', 'Deep', 'made offline', 0, 't', 't', 'scope_1', 1)",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+
+    apply_folder_payload(
+        &db,
+        remote_folder("sub", None, "Renamed by the mover"),
+        "uid_vault",
+        "etag",
+        None,
+        true,
+    )
+    .unwrap();
+
+    db.with_conn(|c| {
+        let folder: (Option<String>, Option<String>, String) = c.query_row(
+            "SELECT parent_collection_id, share_scope_id, name FROM collections
+              WHERE id = 'sub'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        assert_eq!(
+            folder,
+            (None, None, "Renamed by the mover".into()),
+            "at the vault's top, where it was moved, under its new name"
+        );
+        let note: (Option<String>, Option<String>, i64) = c.query_row(
+            "SELECT parent_collection_id, share_scope_id, dirty FROM notes WHERE id = 'new'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        assert_eq!(
+            note,
+            (Some("sub".into()), None, 1),
+            "still in its folder, and no longer shared"
+        );
+        let shared: i64 = c.query_row(
+            "SELECT (SELECT COUNT(*) FROM notes WHERE share_scope_id IS NOT NULL)
+                  + (SELECT COUNT(*) FROM collections
+                      WHERE share_scope_id IS NOT NULL AND id != 'shared')",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(shared, 0, "the folder made inside it and its note follow");
+        Ok(())
+    })
+    .unwrap();
 }

@@ -58,7 +58,11 @@
   import { createCollabSession } from '$lib/editor/collab-session';
   import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types';
   import { isMobile } from '$lib/platform';
-  import { listen, TauriEventName } from '$lib/api/events';
+  import {
+    onRemoteNoteChange,
+    takeInSaved,
+    type StoredRevision
+  } from '$lib/notes/remote-change';
   import { acquireFullscreen, releaseFullscreen } from '$lib/window/fullscreen';
   import { isTauri } from '$lib/api';
   import {
@@ -254,6 +258,7 @@
       // `!` assertions. Same dance as NoteEditor.svelte.
       const localYDoc = new Y.Doc();
       yDoc = localYDoc;
+      storedRevision = { id: note.id, revision: note.revision };
       if (note.yrs_state.length > 0) {
         try {
           Y.applyUpdate(localYDoc, new Uint8Array(note.yrs_state));
@@ -337,19 +342,15 @@
       // edits stay, pulled state converges, re-applying an already-
       // known update is a no-op. The Excalidraw island observes the
       // resulting Y.Doc changes via the bridge in excalidraw-yjs.
-      void listen(TauriEventName.SyncCompleted, async (payload) => {
-        if (!payload.notes_pulled_ids.includes(noteId) || !yDoc) return;
-        try {
-          const fresh = await loadNote(noteId);
+      unsubSync = onRemoteNoteChange(
+        () => noteId,
+        (fresh) => {
           if (yDoc && fresh.yrs_state.length > 0) {
             Y.applyUpdate(yDoc, new Uint8Array(fresh.yrs_state));
+            storedRevision = { id: fresh.id, revision: fresh.revision };
           }
-        } catch (err) {
-          console.warn('[FreeformNoteEditor] sync-completed merge failed', err);
         }
-      }).then((unlisten) => {
-        unsubSync = unlisten;
-      });
+      );
 
       loading = false;
 
@@ -570,22 +571,35 @@
     }
   }
 
+  /** The revision of the note as last loaded, saved or merged in here. */
+  let storedRevision: StoredRevision = { id: '' };
+
   function captureSave(): (() => Promise<void>) | null {
     if (!yDoc || isTrashed) return null;
     const capturedNoteId = noteId;
     const yrsState = Array.from(Y.encodeStateAsUpdate(yDoc));
     const acknowledge = captureBrowserAcknowledgement(capturedNoteId);
+    // A sync may store another state before this one lands. Naming the
+    // revision it was made from has the two merged.
+    const base =
+      storedRevision.id === capturedNoteId
+        ? storedRevision.revision
+        : undefined;
     return async () => {
       savingState = 'saving';
       try {
-        await apiSaveNote(
+        const saved = await apiSaveNote(
           {
             id: capturedNoteId,
             body: '',
-            yrs_state: yrsState
+            yrs_state: yrsState,
+            ...(base !== undefined ? { base_revision: base } : {})
           },
           acknowledge.token
         );
+        if (yDoc && noteId === saved.id && storedRevision.id === saved.id) {
+          storedRevision = takeInSaved(yDoc, yrsState, saved);
+        }
         acknowledge();
         markNoteSaved(capturedNoteId);
         savingState = 'saved';
