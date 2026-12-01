@@ -8,7 +8,6 @@
  */
 
 import type { Collection, ImportSourceKind } from '$lib/api';
-import { TRASH_ID } from '$lib/api';
 import { tUi } from '$lib/settings/i18n.svelte';
 
 /** A folder the user can import into, ready to render in a flat list. */
@@ -23,17 +22,16 @@ export interface FolderOption {
 /**
  * Flatten the collection tree into a list suitable for a `<select>`.
  *
- * Trash is excluded along with everything under it: importing into the trash
- * would file a fresh vault as already-deleted.
+ * Trashed folders are excluded along with everything under them: importing
+ * into one would file a fresh vault as already-deleted.
  */
 export function folderOptions(
   collectionsById: Record<string, Collection>
 ): FolderOption[] {
   const childrenOf = new Map<string | null, Collection[]>();
   for (const collection of Object.values(collectionsById)) {
-    if (collection.id === TRASH_ID) continue;
+    if (collection.trashed) continue;
     const parent = collection.parent_collection_id ?? null;
-    if (parent === TRASH_ID) continue;
     const bucket = childrenOf.get(parent) ?? [];
     bucket.push(collection);
     childrenOf.set(parent, bucket);

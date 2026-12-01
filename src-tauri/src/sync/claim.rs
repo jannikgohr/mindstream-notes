@@ -305,7 +305,7 @@ pub(super) fn carry_waited_out_rows(conn: &mut Connection) -> AppResult<()> {
     let parent_elsewhere = |t: &str| {
         format!(
             "{t}.released >= {WAITED_OUT} AND {t}.etebase_uid IS NULL
-             AND {t}.parent_collection_id IS NOT NULL AND {t}.parent_collection_id != 'trash'
+             AND {t}.parent_collection_id IS NOT NULL
              AND EXISTS(SELECT 1 FROM collections p
                          WHERE p.id = {t}.parent_collection_id AND p.released = 0
                            AND p.share_scope_id IS NOT {t}.share_scope_id
@@ -559,7 +559,7 @@ pub(super) fn follow_parent_space(conn: &mut Connection) -> AppResult<()> {
         format!(
             "SELECT {t}.id, p.share_scope_id FROM {t}
                JOIN collections p ON p.id = {t}.parent_collection_id
-              WHERE {t}.released = 0 AND p.released = 0 AND p.id != 'trash'
+              WHERE {t}.released = 0 AND p.released = 0
                 AND {t}.share_scope_id IS NOT p.share_scope_id
                 AND NOT EXISTS(SELECT 1 FROM collections o
                                 WHERE o.share_scope_id = p.share_scope_id
@@ -571,7 +571,7 @@ pub(super) fn follow_parent_space(conn: &mut Connection) -> AppResult<()> {
     loop {
         let folders: Vec<(String, Option<String>)> = {
             let mut stmt = tx.prepare(&format!(
-                "{} AND collections.share_id IS NULL AND collections.id != 'trash'",
+                "{} AND collections.share_id IS NULL",
                 elsewhere("collections")
             ))?;
             let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
@@ -843,7 +843,7 @@ fn recover_as_new_note(tx: &Connection, id: &str) -> AppResult<()> {
         "UPDATE notes SET parent_collection_id =
                 (SELECT r.id FROM collections r
                   WHERE r.share_scope_id = notes.share_scope_id AND r.share_id IS NOT NULL)
-          WHERE id = ?1 AND parent_collection_id != 'trash'
+          WHERE id = ?1
             AND EXISTS(SELECT 1 FROM collections p
                         WHERE p.id = notes.parent_collection_id
                           AND p.share_scope_id IS NOT notes.share_scope_id)",

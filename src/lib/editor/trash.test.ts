@@ -5,7 +5,7 @@ describe('ancestorIsTrash', () => {
     expect(
       ancestorIsTrash('child', {
         child: { parent_collection_id: 'parent' },
-        parent: { parent_collection_id: 'trash' }
+        parent: { parent_collection_id: null, trashed: true }
       })
     ).toBe(true);
   });

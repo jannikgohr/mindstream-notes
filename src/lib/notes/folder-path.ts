@@ -1,4 +1,4 @@
-import { TRASH_ID, type Collection } from '$lib/api';
+import type { Collection } from '$lib/api';
 
 /** Resolve the folder chain (root -> leaf) for a note's parent. */
 export function folderPath(
@@ -23,13 +23,7 @@ export function folderPathLabel(
   parentId: string | null,
   collectionsById: Record<string, Collection>
 ): string {
-  const path = folderPath(parentId, collectionsById);
-  if (path.length === 0) return '';
-  // Hide the trash root from labels; callers already avoid showing
-  // trashed notes, and "Trash / ..." would be misleading for restored
-  // notes whose folder is still under trash.
-  return path
-    .filter((c) => c.id !== TRASH_ID)
+  return folderPath(parentId, collectionsById)
     .map((c) => c.name)
     .join(' / ');
 }

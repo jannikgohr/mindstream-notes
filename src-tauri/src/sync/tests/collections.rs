@@ -345,8 +345,8 @@ fn rehome_detaches_then_scope_pull_reclaims_with_local_edits() {
 fn switch_to_collection_rehomes_vault_rows_only() {
     // The reconcile "loser" migrates onto the winner: its vault rows get
     // dirtied with their old collection-scoped item uid/etag cleared (so
-    // push re-creates them in the winner), while scoped rows and the
-    // local-only 'trash' folder are left untouched. The cache repoints and
+    // push re-creates them in the winner), while scoped rows are left
+    // untouched. The cache repoints and
     // the pull cursor resets.
     let db = open_memory_for_tests();
     db.with_conn(|c| {
@@ -444,53 +444,4 @@ fn switch_to_collection_rehomes_vault_rows_only() {
         "scoped row keeps its routing"
     );
     assert_eq!(s_dirty, 0, "scoped row is not touched by a vault reconcile");
-}
-
-#[test]
-fn switch_to_collection_leaves_trash_folder_local() {
-    // The built-in 'trash' folder is a local construct (dirty=0, never
-    // pushed). A folders reconcile must not dirty it or clear anything.
-    let db = open_memory_for_tests();
-    db.with_conn(|c| {
-        c.execute(
-            "INSERT INTO sync_state (kind, etebase_collection_uid, stoken, reconcile_passes_left)
-             VALUES ('vault', 'loser_uid', NULL, 1)",
-            [],
-        )?;
-        c.execute(
-            "INSERT INTO collections(id, parent_collection_id, name, position,
-                                     created, modified, etebase_uid, etebase_etag, dirty)
-             VALUES ('coll_real', NULL, 'Real', 0, 1, 1, 'item_r', 'etag_r', 0)",
-            [],
-        )?;
-        Ok(())
-    })
-    .unwrap();
-
-    switch_to_collection(&db, KIND_VAULT, "winner_uid").unwrap();
-
-    let trash_dirty: i64 = db
-        .with_conn(|c| {
-            Ok(c.query_row(
-                "SELECT dirty FROM collections WHERE id = 'trash'",
-                [],
-                |r| r.get(0),
-            )?)
-        })
-        .unwrap();
-    assert_eq!(trash_dirty, 0, "trash stays local-only, never re-homed");
-
-    let real_dirty: i64 = db
-        .with_conn(|c| {
-            Ok(c.query_row(
-                "SELECT dirty FROM collections WHERE id = 'coll_real'",
-                [],
-                |r| r.get(0),
-            )?)
-        })
-        .unwrap();
-    assert_eq!(
-        real_dirty, 1,
-        "a real vault folder is re-homed onto the winner"
-    );
 }

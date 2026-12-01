@@ -671,7 +671,7 @@ fn move_of_a_note_wins_over_a_folder_carrying_it_unless_the_folder_knew() {
     .unwrap();
 
     // It was trashed where it was put, and arrives trashed.
-    let item = remote_note("moved", Some("trash"), Some("2026-05-03T12:00:00Z"));
+    let item = remote_note("moved", None, Some("2026-05-03T12:00:00Z"));
     let pulled = claim_note(&db, &item, "uid_v", "etag", None, true).unwrap();
     assert!(matches!(pulled, Pulled::Done(Some(_))));
     let trashed: (Option<String>, Option<i64>) = db
@@ -683,10 +683,7 @@ fn move_of_a_note_wins_over_a_folder_carrying_it_unless_the_folder_knew() {
             )?)
         })
         .unwrap();
-    assert_eq!(
-        trashed,
-        (Some("trash".into()), Some(at("2026-05-03T12:00:00Z")))
-    );
+    assert_eq!(trashed, (None, Some(at("2026-05-03T12:00:00Z"))));
 
     db.with_conn(|c| {
         c.execute(
@@ -1512,7 +1509,8 @@ fn trash_and_delete_for_good_are_written_down() {
         // No other device has this one, so there is nothing to tell them.
         mindstream_storage_core::notes::purge(c, "local")?;
         assert_eq!(record(c, "local")?, None);
-        // The trash is the vault's: out of a shared folder is a move there.
+        // A note trashed in a shared folder stays in it, and its record
+        // names that folder.
         shared_folder(c, "share_a", true);
         note(c, "shared", Some("share_a"), Some("uid_sh"), 0);
         c.execute(
@@ -1525,8 +1523,8 @@ fn trash_and_delete_for_good_are_written_down() {
             [],
             |r| r.get(0),
         )?;
-        assert_eq!(scope, None);
-        assert_eq!(record(c, "shared")?, Some((None, false)));
+        assert_eq!(scope.as_deref(), Some("share_a"));
+        assert_eq!(record(c, "shared")?, Some((Some("share_a".into()), false)));
         Ok(())
     })
     .unwrap();

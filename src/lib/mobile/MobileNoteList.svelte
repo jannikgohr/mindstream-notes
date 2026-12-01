@@ -27,8 +27,7 @@
     X
   } from '@lucide/svelte';
   import FavouriteStar from '$lib/components/FavouriteStar.svelte';
-  import type { NoteSummary, TreeNode } from '$lib/api';
-  import { TRASH_ID } from '$lib/api';
+  import type { TreeNode } from '$lib/api';
   import NoteKindIcon from '$lib/components/NoteKindIcon.svelte';
   import {
     emptyTrash as emptyTrashStore,
@@ -48,7 +47,10 @@
   import { trashWithUndo } from '$lib/components/trash-with-undo';
   import { ui } from '$lib/state.svelte';
   import { sortTree } from '$lib/sort';
-  import { nodesForDesktopSource } from '$lib/stores/note-source.svelte';
+  import {
+    nodesForDesktopSource,
+    purgeableTrash
+  } from '$lib/stores/note-source.svelte';
   import {
     clearTagFilter,
     filterNodesByTags,
@@ -99,25 +101,6 @@
     return [];
   }
 
-  /**
-   * True when the note lives anywhere under the trash collection — either
-   * directly (`parent_collection_id === TRASH_ID`) or nested inside a
-   * folder that itself was moved to trash. Used to keep trashed notes
-   * out of the Favourites view even when they're still marked as
-   * favourite in the database.
-   */
-  function isUnderTrash(note: NoteSummary): boolean {
-    if (note.trashed) return true;
-    let parent = note.parent_collection_id;
-    const seen = new Set<string>();
-    while (parent && !seen.has(parent)) {
-      if (parent === TRASH_ID) return true;
-      seen.add(parent);
-      parent = tree.collectionsById[parent]?.parent_collection_id ?? null;
-    }
-    return false;
-  }
-
   const sortedTree = $derived(
     sortTree(
       tree.tree,
@@ -138,26 +121,26 @@
     const folderId = mobileState.currentFolderId;
 
     if (view === 'trash') {
-      // Inside trash: roots = direct children of the trash collection,
-      // drill-down follows normal folder structure.
-      const base = folderId ?? TRASH_ID;
-      return childrenOf(base, sortedTree);
+      // Roots are the trashed notes and folders; drill-down follows normal
+      // folder structure.
+      if (folderId !== null) return childrenOf(folderId, sortedTree);
+      return nodesForDesktopSource(
+        'trash',
+        sortedTree,
+        tree.notesById,
+        tree.collectionsById
+      );
     }
 
     if (view === 'favourite') {
-      // Flat list, no folder drill-down (favourites span folders).
-      // Notes whose ancestor folder is the trash (or a descendant of it)
-      // are excluded — a favourite you've thrown away shouldn't keep
-      // showing here. Restore from Trash and it comes back.
-      return Object.values(tree.notesById)
-        .filter((n) => n.favourite && !isUnderTrash(n))
-        .map<TreeNode>((n) => ({
-          kind: 'note',
-          id: n.id,
-          name: n.title,
-          position: n.position,
-          parent_collection_id: n.parent_collection_id
-        }));
+      // Flat list, no folder drill-down (favourites span folders), without
+      // what is in the trash.
+      return nodesForDesktopSource(
+        'favourites',
+        sortedTree,
+        tree.notesById,
+        tree.collectionsById
+      );
     }
 
     if (view === 'shared') {
@@ -172,7 +155,7 @@
         : childrenOf(folderId, sharedRoots);
     }
 
-    // view === 'home' — skip trash and shared-with-me roots.
+    // view === 'home': skip the trash and shared-with-me roots.
     const homeRoots = nodesForDesktopSource(
       'home',
       sortedTree,
@@ -209,7 +192,11 @@
   const showTrashRootActions = $derived(
     mobileState.view === 'trash' && mobileState.currentFolderId === null
   );
-  const trashRootItemCount = $derived(showTrashRootActions ? nodes.length : 0);
+  const trashRootItemCount = $derived(
+    showTrashRootActions
+      ? purgeableTrash(nodes, tree.notesById, tree.collectionsById).length
+      : 0
+  );
   const trashRootEmpty = $derived(trashRootItemCount === 0);
 
   function previewFor(noteId: string): string {

@@ -435,8 +435,7 @@ fn reset_sync_cursors(db: &Db, account: Option<&str>) -> AppResult<()> {
             [],
         )?;
         tx.execute(
-            "UPDATE collections SET etebase_uid = NULL, etebase_etag = NULL, dirty = 1
-             WHERE id != 'trash'",
+            "UPDATE collections SET etebase_uid = NULL, etebase_etag = NULL, dirty = 1",
             [],
         )?;
         tx.execute(
@@ -1019,28 +1018,5 @@ mod tests {
             format!("{KEYRING_ACCOUNT}::work")
         );
         assert_ne!(keyring_account_name("work"), keyring_account_name("home"));
-    }
-
-    #[test]
-    fn reset_sync_cursors_leaves_trash_collection_alone() {
-        let db = open_memory_for_tests();
-        // The trash row is inserted by migration v2; its dirty bit is
-        // explicitly cleared by migration v4. We want to confirm
-        // reset_sync_cursors doesn't disturb that — the trash
-        // collection is a local-only construct and must never be
-        // pushed to a server.
-        reset_sync_cursors(&db, None).unwrap();
-        db.with_conn(|c| {
-            let dirty: i64 = c
-                .query_row(
-                    "SELECT dirty FROM collections WHERE id = 'trash'",
-                    [],
-                    |r| r.get(0),
-                )
-                .unwrap();
-            assert_eq!(dirty, 0, "trash collection must stay clean after reset");
-            Ok(())
-        })
-        .unwrap();
     }
 }

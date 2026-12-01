@@ -1,7 +1,9 @@
 use super::*;
-use crate::collections::{create as create_collection, update, CreateCollection, UpdateCollection};
+use crate::collections::{create as create_collection, CreateCollection};
 use crate::db::open_memory_for_tests;
 use crate::notes::{create as create_note, CreateNote};
+use crate::tree_batch::TreeItemRef;
+use rusqlite::params;
 
 fn make_folder(db: &Db, name: &str, parent: Option<String>) -> String {
     db.with_conn(|c| {
@@ -34,27 +36,28 @@ fn make_note(db: &Db, parent: Option<String>) -> String {
     .id
 }
 
-fn move_to(db: &Db, id: &str, parent: Option<String>) {
-    db.with_conn(|c| {
-        update(
-            c,
-            UpdateCollection {
-                id: id.into(),
-                name: None,
-                parent_collection_id: Some(parent),
-                position: None,
-            },
-        )
-        .map(|_| ())
-    })
-    .unwrap();
+fn trash(db: &Db, item: TreeItemRef) {
+    db.with_conn_mut(|c| crate::tree_batch::trash_many_items(c, vec![item]))
+        .unwrap();
+}
+
+fn trashed_note(db: &Db) -> String {
+    let id = make_note(db, None);
+    trash(db, TreeItemRef::Note { id: id.clone() });
+    id
+}
+
+fn trashed_folder(db: &Db, name: &str) -> String {
+    let id = make_folder(db, name, None);
+    trash(db, TreeItemRef::Folder { id: id.clone() });
+    id
 }
 
 #[test]
-fn empty_trash_clears_direct_children() {
+fn empty_trash_clears_trashed_rows() {
     let db = open_memory_for_tests();
-    let n1 = make_note(&db, Some(TRASH_ID.into()));
-    let f1 = make_folder(&db, "f", Some(TRASH_ID.into()));
+    let n1 = trashed_note(&db);
+    let f1 = trashed_folder(&db, "f");
     let keep = make_note(&db, None);
 
     let before = db.with_conn(counts).unwrap();
@@ -79,14 +82,12 @@ fn empty_trash_clears_direct_children() {
 #[test]
 fn empty_trash_counts_recursive_descendants() {
     let db = open_memory_for_tests();
-    // Build a folder outside trash with a note inside, then move
-    // the whole thing into trash. The empty operation must count
-    // the nested note even though it's two levels deep.
+    // A trashed folder takes what is in it along, two levels deep.
     let outer = make_folder(&db, "outer", None);
     let inner = make_folder(&db, "inner", Some(outer.clone()));
     let _nested = make_note(&db, Some(inner.clone()));
     let _direct = make_note(&db, Some(outer.clone()));
-    move_to(&db, &outer, Some(TRASH_ID.into()));
+    trash(&db, TreeItemRef::Folder { id: outer.clone() });
 
     let c = db.with_conn(counts).unwrap();
     assert_eq!(c.folders, 2, "outer + inner");
@@ -118,17 +119,6 @@ fn retention_scheduler_starts_disabled() {
     let defaulted = TrashRetentionScheduler::default();
     assert!(!defaulted.enabled.load(Ordering::Relaxed));
     assert_eq!(defaulted.days.load(Ordering::Relaxed), 0);
-}
-
-fn trashed_at_of_note(db: &Db, id: &str) -> Option<i64> {
-    db.with_conn(|c| {
-        Ok(c.query_row(
-            "SELECT trashed_at FROM notes WHERE id = ?1",
-            params![id],
-            |r| r.get(0),
-        )?)
-    })
-    .unwrap()
 }
 
 fn trashed_at_of_folder(db: &Db, id: &str) -> Option<i64> {
@@ -169,118 +159,23 @@ fn force_trashed_at_folder(db: &Db, id: &str, at: i64) {
 }
 
 #[test]
-fn moving_a_note_into_trash_sets_trashed_at() {
+fn trashing_again_keeps_the_original_trashed_at() {
+    // Retention counts from when the row first went to the trash.
     let db = open_memory_for_tests();
-    let id = make_note(&db, None);
-    assert!(trashed_at_of_note(&db, &id).is_none());
-
-    db.with_conn_mut(|c| crate::notes::update(c, update_note_parent(&id, Some(TRASH_ID.into()))))
-        .unwrap();
-
-    assert!(trashed_at_of_note(&db, &id).is_some());
-}
-
-fn update_note_parent(id: &str, new_parent: Option<String>) -> crate::notes::UpdateNote {
-    crate::notes::UpdateNote {
-        id: id.into(),
-        title: None,
-        body: None,
-        parent_collection_id: Some(new_parent),
-        position: None,
-        tags: None,
-        yrs_state: None,
-        favourite: None,
-        base_revision: None,
-    }
-}
-
-#[test]
-fn moving_a_note_out_of_trash_clears_trashed_at() {
-    let db = open_memory_for_tests();
-    let id = make_note(&db, Some(TRASH_ID.into()));
-    assert!(trashed_at_of_note(&db, &id).is_some());
-
-    db.with_conn_mut(|c| crate::notes::update(c, update_note_parent(&id, None)))
-        .unwrap();
-
-    assert!(trashed_at_of_note(&db, &id).is_none());
-}
-
-#[test]
-fn creating_a_note_directly_in_trash_sets_trashed_at() {
-    // Direct-into-trash creates are rare from the UI but possible
-    // via the API — the retention sweep still needs a stamp on the
-    // row, otherwise it sits in trash forever waiting for a value
-    // that'll never get backfilled.
-    let db = open_memory_for_tests();
-    let id = make_note(&db, Some(TRASH_ID.into()));
-    assert!(trashed_at_of_note(&db, &id).is_some());
-
-    // And not stamped if created elsewhere.
-    let root = make_note(&db, None);
-    assert!(trashed_at_of_note(&db, &root).is_none());
-}
-
-#[test]
-fn creating_a_folder_directly_in_trash_sets_trashed_at() {
-    let db = open_memory_for_tests();
-    let id = make_folder(&db, "f", Some(TRASH_ID.into()));
-    assert!(trashed_at_of_folder(&db, &id).is_some());
-
-    let root = make_folder(&db, "g", None);
-    assert!(trashed_at_of_folder(&db, &root).is_none());
-}
-
-#[test]
-fn trash_via_notes_trash_sets_trashed_at() {
-    // Direct trashing keeps the row in place and stamps
-    // `trashed_at`, so the retention sweep can age it out later.
-    let db = open_memory_for_tests();
-    let id = make_note(&db, None);
-    assert!(trashed_at_of_note(&db, &id).is_none());
-
-    db.with_conn(|c| crate::notes::trash(c, &id)).unwrap();
-    assert!(trashed_at_of_note(&db, &id).is_some());
-}
-
-#[test]
-fn moving_a_folder_into_trash_sets_trashed_at() {
-    let db = open_memory_for_tests();
-    let id = make_folder(&db, "f", None);
-    assert!(trashed_at_of_folder(&db, &id).is_none());
-
-    move_to(&db, &id, Some(TRASH_ID.into()));
-    assert!(trashed_at_of_folder(&db, &id).is_some());
-
-    move_to(&db, &id, None);
-    assert!(trashed_at_of_folder(&db, &id).is_none());
-}
-
-#[test]
-fn reparenting_inside_trash_preserves_original_trashed_at() {
-    // Moves *between* spots inside the trash shouldn't reset the
-    // retention clock — the original timestamp is what matters.
-    let db = open_memory_for_tests();
-    let inner = make_folder(&db, "inner", Some(TRASH_ID.into()));
+    let id = trashed_folder(&db, "inner");
     let stamp = 1_577_836_800_000;
-    force_trashed_at_folder(&db, &inner, stamp);
+    force_trashed_at_folder(&db, &id, stamp);
 
-    // No-op-style update that keeps parent at trash. Triggers the
-    // stamping helper's COALESCE path.
-    move_to(&db, &inner, Some(TRASH_ID.into()));
+    trash(&db, TreeItemRef::Folder { id: id.clone() });
 
-    assert_eq!(
-        trashed_at_of_folder(&db, &inner),
-        Some(stamp),
-        "the original timestamp should survive an intra-trash move"
-    );
+    assert_eq!(trashed_at_of_folder(&db, &id), Some(stamp));
 }
 
 #[test]
 fn sweep_purges_only_items_older_than_retention() {
     let db = open_memory_for_tests();
-    let old_note = make_note(&db, Some(TRASH_ID.into()));
-    let new_note = make_note(&db, Some(TRASH_ID.into()));
+    let old_note = trashed_note(&db);
+    let new_note = trashed_note(&db);
     let untouched = make_note(&db, None);
 
     // 60 days ago vs. now — with retention=30 only the old one ages out.
@@ -298,7 +193,7 @@ fn sweep_purges_only_items_older_than_retention() {
 #[test]
 fn sweep_cascades_through_trashed_folder_descendants() {
     let db = open_memory_for_tests();
-    let folder = make_folder(&db, "old", Some(TRASH_ID.into()));
+    let folder = trashed_folder(&db, "old");
     let nested_note = make_note(&db, Some(folder.clone()));
     let nested_sub = make_folder(&db, "nested", Some(folder.clone()));
     let deep_note = make_note(&db, Some(nested_sub.clone()));
@@ -328,7 +223,7 @@ fn sweep_with_zero_days_via_command_is_noop() {
     // layer becomes days=0 over the wire; the command must treat
     // that as "do nothing" rather than "purge everything".
     let db = open_memory_for_tests();
-    let id = make_note(&db, Some(TRASH_ID.into()));
+    let id = trashed_note(&db);
     force_trashed_at_note(&db, &id, days_ago(365));
 
     // Hitting the inner function with days=0 isn't reachable from
@@ -347,8 +242,8 @@ fn sweep_with_zero_days_via_command_is_noop() {
 #[test]
 fn sweep_returns_zero_without_starting_transaction_work_when_nothing_is_old() {
     let db = open_memory_for_tests();
-    let fresh_note = make_note(&db, Some(TRASH_ID.into()));
-    let fresh_folder = make_folder(&db, "fresh", Some(TRASH_ID.into()));
+    let fresh_note = trashed_note(&db);
+    let fresh_folder = trashed_folder(&db, "fresh");
 
     let purged = db.with_conn_mut(|c| sweep(c, 30)).unwrap();
     assert_eq!(purged, 0);
@@ -423,14 +318,14 @@ fn empty_trash_queues_tombstones_only_for_pushed_items() {
     let db = open_memory_for_tests();
 
     // A pushed note with a pushed asset, and a pushed folder.
-    let pushed_note = make_note(&db, Some(TRASH_ID.into()));
+    let pushed_note = trashed_note(&db);
     set_note_uid(&db, &pushed_note, "note-uid-1");
     add_pushed_asset(&db, &pushed_note, "asset-uid-1");
-    let pushed_folder = make_folder(&db, "shared", Some(TRASH_ID.into()));
+    let pushed_folder = trashed_folder(&db, "shared");
     set_folder_uid(&db, &pushed_folder, "folder-uid-1");
 
     // A never-pushed note (no etebase_uid) must NOT produce a tombstone.
-    let _local = make_note(&db, Some(TRASH_ID.into()));
+    let _local = trashed_note(&db);
 
     db.with_conn_mut(empty).unwrap();
 
@@ -451,12 +346,12 @@ fn sweep_queues_tombstones_for_aged_pushed_items() {
     let db = open_memory_for_tests();
     let long_ago = days_ago(60);
 
-    let note = make_note(&db, Some(TRASH_ID.into()));
+    let note = trashed_note(&db);
     set_note_uid(&db, &note, "s-note-1");
     add_pushed_asset(&db, &note, "s-asset-1");
     force_trashed_at_note(&db, &note, long_ago);
 
-    let folder = make_folder(&db, "aged", Some(TRASH_ID.into()));
+    let folder = trashed_folder(&db, "aged");
     set_folder_uid(&db, &folder, "s-folder-1");
     force_trashed_at_folder(&db, &folder, long_ago);
     let inside = make_folder(&db, "inside", Some(folder.clone()));
@@ -471,4 +366,58 @@ fn sweep_queues_tombstones_for_aged_pushed_items() {
     assert!(kinds.contains(&"note".to_string()));
     assert!(kinds.contains(&"asset".to_string()));
     assert!(kinds.contains(&"folder".to_string()));
+}
+
+/// A folder shared by this account and one shared with it by someone else,
+/// each with a trashed note in it, and a trashed note in the vault.
+fn trash_in_every_space(db: &Db) -> (String, String, String) {
+    let mine = make_folder(db, "mine", None);
+    let theirs = make_folder(db, "theirs", None);
+    db.with_conn(|c| {
+        c.execute_batch(&format!(
+            "UPDATE collections SET share_id = 'own', share_scope_id = 'own', shared_by_me = 1
+              WHERE id = '{mine}';
+             UPDATE collections SET share_id = 'other', share_scope_id = 'other',
+                    shared_role = 'read_write'
+              WHERE id = '{theirs}';"
+        ))?;
+        Ok(())
+    })
+    .unwrap();
+    let in_vault = trashed_note(db);
+    let in_mine = make_note(db, Some(mine));
+    let in_theirs = make_note(db, Some(theirs));
+    for id in [&in_mine, &in_theirs] {
+        trash(db, TreeItemRef::Note { id: id.clone() });
+    }
+    (in_vault, in_mine, in_theirs)
+}
+
+#[test]
+fn empty_trash_purges_the_vault_and_owned_folders_only() {
+    let db = open_memory_for_tests();
+    let (in_vault, in_mine, in_theirs) = trash_in_every_space(&db);
+
+    let counts = db.with_conn(counts).unwrap();
+    assert_eq!(counts.notes, 2);
+    db.with_conn_mut(empty).unwrap();
+
+    assert!(db.with_conn(|c| crate::notes::load(c, &in_vault)).is_err());
+    assert!(db.with_conn(|c| crate::notes::load(c, &in_mine)).is_err());
+    let kept = db.with_conn(|c| crate::notes::load(c, &in_theirs)).unwrap();
+    assert!(kept.summary.trashed, "a member's trash stays flagged");
+}
+
+#[test]
+fn sweep_purges_the_vault_and_owned_folders_only() {
+    let db = open_memory_for_tests();
+    let (in_vault, in_mine, in_theirs) = trash_in_every_space(&db);
+    for id in [&in_vault, &in_mine, &in_theirs] {
+        force_trashed_at_note(&db, id, days_ago(60));
+    }
+
+    let purged = db.with_conn_mut(|c| sweep(c, 30)).unwrap();
+    assert_eq!(purged, 2);
+    let kept = db.with_conn(|c| crate::notes::load(c, &in_theirs)).unwrap();
+    assert!(kept.summary.trashed);
 }

@@ -375,7 +375,7 @@ pub fn sanitize_for_foreign_account(staged: &mut Connection) -> AppResult<()> {
         [],
     )?;
     tx.execute(
-        "UPDATE collections SET etebase_uid = NULL, etebase_etag = NULL, dirty = 1 WHERE id <> 'trash'",
+        "UPDATE collections SET etebase_uid = NULL, etebase_etag = NULL, dirty = 1",
         [],
     )?;
     tx.execute(
@@ -425,14 +425,7 @@ pub fn read_account_identity(
 
 pub fn read_counts(conn: &Connection) -> AppResult<Counts> {
     let notes: u32 = conn.query_row("SELECT COUNT(*) FROM notes", [], |r| r.get(0))?;
-    // Folders: exclude the built-in 'trash' collection — it's an
-    // always-present implementation detail, not user content. The
-    // import flow knows to recreate it.
-    let folders: u32 = conn.query_row(
-        "SELECT COUNT(*) FROM collections WHERE id <> 'trash'",
-        [],
-        |r| r.get(0),
-    )?;
+    let folders: u32 = conn.query_row("SELECT COUNT(*) FROM collections", [], |r| r.get(0))?;
     let assets_bytes: i64 = conn
         .query_row("SELECT COALESCE(SUM(size), 0) FROM assets", [], |r| {
             r.get(0)

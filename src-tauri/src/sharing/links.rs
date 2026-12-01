@@ -178,11 +178,6 @@ pub async fn create_share_link(
         let collection_id = input.collection_id.as_str();
         let db = app.state::<Db>();
         let folder = db.with_conn(|conn| crate::collections::get(conn, collection_id))?;
-        if collection_id == crate::collections::TRASH_ID {
-            return Err(
-                AppError::InvalidArg("the trash collection cannot be shared".into()).into(),
-            );
-        }
 
         let account = restore_required(&app)?;
         let owner_username = crate::auth::read_session_info(&app)?.map(|info| info.username);

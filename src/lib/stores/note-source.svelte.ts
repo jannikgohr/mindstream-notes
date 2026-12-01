@@ -1,5 +1,5 @@
+import { ancestorIsTrash } from '$lib/editor/trash';
 import {
-  TRASH_ID,
   type Collection,
   type NoteSummary,
   type TreeItemRef,
@@ -60,7 +60,7 @@ export function collectionIsUnderTrash(
   collectionId: string | null,
   collectionsById: Record<string, Collection>
 ): boolean {
-  return collectionIsUnder(collectionId, TRASH_ID, collectionsById);
+  return ancestorIsTrash(collectionId, collectionsById);
 }
 
 export function noteIsUnderTrash(
@@ -287,7 +287,7 @@ export function nodesForDesktopSource(
           parent_collection_id: note.parent_collection_id
         }));
     case 'shared':
-      return sharedRootNodes(sortedTree, collectionsById);
+      return sharedRootNodes(sortedTree, notesById, collectionsById);
     case 'home':
       return personalTree(sortedTree, notesById, collectionsById);
     default:
@@ -300,62 +300,109 @@ function personalTree(
   notesById: Record<string, NoteSummary>,
   collectionsById: Record<string, Collection>
 ): TreeNode[] {
+  return untrashed(nodes, notesById, collectionsById, (collection) =>
+    collectionIsSharedRoot(collection, collectionsById)
+  );
+}
+
+/** `nodes` without what is in the trash, and without the folders `skip`
+ *  names. The walk never enters a trashed folder, so no ancestor of what it
+ *  keeps is trashed. */
+function untrashed(
+  nodes: TreeNode[],
+  notesById: Record<string, NoteSummary>,
+  collectionsById: Record<string, Collection>,
+  skip: (collection: Collection) => boolean = () => false
+): TreeNode[] {
   const out: TreeNode[] = [];
   for (const node of nodes) {
     if (node.kind === 'note') {
-      // The walk never enters the trash folder, so no ancestor is trashed.
       const note = notesById[node.id];
       if (note && !note.trashed) out.push(node);
       continue;
     }
 
     const collection = collectionsById[node.id];
-    if (node.id === TRASH_ID) continue;
-    if (collection && collectionIsSharedRoot(collection, collectionsById)) {
-      continue;
-    }
+    if (collection?.trashed) continue;
+    if (collection && skip(collection)) continue;
     out.push({
       ...node,
-      children: personalTree(node.children, notesById, collectionsById)
+      children: untrashed(node.children, notesById, collectionsById, skip)
     });
   }
   return out;
 }
 
+/** How many notes in the trash sharing the folder `folderId` takes along:
+ *  trashed ones and those in a trashed folder under it, not counting a share
+ *  of its own further down. */
+export function trashedNotesIn(
+  folderId: string,
+  notesById: Record<string, NoteSummary>,
+  collectionsById: Record<string, Collection>
+): number {
+  let count = 0;
+  for (const note of Object.values(notesById)) {
+    let trashed = note.trashed;
+    let current = note.parent_collection_id;
+    const seen = new Set<string>();
+    while (current && current !== folderId && !seen.has(current)) {
+      seen.add(current);
+      const collection = collectionsById[current];
+      if (!collection || collection.share_id) break;
+      trashed ||= collection.trashed === true;
+      current = collection.parent_collection_id;
+    }
+    if (current === folderId && trashed) count += 1;
+  }
+  return count;
+}
+
+/** The trash roots "Empty trash" deletes: not those in a folder shared with
+ *  this account, which only the folder's owner purges. */
+export function purgeableTrash(
+  roots: TreeNode[],
+  notesById: Record<string, NoteSummary>,
+  collectionsById: Record<string, Collection>
+): TreeNode[] {
+  return roots.filter(
+    (node) =>
+      itemSharedRootId(
+        { kind: node.kind, id: node.id },
+        notesById,
+        collectionsById
+      ) === null
+  );
+}
+
+// TODO: separate trash views for what this account owns and what is shared
+// with it. This one shows everything trashed that the account can see.
+/** Every trashed note and folder that no trashed folder above holds, a
+ *  trashed folder with everything in it. */
 function trashTree(
   sortedTree: TreeNode[],
   notesById: Record<string, NoteSummary>,
   collectionsById: Record<string, Collection>
 ): TreeNode[] {
-  const roots = childrenOf(TRASH_ID, sortedTree);
-  const renderedNotes = new Set<string>();
-  collectNoteIds(roots, renderedNotes);
-
-  const softDeletedNotes = Object.values(notesById)
-    .filter((note) => note.trashed && !renderedNotes.has(note.id))
-    .map<TreeNode>((note) => ({
-      kind: 'note',
-      id: note.id,
-      name: note.title,
-      position: note.position,
-      parent_collection_id: note.parent_collection_id
-    }));
-
-  return [...roots, ...softDeletedNotes].filter((node) => {
-    if (node.kind === 'note') return true;
-    return collectionIsUnderTrash(node.id, collectionsById);
-  });
-}
-
-function collectNoteIds(nodes: TreeNode[], out: Set<string>) {
-  for (const node of nodes) {
-    if (node.kind === 'note') out.add(node.id);
-    else collectNoteIds(node.children, out);
-  }
+  const out: TreeNode[] = [];
+  const walk = (nodes: TreeNode[]) => {
+    for (const node of nodes) {
+      if (node.kind === 'note') {
+        if (notesById[node.id]?.trashed) out.push(node);
+      } else if (collectionsById[node.id]?.trashed) {
+        out.push(node);
+      } else {
+        walk(node.children);
+      }
+    }
+  };
+  walk(sortedTree);
+  return out;
 }
 
 function sharedRootNodes(
   nodes: TreeNode[],
+  notesById: Record<string, NoteSummary>,
   collectionsById: Record<string, Collection>
 ): TreeNode[] {
   const out: TreeNode[] = [];
@@ -364,10 +411,13 @@ function sharedRootNodes(
     if (collectionIsUnderTrash(node.id, collectionsById)) continue;
     const collection = collectionsById[node.id];
     if (collection && collectionIsSharedRoot(collection, collectionsById)) {
-      out.push(node);
+      out.push({
+        ...node,
+        children: untrashed(node.children, notesById, collectionsById)
+      });
       continue;
     }
-    out.push(...sharedRootNodes(node.children, collectionsById));
+    out.push(...sharedRootNodes(node.children, notesById, collectionsById));
   }
   return out;
 }

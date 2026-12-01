@@ -17,7 +17,6 @@
  */
 
 import * as api from '$lib/api';
-import { TRASH_ID } from '$lib/api';
 import type { Note, NoteSummary, Collection } from '$lib/api';
 import { pdfAssetIdFromBody } from '$lib/pdf/viewer-helpers';
 import { tree } from '$lib/stores/tree.svelte';
@@ -190,16 +189,12 @@ export async function exportVault(
       report.skipped_trashed++;
       continue;
     }
-    if (summary.parent_collection_id === TRASH_ID) {
-      report.skipped_trashed++;
-      continue;
-    }
     const parentDir =
       summary.parent_collection_id === null
         ? ''
         : folderPath.get(summary.parent_collection_id);
     if (parentDir === undefined) {
-      // Parent resolved to nothing — it's a descendant of `trash` or
+      // Parent resolved to nothing: it is in the trash or
       // the collection got concurrently deleted. Skip.
       report.skipped_trashed++;
       continue;
@@ -244,9 +239,8 @@ function computeFolderPaths(
   // Group children by parent for fast lookup.
   const childrenOf = new Map<string | null, Collection[]>();
   for (const c of Object.values(tree.collectionsById)) {
-    if (c.id === TRASH_ID) continue;
+    if (c.trashed) continue;
     const parent = c.parent_collection_id ?? null;
-    if (parent === TRASH_ID) continue; // direct child of trash → skip subtree
     const bucket = childrenOf.get(parent) ?? [];
     bucket.push(c);
     childrenOf.set(parent, bucket);

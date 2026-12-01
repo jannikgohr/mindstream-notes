@@ -35,7 +35,6 @@ import {
 const collections: Collection[] = [];
 const notes = new Map<string, Note>();
 const assets = new Map<string, Asset>();
-const TRASH_ID = 'trash';
 /** Derived, local-only extracted text for PDF notes (mirrors notes.pdf_text). */
 const pdfTexts = new Map<string, string>();
 /** Local, automatic note history (mirrors note_versions). */
@@ -67,36 +66,25 @@ function collectionIsUnderTrash(id: string | null | undefined): boolean {
   let current = id ?? null;
   const seen = new Set<string>();
   while (current) {
-    if (current === TRASH_ID) return true;
     if (seen.has(current)) return false;
     seen.add(current);
-    current =
-      collections.find((c) => c.id === current)?.parent_collection_id ?? null;
+    const collection = collections.find((c) => c.id === current);
+    if (collection?.trashed) return true;
+    current = collection?.parent_collection_id ?? null;
   }
   return false;
 }
 
-function refreshNoteTrashFlag(note: Note): void {
-  note.trashed = collectionIsUnderTrash(note.parent_collection_id);
+/** In the trash, itself or through a folder above it. */
+function noteInTrash(note: Note): boolean {
+  return note.trashed || collectionIsUnderTrash(note.parent_collection_id);
 }
 
-function trashDescendantCollectionIds(): Set<string> {
-  const ids = new Set<string>();
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const c of collections) {
-      if (c.id === TRASH_ID || ids.has(c.id)) continue;
-      if (
-        c.parent_collection_id === TRASH_ID ||
-        ids.has(c.parent_collection_id ?? '')
-      ) {
-        ids.add(c.id);
-        changed = true;
-      }
-    }
-  }
-  return ids;
+/** Every folder in the trash, itself or through a folder above it. */
+function trashedCollectionIds(): Set<string> {
+  return new Set(
+    collections.filter((c) => collectionIsUnderTrash(c.id)).map((c) => c.id)
+  );
 }
 
 function stripVersion(v: MockVersion): VersionSummary {
@@ -180,19 +168,7 @@ function tokenMagnitude(
     shared_owner: null,
     shared_by_me: false
   };
-  const trash: Collection = {
-    id: TRASH_ID,
-    parent_collection_id: null,
-    name: 'Trash',
-    position: 9999999,
-    created: t,
-    modified: t,
-    share_id: null,
-    shared_role: null,
-    shared_owner: null,
-    shared_by_me: false
-  };
-  collections.push(work, personal, trash);
+  collections.push(work, personal);
 
   const welcome: Note = {
     id: 'note_seed_welcome',
@@ -294,12 +270,24 @@ export const mockApi = {
         await this.deleteCollection(c.id);
       }
     }
-    for (const n of notes.values()) {
-      if (n.parent_collection_id === id) {
-        n.trashed = true;
-        n.modified = nowIso();
-      }
+    for (const [noteId, n] of [...notes]) {
+      if (n.parent_collection_id === id) notes.delete(noteId);
     }
+  },
+  async trashCollection(id: string): Promise<void> {
+    const c = collections.find((x) => x.id === id);
+    if (!c) throw new Error(`collection ${id} not found`);
+    c.trashed = true;
+    c.modified = nowIso();
+  },
+  async restoreCollection(id: string): Promise<void> {
+    const c = collections.find((x) => x.id === id);
+    if (!c) throw new Error(`collection ${id} not found`);
+    c.trashed = false;
+    if (collectionIsUnderTrash(c.parent_collection_id)) {
+      c.parent_collection_id = null;
+    }
+    c.modified = nowIso();
   },
 
   // ---- Notes ----
@@ -315,12 +303,14 @@ export const mockApi = {
     return { ...note };
   },
   async listNotes(includeTrashed: boolean): Promise<NoteSummary[]> {
-    const arr = [...notes.values()].filter((n) => includeTrashed || !n.trashed);
+    const arr = [...notes.values()].filter(
+      (n) => includeTrashed || !noteInTrash(n)
+    );
     return arr.map(summary);
   },
   async listNoteLinks(around?: NoteLinksAround): Promise<NoteLinks[]> {
     const all = [...notes.values()]
-      .filter((n) => !n.trashed && n.note_kind === 'markdown')
+      .filter((n) => !noteInTrash(n) && n.note_kind === 'markdown')
       .map((n) => ({
         id: n.id,
         modified: n.modified,
@@ -358,7 +348,7 @@ export const mockApi = {
       created: t,
       modified: t,
       tags: [],
-      trashed: collectionIsUnderTrash(input.parent_collection_id),
+      trashed: false,
       favourite: false,
       pushed: false,
       note_kind: input.note_kind ?? 'markdown',
@@ -381,7 +371,6 @@ export const mockApi = {
     if (input.body !== undefined) n.body = input.body;
     if (input.parent_collection_id !== undefined) {
       n.parent_collection_id = input.parent_collection_id;
-      refreshNoteTrashFlag(n);
     }
     if (input.position !== undefined) n.position = input.position;
     if (input.tags !== undefined) n.tags = [...input.tags];
@@ -439,7 +428,7 @@ export const mockApi = {
 
   async searchNotes(query: string): Promise<SearchHit[]> {
     const pool = [...notes.values()]
-      .filter((n) => !n.trashed)
+      .filter((n) => !noteInTrash(n))
       .map((n) => ({
         ...n,
         // For PDF notes the body is just a JSON asset pointer; the searchable
@@ -552,7 +541,7 @@ export const mockApi = {
       .filter(
         (n) =>
           (n.note_kind === 'pdf' || n.note_kind === 'ink') &&
-          !n.trashed &&
+          !noteInTrash(n) &&
           !pdfTexts.has(n.id)
       )
       .map((n) => n.id);
@@ -684,24 +673,15 @@ export const mockApi = {
     return removed;
   },
   async trashCounts() {
-    const folderIds = trashDescendantCollectionIds();
-    const noteCount = [...notes.values()].filter(
-      (n) =>
-        n.parent_collection_id === TRASH_ID ||
-        folderIds.has(n.parent_collection_id ?? '')
-    ).length;
+    const folderIds = trashedCollectionIds();
+    const noteCount = [...notes.values()].filter(noteInTrash).length;
     return { notes: noteCount, folders: folderIds.size };
   },
   async emptyTrash() {
     const counts = await this.trashCounts();
-    const folderIds = trashDescendantCollectionIds();
+    const folderIds = trashedCollectionIds();
     for (const [id, note] of [...notes]) {
-      if (
-        note.parent_collection_id === TRASH_ID ||
-        folderIds.has(note.parent_collection_id ?? '')
-      ) {
-        await this.purgeNote(id);
-      }
+      if (noteInTrash(note)) await this.purgeNote(id);
     }
     for (let i = collections.length - 1; i >= 0; i--) {
       const id = collections[i].id;

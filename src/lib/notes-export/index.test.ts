@@ -10,7 +10,6 @@ const state = vi.hoisted(() => ({
   fetchDrawingAsset: vi.fn()
 }));
 vi.mock('$lib/api', () => ({
-  TRASH_ID: 'trash',
   loadNote: state.loadNote,
   fetchDrawingAsset: state.fetchDrawingAsset
 }));
@@ -102,14 +101,19 @@ describe('vault export additions', () => {
       ['d', 'Child', 'a'],
       ['e', 'Child', 'b'],
       ['assets', '_assets', null],
-      ['trash', 'Trash', null],
-      ['deleted', 'Deleted', 'trash'],
+      ['binned', 'Binned', null],
+      ['deleted', 'Deleted', 'binned'],
       ['hidden', 'Hidden', 'deleted'],
       ['orphan', 'Orphan', 'missing']
     ] as const;
     try {
       for (const [id, name, parent] of folders) {
-        collections[id] = { id, name, parent_collection_id: parent };
+        collections[id] = {
+          id,
+          name,
+          parent_collection_id: parent,
+          trashed: id === 'binned'
+        };
         seed(id, 'markdown');
         state.notes[id].parent_collection_id = id;
       }

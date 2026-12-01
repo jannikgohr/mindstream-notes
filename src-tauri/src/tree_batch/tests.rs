@@ -136,27 +136,6 @@ fn move_many_rejects_missing_target_collection() {
 }
 
 #[test]
-fn move_many_rejects_moving_the_trash_collection() {
-    let db = open_memory_for_tests();
-    let target = collection(&db, "Target", None);
-
-    let err = db
-        .with_conn_mut(|conn| {
-            move_many_items(
-                conn,
-                vec![TreeItemRef::Folder {
-                    id: TRASH_ID.to_string(),
-                }],
-                Some(target.id.clone()),
-            )
-        })
-        .unwrap_err()
-        .to_string();
-
-    assert!(err.contains("trash collection"));
-}
-
-#[test]
 fn move_many_deduplicates_repeated_items() {
     let db = open_memory_for_tests();
     let target = collection(&db, "Target", None);
@@ -189,10 +168,11 @@ fn move_many_deduplicates_repeated_items() {
 }
 
 #[test]
-fn move_many_restores_items_to_root() {
+fn move_many_moves_items_to_root() {
     let db = open_memory_for_tests();
-    let folder = collection(&db, "Folder", Some(TRASH_ID.to_string()));
-    let note = note(&db, Some(TRASH_ID.to_string()));
+    let source = collection(&db, "Source", None);
+    let folder = collection(&db, "Folder", Some(source.id.clone()));
+    let note = note(&db, Some(source.id.clone()));
 
     let counts = db
         .with_conn_mut(|conn| {
@@ -245,8 +225,38 @@ fn folder_parent_of(db: &Db, id: &str) -> Option<String> {
 }
 
 fn trash(db: &Db, items: Vec<TreeItemRef>) {
-    db.with_conn_mut(|conn| move_many_items(conn, items, Some(TRASH_ID.to_string())))
+    db.with_conn_mut(|conn| trash_many_items(conn, items))
         .unwrap();
+}
+
+fn note_trashed(db: &Db, id: &str) -> bool {
+    db.with_conn(|conn| notes::load(conn, id))
+        .unwrap()
+        .summary
+        .trashed
+}
+
+fn listed(db: &Db, id: &str) -> bool {
+    db.with_conn(|conn| notes::list(conn, false))
+        .unwrap()
+        .iter()
+        .any(|n| n.id == id)
+}
+
+/// A shared folder this account owns, with a folder inside it.
+fn shared_space(db: &Db) -> (String, String) {
+    let anchor = collection(db, "Shared", None);
+    let inside = collection(db, "Inside", Some(anchor.id.clone()));
+    db.with_conn(|c| {
+        crate::sharing::rehome_folder_subtree(c, &anchor.id, Some("scope_1"))?;
+        c.execute(
+            "UPDATE collections SET share_id = 'scope_1', shared_by_me = 1 WHERE id = ?1",
+            params![anchor.id],
+        )?;
+        Ok::<(), AppError>(())
+    })
+    .unwrap();
+    (anchor.id, inside.id)
 }
 
 fn restore(db: &Db, items: Vec<TreeItemRef>) -> BatchCounts {
@@ -255,7 +265,7 @@ fn restore(db: &Db, items: Vec<TreeItemRef>) -> BatchCounts {
 }
 
 #[test]
-fn restore_puts_items_back_where_they_were_deleted_from() {
+fn trash_leaves_items_where_they_are_and_restore_brings_them_back() {
     let db = open_memory_for_tests();
     let home = collection(&db, "Home", None);
     let folder = collection(&db, "Folder", Some(home.id.clone()));
@@ -273,7 +283,15 @@ fn restore_puts_items_back_where_they_were_deleted_from() {
         },
     ];
     trash(&db, items.clone());
-    assert_eq!(folder_parent_of(&db, &folder.id).as_deref(), Some(TRASH_ID));
+    assert_eq!(folder_parent_of(&db, &folder.id), Some(home.id.clone()));
+    assert_eq!(note_parent_of(&db, &note.summary.id), Some(home.id.clone()));
+    assert!(note_trashed(&db, &note.summary.id));
+    assert!(!listed(&db, &note.summary.id));
+    assert!(
+        db.with_conn(|conn| collections::get(conn, &folder.id))
+            .unwrap()
+            .trashed
+    );
 
     assert_eq!(
         restore(&db, items),
@@ -285,65 +303,132 @@ fn restore_puts_items_back_where_they_were_deleted_from() {
     assert_eq!(folder_parent_of(&db, &folder.id), Some(home.id.clone()));
     assert_eq!(note_parent_of(&db, &note.summary.id), Some(home.id));
     assert_eq!(note_parent_of(&db, &at_root.summary.id), None);
-    let trashed = db
-        .with_conn(|conn| notes::load(conn, &note.summary.id))
-        .unwrap()
-        .summary
-        .trashed;
-    assert!(!trashed);
+    assert!(!note_trashed(&db, &note.summary.id));
+    assert!(listed(&db, &note.summary.id));
 }
 
 #[test]
-fn restore_falls_back_to_the_root_when_the_folder_is_gone_or_trashed() {
+fn a_trashed_folder_hides_what_is_in_it_until_restored() {
     let db = open_memory_for_tests();
-    let gone = collection(&db, "Gone", None);
-    let trashed = collection(&db, "Trashed", None);
-    let from_gone = note(&db, Some(gone.id.clone()));
-    let from_trashed = note(&db, Some(trashed.id.clone()));
+    let folder = collection(&db, "Folder", None);
+    let inner = collection(&db, "Inner", Some(folder.id.clone()));
+    let kept = note(&db, Some(inner.id.clone()));
+    let binned = note(&db, Some(inner.id.clone()));
     trash(
         &db,
-        vec![
-            TreeItemRef::Note {
-                id: from_gone.summary.id.clone(),
-            },
-            TreeItemRef::Note {
-                id: from_trashed.summary.id.clone(),
-            },
-        ],
+        vec![TreeItemRef::Note {
+            id: binned.summary.id.clone(),
+        }],
     );
-    db.with_conn(|conn| collections::delete(conn, &gone.id))
-        .unwrap();
     trash(
         &db,
         vec![TreeItemRef::Folder {
-            id: trashed.id.clone(),
+            id: folder.id.clone(),
         }],
     );
+    assert!(!listed(&db, &kept.summary.id));
+    assert!(!note_trashed(&db, &kept.summary.id));
 
     restore(
         &db,
-        vec![
-            TreeItemRef::Note {
-                id: from_gone.summary.id.clone(),
-            },
-            TreeItemRef::Note {
-                id: from_trashed.summary.id.clone(),
-            },
-        ],
+        vec![TreeItemRef::Folder {
+            id: folder.id.clone(),
+        }],
     );
-    assert_eq!(note_parent_of(&db, &from_gone.summary.id), None);
-    assert_eq!(note_parent_of(&db, &from_trashed.summary.id), None);
+    assert!(listed(&db, &kept.summary.id));
+    assert!(!listed(&db, &binned.summary.id), "trashed on its own");
 }
 
 #[test]
-fn single_restore_and_a_pull_style_move_record_the_folder_too() {
+fn restore_goes_to_the_top_of_the_vault_when_its_folder_is_trashed() {
+    let db = open_memory_for_tests();
+    let outer = collection(&db, "Outer", None);
+    let folder = collection(&db, "Folder", Some(outer.id.clone()));
+    let note = note(&db, Some(folder.id.clone()));
+    let item = TreeItemRef::Note {
+        id: note.summary.id.clone(),
+    };
+    trash(&db, vec![item.clone()]);
+    trash(
+        &db,
+        vec![TreeItemRef::Folder {
+            id: outer.id.clone(),
+        }],
+    );
+
+    restore(&db, vec![item]);
+    assert_eq!(note_parent_of(&db, &note.summary.id), None);
+    assert!(listed(&db, &note.summary.id));
+}
+
+#[test]
+fn restore_in_a_shared_folder_goes_to_its_top_and_stays_in_its_space() {
+    let db = open_memory_for_tests();
+    let (anchor, inside) = shared_space(&db);
+    let from_trashed = note(&db, Some(inside.clone()));
+    let from_gone = note(&db, Some(inside.clone()));
+    let items = vec![
+        TreeItemRef::Note {
+            id: from_trashed.summary.id.clone(),
+        },
+        TreeItemRef::Note {
+            id: from_gone.summary.id.clone(),
+        },
+    ];
+    trash(&db, items.clone());
+    trash(&db, vec![TreeItemRef::Folder { id: inside.clone() }]);
+    // A pulled note whose folder never arrived is left without one.
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE notes SET parent_collection_id = NULL WHERE id = ?1",
+            params![from_gone.summary.id],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+
+    restore(&db, items);
+    for id in [&from_trashed.summary.id, &from_gone.summary.id] {
+        assert_eq!(note_parent_of(&db, id), Some(anchor.clone()));
+        assert_eq!(scope_of(&db, "notes", id).as_deref(), Some("scope_1"));
+        assert!(listed(&db, id));
+    }
+}
+
+#[test]
+fn trashing_is_written_down_as_the_rows_own_move() {
+    // So it wins over a folder that carried the row off without knowing.
+    let db = open_memory_for_tests();
+    let folder = collection(&db, "Folder", None);
+    let note = note(&db, Some(folder.id.clone()));
+    trash(
+        &db,
+        vec![TreeItemRef::Note {
+            id: note.summary.id.clone(),
+        }],
+    );
+    let record = db
+        .with_conn(|c| {
+            Ok(mindstream_storage_core::placements::of(
+                c,
+                &note.summary.id,
+            )?)
+        })
+        .unwrap()
+        .expect("a record of the trash");
+    assert_eq!(record.scope, None);
+    assert!(record.moved_at > 0);
+    assert_eq!(record.carried_at, 0);
+}
+
+#[test]
+fn a_pulled_trash_is_restored_and_written_down() {
     let db = open_memory_for_tests();
     let home = collection(&db, "Home", None);
     let note = note(&db, Some(home.id.clone()));
-    // A pulled delete writes the parent directly, without the batch path.
     db.with_conn(|conn| {
         conn.execute(
-            "UPDATE notes SET parent_collection_id = 'trash' WHERE id = ?1",
+            "UPDATE notes SET trashed_at = 1 WHERE id = ?1",
             params![note.summary.id],
         )
         .map_err(Into::into)
@@ -351,14 +436,15 @@ fn single_restore_and_a_pull_style_move_record_the_folder_too() {
     .unwrap();
     db.with_conn(|conn| notes::restore(conn, &note.summary.id))
         .unwrap();
-    assert_eq!(note_parent_of(&db, &note.summary.id), Some(home.id.clone()));
-
-    // The trash command records it as well.
-    db.with_conn(|conn| notes::trash(conn, &note.summary.id))
-        .unwrap();
-    db.with_conn(|conn| notes::restore(conn, &note.summary.id))
-        .unwrap();
     assert_eq!(note_parent_of(&db, &note.summary.id), Some(home.id));
+    assert!(!note_trashed(&db, &note.summary.id));
+    assert!(db
+        .with_conn(|c| Ok(mindstream_storage_core::placements::of(
+            c,
+            &note.summary.id
+        )?))
+        .unwrap()
+        .is_some());
 }
 
 #[test]

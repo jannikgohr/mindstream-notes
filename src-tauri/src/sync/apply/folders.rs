@@ -100,7 +100,7 @@ pub(in crate::sync) fn apply_folder_payload(
 ) -> AppResult<Option<FolderPayload>> {
     let now = mindstream_storage_core::time::now_ms();
 
-    // Folder metadata (parent / name / position) is last-write-wins, not a
+    // Folder metadata (parent / name / position / trash) is last-write-wins, not a
     // CRDT. When the local row has unpushed edits (dirty), a pull must NOT
     // overwrite that metadata with the remote's older copy — otherwise an
     // offline rename / move / reorder silently reverts. Mirrors the note
@@ -128,6 +128,8 @@ pub(in crate::sync) fn apply_folder_payload(
             .as_ref()
             .map_or(now, |(_, _, modified, _)| *modified)
     });
+    // A time that cannot stand in a row still says the folder is trashed.
+    let remote_trashed_at = payload.trashed_at.map(|at| wire_time(at).unwrap_or(now));
 
     db.with_conn(|c| {
         // Defensive: if the payload's parent folder isn't in collections
@@ -148,9 +150,18 @@ pub(in crate::sync) fn apply_folder_payload(
                      SET etebase_uid = ?1, etebase_etag = ?2, dirty = 1, share_scope_id = ?3,
                          released = 0,
                          parent_collection_id =
-                             CASE WHEN ?5 THEN ?6 ELSE parent_collection_id END
+                             CASE WHEN ?5 THEN ?6 ELSE parent_collection_id END,
+                         trashed_at = CASE WHEN ?5 THEN ?7 ELSE trashed_at END
                      WHERE id = ?4",
-                    params![uid, etag, scope, payload.id, changes_space, resolved_parent],
+                    params![
+                        uid,
+                        etag,
+                        scope,
+                        payload.id,
+                        changes_space,
+                        resolved_parent,
+                        remote_trashed_at,
+                    ],
                 )?;
             }
             Some(_) => {
@@ -159,7 +170,7 @@ pub(in crate::sync) fn apply_folder_payload(
                      SET parent_collection_id = ?1, name = ?2, position = ?3,
                          created = ?4, modified = ?5, etebase_uid = ?6,
                          etebase_etag = ?7, dirty = 0, share_scope_id = ?8,
-                         released = 0
+                         released = 0, trashed_at = ?10
                      WHERE id = ?9",
                     params![
                         resolved_parent,
@@ -171,6 +182,7 @@ pub(in crate::sync) fn apply_folder_payload(
                         etag,
                         scope,
                         payload.id,
+                        remote_trashed_at,
                     ],
                 )?;
             }
@@ -178,8 +190,8 @@ pub(in crate::sync) fn apply_folder_payload(
                 c.execute(
                     "INSERT INTO collections (id, parent_collection_id, name, position,
                                                created, modified, etebase_uid, etebase_etag, dirty,
-                                               share_scope_id)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9)",
+                                               share_scope_id, trashed_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9, ?10)",
                     params![
                         payload.id,
                         resolved_parent,
@@ -190,6 +202,7 @@ pub(in crate::sync) fn apply_folder_payload(
                         uid,
                         etag,
                         scope,
+                        remote_trashed_at,
                     ],
                 )?;
             }

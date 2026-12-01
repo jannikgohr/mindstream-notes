@@ -49,8 +49,6 @@ fn settled() -> Db {
         folder(c, "f_share", Some("share_a"), 0);
         note(c, "n_share", Some("share_a"), 0);
         asset(c, "a_share", Some("n_share"), Some("share_a"), 0);
-        // The built-in trash never syncs, dirty or not.
-        c.execute("UPDATE collections SET dirty = 1 WHERE id = 'trash'", [])?;
         Ok(())
     })
     .unwrap();

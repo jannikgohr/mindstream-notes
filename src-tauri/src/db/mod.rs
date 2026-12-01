@@ -355,9 +355,8 @@ mod tests {
             .with_conn(|c| Ok(c.query_row("SELECT COUNT(*) FROM collections", [], |r| r.get(0))?))
             .expect("connection is usable after a poisoning panic");
 
-        // ...and the interrupted write rolled back with the Transaction's Drop,
-        // so only the seeded trash row is there.
-        assert_eq!(count, 1, "the doomed insert must not have survived");
+        // ...and the interrupted write rolled back with the Transaction's Drop.
+        assert_eq!(count, 0, "the doomed insert must not have survived");
 
         // Poison was cleared, so this isn't merely papering over each call.
         assert!(!db.0.is_poisoned());

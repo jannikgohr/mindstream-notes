@@ -19,10 +19,10 @@ fn create_then_list_returns_the_row() {
     let db = open_memory_for_tests();
     let c = create_root(&db, "Work");
     let list_out = db.with_conn(list).unwrap();
-    assert_eq!(list_out.len(), 2);
-    assert_eq!(list_out[1].id, c.id);
-    assert_eq!(list_out[1].name, "Work");
-    assert!(list_out[1].parent_collection_id.is_none());
+    assert_eq!(list_out.len(), 1);
+    assert_eq!(list_out[0].id, c.id);
+    assert_eq!(list_out[0].name, "Work");
+    assert!(list_out[0].parent_collection_id.is_none());
 }
 
 #[test]
@@ -189,66 +189,6 @@ fn delete_cascades_to_child_collections() {
         ["uid_Child", "uid_Parent", "uid_n_deep", "uid_n_top"],
         "or what was in the folder comes back on the next device"
     );
-}
-
-#[test]
-fn migration_v2_inserts_the_trash_collection() {
-    let db = open_memory_for_tests();
-    let trash = db.with_conn(|c| get(c, "trash")).expect("trash row");
-    assert_eq!(trash.id, "trash");
-    assert_eq!(trash.name, "Trash");
-    assert!(trash.parent_collection_id.is_none());
-}
-
-#[test]
-fn cannot_delete_the_trash_collection() {
-    let db = open_memory_for_tests();
-    let res = db.with_conn(|c| delete(c, "trash"));
-    assert!(
-        res.is_err(),
-        "deleting the trash collection must be rejected"
-    );
-    // Still present afterwards.
-    let trash = db.with_conn(|c| get(c, "trash")).unwrap();
-    assert_eq!(trash.id, "trash");
-}
-
-#[test]
-fn cannot_rename_the_trash_collection() {
-    let db = open_memory_for_tests();
-    let res = db.with_conn(|c| {
-        update(
-            c,
-            UpdateCollection {
-                id: "trash".into(),
-                name: Some("Rubbish bin".into()),
-                parent_collection_id: None,
-                position: None,
-            },
-        )
-    });
-    assert!(
-        res.is_err(),
-        "renaming the trash collection must be rejected"
-    );
-}
-
-#[test]
-fn cannot_reparent_the_trash_collection() {
-    let db = open_memory_for_tests();
-    let other = create_root(&db, "Other");
-    let res = db.with_conn(|c| {
-        update(
-            c,
-            UpdateCollection {
-                id: "trash".into(),
-                name: None,
-                parent_collection_id: Some(Some(other.id.clone())),
-                position: None,
-            },
-        )
-    });
-    assert!(res.is_err(), "moving the trash collection must be rejected");
 }
 
 fn scope_of(db: &Db, id: &str) -> Option<String> {

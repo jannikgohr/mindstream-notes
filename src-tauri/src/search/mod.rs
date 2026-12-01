@@ -304,14 +304,14 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        for parent in [Some("trash".to_string()), None] {
-            let hidden = parent.is_some();
+        for hidden in [true, false] {
             db.with_conn_mut(|c| {
-                crate::tree_batch::move_many_items(
-                    c,
-                    vec![crate::tree_batch::TreeItemRef::Folder { id: folder.clone() }],
-                    parent,
-                )
+                let items = vec![crate::tree_batch::TreeItemRef::Folder { id: folder.clone() }];
+                if hidden {
+                    crate::tree_batch::trash_many_items(c, items)
+                } else {
+                    crate::tree_batch::restore_many_items(c, items)
+                }
             })
             .unwrap();
             db.with_conn(|c| {

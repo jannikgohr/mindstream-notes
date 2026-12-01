@@ -56,6 +56,8 @@ pub(super) struct FolderPayload {
     pub(super) position: i64,
     pub(super) created: i64,
     pub(super) modified: i64,
+    /// None means not trashed.
+    pub(super) trashed_at: Option<i64>,
 }
 
 /// Wire format for a drawing-asset Etebase Item.

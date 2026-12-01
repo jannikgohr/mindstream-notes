@@ -9,6 +9,7 @@ const createCollectionMock = vi.fn();
 const importPdfNoteMock = vi.fn();
 const moveManyMock = vi.fn();
 const trashManyMock = vi.fn();
+const trashNoteMock = vi.fn();
 const restoreManyMock = vi.fn();
 const purgeManyMock = vi.fn();
 const restoreNoteMock = vi.fn();
@@ -31,6 +32,7 @@ vi.mock('$lib/api', () => ({
   importPdfNoteBytes: (...args: unknown[]) => importPdfNoteMock(...args),
   moveMany: (...args: unknown[]) => moveManyMock(...args),
   trashMany: (...args: unknown[]) => trashManyMock(...args),
+  trashNote: (...args: unknown[]) => trashNoteMock(...args),
   restoreMany: (...args: unknown[]) => restoreManyMock(...args),
   purgeMany: (...args: unknown[]) => purgeManyMock(...args),
   setPdfText: (...args: unknown[]) => setPdfTextMock(...args),
@@ -42,8 +44,7 @@ vi.mock('$lib/api', () => ({
   leaveSharedCollection: (...args: unknown[]) =>
     leaveSharedCollectionMock(...args),
   stopSharingCollection: (...args: unknown[]) =>
-    stopSharingCollectionMock(...args),
-  TRASH_ID: 'trash'
+    stopSharingCollectionMock(...args)
 }));
 
 vi.mock('$lib/editor/suspend-flush', () => ({
@@ -136,6 +137,7 @@ beforeEach(() => {
   createNoteMock.mockReset().mockResolvedValue(undefined);
   moveManyMock.mockReset().mockResolvedValue({ notes: 1, folders: 1 });
   trashManyMock.mockReset().mockResolvedValue({ notes: 2, folders: 0 });
+  trashNoteMock.mockReset().mockResolvedValue(undefined);
   restoreManyMock.mockReset().mockResolvedValue({ notes: 0, folders: 2 });
   purgeManyMock.mockReset().mockResolvedValue({ notes: 3, folders: 4 });
   restoreNoteMock.mockReset().mockResolvedValue(undefined);
@@ -238,12 +240,10 @@ describe('batch tree mutations', () => {
 });
 
 describe('trashNote', () => {
-  it('moves the note to the trash collection', async () => {
+  it('trashes the note where it is', async () => {
     await trashNote('note_x');
-    expect(saveNoteMock).toHaveBeenCalledWith({
-      id: 'note_x',
-      parent_collection_id: 'trash'
-    });
+    expect(trashNoteMock).toHaveBeenCalledWith('note_x');
+    expect(saveNoteMock).not.toHaveBeenCalled();
   });
 });
 
@@ -254,7 +254,8 @@ describe('saving open editors before the trash', () => {
       binned: {
         id: 'binned',
         name: 'Binned',
-        parent_collection_id: 'trash'
+        parent_collection_id: null,
+        trashed: true
       } as never,
       live: { id: 'live', name: 'Live', parent_collection_id: null } as never
     };
@@ -264,12 +265,11 @@ describe('saving open editors before the trash', () => {
     folders();
   });
 
-  it('saves before a note, a folder or a batch moves into the trash', async () => {
+  it('saves before a note, a folder or a batch goes into the trash', async () => {
     const order: string[] = [];
     saveEditorsMock.mockImplementation(async () => order.push('save'));
-    saveNoteMock.mockImplementation(async () => {
+    trashNoteMock.mockImplementation(async () => {
       order.push('move');
-      return seedNote({ id: 'note_x' });
     });
     await trashNote('note_x');
     expect(order).toEqual(['save', 'move']);
@@ -494,12 +494,12 @@ describe('collection mutations', () => {
     });
   });
 
-  it('trashCollection moves the folder to trash', async () => {
+  it('trashCollection trashes the folder where it is', async () => {
     await trashCollection('coll_1');
-    expect(updateCollectionMock).toHaveBeenCalledWith({
-      id: 'coll_1',
-      parent_collection_id: 'trash'
-    });
+    expect(trashManyMock).toHaveBeenCalledWith([
+      { kind: 'folder', id: 'coll_1' }
+    ]);
+    expect(updateCollectionMock).not.toHaveBeenCalled();
   });
 
   it('leaveSharedCollection leaves the share and reloads the tree', async () => {

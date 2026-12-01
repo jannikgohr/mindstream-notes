@@ -25,6 +25,8 @@ export interface Collection {
   shared_role?: string | null;
   shared_owner?: string | null;
   shared_by_me?: boolean;
+  /** The folder itself is in the trash, and what is in it with it. */
+  trashed?: boolean;
 }
 
 export interface CreateCollectionInput {
@@ -94,7 +96,8 @@ export function parseCollection(value: unknown): Collection {
     share_id: optionalString(raw.share_id, 'collection.share_id'),
     shared_role: optionalString(raw.shared_role, 'collection.shared_role'),
     shared_owner: optionalString(raw.shared_owner, 'collection.shared_owner'),
-    shared_by_me: assertBoolean(raw.shared_by_me, 'collection.shared_by_me')
+    shared_by_me: assertBoolean(raw.shared_by_me, 'collection.shared_by_me'),
+    trashed: assertBoolean(raw.trashed, 'collection.trashed')
   };
 }
 

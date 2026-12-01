@@ -7,8 +7,11 @@
     type CollectionShareAccessLevel
   } from '$lib/api/sharing';
   import { loadTree, tree } from '$lib/stores/tree.svelte';
-  import { collectionUserCanManageSharing } from '$lib/stores/note-source.svelte';
-  import { tUi } from '$lib/settings/i18n.svelte';
+  import {
+    collectionUserCanManageSharing,
+    trashedNotesIn
+  } from '$lib/stores/note-source.svelte';
+  import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
   import {
     closeCollectionShareDialog,
     setShareDialogView,
@@ -48,6 +51,12 @@
   const collectionId = $derived(shareDialog.collectionId);
   const collection = $derived(
     collectionId ? tree.collectionsById[collectionId] : null
+  );
+  // Sharing a folder for the first time takes what is in its trash along.
+  const trashedGoingAlong = $derived(
+    collectionId && collection && !collection.share_id
+      ? trashedNotesIn(collectionId, tree.notesById, tree.collectionsById)
+      : 0
   );
   // Owners and admin recipients can switch from inviting into member management.
   const canManageSharing = $derived(
@@ -204,6 +213,14 @@
             <option value="admin">{tUi('sharing.access.admin')}</option>
           </select>
         </label>
+
+        {#if trashedGoingAlong > 0}
+          <p class="text-xs text-muted-foreground">
+            {tUiFormat('sharing.dialog.trashedNotes', {
+              count: trashedGoingAlong
+            })}
+          </p>
+        {/if}
 
         {#if error}
           <p

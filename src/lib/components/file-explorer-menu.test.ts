@@ -617,10 +617,10 @@ describe('folder menu', () => {
     );
   });
 
-  it('uses trash folder actions for folders under trash', async () => {
+  it('uses trash folder actions for folders in the trash', async () => {
     tree.collectionsById = {
-      trash: folder({ id: 'trash', name: 'Trash' }),
-      f1: folder({ parent_collection_id: 'trash' })
+      binned: folder({ id: 'binned', name: 'Binned', trashed: true }),
+      f1: folder({ parent_collection_id: 'binned' })
     };
     const { menuItemsForTarget } = createMenuBuilder(context());
 

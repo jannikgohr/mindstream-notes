@@ -128,6 +128,63 @@ fn apply_folder_takes_remote_metadata_when_clean() {
     assert_eq!(modified, at("2026-04-02T12:00:00Z"));
 }
 
+fn folder_trashed_at(db: &Db, id: &str) -> Option<i64> {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT trashed_at FROM collections WHERE id = ?1",
+            params![id],
+            |r| r.get(0),
+        )?)
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_pulled_folder_brings_its_trash_and_its_restore() {
+    let db = open_memory_for_tests();
+    let mut remote = remote_folder("folder_t", None, "Binned");
+    remote.trashed_at = Some(5_000);
+    apply_folder_payload(&db, remote, "uid_t", "etag_1", None, true).unwrap();
+    assert_eq!(folder_trashed_at(&db, "folder_t"), Some(5_000));
+
+    let restored = remote_folder("folder_t", None, "Binned");
+    apply_folder_payload(&db, restored, "uid_t", "etag_2", None, true).unwrap();
+    assert_eq!(folder_trashed_at(&db, "folder_t"), None);
+}
+
+#[test]
+fn a_folder_trashed_here_goes_up_and_survives_a_stale_pull() {
+    let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO collections(id, parent_collection_id, name, position,
+                                     created, modified, etebase_uid, etebase_etag, dirty)
+             VALUES ('folder_l', NULL, 'Binned', 0, 1, 1, 'uid_l', 'etag_old', 0)",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    db.with_conn_mut(|c| {
+        crate::tree_batch::trash_many_items(
+            c,
+            vec![crate::tree_batch::TreeItemRef::Folder {
+                id: "folder_l".into(),
+            }],
+        )
+    })
+    .unwrap();
+    let trashed = folder_trashed_at(&db, "folder_l");
+    assert!(trashed.is_some());
+    let dirty = load_dirty_folders(&db, None).unwrap();
+    assert_eq!(dirty.len(), 1);
+    assert_eq!(dirty[0].trashed_at, trashed);
+
+    let stale = remote_folder("folder_l", None, "Binned");
+    apply_folder_payload(&db, stale, "uid_l", "etag_old", None, true).unwrap();
+    assert_eq!(folder_trashed_at(&db, "folder_l"), trashed);
+}
+
 #[test]
 fn apply_remote_delete_removes_a_clean_row() {
     // No unpushed edits: a remote tombstone is a genuine delete.

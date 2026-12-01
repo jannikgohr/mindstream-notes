@@ -13,6 +13,10 @@ pub fn move_many_items(
         .map_err(Into::into)
 }
 
+pub fn trash_many_items(conn: &mut Connection, items: Vec<TreeItemRef>) -> AppResult<BatchCounts> {
+    mindstream_storage_core::tree_batch::trash_many_items(conn, items).map_err(Into::into)
+}
+
 pub fn restore_many_items(
     conn: &mut Connection,
     items: Vec<TreeItemRef>,
@@ -36,7 +40,7 @@ pub fn move_many(
 
 #[tauri::command]
 pub fn trash_many(db: tauri::State<'_, Db>, items: Vec<TreeItemRef>) -> CommandResult<BatchCounts> {
-    db.with_conn_mut(|c| move_many_items(c, items, Some(TRASH_ID.to_string())))
+    db.with_conn_mut(|c| trash_many_items(c, items))
         .map_err(Into::into)
 }
 
@@ -57,8 +61,6 @@ pub fn purge_many(db: tauri::State<'_, Db>, items: Vec<TreeItemRef>) -> CommandR
 
 #[cfg(test)]
 mod tests;
-
-use crate::collections::TRASH_ID;
 
 #[cfg(test)]
 use crate::{collections, notes};

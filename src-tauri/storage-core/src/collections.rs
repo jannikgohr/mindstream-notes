@@ -20,6 +20,8 @@ pub struct Collection {
     pub shared_role: Option<String>,
     pub shared_owner: Option<String>,
     pub shared_by_me: bool,
+    /// The folder itself is in the trash. What is in it is too.
+    pub trashed: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -42,48 +44,6 @@ pub struct UpdateCollection {
     pub position: Option<i64>,
 }
 
-/// Reserved id for the always-present trash collection. Refusing mutations
-/// against it keeps the file tree's special-cased section stable.
-pub const TRASH_ID: &str = "trash";
-
-pub fn is_trash(id: &str) -> bool {
-    id == TRASH_ID
-}
-
-/// Stamp `trashed_at` when a note/folder is being moved into the trash,
-/// and clear it when moving back out. Called from `notes::update` and
-/// `collections::update` after the parent change is applied.
-///
-/// `COALESCE` on the SET keeps the original timestamp if the row was
-/// already in trash and got re-shuffled inside it — retention should
-/// run from when the user originally trashed the item, not from the
-/// last drag-and-drop within the Trash view.
-pub enum TrashTable {
-    Notes,
-    Collections,
-}
-
-pub fn stamp_trashed_at_on_parent_change(
-    conn: &rusqlite::Connection,
-    table: TrashTable,
-    id: &str,
-    new_parent: Option<&str>,
-    now: i64,
-) -> AppResult<()> {
-    let table = match table {
-        TrashTable::Notes => "notes",
-        TrashTable::Collections => "collections",
-    };
-    if matches!(new_parent, Some(TRASH_ID)) {
-        let sql = format!("UPDATE {table} SET trashed_at = COALESCE(trashed_at, ?1) WHERE id = ?2");
-        conn.execute(&sql, params![now, id])?;
-    } else {
-        let sql = format!("UPDATE {table} SET trashed_at = NULL WHERE id = ?1");
-        conn.execute(&sql, params![id])?;
-    }
-    Ok(())
-}
-
 pub fn row_to_collection(row: &rusqlite::Row<'_>) -> rusqlite::Result<Collection> {
     Ok(Collection {
         id: row.get("id")?,
@@ -96,13 +56,14 @@ pub fn row_to_collection(row: &rusqlite::Row<'_>) -> rusqlite::Result<Collection
         shared_role: row.get("shared_role")?,
         shared_owner: row.get("shared_owner")?,
         shared_by_me: row.get::<_, i64>("shared_by_me")? != 0,
+        trashed: row.get::<_, Option<i64>>("trashed_at")?.is_some(),
     })
 }
 
 pub fn list(conn: &Connection) -> AppResult<Vec<Collection>> {
     let mut stmt = conn.prepare(
         "SELECT id, parent_collection_id, name, position, created, modified,
-                share_id, shared_role, shared_owner, shared_by_me
+                share_id, shared_role, shared_owner, shared_by_me, trashed_at
          FROM collections
          ORDER BY parent_collection_id IS NOT NULL, parent_collection_id, position, name",
     )?;
@@ -115,14 +76,6 @@ pub fn create(conn: &Connection, input: CreateCollection) -> AppResult<Collectio
     let id = format!("coll_{}", uuid::Uuid::new_v4());
     let now = crate::time::now_ms();
     let position = next_position(conn, input.parent_collection_id.as_deref())?;
-    // Stamp `trashed_at` if the new folder is being created straight
-    // into the trash (mirrors the create-note path) so retention has a
-    // timestamp to compare against.
-    let trashed_at: Option<i64> = if input.parent_collection_id.as_deref() == Some(TRASH_ID) {
-        Some(now)
-    } else {
-        None
-    };
     // Inherit the parent's share scope so a folder created inside a shared
     // subtree is routed into that scope's collection (and pulled by recipients)
     // rather than the vault. Root / vault parent → NULL, i.e. vault-local.
@@ -132,15 +85,14 @@ pub fn create(conn: &Connection, input: CreateCollection) -> AppResult<Collectio
     };
     // dirty defaults to 1 in the schema; row will be picked up by the next sync push.
     conn.execute(
-        "INSERT INTO collections(id, parent_collection_id, name, position, created, modified, trashed_at, share_scope_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7)",
+        "INSERT INTO collections(id, parent_collection_id, name, position, created, modified, share_scope_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)",
         params![
             id,
             input.parent_collection_id,
             input.name,
             position,
             now,
-            trashed_at,
             share_scope_id,
         ],
     )?;
@@ -150,7 +102,7 @@ pub fn create(conn: &Connection, input: CreateCollection) -> AppResult<Collectio
 pub fn get(conn: &Connection, id: &str) -> AppResult<Collection> {
     conn.query_row(
         "SELECT id, parent_collection_id, name, position, created, modified,
-                share_id, shared_role, shared_owner, shared_by_me
+                share_id, shared_role, shared_owner, shared_by_me, trashed_at
          FROM collections WHERE id = ?1",
         params![id],
         row_to_collection,
@@ -163,11 +115,6 @@ pub fn update(conn: &Connection, input: UpdateCollection) -> AppResult<Collectio
     crate::sharing::ensure_subtree_writable(conn, &input.id)?;
     if let Some(parent) = &input.parent_collection_id {
         crate::sharing::ensure_parent_writable(conn, parent.as_deref())?;
-    }
-    if is_trash(&input.id) {
-        return Err(AppError::InvalidArg(
-            "the trash collection cannot be modified".into(),
-        ));
     }
     let now = crate::time::now_ms();
     if let Some(name) = &input.name {
@@ -196,18 +143,6 @@ pub fn update(conn: &Connection, input: UpdateCollection) -> AppResult<Collectio
             "UPDATE collections SET parent_collection_id = ?1, modified = ?2 WHERE id = ?3",
             params![parent, now, input.id],
         )?;
-        // Track when the folder enters / leaves the trash so the retention
-        // sweep has a real timestamp to age against. `modified` already
-        // updated above, but it would tick on every later in-place edit
-        // too — `trashed_at` is the dedicated "when did this enter trash"
-        // stamp the sweep needs.
-        stamp_trashed_at_on_parent_change(
-            conn,
-            TrashTable::Collections,
-            &input.id,
-            parent.as_deref(),
-            now,
-        )?;
         // Re-home the subtree if the move crossed a share-scope boundary: the
         // destination's scope wins (NULL for a root / vault parent). Skip when
         // the moved folder is itself a share anchor — a share root's scope is
@@ -233,8 +168,7 @@ pub fn update(conn: &Connection, input: UpdateCollection) -> AppResult<Collectio
             params![position, now, input.id],
         )?;
     }
-    // Any update is a sync candidate. Trash itself is rejected above so it
-    // never ends up dirty.
+    // Any update is a sync candidate.
     conn.execute(
         "UPDATE collections SET dirty = 1 WHERE id = ?1",
         params![input.id],
@@ -249,11 +183,6 @@ pub fn delete(conn: &Connection, id: &str) -> AppResult<()> {
         delete(&tx, id)?;
         tx.commit()?;
         return Ok(());
-    }
-    if is_trash(id) {
-        return Err(AppError::InvalidArg(
-            "the trash collection cannot be deleted".into(),
-        ));
     }
     // Queue a server-side delete if this folder had been synced. See the
     // matching path in notes::purge for the same rationale.

@@ -1,134 +1,121 @@
 //! Trash queries and deletion shared by native and browser storage.
-use crate::collections::TRASH_ID;
+//!
+//! A note or folder is in the trash when it or a folder above it has
+//! `trashed_at`. Only the vault and shared folders this account owns are
+//! purged: a member's trashed rows in someone else's folder stay flagged
+//! for the owner to purge.
 use crate::error::AppResult;
 use rusqlite::{params, Connection};
 use serde::Serialize;
+
 #[derive(Debug, Clone, Serialize)]
 pub struct TrashCounts {
     pub notes: u32,
     pub folders: u32,
 }
-pub fn counts(conn: &Connection) -> AppResult<TrashCounts> {
-    let folders: u32 = conn.query_row(
-        "WITH RECURSIVE trash_descendants(id) AS (
-             SELECT id FROM collections WHERE parent_collection_id = ?1
-             UNION ALL
-             SELECT c.id FROM collections c
-               JOIN trash_descendants td ON c.parent_collection_id = td.id
+
+/// Whether the folder `id` is in the trash, itself or through a folder above.
+pub fn collection_is_trashed(conn: &Connection, id: &str) -> AppResult<bool> {
+    Ok(conn.query_row(
+        "WITH RECURSIVE up(id, trashed_at) AS (
+             SELECT id, trashed_at FROM collections WHERE id = ?1
+             UNION
+             SELECT c.id, c.trashed_at FROM collections c
+               JOIN collections child ON child.parent_collection_id = c.id
+               JOIN up ON up.id = child.id
          )
-         SELECT COUNT(*) FROM trash_descendants",
-        params![TRASH_ID],
-        |r| r.get::<_, u32>(0),
-    )?;
-    let notes: u32 = conn.query_row(
-        "WITH RECURSIVE trash_descendants(id) AS (
-             SELECT id FROM collections WHERE parent_collection_id = ?1
-             UNION ALL
-             SELECT c.id FROM collections c
-               JOIN trash_descendants td ON c.parent_collection_id = td.id
-         )
-         SELECT COUNT(*) FROM notes
-          WHERE parent_collection_id = ?1
-             OR parent_collection_id IN trash_descendants",
-        params![TRASH_ID],
-        |r| r.get::<_, u32>(0),
-    )?;
-    Ok(TrashCounts { notes, folders })
+         SELECT EXISTS(SELECT 1 FROM up WHERE trashed_at IS NOT NULL)",
+        params![id],
+        |r| r.get(0),
+    )?)
 }
 
+/// The rows a purge takes: trashed folders and notes in the vault or in a
+/// shared folder this account owns, trashed before `?1`. `gone` is those
+/// folders with every folder under them.
+const PURGED: &str = "WITH RECURSIVE purgeable(scope) AS (
+         SELECT NULL
+         UNION ALL
+         SELECT share_scope_id FROM collections WHERE share_id IS NOT NULL AND shared_by_me = 1
+     ), folder_roots(id) AS (
+         SELECT id FROM collections
+          WHERE trashed_at < ?1
+            AND EXISTS(SELECT 1 FROM purgeable p WHERE p.scope IS collections.share_scope_id)
+     ), note_roots(id) AS (
+         SELECT id FROM notes
+          WHERE trashed_at < ?1
+            AND EXISTS(SELECT 1 FROM purgeable p WHERE p.scope IS notes.share_scope_id)
+     ), gone(id) AS (
+         SELECT id FROM folder_roots
+         UNION
+         SELECT c.id FROM collections c JOIN gone g ON c.parent_collection_id = g.id
+     )";
+
+fn ids(conn: &Connection, sql: &str, before: i64) -> AppResult<Vec<String>> {
+    let mut stmt = conn.prepare(&format!("{PURGED} {sql}"))?;
+    let rows = stmt.query_map(params![before], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+fn counts_before(conn: &Connection, before: i64) -> AppResult<TrashCounts> {
+    Ok(conn.query_row(
+        &format!(
+            "{PURGED} SELECT
+                 (SELECT COUNT(*) FROM gone),
+                 (SELECT COUNT(*) FROM notes
+                   WHERE id IN (SELECT id FROM note_roots)
+                      OR parent_collection_id IN (SELECT id FROM gone))"
+        ),
+        params![before],
+        |r| {
+            Ok(TrashCounts {
+                folders: r.get(0)?,
+                notes: r.get(1)?,
+            })
+        },
+    )?)
+}
+
+/// What emptying the trash would delete.
+pub fn counts(conn: &Connection) -> AppResult<TrashCounts> {
+    counts_before(conn, i64::MAX)
+}
+
+/// Delete for good what this account may purge from the trash, see
+/// [`counts`].
 pub fn empty(conn: &mut Connection) -> AppResult<TrashCounts> {
-    // Snapshot the counts *before* we delete so the value we return
-    // reflects what actually went away (caller uses this for the
-    // "deleted N notes" toast). Done outside the tx since it's a read.
     let totals = counts(conn)?;
-
-    let tx = conn.transaction()?;
-
-    // Walk the trash subtree once to gather every note id and every
-    // folder id under it. Materialising into Vecs lets us reuse the
-    // lists for the tombstone pass without re-running the CTE.
-    let folder_ids: Vec<String> = {
-        let mut stmt = tx.prepare(
-            "WITH RECURSIVE trash_descendants(id) AS (
-                 SELECT id FROM collections WHERE parent_collection_id = ?1
-                 UNION ALL
-                 SELECT c.id FROM collections c
-                   JOIN trash_descendants td ON c.parent_collection_id = td.id
-             )
-             SELECT id FROM trash_descendants",
-        )?;
-        let rows = stmt.query_map(params![TRASH_ID], |r| r.get::<_, String>(0))?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()?
-    };
-
-    let note_ids: Vec<String> = {
-        let mut stmt = tx.prepare(
-            "WITH RECURSIVE trash_descendants(id) AS (
-                 SELECT id FROM collections WHERE parent_collection_id = ?1
-                 UNION ALL
-                 SELECT c.id FROM collections c
-                   JOIN trash_descendants td ON c.parent_collection_id = td.id
-             )
-             SELECT id FROM notes
-              WHERE parent_collection_id = ?1
-                 OR parent_collection_id IN trash_descendants",
-        )?;
-        let rows = stmt.query_map(params![TRASH_ID], |r| r.get::<_, String>(0))?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()?
-    };
-
-    // Queue server-side deletes for anything that's been pushed. Same
-    // pattern as `notes::purge` — read the etebase_uids *before* the
-    // DELETE, since the cascade on `assets` would otherwise drop them.
-    for id in &note_ids {
-        crate::placements::deleted(&tx, "notes", id)?;
-        let note_uid: Option<String> = tx
-            .query_row(
-                "SELECT etebase_uid FROM notes WHERE id = ?1",
-                params![id],
-                |r| r.get::<_, Option<String>>(0),
-            )
-            .ok()
-            .flatten();
-        if let Some(uid) = note_uid {
-            crate::tombstones::queue_tombstone(&tx, "note", &uid)?;
-        }
-        let mut stmt = tx.prepare(
-            "SELECT etebase_uid FROM assets
-              WHERE owning_note_id = ?1 AND etebase_uid IS NOT NULL",
-        )?;
-        let uids = stmt.query_map(params![id], |r| r.get::<_, String>(0))?;
-        for uid in uids {
-            crate::tombstones::queue_tombstone(&tx, "asset", &uid?)?;
-        }
-    }
-    for id in &folder_ids {
-        crate::placements::deleted(&tx, "collections", id)?;
-        let folder_uid: Option<String> = tx
-            .query_row(
-                "SELECT etebase_uid FROM collections WHERE id = ?1",
-                params![id],
-                |r| r.get::<_, Option<String>>(0),
-            )
-            .ok()
-            .flatten();
-        if let Some(uid) = folder_uid {
-            crate::tombstones::queue_tombstone(&tx, "folder", &uid)?;
-        }
-    }
-
-    // Order matters: drop notes first so the cascade from collection
-    // deletes doesn't race with our explicit cleanup. (Functionally
-    // equivalent either way — the FK cascade would handle the notes —
-    // but doing it explicitly keeps the note row count predictable
-    // even if a future migration changes the FK action.)
-    for id in &note_ids {
-        tx.execute("DELETE FROM notes WHERE id = ?1", params![id])?;
-    }
-    for id in &folder_ids {
-        tx.execute("DELETE FROM collections WHERE id = ?1", params![id])?;
-    }
-
-    tx.commit()?;
+    purge_before(conn, i64::MAX)?;
     Ok(totals)
+}
+
+/// Purge what went to the trash before `before`. Returns how many trashed
+/// notes and folders went, not counting what was only in those folders.
+pub fn purge_before(conn: &mut Connection, before: i64) -> AppResult<u32> {
+    let tx = conn.transaction()?;
+    let folders = ids(&tx, "SELECT id FROM folder_roots", before)?;
+    let notes = ids(&tx, "SELECT id FROM note_roots", before)?;
+    let mut purged = 0;
+    for id in &folders {
+        if exists(&tx, "collections", id)? {
+            crate::collections::delete(&tx, id)?;
+            purged += 1;
+        }
+    }
+    for id in &notes {
+        if exists(&tx, "notes", id)? {
+            crate::notes::purge(&tx, id)?;
+            purged += 1;
+        }
+    }
+    tx.commit()?;
+    Ok(purged)
+}
+
+fn exists(conn: &Connection, table: &str, id: &str) -> AppResult<bool> {
+    Ok(conn.query_row(
+        &format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE id = ?1)"),
+        params![id],
+        |r| r.get(0),
+    )?)
 }

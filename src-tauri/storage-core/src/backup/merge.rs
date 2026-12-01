@@ -7,7 +7,6 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 
 use crate::asset_hash::content_hash;
-use crate::collections::TRASH_ID;
 use crate::error::AppResult;
 
 #[derive(Debug, Clone, Serialize)]
@@ -27,9 +26,8 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
 
     // ---- Folders first (children depend on parents existing). ----
     let mut stmt = backup.prepare(
-        "SELECT id, parent_collection_id, name, position, created, modified
-         FROM collections
-         WHERE id <> 'trash'",
+        "SELECT id, parent_collection_id, name, position, created, modified, trashed_at
+         FROM collections",
     )?;
     let folder_rows = stmt
         .query_map([], |r| {
@@ -40,6 +38,7 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
                 r.get::<_, i64>(3)?,
                 r.get::<_, i64>(4)?,
                 r.get::<_, i64>(5)?,
+                r.get::<_, Option<i64>>(6)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -53,7 +52,7 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
     // for orphan-to-root.
     let mut added_folder_ids = std::collections::HashSet::new();
     let mut folders_added = 0u32;
-    for (id, _parent, name, position, created, modified) in &folder_rows {
+    for (id, _parent, name, position, created, modified, trashed_at) in &folder_rows {
         let exists: Option<i64> = tx
             .query_row(
                 "SELECT 1 FROM collections WHERE id = ?1",
@@ -65,14 +64,15 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
             continue;
         }
         tx.execute(
-            "INSERT INTO collections(id, parent_collection_id, name, position, created, modified, dirty)
-             VALUES (?1, NULL, ?2, ?3, ?4, ?5, 1)",
-            params![id, name, position, created, modified],
+            "INSERT INTO collections(id, parent_collection_id, name, position, created, modified,
+                                     trashed_at, dirty)
+             VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6, 1)",
+            params![id, name, position, created, modified, trashed_at],
         )?;
         added_folder_ids.insert(id.clone());
         folders_added += 1;
     }
-    for (id, parent, _name, _position, _created, _modified) in &folder_rows {
+    for (id, parent, ..) in &folder_rows {
         let Some(parent_id) = parent else {
             continue;
         };
@@ -88,7 +88,7 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
                 |r| r.get(0),
             )
             .optional()?;
-        if parent_exists.is_some() && parent_id != TRASH_ID {
+        if parent_exists.is_some() {
             crate::sharing::ensure_collection_writable(&tx, parent_id)?;
             tx.execute(
                 "UPDATE collections SET parent_collection_id = ?1 WHERE id = ?2",

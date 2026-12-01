@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { flushSync } from 'svelte';
 import manifest from '../../../plugins/templates/manifest.json';
-import { TRASH_ID, type Collection, type NoteSummary } from '$lib/api';
+import type { Collection, NoteSummary } from '$lib/api';
 import { tree } from '$lib/stores/tree.svelte';
 import {
   registerPlugin,
@@ -109,8 +109,9 @@ describe('template toolbar availability', () => {
     expect(visible()).toBe(0);
     tree.notesById.n.trashed = false;
     tree.notesById.n.parent_collection_id = 'child';
-    tree.collectionsById = { child: folder('child', TRASH_ID) };
+    tree.collectionsById = { child: { ...folder('child'), trashed: true } };
     expect(visible()).toBe(0);
+    tree.collectionsById.child.trashed = false;
     tree.collectionsById.child.parent_collection_id = 'cycle';
     tree.collectionsById.cycle = folder('cycle', 'child');
     await set('source-tag', '');

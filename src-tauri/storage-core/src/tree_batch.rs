@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-use crate::collections::{self, TRASH_ID};
+use crate::collections;
 use crate::error::{AppError, AppResult};
 use crate::notes;
 
@@ -64,10 +64,57 @@ pub fn move_many_items(
     Ok(counts)
 }
 
-/// Take items out of the trash, each back into the folder it was in when it
-/// went there. An item goes to the root instead when that folder is gone,
-/// is in the trash itself, or can no longer be written to, and when it went
-/// to the trash before the folder was recorded.
+/// Put items in the trash where they are. What is in a trashed folder goes
+/// with it.
+pub fn trash_many_items(conn: &mut Connection, items: Vec<TreeItemRef>) -> AppResult<BatchCounts> {
+    let tx = conn.transaction()?;
+    let items = normalize_items(&tx, items)?;
+    for item in &items {
+        match item {
+            TreeItemRef::Note { id } => crate::sharing::ensure_note_writable(&tx, id)?,
+            TreeItemRef::Folder { id } => crate::sharing::ensure_subtree_writable(&tx, id)?,
+        }
+    }
+    let now = crate::time::now_ms();
+    let mut counts = BatchCounts {
+        notes: 0,
+        folders: 0,
+    };
+    for item in items {
+        match item {
+            TreeItemRef::Note { id } => {
+                trash_row(&tx, "notes", &id, now)?;
+                counts.notes += 1;
+            }
+            TreeItemRef::Folder { id } => {
+                trash_row(&tx, "collections", &id, now)?;
+                counts.folders += 1;
+            }
+        }
+    }
+    tx.commit()?;
+    Ok(counts)
+}
+
+/// Mark the row `id` of `table` as trashed. A row already in the trash keeps
+/// the time it went there, which the retention sweep counts from.
+pub fn trash_row(conn: &Connection, table: &str, id: &str, now: i64) -> AppResult<()> {
+    let changed = conn.execute(
+        &format!(
+            "UPDATE {table} SET trashed_at = COALESCE(trashed_at, ?1), modified = ?1, dirty = 1
+              WHERE id = ?2"
+        ),
+        params![now, id],
+    )?;
+    if changed == 0 {
+        return Err(AppError::NotFound(format!("{table} {id}")));
+    }
+    crate::placements::put(conn, table, id)
+}
+
+/// Take items out of the trash. Each stays in its folder, or goes to the top
+/// of its space when that folder is gone, in the trash, or in another space.
+/// No item changes space.
 pub fn restore_many_items(
     conn: &mut Connection,
     items: Vec<TreeItemRef>,
@@ -77,10 +124,7 @@ pub fn restore_many_items(
     for item in &items {
         match item {
             TreeItemRef::Note { id } => crate::sharing::ensure_note_writable(&tx, id)?,
-            TreeItemRef::Folder { id } => {
-                crate::sharing::ensure_subtree_writable(&tx, id)?;
-                validate_folder_move(&tx, id, None)?;
-            }
+            TreeItemRef::Folder { id } => crate::sharing::ensure_subtree_writable(&tx, id)?,
         }
     }
 
@@ -92,14 +136,11 @@ pub fn restore_many_items(
     for item in items {
         match item {
             TreeItemRef::Note { id } => {
-                let target = restore_target(&tx, trashed_from(&tx, "notes", &id)?, None)?;
-                move_note(&tx, &id, target.as_deref(), now)?;
+                restore_row(&tx, "notes", &id, now)?;
                 counts.notes += 1;
             }
             TreeItemRef::Folder { id } => {
-                let target =
-                    restore_target(&tx, trashed_from(&tx, "collections", &id)?, Some(&id))?;
-                move_folder(&tx, &id, target.as_deref(), now)?;
+                restore_row(&tx, "collections", &id, now)?;
                 counts.folders += 1;
             }
         }
@@ -108,30 +149,77 @@ pub fn restore_many_items(
     Ok(counts)
 }
 
-/// Where an item was when it went to the trash. `None` for the root.
-pub fn trashed_from(conn: &Connection, table: &str, id: &str) -> AppResult<Option<String>> {
-    let sql = format!("SELECT trashed_from FROM {table} WHERE id = ?1");
-    Ok(conn
-        .query_row(&sql, params![id], |row| row.get::<_, Option<String>>(0))
-        .optional()?
-        .flatten())
+/// Clear the trash mark on the row `id` of `table` and move it to the top of
+/// its space if its folder would still hide it. See [`restore_many_items`].
+pub fn restore_row(conn: &Connection, table: &str, id: &str, now: i64) -> AppResult<()> {
+    let row: Option<(Option<String>, Option<String>, bool)> = conn
+        .query_row(
+            &format!(
+                "SELECT parent_collection_id, share_scope_id,
+                        {anchor} FROM {table} WHERE id = ?1",
+                anchor = if table == "collections" {
+                    "share_id IS NOT NULL"
+                } else {
+                    "0"
+                }
+            ),
+            params![id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let Some((parent, scope, anchor)) = row else {
+        return Err(AppError::NotFound(format!("{table} {id}")));
+    };
+    let stays = match parent.as_deref() {
+        None => anchor || scope.is_none(),
+        Some(parent) => {
+            folder_scope(conn, parent)?.is_some_and(|parent_scope| anchor || parent_scope == scope)
+                && !crate::trash::collection_is_trashed(conn, parent)?
+                && crate::sharing::ensure_parent_writable(conn, Some(parent)).is_ok()
+        }
+    };
+    let target = if stays {
+        parent
+    } else if anchor {
+        None
+    } else {
+        top_of_space(conn, scope.as_deref())?
+    };
+    conn.execute(
+        &format!(
+            "UPDATE {table} SET trashed_at = NULL, parent_collection_id = ?1, modified = ?2,
+                    dirty = 1
+              WHERE id = ?3"
+        ),
+        params![target, now, id],
+    )?;
+    crate::placements::put(conn, table, id)
 }
 
-/// The folder to restore into: `origin` when an item can still go there,
-/// otherwise the root. `folder` is the folder being restored, if it is one.
-pub fn restore_target(
-    conn: &Connection,
-    origin: Option<String>,
-    folder: Option<&str>,
-) -> AppResult<Option<String>> {
-    let Some(origin) = origin else {
+/// The space of the folder `id`, `None` if there is no such folder.
+fn folder_scope(conn: &Connection, id: &str) -> AppResult<Option<Option<String>>> {
+    Ok(conn
+        .query_row(
+            "SELECT share_scope_id FROM collections WHERE id = ?1",
+            params![id],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+/// The folder at the top of a space: the shared folder itself, or the root
+/// (`None`) for the vault.
+fn top_of_space(conn: &Connection, scope: Option<&str>) -> AppResult<Option<String>> {
+    let Some(scope) = scope else {
         return Ok(None);
     };
-    let usable = validate_target(conn, Some(&origin)).is_ok()
-        && !collection_is_under(conn, &origin, TRASH_ID)?
-        && crate::sharing::ensure_parent_writable(conn, Some(&origin)).is_ok()
-        && folder.is_none_or(|folder| validate_folder_move(conn, folder, Some(&origin)).is_ok());
-    Ok(usable.then_some(origin))
+    Ok(conn
+        .query_row(
+            "SELECT id FROM collections WHERE share_scope_id = ?1 AND share_id IS NOT NULL",
+            params![scope],
+            |r| r.get(0),
+        )
+        .optional()?)
 }
 
 pub fn purge_many_items(conn: &mut Connection, items: Vec<TreeItemRef>) -> AppResult<BatchCounts> {
@@ -187,11 +275,6 @@ pub fn validate_folder_move(
     folder_id: &str,
     target_collection_id: Option<&str>,
 ) -> AppResult<()> {
-    if folder_id == TRASH_ID {
-        return Err(AppError::InvalidArg(
-            "the trash collection cannot be modified".into(),
-        ));
-    }
     let Some(target_id) = target_collection_id else {
         return Ok(());
     };
@@ -224,13 +307,6 @@ pub fn move_note(
     if changed == 0 {
         return Err(AppError::NotFound(format!("note {id}")));
     }
-    collections::stamp_trashed_at_on_parent_change(
-        conn,
-        crate::collections::TrashTable::Notes,
-        id,
-        target_collection_id,
-        now,
-    )?;
     if !rehome_note_if_scope_changed(conn, id, target_collection_id)? {
         crate::placements::moved_within(conn, "notes", id, was_in.as_deref())?;
     }
@@ -272,13 +348,6 @@ pub fn move_folder(
     if changed == 0 {
         return Err(AppError::NotFound(format!("collection {id}")));
     }
-    collections::stamp_trashed_at_on_parent_change(
-        conn,
-        crate::collections::TrashTable::Collections,
-        id,
-        target_collection_id,
-        now,
-    )?;
     // Follow the destination's scope, unless this folder is itself a share
     // anchor (its scope is fixed by the share). Mirrors `collections::update`.
     if !crate::sharing::is_share_anchor(conn, id)? {

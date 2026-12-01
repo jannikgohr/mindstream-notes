@@ -33,5 +33,6 @@ pub(super) fn remote_folder(id: &str, parent: Option<&str>, name: &str) -> Folde
         position: 0,
         created: at("2026-04-01T12:00:00Z"),
         modified: at("2026-04-02T12:00:00Z"),
+        trashed_at: None,
     }
 }

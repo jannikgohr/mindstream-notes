@@ -70,7 +70,7 @@ mod tests {
         let db = crate::db::open_memory_for_tests();
         db.with_conn(|conn| {
             conn.execute("INSERT INTO collections (id, name, position, created, modified) VALUES ('folder', 'Folder', 0, 1, 1)", [])?;
-            conn.execute("INSERT INTO notes (id, title, body, parent_collection_id, position, created, modified) VALUES ('nested', 'Nested', 'private body', 'folder', 0, 1, 1), ('deleted', 'Deleted', '', 'trash', 0, 1, 1)", [])?;
+            conn.execute("INSERT INTO notes (id, title, body, parent_collection_id, position, created, modified, trashed_at) VALUES ('nested', 'Nested', 'private body', 'folder', 0, 1, 1, NULL), ('deleted', 'Deleted', '', NULL, 0, 1, 1, 1)", [])?;
             Ok(())
         }).unwrap();
         let result = snapshot(&db).unwrap();

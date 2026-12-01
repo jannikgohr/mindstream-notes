@@ -128,15 +128,12 @@ fn a_backup_from_before_the_baseline_is_refused_and_says_so() {
 }
 
 #[test]
-fn read_counts_excludes_the_trash_folder() {
+fn read_counts_counts_notes_and_folders() {
     let db = open_memory_for_tests();
     seed_notes_and_folders(&db);
     let counts = db.with_conn(|c| Ok(read_counts(c)?)).unwrap();
     assert_eq!(counts.notes, 2);
-    assert_eq!(
-        counts.folders, 1,
-        "the built-in 'trash' collection must not show up in the count"
-    );
+    assert_eq!(counts.folders, 1);
     assert_eq!(counts.assets_bytes, 0, "no assets seeded");
 }
 
@@ -822,18 +819,6 @@ fn sanitize_clears_sync_metadata_and_tombstones() {
         .query_row("SELECT COUNT(*) FROM tombstones", [], |r| r.get(0))
         .unwrap();
     assert_eq!(tomb_count, 0);
-
-    // The built-in trash collection must not be touched by the
-    // collections sanitise (its `dirty` should stay 0 per
-    // migration 4).
-    let trash_dirty: i64 = conn
-        .query_row(
-            "SELECT dirty FROM collections WHERE id = 'trash'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(trash_dirty, 0, "trash collection mustn't be re-dirtied");
     fs::remove_dir_all(&tmp).ok();
 }
 

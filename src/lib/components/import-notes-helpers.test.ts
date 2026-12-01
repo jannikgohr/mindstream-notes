@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Collection } from '$lib/api';
-import { TRASH_ID } from '$lib/api';
 import {
   folderOptions,
   sourceKindLabelKey,
@@ -44,11 +43,11 @@ describe('folderOptions', () => {
     ]);
   });
 
-  it('excludes trash and everything under it', () => {
+  it('excludes trashed folders and everything under them', () => {
     // Importing into the trash would file a fresh vault as already deleted.
     const tree = byId(
-      collection(TRASH_ID, 'Trash'),
-      collection('deleted', 'Old project', TRASH_ID),
+      { ...collection('binned', 'Binned'), trashed: true },
+      collection('deleted', 'Old project', 'binned'),
       collection('keep', 'Keep')
     );
 
