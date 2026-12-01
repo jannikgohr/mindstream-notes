@@ -271,18 +271,26 @@ fn sweep(conn: &mut Connection, days: u32) -> AppResult<u32> {
             sync::queue_tombstone(&tx, "asset", &uid?)?;
         }
     }
+    // The folders inside go with the cascade, and each has an item too.
+    let mut inside: Vec<(String, Option<String>)> = Vec::new();
     for id in &folder_ids {
+        let mut stmt = tx.prepare(
+            "WITH RECURSIVE inside(id) AS (
+                 SELECT ?1
+                 UNION ALL
+                 SELECT c.id FROM collections c JOIN inside i ON c.parent_collection_id = i.id
+             )
+             SELECT c.id, c.etebase_uid FROM collections c JOIN inside i ON i.id = c.id",
+        )?;
+        let rows = stmt.query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        for row in rows {
+            inside.push(row?);
+        }
+    }
+    for (id, uid) in &inside {
         mindstream_storage_core::placements::deleted(&tx, "collections", id)?;
-        let folder_uid: Option<String> = tx
-            .query_row(
-                "SELECT etebase_uid FROM collections WHERE id = ?1",
-                params![id],
-                |r| r.get::<_, Option<String>>(0),
-            )
-            .ok()
-            .flatten();
-        if let Some(uid) = folder_uid {
-            sync::queue_tombstone(&tx, "folder", &uid)?;
+        if let Some(uid) = uid {
+            sync::queue_tombstone(&tx, "folder", uid)?;
         }
     }
 

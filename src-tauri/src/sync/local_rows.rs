@@ -192,7 +192,7 @@ pub(super) struct DirtyAsset {
 
 pub(super) fn load_dirty_assets(db: &Db, scope: Option<&str>) -> AppResult<Vec<DirtyAsset>> {
     db.with_conn(|c| {
-        let mut stmt = c.prepare(&format!(
+        let mut stmt = c.prepare(
             // owning_note_id IS NOT NULL filters out assets orphaned by a
             // note delete that hasn't been swept yet. AssetPayload requires a
             // live anchor, and an orphan is about to be freed anyway — the
@@ -203,12 +203,8 @@ pub(super) fn load_dirty_assets(db: &Db, scope: Option<&str>) -> AppResult<Vec<D
                AND owning_note_id IS NOT NULL
                AND NOT EXISTS(SELECT 1 FROM notes n
                                WHERE n.id = assets.owning_note_id AND n.released >= 3)
-               AND NOT {}
                AND ((?1 IS NULL AND share_scope_id IS NULL) OR share_scope_id = ?1)",
-            in_waiting_folder(
-                "(SELECT n.parent_collection_id FROM notes n WHERE n.id = assets.owning_note_id)"
-            )
-        ))?;
+        )?;
         let rows = stmt.query_map(params![scope], |r| {
             Ok(DirtyAsset {
                 id: r.get(0)?,

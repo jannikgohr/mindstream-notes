@@ -265,6 +265,9 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
       _known limitation_.
     - A row that never had an item and was never moved gets no record:
       no other device has it.
+    - A carry that ends in the space the row was deleted in still brings
+      it back — _known limitation_. A record never counts its own space
+      as lost: there, a row that outlived the delete did so by an edit.
     - The device that deleted the note deletes the copy the carry made
       with it. A member's edit to that copy that lands between that
       device's pull and its push is deleted too — _known limitation_, as
@@ -305,7 +308,8 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
     it, it was deleted or went where the member cannot see, and the changed
     notes go to the top of the member's own vault (`keep_unpushed_notes`).
     It waits one sync for that too (`released = 2` on the folder), and
-    nothing in it is sent meanwhile. When the folder arrives in the other
+    no note or folder in it is sent meanwhile. A folder the user files
+    somewhere else while it waits stays, and goes up from there. When the folder arrives in the other
     space within that sync and a changed note in it only later, the note
     has waited out and becomes a new note at the top of the folder it was
     shared in — _known limitation_, as for a note moved on its own.

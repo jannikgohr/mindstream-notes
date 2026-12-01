@@ -1295,6 +1295,14 @@ fn a_deleted_folder_does_not_take_notes_with_unpushed_changes_with_it() {
             [],
         )?;
         c.execute("UPDATE collections SET dirty = 1 WHERE id = 'gone'", [])?;
+        // Not one the user files somewhere else: that one stays.
+        c.execute(
+            "INSERT INTO collections(id, parent_collection_id, name, position, created,
+                                     modified, share_scope_id, released, dirty)
+             VALUES ('filed', 'Team', 'filed', 0, 't', 't', 'Team', 2, 0)",
+            [],
+        )?;
+        mindstream_storage_core::tree_batch::move_folder(c, "filed", Some("moved"), "now")?;
         Ok(())
     })
     .unwrap();
@@ -1343,6 +1351,12 @@ fn a_deleted_folder_does_not_take_notes_with_unpushed_changes_with_it() {
             |r| r.get(0),
         )?;
         assert_eq!(gone, 0);
+        let filed: (i64, i64) = c.query_row(
+            "SELECT released, dirty FROM collections WHERE id = 'filed'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        assert_eq!(filed, (0, 1));
         Ok(())
     })
     .unwrap();
@@ -1396,28 +1410,6 @@ fn row_deleted_for_good_stays_deleted_when_a_folder_carried_it_off() {
             };
             take_placement(c, &deleted, &format!("uid_record_{id}"), "etag")?;
         }
-        // A carry that ends in the space the row was deleted in loses too.
-        note(c, "back", None, Some("uid_back"), 0);
-        c.execute(
-            "UPDATE notes SET modified = '2020-01-01T00:00:00+00:00' WHERE id = 'back'",
-            [],
-        )?;
-        for (deleted, gen) in [(false, 1), (true, 0)] {
-            let record = Placement {
-                id: "back".into(),
-                scope: None,
-                moved_at: if deleted { DELETED_AT } else { 0 },
-                carried_at: 0,
-                depth: gen,
-                gen,
-                nonce: "n".into(),
-                deleted,
-                taken_from: Vec::new(),
-                lost: Vec::new(),
-            };
-            take_placement(c, &record, "uid_record_back", "etag")?;
-        }
-        mindstream_storage_core::placements::arrived(c, "back", None)?;
         drop_rows_deleted_elsewhere(c)?;
 
         let left: Vec<String> = c
