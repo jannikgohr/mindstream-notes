@@ -129,6 +129,15 @@ export function registerExternalSettingStore(
   externalStore = store;
 }
 
+let writeObserver: ((id: string) => void) | null = null;
+
+/** Told the id of each setting written or reset, in both hosts. */
+export function registerSettingWriteObserver(
+  observer: ((id: string) => void) | null
+): void {
+  writeObserver = observer;
+}
+
 /** Static schema first, then any dynamically-registered (plugin) setting. */
 function settingDef(id: string): Setting | undefined {
   return BY_ID[id] ?? dynamicSettingResolver?.(id);
@@ -597,6 +606,7 @@ export function hasSettingValue(id: string): boolean {
  * if the binding throws so a failed Tauri call doesn't leave the UI lying.
  */
 export function setSettingValue(id: string, value: unknown): Promise<void> {
+  writeObserver?.(id);
   return acceptedWrites.track(persistSettingValue(id, value));
 }
 
@@ -672,6 +682,7 @@ async function persistSettingValue(id: string, value: unknown): Promise<void> {
 }
 
 export function resetSettingValue(id: string): Promise<void> {
+  writeObserver?.(id);
   return acceptedWrites.track(persistResetSettingValue(id));
 }
 

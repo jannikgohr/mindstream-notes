@@ -22,7 +22,8 @@ import { isTauri } from '$lib/api/core';
 import { registerSettingsLabelResolver, tUi } from '$lib/settings/i18n.svelte';
 import {
   registerDynamicSettingResolver,
-  registerExternalSettingStore
+  registerExternalSettingStore,
+  registerSettingWriteObserver
 } from '$lib/settings/store.svelte';
 import {
   hasPluginSettingValue,
@@ -34,6 +35,7 @@ import {
 import type { Category, Section, Setting } from '$lib/settings/types';
 import { pluginById, pluginSettingsSections } from './registry.svelte';
 import { destinationProblem } from './destination-check';
+import { armFailureToast } from './failure-toast';
 import {
   resolvePluginString,
   resolvePluginStringOptional
@@ -172,6 +174,10 @@ export function installPluginSettingsBridge(): void {
       clear: resetPluginSettingValue
     });
 
+  registerSettingWriteObserver((id) => {
+    const parsed = parsePluginSettingId(id);
+    if (parsed) void armFailureToast(parsed.pluginId);
+  });
   registerDynamicSettingResolver(pluginSettingDef);
   registerSettingsLabelResolver({
     label(scope, id) {
@@ -210,6 +216,7 @@ export function installPluginSettingsBridge(): void {
 
 /** Remove the bridge's resolvers. Test-only. */
 export function uninstallPluginSettingsBridge(): void {
+  registerSettingWriteObserver(null);
   registerDynamicSettingResolver(null);
   registerSettingsLabelResolver(null);
 }

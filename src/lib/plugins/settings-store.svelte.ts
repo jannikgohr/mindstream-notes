@@ -8,7 +8,6 @@
 /* eslint-disable svelte/prefer-svelte-reactivity -- Request bookkeeping must not trigger rendering or subscribe effects. */
 
 import { isTauri } from '$lib/api/core';
-import { armFailureToast } from './failure-toast';
 import {
   pluginsSettingsAll,
   pluginsSettingsRemove,
@@ -123,7 +122,6 @@ export async function setPluginSettingValue(
   const had = id in cache.values;
   const previous = cache.values[id];
   cache.values[id] = value;
-  void armFailureToast(parsed.pluginId);
   if (!isTauri()) return;
   const revision = beginWrite(id);
   try {
@@ -146,7 +144,6 @@ export async function resetPluginSettingValue(id: string): Promise<void> {
   const had = id in cache.values;
   const previous = cache.values[id];
   delete cache.values[id];
-  void armFailureToast(parsed.pluginId);
   if (!isTauri()) return;
   const revision = beginWrite(id);
   try {
