@@ -150,7 +150,9 @@
   const featureComp = new Compartment();
 
   let inputTimer: ReturnType<typeof setTimeout> | null = null;
+  let inputPendingSince = 0;
   const INPUT_DEBOUNCE_MS = 150;
+  const INPUT_MAX_WAIT_MS = 1000;
 
   let reportedHistory: SourceHistoryState | null = null;
 
@@ -171,7 +173,14 @@
 
   function scheduleInput() {
     if (view) onCheckpoint?.(() => view?.state.doc.toString() ?? '');
+    // Steady typing would hold the debounce off for good, and the live
+    // document, which saves and recovery copies are taken from, with it.
+    if (inputTimer && Date.now() - inputPendingSince >= INPUT_MAX_WAIT_MS) {
+      flush();
+      return;
+    }
     if (inputTimer) clearTimeout(inputTimer);
+    else inputPendingSince = Date.now();
     inputTimer = setTimeout(() => {
       inputTimer = null;
       if (view) onInput(view.state.doc.toString());

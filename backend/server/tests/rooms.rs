@@ -243,6 +243,31 @@ async fn deleting_a_collection_closes_its_rooms() {
     assert_eq!(socket.next().await, Frame::Closed(4403));
 }
 
+/// Raising a space's format closes its rooms, and an app at the old format
+/// is not let back in.
+#[tokio::test]
+async fn raising_the_format_closes_the_rooms() {
+    let (owner, collection, item) = space().await;
+    let guest = Device::signup(common::server(), "guest").await;
+    owner.share(&collection, &guest, READ_WRITE).await;
+    let (mut guest_socket, _) = guest.enter(&collection, &item).await;
+
+    let raised = reqwest::Client::new()
+        .post(format!(
+            "{}/api/v1/collection/{collection}/format/",
+            owner.url
+        ))
+        .header("authorization", format!("Token {}", owner.token))
+        .header("mindstream-format", "2")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(raised.status(), 204);
+
+    assert_eq!(guest_socket.close_code().await, Some(4403));
+    assert_eq!(guest.ticket(&collection, &item).await, Err(426));
+}
+
 /// Deleting an item closes its room and leaves the others open.
 #[tokio::test]
 async fn deleting_an_item_closes_its_room_and_no_other() {

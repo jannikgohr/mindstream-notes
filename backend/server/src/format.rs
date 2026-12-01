@@ -139,6 +139,12 @@ pub async fn raise(
         session: Some(user.session_id),
     };
     events::publish(&mut tx, &changed).await?;
+    // Open rooms were let in at the old format. Every client asks for a new
+    // ticket when its room closes, which only the new format is given.
+    let rooms = Event::CollectionClosed {
+        collection: collection.id,
+    };
+    events::publish(&mut tx, &rooms).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

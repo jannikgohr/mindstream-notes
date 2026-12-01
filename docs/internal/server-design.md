@@ -230,8 +230,10 @@ Format 1 is the first.
   any space is held back, the account's cursor stays where it is, so every
   sync visits that space again and the notice stays up.
 - **Rooms go by the same format.** A room ticket is refused like an item write
-  from an app at another format than the space's. A room already open when
-  the format rises stays open until it closes.
+  from an app at another format than the space's. A raise closes the space's
+  rooms; every client asks for a new ticket when its room closes, and only
+  one at the new format gets it. A ticket issued just before a raise still
+  opens a room for its 30 seconds.
 - **Not tied to the server's version.** One server holds spaces of every
   format, and the rules above are the same for all of them.
 
