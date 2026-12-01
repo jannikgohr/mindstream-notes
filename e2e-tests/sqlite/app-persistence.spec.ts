@@ -373,8 +373,19 @@ test('stale recovery never overwrites a newer independently saved edit', async (
   // Reinstall the old record after a later independent write, as if its
   // acknowledgement had been interrupted before another writer saved.
   await hardReload(page);
+  // A Markdown note is saved with its editor state, by any writer.
+  const newer = new Y.Doc();
+  const paragraph = new Y.XmlElement('paragraph');
+  const text = new Y.XmlText();
+  text.insert(0, 'Newer saved text');
+  paragraph.insert(0, [text]);
+  newer.getXmlFragment('prosemirror').insert(0, [paragraph]);
   await rpc(page, 'save_note', {
-    input: { id: note.id, body: 'Newer saved text' }
+    input: {
+      id: note.id,
+      body: 'Newer saved text',
+      yrs_state: Array.from(Y.encodeStateAsUpdate(newer))
+    }
   });
   await page.evaluate(({ key, raw }) => localStorage.setItem(key, raw!), {
     key,
