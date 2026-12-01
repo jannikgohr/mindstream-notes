@@ -125,6 +125,7 @@ pub fn moved(conn: &Connection, id: &str, scope: Option<&str>) -> AppResult<()> 
             seen_gen = 0,
             lost = '[]',
             deleted = 0,
+            strays = '[]',
             nonce = excluded.nonce,
             taken_from = '[]',
             dirty = 1",
@@ -156,13 +157,10 @@ pub fn moved_within(conn: &Connection, table: &str, id: &str, from: Option<&str>
     match now {
         Some((parent, scope)) if parent.as_deref() != from => {
             // Filed on purpose while it waited for an item of another
-            // space: it stays here, and goes up from here. So does a
-            // folder that waited to learn what became of it. Not a note
-            // that waits for a new id (2).
-            let waits = if table == "collections" { 2 } else { 3 };
+            // space: it stays here, and goes up from here.
             conn.execute(
-                &format!("UPDATE {table} SET released = 0 WHERE id = ?1 AND released >= ?2"),
-                params![id, waits],
+                &format!("UPDATE {table} SET released = 0 WHERE id = ?1 AND released >= 3"),
+                params![id],
             )?;
             moved(conn, id, scope.as_deref())
         }

@@ -441,8 +441,8 @@ pub(super) fn keep_item_the_record_names(
 
 /// The account deleted a row for good, and a move that lost to that had
 /// taken it to another space: a folder carried it off on a device that had
-/// not heard of the delete. The row that move left here goes, and its item
-/// with it. That is so on the device that deleted it too, where the item
+/// not heard of the delete (`placements.strays`). The row that move left
+/// here goes, and its item with it. That is so on the device that deleted it too, where the item
 /// of the other space made the row again.
 ///
 /// Not a note changed since the delete, by its own date: an edit wins over
@@ -454,7 +454,7 @@ pub(super) fn drop_rows_deleted_elsewhere(conn: &mut Connection) -> AppResult<()
         format!(
             "SELECT {t}.id, {t}.share_scope_id, {t}.etebase_uid, {t}.modified, p.moved_at
                FROM {t} JOIN placements p ON p.id = {t}.id AND p.deleted = 1
-              WHERE EXISTS(SELECT 1 FROM json_each(p.lost) l
+              WHERE EXISTS(SELECT 1 FROM json_each(p.strays) l
                             WHERE l.value IS {t}.share_scope_id)
                 AND NOT EXISTS(SELECT 1 FROM collections o
                                 WHERE o.share_scope_id = {t}.share_scope_id
@@ -483,14 +483,6 @@ pub(super) fn drop_rows_deleted_elsewhere(conn: &mut Connection) -> AppResult<()
         )?;
         carried_here(&tx, id, scope, 1)
     };
-    // Nothing is left to take from the space it was in.
-    let gone = |id: &str| -> AppResult<()> {
-        tx.execute(
-            "UPDATE placements SET taken_from = '[]' WHERE id = ?1",
-            params![id],
-        )?;
-        Ok(())
-    };
     let mut dropped = 0;
     for (id, scope, _, modified, deleted_at) in rows(&deleted("notes"))? {
         let changed_since = chrono::DateTime::parse_from_rfc3339(&modified)
@@ -499,7 +491,6 @@ pub(super) fn drop_rows_deleted_elsewhere(conn: &mut Connection) -> AppResult<()
             stays("notes", &id, scope.as_deref())?;
         } else {
             mindstream_storage_core::notes::purge_unrecorded(&tx, &id)?;
-            gone(&id)?;
             dropped += 1;
         }
     }
@@ -521,7 +512,6 @@ pub(super) fn drop_rows_deleted_elsewhere(conn: &mut Connection) -> AppResult<()
                 mindstream_storage_core::tombstones::queue_tombstone(&tx, "folder", &uid)?;
             }
             tx.execute("DELETE FROM collections WHERE id = ?1", params![id])?;
-            gone(&id)?;
             dropped += 1;
         }
     }

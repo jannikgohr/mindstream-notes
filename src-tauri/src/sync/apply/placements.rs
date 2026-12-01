@@ -57,14 +57,18 @@ pub(in crate::sync) fn take_placement(
     uid: &str,
     etag: &str,
 ) -> AppResult<()> {
-    let home: Option<Option<String>> = conn
+    let row: Option<(Option<String>, bool)> = conn
         .query_row(
-            "SELECT share_scope_id FROM notes WHERE id = ?1
-             UNION ALL SELECT share_scope_id FROM collections WHERE id = ?1",
+            "SELECT share_scope_id, etebase_uid IS NULL FROM notes WHERE id = ?1
+             UNION ALL
+             SELECT share_scope_id, etebase_uid IS NULL FROM collections WHERE id = ?1",
             params![incoming.id],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
+    // Where the row is, and whether it was put there and has not gone up.
+    let unsent = row.as_ref().is_some_and(|(_, unsent)| *unsent);
+    let home = row.map(|(home, _)| home);
     // Where an item of the space `stays` names may take the row from, given
     // the record that lost to it, if one did.
     let sources = |stays: &Placement, loses: Option<&Placement>, known: &[Option<String>]| {
@@ -113,10 +117,10 @@ pub(in crate::sync) fn take_placement(
         )?;
         return Ok(());
     };
-    let held: Option<String> = conn.query_row(
-        "SELECT etebase_uid FROM placements WHERE id = ?1",
+    let (held, held_etag, strays): (Option<String>, Option<String>, String) = conn.query_row(
+        "SELECT etebase_uid, etebase_etag, strays FROM placements WHERE id = ?1",
         params![incoming.id],
-        |r| r.get(0),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
     let other_item = held.as_deref().filter(|held| *held != uid);
     let retire =
@@ -152,6 +156,29 @@ pub(in crate::sync) fn take_placement(
     }
     lost.retain(|scope| *scope != stays.scope);
     let lost = mindstream_storage_core::placements::taken_from_column(&lost);
+    // A delete that wins: where a move it did not know of left the row,
+    // see `claim::drop_rows_deleted_elsewhere`. The record this device held
+    // did not know if it put the row somewhere it has not gone up from.
+    // One from the server did not if it is not the revision last seen
+    // here. Any other record that loses is where the row was before, and
+    // was deleted from. Nothing is taken from anywhere for a delete.
+    let mut strays: Vec<Option<String>> = serde_json::from_str(&strays).unwrap_or_default();
+    let unknown = if incoming.is_later_than(&local) {
+        unsent && home.as_ref() == Some(&loses.scope)
+    } else {
+        held.as_deref() != Some(uid) || held_etag.as_deref() != Some(etag)
+    };
+    if !stays.deleted {
+        strays.clear();
+    } else if unknown && loses.scope != stays.scope && !strays.contains(&loses.scope) {
+        strays.push(loses.scope.clone());
+    }
+    let strays = mindstream_storage_core::placements::taken_from_column(&strays);
+    let taken_from = if stays.deleted {
+        "[]".to_string()
+    } else {
+        taken_from
+    };
 
     if ours_stays {
         match other_item {
@@ -168,8 +195,9 @@ pub(in crate::sync) fn take_placement(
             None => {}
         }
         conn.execute(
-            "UPDATE placements SET taken_from = ?2, seen_gen = ?3, lost = ?4 WHERE id = ?1",
-            params![incoming.id, taken_from, seen_gen, lost],
+            "UPDATE placements SET taken_from = ?2, seen_gen = ?3, lost = ?4, strays = ?5
+              WHERE id = ?1",
+            params![incoming.id, taken_from, seen_gen, lost, strays],
         )?;
         return Ok(());
     }
@@ -181,7 +209,7 @@ pub(in crate::sync) fn take_placement(
             SET share_scope_id = ?2, moved_at = ?3, nonce = ?4,
                 etebase_uid = ?5, etebase_etag = ?6, dirty = 0, taken_from = ?7,
                 carried_at = ?8, depth = ?9, gen = ?10, seen_gen = ?11, lost = ?12,
-                deleted = ?13
+                deleted = ?13, strays = ?14
           WHERE id = ?1",
         params![
             incoming.id,
@@ -196,7 +224,8 @@ pub(in crate::sync) fn take_placement(
             incoming.gen,
             seen_gen,
             lost,
-            incoming.deleted
+            incoming.deleted,
+            strays
         ],
     )?;
     Ok(())

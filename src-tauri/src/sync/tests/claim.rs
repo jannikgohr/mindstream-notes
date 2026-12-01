@@ -1295,14 +1295,6 @@ fn a_deleted_folder_does_not_take_notes_with_unpushed_changes_with_it() {
             [],
         )?;
         c.execute("UPDATE collections SET dirty = 1 WHERE id = 'gone'", [])?;
-        // Not one the user files somewhere else: that one stays.
-        c.execute(
-            "INSERT INTO collections(id, parent_collection_id, name, position, created,
-                                     modified, share_scope_id, released, dirty)
-             VALUES ('filed', 'Team', 'filed', 0, 't', 't', 'Team', 2, 0)",
-            [],
-        )?;
-        mindstream_storage_core::tree_batch::move_folder(c, "filed", Some("moved"), "now")?;
         Ok(())
     })
     .unwrap();
@@ -1351,12 +1343,6 @@ fn a_deleted_folder_does_not_take_notes_with_unpushed_changes_with_it() {
             |r| r.get(0),
         )?;
         assert_eq!(gone, 0);
-        let filed: (i64, i64) = c.query_row(
-            "SELECT released, dirty FROM collections WHERE id = 'filed'",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
-        assert_eq!(filed, (0, 1));
         Ok(())
     })
     .unwrap();
@@ -1389,13 +1375,12 @@ fn row_deleted_for_good_stays_deleted_when_a_folder_carried_it_off() {
             )?;
         }
         crate::sharing::rehome_folder_subtree(c, "folder", Some("share_a"))?;
-        // One of the copies has gone up already.
-        c.execute(
-            "UPDATE notes SET etebase_uid = 'uid_gone_a', dirty = 0 WHERE id = 'gone'",
-            [],
-        )?;
+        // Filed in the shared folder long ago, as every device knows, and
+        // changed here since. The delete wins nothing over that.
+        note(c, "known", Some("share_a"), Some("uid_known"), 1);
+        record(c, "known", Some("share_a"), 50);
 
-        for id in ["gone", "edited", "empty"] {
+        for id in ["gone", "edited", "empty", "known"] {
             let deleted = Placement {
                 id: id.into(),
                 scope: None,
@@ -1410,6 +1395,11 @@ fn row_deleted_for_good_stays_deleted_when_a_folder_carried_it_off() {
             };
             take_placement(c, &deleted, &format!("uid_record_{id}"), "etag")?;
         }
+        // One of the copies went up before the delete was heard of.
+        c.execute(
+            "UPDATE notes SET etebase_uid = 'uid_gone_a', dirty = 0 WHERE id = 'gone'",
+            [],
+        )?;
         drop_rows_deleted_elsewhere(c)?;
 
         let left: Vec<String> = c
@@ -1421,7 +1411,7 @@ fn row_deleted_for_good_stays_deleted_when_a_folder_carried_it_off() {
             .query_map([], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         // Changed after the delete, by its date: the edit wins.
-        assert_eq!(left, ["edited", "folder"]);
+        assert_eq!(left, ["edited", "folder", "known"]);
         let retired: i64 = c.query_row(
             "SELECT COUNT(*) FROM tombstones
               WHERE etebase_uid = 'uid_gone_a' AND share_scope_id = 'share_a'",
@@ -1448,7 +1438,7 @@ fn row_deleted_for_good_stays_deleted_when_a_folder_carried_it_off() {
         );
         drop_rows_deleted_elsewhere(c)?;
         let still: i64 = c.query_row("SELECT COUNT(*) FROM notes", [], |r| r.get(0))?;
-        assert_eq!(still, 1);
+        assert_eq!(still, 2);
         Ok(())
     })
     .unwrap();

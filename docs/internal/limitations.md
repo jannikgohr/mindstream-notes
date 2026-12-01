@@ -250,8 +250,10 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
     note or folder deleted for good is written down too, as a record with
     `deleted` set (`placements::deleted`), which wins over the carry the
     same way. The copy the carry made is deleted, by any device of the
-    account that holds it in a space the record beat
-    (`drop_rows_deleted_elsewhere`). That includes the device that deleted
+    account that holds it in a space a move the delete did not know of
+    took it to (`placements.strays`, `drop_rows_deleted_elsewhere`). The
+    space the row was in before, as the deleting device knew, is not one:
+    a row left there outlived the delete by an edit. That includes the device that deleted
     it, where the item of the other space makes the row again for the
     length of one pull.
     - A note changed after the delete, going by the two devices' clocks,
@@ -308,8 +310,10 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
     it, it was deleted or went where the member cannot see, and the changed
     notes go to the top of the member's own vault (`keep_unpushed_notes`).
     It waits one sync for that too (`released = 2` on the folder), and
-    no note or folder in it is sent meanwhile. A folder the user files
-    somewhere else while it waits stays, and goes up from there. When the folder arrives in the other
+    no note or folder in it is sent meanwhile. A folder the member moves
+    while it waits still goes, and the move with it — _known limitation_.
+    An image added meanwhile to a note in it and to one outside it shows
+    broken in the outside note for others — _known limitation_. When the folder arrives in the other
     space within that sync and a changed note in it only later, the note
     has waited out and becomes a new note at the top of the folder it was
     shared in — _known limitation_, as for a note moved on its own.
