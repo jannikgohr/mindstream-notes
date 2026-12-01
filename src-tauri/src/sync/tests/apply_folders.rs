@@ -296,6 +296,13 @@ fn a_folder_another_space_takes_over_brings_its_unpushed_notes_along() {
              VALUES ('deep', 'inner', 'Deep', 'made offline', 0, 1, 1, 'scope_1', 1)",
             [],
         )?;
+        // One trashed here stays where it was trashed.
+        c.execute(
+            "INSERT INTO notes(id, parent_collection_id, title, body, position, created,
+                               modified, share_scope_id, dirty, trashed_at)
+             VALUES ('binned', 'sub', 'Binned', '', 0, 1, 1, 'scope_1', 1, 5)",
+            [],
+        )?;
         Ok(())
     })
     .unwrap();
@@ -333,13 +340,23 @@ fn a_folder_another_space_takes_over_brings_its_unpushed_notes_along() {
             "still in its folder, and no longer shared"
         );
         let shared: i64 = c.query_row(
-            "SELECT (SELECT COUNT(*) FROM notes WHERE share_scope_id IS NOT NULL)
+            "SELECT (SELECT COUNT(*) FROM notes WHERE share_scope_id IS NOT NULL AND id != 'binned')
                   + (SELECT COUNT(*) FROM collections
                       WHERE share_scope_id IS NOT NULL AND id != 'shared')",
             [],
             |r| r.get(0),
         )?;
         assert_eq!(shared, 0, "the folder made inside it and its note follow");
+        let binned: Option<String> = c.query_row(
+            "SELECT share_scope_id FROM notes WHERE id = 'binned'",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(
+            binned.as_deref(),
+            Some("scope_1"),
+            "a trashed note is not carried"
+        );
         Ok(())
     })
     .unwrap();

@@ -486,7 +486,8 @@ describe('purgeableTrash', () => {
     const roots = [
       noteNode('vault'),
       noteNode('owned', 'mine'),
-      noteNode('member', 'theirs')
+      noteNode('member', 'theirs'),
+      folderNode('holder', [folderNode('theirs', [], 'holder')])
     ];
     expect(purgeableTrash(roots, notesById, cols).map((n) => n.id)).toEqual([
       'vault',

@@ -373,19 +373,31 @@ export function trashedNotesIn(
 }
 
 /** The trash roots "Empty trash" deletes: not those in a folder shared with
- *  this account, which only the folder's owner purges. */
+ *  this account, which only the folder's owner purges, nor a folder holding
+ *  one. */
 export function purgeableTrash(
   roots: TreeNode[],
   notesById: Record<string, NoteSummary>,
   collectionsById: Record<string, Collection>
 ): TreeNode[] {
+  const holdsShare = (node: TreeNode): boolean =>
+    node.kind === 'folder' &&
+    node.children.some((child) => {
+      const collection = collectionsById[child.id];
+      return (
+        (child.kind === 'folder' &&
+          !!collection &&
+          collectionIsSharedWithMe(collection)) ||
+        holdsShare(child)
+      );
+    });
   return roots.filter(
     (node) =>
       itemSharedRootId(
         { kind: node.kind, id: node.id },
         notesById,
         collectionsById
-      ) === null
+      ) === null && !holdsShare(node)
   );
 }
 

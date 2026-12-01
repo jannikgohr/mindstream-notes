@@ -216,6 +216,7 @@ pub(in crate::sync) fn apply_folder_payload(
             // claims it and brings its name and place.
             // Not a row whose own record names a third space. That record
             // says where it belongs, and an item there will take it.
+            // Not a row in the trash either: being trashed beats the carry.
             const UNPUSHED: &str = "WITH RECURSIVE placed_elsewhere(id) AS (
                     SELECT id FROM placements
                      WHERE share_scope_id IS NOT ?1 AND share_scope_id IS NOT ?3
@@ -224,12 +225,12 @@ pub(in crate::sync) fn apply_folder_payload(
                     UNION ALL
                     SELECT c.id, m.depth + 1
                       FROM collections c JOIN moved m ON c.parent_collection_id = m.id
-                     WHERE c.etebase_uid IS NULL AND c.released = 0
+                     WHERE c.etebase_uid IS NULL AND c.released = 0 AND c.trashed_at IS NULL
                        AND c.id NOT IN (SELECT id FROM placed_elsewhere)
                 ), unsent(id, depth) AS (
                     SELECT n.id, m.depth + 1
                       FROM notes n JOIN moved m ON m.id = n.parent_collection_id
-                     WHERE n.etebase_uid IS NULL AND n.released = 0
+                     WHERE n.etebase_uid IS NULL AND n.released = 0 AND n.trashed_at IS NULL
                        AND n.id NOT IN (SELECT id FROM placed_elsewhere)
                 )";
             let moved = params![scope, payload.id, left];
