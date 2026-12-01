@@ -136,6 +136,7 @@ pub async fn account_signup(args: SignupArgs, app: AppHandle) -> CommandResult<N
         Some(link) => link.server_url().to_string(),
         None => resolve_server_url(&args.server_type, args.server_url.as_deref())?,
     };
+    compatible_server(&server_url).await?;
     let path = session_path(&app)?;
     let keyring_account = active_keyring_account(&app);
 
@@ -205,6 +206,7 @@ pub async fn account_recover(args: RecoverArgs, app: AppHandle) -> CommandResult
     let server_url = resolve_server_url(&args.server_type, args.server_url.as_deref())?;
     // Checked here, so a typing mistake costs no attempt at the server.
     let key = parse_recovery_key(&args.recovery_key)?;
+    compatible_server(&server_url).await?;
     let path = session_path(&app)?;
     let keyring_account = active_keyring_account(&app);
 
@@ -499,12 +501,19 @@ pub async fn account_server_info(
     server_url: Option<String>,
 ) -> CommandResult<ServerInfo> {
     let server_url = resolve_server_url(&server_type, server_url.as_deref())?;
+    compatible_server(&server_url).await
+}
+
+/// The server's info, once it is known to speak this app's protocol. Every
+/// command that signs the device in asks first: a server on another level
+/// accepts the sign-in and then cannot read what the app sends it.
+pub(super) async fn compatible_server(server_url: &str) -> CommandResult<ServerInfo> {
     let client = reqwest::Client::builder()
         .timeout(SERVER_INFO_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| format!("server info client: {e}"))?;
-    fetch_server_info(&client, &server_url).await
+    fetch_server_info(&client, server_url).await
 }
 
 #[cfg(test)]

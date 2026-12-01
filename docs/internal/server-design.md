@@ -226,7 +226,12 @@ Format 1 is the first.
   other spaces sync. One at an older format is raised by its owner's app, after
   the upgrade steps for each format in between have run; a member's app pulls
   it and holds its own changes back until the owner's app has raised it. The
-  window gets a notice for each, in the `formats` of `sync-completed`.
+  window gets a notice for each, in the `formats` of `sync-completed`. While
+  any space is held back, the account's cursor stays where it is, so every
+  sync visits that space again and the notice stays up.
+- **Rooms go by the same format.** A room ticket is refused like an item write
+  from an app at another format than the space's. A room already open when
+  the format rises stays open until it closes.
 - **Not tied to the server's version.** One server holds spaces of every
   format, and the rules above are the same for all of them.
 

@@ -66,6 +66,23 @@ fn an_app_older_than_the_space_may_not_write_to_it() {
 
     refused_with(write_one(&account, collection.uid()), "format_too_old");
     write_one(&newer, collection.uid()).expect("the newer app writes");
+
+    // Nor may it edit live: a room carries edits like a write.
+    let collections = newer.collection_manager().unwrap();
+    let items = collections
+        .item_manager(&collections.fetch(collection.uid(), None).unwrap())
+        .unwrap();
+    let note = items.list(None).unwrap().data()[0].uid().to_owned();
+    match account.mindstream().room_ticket(collection.uid(), &note) {
+        Err(Error::Refused { status, code, .. }) => {
+            assert_eq!((status, code.as_str()), (426, "format_too_old"))
+        }
+        other => panic!("an older app got into a raised space's room: {other:?}"),
+    }
+    newer
+        .mindstream()
+        .room_ticket(collection.uid(), &note)
+        .expect("the newer app enters");
 }
 
 #[test]

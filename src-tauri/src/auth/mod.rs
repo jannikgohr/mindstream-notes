@@ -544,6 +544,7 @@ pub fn has_session(app: &AppHandle) -> bool {
 pub async fn etebase_login(args: LoginArgs, app: AppHandle) -> CommandResult<SessionInfo> {
     let job = app.state::<crate::vault_jobs::Jobs>().enter()?;
     let server_url = resolve_server_url(&args.server_type, args.server_url.as_deref())?;
+    account::compatible_server(&server_url).await?;
     let path = session_path(&app)?;
     let keyring_account = active_keyring_account(&app);
 

@@ -651,7 +651,13 @@ fn run(
     //
     // What this sync pushed is past the cursor, so the next sync is told
     // those spaces changed and pulls its own changes back once.
-    if shared.complete && !holds_remain(db)? {
+    //
+    // A space held back for its format keeps it back too, so every sync
+    // visits that space again and says so until the hold ends.
+    //
+    // A space held back for its format keeps it back too, so every sync
+    // visits that space again and says so until the hold ends.
+    if shared.complete && !holds_remain(db)? && delta.formats.is_empty() {
         save_stoken(db, KIND_ACCOUNT, changes.stoken.as_deref())?;
     }
 

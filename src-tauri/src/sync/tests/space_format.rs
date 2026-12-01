@@ -117,6 +117,17 @@ fn a_space_raised_past_this_app_pauses_alone() {
         "the shared folder stopped syncing"
     );
 
+    // A sync with nothing to send to the vault still says it is paused,
+    // for as long as that lasts.
+    db.with_conn(|conn| {
+        conn.execute("UPDATE notes SET dirty = 0 WHERE id = 'vault-later'", [])?;
+        Ok(())
+    })
+    .unwrap();
+    set_reconcile_passes(&db, KIND_VAULT, 0).unwrap();
+    let delta = run_ok(&db, &account, &username);
+    assert_eq!(delta.formats.len(), 1, "an idle sync dropped the notice");
+
     // The server holds the line even for an app that does not check.
     let vault = cm.fetch(&vault_uid, None).unwrap();
     assert_eq!(vault.format(), Some(format::SPACE_FORMAT + 1));
