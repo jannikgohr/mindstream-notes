@@ -63,7 +63,15 @@ impl Client {
     /// ```
     #[cfg(feature = "networking")]
     pub fn new(client_name: &str, server_url: &str) -> Result<Self> {
-        let imp = ReqwestImpl::new(client_name)?;
+        Self::new_with_format(client_name, server_url, 1)
+    }
+
+    /// Like [`new`](Self::new), for a client that reads and writes spaces of
+    /// `space_format` on a Mindstream server. See
+    /// [`Collection::format`](crate::Collection::format).
+    #[cfg(feature = "networking")]
+    pub fn new_with_format(client_name: &str, server_url: &str, space_format: u32) -> Result<Self> {
+        let imp = ReqwestImpl::new(client_name, space_format)?;
         Ok(Self {
             api_base: Self::normalize_url(server_url)?,
             auth_token: None,

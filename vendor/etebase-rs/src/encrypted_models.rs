@@ -340,6 +340,8 @@ pub(crate) struct EncryptedCollection {
     #[serde(with = "serde_bytes")]
     collection_type: Option<Vec<u8>>,
     stoken: Option<String>,
+    // Only a Mindstream server sends it, and only for a collection it holds.
+    format: Option<u32>,
 }
 
 impl EncryptedCollection {
@@ -369,6 +371,7 @@ impl EncryptedCollection {
             collection_type: Some(collection_type),
 
             stoken: None,
+            format: None,
         })
     }
 
@@ -397,6 +400,7 @@ impl EncryptedCollection {
                     collection_key: ret.collection_key,
                     stoken: ret.stoken,
                     collection_type: None,
+                    format: None,
                 }
             }
         })
@@ -483,6 +487,10 @@ impl EncryptedCollection {
 
     pub fn stoken(&self) -> Option<&str> {
         self.stoken.as_deref()
+    }
+
+    pub fn format(&self) -> Option<u32> {
+        self.format
     }
 
     pub fn access_level(&self) -> CollectionAccessLevel {

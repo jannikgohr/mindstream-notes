@@ -119,8 +119,9 @@ impl Response {
             // which limit, and a client tells its user, so it is kept as it
             // came. An Etebase server never answers 402. It answers 413 with
             // a code when an answer would not fit and the client should ask
-            // for less, and a client has to be able to tell that too.
-            402 | 413 if content.code.is_some() => {
+            // for less, and a client has to be able to tell that too. 426
+            // says which side has to be updated: this app, or the server.
+            402 | 413 | 426 if content.code.is_some() => {
                 let code = content.code.unwrap_or_default();
                 Error::Refused {
                     status: self.status,

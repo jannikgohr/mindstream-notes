@@ -53,7 +53,7 @@ struct Removed {
 }
 
 async fn list_collections(device: &Device, cursor: Option<&str>) -> Listing {
-    let mut request = reqwest::Client::new()
+    let mut request = common::http()
         .get(format!("{}/api/v1/collection/", device.url))
         .header("Authorization", format!("Token {}", device.token));
     if let Some(cursor) = cursor {
@@ -224,7 +224,7 @@ async fn incoming(device: &Device) -> Vec<String> {
     struct Invitation {
         uid: String,
     }
-    let response = reqwest::Client::new()
+    let response = common::http()
         .get(format!("{}/api/v1/invitation/incoming/", device.url))
         .header("Authorization", format!("Token {}", device.token))
         .send()
@@ -448,7 +448,7 @@ async fn chunk_uploaded_during_a_deletion_is_refused() {
     .await
     .unwrap();
     let upload = async {
-        reqwest::Client::new()
+        common::http()
             .put(format!(
                 "{}/api/v1/collection/{collection}/item/{}/chunk/{}/",
                 owner.url,

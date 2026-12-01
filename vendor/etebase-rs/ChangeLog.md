@@ -2,8 +2,12 @@
 
 ## Unreleased
 ### Features
+* Mindstream: `Collection::format()` reads a collection's format, and `Mindstream::raise_format()` raises it
+* Mindstream: `Client::new_with_format()` names the format of the spaces a client reads and writes
 
 ### Changes
+* Every request names the Mindstream protocol level (`mindstream::PROTOCOL_LEVEL`, 2) and the client's format in the `Mindstream-Protocol` and `Mindstream-Format` headers. `Client::new()` names format 1.
+* A refusal with status 426 and a code comes back as `Error::Refused`, like 402 and 413
 
 ## Version 0.6.1
 ### Features

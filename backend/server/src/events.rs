@@ -342,8 +342,8 @@ mod tests {
         .await
         .unwrap();
         let collections: Vec<i64> = sqlx::query_scalar(
-            "INSERT INTO collections (uid, owner_id, stoken)
-             SELECT $1 || n, $2, 0 FROM generate_series(1, 2) n RETURNING id",
+            "INSERT INTO collections (uid, owner_id, stoken, format)
+             SELECT $1 || n, $2, 0, 1 FROM generate_series(1, 2) n RETURNING id",
         )
         .bind(&prefix)
         .bind(accounts[0])

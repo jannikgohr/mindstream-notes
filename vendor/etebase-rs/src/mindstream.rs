@@ -21,6 +21,15 @@ pub use account::{
 };
 pub use links::{InviteLink, LinkInfo, LinkOptions, LinkPreview};
 
+/// The level of the Mindstream protocol this library speaks. It names it on
+/// every request, and a server on another level refuses with
+/// [`refusal::CLIENT_PROTOCOL_TOO_OLD`] or [`refusal::CLIENT_PROTOCOL_TOO_NEW`].
+pub const PROTOCOL_LEVEL: u32 = 2;
+pub(crate) const PROTOCOL_HEADER: &str = "mindstream-protocol";
+/// Names the format of the spaces the client reads and writes, see
+/// [`Client::new_with_format`](crate::Client::new_with_format).
+pub(crate) const FORMAT_HEADER: &str = "mindstream-format";
+
 /// A short-lived pass into the live room of one item.
 ///
 /// The server hands one out to a member of the item's collection. Whoever
@@ -114,6 +123,23 @@ impl Mindstream {
         let res = self.client.post(url.as_str(), vec![])?;
         res.error_for_status()?;
         Ok(rmp_serde::from_slice(res.bytes())?)
+    }
+
+    /// Raise a collection to the format this client declares. Only its owner
+    /// may, and raising it to where it is already changes nothing. A
+    /// collection at a newer format is refused with
+    /// [`refusal::FORMAT_TOO_OLD`], and someone other than the owner with
+    /// [`Error::PermissionDenied`].
+    ///
+    /// # Arguments:
+    /// * `collection_uid` - the collection to raise
+    pub fn raise_format(&self, collection_uid: &str) -> Result<()> {
+        let url = self
+            .client
+            .api_base
+            .join(&format!("api/v1/collection/{}/format/", collection_uid))?;
+        let res = self.client.post(url.as_str(), vec![])?;
+        res.error_for_status()
     }
 
     /// The address room sockets connect to

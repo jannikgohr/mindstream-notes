@@ -206,7 +206,7 @@ async fn challenge_for(person: &Person) -> Vec<u8> {
 }
 
 async fn send_login(body: Vec<u8>) -> (u16, String) {
-    let reply = reqwest::Client::new()
+    let reply = common::http()
         .post(format!("{}/api/v1/authentication/login/", url()))
         .body(body)
         .send()

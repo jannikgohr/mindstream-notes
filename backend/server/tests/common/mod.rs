@@ -107,6 +107,17 @@ pub fn username(role: &str) -> String {
     format!("t-{role}-{}-{:x}", std::process::id(), unique())
 }
 
+/// An HTTP client that declares the first format, as the app does, so that
+/// what it writes into a space is not refused for its format.
+pub fn http() -> reqwest::Client {
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert("mindstream-format", reqwest::header::HeaderValue::from(1));
+    reqwest::Client::builder()
+        .default_headers(headers)
+        .build()
+        .expect("http client")
+}
+
 pub fn client(url: &str) -> Client {
     Client::new("mindstream-server-tests", url).expect("client")
 }

@@ -88,7 +88,10 @@ fn looked_up<T>(state: &AppState, user: &AuthUser, found: Option<T>) -> ApiResul
 
 /// Record a membership change: give it a change number and move the
 /// collection's cursor to it.
-async fn touch_collection(conn: &mut PgConnection, collection_id: i64) -> ApiResult<i64> {
+pub(crate) async fn touch_collection(
+    conn: &mut PgConnection,
+    collection_id: i64,
+) -> ApiResult<i64> {
     let stoken = next_changes(conn, 1).await?;
     sqlx::query("UPDATE collections SET stoken = $2 WHERE id = $1")
         .bind(collection_id)

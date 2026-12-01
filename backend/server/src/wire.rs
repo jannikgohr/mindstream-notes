@@ -120,6 +120,8 @@ pub struct Collection {
     pub collection_key: ByteBuf,
     pub collection_type: ByteBuf,
     pub stoken: String,
+    /// See [`crate::format`].
+    pub format: i32,
 }
 
 #[derive(Deserialize, Debug)]
