@@ -233,8 +233,10 @@ Format 1 is the first.
   from an app at another format than the space's. A raise closes the space's
   rooms; every client asks for a new ticket when its room closes, and only
   one at the new format gets it. A ticket names the format it was issued at,
-  and the checks at admission and once inside refuse it after a raise, so a
-  missed event or an older ticket cannot keep an old room going.
+  and the checks at admission and once inside refuse it after a raise. Not
+  covered yet: a room that was open before a raise whose event the server
+  missed while its database listener was down stays open, because the
+  recheck after a reconnect does not compare formats.
 - **Not tied to the server's version.** One server holds spaces of every
   format, and the rules above are the same for all of them.
 
