@@ -4,7 +4,7 @@
 //! http://127.0.0.1:13735).
 
 use super::*;
-use crate::sharing::{ShareManifest, COLLECTION_TYPE_SHARED, SHARE_MANIFEST_SCHEMA};
+use crate::sharing::{ShareManifest, COLLECTION_TYPE_SHARED};
 
 fn server_url() -> String {
     std::env::var("MINDSTREAM_TEST_SERVER_URL").unwrap_or_else(|_| "http://127.0.0.1:13735".into())
@@ -59,7 +59,6 @@ fn a_space_raised_past_this_app_pauses_alone() {
 
     // A shared folder this account owns, with its root on this device.
     let manifest = ShareManifest {
-        schema: SHARE_MANIFEST_SCHEMA,
         root_folder_id: "root".into(),
         owner_username: Some(username.clone()),
     };

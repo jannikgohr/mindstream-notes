@@ -8,6 +8,7 @@ export type NotificationKind =
   | 'sync-offline'
   | 'session-ended'
   | 'sync-limit'
+  | 'sync-format'
   | 'plugin-gated'
   | 'plugin-new';
 export type NotificationWidgetType = 'update' | 'share-invite' | 'generic';

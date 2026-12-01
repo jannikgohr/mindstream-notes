@@ -452,8 +452,9 @@ pull of the same version merges and copies nothing.
 - **The copy is an ordinary note** (`note_<uuid>`), so a copy of a demo note can
   be shared. Its title suffix is English whatever the app's language.
 - **A newer app's payloads never reach this one.** Items carry no format of
-  their own. Each space has one on the server, and an app older than a space
-  stops syncing it.
+  their own. Each space has one on the server, an app older than a space stops
+  syncing that space, and the server refuses its writes there
+  ([server-design.md](server-design.md#formats)).
 
 ### Demo and seed notes are separate on every device — _by design_
 
