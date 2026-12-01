@@ -164,7 +164,9 @@ pub(in crate::sync) fn take_placement(
     // was deleted from. Nothing is taken from anywhere for a delete.
     let mut strays: Vec<Option<String>> = serde_json::from_str(&strays).unwrap_or_default();
     let unknown = if incoming.is_later_than(&local) {
-        unsent && home.as_ref() == Some(&loses.scope)
+        // Or a carry that has an item of its own: whoever wrote the
+        // delete had not seen it, or would have written to that item.
+        home.as_ref() == Some(&loses.scope) && (unsent || (other_item.is_some() && local.gen > 0))
     } else {
         held.as_deref() != Some(uid) || held_etag.as_deref() != Some(etag)
     };

@@ -1380,7 +1380,28 @@ fn row_deleted_for_good_stays_deleted_when_a_folder_carried_it_off() {
         note(c, "known", Some("share_a"), Some("uid_known"), 1);
         record(c, "known", Some("share_a"), 50);
 
-        for id in ["gone", "edited", "empty", "known"] {
+        // Carried there and sent, with a record item of its own: the
+        // device that deleted it made a second item, so it had seen neither.
+        note(c, "twice", Some("share_a"), Some("uid_twice"), 0);
+        c.execute(
+            "UPDATE notes SET modified = '2020-01-01T00:00:00+00:00' WHERE id = 'twice'",
+            [],
+        )?;
+        let carry = Placement {
+            id: "twice".into(),
+            scope: Some("share_a".into()),
+            moved_at: 0,
+            carried_at: 1,
+            depth: 1,
+            gen: 1,
+            nonce: "n".into(),
+            deleted: false,
+            taken_from: Vec::new(),
+            lost: Vec::new(),
+        };
+        take_placement(c, &carry, "uid_carry_twice", "etag")?;
+
+        for id in ["gone", "edited", "empty", "known", "twice"] {
             let deleted = Placement {
                 id: id.into(),
                 scope: None,
