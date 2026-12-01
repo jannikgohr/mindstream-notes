@@ -57,18 +57,20 @@ pub(in crate::sync) fn take_placement(
     uid: &str,
     etag: &str,
 ) -> AppResult<()> {
-    let row: Option<(Option<String>, bool)> = conn
+    let row: Option<(Option<String>, bool, bool)> = conn
         .query_row(
-            "SELECT share_scope_id, etebase_uid IS NULL FROM notes WHERE id = ?1
+            "SELECT share_scope_id, etebase_uid IS NULL, dirty FROM notes WHERE id = ?1
              UNION ALL
-             SELECT share_scope_id, etebase_uid IS NULL FROM collections WHERE id = ?1",
+             SELECT share_scope_id, etebase_uid IS NULL, dirty FROM collections WHERE id = ?1",
             params![incoming.id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?;
-    // Where the row is, and whether it was put there and has not gone up.
-    let unsent = row.as_ref().is_some_and(|(_, unsent)| *unsent);
-    let home = row.map(|(home, _)| home);
+    // Where the row is, whether it was put there and has not gone up, and
+    // whether it holds changes that have not.
+    let unsent = row.as_ref().is_some_and(|(_, unsent, _)| *unsent);
+    let changed = row.as_ref().is_some_and(|(.., changed)| *changed);
+    let home = row.map(|(home, ..)| home);
     // Where an item of the space `stays` names may take the row from, given
     // the record that lost to it, if one did.
     let sources = |stays: &Placement, loses: Option<&Placement>, known: &[Option<String>]| {
@@ -165,8 +167,10 @@ pub(in crate::sync) fn take_placement(
     let mut strays: Vec<Option<String>> = serde_json::from_str(&strays).unwrap_or_default();
     let unknown = if incoming.is_later_than(&local) {
         // Or a carry that has an item of its own: whoever wrote the
-        // delete had not seen it, or would have written to that item.
-        home.as_ref() == Some(&loses.scope) && (unsent || (other_item.is_some() && local.gen > 0))
+        // delete had not seen it, or would have written to that item. Not
+        // with changes here that have not gone up: those win over a delete.
+        home.as_ref() == Some(&loses.scope)
+            && (unsent || (other_item.is_some() && local.gen > 0 && !changed))
     } else {
         held.as_deref() != Some(uid) || held_etag.as_deref() != Some(etag)
     };
