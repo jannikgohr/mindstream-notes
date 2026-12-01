@@ -403,7 +403,6 @@ fn only_a_definite_no_from_the_server_counts_as_gone() {
 fn share_manifest_names_the_root_and_who_shared_it() {
     let manifest = build_share_manifest("coll_root", Some("alice"));
 
-    assert_eq!(manifest.schema, SHARE_MANIFEST_SCHEMA);
     assert_eq!(manifest.root_folder_id, "coll_root");
     assert_eq!(manifest.owner_username.as_deref(), Some("alice"));
 
@@ -413,34 +412,12 @@ fn share_manifest_names_the_root_and_who_shared_it() {
     assert_eq!(
         json,
         serde_json::json!({
-            "schema": SHARE_MANIFEST_SCHEMA,
             "root_folder_id": "coll_root",
             "owner_username": "alice",
         })
     );
     let decoded: ShareManifest = serde_json::from_value(json).unwrap();
     assert_eq!(decoded, manifest);
-}
-
-#[test]
-fn share_manifest_reads_without_the_fields_that_have_defaults() {
-    let decoded: ShareManifest =
-        serde_json::from_str(r#"{"schema":3,"root_folder_id":"coll_root"}"#).unwrap();
-
-    assert_eq!(decoded.owner_username, None);
-}
-
-/// A folder shared by an earlier build has a salt and an epoch in its
-/// manifest. They are read past, not tripped over.
-#[test]
-fn share_manifest_reads_one_that_still_carries_the_old_key_material() {
-    let decoded: ShareManifest = serde_json::from_str(
-        r#"{"schema":3,"root_folder_id":"coll_root","owner_username":"alice",
-            "collab_epoch":4,"collab_salt":[1,2,3]}"#,
-    )
-    .unwrap();
-
-    assert_eq!(decoded, build_share_manifest("coll_root", Some("alice")));
 }
 
 fn insert_folder(conn: &rusqlite::Connection, id: &str, parent: Option<&str>, scope: Option<&str>) {

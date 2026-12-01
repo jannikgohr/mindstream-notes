@@ -301,10 +301,10 @@ pub(crate) fn keep_unpushed_notes(
         let kept = format!("note_{}", uuid::Uuid::new_v4());
         conn.execute(
             "INSERT INTO notes (id, parent_collection_id, title, body, position, created,
-                                modified, trashed_at, yrs_state, dirty, payload_schema,
+                                modified, trashed_at, yrs_state, dirty,
                                 favourite, note_kind, tags_state)
              SELECT ?2, NULL, title || ' (unsynced, from ' || ?3 || ')', body, position,
-                    created, modified, trashed_at, yrs_state, 1, payload_schema, favourite,
+                    created, modified, trashed_at, yrs_state, 1, favourite,
                     note_kind, tags_state
                FROM notes WHERE id = ?1",
             params![old, kept, folder],

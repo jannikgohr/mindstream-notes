@@ -124,8 +124,8 @@ fn apply_folder_takes_remote_metadata_when_clean() {
         name, "Renamed Remotely",
         "a clean folder takes remote metadata"
     );
-    assert_eq!(created, wire_time(Some("2026-04-01T12:00:00Z")).unwrap());
-    assert_eq!(modified, wire_time(Some("2026-04-02T12:00:00Z")).unwrap());
+    assert_eq!(created, at("2026-04-01T12:00:00Z"));
+    assert_eq!(modified, at("2026-04-02T12:00:00Z"));
 }
 
 #[test]
@@ -136,10 +136,10 @@ fn apply_remote_delete_removes_a_clean_row() {
         c.execute(
             "INSERT INTO notes(id, parent_collection_id, title, body, position,
                                created, modified, trashed_at, yrs_state,
-                               etebase_uid, etebase_etag, dirty, payload_schema,
+                               etebase_uid, etebase_etag, dirty,
                                favourite, note_kind)
              VALUES ('n_clean', NULL, 'T', '', 0, 1, 1, NULL, NULL,
-                     'uid_clean', 'etag', 0, 2, 0, 'markdown')",
+                     'uid_clean', 'etag', 0, 0, 'markdown')",
             [],
         )?;
         Ok(())
@@ -170,10 +170,10 @@ fn apply_remote_delete_detaches_a_dirty_row() {
         c.execute(
             "INSERT INTO notes(id, parent_collection_id, title, body, position,
                                created, modified, trashed_at, yrs_state,
-                               etebase_uid, etebase_etag, dirty, payload_schema,
+                               etebase_uid, etebase_etag, dirty,
                                favourite, note_kind)
              VALUES ('n_dirty', NULL, 'Local edit', '', 0, 1, 1, NULL, NULL,
-                     'uid_dirty', 'etag', 1, 2, 0, 'markdown')",
+                     'uid_dirty', 'etag', 1, 0, 'markdown')",
             [],
         )?;
         Ok(())

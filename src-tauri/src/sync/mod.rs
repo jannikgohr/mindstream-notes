@@ -96,7 +96,6 @@ const KIND_ASSETS: &str = "assets";
 const KIND_SIGNATURES: &str = "signatures";
 const KIND_PLACEMENTS: &str = "placements";
 
-const PAYLOAD_SCHEMA: u32 = 2;
 // v2: a room's key comes from the note's key and uid alone. v1 also took
 // eight bytes of an epoch, and a salt for a note in a shared folder.
 const LIVE_COLLAB_KEY_INFO: &[u8] = b"mindstream-live-collab-key/v2";

@@ -40,7 +40,7 @@ const SUMMARY = {
   pushed: true,
   note_kind: 'markdown'
 };
-const NOTE = { ...SUMMARY, body: 'hi', yrs_state: [1, 2], payload_schema: 2 };
+const NOTE = { ...SUMMARY, body: 'hi', yrs_state: [1, 2] };
 
 // Outside Tauri these wrappers resolve through invokeOrFallback into the
 // in-memory mock store, so the whole notes API surface is exercisable.

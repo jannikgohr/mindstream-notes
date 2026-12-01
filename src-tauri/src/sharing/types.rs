@@ -87,16 +87,10 @@ pub struct CollectionShareState {
 /// What a shared collection says about itself, kept as the collection's own
 /// content. The folder's name is not here: it is the collection's name, in
 /// its metadata, where someone invited can read it.
-///
-/// A folder shared by a build from before 2026-10-13 also carries
-/// `collab_epoch` and `collab_salt` here, which live sessions once mixed
-/// into their keys. Nothing reads them now.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ShareManifest {
-    pub schema: u32,
     /// The local id of the folder at the top of what is shared. Ids travel
     /// with the rows, so it names the same folder on every device.
     pub root_folder_id: String,
-    #[serde(default)]
     pub owner_username: Option<String>,
 }

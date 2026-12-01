@@ -37,7 +37,6 @@ use crate::error::{AppError, AppResult, CommandResult};
 
 /// The type of the one collection a shared folder is.
 pub const COLLECTION_TYPE_SHARED: &str = "mindstream.shared";
-pub const SHARE_MANIFEST_SCHEMA: u32 = 3;
 
 mod incoming;
 mod invite;

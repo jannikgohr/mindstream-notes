@@ -270,20 +270,12 @@ fn demo_notes_are_stored_through_ipc_and_retries_preserve_edits() {
     assert_eq!(root.progress()["initialNoteId"], note_id);
     app.state::<Db>()
         .with_conn(|conn| {
-            let stored: (String, String, Vec<u8>, i64, i64) = conn.query_row(
-                "SELECT title, body, yrs_state, payload_schema, dirty FROM notes WHERE id = ?1",
+            let stored: (String, String, Vec<u8>, i64) = conn.query_row(
+                "SELECT title, body, yrs_state, dirty FROM notes WHERE id = ?1",
                 [note_id],
-                |row| {
-                    Ok((
-                        row.get(0)?,
-                        row.get(1)?,
-                        row.get(2)?,
-                        row.get(3)?,
-                        row.get(4)?,
-                    ))
-                },
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )?;
-            assert_eq!(stored, ("Welcome".into(), "Hello\n".into(), state, 2, 1));
+            assert_eq!(stored, ("Welcome".into(), "Hello\n".into(), state, 1));
             conn.execute(
                 "UPDATE notes SET title = 'Mine', dirty = 1 WHERE id = ?1",
                 [note_id],

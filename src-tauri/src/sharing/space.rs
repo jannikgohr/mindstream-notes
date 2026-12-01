@@ -110,7 +110,6 @@ pub(super) fn build_share_manifest(
     owner_username: Option<&str>,
 ) -> ShareManifest {
     ShareManifest {
-        schema: SHARE_MANIFEST_SCHEMA,
         root_folder_id: root_folder_id.to_string(),
         owner_username: owner_username.map(str::to_string),
     }

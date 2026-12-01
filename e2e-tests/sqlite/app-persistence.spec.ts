@@ -442,7 +442,6 @@ test('folders, metadata, attachment bytes, history, and editor CRDT state persis
     parent_collection_id: folder.id,
     tags: ['durable'],
     favourite: true,
-    payload_schema: 2,
     yrs_state: state
   });
   expect(

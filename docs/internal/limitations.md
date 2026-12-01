@@ -422,22 +422,24 @@ The rules and why Rust can't re-render are in
 
 ### Edits that can't merge go into a conflict copy — _by design_
 
-`payload_schema` names the shape of a Markdown note's state: 1 is the Y.Text
-`body`, 2 the editor's fragment ([markdown-editor.md](markdown-editor.md)). A
-pull can't merge a dirty Markdown row with a state in the other schema, a
-plugin document both sides changed, or any row with a state above
-`PAYLOAD_SCHEMA`. `apply_note_payload` then copies the row into a new note
+A note's kind names the shape of its state: the editor's fragment for
+Markdown ([markdown-editor.md](markdown-editor.md)), a Y.Text `body` for plugin
+documents, the editor's own document for the other kinds. A pull can't merge a
+dirty Markdown row that has no state yet with a fragment, or a plugin document
+both sides changed. `apply_note_payload` then copies the row into a new note
 (`keep_conflict_copy`, in the pull's transaction) and the original takes the
 remote state and body. The original's label becomes the remote one, so a later
 pull of the same version merges and copies nothing.
 
-- **Other kinds merge across 1 and 2.** Their state has one shape whatever the
-  number says: a plugin document's body-only save stamps 1, a push receipt 2,
-  and ink, PDF and drawing saves leave it alone. Reading the number as a format
-  for them took a pushed state over strokes drawn during a note's first push,
-  and copied a plugin document's own edit when its push came back. Whether a
-  copy is needed is judged by the state for them (`contains_state`) and by the
-  body for Markdown.
+- **A Markdown note without a state is its body.** No editor has opened it yet
+  (a new or imported note). Its body cannot be merged with another device's
+  fragment, so an edit to it that differs from the pulled body is copied.
+  Whether a copy is needed is judged by the body for Markdown and by the state
+  for the other kinds (`contains_state`).
+- **A Markdown note with a state takes no body alone.** `notes::update`
+  refuses it with `markdown_state_required`. A body-only save used to write a
+  Y.Text next to the fragment, and after the next push the editor opened the
+  fragment's older text over the saved body.
 - **Plugin documents that both sides changed are copied.** Their editor shows
   only the body, and the state mirrors it, so a merge would hide one side's
   text in the state until the next save deleted it. Both states must hold
@@ -445,17 +447,13 @@ pull of the same version merges and copies nothing.
   coming back fails that test and merges.
 - **A pull that brings nothing new copies nothing.** When the local state holds
   every update of the pulled one (`holds_remote`), as when a device's own
-  earlier push comes back after a later body-only save, the row keeps its state
-  and schema.
-- **A copy of a schema 1 Markdown row has no state.** A body-only save keeps the
-  old fragment next to its text, and the copy's first push receipt marks it
-  schema 2, so the editor would open that fragment instead of the edit.
+  earlier push comes back after a later save, the row keeps its state.
 - **Read-only shares make no copy.** The server copy is the only one kept.
 - **The copy is an ordinary note** (`note_<uuid>`), so a copy of a demo note can
   be shared. Its title suffix is English whatever the app's language.
-- **A newer app's notes are not held back yet.** The note takes the newer state
-  and this app's editors open it as their own. A push never lowers its schema
-  (`pushed_schema`). Holding such notes until the app is updated is planned.
+- **A newer app's payloads never reach this one.** Items carry no format of
+  their own. Each space has one on the server, and an app older than a space
+  stops syncing it.
 
 ### Demo and seed notes are separate on every device — _by design_
 

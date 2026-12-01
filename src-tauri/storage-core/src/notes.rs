@@ -178,19 +178,11 @@ pub struct Note {
     /// uses this to hydrate the y-prosemirror Doc on open.
     #[serde(default)]
     pub yrs_state: Vec<u8>,
-    /// 1 = legacy Y.Text format, 2 = y-prosemirror XmlFragment.
-    /// The editor reads this to decide whether to migrate.
-    #[serde(default = "default_payload_schema")]
-    pub payload_schema: u32,
     /// The number of the note's latest change to its title or content
     /// (`change_seq`). A save hands it back as `UpdateNote::base_revision`
     /// to say what it was made from.
     #[serde(default)]
     pub revision: i64,
-}
-
-fn default_payload_schema() -> u32 {
-    1
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -221,11 +213,9 @@ pub struct UpdateNote {
     pub parent_collection_id: Option<Option<String>>,
     pub position: Option<i64>,
     pub tags: Option<Vec<String>>,
-    /// When the live-collab editor is driving the save, it supplies the
-    /// yrs Doc state alongside the rendered markdown body. Presence of
-    /// this field also flips the row's payload_schema to 2, so future
-    /// pushes use the v2 NotePayload format. Absence preserves the
-    /// legacy Rust-side "diff old vs new markdown into Y.Text" path.
+    /// The editor's yrs Doc state, sent beside the rendered body. Without
+    /// it, a plugin document's body is diffed into its Y.Text, and a
+    /// Markdown note that has a state refuses the body (see [`update`]).
     #[serde(default)]
     pub yrs_state: Option<Vec<u8>>,
     /// Toggle the favourite bit. Some(true)/Some(false) writes; None
@@ -332,7 +322,7 @@ pub fn load(conn: &Connection, id: &str) -> AppResult<Note> {
     let mut stmt = conn.prepare(
         "SELECT id, parent_collection_id, title, position, created, modified,
                 trashed_at, favourite, etebase_uid, note_kind,
-                body, yrs_state, payload_schema, change_seq
+                body, yrs_state, change_seq
          FROM notes WHERE id = ?1",
     )?;
     let row_data = stmt
@@ -340,20 +330,18 @@ pub fn load(conn: &Connection, id: &str) -> AppResult<Note> {
             let summary = row_to_summary(row)?;
             let body: String = row.get("body")?;
             let yrs_state: Option<Vec<u8>> = row.get("yrs_state")?;
-            let payload_schema: i64 = row.get("payload_schema")?;
             let revision: i64 = row.get("change_seq")?;
-            Ok((summary, body, yrs_state, payload_schema, revision))
+            Ok((summary, body, yrs_state, revision))
         })
         .optional()?;
 
     match row_data {
-        Some((mut summary, body, yrs_state, payload_schema, revision)) => {
+        Some((mut summary, body, yrs_state, revision)) => {
             summary.tags = load_tags(conn, id)?;
             Ok(Note {
                 summary,
                 body,
                 yrs_state: yrs_state.unwrap_or_default(),
-                payload_schema: payload_schema.max(1) as u32,
                 revision,
             })
         }
@@ -368,7 +356,7 @@ use crate::{tags_crdt, yrs_doc};
 /// Used by the drawing save worker to flush in-memory `StrokesDoc`
 /// bytes to disk without going through the full `update` path
 /// (which is shaped for general note updates incl. body diffing,
-/// payload-schema bumping, parent moves, …).
+/// parent moves, …).
 ///
 /// The merge matters because Android/native and desktop web can both
 /// produce full-state Yrs updates for the same note. Overwriting here
@@ -417,7 +405,7 @@ pub fn create(conn: &Connection, input: CreateNote) -> AppResult<Note> {
 }
 
 /// [`create`] for a caller that had to name the note before it existed, and
-/// may have its editor document (`payload_schema` 2) already.
+/// may have its editor document already.
 pub fn create_as(
     conn: &Connection,
     id: String,
@@ -430,11 +418,6 @@ pub fn create_as(
     let title = input.title.unwrap_or_else(|| "Untitled".to_string());
     let body = input.body.unwrap_or_default();
     let note_kind = input.note_kind.unwrap_or_else(default_note_kind);
-    // Without a state the live editor (markdown OR freeform) hydrates a
-    // fresh Y.Doc on first open and writes the resulting v2 state back
-    // through `update`. Pre-seeding a v1 Y.Text here would fight the
-    // editor's initialisation, and is meaningless for freeform notes anyway.
-    let payload_schema = if yrs_state.is_some() { 2 } else { 1 };
     // If the new note is being created directly under the trash
     // collection (rare in practice — UI normally moves an existing note
     // there), stamp `trashed_at` up front so the retention sweep can
@@ -456,8 +439,8 @@ pub fn create_as(
     conn.execute(
         "INSERT INTO notes(id, parent_collection_id, title, body, position,
                             created, modified, dirty, note_kind, trashed_at, share_scope_id,
-                            yrs_state, payload_schema)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, 1, ?7, ?8, ?9, ?10, ?11)",
+                            yrs_state)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, 1, ?7, ?8, ?9, ?10)",
         params![
             id,
             input.parent_collection_id,
@@ -469,7 +452,6 @@ pub fn create_as(
             trashed_at,
             share_scope_id,
             yrs_state,
-            payload_schema,
         ],
     )?;
     load(conn, &id)
@@ -530,48 +512,47 @@ pub fn update(conn: &mut Connection, input: UpdateNote) -> AppResult<Note> {
             new_body,
             input.yrs_state.as_deref(),
         )?;
-        // Two paths converge here:
-        //   * The live-collab editor supplies its own yrs_state — it
-        //     already owns the Doc, has applied the user's keystrokes
-        //     through y-prosemirror, and computed the new state directly.
-        //     We trust those bytes and stamp payload_schema=2.
-        //   * Legacy callers (browser fallback, programmatic edits) just
-        //     send the new markdown body. We diff old → new at byte
-        //     granularity and replay against the v1 Y.Text Doc for CRDT
-        //     correctness on offline-edit reconciliation.
         if let Some(supplied_state) = &supplied_state {
             let supplied_state = match stored_state(&tx)? {
                 stored if !stored.is_empty() => yrs_doc::merge_remote(&stored, supplied_state),
                 _ => supplied_state.clone(),
             };
             tx.execute(
-                "UPDATE notes
-                 SET body = ?1, yrs_state = ?2, modified = ?3, payload_schema = 2
-                 WHERE id = ?4",
+                "UPDATE notes SET body = ?1, yrs_state = ?2, modified = ?3 WHERE id = ?4",
                 params![new_body, supplied_state, now, input.id],
             )?;
         } else {
-            let (old_body, old_state) = tx.query_row(
-                "SELECT body, yrs_state FROM notes WHERE id = ?1",
+            let (old_body, old_state, kind) = tx.query_row(
+                "SELECT body, yrs_state, note_kind FROM notes WHERE id = ?1",
                 params![input.id],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<Vec<u8>>>(1)?)),
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, Option<Vec<u8>>>(1)?.unwrap_or_default(),
+                        r.get::<_, String>(2)?,
+                    ))
+                },
             )?;
-            let base_state = match old_state {
-                Some(s) if !s.is_empty() => s,
-                _ => yrs_doc::init_with_markdown(&old_body),
+            // A Markdown note's state is the editor's fragment, which only
+            // the editor can write. Until it has one, its body is the note.
+            let new_state = if kind == NoteKind::Markdown.as_str() {
+                if !old_state.is_empty() {
+                    return Err(AppError::Refused {
+                        reason: "markdown_state_required",
+                        message: "A Markdown note is saved with its editor state.".into(),
+                    });
+                }
+                None
+            } else {
+                let base_state = if old_state.is_empty() {
+                    yrs_doc::init_with_markdown(&old_body)
+                } else {
+                    old_state
+                };
+                Some(yrs_doc::apply_local_edit(&base_state, &old_body, &new_body))
             };
-            let new_state = yrs_doc::apply_local_edit(&base_state, &old_body, &new_body);
-            // The diff path produces a Y.Text "body" doc — the v1 NotePayload
-            // shape — so any row that gets here has to be marked v1, even if
-            // it was previously a v2 (y-prosemirror) row. Otherwise the next
-            // editor open would see payload_schema=2 + a v1-shaped state,
-            // try to hydrate it as XmlFragment, get nothing, and silently
-            // fall back to the body field. Stamping the schema keeps row
-            // metadata in sync with the bytes we actually wrote.
             tx.execute(
-                "UPDATE notes
-                 SET body = ?1, yrs_state = ?2, modified = ?3, payload_schema = 1
-                 WHERE id = ?4",
+                "UPDATE notes SET body = ?1, yrs_state = ?2, modified = ?3 WHERE id = ?4",
                 params![new_body, new_state, now, input.id],
             )?;
         }
@@ -586,9 +567,7 @@ pub fn update(conn: &mut Connection, input: UpdateNote) -> AppResult<Note> {
         // note kinds whose document content lives entirely in the
         // CRDT and has no body equivalent (ink notes from C2 of the
         // native-egui-layer roadmap; future shape-only kinds). We
-        // trust the supplied bytes verbatim; nothing about the
-        // payload_schema discriminator (markdown v1 / v2) applies
-        // here so we leave it alone.
+        // trust the supplied bytes verbatim.
         let body: String = tx.query_row(
             "SELECT body FROM notes WHERE id = ?1",
             params![input.id],

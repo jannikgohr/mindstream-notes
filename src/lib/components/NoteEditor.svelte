@@ -531,11 +531,9 @@
       // type-safe without `!` assertions.
       const localYDoc = new Y.Doc();
       yDoc = localYDoc;
-      // Hydrate from disk only if the row is already in the v2
-      // (y-prosemirror) format. Legacy v1 yrs_state is a Y.Text shape
-      // that y-prosemirror can't decode; for those notes we leave the
-      // Doc empty and the collab service's applyTemplate populates it
-      // from `note.body` instead — that's the lazy migration path.
+      // A Markdown note's state is always the editor's fragment. A note
+      // without one (new or imported) leaves the Doc empty, and the collab
+      // service's applyTemplate seeds it from `note.body`.
       //
       // We also track whether the hydration left us with a real prosemirror
       // fragment. The default applyTemplate condition is
@@ -545,7 +543,7 @@
       // wipe the doc, broadcasting the wipe to peers via collab. So we
       // only fall back to applyTemplate when the fragment is truly empty.
       let hydratedFragment = false;
-      if (note.payload_schema === 2 && note.yrs_state.length > 0) {
+      if (note.yrs_state.length > 0) {
         try {
           Y.applyUpdate(localYDoc, new Uint8Array(note.yrs_state));
           hydratedFragment = localYDoc.getXmlFragment('prosemirror').length > 0;

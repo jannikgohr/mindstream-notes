@@ -568,12 +568,7 @@ async function withTags(
 
 /** Apply the command result without fetching every note and tag in the vault. */
 async function applyNoteSummary(note: api.Note): Promise<void> {
-  const {
-    body: _body,
-    yrs_state: _state,
-    payload_schema: _schema,
-    ...summary
-  } = note;
+  const { body: _body, yrs_state: _state, ...summary } = note;
   tree.notesById[note.id] = summary;
   await finishLocalChange();
 }

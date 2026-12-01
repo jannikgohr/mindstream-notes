@@ -101,7 +101,7 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
     // ---- Notes ----
     let mut stmt = backup.prepare(
         "SELECT id, parent_collection_id, title, body, position, created, modified,
-                trashed_at, favourite, yrs_state, payload_schema, note_kind, tags_state
+                trashed_at, favourite, yrs_state, note_kind, tags_state
          FROM notes",
     )?;
     let note_rows = stmt
@@ -117,9 +117,8 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
                 r.get::<_, Option<i64>>(7)?,
                 r.get::<_, i64>(8)?,
                 r.get::<_, Option<Vec<u8>>>(9)?,
-                r.get::<_, i64>(10)?,
-                r.get::<_, String>(11)?,
-                r.get::<_, Option<Vec<u8>>>(12)?,
+                r.get::<_, String>(10)?,
+                r.get::<_, Option<Vec<u8>>>(11)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -138,7 +137,6 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
         trashed_at,
         favourite,
         yrs_state,
-        payload_schema,
         note_kind,
         tags_state,
     ) in &note_rows
@@ -175,8 +173,8 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
         tx.execute(
             "INSERT INTO notes(id, parent_collection_id, title, body, position,
                                 created, modified, dirty, note_kind, trashed_at,
-                                favourite, yrs_state, payload_schema, tags_state)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8, ?9, ?10, ?11, ?12, ?13)",
+                                favourite, yrs_state, tags_state)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8, ?9, ?10, ?11, ?12)",
             params![
                 id,
                 resolved_parent,
@@ -189,7 +187,6 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
                 trashed_at,
                 favourite,
                 yrs_state,
-                payload_schema,
                 tags_state,
             ],
         )?;

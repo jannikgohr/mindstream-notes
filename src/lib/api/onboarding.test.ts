@@ -83,8 +83,7 @@ describe('browser onboarding', () => {
     expect(await notes.loadNote(finished.noteId!)).toMatchObject({
       title: 'Basics',
       body: '# Basics',
-      yrs_state: [1, 2, 3],
-      payload_schema: 2
+      yrs_state: [1, 2, 3]
     });
     expect(await notes.listNotes()).toHaveLength(before.length + 2);
   });

@@ -74,9 +74,10 @@ const MIGRATIONS: &[Migration] = &[Migration {
         INSERT INTO collections(id, name, position, created, modified, dirty)
             VALUES ('trash', 'Trash', 9999999, 1704067200000, 1704067200000, 0);
 
-        -- `note_kind` has no CHECK: plugins add kinds.
-        -- `payload_schema`: 1 is a Y.Text "body" document, 2 the editor's
-        -- y-prosemirror XmlFragment.
+        -- `note_kind` has no CHECK: plugins add kinds. It also names the
+        -- shape of `yrs_state`: the editor's y-prosemirror fragment for
+        -- Markdown, a Y.Text "body" for plugin documents, and its own editor's
+        -- document for every other kind.
         -- `pdf_text` is derived on each device and never synced: NULL is not
         -- yet extracted, '' extracted and empty.
         -- `tags_state` is the mergeable source of `note_tags`.
@@ -95,7 +96,6 @@ const MIGRATIONS: &[Migration] = &[Migration {
             favourite            INTEGER NOT NULL DEFAULT 0 CHECK (favourite IN (0, 1)),
             note_kind            TEXT NOT NULL DEFAULT 'markdown',
             yrs_state            BLOB,
-            payload_schema       INTEGER NOT NULL DEFAULT 1,
             tags_state           BLOB,
             pdf_text             TEXT,
             pdf_text_signature   TEXT,

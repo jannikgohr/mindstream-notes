@@ -207,8 +207,7 @@ function tokenMagnitude(
     favourite: false,
     pushed: false,
     note_kind: 'markdown',
-    yrs_state: [],
-    payload_schema: 1
+    yrs_state: []
   };
   const meeting: Note = {
     id: 'note_seed_meeting',
@@ -223,8 +222,7 @@ function tokenMagnitude(
     favourite: false,
     pushed: false,
     note_kind: 'markdown',
-    yrs_state: [],
-    payload_schema: 1
+    yrs_state: []
   };
   const ideas: Note = {
     id: 'note_seed_ideas',
@@ -239,8 +237,7 @@ function tokenMagnitude(
     favourite: false,
     pushed: false,
     note_kind: 'markdown',
-    yrs_state: [],
-    payload_schema: 1
+    yrs_state: []
   };
   notes.set(welcome.id, welcome);
   notes.set(meeting.id, meeting);
@@ -312,8 +309,7 @@ export const mockApi = {
     const note = {
       ...created,
       id: input.id,
-      yrs_state: input.yrsState,
-      payload_schema: 2
+      yrs_state: input.yrsState
     };
     notes.set(note.id, note);
     return { ...note };
@@ -366,8 +362,7 @@ export const mockApi = {
       favourite: false,
       pushed: false,
       note_kind: input.note_kind ?? 'markdown',
-      yrs_state: [],
-      payload_schema: 1
+      yrs_state: []
     };
     notes.set(n.id, n);
     return { ...n };
@@ -375,6 +370,13 @@ export const mockApi = {
   async saveNote(input: UpdateNoteInput): Promise<Note> {
     const n = notes.get(input.id);
     if (!n) throw new Error(`note ${input.id} not found`);
+    if (
+      n.note_kind === 'markdown' &&
+      n.yrs_state.length > 0 &&
+      input.body !== undefined &&
+      input.yrs_state === undefined
+    )
+      throw new Error(`note ${input.id}: a Markdown body needs its state`);
     if (input.title !== undefined) n.title = input.title;
     if (input.body !== undefined) n.body = input.body;
     if (input.parent_collection_id !== undefined) {
@@ -406,7 +408,6 @@ export const mockApi = {
         }
       }
       n.yrs_state = [...input.yrs_state];
-      n.payload_schema = 2;
     }
     if (input.favourite !== undefined) n.favourite = input.favourite;
     n.modified = nowIso();
@@ -454,7 +455,7 @@ export const mockApi = {
     // Rust's NoteSummary (no body).
     return hits.map((h) => {
       const summary = { ...(h.note as unknown as Note) };
-      const { body: _b, yrs_state: _y, payload_schema: _p, ...rest } = summary;
+      const { body: _b, yrs_state: _y, ...rest } = summary;
       return { ...h, note: rest as unknown as SearchHit['note'] };
     });
   },

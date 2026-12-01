@@ -1125,9 +1125,7 @@ fn note_with_stale_body(db: &Db, state: &[u8]) -> String {
     let note_id = make_markdown_note(db);
     db.with_conn(|c| {
         c.execute(
-            "UPDATE notes SET body = 'old text, no image yet', yrs_state = ?2,
-                              payload_schema = 2
-             WHERE id = ?1",
+            "UPDATE notes SET body = 'old text, no image yet', yrs_state = ?2 WHERE id = ?1",
             params![note_id, state],
         )?;
         Ok::<(), AppError>(())

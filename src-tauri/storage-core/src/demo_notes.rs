@@ -27,7 +27,7 @@ pub struct DemoNote {
     pub title: String,
     /// The markdown the editor serialised from `yrs_state`.
     pub body: String,
-    /// The y-prosemirror document (payload_schema 2) the note starts from.
+    /// The y-prosemirror document the note starts from.
     pub yrs_state: Vec<u8>,
 }
 
@@ -186,14 +186,14 @@ mod tests {
         assert_eq!(insert(&conn, vec![demo()]).unwrap(), vec![id.clone()]);
         // Setup retried with the same request.
         assert_eq!(insert(&conn, vec![demo()]).unwrap(), vec![id.clone()]);
-        let row: (String, Vec<u8>, i64, i64) = conn
+        let row: (String, Vec<u8>, i64) = conn
             .query_row(
-                "SELECT body, yrs_state, payload_schema, dirty FROM notes WHERE id = ?1",
+                "SELECT body, yrs_state, dirty FROM notes WHERE id = ?1",
                 [&id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .unwrap();
-        assert_eq!(row, ("Hello\n".into(), state, 2, 1));
+        assert_eq!(row, ("Hello\n".into(), state, 1));
 
         seed(&conn).unwrap();
         seed(&conn).unwrap();

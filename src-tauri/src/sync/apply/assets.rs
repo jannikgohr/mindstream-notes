@@ -73,8 +73,8 @@ pub(in crate::sync) fn apply_asset_payload(
 ) -> AppResult<ApplyAssetOutcome> {
     let content_hash = crate::assets::content_hash(&payload.bytes);
     let now = mindstream_storage_core::time::now_ms();
-    let created = wire_time(Some(&payload.created)).unwrap_or(now);
-    let modified = wire_time(Some(&payload.modified)).unwrap_or(now);
+    let created = wire_time(payload.created).unwrap_or(now);
+    let modified = wire_time(payload.modified).unwrap_or(now);
 
     db.with_conn_mut(|c| {
         let tx = c.transaction()?;

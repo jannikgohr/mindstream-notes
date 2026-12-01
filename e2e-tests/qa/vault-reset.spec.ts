@@ -352,9 +352,9 @@ test('opening an unedited seeded note does not rewrite its content or modified t
         id: initial.id
       })) as Note;
       return {
-        schema: saved.payload_schema,
+        state: saved.yrs_state.length > 0,
         edited: saved.body.includes('First actual edit')
       };
     })
-    .toEqual({ schema: 2, edited: true });
+    .toEqual({ state: true, edited: true });
 });
