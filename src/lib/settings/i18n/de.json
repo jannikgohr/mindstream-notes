@@ -1128,6 +1128,8 @@
     "plugins.jobs.cancelAll": "Alle abbrechen",
     "plugins.jobs.retry": "Erneut versuchen",
     "plugins.jobs.dismiss": "Verwerfen",
+    "plugins.jobs.failedToast": "{plugin} konnte Hintergrundarbeit nicht abschließen: {error}",
+    "plugins.jobs.openSettings": "Einstellungen öffnen",
     "settings.secret.saved": "Gespeichert",
     "settings.secret.show": "Anzeigen",
     "settings.secret.hide": "Verbergen",

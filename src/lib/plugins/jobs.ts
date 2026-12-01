@@ -6,7 +6,8 @@
  */
 
 import { isTauri } from '$lib/api/core';
-import { emit, TauriEventName } from '$lib/api/events';
+import { emit, listen, TauriEventName } from '$lib/api/events';
+import { showNewFailure } from './failure-toast';
 import {
   inkSetRecognizedText,
   pluginJobsCheckRequest,
@@ -353,8 +354,14 @@ export async function runNextJob(pluginId: string): Promise<void> {
 let started = false;
 
 export function startPluginJobs(): void {
-  if (isTauri() || started) return;
+  if (started) return;
   started = true;
+  void listen(TauriEventName.PluginJobsChanged, (pluginId) => {
+    void showNewFailure(pluginId).catch((err) =>
+      console.debug('[plugins] failures unreadable', err)
+    );
+  });
+  if (isTauri()) return;
   const running = new Set<string>();
   let recovered = false;
   let ticking = false;

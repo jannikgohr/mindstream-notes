@@ -103,8 +103,11 @@
     if (requested) {
       // A search would hide the requested category behind the first match.
       query = '';
-      selectCategory(requested);
+      const plugin = settingsDialog.requestedPlugin;
+      if (requested === PLUGINS_CATEGORY_ID && plugin) selectPlugin(plugin);
+      else selectCategory(requested);
       settingsDialog.requestedCategory = null;
+      settingsDialog.requestedPlugin = null;
       deepLinked = true;
       focusPane();
     }

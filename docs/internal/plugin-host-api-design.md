@@ -238,7 +238,8 @@ Rules:
 - The host draws a "Background work" section in the plugin's settings with
   queued, running and failed counts, each failure's error, Retry, Dismiss and
   Cancel all. Background failures raise no toasts, except one for the first
-  failure after a plugin setting changed, so a mistyped URL is noticed.
+  failure after a plugin setting changed, so a mistyped URL is noticed. It
+  stays until dismissed and opens the plugin's settings.
 
 Disabling a plugin is the same as removing it for everything the host runs on
 its behalf: the request in flight is aborted and its jobs and cursor are
@@ -385,7 +386,6 @@ Ways to see and undo the state:
 
 ### Not built yet
 
-- The toast for the first background failure after a plugin setting changed.
 - The browser's check of a URL's shape when it is entered. Its failures carry
   the CORS and mixed-content hint only.
 - Pausing jobs while the Android app is in the background, beyond the vault

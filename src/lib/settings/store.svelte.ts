@@ -779,8 +779,10 @@ export const settingsDialog = $state<{
   open: boolean;
   /** A category id to jump to on open (deep-link), consumed by the dialog. */
   requestedCategory: string | null;
-}>({ open: false, requestedCategory: null });
-export function openSettings(category?: string) {
+  /** With the Plugins category, the plugin whose settings to show. */
+  requestedPlugin: string | null;
+}>({ open: false, requestedCategory: null, requestedPlugin: null });
+export function openSettings(category?: string, pluginId?: string) {
   void refreshNativeSettings().catch((err) =>
     console.warn('[settings] document refresh failed', err)
   );
@@ -789,6 +791,7 @@ export function openSettings(category?: string) {
   // window, …). Fire-and-forget — the cache update is reactive.
   void hydrateSettings('all');
   settingsDialog.requestedCategory = category ?? null;
+  settingsDialog.requestedPlugin = pluginId ?? null;
   settingsDialog.open = true;
 }
 export function closeSettings() {
