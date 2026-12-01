@@ -387,6 +387,9 @@ Ways to see and undo the state:
 
 ### Not built yet
 
+- Showing a retrying job's last error. A request that cannot connect retries
+  after 1, 5 and 30 minutes before the job fails, so until then an
+  unreachable server shows only as a waiting job, without the toast.
 - Pausing jobs while the Android app is in the background, beyond the vault
   pausing its work.
 
