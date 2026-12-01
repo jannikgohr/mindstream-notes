@@ -251,6 +251,7 @@ async fn raising_the_format_closes_the_rooms() {
     let guest = Device::signup(common::server(), "guest").await;
     owner.share(&collection, &guest, READ_WRITE).await;
     let (mut guest_socket, _) = guest.enter(&collection, &item).await;
+    let earlier = guest.ticket(&collection, &item).await.unwrap();
 
     let raised = reqwest::Client::new()
         .post(format!(
@@ -266,6 +267,10 @@ async fn raising_the_format_closes_the_rooms() {
 
     assert_eq!(guest_socket.close_code().await, Some(4403));
     assert_eq!(guest.ticket(&collection, &item).await, Err(426));
+    // A ticket given out at the old format does not open the room either.
+    let mut socket = Socket::open(common::server(), "/api/v1/room/", None).await;
+    socket.hello(&earlier).await;
+    assert_eq!(socket.next().await, Frame::Closed(4403));
 }
 
 /// Deleting an item closes its room and leaves the others open.

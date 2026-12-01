@@ -232,8 +232,9 @@ Format 1 is the first.
 - **Rooms go by the same format.** A room ticket is refused like an item write
   from an app at another format than the space's. A raise closes the space's
   rooms; every client asks for a new ticket when its room closes, and only
-  one at the new format gets it. A ticket issued just before a raise still
-  opens a room for its 30 seconds.
+  one at the new format gets it. A ticket names the format it was issued at,
+  and the checks at admission and once inside refuse it after a raise, so a
+  missed event or an older ticket cannot keep an old room going.
 - **Not tied to the server's version.** One server holds spaces of every
   format, and the rules above are the same for all of them.
 

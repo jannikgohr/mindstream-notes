@@ -91,6 +91,7 @@ pub async fn room_ticket(
             session_id: user.session_id,
             collection_id: collection.id,
             item_id,
+            format: i64::from(collection.format),
         }),
         expires_in: Keys::ROOM_TICKET_TTL_SECS,
         access_level: collection.access_level,
@@ -147,6 +148,7 @@ async fn standing(state: &AppState, ticket: &RoomTicket) -> Result<(i16, String)
          JOIN accounts a ON a.id = m.account_id AND NOT a.disabled
          JOIN sessions s ON s.account_id = a.id AND s.id = $4
          JOIN items i ON i.collection_id = m.collection_id AND i.id = $3
+         JOIN collections c ON c.id = m.collection_id AND c.format = $5
          {NOT_DELETED}
          WHERE m.collection_id = $1 AND m.account_id = $2"
     ))
@@ -154,6 +156,7 @@ async fn standing(state: &AppState, ticket: &RoomTicket) -> Result<(i16, String)
     .bind(ticket.account_id)
     .bind(ticket.item_id)
     .bind(ticket.session_id)
+    .bind(ticket.format)
     .fetch_optional(&state.pool)
     .await
     .map_err(|err| {
