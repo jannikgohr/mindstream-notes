@@ -44,7 +44,9 @@ transaction.
 ## Search
 
 Each imported page saves its extracted text with the page record, and only the
-pages someone picked are indexed. The note's searchable text is the text of its
+pages someone picked are indexed. Text a recognizer plugin read from a page's
+handwriting is indexed with it; see
+[ink pages and recognized text](plugin-host-api-design.md#ink-pages-and-recognized-text). The note's searchable text is the text of its
 current background pages in order. It is rebuilt after imports, page deletion
 or reordering, history restores and incoming sync, and a stale extraction is
 rejected by its background signature so it cannot bring back a deleted page's

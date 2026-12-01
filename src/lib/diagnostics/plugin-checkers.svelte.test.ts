@@ -222,7 +222,7 @@ describe('spelling ownership', () => {
 describe('checker request config', () => {
   type Config = {
     endpoint: string;
-    apiKey?: string;
+    apiKey?: { pluginId: string; setting: string };
     username?: string;
     language: string;
     preferredVariants: string[];
@@ -277,7 +277,7 @@ describe('checker request config', () => {
 
   it('sends credentials only for the settings the manifest names', async () => {
     settings.set('plugins.com.example.lt.endpoint', 'https://lt.example.test');
-    settings.set('plugins.com.example.lt.api-key', 'secret');
+    settings.set('plugins.com.example.lt.api-key', true);
     settings.set('plugins.com.example.lt.username', 'someone');
 
     const bare = await configFor();
@@ -289,9 +289,12 @@ describe('checker request config', () => {
       usernameSetting: 'username'
     });
     expect(credentialed()).toMatchObject({
-      apiKey: 'secret',
+      apiKey: { pluginId: 'com.example.lt', setting: 'api-key' },
       username: 'someone'
     });
+
+    settings.set('plugins.com.example.lt.api-key', undefined);
+    expect(credentialed()?.apiKey).toBeUndefined();
   });
 
   it('names the language outright when the user writes only one', async () => {

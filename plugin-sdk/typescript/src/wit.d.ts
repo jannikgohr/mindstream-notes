@@ -289,6 +289,139 @@ declare module 'mindstream:plugin/clock@0.1.0' {
     | 'year';
 }
 
+declare module 'mindstream:plugin/ink@0.1.0' {
+  export function pages(note: string): NotePages;
+  /**
+   * The page's strokes as PNG: cropped to their bounds with 24 px of
+   * padding, on white, at most 1600 px per side. None when the page has
+   * no strokes. Only the job's own page can be rendered.
+   */
+  export function renderPage(note: string, page: string): Rendered | null;
+  /**
+   * Store text for a page, replacing what it had. The host checks the
+   * signature again when it writes, after the export returns, and drops
+   * text that went stale meanwhile.
+   */
+  export function setRecognizedText(
+    note: string,
+    page: string,
+    signature: string,
+    text: string
+  ): void;
+  /**
+   * Whether this plugin is this device's active recognizer, so `prepare`
+   * can skip a request whose result could not be stored.
+   */
+  export function isActiveRecognizer(): boolean;
+  export type Error = import('mindstream:plugin/types@0.1.0').Error;
+  /**
+   * Text stored for a page.
+   */
+  export interface Recognized {
+    text: string;
+    /**
+     * The stroke signature the text was read from.
+     */
+    signature: string;
+    /**
+     * The plugin that stored it.
+     */
+    plugin: string;
+  }
+  export interface Page {
+    id: string;
+    /**
+     * Changes when the page's strokes move, appear or disappear.
+     */
+    signature: string;
+    hasStrokes: boolean;
+    recognized: Recognized | null;
+  }
+  export interface NotePages {
+    /**
+     * Visible pages in order.
+     */
+    pages: Array<Page>;
+    /**
+     * Whether this account may edit the note. Text for a shared note it
+     * may not edit cannot be stored.
+     */
+    editable: boolean;
+  }
+  export interface Rendered {
+    png: Uint8Array;
+    /**
+     * The signature of the strokes drawn. Store text under this one.
+     */
+    signature: string;
+  }
+  export type WriteError =
+    | WriteErrorStale
+    | WriteErrorNotActiveRecognizer
+    | WriteErrorReadOnly
+    | WriteErrorDenied
+    | WriteErrorInvalid;
+  /**
+   * The page's strokes no longer match the signature.
+   */
+  export interface WriteErrorStale {
+    tag: 'stale';
+  }
+  /**
+   * Another plugin is this device's active recognizer.
+   */
+  export interface WriteErrorNotActiveRecognizer {
+    tag: 'not-active-recognizer';
+  }
+  /**
+   * A shared note this account may not edit.
+   */
+  export interface WriteErrorReadOnly {
+    tag: 'read-only';
+  }
+  export interface WriteErrorDenied {
+    tag: 'denied';
+    val: string;
+  }
+  export interface WriteErrorInvalid {
+    tag: 'invalid';
+    val: string;
+  }
+}
+
+declare module 'mindstream:plugin/jobs@0.1.0' {
+  /**
+   * Queue a job. The jobs a call queues are stored together when its
+   * export returns without an error. When that would pass 10,000 jobs or
+   * 16 MiB of payload for the plugin, failed jobs included, none are
+   * stored and the export fails with `queue-full`; a note event is then
+   * delivered again once the queue has room.
+   */
+  export function queue(job: Job): void;
+  export type Error = import('mindstream:plugin/types@0.1.0').Error;
+  export interface Job {
+    /**
+     * A job waiting under the same key is replaced. 1 to 512 bytes.
+     */
+    dedupeKey: string;
+    /**
+     * JSON, at most 16 KiB.
+     */
+    payload: string;
+    /**
+     * The names of the job's two exports.
+     */
+    prepare: string;
+    continuation: string;
+    /**
+     * The ink note and page the job reads and writes. `ink.*` calls in
+     * its exports reach only these. A page needs its note.
+     */
+    note: string | null;
+    page: string | null;
+  }
+}
+
 declare module 'mindstream:plugin/markdown@0.1.0' {
   /**
    * Build a `---` delimited YAML frontmatter block from a JSON object.

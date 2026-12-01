@@ -56,8 +56,8 @@ to approve it again, even when the files are identical.
 
 ## The plugins that come with the app
 
-The browser version has Graph, Journal, Templates and Typst. LanguageTool and
-plugins you install need the app.
+The browser version has Graph, Handwriting recognition, Journal, Templates and
+Typst. LanguageTool and plugins you install need the app.
 
 ### Graph
 
@@ -72,6 +72,20 @@ under a name.
 
 It can read the titles, tags and folders of your notes. The app finds the
 links itself, so the plugin never reads what your notes say.
+
+### Handwriting recognition (OpenAI-compatible)
+
+Off until you turn it on. Reads the handwriting on your ink pages with a vision
+model on a server you choose, such as Ollama on your own computer, and stores
+the text with the note, so search finds the note by what you wrote. In its
+settings, enter the server URL, a model that reads images and, if the server
+needs one, an API key. **Recognized text** in an ink note's menu shows what was
+read from each page, and **Remove recognized text** under Settings → Data &
+Backup → Search deletes it from every note you can edit.
+
+It sends an image of each changed page to that server and nowhere else. Turn it
+on on one device: two devices that both recognize read the same pages twice.
+From the browser version, the server must allow the page's origin (CORS).
 
 ### Journal
 

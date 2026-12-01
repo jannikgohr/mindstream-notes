@@ -17,6 +17,7 @@ import {
   pageOffset
 } from './page-document';
 import { backgroundSignature } from './pdf-backgrounds';
+import { readRecognizedText } from './page-document';
 import { parsePageRange, migratePdfInk } from './pdf-import';
 import { sharedInkAnnotations } from './pdf-annotations';
 
@@ -388,4 +389,26 @@ it('signs only the ordered imported page instances and their text sources', () =
     backgroundSignature(pages)
   );
   expect(backgroundSignature([pages[0]])).toBe('[]');
+});
+it('signs recognized text after backgrounds, as yrs_doc.rs does', () => {
+  const doc = new Y.Doc();
+  doc.getMap('ink:handwriting').set('a', {
+    text: 'héllo',
+    signature: '1:x',
+    plugin: 'com.example.recognizer'
+  });
+  doc.getMap('ink:handwriting').set('gone', {
+    text: 'old',
+    signature: '1:y',
+    plugin: 'com.example.recognizer'
+  });
+  doc.getMap('ink:deletedPages').set('gone', true);
+  // `recognized_text_changes_the_search_signature_only_when_present` in
+  // handwriting/tests.rs asserts the same string.
+  expect(backgroundSignature([], readRecognizedText(doc))).toBe(
+    '[["a","handwriting","kpl1s0"]]'
+  );
+  expect(backgroundSignature(pages, readRecognizedText(doc))).toBe(
+    '[["b","asset_pdf",4],["a","handwriting","kpl1s0"]]'
+  );
 });

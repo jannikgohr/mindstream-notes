@@ -119,7 +119,9 @@ export async function loadPlugin(component, options = {}) {
       /** Lines the plugin logged, oldest first. */
       logs: host.logs,
       /** The in-memory storage, path to contents. */
-      storage: host.storage
+      storage: host.storage,
+      /** Jobs queued and text stored by every call so far. */
+      effects: host.effects
     };
   } finally {
     await rm(dir, { recursive: true, force: true });

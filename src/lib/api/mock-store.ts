@@ -395,9 +395,13 @@ export const mockApi = {
         const before = InkDocument.fromBytes(n.yrs_state),
           after = InkDocument.fromBytes(input.yrs_state);
         try {
+          const { readRecognizedText } = await import('$lib/ink/page-document');
           if (
-            backgroundSignature(before.pages()) !==
-            backgroundSignature(after.pages())
+            backgroundSignature(
+              before.pages(),
+              readRecognizedText(before.doc)
+            ) !==
+            backgroundSignature(after.pages(), readRecognizedText(after.doc))
           )
             pdfTexts.delete(n.id);
         } finally {
@@ -533,7 +537,11 @@ export const mockApi = {
       const { backgroundSignature } = await import('$lib/ink/pdf-backgrounds');
       const doc = InkDocument.fromBytes(n.yrs_state);
       try {
-        if (backgroundSignature(doc.pages()) === expectedSignature)
+        const { readRecognizedText } = await import('$lib/ink/page-document');
+        if (
+          backgroundSignature(doc.pages(), readRecognizedText(doc.doc)) ===
+          expectedSignature
+        )
           pdfTexts.set(noteId, text);
       } finally {
         doc.doc.destroy();

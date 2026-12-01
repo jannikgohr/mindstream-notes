@@ -604,6 +604,17 @@
           ]
         },
         {
+          "id": "data.search",
+          "settings": [
+            {
+              "id": "data.recognizedText",
+              "scope": "V",
+              "type": "custom",
+              "customId": "recognized-text"
+            }
+          ]
+        },
+        {
           "id": "data.maintenance",
           "settings": [
             {

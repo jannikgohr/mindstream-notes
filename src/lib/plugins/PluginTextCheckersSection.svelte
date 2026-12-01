@@ -22,7 +22,10 @@
   } from '@lucide/svelte';
   import { textCheckerTestConnection } from '$lib/api/spellcheck';
   import { checkerStatus } from '$lib/diagnostics/checker-status.svelte';
-  import { checkerProviderId } from '$lib/diagnostics/plugin-checkers.svelte';
+  import {
+    checkerProviderId,
+    savedSecret
+  } from '$lib/diagnostics/plugin-checkers.svelte';
   import {
     selectedLanguageTags,
     spellingOwner
@@ -81,7 +84,7 @@
     try {
       const result = await textCheckerTestConnection({
         endpoint,
-        apiKey: apiKeySetting ? setting(apiKeySetting) : undefined,
+        apiKey: savedSecret(pluginId, apiKeySetting),
         username: usernameSetting ? setting(usernameSetting) : undefined,
         wantedLanguages: selectedLanguageTags(),
         protocol: checker.protocol

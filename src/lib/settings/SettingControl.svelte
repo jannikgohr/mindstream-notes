@@ -6,7 +6,7 @@
    * binding plumbing happens in one place.
    */
   import type { Component } from 'svelte';
-  import { Loader2 } from '@lucide/svelte';
+  import { Eye, EyeOff, Loader2 } from '@lucide/svelte';
   import { tooltip } from '$lib/actions/tooltip';
   import { Button } from '$lib/components/ui/button';
   import { authSession } from '$lib/api/auth.svelte';
@@ -112,6 +112,16 @@
 
   function reset() {
     void resetSettingValue(setting.id).catch(() => {});
+  }
+
+  /** What is being typed into a secret, kept only until it is saved. */
+  let secretDraft = $state('');
+  let secretVisible = $state(false);
+
+  function saveSecret() {
+    if (secretDraft !== '') commit(secretDraft);
+    secretDraft = '';
+    secretVisible = false;
   }
 
   function fireAction(event: MouseEvent) {
@@ -310,6 +320,60 @@
             : 'translate-x-0.5 bg-background'}"
         ></span>
       </button>
+    {:else if setting.type === 'secret'}
+      <!--
+        The stored value never comes back to the page; in the app the
+        backend only says whether one is set.
+      -->
+      {@const saved =
+        value === true || (typeof value === 'string' && value !== '')}
+      <div class="flex w-full items-center gap-1.5 sm:w-auto">
+        <!-- Focus moving to the eye stays inside, so showing a draft does not save it. -->
+        <div
+          class="relative min-w-0 flex-1 sm:flex-none"
+          onfocusout={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null))
+              saveSecret();
+          }}
+        >
+          <input
+            type={secretVisible ? 'text' : 'password'}
+            bind:value={secretDraft}
+            onkeydown={(e) => {
+              if (e.key === 'Enter') saveSecret();
+            }}
+            placeholder={saved ? tUi('settings.secret.saved') : ''}
+            autocomplete="off"
+            spellcheck="false"
+            aria-label={label}
+            class="h-11 w-full rounded-md border border-input bg-background pl-2 pr-9 text-sm sm:h-8 sm:w-44 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          />
+          <!-- A pointer press would take focus from the field and save the draft. -->
+          <button
+            type="button"
+            class="absolute inset-y-0 right-0 flex w-9 items-center justify-center rounded-r-md text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            aria-label={secretVisible
+              ? tUi('settings.secret.hide')
+              : tUi('settings.secret.show')}
+            use:tooltip={secretVisible
+              ? tUi('settings.secret.hide')
+              : tUi('settings.secret.show')}
+            onmousedown={(e) => e.preventDefault()}
+            onclick={() => (secretVisible = !secretVisible)}
+          >
+            {#if secretVisible}
+              <EyeOff class="size-4" aria-hidden="true" />
+            {:else}
+              <Eye class="size-4" aria-hidden="true" />
+            {/if}
+          </button>
+        </div>
+        {#if saved}
+          <Button variant="ghost" size="sm" onclick={reset}>
+            {tUi('settings.secret.clear')}
+          </Button>
+        {/if}
+      </div>
     {:else if setting.type === 'text'}
       {@const s = setting as TextSetting}
       <input

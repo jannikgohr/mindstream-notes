@@ -11,6 +11,8 @@ export const INK_PAGES = 'ink:pages';
 export const INK_PAGE_ORDER = 'ink:pageOrder';
 export const INK_DELETED_PAGES = 'ink:deletedPages';
 export const INK_META = 'ink:meta';
+/** Recognized text by page id, written by the host. See `handwriting.rs`. */
+export const INK_HANDWRITING = 'ink:handwriting';
 export const INK_SCHEMA = 2;
 
 export function readPages(doc: Y.Doc): InkPage[] {
@@ -33,6 +35,25 @@ export function readPages(doc: Y.Doc): InkPage[] {
         (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0) ||
         a.id.localeCompare(b.id)
     );
+}
+
+/**
+ * Each page's recognized text, by page id in code-unit order, leaving out
+ * deleted pages, as `ink_background_signature` reads them.
+ */
+export function readRecognizedText(
+  doc: Y.Doc
+): { pageId: string; text: string }[] {
+  const deleted = doc.getMap<boolean>(INK_DELETED_PAGES);
+  const out: { pageId: string; text: string }[] = [];
+  for (const [pageId, entry] of doc.getMap<unknown>(INK_HANDWRITING)) {
+    const text = (entry as { text?: unknown } | null)?.text;
+    if (typeof text === 'string' && deleted.get(pageId) !== true)
+      out.push({ pageId, text });
+  }
+  return out.sort((a, b) =>
+    a.pageId < b.pageId ? -1 : a.pageId > b.pageId ? 1 : 0
+  );
 }
 
 export function legacyPages(count: number): InkPage[] {

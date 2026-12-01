@@ -31,7 +31,8 @@ vi.mock('$lib/api', () => ({
 vi.mock('$lib/api/events', () => ({
   listen: (...a: unknown[]) => listenMock(...a),
   TauriEventName: {
-    SyncCompleted: 'sync-completed'
+    SyncCompleted: 'sync-completed',
+    IndexStale: 'index-stale'
   }
 }));
 
@@ -174,7 +175,13 @@ describe('startPdfSearchIndexing', () => {
 
     startPdfSearchIndexing();
 
-    expect(listenMock).toHaveBeenCalledTimes(2);
+    // Sync and index-stale listeners, armed again on the second start.
+    expect(listenMock.mock.calls.map(([event]) => event)).toEqual([
+      'sync-completed',
+      'index-stale',
+      'sync-completed',
+      'index-stale'
+    ]);
   });
   it('coalesces a sweep requested while one is already running', async () => {
     // A sync landing mid-sweep must not start a second overlapping pass; it

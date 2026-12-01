@@ -654,6 +654,7 @@ pub fn run() {
             app.manage(data::TrashRetentionScheduler::new());
             data::spawn_retention_sweep(app.handle().clone());
             plugins::events::spawn(app.handle().clone());
+            plugins::jobs::spawn(app.handle().clone());
 
             // Registry of long-lived plugin preview servers (e.g. `tinymist
             // preview`). Reaped on exit below so nothing is orphaned.
@@ -769,6 +770,15 @@ pub fn run() {
                 plugins::plugins_settings_all,
                 plugins::plugins_settings_set,
                 plugins::plugins_settings_remove,
+                plugins::jobs::plugin_jobs_counts,
+                plugins::jobs::plugin_jobs_failures,
+                plugins::jobs::plugin_jobs_retry,
+                plugins::jobs::plugin_jobs_dismiss,
+                plugins::jobs::plugin_jobs_cancel_all,
+                plugins::jobs::ink_recognized_text,
+                plugins::jobs::ink_remove_recognized_text,
+                plugins::jobs::ink_active_recognizer,
+                plugins::jobs::ink_set_active_recognizer,
                 plugins::plugins_run_script,
                 plugins::preview_service::plugins_native_service_status,
                 plugins::preview_service::plugins_preview_start,

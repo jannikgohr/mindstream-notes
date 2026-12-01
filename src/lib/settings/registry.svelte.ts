@@ -210,6 +210,9 @@ export const CUSTOM_COMPONENT_LOADERS: Record<string, CustomComponentLoader> = {
   ),
   'freeform-embed-hosts': lazyComponent(
     () => import('./customs/FreeformEmbedHosts.svelte')
+  ),
+  'recognized-text': lazyComponent(
+    () => import('./customs/RecognizedText.svelte')
   )
 };
 

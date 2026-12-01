@@ -34,7 +34,9 @@ export type SettingType =
   // setting.
   | 'folder'
   | 'tag'
-  | 'note';
+  | 'note'
+  // Device-only text that is never shown back. A plugin setting type.
+  | 'secret';
 
 /** Conditional visibility based on another setting's value. */
 export interface ShowIf {
@@ -145,12 +147,16 @@ export interface NoteSetting extends SettingBase {
   type: 'note';
   default?: string;
 }
+export interface SecretSetting extends SettingBase {
+  type: 'secret';
+}
 export interface CustomSetting extends SettingBase {
   type: 'custom';
   customId: string;
 }
 
 export type Setting =
+  | SecretSetting
   | ToggleSetting
   | TextSetting
   | NumericSetting

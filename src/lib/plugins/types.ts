@@ -30,6 +30,7 @@ import type {
 } from '$lib/diagnostics/syntax';
 import type { PluginPermission } from './generated/PluginPermission';
 import type { NoteEventDecl } from './generated/NoteEventDecl';
+import type { NetworkDecl } from './generated/NetworkDecl';
 import type { ArtifactDecl } from './generated/ArtifactDecl';
 import type { ArtifactKind } from './generated/ArtifactKind';
 import type { NativeServiceDecl } from './generated/NativeServiceDecl';
@@ -106,7 +107,10 @@ export const KNOWN_PLUGIN_PERMISSIONS = [
   'pluginStorage.write',
   'nativeTools.runDeclared',
   'nativeServices.run',
-  'notes.watch'
+  'notes.watch',
+  'ink.read',
+  'ink.writeRecognizedText',
+  'network.settingOrigin'
 ] as const satisfies readonly PluginPermission[];
 
 /**
@@ -385,7 +389,12 @@ export interface PluginSetting {
     | 'text'
     | 'folder'
     | 'tag'
-    | 'note';
+    | 'note'
+    /**
+     * Device-only text the settings UI masks. Plugins see only `true` when
+     * it is set; the host inserts it into job request headers.
+     */
+    | 'secret';
   default?: unknown;
   /** Required for `select`/`radio`; option labels resolve via plugin i18n. */
   options?: string[];
@@ -959,6 +968,8 @@ export interface PluginManifest {
   entry?: string;
   /** Optional per-runtime resource limits. The backend applies hard maximums. */
   limits?: PluginRuntimeLimits;
+  /** Where job requests may go: the origin of one device text setting. */
+  network?: NetworkDecl;
   /**
    * Optional i18n key for a **short** one-line description (a tagline) shown
    * next to the plugin in settings. Resolves against the plugin's own i18n

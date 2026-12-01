@@ -6,8 +6,8 @@ use serde_json::{json, Value};
 
 use crate::error::{AppError, AppResult};
 use crate::{
-    assets, collections, content_stats, demo_notes, history, note_events, note_links, notes,
-    search, signatures, tree_batch,
+    assets, collections, content_stats, demo_notes, handwriting, history, note_events, note_links,
+    notes, plugin_jobs, search, signatures, tree_batch,
 };
 
 #[derive(Deserialize)]
@@ -155,6 +155,88 @@ pub enum VaultRequest {
     PluginEventsForget {
         plugin_id: String,
     },
+    PluginJobsQueue {
+        plugin_id: String,
+        jobs: Vec<plugin_jobs::NewJob>,
+    },
+    PluginJobsReady {},
+    PluginJobsClaim {
+        plugin_id: String,
+    },
+    PluginJobsIsRunning {
+        id: i64,
+    },
+    PluginJobsFinish {
+        id: i64,
+    },
+    PluginJobsFail {
+        id: i64,
+        error: String,
+    },
+    PluginJobsRetryLater {
+        id: i64,
+    },
+    PluginJobsRecover {},
+    PluginJobsRelease {
+        id: i64,
+    },
+    PluginJobsCheckRequest {
+        output: Value,
+        destination: Option<String>,
+    },
+    PluginJobsCounts {
+        plugin_id: String,
+    },
+    PluginJobsFailures {
+        plugin_id: String,
+    },
+    PluginJobsRetry {
+        plugin_id: String,
+        id: i64,
+    },
+    PluginJobsDismiss {
+        plugin_id: String,
+        id: i64,
+    },
+    PluginJobsCancelAll {
+        plugin_id: String,
+    },
+    PluginJobsForget {
+        plugin_id: String,
+    },
+    InkSubject {
+        plugin_id: String,
+        note_id: String,
+        render: Option<String>,
+    },
+    InkSetRecognizedText {
+        plugin_id: String,
+        note_id: String,
+        page_id: String,
+        signature: String,
+        text: String,
+    },
+    InkRecognizedText {
+        note_id: String,
+    },
+    InkRemoveRecognizedText {
+        apply: bool,
+    },
+    InkActiveRecognizer {},
+    InkSetActiveRecognizer {
+        plugin_id: Option<String>,
+    },
+    InkRecognizerEnabled {
+        plugin_id: String,
+    },
+    InkRecognizerDisabled {
+        plugin_id: String,
+        others: Vec<String>,
+    },
+}
+
+fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
 }
 
 fn result<T: Serialize>(value: T) -> AppResult<Value> {
@@ -289,6 +371,69 @@ pub fn dispatch(conn: &mut Connection, request: VaultRequest) -> AppResult<Value
             revision,
         )?),
         PluginEventsForget { plugin_id } => result(note_events::forget(conn, &plugin_id)?),
+        PluginJobsQueue { plugin_id, jobs } => {
+            result(plugin_jobs::queue(conn, &plugin_id, &jobs, now_ms())?)
+        }
+        PluginJobsReady {} => result(plugin_jobs::ready_plugins(conn, now_ms())?),
+        PluginJobsClaim { plugin_id } => result(plugin_jobs::claim(conn, &plugin_id, now_ms())?),
+        PluginJobsIsRunning { id } => result(plugin_jobs::is_running(conn, id)?),
+        PluginJobsFinish { id } => result(plugin_jobs::finish(conn, id)?),
+        PluginJobsFail { id, error } => result(plugin_jobs::fail(conn, id, &error, now_ms())?),
+        PluginJobsRetryLater { id } => result(plugin_jobs::retry_later(conn, id, now_ms())?),
+        PluginJobsRecover {} => result(plugin_jobs::recover(conn)?),
+        PluginJobsRelease { id } => result(plugin_jobs::release(conn, id)?),
+        PluginJobsCheckRequest {
+            output,
+            destination,
+        } => result(
+            match plugin_jobs::request::check(&output, destination.as_deref()) {
+                Ok(plugin_jobs::request::Prepared::Done) => json!({ "done": true }),
+                Ok(plugin_jobs::request::Prepared::Send { request, context }) => {
+                    json!({ "request": request, "context": context })
+                }
+                Err(error) => json!({ "error": error }),
+            },
+        ),
+        PluginJobsCounts { plugin_id } => result(plugin_jobs::counts(conn, &plugin_id)?),
+        PluginJobsFailures { plugin_id } => result(plugin_jobs::failures(conn, &plugin_id)?),
+        PluginJobsRetry { plugin_id, id } => {
+            result(plugin_jobs::retry(conn, &plugin_id, id, now_ms())?)
+        }
+        PluginJobsDismiss { plugin_id, id } => result(plugin_jobs::dismiss(conn, &plugin_id, id)?),
+        PluginJobsCancelAll { plugin_id } => result(plugin_jobs::cancel_all(conn, &plugin_id)?),
+        PluginJobsForget { plugin_id } => result(plugin_jobs::forget(conn, &plugin_id)?),
+        InkSubject {
+            plugin_id,
+            note_id,
+            render,
+        } => result(handwriting::subject(
+            conn,
+            &plugin_id,
+            &note_id,
+            render.as_deref(),
+        )?),
+        InkSetRecognizedText {
+            plugin_id,
+            note_id,
+            page_id,
+            signature,
+            text,
+        } => result(handwriting::set_recognized_text(
+            conn, &plugin_id, &note_id, &page_id, &signature, &text,
+        )?),
+        InkRecognizedText { note_id } => result(handwriting::sheet(conn, &note_id)?),
+        InkRemoveRecognizedText { apply } => result(handwriting::remove_all(conn, apply)?),
+        InkActiveRecognizer {} => result(handwriting::active_recognizer(conn)?),
+        InkSetActiveRecognizer { plugin_id } => result(handwriting::set_active_recognizer(
+            conn,
+            plugin_id.as_deref(),
+        )?),
+        InkRecognizerEnabled { plugin_id } => {
+            result(handwriting::recognizer_enabled(conn, &plugin_id)?)
+        }
+        InkRecognizerDisabled { plugin_id, others } => {
+            result(handwriting::recognizer_disabled(conn, &plugin_id, &others)?)
+        }
         PdfNoteNeedsText { note_id } => result(crate::pdf_text::note_needs_text(conn, &note_id)?),
         SetPdfText {
             note_id,

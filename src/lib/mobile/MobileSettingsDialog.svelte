@@ -41,6 +41,7 @@
   import { pluginOverview } from '$lib/plugins/manage.svelte';
   import PluginNativeToolsSection from '$lib/plugins/PluginNativeToolsSection.svelte';
   import PluginTextCheckersSection from '$lib/plugins/PluginTextCheckersSection.svelte';
+  import PluginBackgroundWorkSection from '$lib/plugins/PluginBackgroundWorkSection.svelte';
   import {
     PLUGINS_CATEGORY_ID,
     pluginSettingsCategory,
@@ -327,6 +328,7 @@
             <div class="mb-6 px-4 pt-6">
               <PluginNativeToolsSection pluginId={activePluginId} />
               <PluginTextCheckersSection pluginId={activePluginId} />
+              <PluginBackgroundWorkSection pluginId={activePluginId} />
             </div>
           {/if}
         </section>

@@ -58,6 +58,8 @@ function toCoreSetting(pluginId: string, s: PluginSetting): Setting {
     type: s.type
   };
   if (s.default !== undefined) base.default = s.default;
+  // The control has its own Clear.
+  if (s.type === 'secret') base.resettable = false;
   if (s.options) base.options = s.options;
   for (const bound of ['min', 'max', 'step'] as const) {
     if (s[bound] !== undefined) base[bound] = s[bound];

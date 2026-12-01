@@ -78,13 +78,120 @@ pub fn ink_background_signature(state: &[u8]) -> String {
         }
     }
     rows.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-    serde_json::to_string(
-        &rows
-            .into_iter()
-            .map(|(_, id, asset, index)| (id, asset, index))
-            .collect::<Vec<_>>(),
-    )
-    .unwrap_or_else(|_| "[]".into())
+    let mut out: Vec<serde_json::Value> = rows
+        .into_iter()
+        .map(|(_, id, asset, index)| serde_json::json!([id, asset, index]))
+        .collect();
+    drop(txn);
+    // Recognized text follows, so a note without any keeps its signature.
+    let recognized = read_recognized(&doc);
+    let txn = doc.transact();
+    for (page, entry) in recognized {
+        if !matches!(deleted.get(&txn, &page), Some(Out::Any(Any::Bool(true)))) {
+            out.push(serde_json::json!([
+                page,
+                "handwriting",
+                text_hash(&entry.text)
+            ]));
+        }
+    }
+    serde_json::to_string(&out).unwrap_or_else(|_| "[]".into())
+}
+
+/// `textHash` in `pdf-backgrounds.ts`: FNV-1a over UTF-8, in base 36.
+pub fn text_hash(text: &str) -> String {
+    let mut hash: u32 = 0x811c_9dc5;
+    for byte in text.bytes() {
+        hash = (hash ^ byte as u32).wrapping_mul(0x0100_0193);
+    }
+    let mut n = hash;
+    let mut digits = Vec::new();
+    loop {
+        digits.push(char::from_digit(n % 36, 36).unwrap());
+        n /= 36;
+        if n == 0 {
+            break;
+        }
+    }
+    digits.iter().rev().collect()
+}
+
+pub const INK_HANDWRITING: &str = "ink:handwriting";
+
+/// One page's entry in `ink:handwriting`.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct InkRecognized {
+    pub text: String,
+    /// The stroke signature the text was read from.
+    pub signature: String,
+    pub plugin: String,
+}
+
+fn read_recognized(doc: &Doc) -> std::collections::BTreeMap<String, InkRecognized> {
+    let map = doc.get_or_insert_map(INK_HANDWRITING);
+    let txn = doc.transact();
+    let mut out = std::collections::BTreeMap::new();
+    for (page, value) in map.iter(&txn) {
+        let Out::Any(Any::Map(entry)) = value else {
+            continue;
+        };
+        let field = |key: &str| match entry.get(key) {
+            Some(Any::String(s)) => Some(s.to_string()),
+            _ => None,
+        };
+        if let (Some(text), Some(signature), Some(plugin)) =
+            (field("text"), field("signature"), field("plugin"))
+        {
+            out.insert(
+                page.to_string(),
+                InkRecognized {
+                    text,
+                    signature,
+                    plugin,
+                },
+            );
+        }
+    }
+    out
+}
+
+/// The note's `ink:handwriting` entries by page id.
+pub fn ink_recognized(state: &[u8]) -> std::collections::BTreeMap<String, InkRecognized> {
+    read_recognized(&load(state))
+}
+
+/// The state with `entries` written to `ink:handwriting` (`None` removes a
+/// page's entry), or `None` when that changes nothing.
+pub fn write_ink_recognized(
+    state: &[u8],
+    entries: &[(String, Option<InkRecognized>)],
+) -> Option<Vec<u8>> {
+    let doc = load(state);
+    let current = read_recognized(&doc);
+    let map = doc.get_or_insert_map(INK_HANDWRITING);
+    let mut changed = false;
+    {
+        let mut txn = doc.transact_mut();
+        for (page, entry) in entries {
+            match entry {
+                Some(entry) if current.get(page) != Some(entry) => {
+                    let value = Any::from(std::collections::HashMap::from([
+                        ("text".to_string(), Any::from(entry.text.as_str())),
+                        ("signature".to_string(), Any::from(entry.signature.as_str())),
+                        ("plugin".to_string(), Any::from(entry.plugin.as_str())),
+                    ]));
+                    map.insert(&mut txn, page.as_str(), value);
+                    changed = true;
+                }
+                None if map.contains_key(&txn, page) => {
+                    map.remove(&mut txn, page);
+                    changed = true;
+                }
+                _ => {}
+            }
+        }
+    }
+    changed.then(|| encode_state(&doc))
 }
 
 pub struct InkPage {
@@ -872,6 +979,59 @@ mod asset_id_tests;
 mod ink_pages_tests;
 
 /// An editor document (y-prosemirror) holding one paragraph, for tests
+/// Page id and its strokes as point lists, for [`ink_note_for_tests`].
+#[cfg(any(test, feature = "test-support"))]
+pub type TestInkPage<'a> = (&'a str, Vec<Vec<(f32, f32)>>);
+
+/// A paged ink note: `pages` in order, in the stroke encoding the editor
+/// writes.
+#[cfg(any(test, feature = "test-support"))]
+pub fn ink_note_for_tests(pages: &[TestInkPage]) -> Vec<u8> {
+    use yrs::MapPrelim;
+    let payload = |points: &[(f32, f32)]| {
+        let mut out = vec![2];
+        out.extend(0xff00_0000u32.to_le_bytes());
+        out.extend(4f32.to_le_bytes());
+        out.extend((points.len() as u32).to_le_bytes());
+        for (x, y) in points {
+            out.extend(x.to_le_bytes());
+            out.extend(y.to_le_bytes());
+        }
+        for _ in points {
+            out.extend(1f32.to_le_bytes());
+        }
+        out
+    };
+    let doc = Doc::new();
+    let records = doc.get_or_insert_map("ink:pages");
+    let order = doc.get_or_insert_map("ink:pageOrder");
+    let strokes = doc.get_or_insert_array("strokes");
+    {
+        let mut txn = doc.transact_mut();
+        for (rank, (id, page_strokes)) in pages.iter().enumerate() {
+            let record = Any::from(std::collections::HashMap::from([
+                ("id".to_string(), Any::from(*id)),
+                ("width".to_string(), Any::from(1190.0)),
+                ("height".to_string(), Any::from(1684.0)),
+            ]));
+            records.insert(&mut txn, *id, record);
+            order.insert(&mut txn, *id, rank as f64);
+            for (n, points) in page_strokes.iter().enumerate() {
+                strokes.push_back(
+                    &mut txn,
+                    MapPrelim::from([
+                        ("id".to_string(), Any::from(format!("{id}-{n}"))),
+                        ("tombstoned".to_string(), Any::from(false)),
+                        ("pageId".to_string(), Any::from(*id)),
+                        ("payload".to_string(), Any::from(payload(points))),
+                    ]),
+                );
+            }
+        }
+    }
+    encode_state(&doc)
+}
+
 /// outside this module that need a v2 state. The client id is fixed, as it
 /// is for a demo note, so the same text always gives the same bytes.
 #[cfg(any(test, feature = "test-support"))]

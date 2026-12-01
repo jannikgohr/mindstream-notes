@@ -1024,6 +1024,9 @@
     "plugins.permission.notes.create": "Notizen aus seinen Vorlagen erstellen",
     "plugins.permission.notes.read": "Metadaten deiner Notizen lesen (Titel, Tags, Ordner)",
     "plugins.permission.notes.watch": "Erfahren, wenn sich Notizen ändern",
+    "plugins.permission.ink.read": "Handschriftliche Seiten der Notizen lesen, über die es informiert wird",
+    "plugins.permission.ink.writeRecognizedText": "Erkannten Text in Handschriftnotizen speichern",
+    "plugins.permission.network.settingOrigin": "Daten an die Server-URL senden, die du in seinen Einstellungen einträgst",
     "plugins.permission.pluginArtifacts.download": "Verifizierte Plugin-Artefakte herunterladen",
     "plugins.permission.pluginStorage.read": "Isolierte Plugin-Daten lesen",
     "plugins.permission.pluginStorage.write": "Isolierte Plugin-Daten schreiben",
@@ -1120,6 +1123,35 @@
     "plugins.textCheckers.reachable": "Server erreichbar",
     "plugins.textCheckers.unreachable": "Server nicht erreichbar",
     "plugins.textCheckers.noEndpoint": "Keine Server-URL eingetragen",
+    "plugins.jobs.title": "Hintergrundarbeit",
+    "plugins.jobs.counts": "{queued} wartend · {running} laufend · {failed} fehlgeschlagen",
+    "plugins.jobs.cancelAll": "Alle abbrechen",
+    "plugins.jobs.retry": "Erneut versuchen",
+    "plugins.jobs.dismiss": "Verwerfen",
+    "settings.secret.saved": "Gespeichert",
+    "settings.secret.show": "Anzeigen",
+    "settings.secret.hide": "Verbergen",
+    "settings.secret.clear": "Löschen",
+    "data.recognizedText.active": "Erkennung auf diesem Gerät",
+    "data.recognizedText.none": "Keine",
+    "data.recognizedText.remove.button": "Erkannten Text entfernen",
+    "data.recognizedText.remove.description": "Löscht erkannte Handschrift aus allen Handschriftnotizen, die du bearbeiten darfst.",
+    "data.recognizedText.remove.confirm.title": "Erkannten Text entfernen?",
+    "data.recognizedText.remove.confirm.message": "Das entfernt den erkannten Text aus {notes} Notizen auf allen Geräten, mit denen sie synchronisiert werden, und dieses Gerät liest keine Seiten mehr, bis du wieder eine Erkennung wählst. Ein Gerät, auf dem die Erkennung noch an ist, liest die Seiten erneut.",
+    "data.recognizedText.remove.confirm.button": "Entfernen",
+    "data.recognizedText.remove.none.title": "Kein erkannter Text",
+    "data.recognizedText.remove.none.message": "Keine Notiz hat erkannten Text.",
+    "data.recognizedText.remove.readOnly.title": "Ein Teil des Texts bleibt",
+    "data.recognizedText.remove.readOnly.message": "{notes} geteilte Notizen, die du nicht bearbeiten darfst, behalten ihren erkannten Text.",
+    "data.recognizedText.remove.failed": "Erkannter Text konnte nicht entfernt werden",
+    "ink.recognizedText.title": "Erkannter Text",
+    "ink.recognizedText.page": "Seite {page}",
+    "ink.recognizedText.current": "Aktuell",
+    "ink.recognizedText.outdated": "Veraltet: Die Seite hat sich seither geändert",
+    "ink.recognizedText.notRead": "Noch nicht gelesen",
+    "ink.recognizedText.blank": "Leer",
+    "ink.recognizedText.empty": "Nichts erkannt",
+    "ink.recognizedText.loading": "Wird geladen…",
     "plugins.textCheckers.state.idle": "Noch nicht verwendet",
     "plugins.textCheckers.state.unconfigured": "Inaktiv — keine Server-URL",
     "plugins.textCheckers.state.active": "Aktiv",
@@ -1572,6 +1604,9 @@
     "data.backup": {
       "label": "Sicherung, Import & Export"
     },
+    "data.search": {
+      "label": "Suche"
+    },
     "data.maintenance": {
       "label": "Wartung"
     },
@@ -1707,6 +1742,10 @@
     "editor.freeform.penMode": {
       "label": "Stift-Modus",
       "description": "Wenn aktiv, zeichnet nur der Stift — Fingertippen verschiebt und zoomt. Verhindert ungewollte Striche durch den Handballen auf Tablets."
+    },
+    "data.recognizedText": {
+      "label": "Erkannte Handschrift",
+      "description": "Text, den ein Erkennungs-Plugin aus deinen Seiten gelesen hat, damit die Suche sie findet."
     },
     "editor.freeform.embedAllowedHosts": {
       "label": "Einbettungen in geteilten Ordnern",

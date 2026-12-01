@@ -6,6 +6,7 @@ pub mod collections;
 pub mod content_stats;
 pub mod demo_notes;
 pub mod error;
+pub mod handwriting;
 pub mod history;
 pub mod import;
 pub mod migrations;
@@ -13,6 +14,7 @@ pub mod note_events;
 pub mod note_links;
 pub mod notes;
 pub mod pdf_text;
+pub mod plugin_jobs;
 #[cfg(any(test, feature = "storage-proof"))]
 pub mod proof;
 pub mod search;

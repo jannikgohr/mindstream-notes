@@ -3,7 +3,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const api = vi.hoisted(() => ({
   pending: vi.fn(),
   commit: vi.fn(),
-  run: vi.fn()
+  run: vi.fn(),
+  apply: vi.fn(async () => true),
+  active: vi.fn(async (): Promise<string | null> => null)
 }));
 
 vi.mock('$lib/api/plugin-events', () => ({
@@ -12,8 +14,13 @@ vi.mock('$lib/api/plugin-events', () => ({
 }));
 vi.mock('./run-script', () => ({
   browserPluginSettings: () => ({ endpoint: 'http://localhost' }),
-  runPluginScript: api.run
+  runBrowserExport: async (...args: unknown[]) => ({
+    output: await api.run(...args),
+    effects: { jobs: [], texts: [] }
+  })
 }));
+vi.mock('./jobs', () => ({ applyEffects: api.apply }));
+vi.mock('$lib/api/plugin-jobs', () => ({ inkActiveRecognizer: api.active }));
 
 import { deliverNoteEvents } from './note-events';
 import {
@@ -75,8 +82,8 @@ describe('deliverNoteEvents', () => {
       ]
     ]);
     expect(api.run.mock.calls).toEqual([
-      ['com.example.watcher', 'noteChanged', changes[0]],
-      ['com.example.watcher', 'noteChanged', changes[1]]
+      ['com.example.watcher', 'noteChanged', changes[0], { noteId: 'a' }],
+      ['com.example.watcher', 'noteChanged', changes[1], { noteId: 'b' }]
     ]);
     expect(api.commit.mock.calls).toEqual([
       ['com.example.watcher', 'noteChanged', 'g', 3],
@@ -102,5 +109,33 @@ describe('deliverNoteEvents', () => {
 
     expect(api.run).toHaveBeenCalledTimes(1);
     expect(api.commit).not.toHaveBeenCalled();
+  });
+
+  it('keeps an event whose jobs did not fit in the queue', async () => {
+    registerPlugin(watcher('com.example.watcher'));
+    api.pending.mockResolvedValue({
+      generation: 'g',
+      changes: [{ noteId: 'a', kind: 'ink', revision: 3 }]
+    });
+    api.apply.mockResolvedValueOnce(false);
+
+    await deliverNoteEvents();
+
+    expect(api.commit).not.toHaveBeenCalled();
+  });
+
+  it('starts a recognizer over when it becomes the active one', async () => {
+    const recognizer = watcher('com.example.recognizer');
+    recognizer.permissions = ['notes.watch', 'ink.writeRecognizedText'];
+    registerPlugin(recognizer);
+    api.pending.mockResolvedValue({ generation: 'g', changes: [] });
+    api.active.mockResolvedValueOnce('com.example.recognizer');
+
+    await deliverNoteEvents();
+
+    expect(api.pending.mock.calls[0][2]).toEqual({
+      endpoint: 'http://localhost',
+      $activeRecognizer: true
+    });
   });
 });

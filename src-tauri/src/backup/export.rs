@@ -230,6 +230,7 @@ fn validate_destination(root: &Path, vault: &Path, destination: &Path) -> AppRes
             "ui-settings.json",
             "desktop-settings.json",
             "plugin-settings.json",
+            "plugin-secrets.json",
             "theme-presets.json",
             "profiles.json",
             PENDING_DB_FILE,

@@ -3,19 +3,36 @@ import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { fetchAssetBytes } from '$lib/api/assets';
 import { loadNote } from '$lib/api/notes';
 import { DEFAULT_PAGE, type InkPage } from './page';
+import { readRecognizedText } from './page-document';
 import { cachedPdfPageText, pdfNoteNeedsText } from '$lib/api/pdf-text';
 import { savePdfPageImages, type PageImageProgress } from './page-images';
 
-export function backgroundSignature(pages: InkPage[]): string {
-  return JSON.stringify(
-    pages
+/** `text_hash` in `yrs_doc.rs`: FNV-1a over UTF-8, in base 36. */
+export function textHash(text: string): string {
+  let hash = 0x811c9dc5;
+  for (const byte of new TextEncoder().encode(text))
+    hash = Math.imul(hash ^ byte, 0x01000193) >>> 0;
+  return hash.toString(36);
+}
+
+/**
+ * `ink_background_signature` in `yrs_doc.rs`. Recognized text comes after the
+ * backgrounds, so a note without any keeps the signature it had.
+ */
+export function backgroundSignature(
+  pages: InkPage[],
+  recognized: { pageId: string; text: string }[] = []
+): string {
+  return JSON.stringify([
+    ...pages
       .filter((p) => p.background)
       .map((p) => [
         p.id,
         p.background!.textAssetId ?? p.background!.assetId,
         p.background!.pageIndex
-      ])
-  );
+      ]),
+    ...recognized.map((r) => [r.pageId, 'handwriting', textHash(r.text)])
+  ]);
 }
 
 async function pdfLibrary() {
@@ -292,9 +309,11 @@ export function createPdfBackgroundCache(
 
 const pageText = new Map<string, string>();
 export async function extractInkBackgroundText(
-  pages: InkPage[]
+  pages: InkPage[],
+  recognized: { pageId: string; text: string }[] = []
 ): Promise<string> {
   const text = new Map<string, string>();
+  const handwriting = new Map(recognized.map((r) => [r.pageId, r.text]));
   for (const page of pages)
     if (page.background?.kind === 'image')
       text.set(page.id, page.background.text ?? '');
@@ -351,7 +370,9 @@ export async function extractInkBackgroundText(
       );
   }
   const result = pages
-    .map((p) => text.get(p.id) ?? '')
+    .map((p) =>
+      [text.get(p.id), handwriting.get(p.id)].filter(Boolean).join('\n')
+    )
     .filter(Boolean)
     .join('\n\n');
   while (pageText.size > 256) pageText.delete(pageText.keys().next().value!);
@@ -367,8 +388,9 @@ export async function indexInkNote(noteId: string): Promise<void> {
   const ink = InkDocument.fromBytes(note.yrs_state);
   try {
     const pages = ink.pages();
-    const signature = backgroundSignature(pages);
-    const text = await extractInkBackgroundText(pages);
+    const recognized = readRecognizedText(ink.doc);
+    const signature = backgroundSignature(pages, recognized);
+    const text = await extractInkBackgroundText(pages, recognized);
     await setPdfText(noteId, text, signature);
   } finally {
     ink.doc.destroy();
