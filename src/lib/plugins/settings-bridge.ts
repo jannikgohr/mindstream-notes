@@ -19,7 +19,7 @@
  */
 
 import { isTauri } from '$lib/api/core';
-import { registerSettingsLabelResolver } from '$lib/settings/i18n.svelte';
+import { registerSettingsLabelResolver, tUi } from '$lib/settings/i18n.svelte';
 import {
   registerDynamicSettingResolver,
   registerExternalSettingStore
@@ -32,7 +32,8 @@ import {
   setPluginSettingValue
 } from './settings-store.svelte';
 import type { Category, Section, Setting } from '$lib/settings/types';
-import { pluginSettingsSections } from './registry.svelte';
+import { pluginById, pluginSettingsSections } from './registry.svelte';
+import { destinationProblem } from './destination-check';
 import {
   resolvePluginString,
   resolvePluginStringOptional
@@ -64,6 +65,14 @@ function toCoreSetting(pluginId: string, s: PluginSetting): Setting {
   for (const bound of ['min', 'max', 'step'] as const) {
     if (s[bound] !== undefined) base[bound] = s[bound];
   }
+  const destination = pluginById(pluginId)?.manifest.network?.destinations.some(
+    (d) => d.setting === s.id
+  );
+  if (destination && !isTauri())
+    base.warning = (value: unknown) => {
+      const problem = destinationProblem(value, location.protocol);
+      return problem ? tUi(`plugins.network.${problem}`) : null;
+    };
   return base as unknown as Setting;
 }
 

@@ -1130,6 +1130,8 @@
     "plugins.jobs.dismiss": "Dismiss",
     "plugins.jobs.failedToast": "{plugin} could not finish background work: {error}",
     "plugins.jobs.openSettings": "Open settings",
+    "plugins.network.notUrl": "Enter a full address that starts with http:// or https://.",
+    "plugins.network.mixedContent": "This page is served over HTTPS, so the browser blocks plain-HTTP servers other than this computer. Use an https:// address, or open the app over HTTP.",
     "settings.secret.saved": "Saved",
     "settings.secret.show": "Show",
     "settings.secret.hide": "Hide",

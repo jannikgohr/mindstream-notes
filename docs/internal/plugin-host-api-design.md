@@ -279,8 +279,9 @@ and to one kind of destination. It needs `network.settingOrigin`:
 - The native host sends requests with `reqwest`, for the reasons in
   [plugin host internals](plugin-host.md#design-notes). The browser host uses
   `fetch` and so is subject to CORS, mixed-content blocking and Chrome's Local
-  Network Access prompt. It checks the URL's shape when it is entered, for
-  example a plain-HTTP hostname from an HTTPS page, and its failures carry
+  Network Access prompt. It checks the URL's shape as it is typed: a value
+  that is not an http or https URL, or a plain-HTTP server other than this
+  computer from an HTTPS page. Its failures carry
   one hint covering the causes a page cannot tell apart. What works from the
   browser, per server setup, belongs in the user documentation.
 
@@ -386,8 +387,6 @@ Ways to see and undo the state:
 
 ### Not built yet
 
-- The browser's check of a URL's shape when it is entered. Its failures carry
-  the CORS and mixed-content hint only.
 - Pausing jobs while the Android app is in the background, beyond the vault
   pausing its work.
 
