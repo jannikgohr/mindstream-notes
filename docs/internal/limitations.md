@@ -267,6 +267,10 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
       _known limitation_.
     - A row that never had an item and was never moved gets no record:
       no other device has it.
+    - A note trashed first and deleted later takes along what its trash
+      record had beaten (`lost`), so the copy of a carry that lost to the
+      trash is dropped by the delete too. The deleting device pulls the
+      space again if it had given up on that copy's item.
     - A device that learns of the delete only while it pushes has sent the
       copy by then, and deletes it with its next sync. Someone who edits
       the copy in between brings the note back.

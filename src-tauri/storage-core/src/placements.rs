@@ -186,10 +186,14 @@ pub fn deleted(conn: &Connection, table: &str, id: &str) -> AppResult<()> {
     let Some(scope) = known else {
         return Ok(());
     };
+    // Where moves that lost to the record so far left the row, as far as
+    // this device knows. A copy still there is one this delete is to drop.
+    let mut strays = of(conn, id)?.map(|record| record.lost).unwrap_or_default();
+    strays.retain(|stray| *stray != scope);
     moved(conn, id, scope.as_deref())?;
     conn.execute(
-        "UPDATE placements SET deleted = 1 WHERE id = ?1",
-        params![id],
+        "UPDATE placements SET deleted = 1, strays = ?2 WHERE id = ?1",
+        params![id, taken_from_column(&strays)],
     )?;
     Ok(())
 }

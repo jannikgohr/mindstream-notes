@@ -1494,8 +1494,22 @@ fn trash_and_delete_for_good_are_written_down() {
         };
         mindstream_storage_core::notes::trash(c, "synced")?;
         assert_eq!(record(c, "synced")?, Some((None, false)));
+        // A folder move that lost to the trash left a copy in a shared
+        // folder, and this device gave up on its item. The delete is to
+        // drop it, so that folder is pulled again.
+        c.execute(
+            "UPDATE placements SET lost = '[\"share_b\"]' WHERE id = 'synced'",
+            [],
+        )?;
+        note_passed_over(c, "scope:share_b", &["synced".into()])?;
         mindstream_storage_core::notes::purge(c, "synced")?;
         assert_eq!(record(c, "synced")?, Some((None, true)));
+        let strays: String = c.query_row(
+            "SELECT strays FROM placements WHERE id = 'synced'",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(strays, "[\"share_b\"]");
         // No other device has this one, so there is nothing to tell them.
         mindstream_storage_core::notes::purge(c, "local")?;
         assert_eq!(record(c, "local")?, None);
@@ -1514,6 +1528,16 @@ fn trash_and_delete_for_good_are_written_down() {
         )?;
         assert_eq!(scope, None);
         assert_eq!(record(c, "shared")?, Some((None, false)));
+        Ok(())
+    })
+    .unwrap();
+    db.with_conn_mut(|c| {
+        drop_rows_deleted_elsewhere(c)?;
+        let asked: Vec<String> = c
+            .prepare("SELECT kind FROM sync_state WHERE kind LIKE '%share_b' ORDER BY kind")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        assert_eq!(asked, ["replay:scope:share_b"]);
         Ok(())
     })
     .unwrap();
