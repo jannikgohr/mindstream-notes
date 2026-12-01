@@ -279,7 +279,7 @@ fn carried_here(conn: &Connection, id: &str, scope: Option<&str>, depth: i64) ->
          ON CONFLICT(id) DO UPDATE SET
             share_scope_id = excluded.share_scope_id,
             carried_at = MAX(excluded.carried_at, carried_at + 1),
-            depth = excluded.depth, gen = seen_gen + 1, deleted = 0,
+            depth = excluded.depth, gen = seen_gen + 1, deleted = 0, strays = '[]',
             nonce = excluded.nonce, taken_from = '[]', dirty = 1",
         params![
             id,

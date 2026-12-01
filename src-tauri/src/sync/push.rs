@@ -536,8 +536,8 @@ fn push_placement_batch(
         &uids_on_server(dirty.iter().map(|(_, uid)| uid)),
         Existing::Content,
     )?;
-    // A record another device put there since the pull, later than the one
-    // going up, is taken in and not written over.
+    // A record another device put there since the pull is met before it is
+    // written over. A later one is taken in and stays.
     let mut sent: Vec<&(
         mindstream_storage_core::placements::Placement,
         Option<String>,
@@ -564,12 +564,24 @@ fn push_placement_batch(
                     taken_from: Vec::new(),
                     lost: Vec::new(),
                 };
-                (there.id == record.id && there.is_later_than(record))
+                (there.id == record.id)
                     .then(|| (there, item.uid().to_string(), item.etag().to_string()))
             });
         if let Some((there, uid, etag)) = newer {
-            db.with_conn(|c| take_placement(c, &there, &uid, &etag))?;
-            continue;
+            let seen: Option<String> = db.with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT etebase_etag FROM placements WHERE id = ?1",
+                    params![record.id],
+                    |r| r.get(0),
+                )?)
+            })?;
+            let later = there.is_later_than(record);
+            if later || seen.as_deref() != Some(etag.as_str()) {
+                db.with_conn(|c| take_placement(c, &there, &uid, &etag))?;
+            }
+            if later {
+                continue;
+            }
         }
         sent.push(entry);
         let payload = PlacementPayload {

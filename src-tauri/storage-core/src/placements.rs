@@ -230,6 +230,7 @@ pub fn moved_along(conn: &Connection, root: &str, scope: Option<&str>) -> AppRes
             depth = excluded.depth,
             gen = seen_gen + 1,
             deleted = 0,
+            strays = '[]',
             nonce = excluded.nonce,
             taken_from = '[]',
             dirty = 1",

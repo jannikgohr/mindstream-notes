@@ -267,6 +267,9 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
       _known limitation_.
     - A row that never had an item and was never moved gets no record:
       no other device has it.
+    - A device that learns of the delete only while it pushes has sent the
+      copy by then, and deletes it with its next sync. Someone who edits
+      the copy in between brings the note back.
     - A carry that ends in the space the row was deleted in still brings
       it back — _known limitation_. A record never counts its own space
       as lost: there, a row that outlived the delete did so by an edit.

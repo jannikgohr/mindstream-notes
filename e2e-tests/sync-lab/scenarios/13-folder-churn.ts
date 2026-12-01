@@ -6,9 +6,8 @@
 //   Later a2, which saw none of it, moves X → G, edits X1, adds X5 with an
 //   image.
 // Expect X and everything in it in G. Y1 stays in H: its own move wins over
-// the carry. X2 comes back in G: a deleted note returns when another device
-// moved its folder without seeing the delete (documented). X3 stays in the
-// trash: trashing it out of the shared folder moved it to the vault.
+// the carry. X2 stays deleted, and X3 stays in the trash: a delete and a
+// trash win over a folder moved without knowing of them.
 import {
   accept,
   append,
@@ -79,13 +78,6 @@ await scenario(
           seen: owners,
           marks: ['SEED-X1', 'IMG-A1-X1', 'A1-X1', 'A2-X1'],
           images
-        },
-        {
-          title: 'SL X2',
-          id: ids.X2,
-          at: inX,
-          seen: owners,
-          marks: ['SEED-X2']
         },
         {
           title: 'SL X3',

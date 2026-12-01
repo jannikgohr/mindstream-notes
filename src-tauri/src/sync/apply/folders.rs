@@ -262,7 +262,7 @@ pub(in crate::sync) fn apply_folder_payload(
                             depth = COALESCE(
                                 (SELECT depth FROM moved WHERE id = placements.id),
                                 (SELECT depth FROM unsent WHERE id = placements.id), 1),
-                            nonce = ?5, deleted = 0,
+                            nonce = ?5, deleted = 0, strays = '[]',
                             taken_from = '[]', dirty = 1
                       WHERE share_scope_id IS ?3 AND ?1 IS NOT ?3
                         AND (id IN (SELECT id FROM moved WHERE id != ?2)
