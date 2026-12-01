@@ -133,7 +133,12 @@
     const requested = settingsDialog.requestedCategory;
     if (requested) {
       activeCategoryId = requested;
+      activePluginId =
+        requested === PLUGINS_CATEGORY_ID
+          ? settingsDialog.requestedPlugin
+          : null;
       settingsDialog.requestedCategory = null;
+      settingsDialog.requestedPlugin = null;
     }
   });
 

@@ -116,6 +116,7 @@ export class InkDocument {
   private strokeMapCache: Map<string, Y.Map<unknown>> | null = null;
   private spatialIndexCache: StrokeSpatialIndex | null = null;
   private pageOffsetsCache: Map<string, { x: number; y: number }> | null = null;
+  private localDepth = 0;
   readonly undo: UndoOp[] = [];
   readonly redo: UndoOp[] = [];
 
@@ -413,8 +414,15 @@ export class InkDocument {
     const before = Y.encodeStateVector(this.doc);
     let value!: T;
     this.doc.transact(() => {
-      value = fn();
-      this.pruneRecognizedText();
+      this.localDepth++;
+      try {
+        value = fn();
+      } finally {
+        this.localDepth--;
+      }
+      // A nested mutation, such as the clear inside a history restore,
+      // may leave pages blank only for a moment.
+      if (this.localDepth === 0) this.pruneRecognizedText();
     });
     const update = Y.encodeStateAsUpdate(this.doc, before);
     return {

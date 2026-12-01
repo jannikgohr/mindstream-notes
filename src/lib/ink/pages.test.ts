@@ -106,6 +106,22 @@ describe('explicit ink pages', () => {
     }
   });
 
+  it('keeps recognized text when a history restore leaves its page written', () => {
+    const ink = new InkDocument();
+    ink.restorePages([{ id: 'a', width: 200, height: 300 }]);
+    ink.addStrokes([stroke]);
+    const snapshot = InkDocument.fromBytes(ink.encode());
+    const recognized = ink.doc.getMap('ink:handwriting');
+    recognized.set('a', { text: 'a', signature: 's', plugin: 'p' });
+    try {
+      ink.restoreSnapshot(snapshot);
+      expect([...recognized.keys()]).toEqual(['a']);
+    } finally {
+      ink.doc.destroy();
+      snapshot.doc.destroy();
+    }
+  });
+
   it('redos page reordering while preserving page-local strokes', () => {
     const ink = new InkDocument();
     try {
