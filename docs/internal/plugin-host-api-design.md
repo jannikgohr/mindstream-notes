@@ -334,7 +334,10 @@ Two permissions: `ink.read` and `ink.writeRecognizedText`.
 
 Recognized text lives in the note's `ink:handwriting` map: page ID to text,
 stroke signature and the plugin that wrote it. It syncs and stays outside
-undo. The host prunes entries for pages that were deleted or have no strokes.
+undo. The editor drops a page's entry in the edit that deletes the page or
+erases its last stroke, so the text does not sync on, and the host prunes the
+same way on each write it makes. Undoing that edit brings the page back
+without its text, and the recognizer reads it again.
 
 A recognizer is a plugin granted `ink.writeRecognizedText`. Each vault has
 at most one active recognizer on each device; like plugin settings, the
@@ -387,9 +390,6 @@ Ways to see and undo the state:
   the CORS and mixed-content hint only.
 - Pausing jobs while the Android app is in the background, beyond the vault
   pausing its work.
-- Pruning `ink:handwriting` when the editor deletes a page or clears its
-  strokes. The host prunes on each write it makes, and search reads only
-  visible pages.
 
 A host write bumps the note's `modified` time like any synced edit, because
 sync clears `dirty` only when `modified` did not change during a push. Turning

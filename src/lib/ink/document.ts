@@ -74,7 +74,8 @@ import {
   INK_PAGE_ORDER,
   INK_DELETED_PAGES,
   INK_META,
-  INK_SCHEMA
+  INK_SCHEMA,
+  INK_HANDWRITING
 } from './page-document';
 import { tUi } from '$lib/settings/i18n.svelte';
 
@@ -413,12 +414,40 @@ export class InkDocument {
     let value!: T;
     this.doc.transact(() => {
       value = fn();
+      this.pruneRecognizedText();
     });
     const update = Y.encodeStateAsUpdate(this.doc, before);
     return {
       value,
       update: update.byteLength > 2 ? update : null
     };
+  }
+
+  /**
+   * Text read from a page that is gone or blank goes with it, in the same
+   * edit, so it does not sync on. `handwriting.rs` prunes the same way on
+   * each write it makes.
+   */
+  private pruneRecognizedText(): void {
+    const recognized = this.doc.getMap(INK_HANDWRITING);
+    if (recognized.size === 0) return;
+    const pages = this.pages();
+    const layout = this.layout();
+    const rects = pages.map((_, i) => {
+      const [minX, minY, maxX, maxY] = pageRect(layout, i)!;
+      return { minX, minY, maxX, maxY };
+    });
+    const written = new Set<string>();
+    for (const meta of this.ensureVisibleStrokeCache()) {
+      const owner = this.findStrokeMap(meta.id)?.get('pageId');
+      if (typeof owner === 'string') written.add(owner);
+      else
+        pages.forEach((page, i) => {
+          if (boundsIntersect(meta.bounds, rects[i], 0)) written.add(page.id);
+        });
+    }
+    for (const pageId of [...recognized.keys()])
+      if (!written.has(pageId)) recognized.delete(pageId);
   }
 
   visibleStrokes(): InkStroke[] {
