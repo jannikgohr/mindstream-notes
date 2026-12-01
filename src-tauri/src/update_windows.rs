@@ -182,7 +182,10 @@ fn settle_visible_positions(app: &AppHandle, vault: &Vault) -> AppResult<()> {
         .iter()
         .filter(|window| window.visible && !window.minimized && !window.maximized)
     {
-        let window = app.get_webview_window(&saved.label).ok_or_else(invalid)?;
+        // `restore` leaves out a window whose note is gone.
+        let Some(window) = app.get_webview_window(&saved.label) else {
+            continue;
+        };
         loop {
             let size = window.inner_size()?;
             if (window.is_visible()? && size.width == saved.width && size.height == saved.height)
