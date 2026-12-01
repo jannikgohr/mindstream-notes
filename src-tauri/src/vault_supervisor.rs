@@ -231,7 +231,7 @@ enum OpenProgress {
 }
 #[derive(Default)]
 struct Book {
-    exported: bool,
+    initialized: bool,
     had_ready_worker: bool,
     recovering: bool,
     quitting: Option<Uuid>,
@@ -299,9 +299,9 @@ impl Book {
     }
 
     fn startup_failed(&mut self, operation_id: Option<Uuid>, error: AppError) {
-        // Once export/discovery completed, retry through normal opening. Before
+        // Once discovery completed, retry through normal opening. Before
         // that point release the initialization reservation for the picker.
-        self.bootstrap_started = self.exported;
+        self.bootstrap_started = self.initialized;
         if let Some(id) = operation_id {
             self.complete_open(id, Err(error));
         }
@@ -312,7 +312,7 @@ impl Book {
         launch_id: Uuid,
     ) -> AppResult<crate::vault_window_state::View> {
         let source = self.workers.get(vault_id).ok_or_else(invalid)?;
-        if !self.exported
+        if !self.initialized
             || source.id != launch_id
             || !source.ready
             || source.endpoint.is_none()
@@ -363,7 +363,7 @@ impl Book {
     }
 
     fn idle_exit_candidate(&self, jobs: &crate::vault_jobs::Jobs) -> bool {
-        self.exported
+        self.initialized
             && self.had_ready_worker
             && !self.recovering
             && self.workers.is_empty()
@@ -574,7 +574,7 @@ impl Book {
                 "a vault handoff is in progress; no other window action was started".into(),
             ));
         }
-        if self.exported
+        if self.initialized
             && self.recovering
             && matches!(
                 command,
@@ -608,7 +608,7 @@ impl Book {
                 if !crate::profiles::valid_id(&vault_id) {
                     return Err(invalid());
                 }
-                if self.exported {
+                if self.initialized {
                     action = Some(Action::Open(vault_id));
                 } else if !self.bootstrap_started {
                     self.bootstrap_started = true;
@@ -618,7 +618,7 @@ impl Book {
                 }
             }
             HostCommand::Quit => {
-                if !self.exported {
+                if !self.initialized {
                     return Err(invalid());
                 }
                 self.quitting = Some(request.id);
@@ -637,7 +637,7 @@ impl Book {
                 force,
             } => {
                 let launch = self.workers.get(&vault_id).ok_or_else(invalid)?;
-                if !self.exported
+                if !self.initialized
                     || launch.id != launch_id
                     || !launch.ready
                     || launch.endpoint.is_none()
@@ -653,7 +653,7 @@ impl Book {
                 update_id,
             } => {
                 let launch = self.workers.get(&vault_id).ok_or_else(invalid)?;
-                if !self.exported
+                if !self.initialized
                     || launch.id != launch_id
                     || !launch.ready
                     || launch.endpoint.is_none()
@@ -676,7 +676,7 @@ impl Book {
                 enabled,
             } => {
                 let launch = self.workers.get(&vault_id).ok_or_else(invalid)?;
-                if !self.exported
+                if !self.initialized
                     || launch.id != launch_id
                     || !launch.ready
                     || launch.endpoint.is_none()
@@ -687,7 +687,7 @@ impl Book {
                 action = Some(Action::Autostart(enabled));
             }
             HostCommand::Tray { action: tray } => {
-                if !self.exported {
+                if !self.initialized {
                     return Err(invalid());
                 }
                 action = Some(Action::Tray(tray));
@@ -696,7 +696,7 @@ impl Book {
                 if !crate::deep_links::is_invite_link(&link) {
                     return Err(invalid());
                 }
-                if self.recovering || !self.exported {
+                if self.recovering || !self.initialized {
                     // Startup delivers it once a vault can be opened. Showing
                     // the picker is left to startup, which knows if it must.
                     self.pending_invite_link = Some(link);
@@ -708,14 +708,14 @@ impl Book {
                 command_id,
                 accelerator,
             } => {
-                if !self.exported {
+                if !self.initialized {
                     return Err(invalid());
                 }
                 action = Some(Action::Shortcut(command_id, accelerator));
             }
             HostCommand::Status => {
                 return Ok((
-                    json!({"contract":RuntimeContract::current(),"initialized":self.exported,"recovering":self.recovering,"recoveryRetry":self.update_retry,"active":self.last,"quitting":self.quitting,"handoff":self.handoff,"workers":self.workers.iter().map(|(id, launch)| json!({
+                    json!({"contract":RuntimeContract::current(),"initialized":self.initialized,"recovering":self.recovering,"recoveryRetry":self.update_retry,"active":self.last,"quitting":self.quitting,"handoff":self.handoff,"workers":self.workers.iter().map(|(id, launch)| json!({
                     "id":id,"ready":launch.ready,"window":launch.focused_window,"error":launch.error,
                 })).collect::<Vec<_>>()}),
                     None,
@@ -751,9 +751,9 @@ impl Book {
                 action = Some(Action::Remember { vault_id, revision });
             }
             HostCommand::Activate => {
-                if self.recovering || !self.exported {
+                if self.recovering || !self.initialized {
                     self.activate_after_startup = true;
-                    if !self.bootstrap_started && !self.exported {
+                    if !self.bootstrap_started && !self.initialized {
                         action = Some(Action::ShowPicker);
                     }
                 } else if std::mem::take(&mut self.update_retry) {
@@ -761,7 +761,7 @@ impl Book {
                     // that failed to reopen. Opens wait for its outcome.
                     self.recovering = true;
                     action = Some(Action::RetryRecovery);
-                } else if self.exported {
+                } else if self.initialized {
                     action = Some(
                         self.last
                             .clone()
@@ -771,7 +771,7 @@ impl Book {
                 }
             }
             HostCommand::Open { vault_id } => {
-                if !self.exported || !crate::profiles::valid_id(&vault_id) {
+                if !self.initialized || !crate::profiles::valid_id(&vault_id) {
                     return Err(invalid());
                 }
                 action = Some(Action::Open(vault_id));
@@ -823,7 +823,7 @@ impl Book {
             } => {
                 if &contract != RuntimeContract::current()
                     || coordinator_id != instance
-                    || !self.exported
+                    || !self.initialized
                     || !self.workers.get(&vault_id).is_some_and(|launch| {
                         launch.id == launch_id && !launch.ready && launch.error.is_none()
                     })
@@ -1331,7 +1331,7 @@ fn begin_host_startup(
             let mut target = initial;
             if let Some(host) = task_app.try_state::<Host>() {
                 if let Ok(mut book) = host.book.lock() {
-                    book.exported = true;
+                    book.initialized = true;
                     book.had_ready_worker |=
                         background_recovery || book.workers.values().any(|launch| launch.ready);
                     if book.last.is_none() {
@@ -1684,7 +1684,7 @@ fn show_picker(app: &AppHandle) -> AppResult<()> {
                 .state::<Host>()
                 .book
                 .lock()
-                .is_ok_and(|book| !book.exported && book.workers.is_empty())
+                .is_ok_and(|book| !book.initialized && book.workers.is_empty())
         {
             handle.exit(0);
         }
@@ -3144,7 +3144,7 @@ fn finish_quit(app: &AppHandle, operation_id: Uuid) {
 pub(crate) fn shortcut_destination_available(app: &AppHandle) -> AppResult<bool> {
     let host = app.state::<Host>();
     let book = host.book.lock().map_err(|_| invalid())?;
-    if !book.exported || book.quitting.is_some() {
+    if !book.initialized || book.quitting.is_some() {
         return Ok(false);
     }
     let recent = book.shortcut_order.clone();
@@ -3235,7 +3235,7 @@ fn tray_destination_profile<'a>(
     book: &Book,
     index: &'a crate::profiles::Index,
 ) -> AppResult<&'a crate::profiles::Profile> {
-    if !book.exported || book.quitting.is_some() {
+    if !book.initialized || book.quitting.is_some() {
         return Err(invalid());
     }
     // Keep the latest known closed-vault focus until its asynchronous root
@@ -3516,7 +3516,7 @@ fn open_with_launch(
     let executable = std::env::current_exe()?;
     let host = app.state::<Host>();
     let mut book = host.book.lock().map_err(|_| invalid())?;
-    if !book.exported || book.quitting.is_some() {
+    if !book.initialized || book.quitting.is_some() {
         return Err(invalid());
     }
     if let Some(launch) = book.workers.get_mut(vault_id) {
@@ -4417,7 +4417,7 @@ mod tests {
         let instance = Uuid::new_v4();
         let launch_id = Uuid::new_v4();
         let mut book = Book {
-            exported: true,
+            initialized: true,
             ..Book::default()
         };
         let mut source = pending(launch_id);
@@ -4487,7 +4487,7 @@ mod tests {
         let listener = ipc::Coordinator::for_worker(&owner).unwrap();
         let id = Uuid::new_v4();
         let mut book = Book {
-            exported: true,
+            initialized: true,
             ..Book::default()
         };
         let mut source = pending(id);
@@ -4534,7 +4534,7 @@ mod tests {
         let instance = Uuid::new_v4();
         let launch_id = Uuid::new_v4();
         let mut book = Book {
-            exported: true,
+            initialized: true,
             ..Book::default()
         };
         let mut launch = pending(launch_id);
@@ -4633,7 +4633,7 @@ mod tests {
         let instance = Uuid::new_v4();
         let launch_id = Uuid::new_v4();
         let mut book = Book {
-            exported: true,
+            initialized: true,
             ..Book::default()
         };
         let mut launch = pending(launch_id);
@@ -4718,7 +4718,7 @@ mod tests {
     fn idle_exit_waits_for_ready_session_and_every_accepted_launch_job() {
         let jobs = crate::vault_jobs::Jobs::default();
         let mut book = Book {
-            exported: true,
+            initialized: true,
             ..Book::default()
         };
         assert!(
@@ -4768,7 +4768,7 @@ mod tests {
                 .collect(),
         };
         let mut book = Book {
-            exported: true,
+            initialized: true,
             ..Book::default()
         };
         assert_eq!(tray_destination(&book, &index).unwrap(), "capture");
@@ -4804,7 +4804,7 @@ mod tests {
     #[test]
     fn tray_replays_and_quit_fences_capture_without_redispatch() {
         let mut book = Book {
-            exported: true,
+            initialized: true,
             ..Book::default()
         };
         let instance = Uuid::new_v4();
@@ -4836,7 +4836,7 @@ mod tests {
     #[test]
     fn quit_is_one_retryable_intent_and_fences_new_actions_until_failure() {
         let mut book = Book {
-            exported: true,
+            initialized: true,
             ..Book::default()
         };
         let instance = Uuid::new_v4();
@@ -4950,7 +4950,7 @@ mod tests {
     #[test]
     fn shortcut_requests_replay_without_redispatch_and_keep_terminal_failure() {
         let mut book = Book {
-            exported: true,
+            initialized: true,
             ..Book::default()
         };
         let instance = Uuid::new_v4();
@@ -4984,7 +4984,7 @@ mod tests {
     fn open_results_are_repeatable_and_status_polls_do_not_consume_replay_capacity() {
         let instance = Uuid::new_v4();
         let mut book = Book {
-            exported: true,
+            initialized: true,
             ..Book::default()
         };
         let open = request(&HostCommand::Open {
@@ -5044,7 +5044,7 @@ mod tests {
         let listener = ipc::Coordinator::for_worker(&owner).unwrap();
         let launch_id = Uuid::new_v4();
         let mut state = Book {
-            exported: true,
+            initialized: true,
             ..Book::default()
         };
         state.workers.insert("a".into(), pending(launch_id));
@@ -5154,7 +5154,7 @@ mod tests {
         let owner = crate::storage_locks::VaultLock::acquire(&root).unwrap();
         let listener = ipc::Coordinator::for_worker(&owner).unwrap();
         let mut book = Book {
-            exported: true,
+            initialized: true,
             ..Book::default()
         };
         book.workers.insert("a".into(), pending(launch_id));
@@ -5304,7 +5304,7 @@ mod tests {
         let instance = Uuid::new_v4();
         let launch_id = Uuid::new_v4();
         let mut book = Book {
-            exported: true,
+            initialized: true,
             ..Book::default()
         };
         let mut source = pending(launch_id);
@@ -5422,7 +5422,7 @@ mod tests {
         let activate = request(&HostCommand::Activate).unwrap();
         assert!(book.accept(instance, activate.clone()).unwrap().1.is_none());
         assert!(book.activate_after_startup);
-        book.exported = true;
+        book.initialized = true;
         assert!(book
             .accept(
                 instance,
@@ -5494,7 +5494,7 @@ mod tests {
             book.accept(instance, retry.clone()).unwrap().1,
             Some(Action::Initialize { .. })
         ));
-        book.exported = true;
+        book.initialized = true;
         book.startup_failed(
             Some(retry.id),
             AppError::InvalidArg("opening failed".into()),
@@ -5513,7 +5513,7 @@ mod tests {
                 .1,
                 Some(Action::Open(_))
             ),
-            "exported roots retry opening without repeating initialization"
+            "initialized roots retry opening without repeating initialization"
         );
     }
 
@@ -5554,7 +5554,7 @@ mod tests {
         let instance = Uuid::new_v4();
         let launch_id = Uuid::new_v4();
         let mut book = Book {
-            exported: true,
+            initialized: true,
             ..Book::default()
         };
         let mut launch = pending(launch_id);
@@ -5670,7 +5670,7 @@ mod tests {
         let b = Uuid::new_v4();
         let instance = Uuid::new_v4();
         let mut book = Book {
-            exported: true,
+            initialized: true,
             ..Book::default()
         };
         for (id, launch) in [("a", a), ("b", b)] {
@@ -5883,7 +5883,7 @@ mod tests {
         assert!(book
             .accept(instance, authorize("default", launch, instance))
             .is_err());
-        book.exported = true;
+        book.initialized = true;
         for wrong in [
             authorize("other", launch, instance),
             authorize("default", Uuid::new_v4(), instance),
@@ -5912,7 +5912,7 @@ mod tests {
     fn relaunch_retries_a_kept_update_session_once_and_fences_opens_meanwhile() {
         let instance = Uuid::new_v4();
         let mut book = Book {
-            exported: true,
+            initialized: true,
             update_retry: true,
             last: Some("default".into()),
             ..Book::default()
@@ -5958,7 +5958,7 @@ mod tests {
         let instance = Uuid::new_v4();
         let launch = Uuid::new_v4();
         let mut book = Book {
-            exported: true,
+            initialized: true,
             ..Book::default()
         };
         book.workers.insert("default".into(), pending(launch));
@@ -6026,7 +6026,7 @@ mod tests {
         let a = Uuid::new_v4();
         let b = Uuid::new_v4();
         let mut book = Book {
-            exported: true,
+            initialized: true,
             ..Book::default()
         };
         for (id, launch) in [("a", a), ("b", b)] {
