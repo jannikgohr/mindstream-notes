@@ -37,7 +37,7 @@ afterEach(() => vi.clearAllMocks());
 
 it('shows the first failure after a setting changed, once', async () => {
   mocks.failures.mockResolvedValue([failure(1, 10)]);
-  await armFailureToast('p');
+  armFailureToast('p');
 
   await showNewFailure('p');
   expect(mocks.toast).not.toHaveBeenCalled();
@@ -60,7 +60,7 @@ it('shows the first failure after a setting changed, once', async () => {
 
 it('counts a retried job that fails again as new', async () => {
   mocks.failures.mockResolvedValue([failure(1, 10)]);
-  await armFailureToast('p');
+  armFailureToast('p');
   mocks.failures.mockResolvedValue([failure(1, 40)]);
   await showNewFailure('p');
   expect(mocks.toast).toHaveBeenCalledTimes(1);
@@ -69,5 +69,14 @@ it('counts a retried job that fails again as new', async () => {
 it('stays quiet for a plugin whose settings did not change', async () => {
   mocks.failures.mockResolvedValue([failure(1, 10)]);
   await showNewFailure('other');
+  expect(mocks.toast).not.toHaveBeenCalled();
+});
+
+it('stays quiet after the save that armed it failed', async () => {
+  mocks.failures.mockResolvedValue([failure(1, 10)]);
+  const undo = armFailureToast('p');
+  undo();
+  mocks.failures.mockResolvedValue([failure(2, 20)]);
+  await showNewFailure('p');
   expect(mocks.toast).not.toHaveBeenCalled();
 });

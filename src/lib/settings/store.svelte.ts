@@ -129,11 +129,15 @@ export function registerExternalSettingStore(
   externalStore = store;
 }
 
-let writeObserver: ((id: string) => void) | null = null;
+type WriteObserver = (id: string) => (() => void) | void;
+let writeObserver: WriteObserver | null = null;
 
-/** Told the id of each setting written or reset once it is saved, in both hosts. */
+/**
+ * Told the id of each setting about to be written or reset, in both hosts.
+ * What it returns runs if the save fails.
+ */
 export function registerSettingWriteObserver(
-  observer: ((id: string) => void) | null
+  observer: WriteObserver | null
 ): void {
   writeObserver = observer;
 }
@@ -606,8 +610,12 @@ export function hasSettingValue(id: string): boolean {
  * if the binding throws so a failed Tauri call doesn't leave the UI lying.
  */
 export function setSettingValue(id: string, value: unknown): Promise<void> {
+  const undo = writeObserver?.(id);
   return acceptedWrites.track(
-    persistSettingValue(id, value).then(() => writeObserver?.(id))
+    persistSettingValue(id, value).catch((err) => {
+      undo?.();
+      throw err;
+    })
   );
 }
 
@@ -683,8 +691,12 @@ async function persistSettingValue(id: string, value: unknown): Promise<void> {
 }
 
 export function resetSettingValue(id: string): Promise<void> {
+  const undo = writeObserver?.(id);
   return acceptedWrites.track(
-    persistResetSettingValue(id).then(() => writeObserver?.(id))
+    persistResetSettingValue(id).catch((err) => {
+      undo?.();
+      throw err;
+    })
   );
 }
 

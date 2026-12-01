@@ -16,15 +16,27 @@ const armed = new Map<string, Promise<Set<string>>>();
 /** A retried job keeps its id, so its failure time tells a new failure apart. */
 const key = (failure: JobFailure) => `${failure.id}:${failure.failedAt}`;
 
-/** Resolves once the current failures are read. */
-export function armFailureToast(pluginId: string): Promise<unknown> {
-  // Never in the way of the settings write that armed it.
-  const seen = Promise.resolve()
-    .then(() => pluginJobsFailures(pluginId))
+/**
+ * Reads the failures before the setting is saved, so a job that fails with
+ * the new value counts as new. Returns the undo for a save that fails.
+ */
+export function armFailureToast(pluginId: string): () => void {
+  const previous = armed.get(pluginId);
+  let read: Promise<JobFailure[]>;
+  try {
+    read = pluginJobsFailures(pluginId);
+  } catch {
+    read = Promise.resolve([]);
+  }
+  const seen = read
     .then((list) => new Set(list.map(key)))
     .catch(() => new Set<string>());
   armed.set(pluginId, seen);
-  return seen;
+  return () => {
+    if (armed.get(pluginId) !== seen) return;
+    if (previous) armed.set(pluginId, previous);
+    else armed.delete(pluginId);
+  };
 }
 
 export async function showNewFailure(pluginId: string): Promise<void> {

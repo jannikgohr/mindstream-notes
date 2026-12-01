@@ -24,7 +24,7 @@ import {
   uninstallPluginSettingsBridge
 } from './settings-bridge';
 
-const arm = vi.hoisted(() => vi.fn(async () => {}));
+const arm = vi.hoisted(() => vi.fn(() => () => {}));
 vi.mock('./failure-toast', () => ({ armFailureToast: arm }));
 
 const PLUGIN_ID = 'com.example.templates';

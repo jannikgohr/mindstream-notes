@@ -176,7 +176,7 @@ export function installPluginSettingsBridge(): void {
 
   registerSettingWriteObserver((id) => {
     const parsed = parsePluginSettingId(id);
-    if (parsed) void armFailureToast(parsed.pluginId);
+    return parsed ? armFailureToast(parsed.pluginId) : undefined;
   });
   registerDynamicSettingResolver(pluginSettingDef);
   registerSettingsLabelResolver({
