@@ -238,7 +238,8 @@ Rules:
 - The host draws a "Background work" section in the plugin's settings with
   queued, running and failed counts, each failure's error, Retry, Dismiss and
   Cancel all. Background failures raise no toasts, except one for the first
-  failure after a plugin setting changed, so a mistyped URL is noticed.
+  failure after a plugin setting changed, so a mistyped URL is noticed. It
+  stays until dismissed and opens the plugin's settings.
 
 Disabling a plugin is the same as removing it for everything the host runs on
 its behalf: the request in flight is aborted and its jobs and cursor are
@@ -278,8 +279,9 @@ and to one kind of destination. It needs `network.settingOrigin`:
 - The native host sends requests with `reqwest`, for the reasons in
   [plugin host internals](plugin-host.md#design-notes). The browser host uses
   `fetch` and so is subject to CORS, mixed-content blocking and Chrome's Local
-  Network Access prompt. It checks the URL's shape when it is entered, for
-  example a plain-HTTP hostname from an HTTPS page, and its failures carry
+  Network Access prompt. It checks the URL's shape as it is typed: a value
+  that is not an http or https URL, or a plain-HTTP server other than this
+  computer from an HTTPS page. Its failures carry
   one hint covering the causes a page cannot tell apart. What works from the
   browser, per server setup, belongs in the user documentation.
 
@@ -334,7 +336,10 @@ Two permissions: `ink.read` and `ink.writeRecognizedText`.
 
 Recognized text lives in the note's `ink:handwriting` map: page ID to text,
 stroke signature and the plugin that wrote it. It syncs and stays outside
-undo. The host prunes entries for pages that were deleted or have no strokes.
+undo. The editor drops a page's entry in the edit that deletes the page or
+erases its last stroke, so the text does not sync on, and the host prunes the
+same way on each write it makes. Undoing that edit brings the page back
+without its text, and the recognizer reads it again.
 
 A recognizer is a plugin granted `ink.writeRecognizedText`. Each vault has
 at most one active recognizer on each device; like plugin settings, the
@@ -382,14 +387,11 @@ Ways to see and undo the state:
 
 ### Not built yet
 
-- The toast for the first background failure after a plugin setting changed.
-- The browser's check of a URL's shape when it is entered. Its failures carry
-  the CORS and mixed-content hint only.
+- Showing a retrying job's last error. A request that cannot connect retries
+  after 1, 5 and 30 minutes before the job fails, so until then an
+  unreachable server shows only as a waiting job, without the toast.
 - Pausing jobs while the Android app is in the background, beyond the vault
   pausing its work.
-- Pruning `ink:handwriting` when the editor deletes a page or clears its
-  strokes. The host prunes on each write it makes, and search reads only
-  visible pages.
 
 A host write bumps the note's `modified` time like any synced edit, because
 sync clears `dirty` only when `modified` did not change during a push. Turning

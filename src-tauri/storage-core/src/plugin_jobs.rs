@@ -226,6 +226,9 @@ pub fn fail(conn: &Connection, id: i64, error: &str, now: i64) -> AppResult<()> 
 /// the next delay. Returns false when its retries are used up, so the host
 /// hands the failure to the continuation. A job queued meanwhile under the
 /// same key replaces the retry.
+// TODO: keep the request's error on the retrying job and show it in
+// Background work. Until the retries run out (about 36 minutes), an
+// unreachable server shows only as a waiting job, and no toast fires.
 pub fn retry_later(conn: &Connection, id: i64, now: i64) -> AppResult<bool> {
     let row: Option<(String, String, u32)> = conn
         .query_row(

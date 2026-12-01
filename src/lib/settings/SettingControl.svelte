@@ -71,6 +71,9 @@
     setting.resettable !== false && isModified(setting.id)
   );
   const pending = $derived(isPending(setting.id));
+  const warning = $derived(
+    setting.type === 'text' ? (setting.warning?.(value) ?? null) : null
+  );
 
   /**
    * The choices to render for a select/radio/multi-select, minus any the
@@ -201,6 +204,9 @@
     </div>
     {#if description && !compact}
       <p class="mt-0.5 text-xs text-muted-foreground">{description}</p>
+    {/if}
+    {#if warning}
+      <p class="mt-1 text-xs text-destructive" role="status">{warning}</p>
     {/if}
 
     <!--

@@ -108,3 +108,15 @@ describe('SettingControl secret', () => {
     expect(setSettingValue).toHaveBeenCalledWith(apiKey.id, 'sk-2');
   });
 });
+
+it('shows what is wrong with a value as typed', () => {
+  const { getByRole } = render(SettingControl, {
+    setting: {
+      id: 'plugins.example.endpoint',
+      scope: 'D',
+      type: 'text',
+      warning: (value: unknown) => `bad ${String(value)}`
+    } as Setting
+  });
+  expect(getByRole('status').textContent).toBe('bad self-hosted');
+});

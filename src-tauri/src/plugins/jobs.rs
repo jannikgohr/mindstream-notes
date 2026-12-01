@@ -31,6 +31,8 @@ pub fn spawn(app: AppHandle) {
         let mut recovered = false;
         loop {
             tokio::time::sleep(TICK).await;
+            // TODO: also pause while the Android app is in the background. Only
+            // the vault's own pause stops jobs there today.
             let Ok(_job) = app.state::<crate::vault_jobs::Jobs>().enter() else {
                 continue;
             };
