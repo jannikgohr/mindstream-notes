@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use mindstream_storage_core::migrations::{lineage, Lineage};
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{config::DbConfig, Connection, OpenFlags};
 
 use crate::error::{AppError, AppResult};
 
@@ -26,21 +26,35 @@ pub struct Db(
 
 /// Move a database from before the baseline out of the way, so that a fresh
 /// one is started in its place. It keeps its content, for the app version
-/// that wrote it to export. A database of a newer app stays where it is:
-/// opening it fails, and updating the app brings it back.
+/// that wrote it to export. A database of a newer app is refused here and
+/// stays as it is, WAL included: updating the app brings it back.
 fn set_aside_obsolete(path: &Path) -> AppResult<()> {
     if !path.try_exists()? {
         return Ok(());
     }
     {
-        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-        if lineage(&conn)? != Lineage::Obsolete {
-            return Ok(());
+        let mut probe = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        // Closing the last connection folds the WAL into the file, which
+        // would write to a database this app then refuses.
+        probe.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
+        match lineage(&probe)? {
+            Lineage::Obsolete => {}
+            Lineage::Newer(_) => {
+                migrations::run(&mut probe)?;
+                return Ok(());
+            }
+            Lineage::Empty | Lineage::Current => return Ok(()),
         }
-        // Fold the WAL in, so that the file is whole on its own. A WAL that
-        // stays is moved with it below.
-        conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
-        conn.close().map_err(|(_, err)| AppError::Db(err))?;
+        // Fold the WAL in, so that the file is whole on its own. Frames
+        // that stayed would be lost with the WAL if the move stopped halfway.
+        let busy: i64 = probe.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
+        if busy != 0 {
+            return Err(AppError::InvalidArg(format!(
+                "cannot set {} aside while another process has it open",
+                path.display()
+            )));
+        }
+        probe.close().map_err(|(_, err)| AppError::Db(err))?;
     }
     let aside = path.with_file_name(format!(
         "mindstream-obsolete-{}-{}.db",
@@ -76,11 +90,9 @@ impl Db {
         }
         set_aside_obsolete(path)?;
         let mut conn = Connection::open(path)?;
-        // First, so that a database of a newer app is refused before the
-        // journal mode writes to it.
-        let created = migrations::run(&mut conn)?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
+        let created = migrations::run(&mut conn)?;
         // The first sync of a run asks the server about everything, see
         // `sync::changes`.
         crate::sync::forget_account_cursor(&conn)?;
@@ -221,8 +233,16 @@ mod tests {
              PRAGMA user_version = 41;",
         )
         .unwrap();
-        // Dropped without a checkpoint, as after a crash.
-        std::mem::forget(old);
+        // Closed without a checkpoint, as after a crash.
+        old.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
+            .unwrap();
+        drop(old);
+        assert!(
+            std::fs::metadata(dir.join("mindstream.db-wal"))
+                .unwrap()
+                .len()
+                > 0
+        );
 
         let db = Db::open(&path).expect("open starts a fresh database");
         assert!(db.was_created());
@@ -260,12 +280,16 @@ mod tests {
     fn a_database_from_a_newer_app_is_refused_and_left_in_place() {
         let (dir, path) = temp_db();
         drop(Db::open(&path).unwrap());
+        // The newer app's last write is still in its WAL.
         let newer = Connection::open(&path).unwrap();
         newer
-            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA user_version = 9999;")
+            .set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
             .unwrap();
+        newer.pragma_update(None, "user_version", 9999).unwrap();
         drop(newer);
-        let before = std::fs::read(&path).unwrap();
+        let wal = dir.join("mindstream.db-wal");
+        let before = (std::fs::read(&path).unwrap(), std::fs::read(&wal).unwrap());
+        assert!(!before.1.is_empty());
 
         let Err(err) = Db::open(&path) else {
             panic!("a newer database must not open");
@@ -281,8 +305,9 @@ mod tests {
             "{err}"
         );
         assert!(err.to_string().contains("Update the app"), "{err}");
-        assert_eq!(files(&dir), ["mindstream.db"]);
-        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert!(set_aside(&dir).is_empty());
+        let after = (std::fs::read(&path).unwrap(), std::fs::read(&wal).unwrap());
+        assert!(after == before, "the refused database changed");
         std::fs::remove_dir_all(&dir).ok();
     }
 

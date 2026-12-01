@@ -6,8 +6,8 @@ pub fn install(conn: &Connection) -> rusqlite::Result<()> {
         "CREATE TABLE IF NOT EXISTS browser_write_receipts (
             note_id TEXT PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE,
             token TEXT NOT NULL
-         );
-         CREATE TEMP TABLE IF NOT EXISTS browser_write_context (note_id TEXT, token TEXT);
+         ) STRICT;
+         CREATE TEMP TABLE IF NOT EXISTS browser_write_context (note_id TEXT, token TEXT) STRICT;
          INSERT INTO browser_write_context SELECT NULL, NULL
             WHERE NOT EXISTS (SELECT 1 FROM browser_write_context);
          CREATE TEMP TRIGGER IF NOT EXISTS browser_note_receipt

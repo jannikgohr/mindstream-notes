@@ -36,22 +36,24 @@ try:
  h.wait(lambda:execute('return !!document.querySelector(".ProseMirror")'))
  assert marker_main in execute(insert,marker_main)
  geometry=next(window for window in f.windows('source') if window['label']=='main')
- popout={**geometry,'label':'note_seed_sprint','note_id':'seed_sprint','x':180,'y':130,'visible':True}
+ dbfile=f.root/'profiles/source/mindstream.db'
+ with sqlite3.connect(dbfile) as db:seeded=dict(db.execute("select title,id from notes where title in ('Welcome','Sprint planning')"))
+ welcome=seeded['Welcome'];sprint=seeded['Sprint planning']
+ popout={**geometry,'label':'note_'+sprint,'note_id':sprint,'x':180,'y':130,'visible':True}
  restore=h.uid();assert 'Ok' in f.private('source','restoreWindows',restore,vault={'id':'source','directory':f.identity('source')['directory'],'windows':[geometry,popout]})
  h.wait(lambda:f.private('source','restoreStatus',operation_id=restore)['Ok']['state']=='ready')
  handles=h.wait(lambda: v if len(v:=request(base+'/window/handles'))>1 else None)
  for handle in handles:
   request(base+'/window',{'handle':handle})
-  if execute('return location.search').find('seed_sprint')>=0:break
+  if execute('return location.search').find(sprint)>=0:break
  else:raise AssertionError('restored note popout was not found')
  h.wait(lambda:execute('return !!document.querySelector(".ProseMirror")'))
  assert marker_popout in execute(insert,marker_popout)
  (f.output/'popout-before-handoff.png').write_bytes(base64.b64decode(request(base+'/screenshot')))
  time.sleep(0.3)
- dbfile=f.root/'profiles/source/mindstream.db'
  def bodies():
-  with sqlite3.connect(dbfile) as db:return dict(db.execute("select id,body from notes where id in ('seed_welcome','seed_sprint')"))
- before=bodies();assert marker_main not in before['seed_welcome'];assert marker_popout not in before['seed_sprint']
+  with sqlite3.connect(dbfile) as db:return dict(db.execute("select id,body from notes where id in (?,?)",(welcome,sprint)))
+ before=bodies();assert marker_main not in before[welcome];assert marker_popout not in before[sprint]
  if args.check_progress:
   assert 'Ok' in f.private('source','testHoldJob',seconds=15)
   execute("void window.__TAURI_INTERNALS__.invoke('open_profile_window',{id:'target',inThisWindow:true}).catch(error=>{window.__handoffError=String(error)});return true;")
@@ -67,7 +69,7 @@ try:
   assert not h.owned(f.root/'profiles/source/.vault.lock')
  else:
   f.handoff()
- after=bodies();assert marker_main in after['seed_welcome'];assert marker_popout in after['seed_sprint']
+ after=bodies();assert marker_main in after[welcome];assert marker_popout in after[sprint]
  assert f.journal()['phase']=='completed'
  (f.output/'saved-editors.json').write_text(json.dumps({'main':marker_main,'popout':marker_popout,'sourceClosed':not h.owned(f.root/'profiles/source/.vault.lock')}))
  print('Handoff saved unsaved main and popout edits with automatic saving disabled',flush=True)

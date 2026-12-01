@@ -467,7 +467,28 @@ text. Delete the copy you don't want. Nothing ties a copy to the text it came
 from, so an app update never changes one, and it can be shared and moved like
 any note.
 
+### A push can miss an edit made in the same millisecond — _known limitation_
+
+After a push, `acknowledge_push` (`src-tauri/src/sync/push.rs`) clears a row's
+`dirty` flag only if its `modified` time still equals the one it uploaded.
+Times are whole milliseconds, so an edit that lands in the same millisecond as
+the uploaded one, after the push read the row, looks unchanged and stays
+unsent until the row changes again. Nothing is lost on the device. The planned
+`rev` / `pushed_rev` pair replaces the comparison.
+
 ## Persistence & backend
+
+### A vault from another version of the app — _known limitation_
+
+A vault written before the schema baseline is moved aside as
+`mindstream-obsolete-<time>-<uuid>.db` and the app starts an empty one. The app
+only logs this. It shows no notice, and the old notes come back only through
+the version that wrote them, by export and import.
+
+A vault written by a newer version is refused with a message to update the
+app. On the desktop the vault's window process exits with that message in its
+log, and the vault picker reports only that the vault did not open, as for any
+database that fails to open.
 
 ### Single SQLite connection behind one mutex — _known limitation_
 
