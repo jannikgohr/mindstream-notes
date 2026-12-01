@@ -620,8 +620,17 @@ fn push_placement_batch(
     if items.is_empty() {
         return Ok(());
     }
-    transact_or_resolve(im, &mut items, conflicts)
-        .map_err(|e| AppError::from_server("transaction placements", e))?;
+    // A record that changed on the server since it was fetched has to be
+    // met before it is written over. The next sync pulls it and does.
+    match im.transaction(items.iter(), None) {
+        Ok(()) => {}
+        Err(EtebaseError::Conflict(msg)) => {
+            log::warn!("[sync] placement records changed on the server, waiting a sync: {msg}");
+            *conflicts += 1;
+            return Ok(());
+        }
+        Err(e) => return Err(AppError::from_server("transaction placements", e)),
+    }
     // A carry made while this one was going up counted from what the
     // server held before it. It comes after this one, so its `gen` moves up.
     db.with_conn(|c| {

@@ -1401,7 +1401,25 @@ fn row_deleted_for_good_stays_deleted_when_a_folder_carried_it_off() {
         };
         take_placement(c, &carry, "uid_carry_twice", "etag")?;
 
-        for id in ["gone", "edited", "empty", "known", "twice"] {
+        // Deleted in the shared folder before, and kept by a change here:
+        // its space let it go, which is not a move this device made.
+        note(c, "let_go", Some("share_a"), None, 1);
+        c.execute("UPDATE notes SET released = 1 WHERE id = 'let_go'", [])?;
+        let before = Placement {
+            id: "let_go".into(),
+            scope: Some("share_a".into()),
+            moved_at: 60,
+            carried_at: 0,
+            depth: 0,
+            gen: 0,
+            nonce: "n".into(),
+            deleted: true,
+            taken_from: Vec::new(),
+            lost: Vec::new(),
+        };
+        take_placement(c, &before, "uid_record_let_go", "etag")?;
+
+        for id in ["gone", "edited", "empty", "known", "twice", "let_go"] {
             let deleted = Placement {
                 id: id.into(),
                 scope: None,
@@ -1432,7 +1450,7 @@ fn row_deleted_for_good_stays_deleted_when_a_folder_carried_it_off() {
             .query_map([], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         // Changed after the delete, by its date: the edit wins.
-        assert_eq!(left, ["edited", "folder", "known"]);
+        assert_eq!(left, ["edited", "folder", "known", "let_go"]);
         let retired: i64 = c.query_row(
             "SELECT COUNT(*) FROM tombstones
               WHERE etebase_uid = 'uid_gone_a' AND share_scope_id = 'share_a'",
@@ -1459,7 +1477,7 @@ fn row_deleted_for_good_stays_deleted_when_a_folder_carried_it_off() {
         );
         drop_rows_deleted_elsewhere(c)?;
         let still: i64 = c.query_row("SELECT COUNT(*) FROM notes", [], |r| r.get(0))?;
-        assert_eq!(still, 2);
+        assert_eq!(still, 3);
         Ok(())
     })
     .unwrap();
@@ -1481,6 +1499,21 @@ fn trash_and_delete_for_good_are_written_down() {
         // No other device has this one, so there is nothing to tell them.
         mindstream_storage_core::notes::purge(c, "local")?;
         assert_eq!(record(c, "local")?, None);
+        // The trash is the vault's: out of a shared folder is a move there.
+        shared_folder(c, "share_a", true);
+        note(c, "shared", Some("share_a"), Some("uid_sh"), 0);
+        c.execute(
+            "UPDATE notes SET parent_collection_id = 'share_a' WHERE id = 'shared'",
+            [],
+        )?;
+        mindstream_storage_core::notes::trash(c, "shared")?;
+        let scope: Option<String> = c.query_row(
+            "SELECT share_scope_id FROM notes WHERE id = 'shared'",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(scope, None);
+        assert_eq!(record(c, "shared")?, Some((None, false)));
         Ok(())
     })
     .unwrap();

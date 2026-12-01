@@ -393,13 +393,8 @@ pub fn rewrite_note_asset_id(
     let rewritten_state =
         state.map(|bytes| crate::yrs_doc::replace_asset_id(&bytes, old_id, new_id));
     conn.execute(
-        "UPDATE notes SET body = ?1, yrs_state = ?2, modified = ?3, dirty = 1 WHERE id = ?4",
-        params![
-            rewritten_body,
-            rewritten_state,
-            Utc::now().to_rfc3339(),
-            note_id
-        ],
+        "UPDATE notes SET body = ?1, yrs_state = ?2, dirty = 1 WHERE id = ?3",
+        params![rewritten_body, rewritten_state, note_id],
     )?;
     crate::history::rewrite_asset_id_in_snapshots(conn, note_id, old_id, new_id)
 }

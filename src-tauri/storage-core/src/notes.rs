@@ -681,18 +681,13 @@ pub fn update(conn: &mut Connection, input: UpdateNote) -> AppResult<Note> {
     load(conn, &input.id)
 }
 
+/// Move a note to the trash, as a batch move there does: out of a shared
+/// folder it goes to the vault, whose trash it is, and the move is written
+/// down.
 pub fn trash(conn: &Connection, id: &str) -> AppResult<()> {
     crate::sharing::ensure_note_writable(conn, id)?;
     let now = Utc::now().to_rfc3339();
-    let was_in = crate::placements::folder_of(conn, "notes", id)?;
-    let n = conn.execute(
-        "UPDATE notes SET parent_collection_id = 'trash', trashed_at = ?1, modified = ?1, dirty = 1 WHERE id = ?2",
-        params![now, id],
-    )?;
-    if n == 0 {
-        return Err(AppError::NotFound(format!("note {id}")));
-    }
-    crate::placements::moved_within(conn, "notes", id, was_in.as_deref())
+    crate::tree_batch::move_note(conn, id, Some(crate::collections::TRASH_ID), &now)
 }
 
 /// Take a note out of the trash, back into the folder it was in when it

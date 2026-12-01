@@ -59,15 +59,18 @@ pub(in crate::sync) fn take_placement(
 ) -> AppResult<()> {
     let row: Option<(Option<String>, bool, bool)> = conn
         .query_row(
-            "SELECT share_scope_id, etebase_uid IS NULL, dirty FROM notes WHERE id = ?1
+            "SELECT share_scope_id, etebase_uid IS NULL AND released = 0, dirty
+               FROM notes WHERE id = ?1
              UNION ALL
-             SELECT share_scope_id, etebase_uid IS NULL, dirty FROM collections WHERE id = ?1",
+             SELECT share_scope_id, etebase_uid IS NULL AND released = 0, dirty
+               FROM collections WHERE id = ?1",
             params![incoming.id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?;
-    // Where the row is, whether it was put there and has not gone up, and
-    // whether it holds changes that have not.
+    // Where the row is, whether it was put there and has not gone up (not
+    // one its space let go, which had an item), and whether it holds
+    // changes that have not.
     let unsent = row.as_ref().is_some_and(|(_, unsent, _)| *unsent);
     let changed = row.as_ref().is_some_and(|(.., changed)| *changed);
     let home = row.map(|(home, ..)| home);
@@ -176,7 +179,11 @@ pub(in crate::sync) fn take_placement(
     };
     if !stays.deleted {
         strays.clear();
-    } else if unknown && loses.scope != stays.scope && !strays.contains(&loses.scope) {
+    } else if unknown
+        && !loses.deleted
+        && loses.scope != stays.scope
+        && !strays.contains(&loses.scope)
+    {
         strays.push(loses.scope.clone());
     }
     let strays = mindstream_storage_core::placements::taken_from_column(&strays);
