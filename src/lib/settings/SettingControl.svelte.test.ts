@@ -1,4 +1,5 @@
-import { cleanup, render } from '@testing-library/svelte';
+import { cleanup, fireEvent, render } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('./store.svelte', () => ({
@@ -30,6 +31,7 @@ vi.mock('./i18n.svelte', () => ({
 }));
 
 import SettingControl from './SettingControl.svelte';
+import { setSettingValue } from './store.svelte';
 import type { Setting } from './types';
 
 const serverType = {
@@ -40,7 +42,10 @@ const serverType = {
   options: ['managed', 'self-hosted', 'local-only']
 } as Setting;
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
 
 describe('SettingControl', () => {
   it('offers to reset a changed setting', () => {
@@ -57,5 +62,49 @@ describe('SettingControl', () => {
     });
     expect(queryByRole('button', { name: 'reset' })).toBeNull();
     expect(queryByLabelText('modified')).toBeNull();
+  });
+});
+
+describe('SettingControl secret', () => {
+  const apiKey = {
+    id: 'plugins.example.api-key',
+    scope: 'D',
+    type: 'secret'
+  } as Setting;
+
+  it('shows what is typed without saving it, and saves when focus leaves', async () => {
+    const { getByLabelText, getByRole } = render(SettingControl, {
+      setting: apiKey
+    });
+    const field = getByLabelText('plugins.example.api-key') as HTMLInputElement;
+    const eye = getByRole('button', { name: 'settings.secret.show' });
+
+    await fireEvent.click(eye);
+    expect(field.type).toBe('text');
+
+    field.focus();
+    await fireEvent.input(field, { target: { value: 'sk-1' } });
+    expect(await fireEvent.mouseDown(eye)).toBe(false);
+    eye.focus();
+    await fireEvent.click(eye);
+    expect(field.type).toBe('password');
+    expect(field.value).toBe('sk-1');
+    expect(setSettingValue).not.toHaveBeenCalled();
+
+    await fireEvent.click(eye);
+    expect(field.type).toBe('text');
+    eye.blur();
+    await tick();
+    expect(setSettingValue).toHaveBeenCalledWith(apiKey.id, 'sk-1');
+    expect(field.value).toBe('');
+    expect(field.type).toBe('password');
+  });
+
+  it('saves on Enter', async () => {
+    const { getByLabelText } = render(SettingControl, { setting: apiKey });
+    const field = getByLabelText('plugins.example.api-key') as HTMLInputElement;
+    await fireEvent.input(field, { target: { value: 'sk-2' } });
+    await fireEvent.keyDown(field, { key: 'Enter' });
+    expect(setSettingValue).toHaveBeenCalledWith(apiKey.id, 'sk-2');
   });
 });
