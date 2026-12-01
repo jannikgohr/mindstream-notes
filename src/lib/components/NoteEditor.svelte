@@ -1891,13 +1891,13 @@
             readonly={isReadOnly}
             tabSize={sourceTabSize}
             onInput={handleSourceInput}
-            onCheckpoint={(getBody) => {
+            onCheckpoint={() => {
               if (!isReadOnly) {
                 try {
-                  checkpointBrowserNote(() => ({
-                    id: noteId,
-                    body: getBody()
-                  }));
+                  // The source editor writes through the live doc, so the
+                  // checkpoint takes the doc's state: a Markdown note is
+                  // never saved by its body alone.
+                  checkpointBrowserNote(currentNoteSaveInput);
                 } catch (error) {
                   savingState = 'error';
                   console.error(
