@@ -1,6 +1,6 @@
 //! Which space may write a row, and how both ends of a move take it over.
 
-use super::fixtures::remote_note;
+use super::fixtures::{remote_folder, remote_note};
 use super::*;
 use mindstream_storage_core::moves::MoveKey;
 
@@ -839,6 +839,89 @@ fn a_folder_copy_whose_contents_are_deleted_later_in_the_pull_goes_too() {
         (0, 1),
         "the copy goes and its item with it"
     );
+}
+
+/// A copy that holds rows waits for `drop_emptied_folders` with its item
+/// queued for deletion (`resolve_pending`).
+fn deferred_folder_copy() -> Db {
+    let db = device();
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO collections (id, name, created, modified, pushed_rev, moved_at)
+             VALUES ('q', 'Q', 1, 1, 1, 10)",
+            [],
+        )?;
+        mindstream_storage_core::sync_items::live_for_tests(c, "collections", "q", "uid_q", "etag");
+        mindstream_storage_core::moves::deleted(c, "collections", "q")?;
+        c.execute("DELETE FROM collections WHERE id = 'q'", [])?;
+        c.execute(
+            "INSERT INTO collections (id, name, created, modified, space_id, pushed_rev)
+             VALUES ('q', 'Q', 1, 1, 'F', 1)",
+            [],
+        )?;
+        mindstream_storage_core::sync_items::live_for_tests(c, "collections", "q", "f_q", "etag_f");
+        c.execute(
+            "INSERT INTO notes (id, parent_collection_id, title, created, modified, space_id,
+                                pushed_rev)
+             VALUES ('inside', 'q', 'inside', 1, 1, 'F', 1)",
+            [],
+        )?;
+        mindstream_storage_core::sync_items::live_for_tests(c, "notes", "inside", "f_i", "etag");
+        Ok(())
+    })
+    .unwrap();
+    let carried = Fate {
+        row: Some("q".into()),
+        ..moved_to("F", "f_q", carry(10, 1, 20))
+    };
+    db.with_conn(|c| apply_remote_delete(c, "collections", "uid_q", None, &carried))
+        .unwrap();
+    db
+}
+
+#[test]
+fn a_deferred_folder_copy_still_meets_its_own_delete() {
+    let db = deferred_folder_copy();
+    let gone = Fate {
+        moved_to: None,
+        order: Some(key(3000)),
+        row: Some("q".into()),
+    };
+    db.with_conn(|c| apply_remote_delete(c, "collections", "f_q", Some("F"), &gone))
+        .unwrap();
+    let left: i64 = db
+        .with_conn(|c| {
+            Ok(
+                c.query_row("SELECT count(*) FROM collections WHERE id = 'q'", [], |r| {
+                    r.get(0)
+                })?,
+            )
+        })
+        .unwrap();
+    assert_eq!(left, 0, "a clean folder deleted for good goes");
+}
+
+#[test]
+fn a_deferred_folder_copy_that_took_another_item_keeps_it() {
+    let db = deferred_folder_copy();
+    let mut payload = remote_folder("q", None, "Q");
+    payload.order = carry(10, 1, 20);
+    apply_folder_payload(&db, payload, "f_q2", "etag_2", Some("F"), true).unwrap();
+    db.with_conn_mut(drop_emptied_folders).unwrap();
+    let (item, queued): (Option<String>, i64) = db
+        .with_conn(|c| {
+            Ok((
+                sync_items::live_uid(c, "folder", "q")?,
+                c.query_row(
+                    "SELECT count(*) FROM sync_items WHERE state = 'retiring' AND uid = 'f_q'",
+                    [],
+                    |r| r.get(0),
+                )?,
+            ))
+        })
+        .unwrap();
+    assert_eq!(item.as_deref(), Some("f_q2"));
+    assert_eq!(queued, 1, "the old item still goes");
 }
 
 #[test]

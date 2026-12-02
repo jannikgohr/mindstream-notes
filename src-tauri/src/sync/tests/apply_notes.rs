@@ -854,3 +854,40 @@ fn a_pulled_item_leaves_its_row_with_nothing_to_push() {
     .unwrap();
     assert!(unsent(&db, "notes", "n"));
 }
+
+/// A signature deleted here stays deleted when a full pull brings its item
+/// again before the delete went up.
+#[test]
+fn a_pulled_signature_does_not_take_back_a_queued_delete() {
+    let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        sync_items::retiring_for_tests(
+            c,
+            spaces::VAULT,
+            "signature",
+            "uid_s",
+            Some("e1"),
+            Some("sig"),
+        );
+        Ok(())
+    })
+    .unwrap();
+    let payload = SignaturePayload {
+        id: "sig".into(),
+        data: "{}".into(),
+        created: 1,
+        modified: 1,
+    };
+    db.with_conn_mut(|c| {
+        apply_signature_payload(c, &payload, "uid_s", "e2")?;
+        let (rows, queued): (i64, String) = c.query_row(
+            "SELECT (SELECT count(*) FROM signatures),
+                    (SELECT state FROM sync_items WHERE uid = 'uid_s')",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        assert_eq!((rows, queued.as_str()), (0, "retiring"));
+        Ok(())
+    })
+    .unwrap();
+}

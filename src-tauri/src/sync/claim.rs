@@ -388,13 +388,27 @@ fn deleted_item(
     scope: Option<&str>,
     fate: &Fate,
 ) -> AppResult<bool> {
+    // A folder copy whose item waits for `drop_emptied_folders` is still
+    // that item's row.
+    let deferred: Option<String> = conn
+        .query_row(
+            &format!(
+                "SELECT t.row_id FROM sync_items t JOIN {table} r ON r.id = t.row_id
+                  WHERE t.space_id = ?1 AND t.uid = ?2 AND t.kind = ?3 AND t.state = 'retiring'
+                    AND t.deleted_at IS NOT NULL AND r.space_id = t.space_id AND NOT {}",
+                has_live_sql(kind_of(table), "r.id")
+            ),
+            params![spaces::id(scope), uid, kind_of(table)],
+            |r| r.get(0),
+        )
+        .optional()?;
     let mut matched = resolve_pending(conn, table, uid, scope, fate)?;
     let here = Link {
         space: wire_space(conn, scope)?,
         uid: uid.to_string(),
     };
 
-    let home = sync_items::row_of(conn, kind_of(table), spaces::id(scope), uid)?;
+    let home = sync_items::row_of(conn, kind_of(table), spaces::id(scope), uid)?.or(deferred);
     if let Some(id) = home {
         matched = true;
         let unsent = holds_unsent(conn, table, &id)?;
@@ -636,7 +650,8 @@ fn go_on_from(conn: &Connection, table: &str, id: &str, to: &Link) -> AppResult<
          ON CONFLICT (space_id, uid) DO UPDATE SET
             state = 'retiring', deleted_at = NULL,
             etag = CASE WHEN row_id IS excluded.row_id THEN etag END,
-            row_id = excluded.row_id",
+            row_id = excluded.row_id
+          WHERE state = 'retiring' OR (kind = excluded.kind AND row_id IS excluded.row_id)",
         params![queue_space(conn, &to.space)?, to.uid, kind_of(table), id],
     )?;
     conn.execute(
@@ -1046,9 +1061,12 @@ pub(super) fn drop_emptied_folders(conn: &mut Connection) -> AppResult<()> {
     // The same for a copy such a carry made that a pull brought here, whose
     // item is queued for deletion: it goes with its item if it is empty now,
     // and keeps the item otherwise.
-    let copies = "SELECT t.row_id FROM sync_items t JOIN collections c ON c.id = t.row_id
-                   WHERE t.kind = 'folder' AND t.state = 'retiring'
-                     AND t.deleted_at IS NOT NULL AND c.space_id = t.space_id";
+    let copies = format!(
+        "SELECT t.row_id FROM sync_items t JOIN collections c ON c.id = t.row_id
+          WHERE t.kind = 'folder' AND t.state = 'retiring'
+            AND t.deleted_at IS NOT NULL AND c.space_id = t.space_id AND NOT {}",
+        has_live_sql("folder", "c.id")
+    );
     loop {
         let empty: Vec<String> = {
             let mut stmt = tx.prepare(&format!(

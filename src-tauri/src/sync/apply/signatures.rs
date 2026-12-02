@@ -26,37 +26,52 @@ pub(in crate::sync) fn apply_signature(db: &Db, item: &Item) -> AppResult<bool> 
         .map_err(|e| AppError::InvalidArg(format!("signature content: {e}")))?;
     let payload: SignaturePayload = rmp_serde::from_slice(&raw)
         .map_err(|e| AppError::InvalidArg(format!("signature msgpack: {e}")))?;
-    let etag = item.etag().to_string();
-    let uid = item.uid().to_string();
+    db.with_conn_mut(|c| apply_signature_payload(c, &payload, item.uid(), item.etag()))
+}
+
+/// Write a pulled signature. One whose item this device queued for deletion
+/// stays deleted: the delete goes up with the next push.
+pub(in crate::sync) fn apply_signature_payload(
+    c: &mut Connection,
+    payload: &SignaturePayload,
+    uid: &str,
+    etag: &str,
+) -> AppResult<bool> {
     let now = mindstream_storage_core::time::now_ms();
     let created = wire_time(payload.created).unwrap_or(now);
     let modified = wire_time(payload.modified).unwrap_or(now);
-
-    db.with_conn_mut(|c| {
-        let tx = c.transaction()?;
-        let exists = tx
-            .query_row(
-                "SELECT 1 FROM signatures WHERE id = ?1",
-                params![payload.id],
-                |_| Ok(true),
-            )
-            .optional()?
-            .is_some();
-        if exists {
-            // Geometry blob, not a CRDT — last-write-wins on the remote copy.
-            tx.execute(
-                &format!("UPDATE signatures SET data = ?1, modified = ?2, {SYNCED} WHERE id = ?3"),
-                params![payload.data, modified, payload.id],
-            )?;
-        } else {
-            tx.execute(
-                "INSERT INTO signatures(id, data, created, modified, rev, pushed_rev)
-                 VALUES (?1, ?2, ?3, ?4, 1, 1)",
-                params![payload.id, payload.data, created, modified],
-            )?;
-        }
-        sync_items::set_live(&tx, "signature", &payload.id, spaces::VAULT, &uid, &etag)?;
-        tx.commit()?;
-        Ok(true)
-    })
+    let tx = c.transaction()?;
+    let retiring: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sync_items
+          WHERE space_id = 'vault' AND uid = ?1 AND state = 'retiring')",
+        params![uid],
+        |r| r.get(0),
+    )?;
+    if retiring {
+        return Ok(false);
+    }
+    let exists = tx
+        .query_row(
+            "SELECT 1 FROM signatures WHERE id = ?1",
+            params![payload.id],
+            |_| Ok(true),
+        )
+        .optional()?
+        .is_some();
+    if exists {
+        // Geometry blob, not a CRDT — last-write-wins on the remote copy.
+        tx.execute(
+            &format!("UPDATE signatures SET data = ?1, modified = ?2, {SYNCED} WHERE id = ?3"),
+            params![payload.data, modified, payload.id],
+        )?;
+    } else {
+        tx.execute(
+            "INSERT INTO signatures(id, data, created, modified, rev, pushed_rev)
+             VALUES (?1, ?2, ?3, ?4, 1, 1)",
+            params![payload.id, payload.data, created, modified],
+        )?;
+    }
+    sync_items::set_live(&tx, "signature", &payload.id, spaces::VAULT, uid, etag)?;
+    tx.commit()?;
+    Ok(true)
 }
