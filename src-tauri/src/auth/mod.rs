@@ -367,82 +367,29 @@ fn clear_local_state(path: &Path, keyring_account: &CredentialIdentity) {
 /// Wipe the server-bound state a sign-out leaves stale, so the next login
 /// works whether it is to the same account or another.
 ///
-/// What gets cleared:
+/// What gets cleared: every space's pull cursor and the account's cursor,
+/// tied to whichever server we were just on (surviving a logout, they
+/// produced the original `bad_stoken` error on signing in to a different
+/// server), the moves a pull saw, and the room keys sealed for the session.
 ///
-///   * every space's pull cursor, the account's cursor and the vault's
-///     collection uid. Tied to whichever server we were just on.
-///     Surviving this across logout produced the original `bad_stoken`
-///     error when signing in to a different server.
-///   * `etebase_uid` / `etebase_etag` on vault rows and attachments —
-///     they point at the vault of the account that signed out. Pushing
-///     dirty rows with stale UIDs is the "fetch note <uid>: Server error"
-///     failure: push_notes tries to update an item that doesn't exist.
-///
-/// What stays: queued deletes, the shared folders' spaces and their rows'
-/// items, which account the database synced with, and for a vault row the
-/// item it was (`from_uid`).
-/// A move this device made and has not sent starts from such an item,
-/// and one another device made meanwhile is only known by it
-/// (`sync::claim`). On another server or account a queued delete names an
-/// item that is not there and goes unsent, and the shared folders are
-/// gone with their rows.
-///
-/// Every row also gets `dirty = 1` so the next sync pushes a fresh
-/// copy of everything to whatever server the user logs into.
-///
-/// Cost on a **same-server** re-login: a full re-pull followed by a
-/// full re-push, since every row is dirty. It does *not* duplicate the
-/// vault — `ensure_vault` lists before it creates, and the server keeps
-/// one vault per account, so the existing vault is re-adopted, and `sync::run` pulls before it pushes,
-/// so the pull re-attaches each `etebase_uid` by matching the payload's
-/// own id (see `apply_note_payload`, which keys on `notes.id`). The
-/// push then updates those items in place. Covered by
-/// `apply_note_relinks_a_row_whose_etebase_uid_was_cleared`.
+/// What stays: what this device knows of the server's items
+/// (`sync_items`), queued deletes included, the vault's collection, the
+/// shared folders' spaces, and which account the database synced with. A
+/// move this device made and has not sent starts from such an item, and
+/// one another device made meanwhile is only known by it (`sync::claim`).
+/// Signing back in to the same account carries on from there and sends
+/// only what changed. Another account signing in drops all of it, see
+/// `sync::changes::sign_in`.
 fn reset_sync_cursors(db: &Db) -> AppResult<()> {
     db.with_conn_mut(|c| {
         let tx = c.transaction()?;
-        // A vault row keeps the item it was, as the one its next item comes
-        // from. Another device may move it meanwhile, and the delete it sees
-        // on signing back in names that item (`sync::claim`).
-        if let Some(vault) = mindstream_storage_core::spaces::vault_collection(&tx)? {
-            for table in ["notes", "collections"] {
-                tx.execute(
-                    &format!(
-                        "UPDATE {table} SET from_space = ?1, from_uid = etebase_uid
-                          WHERE space_id = 'vault' AND etebase_uid IS NOT NULL
-                            AND claim = 'home'"
-                    ),
-                    rusqlite::params![vault],
-                )?;
-            }
-        }
-        tx.execute(
-            "UPDATE spaces SET stoken = NULL, holds = 0,
-                    collection_uid = CASE WHEN kind = 'vault' THEN NULL ELSE collection_uid END",
-            [],
-        )?;
+        tx.execute("UPDATE spaces SET stoken = NULL, holds = 0", [])?;
         tx.execute("UPDATE account SET stoken = NULL", [])?;
         tx.execute("DELETE FROM moves_seen", [])?;
         // The room keys kept here were sealed for the session that is
         // ending. Nothing can open them once its secret is gone, and the
         // next sign-in brings them again.
         crate::sync::room_keys::forget_all(&tx)?;
-        tx.execute(
-            "UPDATE notes SET dirty = 1,
-                    etebase_uid = CASE WHEN space_id = 'vault' THEN NULL ELSE etebase_uid END,
-                    etebase_etag = CASE WHEN space_id = 'vault' THEN NULL ELSE etebase_etag END",
-            [],
-        )?;
-        tx.execute(
-            "UPDATE collections SET dirty = 1,
-                    etebase_uid = CASE WHEN space_id = 'vault' THEN NULL ELSE etebase_uid END,
-                    etebase_etag = CASE WHEN space_id = 'vault' THEN NULL ELSE etebase_etag END",
-            [],
-        )?;
-        tx.execute(
-            "UPDATE assets SET etebase_uid = NULL, etebase_etag = NULL, dirty = 1",
-            [],
-        )?;
         tx.commit()?;
         Ok(())
     })
@@ -693,7 +640,6 @@ pub async fn check_etebase_server_url(server_url: String) -> CommandResult<Serve
 mod tests {
     use super::*;
     use crate::db::open_memory_for_tests;
-    use rusqlite::params;
 
     /// A small HTTP fixture, including the paths requested by the actual command.
     fn serve_url_check(
@@ -833,38 +779,31 @@ mod tests {
             )
             .unwrap();
             tx.execute(
-                "INSERT INTO tombstones (kind, etebase_uid, queued_at, space_id)
-                 VALUES ('note', 'old-dead-note', 1, 'vault')",
+                "INSERT INTO sync_items (space_id, uid, kind, state)
+                 VALUES ('vault', 'old-dead-note', 'note', 'retiring')",
                 [],
             )
             .unwrap();
-            tx.execute(
-                "INSERT INTO notes (id, title, body, created, modified,
-                                    etebase_uid, etebase_etag, dirty)
-                 VALUES ('n1', 'Note', '', 1, 1,
-                         'old-note-uid', 'old-note-etag', 0)",
-                [],
+            tx.execute_batch(
+                "INSERT INTO notes (id, title, body, created, modified, pushed_rev)
+                 VALUES ('n1', 'Note', '', 1, 1, 1);
+                 INSERT INTO collections (id, name, parent_collection_id, created, modified,
+                                          pushed_rev)
+                 VALUES ('c1', 'Folder', NULL, 1, 1, 1);
+                 INSERT INTO assets (id, owning_note_id, mime_type, bytes, size,
+                                     created, modified, content_hash, pushed_rev)
+                 VALUES ('a1', 'n1', 'image/png', X'89504E47', 4, 1, 1, 'hash_a1', 1);",
             )
             .unwrap();
-            tx.execute(
-                "INSERT INTO collections (id, name, parent_collection_id,
-                                         created, modified,
-                                         etebase_uid, etebase_etag, dirty)
-                 VALUES ('c1', 'Folder', NULL, 1, 1,
-                         'old-col-uid', 'old-col-etag', 0)",
-                [],
-            )
-            .unwrap();
-            tx.execute(
-                "INSERT INTO assets (id, owning_note_id, mime_type, bytes, size,
-                                    created, modified,
-                                    etebase_uid, etebase_etag, dirty, content_hash)
-                 VALUES ('a1', 'n1', 'image/png', X'89504E47', 4,
-                         1, 1,
-                         'old-asset-uid', 'old-asset-etag', 0, 'hash_' || 'a1')",
-                [],
-            )
-            .unwrap();
+            for (table, id) in [("notes", "n1"), ("collections", "c1"), ("assets", "a1")] {
+                mindstream_storage_core::sync_items::live_for_tests(
+                    &tx,
+                    table,
+                    id,
+                    &format!("old-{id}-uid"),
+                    &format!("old-{id}-etag"),
+                );
+            }
             tx.commit().unwrap();
             Ok(())
         })
@@ -957,18 +896,13 @@ mod tests {
     }
 
     #[test]
-    fn reset_sync_cursors_forgets_the_vaults_items_and_keeps_what_a_move_needs() {
+    fn reset_sync_cursors_keeps_what_the_device_knows_of_the_servers_items() {
         let db = open_memory_for_tests();
         seed_synced_state(&db);
         // A room key this device kept for the session that is ending.
         let seal = crate::sync::room_keys::Seal::from_session_secret(&[3; 32]).unwrap();
         db.with_conn(|c| {
             assert_eq!(crate::sync::room_keys::store(c, &seal, "n1", &[8; 32])?, 1);
-            Ok(())
-        })
-        .unwrap();
-
-        db.with_conn(|c| {
             mindstream_storage_core::spaces::share_for_tests(
                 c,
                 "scope",
@@ -980,24 +914,28 @@ mod tests {
                 "UPDATE spaces SET stoken = 'scope-stoken' WHERE id = 'scope'",
                 [],
             )?;
-            c.execute(
-                "INSERT INTO notes (id, title, body, created, modified, space_id,
-                                    etebase_uid, etebase_etag, dirty)
-                 VALUES ('shared', 'Shared', '', 1, 1, 'scope', 'shared-uid', 'shared-etag', 0)",
-                [],
-            )?;
             Ok(())
         })
         .unwrap();
+        let items = |db: &Db| -> Vec<(String, String, String)> {
+            db.with_conn(|c| {
+                let mut stmt =
+                    c.prepare("SELECT space_id, uid, state FROM sync_items ORDER BY uid")?;
+                let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+                Ok(rows.collect::<rusqlite::Result<_>>()?)
+            })
+            .unwrap()
+        };
+        let before = items(&db);
+        assert_eq!(before.len(), 4);
 
         reset_sync_cursors(&db).unwrap();
 
+        assert_eq!(items(&db), before, "a sign-out keeps every item");
         db.with_conn(|c| {
-            let room_keys: i64 = c
-                .query_row("SELECT COUNT(*) FROM room_keys", [], |r| r.get(0))
-                .unwrap();
+            let room_keys: i64 = c.query_row("SELECT COUNT(*) FROM room_keys", [], |r| r.get(0))?;
             assert_eq!(room_keys, 0, "kept room keys go at sign-out");
-            // Every cursor and the vault's collection go; the shared
+            // Every cursor goes; the vault's collection, the shared
             // folder's space and who the account was stay.
             let cursors: Vec<(String, Option<String>, Option<String>, i64)> = {
                 let mut stmt =
@@ -1010,7 +948,7 @@ mod tests {
                 cursors,
                 [
                     ("scope".into(), Some("scope".into()), None, 0),
-                    ("vault".into(), None, None, 0)
+                    ("vault".into(), Some("old-vault".into()), None, 0)
                 ]
             );
             let account: (String, Option<String>) =
@@ -1018,46 +956,14 @@ mod tests {
                     Ok((r.get(0)?, r.get(1)?))
                 })?;
             assert_eq!(account, ("ada".into(), None));
-            let from: (Option<String>, Option<String>) = c.query_row(
-                "SELECT from_space, from_uid FROM notes WHERE id = 'n1'",
+            let unsent: i64 = c.query_row(
+                "SELECT (SELECT COUNT(*) FROM notes WHERE rev > pushed_rev)
+                      + (SELECT COUNT(*) FROM collections WHERE rev > pushed_rev)
+                      + (SELECT COUNT(*) FROM assets WHERE rev > pushed_rev)",
                 [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| r.get(0),
             )?;
-            assert_eq!(
-                from,
-                (Some("old-vault".into()), Some("old-note-uid".into())),
-                "a vault row keeps the item it was"
-            );
-            let tombstone_count: i64 = c
-                .query_row("SELECT COUNT(*) FROM tombstones", [], |r| r.get(0))
-                .unwrap();
-            // A queued delete may start a move this device has not sent.
-            assert_eq!(tombstone_count, 1);
-            let shared: (Option<String>, i64) = c
-                .query_row(
-                    "SELECT etebase_uid, dirty FROM notes WHERE id = 'shared'",
-                    [],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .unwrap();
-            assert_eq!(shared, (Some("shared-uid".into()), 1));
-
-            // Per-row server identifiers cleared, rows marked dirty.
-            for (table, id) in [("notes", "n1"), ("collections", "c1"), ("assets", "a1")] {
-                let (uid, etag, dirty): (Option<String>, Option<String>, i64) = c
-                    .query_row(
-                        &format!(
-                            "SELECT etebase_uid, etebase_etag, dirty
-                             FROM {table} WHERE id = ?1"
-                        ),
-                        params![id],
-                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-                    )
-                    .unwrap();
-                assert_eq!(uid, None, "{table}.{id} etebase_uid should be NULL");
-                assert_eq!(etag, None, "{table}.{id} etebase_etag should be NULL");
-                assert_eq!(dirty, 1, "{table}.{id} should be marked dirty");
-            }
+            assert_eq!(unsent, 0, "nothing goes up again for a sign-out");
             Ok(())
         })
         .unwrap();

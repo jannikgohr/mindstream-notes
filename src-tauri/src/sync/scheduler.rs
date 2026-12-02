@@ -49,7 +49,7 @@ pub struct SyncScheduler {
     interval_secs: AtomicU64,
     /// Serialises sync attempts. Acquired both by the scheduler tick
     /// and by `sync_now` so the two can't run concurrently and
-    /// double-push the same dirty rows or compete for the etebase
+    /// double-push the same rows or compete for the etebase
     /// stoken.
     in_flight: Mutex<()>,
     /// Wakes the loop for a sync ahead of schedule. A request that arrives

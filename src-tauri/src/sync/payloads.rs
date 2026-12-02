@@ -1,8 +1,8 @@
 //! Wire formats for the Etebase items this sync loop reads and writes.
 //!
 //! Every payload carries our own local `id` so a pulled item correlates
-//! back to an existing SQLite row even before its `etebase_uid` has been
-//! persisted (e.g. the row was created on another device). Times are integer
+//! back to an existing SQLite row even before this device knows the item
+//! (e.g. the row was created on another device). Times are integer
 //! milliseconds, as in a row. What shape the payloads of a space have is the
 //! space's format to say, not the items'.
 
@@ -17,8 +17,8 @@ pub(super) fn wire_time(ms: i64) -> Option<i64> {
 
 /// What ends up in `Item::content` for a note. We keep our own `id`
 /// (the local SQLite UUID) inside the payload so we can correlate
-/// pulled items back to existing local rows even if the etebase_uid
-/// hasn't been persisted yet (e.g. created on another device).
+/// pulled items back to existing local rows even if this device does not
+/// know the item yet (e.g. created on another device).
 ///
 /// `note_kind` names the shape of `yrs_state`: the editor's y-prosemirror
 /// fragment for Markdown, a Y.Text `body` for plugin documents. Empty for a
@@ -69,9 +69,8 @@ pub(super) struct FolderPayload {
 ///
 /// `id` is the same client-generated UUID the SQLite row uses and that
 /// drawing records can refer to via `mindstream-asset://<id>` — stable across
-/// devices. `etebase_uid` doesn't appear here because Etebase already
-/// owns it (it's the Item.uid()); we only need it on the local row for
-/// dirty-tracking and tombstone routing.
+/// devices. The item uid doesn't appear here because Etebase already
+/// owns it (it's the Item.uid()); this device keeps it in `sync_items`.
 ///
 /// `owning_note_id` carries the FK back to the note so a fresh device
 /// can stitch pulled assets to their drawings. If the note hasn't been

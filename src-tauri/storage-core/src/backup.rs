@@ -287,7 +287,7 @@ pub fn validate_looks_like_mindstream_db(conn: &Connection) -> AppResult<()> {
     // has the tables we touch downstream. Real corruption would
     // surface during PRAGMA integrity_check, but that's O(file size)
     // and overkill for the "is this even our format?" question.
-    for table in ["notes", "collections", "spaces", "tombstones"] {
+    for table in ["notes", "collections", "spaces", "sync_items"] {
         let found: Option<i64> = conn
             .query_row(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
@@ -367,36 +367,8 @@ pub fn same_identity(backup: &AccountIdentity, current: &AccountIdentity) -> boo
 /// push to whatever account the user signs into next treats every row as new.
 pub fn sanitize_for_foreign_account(staged: &mut Connection) -> AppResult<()> {
     let tx = staged.transaction()?;
-    tx.execute(
-        "UPDATE notes SET etebase_uid = NULL, etebase_etag = NULL, dirty = 1, claim = 'home',
-                waited = 0, from_space = NULL, from_uid = NULL, awaits_space = NULL,
-                awaits_uid = NULL",
-        [],
-    )?;
-    tx.execute(
-        "UPDATE collections SET etebase_uid = NULL, etebase_etag = NULL, dirty = 1, claim = 'home',
-                waited = 0, from_space = NULL, from_uid = NULL, awaits_space = NULL,
-                awaits_uid = NULL",
-        [],
-    )?;
-    tx.execute(
-        "UPDATE assets SET etebase_uid = NULL, etebase_etag = NULL, dirty = 1, claim = 'home'",
-        [],
-    )?;
-    tx.execute(
-        "UPDATE signatures SET etebase_uid = NULL, etebase_etag = NULL, dirty = 1",
-        [],
-    )?;
-    // Drop the vault's collection, every cursor and the queued tombstones of
-    // the foreign account.
-    tx.execute(
-        "UPDATE spaces SET stoken = NULL, holds = 0,
-                collection_uid = CASE WHEN kind = 'vault' THEN NULL ELSE collection_uid END",
-        [],
-    )?;
+    crate::sync_items::forget_account(&tx)?;
     tx.execute("DELETE FROM account", [])?;
-    tx.execute("DELETE FROM tombstones", [])?;
-    tx.execute("DELETE FROM moves_seen", [])?;
     tx.commit()?;
     Ok(())
 }

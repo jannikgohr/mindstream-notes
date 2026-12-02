@@ -150,15 +150,28 @@ pub(super) fn save_account_cursor(db: &Db, stoken: Option<&str>) -> AppResult<()
 }
 
 /// Record the account this database syncs with. Another account than the
-/// one recorded starts without a cursor.
+/// one recorded starts over: what this device knew of the other one's items
+/// goes, and every row goes up to the new one (`sync_items::forget_account`).
+/// A sign-out alone keeps it all, for the same account to carry on with.
 pub(crate) fn sign_in(conn: &Connection, server_url: &str, username: &str) -> AppResult<()> {
-    conn.execute(
+    let tx = conn.unchecked_transaction()?;
+    let other: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM account WHERE server_url != ?1 OR username != ?2)",
+        params![server_url, username],
+        |r| r.get(0),
+    )?;
+    if other {
+        log::info!("[sync] another account signed in; this device starts over with it");
+        sync_items::forget_account(&tx)?;
+    }
+    tx.execute(
         "INSERT INTO account (id, server_url, username) VALUES (1, ?1, ?2)
          ON CONFLICT (id) DO UPDATE SET
             server_url = excluded.server_url, username = excluded.username, stoken = NULL
           WHERE server_url != excluded.server_url OR username != excluded.username",
         params![server_url, username],
     )?;
+    tx.commit()?;
     Ok(())
 }
 

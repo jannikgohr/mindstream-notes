@@ -29,8 +29,8 @@ const OLDEST_FORMAT: u32 = 1;
 
 /// One step per format from [`OLDEST_FORMAT`] on: `UPGRADES[i]` takes what
 /// this device holds of a space from `OLDEST_FORMAT + i` to the next, for
-/// instance by marking the rows the new format writes differently dirty, so
-/// that the push after the raise rewrites them. Until the raise, the pull
+/// instance by marking the rows the new format writes differently for a
+/// push (`rev = rev + 1`), so that the push after the raise rewrites them. Until the raise, the pull
 /// reads the space's items in their old shape.
 type Upgrade = fn(&Db, Option<&str>) -> AppResult<()>;
 const UPGRADES: [Upgrade; (SPACE_FORMAT - OLDEST_FORMAT) as usize] = [];

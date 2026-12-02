@@ -128,60 +128,33 @@ pub fn carry_folder_subtree(
 
     let target = crate::spaces::id(target_scope);
     let moving = params![root_folder_id, target];
-    let column = |sql: &str| -> AppResult<Vec<String>> {
-        let mut stmt = conn.prepare(&format!("{moving_sql} {sql}"))?;
+    let moving_notes: Vec<String> = {
+        let mut stmt = conn.prepare(&format!("{moving_sql} SELECT id FROM moving"))?;
         let rows = stmt.query_map(params![root_folder_id], |r| r.get(0))?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        rows.collect::<rusqlite::Result<_>>()?
     };
 
-    // A row that lost its item at a sign-out still knows which it was
-    // (`from_uid`), and the move starts there.
-    for (table, kind, set) in [
-        ("collections", "folder", "folders"),
-        ("notes", "note", "moving"),
-    ] {
+    // The items of what moves are deleted in the spaces they are in, and
+    // the rows go up as new items in the target.
+    for (kind, set) in [("folder", "folders"), ("note", "moving")] {
         conn.execute(
             &format!(
-                "{moving_sql} INSERT OR IGNORE INTO tombstones
-                     (kind, etebase_uid, queued_at, space_id, row_id)
-                 SELECT ?2, from_uid, ?3, space_id, id FROM {table}
-                  WHERE id IN (SELECT id FROM {set})
-                    AND etebase_uid IS NULL AND from_uid IS NOT NULL AND claim = 'home'
-                    AND NOT EXISTS(SELECT 1 FROM tombstones t WHERE t.row_id = {table}.id)"
+                "{moving_sql} UPDATE sync_items SET state = 'retiring'
+                  WHERE kind = ?2 AND state = 'live' AND row_id IN (SELECT id FROM {set})"
             ),
-            params![root_folder_id, kind, crate::time::now_ms()],
+            params![root_folder_id, kind],
         )?;
     }
-
-    // 1. Queue tombstones for already-pushed rows before we stamp/detach, so
-    //    each delete routes to the row's current (source) scope collection.
-    for uid in column(
-        "SELECT etebase_uid FROM collections
-          WHERE id IN (SELECT id FROM folders) AND etebase_uid IS NOT NULL",
-    )? {
-        crate::tombstones::queue_tombstone(conn, "folder", &uid)?;
-    }
-    for uid in column(
-        "SELECT etebase_uid FROM notes
-          WHERE id IN (SELECT id FROM moving) AND etebase_uid IS NOT NULL",
-    )? {
-        crate::tombstones::queue_tombstone(conn, "note", &uid)?;
-    }
-    let moving_notes = column("SELECT id FROM moving")?;
-
-    // 2. Stamp the target scope, detach from the source, and mark dirty.
     conn.execute(
         &format!(
-            "{moving_sql} UPDATE collections
-                SET space_id = ?2, etebase_uid = NULL, dirty = 1
+            "{moving_sql} UPDATE collections SET space_id = ?2, rev = rev + 1
               WHERE id IN (SELECT id FROM folders)"
         ),
         moving,
     )?;
     conn.execute(
         &format!(
-            "{moving_sql} UPDATE notes
-                SET space_id = ?2, etebase_uid = NULL, dirty = 1
+            "{moving_sql} UPDATE notes SET space_id = ?2, rev = rev + 1
               WHERE id IN (SELECT id FROM moving)"
         ),
         moving,
@@ -198,22 +171,14 @@ pub fn carry_folder_subtree(
 pub fn take_back_left_items(conn: &Connection, table: &str, kind: &str) -> AppResult<()> {
     conn.execute(
         &format!(
-            "UPDATE {table} SET etebase_uid = t.etebase_uid, etebase_etag = t.seen_etag
-               FROM tombstones t
-              WHERE t.kind = ?1 AND t.row_id = {table}.id AND t.deleted_at IS NULL
-                AND t.seen_etag IS NOT NULL
-                AND t.space_id = {table}.space_id
-                AND {table}.etebase_uid IS NULL"
-        ),
-        params![kind],
-    )?;
-    conn.execute(
-        &format!(
-            "DELETE FROM tombstones
-              WHERE kind = ?1 AND deleted_at IS NULL AND seen_etag IS NOT NULL
+            "UPDATE sync_items SET state = 'live'
+              WHERE kind = ?1 AND state = 'retiring' AND deleted_at IS NULL
+                AND etag IS NOT NULL
                 AND EXISTS(SELECT 1 FROM {table} r
-                            WHERE r.id = tombstones.row_id
-                              AND r.etebase_uid = tombstones.etebase_uid)"
+                            WHERE r.id = sync_items.row_id AND r.space_id = sync_items.space_id)
+                AND NOT EXISTS(SELECT 1 FROM sync_items l
+                                WHERE l.kind = ?1 AND l.row_id = sync_items.row_id
+                                  AND l.state = 'live')"
         ),
         params![kind],
     )?;
@@ -223,34 +188,16 @@ pub fn take_back_left_items(conn: &Connection, table: &str, kind: &str) -> AppRe
 /// Re-home a single note (and its assets) into `target_scope` (`None` = the
 /// vault). The note-level analogue of [`rehome_folder_subtree`], for a note that
 /// crosses a share boundary without its folder moving (e.g. dragged out of a
-/// shared folder into the vault). Same tombstone-in-current-scope-then-restamp
+/// shared folder into the vault). Same retire-in-current-scope-then-restamp
 /// ordering; same caller contract (only invoke on an actual scope change).
 pub fn rehome_note_subtree(
     conn: &Connection,
     note_id: &str,
     target_scope: Option<&str>,
 ) -> AppResult<()> {
-    if let Some(uid) = conn
-        .query_row(
-            "SELECT etebase_uid FROM notes WHERE id = ?1",
-            params![note_id],
-            |r| r.get::<_, Option<String>>(0),
-        )
-        .optional()?
-        .flatten()
-    {
-        crate::tombstones::queue_tombstone(conn, "note", &uid)?;
-    }
-    // A row that lost its item at a sign-out still knows which it was.
+    crate::sync_items::retire(conn, "note", note_id)?;
     conn.execute(
-        "INSERT OR IGNORE INTO tombstones (kind, etebase_uid, queued_at, space_id, row_id)
-         SELECT 'note', from_uid, ?2, space_id, id FROM notes
-          WHERE id = ?1 AND etebase_uid IS NULL AND from_uid IS NOT NULL AND claim = 'home'
-            AND NOT EXISTS(SELECT 1 FROM tombstones t WHERE t.row_id = notes.id)",
-        params![note_id, crate::time::now_ms()],
-    )?;
-    conn.execute(
-        "UPDATE notes SET space_id = ?2, etebase_uid = NULL, dirty = 1 WHERE id = ?1",
+        "UPDATE notes SET space_id = ?2, rev = rev + 1 WHERE id = ?1",
         params![note_id, crate::spaces::id(target_scope)],
     )?;
     rehome_assets_for_notes(conn, &[note_id.to_string()], target_scope)?;
@@ -266,7 +213,6 @@ pub struct RehomeAsset {
     bytes: Vec<u8>,
     size: i64,
     created: i64,
-    etebase_uid: Option<String>,
     space_id: String,
     content_hash: String,
 }
@@ -298,7 +244,7 @@ pub fn rehome_assets_for_notes(
     for asset_id in asset_ids {
         let asset = conn.query_row(
             "SELECT id, owning_note_id, mime_type, bytes, size, created,
-                    etebase_uid, space_id, content_hash
+                    space_id, content_hash
                FROM assets WHERE id = ?1",
             params![asset_id],
             |r| {
@@ -309,9 +255,8 @@ pub fn rehome_assets_for_notes(
                     bytes: r.get(3)?,
                     size: r.get(4)?,
                     created: r.get(5)?,
-                    etebase_uid: r.get(6)?,
-                    space_id: r.get(7)?,
-                    content_hash: r.get(8)?,
+                    space_id: r.get(6)?,
+                    content_hash: r.get(7)?,
                 })
             },
         )?;
@@ -345,12 +290,10 @@ pub fn rehome_assets_for_notes(
 
         if stationary.is_empty() {
             // Keep existing ids stable, including identical destination blobs.
-            if let Some(uid) = asset.etebase_uid.as_deref() {
-                crate::tombstones::queue_tombstone(conn, "asset", uid)?;
-            }
+            crate::sync_items::retire(conn, "asset", &asset.id)?;
             conn.execute(
                 "UPDATE assets SET owning_note_id = ?1, space_id = ?2,
-                        etebase_uid = NULL, modified = ?3, dirty = 1, claim = 'home' WHERE id = ?4",
+                        modified = ?3, rev = rev + 1, claim = 'home' WHERE id = ?4",
                 params![
                     moving_refs[0],
                     crate::spaces::id(target_scope),
@@ -367,8 +310,8 @@ pub fn rehome_assets_for_notes(
                 let id = format!("asset_{}", uuid::Uuid::new_v4());
                 conn.execute(
                     "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created,
-                                        modified, space_id, content_hash, dirty)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1)",
+                                        modified, space_id, content_hash)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                     params![
                         id,
                         moving_refs[0],
@@ -395,7 +338,7 @@ pub fn rehome_assets_for_notes(
         }
         if asset.owner.as_deref().is_none_or(|id| moving.contains(id)) {
             conn.execute(
-                "UPDATE assets SET owning_note_id = ?1, modified = ?2, dirty = 1 WHERE id = ?3",
+                "UPDATE assets SET owning_note_id = ?1, modified = ?2, rev = rev + 1 WHERE id = ?3",
                 params![stationary[0], now, asset.id],
             )?;
         }
@@ -454,7 +397,7 @@ pub fn rewrite_note_asset_id(
     let rewritten_state =
         state.map(|bytes| crate::yrs_doc::replace_asset_id(&bytes, old_id, new_id));
     conn.execute(
-        "UPDATE notes SET body = ?1, yrs_state = ?2, dirty = 1 WHERE id = ?3",
+        "UPDATE notes SET body = ?1, yrs_state = ?2, rev = rev + 1 WHERE id = ?3",
         params![rewritten_body, rewritten_state, note_id],
     )?;
     crate::history::rewrite_asset_id_in_snapshots(conn, note_id, old_id, new_id)

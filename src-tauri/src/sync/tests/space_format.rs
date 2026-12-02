@@ -13,9 +13,9 @@ fn server_url() -> String {
 fn new_note(db: &Db, id: &str, scope: Option<&str>, folder: Option<&str>) {
     db.with_conn(|conn| {
         conn.execute(
-            "INSERT INTO notes (id, title, body, position, created, modified, dirty,
-                                space_id, parent_collection_id)
-             VALUES (?1, ?1, 'body', 0, 1, 1, 1, ?2, ?3)",
+            "INSERT INTO notes (id, title, body, position, created, modified, pushed_rev, space_id,
+                 parent_collection_id)
+             VALUES (?1, ?1, 'body', 0, 1, 1, 0, ?2, ?3)",
             params![id, spaces::for_tests(conn, scope), folder],
         )?;
         Ok(())
@@ -26,7 +26,7 @@ fn new_note(db: &Db, id: &str, scope: Option<&str>, folder: Option<&str>) {
 fn dirty(db: &Db, id: &str) -> bool {
     db.with_conn(|conn| {
         Ok(conn.query_row(
-            "SELECT dirty FROM notes WHERE id = ?1",
+            "SELECT (rev > pushed_rev) FROM notes WHERE id = ?1",
             params![id],
             |row| row.get(0),
         )?)
@@ -75,8 +75,8 @@ fn a_space_raised_past_this_app_pauses_alone() {
     db.with_conn(|conn| {
         spaces::share_for_tests(conn, &scope, Some("admin"), Some(&username), true)?;
         conn.execute(
-            "INSERT INTO collections (id, name, created, modified, dirty, space_id, anchor)
-             VALUES ('root', 'Shared', 1, 1, 1, ?1, 1)",
+            "INSERT INTO collections (id, name, created, modified, pushed_rev, space_id, anchor)
+             VALUES ('root', 'Shared', 1, 1, 0, ?1, 1)",
             params![scope],
         )?;
         Ok(())
@@ -123,7 +123,10 @@ fn a_space_raised_past_this_app_pauses_alone() {
     // A sync with nothing to send to the vault still says it is paused,
     // for as long as that lasts.
     db.with_conn(|conn| {
-        conn.execute("UPDATE notes SET dirty = 0 WHERE id = 'vault-later'", [])?;
+        conn.execute(
+            "UPDATE notes SET pushed_rev = rev WHERE id = 'vault-later'",
+            [],
+        )?;
         Ok(())
     })
     .unwrap();

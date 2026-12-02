@@ -13,7 +13,7 @@
 //!
 //! On every sync we (1) find or create the collection, (2) pull by its one
 //! stoken and apply remote items to SQLite in an order they can be applied
-//! in, see [`pull`], then (3) push dirty rows via
+//! in, see [`pull`], then (3) push the rows that changed via
 //! `ItemManager::transaction`, folders first.
 //!
 //! Conflict handling: if `transaction` returns `Error::Conflict`, we
@@ -52,6 +52,7 @@ use etebase::utils::randombytes;
 use etebase::{Account, Collection, CollectionAccessLevel, FetchOptions, Item, ItemMetadata};
 use hkdf::Hkdf;
 use mindstream_storage_core::spaces;
+use mindstream_storage_core::sync_items::{self, has_live_sql, live_uid_sql, SYNCED, UNCHANGED};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
@@ -81,7 +82,7 @@ const ITEM_TYPE_FOLDER: &str = "ms-md-folder";
 const ITEM_TYPE_ASSET: &str = "ms-md-asset";
 const ITEM_TYPE_SIGNATURE: &str = "ms-md-signature";
 
-// What kind of row a tombstone or a remote uid belongs to.
+// What kind of row a remote uid belongs to.
 const KIND_NOTES: &str = "notes";
 const KIND_FOLDERS: &str = "folders";
 const KIND_ASSETS: &str = "assets";
@@ -155,13 +156,10 @@ fn is_bad_stoken_error(err: &AppError) -> bool {
 /// "you should have reconnected sooner". Signing in is only ever
 /// advised once the silent path has actually been tried and failed.
 ///
-/// Safe to prescribe sign-out even though it runs
-/// [`crate::auth::reset_sync_cursors`], which NULLs every `etebase_uid`:
-/// signing back into the *same* server re-adopts the existing
-/// collections (`ensure_collection` lists before it creates) and `run`
-/// pulls before it pushes, so the pull re-attaches each uid by matching
-/// our own payload id. The push then updates in place instead of
-/// creating duplicates.
+/// Safe to prescribe sign-out: [`crate::auth::reset_sync_cursors`] keeps
+/// what this device knows of the server's items (`sync_items`), so signing
+/// back in to the same account carries on where it was. Only another
+/// account signing in drops it, see [`changes::sign_in`].
 const SESSION_ENDED_MESSAGE: &str =
     "the server ended this device's session; sign in again to keep syncing";
 
@@ -266,7 +264,7 @@ pub(crate) fn run_session(
     }
 }
 
-fn mark_local_by_remote_uid_dirty(db: &Db, kind: &str, etebase_uid: &str) -> AppResult<bool> {
+fn mark_local_by_remote_uid_unsent(db: &Db, kind: &str, etebase_uid: &str) -> AppResult<bool> {
     let table = match kind {
         KIND_FOLDERS => "collections",
         KIND_NOTES => "notes",
@@ -276,8 +274,12 @@ fn mark_local_by_remote_uid_dirty(db: &Db, kind: &str, etebase_uid: &str) -> App
     };
     db.with_conn(|c| {
         let changed = c.execute(
-            &format!("UPDATE {table} SET dirty = 1 WHERE etebase_uid = ?1"),
-            params![etebase_uid],
+            &format!(
+                "UPDATE {table} SET rev = rev + 1
+                  WHERE id = (SELECT row_id FROM sync_items
+                               WHERE uid = ?1 AND kind = ?2 AND state = 'live')"
+            ),
+            params![etebase_uid, sync_items::kind_of(table)],
         )?;
         Ok(changed > 0)
     })
@@ -389,7 +391,7 @@ async fn preflight_reachable(app: &AppHandle) -> bool {
 #[tauri::command]
 pub async fn sync_now(app: AppHandle) -> CommandResult<SyncReport> {
     // Acquire the scheduler's in-flight lock so manual + scheduled
-    // syncs serialise instead of racing to push the same dirty rows
+    // syncs serialise instead of racing to push the same rows
     // or compete for the etebase stoken. The user pays at most one
     // scheduler tick's worth of wait — typically <1s of no-op pulls.
     // An import holds the database's write lock until it ends. The app holds
@@ -477,7 +479,7 @@ pub struct SyncDelta {
     /// Set by [`run_session`], see [`SyncCompletedEvent::tree_changed`].
     pub tree_changed: bool,
     /// The spaces whose push the server refused for a limit. Their rows
-    /// stay dirty and go up with the first sync that has room.
+    /// stay unsent and go up with the first sync that has room.
     pub limits: Vec<LimitReached>,
     /// See [`SyncCompletedEvent::formats`].
     pub formats: Vec<format::FormatHold>,
@@ -548,7 +550,7 @@ fn run(
     // applied before the notes in it and a note before its assets.
     let vault = SpacePull {
         scope: None,
-        preserve_dirty_local_edits: true,
+        preserve_local_edits: true,
     };
     let mut held: Vec<Held> = Vec::new();
     if let Some(vault_im) = &vault_im {
@@ -600,11 +602,11 @@ fn run(
         sources.add(None, vault_im);
         for kind in ["folder", "note", "asset"] {
             let absorbed = Some(&mut delta.notes_pulled_ids);
-            drain_tombstones_absorbing(db, vault_im, kind, None, absorbed)?;
+            drain_retiring_absorbing(db, vault_im, kind, None, absorbed)?;
         }
     }
     scopes::add_sources(&shared.open, &mut sources);
-    scopes::drain_scope_tombstones(db, &shared.open, &mut delta.notes_pulled_ids);
+    scopes::drain_scope_retiring(db, &shared.open, &mut delta.notes_pulled_ids);
     scopes::push_scopes(db, &cm, &shared.open, &mut delta, seal, &sources);
 
     if let Some(vault_im) = vault_push {
@@ -667,18 +669,5 @@ fn now_unix_ms() -> i64 {
     Utc::now().timestamp_millis()
 }
 
-// Public helper used by notes/collections after a purge: queue server-side
-// delete on the next sync. Caller queues BEFORE removing the local row, so the
-// row is still present here — we read its `space_id` to route the delete
-// to the space's collection. See
-// `drain_tombstones`.
-pub fn queue_tombstone(conn: &Connection, kind: &str, etebase_uid: &str) -> AppResult<()> {
-    mindstream_storage_core::tombstones::queue_tombstone(conn, kind, etebase_uid)
-        .map_err(Into::into)
-}
-
-pub fn scope_of(conn: &Connection, table: &str, etebase_uid: &str) -> AppResult<Option<String>> {
-    mindstream_storage_core::tombstones::scope_of(conn, table, etebase_uid).map_err(Into::into)
-}
 #[cfg(test)]
 mod tests;

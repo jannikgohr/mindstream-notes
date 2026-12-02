@@ -85,8 +85,8 @@ pub(in crate::sync) fn apply_asset_payload(
         // row waits to go up as a new item, and must not go back under this
         // one and lose its place in the next push.
         let retired: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM tombstones
-              WHERE kind = 'asset' AND etebase_uid = ?1 AND space_id = ?2)",
+            "SELECT EXISTS(SELECT 1 FROM sync_items
+              WHERE kind = 'asset' AND uid = ?1 AND space_id = ?2 AND state = 'retiring')",
             params![uid, space],
             |r| r.get(0),
         )?;
@@ -131,23 +131,22 @@ pub(in crate::sync) fn apply_asset_payload(
 
         if exists {
             // Asset rows are big blobs, not CRDTs — no merge to do.
-            // Last-write-wins: take the remote bytes verbatim and
-            // clear dirty so we don't immediately re-push.
+            // Last-write-wins: take the remote bytes verbatim, and the row
+            // is what the server has.
             tx.execute(
-                "UPDATE assets
-                 SET owning_note_id = ?1, mime_type = ?2, bytes = ?3,
-                     size = ?4, modified = ?5, etebase_uid = ?6,
-                     etebase_etag = ?7, dirty = 0, space_id = ?8,
-                     content_hash = ?9, claim = 'home'
-                 WHERE id = ?10",
+                &format!(
+                    "UPDATE assets
+                     SET owning_note_id = ?1, mime_type = ?2, bytes = ?3,
+                         size = ?4, modified = ?5, {SYNCED}, space_id = ?6,
+                         content_hash = ?7, claim = 'home'
+                     WHERE id = ?8"
+                ),
                 params![
                     payload.owning_note_id,
                     payload.mime_type,
                     payload.bytes,
                     payload.size,
                     modified,
-                    uid,
-                    etag,
                     space,
                     content_hash,
                     payload.id,
@@ -156,10 +155,9 @@ pub(in crate::sync) fn apply_asset_payload(
         } else {
             tx.execute(
                 "INSERT INTO assets(id, owning_note_id, mime_type, bytes,
-                                    size, created, modified, etebase_uid,
-                                    etebase_etag, dirty, space_id,
-                                    content_hash)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, ?10, ?11)",
+                                    size, created, modified, rev, pushed_rev,
+                                    space_id, content_hash)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, 1, ?8, ?9)",
                 params![
                     payload.id,
                     payload.owning_note_id,
@@ -168,13 +166,12 @@ pub(in crate::sync) fn apply_asset_payload(
                     payload.size,
                     created,
                     modified,
-                    uid,
-                    etag,
                     space,
                     content_hash,
                 ],
             )?;
         }
+        sync_items::set_live(&tx, "asset", &payload.id, space, uid, etag)?;
         // Asset lifetime is driven by asset_refs, so a freshly pulled blob
         // needs a row or the next sweep would treat it as unreferenced and
         // delete what we just downloaded. The payload's owning note is

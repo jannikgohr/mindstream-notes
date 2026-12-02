@@ -393,10 +393,9 @@ Ways to see and undo the state:
 - Pausing jobs while the Android app is in the background, beyond the vault
   pausing its work.
 
-A host write bumps the note's `modified` time like any synced edit, because
-sync clears `dirty` only when `modified` did not change during a push. Turning
-recognition on in a vault with existing ink notes therefore touches each of
-them once.
+A host write is a synced edit like any other: it moves the note's `rev`, so
+the next sync pushes it. Turning recognition on in a vault with existing ink
+notes therefore touches each of them once.
 
 ## Plugin data on notes
 
@@ -429,7 +428,7 @@ it syncs inside `yrs_state` and merges with it. The code is
   state. Ink saves always merge. A save that names no revision replaces the
   stored state and drops data written meanwhile, which is why the PDF viewer
   names its revision too.
-- A host write is a synced edit (`dirty`, `modified` bumped) and changes the
+- A host write is a synced edit (`rev` and `modified` bumped) and changes the
   note, so it raises `note.changed` for every subscriber, the writer
   included.
 - The data stays when the plugin is disabled or removed. The note details

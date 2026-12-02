@@ -13,10 +13,17 @@ fn stale_vault_pull_does_not_undo_a_local_folder_rehome() {
     .unwrap();
     db.with_conn(|c| {
         c.execute(
-            "INSERT INTO collections(id, name, position, created, modified, etebase_uid, dirty)
-             VALUES ('rehome', 'Renamed Offline', 0, 1, 1, 'old-vault-uid', 1)",
+            "INSERT INTO collections (id, name, position, created, modified, pushed_rev)
+             VALUES ('rehome', 'Renamed Offline', 0, 1, 1, 0)",
             [],
         )?;
+        mindstream_storage_core::sync_items::live_for_tests(
+            c,
+            "collections",
+            "rehome",
+            "old-vault-uid",
+            "etag",
+        );
         crate::sharing::rehome_folder_subtree(c, "rehome", Some("new-scope"))
     })
     .unwrap();
@@ -33,7 +40,7 @@ fn stale_vault_pull_does_not_undo_a_local_folder_rehome() {
     assert!(matches!(repaired, Pulled::Done(None)));
     db.with_conn(|c| {
         let state: (String, Option<String>, Option<String>, i64) = c.query_row(
-            "SELECT name, NULLIF(space_id, 'vault'), etebase_uid, dirty FROM collections WHERE id = 'rehome'",
+            "SELECT name, NULLIF(space_id, 'vault'), (SELECT uid FROM sync_items WHERE kind = 'folder' AND row_id = collections.id AND state = 'live'), (rev > pushed_rev) FROM collections WHERE id = 'rehome'",
             [],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )?;
@@ -58,11 +65,18 @@ fn apply_folder_keeps_local_metadata_when_dirty() {
     .unwrap();
     db.with_conn(|c| {
         c.execute(
-            "INSERT INTO collections(id, parent_collection_id, name, position,
-                                     created, modified, etebase_uid, etebase_etag, dirty)
-             VALUES ('folder_r', NULL, 'Local Name', 0, 1, 1, 'uid_r', 'etag_old', 1)",
+            "INSERT INTO collections (id, parent_collection_id, name, position, created, modified,
+                 pushed_rev)
+             VALUES ('folder_r', NULL, 'Local Name', 0, 1, 1, 0)",
             [],
         )?;
+        mindstream_storage_core::sync_items::live_for_tests(
+            c,
+            "collections",
+            "folder_r",
+            "uid_r",
+            "etag_old",
+        );
         Ok(())
     })
     .unwrap();
@@ -78,7 +92,7 @@ fn apply_folder_keeps_local_metadata_when_dirty() {
     let (name, dirty, scope): (String, i64, Option<String>) = db
         .with_conn(|c| {
             Ok(c.query_row(
-                "SELECT name, dirty, NULLIF(space_id, 'vault') FROM collections WHERE id = 'folder_r'",
+                "SELECT name, (rev > pushed_rev), NULLIF(space_id, 'vault') FROM collections WHERE id = 'folder_r'",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )?)
@@ -109,11 +123,18 @@ fn apply_folder_takes_remote_metadata_when_clean() {
     let db = open_memory_for_tests();
     db.with_conn(|c| {
         c.execute(
-            "INSERT INTO collections(id, parent_collection_id, name, position,
-                                     created, modified, etebase_uid, etebase_etag, dirty)
-             VALUES ('folder_c', NULL, 'Old', 0, 1, 1, 'uid_c', 'etag_old', 0)",
+            "INSERT INTO collections (id, parent_collection_id, name, position, created, modified,
+                 pushed_rev)
+             VALUES ('folder_c', NULL, 'Old', 0, 1, 1, 1)",
             [],
         )?;
+        mindstream_storage_core::sync_items::live_for_tests(
+            c,
+            "collections",
+            "folder_c",
+            "uid_c",
+            "etag_old",
+        );
         Ok(())
     })
     .unwrap();
@@ -167,11 +188,18 @@ fn a_folder_trashed_here_goes_up_and_survives_a_stale_pull() {
     let db = open_memory_for_tests();
     db.with_conn(|c| {
         c.execute(
-            "INSERT INTO collections(id, parent_collection_id, name, position,
-                                     created, modified, etebase_uid, etebase_etag, dirty)
-             VALUES ('folder_l', NULL, 'Binned', 0, 1, 1, 'uid_l', 'etag_old', 0)",
+            "INSERT INTO collections (id, parent_collection_id, name, position, created, modified,
+                 pushed_rev)
+             VALUES ('folder_l', NULL, 'Binned', 0, 1, 1, 1)",
             [],
         )?;
+        mindstream_storage_core::sync_items::live_for_tests(
+            c,
+            "collections",
+            "folder_l",
+            "uid_l",
+            "etag_old",
+        );
         Ok(())
     })
     .unwrap();
@@ -186,7 +214,7 @@ fn a_folder_trashed_here_goes_up_and_survives_a_stale_pull() {
     .unwrap();
     let trashed = folder_trashed_at(&db, "folder_l");
     assert!(trashed.is_some());
-    let dirty = load_dirty_folders(&db, None).unwrap();
+    let dirty = load_unpushed_folders(&db, None).unwrap();
     assert_eq!(dirty.len(), 1);
     assert_eq!(dirty[0].trashed_at, trashed);
 
@@ -201,14 +229,18 @@ fn apply_remote_delete_removes_a_clean_row() {
     let db = open_memory_for_tests();
     db.with_conn(|c| {
         c.execute(
-            "INSERT INTO notes(id, parent_collection_id, title, body, position,
-                               created, modified, trashed_at, yrs_state,
-                               etebase_uid, etebase_etag, dirty,
-                               favourite, note_kind)
-             VALUES ('n_clean', NULL, 'T', '', 0, 1, 1, NULL, NULL,
-                     'uid_clean', 'etag', 0, 0, 'markdown')",
+            "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified,
+                 trashed_at, yrs_state, pushed_rev, favourite, note_kind)
+             VALUES ('n_clean', NULL, 'T', '', 0, 1, 1, NULL, NULL, 1, 0, 'markdown')",
             [],
         )?;
+        mindstream_storage_core::sync_items::live_for_tests(
+            c,
+            "notes",
+            "n_clean",
+            "uid_clean",
+            "etag",
+        );
         Ok(())
     })
     .unwrap();
@@ -235,14 +267,18 @@ fn apply_remote_delete_detaches_a_dirty_row() {
     let db = open_memory_for_tests();
     db.with_conn(|c| {
         c.execute(
-            "INSERT INTO notes(id, parent_collection_id, title, body, position,
-                               created, modified, trashed_at, yrs_state,
-                               etebase_uid, etebase_etag, dirty,
-                               favourite, note_kind)
-             VALUES ('n_dirty', NULL, 'Local edit', '', 0, 1, 1, NULL, NULL,
-                     'uid_dirty', 'etag', 1, 0, 'markdown')",
+            "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified,
+                 trashed_at, yrs_state, pushed_rev, favourite, note_kind)
+             VALUES ('n_dirty', NULL, 'Local edit', '', 0, 1, 1, NULL, NULL, 0, 0, 'markdown')",
             [],
         )?;
+        mindstream_storage_core::sync_items::live_for_tests(
+            c,
+            "notes",
+            "n_dirty",
+            "uid_dirty",
+            "etag",
+        );
         Ok(())
     })
     .unwrap();
@@ -253,7 +289,7 @@ fn apply_remote_delete_detaches_a_dirty_row() {
     let (uid, etag, dirty, title): (Option<String>, Option<String>, i64, String) = db
         .with_conn(|c| {
             Ok(c.query_row(
-                "SELECT etebase_uid, etebase_etag, dirty, title
+                "SELECT (SELECT uid FROM sync_items WHERE kind = 'note' AND row_id = notes.id AND state = 'live'), (SELECT etag FROM sync_items WHERE kind = 'note' AND row_id = notes.id AND state = 'live'), (rev > pushed_rev), title
                  FROM notes WHERE id = 'n_dirty'",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
@@ -279,43 +315,49 @@ fn a_folder_another_space_takes_over_brings_its_unpushed_notes_along() {
     .unwrap();
     db.with_conn(|c| {
         c.execute(
-            "INSERT INTO collections(id, name, position, created, modified, space_id,
-                                     etebase_uid, dirty)
-             VALUES ('shared', 'Shared', 0, 1, 1, 'scope_1', 'uid_root', 0)",
+            "INSERT INTO collections (id, name, position, created, modified, space_id, pushed_rev)
+             VALUES ('shared', 'Shared', 0, 1, 1, 'scope_1', 1)",
             [],
         )?;
+        mindstream_storage_core::sync_items::live_for_tests(
+            c,
+            "collections",
+            "shared",
+            "uid_root",
+            "etag",
+        );
         // A subfolder another device moved out of the shared folder, waiting
         // for its item there because of the new note in it.
         c.execute(
-            "INSERT INTO collections(id, parent_collection_id, name, position, created,
-                                     modified, space_id, claim, dirty)
-             VALUES ('sub', 'shared', 'Sub', 0, 1, 1, 'scope_1', 'awaiting', 0)",
+            "INSERT INTO collections (id, parent_collection_id, name, position, created, modified,
+                 space_id, claim, pushed_rev)
+             VALUES ('sub', 'shared', 'Sub', 0, 1, 1, 'scope_1', 'awaiting', 1)",
             [],
         )?;
         c.execute(
-            "INSERT INTO notes(id, parent_collection_id, title, body, position, created,
-                               modified, space_id, dirty)
-             VALUES ('new', 'sub', 'New', 'made offline', 0, 1, 1, 'scope_1', 1)",
+            "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified,
+                 space_id, pushed_rev)
+             VALUES ('new', 'sub', 'New', 'made offline', 0, 1, 1, 'scope_1', 0)",
             [],
         )?;
         // And a folder made inside it offline, with a note of its own.
         c.execute(
-            "INSERT INTO collections(id, parent_collection_id, name, position, created,
-                                     modified, space_id, dirty)
-             VALUES ('inner', 'sub', 'Inner', 0, 1, 1, 'scope_1', 1)",
+            "INSERT INTO collections (id, parent_collection_id, name, position, created, modified,
+                 space_id, pushed_rev)
+             VALUES ('inner', 'sub', 'Inner', 0, 1, 1, 'scope_1', 0)",
             [],
         )?;
         c.execute(
-            "INSERT INTO notes(id, parent_collection_id, title, body, position, created,
-                               modified, space_id, dirty)
-             VALUES ('deep', 'inner', 'Deep', 'made offline', 0, 1, 1, 'scope_1', 1)",
+            "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified,
+                 space_id, pushed_rev)
+             VALUES ('deep', 'inner', 'Deep', 'made offline', 0, 1, 1, 'scope_1', 0)",
             [],
         )?;
         // One trashed here stays where it was trashed.
         c.execute(
-            "INSERT INTO notes(id, parent_collection_id, title, body, position, created,
-                               modified, space_id, dirty, trashed_at)
-             VALUES ('binned', 'sub', 'Binned', '', 0, 1, 1, 'scope_1', 1, 5)",
+            "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified,
+                 space_id, pushed_rev, trashed_at)
+             VALUES ('binned', 'sub', 'Binned', '', 0, 1, 1, 'scope_1', 0, 5)",
             [],
         )?;
         Ok(())
@@ -345,7 +387,7 @@ fn a_folder_another_space_takes_over_brings_its_unpushed_notes_along() {
             "at the vault's top, where it was moved, under its new name"
         );
         let note: (Option<String>, Option<String>, i64) = c.query_row(
-            "SELECT parent_collection_id, NULLIF(space_id, 'vault'), dirty FROM notes WHERE id = 'new'",
+            "SELECT parent_collection_id, NULLIF(space_id, 'vault'), (rev > pushed_rev) FROM notes WHERE id = 'new'",
             [],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
@@ -386,9 +428,8 @@ fn a_shared_folder_the_vault_takes_back_is_no_longer_its_top() {
         db.with_conn(|c| {
             spaces::share_for_tests(c, "shared", Some("admin"), Some("ada"), true)?;
             c.execute(
-                "INSERT INTO collections(id, name, position, created, modified, space_id, anchor,
-                                         dirty)
-                 VALUES ('top', 'Top', 0, 1, 1, 'shared', 1, ?1)",
+                "INSERT INTO collections (id, name, position, created, modified, space_id, anchor, pushed_rev)
+             VALUES ('top', 'Top', 0, 1, 1, 'shared', 1, 1 - ?1)",
                 params![dirty],
             )?;
             Ok(())

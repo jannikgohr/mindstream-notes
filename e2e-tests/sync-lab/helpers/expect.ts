@@ -169,15 +169,19 @@ function checkQuiet(d: Device) {
     problems.push(
       `${d.name}: spaces still holding items back: ${pending.map((s) => s.id).join(', ')}`
     );
-  const tombstones = count('SELECT count(*) AS n FROM tombstones');
-  if (tombstones) problems.push(`${d.name}: ${tombstones} tombstones`);
-  const dirty = {
-    notes: count('SELECT count(*) AS n FROM notes WHERE dirty != 0'),
-    folders: count('SELECT count(*) AS n FROM collections WHERE dirty != 0'),
-    assets: count('SELECT count(*) AS n FROM assets WHERE dirty != 0')
+  const retiring = count(
+    "SELECT count(*) AS n FROM sync_items WHERE state = 'retiring'"
+  );
+  if (retiring) problems.push(`${d.name}: ${retiring} deletes still queued`);
+  const unsent = {
+    notes: count('SELECT count(*) AS n FROM notes WHERE rev > pushed_rev'),
+    folders: count(
+      'SELECT count(*) AS n FROM collections WHERE rev > pushed_rev'
+    ),
+    assets: count('SELECT count(*) AS n FROM assets WHERE rev > pushed_rev')
   };
-  for (const [table, n] of Object.entries(dirty)) {
-    if (n) problems.push(`${d.name}: ${n} dirty or unpushed ${table}`);
+  for (const [table, n] of Object.entries(unsent)) {
+    if (n) problems.push(`${d.name}: ${n} unsent ${table}`);
   }
   const waiting = count(
     "SELECT (SELECT count(*) FROM notes WHERE claim != 'home') + (SELECT count(*) FROM collections WHERE claim != 'home') AS n"

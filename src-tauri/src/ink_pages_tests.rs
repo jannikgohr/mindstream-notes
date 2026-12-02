@@ -285,7 +285,10 @@ fn ink_search_rejects_stale_extraction_and_updates_fts_without_dirtying() {
         .unwrap();
     let signature = yrs_doc::ink_background_signature(&state);
     db.with_conn(|c| {
-        c.execute("UPDATE notes SET dirty = 0 WHERE id = ?1", params![ink])?;
+        c.execute(
+            "UPDATE notes SET pushed_rev = rev WHERE id = ?1",
+            params![ink],
+        )?;
         pdf_text::store_ink_text(c, &ink, "searchable mango", "[]")?;
         let text: Option<String> = c.query_row(
             "SELECT pdf_text FROM notes WHERE id = ?1",
@@ -300,10 +303,11 @@ fn ink_search_rejects_stale_extraction_and_updates_fts_without_dirtying() {
             |r| r.get(0),
         )?;
         assert_eq!(count, 1);
-        let dirty: i64 =
-            c.query_row("SELECT dirty FROM notes WHERE id = ?1", params![ink], |r| {
-                r.get(0)
-            })?;
+        let dirty: i64 = c.query_row(
+            "SELECT (rev > pushed_rev) FROM notes WHERE id = ?1",
+            params![ink],
+            |r| r.get(0),
+        )?;
         assert_eq!(dirty, 0);
         Ok(())
     })

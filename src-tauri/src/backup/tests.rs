@@ -641,9 +641,9 @@ fn backup_copy_leaves_the_room_keys_out_of_the_table_and_the_file() {
         let live = open_fresh_disk_db(&tmp, "live.db");
         let now = mindstream_storage_core::time::now_ms();
         live.execute(
-            "INSERT INTO notes(id, parent_collection_id, title, body, position,
-                                created, modified, dirty, note_kind)
-             VALUES ('note_x', NULL, 't', 'b', 0, ?1, ?1, 0, 'markdown')",
+            "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified,
+                 pushed_rev, note_kind)
+             VALUES ('note_x', NULL, 't', 'b', 0, ?1, ?1, 1, 'markdown')",
             params![now],
         )
         .unwrap();
@@ -723,22 +723,29 @@ fn sanitize_clears_sync_metadata_and_tombstones() {
         let conn = open_fresh_disk_db(&tmp, "data.db");
         let now = mindstream_storage_core::time::now_ms();
         conn.execute(
-            "INSERT INTO notes(id, parent_collection_id, title, body, position,
-                                created, modified, dirty, note_kind,
-                                etebase_uid, etebase_etag)
-             VALUES ('note_x', NULL, 't', 'b', 0, ?1, ?1, 0, 'markdown',
-                     'eu-1', 'ee-1')",
+            "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified,
+                 pushed_rev, note_kind)
+             VALUES ('note_x', NULL, 't', 'b', 0, ?1, ?1, 1, 'markdown')",
             params![now],
         )
         .unwrap();
+        mindstream_storage_core::sync_items::live_for_tests(
+            &conn, "notes", "note_x", "eu-1", "ee-1",
+        );
         conn.execute(
-            "INSERT INTO collections(id, parent_collection_id, name, position,
-                                      created, modified, dirty,
-                                      etebase_uid, etebase_etag)
-             VALUES ('coll_x', NULL, 'c', 0, ?1, ?1, 0, 'eu-c', 'ee-c')",
+            "INSERT INTO collections (id, parent_collection_id, name, position, created, modified,
+                 pushed_rev)
+             VALUES ('coll_x', NULL, 'c', 0, ?1, ?1, 1)",
             params![now],
         )
         .unwrap();
+        mindstream_storage_core::sync_items::live_for_tests(
+            &conn,
+            "collections",
+            "coll_x",
+            "eu-c",
+            "ee-c",
+        );
         conn.execute(
             "UPDATE spaces SET collection_uid = 'uid-v', stoken = 'stok-v' WHERE id = 'vault'",
             [],
@@ -751,9 +758,9 @@ fn sanitize_clears_sync_metadata_and_tombstones() {
         )
         .unwrap();
         conn.execute(
-            "INSERT INTO tombstones(kind, etebase_uid, queued_at)
-             VALUES ('note', 'gone-1', ?1)",
-            params![now],
+            "INSERT INTO sync_items (kind, uid, space_id, state)
+             VALUES ('note', 'gone-1', 'vault', 'retiring')",
+            [],
         )
         .unwrap();
     }
@@ -763,7 +770,7 @@ fn sanitize_clears_sync_metadata_and_tombstones() {
     let conn = Connection::open(&db_path).unwrap();
     let (uid, etag, dirty): (Option<String>, Option<String>, i64) = conn
         .query_row(
-            "SELECT etebase_uid, etebase_etag, dirty FROM notes WHERE id = 'note_x'",
+            "SELECT (SELECT uid FROM sync_items WHERE kind = 'note' AND row_id = notes.id AND state = 'live'), (SELECT etag FROM sync_items WHERE kind = 'note' AND row_id = notes.id AND state = 'live'), (rev > pushed_rev) FROM notes WHERE id = 'note_x'",
             [],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
@@ -773,7 +780,7 @@ fn sanitize_clears_sync_metadata_and_tombstones() {
     assert_eq!(dirty, 1, "sanitized row must be marked dirty for re-push");
     let coll_uid: Option<String> = conn
         .query_row(
-            "SELECT etebase_uid FROM collections WHERE id = 'coll_x'",
+            "SELECT (SELECT uid FROM sync_items WHERE kind = 'folder' AND row_id = collections.id AND state = 'live') FROM collections WHERE id = 'coll_x'",
             [],
             |r| r.get(0),
         )
@@ -792,7 +799,11 @@ fn sanitize_clears_sync_metadata_and_tombstones() {
         .unwrap();
     assert_eq!(accounts, 0);
     let tomb_count: i64 = conn
-        .query_row("SELECT COUNT(*) FROM tombstones", [], |r| r.get(0))
+        .query_row(
+            "SELECT COUNT(*) FROM sync_items WHERE state = 'retiring'",
+            [],
+            |r| r.get(0),
+        )
         .unwrap();
     assert_eq!(tomb_count, 0);
     fs::remove_dir_all(&tmp).ok();
@@ -801,18 +812,23 @@ fn sanitize_clears_sync_metadata_and_tombstones() {
 fn seed_backup_db(conn: &Connection, label: &str) {
     let now = mindstream_storage_core::time::now_ms();
     conn.execute(
-        "INSERT INTO collections(id, parent_collection_id, name, position,
-                                  created, modified, dirty,
-                                  etebase_uid, etebase_etag)
-         VALUES (?1, NULL, ?2, 0, ?3, ?3, 0, 'eu-c', 'ee-c')",
+        "INSERT INTO collections (id, parent_collection_id, name, position, created, modified,
+                 pushed_rev)
+             VALUES (?1, NULL, ?2, 0, ?3, ?3, 1)",
         params![format!("coll_{label}"), format!("Folder {label}"), now],
     )
     .unwrap();
+    mindstream_storage_core::sync_items::live_for_tests(
+        conn,
+        "collections",
+        &format!("coll_{label}"),
+        "eu-c",
+        "ee-c",
+    );
     conn.execute(
-        "INSERT INTO notes(id, parent_collection_id, title, body, position,
-                            created, modified, dirty, note_kind,
-                            etebase_uid, etebase_etag)
-         VALUES (?1, ?2, ?3, 'body', 0, ?4, ?4, 0, 'markdown', 'eu-n', 'ee-n')",
+        "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified,
+                 pushed_rev, note_kind)
+             VALUES (?1, ?2, ?3, 'body', 0, ?4, ?4, 1, 'markdown')",
         params![
             format!("note_{label}"),
             format!("coll_{label}"),
@@ -821,18 +837,32 @@ fn seed_backup_db(conn: &Connection, label: &str) {
         ],
     )
     .unwrap();
+    mindstream_storage_core::sync_items::live_for_tests(
+        conn,
+        "notes",
+        &format!("note_{label}"),
+        "eu-n",
+        "ee-n",
+    );
     conn.execute(
         "INSERT INTO note_tags(note_id, tag) VALUES (?1, ?2)",
         params![format!("note_{label}"), "tag-x"],
     )
     .unwrap();
     conn.execute(
-        "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size,
-                             created, modified, dirty, etebase_uid, content_hash)
-         VALUES (?1, ?2, 'image/png', X'8950', 2, ?3, ?3, 0, 'eu-a', 'hash_' || ?1)",
+        "INSERT INTO assets (id, owning_note_id, mime_type, bytes, size, created, modified,
+                 pushed_rev, content_hash)
+             VALUES (?1, ?2, 'image/png', X'8950', 2, ?3, ?3, 1, 'hash_' || ?1)",
         params![format!("asset_{label}"), format!("note_{label}"), now],
     )
     .unwrap();
+    mindstream_storage_core::sync_items::live_for_tests(
+        conn,
+        "assets",
+        &format!("asset_{label}"),
+        "eu-a",
+        "etag",
+    );
 }
 
 #[test]
@@ -874,7 +904,7 @@ fn merge_adds_missing_rows_and_strips_sync_metadata() {
     let (uid, etag, dirty): (Option<String>, Option<String>, i64) = live_db
         .with_conn(|c| {
             Ok(c.query_row(
-                "SELECT etebase_uid, etebase_etag, dirty FROM notes WHERE id = 'note_BACKUP'",
+                "SELECT (SELECT uid FROM sync_items WHERE kind = 'note' AND row_id = notes.id AND state = 'live'), (SELECT etag FROM sync_items WHERE kind = 'note' AND row_id = notes.id AND state = 'live'), (rev > pushed_rev) FROM notes WHERE id = 'note_BACKUP'",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )?)
@@ -900,7 +930,7 @@ fn merge_adds_missing_rows_and_strips_sync_metadata() {
     let asset_uid: Option<String> = live_db
         .with_conn(|c| {
             Ok(c.query_row(
-                "SELECT etebase_uid FROM assets WHERE id = 'asset_BACKUP'",
+                "SELECT (SELECT uid FROM sync_items WHERE kind = 'asset' AND row_id = assets.id AND state = 'live') FROM assets WHERE id = 'asset_BACKUP'",
                 [],
                 |r| r.get(0),
             )?)
@@ -950,9 +980,9 @@ fn merge_reroutes_orphan_note_parents_to_root() {
         conn.pragma_update(None, "foreign_keys", "OFF").unwrap();
         let now = mindstream_storage_core::time::now_ms();
         conn.execute(
-            "INSERT INTO notes(id, parent_collection_id, title, body, position,
-                                created, modified, dirty, note_kind)
-             VALUES ('note_orphan', 'coll_missing', 'orphan', '', 0, ?1, ?1, 0, 'markdown')",
+            "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified,
+                 pushed_rev, note_kind)
+             VALUES ('note_orphan', 'coll_missing', 'orphan', '', 0, ?1, ?1, 1, 'markdown')",
             params![now],
         )
         .unwrap();
@@ -1060,9 +1090,10 @@ fn merge_skips_assets_whose_owner_isnt_present() {
         conn.pragma_update(None, "foreign_keys", "OFF").unwrap();
         let now = mindstream_storage_core::time::now_ms();
         conn.execute(
-            "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size,
-                                 created, modified, dirty, content_hash)
-             VALUES ('asset_orphan_blob', 'note_missing', 'image/png', X'8950', 2, ?1, ?1, 0, 'hash_' || 'asset_orphan_blob')",
+            "INSERT INTO assets (id, owning_note_id, mime_type, bytes, size, created, modified,
+                 pushed_rev, content_hash)
+             VALUES ('asset_orphan_blob', 'note_missing', 'image/png', X'8950', 2, ?1, ?1, 1,
+                     'hash_' || 'asset_orphan_blob')",
             params![now],
         )
         .unwrap();
@@ -1084,9 +1115,9 @@ fn merge_does_not_overwrite_existing_local_notes() {
         .with_conn(|c| {
             let now = mindstream_storage_core::time::now_ms();
             c.execute(
-                "INSERT INTO notes(id, parent_collection_id, title, body, position,
-                                    created, modified, dirty, note_kind)
-                 VALUES ('note_collision', NULL, 'local', '', 0, ?1, ?1, 0, 'markdown')",
+                "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified,
+                 pushed_rev, note_kind)
+             VALUES ('note_collision', NULL, 'local', '', 0, ?1, ?1, 1, 'markdown')",
                 params![now],
             )?;
             Ok(())
@@ -1098,9 +1129,9 @@ fn merge_does_not_overwrite_existing_local_notes() {
         migrations::run(&mut conn).unwrap();
         let now = mindstream_storage_core::time::now_ms();
         conn.execute(
-            "INSERT INTO notes(id, parent_collection_id, title, body, position,
-                                created, modified, dirty, note_kind)
-             VALUES ('note_collision', NULL, 'backup', '', 0, ?1, ?1, 0, 'markdown')",
+            "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified,
+                 pushed_rev, note_kind)
+             VALUES ('note_collision', NULL, 'backup', '', 0, ?1, ?1, 1, 'markdown')",
             params![now],
         )
         .unwrap();

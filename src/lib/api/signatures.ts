@@ -23,7 +23,7 @@ export interface SignatureRecord {
   data: string;
   created: string;
   modified: string;
-  /** True once pushed to the remote (has an etebase_uid). */
+  /** True while the signature has an item on the server. */
   pushed: boolean;
 }
 

@@ -31,21 +31,21 @@ fn insert_note(
     dirty: i64,
 ) {
     conn.execute(
-        "INSERT INTO notes(id, parent_collection_id, title, body, position,
-                           created, modified, trashed_at, yrs_state,
-                           etebase_uid, etebase_etag, dirty,
-                           favourite, note_kind)
-         VALUES (?1, NULL, 'Happy Burpday', ?2, 0, 1, 1, NULL, ?3,
-                 ?4, 'etag', ?5, 0, 'markdown')",
-        params![id, body, state, uid, dirty],
+        "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified,
+                 trashed_at, yrs_state, pushed_rev, favourite, note_kind)
+             VALUES (?1, NULL, 'Happy Burpday', ?2, 0, 1, 1, NULL, ?3, 1 - ?4, 0, 'markdown')",
+        params![id, body, state, dirty],
     )
     .unwrap();
+    if let Some(uid) = uid {
+        mindstream_storage_core::sync_items::live_for_tests(conn, "notes", id, uid, "etag");
+    }
 }
 
 fn body_and_dirty(db: &Db, id: &str) -> (String, i64) {
     db.with_conn(|c| {
         Ok(c.query_row(
-            "SELECT body, dirty FROM notes WHERE id = ?1",
+            "SELECT body, (rev > pushed_rev) FROM notes WHERE id = ?1",
             params![id],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?)
@@ -230,19 +230,19 @@ fn a_stale_local_rendering_takes_the_repaired_remote_one() {
 
 fn insert_asset(conn: &Connection, scope: Option<&str>) {
     conn.execute(
-        "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified,
-                            etebase_uid, etebase_etag, dirty, space_id, content_hash)
-         VALUES (?1, 'note_ichi', 'image/gif', X'474946', 3, 1, 1,
-                 'uid_gif', 'etag_gif', 0, ?2, 'hash_' || ?1)",
+        "INSERT INTO assets (id, owning_note_id, mime_type, bytes, size, created, modified,
+                 pushed_rev, space_id, content_hash)
+             VALUES (?1, 'note_ichi', 'image/gif', X'474946', 3, 1, 1, 1, ?2, 'hash_' || ?1)",
         params![GIF, spaces::for_tests(conn, scope)],
     )
     .unwrap();
+    mindstream_storage_core::sync_items::live_for_tests(conn, "assets", GIF, "uid_gif", "etag_gif");
 }
 
 fn asset_row(db: &Db) -> Option<(Option<String>, i64)> {
     db.with_conn(|c| {
         Ok(c.query_row(
-            "SELECT etebase_uid, dirty FROM assets WHERE id = ?1",
+            "SELECT (SELECT uid FROM sync_items WHERE kind = 'asset' AND row_id = assets.id AND state = 'live'), (rev > pushed_rev) FROM assets WHERE id = ?1",
             params![GIF],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -316,7 +316,7 @@ fn a_kept_asset_whose_owner_was_deleted_is_uploaded_again() {
         })
         .unwrap();
     assert_eq!(owner.as_deref(), Some("note_ni"));
-    let dirty = load_dirty_assets(&db, None).unwrap();
+    let dirty = load_unpushed_assets(&db, None).unwrap();
     assert_eq!(
         dirty.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
         [GIF],
@@ -409,9 +409,10 @@ fn a_kept_asset_belongs_to_the_note_that_shows_it() {
     // asset waiting to go up is kept for that alone, and changes hands too.
     for dirty in [0, 1] {
         db.with_conn(|c| {
+            let gif: String = c.query_row("SELECT id FROM assets", [], |r| r.get(0))?;
+            mindstream_storage_core::sync_items::live_for_tests(c, "assets", &gif, "uid_gif", "etag");
             c.execute(
-                "UPDATE assets SET etebase_uid = 'uid_gif', owning_note_id = 'note_ichi',
-                                   dirty = ?1",
+                "UPDATE assets SET owning_note_id = 'note_ichi', rev = rev + 1, pushed_rev = rev + 1 - ?1",
                 params![dirty],
             )?;
             apply_remote_delete(c, "assets", "uid_gif", None, &Fate::for_good())

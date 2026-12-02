@@ -12,21 +12,21 @@ fn apply_note_keeps_local_trash_when_dirty() {
     let db = open_memory_for_tests();
     db.with_conn(|c| {
         c.execute(
-            "INSERT INTO collections(id, parent_collection_id, name, position,
-                                     created, modified, dirty)
-             VALUES ('coll_work', NULL, 'Work', 0, 1, 1, 0)",
+            "INSERT INTO collections (id, parent_collection_id, name, position, created, modified,
+                 pushed_rev)
+             VALUES ('coll_work', NULL, 'Work', 0, 1, 1, 1)",
             [],
         )?;
         c.execute(
-            "INSERT INTO notes(id, parent_collection_id, title, body, position,
-                               created, modified, trashed_at, yrs_state,
-                               etebase_uid, etebase_etag, dirty,
-                               favourite, note_kind)
-             VALUES ('note_x', 'coll_work', 'Local Title', '', 0, 1, 1,
-                     1780272000000, NULL, 'uid_x', 'etag_old', 1,
-                     0, 'markdown')",
+            "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified,
+                 trashed_at, yrs_state, pushed_rev, favourite, note_kind)
+             VALUES ('note_x', 'coll_work', 'Local Title', '', 0, 1, 1, 1780272000000, NULL, 0, 0,
+                     'markdown')",
             [],
         )?;
+        mindstream_storage_core::sync_items::live_for_tests(
+            c, "notes", "note_x", "uid_x", "etag_old",
+        );
         Ok(())
     })
     .unwrap();
@@ -38,7 +38,7 @@ fn apply_note_keeps_local_trash_when_dirty() {
     let (trashed_at, parent, dirty, title): (Option<i64>, Option<String>, i64, String) = db
         .with_conn(|c| {
             Ok(c.query_row(
-                "SELECT trashed_at, parent_collection_id, dirty, title
+                "SELECT trashed_at, parent_collection_id, (rev > pushed_rev), title
                  FROM notes WHERE id = 'note_x'",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
@@ -82,14 +82,14 @@ fn apply_note_takes_remote_metadata_when_clean() {
     let db = open_memory_for_tests();
     db.with_conn(|c| {
         c.execute(
-            "INSERT INTO notes(id, parent_collection_id, title, body, position,
-                               created, modified, trashed_at, yrs_state,
-                               etebase_uid, etebase_etag, dirty,
-                               favourite, note_kind)
-             VALUES ('note_y', NULL, 'Old', '', 0, 1, 1, NULL, NULL,
-                     'uid_y', 'etag_old', 0, 0, 'markdown')",
+            "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified,
+                 trashed_at, yrs_state, pushed_rev, favourite, note_kind)
+             VALUES ('note_y', NULL, 'Old', '', 0, 1, 1, NULL, NULL, 1, 0, 'markdown')",
             [],
         )?;
+        mindstream_storage_core::sync_items::live_for_tests(
+            c, "notes", "note_y", "uid_y", "etag_old",
+        );
         Ok(())
     })
     .unwrap();
@@ -152,14 +152,12 @@ fn apply_note_merges_tag_crdts_even_when_local_metadata_is_dirty() {
     let local_state = tags_crdt::init(&local_tags);
     db.with_conn(|c| {
         c.execute(
-            "INSERT INTO notes(id, parent_collection_id, title, body, position,
-                               created, modified, trashed_at, yrs_state,
-                               etebase_uid, etebase_etag, dirty,
-                               favourite, note_kind, tags_state)
-             VALUES ('note_tags', NULL, 'Local Title', '', 0, 1, 1, NULL, NULL,
-                     'uid_tags', 'etag_old', 1, 0, 'markdown', ?1)",
+            "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified,
+                 trashed_at, yrs_state, pushed_rev, favourite, note_kind, tags_state)
+             VALUES ('note_tags', NULL, 'Local Title', '', 0, 1, 1, NULL, NULL, 0, 0, 'markdown', ?1)",
             params![local_state],
         )?;
+        mindstream_storage_core::sync_items::live_for_tests(c, "notes", "note_tags", "uid_tags", "etag_old");
         c.execute(
             "INSERT INTO note_tags(note_id, tag) VALUES ('note_tags', 'local')",
             [],
@@ -175,7 +173,7 @@ fn apply_note_merges_tag_crdts_even_when_local_metadata_is_dirty() {
     let (title, dirty): (String, i64) = db
         .with_conn(|c| {
             Ok(c.query_row(
-                "SELECT title, dirty FROM notes WHERE id = 'note_tags'",
+                "SELECT title, (rev > pushed_rev) FROM notes WHERE id = 'note_tags'",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )?)
@@ -203,15 +201,13 @@ fn apply_note_keeps_dirty_v2_rendered_body() {
     .unwrap();
     db.with_conn(|c| {
         c.execute(
-            "INSERT INTO notes(id, parent_collection_id, title, body, position,
-                               created, modified, trashed_at, yrs_state,
-                               etebase_uid, etebase_etag, dirty,
-                               favourite, note_kind)
-             VALUES ('note_body', NULL, 'Local Title', 'local rendered body', 0,
-                     1, 1, NULL, NULL, 'uid_body', 'etag_old', 1,
-                     0, 'markdown')",
+            "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified,
+                 trashed_at, yrs_state, pushed_rev, favourite, note_kind)
+             VALUES ('note_body', NULL, 'Local Title', 'local rendered body', 0, 1, 1, NULL, NULL, 0, 0,
+                     'markdown')",
             [],
         )?;
+        mindstream_storage_core::sync_items::live_for_tests(c, "notes", "note_body", "uid_body", "etag_old");
         Ok(())
     })
     .unwrap();
@@ -223,7 +219,7 @@ fn apply_note_keeps_dirty_v2_rendered_body() {
     let (body, dirty): (String, i64) = db
         .with_conn(|c| {
             Ok(c.query_row(
-                "SELECT body, dirty FROM notes WHERE id = 'note_body'",
+                "SELECT body, (rev > pushed_rev) FROM notes WHERE id = 'note_body'",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )?)
@@ -246,15 +242,14 @@ fn apply_note_read_only_pull_discards_local_crdt_edits() {
     let local_tags_state = tags_crdt::init(&local_tags);
     db.with_conn(|c| {
         c.execute(
-            "INSERT INTO notes(id, parent_collection_id, title, body, position,
-                               created, modified, trashed_at, yrs_state,
-                               etebase_uid, etebase_etag, dirty,
-                               favourite, note_kind, tags_state, space_id)
-             VALUES ('note_read_only', NULL, 'Local Title', 'local rendered', 0,
-                     1, 1, NULL, ?1, 'uid_ro', 'etag_old', 1,
-                     1, 'markdown', ?2, 'scope_1')",
+            "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified,
+                 trashed_at, yrs_state, pushed_rev, favourite, note_kind, tags_state,
+                 space_id)
+             VALUES ('note_read_only', NULL, 'Local Title', 'local rendered', 0, 1, 1, NULL, ?1, 0, 1,
+                     'markdown', ?2, 'scope_1')",
             params![local_state, local_tags_state],
         )?;
+        mindstream_storage_core::sync_items::live_for_tests(c, "notes", "note_read_only", "uid_ro", "etag_old");
         c.execute(
             "INSERT INTO note_tags(note_id, tag) VALUES ('note_read_only', 'local')",
             [],
@@ -292,7 +287,7 @@ fn apply_note_read_only_pull_discards_local_crdt_edits() {
     let (title, body, dirty, favourite, tags_state): (String, String, i64, i64, Vec<u8>) = db
         .with_conn(|c| {
             Ok(c.query_row(
-                "SELECT title, body, dirty, favourite, tags_state
+                "SELECT title, body, (rev > pushed_rev), favourite, tags_state
                  FROM notes WHERE id = 'note_read_only'",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
@@ -312,37 +307,32 @@ fn apply_note_read_only_pull_discards_local_crdt_edits() {
 }
 
 #[test]
-fn apply_note_relinks_a_row_whose_etebase_uid_was_cleared() {
-    // Logging out runs `auth::reset_sync_cursors`, which NULLs every
-    // etebase_uid and re-dirties every row so a switch to a different
-    // server can't push stale UIDs. Signing back into the *same* server
-    // must not duplicate the vault: `run` pulls before it pushes, and
-    // the pull correlates by our own payload id (not the etebase uid),
-    // so the row is re-adopted and the later push updates in place
-    // rather than creating a second item.
+fn apply_note_relinks_a_row_that_lost_its_item() {
+    // A vault moved to another collection (`switch_to_collection`) leaves
+    // its rows without an item. The pull correlates by our own payload id,
+    // not the item's uid, so the row is re-adopted and the later push
+    // updates in place rather than creating a second item.
     let db = open_memory_for_tests();
     db.with_conn(|c| {
         c.execute(
-            "INSERT INTO collections(id, parent_collection_id, name, position,
-                                     created, modified, dirty)
-             VALUES ('coll_work', NULL, 'Work', 0, 1, 1, 1)",
+            "INSERT INTO collections (id, parent_collection_id, name, position, created, modified,
+                 pushed_rev)
+             VALUES ('coll_work', NULL, 'Work', 0, 1, 1, 0)",
             [],
         )?;
-        // Post-logout shape: content intact, server identity stripped.
+        // Content intact, no item.
         c.execute(
-            "INSERT INTO notes(id, parent_collection_id, title, body, position,
-                               created, modified, trashed_at, yrs_state,
-                               etebase_uid, etebase_etag, dirty,
-                               favourite, note_kind)
-             VALUES ('note_x', 'coll_work', 'Local Title', 'local body', 0, 1, 1,
-                     NULL, NULL, NULL, NULL, 1, 0, 'markdown')",
+            "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified,
+                 trashed_at, yrs_state, pushed_rev, favourite, note_kind)
+             VALUES ('note_x', 'coll_work', 'Local Title', 'local body', 0, 1, 1, NULL, NULL, 0, 0,
+                     'markdown')",
             [],
         )?;
         Ok(())
     })
     .unwrap();
 
-    // The full re-pull the cleared stoken forces: the same item, still
+    // The full re-pull the cleared cursor forces: the same item, still
     // carrying the local id it was created with.
     let remote = remote_note("note_x", Some("coll_work"), None);
     apply_note_payload(&db, &remote, "uid_x", "etag_x", None, true).unwrap();
@@ -350,7 +340,7 @@ fn apply_note_relinks_a_row_whose_etebase_uid_was_cleared() {
     let (uid, etag, count): (Option<String>, Option<String>, i64) = db
         .with_conn(|c| {
             Ok(c.query_row(
-                "SELECT etebase_uid, etebase_etag,
+                "SELECT (SELECT uid FROM sync_items WHERE kind = 'note' AND row_id = notes.id AND state = 'live'), (SELECT etag FROM sync_items WHERE kind = 'note' AND row_id = notes.id AND state = 'live'),
                         (SELECT COUNT(*) FROM notes)
                  FROM notes WHERE id = 'note_x'",
                 [],
@@ -376,14 +366,14 @@ fn apply_note_relinks_a_row_whose_etebase_uid_was_cleared() {
 fn insert_dirty_local_note(db: &Db, body: &str) {
     db.with_conn(|c| {
         c.execute(
-            "INSERT INTO notes(id, parent_collection_id, title, body, position,
-                               created, modified, trashed_at, yrs_state,
-                               etebase_uid, etebase_etag, dirty,
-                               favourite, note_kind)
-             VALUES ('note_x', NULL, 'Plan', ?1, 0, 1, 1, NULL, NULL,
-                     'uid_x', 'etag_old', 1, 0, 'markdown')",
+            "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified,
+                 trashed_at, yrs_state, pushed_rev, favourite, note_kind)
+             VALUES ('note_x', NULL, 'Plan', ?1, 0, 1, 1, NULL, NULL, 0, 0, 'markdown')",
             params![body],
         )?;
+        mindstream_storage_core::sync_items::live_for_tests(
+            c, "notes", "note_x", "uid_x", "etag_old",
+        );
         Ok(())
     })
     .unwrap();
@@ -410,7 +400,7 @@ fn apply_note_keeps_an_unopened_note_s_edit_as_a_copy_when_a_fragment_arrives() 
     let copies: Vec<Copy> = db
         .with_conn(|c| {
             let mut stmt = c.prepare(
-                "SELECT title, body, yrs_state, dirty, etebase_uid
+                "SELECT title, body, yrs_state, (rev > pushed_rev), (SELECT uid FROM sync_items WHERE kind = 'note' AND row_id = notes.id AND state = 'live')
                  FROM notes WHERE id != 'note_x'",
             )?;
             let rows = stmt.query_map([], |r| {
@@ -499,10 +489,7 @@ fn push_overtaken_by_an_edit(db: &Db, id: &str) -> NotePayload {
         })
         .unwrap();
     db.with_conn(|c| {
-        c.execute(
-            "UPDATE notes SET etebase_uid = 'uid_x', etebase_etag = 'etag_1' WHERE id = ?1",
-            params![id],
-        )?;
+        mindstream_storage_core::sync_items::live_for_tests(c, "notes", id, "uid_x", "etag_1");
         Ok(())
     })
     .unwrap();
@@ -595,7 +582,10 @@ fn apply_note_copies_a_plugin_document_both_devices_edited() {
     let base = push_overtaken_by_an_edit(&desktop, &id);
     desktop
         .with_conn(|c| {
-            c.execute("UPDATE notes SET dirty = 0 WHERE id = ?1", params![id])?;
+            c.execute(
+                "UPDATE notes SET pushed_rev = rev WHERE id = ?1",
+                params![id],
+            )?;
             Ok(())
         })
         .unwrap();
@@ -619,14 +609,14 @@ fn apply_note_copies_a_plugin_document_both_devices_edited() {
 fn insert_synced_note(db: &Db, state: &[u8]) {
     db.with_conn(|c| {
         c.execute(
-            "INSERT INTO notes(id, parent_collection_id, title, body, position,
-                               created, modified, trashed_at, yrs_state,
-                               etebase_uid, etebase_etag, dirty,
-                               favourite, note_kind)
-             VALUES ('note_x', NULL, 'Plan', 'Draft', 0, 1, 1, NULL, ?1,
-                     'uid_x', 'etag_1', 0, 0, 'markdown')",
+            "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified,
+                 trashed_at, yrs_state, pushed_rev, favourite, note_kind)
+             VALUES ('note_x', NULL, 'Plan', 'Draft', 0, 1, 1, NULL, ?1, 1, 0, 'markdown')",
             params![state],
         )?;
+        mindstream_storage_core::sync_items::live_for_tests(
+            c, "notes", "note_x", "uid_x", "etag_1",
+        );
         Ok(())
     })
     .unwrap();
@@ -648,7 +638,7 @@ fn insert_shared_folder(db: &Db) {
 fn home_of(db: &Db, id: &str) -> (Option<String>, Option<String>, Option<String>, i64) {
     db.with_conn(|c| {
         Ok(c.query_row(
-            "SELECT parent_collection_id, NULLIF(space_id, 'vault'), etebase_uid, dirty
+            "SELECT parent_collection_id, NULLIF(space_id, 'vault'), (SELECT uid FROM sync_items WHERE kind = 'note' AND row_id = notes.id AND state = 'live'), (rev > pushed_rev)
              FROM notes WHERE id = ?1",
             params![id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
@@ -675,7 +665,7 @@ fn a_moved_note_takes_in_the_edit_it_never_pulled() {
         )?;
         mindstream_storage_core::sharing::rehome_note_subtree(c, "note_x", Some("scope_1"))?;
         let seen: Option<String> = c.query_row(
-            "SELECT seen_etag FROM tombstones WHERE etebase_uid = 'uid_x'",
+            "SELECT etag FROM sync_items WHERE state = 'retiring' AND uid = 'uid_x'",
             [],
             |r| r.get(0),
         )?;
@@ -749,9 +739,9 @@ fn a_queued_delete_names_the_row_its_item_belonged_to() {
     let db = open_memory_for_tests();
     insert_synced_note(&db, &yrs_doc::editor_state_for_tests("Draft"));
     db.with_conn(|c| {
-        queue_tombstone(c, "note", "uid_x")?;
+        sync_items::retire(c, "note", "note_x")?;
         let row: Option<String> = c.query_row(
-            "SELECT row_id FROM tombstones WHERE etebase_uid = 'uid_x'",
+            "SELECT row_id FROM sync_items WHERE state = 'retiring' AND uid = 'uid_x'",
             [],
             |r| r.get(0),
         )?;
@@ -778,6 +768,8 @@ fn a_note_moved_out_and_back_before_a_sync_keeps_its_item() {
               WHERE id = 'note_x'",
             [],
         )?;
+        // Its item is in the shared folder.
+        mindstream_storage_core::sync_items::live_for_tests(c, "notes", "note_x", "uid_x", "etag");
         mindstream_storage_core::sharing::rehome_note_subtree(c, "note_x", None)?;
         mindstream_storage_core::sharing::rehome_note_subtree(c, "note_x", Some("scope_1"))?;
         Ok(())
@@ -790,7 +782,112 @@ fn a_note_moved_out_and_back_before_a_sync_keeps_its_item() {
         (Some("scope_1"), Some("uid_x"), 1)
     );
     let queued: i64 = db
-        .with_conn(|c| Ok(c.query_row("SELECT count(*) FROM tombstones", [], |r| r.get(0))?))
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT count(*) FROM sync_items WHERE state = 'retiring'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
         .unwrap();
     assert_eq!(queued, 0, "nothing to delete where it came back to");
+}
+
+/// Applying a pulled item records sync: the row is what the server has, and
+/// the change trigger must not count it as an edit to send back.
+#[test]
+fn a_pulled_item_leaves_its_row_with_nothing_to_push() {
+    let db = open_memory_for_tests();
+    let unsent = |db: &Db, table: &str, id: &str| -> bool {
+        db.with_conn(|c| {
+            Ok(c.query_row(
+                &format!("SELECT rev > pushed_rev FROM {table} WHERE id = ?1"),
+                params![id],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap()
+    };
+    apply_folder_payload(
+        &db,
+        remote_folder("f", None, "F"),
+        "uid_f",
+        "e1",
+        None,
+        true,
+    )
+    .unwrap();
+    apply_note_payload(
+        &db,
+        &remote_note("n", Some("f"), None),
+        "uid_n",
+        "e1",
+        None,
+        true,
+    )
+    .unwrap();
+    assert!(!unsent(&db, "collections", "f"), "a new folder");
+    assert!(!unsent(&db, "notes", "n"), "a new note");
+
+    let mut renamed = remote_folder("f", None, "Renamed");
+    renamed.modified += 1;
+    apply_folder_payload(&db, renamed, "uid_f", "e2", None, true).unwrap();
+    let mut edited = remote_note("n", None, Some("2026-06-10T00:00:00Z"));
+    edited.title = "Edited".into();
+    apply_note_payload(&db, &edited, "uid_n", "e2", None, true).unwrap();
+    assert!(!unsent(&db, "collections", "f"), "a changed folder");
+    assert!(!unsent(&db, "notes", "n"), "a changed note");
+    let (title, etag): (String, Option<(String, String)>) = db
+        .with_conn(|c| {
+            let title = c.query_row("SELECT title FROM notes WHERE id = 'n'", [], |r| r.get(0))?;
+            Ok((title, sync_items::live(c, "note", "n")?))
+        })
+        .unwrap();
+    assert_eq!(title, "Edited");
+    assert_eq!(etag, Some(("uid_n".into(), "e2".into())));
+
+    // An edit here after the pull is one to send.
+    db.with_conn(|c| {
+        c.execute("UPDATE notes SET title = 'Mine' WHERE id = 'n'", [])?;
+        Ok(())
+    })
+    .unwrap();
+    assert!(unsent(&db, "notes", "n"));
+}
+
+/// A signature deleted here stays deleted when a full pull brings its item
+/// again before the delete went up.
+#[test]
+fn a_pulled_signature_does_not_take_back_a_queued_delete() {
+    let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        sync_items::retiring_for_tests(
+            c,
+            spaces::VAULT,
+            "signature",
+            "uid_s",
+            Some("e1"),
+            Some("sig"),
+        );
+        Ok(())
+    })
+    .unwrap();
+    let payload = SignaturePayload {
+        id: "sig".into(),
+        data: "{}".into(),
+        created: 1,
+        modified: 1,
+    };
+    db.with_conn_mut(|c| {
+        apply_signature_payload(c, &payload, "uid_s", "e2")?;
+        let (rows, queued): (i64, String) = c.query_row(
+            "SELECT (SELECT count(*) FROM signatures),
+                    (SELECT state FROM sync_items WHERE uid = 'uid_s')",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        assert_eq!((rows, queued.as_str()), (0, "retiring"));
+        Ok(())
+    })
+    .unwrap();
 }

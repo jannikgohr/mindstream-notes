@@ -271,15 +271,12 @@ fn demo_notes_are_stored_through_ipc_and_retries_preserve_edits() {
     app.state::<Db>()
         .with_conn(|conn| {
             let stored: (String, String, Vec<u8>, i64) = conn.query_row(
-                "SELECT title, body, yrs_state, dirty FROM notes WHERE id = ?1",
+                "SELECT title, body, yrs_state, (rev > pushed_rev) FROM notes WHERE id = ?1",
                 [note_id],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )?;
             assert_eq!(stored, ("Welcome".into(), "Hello\n".into(), state, 1));
-            conn.execute(
-                "UPDATE notes SET title = 'Mine', dirty = 1 WHERE id = ?1",
-                [note_id],
-            )?;
+            conn.execute("UPDATE notes SET title = 'Mine' WHERE id = ?1", [note_id])?;
             Ok(())
         })
         .unwrap();
@@ -294,7 +291,7 @@ fn demo_notes_are_stored_through_ipc_and_retries_preserve_edits() {
     app.state::<Db>()
         .with_conn(|conn| {
             let stored: (String, i64) = conn.query_row(
-                "SELECT title, dirty FROM notes WHERE id = ?1",
+                "SELECT title, (rev > pushed_rev) FROM notes WHERE id = ?1",
                 [note_id],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )?;

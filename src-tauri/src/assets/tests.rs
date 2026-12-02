@@ -756,7 +756,7 @@ fn purging_the_last_referencing_note_frees_the_asset() {
 
 #[test]
 fn purging_the_creator_re_anchors_a_still_referenced_asset() {
-    // owning_note_id rides the sync wire and DirtyAsset requires it, so an
+    // owning_note_id rides the sync wire and UnpushedAsset requires it, so an
     // asset that outlives its creator has to be re-pointed at a live referrer
     // rather than left dangling.
     let db = open_memory_for_tests();
@@ -791,10 +791,13 @@ fn a_pushed_asset_is_tombstoned_when_its_last_reference_goes() {
         .unwrap()
         .id;
     db.with_conn(|c| {
-        c.execute(
-            "UPDATE assets SET etebase_uid = 'remote-uid' WHERE id = ?1",
-            params![asset_id],
-        )?;
+        mindstream_storage_core::sync_items::live_for_tests(
+            c,
+            "assets",
+            &asset_id,
+            "remote-uid",
+            "etag",
+        );
         Ok::<(), AppError>(())
     })
     .unwrap();
@@ -804,7 +807,7 @@ fn a_pushed_asset_is_tombstoned_when_its_last_reference_goes() {
     let tombstoned: i64 = db
         .with_conn(|c| {
             Ok(c.query_row(
-                "SELECT COUNT(*) FROM tombstones WHERE etebase_uid = 'remote-uid'",
+                "SELECT COUNT(*) FROM sync_items WHERE state = 'retiring' AND uid = 'remote-uid'",
                 [],
                 |r| r.get(0),
             )?)
@@ -1155,8 +1158,11 @@ fn pushed_asset(db: &Db, note_id: &str) -> String {
         .unwrap()
         .id;
     db.with_conn(|c| {
+        mindstream_storage_core::sync_items::live_for_tests(
+            c, "assets", &asset_id, "uid_gif", "etag",
+        );
         c.execute(
-            "UPDATE assets SET etebase_uid = 'uid_gif', dirty = 0 WHERE id = ?1",
+            "UPDATE assets SET pushed_rev = rev WHERE id = ?1",
             params![asset_id],
         )?;
         Ok::<(), AppError>(())
@@ -1193,7 +1199,13 @@ fn the_sweep_keeps_an_image_only_the_crdt_still_shows() {
     assert_eq!(removed, 0, "the editor still draws this image");
     assert!(db.with_conn(|c| load(c, &asset_id)).is_ok());
     let tombstones: i64 = db
-        .with_conn(|c| Ok(c.query_row("SELECT COUNT(*) FROM tombstones", [], |r| r.get(0))?))
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT COUNT(*) FROM sync_items WHERE state = 'retiring'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
         .unwrap();
     assert_eq!(tombstones, 0, "no delete may reach the other devices");
     let refs = db

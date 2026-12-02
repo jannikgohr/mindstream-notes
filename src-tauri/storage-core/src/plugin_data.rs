@@ -133,11 +133,11 @@ pub fn write(
     Ok(WriteOutcome::Written)
 }
 
-/// A synced edit the user did not make in an editor. Bumping `modified`
-/// keeps a push in flight from clearing `dirty` over it.
+/// A synced edit the user did not make in an editor: the next sync pushes
+/// it, even past a push in flight (`rev`).
 fn save(conn: &Connection, note_id: &str, state: &[u8]) -> AppResult<()> {
     conn.execute(
-        "UPDATE notes SET yrs_state = ?2, modified = ?3, dirty = 1 WHERE id = ?1",
+        "UPDATE notes SET yrs_state = ?2, modified = ?3, rev = rev + 1 WHERE id = ?1",
         params![note_id, state, crate::time::now_ms()],
     )?;
     Ok(())

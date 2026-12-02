@@ -9,7 +9,9 @@ export interface NoteRow {
   id: string;
   title: string;
   body: string;
-  dirty: number;
+  /** The note has changes to push. */
+  unsent: number;
+  /** Its item in its space, from `sync_items`. */
   etebase_uid: string | null;
   trashed_at: string | null;
   parent_collection_id: string | null;
@@ -20,8 +22,11 @@ export interface NoteRow {
   yrs_state: Uint8Array | null;
 }
 
-const COLUMNS =
-  "id, title, body, dirty, etebase_uid, trashed_at, parent_collection_id, NULLIF(space_id, 'vault') AS shared_space, claim, note_kind, yrs_state";
+const COLUMNS = `id, title, body, rev > pushed_rev AS unsent,
+  (SELECT uid FROM sync_items s
+    WHERE s.kind = 'note' AND s.row_id = notes.id AND s.state = 'live') AS etebase_uid,
+  trashed_at, parent_collection_id, NULLIF(space_id, 'vault') AS shared_space, claim,
+  note_kind, yrs_state`;
 
 export function notes(d: Device) {
   return d.query<NoteRow>(
@@ -41,13 +46,13 @@ export interface FolderRow {
   shared_space: string | null;
   /** Set on the top of a folder this account shares. */
   shared_by_me: number;
-  dirty: number;
+  unsent: number;
 }
 
 export function folders(d: Device) {
   return d.query<FolderRow>(
     `SELECT c.id, c.name, c.parent_collection_id, NULLIF(c.space_id, 'vault') AS shared_space,
-            c.anchor * s.shared_by_me AS shared_by_me, c.dirty
+            c.anchor * s.shared_by_me AS shared_by_me, c.rev > c.pushed_rev AS unsent
        FROM collections c JOIN spaces s ON s.id = c.space_id
       WHERE c.name LIKE ? ORDER BY c.name`,
     `${PREFIX}%`
@@ -205,7 +210,7 @@ export function describe(d: Device) {
       .filter((line) => /^[A-Z0-9]+-|^file:/.test(line))
       .join(' ');
     const flags = [
-      r.dirty ? 'dirty' : '',
+      r.unsent ? 'unsent' : '',
       r.claim !== 'home' ? r.claim : '',
       r.etebase_uid ? '' : 'unpushed'
     ].filter(Boolean);
@@ -213,7 +218,7 @@ export function describe(d: Device) {
   });
   for (const f of folders(d)) {
     lines.push(
-      `  folder ${f.name} @${folderPath(d, f)}${f.dirty ? ' (dirty)' : ''}`
+      `  folder ${f.name} @${folderPath(d, f)}${f.unsent ? ' (unsent)' : ''}`
     );
   }
   return lines;

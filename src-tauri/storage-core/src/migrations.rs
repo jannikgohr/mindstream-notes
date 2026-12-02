@@ -26,10 +26,10 @@ const MIGRATIONS: &[Migration] = &[Migration {
     to: 1,
     // Every time is integer milliseconds since the Unix epoch.
     //
-    // Sync columns, on each synced table: `etebase_uid` is the server item
-    // (NULL until the first push), `etebase_etag` the revision last merged,
-    // `dirty` says the row has changes to push. `space_id` names the space
-    // a row belongs to (`spaces`) and so the collection it syncs with.
+    // Sync columns, on each synced table: `rev` and `pushed_rev` say whether
+    // the row has changes to push, see the triggers below. Its server item is
+    // in `sync_items`. `space_id` names the space a row belongs to (`spaces`)
+    // and so the collection it syncs with.
     //
     // A note or folder also carries the order of its moves (`moved_at`,
     // `carry_gen`, `carry_depth`, `carried_at`, see `moves`) and its `claim`:
@@ -86,9 +86,9 @@ const MIGRATIONS: &[Migration] = &[Migration {
             created              INTEGER NOT NULL CHECK (created > 0),
             modified             INTEGER NOT NULL CHECK (modified > 0),
             trashed_at           INTEGER CHECK (trashed_at > 0),
-            etebase_uid          TEXT,
-            etebase_etag         TEXT,
-            dirty                INTEGER NOT NULL DEFAULT 1 CHECK (dirty IN (0, 1)),
+            rev                  INTEGER NOT NULL DEFAULT 1 CHECK (rev > 0),
+            pushed_rev           INTEGER NOT NULL DEFAULT 0
+                                 CHECK (pushed_rev >= 0 AND pushed_rev <= rev),
             claim                TEXT NOT NULL DEFAULT 'home'
                                  CHECK (claim IN ('home', 'awaiting', 'grace')),
             waited               INTEGER NOT NULL DEFAULT 0 CHECK (waited >= 0),
@@ -106,9 +106,7 @@ const MIGRATIONS: &[Migration] = &[Migration {
         ) STRICT;
         CREATE INDEX idx_collections_parent ON collections(parent_collection_id);
         CREATE INDEX idx_collections_trashed ON collections(trashed_at);
-        CREATE INDEX idx_collections_dirty ON collections(dirty) WHERE dirty = 1;
-        CREATE INDEX idx_collections_etebase_uid ON collections(etebase_uid)
-            WHERE etebase_uid IS NOT NULL;
+        CREATE INDEX idx_collections_unpushed ON collections(space_id) WHERE rev > pushed_rev;
         CREATE INDEX idx_collections_space ON collections(space_id);
         CREATE UNIQUE INDEX idx_collections_anchor ON collections(space_id) WHERE anchor = 1;
 
@@ -136,9 +134,9 @@ const MIGRATIONS: &[Migration] = &[Migration {
             tags_state           BLOB,
             pdf_text             TEXT,
             pdf_text_signature   TEXT,
-            etebase_uid          TEXT,
-            etebase_etag         TEXT,
-            dirty                INTEGER NOT NULL DEFAULT 1 CHECK (dirty IN (0, 1)),
+            rev                  INTEGER NOT NULL DEFAULT 1 CHECK (rev > 0),
+            pushed_rev           INTEGER NOT NULL DEFAULT 0
+                                 CHECK (pushed_rev >= 0 AND pushed_rev <= rev),
             claim                TEXT NOT NULL DEFAULT 'home'
                                  CHECK (claim IN ('home', 'awaiting', 'grace')),
             waited               INTEGER NOT NULL DEFAULT 0 CHECK (waited >= 0),
@@ -155,8 +153,7 @@ const MIGRATIONS: &[Migration] = &[Migration {
             changed_at           INTEGER NOT NULL DEFAULT 0 CHECK (changed_at >= 0)
         ) STRICT;
         CREATE INDEX idx_notes_trashed ON notes(trashed_at);
-        CREATE INDEX idx_notes_dirty ON notes(dirty) WHERE dirty = 1;
-        CREATE INDEX idx_notes_etebase_uid ON notes(etebase_uid) WHERE etebase_uid IS NOT NULL;
+        CREATE INDEX idx_notes_unpushed ON notes(space_id) WHERE rev > pushed_rev;
         CREATE INDEX idx_notes_favourite ON notes(favourite) WHERE favourite = 1;
         CREATE INDEX idx_notes_space ON notes(space_id);
         CREATE INDEX idx_notes_change_seq ON notes(change_seq, note_kind);
@@ -164,7 +161,7 @@ const MIGRATIONS: &[Migration] = &[Migration {
         -- listing the tree walks each note's body and CRDT state.
         CREATE INDEX idx_notes_summary ON notes(
             parent_collection_id, position, title, id, created, modified,
-            trashed_at, favourite, etebase_uid, note_kind
+            trashed_at, favourite, note_kind
         );
 
         CREATE TABLE note_tags (
@@ -278,15 +275,13 @@ const MIGRATIONS: &[Migration] = &[Migration {
             content_hash   TEXT NOT NULL,
             created        INTEGER NOT NULL CHECK (created > 0),
             modified       INTEGER NOT NULL CHECK (modified > 0),
-            etebase_uid    TEXT,
-            etebase_etag   TEXT,
-            dirty          INTEGER NOT NULL DEFAULT 1 CHECK (dirty IN (0, 1)),
+            rev            INTEGER NOT NULL DEFAULT 1 CHECK (rev > 0),
+            pushed_rev     INTEGER NOT NULL DEFAULT 0 CHECK (pushed_rev >= 0 AND pushed_rev <= rev),
             claim          TEXT NOT NULL DEFAULT 'home' CHECK (claim IN ('home', 'let_go')),
             space_id       TEXT NOT NULL DEFAULT 'vault' REFERENCES spaces(id)
         ) STRICT;
         CREATE INDEX idx_assets_owning_note ON assets(owning_note_id);
-        CREATE INDEX idx_assets_dirty ON assets(dirty) WHERE dirty = 1;
-        CREATE INDEX idx_assets_etebase_uid ON assets(etebase_uid) WHERE etebase_uid IS NOT NULL;
+        CREATE INDEX idx_assets_unpushed ON assets(space_id) WHERE rev > pushed_rev;
         -- Not UNIQUE. Two devices that attach the same file offline each
         -- upload an item of their own, and a pull has to store both: notes
         -- name an attachment by id. A move between spaces, a PDF import and
@@ -364,32 +359,108 @@ const MIGRATIONS: &[Migration] = &[Migration {
             data         TEXT NOT NULL,
             created      INTEGER NOT NULL CHECK (created > 0),
             modified     INTEGER NOT NULL CHECK (modified > 0),
-            etebase_uid  TEXT,
-            etebase_etag TEXT,
-            dirty        INTEGER NOT NULL DEFAULT 1 CHECK (dirty IN (0, 1))
+            rev          INTEGER NOT NULL DEFAULT 1 CHECK (rev > 0),
+            pushed_rev   INTEGER NOT NULL DEFAULT 0 CHECK (pushed_rev >= 0 AND pushed_rev <= rev)
         ) STRICT;
-        CREATE INDEX idx_signatures_dirty ON signatures(dirty) WHERE dirty = 1;
-        CREATE INDEX idx_signatures_etebase_uid ON signatures(etebase_uid)
-            WHERE etebase_uid IS NOT NULL;
+        CREATE INDEX idx_signatures_unpushed ON signatures(id) WHERE rev > pushed_rev;
 
-        -- Deletes queued for the server. `seen_etag` is the revision this
-        -- device had merged when it queued the delete and `row_id` the row
-        -- the item belonged to: a delete of any other revision would take
-        -- content with it that this device never saw. While that row is in
-        -- another space and has no item there yet, the delete is the first
-        -- half of a move (`sync::push`). `deleted_at` is set on a delete for
-        -- good: when it was, as a move's `moved_at`.
-        CREATE TABLE tombstones (
-            kind           TEXT NOT NULL
-                           CHECK (kind IN ('note', 'folder', 'asset', 'signature')),
-            etebase_uid    TEXT NOT NULL,
-            queued_at      INTEGER NOT NULL CHECK (queued_at > 0),
-            space_id       TEXT NOT NULL DEFAULT 'vault' REFERENCES spaces(id),
-            seen_etag      TEXT,
-            row_id         TEXT,
-            deleted_at     INTEGER CHECK (deleted_at > 0),
-            PRIMARY KEY (kind, etebase_uid)
-        ) STRICT;
+        -- What this device knows of the server's items, one row per item of
+        -- a space. A `live` item is the row `row_id` of its kind at `etag`,
+        -- the revision last merged here; a row has at most one, in its own
+        -- space, and a row without one has not been sent there yet. A
+        -- `retiring` item is one this device still has to delete on the
+        -- server. Its `etag` is the revision this device had merged: a delete
+        -- of any other would take content with it that this device never
+        -- saw, and one without is not sent until a pulled item confirms it.
+        -- While its row is in another space with no live item there yet, the
+        -- delete is the first half of a move (`sync::push`). `deleted_at` is
+        -- set on a delete for good: when it was, as a move's `moved_at`.
+        -- `held` marks the item of a folder copy that a delete for good
+        -- reached while something was still in it: the copy keeps the item
+        -- if it still holds something once every space has been pulled
+        -- (`sync::claim::drop_emptied_folders`).
+        CREATE TABLE sync_items (
+            space_id   TEXT NOT NULL REFERENCES spaces(id),
+            uid        TEXT NOT NULL,
+            kind       TEXT NOT NULL CHECK (kind IN ('note', 'folder', 'asset', 'signature')),
+            state      TEXT NOT NULL CHECK (state IN ('live', 'retiring')),
+            row_id     TEXT,
+            etag       TEXT,
+            deleted_at INTEGER CHECK (deleted_at > 0),
+            held       INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1)),
+            PRIMARY KEY (space_id, uid),
+            CHECK (held = 0 OR state = 'retiring'),
+            CHECK (state = 'retiring'
+                   OR (row_id IS NOT NULL AND etag IS NOT NULL AND deleted_at IS NULL))
+        ) STRICT, WITHOUT ROWID;
+        CREATE UNIQUE INDEX idx_sync_items_live ON sync_items(kind, row_id) WHERE state = 'live';
+        CREATE INDEX idx_sync_items_row ON sync_items(row_id);
+        CREATE INDEX idx_sync_items_uid ON sync_items(uid);
+
+        -- A row's live item goes with the row. Whoever deletes a row whose
+        -- item the server should lose retires the item first.
+        CREATE TRIGGER notes_item_gone AFTER DELETE ON notes BEGIN
+            DELETE FROM sync_items WHERE kind = 'note' AND row_id = old.id AND state = 'live';
+        END;
+        CREATE TRIGGER collections_item_gone AFTER DELETE ON collections BEGIN
+            DELETE FROM sync_items WHERE kind = 'folder' AND row_id = old.id AND state = 'live';
+        END;
+        CREATE TRIGGER assets_item_gone AFTER DELETE ON assets BEGIN
+            DELETE FROM sync_items WHERE kind = 'asset' AND row_id = old.id AND state = 'live';
+        END;
+        CREATE TRIGGER signatures_item_gone AFTER DELETE ON signatures BEGIN
+            DELETE FROM sync_items WHERE kind = 'signature' AND row_id = old.id AND state = 'live';
+        END;
+
+        -- `rev` counts a row's changes that other devices should get, and
+        -- `pushed_rev` is the one the server last took from here or this
+        -- device last took from the server: a row needs pushing while
+        -- `rev > pushed_rev`. These triggers count every change to what an
+        -- item carries. A write that records sync, applying a pulled item or
+        -- acknowledging a push, sets `rev` or `pushed_rev` itself and so is
+        -- not counted (`sync_items::SYNCED`). Losing an owner to a deleted note is
+        -- not a change of an attachment.
+        CREATE TRIGGER notes_rev AFTER UPDATE ON notes
+            WHEN new.rev = old.rev AND new.pushed_rev = old.pushed_rev AND (
+                 new.parent_collection_id IS NOT old.parent_collection_id
+              OR new.title IS NOT old.title OR new.body IS NOT old.body
+              OR new.position IS NOT old.position OR new.created IS NOT old.created
+              OR new.modified IS NOT old.modified OR new.trashed_at IS NOT old.trashed_at
+              OR new.favourite IS NOT old.favourite OR new.note_kind IS NOT old.note_kind
+              OR new.yrs_state IS NOT old.yrs_state OR new.tags_state IS NOT old.tags_state
+              OR new.space_id IS NOT old.space_id OR new.moved_at IS NOT old.moved_at
+              OR new.carry_gen IS NOT old.carry_gen OR new.carry_depth IS NOT old.carry_depth
+              OR new.carried_at IS NOT old.carried_at)
+        BEGIN
+            UPDATE notes SET rev = rev + 1 WHERE id = new.id;
+        END;
+        CREATE TRIGGER collections_rev AFTER UPDATE ON collections
+            WHEN new.rev = old.rev AND new.pushed_rev = old.pushed_rev AND (
+                 new.parent_collection_id IS NOT old.parent_collection_id
+              OR new.name IS NOT old.name OR new.position IS NOT old.position
+              OR new.created IS NOT old.created OR new.modified IS NOT old.modified
+              OR new.trashed_at IS NOT old.trashed_at OR new.space_id IS NOT old.space_id
+              OR new.moved_at IS NOT old.moved_at OR new.carry_gen IS NOT old.carry_gen
+              OR new.carry_depth IS NOT old.carry_depth OR new.carried_at IS NOT old.carried_at)
+        BEGIN
+            UPDATE collections SET rev = rev + 1 WHERE id = new.id;
+        END;
+        CREATE TRIGGER assets_rev AFTER UPDATE ON assets
+            WHEN new.rev = old.rev AND new.pushed_rev = old.pushed_rev AND (
+                 (new.owning_note_id IS NOT old.owning_note_id AND new.owning_note_id IS NOT NULL)
+              OR new.mime_type IS NOT old.mime_type OR new.bytes IS NOT old.bytes
+              OR new.size IS NOT old.size OR new.created IS NOT old.created
+              OR new.modified IS NOT old.modified OR new.space_id IS NOT old.space_id)
+        BEGIN
+            UPDATE assets SET rev = rev + 1 WHERE id = new.id;
+        END;
+        CREATE TRIGGER signatures_rev AFTER UPDATE ON signatures
+            WHEN new.rev = old.rev AND new.pushed_rev = old.pushed_rev AND (
+                 new.data IS NOT old.data OR new.created IS NOT old.created
+              OR new.modified IS NOT old.modified)
+        BEGIN
+            UPDATE signatures SET rev = rev + 1 WHERE id = new.id;
+        END;
 
         -- Moves this device saw in a pull that nothing here was waiting
         -- for yet: the item `uid` of the space `space_id` was deleted, moved

@@ -62,8 +62,8 @@ pub struct AssetSummary {
     pub size: i64,
     pub created: String,
     pub modified: String,
-    /// True once the asset's been pushed to the remote (i.e. has an
-    /// `etebase_uid`). Mirrors the same field on `NoteSummary`.
+    /// True while the asset has an item in its space. Mirrors the same field
+    /// on `NoteSummary`.
     pub pushed: bool,
 }
 
@@ -155,7 +155,6 @@ pub fn import_ink_pdf_note_inner(conn: &Connection, input: ImportInkPdfNote) -> 
 }
 
 pub fn row_to_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<AssetSummary> {
-    let etebase_uid: Option<String> = row.get("etebase_uid")?;
     Ok(AssetSummary {
         id: row.get("id")?,
         owning_note_id: row.get("owning_note_id")?,
@@ -163,7 +162,7 @@ pub fn row_to_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<AssetSummary>
         size: row.get("size")?,
         created: crate::time::column(row, "created")?,
         modified: crate::time::column(row, "modified")?,
-        pushed: etebase_uid.is_some(),
+        pushed: row.get("pushed")?,
     })
 }
 
@@ -392,8 +391,7 @@ pub fn normalize_asset_ids_for_note(
 /// references. Returns how many blobs were freed.
 ///
 /// Called from [`crate::notes::purge`] *before* the note row goes, which is
-/// the only point where the note's references and its assets' `etebase_uid`s
-/// are both still readable. Assets that survive because another note
+/// the only point where the note's references are still readable. Assets that survive because another note
 /// references them get their `owning_note_id` re-pointed at one of those
 /// survivors, so the anchor the sync payload needs stays valid.
 pub fn release_note_assets(conn: &Connection, note_id: &str) -> AppResult<usize> {
@@ -434,7 +432,7 @@ pub fn release_note_assets(conn: &Connection, note_id: &str) -> AppResult<usize>
                 let now = crate::time::now_ms();
                 conn.execute(
                     "UPDATE assets
-                     SET owning_note_id = ?1, modified = ?4, dirty = 1
+                     SET owning_note_id = ?1, modified = ?4
                      WHERE id = ?2 AND owning_note_id = ?3",
                     params![other_note, asset_id, note_id, now],
                 )?;
@@ -499,17 +497,7 @@ pub fn live_note_referencing_asset(
 /// Delete one asset row, queueing a server-side delete first if it had been
 /// pushed. Returns 1 if a row went away.
 pub fn delete_asset(conn: &Connection, asset_id: &str) -> AppResult<usize> {
-    let etebase_uid: Option<String> = conn
-        .query_row(
-            "SELECT etebase_uid FROM assets WHERE id = ?1",
-            params![asset_id],
-            |r| r.get::<_, Option<String>>(0),
-        )
-        .optional()?
-        .flatten();
-    if let Some(uid) = etebase_uid {
-        crate::tombstones::queue_tombstone(conn, "asset", &uid)?;
-    }
+    crate::sync_items::retire(conn, "asset", asset_id)?;
     Ok(conn.execute("DELETE FROM assets WHERE id = ?1", params![asset_id])?)
 }
 
@@ -546,7 +534,10 @@ pub fn import_pdf_note_inner(conn: &Connection, input: ImportPdfNote) -> AppResu
 pub fn load(conn: &Connection, id: &str) -> AppResult<Asset> {
     let mut stmt = conn.prepare(
         "SELECT id, owning_note_id, mime_type, bytes, size,
-                created, modified, etebase_uid
+                created, modified,
+                EXISTS(SELECT 1 FROM sync_items s
+                        WHERE s.kind = 'asset' AND s.row_id = assets.id AND s.state = 'live')
+                    AS pushed
          FROM assets WHERE id = ?1",
     )?;
     let row_data = stmt
@@ -565,7 +556,10 @@ pub fn load(conn: &Connection, id: &str) -> AppResult<Asset> {
 
 pub fn load_summary(conn: &Connection, id: &str) -> AppResult<AssetSummary> {
     conn.query_row(
-        "SELECT id, owning_note_id, mime_type, size, created, modified, etebase_uid
+        "SELECT id, owning_note_id, mime_type, size, created, modified,
+                EXISTS(SELECT 1 FROM sync_items s
+                        WHERE s.kind = 'asset' AND s.row_id = assets.id AND s.state = 'live')
+                    AS pushed
          FROM assets WHERE id = ?1",
         params![id],
         row_to_summary,

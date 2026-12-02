@@ -89,9 +89,11 @@ mod tests {
 
     fn dirty(db: &Db, id: &str) -> i64 {
         db.with_conn(|c| {
-            c.query_row("SELECT dirty FROM notes WHERE id = ?1", params![id], |r| {
-                r.get(0)
-            })
+            c.query_row(
+                "SELECT (rev > pushed_rev) FROM notes WHERE id = ?1",
+                params![id],
+                |r| r.get(0),
+            )
             .map_err(Into::into)
         })
         .unwrap()
@@ -139,9 +141,12 @@ mod tests {
         let id = make_pdf_note(&db);
         // Clear the create-time dirty flag so we can detect a spurious bump.
         db.with_conn(|c| {
-            c.execute("UPDATE notes SET dirty = 0 WHERE id = ?1", params![id])
-                .map(|_| ())
-                .map_err(Into::into)
+            c.execute(
+                "UPDATE notes SET pushed_rev = rev WHERE id = ?1",
+                params![id],
+            )
+            .map(|_| ())
+            .map_err(Into::into)
         })
         .unwrap();
 

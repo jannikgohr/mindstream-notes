@@ -90,9 +90,10 @@ None of these open the editor. They all trust `body`:
 A pull merges `yrs_state` but has to take one device's `body`, because nothing
 on the receiving side can render the merged fragment (`apply_note_payload` in
 `src-tauri/src/sync/apply/notes.rs`). A row with unpushed content keeps its own
-rendering, and every other row takes the incoming one. Whether a dirty row
-really has unpushed content is checked with `yrs_doc::contains_state`, because
-a server switch marks every row dirty (`auth::reset_sync_cursors`).
+rendering, and every other row takes the incoming one. Whether a row with
+changes to push really has unpushed content is checked with
+`yrs_doc::contains_state`, because another account signing in marks every row
+for a push (`sync_items::forget_account`).
 
 When two devices both edited a note offline, neither rendering matches the
 merged document, and `body` stays behind until an editor saves the note. The

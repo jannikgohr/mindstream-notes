@@ -188,7 +188,7 @@ mod tests {
         assert_eq!(insert(&conn, vec![demo()]).unwrap(), vec![id.clone()]);
         let row: (String, Vec<u8>, i64) = conn
             .query_row(
-                "SELECT body, yrs_state, dirty FROM notes WHERE id = ?1",
+                "SELECT body, yrs_state, rev > pushed_rev FROM notes WHERE id = ?1",
                 [&id],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
@@ -199,7 +199,7 @@ mod tests {
         seed(&conn).unwrap();
         let (notes, ordinary): (i64, i64) = conn
             .query_row(
-                "SELECT COUNT(*), SUM(id LIKE 'note\\_%' ESCAPE '\\' AND dirty = 1) FROM notes",
+                "SELECT COUNT(*), SUM(id LIKE 'note\\_%' ESCAPE '\\' AND rev > pushed_rev) FROM notes",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )

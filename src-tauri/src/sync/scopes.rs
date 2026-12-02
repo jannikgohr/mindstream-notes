@@ -35,7 +35,7 @@ use crate::sharing::{
 
 use super::format::{self, FormatHold, Standing};
 use super::{
-    drain_tombstones_absorbing, pull_space, push_assets, push_folders, push_notes, room_keys,
+    drain_retiring_absorbing, pull_space, push_assets, push_folders, push_notes, room_keys,
     save_cursor, scopes_to_fetch, scopes_with_local_work, Changes, Held, LimitReached, Sources,
     SpacePull, SyncDelta,
 };
@@ -57,7 +57,7 @@ impl OpenScope {
     }
 
     /// Someone who may only read cannot upload. Pushing anyway fails on the
-    /// server and leaves the edited row dirty, so every later sync would
+    /// server and leaves the edited row unsent, so every later sync would
     /// retry the same doomed push. Such a member pulls and never pushes.
     fn writable(&self) -> bool {
         !matches!(self.access, CollectionAccessLevel::ReadOnly)
@@ -291,7 +291,7 @@ fn pull_one_scope(
     let scope = open.scope();
     db.with_conn(|c| Ok(mindstream_storage_core::spaces::add_shared(c, scope)?))?;
 
-    // In a folder that is read-only here, a dirty row is a bug or what is
+    // In a folder that is read-only here, an unsent row is a bug or what is
     // left of one. Drop those edits, rewind the cursor, and let the pull
     // below put the server's content back.
     if !open.writable() {
@@ -307,7 +307,7 @@ fn pull_one_scope(
 
     let space = SpacePull {
         scope: Some(scope),
-        preserve_dirty_local_edits: open.writable(),
+        preserve_local_edits: open.writable(),
     };
     held.extend(pull_space(db, &open.im, &space, delta)?);
 
@@ -322,12 +322,12 @@ fn pull_one_scope(
 /// Push the deletions queued for each shared folder this device may write
 /// to. Runs for every folder before anything new is pushed to any, see
 /// `sync::run`. A folder that fails is logged and the others go on.
-pub(super) fn drain_scope_tombstones(db: &Db, scopes: &[OpenScope], absorbed: &mut Vec<String>) {
+pub(super) fn drain_scope_retiring(db: &Db, scopes: &[OpenScope], absorbed: &mut Vec<String>) {
     for open in scopes.iter().filter(|open| open.pushes()) {
         for kind in ["folder", "note", "asset"] {
             let scope = Some(open.scope());
             if let Err(e) =
-                drain_tombstones_absorbing(db, &open.im, kind, scope, Some(&mut *absorbed))
+                drain_retiring_absorbing(db, &open.im, kind, scope, Some(&mut *absorbed))
             {
                 log::warn!(
                     "[sync] shared folder {}: deleting {kind}s failed: {e}",
@@ -426,7 +426,7 @@ struct ReadOnlyScopeRepair {
     notes_reset: usize,
     assets_discarded: usize,
     assets_reset: usize,
-    tombstones_discarded: usize,
+    deletes_discarded: usize,
 }
 
 impl ReadOnlyScopeRepair {
@@ -437,7 +437,7 @@ impl ReadOnlyScopeRepair {
             + self.notes_reset
             + self.assets_discarded
             + self.assets_reset
-            + self.tombstones_discarded
+            + self.deletes_discarded
     }
 }
 
@@ -445,46 +445,55 @@ fn discard_read_only_scope_edits(db: &Db, scope: &str) -> AppResult<ReadOnlyScop
     db.with_conn_mut(|conn| {
         let tx = conn.transaction()?;
 
-        let tombstones_discarded =
-            tx.execute("DELETE FROM tombstones WHERE space_id = ?1", params![scope])?;
+        let deletes_discarded = tx.execute(
+            "DELETE FROM sync_items WHERE space_id = ?1 AND state = 'retiring'",
+            params![scope],
+        )?;
         let assets_discarded = tx.execute(
             // An image added to a note that waits to leave waits with it.
-            "DELETE FROM assets
-             WHERE space_id = ?1 AND dirty = 1 AND etebase_uid IS NULL
+            &format!(
+                "DELETE FROM assets
+             WHERE space_id = ?1 AND rev > pushed_rev AND NOT {}
                AND claim = 'home'
                AND NOT EXISTS(SELECT 1 FROM notes n
                                WHERE n.id = assets.owning_note_id AND n.claim != 'home')",
+                mindstream_storage_core::sync_items::has_live_sql("asset", "assets.id")
+            ),
             params![scope],
         )?;
         let notes_discarded = tx.execute(
-            "DELETE FROM notes
-             WHERE space_id = ?1 AND dirty = 1 AND etebase_uid IS NULL
-               AND claim = 'home'",
+            &format!(
+                "DELETE FROM notes
+                  WHERE space_id = ?1 AND rev > pushed_rev AND NOT {} AND claim = 'home'",
+                mindstream_storage_core::sync_items::has_live_sql("note", "notes.id")
+            ),
             params![scope],
         )?;
         let folders_discarded = tx.execute(
-            "DELETE FROM collections
-             WHERE space_id = ?1 AND dirty = 1 AND etebase_uid IS NULL
-               AND claim = 'home'",
+            &format!(
+                "DELETE FROM collections
+                  WHERE space_id = ?1 AND rev > pushed_rev AND NOT {} AND claim = 'home'",
+                mindstream_storage_core::sync_items::has_live_sql("folder", "collections.id")
+            ),
             params![scope],
         )?;
 
         let notes_reset = tx.execute(
             "UPDATE notes
-                SET dirty = 0, yrs_state = NULL, tags_state = NULL
-              WHERE space_id = ?1 AND dirty = 1 AND claim = 'home'",
+                SET pushed_rev = rev, yrs_state = NULL, tags_state = NULL
+              WHERE space_id = ?1 AND rev > pushed_rev AND claim = 'home'",
             params![scope],
         )?;
         let folders_reset = tx.execute(
             "UPDATE collections
-                SET dirty = 0
-              WHERE space_id = ?1 AND dirty = 1 AND claim = 'home'",
+                SET pushed_rev = rev
+              WHERE space_id = ?1 AND rev > pushed_rev AND claim = 'home'",
             params![scope],
         )?;
         let assets_reset = tx.execute(
             "UPDATE assets
-                SET dirty = 0
-              WHERE space_id = ?1 AND dirty = 1 AND claim = 'home'
+                SET pushed_rev = rev
+              WHERE space_id = ?1 AND rev > pushed_rev AND claim = 'home'
                 AND NOT EXISTS(SELECT 1 FROM notes n
                                 WHERE n.id = assets.owning_note_id AND n.claim != 'home')",
             params![scope],
@@ -498,7 +507,7 @@ fn discard_read_only_scope_edits(db: &Db, scope: &str) -> AppResult<ReadOnlyScop
             notes_reset,
             assets_discarded,
             assets_reset,
-            tombstones_discarded,
+            deletes_discarded,
         })
     })
 }

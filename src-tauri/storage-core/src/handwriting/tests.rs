@@ -27,7 +27,7 @@ fn ink_note(conn: &Connection, state: &[u8]) -> String {
     )
     .unwrap();
     conn.execute(
-        "UPDATE notes SET yrs_state = ?2, dirty = 0, pdf_text = 'cached', pdf_text_signature = 'x' WHERE id = ?1",
+        "UPDATE notes SET yrs_state = ?2, pushed_rev = rev, pdf_text = 'cached', pdf_text_signature = 'x' WHERE id = ?1",
         params![note.summary.id, state],
     )
     .unwrap();
@@ -94,7 +94,7 @@ fn only_the_active_recognizer_writes_and_only_for_current_strokes() {
     );
     let (dirty, cached): (bool, Option<String>) = conn
         .query_row(
-            "SELECT dirty, pdf_text FROM notes WHERE id = ?1",
+            "SELECT rev > pushed_rev, pdf_text FROM notes WHERE id = ?1",
             params![id],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
@@ -244,7 +244,8 @@ fn removing_recognized_text_counts_first_then_clears_text_and_the_recognizer() {
         .signature
         .clone();
     write(&mut conn, &id, "a", &signature);
-    conn.execute("UPDATE notes SET dirty = 0", []).unwrap();
+    conn.execute("UPDATE notes SET pushed_rev = rev", [])
+        .unwrap();
 
     let counted = remove_all(&mut conn, false).unwrap();
     assert_eq!(counted.notes, 1);
@@ -253,7 +254,9 @@ fn removing_recognized_text_counts_first_then_clears_text_and_the_recognizer() {
     assert_eq!(remove_all(&mut conn, true).unwrap(), counted);
     assert!(yrs_doc::ink_recognized(&stored_state(&conn, &id)).is_empty());
     let dirty: i64 = conn
-        .query_row("SELECT SUM(dirty) FROM notes", [], |row| row.get(0))
+        .query_row("SELECT SUM(rev > pushed_rev) FROM notes", [], |row| {
+            row.get(0)
+        })
         .unwrap();
     assert_eq!(dirty, 1, "only the note that had text is touched");
     assert_eq!(active_recognizer(&conn).unwrap(), None);

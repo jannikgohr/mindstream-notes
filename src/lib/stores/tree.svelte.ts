@@ -133,8 +133,8 @@ export async function createNoteIn(
   // doesn't exist locally until the first push, and the room id is the
   // etebase Item UID. Kicking off a sync now means the note can join its
   // live room as soon as the round-trip completes; NoteEditor reactively
-  // (re-)inits its CollabProvider once tree.notesById[id].etebase_uid is
-  // populated by the post-push loadTree.
+  // (re-)inits its CollabProvider once tree.notesById[id].pushed is set by
+  // the post-push loadTree.
   //
   // Best-effort: silent on offline / not-signed-in failures. If runner
   // coalesced our call with a periodic sync that started just before the

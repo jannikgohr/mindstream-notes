@@ -1,6 +1,6 @@
 //! Which space may write a row, and how both ends of a move take it over.
 
-use super::fixtures::remote_note;
+use super::fixtures::{remote_folder, remote_note};
 use super::*;
 use mindstream_storage_core::moves::MoveKey;
 
@@ -22,9 +22,8 @@ fn device() -> Db {
         ] {
             spaces::share_for_tests(c, scope, Some(role), None, mine)?;
             c.execute(
-                "INSERT INTO collections (id, name, created, modified, space_id, anchor,
-                                          etebase_uid, dirty)
-                 VALUES (?1, ?1, 1, 1, ?1, 1, 'root_' || ?1, 0)",
+                "INSERT INTO collections (id, name, created, modified, space_id, anchor, pushed_rev)
+             VALUES (?1, ?1, 1, 1, ?1, 1, 1)",
                 params![scope],
             )?;
         }
@@ -54,14 +53,12 @@ fn carry(moved_at: i64, depth: i64, carried_at: i64) -> MoveKey {
 fn note(db: &Db, id: &str, scope: Option<&str>, uid: Option<&str>, dirty: bool, order: MoveKey) {
     db.with_conn(|c| {
         c.execute(
-            "INSERT INTO notes (id, parent_collection_id, title, created, modified,
-                                space_id, etebase_uid, etebase_etag, dirty,
-                                moved_at, carry_gen, carry_depth, carried_at)
-             VALUES (?1, ?2, ?1, 1, 1000, ?9, ?3, 'etag', ?4, ?5, ?6, ?7, ?8)",
+            "INSERT INTO notes (id, parent_collection_id, title, created, modified, space_id,
+                 pushed_rev, moved_at, carry_gen, carry_depth, carried_at)
+             VALUES (?1, ?2, ?1, 1, 1000, ?8, 1 - ?3, ?4, ?5, ?6, ?7)",
             params![
                 id,
                 scope,
-                uid,
                 dirty,
                 order.moved_at,
                 order.carry_gen,
@@ -70,6 +67,9 @@ fn note(db: &Db, id: &str, scope: Option<&str>, uid: Option<&str>, dirty: bool, 
                 spaces::id(scope)
             ],
         )?;
+        if let Some(uid) = uid {
+            mindstream_storage_core::sync_items::live_for_tests(c, "notes", id, uid, "etag");
+        }
         Ok(())
     })
     .unwrap();
@@ -139,7 +139,7 @@ fn pull(db: &Db, payload: &NotePayload, uid: &str, scope: Option<&str>) -> bool 
 fn state(db: &Db, id: &str) -> Option<(Option<String>, Option<String>, String)> {
     db.with_conn(|c| {
         Ok(c.query_row(
-            "SELECT NULLIF(space_id, 'vault'), etebase_uid, claim FROM notes WHERE id = ?1",
+            "SELECT NULLIF(space_id, 'vault'), (SELECT uid FROM sync_items WHERE kind = 'note' AND row_id = notes.id AND state = 'live'), claim FROM notes WHERE id = ?1",
             params![id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
@@ -165,8 +165,7 @@ type Queued = (Option<String>, String, Option<String>, Option<i64>);
 fn queued(db: &Db) -> Vec<Queued> {
     db.with_conn(|c| {
         let mut stmt = c.prepare(
-            "SELECT NULLIF(space_id, 'vault'), etebase_uid, row_id, deleted_at FROM tombstones
-              WHERE kind = 'note' ORDER BY etebase_uid",
+            "SELECT NULLIF(space_id, 'vault'), uid, row_id, deleted_at FROM sync_items WHERE state = 'retiring' AND kind = 'note' ORDER BY uid",
         )?;
         let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -216,11 +215,12 @@ fn a_clean_note_whose_item_moved_waits_and_its_attachments_go_ahead() {
     note(&db, "n", None, Some("uid_v"), false, key(10));
     db.with_conn(|c| {
         c.execute(
-            "INSERT INTO assets (id, owning_note_id, mime_type, bytes, size, content_hash,
-                                 created, modified, etebase_uid, dirty)
-             VALUES ('img', 'n', 'image/png', x'00', 1, 'h', 1, 1, 'uid_img', 0)",
+            "INSERT INTO assets (id, owning_note_id, mime_type, bytes, size, content_hash, created,
+                 modified, pushed_rev)
+             VALUES ('img', 'n', 'image/png', x'00', 1, 'h', 1, 1, 1)",
             [],
         )?;
+        mindstream_storage_core::sync_items::live_for_tests(c, "assets", "img", "uid_img", "etag");
         mindstream_storage_core::assets::add_ref(c, "img", "n")?;
         Ok(())
     })
@@ -234,7 +234,7 @@ fn a_clean_note_whose_item_moved_waits_and_its_attachments_go_ahead() {
     let image: (Option<String>, Option<String>) = db
         .with_conn(|c| {
             Ok(c.query_row(
-                "SELECT NULLIF(space_id, 'vault'), etebase_uid FROM assets WHERE id = 'img'",
+                "SELECT NULLIF(space_id, 'vault'), (SELECT uid FROM sync_items WHERE kind = 'asset' AND row_id = assets.id AND state = 'live') FROM assets WHERE id = 'img'",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )?)
@@ -399,7 +399,7 @@ fn a_trash_beats_a_carry_that_did_not_know_of_it() {
     let seen: Option<String> = db
         .with_conn(|c| {
             Ok(c.query_row(
-                "SELECT seen_etag FROM tombstones WHERE etebase_uid = 'uid_e'",
+                "SELECT etag FROM sync_items WHERE state = 'retiring' AND uid = 'uid_e'",
                 [],
                 |r| r.get(0),
             )?)
@@ -596,7 +596,7 @@ fn a_move_that_went_up_without_this_device_hearing_back_is_its_own() {
 fn seen_of(db: &Db, uid: &str) -> Option<Option<String>> {
     db.with_conn(|c| {
         Ok(c.query_row(
-            "SELECT seen_etag FROM tombstones WHERE etebase_uid = ?1",
+            "SELECT etag FROM sync_items WHERE state = 'retiring' AND uid = ?1",
             params![uid],
             |r| r.get(0),
         )
@@ -637,9 +637,9 @@ fn of_two_moves_into_one_space_the_later_places_the_row() {
     db.with_conn(|c| {
         for folder in ["A", "B"] {
             c.execute(
-                "INSERT INTO collections (id, parent_collection_id, name, created, modified,
-                                          space_id, etebase_uid, dirty)
-                 VALUES (?1, 'F', ?1, 1, 1, 'F', 'uid_' || ?1, 0)",
+                "INSERT INTO collections (id, parent_collection_id, name, created, modified, space_id,
+                 pushed_rev)
+             VALUES (?1, 'F', ?1, 1, 1, 'F', 1)",
                 params![folder],
             )?;
         }
@@ -683,42 +683,21 @@ fn of_two_moves_into_one_space_the_later_places_the_row() {
 }
 
 #[test]
-fn a_device_signed_out_still_follows_a_move_of_a_vault_note() {
-    let db = device();
-    note(&db, "n", None, Some("uid_v"), false, key(10));
-    // What signing out leaves of it.
-    db.with_conn(|c| {
-        c.execute(
-            "UPDATE notes SET etebase_uid = NULL, etebase_etag = NULL, dirty = 1,
-                    from_space = ?1, from_uid = 'uid_v'
-              WHERE id = 'n'",
-            params![VAULT],
-        )?;
-        Ok(())
-    })
-    .unwrap();
-    deleted(&db, "uid_v", None, &moved_to("F", "uid_f", key(20)));
-    let moved = item("n", Some("F"), Some(at(VAULT, "uid_v")), key(20));
-    assert!(pull(&db, &moved, "uid_f", Some("F")));
-    assert_eq!(state(&db, "n"), home(Some("F"), Some("uid_f")));
-}
-
-#[test]
 fn a_carried_folder_deleted_for_good_goes_once_what_was_in_it_did() {
     let db = device();
     db.with_conn(|c| {
         c.execute(
-            "INSERT INTO collections (id, name, created, modified, etebase_uid, etebase_etag,
-                                      dirty, moved_at)
-             VALUES ('q', 'Q', 1, 1, 'uid_q', 'etag', 0, 10)",
+            "INSERT INTO collections (id, name, created, modified, pushed_rev, moved_at)
+             VALUES ('q', 'Q', 1, 1, 1, 10)",
             [],
         )?;
+        mindstream_storage_core::sync_items::live_for_tests(c, "collections", "q", "uid_q", "etag");
         c.execute(
-            "INSERT INTO notes (id, parent_collection_id, title, created, modified,
-                                etebase_uid, etebase_etag, dirty, moved_at)
-             VALUES ('inside', 'q', 'inside', 1, 1, 'uid_i', 'etag', 0, 10)",
+            "INSERT INTO notes (id, parent_collection_id, title, created, modified, pushed_rev, moved_at)
+             VALUES ('inside', 'q', 'inside', 1, 1, 1, 10)",
             [],
         )?;
+        mindstream_storage_core::sync_items::live_for_tests(c, "notes", "inside", "uid_i", "etag");
         mindstream_storage_core::sharing::rehome_folder_subtree(c, "q", Some("F"))?;
         // A carry by a folder further up, made before the delete.
         c.execute(
@@ -749,30 +728,6 @@ fn a_carried_folder_deleted_for_good_goes_once_what_was_in_it_did() {
         .unwrap();
     assert_eq!(left, 0);
     assert!(queued(&db).is_empty());
-}
-
-#[test]
-fn a_move_made_while_signed_out_starts_from_the_item_the_row_was() {
-    let db = device();
-    note(&db, "n", None, None, true, key(10));
-    db.with_conn(|c| {
-        c.execute(
-            "UPDATE notes SET from_space = ?1, from_uid = 'uid_v' WHERE id = 'n'",
-            params![VAULT],
-        )?;
-        mindstream_storage_core::sharing::rehome_note_subtree(c, "n", Some("F"))?;
-        Ok(())
-    })
-    .unwrap();
-    assert_eq!(
-        queued(&db),
-        vec![(None, "uid_v".into(), Some("n".into()), None)]
-    );
-    // Signed in, the pull brings the item and confirms it.
-    let there = item("n", None, None, key(10));
-    assert!(pull(&db, &there, "uid_v", None));
-    assert_eq!(seen_of(&db, "uid_v"), Some(Some("etag_new".into())));
-    assert_eq!(state(&db, "n"), home(Some("F"), None));
 }
 
 #[test]
@@ -829,26 +784,26 @@ fn a_folder_copy_whose_contents_are_deleted_later_in_the_pull_goes_too() {
     let db = device();
     db.with_conn(|c| {
         c.execute(
-            "INSERT INTO collections (id, name, created, modified, etebase_uid, etebase_etag,
-                                      dirty, moved_at)
-             VALUES ('q', 'Q', 1, 1, 'uid_q', 'etag', 0, 10)",
+            "INSERT INTO collections (id, name, created, modified, pushed_rev, moved_at)
+             VALUES ('q', 'Q', 1, 1, 1, 10)",
             [],
         )?;
+        mindstream_storage_core::sync_items::live_for_tests(c, "collections", "q", "uid_q", "etag");
         mindstream_storage_core::moves::deleted(c, "collections", "q")?;
         c.execute("DELETE FROM collections WHERE id = 'q'", [])?;
         // The other device's copy and a note in it came first.
         c.execute(
-            "INSERT INTO collections (id, name, created, modified, space_id, etebase_uid,
-                                      etebase_etag, dirty)
-             VALUES ('q', 'Q', 1, 1, 'F', 'f_q', 'etag_f', 0)",
+            "INSERT INTO collections (id, name, created, modified, space_id, pushed_rev)
+             VALUES ('q', 'Q', 1, 1, 'F', 1)",
             [],
         )?;
+        mindstream_storage_core::sync_items::live_for_tests(c, "collections", "q", "f_q", "etag_f");
         c.execute(
-            "INSERT INTO notes (id, parent_collection_id, title, created, modified,
-                                space_id, etebase_uid, etebase_etag, dirty)
-             VALUES ('inside', 'q', 'inside', 1, 1, 'F', 'f_i', 'etag', 0)",
+            "INSERT INTO notes (id, parent_collection_id, title, created, modified, space_id, pushed_rev)
+             VALUES ('inside', 'q', 'inside', 1, 1, 'F', 1)",
             [],
         )?;
+        mindstream_storage_core::sync_items::live_for_tests(c, "notes", "inside", "f_i", "etag");
         Ok(())
     })
     .unwrap();
@@ -873,7 +828,8 @@ fn a_folder_copy_whose_contents_are_deleted_later_in_the_pull_goes_too() {
         .with_conn(|c| {
             Ok(c.query_row(
                 "SELECT (SELECT count(*) FROM collections WHERE id = 'q'),
-                        (SELECT count(*) FROM tombstones WHERE etebase_uid = 'f_q')",
+                        (SELECT count(*) FROM sync_items
+                          WHERE state = 'retiring' AND uid = 'f_q' AND held = 0)",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )?)
@@ -884,6 +840,156 @@ fn a_folder_copy_whose_contents_are_deleted_later_in_the_pull_goes_too() {
         (0, 1),
         "the copy goes and its item with it"
     );
+}
+
+/// A copy that holds rows waits for `drop_emptied_folders` with its item
+/// queued for deletion (`resolve_pending`).
+fn deferred_folder_copy() -> Db {
+    let db = device();
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO collections (id, name, created, modified, pushed_rev, moved_at)
+             VALUES ('q', 'Q', 1, 1, 1, 10)",
+            [],
+        )?;
+        mindstream_storage_core::sync_items::live_for_tests(c, "collections", "q", "uid_q", "etag");
+        mindstream_storage_core::moves::deleted(c, "collections", "q")?;
+        c.execute("DELETE FROM collections WHERE id = 'q'", [])?;
+        c.execute(
+            "INSERT INTO collections (id, name, created, modified, space_id, pushed_rev)
+             VALUES ('q', 'Q', 1, 1, 'F', 1)",
+            [],
+        )?;
+        mindstream_storage_core::sync_items::live_for_tests(c, "collections", "q", "f_q", "etag_f");
+        c.execute(
+            "INSERT INTO notes (id, parent_collection_id, title, created, modified, space_id,
+                                pushed_rev)
+             VALUES ('inside', 'q', 'inside', 1, 1, 'F', 1)",
+            [],
+        )?;
+        mindstream_storage_core::sync_items::live_for_tests(c, "notes", "inside", "f_i", "etag");
+        Ok(())
+    })
+    .unwrap();
+    let carried = Fate {
+        row: Some("q".into()),
+        ..moved_to("F", "f_q", carry(10, 1, 20))
+    };
+    db.with_conn(|c| apply_remote_delete(c, "collections", "uid_q", None, &carried))
+        .unwrap();
+    db
+}
+
+#[test]
+fn a_deferred_folder_copy_still_meets_its_own_delete() {
+    let db = deferred_folder_copy();
+    let gone = Fate {
+        moved_to: None,
+        order: Some(key(3000)),
+        row: Some("q".into()),
+    };
+    db.with_conn(|c| apply_remote_delete(c, "collections", "f_q", Some("F"), &gone))
+        .unwrap();
+    let left: i64 = db
+        .with_conn(|c| {
+            Ok(
+                c.query_row("SELECT count(*) FROM collections WHERE id = 'q'", [], |r| {
+                    r.get(0)
+                })?,
+            )
+        })
+        .unwrap();
+    assert_eq!(left, 0, "a clean folder deleted for good goes");
+}
+
+#[test]
+fn a_deferred_folder_copy_is_told_apart_from_an_unconfirmed_delete() {
+    let db = deferred_folder_copy();
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO sync_items (space_id, uid, kind, state, row_id, deleted_at)
+             VALUES ('F', 'unseen', 'folder', 'retiring', 'q', 2000)",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    db.with_conn_mut(drop_emptied_folders).unwrap();
+    let (item, unseen): (Option<String>, i64) = db
+        .with_conn(|c| {
+            Ok((
+                sync_items::live_uid(c, "folder", "q")?,
+                c.query_row(
+                    "SELECT count(*) FROM sync_items WHERE uid = 'unseen'",
+                    [],
+                    |r| r.get(0),
+                )?,
+            ))
+        })
+        .unwrap();
+    assert_eq!(
+        item.as_deref(),
+        Some("f_q"),
+        "the copy holds a note and keeps its item"
+    );
+    assert_eq!(unseen, 1);
+}
+
+/// A folder deleted for good offline and then put back by a backup merge
+/// has its old item queued for deletion in its own space. It is no copy
+/// waiting to go.
+#[test]
+fn a_restored_folder_is_no_deferred_copy() {
+    let db = device();
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO collections (id, name, created, modified, pushed_rev)
+             VALUES ('r', 'R', 1, 1, 1)",
+            [],
+        )?;
+        sync_items::live_for_tests(c, "collections", "r", "uid_r", "etag");
+        mindstream_storage_core::collections::delete(c, "r")?;
+        c.execute(
+            "INSERT INTO collections (id, name, created, modified) VALUES ('r', 'R', 1, 1)",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    db.with_conn_mut(drop_emptied_folders).unwrap();
+    let left: i64 = db
+        .with_conn(|c| {
+            Ok(
+                c.query_row("SELECT count(*) FROM collections WHERE id = 'r'", [], |r| {
+                    r.get(0)
+                })?,
+            )
+        })
+        .unwrap();
+    assert_eq!(left, 1);
+}
+
+#[test]
+fn a_deferred_folder_copy_that_took_another_item_keeps_it() {
+    let db = deferred_folder_copy();
+    let mut payload = remote_folder("q", None, "Q");
+    payload.order = carry(10, 1, 20);
+    apply_folder_payload(&db, payload, "f_q2", "etag_2", Some("F"), true).unwrap();
+    db.with_conn_mut(drop_emptied_folders).unwrap();
+    let (item, queued): (Option<String>, i64) = db
+        .with_conn(|c| {
+            Ok((
+                sync_items::live_uid(c, "folder", "q")?,
+                c.query_row(
+                    "SELECT count(*) FROM sync_items WHERE state = 'retiring' AND uid = 'f_q'",
+                    [],
+                    |r| r.get(0),
+                )?,
+            ))
+        })
+        .unwrap();
+    assert_eq!(item.as_deref(), Some("f_q2"));
+    assert_eq!(queued, 1, "the old item still goes");
 }
 
 #[test]

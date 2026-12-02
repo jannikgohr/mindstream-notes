@@ -276,7 +276,7 @@ export class SpaceDevice {
   }
 
   /**
-   * `push_notes`: every dirty row goes into one transaction. The rows that
+   * `push_notes`: every changed row goes into one transaction. The rows that
    * already exist on the server are fetched first, a batch per request and
    * with their content, to carry each note's key over. `fetch_existing`
    * asks again for what one answer had no room for.

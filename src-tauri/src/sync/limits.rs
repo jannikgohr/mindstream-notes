@@ -8,7 +8,7 @@
 //!
 //! The server refuses the push and says which limit it was. That is not a
 //! sync that failed: everything was pulled, the other spaces were pushed,
-//! and the rows that could not go up stay dirty and go with the first sync
+//! and the rows that could not go up stay unsent and go with the first sync
 //! that has room. What is left to do is to say so, and whose limit it is,
 //! because the person typing may not be the one who can do something about
 //! it.
@@ -106,8 +106,8 @@ mod tests {
             )?;
             conn.execute(
                 "INSERT INTO collections(id, parent_collection_id, name, position,
-                                         created, modified, dirty, space_id, anchor)
-                 VALUES (?1, NULL, ?2, 0, 1, 1, 0, 'scope_1', 1)",
+                                         created, modified, pushed_rev, space_id, anchor)
+                 VALUES (?1, NULL, ?2, 0, 1, 1, 1, 'scope_1', 1)",
                 params![id, name],
             )?;
             Ok(())

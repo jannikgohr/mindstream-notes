@@ -171,11 +171,11 @@ pub fn set_recognized_text(
     Ok(WriteOutcome::Written)
 }
 
-/// A synced edit that the user did not make: the note becomes dirty and its
+/// A synced edit that the user did not make: the note needs pushing and its
 /// cached search text is rebuilt.
 fn save(conn: &Connection, note_id: &str, state: &[u8]) -> AppResult<()> {
     conn.execute(
-        "UPDATE notes SET yrs_state = ?2, modified = ?3, dirty = 1,
+        "UPDATE notes SET yrs_state = ?2, modified = ?3, rev = rev + 1,
                 pdf_text = NULL, pdf_text_signature = NULL
          WHERE id = ?1",
         params![note_id, state, crate::time::now_ms()],
