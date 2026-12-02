@@ -51,6 +51,7 @@
     setPdfText
   } from '$lib/api';
   import { listen, TauriEventName } from '$lib/api/events';
+  import { takeInSaved, type StoredRevision } from '$lib/notes/remote-change';
   import { deferWhileHidden } from '$lib/defer-while-hidden';
   import { openExternalUrl } from '$lib/api/external-url';
   import { extractTextFromDocument } from '$lib/pdf/extract-text';
@@ -1187,18 +1188,34 @@
     await saveScheduler.flush();
   }
 
+  /** The revision of the note as last loaded, saved or merged in here. */
+  let storedRevision: StoredRevision = { id: '' };
+
   function captureSave(): (() => Promise<void>) | null {
     if (!yDoc || isTrashed) return null;
     const capturedNoteId = noteId;
     const yrsState = Array.from(Y.encodeStateAsUpdate(yDoc));
     const acknowledge = captureBrowserAcknowledgement(capturedNoteId);
+    // A sync or a plugin may store another state before this one lands.
+    // Naming the revision it was made from has the two merged.
+    const base =
+      storedRevision.id === capturedNoteId
+        ? storedRevision.revision
+        : undefined;
     return async () => {
       savingState = 'saving';
       try {
-        await apiSaveNote(
-          { id: capturedNoteId, yrs_state: yrsState },
+        const saved = await apiSaveNote(
+          {
+            id: capturedNoteId,
+            yrs_state: yrsState,
+            ...(base !== undefined ? { base_revision: base } : {})
+          },
           acknowledge.token
         );
+        if (yDoc && noteId === saved.id && storedRevision.id === saved.id) {
+          storedRevision = takeInSaved(yDoc, yrsState, saved);
+        }
         acknowledge();
         markNoteSaved(capturedNoteId);
         savingState = 'saved';
@@ -1564,6 +1581,7 @@
         takeRetainedUndo<YjsUndoJSON>(undoKey)
       ]);
       isTrashed = note.trashed;
+      storedRevision = { id: note.id, revision: note.revision };
 
       const localYDoc = new Y.Doc();
       yDoc = localYDoc;
@@ -1699,6 +1717,7 @@
           const fresh = await loadNote(noteId);
           if (yDoc && fresh.yrs_state.length > 0) {
             Y.applyUpdate(yDoc, new Uint8Array(fresh.yrs_state));
+            storedRevision = { id: fresh.id, revision: fresh.revision };
           }
         } catch (err) {
           console.warn('[PdfNoteViewer] sync-completed merge failed', err);
