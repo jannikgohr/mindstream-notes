@@ -13,6 +13,7 @@ mod collab_room;
 mod collections;
 mod feed;
 mod fixtures;
+mod old_vault;
 mod protocol_check;
 mod push;
 mod space_format;

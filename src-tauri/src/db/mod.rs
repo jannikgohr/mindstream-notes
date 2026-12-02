@@ -25,10 +25,23 @@ pub struct Db(
 );
 
 /// Move a database from before the baseline out of the way, so that a fresh
-/// one is started in its place. It keeps its content, for the app version
-/// that wrote it to export. A database of a newer app is refused here and
-/// stays as it is, WAL included: updating the app brings it back.
+/// one is started in its place, which imports its content on the first start
+/// (`old_vault`). The fresh database is made beside it first and names it, so
+/// that a crash at any step leaves either the old file in place or a database
+/// that still knows what to import. A database of a newer app is refused here
+/// and stays as it is, WAL included: updating the app brings it back.
 fn set_aside_obsolete(path: &Path) -> AppResult<()> {
+    let staged = sidecar(path, ".new");
+    if staged.exists() {
+        if path.exists() {
+            // Stopped before the old file moved: start over.
+            std::fs::remove_file(&staged)?;
+            let _ = std::fs::remove_file(sidecar(&staged, "-journal"));
+        } else {
+            std::fs::rename(&staged, path)?;
+            return Ok(());
+        }
+    }
     // Not `try_exists`: Windows rejects the name `:memory:` with an error.
     if !path.exists() {
         return Ok(());
@@ -62,11 +75,13 @@ fn set_aside_obsolete(path: &Path) -> AppResult<()> {
         chrono::Utc::now().format("%Y-%m-%dT%H-%M-%S"),
         uuid::Uuid::new_v4()
     ));
-    let sidecar = |file: &Path, suffix: &str| {
-        let mut name = file.as_os_str().to_os_string();
-        name.push(suffix);
-        std::path::PathBuf::from(name)
-    };
+    {
+        let mut fresh = Connection::open(&staged)?;
+        migrations::run(&mut fresh)?;
+        let name = aside.file_name().unwrap_or_default().to_string_lossy();
+        mindstream_storage_core::old_vault::mark_pending(&fresh, &name)?;
+        fresh.close().map_err(|(_, err)| AppError::Db(err))?;
+    }
     for suffix in ["-wal", "-shm"] {
         match std::fs::rename(sidecar(path, suffix), sidecar(&aside, suffix)) {
             Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err.into()),
@@ -74,12 +89,19 @@ fn set_aside_obsolete(path: &Path) -> AppResult<()> {
         }
     }
     std::fs::rename(path, &aside)?;
+    std::fs::rename(&staged, path)?;
     log::warn!(
         "[db] {} is from an older version of Mindstream and was set aside as {}",
         path.display(),
         aside.display()
     );
     Ok(())
+}
+
+fn sidecar(file: &Path, suffix: &str) -> std::path::PathBuf {
+    let mut name = file.as_os_str().to_os_string();
+    name.push(suffix);
+    std::path::PathBuf::from(name)
 }
 
 impl Db {
@@ -220,20 +242,26 @@ mod tests {
             .collect()
     }
 
-    /// A file from before the baseline carries no application id, whatever
-    /// its schema version. Its content must come through the move, including
-    /// what still sits in its WAL.
-    #[test]
-    fn a_database_from_before_the_baseline_is_set_aside_and_a_fresh_one_started() {
-        let (dir, path) = temp_db();
-        let old = Connection::open(&path).unwrap();
-        old.pragma_update(None, "journal_mode", "WAL").unwrap();
+    fn old_vault(path: &Path) -> Connection {
+        let old = mindstream_storage_core::old_vault::old_database_for_tests(path, 41);
         old.execute_batch(
-            "CREATE TABLE notes (id TEXT PRIMARY KEY, title TEXT NOT NULL, created TEXT NOT NULL);
-             INSERT INTO notes VALUES ('old_note', 'Kept', '2025-01-01T00:00:00Z');
-             PRAGMA user_version = 41;",
+            "INSERT INTO notes (id, title, body, created, modified)
+             VALUES ('old_note', 'Kept', 'Old body', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z');",
         )
         .unwrap();
+        old
+    }
+
+    /// A file from before the baseline carries no application id. It is set
+    /// aside whole, including what still sits in its WAL, and the fresh
+    /// database that replaces it imports it once, with no demo notes.
+    #[test]
+    fn a_database_from_before_the_baseline_is_set_aside_and_imported_once() {
+        let (dir, path) = temp_db();
+        let old = old_vault(&path);
+        old.pragma_update(None, "journal_mode", "WAL").unwrap();
+        old.execute("UPDATE notes SET title = 'Kept in the WAL'", [])
+            .unwrap();
         // Closed without a checkpoint, as after a crash.
         old.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
             .unwrap();
@@ -246,34 +274,94 @@ mod tests {
         );
 
         let db = Db::open(&path).expect("open starts a fresh database");
-        assert!(db.was_created());
+        assert!(
+            !db.was_created(),
+            "demo notes are seeded only into a database made empty"
+        );
+        let aside = set_aside(&dir);
+        assert_eq!(aside.len(), 1, "{:?}", files(&dir));
         db.with_conn(|c| {
             assert_eq!(lineage(c)?, Lineage::Current);
             let notes: i64 = c.query_row("SELECT COUNT(*) FROM notes", [], |r| r.get(0))?;
             assert_eq!(notes, 0);
+            assert_eq!(
+                mindstream_storage_core::old_vault::pending(c)?,
+                Some(aside[0].clone())
+            );
             Ok(())
         })
         .unwrap();
+        let before = std::fs::read(dir.join(&aside[0])).unwrap();
 
-        let aside = set_aside(&dir);
-        assert_eq!(aside.len(), 1, "{:?}", files(&dir));
-        let kept = Connection::open(dir.join(&aside[0])).unwrap();
-        let (title, version): (String, u32) = kept
-            .query_row(
-                "SELECT title, (SELECT user_version FROM pragma_user_version) FROM notes",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
+        let outcome = crate::old_vault::import(&db, &dir).unwrap().unwrap();
+        assert!(
+            matches!(
+                outcome,
+                mindstream_storage_core::old_vault::Outcome::Imported { notes: 1, .. }
+            ),
+            "{outcome:?}"
+        );
+        let title: String = db
+            .with_conn(|c| {
+                Ok(
+                    c.query_row("SELECT title FROM notes WHERE id = 'old_note'", [], |r| {
+                        r.get(0)
+                    })?,
+                )
+            })
             .unwrap();
-        assert_eq!((title.as_str(), version), ("Kept", 41));
-        assert_eq!(lineage(&kept).unwrap(), Lineage::Obsolete);
-        drop((db, kept));
+        assert_eq!(title, "Kept in the WAL");
+        assert_eq!(std::fs::read(dir.join(&aside[0])).unwrap(), before);
+        drop(db);
 
         // The next start finds a current database and leaves both alone.
         let again = Db::open(&path).unwrap();
         assert!(!again.was_created());
         assert_eq!(set_aside(&dir), aside);
+        assert_eq!(crate::old_vault::import(&again, &dir).unwrap(), None);
         drop(again);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The fresh database is made beside the old one before either moves.
+    /// Wherever a start stopped, the next one ends with a database that
+    /// still waits for the import, and never with an empty one that forgot.
+    #[test]
+    fn a_start_cut_off_while_setting_aside_is_finished_by_the_next() {
+        // Stopped after the fresh database was made: the old one is still there.
+        let (dir, path) = temp_db();
+        drop(old_vault(&path));
+        std::fs::write(sidecar(&path, ".new"), b"half written").unwrap();
+        let db = Db::open(&path).unwrap();
+        assert_eq!(set_aside(&dir).len(), 1);
+        let outcome = crate::old_vault::import(&db, &dir).unwrap();
+        assert!(
+            matches!(
+                outcome,
+                Some(mindstream_storage_core::old_vault::Outcome::Imported { notes: 1, .. })
+            ),
+            "{outcome:?}"
+        );
+        assert!(!sidecar(&path, ".new").exists());
+        drop(db);
+        std::fs::remove_dir_all(&dir).ok();
+
+        // Stopped after the old one moved, before the fresh one took its place.
+        let (dir, path) = temp_db();
+        drop(old_vault(&path));
+        drop(Db::open(&path).unwrap());
+        std::fs::rename(&path, sidecar(&path, ".new")).unwrap();
+        let db = Db::open(&path).unwrap();
+        assert_eq!(set_aside(&dir).len(), 1);
+        let outcome = crate::old_vault::import(&db, &dir).unwrap();
+        assert!(
+            matches!(
+                outcome,
+                Some(mindstream_storage_core::old_vault::Outcome::Imported { notes: 1, .. })
+            ),
+            "{outcome:?}"
+        );
+        drop(db);
         std::fs::remove_dir_all(&dir).ok();
     }
 

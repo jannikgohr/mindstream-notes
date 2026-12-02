@@ -14,6 +14,7 @@ pub mod moves;
 pub mod note_events;
 pub mod note_links;
 pub mod notes;
+pub mod old_vault;
 pub mod pdf_text;
 pub mod plugin_data;
 pub mod plugin_jobs;

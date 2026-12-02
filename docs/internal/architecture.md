@@ -143,8 +143,9 @@ The schema is one baseline at `user_version` 1, marked with a fixed
 `application_id`. Later changes append to the migration list. Opening a vault
 moves a `mindstream.db` without that id to `mindstream-obsolete-<time>-<uuid>.db`
 next to it and starts a fresh database, since nothing can upgrade a file from
-before the baseline. The old file keeps its notes for the app version that
-wrote it to export. A database with a higher `user_version` than the app knows
+before the baseline. Until 0.5.x is over, the fresh database is made first and
+names the old file, and the first window imports it behind a screen
+(`storage-core/src/old_vault.rs`, see [Moving to 0.5](../moving-to-0.5.md)). A database with a higher `user_version` than the app knows
 is refused with a message to update the app, and stays where it is.
 
 Every time column holds integer milliseconds since the Unix epoch, and so does

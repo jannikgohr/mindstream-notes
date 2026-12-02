@@ -2,6 +2,7 @@
   import '../app.css';
   import { base } from '$app/paths';
   import { onMount, type Component, type Snippet } from 'svelte';
+  import OldVaultImport from '$lib/components/OldVaultImport.svelte';
   let { children } = $props();
   let picker = $state(false);
   let AppLayout = $state<Component<{ children: Snippet }> | null>(null);
@@ -29,7 +30,9 @@
 {#if picker}
   {@render children()}
 {:else if AppLayout}
-  <AppLayout>{@render children()}</AppLayout>
+  <OldVaultImport>
+    <AppLayout>{@render children()}</AppLayout>
+  </OldVaultImport>
 {:else if failed}
   <div
     class="flex h-screen items-center justify-center bg-background text-foreground"

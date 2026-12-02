@@ -155,7 +155,10 @@ pub fn write_folders(
 /// trigger set aside, then index them with their tags in one statement. FTS5
 /// flushes its pending index at every statement savepoint, and a tag added
 /// later reindexes the whole body. The trigger returns in the same transaction.
-fn index_search_after<T>(conn: &Connection, insert: impl FnOnce() -> AppResult<T>) -> AppResult<T> {
+pub(crate) fn index_search_after<T>(
+    conn: &Connection,
+    insert: impl FnOnce() -> AppResult<T>,
+) -> AppResult<T> {
     let trigger: Option<String> = conn
         .query_row(
             "SELECT sql FROM sqlite_schema WHERE type = 'trigger' AND name = 'note_search_insert'",

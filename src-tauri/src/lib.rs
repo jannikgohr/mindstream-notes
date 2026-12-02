@@ -59,6 +59,7 @@ mod ink_pages_tests;
 pub mod native_menu;
 pub mod notes;
 pub mod notes_export;
+pub mod old_vault;
 pub mod onboarding;
 pub mod paths;
 pub mod pdf_text;
@@ -840,6 +841,8 @@ pub fn run() {
                 auth::account::account_sessions,
                 auth::account::account_end_session,
                 auth::account::account_end_other_sessions,
+                old_vault::import_old_vault,
+                old_vault::old_vault_pending,
                 // Sync
                 sync::sync_now,
                 sync::collab_room::note_room_info,
