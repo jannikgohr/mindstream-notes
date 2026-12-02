@@ -140,6 +140,43 @@ fn only_the_owner_raises_a_shared_folders_format() {
     write_one(&newer_member, collection.uid()).expect("the member's newer app writes");
 }
 
+/// Stop Sharing pulls the folder one last time and then deletes it. A raise
+/// from the owner's newer app can land in between, and the delete still
+/// ends the share.
+#[test]
+fn the_owner_stops_sharing_a_folder_raised_after_the_last_pull() {
+    let owner = signup("format-unshare");
+    let member = signup("format-unshare-member");
+    let collection = new_collection(&owner, "shared");
+    share(
+        &owner,
+        &collection,
+        &member,
+        CollectionAccessLevel::ReadWrite,
+    );
+    let collections = owner.collection_manager().unwrap();
+    let mut pulled = collections.fetch(collection.uid(), None).unwrap();
+
+    device_at(&owner, 2)
+        .mindstream()
+        .raise_format(collection.uid())
+        .expect("the owner's newer app raises");
+    pulled.delete().unwrap();
+    collections
+        .upload(&pulled, None)
+        .expect("the delete goes through");
+
+    assert!(collections
+        .fetch(collection.uid(), None)
+        .unwrap()
+        .is_deleted());
+    assert!(member
+        .collection_manager()
+        .unwrap()
+        .fetch(collection.uid(), None)
+        .is_err());
+}
+
 #[test]
 fn a_raise_shows_in_the_changes_since_a_cursor() {
     let account = signup("format-listed");
