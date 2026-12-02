@@ -375,6 +375,10 @@ const MIGRATIONS: &[Migration] = &[Migration {
         -- While its row is in another space with no live item there yet, the
         -- delete is the first half of a move (`sync::push`). `deleted_at` is
         -- set on a delete for good: when it was, as a move's `moved_at`.
+        -- `held` marks the item of a folder copy that a delete for good
+        -- reached while something was still in it: the copy keeps the item
+        -- if it still holds something once every space has been pulled
+        -- (`sync::claim::drop_emptied_folders`).
         CREATE TABLE sync_items (
             space_id   TEXT NOT NULL REFERENCES spaces(id),
             uid        TEXT NOT NULL,
@@ -383,7 +387,9 @@ const MIGRATIONS: &[Migration] = &[Migration {
             row_id     TEXT,
             etag       TEXT,
             deleted_at INTEGER CHECK (deleted_at > 0),
+            held       INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1)),
             PRIMARY KEY (space_id, uid),
+            CHECK (held = 0 OR state = 'retiring'),
             CHECK (state = 'retiring'
                    OR (row_id IS NOT NULL AND etag IS NOT NULL AND deleted_at IS NULL))
         ) STRICT, WITHOUT ROWID;

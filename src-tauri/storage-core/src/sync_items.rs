@@ -95,7 +95,7 @@ pub fn set_live(
          VALUES (?1, ?2, ?3, 'live', ?4, ?5)
          ON CONFLICT (space_id, uid) DO UPDATE SET
             kind = excluded.kind, state = 'live', row_id = excluded.row_id,
-            etag = excluded.etag, deleted_at = NULL",
+            etag = excluded.etag, deleted_at = NULL, held = 0",
         params![space_id, uid, kind, row_id, etag],
     )?;
     Ok(())

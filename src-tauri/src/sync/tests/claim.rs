@@ -934,6 +934,40 @@ fn a_deferred_folder_copy_is_told_apart_from_an_unconfirmed_delete() {
     assert_eq!(unseen, 1);
 }
 
+/// A folder deleted for good offline and then put back by a backup merge
+/// has its old item queued for deletion in its own space. It is no copy
+/// waiting to go.
+#[test]
+fn a_restored_folder_is_no_deferred_copy() {
+    let db = device();
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO collections (id, name, created, modified, pushed_rev)
+             VALUES ('r', 'R', 1, 1, 1)",
+            [],
+        )?;
+        sync_items::live_for_tests(c, "collections", "r", "uid_r", "etag");
+        mindstream_storage_core::collections::delete(c, "r")?;
+        c.execute(
+            "INSERT INTO collections (id, name, created, modified) VALUES ('r', 'R', 1, 1)",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    db.with_conn_mut(drop_emptied_folders).unwrap();
+    let left: i64 = db
+        .with_conn(|c| {
+            Ok(
+                c.query_row("SELECT count(*) FROM collections WHERE id = 'r'", [], |r| {
+                    r.get(0)
+                })?,
+            )
+        })
+        .unwrap();
+    assert_eq!(left, 1);
+}
+
 #[test]
 fn a_deferred_folder_copy_that_took_another_item_keeps_it() {
     let db = deferred_folder_copy();

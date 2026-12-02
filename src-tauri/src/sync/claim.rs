@@ -389,15 +389,13 @@ fn deleted_item(
     fate: &Fate,
 ) -> AppResult<bool> {
     // A folder copy whose item waits for `drop_emptied_folders` is still
-    // that item's row. Of the deletes for good queued for a row in their own
-    // space, only that one names a revision: it was the row's live item.
+    // that item's row.
     let deferred: Option<String> = conn
         .query_row(
             &format!(
                 "SELECT t.row_id FROM sync_items t JOIN {table} r ON r.id = t.row_id
                   WHERE t.space_id = ?1 AND t.uid = ?2 AND t.kind = ?3 AND t.state = 'retiring'
-                    AND t.deleted_at IS NOT NULL AND t.etag IS NOT NULL
-                    AND r.space_id = t.space_id AND NOT {}",
+                    AND t.held = 1 AND r.space_id = t.space_id AND NOT {}",
                 has_live_sql(kind_of(table), "r.id")
             ),
             params![spaces::id(scope), uid, kind_of(table)],
@@ -616,7 +614,8 @@ fn resolve_pending(
                             // What is in it may go later in this pull, see
                             // [`drop_emptied_folders`].
                             conn.execute(
-                                "UPDATE sync_items SET state = 'retiring', deleted_at = ?3
+                                "UPDATE sync_items
+                                    SET state = 'retiring', deleted_at = ?3, held = 1
                                   WHERE space_id = ?1 AND uid = ?2",
                                 params![there, to.uid, deleted_at],
                             )?;
@@ -650,7 +649,7 @@ fn go_on_from(conn: &Connection, table: &str, id: &str, to: &Link) -> AppResult<
         "INSERT INTO sync_items (space_id, uid, kind, state, row_id)
          VALUES (?1, ?2, ?3, 'retiring', ?4)
          ON CONFLICT (space_id, uid) DO UPDATE SET
-            state = 'retiring', deleted_at = NULL,
+            state = 'retiring', deleted_at = NULL, held = 0,
             etag = CASE WHEN row_id IS excluded.row_id THEN etag END,
             row_id = excluded.row_id
           WHERE state = 'retiring' OR (kind = excluded.kind AND row_id IS excluded.row_id)",
@@ -1065,8 +1064,7 @@ pub(super) fn drop_emptied_folders(conn: &mut Connection) -> AppResult<()> {
     // and keeps the item otherwise.
     let copies = format!(
         "SELECT t.row_id FROM sync_items t JOIN collections c ON c.id = t.row_id
-          WHERE t.kind = 'folder' AND t.state = 'retiring' AND t.deleted_at IS NOT NULL
-            AND t.etag IS NOT NULL AND c.space_id = t.space_id AND NOT {}",
+          WHERE t.kind = 'folder' AND t.held = 1 AND c.space_id = t.space_id AND NOT {}",
         has_live_sql("folder", "c.id")
     );
     loop {
@@ -1088,9 +1086,8 @@ pub(super) fn drop_emptied_folders(conn: &mut Connection) -> AppResult<()> {
     }
     tx.execute(
         &format!(
-            "UPDATE sync_items SET state = 'live', deleted_at = NULL
-              WHERE kind = 'folder' AND state = 'retiring' AND deleted_at IS NOT NULL
-                AND etag IS NOT NULL AND row_id IN ({copies})
+            "UPDATE sync_items SET state = 'live', deleted_at = NULL, held = 0
+              WHERE kind = 'folder' AND held = 1 AND row_id IN ({copies})
                 AND space_id = (SELECT space_id FROM collections WHERE id = sync_items.row_id)"
         ),
         [],
