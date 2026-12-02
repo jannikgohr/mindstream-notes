@@ -104,238 +104,28 @@ not `Ctrl+Z`. Documented here so it isn't "fixed" back into the undo stack.
 
 ### A remote delete never destroys an unpushed local edit — _by design_
 
-When a pull delivers a tombstone for a row that has unpushed local edits
-(`dirty = 1`), the sync does **not** delete it. Instead it _detaches_ the row —
-drops its link to the copy on the server but keeps the row and
-its edits — and lets the next push re-home it (`apply_remote_delete` in
-`src-tauri/src/sync/claim.rs`). Two consequences, both intentional:
+When a pull delivers the delete of an item whose row here has unpushed edits
+(`dirty = 1`, or for a folder anything under it), the row is kept
+(`apply_remote_delete` in `src-tauri/src/sync/claim.rs`). What happens next
+depends on what the deleted revision says, in its encrypted metadata, became
+of the row:
 
-- **Re-home is non-destructive.** Sharing a folder tombstones its items out of
-  the vault and recreates them in a scope collection. A device holding an offline
-  edit detaches its vault copy on the tombstone, then the scope pull reclaims the
-  same row by stable `id` and CRDT-merges the edit in. The sync runs in
-  pull → scope → push phases so the reclaim happens before the vault push, which
-  otherwise would resurrect the detached row as an orphan.
-- **Edit wins over delete.** A genuine "B deletes note N while A edited it
-  offline" conflict resolves by **resurrecting** A's edited copy, not by honouring
-  the delete. This is the safe default (never silently lose unpushed work), but it
-  means a delete is not guaranteed to stick if another device was concurrently
-  editing offline. There is no way to distinguish "I meant to delete" from a
-  re-home at the receiving end.
+- **Moved** to an item of a space this device has and may write: the row
+  waits for that item (`claim = 'awaiting'`) and is taken over by it, its
+  edits merged into the note. A clean row is deleted instead, and the item
+  makes it again.
+- **Moved** to a space this device does not have, such as the owner's vault:
+  the row waits one sync (`claim = 'grace'`), for the move to be carried on
+  into a space it has. An item that came from the one the row waits for
+  takes it over. Otherwise the edit is kept as below.
+- **Deleted for good**, or moved into a folder this account can only read:
+  the edit wins over the delete. A note goes up again under its id in the
+  vault, and is kept as a new note in a shared folder (below). A folder goes
+  up again in the vault and in a folder this account shares. In one shared
+  with this account, its changed notes go to the vault.
 
-- **A move takes in what it has not seen.** Moving a note between the vault and
-  a shared folder deletes its old item, and the device may not have pulled the
-  item's latest revision. Each queued delete records the revision the device
-  last merged (`tombstones.seen_etag`). When the server has another one, the
-  delete step fetches it and merges it into the moved row first
-  (`absorb_unseen_note`), so the row goes up in its new place with both sides'
-  edits. A real delete has no row to merge into and still wins over an edit the
-  deleting device never saw: bringing the note back would not bring back its
-  images, whose deletes are queued with it.
-- **A retired item does not reclaim its row.** A pulled revision of a note
-  item queued for deletion here is merged into the note it was, if that still
-  exists, and nothing more (`absorb_retired_note`). An attachment's is
-  skipped. If the row went back under that item, as it could
-  for a note moved out of a space and back in before a sync, the queued delete
-  would remove the item under it and the next push would be lost.
-- **The later of two moves wins.** A move inside one space changes a field
-  of the row's item, and the later write wins there as it always did. A move
-  between spaces makes a new item, so two devices of one account that move
-  the same note or folder to different spaces while apart leave an item in
-  each, and each device refuses the other's (`may_claim`). Which move counts
-  is decided by the account's own record of it: every move between spaces a
-  device makes is written to `placements` and synced as an `ms-md-placement`
-  item of the vault, which nobody else can write. Records for one row are
-  ordered by the time of the row's own last move, then by the carries
-  since (which knew of which, how near the folder was, and when), then a
-  nonce. A move is stamped no earlier than a
-  millisecond after the record the device knew when it made it, so a move
-  made knowing of another wins whatever the clocks say and device time
-  decides only between moves made while apart. An item of the space the latest
-  record names takes the row from the space the move that lost put it in
-  (`follow_record`): content is merged, the item in the other space is
-  queued for deletion, and a folder takes what is in it along. Nothing is
-  copied.
-  - A record says where the account put a row, not where it is now: the
-    owner of a folder it was put in can move it on. So the row is taken only
-    from where it was, on this device, when the record that lost met the one
-    that won (`placements.taken_from`, kept on the device and cleared once
-    the row has arrived). From anywhere else the space it is in has to let
-    it go first, as for any move. Taken from wherever it is, a note that
-    left a folder on someone else's word could be drawn back into it by an
-    item forged there.
-  - An item never moves a row on its own word. Whoever can write to a shared
-    folder can put an item there under any id, and a placement item found in
-    a shared folder is ignored.
-  - A folder's move carries every row in it, and each gets a record of
-    that (`placements::moved_along`, `carried_at`). A move of the row itself
-    wins over a carry, whichever came later: a note one device moved out of
-    a folder stays where it was put when another device moves that folder
-    without knowing. A folder moved by a device that knew of the note's
-    move takes it along again. A carry made knowing of another wins over it
-    (`gen`: one more than the device had seen the server hold). Of two made
-    without knowing of each other the one by the nearer folder wins
-    (`depth`), then the later: with a folder moved on one device and the
-    folder it is in on another, what is in the inner folder goes where the
-    inner folder went. The records
-    also keep any of them from naming a space the account has since taken
-    the row out of. Sharing a folder carries what is in it, so a large
-    folder writes as many records as it has rows.
-  - The record goes up before anything else in a push. A device that pulls
-    the item first refuses it and holds that space's cursor (`settle_held`),
-    and the next sync brings the record. A record that comes after the
-    cursor has moved past the item has that space pulled whole again
-    (`replay_space`), once the sync's pulls are over.
-  - What is in a followed folder goes with it (`let_go_of_contents`), and
-    the records say how. A row whose own record names the new space was
-    carried there by the device that moved the folder, which sends an item
-    for it: the row is let go and waits for that item (`released` from 3
-    up, which no push sends and only an item of that space may claim), and
-    is claimed like any row that moves. A row with no such record that
-    device never saw, such as a note made in the folder on the device whose
-    move lost: this device takes it along itself and writes that down. A
-    row whose own record names a third space stays, for the item of that
-    space to take.
-  - A row that has waited three syncs has no item coming, because the other
-    device deleted it since. It then goes where its folder is and is sent
-    from here (`carry_waited_out_rows`).
-  - A row is never followed into a folder this account can only read. That
-    folder takes what the server has, and the item in the space the row is
-    in would be deleted with whatever only it holds. For a member with two
-    devices that moved one note to two folders, one of them read-only since,
-    the note stays in both — _known limitation_.
-  - Two devices that move one row into the same space while apart each
-    upload an item for it, and a later move out deletes only the one the
-    moving device holds — _known limitation_.
-  - Records are never deleted, so a vault keeps one small item for every
-    note or folder that was ever moved, trashed or deleted after it had
-    synced.
-  - A member of both folders has no record to go by. It keeps the row where
-    it first saw it and gives up on the other folder's item. The notes and
-    folders it gave up on are kept (`note_passed_over`), and when the first
-    folder lets one go, the second is pulled again from the start
-    (`come_back_for`).
-  - A device that does not hold the row in the losing space does not delete
-    the item there. That is left to one that does, which is at least the
-    device that moved it. Until that device syncs, members of the losing
-    folder still see the note, and a device that has it nowhere yet shows it
-    in whichever space it pulled first.
-  - A member who renamed such a folder offline sends it back to the first
-    folder under its id before the second is pulled again, and it stays
-    split for that member — _known limitation_. A note waits a sync
-    (below); a folder does not, since the notes in it would arrive at other
-    devices without it.
-  - A device that pushed a move, signed out before learning that it lost
-    and signs back in no longer knows the item it left in the losing space,
-    and does not delete it — _known limitation_. Another device that holds
-    the row there does. If none does, members of that folder keep seeing
-    the note.
-  - The records on a device belong to the account that wrote them, by
-    server and user (`sync_state` row `placements-owner`). They survive a sign-out, so that
-    a move that lost can still give way after signing back in, and are
-    dropped when another account signs in.
-  - A row is in the space its folder is in. A note filed or restored into a
-    folder on one device, while another moved or shared that folder without
-    knowing, has a record of its own that beats the folder's carry, or was
-    never seen in the folder by the device that moved it. Once every space
-    has been pulled it follows its folder (`follow_parent_space`), as a
-    carry that the record of filing it does not beat.
-  - A delete counts as a move. A note trashed on one device stays in the
-    trash when another moved the folder it was in without having seen
-    that: the trash is written down like any move of the note itself. It
-    stays in its space and goes to the top of it (`follow_parent_space`),
-    where a restore would put it. A
-    note or folder deleted for good is written down too, as a record with
-    `deleted` set (`placements::deleted`), which wins over the carry the
-    same way. The copy the carry made is deleted, by any device of the
-    account that holds it in a space a move the delete did not know of
-    took it to (`placements.strays`, `drop_rows_deleted_elsewhere`). The
-    space the row was in before, as the deleting device knew, is not one:
-    a row left there outlived the delete by an edit. That includes the device that deleted
-    it, where the item of the other space makes the row again for the
-    length of one pull.
-    - A note changed after the delete, going by the two devices' clocks,
-      stays where the folder took it: an edit wins over a delete. One
-      changed before it, on the device that carried it and not yet sent,
-      is deleted with what was changed — _known limitation_, and the one
-      place a delete wins over an edit. A folder stays while something is
-      in it.
-    - Only this account's devices go by the record. A member who moved the
-      folder without having seen the delete brings the note back —
-      _known limitation_.
-    - A row that never had an item and was never moved gets no record:
-      no other device has it.
-    - A note trashed first and deleted later takes along what its trash
-      record had beaten (`lost`), so the copy of a carry that lost to the
-      trash is dropped by the delete too. The deleting device pulls the
-      space again if it had given up on that copy's item.
-    - A device that learns of the delete only while it pushes has sent the
-      copy by then, and deletes it with its next sync. Someone who edits
-      the copy in between brings the note back.
-    - A carry that ends in the space the row was deleted in still brings
-      it back — _known limitation_. A record never counts its own space
-      as lost: there, a row that outlived the delete did so by an edit.
-    - The device that deleted the note deletes the copy the carry made
-      with it. A member's edit to that copy that lands between that
-      device's pull and its push is deleted too — _known limitation_, as
-      for any delete that races an edit by seconds.
-  - A move inside one space is written down too (`placements::moved_within`),
-    though it changes no space: it is the user putting the row somewhere on
-    purpose. A note filed in another vault folder on one device stays there
-    when another device moves the folder it used to be in into a shared
-    folder and carries it off. The device that carried it keeps the item it
-    was about to delete (`keep_item_the_record_names`), and a row that was
-    let go is not claimed by a space whose record lost (`placements.lost`,
-    `may_claim`). Trashing or restoring a row is written down the same way
-    (`placements::put`), in the space the row is in.
-  - A move made by an app from before the records has none, and two such
-    moves of one row stay split — _known limitation_.
-  - A first sync that pulls a shared folder before the space a note is
-    really in takes an item forged under that note's id for the note, and
-    refuses the real one — _known limitation_, and older than the records.
-    Only a member of a folder this account takes part in can do it, and it
-    draws nothing out of the note.
-- **An edit to a note someone else took out of a shared folder becomes a
-  new note there.** The row outlives the delete (above), and under its old
-  id it would go up as an item that the devices of whoever moved the note
-  refuse for good, visible to some members and not to others. So a note of
-  a shared folder that was let go and that no space claimed gets a new id,
-  and its attachments with it (`recover_unclaimed_notes`). Links to the old
-  id do not follow. In the vault the note still comes back under its id.
-  - A note the owner moved into a folder this account can only read is kept
-    the same way: that folder's item would replace what the row holds, so
-    it is refused until the edit has its new id (`claim_note`). So is a
-    note made or edited here in a folder that the owner moved into such a
-    folder. With its folder gone from the space it is in, the new note goes
-    to the top of the shared folder.
-  - A folder the owner took out is let go with the changed notes in it
-    (`keep_unpushed_notes_under`). When it went to another shared folder
-    the member can write, its item there claims it and the changes merge
-    into the notes, as for a note moved on its own. When no space claims
-    it, it was deleted or went where the member cannot see, and the changed
-    notes go to the top of the member's own vault (`keep_unpushed_notes`).
-    It waits one sync for that too (`released = 2` on the folder), and
-    no note or folder in it is sent meanwhile. A folder the member moves
-    while it waits still goes, and the move with it — _known limitation_.
-    An image added meanwhile to a note in it and to one outside it shows
-    broken in the outside note for others — _known limitation_. When the folder arrives in the other
-    space within that sync and a changed note in it only later, the note
-    has waited out and becomes a new note at the top of the folder it was
-    shared in — _known limitation_, as for a note moved on its own.
-  - **TODO**: an editor that has the note open closes when the note gets
-    its new id, with no word of why, and the note has to be opened again
-    from the tree. Nothing typed is lost that was saved. The sync should
-    tell the frontend which id became which (`SyncCompletedEvent`), and the
-    tab should carry on with the new note.
-  - It waits one sync first (`released = 2`, which the push skips). A move
-    deletes the old item before it makes the new one, and a device that
-    syncs in between sees only the delete. If the move takes longer than
-    that, the edit ends up in a new note next to the moved one.
-  - A note that the item of another space can take from here, going by
-    the account's record, keeps its id and goes up where it is.
-- **Placement follows the space.** A note or folder that another space takes
-  over gets its parent from the incoming item, even with unpushed changes. Its
-  old parent belongs to the space it left. A name changed here is still kept.
+While a row waits, nothing of it and nothing under it is sent. A row that
+waited three syncs for an item that did not come gives up the same way.
 
 A **clean** (non-dirty) row is still a real delete, with one exception: a clean
 **asset** that a note on this device still shows, from its body or the live part
@@ -353,6 +143,81 @@ Known asymmetry: note bodies are CRDT-merged, but note/folder _metadata_
 (title, parent, trash, rename) is last-write-wins — preserved when dirty, but
 not merged. A concurrent offline rename on two devices resolves last-writer-wins,
 not by combining.
+
+### Moves between spaces are linked end to end — _by design_
+
+A note or folder that moves between the vault and a shared folder, or between
+two shared folders, is deleted in one collection and made in the other in one
+request (`push::send`, server `move_items`). The deleted revision's metadata
+says which item the row went on as, and the new item says which one it came
+from. A device takes a row over for an item of another space only when both
+say so, see `sync::claim`. An item forged in a shared folder under the id of
+a note it names gets nothing.
+
+- **A move takes in what it has not seen.** The delete names the revision the
+  device last merged (`tombstones.seen_etag`). A pull that brings a newer one
+  merges it into the moved row (`absorb_retired_note`), and the delete then
+  names that. A move whose item changed between the pull and the push is
+  refused by the server and waits for the next sync. So does one whose old
+  space cannot be written to just then.
+- **A move out and back before a sync keeps the item.** The row takes its
+  queued item back (`take_back_left_items`) instead of making a new one.
+- **The later of two moves wins.** Two devices that move one row while apart
+  both start from the same item. The second to sync finds it gone and goes by
+  the order the moves carry (`mindstream_storage_core::moves`): the time of
+  the row's own last move, then the carries since. A move is stamped no
+  earlier than a millisecond after the one the device knew, so a move made
+  knowing of another wins whatever the clocks say. When the other move wins,
+  the row waits for its item. When this one does, it goes on from where the
+  other put the row: the push deletes that item instead. Nothing is copied.
+  - Moving inside a space, trashing and restoring count as moves of the row.
+    A note filed elsewhere or trashed on one device stays when another moves
+    the folder it was in without having seen that.
+  - A move of the row wins over a folder that carried it without knowing. A
+    carry made knowing of another wins over it. Of two made apart the one by
+    the nearer folder wins, then the later.
+  - A row ends up in the space its folder is in. One left behind in a folder
+    that moved follows it, as a carry (`follow_parent_space`). A trashed one
+    goes to the top of its own space instead.
+  - A delete for good is a move that ends nowhere. It wins over a carry that
+    did not know of it, and the copy that carry made is deleted too, by the
+    device that deleted it. A note changed after the delete, by the two
+    devices' clocks, stays where the carry put it, and a folder stays while
+    something is in it.
+  - A note that only one device knew was in the folder goes along when the
+    folder's item takes the folder over here.
+- **The account's vault is believed on its own.** A shared folder that was
+  deleted (stop sharing, say) cannot show its deletes any more. An item of the
+  vault, which only this account writes, that came from the item a move here
+  starts from meets that move by the same order.
+- **Signing out keeps what a move needs.** Queued deletes and the items of
+  shared folders' rows survive a sign-out (`auth::reset_sync_cursors`). A move
+  made before it still goes up, and one another device made meanwhile is
+  still followed. Vault rows find their items again by id.
+- A member who moves a note out of a shared folder into its own vault while
+  the owner moved it somewhere the member cannot see keeps a copy of its own
+  — _known limitation_. Both are the note under the same id in two accounts.
+- A move that went where a device cannot see and is carried on more than
+  one space further before that device syncs is not followed. The device's
+  edit becomes a new note — _known limitation_.
+
+### An edit to a note someone else took out of a shared folder becomes a new note there — _by design_
+
+Under its old id the note would go up as an item that the devices of whoever
+moved it refuse, visible to some members and not to others. So a note of a
+shared folder whose item was deleted or moved where this device cannot
+follow, and that holds unsent changes, gets a new id, and its attachments
+with it (`recover_as_new_note`). Links to the old id do not follow.
+
+- **TODO**: an editor that has the note open closes when the note gets its
+  new id, with no word of why, and the note has to be opened again from the
+  tree. Nothing typed is lost that was saved. The sync should tell the
+  frontend which id became which (`SyncCompletedEvent`), and the tab should
+  carry on with the new note.
+- **Placement follows the space.** A note or folder that another space takes
+  over gets its parent from the incoming item, even with unpushed changes.
+  Its old parent belongs to the space it left. A name changed here is still
+  kept.
 
 ### Losing a shared folder keeps unpushed work — _by design_
 

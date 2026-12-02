@@ -140,9 +140,9 @@ is a write.
 
   Three rules keep the shortcut safe:
   - The account's cursor moves last, and only when everything the answer
-    named was applied. A shared folder that failed, or a space still waiting
-    for a row to be let go, keeps it where it was, so the next sync hears of
-    the same spaces again.
+    named was applied. A shared folder that failed, or a space holding back
+    an item for a row whose move it has not seen yet, keeps it where it was,
+    so the next sync hears of the same spaces again.
   - The cursor is dropped whenever the app opens its database. The first sync
     of every run asks about everything, visits every space, and removes the
     shared folders the full list no longer has. A change that was somehow
@@ -373,29 +373,43 @@ folder and have it overwrite the note and pull it into their folder. Ids are
 random, so they have to be learned, for instance from a note that was once in
 a folder the two shared.
 
-The rule, in `sync::claim`: an item may write a row that is in its own space,
-or one that its last home has let go of. A row is let go when the server
-deletes its item while this device still holds edits to it. That is what a
-note moving into a shared folder looks like from the owner's second device,
-and it is the only case in which a row changes space through a pull. Any
-other row of another space is out of reach, including one that is new on this
-device and has not been uploaded yet. The same holds one level down: an
-attachment is only attached to a note of its own space, and a deletion only
-reaches rows of the space it came from.
+The rule, in `sync::claim`: an item may write a row that is in its own space.
+It takes over a row of another space only when both ends of a move name each
+other. A note or folder that moves goes up in one request,
+`POST /api/v1/collection/{uid}/item/move/`: the new item in the collection
+of the path, and the delete of the item it leaves in the collection named
+with it. The server commits both or neither, each with the checks a
+transaction to that collection gets (write access, etags, format). It cannot
+read either half. The deleted revision keeps its encrypted, signed metadata,
+which says which item the row went on as and the order of the move; the new
+item's content says which item it came from. A device takes a row over for an
+item only when the delete it saw where the row was names that item, and the
+item names the one deleted. An item that only says it came from a row gets
+nothing, so a member who can write to one shared folder cannot pull a note out
+of another space into it. The one exception is the account's own vault, which
+nobody else can write: its item is believed about where it came from when a
+move this device has not sent yet starts there, which is all a device has to
+go by when the folder the row left was deleted since.
+
+A lineage id made by the server was rejected for the same reason: a server
+working with a member could put a private note into a shared folder by it.
 
 Two things make the rule safe to enforce:
 
-- **Deletions go up before creations, across every space.** A row that moves
-  is a deletion in one space and a creation in another. A sync pulls every
-  space, then pushes every space's deletions, then everything new. So no
-  device ever finds a row in two spaces, and refusing an item whose row is at
-  home elsewhere never refuses a row that is legitimately on its way.
+- **A move is one commit.** No device ever finds the row in both spaces, or
+  in neither, between the two halves.
 - **A refused item is tried again.** Spaces are pulled one after another, so
-  a device can meet the creation before the deletion. Refused items are kept
+  a device can meet the new item before the delete. Refused items are kept
   until every space has been pulled and then applied. If one is still
   refused, the space's cursor stays where it was and the next sync pulls the
   item again, three syncs at most. After that it is dropped and logged: it
   was not a row on its way anywhere.
+
+Two moves of one row made apart both start from the same item, and the
+second to go up finds it gone or changed, which fails its etag check. That
+device then decides by the order the two moves carry (see
+`mindstream_storage_core::moves`) and either gives way or goes on from where
+the other move put the row.
 
 ### Invite links
 
