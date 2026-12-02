@@ -89,6 +89,8 @@ struct Peer {
     session_id: i64,
     username: String,
     access: i16,
+    /// The collection's format when the peer was let in.
+    format: i64,
     frames: UnboundedSender<Bytes>,
     queued: Arc<AtomicUsize>,
     kick: Arc<Kick>,
@@ -227,6 +229,7 @@ impl Hub {
         session_id: i64,
         username: String,
         access: i16,
+        format: i64,
     ) -> Result<Joined, u16> {
         let mut inner = self.lock();
         let held = inner
@@ -246,6 +249,7 @@ impl Hub {
             session_id,
             username,
             access,
+            format,
             frames,
             queued: Arc::new(AtomicUsize::new(0)),
             kick: Arc::new(Kick::default()),
@@ -478,6 +482,18 @@ impl Hub {
         });
     }
 
+    /// The collection is at `format` now: close the sockets let in at an
+    /// older one.
+    pub fn format_is(&self, collection_id: i64, format: i64) {
+        let mut inner = self.lock();
+        for (key, room) in inner.rooms.iter_mut() {
+            if key.collection_id == collection_id {
+                Self::evict(room, CLOSE_REMOVED, |peer| peer.format < format);
+            }
+        }
+        inner.rooms.retain(|_, room| !room.is_empty());
+    }
+
     /// The item was deleted, or its collection was: close its room.
     pub fn room_closed(&self, key: RoomKey) {
         let Some(room) = self.lock().rooms.remove(&key) else {
@@ -583,6 +599,7 @@ mod tests {
             account * 10,
             format!("user{account}"),
             access,
+            1,
         )
         .unwrap()
     }
@@ -683,11 +700,11 @@ mod tests {
         let examples = &spec["examples"];
         let hub = Hub::default();
         let mut ann = hub
-            .join(ROOM, 1, 10, "ann".into(), ACCESS_ADMIN)
+            .join(ROOM, 1, 10, "ann".into(), ACCESS_ADMIN, 1)
             .expect("ann joins");
         drain(&mut ann);
         let mut bob = hub
-            .join(ROOM, 2, 20, "bob".into(), ACCESS_READ_ONLY)
+            .join(ROOM, 2, 20, "bob".into(), ACCESS_READ_ONLY, 1)
             .expect("bob joins");
         assert_eq!(
             next_control(&mut bob),
@@ -902,7 +919,7 @@ mod tests {
             held.push(join(&hub, 1, ACCESS_ADMIN));
         }
         assert_eq!(
-            hub.join(ROOM, 1, 10, "user1".into(), ACCESS_ADMIN).err(),
+            hub.join(ROOM, 1, 10, "user1".into(), ACCESS_ADMIN, 1).err(),
             Some(CLOSE_TOO_MANY)
         );
         // Someone else is not affected.
@@ -912,8 +929,12 @@ mod tests {
     #[tokio::test]
     async fn ending_a_session_closes_only_what_it_opened() {
         let hub = Hub::default();
-        let laptop = hub.join(ROOM, 1, 100, "ann".into(), ACCESS_ADMIN).unwrap();
-        let mut phone = hub.join(ROOM, 1, 101, "ann".into(), ACCESS_ADMIN).unwrap();
+        let laptop = hub
+            .join(ROOM, 1, 100, "ann".into(), ACCESS_ADMIN, 1)
+            .unwrap();
+        let mut phone = hub
+            .join(ROOM, 1, 101, "ann".into(), ACCESS_ADMIN, 1)
+            .unwrap();
         let (_, laptop_feed) = hub.subscribe_feed(1, 100).unwrap();
         let (_, phone_feed) = hub.subscribe_feed(1, 101).unwrap();
         drain(&mut phone);
@@ -932,10 +953,14 @@ mod tests {
     #[tokio::test]
     async fn ending_the_other_sessions_spares_the_one_that_asked() {
         let hub = Hub::default();
-        let kept = hub.join(ROOM, 1, 100, "ann".into(), ACCESS_ADMIN).unwrap();
-        let ended = hub.join(ROOM, 1, 101, "ann".into(), ACCESS_ADMIN).unwrap();
+        let kept = hub
+            .join(ROOM, 1, 100, "ann".into(), ACCESS_ADMIN, 1)
+            .unwrap();
+        let ended = hub
+            .join(ROOM, 1, 101, "ann".into(), ACCESS_ADMIN, 1)
+            .unwrap();
         let mut stranger = hub
-            .join(ROOM, 2, 200, "bob".into(), ACCESS_READ_WRITE)
+            .join(ROOM, 2, 200, "bob".into(), ACCESS_READ_WRITE, 1)
             .unwrap();
         let (_, kept_feed) = hub.subscribe_feed(1, 100).unwrap();
         let (_, ended_feed) = hub.subscribe_feed(1, 101).unwrap();

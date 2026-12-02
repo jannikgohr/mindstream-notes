@@ -155,7 +155,7 @@ async fn apply(state: &AppState, event: Event) -> Result<(), sqlx::Error> {
 /// that matter are the ones that take something away: check every socket
 /// against the database, and close those whose session has ended, whose
 /// account is disabled, whose member no longer belongs in the room, or
-/// whose room is of something deleted.
+/// whose room is of something deleted or at an older format.
 pub(crate) async fn revalidate(state: &AppState) -> Result<(), sqlx::Error> {
     let open = state.hub.open_sessions();
     if !open.is_empty() {
@@ -174,6 +174,7 @@ pub(crate) async fn revalidate(state: &AppState) -> Result<(), sqlx::Error> {
     {
         state.hub.membership_changed(collection, account, access);
     }
+    rooms::close_rooms_behind(state).await?;
     rooms::close_deleted_rooms(state, None).await
 }
 
@@ -407,10 +408,10 @@ mod tests {
             item_id: 1,
         };
         let ann = hub
-            .join(room, 1, 100, "ann".into(), ACCESS_ADMIN)
+            .join(room, 1, 100, "ann".into(), ACCESS_ADMIN, 1)
             .expect("ann joins");
         let bob = hub
-            .join(room, 2, 200, "bob".into(), ACCESS_READ_WRITE)
+            .join(room, 2, 200, "bob".into(), ACCESS_READ_WRITE, 1)
             .expect("bob joins");
         let (_, feed) = hub.subscribe_feed(1, 100).expect("ann listens");
         (ann, bob, feed)

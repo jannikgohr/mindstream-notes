@@ -273,6 +273,60 @@ async fn raising_the_format_closes_the_rooms() {
     assert_eq!(socket.next().await, Frame::Closed(4403));
 }
 
+/// A raise whose event the server missed, because its database listener
+/// was down, still closes the rooms let in at the old format once the
+/// listener is back. Rooms of other spaces stay open.
+#[tokio::test]
+async fn a_raise_missed_while_not_listening_closes_the_rooms_on_reconnect() {
+    let name = format!("rooms-missed-raise-{}", common::unique());
+    let url = {
+        let name = name.clone();
+        common::start_server(move |config| {
+            let separator = if config.database_url.contains('?') {
+                '&'
+            } else {
+                '?'
+            };
+            config
+                .database_url
+                .push_str(&format!("{separator}application_name={name}"));
+        })
+    };
+    let owner = Device::signup(&url, "owner").await;
+    let raised = owner.create_collection().await;
+    let raised_item = owner.add_item(&raised).await;
+    let kept = owner.create_collection().await;
+    let kept_item = owner.add_item(&kept).await;
+    let (mut raised_socket, _) = owner.enter(&raised, &raised_item).await;
+    let (mut kept_socket, _) = owner.enter(&kept, &kept_item).await;
+
+    // Raised without the event, as when the listener is down at the time.
+    let db = sqlx::PgPool::connect(&common::database_url())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE collections SET format = 2 WHERE uid = $1")
+        .bind(&raised)
+        .execute(&db)
+        .await
+        .unwrap();
+    let dropped: Vec<bool> = sqlx::query_scalar(
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+         WHERE application_name = $1 AND query ILIKE 'LISTEN%'",
+    )
+    .bind(&name)
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    assert_eq!(dropped, vec![true], "the server's listener");
+
+    assert_eq!(raised_socket.close_code().await, Some(4403));
+    let _again = owner.enter(&kept, &kept_item).await;
+    assert!(matches!(
+        kept_socket.next().await,
+        Frame::Control(JOINED, _)
+    ));
+}
+
 /// Deleting an item closes its room and leaves the others open.
 #[tokio::test]
 async fn deleting_an_item_closes_its_room_and_no_other() {
