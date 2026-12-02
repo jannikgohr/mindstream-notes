@@ -219,7 +219,8 @@ pub(super) fn load_dirty_assets(db: &Db, scope: Option<&str>) -> AppResult<Vec<D
              FROM assets WHERE dirty = 1
                AND owning_note_id IS NOT NULL
                AND NOT EXISTS(SELECT 1 FROM notes n
-                               WHERE n.id = assets.owning_note_id AND n.claim != 'home')
+                               WHERE n.id = assets.owning_note_id
+                                 AND (n.claim != 'home' OR n.etebase_uid IS NULL))
                AND ((?1 IS NULL AND share_scope_id IS NULL) OR share_scope_id = ?1)",
         )?;
         let rows = stmt.query_map(params![scope], |r| {

@@ -190,10 +190,13 @@ a note it names gets nothing.
   deleted (stop sharing, say) cannot show its deletes any more. An item of the
   vault, which only this account writes, that came from the item a move here
   starts from meets that move by the same order.
-- **Signing out keeps what a move needs.** Queued deletes and the items of
-  shared folders' rows survive a sign-out (`auth::reset_sync_cursors`). A move
-  made before it still goes up, and one another device made meanwhile is
-  still followed. Vault rows find their items again by id.
+- **Signing out keeps what a move needs.** Queued deletes, the items of
+  shared folders' rows and, for a vault row, the item it was survive a
+  sign-out (`auth::reset_sync_cursors`). A move made before it still goes
+  up, and one another device made meanwhile is still followed.
+- **One end is not enough to delete.** A delete this device sends because a
+  move or a delete for good won here names an item the other device made. It
+  waits until that item has been pulled and says it is the same row.
 - A member who moves a note out of a shared folder into its own vault while
   the owner moved it somewhere the member cannot see keeps a copy of its own
   — _known limitation_. Both are the note under the same id in two accounts.

@@ -235,6 +235,10 @@ fn origins(
                         },
                     );
                 }
+                // Not yet confirmed by the item itself, see `claim`.
+                Some(_) if seen.is_none() => {
+                    skip.insert(index);
+                }
                 Some(item) if item.is_deleted() || unseen(seen.as_deref(), &item) => {
                     log::info!(
                         "[sync] {kind} item {uid} changed before its move went up; next sync"
@@ -354,14 +358,15 @@ fn send(
 /// the item came from `came_from` for good.
 fn moved_up(conn: &Connection, table: &str, id: &str, came_from: Option<&Link>) -> AppResult<()> {
     let kind = if table == "notes" { "note" } else { "folder" };
-    conn.execute(
-        &format!(
+    // Only the item this move left. One the row left since, moved again
+    // while this went up, is the next move's to delete.
+    if let Some(came_from) = came_from {
+        conn.execute(
             "DELETE FROM tombstones
-              WHERE kind = ?1 AND row_id = ?2 AND deleted_at IS NULL
-                AND share_scope_id IS NOT (SELECT share_scope_id FROM {table} WHERE id = ?2)"
-        ),
-        params![kind, id],
-    )?;
+              WHERE kind = ?1 AND row_id = ?2 AND etebase_uid = ?3 AND deleted_at IS NULL",
+            params![kind, id, came_from.uid],
+        )?;
+    }
     conn.execute(
         &format!("UPDATE {table} SET from_space = ?2, from_uid = ?3 WHERE id = ?1"),
         params![
@@ -1001,8 +1006,18 @@ pub(super) fn drain_tombstones_absorbing(
 
     let mut uids: Vec<&str> = Vec::with_capacity(queued.len());
     let mut items: Vec<Item> = Vec::with_capacity(queued.len());
-    for (uid, _, _, deleted_at) in &queued {
+    for (uid, seen, _, deleted_at) in &queued {
         if waiting.contains(&uid.as_str()) {
+            continue;
+        }
+        // Gone already, moved by a device that did not know of this delete
+        // for good. The next pull sees where to, and which of the two wins.
+        if deleted_at.is_some() && existing.get(uid).is_some_and(Item::is_deleted) {
+            continue;
+        }
+        // A note or folder delete that names no revision rests on the word of
+        // the item it deletes, which has not come yet (`claim`).
+        if seen.is_none() && (kind == "note" || kind == "folder") {
             continue;
         }
         uids.push(uid);

@@ -384,10 +384,18 @@ fn deleted_item(
         uid: uid.to_string(),
     };
 
+    // Or the row that was the item before this device signed out, see
+    // `auth::reset_sync_cursors`.
     let home: Option<String> = conn
         .query_row(
-            &format!("SELECT id FROM {table} WHERE etebase_uid = ?1 AND share_scope_id IS ?2"),
-            params![uid, scope],
+            &format!(
+                "SELECT id FROM {table}
+                  WHERE share_scope_id IS ?2
+                    AND (etebase_uid = ?1
+                         OR (etebase_uid IS NULL AND claim = 'home'
+                             AND from_space = ?3 AND from_uid = ?1))"
+            ),
+            params![uid, scope, here.space],
             |r| r.get(0),
         )
         .optional()?;
@@ -511,37 +519,81 @@ fn resolve_pending(
                             )?;
                         if !edited_after && !holds_rows {
                             delete_unsent(conn, table, &id)?;
+                        } else if !edited_after {
+                            // What is in it may be deleted later in this
+                            // pull, see [`drop_emptied_folders`].
+                            conn.execute(
+                                "INSERT OR REPLACE INTO tombstones
+                                    (kind, etebase_uid, queued_at, share_scope_id, row_id,
+                                     deleted_at)
+                                 VALUES ('folder', ?1, ?2, ?3, ?4, ?5)",
+                                params![
+                                    uid,
+                                    mindstream_storage_core::time::now_ms(),
+                                    scope,
+                                    id,
+                                    fate.order.map_or(i64::MAX, |order| order.moved_at)
+                                ],
+                            )?;
                         }
                     }
                     None => {}
                 }
             }
-            (_, _) => {
+            (_, row_id) => {
                 // A delete for good queued here, or one whose row has an
                 // item again.
                 drop_queued()?;
-                let (Some(deleted_at), Some(to)) = (deleted_at, fate.moved_to.as_ref()) else {
+                let (Some(deleted_at), Some(to), Some(row_id)) =
+                    (deleted_at, fate.moved_to.as_ref(), row_id)
+                else {
                     continue;
                 };
                 let ours = MoveKey {
                     moved_at: deleted_at,
                     ..MoveKey::default()
                 };
-                if !fate.beats(&ours) {
-                    conn.execute(
-                        "INSERT OR REPLACE INTO tombstones
-                            (kind, etebase_uid, queued_at, share_scope_id, deleted_at)
-                         VALUES (?1, ?2, ?3, ?4, ?5)",
-                        params![
-                            kind,
-                            to.uid,
-                            mindstream_storage_core::time::now_ms(),
-                            scope_of_space(conn, &to.space)?,
-                            deleted_at
-                        ],
-                    )?;
-                    follow_seen(conn, &to.space, &to.uid)?;
+                if fate.beats(&ours) {
+                    continue;
                 }
+                // The copy goes too, once its item says it is that row: the
+                // delete that names it is one end only. Sent without that,
+                // see `push`. The item may have made the row again here.
+                let there = scope_of_space(conn, &to.space)?;
+                let copy: Option<(String, Option<String>)> = conn
+                    .query_row(
+                        &format!(
+                            "SELECT id, etebase_etag FROM {table}
+                              WHERE etebase_uid = ?1 AND share_scope_id IS ?2"
+                        ),
+                        params![to.uid, there],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .optional()?;
+                let seen = match copy {
+                    Some((copy, etag)) if copy == row_id => {
+                        conn.execute(&format!("DELETE FROM {table} WHERE id = ?1"), params![copy])?;
+                        etag
+                    }
+                    Some(_) => continue,
+                    None => None,
+                };
+                conn.execute(
+                    "INSERT OR REPLACE INTO tombstones
+                        (kind, etebase_uid, queued_at, share_scope_id, seen_etag, row_id,
+                         deleted_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![
+                        kind,
+                        to.uid,
+                        mindstream_storage_core::time::now_ms(),
+                        there,
+                        seen,
+                        row_id,
+                        deleted_at
+                    ],
+                )?;
+                follow_seen(conn, &to.space, &to.uid)?;
             }
         }
     }
@@ -724,8 +776,11 @@ pub(super) fn may_write(
     came_from: Option<&Link>,
     order: &MoveKey,
     modified: i64,
+    etag: &str,
 ) -> AppResult<Claim> {
-    if let Some(claim) = pending_source(conn, table, id, uid, scope, came_from, order, modified)? {
+    if let Some(claim) = pending_source(
+        conn, table, id, uid, etag, scope, came_from, order, modified,
+    )? {
         return Ok(claim);
     }
     let Some(row) = row(conn, table, id)? else {
@@ -787,6 +842,7 @@ fn pending_source(
     table: &str,
     id: &str,
     uid: &str,
+    etag: &str,
     scope: Option<&str>,
     came_from: Option<&Link>,
     order: &MoveKey,
@@ -803,7 +859,12 @@ fn pending_source(
         .optional()?;
     if let Some((row_id, deleted_at)) = queued {
         if let Some(deleted_at) = deleted_at {
-            if modified <= deleted_at {
+            // The copy of a row this device deleted, if it says it is.
+            if modified <= deleted_at && row_id.as_deref() == Some(id) {
+                conn.execute(
+                    "UPDATE tombstones SET seen_etag = ?3 WHERE kind = ?1 AND etebase_uid = ?2",
+                    params![kind, uid, etag],
+                )?;
                 return Ok(Some(Claim::Retired));
             }
             conn.execute(
@@ -929,6 +990,41 @@ pub(super) fn finish_waiting(conn: &mut Connection) -> AppResult<()> {
             [],
         )?;
     }
+    tx.commit()?;
+    Ok(())
+}
+
+/// A folder this device carried off that was deleted for good, later, while
+/// something was still in it: once every space has been pulled, the delete
+/// may have taken what was in it too. A folder that is empty now goes, the
+/// ones inside first. One that still holds something stays where the carry
+/// put it, as a folder an edit kept.
+pub(super) fn drop_emptied_folders(conn: &mut Connection) -> AppResult<()> {
+    let tx = conn.transaction()?;
+    let doomed = "SELECT t.row_id FROM tombstones t JOIN collections c ON c.id = t.row_id
+                   WHERE t.kind = 'folder' AND t.deleted_at IS NOT NULL
+                     AND c.etebase_uid IS NULL AND c.share_scope_id IS NOT t.share_scope_id";
+    loop {
+        let empty: Vec<String> = {
+            let mut stmt = tx.prepare(&format!(
+                "{doomed}
+                   AND NOT EXISTS(SELECT 1 FROM notes n WHERE n.parent_collection_id = c.id)
+                   AND NOT EXISTS(SELECT 1 FROM collections k WHERE k.parent_collection_id = c.id)"
+            ))?;
+            let rows = stmt.query_map([], |r| r.get(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        if empty.is_empty() {
+            break;
+        }
+        for id in empty {
+            delete_unsent(&tx, "collections", &id)?;
+        }
+    }
+    tx.execute(
+        &format!("DELETE FROM tombstones WHERE kind = 'folder' AND row_id IN ({doomed})"),
+        [],
+    )?;
     tx.commit()?;
     Ok(())
 }

@@ -101,6 +101,7 @@ pub(in crate::sync) fn claim_note(
             payload.came_from.as_ref(),
             &payload.order,
             payload.modified,
+            etag,
         )
     })?;
     match claim {
@@ -315,7 +316,12 @@ fn apply_at(
         // server. The body above is still CRDT-merged regardless.
         let keep_local_meta =
             preserve_dirty_local_edits && existing.as_ref().is_some_and(|l| l.dirty != 0);
-        let remote_parent = if changes_space || !keep_local_meta {
+        // Where the row is is a move of it, and the later move stands even
+        // over unsent changes here.
+        let moved_later = existing
+            .as_ref()
+            .is_some_and(|local| payload.order.is_later_than(&local.order));
+        let remote_parent = if changes_space || !keep_local_meta || moved_later {
             resolve_parent_id(&tx, payload.parent_folder_id.as_deref())?
         } else {
             None
@@ -424,7 +430,7 @@ fn apply_at(
         // a dangling reference (see its doc) so one bad parent can't abort the
         // pull with a FOREIGN KEY violation; a kept-local parent is already a
         // valid local id, so it needs no resolving.
-        let final_parent = if keep_local_meta && !changes_space {
+        let final_parent = if keep_local_meta && !changes_space && !moved_later {
             existing
                 .as_ref()
                 .and_then(|l| l.parent_collection_id.clone())

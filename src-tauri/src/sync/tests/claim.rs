@@ -564,6 +564,163 @@ fn a_move_that_went_up_without_this_device_hearing_back_is_its_own() {
     assert!(queued(&db).is_empty());
 }
 
+fn seen_of(db: &Db, uid: &str) -> Option<Option<String>> {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT seen_etag FROM tombstones WHERE etebase_uid = ?1",
+            params![uid],
+            |r| r.get(0),
+        )
+        .optional()?)
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_copy_is_deleted_only_once_its_item_says_it_is_the_row() {
+    let db = device();
+    note(&db, "gone", None, Some("uid_g"), false, key(10));
+    db.with_conn(|c| {
+        mindstream_storage_core::moves::deleted(c, "notes", "gone")?;
+        c.execute("DELETE FROM notes WHERE id = 'gone'", [])?;
+        Ok(())
+    })
+    .unwrap();
+    // The delete where the row was names a copy; nothing is sent on that
+    // word alone.
+    deleted(
+        &db,
+        "uid_g",
+        None,
+        &moved_to("G", "victim", carry(10, 1, 20)),
+    );
+    assert_eq!(seen_of(&db, "victim"), Some(None));
+    // An item of another row under that uid takes the delete with it.
+    let other = item("someone_else", Some("G"), None, key(1));
+    assert!(pull(&db, &other, "victim", Some("G")));
+    assert_eq!(seen_of(&db, "victim"), None);
+    assert!(state(&db, "someone_else").is_some());
+}
+
+#[test]
+fn of_two_moves_into_one_space_the_later_places_the_row() {
+    let db = device();
+    db.with_conn(|c| {
+        for folder in ["A", "B"] {
+            c.execute(
+                "INSERT INTO collections (id, parent_collection_id, name, created, modified,
+                                          share_scope_id, etebase_uid, dirty)
+                 VALUES (?1, 'F', ?1, 1, 1, 'F', 'uid_' || ?1, 0)",
+                params![folder],
+            )?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    let parent = |db: &Db, id: &str| -> Option<String> {
+        db.with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT parent_collection_id FROM notes WHERE id = ?1",
+                params![id],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap()
+    };
+    // This device put it in A at 20 and has not sent it; the other put it
+    // in B, later or earlier.
+    for (id, theirs, expect) in [("later", 30, "B"), ("earlier", 15, "A")] {
+        note(
+            &db,
+            id,
+            Some("F"),
+            Some(&format!("uid_{id}")),
+            true,
+            key(20),
+        );
+        db.with_conn(|c| {
+            c.execute(
+                "UPDATE notes SET parent_collection_id = 'A' WHERE id = ?1",
+                params![id],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let mut moved = item(id, Some("B"), None, key(theirs));
+        moved.parent_folder_id = Some("B".into());
+        assert!(pull(&db, &moved, &format!("uid_{id}"), Some("F")));
+        assert_eq!(parent(&db, id).as_deref(), Some(expect), "{id}");
+    }
+}
+
+#[test]
+fn a_device_signed_out_still_follows_a_move_of_a_vault_note() {
+    let db = device();
+    note(&db, "n", None, Some("uid_v"), false, key(10));
+    // What signing out leaves of it.
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE notes SET etebase_uid = NULL, etebase_etag = NULL, dirty = 1,
+                    from_space = ?1, from_uid = 'uid_v'
+              WHERE id = 'n'",
+            params![VAULT],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    deleted(&db, "uid_v", None, &moved_to("F", "uid_f", key(20)));
+    let moved = item("n", Some("F"), Some(at(VAULT, "uid_v")), key(20));
+    assert!(pull(&db, &moved, "uid_f", Some("F")));
+    assert_eq!(state(&db, "n"), home(Some("F"), Some("uid_f")));
+}
+
+#[test]
+fn a_carried_folder_deleted_for_good_goes_once_what_was_in_it_did() {
+    let db = device();
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO collections (id, name, created, modified, etebase_uid, etebase_etag,
+                                      dirty, moved_at)
+             VALUES ('q', 'Q', 1, 1, 'uid_q', 'etag', 0, 10)",
+            [],
+        )?;
+        c.execute(
+            "INSERT INTO notes (id, parent_collection_id, title, created, modified,
+                                etebase_uid, etebase_etag, dirty, moved_at)
+             VALUES ('inside', 'q', 'inside', 1, 1, 'uid_i', 'etag', 0, 10)",
+            [],
+        )?;
+        mindstream_storage_core::sharing::rehome_folder_subtree(c, "q", Some("F"))?;
+        // A carry by a folder further up, made before the delete.
+        c.execute(
+            "UPDATE collections SET moved_at = 10, carry_gen = 1, carry_depth = 1,
+                    carried_at = 20 WHERE id = 'q'",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let gone = Fate {
+        moved_to: None,
+        order: Some(key(2000)),
+    };
+    db.with_conn(|c| apply_remote_delete(c, "collections", "uid_q", None, &gone))
+        .unwrap();
+    deleted(&db, "uid_i", None, &gone);
+    db.with_conn_mut(drop_emptied_folders).unwrap();
+    let left: i64 = db
+        .with_conn(|c| {
+            Ok(
+                c.query_row("SELECT count(*) FROM collections WHERE id = 'q'", [], |r| {
+                    r.get(0)
+                })?,
+            )
+        })
+        .unwrap();
+    assert_eq!(left, 0);
+    assert!(queued(&db).is_empty());
+}
+
 #[test]
 fn cursor_waits_a_bounded_number_of_syncs_for_a_refused_item() {
     let mut held = 0;

@@ -1666,6 +1666,23 @@ pub async fn move_items(
     parts.sort_by(|a, b| a.0.cmp(&b.0));
 
     let mut tx = state.pool.begin().await?;
+    // Every lock a write of one collection takes, for all of them, before
+    // any of them takes the change counter. Taken one collection at a time,
+    // a write to the second could hold its lock and wait on the counter this
+    // move already holds.
+    let mut owners = Vec::with_capacity(parts.len());
+    for (uid, ..) in &parts {
+        owners.push(
+            membership(&mut tx, user.account_id, uid, true)
+                .await?
+                .owner_id,
+        );
+    }
+    owners.sort_unstable();
+    owners.dedup();
+    for owner in owners {
+        limits::lock_budget(&mut tx, owner).await?;
+    }
     let mut done = Vec::with_capacity(parts.len());
     for (uid, items, only_deletions) in parts {
         let written = write_in(

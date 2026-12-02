@@ -65,6 +65,7 @@ pub(in crate::sync) fn claim_folder(
             payload.came_from.as_ref(),
             &payload.order,
             payload.modified,
+            etag,
         )
     })?;
     match claim {
@@ -137,6 +138,11 @@ pub(in crate::sync) fn apply_folder_payload(
     });
     // A time that cannot stand in a row still says the folder is trashed.
     let remote_trashed_at = payload.trashed_at.map(|at| wire_time(at).unwrap_or(now));
+    // Where the row is is a move of it, and the later move stands even over
+    // unsent changes here.
+    let moved_later = existing
+        .as_ref()
+        .is_some_and(|(.., local)| payload.order.is_later_than(local));
     // The later of the two orders, unless the row changes space: then the
     // item's move is the one that stands.
     let order = match &existing {
@@ -164,7 +170,7 @@ pub(in crate::sync) fn apply_folder_payload(
                     "UPDATE collections
                      SET etebase_uid = ?1, etebase_etag = ?2, dirty = 1, share_scope_id = ?3,
                          parent_collection_id =
-                             CASE WHEN ?5 THEN ?6 ELSE parent_collection_id END,
+                             CASE WHEN ?5 OR ?12 THEN ?6 ELSE parent_collection_id END,
                          trashed_at = CASE WHEN ?5 THEN ?7 ELSE trashed_at END,
                          moved_at = ?8, carry_gen = ?9, carry_depth = ?10, carried_at = ?11
                      WHERE id = ?4",
@@ -180,6 +186,7 @@ pub(in crate::sync) fn apply_folder_payload(
                         order.carry_gen,
                         order.carry_depth,
                         order.carried_at,
+                        moved_later,
                     ],
                 )?;
             }
@@ -295,7 +302,7 @@ pub(in crate::sync) fn apply_folder_payload(
     // When we preserved local metadata, the local parent is authoritative —
     // return None so `repair_folder_parents` won't reattach it from the remote
     // payload (a folder moved to root offline must stay at root).
-    if keep_local_meta && !changes_space {
+    if keep_local_meta && !changes_space && !moved_later {
         Ok(None)
     } else {
         Ok(Some(payload))

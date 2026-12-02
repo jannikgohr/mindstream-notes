@@ -584,6 +584,7 @@ fn run(
     // Every space has been pulled now, so the delete that says where a row
     // went has been seen, if it was there to see.
     settle_held(db, held, &mut delta)?;
+    db.with_conn_mut(drop_emptied_folders)?;
     db.with_conn_mut(follow_parent_space)?;
     db.with_conn(bring_attachments_along)?;
     db.with_conn_mut(finish_waiting)?;

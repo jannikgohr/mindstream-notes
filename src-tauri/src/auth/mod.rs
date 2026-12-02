@@ -378,7 +378,8 @@ fn clear_local_state(path: &Path, keyring_account: &CredentialIdentity) {
 ///     dirty rows with stale UIDs is the "fetch note <uid>: Server error"
 ///     failure: push_notes tries to update an item that doesn't exist.
 ///
-/// What stays: queued deletes, and the items of shared folders' rows.
+/// What stays: queued deletes, the items of shared folders' rows, and for
+/// a vault row the item it was (`from_uid`).
 /// A move this device made and has not sent starts from such an item,
 /// and one another device made meanwhile is only known by it
 /// (`sync::claim`). On another server or account a queued delete names an
@@ -397,8 +398,32 @@ fn clear_local_state(path: &Path, keyring_account: &CredentialIdentity) {
 /// push then updates those items in place. Covered by
 /// `apply_note_relinks_a_row_whose_etebase_uid_was_cleared`.
 fn reset_sync_cursors(db: &Db) -> AppResult<()> {
+    use rusqlite::OptionalExtension;
     db.with_conn_mut(|c| {
         let tx = c.transaction()?;
+        // A vault row keeps the item it was, as the one its next item comes
+        // from. Another device may move it meanwhile, and the delete it sees
+        // on signing back in names that item (`sync::claim`).
+        let vault: Option<String> = tx
+            .query_row(
+                "SELECT etebase_collection_uid FROM sync_state WHERE kind = 'vault'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
+        if let Some(vault) = vault {
+            for table in ["notes", "collections"] {
+                tx.execute(
+                    &format!(
+                        "UPDATE {table} SET from_space = ?1, from_uid = etebase_uid
+                          WHERE share_scope_id IS NULL AND etebase_uid IS NOT NULL
+                            AND claim = 'home'"
+                    ),
+                    rusqlite::params![vault],
+                )?;
+            }
+        }
         tx.execute("DELETE FROM sync_state", [])?;
         tx.execute("DELETE FROM moves_seen", [])?;
         // The room keys kept here were sealed for the session that is
