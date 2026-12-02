@@ -204,6 +204,7 @@ async fn tick(app: &AppHandle) -> Result<(), String> {
                 .map(|info| info.username);
             let db = app_for_blocking.state::<Db>();
             super::run_session(&app_for_blocking, &db, &account, self_username.as_deref())
+                .map_err(|e| e.message)
         })
     })
     .await

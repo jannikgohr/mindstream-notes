@@ -33,6 +33,7 @@ vi.mock('$lib/api/events', () => ({
   TauriEventName: {
     SessionEnded: 'session-ended',
     SyncCompleted: 'sync-completed',
+    SyncIncompatible: 'sync-incompatible',
     SyncUnreachable: 'sync-unreachable'
   }
 }));
@@ -57,7 +58,8 @@ import {
   reportFormatHolds,
   reportSyncLimits,
   SYNC_FORMAT_UI_KEYS,
-  SYNC_LIMIT_UI_KEYS
+  SYNC_LIMIT_UI_KEYS,
+  SYNC_PROTOCOL_UI_KEYS
 } from './sync-status';
 
 const VAULT_FULL: SyncLimitReached = {
@@ -312,7 +314,7 @@ describe('reportFormatHolds', () => {
 
   it('has every sentence in both languages, with the same slots', () => {
     const slots = (text: string) => (text.match(/\{\w+\}/g) ?? []).sort();
-    for (const key of SYNC_FORMAT_UI_KEYS) {
+    for (const key of [...SYNC_FORMAT_UI_KEYS, ...SYNC_PROTOCOL_UI_KEYS]) {
       const english = (en.ui as Record<string, string>)[key];
       const german = (de.ui as Record<string, string>)[key];
       expect(english, `en ${key}`).toBeTypeOf('string');
@@ -361,7 +363,7 @@ describe('installSyncStatusBridge', () => {
   it('wires unreachable→report and completed→clear, and tears down', async () => {
     isTauri.mockReturnValue(true);
     const teardown = installSyncStatusBridge();
-    expect(listen).toHaveBeenCalledTimes(3);
+    expect(listen).toHaveBeenCalledTimes(4);
     // Let the listen promises resolve so the handlers register.
     await Promise.resolve();
 
@@ -389,6 +391,39 @@ describe('installSyncStatusBridge', () => {
     expect(refreshAuthSession).toHaveBeenCalledOnce();
 
     // Signing in again and syncing is what clears it.
+    handlers['sync-completed']?.({});
+    expect(notificationState.items).toHaveLength(0);
+
+    teardown();
+  });
+
+  it('says which side needs updating until a sync goes through', async () => {
+    isTauri.mockReturnValue(true);
+    const teardown = installSyncStatusBridge();
+    await Promise.resolve();
+
+    handlers['sync-unreachable']?.({ server_url: 'https://a/', detail: 'dns' });
+    handlers['sync-incompatible']?.({
+      server_url: 'https://a/',
+      reason: 'server_protocol_too_old'
+    });
+    expect(texts()).toEqual([
+      {
+        id: 'sync:protocol',
+        title: 'Sync is paused until the server is updated',
+        message:
+          'This server uses an older protocol. Ask the server administrator to update it.'
+      }
+    ]);
+
+    handlers['sync-incompatible']?.({
+      server_url: 'https://a/',
+      reason: 'server_protocol_too_new'
+    });
+    expect(texts().map((n) => n.title)).toEqual([
+      'Update the app to keep syncing'
+    ]);
+
     handlers['sync-completed']?.({});
     expect(notificationState.items).toHaveLength(0);
 

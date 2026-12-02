@@ -72,7 +72,7 @@ use push::*;
 use crate::app_events::AppEvent;
 use crate::auth;
 use crate::db::Db;
-use crate::error::{AppError, AppResult, CommandResult};
+use crate::error::{AppError, AppResult, CommandError, CommandResult};
 
 /// The one collection that holds an account's own folders, notes, assets
 /// and signatures.
@@ -200,6 +200,18 @@ pub(crate) enum RunError {
     Failed(AppError),
 }
 
+impl RunError {
+    fn from_server_check(err: AppError) -> Self {
+        match err {
+            AppError::Refused {
+                reason: auth::account::REASON_UNREACHABLE,
+                message,
+            } => Self::Unreachable(message),
+            other => Self::Failed(other),
+        }
+    }
+}
+
 impl From<AppError> for RunError {
     fn from(err: AppError) -> Self {
         Self::Failed(err)
@@ -227,13 +239,14 @@ pub(crate) fn run_session(
     db: &Db,
     account: &Account,
     self_username: Option<&str>,
-) -> Result<Option<SyncDelta>, String> {
-    if let Some(info) = auth::read_session_info(app).map_err(|e| e.to_string())? {
-        db.with_conn(|c| sign_in(c, &info.server_url, &info.username))
-            .map_err(|e| e.to_string())?;
-    }
+) -> Result<Option<SyncDelta>, CommandError> {
+    let info = auth::read_session_info(app)
+        .map_err(|e| e.to_string())?
+        .ok_or("not signed in")?;
+    db.with_conn(|c| sign_in(c, &info.server_url, &info.username))
+        .map_err(|e| e.to_string())?;
     let seal = auth::room_key_seal(app);
-    match run(db, account, self_username, seal.as_ref()) {
+    match run(db, account, &info.server_url, self_username, seal.as_ref()) {
         Ok(mut delta) => {
             // What the sync saw of the notes' keys is kept for the next
             // time one of them is opened. Not keeping it costs requests
@@ -246,20 +259,24 @@ pub(crate) fn run_session(
             Ok(Some(delta))
         }
         Err(RunError::Unreachable(detail)) => {
-            let server_url = auth::read_session_info(app)
-                .ok()
-                .flatten()
-                .map(|info| info.server_url)
-                .unwrap_or_default();
-            announce_unreachable(app, server_url, detail);
+            announce_unreachable(app, info.server_url, detail);
             Ok(None)
+        }
+        Err(RunError::Failed(err @ AppError::Refused { reason, .. })) => {
+            if matches!(
+                reason,
+                auth::account::REASON_SERVER_TOO_OLD | auth::account::REASON_SERVER_TOO_NEW
+            ) {
+                announce_incompatible(app, info.server_url, reason);
+            }
+            Err(err.into())
         }
         Err(RunError::Failed(err)) => {
             if is_auth_error(&err) {
                 log::warn!("[sync] the server rejected this device's session: {err}");
                 auth::end_session_locally(app);
             }
-            Err(describe_run_error(err))
+            Err(describe_run_error(err).into())
         }
     }
 }
@@ -352,6 +369,25 @@ fn announce_unreachable(app: &AppHandle, server_url: String, detail: String) {
     }
 }
 
+/// Payload for [`AppEvent::SyncIncompatible`]: the server and why this app
+/// will not sync with it, `server_protocol_too_old` or `_too_new`.
+#[derive(Debug, Clone, Serialize)]
+pub struct SyncIncompatibleEvent {
+    pub server_url: String,
+    pub reason: &'static str,
+}
+
+/// Tell the UI the sync server speaks another protocol level. Nothing was
+/// sent to it, and every sync asks again until one side is updated.
+fn announce_incompatible(app: &AppHandle, server_url: String, reason: &'static str) {
+    log::warn!("[sync] {server_url} is on another protocol level ({reason}), not syncing");
+    let event = SyncIncompatibleEvent { server_url, reason };
+    let event_name = AppEvent::SyncIncompatible.as_str();
+    if let Err(e) = app.emit(event_name, &event) {
+        log::warn!("[sync] failed to emit {event_name}: {e}");
+    }
+}
+
 /// Reachability guard for a sync that does not know whether the server is
 /// there: the first of a run, and any that follows one that could not
 /// reach it. Returns `true` to proceed with the sync; `false` to skip it
@@ -361,8 +397,8 @@ fn announce_unreachable(app: &AppHandle, server_url: String, detail: String) {
 /// The probe is small and gives up after a few seconds, where a sync's own
 /// requests wait much longer. So while the server is away, each tick costs
 /// one short question. Once a sync has gone through, the next ones skip
-/// the probe: the request a sync opens with finds out just as well, see
-/// [`RunError::Unreachable`], and an idle sync is then that one request.
+/// the probe: the protocol check a sync opens with finds out just as well,
+/// see [`RunError::Unreachable`].
 ///
 /// Signed-out installs return `true`; `run`'s `try_restore` then no-ops
 /// exactly as before. An error *reading* the session (not a transport
@@ -416,23 +452,27 @@ pub async fn sync_now(app: AppHandle) -> CommandResult<SyncReport> {
 
     let app_for_blocking = app.clone();
     let blocking_job = job.clone();
-    let delta =
-        tauri::async_runtime::spawn_blocking(move || -> Result<Option<SyncDelta>, String> {
-            let _job = blocking_job;
-            catch_blocking_panic("sync", || {
-                let account = auth::try_restore(&app_for_blocking)
-                    .map_err(|e| format!("restore session: {e}"))?
-                    .ok_or_else(|| "not signed in".to_string())?;
-                let self_username = auth::read_session_info(&app_for_blocking)
-                    .ok()
-                    .flatten()
-                    .map(|info| info.username);
-                let db = app_for_blocking.state::<Db>();
-                run_session(&app_for_blocking, &db, &account, self_username.as_deref())
-            })
+    let delta = tauri::async_runtime::spawn_blocking(move || {
+        let _job = blocking_job;
+        catch_blocking_panic("sync", || {
+            let account = auth::try_restore(&app_for_blocking)
+                .map_err(|e| format!("restore session: {e}"))?
+                .ok_or_else(|| "not signed in".to_string())?;
+            let self_username = auth::read_session_info(&app_for_blocking)
+                .ok()
+                .flatten()
+                .map(|info| info.username);
+            let db = app_for_blocking.state::<Db>();
+            Ok(run_session(
+                &app_for_blocking,
+                &db,
+                &account,
+                self_username.as_deref(),
+            ))
         })
-        .await
-        .map_err(|e| format!("sync task: {e}"))??;
+    })
+    .await
+    .map_err(|e| format!("sync task: {e}"))???;
     scheduler_state.set_server_reached(delta.is_some());
     let Some(delta) = delta else {
         return Err("sync server unreachable".into());
@@ -505,9 +545,11 @@ fn open_vault(db: &Db, cm: &CollectionManager, changes: &Changes) -> AppResult<O
 fn run(
     db: &Db,
     account: &Account,
+    server_url: &str,
     self_username: Option<&str>,
     seal: Option<&room_keys::Seal>,
 ) -> Result<SyncDelta, RunError> {
+    auth::account::check_server(server_url).map_err(RunError::from_server_check)?;
     let mut delta = SyncDelta::default();
     let cm = account
         .collection_manager()
