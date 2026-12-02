@@ -70,6 +70,7 @@ pub async fn audit_corrupt_remote_items(app: AppHandle) -> CommandResult<Corrupt
         tauri::async_runtime::spawn_blocking(move || -> Result<CorruptAudit, String> {
             let _job = job;
             catch_blocking_panic("audit", || {
+                auth::check_session_server(&app_for_blocking).map_err(|e| e.to_string())?;
                 let account = auth::try_restore(&app_for_blocking)
                     .map_err(|e| format!("restore session: {e}"))?
                     .ok_or_else(|| "not signed in".to_string())?;
@@ -231,6 +232,7 @@ pub async fn purge_corrupt_remote_note(
         tauri::async_runtime::spawn_blocking(move || -> Result<PurgeReport, String> {
             let _job = job;
             catch_blocking_panic("purge", || {
+                auth::check_session_server(&app_for_blocking).map_err(|e| e.to_string())?;
                 let account = auth::try_restore(&app_for_blocking)
                     .map_err(|e| format!("restore session: {e}"))?
                     .ok_or_else(|| "not signed in".to_string())?;

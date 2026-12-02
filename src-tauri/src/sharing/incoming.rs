@@ -9,6 +9,7 @@ use super::*;
 use crate::error::CommandError;
 
 pub(super) fn restore_required(app: &AppHandle) -> AppResult<Account> {
+    crate::auth::check_session_server(app)?;
     crate::auth::try_restore(app)
         .map_err(|e| AppError::InvalidArg(format!("restore session: {e}")))?
         .ok_or_else(|| AppError::InvalidArg("not signed in".into()))

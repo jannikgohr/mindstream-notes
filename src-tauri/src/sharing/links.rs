@@ -323,6 +323,7 @@ pub async fn claim_share_link(app: AppHandle, link: String) -> CommandResult<()>
                 format!("this link is for {}", link.server_url()),
             ));
         };
+        crate::auth::check_session_server(&app)?;
         // Looked at before it is claimed, so that a link to anything but a
         // shared folder is never joined.
         open_link(&link)?;
