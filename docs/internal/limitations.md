@@ -240,10 +240,7 @@ with it (`recover_as_new_note`). Links to the old id do not follow.
   does: a sync alone does not fail for one folder it could not pull. Deleting
   the collection deletes whatever was not pulled. A second sync right after
   pushes the vault copies. A member's push that lands between that last pull
-  and the delete is still lost. So is a format raise there: the server refuses
-  the delete, but the share's local metadata is already gone, the command
-  reports success and the folder stays shared with no Stop Sharing left to
-  retry.
+  and the delete is still lost.
 - **The owner's other devices follow.** A device that finds a collection it
   shares gone releases the rows to the vault (`release_owned_scope`), where the
   copies of the device that stopped sharing claim them by id and its own
