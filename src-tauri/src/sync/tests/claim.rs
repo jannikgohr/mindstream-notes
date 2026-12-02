@@ -869,6 +869,26 @@ fn a_folder_copy_whose_contents_are_deleted_later_in_the_pull_goes_too() {
 }
 
 #[test]
+fn a_note_moved_out_and_back_in_two_syncs_goes_back_from_its_confirmed_item() {
+    let db = device();
+    // Moved out of F into the vault and sent; then moved back to F.
+    note(&db, "n", None, Some("uid_v"), false, key(20));
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE notes SET from_space = 'F', from_uid = 'uid_f' WHERE id = 'n'",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    move_here(&db, "n", Some("F"), key(30));
+    // The pull brings this device's own first move back.
+    deleted(&db, "uid_f", Some("F"), &moved_to(VAULT, "uid_v", key(20)));
+    assert_eq!(seen_of(&db, "uid_v"), Some(Some("etag".into())));
+    assert_eq!(state(&db, "n"), home(Some("F"), None));
+}
+
+#[test]
 fn cursor_waits_a_bounded_number_of_syncs_for_a_refused_item() {
     let mut held = 0;
     let mut waits = 0;

@@ -398,7 +398,9 @@ fn deleted_item(
                   WHERE share_scope_id IS ?2
                     AND (etebase_uid = ?1
                          OR (etebase_uid IS NULL AND claim = 'home'
-                             AND from_space = ?3 AND from_uid = ?1))"
+                             AND from_space = ?3 AND from_uid = ?1
+                             AND NOT EXISTS(SELECT 1 FROM tombstones t
+                                             WHERE t.row_id = {table}.id)))"
             ),
             params![uid, scope, here.space],
             |r| r.get(0),
@@ -661,9 +663,12 @@ fn resolve_pending(
 /// the same request (`push`).
 fn go_on_from(conn: &Connection, table: &str, id: &str, to: &Link) -> AppResult<()> {
     conn.execute(
-        "INSERT OR REPLACE INTO tombstones
-            (kind, etebase_uid, queued_at, share_scope_id, seen_etag, row_id)
-         VALUES (?1, ?2, ?3, ?4, NULL, ?5)",
+        "INSERT INTO tombstones (kind, etebase_uid, queued_at, share_scope_id, seen_etag, row_id)
+         VALUES (?1, ?2, ?3, ?4, NULL, ?5)
+         ON CONFLICT(kind, etebase_uid) DO UPDATE SET
+            share_scope_id = excluded.share_scope_id, deleted_at = NULL,
+            seen_etag = CASE WHEN row_id IS excluded.row_id THEN seen_etag END,
+            row_id = excluded.row_id",
         params![
             kind_of(table),
             to.uid,
