@@ -983,7 +983,7 @@ pub(super) fn drain_retiring_absorbing(
                     let payload = item
                         .content()
                         .ok()
-                        .and_then(|raw| rmp_serde::from_slice::<NotePayload>(&raw).ok());
+                        .and_then(|raw| NotePayload::pulled(&raw).ok());
                     // What does not decode has nothing to take. Neither has
                     // an item that names another note than the one it was:
                     // only the row that left it may take its content.

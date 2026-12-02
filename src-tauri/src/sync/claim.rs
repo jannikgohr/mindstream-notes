@@ -306,7 +306,7 @@ impl Fate {
     pub(super) fn of(meta: &ItemMeta) -> Fate {
         Fate {
             moved_to: meta.moved_to.clone(),
-            order: meta.order,
+            order: meta.order.map(MoveKey::pulled),
             row: meta.row.clone(),
         }
     }

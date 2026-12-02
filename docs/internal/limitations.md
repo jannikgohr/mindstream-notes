@@ -170,6 +170,17 @@ a note it names gets nothing.
   knowing of another wins whatever the clocks say. When the other move wins,
   the row waits for its item. When this one does, it goes on from where the
   other put the row: the push deletes that item instead. Nothing is copied.
+  - A pulled order is bounded before it is kept (`MoveKey::pulled`): nothing
+    below zero, and a move dated more than a day past this device's clock
+    counts as one a day ahead. A forged date wins over moves made apart for
+    that day at most, and a device whose clock runs further ahead loses that
+    much of its lead. Its own row keeps the date it made, so a move another
+    device makes after pulling from it can still rank below that, and an
+    unsent change there can take the row back — _known limitation_. The
+    bound is taken at each pull, so a full pull again (after signing in
+    again, say) gives a forged date another day, and the carry counts are
+    capped but not dated: a forged carry wins over later carries of that row
+    until the row itself is moved — _known limitation_.
   - Moving inside a space, trashing and restoring count as moves of the row.
     A note filed elsewhere or trashed on one device stays when another moves
     the folder it was in without having seen that.

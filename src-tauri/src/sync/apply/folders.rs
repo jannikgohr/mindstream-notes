@@ -32,8 +32,7 @@ pub(in crate::sync) fn apply_folder(
     let raw = item
         .content()
         .map_err(|e| AppError::InvalidArg(format!("folder content: {e}")))?;
-    let payload: FolderPayload = rmp_serde::from_slice(&raw)
-        .map_err(|e| AppError::InvalidArg(format!("folder msgpack: {e}")))?;
+    let payload = FolderPayload::pulled(&raw)?;
     let etag = item.etag().to_string();
     claim_folder(db, payload, item.uid(), &etag, scope, preserve_local_edits)
 }

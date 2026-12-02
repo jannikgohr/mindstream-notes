@@ -105,6 +105,27 @@ pub(super) struct SignaturePayload {
     pub(super) modified: i64,
 }
 
+impl NotePayload {
+    /// A note as another device sent it, its move order bounded, see
+    /// [`MoveKey::pulled`].
+    pub(super) fn pulled(raw: &[u8]) -> AppResult<NotePayload> {
+        let mut payload: NotePayload = rmp_serde::from_slice(raw)
+            .map_err(|e| AppError::InvalidArg(format!("note msgpack: {e}")))?;
+        payload.order = payload.order.pulled();
+        Ok(payload)
+    }
+}
+
+impl FolderPayload {
+    /// [`NotePayload::pulled`] for a folder.
+    pub(super) fn pulled(raw: &[u8]) -> AppResult<FolderPayload> {
+        let mut payload: FolderPayload = rmp_serde::from_slice(raw)
+            .map_err(|e| AppError::InvalidArg(format!("folder msgpack: {e}")))?;
+        payload.order = payload.order.pulled();
+        Ok(payload)
+    }
+}
+
 /// One item of one space: the collection's uid and the item's.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Link {
