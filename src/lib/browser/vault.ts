@@ -217,11 +217,11 @@ export async function importOldBrowserVault(): Promise<unknown> {
     undefined,
     BACKUP_TIMEOUT_MS
   );
+  // Also after a failed import: the notes made until the next attempt have
+  // drafts too. One for a note still to import is kept as an archived copy.
   try {
-    if (!(await connection.request('oldVaultPending', undefined)))
-      await recoverBrowserNotes(connection);
+    await recoverBrowserNotes(connection);
   } catch (error) {
-    // The import has committed or reported; drafts wait for the next start.
     console.warn('[old-vault] draft recovery after import failed', error);
   }
   return outcome;
