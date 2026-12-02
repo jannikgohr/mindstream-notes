@@ -914,7 +914,8 @@ fn folder_moved_after_one_inside_it_was_takes_that_ones_contents_along() {
 /// A note filed into a folder on one device while another moved the folder
 /// into a shared folder without knowing. Its record of being filed there
 /// beat the folder's carry, so it is still in the vault, inside a folder
-/// that is not. It goes where its folder is, unless it is in the trash.
+/// that is not. It goes where its folder is. One in the trash stays in its
+/// space and goes to its top.
 #[test]
 fn note_in_a_folder_of_another_space_follows_the_folder() {
     let db = open_memory_for_tests();
@@ -959,12 +960,13 @@ fn note_in_a_folder_of_another_space_follows_the_folder() {
             |r| r.get(0),
         )?;
         assert_eq!(beside, None);
-        let binned: (Option<String>, Option<String>) = c.query_row(
-            "SELECT share_scope_id, etebase_uid FROM notes WHERE id = 'binned'",
+        let binned: (Option<String>, Option<String>, Option<String>, i64) = c.query_row(
+            "SELECT share_scope_id, etebase_uid, parent_collection_id, dirty
+               FROM notes WHERE id = 'binned'",
             [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )?;
-        assert_eq!(binned, (None, Some("uid_binned".into())));
+        assert_eq!(binned, (None, Some("uid_binned".into()), None, 1));
         Ok(())
     })
     .unwrap();

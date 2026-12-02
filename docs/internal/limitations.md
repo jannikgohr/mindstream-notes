@@ -242,7 +242,9 @@ its edits — and lets the next push re-home it (`apply_remote_delete` in
     carry that the record of filing it does not beat.
   - A delete counts as a move. A note trashed on one device stays in the
     trash when another moved the folder it was in without having seen
-    that: the trash is written down like any move of the note itself. A
+    that: the trash is written down like any move of the note itself. It
+    stays in its space and goes to the top of it (`follow_parent_space`),
+    where a restore would put it. A
     note or folder deleted for good is written down too, as a record with
     `deleted` set (`placements::deleted`), which wins over the carry the
     same way. The copy the carry made is deleted, by any device of the

@@ -554,8 +554,8 @@ pub(super) fn drop_rows_deleted_elsewhere(conn: &mut Connection) -> AppResult<()
 ///
 /// Not the top of a share, whose space is its own. Not a row that was let
 /// go or waits, nor into a folder this account can only read. Not a row in
-/// the trash: its record of being trashed beats the carry, and a restore
-/// takes it to the top of its own space.
+/// the trash: its record of being trashed beats the carry. It goes to the
+/// top of its own space instead.
 pub(super) fn follow_parent_space(conn: &mut Connection) -> AppResult<()> {
     let elsewhere = |t: &str| {
         format!(
@@ -614,6 +614,27 @@ pub(super) fn follow_parent_space(conn: &mut Connection) -> AppResult<()> {
         )?;
         carried_here(&tx, &id, scope.as_deref(), 1)?;
         log::info!("[sync] note {id} follows the folder it is in to its space");
+    }
+    // A trashed row left behind goes to the top of its own space, where a
+    // restore would put it, so that every device has it in the same place.
+    for t in ["notes", "collections"] {
+        let anchor = if t == "collections" {
+            "AND share_id IS NULL"
+        } else {
+            ""
+        };
+        tx.execute(
+            &format!(
+                "UPDATE {t} SET dirty = 1, parent_collection_id =
+                        (SELECT r.id FROM collections r
+                          WHERE r.share_scope_id = {t}.share_scope_id AND r.share_id IS NOT NULL)
+                  WHERE trashed_at IS NOT NULL AND released = 0 {anchor}
+                    AND EXISTS(SELECT 1 FROM collections p
+                                WHERE p.id = {t}.parent_collection_id
+                                  AND p.share_scope_id IS NOT {t}.share_scope_id)"
+            ),
+            [],
+        )?;
     }
     tx.commit()?;
     Ok(())
