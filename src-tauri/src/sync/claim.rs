@@ -1075,7 +1075,7 @@ pub(super) fn drop_emptied_folders(conn: &mut Connection) -> AppResult<()> {
     loop {
         let empty: Vec<String> = {
             let mut stmt = tx.prepare(&format!(
-                "{doomed}
+                "{doomed} AND c.modified <= t.deleted_at
                    AND NOT EXISTS(SELECT 1 FROM notes n WHERE n.parent_collection_id = c.id)
                    AND NOT EXISTS(SELECT 1 FROM collections k WHERE k.parent_collection_id = c.id)"
             ))?;
@@ -1101,7 +1101,7 @@ pub(super) fn drop_emptied_folders(conn: &mut Connection) -> AppResult<()> {
     loop {
         let empty: Vec<String> = {
             let mut stmt = tx.prepare(&format!(
-                "{copies}
+                "{copies} AND c.modified <= t.deleted_at
                    AND NOT EXISTS(SELECT 1 FROM notes n WHERE n.parent_collection_id = c.id)
                    AND NOT EXISTS(SELECT 1 FROM collections k WHERE k.parent_collection_id = c.id)"
             ))?;
