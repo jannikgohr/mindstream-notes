@@ -130,6 +130,8 @@ pub struct CollectionCreate {
     pub item: Item,
     pub collection_key: ByteBuf,
     pub collection_type: ByteBuf,
+    /// The account's vault, of which it has one.
+    pub vault: bool,
 }
 
 #[derive(Deserialize, Debug)]

@@ -576,18 +576,30 @@ pub async fn create_collection(
 
     let mut tx = state.pool.begin().await?;
     limits::check_new_space(&mut tx, user.account_id).await?;
+    // A second vault waits here for the first one's transaction, and finds
+    // it once that commits.
     let id: Option<i64> = sqlx::query_scalar(
-        "INSERT INTO collections (uid, owner_id, stoken, format) VALUES ($1, $2, 0, $3)
-         ON CONFLICT (uid) DO NOTHING RETURNING id",
+        "INSERT INTO collections (uid, owner_id, stoken, format, vault) VALUES ($1, $2, 0, $3, $4)
+         ON CONFLICT DO NOTHING RETURNING id",
     )
     .bind(&collection_uid)
     .bind(user.account_id)
     .bind(format)
+    .bind(body.vault)
     .fetch_optional(&mut *tx)
     .await?;
-    let id = id.ok_or_else(|| {
-        ApiError::conflict("unique_uid", "Collection with this uid already exists")
-    })?;
+    let Some(id) = id else {
+        let taken: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM collections WHERE uid = $1)")
+                .bind(&collection_uid)
+                .fetch_one(&mut *tx)
+                .await?;
+        return Err(if taken {
+            ApiError::conflict("unique_uid", "Collection with this uid already exists")
+        } else {
+            ApiError::conflict("vault_exists", "This account has a vault already")
+        });
+    };
     let collection = Membership {
         id,
         uid: collection_uid,

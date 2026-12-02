@@ -689,6 +689,7 @@ struct Create {
     item: Item,
     collection_key: ByteBuf,
     collection_type: ByteBuf,
+    vault: bool,
 }
 
 /// Make a collection with these keys and return its status and uid.
@@ -708,6 +709,7 @@ async fn create_with(device: &Device, key: &[u8], kind: &[u8]) -> (u16, String) 
         },
         collection_key: ByteBuf::from(key.to_vec()),
         collection_type: ByteBuf::from(kind.to_vec()),
+        vault: false,
     };
     let (status, _) = device.call(Method::POST, "/collection/", Some(&body)).await;
     (status, collection)

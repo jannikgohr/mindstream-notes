@@ -1,0 +1,58 @@
+//! An account has one vault: the server refuses a second one, also when
+//! two devices make theirs at the same moment.
+
+mod common;
+
+use common::raw::Device;
+use common::*;
+use etebase::error::Error;
+
+fn new_vault(account: &etebase::Account) -> etebase::error::Result<String> {
+    let collections = account.collection_manager().unwrap();
+    let vault = collections
+        .create("mindstream.vault", &named("Vault"), b"")
+        .unwrap();
+    collections.upload_vault(&vault)?;
+    Ok(vault.uid().to_owned())
+}
+
+#[test]
+fn a_second_vault_is_refused_and_other_collections_are_not() {
+    let alice = signup("vault-alice");
+    let first = new_vault(&alice).expect("the first vault");
+    match new_vault(&alice) {
+        Err(Error::Conflict(detail)) => assert!(detail.contains("vault"), "{detail}"),
+        other => panic!("expected the second vault to be refused, got {other:?}"),
+    }
+
+    let collections = alice.collection_manager().unwrap();
+    let listed = collections.list("mindstream.vault", None).unwrap();
+    let uids: Vec<&str> = listed.data().iter().map(|c| c.uid()).collect();
+    assert_eq!(uids, [first.as_str()]);
+
+    new_collection(&alice, "one");
+    new_collection(&alice, "two");
+
+    let bob = signup("vault-bob");
+    new_vault(&bob).expect("another account's vault");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn of_vaults_made_at_once_one_is_kept() {
+    let device = Device::signup(server(), "vault-race").await;
+    let attempts = (0..8).map(|_| device.create_collection_as(true));
+    let answers = futures_util::future::join_all(attempts).await;
+
+    let made = answers
+        .iter()
+        .filter(|(_, status, _)| *status == 201)
+        .count();
+    assert_eq!(made, 1, "{answers:?}");
+    for (_, status, body) in answers.iter().filter(|(_, status, _)| *status != 201) {
+        assert_eq!(*status, 409);
+        assert_eq!(body["code"].as_str(), Some("vault_exists"), "{body:?}");
+    }
+
+    let (_, status, _) = device.create_collection_as(false).await;
+    assert_eq!(status, 201, "a collection that is not the vault");
+}
