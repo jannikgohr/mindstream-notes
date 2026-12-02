@@ -902,6 +902,39 @@ fn a_deferred_folder_copy_still_meets_its_own_delete() {
 }
 
 #[test]
+fn a_deferred_folder_copy_is_told_apart_from_an_unconfirmed_delete() {
+    let db = deferred_folder_copy();
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO sync_items (space_id, uid, kind, state, row_id, deleted_at)
+             VALUES ('F', 'unseen', 'folder', 'retiring', 'q', 2000)",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    db.with_conn_mut(drop_emptied_folders).unwrap();
+    let (item, unseen): (Option<String>, i64) = db
+        .with_conn(|c| {
+            Ok((
+                sync_items::live_uid(c, "folder", "q")?,
+                c.query_row(
+                    "SELECT count(*) FROM sync_items WHERE uid = 'unseen'",
+                    [],
+                    |r| r.get(0),
+                )?,
+            ))
+        })
+        .unwrap();
+    assert_eq!(
+        item.as_deref(),
+        Some("f_q"),
+        "the copy holds a note and keeps its item"
+    );
+    assert_eq!(unseen, 1);
+}
+
+#[test]
 fn a_deferred_folder_copy_that_took_another_item_keeps_it() {
     let db = deferred_folder_copy();
     let mut payload = remote_folder("q", None, "Q");

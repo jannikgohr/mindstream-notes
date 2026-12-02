@@ -389,13 +389,15 @@ fn deleted_item(
     fate: &Fate,
 ) -> AppResult<bool> {
     // A folder copy whose item waits for `drop_emptied_folders` is still
-    // that item's row.
+    // that item's row. Of the deletes for good queued for a row in their own
+    // space, only that one names a revision: it was the row's live item.
     let deferred: Option<String> = conn
         .query_row(
             &format!(
                 "SELECT t.row_id FROM sync_items t JOIN {table} r ON r.id = t.row_id
                   WHERE t.space_id = ?1 AND t.uid = ?2 AND t.kind = ?3 AND t.state = 'retiring'
-                    AND t.deleted_at IS NOT NULL AND r.space_id = t.space_id AND NOT {}",
+                    AND t.deleted_at IS NOT NULL AND t.etag IS NOT NULL
+                    AND r.space_id = t.space_id AND NOT {}",
                 has_live_sql(kind_of(table), "r.id")
             ),
             params![spaces::id(scope), uid, kind_of(table)],
@@ -1063,8 +1065,8 @@ pub(super) fn drop_emptied_folders(conn: &mut Connection) -> AppResult<()> {
     // and keeps the item otherwise.
     let copies = format!(
         "SELECT t.row_id FROM sync_items t JOIN collections c ON c.id = t.row_id
-          WHERE t.kind = 'folder' AND t.state = 'retiring'
-            AND t.deleted_at IS NOT NULL AND c.space_id = t.space_id AND NOT {}",
+          WHERE t.kind = 'folder' AND t.state = 'retiring' AND t.deleted_at IS NOT NULL
+            AND t.etag IS NOT NULL AND c.space_id = t.space_id AND NOT {}",
         has_live_sql("folder", "c.id")
     );
     loop {
@@ -1088,7 +1090,7 @@ pub(super) fn drop_emptied_folders(conn: &mut Connection) -> AppResult<()> {
         &format!(
             "UPDATE sync_items SET state = 'live', deleted_at = NULL
               WHERE kind = 'folder' AND state = 'retiring' AND deleted_at IS NOT NULL
-                AND row_id IN ({copies})
+                AND etag IS NOT NULL AND row_id IN ({copies})
                 AND space_id = (SELECT space_id FROM collections WHERE id = sync_items.row_id)"
         ),
         [],
