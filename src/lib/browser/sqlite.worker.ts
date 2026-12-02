@@ -23,6 +23,8 @@ interface WasmDatabase {
   import_merge(token: string): unknown;
   import_restore(token: string, sameAccount: boolean): boolean;
   import_cleanup(token: string): void;
+  old_vault_pending(): boolean;
+  import_old_vault(): unknown;
   import_detect(files: PickedFiles, name: string, single: boolean): unknown;
   import_notes(
     files: PickedFiles,
@@ -205,6 +207,10 @@ async function handle(request: StorageRequest): Promise<unknown> {
     }
     case 'importMerge':
       return database.import_merge(request.args.token);
+    case 'oldVaultPending':
+      return database.old_vault_pending();
+    case 'importOldVault':
+      return database.import_old_vault();
     case 'importRestore': {
       const sanitized = database.import_restore(
         request.args.token,

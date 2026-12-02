@@ -28,6 +28,8 @@ const COMMAND_ACCESS: Record<`${TauriCommandName}`, CommandAccess> = {
   vault_window_close_ready: 'exempt',
   vault_window_close_ack: 'exempt',
   open_picker_vault: 'exempt',
+  old_vault_pending: 'exempt',
+  import_old_vault: 'exempt',
   open_profile_window: 'exempt',
   restart_app: 'exempt',
   install_coordinated_update: 'exempt',

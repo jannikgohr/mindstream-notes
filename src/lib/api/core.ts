@@ -250,6 +250,8 @@ export enum TauriCommandName {
   SwitchProfile = 'switch_profile',
   SyncGlobalShortcuts = 'sync_global_shortcuts',
   GetGlobalShortcutStatus = 'get_global_shortcut_status',
+  ImportOldVault = 'import_old_vault',
+  OldVaultPending = 'old_vault_pending',
   SyncNow = 'sync_now',
   TakeCreatedNotes = 'take_created_notes',
   TakeUndoHistory = 'take_undo_history',

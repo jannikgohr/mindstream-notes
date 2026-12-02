@@ -1,0 +1,474 @@
+//! Brings the content of a database from Mindstream 0.4 into the fresh one
+//! that replaced it, once, on the first open of 0.5.
+//!
+//! Whoever sets the old file aside creates the fresh database with
+//! [`mark_pending`] before the old one moves, so a crash at any point leaves
+//! either the old file in place or a fresh database that still names it. The
+//! import runs in one transaction that also clears the mark, so it happens
+//! exactly once and only for the file this database was made to replace.
+//!
+//! Ids are kept, so two devices that synced before link their rows to the
+//! same server items instead of uploading each one twice. Editor documents
+//! are kept byte for byte and never rebuilt from Markdown: two documents
+//! built apart merge into doubled text.
+
+use std::collections::{HashMap, HashSet};
+
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::Serialize;
+
+use crate::error::{AppError, AppResult};
+
+/// The schema of v0.4.0.
+pub const OLDEST_VERSION: u32 = 35;
+/// The last schema before the 0.5 baseline.
+pub const NEWEST_VERSION: u32 = 41;
+
+const OLD_TRASH: &str = "trash";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(
+    tag = "status",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Outcome {
+    Imported {
+        source: String,
+        notes: usize,
+        folders: usize,
+        attachments: usize,
+        /// The names of folders that were shared, by this account or with
+        /// it, and are private copies now.
+        shared_folders: Vec<String>,
+    },
+    /// Written before v0.4.0. The file is left as it is and not tried again.
+    TooOld { source: String, version: u32 },
+    Failed {
+        source: String,
+        message: String,
+        /// Whether the next start tries again. It does unless the file is
+        /// gone.
+        retry: bool,
+    },
+}
+
+impl Outcome {
+    /// The same outcome with the old file named as `name` says.
+    pub fn with_source(self, name: impl FnOnce(&str) -> String) -> Self {
+        match self {
+            Self::Imported {
+                source,
+                notes,
+                folders,
+                attachments,
+                shared_folders,
+            } => Self::Imported {
+                source: name(&source),
+                notes,
+                folders,
+                attachments,
+                shared_folders,
+            },
+            Self::TooOld { source, version } => Self::TooOld {
+                source: name(&source),
+                version,
+            },
+            Self::Failed {
+                source,
+                message,
+                retry,
+            } => Self::Failed {
+                source: name(&source),
+                message,
+                retry,
+            },
+        }
+    }
+}
+
+/// Create the mark in a fresh database, naming the file it replaces.
+pub fn mark_pending(conn: &Connection, source: &str) -> AppResult<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS old_vault_import (
+             id     INTEGER PRIMARY KEY CHECK (id = 1),
+             source TEXT NOT NULL
+         ) STRICT;",
+    )?;
+    conn.execute(
+        "INSERT OR REPLACE INTO old_vault_import (id, source) VALUES (1, ?1)",
+        [source],
+    )?;
+    Ok(())
+}
+
+/// The file an import still has to bring in, if any.
+pub fn pending(conn: &Connection) -> AppResult<Option<String>> {
+    let table: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'old_vault_import')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !table {
+        return Ok(None);
+    }
+    Ok(conn
+        .query_row("SELECT source FROM old_vault_import", [], |r| r.get(0))
+        .optional()?)
+}
+
+fn clear_pending(conn: &Connection) -> AppResult<()> {
+    conn.execute_batch("DROP TABLE IF EXISTS old_vault_import")?;
+    Ok(())
+}
+
+/// Import the file this database is waiting for, if it waits for one.
+/// `open` opens that file, by the name [`mark_pending`] was given, read only.
+///
+/// Remove after 0.5.x, with its callers, the import screen and its docs.
+pub fn run(
+    conn: &mut Connection,
+    open: impl FnOnce(&str) -> AppResult<Connection>,
+) -> AppResult<Option<Outcome>> {
+    let Some(source) = pending(conn)? else {
+        return Ok(None);
+    };
+    let old = match open(&source) {
+        Ok(old) => old,
+        Err(err) => {
+            let gone = matches!(err, AppError::NotFound(_));
+            if gone {
+                clear_pending(conn)?;
+            }
+            return Ok(Some(Outcome::Failed {
+                message: err.to_string(),
+                source,
+                retry: !gone,
+            }));
+        }
+    };
+    let version: u32 = old.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version < OLDEST_VERSION {
+        clear_pending(conn)?;
+        return Ok(Some(Outcome::TooOld { source, version }));
+    }
+    let outcome = if version > NEWEST_VERSION {
+        Err(AppError::InvalidArg(format!(
+            "the old database has schema {version}, which no 0.4 release wrote"
+        )))
+    } else {
+        import(conn, &old, &source)
+    };
+    Ok(Some(outcome.unwrap_or_else(|err| {
+        log::error!("[old-vault] import of {source} failed: {err}");
+        Outcome::Failed {
+            message: err.to_string(),
+            source,
+            retry: true,
+        }
+    })))
+}
+
+struct Folder {
+    id: String,
+    parent: Option<String>,
+    name: String,
+    position: i64,
+    created: i64,
+    modified: i64,
+    trashed_at: Option<i64>,
+    trashed_from: Option<String>,
+    shared: bool,
+}
+
+fn import(conn: &mut Connection, old: &Connection, source: &str) -> AppResult<Outcome> {
+    let tx = conn.transaction()?;
+    // Folders arrive in any order and may name a parent that comes later.
+    tx.pragma_update(None, "defer_foreign_keys", true)?;
+    let now = crate::time::now_ms();
+
+    let mut folders = old
+        .prepare(
+            "SELECT id, parent_collection_id, name, position, created, modified, trashed_at,
+                    trashed_from, share_id IS NOT NULL
+             FROM collections WHERE id != ?1 ORDER BY rowid",
+        )?
+        .query_map([OLD_TRASH], |r| {
+            Ok(Folder {
+                id: r.get(0)?,
+                parent: r.get(1)?,
+                name: r.get(2)?,
+                position: r.get(3)?,
+                created: time(r.get(4)?).unwrap_or(now),
+                modified: time(r.get(5)?).unwrap_or(now),
+                trashed_at: r.get::<_, Option<String>>(6)?.and_then(time),
+                trashed_from: r.get(7)?,
+                shared: r.get(8)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let folder_ids: HashSet<String> = folders.iter().map(|f| f.id.clone()).collect();
+    // A row in the old trash folder goes back where it was trashed from and
+    // is flagged; one whose folder is gone goes to the top of the vault.
+    let place = |parent: Option<String>,
+                 trashed_from: Option<String>,
+                 trashed_at: Option<i64>,
+                 modified: i64|
+     -> (Option<String>, Option<i64>) {
+        if parent.as_deref() == Some(OLD_TRASH) {
+            let back = trashed_from.filter(|id| folder_ids.contains(id));
+            (back, Some(trashed_at.unwrap_or(modified)))
+        } else {
+            (parent.filter(|id| folder_ids.contains(id)), None)
+        }
+    };
+    for folder in &mut folders {
+        let (parent, trashed_at) = place(
+            folder.parent.take(),
+            folder.trashed_from.take(),
+            folder.trashed_at,
+            folder.modified,
+        );
+        folder.parent = parent;
+        folder.trashed_at = trashed_at;
+    }
+    break_cycles(&mut folders);
+
+    let mut shared_folders = Vec::new();
+    let mut folder_count = 0;
+    for folder in &folders {
+        if folder.shared {
+            shared_folders.push(folder.name.clone());
+        }
+        folder_count += tx.execute(
+            "INSERT INTO collections (id, parent_collection_id, name, position, created,
+                                      modified, trashed_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT (id) DO NOTHING",
+            params![
+                folder.id,
+                folder.parent,
+                folder.name,
+                folder.position,
+                folder.created,
+                folder.modified,
+                folder.trashed_at
+            ],
+        )?;
+    }
+
+    let notes = crate::import::writer::index_search_after(&tx, || {
+        let mut read = old.prepare(
+            "SELECT id, parent_collection_id, title, body, position, created, modified,
+                    trashed_at, trashed_from, favourite, note_kind, yrs_state, payload_schema,
+                    tags_state, pdf_text, pdf_text_signature
+             FROM notes ORDER BY rowid",
+        )?;
+        let mut rows = read.query([])?;
+        let mut insert = tx.prepare(
+            "INSERT INTO notes (id, parent_collection_id, title, body, position, created,
+                                modified, trashed_at, favourite, note_kind, yrs_state,
+                                tags_state, pdf_text, pdf_text_signature)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+             ON CONFLICT (id) DO NOTHING",
+        )?;
+        let mut tag = tx.prepare("INSERT INTO note_tags (note_id, tag) VALUES (?1, ?2)")?;
+        let mut tags = old.prepare("SELECT tag FROM note_tags WHERE note_id = ?1")?;
+        let mut count = 0;
+        while let Some(r) = rows.next()? {
+            let id: String = r.get(0)?;
+            let created = time(r.get(5)?).unwrap_or(now);
+            let modified = time(r.get(6)?).unwrap_or(created);
+            let (parent, trashed_at) = place(
+                r.get(1)?,
+                r.get(8)?,
+                r.get::<_, Option<String>>(7)?.and_then(time),
+                modified,
+            );
+            let kind: String = r.get(10)?;
+            // A Markdown note's old plain-text document is no editor document,
+            // and neither device may build one: the editor seeds it from the
+            // body on first open, the same way on every device.
+            let state = r
+                .get::<_, Option<Vec<u8>>>(11)?
+                .filter(|state| !state.is_empty())
+                .filter(|_| kind != "markdown" || r.get::<_, i64>(12).is_ok_and(|s| s == 2));
+            let inserted = insert.execute(params![
+                id,
+                parent,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, i64>(4)?,
+                created,
+                modified,
+                trashed_at,
+                r.get::<_, i64>(9)?,
+                kind,
+                state,
+                r.get::<_, Option<Vec<u8>>>(13)?,
+                r.get::<_, Option<String>>(14)?,
+                r.get::<_, Option<String>>(15)?,
+            ])?;
+            if inserted == 0 {
+                continue;
+            }
+            count += 1;
+            for name in tags.query_map([&id], |r| r.get::<_, String>(0))? {
+                tag.execute(params![id, name?])?;
+            }
+        }
+        Ok(count)
+    })?;
+
+    let mut attachments = 0;
+    {
+        let mut read = old.prepare(
+            "SELECT id, owning_note_id, mime_type, bytes, size, content_hash, created, modified
+             FROM assets ORDER BY rowid",
+        )?;
+        let mut rows = read.query([])?;
+        let mut insert = tx.prepare(
+            "INSERT INTO assets (id, owning_note_id, mime_type, bytes, size, content_hash,
+                                 created, modified)
+             VALUES (?1, (SELECT id FROM notes WHERE id = ?2), ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT (id) DO NOTHING",
+        )?;
+        while let Some(r) = rows.next()? {
+            let bytes: Vec<u8> = r.get(3)?;
+            let hash = match r.get::<_, Option<String>>(5)? {
+                Some(hash) => hash,
+                None => crate::asset_hash::content_hash(&bytes),
+            };
+            let created = time(r.get(6)?).unwrap_or(now);
+            attachments += insert.execute(params![
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, String>(2)?,
+                bytes,
+                r.get::<_, i64>(4)?,
+                hash,
+                created,
+                time(r.get(7)?).unwrap_or(created),
+            ])?;
+        }
+    }
+    {
+        let mut read = old.prepare("SELECT asset_id, note_id FROM asset_refs")?;
+        let mut rows = read.query([])?;
+        let mut insert = tx.prepare(
+            "INSERT OR IGNORE INTO asset_refs (asset_id, note_id)
+             SELECT ?1, ?2
+             WHERE EXISTS (SELECT 1 FROM assets WHERE id = ?1)
+               AND EXISTS (SELECT 1 FROM notes WHERE id = ?2)",
+        )?;
+        while let Some(r) = rows.next()? {
+            insert.execute(params![r.get::<_, String>(0)?, r.get::<_, String>(1)?])?;
+        }
+    }
+    {
+        let mut read = old
+            .prepare("SELECT asset_id, page_index, extraction_version, text FROM pdf_page_text")?;
+        let mut rows = read.query([])?;
+        let mut insert = tx.prepare(
+            "INSERT OR IGNORE INTO pdf_page_text (asset_id, page_index, extraction_version, text)
+             SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM assets WHERE id = ?1)",
+        )?;
+        while let Some(r) = rows.next()? {
+            insert.execute(params![
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, String>(3)?
+            ])?;
+        }
+    }
+    {
+        let mut read = old.prepare("SELECT id, data, created, modified FROM signatures")?;
+        let mut rows = read.query([])?;
+        let mut insert = tx.prepare(
+            "INSERT INTO signatures (id, data, created, modified) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (id) DO NOTHING",
+        )?;
+        while let Some(r) = rows.next()? {
+            let created = time(r.get(2)?).unwrap_or(now);
+            insert.execute(params![
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                created,
+                time(r.get(3)?).unwrap_or(created),
+            ])?;
+        }
+    }
+
+    clear_pending(&tx)?;
+    tx.commit()?;
+    log::info!(
+        "[old-vault] imported {notes} notes, {folder_count} folders and {attachments} attachments from {source}"
+    );
+    Ok(Outcome::Imported {
+        source: source.to_string(),
+        notes,
+        folders: folder_count,
+        attachments,
+        shared_folders,
+    })
+}
+
+/// An old time as ms. A time before 1970 fits no column.
+fn time(value: String) -> Option<i64> {
+    crate::time::from_rfc3339(&value).filter(|ms| *ms > 0)
+}
+
+/// A trashed folder put back into its old place may land inside itself, when
+/// that place was moved into it while it was in the trash. It goes to the top
+/// of the vault instead.
+fn break_cycles(folders: &mut [Folder]) {
+    let index: HashMap<String, usize> = folders
+        .iter()
+        .enumerate()
+        .map(|(i, f)| (f.id.clone(), i))
+        .collect();
+    for i in 0..folders.len() {
+        let mut seen = HashSet::new();
+        let mut at = folders[i]
+            .parent
+            .as_ref()
+            .and_then(|p| index.get(p))
+            .copied();
+        while let Some(next) = at {
+            if next == i {
+                folders[i].parent = None;
+                break;
+            }
+            if !seen.insert(next) {
+                break;
+            }
+            at = folders[next]
+                .parent
+                .as_ref()
+                .and_then(|p| index.get(p))
+                .copied();
+        }
+    }
+}
+
+/// A database as the 0.4 app at schema `version` left it, empty.
+#[cfg(any(test, feature = "test-support"))]
+pub fn old_database_for_tests(path: &std::path::Path, version: u32) -> Connection {
+    let conn = Connection::open(path).unwrap();
+    let schema = include_str!("old_vault/old_schema.sql");
+    for block in schema
+        .split("\n-- migration ")
+        .skip(1)
+        .take(version as usize)
+    {
+        let (to, sql) = block.split_once('\n').unwrap();
+        conn.execute_batch(sql).unwrap();
+        conn.pragma_update(None, "user_version", to.parse::<u32>().unwrap())
+            .unwrap();
+    }
+    conn
+}
+
+#[cfg(test)]
+mod tests;

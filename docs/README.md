@@ -5,6 +5,8 @@ Start with the [README](../README.md) for what the app is and where to get it.
 
 ## Using the app
 
+- [Moving to 0.5](moving-to-0.5.md): what the first start of 0.5 brings over
+  from a 0.4 vault, and where the old data stays
 - [Sync and sharing](sync-and-sharing.md): connecting a vault to a server,
   your recovery key, two-factor sign-in, shared folders and live editing
 - [Importing notes](import.md): what each import format maps to, and how links

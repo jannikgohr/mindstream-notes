@@ -67,9 +67,10 @@ folder is missing ends up at the root of the vault.
 ### Backups from other versions
 
 This version stores notes in a new format and cannot read a backup made before
-it. The app refuses such a backup and says so. To bring those notes over, open
-the backup in the version that made it, export the notes there, and import them
-here.
+it. The app refuses such a backup and says so. To bring those notes over,
+restore the backup in the version that made it, then start this version: it
+brings a 0.4 vault over on its first start (see [Moving to 0.5](moving-to-0.5.md)).
+Or export the notes there and import them here.
 
 A backup made in the browser holds only the database. Restoring one replaces the
 notes and clears third-party plugin approvals, and leaves vault files and device

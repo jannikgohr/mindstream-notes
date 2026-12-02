@@ -360,9 +360,30 @@ any note.
 ### A vault from another version of the app — _known limitation_
 
 A vault written before the schema baseline is moved aside as
-`mindstream-obsolete-<time>-<uuid>.db` and the app starts an empty one. The app
-only logs this. It shows no notice, and the old notes come back only through
-the version that wrote them, by export and import.
+`mindstream-obsolete-<time>-<uuid>.db`, and the fresh database that replaces it
+imports it on the first start behind a screen that reports the result
+(`storage-core/src/old_vault.rs`, user docs in
+[Moving to 0.5](../moving-to-0.5.md)). Only schemas 35 (v0.4.0) to 41 are read;
+an older one is refused with the file left as it was. What the import leaves:
+
+- Version history, sync state, share memberships, plugins, plugin settings, the
+  custom dictionary and the handwriting recognizer choice are not imported.
+- A Markdown note without an editor document (or with the old plain-text one)
+  comes over as its body alone, so that no two devices build documents that
+  merge into doubled text. If two devices changed such a note before either
+  synced, the later push wins and the other change survives only in that
+  device's old file.
+- A note's tags without an old `tags_state` come over as `note_tags` only, and
+  the first pull takes the remote list wholesale.
+- A failed import is tried again at every start until it succeeds, so a
+  database that always fails shows its message every time.
+
+**Release follow-up:** the import is carried for 0.5.x only. After that, delete
+`storage-core/src/old_vault.rs` and its folder, `src-tauri/src/old_vault.rs`
+and its two commands, the staged-database step in both `set_aside_obsolete`
+functions, `OldVaultImport.svelte` with `api/old-vault.ts`, the browser
+`oldVaultPending`/`importOldVault` requests, the `oldVault.*` strings,
+`src/sync/tests/old_vault.rs`, and `docs/moving-to-0.5.md` with its links.
 
 A vault written by a newer version is refused with a message to update the
 app. On the desktop the vault's window process exits with that message in its

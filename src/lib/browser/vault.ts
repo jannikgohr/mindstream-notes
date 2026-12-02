@@ -202,6 +202,16 @@ export async function restoreBrowserBackup(
   );
 }
 
+export async function browserOldVaultPending(): Promise<boolean> {
+  const connection = await connect();
+  return connection.request('oldVaultPending', undefined);
+}
+
+export async function importOldBrowserVault(): Promise<unknown> {
+  const connection = await connect();
+  return connection.request('importOldVault', undefined, BACKUP_TIMEOUT_MS);
+}
+
 export async function discardBrowserBackup(token: string): Promise<void> {
   await requireVaultAccess('discarding a staged backup');
   const connection = await connect();
