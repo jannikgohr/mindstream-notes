@@ -14,13 +14,13 @@ export interface NoteRow {
   trashed_at: string | null;
   parent_collection_id: string | null;
   share_scope_id: string | null;
-  released: number;
+  claim: string;
   note_kind: string;
   yrs_state: Uint8Array | null;
 }
 
 const COLUMNS =
-  'id, title, body, dirty, etebase_uid, trashed_at, parent_collection_id, share_scope_id, released, note_kind, yrs_state';
+  'id, title, body, dirty, etebase_uid, trashed_at, parent_collection_id, share_scope_id, claim, note_kind, yrs_state';
 
 export function notes(d: Device) {
   return d.query<NoteRow>(
@@ -187,32 +187,6 @@ export function assetRow(d: Device, id: string) {
   )[0];
 }
 
-export interface Placement {
-  id: string;
-  share_scope_id: string | null;
-  moved_at: number;
-  carried_at: number;
-  nonce: string;
-  taken_from: string;
-  etebase_uid: string | null;
-  etebase_etag: string | null;
-  dirty: number;
-}
-
-export function placements(d: Device) {
-  return d.query<Placement>('SELECT * FROM placements ORDER BY id');
-}
-
-/** The part of every move record that syncs. The rest is the device's own. */
-export function syncedPlacements(d: Device) {
-  return JSON.stringify(
-    d.query(
-      `SELECT id, share_scope_id, moved_at, gen, depth, carried_at, nonce, deleted
-         FROM placements ORDER BY id`
-    )
-  );
-}
-
 /** Where a row is, as expectations name it: path plus `[trashed]`. */
 export function where(d: Device, r: NoteRow) {
   return `${path(d, r)}${inTrash(d, r) ? ' [trashed]' : ''}`;
@@ -227,7 +201,7 @@ export function describe(d: Device) {
       .join(' ');
     const flags = [
       r.dirty ? 'dirty' : '',
-      r.released ? `released=${r.released}` : '',
+      r.claim !== 'home' ? r.claim : '',
       r.etebase_uid ? '' : 'unpushed'
     ].filter(Boolean);
     return `  ${r.id.slice(0, 13)} ${r.title} @${where(d, r)}${flags.length ? ` (${flags.join(', ')})` : ''} | ${markers}`;

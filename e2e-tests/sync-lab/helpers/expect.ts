@@ -8,8 +8,6 @@ import {
   imagesOf,
   inTrash,
   notes,
-  placements,
-  syncedPlacements,
   text,
   where,
   type NoteRow
@@ -176,36 +174,15 @@ function checkQuiet(d: Device) {
   const dirty = {
     notes: count('SELECT count(*) AS n FROM notes WHERE dirty != 0'),
     folders: count('SELECT count(*) AS n FROM collections WHERE dirty != 0'),
-    assets: count('SELECT count(*) AS n FROM assets WHERE dirty != 0'),
-    placements: count(
-      'SELECT count(*) AS n FROM placements WHERE dirty != 0 OR etebase_uid IS NULL'
-    )
+    assets: count('SELECT count(*) AS n FROM assets WHERE dirty != 0')
   };
   for (const [table, n] of Object.entries(dirty)) {
     if (n) problems.push(`${d.name}: ${n} dirty or unpushed ${table}`);
   }
-  const released = count('SELECT count(*) AS n FROM notes WHERE released != 0');
-  if (released) problems.push(`${d.name}: ${released} released notes`);
-  const taken = count(
-    "SELECT count(*) AS n FROM placements WHERE taken_from != '[]'"
+  const waiting = count(
+    "SELECT (SELECT count(*) FROM notes WHERE claim != 'home') + (SELECT count(*) FROM collections WHERE claim != 'home') AS n"
   );
-  if (taken) problems.push(`${d.name}: ${taken} placements still taking a row`);
-  return problems;
-}
-
-/** Devices of one account hold the same move records. */
-export function samePlacements(devices: Device[]) {
-  const problems: string[] = [];
-  const first = new Map<string, Device>();
-  for (const d of devices) {
-    const key = d.account?.username;
-    if (!key) continue;
-    const other = first.get(key);
-    if (!other) first.set(key, d);
-    else if (syncedPlacements(d) !== syncedPlacements(other)) {
-      problems.push(`${d.name}: move records differ from ${other.name}'s`);
-    }
-  }
+  if (waiting) problems.push(`${d.name}: ${waiting} rows still waiting`);
   return problems;
 }
 
@@ -218,8 +195,6 @@ export async function audit(devices: Device[], expected: Expected) {
       ...checkFolders(d, expected.folders ?? []),
       ...checkQuiet(d)
     );
-    log('placements', { device: d.name, rows: placements(d) });
   }
-  problems.push(...samePlacements(devices));
   return problems;
 }
