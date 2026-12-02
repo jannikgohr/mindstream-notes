@@ -212,19 +212,19 @@ export async function browserOldVaultPending(): Promise<boolean> {
 
 export async function importOldBrowserVault(): Promise<unknown> {
   const connection = await connect();
-  const outcome = await connection.request(
-    'importOldVault',
-    undefined,
-    BACKUP_TIMEOUT_MS
-  );
-  // Also after a failed import: the notes made until the next attempt have
-  // drafts too. One for a note still to import is kept as an archived copy.
   try {
-    await recoverBrowserNotes(connection);
-  } catch (error) {
-    console.warn('[old-vault] draft recovery after import failed', error);
+    return await connection.request(
+      'importOldVault',
+      undefined,
+      BACKUP_TIMEOUT_MS
+    );
+  } finally {
+    // Also after a failed import: the notes made until the next attempt have
+    // drafts too. One for a note still to import is kept as an archived copy.
+    await recoverBrowserNotes(connection).catch((error: unknown) =>
+      console.warn('[old-vault] draft recovery after import failed', error)
+    );
   }
-  return outcome;
 }
 
 export async function discardBrowserBackup(token: string): Promise<void> {
