@@ -52,6 +52,20 @@ export interface HostInkSubject {
   };
 }
 
+/**
+ * The calling plugin's data on the note a call is about. `note` is absent
+ * when it is not a note outside the trash.
+ */
+export interface HostNoteDataSubject {
+  noteId: string;
+  note?: {
+    editable: boolean;
+    hasDocument: boolean;
+    /** Key to JSON text. */
+    entries: Record<string, string>;
+  };
+}
+
 /** What one call may reach, decided before the plugin starts. */
 export interface HostCall {
   pluginId: string;
@@ -64,6 +78,8 @@ export interface HostCall {
   ink?: HostInkSubject;
   /** Whether the plugin is this device's active recognizer. */
   activeRecognizer?: boolean;
+  /** The snapshot behind `note-data.*`, for a call about one note. */
+  noteData?: HostNoteDataSubject;
 }
 
 /** `jobs.job` as the host stores it once the call returns. */
@@ -80,6 +96,8 @@ export interface HostQueuedJob {
 export interface HostEffects {
   jobs: HostQueuedJob[];
   texts: { noteId: string; pageId: string; signature: string; text: string }[];
+  /** In the order they were made; a null value deletes the key. */
+  noteData?: { noteId: string; key: string; value: string | null }[];
 }
 
 /** `MAX_JOB_PAYLOAD_BYTES`, `MAX_JOBS_PER_CALL` and the text cap in host.rs. */
@@ -87,6 +105,11 @@ const MAX_JOB_PAYLOAD_BYTES = 16 * 1024;
 const MAX_JOBS_PER_CALL = 1000;
 const MAX_RECOGNIZED_TEXT_BYTES = 64 * 1024;
 const OTHER_NOTE = 'ink calls reach only the note this call is about';
+/** `MAX_NOTE_DATA_BYTES` and `MAX_NOTE_DATA_KEY_BYTES` in host.rs. */
+const MAX_NOTE_DATA_BYTES = 64 * 1024;
+const MAX_NOTE_DATA_KEY_BYTES = 512;
+const OTHER_NOTE_DATA =
+  'note data calls reach only the note this call is about';
 
 type ErrorTag = 'denied' | 'invalid' | 'unavailable' | 'failed';
 type TimeUnit =
@@ -559,6 +582,60 @@ export function browserHostImports(
   const need = (permission: string) => {
     if (!granted.has(permission)) refuse('denied', permission);
   };
+  // This call's view: the snapshot with its own writes applied.
+  const dataNote = call.noteData?.note
+    ? {
+        ...call.noteData.note,
+        entries: new Map(Object.entries(call.noteData.note.entries))
+      }
+    : undefined;
+  const noteData = (permission: string, note: string) => {
+    need(permission);
+    if (call.noteData?.noteId !== note) refuse('invalid', OTHER_NOTE_DATA);
+    if (!dataNote)
+      refuse('unavailable', `${note} is not a note outside the trash`);
+    return dataNote;
+  };
+  const writeNoteData = (note: string, key: string, value: string | null) => {
+    const name = value === null ? 'note-data.delete' : 'note-data.set';
+    const data = noteData('noteData.write', note);
+    if (key === '' || utf8Length(key) > MAX_NOTE_DATA_KEY_BYTES)
+      refuse(
+        'invalid',
+        `${name}: a key must be 1 to ${MAX_NOTE_DATA_KEY_BYTES} bytes`
+      );
+    if (value !== null) {
+      try {
+        JSON.parse(value);
+      } catch {
+        refuse('invalid', `${name}: the value is not JSON`);
+      }
+    } else if (!data.entries.has(key)) return;
+    if (!data.hasDocument)
+      refuse(
+        'unavailable',
+        `${note} has no document yet. A note gets one when it is first opened and saved`
+      );
+    if (!data.editable)
+      refuse(
+        'unavailable',
+        `${note} is in a shared folder this account may not edit`
+      );
+    const entries = new Map(data.entries);
+    if (value === null) entries.delete(key);
+    else entries.set(key, value);
+    const size = [...entries].reduce(
+      (sum, [k, v]) => sum + utf8Length(k) + utf8Length(v),
+      0
+    );
+    if (size > MAX_NOTE_DATA_BYTES)
+      refuse(
+        'invalid',
+        `${name}: the plugin's data on this note would be ${size} bytes, more than the ${MAX_NOTE_DATA_BYTES} allowed`
+      );
+    data.entries = entries;
+    (effects.noteData ??= []).push({ noteId: note, key, value });
+  };
   const noStorage = (permission: string): never => {
     need(permission);
     refuse('unavailable', NO_DATA_DIRECTORY);
@@ -710,6 +787,16 @@ export function browserHostImports(
         effects.texts.push({ noteId: note, pageId: page, signature, text });
       },
       isActiveRecognizer: () => call.activeRecognizer ?? false
+    },
+    'mindstream:plugin/note-data': {
+      get(note: string, key: string) {
+        return noteData('noteData.read', note).entries.get(key);
+      },
+      keys: (note: string) =>
+        [...noteData('noteData.read', note).entries.keys()].sort(),
+      set: (note: string, key: string, value: string) =>
+        writeNoteData(note, key, value),
+      delete: (note: string, key: string) => writeNoteData(note, key, null)
     },
     'mindstream:plugin/native-tools': {
       available() {

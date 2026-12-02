@@ -94,6 +94,7 @@ fn call(
             cancel: runtime::cancel::CancelToken::new(),
             ink,
             active_recognizer: true,
+            note_data: None,
             verified_entry: plugin.entry_bytes.clone(),
             cache_dir: None,
         },

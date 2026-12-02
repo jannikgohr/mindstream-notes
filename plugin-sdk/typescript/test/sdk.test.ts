@@ -68,8 +68,29 @@ describe('a TypeScript plugin built with the SDK', { timeout: 60_000 }, () => {
       'denied',
       'greet',
       'later',
+      'markSeen',
       'throwsObject'
     ]);
+  });
+
+  it('keeps data on the note an event is about', async () => {
+    const plugin = await loadPlugin(component, {
+      permissions: ['noteData.read', 'noteData.write'],
+      noteData: { noteId: 'n1' }
+    });
+    expect(await plugin.call('markSeen', { noteId: 'n1', revision: 3 })).toBe(
+      1
+    );
+    expect(await plugin.call('markSeen', { noteId: 'n1', revision: 3 })).toBe(
+      1
+    );
+    expect(await plugin.call('markSeen', { noteId: 'n1', revision: 4 })).toBe(
+      2
+    );
+    expect(plugin.noteData.get('revisions')).toBe('[3,4]');
+    await expect(
+      plugin.call('markSeen', { noteId: 'n2', revision: 1 })
+    ).rejects.toThrow(/only the note this call is about/);
   });
 
   it('keeps backend context authoritative, including for non-object inputs', async () => {
@@ -104,7 +125,7 @@ describe('a TypeScript plugin built with the SDK', { timeout: 60_000 }, () => {
   it('reports unknown exports, promises and thrown non-errors as call errors', async () => {
     const plugin = await loadPlugin(component);
     await expect(plugin.call('nope')).rejects.toThrow(
-      /no export "nope" \(it has: context, denied, greet, later, throwsObject\)/
+      /no export "nope" \(it has: context, denied, greet, later, markSeen, throwsObject\)/
     );
     await expect(plugin.call('later')).rejects.toThrow(/returned a promise/);
     await expect(plugin.call('throwsObject')).rejects.toThrow(

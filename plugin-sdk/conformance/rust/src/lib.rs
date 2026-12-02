@@ -17,7 +17,7 @@ wit_bindgen::generate!({
 });
 
 use mindstream::plugin::types::Error;
-use mindstream::plugin::{clock, markdown, native_tools, notes, runtime, storage};
+use mindstream::plugin::{clock, markdown, native_tools, note_data, notes, runtime, storage};
 
 struct Conformance;
 
@@ -164,6 +164,36 @@ fn run_tool(input: &Value) -> Value {
     )
 }
 
+/// Keeps a counter and a profile in the note's data, then reports what the
+/// calls saw, including the ones the host must refuse.
+fn note_data_report(input: &Value) -> Value {
+    let note = input["noteId"].as_str().unwrap_or("");
+    let keys = |note: &str| outcome(note_data::keys(note), |keys| json!(keys));
+    let before = keys(note);
+    let count = note_data::get(note, "count")
+        .ok()
+        .flatten()
+        .and_then(|json| json.parse::<u64>().ok())
+        .unwrap_or(0)
+        + 1;
+    json!({
+        "before": before,
+        "count": outcome(note_data::set(note, "count", &count.to_string()), |_| Value::Null),
+        "profile": outcome(note_data::set(note, "profile", r#"{"name":"Ada"}"#), |_| Value::Null),
+        "keys": keys(note),
+        "read": outcome(note_data::get(note, "profile"), |value| json!(value)),
+        "delete": outcome(note_data::delete(note, "profile"), |_| Value::Null),
+        "deleteMissing": outcome(note_data::delete(note, "never-set"), |_| Value::Null),
+        "emptyKey": outcome(note_data::set(note, "", "1"), |_| Value::Null),
+        "tooLarge": outcome(
+            note_data::set(note, "big", &format!("\"{}\"", "x".repeat(70_000))),
+            |_| Value::Null,
+        ),
+        "otherNote": keys("some-other-note"),
+        "after": keys(note),
+    })
+}
+
 impl Guest for Conformance {
     fn invoke(export: String, input: String) -> Result<String, String> {
         let parsed: Value =
@@ -176,6 +206,7 @@ impl Guest for Conformance {
             "report" => report(&parsed),
             "menu" => menu(&parsed)?,
             "runTool" => run_tool(&parsed),
+            "noteData" => note_data_report(&parsed),
             "fail" => return Err("boom".into()),
             "notJson" => return Ok("this is not json".into()),
             "bigOutput" => {

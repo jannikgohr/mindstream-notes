@@ -2,9 +2,12 @@
 // Mirrors the request tests in src-tauri/src/plugins/jobs/tests.rs.
 import { createServer, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { JobRequest } from '$lib/api/plugin-jobs';
-import { fillHeaders, retryableStatus, send } from './jobs';
+import { applyEffects, fillHeaders, retryableStatus, send } from './jobs';
+
+const noteDataWrite = vi.hoisted(() => vi.fn(async () => 'written'));
+vi.mock('$lib/api/plugin-note-data', () => ({ noteDataWrite }));
 
 interface Received {
   method?: string;
@@ -133,4 +136,28 @@ it('retries server errors, timeouts and rate limits', () => {
     expect(retryableStatus(status)).toBe(true);
   for (const status of [200, 400, 401, 404, 413])
     expect(retryableStatus(status)).toBe(false);
+});
+
+it('stores note data once per note, in the order the call set it', async () => {
+  const fit = await applyEffects('com.example.p', {
+    jobs: [],
+    texts: [],
+    noteData: [
+      { noteId: 'n1', key: 'a', value: '1' },
+      { noteId: 'n2', key: 'b', value: null },
+      { noteId: 'n1', key: 'a', value: '2' }
+    ]
+  });
+  expect(fit).toBe(true);
+  expect(noteDataWrite.mock.calls).toEqual([
+    [
+      'com.example.p',
+      'n1',
+      [
+        ['a', '1'],
+        ['a', '2']
+      ]
+    ],
+    ['com.example.p', 'n2', [['b', null]]]
+  ]);
 });

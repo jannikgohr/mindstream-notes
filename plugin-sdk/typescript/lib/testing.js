@@ -121,7 +121,9 @@ export async function loadPlugin(component, options = {}) {
       /** The in-memory storage, path to contents. */
       storage: host.storage,
       /** Jobs queued and text stored by every call so far. */
-      effects: host.effects
+      effects: host.effects,
+      /** The subject note's data, key to JSON text. */
+      noteData: host.noteData
     };
   } finally {
     await rm(dir, { recursive: true, force: true });

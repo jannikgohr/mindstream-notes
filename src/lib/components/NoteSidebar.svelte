@@ -18,6 +18,7 @@
   import TagsSection from '$lib/components/TagsSection.svelte';
   import NoteHistorySection from '$lib/components/NoteHistorySection.svelte';
   import NoteLinksSection from '$lib/components/NoteLinksSection.svelte';
+  import NotePluginData from '$lib/components/NotePluginData.svelte';
   import PageOverlayScrollbar from '$lib/layout/page-overlay-scrollbar.svelte';
   import { Surface } from '$lib/components/ui/surface';
   import {
@@ -506,6 +507,12 @@
             {/if}
           </dl>
         {/if}
+
+        <NotePluginData
+          noteId={note.id}
+          modified={note.modified}
+          readOnly={!sharedByMe && permissionLevel === 'read_only'}
+        />
 
         <div class="mt-5 border-t border-border pt-5">
           <TagsSection noteId={note.id} />

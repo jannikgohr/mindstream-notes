@@ -16,6 +16,7 @@ world plugin {
     import native-tools;
     import jobs;
     import ink;
+    import note-data;
 
     /// Run the export named by the manifest (`action.export`, `render.export`,
     /// ...) with `input`, a JSON object: the call context the host built.

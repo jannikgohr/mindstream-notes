@@ -194,6 +194,73 @@ pub fn write_ink_recognized(
     changed.then(|| encode_state(&doc))
 }
 
+const PLUGIN_DATA_PREFIX: &str = "plugin:";
+
+fn read_plugin_data(doc: &Doc, plugin_id: &str) -> std::collections::BTreeMap<String, String> {
+    let map = doc.get_or_insert_map(format!("{PLUGIN_DATA_PREFIX}{plugin_id}"));
+    let txn = doc.transact();
+    map.iter(&txn)
+        .filter_map(|(key, value)| match value {
+            Out::Any(Any::String(json)) => Some((key.to_string(), json.to_string())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A plugin's entries in the note's `plugin:<id>` map: key to JSON text.
+pub fn plugin_data(state: &[u8], plugin_id: &str) -> std::collections::BTreeMap<String, String> {
+    read_plugin_data(&load(state), plugin_id)
+}
+
+/// The state with `entries` written to the plugin's map in order (`None`
+/// removes a key), or `None` when that changes nothing.
+pub fn write_plugin_data(
+    state: &[u8],
+    plugin_id: &str,
+    entries: &[(String, Option<String>)],
+) -> Option<Vec<u8>> {
+    let last: std::collections::BTreeMap<&String, &Option<String>> =
+        entries.iter().map(|(key, value)| (key, value)).collect();
+    let doc = load(state);
+    let current = read_plugin_data(&doc, plugin_id);
+    let map = doc.get_or_insert_map(format!("{PLUGIN_DATA_PREFIX}{plugin_id}"));
+    let mut changed = false;
+    {
+        let mut txn = doc.transact_mut();
+        for (key, value) in last {
+            match value {
+                Some(json) if current.get(key) != Some(json) => {
+                    map.insert(&mut txn, key.as_str(), json.as_str());
+                    changed = true;
+                }
+                None if map.contains_key(&txn, key) => {
+                    map.remove(&mut txn, key);
+                    changed = true;
+                }
+                _ => {}
+            }
+        }
+    }
+    changed.then(|| encode_state(&doc))
+}
+
+/// The plugins with at least one entry in the note, by id.
+pub fn plugin_data_owners(state: &[u8]) -> Vec<String> {
+    let doc = load(state);
+    let names: Vec<String> = {
+        let txn = doc.transact();
+        txn.root_refs()
+            .filter_map(|(name, _)| name.strip_prefix(PLUGIN_DATA_PREFIX).map(str::to_string))
+            .collect()
+    };
+    let mut owners: Vec<String> = names
+        .into_iter()
+        .filter(|id| !read_plugin_data(&doc, id).is_empty())
+        .collect();
+    owners.sort();
+    owners
+}
+
 pub struct InkPage {
     pub id: String,
     /// In page coordinates.

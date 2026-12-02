@@ -38,6 +38,17 @@ export interface HostOptions {
     pages: TestInkPage[];
     png?: Uint8Array;
   };
+  /**
+   * The note a call is about, behind `noteData.*`. `entries` maps a key to
+   * its JSON text and is updated as calls write; the app stores writes only
+   * when the export returns without an error.
+   */
+  noteData?: {
+    noteId: string;
+    editable?: boolean;
+    hasDocument?: boolean;
+    entries?: Map<string, string>;
+  };
   /** What the user granted. Nothing by default. */
   permissions?: string[];
   notes?: TestNote[];
@@ -93,6 +104,8 @@ export interface LoadedPlugin {
     }[];
     texts: { note: string; page: string; signature: string; text: string }[];
   };
+  /** The subject note's data, key to JSON text. */
+  noteData: Map<string, string>;
 }
 
 export declare class PluginCallError extends Error {}

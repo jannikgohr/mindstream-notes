@@ -78,6 +78,12 @@ month's last day.
 Mobile hosts report tools unavailable. Keep portable features usable when a
 tool cannot run.
 
+`noteData.get`, `keys`, `set` and `delete` keep the plugin's own JSON data
+on the note a note event or job is about. Reading needs `noteData.read`,
+writing `noteData.write`. The data syncs with the note and holds at most
+64 KiB per plugin per note; see
+[Data on a note](../../docs/plugin-development.md#data-on-a-note-notedataread-notedatawrite).
+
 Note exporters receive `ExportInput`, including the requested `format`.
 Return `ExportResult` with a `file` containing a MIME type and either `text`
 or `dataBase64`. For paged PNG or SVG exports, first return `pagesPdf` with
@@ -105,7 +111,8 @@ assert.equal((await plugin.call('countNotes')).effect, 'toast');
 The harness transpiles the built component and uses an in-memory host. It
 preserves storage across calls and creates a fresh instance for each one.
 Pass `settings`, `folders`, `tools`, `locale` and `storage` to model the
-vault. Omitted permissions grant nothing. This checks plugin behaviour;
+vault, and `noteData: { noteId, entries }` for the note a call is about;
+`plugin.noteData` holds its data as calls write it. Omitted permissions grant nothing. This checks plugin behaviour;
 Wasmtime's resource controls and OS process handling are tested in the Rust
 runtime suite.
 

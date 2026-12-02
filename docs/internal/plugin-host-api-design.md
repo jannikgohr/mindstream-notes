@@ -398,6 +398,48 @@ sync clears `dirty` only when `modified` did not change during a push. Turning
 recognition on in a vault with existing ink notes therefore touches each of
 them once.
 
+## Plugin data on notes
+
+Built on 2026-12-02 in both hosts. A plugin's data on a note is a Y.Map named
+`plugin:<plugin id>` in the note's Yjs document, next to the editor's
+content, like `ink:handwriting`. It needs no table, wire or server change:
+it syncs inside `yrs_state` and merges with it. The code is
+`storage-core/src/plugin_data.rs`, the `note-data` WIT interface and
+`noteData.read` / `noteData.write`.
+
+- Each value is stored as its JSON text in one string entry, so neither host
+  converts JSON numbers to Yjs ones and back.
+- Calls follow [one note's snapshot](#calls-see-a-snapshot-of-one-note): the
+  note of a note event or the note a job names, refused as `invalid`
+  otherwise. Commands and other actions get no note yet; giving them the
+  active note later widens the contract.
+- The cap is 64 KiB of key and value bytes per plugin per note. A write is
+  checked against the snapshot during the call and again in the transaction
+  that stores it. The writes a call made to a note are stored together, the
+  last one per key winning; if they no longer fit when stored, none are.
+- A note without a document refuses writes: a Markdown note no editor has
+  opened, or a plugin document never saved. Rust cannot build the editor's
+  fragment (see the TODO in [the Markdown editor](markdown-editor.md)), and a
+  document holding only plugin data would make the next body-only save of
+  that note refuse with `markdown_state_required`. Plugin documents keep
+  their data through body saves, which edit the stored document.
+- An open editor is not told about a host write. That is safe because every
+  editor save names the revision it was made from, so a save after a host
+  write merges instead of replacing, and the editor takes in the merged
+  state. Ink saves always merge. A save that names no revision replaces the
+  stored state and drops data written meanwhile, which is why the PDF viewer
+  names its revision too.
+- A host write is a synced edit (`dirty`, `modified` bumped) and changes the
+  note, so it raises `note.changed` for every subscriber, the writer
+  included.
+- The data stays when the plugin is disabled or removed. The note details
+  list the plugins with data on the note, installed or not, and remove one
+  plugin's data as a synced edit. A read-only share hides Remove and the
+  backend refuses it.
+
+Not built: a vault-wide "remove this plugin's data from every note", and
+data for notes a command or action is about.
+
 ## Why fewer crossings can take longer
 
 Host imports are in-process Wasmtime calls, not WebView IPC or network

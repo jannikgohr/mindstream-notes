@@ -3,6 +3,7 @@ import {
   definePlugin,
   HostError,
   nativeTools,
+  noteData,
   notes,
   storage
 } from '@mindstream/plugin-sdk';
@@ -32,10 +33,19 @@ function denied() {
   }
 }
 
+/** Remembers on the note which revisions it was told about. */
+function markSeen(input: { noteId: string; revision: number }): number {
+  const seen = noteData.get<number[]>(input.noteId, 'revisions') ?? [];
+  if (seen.includes(input.revision)) return seen.length;
+  noteData.set(input.noteId, 'revisions', [...seen, input.revision]);
+  return seen.length + 1;
+}
+
 export const invoke = definePlugin({
   context: (input) => input,
   greet,
   denied,
+  markSeen,
   later: () => Promise.resolve(1),
   throwsObject: () => {
     throw { reason: 'object' };

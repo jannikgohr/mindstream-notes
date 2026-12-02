@@ -54,6 +54,7 @@ fn call(granted: &[&str], export: &str, input: serde_json::Value) -> ScriptCall 
         cancel: runtime::cancel::CancelToken::new(),
         ink: None,
         active_recognizer: false,
+        note_data: None,
         verified_entry: None,
         cache_dir: None,
     }
@@ -608,6 +609,85 @@ fn a_wasm_plugin_on_disk_carries_the_bytes_its_checksum_covers() {
         plugin.entry_bytes.as_ref().map(|bytes| bytes.as_slice()),
         Some(CONFORMANCE_WASM)
     );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_plugin_keeps_data_on_a_note_until_it_is_removed_on_purpose() {
+    use mindstream_storage_core::{plugin_data, yrs_doc};
+    let dir = std::env::temp_dir().join(format!("ms-wasm-plugin-{}", uuid::Uuid::new_v4()));
+    let granted = ["noteData.read", "noteData.write"];
+    write_wasm_plugin(&dir, serde_json::json!(granted));
+    let plugin =
+        discovery::read_plugin(discovery::PluginFiles::Fs(dir.clone()), SOURCE_INSTALLED).unwrap();
+    let db = open_memory_for_tests();
+    let note = db
+        .with_conn(|c| {
+            let note = crate::notes::create(
+                c,
+                crate::notes::CreateNote {
+                    title: Some("n".into()),
+                    body: Some("hello".into()),
+                    parent_collection_id: None,
+                    note_kind: None,
+                },
+            )?;
+            c.execute(
+                "UPDATE notes SET yrs_state = ?2 WHERE id = ?1",
+                params![note.summary.id, yrs_doc::editor_state_for_tests("hello")],
+            )?;
+            Ok(note.summary.id)
+        })
+        .unwrap();
+    // What the note event loop does for one event: snapshot, call, store.
+    let deliver = || {
+        let mut request = verified_call(
+            &plugin,
+            &granted,
+            "noteData",
+            serde_json::json!({ "noteId": note }),
+        );
+        request.note_data = Some(
+            db.with_conn(|c| note_data_subject(c, "com.a.wasm", note.clone()))
+                .unwrap(),
+        );
+        let (report, effects) =
+            run_plugin_script_with_effects(&plugin.files, &plugin.manifest, request).unwrap();
+        jobs::write_note_data(&db, "com.a.wasm", effects.note_data).unwrap();
+        report
+    };
+    let stored = || {
+        db.with_conn(|c| Ok(plugin_data::subject(c, "com.a.wasm", &note)?))
+            .unwrap()
+            .unwrap()
+            .entries
+            .into_iter()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(deliver()["before"]["ok"], serde_json::json!([]));
+    assert_eq!(stored(), [("count".to_string(), "1".to_string())]);
+    assert_eq!(deliver()["before"]["ok"], serde_json::json!(["count"]));
+    assert_eq!(stored(), [("count".to_string(), "2".to_string())]);
+
+    // Disabling and removing the plugin leave the note alone.
+    db.with_conn(|c| {
+        disable_crashed(c, "com.a.wasm", "package removed from this device")?;
+        remove(c, "com.a.wasm")
+    })
+    .unwrap();
+    let carried = db
+        .with_conn(|c| Ok(plugin_data::carried(c, &note)?))
+        .unwrap();
+    assert_eq!(carried.len(), 1);
+    assert_eq!(carried[0].plugin_id, "com.a.wasm");
+
+    db.with_conn_mut(|c| Ok(plugin_data::remove(c, &note, "com.a.wasm")?))
+        .unwrap();
+    assert!(stored().is_empty());
+    assert!(db
+        .with_conn(|c| Ok(plugin_data::carried(c, &note)?))
+        .unwrap()
+        .is_empty());
     std::fs::remove_dir_all(&dir).ok();
 }
 

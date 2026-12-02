@@ -18,7 +18,13 @@ import { getSettingValue } from '$lib/settings/store.svelte';
 import { tree } from '$lib/stores/tree.svelte';
 import { ancestorIsTrash } from '$lib/editor/trash';
 import { inkActiveRecognizer, inkSubject } from '$lib/api/plugin-jobs';
-import type { HostEffects, HostInkSubject, HostNote } from './browser-host';
+import { noteDataSubject } from '$lib/api/plugin-note-data';
+import type {
+  HostEffects,
+  HostInkSubject,
+  HostNote,
+  HostNoteDataSubject
+} from './browser-host';
 import { applyEffects, QUEUE_FULL } from './jobs';
 import { runBundledPluginWithEffects } from './plugin-runner';
 import { pluginById } from './registry.svelte';
@@ -168,8 +174,26 @@ async function browserInk(
   };
 }
 
+/** `note_data_subject` in run_export: the snapshot behind `note-data.*`. */
+async function browserNoteData(
+  pluginId: string,
+  noteId: string
+): Promise<HostNoteDataSubject> {
+  const snapshot = await noteDataSubject(pluginId, noteId);
+  return {
+    noteId,
+    note: snapshot
+      ? {
+          editable: snapshot.editable,
+          hasDocument: snapshot.hasDocument,
+          entries: snapshot.entries
+        }
+      : undefined
+  };
+}
+
 /**
- * Run a bundled plugin's export in the browser, optionally about one ink
+ * Run a bundled plugin's export in the browser, optionally about one
  * note, and return its output and the effects the caller applies once it
  * decides the call counted. Mirror of `run_export_about`.
  */
@@ -193,6 +217,11 @@ export async function runBrowserExport(
     subject && granted.includes('ink.read')
       ? await browserInk(pluginId, subject)
       : undefined;
+  const noteData =
+    subject &&
+    (granted.includes('noteData.read') || granted.includes('noteData.write'))
+      ? await browserNoteData(pluginId, subject.noteId)
+      : undefined;
   const activeRecognizer =
     granted.includes('ink.writeRecognizedText') &&
     (await inkActiveRecognizer()) === pluginId;
@@ -204,6 +233,7 @@ export async function runBrowserExport(
       (tool) => tool.id
     ),
     ink,
-    activeRecognizer
+    activeRecognizer,
+    noteData
   });
 }

@@ -606,6 +606,62 @@ export function createMockHost(options = {}) {
     },
     isActiveRecognizer: () => ink?.activeRecognizer ?? false
   };
+  // The app stores note data once the export returns without an error; here
+  // each write lands in `noteData.entries` as it is made.
+  const subject = options.noteData;
+  const noteData = subject?.entries ?? new Map();
+  const dataNote = (permission, note) => {
+    need(permission);
+    if (!subject || subject.noteId !== note)
+      refuse(
+        'invalid',
+        'note data calls reach only the note this call is about'
+      );
+  };
+  const writeData = (call, note, key, value) => {
+    dataNote('noteData.write', note);
+    const bytes = (text) => new TextEncoder().encode(text).length;
+    if (key === '' || bytes(key) > 512)
+      refuse('invalid', `${call}: a key must be 1 to 512 bytes`);
+    if (value !== undefined) {
+      try {
+        JSON.parse(value);
+      } catch {
+        refuse('invalid', `${call}: the value is not JSON`);
+      }
+    } else if (!noteData.has(key)) return;
+    if (subject.hasDocument === false)
+      refuse('unavailable', `${note} has no document yet`);
+    if (subject.editable === false)
+      refuse(
+        'unavailable',
+        `${note} is in a shared folder this account may not edit`
+      );
+    const next = new Map(noteData);
+    if (value === undefined) next.delete(key);
+    else next.set(key, value);
+    let size = 0;
+    for (const [k, v] of next) size += bytes(k) + bytes(v);
+    if (size > 64 * 1024)
+      refuse(
+        'invalid',
+        `${call}: the plugin's data on this note would be ${size} bytes, more than the 65536 allowed`
+      );
+    if (value === undefined) noteData.delete(key);
+    else noteData.set(key, value);
+  };
+  imports['mindstream:plugin/note-data@0.1.0'] = {
+    get(note, key) {
+      dataNote('noteData.read', note);
+      return noteData.get(key);
+    },
+    keys(note) {
+      dataNote('noteData.read', note);
+      return [...noteData.keys()].sort();
+    },
+    set: (note, key, value) => writeData('note-data.set', note, key, value),
+    delete: (note, key) => writeData('note-data.delete', note, key, undefined)
+  };
   imports['mindstream:plugin/batch@0.1.0'] = createBatchHost(imports);
 
   // Transpiled bindings look interfaces up without their version; the
@@ -613,5 +669,5 @@ export function createMockHost(options = {}) {
   for (const name of Object.keys(imports)) {
     imports[name.replace(/@[^@]+$/, '')] = imports[name];
   }
-  return { imports, logs, storage: files, effects };
+  return { imports, logs, storage: files, effects, noteData };
 }

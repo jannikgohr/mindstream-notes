@@ -13,6 +13,7 @@ import {
   markdown,
   nativeTools,
   notes,
+  noteData,
   hasPermission,
   log,
   randomBytes,
@@ -167,12 +168,49 @@ function runTool(input: {
 
 let calls = 0;
 
+/** The Rust twin's `note_data_report`. */
+function noteDataReport(input: { noteId?: string }) {
+  const note = input.noteId ?? '';
+  const keys = (id: string) => outcome(() => noteData.keys(id));
+  const before = keys(note);
+  let count = 1;
+  try {
+    count = (noteData.get<number>(note, 'count') ?? 0) + 1;
+  } catch {
+    // Reported by `keys` above.
+  }
+  const done = () => null;
+  return {
+    before,
+    count: outcome(() => noteData.set(note, 'count', count), done),
+    profile: outcome(
+      () => noteData.set(note, 'profile', { name: 'Ada' }),
+      done
+    ),
+    keys: keys(note),
+    read: outcome(
+      () => noteData.get(note, 'profile'),
+      (value) => (value === undefined ? null : JSON.stringify(value))
+    ),
+    delete: outcome(() => noteData.delete(note, 'profile'), done),
+    deleteMissing: outcome(() => noteData.delete(note, 'never-set'), done),
+    emptyKey: outcome(() => noteData.set(note, '', 1), done),
+    tooLarge: outcome(
+      () => noteData.set(note, 'big', 'x'.repeat(70_000)),
+      done
+    ),
+    otherNote: keys('some-other-note'),
+    after: keys(note)
+  };
+}
+
 const handlers = definePlugin({
   echo: (input) => input,
   counter: () => ++calls,
   report,
   menu,
   runTool,
+  noteData: noteDataReport,
   fail: () => {
     throw new Error('boom');
   },

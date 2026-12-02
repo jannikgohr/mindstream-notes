@@ -110,6 +110,8 @@ export const KNOWN_PLUGIN_PERMISSIONS = [
   'notes.watch',
   'ink.read',
   'ink.writeRecognizedText',
+  'noteData.read',
+  'noteData.write',
   'network.settingOrigin'
 ] as const satisfies readonly PluginPermission[];
 

@@ -20,8 +20,9 @@ interface jobs {
         /// The names of the job's two exports.
         prepare: string,
         continuation: string,
-        /// The ink note and page the job reads and writes. `ink.*` calls in
-        /// its exports reach only these. A page needs its note.
+        /// The note and ink page the job reads and writes. `ink.*` and
+        /// `note-data.*` calls in its exports reach only these. A page needs
+        /// its note.
         note: option<string>,
         page: option<string>,
     }
