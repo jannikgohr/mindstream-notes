@@ -241,6 +241,47 @@ export function reportFormatHolds(holds: readonly SyncFormatHold[]): void {
   }
 }
 
+const SYNC_PROTOCOL_KIND = 'sync-protocol' as const;
+const SYNC_PROTOCOL_ID = 'sync:protocol';
+
+/** The sentence for each side that needs updating. The messages are the
+ *  ones signing in shows for the same refusal. */
+const PROTOCOL_SENTENCES: Record<string, { title: string; message: string }> = {
+  server_protocol_too_old: {
+    title: 'notifications.sync.protocol.serverTooOld.title',
+    message: 'account.refusal.serverTooOld'
+  },
+  server_protocol_too_new: {
+    title: 'notifications.sync.protocol.serverTooNew.title',
+    message: 'account.refusal.serverTooNew'
+  }
+};
+
+/** Every `ui` key the protocol notice can ask for. */
+export const SYNC_PROTOCOL_UI_KEYS: readonly string[] = Object.values(
+  PROTOCOL_SENTENCES
+).flatMap(({ title, message }) => [title, message]);
+
+/**
+ * Say that sync stopped because the server is on another protocol level
+ * than this app. Nothing was sent to it. Every sync asks again, so the
+ * notice goes with the first sync after the server or the app is updated.
+ */
+export function reportServerIncompatible(reason: string): void {
+  const sentence = PROTOCOL_SENTENCES[reason];
+  if (sentence === undefined) return;
+  const shown = notificationState.items.find(
+    (item) => item.id === SYNC_PROTOCOL_ID
+  );
+  upsertNotification({
+    id: SYNC_PROTOCOL_ID,
+    kind: SYNC_PROTOCOL_KIND,
+    widgetType: 'generic',
+    createdAt: shown?.createdAt ?? Date.now(),
+    data: { title: tUi(sentence.title), message: tUi(sentence.message) }
+  });
+}
+
 /**
  * Wire the Rust sync reachability signals to the notification centre.
  * Installed once from the root layout. No-op (returns a noop teardown)
@@ -254,8 +295,16 @@ export function installSyncStatusBridge(): () => void {
       reportServerUnreachable(payload.server_url);
     }
   );
+  const unlistenIncompatible = listen(
+    TauriEventName.SyncIncompatible,
+    (payload) => {
+      clearServerUnreachable();
+      reportServerIncompatible(payload.reason);
+    }
+  );
   const unlistenEnded = listen(TauriEventName.SessionEnded, (payload) => {
     reportSessionEnded(payload.server_url);
+    clearNotificationsByKind(SYNC_PROTOCOL_KIND);
     // The limits were those of an account this device no longer syncs.
     clearSyncLimits();
     clearNotificationsByKind(SYNC_FORMAT_KIND);
@@ -267,11 +316,13 @@ export function installSyncStatusBridge(): () => void {
     clearServerUnreachable();
     // A sync that completed means someone signed in again.
     clearSessionEnded();
+    clearNotificationsByKind(SYNC_PROTOCOL_KIND);
     reportSyncLimits(payload.limits ?? []);
     reportFormatHolds(payload.formats ?? []);
   });
   return () => {
     void unlistenUnreachable.then((unlisten) => unlisten());
+    void unlistenIncompatible.then((unlisten) => unlisten());
     void unlistenEnded.then((unlisten) => unlisten());
     void unlistenCompleted.then((unlisten) => unlisten());
   };

@@ -478,6 +478,8 @@
     "notifications.sync.limit.other.theirTitle": "“{folder}” is not taking new changes",
     "notifications.sync.limit.other.theirMessage": "A limit of {owner}'s plan was reached. Your changes stay on this device.",
     "notifications.sync.limit.unnamedFolder": "Shared folder",
+    "notifications.sync.protocol.serverTooOld.title": "Sync is paused until the server is updated",
+    "notifications.sync.protocol.serverTooNew.title": "Update the app to keep syncing",
     "notifications.sync.format.vaultTooNew.title": "Update the app to keep syncing",
     "notifications.sync.format.vaultTooNew.message": "A newer version of Mindstream on another of your devices upgraded your notes. This app cannot read them any more and has stopped syncing them. Your changes here stay on this device until you update.",
     "notifications.sync.format.folderTooNew.title": "Update the app to keep syncing “{folder}”",

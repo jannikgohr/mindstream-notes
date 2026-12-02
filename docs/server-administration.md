@@ -190,9 +190,11 @@ The steps are in the
 Changes that need you to act before an upgrade are listed here, newest first.
 
 **Coming from a server older than 0.5.0.** This release starts a new
-[data generation](#data-generations) and refuses the old database. There is no
-upgrade path: export the notes from the old app, start the new server on an
-empty database, and import them into the new app.
+[data generation](#data-generations) and refuses the old database. The apps of
+this release refuse an older server too. A device still signed in to one stops
+syncing and says the server needs updating. There is no upgrade path: export
+the notes from the old app, start the new server on an empty database, and
+import them into the new app.
 
 **Coming from a server older than 0.3.0.** Storage counts keys, names and
 references besides content, so the first start recounts every collection and

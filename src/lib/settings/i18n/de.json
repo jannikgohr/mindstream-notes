@@ -316,6 +316,8 @@
     "notifications.sync.limit.other.theirTitle": "„{folder}“ nimmt keine neuen Änderungen an",
     "notifications.sync.limit.other.theirMessage": "Eine Grenze des Tarifs von {owner} ist erreicht. Deine Änderungen bleiben auf diesem Gerät.",
     "notifications.sync.limit.unnamedFolder": "Geteilter Ordner",
+    "notifications.sync.protocol.serverTooOld.title": "Die Synchronisierung pausiert, bis der Server aktualisiert ist",
+    "notifications.sync.protocol.serverTooNew.title": "Aktualisiere die App, um weiter zu synchronisieren",
     "notifications.sync.format.vaultTooNew.title": "Aktualisiere die App, um weiter zu synchronisieren",
     "notifications.sync.format.vaultTooNew.message": "Eine neuere Version von Mindstream auf einem deiner anderen Geräte hat deine Notizen aktualisiert. Diese App kann sie nicht mehr lesen und synchronisiert sie nicht mehr. Deine Änderungen hier bleiben auf diesem Gerät, bis du aktualisierst.",
     "notifications.sync.format.folderTooNew.title": "Aktualisiere die App, um „{folder}“ weiter zu synchronisieren",

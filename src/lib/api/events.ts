@@ -29,6 +29,7 @@ export enum TauriEventName {
   ShowApp = 'show-app',
   SignaturesChanged = 'signatures-changed',
   SyncCompleted = 'sync-completed',
+  SyncIncompatible = 'sync-incompatible',
   SyncUnreachable = 'sync-unreachable',
   TrayNoteCreated = 'tray-note-created',
   UiSettingsChanged = 'ui-settings-changed',
@@ -110,6 +111,12 @@ export type TauriEvents = {
    * Mirrors `app_events::AppEvent::SyncUnreachable`.
    */
   'sync-unreachable': { server_url: string; detail: string };
+  /**
+   * Fired from Rust when a sync stopped before it sent anything because the
+   * server is on another protocol level: `server_protocol_too_old` or
+   * `server_protocol_too_new`. Mirrors `app_events::AppEvent::SyncIncompatible`.
+   */
+  'sync-incompatible': { server_url: string; reason: string };
   /**
    * Progress of a running vault import. Emitted from Rust at most a few times
    * a second — the run is batched, not per-note, precisely so a fast import

@@ -53,9 +53,11 @@ Running and configuring it is in [self-hosting](../self-hosting.md),
 - **A version handshake.** Self-hosters upgrade the app and the server
   separately, so each side learns the other's protocol level and says clearly
   when one of them needs updating. The app reads the server's level from
-  `/mindstream/info/` before it signs in. The client library names its own in
-  a `Mindstream-Protocol` header on every request, and the server answers one
-  on another level with 426 and `client_protocol_too_old` or
+  `/mindstream/info/` before it signs in, and again at the start of every
+  sync, repair and share action, because a session outlives an update of
+  either side and a protocol 1 server checks nothing. The client library names
+  its own in a `Mindstream-Protocol` header on every request, and the server
+  answers one on another level with 426 and `client_protocol_too_old` or
   `client_protocol_too_new`. A request without the header passes, so curl, a
   web view's room socket and health checks keep working.
 - **A format per space, held by the server.** See [Formats](#formats).

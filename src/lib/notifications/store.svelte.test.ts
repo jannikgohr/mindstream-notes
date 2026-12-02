@@ -24,6 +24,7 @@ const notif = (
     kind === 'session-ended' ||
     kind === 'sync-limit' ||
     kind === 'sync-format' ||
+    kind === 'sync-protocol' ||
     kind === 'plugin-gated' ||
     kind === 'plugin-new'
       ? 'generic'

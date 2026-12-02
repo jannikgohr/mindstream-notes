@@ -17,7 +17,7 @@ use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
-use crate::error::{AppError, CommandError, CommandErrorCode, CommandResult};
+use crate::error::{AppError, AppResult, CommandError, CommandErrorCode, CommandResult};
 
 use super::{
     active_keyring_account, client_for, end_session_locally, parse_server_url, persist_account,
@@ -25,12 +25,14 @@ use super::{
 };
 
 /// The server could not be asked at all.
-const REASON_UNREACHABLE: &str = "unreachable";
+pub(crate) const REASON_UNREACHABLE: &str = "unreachable";
 /// What was typed is not a recovery key: too short, or a typing mistake.
 const REASON_NOT_A_RECOVERY_KEY: &str = "recovery_key_malformed";
 const REASON_NOT_SIGNED_IN: &str = "not_signed_in";
 /// The address answers, and not the way this app's server does.
 const REASON_NOT_A_SERVER: &str = "not_a_mindstream_server";
+pub(crate) const REASON_SERVER_TOO_OLD: &str = "server_protocol_too_old";
+pub(crate) const REASON_SERVER_TOO_NEW: &str = "server_protocol_too_new";
 
 const SERVER_INFO_TIMEOUT: Duration = Duration::from_secs(8);
 /// Compatibility is determined by the protocol, independently of release versions.
@@ -440,9 +442,11 @@ fn info_url(server_url: &str) -> Result<Url, AppError> {
         .map_err(|e| AppError::InvalidArg(format!("info URL: {e}")))
 }
 
-fn parse_server_info(status: u16, body: &[u8]) -> CommandResult<ServerInfo> {
-    let not_a_server =
-        || CommandError::refused(REASON_NOT_A_SERVER, "this is not a Mindstream sync server");
+fn parse_server_info(status: u16, body: &[u8]) -> AppResult<ServerInfo> {
+    let not_a_server = || AppError::Refused {
+        reason: REASON_NOT_A_SERVER,
+        message: "this is not a Mindstream sync server".into(),
+    };
     if !(200..300).contains(&status) {
         return Err(not_a_server());
     }
@@ -459,17 +463,17 @@ fn parse_server_info(status: u16, body: &[u8]) -> CommandResult<ServerInfo> {
     let info = response.info;
     if info.protocol != SUPPORTED_PROTOCOL {
         let reason = if info.protocol > SUPPORTED_PROTOCOL {
-            "server_protocol_too_new"
+            REASON_SERVER_TOO_NEW
         } else {
-            "server_protocol_too_old"
+            REASON_SERVER_TOO_OLD
         };
-        return Err(CommandError::refused(
+        return Err(AppError::Refused {
             reason,
-            format!(
+            message: format!(
                 "server {} uses protocol {}; this app supports protocol {}",
                 info.version, info.protocol, SUPPORTED_PROTOCOL
             ),
-        ));
+        });
     }
     Ok(info)
 }
@@ -478,18 +482,15 @@ fn parse_server_info(status: u16, body: &[u8]) -> CommandResult<ServerInfo> {
 pub(super) async fn fetch_server_info(
     client: &reqwest::Client,
     server_url: &str,
-) -> CommandResult<ServerInfo> {
+) -> AppResult<ServerInfo> {
     let url = info_url(server_url)?;
-    let response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|e| CommandError::refused(REASON_UNREACHABLE, format!("server info: {e}")))?;
+    let unreachable = |e: reqwest::Error| AppError::Refused {
+        reason: REASON_UNREACHABLE,
+        message: format!("server info: {e}"),
+    };
+    let response = client.get(url).send().await.map_err(unreachable)?;
     let status = response.status().as_u16();
-    let body = response
-        .bytes()
-        .await
-        .map_err(|e| CommandError::refused(REASON_UNREACHABLE, format!("server info: {e}")))?;
+    let body = response.bytes().await.map_err(unreachable)?;
     parse_server_info(status, &body)
 }
 
@@ -501,19 +502,27 @@ pub async fn account_server_info(
     server_url: Option<String>,
 ) -> CommandResult<ServerInfo> {
     let server_url = resolve_server_url(&server_type, server_url.as_deref())?;
-    compatible_server(&server_url).await
+    Ok(compatible_server(&server_url).await?)
 }
 
 /// The server's info, once it is known to speak this app's protocol. Every
 /// command that signs the device in asks first: a server on another level
 /// accepts the sign-in and then cannot read what the app sends it.
-pub(super) async fn compatible_server(server_url: &str) -> CommandResult<ServerInfo> {
+pub(super) async fn compatible_server(server_url: &str) -> AppResult<ServerInfo> {
     let client = reqwest::Client::builder()
         .timeout(SERVER_INFO_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
         .build()
-        .map_err(|e| format!("server info client: {e}"))?;
+        .map_err(|e| AppError::InvalidArg(format!("server info client: {e}")))?;
     fetch_server_info(&client, server_url).await
+}
+
+/// [`compatible_server`] for a device that is already signed in, from the
+/// blocking pool. A session outlives an update of the app or the server, so
+/// a sync, a repair and a share action each ask again before they touch the
+/// server: one on another level takes what this app writes without a word.
+pub(crate) fn check_server(server_url: &str) -> AppResult<()> {
+    tauri::async_runtime::block_on(compatible_server(server_url)).map(drop)
 }
 
 #[cfg(test)]
@@ -624,7 +633,9 @@ mod tests {
                 version: "0.1.0".into(),
             }
         );
-        let not = |status, body: &[u8]| parse_server_info(status, body).unwrap_err().reason;
+        let not = |status, body: &[u8]| {
+            CommandError::from(parse_server_info(status, body).unwrap_err()).reason
+        };
         assert_eq!(not(404, b"Not found").as_deref(), Some(REASON_NOT_A_SERVER));
         assert_eq!(
             not(200, b"<html>hello</html>").as_deref(),
@@ -656,7 +667,7 @@ mod tests {
             let body = format!(
                 r#"{{"server":"mindstream-server","version":"0.1.0","protocol":{protocol},"signup":"open"}}"#
             );
-            let err = parse_server_info(200, body.as_bytes()).unwrap_err();
+            let err = CommandError::from(parse_server_info(200, body.as_bytes()).unwrap_err());
             assert_eq!(err.reason.as_deref(), Some(reason));
             assert!(err.message.contains(&format!("protocol {protocol}")));
         }

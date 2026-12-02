@@ -28,6 +28,7 @@ describe('TauriEventName', () => {
     expect(TauriEventName.ShowApp).toBe('show-app');
     expect(TauriEventName.SignaturesChanged).toBe('signatures-changed');
     expect(TauriEventName.SyncCompleted).toBe('sync-completed');
+    expect(TauriEventName.SyncIncompatible).toBe('sync-incompatible');
     expect(TauriEventName.SyncUnreachable).toBe('sync-unreachable');
     expect(TauriEventName.TrayNoteCreated).toBe('tray-note-created');
   });
