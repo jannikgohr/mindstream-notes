@@ -363,6 +363,14 @@ fn a_0_4_vault_comes_over_with_its_ids_and_nothing_of_its_sync_state() {
     assert_eq!(asset.1, b"\x89PNG");
     assert_eq!(asset.2, crate::asset_hash::content_hash(b"\x89PNG"));
     assert_eq!(asset.3.as_deref(), Some("n_plain"));
+    let pdf_hash: String = new
+        .query_row(
+            "SELECT content_hash FROM assets WHERE id = 'asset_pdf'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(pdf_hash, crate::asset_hash::content_hash(b"%PDF"));
     assert_eq!(count(&new, "SELECT COUNT(*) FROM asset_refs"), 2);
     assert_eq!(
         count(

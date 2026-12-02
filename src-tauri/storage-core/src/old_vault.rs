@@ -323,7 +323,7 @@ fn import(conn: &mut Connection, old: &Connection, source: &str) -> AppResult<Ou
     let mut attachments = 0;
     {
         let mut read = old.prepare(
-            "SELECT id, owning_note_id, mime_type, bytes, size, content_hash, created, modified
+            "SELECT id, owning_note_id, mime_type, bytes, size, created, modified
              FROM assets ORDER BY rowid",
         )?;
         let mut rows = read.query([])?;
@@ -335,11 +335,9 @@ fn import(conn: &mut Connection, old: &Connection, source: &str) -> AppResult<Ou
         )?;
         while let Some(r) = rows.next()? {
             let bytes: Vec<u8> = r.get(3)?;
-            let hash = match r.get::<_, Option<String>>(5)? {
-                Some(hash) => hash,
-                None => crate::asset_hash::content_hash(&bytes),
-            };
-            let created = time(r.get(6)?).unwrap_or(now);
+            // 0.4 left the hash empty on rows its backfill had not reached.
+            let hash = crate::asset_hash::content_hash(&bytes);
+            let created = time(r.get(5)?).unwrap_or(now);
             attachments += insert.execute(params![
                 r.get::<_, String>(0)?,
                 r.get::<_, Option<String>>(1)?,
@@ -348,7 +346,7 @@ fn import(conn: &mut Connection, old: &Connection, source: &str) -> AppResult<Ou
                 r.get::<_, i64>(4)?,
                 hash,
                 created,
-                time(r.get(7)?).unwrap_or(created),
+                time(r.get(6)?).unwrap_or(created),
             ])?;
         }
     }
