@@ -1092,6 +1092,9 @@ pub(super) fn drop_emptied_folders(conn: &mut Connection) -> AppResult<()> {
         ),
         [],
     )?;
+    // The copies that went leave their item's delete queued, and nothing
+    // held any more.
+    tx.execute("UPDATE sync_items SET held = 0 WHERE held = 1", [])?;
     tx.commit()?;
     Ok(())
 }

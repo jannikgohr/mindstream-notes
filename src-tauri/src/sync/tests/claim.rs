@@ -828,7 +828,8 @@ fn a_folder_copy_whose_contents_are_deleted_later_in_the_pull_goes_too() {
         .with_conn(|c| {
             Ok(c.query_row(
                 "SELECT (SELECT count(*) FROM collections WHERE id = 'q'),
-                        (SELECT count(*) FROM sync_items WHERE state = 'retiring' AND uid = 'f_q')",
+                        (SELECT count(*) FROM sync_items
+                          WHERE state = 'retiring' AND uid = 'f_q' AND held = 0)",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )?)
