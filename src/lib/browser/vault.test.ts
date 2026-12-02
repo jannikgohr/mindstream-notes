@@ -64,7 +64,9 @@ class FakeWorker {
                     ? []
                     : message.method === 'importRestore'
                       ? true
-                      : undefined
+                      : message.method === 'oldVaultPending'
+                        ? false
+                        : undefined
               }
             : { id: message.id, ok: false, error: reply.error }
       })
@@ -495,13 +497,17 @@ describe('notes import', () => {
     });
 
     expect(await run).toEqual({ ok: false, error: { code: 'closed' } });
-    expect(worker.messages.map(({ method }) => method)).toEqual(['open']);
+    expect(worker.messages.map(({ method }) => method)).toEqual([
+      'open',
+      'oldVaultPending'
+    ]);
 
     await expect(vault.importBrowserNotes(source, {}, () => {})).resolves.toBe(
       undefined
     );
     expect(worker.messages.map(({ method }) => method)).toEqual([
       'open',
+      'oldVaultPending',
       'notesImport'
     ]);
     expect(progress).not.toHaveBeenCalled();
@@ -690,6 +696,7 @@ describe('test vault reset lifecycle', () => {
     await vault.invokeBrowser('list_notes');
     expect(FakeWorker.instances[1].messages.map((m) => m.method)).toEqual([
       'open',
+      'oldVaultPending',
       'invoke'
     ]);
   });
