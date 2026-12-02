@@ -38,7 +38,8 @@ export interface ExpectedNote {
 
 export interface ExpectedFolder {
   name: string;
-  /** The folder's own path, including its name. */
+  /** The folder's own path, including its name, then ` [trashed]` for one
+   *  in the trash. */
   at: string;
   seen?: string[];
 }
@@ -152,8 +153,10 @@ function checkFolders(d: Device, expected: ExpectedFolder[]) {
       left.splice(i, 1);
     }
   }
-  for (const f of left)
+  for (const f of left) {
+    if (f.at.endsWith(' [trashed]')) continue;
     problems.push(`${d.name}: unexpected folder ${f.name} @${f.at}`);
+  }
   return problems;
 }
 

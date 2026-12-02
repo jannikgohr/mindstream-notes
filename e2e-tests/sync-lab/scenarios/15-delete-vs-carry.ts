@@ -2,12 +2,13 @@
 // folder they are in into F, which is shared with m. The delete wins: a2's
 // folder move does not bring them back. Folder P syncs a1 first, R a2 first.
 //   gone: deleted for good. Stays deleted, on m too.
-//   bin: trashed. Stays in the trash.
+//   bin: trashed. Stays in the trash and in the vault, at its top.
 //   kept: deleted for good, and a2 edits it afterwards. The edit wins, and
 //     it goes with the folder.
 //   stay: untouched, goes with the folder.
 //   Q, an empty subfolder deleted for good: stays deleted.
-//   T, a subfolder with the note deep, trashed: both stay in the trash.
+//   T, a subfolder with the note deep, trashed: both stay in the trash and
+//   in the vault, T at its top.
 import {
   accept,
   append,
@@ -85,14 +86,14 @@ await scenario(
         {
           title: `SL ${key}bin`,
           id: ids[`${key}bin`],
-          at: '/Trash [trashed]',
+          at: '/ [trashed]',
           seen: owners,
           marks: [`SEED-${key}bin`]
         },
         {
           title: `SL ${key}deep`,
           id: ids[`${key}deep`],
-          at: `/Trash/SL ${key}T`,
+          at: `/SL ${key}T [trashed]`,
           seen: owners,
           marks: [`SEED-${key}deep`]
         },
@@ -113,7 +114,7 @@ await scenario(
         { name: 'SL F', at: 'S:/SL F' },
         ...sets.flatMap(({ key }) => [
           { name: `SL ${key}`, at: `S:/SL F/SL ${key}` },
-          { name: `SL ${key}T`, at: `/Trash/SL ${key}T`, seen: owners }
+          { name: `SL ${key}T`, at: `/SL ${key}T [trashed]`, seen: owners }
         ])
       ]
     };

@@ -1,7 +1,10 @@
 // A member edits notes offline that the owner then takes out of the shared
 // folder F in different ways. m can write to F and G and only read R.
-//   D1 (images) purged, D2 trashed, D7 (image) moved to the vault, Q7 moved
-//   into R: m's edit comes back as a new note in F, with new images.
+//   D1 (images) purged, D7 (image) moved to the vault, Q7 moved into R: m's
+//   edit comes back as a new note in F, with new images.
+//   D2 trashed: it stays in F. m's edit syncs last and its metadata wins
+//   (last-write-wins, documented), so D2 is out of the trash again, with
+//   both edits.
 //   D4 moved into G: m's edit merges into it.
 //   D5 moved to the vault and back before m syncs: merges, same id.
 //   D6 in subfolder F/S, and the owner moves S to the vault: m's edit goes
@@ -90,8 +93,12 @@ await scenario(
           marks: ['M-D1', 'IMG-A1-D1', 'IMG-M-D1'],
           imageCount: 2
         },
-        { title: 'SL D2', notId: ids.D2, at: 'S:/SL F', marks: ['M-D2'] },
-        { title: 'SL D2', id: ids.D2, at: '/Trash [trashed]', seen: ['a1'] },
+        {
+          title: 'SL D2',
+          id: ids.D2,
+          at: 'S:/SL F',
+          marks: ['SEED-D2', 'M-D2']
+        },
         {
           title: 'SL D4',
           id: ids.D4,
