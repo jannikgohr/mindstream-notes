@@ -1135,6 +1135,27 @@ impl ItemManager {
         self.item_manager_online.transaction(items, deps, options)
     }
 
+    /// Upload `items` to this collection and, in the same transaction, the
+    /// deletions in `sources`, each to the collection whose uid it is paired
+    /// with. All of it lands or none of it does, and every item must still be
+    /// at the revision the client last saw, as in [`transaction`](Self::transaction).
+    ///
+    /// This is how a Mindstream client moves an item from one collection to
+    /// another: the old item is deleted where it was and the new one made
+    /// where it goes, with nothing in between for another device to see. The
+    /// items in `sources` must be deletions of items the server has.
+    pub fn move_items<'a, I>(&self, items: I, sources: &[(&'a str, Vec<&'a Item>)]) -> Result<()>
+    where
+        I: Iterator<Item = &'a Item>,
+    {
+        let items = items.map(|x| &x.item);
+        let sources = sources
+            .iter()
+            .map(|(collection, items)| (*collection, items.iter().map(|x| &x.item).collect()))
+            .collect();
+        self.item_manager_online.move_items(items, sources)
+    }
+
     /// Pre-upload the item's content - use it with large files
     ///
     /// Pre-uploading item content is recommended when dealing with large files as it's much more

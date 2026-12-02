@@ -4,6 +4,7 @@
 ### Features
 * Mindstream: `Collection::format()` reads a collection's format, and `Mindstream::raise_format()` raises it
 * Mindstream: `Client::new_with_format()` names the format of the spaces a client reads and writes
+* Mindstream: `ItemManager::move_items()` writes items to one collection and deletes items in others in one transaction, for moving an item between collections
 
 ### Changes
 * Every request names the Mindstream protocol level (`mindstream::PROTOCOL_LEVEL`, 2) and the client's format in the `Mindstream-Protocol` and `Mindstream-Format` headers. `Client::new()` names format 1.

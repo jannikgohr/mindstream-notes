@@ -1458,30 +1458,41 @@ fn wrong_etag(uid: &str, expected: Option<&str>, current: Option<&str>) -> Field
     }
 }
 
-async fn write_items(
-    state: AppState,
-    user: AuthUser,
-    collection_uid: String,
-    query: FetchQuery,
-    headers: HeaderMap,
-    body: ItemBatch,
-    mode: WriteMode,
-) -> ApiResult<StatusCode> {
-    let declared = format::declared(&headers)?;
-    validate_items(&body.items)?;
-    let deps = body.deps.unwrap_or_default();
-    if deps.len() > MAX_ITEMS_PER_REQUEST {
-        return Err(ApiError::bad_request("Too many items in one request."));
-    }
+/// What one collection's part of a write left for the caller to finish once
+/// the transaction is ready to commit.
+struct Written {
+    written: Uncommitted,
+    freed_blobs: Vec<String>,
+}
 
-    let mut tx = state.pool.begin().await?;
-    let collection = membership(&mut tx, user.account_id, &collection_uid, true).await?;
+/// Write `items` to one collection inside the caller's transaction, with
+/// every check a write to it gets. `only_deletions` is for the source side
+/// of a move: each item must delete an item the collection has.
+#[allow(clippy::too_many_arguments)]
+async fn write_in(
+    state: &AppState,
+    tx: &mut PgConnection,
+    user: &AuthUser,
+    collection_uid: &str,
+    declared: i64,
+    items: Vec<wire::Item>,
+    deps: &[wire::ItemRef],
+    mode: WriteMode,
+    stoken: Option<&str>,
+    only_deletions: bool,
+) -> ApiResult<Written> {
+    let collection = membership(tx, user.account_id, collection_uid, true).await?;
     collection.require_write()?;
     format::check_write(&collection, declared)?;
     // The collection's own item holds its name, and for a shared folder who
     // shared which folder. Like inviting and removing members, changing it
     // is for an admin.
-    if body.items.iter().any(|item| item.uid == collection.uid) {
+    if items.iter().any(|item| item.uid == collection.uid) {
+        if only_deletions {
+            return Err(ApiError::bad_request(
+                "A collection's own item cannot be moved.",
+            ));
+        }
         collection.require_admin()?;
     }
     let is_deletion = |item: &wire::Item| item.uid == collection.uid && item.content.deleted;
@@ -1490,12 +1501,12 @@ async fn write_items(
     // Once deleted, the collection's own item may be marked deleted again,
     // and nothing else may be written to it.
     let deletes_collection = if collection.deleted {
-        if !body.items.iter().all(is_deletion) {
+        if !items.iter().all(is_deletion) {
             return Err(ApiError::collection_deleted());
         }
         false
     } else {
-        body.items.iter().any(is_deletion)
+        items.iter().any(is_deletion)
     };
     if deletes_collection && user.account_id != collection.owner_id {
         return Err(ApiError::owner_required());
@@ -1504,29 +1515,34 @@ async fn write_items(
     // The client may require that nothing at all changed in the collection
     // since it last looked. Anything that is not the current cursor fails,
     // including a value that was never a cursor.
-    if let Some(token) = query.stoken.as_deref() {
+    if let Some(token) = stoken {
         if state.keys.parse_stoken(token) != Some(collection.stoken) {
             return Err(ApiError::conflict("stale_stoken", "Stoken is too old"));
         }
     }
 
-    let uids: Vec<&str> = body
-        .items
+    let uids: Vec<&str> = items
         .iter()
         .map(|item| item.uid.as_str())
         .chain(deps.iter().map(|dep| dep.uid.as_str()))
         .collect();
-    let existing = existing_items(&mut tx, collection.id, &uids).await?;
+    let existing = existing_items(tx, collection.id, &uids).await?;
     let current = |uid: &str| existing.get(uid).map(|item| item.revision_uid.as_str());
 
+    if only_deletions && !items.iter().all(|item| is_tombstone(item, &existing)) {
+        return Err(ApiError::bad_request(
+            "What a move takes from a collection must delete an item it has.",
+        ));
+    }
+
     let mut failures = Vec::new();
-    for dep in &deps {
+    for dep in deps {
         if dep.etag.is_some() && dep.etag.as_deref() != current(&dep.uid) {
             failures.push(wrong_etag(&dep.uid, dep.etag.as_deref(), current(&dep.uid)));
         }
     }
     if mode == WriteMode::Transaction {
-        for item in &body.items {
+        for item in &items {
             // A retry of a revision that already landed is not a conflict.
             let retry = current(&item.uid) == Some(item.content.uid.as_str());
             if !retry && item.etag.as_deref() != current(&item.uid) {
@@ -1544,42 +1560,134 @@ async fn write_items(
         return Err(error);
     }
 
-    let stored = store_revisions(
-        &state,
-        &mut tx,
-        &collection,
-        user.account_id,
-        body.items,
-        &existing,
-        0,
-    )
-    .await?;
+    let stored =
+        store_revisions(state, tx, &collection, user.account_id, items, &existing, 0).await?;
     if stored.stoken.is_some() {
         let event = Event::Changed {
             collection: collection.id,
             session: Some(user.session_id),
         };
-        events::publish(&mut tx, &event).await?;
+        events::publish(tx, &event).await?;
     }
     if stored.deletes {
         let event = Event::ItemsDeleted {
             collection: collection.id,
         };
-        events::publish(&mut tx, &event).await?;
+        events::publish(tx, &event).await?;
     }
     let mut freed_blobs = stored.freed_blobs;
     if deletes_collection {
-        sharing::end_share(&mut tx, &collection).await?;
-        freed_blobs.extend(drop_content(&mut tx, collection.id).await?);
+        sharing::end_share(tx, &collection).await?;
+        freed_blobs.extend(drop_content(tx, collection.id).await?);
         // Close the rooms from the in-memory hub directly. ItemsDeleted
         // above only closes them after a database round-trip, so a transient
         // database failure would leave deleted rooms lingering.
         let closed = Event::CollectionClosed {
             collection: collection.id,
         };
-        events::publish(&mut tx, &closed).await?;
+        events::publish(tx, &closed).await?;
     }
-    stored.written.keep();
+    Ok(Written {
+        written: stored.written,
+        freed_blobs,
+    })
+}
+
+async fn write_items(
+    state: AppState,
+    user: AuthUser,
+    collection_uid: String,
+    query: FetchQuery,
+    headers: HeaderMap,
+    body: ItemBatch,
+    mode: WriteMode,
+) -> ApiResult<StatusCode> {
+    let declared = format::declared(&headers)?;
+    validate_items(&body.items)?;
+    let deps = body.deps.unwrap_or_default();
+    if deps.len() > MAX_ITEMS_PER_REQUEST {
+        return Err(ApiError::bad_request("Too many items in one request."));
+    }
+
+    let mut tx = state.pool.begin().await?;
+    let written = write_in(
+        &state,
+        &mut tx,
+        &user,
+        &collection_uid,
+        declared,
+        body.items,
+        &deps,
+        mode,
+        query.stoken.as_deref(),
+        false,
+    )
+    .await?;
+    written.written.keep();
+    tx.commit().await?;
+    discard_blobs(&state, written.freed_blobs).await;
+    Ok(StatusCode::OK)
+}
+
+/// Move items between collections: write `items` to the collection in the
+/// path and the deletions in `sources` to theirs, all or nothing, each
+/// collection with the checks a transaction to it gets. What links the old
+/// item to the new one is in their encrypted content and metadata, which
+/// the server cannot read, so it checks no pairing.
+pub async fn move_items(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(collection_uid): Path<String>,
+    headers: HeaderMap,
+    Msgpack(body): Msgpack<wire::MoveBatch>,
+) -> ApiResult<StatusCode> {
+    let declared = format::declared(&headers)?;
+    let mut parts = vec![(collection_uid, body.items, false)];
+    for source in body.sources {
+        parts.push((source.collection, source.items, true));
+    }
+    let mut named = HashSet::with_capacity(parts.len());
+    for (uid, ..) in &parts {
+        if !named.insert(uid.clone()) {
+            return Err(ApiError::bad_request(
+                "A collection appears twice in one move.",
+            ));
+        }
+    }
+    let all: Vec<&wire::Item> = parts.iter().flat_map(|(_, items, _)| items).collect();
+    if all.len() > MAX_ITEMS_PER_REQUEST {
+        return Err(ApiError::bad_request("Too many items in one request."));
+    }
+    for (_, items, _) in &parts {
+        validate_items(items)?;
+    }
+    // Every writer locks the collections it writes. Two moves between the
+    // same two collections in opposite directions lock them in one order.
+    parts.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let mut tx = state.pool.begin().await?;
+    let mut done = Vec::with_capacity(parts.len());
+    for (uid, items, only_deletions) in parts {
+        let written = write_in(
+            &state,
+            &mut tx,
+            &user,
+            &uid,
+            declared,
+            items,
+            &[],
+            WriteMode::Transaction,
+            None,
+            only_deletions,
+        )
+        .await?;
+        done.push(written);
+    }
+    let mut freed_blobs = Vec::new();
+    for written in done {
+        written.written.keep();
+        freed_blobs.extend(written.freed_blobs);
+    }
     tx.commit().await?;
     discard_blobs(&state, freed_blobs).await;
     Ok(StatusCode::OK)

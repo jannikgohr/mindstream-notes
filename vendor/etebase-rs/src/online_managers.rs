@@ -576,6 +576,18 @@ struct ItemBatchBody<'a> {
     deps: Option<Vec<ItemBatchBodyDep<'a>>>,
 }
 
+#[derive(Serialize)]
+struct MoveSourceBody<'a> {
+    collection: &'a str,
+    items: Vec<&'a EncryptedItem>,
+}
+
+#[derive(Serialize)]
+struct MoveBody<'a> {
+    items: &'a Vec<&'a EncryptedItem>,
+    sources: Vec<MoveSourceBody<'a>>,
+}
+
 pub(crate) struct ItemManagerOnline {
     api_base: Url,
     client: Arc<Client>,
@@ -760,6 +772,35 @@ impl ItemManagerOnline {
             item.mark_saved();
         }
 
+        Ok(())
+    }
+
+    pub fn move_items<'a, I>(
+        &self,
+        items: I,
+        sources: Vec<(&'a str, Vec<&'a EncryptedItem>)>,
+    ) -> Result<()>
+    where
+        I: Iterator<Item = &'a EncryptedItem>,
+    {
+        let url = self.api_base.join("move/")?;
+
+        let items: Vec<&EncryptedItem> = items.collect();
+        let sources: Vec<MoveSourceBody<'a>> = sources
+            .into_iter()
+            .map(|(collection, items)| MoveSourceBody { collection, items })
+            .collect();
+        let body = rmp_serde::to_vec_named(&MoveBody {
+            items: &items,
+            sources,
+        })?;
+
+        let res = self.client.post(url.as_str(), body)?;
+        res.error_for_status()?;
+
+        for item in items {
+            item.mark_saved();
+        }
         Ok(())
     }
 
