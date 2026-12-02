@@ -21,7 +21,6 @@
     X
   } from '@lucide/svelte';
   import { Button } from '$lib/components/ui/button';
-  import { TRASH_ID } from '$lib/api';
   import type { Collection } from '$lib/api';
   import { tree } from '$lib/stores/tree.svelte';
   import type { MobileBatchItem } from './state.svelte';
@@ -91,13 +90,13 @@
 
   /**
    * Build the folder hierarchy as a `FolderNode` tree, sorted by name
-   * at every level. The trash collection is filtered out — it isn't a
-   * legal destination from this dialog.
+   * at every level. Trashed folders are filtered out with what is in them:
+   * they aren't a legal destination from this dialog.
    */
   const forest = $derived.by<FolderNode[]>(() => {
     const byParent = new Map<string | null, Collection[]>();
     for (const c of Object.values(tree.collectionsById)) {
-      if (c.id === TRASH_ID) continue;
+      if (c.trashed) continue;
       const list = byParent.get(c.parent_collection_id) ?? [];
       list.push(c);
       byParent.set(c.parent_collection_id, list);

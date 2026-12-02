@@ -121,6 +121,11 @@ Each person gets a notification and can accept or decline. A folder they
 accept appears under **Shared** on their devices. A note inside a shared folder
 syncs to everyone in it, attachments included.
 
+Notes in the trash stay in their folder, so sharing a folder shares the ones in
+its trash too, and the dialog says how many. Everyone in the folder sees what
+is in its trash. Only you, as the owner, empty it: **Empty trash** and the
+automatic cleanup on someone else's device leave your folder's trash alone.
+
 **Sharing → Manage access…** lists everyone with access. Change someone's access
 there, or remove them, which takes the folder off their devices. Someone you
 removed cannot come back by a link, not even a new one, until you invite them.

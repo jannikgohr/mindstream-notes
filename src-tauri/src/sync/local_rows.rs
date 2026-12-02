@@ -17,6 +17,7 @@ pub(super) struct DirtyFolder {
     pub(super) created: i64,
     pub(super) modified: i64,
     pub(super) etebase_uid: Option<String>,
+    pub(super) trashed_at: Option<i64>,
 }
 
 #[derive(Clone, Copy)]
@@ -84,13 +85,13 @@ fn in_waiting_folder(parent: &str) -> String {
 
 pub(super) fn load_dirty_folders(db: &Db, scope: Option<&str>) -> AppResult<Vec<DirtyFolder>> {
     db.with_conn(|c| {
-        // The 'trash' built-in is local-only; never push it. The scope
-        // predicate routes each row to its home collection: a NULL `scope`
+        // The scope predicate routes each row to its home collection: a NULL `scope`
         // matches only unscoped (vault) rows, a scope id matches only that
         // scope's rows.
         let mut stmt = c.prepare(&format!(
-            "SELECT id, parent_collection_id, name, position, created, modified, etebase_uid
-             FROM collections WHERE dirty = 1 AND id <> 'trash' AND released < 3
+            "SELECT id, parent_collection_id, name, position, created, modified, etebase_uid,
+                    trashed_at
+             FROM collections WHERE dirty = 1 AND released < 3
                AND NOT {}
                AND ((?1 IS NULL AND share_scope_id IS NULL) OR share_scope_id = ?1)",
             in_waiting_folder("collections.id")
@@ -104,6 +105,7 @@ pub(super) fn load_dirty_folders(db: &Db, scope: Option<&str>) -> AppResult<Vec<
                 created: r.get(4)?,
                 modified: r.get(5)?,
                 etebase_uid: r.get(6)?,
+                trashed_at: r.get(7)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -307,7 +309,7 @@ pub(super) fn vault_has_local_work(db: &Db) -> AppResult<bool> {
     db.with_conn(|c| {
         Ok(c.query_row(
             "SELECT EXISTS(SELECT 1 FROM collections
-                            WHERE dirty = 1 AND id <> 'trash' AND share_scope_id IS NULL)
+                            WHERE dirty = 1 AND share_scope_id IS NULL)
                  OR EXISTS(SELECT 1 FROM notes WHERE dirty = 1 AND share_scope_id IS NULL)
                  OR EXISTS(SELECT 1 FROM assets
                             WHERE dirty = 1 AND owning_note_id IS NOT NULL

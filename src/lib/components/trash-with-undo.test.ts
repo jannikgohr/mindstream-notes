@@ -2,21 +2,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const store = vi.hoisted(() => ({
   tree: {
-    notesById: {} as Record<
-      string,
-      { title: string; parent_collection_id: string | null }
-    >,
-    collectionsById: {} as Record<
-      string,
-      { name: string; parent_collection_id: string | null }
-    >
+    notesById: {} as Record<string, { title: string; trashed: boolean }>,
+    collectionsById: {} as Record<string, { name: string; trashed: boolean }>
   },
   trashNote: vi.fn(),
   trashCollection: vi.fn(),
   trashMany: vi.fn(),
-  moveNoteTo: vi.fn(),
-  moveCollectionTo: vi.fn(),
-  moveManyTo: vi.fn()
+  restoreMany: vi.fn()
 }));
 
 vi.mock('$lib/stores/tree.svelte', () => store);
@@ -32,48 +24,37 @@ function undo() {
 
 type Item = { kind: 'note' | 'folder'; id: string };
 
-/** Move an item in the fake tree, as the real store's reload would. */
-function place(item: Item, parent: string | null) {
+/** Flag an item in the fake tree, as the real store's reload would. */
+function mark(item: Item, trashed: boolean) {
   const node =
     item.kind === 'note'
       ? store.tree.notesById[item.id]
       : store.tree.collectionsById[item.id];
-  node.parent_collection_id = parent;
+  node.trashed = trashed;
 }
 
 beforeEach(() => {
   vi.resetAllMocks();
   toasts.items.length = 0;
   store.tree.notesById = {
-    a: { title: 'Alpha', parent_collection_id: 'projects' },
-    b: { title: 'Beta', parent_collection_id: 'projects' },
-    c: { title: 'Gamma', parent_collection_id: null }
+    a: { title: 'Alpha', trashed: false },
+    b: { title: 'Beta', trashed: false },
+    c: { title: 'Gamma', trashed: false }
   };
   store.tree.collectionsById = {
-    trash: { name: 'Trash', parent_collection_id: null },
-    projects: { name: 'Projects', parent_collection_id: null },
-    f: { name: 'Archive', parent_collection_id: 'projects' }
+    f: { name: 'Archive', trashed: false }
   };
   store.trashNote.mockImplementation(async (id: string) =>
-    place({ kind: 'note', id }, 'trash')
+    mark({ kind: 'note', id }, true)
   );
   store.trashCollection.mockImplementation(async (id: string) =>
-    place({ kind: 'folder', id }, 'trash')
+    mark({ kind: 'folder', id }, true)
   );
   store.trashMany.mockImplementation(async (items: Item[]) =>
-    items.forEach((item) => place(item, 'trash'))
+    items.forEach((item) => mark(item, true))
   );
-  store.moveNoteTo.mockImplementation(
-    async (id: string, parent: string | null) =>
-      place({ kind: 'note', id }, parent)
-  );
-  store.moveCollectionTo.mockImplementation(
-    async (id: string, parent: string | null) =>
-      place({ kind: 'folder', id }, parent)
-  );
-  store.moveManyTo.mockImplementation(
-    async (items: Item[], parent: string | null) =>
-      items.forEach((item) => place(item, parent))
+  store.restoreMany.mockImplementation(async (items: Item[]) =>
+    items.forEach((item) => mark(item, false))
   );
 });
 
@@ -86,24 +67,28 @@ describe('trashWithUndo', () => {
     expect(toasts.items[0].action).toBeDefined();
   });
 
-  it('puts a note back in its original folder on undo', async () => {
+  it('restores a note on undo', async () => {
     await trashWithUndo([{ kind: 'note', id: 'a' }]);
     undo();
     await vi.waitFor(() =>
-      expect(store.moveNoteTo).toHaveBeenCalledWith('a', 'projects')
+      expect(store.restoreMany).toHaveBeenCalledWith([
+        { kind: 'note', id: 'a' }
+      ])
     );
   });
 
-  it('puts a folder back in its original parent on undo', async () => {
+  it('restores a folder on undo', async () => {
     await trashWithUndo([{ kind: 'folder', id: 'f' }]);
     expect(store.trashCollection).toHaveBeenCalledWith('f');
     undo();
     await vi.waitFor(() =>
-      expect(store.moveCollectionTo).toHaveBeenCalledWith('f', 'projects')
+      expect(store.restoreMany).toHaveBeenCalledWith([
+        { kind: 'folder', id: 'f' }
+      ])
     );
   });
 
-  it('restores a batch one group per original folder', async () => {
+  it('restores a batch at once', async () => {
     const items = [
       { kind: 'note', id: 'a' },
       { kind: 'note', id: 'b' },
@@ -113,67 +98,37 @@ describe('trashWithUndo', () => {
     expect(store.trashMany).toHaveBeenCalledWith(items);
     expect(toasts.items[0].message).toContain('3');
     undo();
-    await vi.waitFor(() => {
-      expect(store.moveManyTo).toHaveBeenCalledWith(
-        [items[0], items[1]],
-        'projects'
-      );
-      expect(store.moveNoteTo).toHaveBeenCalledWith('c', null);
-    });
-  });
-
-  it('puts a note back at the root when its folder was trashed since', async () => {
-    store.tree.notesById.a.parent_collection_id = 'f';
-    await trashWithUndo([{ kind: 'note', id: 'a' }]);
-    await trashWithUndo([{ kind: 'folder', id: 'f' }]);
-    toasts.items[0].action!.run();
     await vi.waitFor(() =>
-      expect(store.moveNoteTo).toHaveBeenCalledWith('a', null)
+      expect(store.restoreMany).toHaveBeenCalledWith([...items])
     );
   });
 
-  it('puts a note back at the root when its folder was deleted since', async () => {
-    await trashWithUndo([{ kind: 'note', id: 'a' }]);
-    delete store.tree.collectionsById.projects;
-    undo();
-    await vi.waitFor(() =>
-      expect(store.moveNoteTo).toHaveBeenCalledWith('a', null)
-    );
-  });
-
-  it('ignores an older undo once the note was moved and trashed again', async () => {
+  it('ignores an older undo once the note was restored and trashed again', async () => {
     await trashWithUndo([{ kind: 'note', id: 'a' }]);
     const first = toasts.items[0].action!;
-    place({ kind: 'note', id: 'a' }, 'elsewhere');
+    mark({ kind: 'note', id: 'a' }, false);
     await trashWithUndo([{ kind: 'note', id: 'a' }]);
     first.run();
     await Promise.resolve();
     await Promise.resolve();
-    expect(store.moveNoteTo).not.toHaveBeenCalled();
-    expect(store.tree.notesById.a.parent_collection_id).toBe('trash');
+    expect(store.restoreMany).not.toHaveBeenCalled();
+    expect(store.tree.notesById.a.trashed).toBe(true);
   });
 
   it('leaves a note alone that was already restored from the trash', async () => {
     await trashWithUndo([{ kind: 'note', id: 'a' }]);
-    place({ kind: 'note', id: 'a' }, 'elsewhere');
+    mark({ kind: 'note', id: 'a' }, false);
     undo();
     await Promise.resolve();
     await Promise.resolve();
-    expect(store.moveNoteTo).not.toHaveBeenCalled();
+    expect(store.restoreMany).not.toHaveBeenCalled();
   });
 
-  it('keeps putting groups back after one group fails', async () => {
+  it('reports a failed undo', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    await trashWithUndo([
-      { kind: 'note', id: 'a' },
-      { kind: 'note', id: 'c' }
-    ]);
-    store.moveNoteTo.mockRejectedValueOnce(new Error('disk full'));
+    await trashWithUndo([{ kind: 'note', id: 'a' }]);
+    store.restoreMany.mockRejectedValueOnce(new Error('disk full'));
     undo();
-    await vi.waitFor(() => {
-      expect(store.moveNoteTo).toHaveBeenCalledWith('a', 'projects');
-      expect(store.moveNoteTo).toHaveBeenCalledWith('c', null);
-    });
     await vi.waitFor(() => expect(toasts.items.at(-1)?.variant).toBe('error'));
   });
 

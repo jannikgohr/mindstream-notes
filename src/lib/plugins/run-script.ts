@@ -12,7 +12,6 @@
  * Any other plugin still gets the backend's "only available in the app" error.
  */
 
-import { TRASH_ID } from '$lib/api';
 import { isTauri } from '$lib/api/core';
 import { pluginsRunScript } from '$lib/api/plugins';
 import { getSettingValue } from '$lib/settings/store.svelte';
@@ -95,7 +94,7 @@ function browserNotes(pluginId: string): HostNote[] {
     if (!folder) {
       folder = {
         path: folderPath(id),
-        trashed: ancestorIsTrash(id, tree.collectionsById, TRASH_ID)
+        trashed: ancestorIsTrash(id, tree.collectionsById)
       };
       folders.set(id, folder);
     }

@@ -92,8 +92,8 @@ mod tests {
             })?.id;
             c.execute("UPDATE collections SET shared_role = 'read_only', share_scope_id = 'scope' WHERE id = ?1", params![shared])?;
             assert!(collections::delete(c, &parent).is_err());
-            assert!(tree_batch::move_many_items(c, vec![tree_batch::TreeItemRef::Folder { id: parent.clone() }], Some("trash".into())).is_err());
-            assert!(collections::get(c, &parent)?.parent_collection_id.is_none());
+            assert!(tree_batch::trash_many_items(c, vec![tree_batch::TreeItemRef::Folder { id: parent.clone() }]).is_err());
+            assert!(!collections::get(c, &parent)?.trashed);
             // A share owner retains write access even if stale recipient metadata remains.
             c.execute("UPDATE collections SET shared_by_me = 1 WHERE id = ?1", params![shared])?;
             assert!(ensure_subtree_writable(c, &parent).is_ok());

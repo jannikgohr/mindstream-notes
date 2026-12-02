@@ -280,11 +280,7 @@ pub fn dispatch(conn: &mut Connection, request: VaultRequest) -> AppResult<Value
             items,
             target_collection_id,
         )?),
-        TrashMany { items } => result(tree_batch::move_many_items(
-            conn,
-            items,
-            Some(collections::TRASH_ID.into()),
-        )?),
+        TrashMany { items } => result(tree_batch::trash_many_items(conn, items)?),
         RestoreMany { items } => result(tree_batch::restore_many_items(conn, items)?),
         PurgeMany { items } => result(tree_batch::purge_many_items(conn, items)?),
         UploadDrawingAsset { input } => result(assets::upload(conn, input)?),

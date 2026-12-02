@@ -16,14 +16,12 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
-use rusqlite::{params, Connection};
+use rusqlite::Connection;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_shell::ShellExt;
 
-use crate::collections::TRASH_ID;
 use crate::db::Db;
 use crate::error::{AppResult, CommandResult};
-use crate::sync;
 
 /// Counts surfaced in the "Empty trash" confirmation dialog. Folders
 /// counts only count actual folders — the notes inside those folders are
@@ -67,16 +65,14 @@ fn open_with_shell(app: &AppHandle, path: &str) -> CommandResult<()> {
 }
 
 /// Notes and folders the user would lose by emptying the trash now.
-/// Recurses into subfolders — a folder in trash holding 50 notes counts
-/// the folder *and* all 50 notes.
+/// A trashed folder holding 50 notes counts the folder and all 50 notes.
 #[tauri::command]
 pub fn trash_counts(db: tauri::State<'_, Db>) -> CommandResult<TrashCounts> {
     db.with_conn(counts).map_err(Into::into)
 }
 
-/// Permanently delete every item under the special trash collection.
-/// One transaction: gather etebase UIDs → queue tombstones for sync →
-/// DELETE. ON DELETE CASCADE on `note_tags` and `assets` does the rest.
+/// Permanently delete what is in the trash, in the vault and in shared
+/// folders this account owns.
 #[tauri::command]
 pub fn empty_trash(db: tauri::State<'_, Db>) -> CommandResult<TrashCounts> {
     db.with_conn_mut(empty).map_err(Into::into)
@@ -175,130 +171,11 @@ pub fn spawn_retention_sweep(app: AppHandle) {
     });
 }
 
-/// Purge every direct trash child whose `trashed_at` is older than the
-/// cutoff. Returns the number of top-level items removed (folders count
-/// as one each regardless of how many nested items the cascade dropped).
-///
-/// Reuses the same tombstone-then-DELETE machinery as `empty()` so a
-/// retention-aged item lands in the sync layer's outgoing tombstones
-/// the same way a manual purge would.
+/// Purge what went to the trash more than `days` ago, see
+/// `mindstream_storage_core::trash`. Returns how many trashed items went.
 fn sweep(conn: &mut Connection, days: u32) -> AppResult<u32> {
     let cutoff = mindstream_storage_core::time::now_ms() - i64::from(days) * 86_400_000;
-
-    let tx = conn.transaction()?;
-
-    // Top-level items in trash whose stamp is past the cutoff. Nested
-    // children are handled by the cascading delete below — we only
-    // need to enumerate the direct children that triggered the sweep.
-    let folder_ids: Vec<String> = {
-        let mut stmt = tx.prepare(
-            "SELECT id FROM collections
-              WHERE parent_collection_id = ?1
-                AND trashed_at IS NOT NULL
-                AND trashed_at < ?2",
-        )?;
-        let rows = stmt.query_map(params![TRASH_ID, cutoff], |r| r.get::<_, String>(0))?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()?
-    };
-
-    let mut note_ids: Vec<String> = {
-        let mut stmt = tx.prepare(
-            "SELECT id FROM notes
-              WHERE parent_collection_id = ?1
-                AND trashed_at IS NOT NULL
-                AND trashed_at < ?2",
-        )?;
-        let rows = stmt.query_map(params![TRASH_ID, cutoff], |r| r.get::<_, String>(0))?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()?
-    };
-
-    // Snapshot the user-visible "top-level" count *before* we widen
-    // note_ids to include nested children. The return value reports
-    // what the user trashed (folder + N notes), not how many DB rows
-    // got deleted under the hood.
-    let top_level_count = (folder_ids.len() + note_ids.len()) as u32;
-
-    // Also gather notes nested inside the about-to-be-purged folders —
-    // their etebase tombstones need queuing before the cascade drops
-    // them. Done as a recursive descent rooted at each folder so we
-    // capture grandchildren too.
-    for folder_id in &folder_ids {
-        let mut stmt = tx.prepare(
-            "WITH RECURSIVE folder_descendants(id) AS (
-                 SELECT id FROM collections WHERE parent_collection_id = ?1
-                 UNION ALL
-                 SELECT c.id FROM collections c
-                   JOIN folder_descendants fd ON c.parent_collection_id = fd.id
-             )
-             SELECT id FROM notes
-              WHERE parent_collection_id = ?1
-                 OR parent_collection_id IN folder_descendants",
-        )?;
-        let rows = stmt.query_map(params![folder_id], |r| r.get::<_, String>(0))?;
-        for row in rows {
-            note_ids.push(row?);
-        }
-    }
-
-    if top_level_count == 0 {
-        return Ok(0);
-    }
-
-    // Tombstone-then-delete pass mirrors empty().
-    for id in &note_ids {
-        mindstream_storage_core::placements::deleted(&tx, "notes", id)?;
-        let note_uid: Option<String> = tx
-            .query_row(
-                "SELECT etebase_uid FROM notes WHERE id = ?1",
-                params![id],
-                |r| r.get::<_, Option<String>>(0),
-            )
-            .ok()
-            .flatten();
-        if let Some(uid) = note_uid {
-            sync::queue_tombstone(&tx, "note", &uid)?;
-        }
-        let mut stmt = tx.prepare(
-            "SELECT etebase_uid FROM assets
-              WHERE owning_note_id = ?1 AND etebase_uid IS NOT NULL",
-        )?;
-        let uids = stmt.query_map(params![id], |r| r.get::<_, String>(0))?;
-        for uid in uids {
-            sync::queue_tombstone(&tx, "asset", &uid?)?;
-        }
-    }
-    // The folders inside go with the cascade, and each has an item too.
-    let mut inside: Vec<(String, Option<String>)> = Vec::new();
-    for id in &folder_ids {
-        let mut stmt = tx.prepare(
-            "WITH RECURSIVE inside(id) AS (
-                 SELECT ?1
-                 UNION ALL
-                 SELECT c.id FROM collections c JOIN inside i ON c.parent_collection_id = i.id
-             )
-             SELECT c.id, c.etebase_uid FROM collections c JOIN inside i ON i.id = c.id",
-        )?;
-        let rows = stmt.query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        for row in rows {
-            inside.push(row?);
-        }
-    }
-    for (id, uid) in &inside {
-        mindstream_storage_core::placements::deleted(&tx, "collections", id)?;
-        if let Some(uid) = uid {
-            sync::queue_tombstone(&tx, "folder", uid)?;
-        }
-    }
-
-    for id in &note_ids {
-        tx.execute("DELETE FROM notes WHERE id = ?1", params![id])?;
-    }
-    for id in &folder_ids {
-        tx.execute("DELETE FROM collections WHERE id = ?1", params![id])?;
-    }
-
-    tx.commit()?;
-    Ok(top_level_count)
+    mindstream_storage_core::trash::purge_before(conn, cutoff).map_err(Into::into)
 }
 
 // ---------- Retention commands ----------

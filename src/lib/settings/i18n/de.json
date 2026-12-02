@@ -362,6 +362,7 @@
     "sharing.dialog.userLabel": "Benutzer",
     "sharing.dialog.userPlaceholder": "Benutzername, Benutzername",
     "sharing.dialog.userHint": "Mehrere Benutzer mit Kommas trennen.",
+    "sharing.dialog.trashedNotes": "{count} Notiz(en) im Papierkorb werden mit geteilt. Mitglieder sehen sie in ihrem Papierkorb.",
     "sharing.dialog.permissionLabel": "Berechtigung",
     "sharing.dialog.cancel": "Abbrechen",
     "sharing.dialog.invite": "Einladen",

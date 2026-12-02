@@ -18,7 +18,7 @@ describe('tree snapshot IPC', () => {
       const result = await loadTree();
       expect(invoke).toHaveBeenCalledOnce();
       expect(invoke).toHaveBeenCalledWith('load_tree', {});
-      expect(result.tree.map((node) => node.id)).toEqual(['trash']);
+      expect(result.tree).toEqual([]);
     } finally {
       Reflect.deleteProperty(window, '__TAURI_INTERNALS__');
     }

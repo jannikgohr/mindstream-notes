@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { folderPath, folderPathLabel } from './folder-path';
-import { TRASH_ID } from '$lib/api';
 import type { Collection } from '$lib/api';
 
 const col = (id: string, parent: string | null, name = id): Collection => ({
@@ -45,13 +44,5 @@ describe('folderPathLabel', () => {
 
   it('returns an empty string for a root note', () => {
     expect(folderPathLabel(null, {})).toBe('');
-  });
-
-  it('hides the trash root from the label', () => {
-    const cols = byId([
-      col(TRASH_ID, null, 'Trash'),
-      col('deleted', TRASH_ID, 'Deleted folder')
-    ]);
-    expect(folderPathLabel('deleted', cols)).toBe('Deleted folder');
   });
 });

@@ -24,7 +24,6 @@
   import {
     loadNote,
     saveNote as apiSaveNote,
-    TRASH_ID,
     etebaseSession,
     authSession,
     getRoomSocketUrl,
@@ -436,11 +435,7 @@
     const n = tree.notesById[noteId];
     if (!n) return true;
     if (n.trashed === true) return true;
-    return ancestorIsTrash(
-      n.parent_collection_id,
-      tree.collectionsById,
-      TRASH_ID
-    );
+    return ancestorIsTrash(n.parent_collection_id, tree.collectionsById);
   });
 
   // The note sits in a folder shared *with* this user at read-only access.

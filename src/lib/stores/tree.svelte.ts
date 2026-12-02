@@ -18,7 +18,6 @@ import type {
   TreeItemRef,
   TreeNode
 } from '$lib/api';
-import { TRASH_ID } from '$lib/api';
 import { composeTree } from '$lib/api/tree';
 import { compareLabels } from '$lib/utils';
 import { runSync } from '$lib/sync/runner';
@@ -30,8 +29,8 @@ import {
   markVaultUnavailable,
   registerVaultAccessProbe
 } from '$lib/storage/vault-access.svelte';
-import { flushPendingEditorSaves } from '$lib/editor/suspend-flush';
 import { ancestorIsTrash } from '$lib/editor/trash';
+import { flushPendingEditorSaves } from '$lib/editor/suspend-flush';
 import { tUi } from '$lib/settings/i18n.svelte';
 import { tagsForNewNote } from './tag-filter.svelte';
 
@@ -202,21 +201,22 @@ export async function renameNote(id: string, title: string): Promise<void> {
   if (inFlight) await loadTree();
 }
 
-/** Move a note into the special trash collection. */
+/**
+ * Put a note in the trash where it is. An open editor turns read-only once
+ * its note is in the trash, and a read-only editor saves nothing, not even
+ * on close. So whatever the editors still hold is saved first.
+ */
 export async function trashNote(id: string): Promise<void> {
-  await moveNoteTo(id, TRASH_ID);
+  await flushPendingEditorSaves();
+  await api.trashNote(id);
+  await loadTree();
 }
 
-/**
- * An open editor turns read-only once its note lands in the trash, and a
- * read-only editor saves nothing, not even on close. So whatever the editors
- * still hold is saved before anything moves into the trash.
- */
+/** A move into a trashed folder puts the note in the trash too. */
 async function saveEditorsBeforeTrashing(
   targetCollectionId: string | null
 ): Promise<void> {
-  if (!ancestorIsTrash(targetCollectionId, tree.collectionsById, TRASH_ID))
-    return;
+  if (!ancestorIsTrash(targetCollectionId, tree.collectionsById)) return;
   await flushPendingEditorSaves();
 }
 
@@ -408,9 +408,9 @@ export async function moveCollectionTo(
   await loadTree();
 }
 
-/** Move a folder into the special trash collection. */
+/** Put a folder in the trash where it is, with what is in it. */
 export async function trashCollection(id: string): Promise<void> {
-  await moveCollectionTo(id, TRASH_ID);
+  await trashMany([{ kind: 'folder', id }]);
 }
 
 /**
@@ -436,7 +436,7 @@ export async function stopSharingCollection(id: string): Promise<void> {
 export async function trashMany(
   items: TreeItemRef[]
 ): Promise<api.BatchCounts> {
-  await saveEditorsBeforeTrashing(TRASH_ID);
+  await flushPendingEditorSaves();
   const result = await api.trashMany(items);
   await loadTree();
   return result;
@@ -444,7 +444,7 @@ export async function trashMany(
 
 // ---------- Trash actions (operate on items already inside trash) ----------
 
-/** Move a trashed note back to the folder it was deleted from. */
+/** Take a note out of the trash, see `restore_many_items` in Rust. */
 export async function restoreNote(id: string): Promise<void> {
   await restoreMany([{ kind: 'note', id }]);
 }
@@ -455,7 +455,7 @@ export async function purgeNote(id: string): Promise<void> {
   await loadTree();
 }
 
-/** Move a trashed folder back to the folder it was deleted from. */
+/** Take a folder out of the trash, see `restore_many_items` in Rust. */
 export async function restoreCollection(id: string): Promise<void> {
   await restoreMany([{ kind: 'folder', id }]);
 }

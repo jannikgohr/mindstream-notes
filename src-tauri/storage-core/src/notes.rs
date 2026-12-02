@@ -418,17 +418,6 @@ pub fn create_as(
     let title = input.title.unwrap_or_else(|| "Untitled".to_string());
     let body = input.body.unwrap_or_default();
     let note_kind = input.note_kind.unwrap_or_else(default_note_kind);
-    // If the new note is being created directly under the trash
-    // collection (rare in practice — UI normally moves an existing note
-    // there), stamp `trashed_at` up front so the retention sweep can
-    // age it out. Saves a separate stamping pass through the
-    // collections::stamp_trashed_at_on_parent_change helper.
-    let trashed_at: Option<i64> =
-        if input.parent_collection_id.as_deref() == Some(crate::collections::TRASH_ID) {
-            Some(now)
-        } else {
-            None
-        };
     // Inherit the parent folder's share scope so a note created inside a shared
     // folder is routed into that scope's collection (and pulled by recipients)
     // rather than the vault. Root / vault parent → NULL, i.e. vault-local.
@@ -438,9 +427,8 @@ pub fn create_as(
     };
     conn.execute(
         "INSERT INTO notes(id, parent_collection_id, title, body, position,
-                            created, modified, dirty, note_kind, trashed_at, share_scope_id,
-                            yrs_state)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, 1, ?7, ?8, ?9, ?10)",
+                            created, modified, dirty, note_kind, share_scope_id, yrs_state)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, 1, ?7, ?8, ?9)",
         params![
             id,
             input.parent_collection_id,
@@ -449,7 +437,6 @@ pub fn create_as(
             position,
             now,
             note_kind,
-            trashed_at,
             share_scope_id,
             yrs_state,
         ],
@@ -599,15 +586,6 @@ pub fn update(conn: &mut Connection, input: UpdateNote) -> AppResult<Note> {
             "UPDATE notes SET parent_collection_id = ?1, modified = ?2 WHERE id = ?3",
             params![parent, now, input.id],
         )?;
-        // Mirror of the collection path: stamp `trashed_at` when the note
-        // moves into the trash, clear it on the way out.
-        crate::collections::stamp_trashed_at_on_parent_change(
-            &tx,
-            crate::collections::TrashTable::Notes,
-            &input.id,
-            parent.as_deref(),
-            now,
-        )?;
         // Re-home the note (and its assets) if the move crossed a share-scope
         // boundary — same reasoning as the collection move path. A note is
         // never a share anchor, so no anchor guard is needed here.
@@ -670,34 +648,16 @@ pub fn update(conn: &mut Connection, input: UpdateNote) -> AppResult<Note> {
     load(conn, &input.id)
 }
 
-/// Move a note to the trash, as a batch move there does: out of a shared
-/// folder it goes to the vault, whose trash it is, and the move is written
-/// down.
+/// Put a note in the trash where it is.
 pub fn trash(conn: &Connection, id: &str) -> AppResult<()> {
     crate::sharing::ensure_note_writable(conn, id)?;
-    let now = crate::time::now_ms();
-    crate::tree_batch::move_note(conn, id, Some(crate::collections::TRASH_ID), now)
+    crate::tree_batch::trash_row(conn, "notes", id, crate::time::now_ms())
 }
 
-/// Take a note out of the trash, back into the folder it was in when it
-/// went there if it can still go there. See `tree_batch::restore_target`.
+/// Take a note out of the trash, see `tree_batch::restore_many_items`.
 pub fn restore(conn: &Connection, id: &str) -> AppResult<()> {
     crate::sharing::ensure_note_writable(conn, id)?;
-    let now = crate::time::now_ms();
-    let origin = crate::tree_batch::trashed_from(conn, "notes", id)?;
-    let target = crate::tree_batch::restore_target(conn, origin, None)?;
-    let was_in = crate::placements::folder_of(conn, "notes", id)?;
-    let n = conn.execute(
-        "UPDATE notes SET parent_collection_id = ?1, trashed_at = NULL, modified = ?2, dirty = 1 WHERE id = ?3",
-        params![target, now, id],
-    )?;
-    if n == 0 {
-        return Err(AppError::NotFound(format!("note {id}")));
-    }
-    if !crate::tree_batch::rehome_note_if_scope_changed(conn, id, target.as_deref())? {
-        crate::placements::moved_within(conn, "notes", id, was_in.as_deref())?;
-    }
-    Ok(())
+    crate::tree_batch::restore_row(conn, "notes", id, crate::time::now_ms())
 }
 
 pub fn purge(conn: &Connection, id: &str) -> AppResult<()> {

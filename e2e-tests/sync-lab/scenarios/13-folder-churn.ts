@@ -6,8 +6,8 @@
 //   Later a2, which saw none of it, moves X → G, edits X1, adds X5 with an
 //   image.
 // Expect X and everything in it in G. Y1 stays in H: its own move wins over
-// the carry. X2 stays deleted, and X3 stays in the trash: a delete and a
-// trash win over a folder moved without knowing of them.
+// the carry. X2 stays deleted, and X3 stays in the trash, in F, at its top: a
+// delete and a trash win over a folder moved without knowing of them.
 import {
   accept,
   append,
@@ -82,7 +82,7 @@ await scenario(
         {
           title: 'SL X3',
           id: ids.X3,
-          at: '/Trash [trashed]',
+          at: 'S:/SL F [trashed]',
           seen: owners,
           marks: ['SEED-X3']
         },

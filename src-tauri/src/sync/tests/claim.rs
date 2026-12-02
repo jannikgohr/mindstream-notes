@@ -671,7 +671,7 @@ fn move_of_a_note_wins_over_a_folder_carrying_it_unless_the_folder_knew() {
     .unwrap();
 
     // It was trashed where it was put, and arrives trashed.
-    let item = remote_note("moved", Some("trash"), Some("2026-05-03T12:00:00Z"));
+    let item = remote_note("moved", None, Some("2026-05-03T12:00:00Z"));
     let pulled = claim_note(&db, &item, "uid_v", "etag", None, true).unwrap();
     assert!(matches!(pulled, Pulled::Done(Some(_))));
     let trashed: (Option<String>, Option<i64>) = db
@@ -683,10 +683,7 @@ fn move_of_a_note_wins_over_a_folder_carrying_it_unless_the_folder_knew() {
             )?)
         })
         .unwrap();
-    assert_eq!(
-        trashed,
-        (Some("trash".into()), Some(at("2026-05-03T12:00:00Z")))
-    );
+    assert_eq!(trashed, (None, Some(at("2026-05-03T12:00:00Z"))));
 
     db.with_conn(|c| {
         c.execute(
@@ -917,7 +914,8 @@ fn folder_moved_after_one_inside_it_was_takes_that_ones_contents_along() {
 /// A note filed into a folder on one device while another moved the folder
 /// into a shared folder without knowing. Its record of being filed there
 /// beat the folder's carry, so it is still in the vault, inside a folder
-/// that is not. It goes where its folder is.
+/// that is not. It goes where its folder is. One in the trash stays in its
+/// space and goes to its top.
 #[test]
 fn note_in_a_folder_of_another_space_follows_the_folder() {
     let db = open_memory_for_tests();
@@ -931,11 +929,14 @@ fn note_in_a_folder_of_another_space_follows_the_folder() {
         )?;
         note(c, "filed", None, Some("uid_filed"), 0);
         note(c, "beside", None, Some("uid_beside"), 0);
+        note(c, "binned", None, Some("uid_binned"), 0);
         c.execute(
-            "UPDATE notes SET parent_collection_id = 'folder' WHERE id = 'filed'",
+            "UPDATE notes SET parent_collection_id = 'folder' WHERE id IN ('filed', 'binned')",
             [],
         )?;
+        c.execute("UPDATE notes SET trashed_at = 5 WHERE id = 'binned'", [])?;
         record(c, "filed", None, 50);
+        record(c, "binned", None, 50);
 
         follow_parent_space(c)?;
         type Row = (Option<String>, Option<String>, i64, i64);
@@ -959,6 +960,52 @@ fn note_in_a_folder_of_another_space_follows_the_folder() {
             |r| r.get(0),
         )?;
         assert_eq!(beside, None);
+        let binned: (Option<String>, Option<String>, Option<String>, i64) = c.query_row(
+            "SELECT share_scope_id, etebase_uid, parent_collection_id, dirty
+               FROM notes WHERE id = 'binned'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?;
+        assert_eq!(binned, (None, Some("uid_binned".into()), None, 1));
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A folder that follows its parent's space leaves what is in the trash
+/// behind, at the top of its own space: the trash beats the carry.
+#[test]
+fn a_following_folder_leaves_its_trashed_notes_behind() {
+    let db = open_memory_for_tests();
+    db.with_conn_mut(|c| {
+        shared_folder(c, "share_a", true);
+        c.execute(
+            "INSERT INTO collections(id, parent_collection_id, name, position, created,
+                                     modified, etebase_uid, dirty)
+             VALUES ('folder', 'share_a', 'folder', 0, 1, 1, 'uid_f', 0)",
+            [],
+        )?;
+        note(c, "kept", None, Some("uid_kept"), 0);
+        note(c, "binned", None, Some("uid_binned"), 0);
+        c.execute(
+            "UPDATE notes SET parent_collection_id = 'folder' WHERE id IN ('kept', 'binned')",
+            [],
+        )?;
+        c.execute("UPDATE notes SET trashed_at = 5 WHERE id = 'binned'", [])?;
+
+        follow_parent_space(c)?;
+        let row = |id: &str| -> rusqlite::Result<(Option<String>, Option<String>)> {
+            c.query_row(
+                "SELECT share_scope_id, parent_collection_id FROM notes WHERE id = ?1",
+                params![id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+        };
+        assert_eq!(
+            row("kept")?,
+            (Some("share_a".into()), Some("folder".into()))
+        );
+        assert_eq!(row("binned")?, (None, None));
         Ok(())
     })
     .unwrap();
@@ -1512,7 +1559,8 @@ fn trash_and_delete_for_good_are_written_down() {
         // No other device has this one, so there is nothing to tell them.
         mindstream_storage_core::notes::purge(c, "local")?;
         assert_eq!(record(c, "local")?, None);
-        // The trash is the vault's: out of a shared folder is a move there.
+        // A note trashed in a shared folder stays in it, and its record
+        // names that folder.
         shared_folder(c, "share_a", true);
         note(c, "shared", Some("share_a"), Some("uid_sh"), 0);
         c.execute(
@@ -1525,8 +1573,8 @@ fn trash_and_delete_for_good_are_written_down() {
             [],
             |r| r.get(0),
         )?;
-        assert_eq!(scope, None);
-        assert_eq!(record(c, "shared")?, Some((None, false)));
+        assert_eq!(scope.as_deref(), Some("share_a"));
+        assert_eq!(record(c, "shared")?, Some((Some("share_a".into()), false)));
         Ok(())
     })
     .unwrap();

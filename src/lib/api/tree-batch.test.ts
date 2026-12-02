@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { mockApi } from './mock-store';
-import { TRASH_ID } from './index';
 import { moveMany, purgeMany, restoreMany, trashMany } from './tree-batch';
 
 describe('tree batch API browser fallback', () => {
@@ -49,12 +48,9 @@ describe('tree batch API browser fallback', () => {
 
     let collections = await mockApi.listCollections();
     expect(
-      collections.find((collection) => collection.id === folder.id)
-        ?.parent_collection_id
-    ).toBe(TRASH_ID);
-    expect((await mockApi.loadNote(note.id)).parent_collection_id).toBe(
-      TRASH_ID
-    );
+      collections.find((collection) => collection.id === folder.id)?.trashed
+    ).toBe(true);
+    expect((await mockApi.loadNote(note.id)).trashed).toBe(true);
 
     await expect(
       restoreMany([
@@ -65,10 +61,9 @@ describe('tree batch API browser fallback', () => {
 
     collections = await mockApi.listCollections();
     expect(
-      collections.find((collection) => collection.id === folder.id)
-        ?.parent_collection_id
-    ).toBeNull();
-    expect((await mockApi.loadNote(note.id)).parent_collection_id).toBeNull();
+      collections.find((collection) => collection.id === folder.id)?.trashed
+    ).toBe(false);
+    expect((await mockApi.loadNote(note.id)).trashed).toBe(false);
   });
 
   it('purges mixed items permanently', async () => {

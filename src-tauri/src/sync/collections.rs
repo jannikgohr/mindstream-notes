@@ -160,8 +160,7 @@ pub(super) fn save_collection_uid(db: &Db, kind: &str, uid: &str) -> AppResult<(
 /// by clearing its old collection-scoped item uid/etag and marking it dirty.
 /// The winner already holds the surviving copies; rows converge by their
 /// stable app id on the next pull, and rows only this device had are
-/// re-created in the winner. Scoped (shared) rows keep their own routing and
-/// the local-only 'trash' folder is never pushed.
+/// re-created in the winner. Scoped (shared) rows keep their own routing.
 pub(super) fn switch_to_collection(db: &Db, kind: &str, winner_uid: &str) -> AppResult<()> {
     db.with_conn(|c| {
         c.execute(
@@ -180,7 +179,7 @@ pub(super) fn switch_to_collection(db: &Db, kind: &str, winner_uid: &str) -> App
             "UPDATE notes SET dirty = 1, etebase_uid = NULL, etebase_etag = NULL
               WHERE share_scope_id IS NULL;
              UPDATE collections SET dirty = 1, etebase_uid = NULL, etebase_etag = NULL
-              WHERE share_scope_id IS NULL AND id != 'trash';
+              WHERE share_scope_id IS NULL;
              UPDATE assets SET dirty = 1, etebase_uid = NULL, etebase_etag = NULL
               WHERE share_scope_id IS NULL;
              UPDATE signatures SET dirty = 1, etebase_uid = NULL, etebase_etag = NULL;

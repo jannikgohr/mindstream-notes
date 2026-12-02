@@ -86,6 +86,7 @@
     itemSharedRootId,
     nodesForDesktopSource,
     noteIsUnderTrash,
+    purgeableTrash,
     sharedFolderIsEditable,
     sharedMoveIsLegal,
     type DesktopNoteSource
@@ -236,9 +237,13 @@
   // Dropped PDFs import into the folder under the pointer, in Home only: the
   // other views fall through to the window-level import at the vault root.
   const fileDropAccept = $derived(canCreate ? PDF_ACCEPT : undefined);
-  // Emptying the trash removes everything in it, filtered out or not.
+  // Emptying the trash removes everything in it this account may purge,
+  // filtered out or not.
   const trashItemCount = $derived(
-    source === 'trash' ? allSourceNodes.length : 0
+    source === 'trash'
+      ? purgeableTrash(allSourceNodes, tree.notesById, tree.collectionsById)
+          .length
+      : 0
   );
 
   // ---------- Per-scope edit capabilities (Shared view) ----------

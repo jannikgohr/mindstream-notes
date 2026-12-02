@@ -15,7 +15,7 @@ const {
     error: null as string | null,
     collectionsById: {} as Record<
       string,
-      { name: string; parent_collection_id: string | null }
+      { name: string; parent_collection_id: string | null; trashed?: boolean }
     >,
     notesById: {} as Record<
       string,
@@ -40,7 +40,6 @@ vi.mock('$lib/stores/tree.svelte', () => ({
   allTagsInUse,
   tagsInUse
 }));
-vi.mock('$lib/api/index', () => ({ TRASH_ID: 'trash' }));
 vi.mock('./store.svelte', () => ({
   ALL_SETTINGS,
   getSettingValue,
@@ -61,7 +60,7 @@ beforeEach(() => {
   tree.collectionsById = {
     root: { name: 'Root', parent_collection_id: null },
     child: { name: 'Child', parent_collection_id: 'root' },
-    trash: { name: 'Trash', parent_collection_id: null },
+    trash: { name: 'Trash', parent_collection_id: null, trashed: true },
     gone: { name: 'Gone', parent_collection_id: 'trash' }
   };
   tree.notesById = {

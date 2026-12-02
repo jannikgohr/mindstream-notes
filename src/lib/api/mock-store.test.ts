@@ -131,12 +131,11 @@ describe('mock-store PDF-backed ink notes', () => {
  */
 
 describe('mock-store collections', () => {
-  it('seeds Work, Personal and Trash', async () => {
+  it('seeds Work and Personal', async () => {
     const cols = await mockApi.listCollections();
     const names = cols.map((c) => c.name);
     expect(names).toContain('Work');
     expect(names).toContain('Personal');
-    expect(names).toContain('Trash');
   });
 
   it('creates a collection with an incremented sibling position', async () => {
@@ -169,7 +168,7 @@ describe('mock-store collections', () => {
     ).rejects.toThrow(/not found/);
   });
 
-  it('deletes a collection, cascading to children and trashing notes', async () => {
+  it('deletes a collection, cascading to children and notes', async () => {
     const parent = await mockApi.createCollection({ name: 'Parent' });
     const child = await mockApi.createCollection({
       name: 'Child',
@@ -186,8 +185,7 @@ describe('mock-store collections', () => {
     expect(cols.find((c) => c.id === parent.id)).toBeUndefined();
     expect(cols.find((c) => c.id === child.id)).toBeUndefined();
 
-    const reloaded = await mockApi.loadNote(note.id);
-    expect(reloaded.trashed).toBe(true);
+    await expect(mockApi.loadNote(note.id)).rejects.toThrow(/not found/);
   });
 
   it('throws when deleting a missing collection', async () => {
@@ -268,36 +266,27 @@ describe('mock-store notes', () => {
     expect((await mockApi.loadNote(n.id)).trashed).toBe(false);
   });
 
-  it('marks notes under Trash descendants as trashed and counts them recursively', async () => {
+  it('hides notes in a trashed folder and counts them recursively', async () => {
     const before = await mockApi.trashCounts();
     const folder = await mockApi.createCollection({
-      name: `Trash folder ${Date.now()}`,
-      parent_collection_id: 'trash'
+      name: `Trash folder ${Date.now()}`
     });
     const child = await mockApi.createCollection({
       name: 'Nested trash folder',
       parent_collection_id: folder.id
     });
-    const direct = await mockApi.createNote({
-      title: 'direct trash child',
-      parent_collection_id: 'trash'
-    });
+    const direct = await mockApi.createNote({ title: 'trashed itself' });
     const nested = await mockApi.createNote({
       title: 'nested trash child',
       parent_collection_id: child.id
     });
-    const moved = await mockApi.createNote({ title: 'move me to trash' });
+    await mockApi.trashCollection(folder.id);
+    await mockApi.trashNote(direct.id);
 
-    expect(direct.trashed).toBe(true);
-    expect(nested.trashed).toBe(true);
-    expect(
-      (await mockApi.saveNote({ id: moved.id, parent_collection_id: child.id }))
-        .trashed
-    ).toBe(true);
-    expect(
-      (await mockApi.saveNote({ id: moved.id, parent_collection_id: null }))
-        .trashed
-    ).toBe(false);
+    const listed = (await mockApi.listNotes(false)).map((n) => n.id);
+    expect(listed).not.toContain(direct.id);
+    expect(listed).not.toContain(nested.id);
+    expect((await mockApi.loadNote(nested.id)).trashed).toBe(false);
 
     const after = await mockApi.trashCounts();
     expect(after).toEqual({
@@ -321,17 +310,16 @@ describe('mock-store notes', () => {
     expect(note.trashed).toBe(false);
   });
 
-  it('restores notes from Trash descendants back to root', async () => {
+  it('restores a note out of a trashed folder to the root', async () => {
     const folder = await mockApi.createCollection({
-      name: 'Restorable trash folder',
-      parent_collection_id: 'trash'
+      name: 'Restorable trash folder'
     });
     const note = await mockApi.createNote({
       title: 'restore from nested trash',
       parent_collection_id: folder.id
     });
-
-    expect(note.trashed).toBe(true);
+    await mockApi.trashCollection(folder.id);
+    await mockApi.trashNote(note.id);
     await mockApi.restoreNote(note.id);
 
     const restored = await mockApi.loadNote(note.id);
@@ -340,22 +328,18 @@ describe('mock-store notes', () => {
   });
 
   it('empties Trash by purging direct and nested notes and folders', async () => {
-    const folder = await mockApi.createCollection({
-      name: 'Empty me',
-      parent_collection_id: 'trash'
-    });
+    const folder = await mockApi.createCollection({ name: 'Empty me' });
     const child = await mockApi.createCollection({
       name: 'Empty me too',
       parent_collection_id: folder.id
     });
-    const direct = await mockApi.createNote({
-      title: 'purged direct',
-      parent_collection_id: 'trash'
-    });
+    const direct = await mockApi.createNote({ title: 'purged direct' });
     const nested = await mockApi.createNote({
       title: 'purged nested',
       parent_collection_id: child.id
     });
+    await mockApi.trashCollection(folder.id);
+    await mockApi.trashNote(direct.id);
 
     const counts = await mockApi.emptyTrash();
 

@@ -33,6 +33,10 @@ const MIGRATIONS: &[Migration] = &[Migration {
     // with; NULL is the vault. `released` counts up from 0 for a row whose
     // item the server deleted while this device still held edits, the one
     // state in which another space may take the row over (`sync::claim`).
+    //
+    // `trashed_at` on a note or folder puts it in the trash where it is.
+    // What is in a trashed folder is in the trash with it and keeps its own
+    // `trashed_at`, so restoring the folder brings back only what it hid.
     sql: r#"
         CREATE TABLE collections (
             id                   TEXT PRIMARY KEY,
@@ -42,9 +46,6 @@ const MIGRATIONS: &[Migration] = &[Migration {
             created              INTEGER NOT NULL CHECK (created > 0),
             modified             INTEGER NOT NULL CHECK (modified > 0),
             trashed_at           INTEGER CHECK (trashed_at > 0),
-            -- The folder it was in when it went to the trash, NULL for the
-            -- root. Set by trigger, stays on this device.
-            trashed_from         TEXT,
             etebase_uid          TEXT,
             etebase_etag         TEXT,
             dirty                INTEGER NOT NULL DEFAULT 1 CHECK (dirty IN (0, 1)),
@@ -69,11 +70,6 @@ const MIGRATIONS: &[Migration] = &[Migration {
         CREATE INDEX idx_collections_shared_by_me ON collections(shared_by_me)
             WHERE shared_by_me = 1;
 
-        -- The trash is a folder that is always there and never syncs. Its
-        -- position keeps it last in listings ordered by position.
-        INSERT INTO collections(id, name, position, created, modified, dirty)
-            VALUES ('trash', 'Trash', 9999999, 1704067200000, 1704067200000, 0);
-
         -- `note_kind` has no CHECK: plugins add kinds. It also names the
         -- shape of `yrs_state`: the editor's y-prosemirror fragment for
         -- Markdown, a Y.Text "body" for plugin documents, and its own editor's
@@ -92,7 +88,6 @@ const MIGRATIONS: &[Migration] = &[Migration {
             created              INTEGER NOT NULL CHECK (created > 0),
             modified             INTEGER NOT NULL CHECK (modified > 0),
             trashed_at           INTEGER CHECK (trashed_at > 0),
-            trashed_from         TEXT,
             favourite            INTEGER NOT NULL DEFAULT 0 CHECK (favourite IN (0, 1)),
             note_kind            TEXT NOT NULL DEFAULT 'markdown',
             yrs_state            BLOB,
@@ -129,26 +124,13 @@ const MIGRATIONS: &[Migration] = &[Migration {
 
         CREATE VIEW active_notes AS
         WITH RECURSIVE trashed_folders(id) AS (
-            SELECT id FROM collections WHERE id = 'trash' OR trashed_at IS NOT NULL
+            SELECT id FROM collections WHERE trashed_at IS NOT NULL
             UNION
             SELECT c.id FROM collections c JOIN trashed_folders t ON c.parent_collection_id = t.id
         )
         SELECT n.* FROM notes n
         WHERE n.trashed_at IS NULL
           AND NOT EXISTS (SELECT 1 FROM trashed_folders t WHERE t.id = n.parent_collection_id);
-
-        CREATE TRIGGER note_trashed_from AFTER UPDATE OF parent_collection_id ON notes
-            WHEN new.parent_collection_id = 'trash'
-             AND old.parent_collection_id IS NOT 'trash'
-        BEGIN
-            UPDATE notes SET trashed_from = old.parent_collection_id WHERE id = new.id;
-        END;
-        CREATE TRIGGER collection_trashed_from AFTER UPDATE OF parent_collection_id ON collections
-            WHEN new.parent_collection_id = 'trash'
-             AND old.parent_collection_id IS NOT 'trash'
-        BEGIN
-            UPDATE collections SET trashed_from = old.parent_collection_id WHERE id = new.id;
-        END;
 
         -- The number comes from a counter rather than the highest row, which
         -- a purge would lower and so hand out again.

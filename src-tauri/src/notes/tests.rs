@@ -520,15 +520,25 @@ fn deleting_a_collection_cascades_to_its_notes() {
 
 #[test]
 fn moving_a_collection_does_not_delete_its_notes() {
-    // The 'trash a folder' UX path moves the folder by updating its
-    // parent — children should ride along, not get cascade-deleted.
+    // Children ride along with a moved folder, not get cascade-deleted.
     let db = open_memory_for_tests();
+    let target = db
+        .with_conn(|c| {
+            crate::collections::create(
+                c,
+                crate::collections::CreateCollection {
+                    name: "Target".into(),
+                    parent_collection_id: None,
+                },
+            )
+        })
+        .unwrap();
     let coll = db
         .with_conn(|c| {
             crate::collections::create(
                 c,
                 crate::collections::CreateCollection {
-                    name: "Will be trashed".into(),
+                    name: "Will be moved".into(),
                     parent_collection_id: None,
                 },
             )
@@ -542,7 +552,7 @@ fn moving_a_collection_does_not_delete_its_notes() {
             crate::collections::UpdateCollection {
                 id: coll.id.clone(),
                 name: None,
-                parent_collection_id: Some(Some("trash".into())),
+                parent_collection_id: Some(Some(target.id.clone())),
                 position: None,
             },
         )
@@ -553,7 +563,7 @@ fn moving_a_collection_does_not_delete_its_notes() {
     assert_eq!(
         loaded.summary.parent_collection_id.as_deref(),
         Some(coll.id.as_str()),
-        "note should still belong to its (now trashed) folder"
+        "note should still belong to its (now moved) folder"
     );
 }
 
@@ -763,15 +773,14 @@ fn purge_failure_rolls_back_note_and_asset_tombstones() {
 }
 
 #[test]
-fn direct_trash_and_restore_move_the_note_in_the_tree() {
+fn direct_trash_and_restore_flag_the_note_where_it_is() {
     let db = open_memory_for_tests();
     let id = empty_note(&db, None).summary.id;
     db.with_conn(|c| {
         trash(c, &id)?;
-        assert_eq!(
-            load(c, &id)?.summary.parent_collection_id.as_deref(),
-            Some("trash")
-        );
+        let note = load(c, &id)?;
+        assert!(note.summary.parent_collection_id.is_none());
+        assert!(note.summary.trashed);
         restore(c, &id)?;
         let note = load(c, &id)?;
         assert!(note.summary.parent_collection_id.is_none());

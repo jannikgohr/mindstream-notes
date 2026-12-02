@@ -12,7 +12,7 @@
    */
   import { ChevronRight, Home, Share2, Star, Trash2 } from '@lucide/svelte';
   import { tree } from '$lib/stores/tree.svelte';
-  import { TRASH_ID, type Collection } from '$lib/api';
+  import type { Collection } from '$lib/api';
   import type { IconComponent } from '$lib/settings/icons';
   import { tUi } from '$lib/settings/i18n.svelte';
   import {
@@ -56,8 +56,15 @@
       chain.unshift(c);
       id = c.parent_collection_id;
     }
-    for (const c of chain) {
-      if (mobileState.view === 'trash' && c.id === TRASH_ID) continue;
+    // In the trash view the path starts at the trashed folder.
+    const start =
+      mobileState.view === 'trash'
+        ? Math.max(
+            0,
+            chain.findIndex((c) => c.trashed)
+          )
+        : 0;
+    for (const c of chain.slice(start)) {
       out.push({ id: c.id, label: c.name });
     }
     return out;

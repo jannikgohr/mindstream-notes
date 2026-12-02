@@ -24,11 +24,6 @@ pub async fn invite_collection(
         // not leave a collection behind on the server.
         let db = app.state::<Db>();
         let folder = db.with_conn(|conn| crate::collections::get(conn, &collection_id))?;
-        if collection_id == crate::collections::TRASH_ID {
-            return Err(
-                AppError::InvalidArg("the trash collection cannot be shared".into()).into(),
-            );
-        }
 
         let account = restore_required(&app)?;
         let server = session_server(&app)?;

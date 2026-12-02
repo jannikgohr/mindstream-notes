@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { TRASH_ID } from '$lib/api';
 import type { Collection, NoteSummary, TreeItemRef, TreeNode } from '$lib/api';
 import {
   childrenOf,
@@ -14,9 +13,12 @@ import {
   noteIsUnderShared,
   noteIsUnderTrash,
   nodesForDesktopSource,
+  purgeableTrash,
   sharedFolderIsEditable,
   sharedMoveIsLegal,
-  sharedRootIdFor
+  sharedRootIdFor,
+  trashedNotesIn,
+  trashItemWritable
 } from './note-source.svelte';
 
 type SharedMeta = {
@@ -25,6 +27,7 @@ type SharedMeta = {
   shared_role?: string | null;
   share_id?: string | null;
   shared_by_me?: boolean;
+  trashed?: boolean;
 };
 
 const collection = (
@@ -131,12 +134,13 @@ describe('collectionIsUnder', () => {
 
 describe('trash membership', () => {
   const cols = byId([
-    collection(TRASH_ID),
-    collection('deleted', TRASH_ID),
+    collection('binned', null, { trashed: true }),
+    collection('deleted', 'binned'),
     collection('alive')
   ]);
 
-  it('collectionIsUnderTrash follows the chain to the trash root', () => {
+  it('collectionIsUnderTrash follows the chain to a trashed folder', () => {
+    expect(collectionIsUnderTrash('binned', cols)).toBe(true);
     expect(collectionIsUnderTrash('deleted', cols)).toBe(true);
     expect(collectionIsUnderTrash('alive', cols)).toBe(false);
   });
@@ -147,7 +151,7 @@ describe('trash membership', () => {
     );
   });
 
-  it('noteIsUnderTrash is true when the note lives under trash', () => {
+  it('noteIsUnderTrash is true when the note is in a trashed folder', () => {
     expect(noteIsUnderTrash(note('n', 'deleted'), cols)).toBe(true);
   });
 
@@ -276,7 +280,7 @@ describe('collectionScopeIsReadOnly', () => {
 
 describe('nodesForDesktopSource', () => {
   it('favourites lists favourite notes that are not trashed', () => {
-    const cols = byId([collection(TRASH_ID), collection('deleted', TRASH_ID)]);
+    const cols = byId([collection('deleted', null, { trashed: true })]);
     const notesById = {
       a: note('a', null, { favourite: true }),
       b: note('b', null, { favourite: false }),
@@ -286,15 +290,27 @@ describe('nodesForDesktopSource', () => {
     expect(out.map((n) => n.id)).toEqual(['a']);
   });
 
-  it('home hides the trash folder and trashed notes', () => {
-    const cols = byId([collection(TRASH_ID)]);
-    const tree = [noteNode('keep'), noteNode('gone'), folderNode(TRASH_ID)];
+  it('home hides trashed folders and notes', () => {
+    const cols = byId([
+      collection('binned', null, { trashed: true }),
+      collection('live')
+    ]);
+    const tree = [
+      noteNode('keep'),
+      noteNode('gone'),
+      folderNode('binned', [noteNode('inside', 'binned')]),
+      folderNode('live', [noteNode('also gone', 'live')])
+    ];
     const notesById = {
       keep: note('keep', null),
-      gone: note('gone', null, { trashed: true })
+      gone: note('gone', null, { trashed: true }),
+      inside: note('inside', 'binned'),
+      'also gone': note('also gone', 'live', { trashed: true })
     };
     const out = nodesForDesktopSource('home', tree, notesById, cols);
-    expect(out.map((n) => n.id)).toEqual(['keep']);
+    expect(out.map((n) => n.id)).toEqual(['keep', 'live']);
+    const live = out[1];
+    expect(live.kind === 'folder' && live.children).toEqual([]);
   });
 
   it('shared returns only shared root folders', () => {
@@ -327,16 +343,39 @@ describe('nodesForDesktopSource', () => {
     expect(out.map((n) => n.id)).toEqual(['sharedChild']);
   });
 
-  it('shared excludes a shared root that lives under trash', () => {
+  it('shared excludes a shared root that is in the trash', () => {
     const cols = byId([
-      collection(TRASH_ID),
-      collection('sharedDeleted', TRASH_ID, { shared_role: 'read_write' })
+      collection('binned', null, { trashed: true }),
+      collection('sharedDeleted', 'binned', { shared_role: 'read_write' })
     ]);
     const tree = [
-      folderNode(TRASH_ID, [folderNode('sharedDeleted', [], TRASH_ID)])
+      folderNode('binned', [folderNode('sharedDeleted', [], 'binned')])
     ];
     const out = nodesForDesktopSource('shared', tree, {}, cols);
     expect(out.map((n) => n.id)).toEqual([]);
+  });
+
+  it('shared hides what is in the trash inside a shared root', () => {
+    const cols = byId([
+      collection('shared', null, { shared_role: 'read_write' }),
+      collection('sub', 'shared', { trashed: true })
+    ]);
+    const tree = [
+      folderNode('shared', [
+        folderNode('sub', [], 'shared'),
+        noteNode('gone', 'shared'),
+        noteNode('kept', 'shared')
+      ])
+    ];
+    const notesById = {
+      gone: note('gone', 'shared', { trashed: true }),
+      kept: note('kept', 'shared')
+    };
+    const out = nodesForDesktopSource('shared', tree, notesById, cols);
+    const root = out[0];
+    expect(root.kind === 'folder' && root.children.map((n) => n.id)).toEqual([
+      'kept'
+    ]);
   });
 
   it('home hides shared-with-me roots but keeps personal and shared-by-me folders', () => {
@@ -374,19 +413,86 @@ describe('nodesForDesktopSource', () => {
     expect(childIds).toEqual(['plainChild']);
   });
 
-  it('trash surfaces folders under trash plus soft-deleted notes', () => {
+  it('trash lists trashed rows where no trashed folder above holds them', () => {
     const cols = byId([
-      collection(TRASH_ID),
-      collection('deletedFolder', TRASH_ID)
+      collection('binned', null, { trashed: true }),
+      collection('live')
     ]);
-    const tree = [folderNode(TRASH_ID, [folderNode('deletedFolder')])];
+    const tree = [
+      folderNode('binned', [noteNode('held', 'binned')]),
+      folderNode('live', [noteNode('loose', 'live'), noteNode('kept', 'live')])
+    ];
     const notesById = {
-      orphan: note('orphan', null, { trashed: true })
+      held: note('held', 'binned', { trashed: true }),
+      loose: note('loose', 'live', { trashed: true }),
+      kept: note('kept', 'live')
     };
     const out = nodesForDesktopSource('trash', tree, notesById, cols);
-    const ids = out.map((n) => n.id);
-    expect(ids).toContain('deletedFolder');
-    expect(ids).toContain('orphan');
+    expect(out.map((n) => n.id)).toEqual(['binned', 'loose']);
+    expect(
+      out[0].kind === 'folder' && out[0].children.map((n) => n.id)
+    ).toEqual(['held']);
+  });
+});
+
+describe('trashedNotesIn', () => {
+  it('counts trashed notes and notes in trashed folders under the folder', () => {
+    const cols = byId([
+      collection('top'),
+      collection('binned', 'top', { trashed: true }),
+      collection('nested', 'top', { share_id: 'other' }),
+      collection('elsewhere', null, { trashed: true })
+    ]);
+    const notesById = {
+      a: note('a', 'top', { trashed: true }),
+      b: note('b', 'binned'),
+      c: note('c', 'top'),
+      d: note('d', 'nested', { trashed: true }),
+      e: note('e', 'elsewhere')
+    };
+    expect(trashedNotesIn('top', notesById, cols)).toBe(2);
+  });
+});
+
+describe('trashItemWritable', () => {
+  it('is false in a folder shared with this account read-only', () => {
+    const cols = byId([
+      collection('viewed', null, { shared_role: 'read_only' }),
+      collection('mine')
+    ]);
+    const notesById = {
+      seen: note('seen', 'viewed', { trashed: true }),
+      own: note('own', 'mine', { trashed: true })
+    };
+    const writable = (item: TreeItemRef) =>
+      trashItemWritable(item, notesById, cols);
+    expect(writable({ kind: 'note', id: 'seen' })).toBe(false);
+    expect(writable({ kind: 'folder', id: 'viewed' })).toBe(false);
+    expect(writable({ kind: 'note', id: 'own' })).toBe(true);
+  });
+});
+
+describe('purgeableTrash', () => {
+  it('leaves out what is in a folder shared with this account', () => {
+    const cols = byId([
+      collection('theirs', null, { shared_role: 'read_write' }),
+      collection('mine', null, { share_id: 's', shared_by_me: true })
+    ]);
+    const notesById = {
+      vault: note('vault', null, { trashed: true }),
+      owned: note('owned', 'mine', { trashed: true }),
+      member: note('member', 'theirs', { trashed: true })
+    };
+    const roots = [
+      noteNode('vault'),
+      noteNode('owned', 'mine'),
+      noteNode('member', 'theirs'),
+      folderNode('holder', [folderNode('theirs', [], 'holder')])
+    ];
+    expect(purgeableTrash(roots, notesById, cols).map((n) => n.id)).toEqual([
+      'vault',
+      'owned'
+    ]);
   });
 });
 

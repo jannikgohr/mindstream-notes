@@ -464,6 +464,42 @@ fn sharing_a_folder_marks_its_root_as_shared_by_its_admin() {
     .unwrap();
 }
 
+#[test]
+fn sharing_a_folder_takes_its_trashed_notes_along() {
+    let db = crate::db::open_memory_for_tests();
+    db.with_conn(|conn| {
+        insert_folder(conn, "root", None, None);
+        insert_folder(conn, "binned", Some("root"), None);
+        insert_note(conn, "trashed", "root", None);
+        insert_note(conn, "in_binned", "binned", None);
+        conn.execute_batch(
+            "UPDATE notes SET trashed_at = 7 WHERE id = 'trashed';
+             UPDATE collections SET trashed_at = 7 WHERE id = 'binned';",
+        )?;
+        move_into_space(conn, "root", "col_shared", true, Some("alice"))?;
+
+        for (table, id) in [
+            ("notes", "trashed"),
+            ("notes", "in_binned"),
+            ("collections", "binned"),
+        ] {
+            let (scope, trashed_at): (Option<String>, Option<i64>) = conn.query_row(
+                &format!("SELECT share_scope_id, trashed_at FROM {table} WHERE id = ?1"),
+                params![id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            assert_eq!(scope.as_deref(), Some("col_shared"), "{id} goes along");
+            assert_eq!(
+                trashed_at.is_some(),
+                id != "in_binned",
+                "{id} keeps its trash mark"
+            );
+        }
+        Ok::<(), AppError>(())
+    })
+    .unwrap();
+}
+
 /// Inviting a second person to a folder must not move the folder again:
 /// moving deletes and recreates every item for everyone already in it.
 #[test]
@@ -843,8 +879,7 @@ fn insert_shared_root(conn: &rusqlite::Connection, id: &str, scope: &str, by_me:
 
 fn folders_left(db: &Db) -> Vec<String> {
     db.with_conn(|conn| {
-        let mut stmt =
-            conn.prepare("SELECT id FROM collections WHERE id <> 'trash' ORDER BY id")?;
+        let mut stmt = conn.prepare("SELECT id FROM collections ORDER BY id")?;
         let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     })

@@ -44,7 +44,6 @@
     getRoomSocketUrl,
     loadNote,
     saveNote as apiSaveNote,
-    TRASH_ID,
     onSessionChange
   } from '$lib/api';
   import { markNoteSaved, tree } from '$lib/stores/tree.svelte';
@@ -173,11 +172,7 @@
     const n = tree.notesById[noteId];
     if (!n) return true;
     if (n.trashed === true) return true;
-    return ancestorIsTrash(
-      n.parent_collection_id,
-      tree.collectionsById,
-      TRASH_ID
-    );
+    return ancestorIsTrash(n.parent_collection_id, tree.collectionsById);
   });
 
   /** Stylus / pen-mode preference, sourced from settings and re-evaluated

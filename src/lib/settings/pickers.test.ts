@@ -6,7 +6,6 @@ const { state, allTagsInUse } = vi.hoisted(() => ({
 }));
 
 vi.mock('$lib/stores/tree.svelte', () => ({ tree: state, allTagsInUse }));
-vi.mock('$lib/api/index', () => ({ TRASH_ID: 'trash' }));
 vi.mock('$lib/settings/store.svelte', () => ({
   ALL_SETTINGS: [],
   getSettingValue: vi.fn(),
@@ -18,8 +17,13 @@ vi.mock('$lib/plugins/registry.svelte', () => ({
 
 import { folderOptions, tagOptions } from './pickers.svelte';
 
-function folder(id: string, name: string, parent: string | null = null) {
-  return { id, name, parent_collection_id: parent };
+function folder(
+  id: string,
+  name: string,
+  parent: string | null = null,
+  trashed = false
+) {
+  return { id, name, parent_collection_id: parent, trashed };
 }
 
 beforeEach(() => {
@@ -28,11 +32,11 @@ beforeEach(() => {
 });
 
 describe('folderOptions', () => {
-  it('excludes the trash folder and everything under it', () => {
+  it('excludes a trashed folder and everything under it', () => {
     state.collectionsById = {
-      trash: folder('trash', 'Trash'),
+      binned: folder('binned', 'Binned', null, true),
       work: folder('work', 'Work'),
-      trashed: folder('trashed', 'Old', 'trash')
+      trashed: folder('trashed', 'Old', 'binned')
     };
     expect(folderOptions().map((o) => o.value)).toEqual(['work']);
   });

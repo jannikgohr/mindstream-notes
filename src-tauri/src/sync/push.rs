@@ -129,6 +129,7 @@ pub(super) fn push_folders(
             position: row.position,
             created: row.created,
             modified: row.modified,
+            trashed_at: row.trashed_at,
         };
         let bytes = rmp_serde::to_vec_named(&payload)
             .map_err(|e| AppError::InvalidArg(format!("encode folder: {e}")))?;

@@ -524,6 +524,7 @@
     "sharing.dialog.userLabel": "Users",
     "sharing.dialog.userPlaceholder": "username, username",
     "sharing.dialog.userHint": "Separate multiple users with commas.",
+    "sharing.dialog.trashedNotes": "{count} note(s) in the trash go along. Members see them in their trash.",
     "sharing.dialog.permissionLabel": "Permission",
     "sharing.dialog.cancel": "Cancel",
     "sharing.dialog.invite": "Invite",

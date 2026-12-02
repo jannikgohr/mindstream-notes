@@ -143,29 +143,37 @@ pub fn moved(conn: &Connection, id: &str, scope: Option<&str>) -> AppResult<()> 
 /// folder `from` to the folder it is in now, inside one space. Such a move
 /// changes no space, but it is the user putting the row somewhere on
 /// purpose, and has to win over a folder that carries the row off without
-/// knowing. So is a move into the trash.
+/// knowing.
 ///
 /// `table` is a crate-internal literal.
 pub fn moved_within(conn: &Connection, table: &str, id: &str, from: Option<&str>) -> AppResult<()> {
-    let now: Option<(Option<String>, Option<String>)> = conn
+    if folder_of(conn, table, id)?.as_deref() != from {
+        put(conn, table, id)?;
+    }
+    Ok(())
+}
+
+/// Write down that the user put the row `id` of `table` where it is, in
+/// its own space, as [`moved_within`] does. Trashing and restoring a row
+/// count as that too.
+pub fn put(conn: &Connection, table: &str, id: &str) -> AppResult<()> {
+    let scope: Option<Option<String>> = conn
         .query_row(
-            &format!("SELECT parent_collection_id, share_scope_id FROM {table} WHERE id = ?1"),
+            &format!("SELECT share_scope_id FROM {table} WHERE id = ?1"),
             params![id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| r.get(0),
         )
         .optional()?;
-    match now {
-        Some((parent, scope)) if parent.as_deref() != from => {
-            // Filed on purpose while it waited for an item of another
-            // space: it stays here, and goes up from here.
-            conn.execute(
-                &format!("UPDATE {table} SET released = 0 WHERE id = ?1 AND released >= 3"),
-                params![id],
-            )?;
-            moved(conn, id, scope.as_deref())
-        }
-        _ => Ok(()),
-    }
+    let Some(scope) = scope else {
+        return Ok(());
+    };
+    // Filed on purpose while it waited for an item of another space: it
+    // stays here, and goes up from here.
+    conn.execute(
+        &format!("UPDATE {table} SET released = 0 WHERE id = ?1 AND released >= 3"),
+        params![id],
+    )?;
+    moved(conn, id, scope.as_deref())
 }
 
 /// Write down that this device is about to delete the row `id` of `table`
@@ -211,15 +219,29 @@ pub fn folder_of(conn: &Connection, table: &str, id: &str) -> AppResult<Option<S
 }
 
 /// The rows under the folder `root` went into `scope` with it, and that
-/// is written down for each, as a carry.
-pub fn moved_along(conn: &Connection, root: &str, scope: Option<&str>) -> AppResult<()> {
+/// is written down for each, as a carry. `leave_trashed` as for
+/// `sharing::carry_folder_subtree`.
+pub fn moved_along(
+    conn: &Connection,
+    root: &str,
+    scope: Option<&str>,
+    leave_trashed: bool,
+) -> AppResult<()> {
+    let kept = |t: &str| {
+        if leave_trashed {
+            format!("AND {t}.trashed_at IS NULL")
+        } else {
+            String::new()
+        }
+    };
     conn.execute(
-        "WITH RECURSIVE subtree(id, depth) AS (
+        &format!(
+            "WITH RECURSIVE subtree(id, depth) AS (
             SELECT ?1, 0
             UNION ALL
             SELECT c.id, s.depth + 1
               FROM collections c JOIN subtree s ON c.parent_collection_id = s.id
-             WHERE c.share_id IS NULL
+             WHERE c.share_id IS NULL {}
         )
         INSERT INTO placements
             (id, share_scope_id, moved_at, carried_at, depth, gen, nonce, dirty)
@@ -227,6 +249,7 @@ pub fn moved_along(conn: &Connection, root: &str, scope: Option<&str>) -> AppRes
             SELECT id, depth FROM subtree WHERE id != ?1
             UNION ALL
             SELECT n.id, s.depth + 1 FROM notes n JOIN subtree s ON s.id = n.parent_collection_id
+             WHERE true {}
         ) WHERE true
         ON CONFLICT(id) DO UPDATE SET
             share_scope_id = excluded.share_scope_id,
@@ -238,6 +261,9 @@ pub fn moved_along(conn: &Connection, root: &str, scope: Option<&str>) -> AppRes
             nonce = excluded.nonce,
             taken_from = '[]',
             dirty = 1",
+            kept("c"),
+            kept("n")
+        ),
         params![
             root,
             scope,

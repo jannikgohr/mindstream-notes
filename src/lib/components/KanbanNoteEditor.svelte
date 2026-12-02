@@ -68,7 +68,6 @@
   import {
     loadNote,
     saveNote as apiSaveNote,
-    TRASH_ID,
     getRoomSocketUrl,
     onSessionChange,
     authSession
@@ -264,11 +263,7 @@
     const n = tree.notesById[noteId];
     if (!n) return true;
     if (n.trashed === true) return true;
-    return ancestorIsTrash(
-      n.parent_collection_id,
-      tree.collectionsById,
-      TRASH_ID
-    );
+    return ancestorIsTrash(n.parent_collection_id, tree.collectionsById);
   });
 
   const saveDebounceMs = $derived.by(() => {

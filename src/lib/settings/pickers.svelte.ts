@@ -9,7 +9,6 @@
 
 import { tree } from '$lib/stores/tree.svelte';
 import { allTagsInUse, tagsInUse } from '$lib/stores/tree.svelte';
-import { TRASH_ID } from '$lib/api/index';
 import { ALL_SETTINGS, getSettingValue, setSettingValue } from './store.svelte';
 import { pluginSettingsSections } from '$lib/plugins/registry.svelte';
 import { ancestorIsTrash } from '$lib/editor/trash';
@@ -35,9 +34,9 @@ function pathItem(value: string, parent: string, name: string): PickerItem {
   };
 }
 
-/** True when `id` is the trash folder or lives anywhere under it. */
+/** True when the folder `id` is in the trash, itself or through a folder above. */
 function isUnderTrash(id: string): boolean {
-  return ancestorIsTrash(id, tree.collectionsById, TRASH_ID);
+  return ancestorIsTrash(id, tree.collectionsById);
 }
 
 /**

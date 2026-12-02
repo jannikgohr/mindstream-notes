@@ -305,7 +305,7 @@ pub(super) fn carry_waited_out_rows(conn: &mut Connection) -> AppResult<()> {
     let parent_elsewhere = |t: &str| {
         format!(
             "{t}.released >= {WAITED_OUT} AND {t}.etebase_uid IS NULL
-             AND {t}.parent_collection_id IS NOT NULL AND {t}.parent_collection_id != 'trash'
+             AND {t}.parent_collection_id IS NOT NULL AND {t}.trashed_at IS NULL
              AND EXISTS(SELECT 1 FROM collections p
                          WHERE p.id = {t}.parent_collection_id AND p.released = 0
                            AND p.share_scope_id IS NOT {t}.share_scope_id
@@ -553,13 +553,15 @@ pub(super) fn drop_rows_deleted_elsewhere(conn: &mut Connection) -> AppResult<()
 /// as a carry by that folder, which the record of filing it does not beat.
 ///
 /// Not the top of a share, whose space is its own. Not a row that was let
-/// go or waits, nor into a folder this account can only read.
+/// go or waits, nor into a folder this account can only read. Not a row in
+/// the trash: its record of being trashed beats the carry. It goes to the
+/// top of its own space instead.
 pub(super) fn follow_parent_space(conn: &mut Connection) -> AppResult<()> {
     let elsewhere = |t: &str| {
         format!(
             "SELECT {t}.id, p.share_scope_id FROM {t}
                JOIN collections p ON p.id = {t}.parent_collection_id
-              WHERE {t}.released = 0 AND p.released = 0 AND p.id != 'trash'
+              WHERE {t}.released = 0 AND p.released = 0 AND {t}.trashed_at IS NULL
                 AND {t}.share_scope_id IS NOT p.share_scope_id
                 AND NOT EXISTS(SELECT 1 FROM collections o
                                 WHERE o.share_scope_id = p.share_scope_id
@@ -571,7 +573,7 @@ pub(super) fn follow_parent_space(conn: &mut Connection) -> AppResult<()> {
     loop {
         let folders: Vec<(String, Option<String>)> = {
             let mut stmt = tx.prepare(&format!(
-                "{} AND collections.share_id IS NULL AND collections.id != 'trash'",
+                "{} AND collections.share_id IS NULL",
                 elsewhere("collections")
             ))?;
             let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
@@ -580,8 +582,8 @@ pub(super) fn follow_parent_space(conn: &mut Connection) -> AppResult<()> {
         let Some((id, scope)) = folders.into_iter().next() else {
             break;
         };
-        mindstream_storage_core::sharing::carry_folder_subtree(&tx, &id, scope.as_deref())?;
-        mindstream_storage_core::placements::moved_along(&tx, &id, scope.as_deref())?;
+        mindstream_storage_core::sharing::carry_folder_subtree(&tx, &id, scope.as_deref(), true)?;
+        mindstream_storage_core::placements::moved_along(&tx, &id, scope.as_deref(), true)?;
         carried_here(&tx, &id, scope.as_deref(), 1)?;
         log::info!("[sync] folder {id} follows the folder it is in to its space");
     }
@@ -612,6 +614,27 @@ pub(super) fn follow_parent_space(conn: &mut Connection) -> AppResult<()> {
         )?;
         carried_here(&tx, &id, scope.as_deref(), 1)?;
         log::info!("[sync] note {id} follows the folder it is in to its space");
+    }
+    // A trashed row left behind goes to the top of its own space, where a
+    // restore would put it, so that every device has it in the same place.
+    for t in ["notes", "collections"] {
+        let anchor = if t == "collections" {
+            "AND share_id IS NULL"
+        } else {
+            ""
+        };
+        tx.execute(
+            &format!(
+                "UPDATE {t} SET dirty = 1, parent_collection_id =
+                        (SELECT r.id FROM collections r
+                          WHERE r.share_scope_id = {t}.share_scope_id AND r.share_id IS NOT NULL)
+                  WHERE trashed_at IS NOT NULL AND released = 0 {anchor}
+                    AND EXISTS(SELECT 1 FROM collections p
+                                WHERE p.id = {t}.parent_collection_id
+                                  AND p.share_scope_id IS NOT {t}.share_scope_id)"
+            ),
+            [],
+        )?;
     }
     tx.commit()?;
     Ok(())
@@ -843,7 +866,7 @@ fn recover_as_new_note(tx: &Connection, id: &str) -> AppResult<()> {
         "UPDATE notes SET parent_collection_id =
                 (SELECT r.id FROM collections r
                   WHERE r.share_scope_id = notes.share_scope_id AND r.share_id IS NOT NULL)
-          WHERE id = ?1 AND parent_collection_id != 'trash'
+          WHERE id = ?1 AND trashed_at IS NULL
             AND EXISTS(SELECT 1 FROM collections p
                         WHERE p.id = notes.parent_collection_id
                           AND p.share_scope_id IS NOT notes.share_scope_id)",

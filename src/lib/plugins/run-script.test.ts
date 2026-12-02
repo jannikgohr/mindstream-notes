@@ -67,7 +67,12 @@ beforeEach(() => {
   tree.collectionsById = {
     root: { id: 'root', name: 'Templates', parent_collection_id: null },
     child: { id: 'child', name: 'Daily', parent_collection_id: 'root' },
-    gone: { id: 'gone', name: 'Old', parent_collection_id: 'trash' }
+    gone: {
+      id: 'gone',
+      name: 'Old',
+      parent_collection_id: null,
+      trashed: true
+    }
   };
   tree.notesById = {
     z: note('z', 'Zulu', { parent_collection_id: 'child' }),

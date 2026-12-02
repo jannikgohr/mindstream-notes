@@ -6,6 +6,7 @@ import {
   folderPath,
   folders,
   imagesOf,
+  inTrash,
   notes,
   placements,
   syncedPlacements,
@@ -23,7 +24,8 @@ export interface ExpectedNote {
   id?: string;
   /** The row does not have this id: an edit that came back as a new note. */
   notId?: string;
-  /** `path`, then ` [trashed]` for a note in the trash. */
+  /** `path`, then ` [trashed]` for a note in the trash, itself or through a
+   *  folder. */
   at: string;
   /** Devices that hold it. Default: every device. */
   seen?: string[];
@@ -36,7 +38,8 @@ export interface ExpectedNote {
 
 export interface ExpectedFolder {
   name: string;
-  /** The folder's own path, including its name. */
+  /** The folder's own path, including its name, then ` [trashed]` for one
+   *  in the trash. */
   at: string;
   seen?: string[];
 }
@@ -123,11 +126,11 @@ async function checkNotes(d: Device, expected: ExpectedNote[]) {
       if (!(await decodes(d, id)))
         problems.push(`${d.name}: ${name} image ${id} does not load`);
     }
-    if (!r.etebase_uid && !r.trashed_at)
+    if (!r.etebase_uid && !inTrash(d, r))
       problems.push(`${d.name}: ${name} never went up`);
   }
   for (const r of left) {
-    if (r.trashed_at || reported.has(r.id)) continue;
+    if (inTrash(d, r) || reported.has(r.id)) continue;
     problems.push(
       `${d.name}: unexpected ${r.title} (${r.id.slice(0, 13)}) @${where(d, r)}`
     );
@@ -150,8 +153,10 @@ function checkFolders(d: Device, expected: ExpectedFolder[]) {
       left.splice(i, 1);
     }
   }
-  for (const f of left)
+  for (const f of left) {
+    if (f.at.endsWith(' [trashed]')) continue;
     problems.push(`${d.name}: unexpected folder ${f.name} @${f.at}`);
+  }
   return problems;
 }
 
@@ -170,9 +175,7 @@ function checkQuiet(d: Device) {
   if (tombstones) problems.push(`${d.name}: ${tombstones} tombstones`);
   const dirty = {
     notes: count('SELECT count(*) AS n FROM notes WHERE dirty != 0'),
-    folders: count(
-      "SELECT count(*) AS n FROM collections WHERE dirty != 0 AND id != 'trash'"
-    ),
+    folders: count('SELECT count(*) AS n FROM collections WHERE dirty != 0'),
     assets: count('SELECT count(*) AS n FROM assets WHERE dirty != 0'),
     placements: count(
       'SELECT count(*) AS n FROM placements WHERE dirty != 0 OR etebase_uid IS NULL'
