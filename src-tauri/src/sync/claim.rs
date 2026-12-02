@@ -77,6 +77,17 @@ pub(super) fn scope_of_space(conn: &Connection, space: &str) -> AppResult<Option
     Ok((vault_uid(conn)?.as_deref() != Some(space)).then(|| space.to_string()))
 }
 
+/// The local space a link names, for a delete queued against its item. A
+/// shared folder this device has not pulled yet is added, unseen, so that
+/// the delete has a space to wait in; a sync pulls it, or finds it gone.
+fn queue_space(conn: &Connection, space: &str) -> AppResult<String> {
+    let scope = scope_of_space(conn, space)?;
+    if let Some(scope) = &scope {
+        spaces::add_shared(conn, scope)?;
+    }
+    Ok(spaces::id(scope.as_deref()).to_string())
+}
+
 /// What this device can do with a space a link names.
 #[derive(Debug, PartialEq, Eq)]
 enum Reach {
@@ -571,14 +582,14 @@ fn resolve_pending(
                 // The copy goes too, once its item says it is that row: the
                 // delete that names it is one end only. Sent without that,
                 // see `push`. The item may have made the row again here.
-                let there = scope_of_space(conn, &to.space)?;
+                let there = queue_space(conn, &to.space)?;
                 let copy: Option<(String, Option<String>)> = conn
                     .query_row(
                         &format!(
                             "SELECT id, etebase_etag FROM {table}
                               WHERE etebase_uid = ?1 AND space_id = ?2"
                         ),
-                        params![to.uid, spaces::id(there.as_deref())],
+                        params![to.uid, there],
                         |r| Ok((r.get(0)?, r.get(1)?)),
                     )
                     .optional()?;
@@ -612,7 +623,7 @@ fn resolve_pending(
                                     kind,
                                     to.uid,
                                     mindstream_storage_core::time::now_ms(),
-                                    spaces::id(there.as_deref()),
+                                    there,
                                     etag,
                                     copy,
                                     deleted_at
@@ -635,7 +646,7 @@ fn resolve_pending(
                         kind,
                         to.uid,
                         mindstream_storage_core::time::now_ms(),
-                        spaces::id(there.as_deref()),
+                        there,
                         seen,
                         row_id,
                         deleted_at
@@ -663,7 +674,7 @@ fn go_on_from(conn: &Connection, table: &str, id: &str, to: &Link) -> AppResult<
             kind_of(table),
             to.uid,
             mindstream_storage_core::time::now_ms(),
-            spaces::id(scope_of_space(conn, &to.space)?.as_deref()),
+            queue_space(conn, &to.space)?,
             id
         ],
     )?;

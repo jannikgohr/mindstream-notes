@@ -308,6 +308,22 @@ fn of_two_moves_made_apart_the_later_stands() {
     assert_eq!(state(&db, "won"), home(Some("F"), None));
 }
 
+/// The other device moved the row into a folder just shared with this
+/// account, which this sync pulls after the vault. This device's later move
+/// still goes on from the item there.
+#[test]
+fn a_later_move_goes_on_from_an_item_of_a_folder_not_pulled_yet() {
+    let db = device();
+    note(&db, "n", None, Some("uid_n"), false, key(10));
+    move_here(&db, "n", Some("F"), key(40));
+    deleted(&db, "uid_n", None, &moved_to("K", "k_n", key(30)));
+    assert_eq!(
+        queued(&db),
+        vec![(Some("K".into()), "k_n".into(), Some("n".into()), None)]
+    );
+    assert_eq!(state(&db, "n"), home(Some("F"), None));
+}
+
 #[test]
 fn a_move_made_knowing_of_another_is_later_whatever_the_clock_says() {
     let db = device();
