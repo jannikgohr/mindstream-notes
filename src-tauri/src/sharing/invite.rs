@@ -9,6 +9,10 @@ pub async fn invite_collection(
     app: AppHandle,
     input: InviteCollectionInput,
 ) -> CommandResult<CollectionShareState> {
+    // A sync must not write the folder's space while it moves into its share.
+    let held = app.clone();
+    let scheduler = held.state::<crate::sync::scheduler::SyncScheduler>();
+    let _guard = scheduler.acquire_in_flight().await;
     let job = app.state::<crate::vault_jobs::Jobs>().enter()?;
     let blocking_job = job.clone();
     tauri::async_runtime::spawn_blocking(move || -> CommandResult<CollectionShareState> {
