@@ -44,6 +44,16 @@ pub struct UpdateCollection {
     pub position: Option<i64>,
 }
 
+/// What a folder shows of its share comes from its space, and only the top
+/// folder of a shared folder shows it.
+pub const COLUMNS: &str = "c.id, c.parent_collection_id, c.name, c.position, c.created,
+    c.modified, c.trashed_at,
+    CASE WHEN c.anchor = 1 THEN c.space_id END AS share_id,
+    CASE WHEN c.anchor = 1 THEN s.role END AS shared_role,
+    CASE WHEN c.anchor = 1 THEN s.owner END AS shared_owner,
+    CASE WHEN c.anchor = 1 THEN s.shared_by_me ELSE 0 END AS shared_by_me";
+pub const SPACE_JOIN: &str = "JOIN spaces s ON s.id = c.space_id";
+
 pub fn row_to_collection(row: &rusqlite::Row<'_>) -> rusqlite::Result<Collection> {
     Ok(Collection {
         id: row.get("id")?,
@@ -61,12 +71,11 @@ pub fn row_to_collection(row: &rusqlite::Row<'_>) -> rusqlite::Result<Collection
 }
 
 pub fn list(conn: &Connection) -> AppResult<Vec<Collection>> {
-    let mut stmt = conn.prepare(
-        "SELECT id, parent_collection_id, name, position, created, modified,
-                share_id, shared_role, shared_owner, shared_by_me, trashed_at
-         FROM collections
-         ORDER BY parent_collection_id IS NOT NULL, parent_collection_id, position, name",
-    )?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {COLUMNS} FROM collections c {SPACE_JOIN}
+              ORDER BY c.parent_collection_id IS NOT NULL, c.parent_collection_id, c.position,
+                       c.name"
+    ))?;
     let rows = stmt.query_map([], row_to_collection)?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
@@ -78,14 +87,14 @@ pub fn create(conn: &Connection, input: CreateCollection) -> AppResult<Collectio
     let position = next_position(conn, input.parent_collection_id.as_deref())?;
     // Inherit the parent's share scope so a folder created inside a shared
     // subtree is routed into that scope's collection (and pulled by recipients)
-    // rather than the vault. Root / vault parent → NULL, i.e. vault-local.
-    let share_scope_id = match input.parent_collection_id.as_deref() {
+    // rather than the vault. Root / vault parent → the vault.
+    let scope = match input.parent_collection_id.as_deref() {
         Some(parent) => crate::sharing::collection_scope(conn, parent)?,
         None => None,
     };
     // dirty defaults to 1 in the schema; row will be picked up by the next sync push.
     conn.execute(
-        "INSERT INTO collections(id, parent_collection_id, name, position, created, modified, share_scope_id)
+        "INSERT INTO collections(id, parent_collection_id, name, position, created, modified, space_id)
          VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)",
         params![
             id,
@@ -93,7 +102,7 @@ pub fn create(conn: &Connection, input: CreateCollection) -> AppResult<Collectio
             input.name,
             position,
             now,
-            share_scope_id,
+            crate::spaces::id(scope.as_deref()),
         ],
     )?;
     get(conn, &id)
@@ -101,9 +110,7 @@ pub fn create(conn: &Connection, input: CreateCollection) -> AppResult<Collectio
 
 pub fn get(conn: &Connection, id: &str) -> AppResult<Collection> {
     conn.query_row(
-        "SELECT id, parent_collection_id, name, position, created, modified,
-                share_id, shared_role, shared_owner, shared_by_me, trashed_at
-         FROM collections WHERE id = ?1",
+        &format!("SELECT {COLUMNS} FROM collections c {SPACE_JOIN} WHERE c.id = ?1"),
         params![id],
         row_to_collection,
     )

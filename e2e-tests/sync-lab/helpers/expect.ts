@@ -162,12 +162,12 @@ function checkFolders(d: Device, expected: ExpectedFolder[]) {
 function checkQuiet(d: Device) {
   const problems: string[] = [];
   const count = (sql: string) => d.query<{ n: number }>(sql)[0].n;
-  const pending = d.query<{ kind: string }>(
-    "SELECT kind FROM sync_state WHERE kind GLOB 'held:*' OR kind GLOB 'replay:*'"
+  const pending = d.query<{ id: string }>(
+    'SELECT id FROM spaces WHERE holds > 0'
   );
   if (pending.length)
     problems.push(
-      `${d.name}: sync_state ${pending.map((s) => s.kind).join(', ')}`
+      `${d.name}: spaces still holding items back: ${pending.map((s) => s.id).join(', ')}`
     );
   const tombstones = count('SELECT count(*) AS n FROM tombstones');
   if (tombstones) problems.push(`${d.name}: ${tombstones} tombstones`);

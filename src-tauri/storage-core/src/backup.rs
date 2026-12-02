@@ -41,9 +41,9 @@ pub struct Manifest {
     pub app_version: String,
     pub schema_version: u32,
     pub created_at: String,
-    /// True if the source DB's `sync_state` table had rows at export
-    /// time. False ⇒ `account` is `None` and import treats this as a
-    /// local-only backup regardless of who's signed in.
+    /// True if the source DB knew its vault's collection at export time.
+    /// False ⇒ `account` is `None` and import treats this as a local-only
+    /// backup regardless of who's signed in.
     pub account_present_at_export: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<AccountIdentity>,
@@ -56,11 +56,9 @@ pub struct Manifest {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AccountIdentity {
-    /// Etebase collection UID for the user's notes collection on the
-    /// remote — the actual identity check on import compares this
-    /// against the importing DB's `sync_state`.
-    pub etebase_collection_uid_notes: String,
-    pub etebase_collection_uid_folders: String,
+    /// The account's vault collection on the server. The identity check
+    /// on import compares this against the importing DB's vault.
+    pub vault_collection_uid: String,
     /// Friendly display, optional — surfaces in mismatch dialogs but
     /// isn't part of the equality check. Both fields are filled from
     /// the on-disk session file when available; absent if the user
@@ -116,9 +114,9 @@ pub struct ImportPreview {
     pub current_counts: Counts,
     pub backup_app_version: String,
     pub backup_created_at: String,
-    /// True if the backup's account UIDs match the current DB's
-    /// sync_state. False means import would sanitize sync metadata on
-    /// restore (and merge always sanitizes regardless).
+    /// True if the backup's vault collection is the current DB's. False
+    /// means import would sanitize sync metadata on restore (and merge
+    /// always sanitizes regardless).
     pub same_account: bool,
     /// Friendly identifiers for the dialog copy — both optional;
     /// `None` for the relevant side means "local-only" there.
@@ -289,7 +287,7 @@ pub fn validate_looks_like_mindstream_db(conn: &Connection) -> AppResult<()> {
     // has the tables we touch downstream. Real corruption would
     // surface during PRAGMA integrity_check, but that's O(file size)
     // and overkill for the "is this even our format?" question.
-    for table in ["notes", "collections", "sync_state", "tombstones"] {
+    for table in ["notes", "collections", "spaces", "tombstones"] {
         let found: Option<i64> = conn
             .query_row(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
@@ -320,7 +318,7 @@ pub fn preview_import(
         _ => false,
     };
     // The friendly identifiers come from the *manifest* for the backup
-    // side (the staged sync_state has the UIDs but not the user-facing
+    // side (the staged database has the vault's uid but not the user-facing
     // username / server URL — those were captured at export time).
     let display = |identity: &AccountIdentity| AccountDisplay {
         username: identity.username.clone(),
@@ -362,8 +360,7 @@ pub fn preview_import(
 }
 
 pub fn same_identity(backup: &AccountIdentity, current: &AccountIdentity) -> bool {
-    backup.etebase_collection_uid_notes == current.etebase_collection_uid_notes
-        && backup.etebase_collection_uid_folders == current.etebase_collection_uid_folders
+    backup.vault_collection_uid == current.vault_collection_uid
 }
 
 /// Detach a staged database from the account it came from, so that a future
@@ -390,9 +387,14 @@ pub fn sanitize_for_foreign_account(staged: &mut Connection) -> AppResult<()> {
         "UPDATE signatures SET etebase_uid = NULL, etebase_etag = NULL, dirty = 1",
         [],
     )?;
-    // Drop the per-kind collection pointers + stoken cursors and any
-    // queued tombstones for the foreign account.
-    tx.execute("DELETE FROM sync_state", [])?;
+    // Drop the vault's collection, every cursor and the queued tombstones of
+    // the foreign account.
+    tx.execute(
+        "UPDATE spaces SET stoken = NULL, holds = 0,
+                collection_uid = CASE WHEN kind = 'vault' THEN NULL ELSE collection_uid END",
+        [],
+    )?;
+    tx.execute("DELETE FROM account", [])?;
     tx.execute("DELETE FROM tombstones", [])?;
     tx.execute("DELETE FROM moves_seen", [])?;
     tx.commit()?;
@@ -404,27 +406,13 @@ pub fn read_account_identity(
     server_url: Option<String>,
     username: Option<String>,
 ) -> AppResult<Option<AccountIdentity>> {
-    // Both collection UIDs must be present for the identity block to
-    // count — a half-synced DB (one kind pushed, the other not) is a
-    // gnarly state we don't try to round-trip identity for.
-    let uid = |kind: &str| -> Option<String> {
-        conn.query_row(
-            "SELECT etebase_collection_uid FROM sync_state WHERE kind = ?1",
-            [kind],
-            |r| r.get(0),
-        )
-        .ok()
-        .flatten()
-    };
-    Ok(match (uid("notes"), uid("folders")) {
-        (Some(notes), Some(folders)) => Some(AccountIdentity {
-            etebase_collection_uid_notes: notes,
-            etebase_collection_uid_folders: folders,
+    Ok(
+        crate::spaces::vault_collection(conn)?.map(|vault| AccountIdentity {
+            vault_collection_uid: vault,
             server_url,
             username,
         }),
-        _ => None,
-    })
+    )
 }
 
 pub fn read_counts(conn: &Connection) -> AppResult<Counts> {

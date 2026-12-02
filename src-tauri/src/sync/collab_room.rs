@@ -174,29 +174,17 @@ pub async fn note_room_info(
         .with_conn(|c| {
             let note_lookup: Option<(Option<String>, Option<String>)> = c
                 .query_row(
-                    "SELECT etebase_uid, share_scope_id FROM notes WHERE id = ?1",
+                    "SELECT etebase_uid, space_id FROM notes WHERE id = ?1",
                     params![&id],
-                    |r| {
-                        Ok((
-                            r.get::<_, Option<String>>(0)?,
-                            r.get::<_, Option<String>>(1)?,
-                        ))
-                    },
+                    |r| Ok((r.get::<_, Option<String>>(0)?, spaces::scope(r.get(1)?))),
                 )
                 .optional()?;
-            let col_uid: Option<String> = c
-                .query_row(
-                    "SELECT etebase_collection_uid FROM sync_state WHERE kind = ?1",
-                    params![KIND_VAULT],
-                    |r| r.get::<_, Option<String>>(0),
-                )
-                .optional()?
-                .flatten();
+            let col_uid = spaces::vault_collection(c)?;
             Ok::<_, AppError>((note_lookup, col_uid))
         })
         .map_err(|e| e.to_string())?;
 
-    let Some((Some(note_uid), share_scope_id)) = lookups.0 else {
+    let Some((Some(note_uid), scope)) = lookups.0 else {
         return Ok(None);
     };
     let vault_col_uid = lookups.1;
@@ -223,7 +211,7 @@ pub async fn note_room_info(
                 // The collection the note is an item of: the vault, or for a
                 // note in a shared folder the folder's collection, whose uid
                 // is the scope.
-                let Some(col_uid) = share_scope_id.clone().or(vault_col_uid) else {
+                let Some(col_uid) = scope.clone().or(vault_col_uid) else {
                     return Ok(None);
                 };
 

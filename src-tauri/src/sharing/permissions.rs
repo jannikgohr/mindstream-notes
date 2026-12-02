@@ -11,6 +11,23 @@ mod tests {
     use super::*;
     use crate::{collections, notes, tree_batch};
 
+    /// Make the folder `id` the top of a folder shared with this account to
+    /// read only.
+    fn read_only_share(c: &rusqlite::Connection, id: &str) -> crate::error::AppResult<()> {
+        mindstream_storage_core::spaces::share_for_tests(
+            c,
+            "scope",
+            Some("read_only"),
+            Some("ada"),
+            false,
+        )?;
+        c.execute(
+            "UPDATE collections SET space_id = 'scope', anchor = 1 WHERE id = ?1",
+            params![id],
+        )?;
+        Ok(())
+    }
+
     #[test]
     fn read_only_shares_reject_local_mutations_before_writing() {
         let db = crate::db::open_memory_for_tests();
@@ -42,63 +59,136 @@ mod tests {
             .summary
             .id;
         db.with_conn_mut(|c| {
-            c.execute("UPDATE collections SET shared_role = 'read_only', share_scope_id = 'scope', dirty = 0 WHERE id = ?1", params![folder])?;
-            c.execute("UPDATE notes SET share_scope_id = 'scope', dirty = 0 WHERE id = ?1", params![note])?;
-            let edit = serde_json::from_value(serde_json::json!({"id": note, "body": "lost edit", "tags": ["new"]})).unwrap();
+            read_only_share(c, &folder)?;
+            c.execute(
+                "UPDATE collections SET dirty = 0 WHERE id = ?1",
+                params![folder],
+            )?;
+            c.execute(
+                "UPDATE notes SET space_id = 'scope', dirty = 0 WHERE id = ?1",
+                params![note],
+            )?;
+            let edit = serde_json::from_value(
+                serde_json::json!({"id": note, "body": "lost edit", "tags": ["new"]}),
+            )
+            .unwrap();
             assert!(notes::update(c, edit).is_err());
             assert!(notes::save_yrs_state(c, &note, &[1, 2, 3]).is_err());
             assert!(notes::trash(c, &note).is_err());
             assert!(notes::restore(c, &note).is_err());
             assert!(notes::purge(c, &note).is_err());
-            assert!(crate::assets::upload(c, crate::assets::UploadAsset {
-                owning_note_id: note.clone(), mime_type: "image/png".into(), bytes: vec![1],
-            }).is_err());
+            assert!(crate::assets::upload(
+                c,
+                crate::assets::UploadAsset {
+                    owning_note_id: note.clone(),
+                    mime_type: "image/png".into(),
+                    bytes: vec![1],
+                }
+            )
+            .is_err());
             assert!(collections::delete(c, &folder).is_err());
-            let rename = serde_json::from_value(serde_json::json!({"id": folder, "name": "renamed"})).unwrap();
+            let rename =
+                serde_json::from_value(serde_json::json!({"id": folder, "name": "renamed"}))
+                    .unwrap();
             assert!(collections::update(c, rename).is_err());
-            assert!(notes::create(c, notes::CreateNote {
-                title: None, body: None, parent_collection_id: Some(folder.clone()), note_kind: None,
-            }).is_err());
-            assert!(collections::create(c, collections::CreateCollection {
-                name: "new".into(), parent_collection_id: Some(folder.clone()),
-            }).is_err());
-            assert!(tree_batch::move_many_items(c, vec![tree_batch::TreeItemRef::Note { id: note.clone() }], None).is_err());
-            assert!(tree_batch::purge_many_items(c, vec![tree_batch::TreeItemRef::Folder { id: folder.clone() }]).is_err());
+            assert!(notes::create(
+                c,
+                notes::CreateNote {
+                    title: None,
+                    body: None,
+                    parent_collection_id: Some(folder.clone()),
+                    note_kind: None,
+                }
+            )
+            .is_err());
+            assert!(collections::create(
+                c,
+                collections::CreateCollection {
+                    name: "new".into(),
+                    parent_collection_id: Some(folder.clone()),
+                }
+            )
+            .is_err());
+            assert!(tree_batch::move_many_items(
+                c,
+                vec![tree_batch::TreeItemRef::Note { id: note.clone() }],
+                None
+            )
+            .is_err());
+            assert!(tree_batch::purge_many_items(
+                c,
+                vec![tree_batch::TreeItemRef::Folder { id: folder.clone() }]
+            )
+            .is_err());
             let loaded = notes::load(c, &note)?;
             assert_eq!(loaded.body, "unchanged");
             assert!(loaded.summary.tags.is_empty());
-            assert_eq!(c.query_row("SELECT dirty FROM notes WHERE id = ?1", params![note], |r| r.get::<_, i64>(0))?, 0);
-            assert_eq!(c.query_row("SELECT count(*) FROM tombstones", [], |r| r.get::<_, i64>(0))?, 0);
+            assert_eq!(
+                c.query_row(
+                    "SELECT dirty FROM notes WHERE id = ?1",
+                    params![note],
+                    |r| r.get::<_, i64>(0)
+                )?,
+                0
+            );
+            assert_eq!(
+                c.query_row("SELECT count(*) FROM tombstones", [], |r| r
+                    .get::<_, i64>(0))?,
+                0
+            );
             // A detached local item still inherits its scope's permission.
-            c.execute("UPDATE notes SET parent_collection_id = NULL WHERE id = ?1", params![note])?;
+            c.execute(
+                "UPDATE notes SET parent_collection_id = NULL WHERE id = ?1",
+                params![note],
+            )?;
             assert!(ensure_note_writable(c, &note).is_err());
-            c.execute("UPDATE collections SET shared_role = 'read_write' WHERE id = ?1", params![folder])?;
-            let edit = serde_json::from_value(serde_json::json!({"id": note, "body": "allowed"})).unwrap();
+            c.execute(
+                "UPDATE spaces SET role = 'read_write' WHERE id = 'scope'",
+                [],
+            )?;
+            let edit =
+                serde_json::from_value(serde_json::json!({"id": note, "body": "allowed"})).unwrap();
             notes::update(c, edit)?;
             assert_eq!(notes::load(c, &note)?.body, "allowed");
             Ok(())
-        }).unwrap();
+        })
+        .unwrap();
     }
 
     #[test]
     fn ancestor_operations_cannot_bypass_descendant_permissions() {
         let db = crate::db::open_memory_for_tests();
         db.with_conn_mut(|c| {
-            let parent = collections::create(c, collections::CreateCollection {
-                name: "Local parent".into(), parent_collection_id: None,
-            })?.id;
-            let shared = collections::create(c, collections::CreateCollection {
-                name: "Shared child".into(), parent_collection_id: Some(parent.clone()),
-            })?.id;
-            c.execute("UPDATE collections SET shared_role = 'read_only', share_scope_id = 'scope' WHERE id = ?1", params![shared])?;
+            let parent = collections::create(
+                c,
+                collections::CreateCollection {
+                    name: "Local parent".into(),
+                    parent_collection_id: None,
+                },
+            )?
+            .id;
+            let shared = collections::create(
+                c,
+                collections::CreateCollection {
+                    name: "Shared child".into(),
+                    parent_collection_id: Some(parent.clone()),
+                },
+            )?
+            .id;
+            read_only_share(c, &shared)?;
             assert!(collections::delete(c, &parent).is_err());
-            assert!(tree_batch::trash_many_items(c, vec![tree_batch::TreeItemRef::Folder { id: parent.clone() }]).is_err());
+            assert!(tree_batch::trash_many_items(
+                c,
+                vec![tree_batch::TreeItemRef::Folder { id: parent.clone() }]
+            )
+            .is_err());
             assert!(!collections::get(c, &parent)?.trashed);
             // A share owner retains write access even if stale recipient metadata remains.
-            c.execute("UPDATE collections SET shared_by_me = 1 WHERE id = ?1", params![shared])?;
+            c.execute("UPDATE spaces SET shared_by_me = 1 WHERE id = 'scope'", [])?;
             assert!(ensure_subtree_writable(c, &parent).is_ok());
             Ok(())
-        }).unwrap();
+        })
+        .unwrap();
     }
 
     #[test]
@@ -124,10 +214,7 @@ mod tests {
             )?
             .summary
             .id;
-            c.execute(
-                "UPDATE collections SET shared_role = 'read_only' WHERE id = ?1",
-                params![destination],
-            )?;
+            read_only_share(c, &destination)?;
             assert!(tree_batch::move_many_items(
                 c,
                 vec![tree_batch::TreeItemRef::Note { id: note.clone() }],

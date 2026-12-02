@@ -179,16 +179,15 @@ pub fn restore_row(conn: &Connection, table: &str, id: &str, now: i64) -> AppRes
     let row: Option<(Option<String>, Option<String>, bool)> = conn
         .query_row(
             &format!(
-                "SELECT parent_collection_id, share_scope_id,
-                        {anchor} FROM {table} WHERE id = ?1",
+                "SELECT parent_collection_id, space_id, {anchor} FROM {table} WHERE id = ?1",
                 anchor = if table == "collections" {
-                    "share_id IS NOT NULL"
+                    "anchor = 1"
                 } else {
                     "0"
                 }
             ),
             params![id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, crate::spaces::scope(r.get(1)?), r.get(2)?)),
         )
         .optional()?;
     let Some((parent, scope, anchor)) = row else {
@@ -231,9 +230,9 @@ pub fn restore_row(conn: &Connection, table: &str, id: &str, now: i64) -> AppRes
 fn folder_scope(conn: &Connection, id: &str) -> AppResult<Option<Option<String>>> {
     Ok(conn
         .query_row(
-            "SELECT share_scope_id FROM collections WHERE id = ?1",
+            "SELECT space_id FROM collections WHERE id = ?1",
             params![id],
-            |r| r.get(0),
+            |r| r.get(0).map(crate::spaces::scope),
         )
         .optional()?)
 }
@@ -246,7 +245,7 @@ fn top_of_space(conn: &Connection, scope: Option<&str>) -> AppResult<Option<Stri
     };
     Ok(conn
         .query_row(
-            "SELECT id FROM collections WHERE share_scope_id = ?1 AND share_id IS NOT NULL",
+            "SELECT id FROM collections WHERE space_id = ?1 AND anchor = 1",
             params![scope],
             |r| r.get(0),
         )

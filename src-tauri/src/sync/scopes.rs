@@ -8,7 +8,7 @@
 //! pulls and pushes each. The pull is the vault's own `pull_space`, told
 //! which scope the rows belong to.
 //!
-//! Rows of a shared folder carry its collection's uid as `share_scope_id`.
+//! Rows of a shared folder carry its collection's uid as `space_id`.
 //! The vault's pull and push leave those rows alone and the ones here take
 //! only them, so a row lives in one collection.
 //!
@@ -30,13 +30,13 @@ use crate::db::Db;
 use crate::error::{AppError, AppResult};
 use crate::sharing::{
     decode_manifest, open_space, purge_lost_shares, reconcile_revoked_shares, rename_space,
-    scope_stoken_key, share_access_level_to_db, ShareAccessLevel, ShareManifest,
+    share_access_level_to_db, ShareAccessLevel, ShareManifest,
 };
 
 use super::format::{self, FormatHold, Standing};
 use super::{
     drain_tombstones_absorbing, pull_space, push_assets, push_folders, push_notes, room_keys,
-    save_stoken, scopes_to_fetch, scopes_with_local_work, Changes, Held, LimitReached, Sources,
+    save_cursor, scopes_to_fetch, scopes_with_local_work, Changes, Held, LimitReached, Sources,
     SpacePull, SyncDelta,
 };
 
@@ -289,6 +289,7 @@ fn pull_one_scope(
         waits_for_owner,
     };
     let scope = open.scope();
+    db.with_conn(|c| Ok(mindstream_storage_core::spaces::add_shared(c, scope)?))?;
 
     // In a folder that is read-only here, a dirty row is a bug or what is
     // left of one. Drop those edits, rewind the cursor, and let the pull
@@ -296,7 +297,7 @@ fn pull_one_scope(
     if !open.writable() {
         let repair = discard_read_only_scope_edits(db, scope)?;
         if repair.total() > 0 {
-            save_stoken(db, &scope_stoken_key(scope), None)?;
+            save_cursor(db, Some(scope), None)?;
             log::warn!(
                 "[sync] discarded {} local edit(s) from read-only shared folder {scope}; pulling it afresh",
                 repair.total()
@@ -304,10 +305,8 @@ fn pull_one_scope(
         }
     }
 
-    let stoken_key = scope_stoken_key(scope);
     let space = SpacePull {
         scope: Some(scope),
-        stoken_key: &stoken_key,
         preserve_dirty_local_edits: open.writable(),
     };
     held.extend(pull_space(db, &open.im, &space, delta)?);
@@ -315,7 +314,7 @@ fn pull_one_scope(
     // The pull brings the root folder like any other, with a name and a
     // place and nothing that says it is shared. That it is, by whom and
     // with what rights is the collection's to say, so it is written onto
-    // the row here.
+    // the space here.
     project_shared_root(db, scope, &manifest, open.access, self_username)?;
     Ok(open)
 }
@@ -446,14 +445,12 @@ fn discard_read_only_scope_edits(db: &Db, scope: &str) -> AppResult<ReadOnlyScop
     db.with_conn_mut(|conn| {
         let tx = conn.transaction()?;
 
-        let tombstones_discarded = tx.execute(
-            "DELETE FROM tombstones WHERE share_scope_id = ?1",
-            params![scope],
-        )?;
+        let tombstones_discarded =
+            tx.execute("DELETE FROM tombstones WHERE space_id = ?1", params![scope])?;
         let assets_discarded = tx.execute(
             // An image added to a note that waits to leave waits with it.
             "DELETE FROM assets
-             WHERE share_scope_id = ?1 AND dirty = 1 AND etebase_uid IS NULL
+             WHERE space_id = ?1 AND dirty = 1 AND etebase_uid IS NULL
                AND claim = 'home'
                AND NOT EXISTS(SELECT 1 FROM notes n
                                WHERE n.id = assets.owning_note_id AND n.claim != 'home')",
@@ -461,13 +458,13 @@ fn discard_read_only_scope_edits(db: &Db, scope: &str) -> AppResult<ReadOnlyScop
         )?;
         let notes_discarded = tx.execute(
             "DELETE FROM notes
-             WHERE share_scope_id = ?1 AND dirty = 1 AND etebase_uid IS NULL
+             WHERE space_id = ?1 AND dirty = 1 AND etebase_uid IS NULL
                AND claim = 'home'",
             params![scope],
         )?;
         let folders_discarded = tx.execute(
             "DELETE FROM collections
-             WHERE share_scope_id = ?1 AND dirty = 1 AND etebase_uid IS NULL
+             WHERE space_id = ?1 AND dirty = 1 AND etebase_uid IS NULL
                AND claim = 'home'",
             params![scope],
         )?;
@@ -475,19 +472,19 @@ fn discard_read_only_scope_edits(db: &Db, scope: &str) -> AppResult<ReadOnlyScop
         let notes_reset = tx.execute(
             "UPDATE notes
                 SET dirty = 0, yrs_state = NULL, tags_state = NULL
-              WHERE share_scope_id = ?1 AND dirty = 1 AND claim = 'home'",
+              WHERE space_id = ?1 AND dirty = 1 AND claim = 'home'",
             params![scope],
         )?;
         let folders_reset = tx.execute(
             "UPDATE collections
                 SET dirty = 0
-              WHERE share_scope_id = ?1 AND dirty = 1 AND claim = 'home'",
+              WHERE space_id = ?1 AND dirty = 1 AND claim = 'home'",
             params![scope],
         )?;
         let assets_reset = tx.execute(
             "UPDATE assets
                 SET dirty = 0
-              WHERE share_scope_id = ?1 AND dirty = 1 AND claim = 'home'
+              WHERE space_id = ?1 AND dirty = 1 AND claim = 'home'
                 AND NOT EXISTS(SELECT 1 FROM notes n
                                 WHERE n.id = assets.owning_note_id AND n.claim != 'home')",
             params![scope],
@@ -506,10 +503,9 @@ fn discard_read_only_scope_edits(db: &Db, scope: &str) -> AppResult<ReadOnlyScop
     })
 }
 
-/// Write what the collection says about the share onto the local root
-/// folder, so the folder shows as shared. The frontend files a folder under
-/// "shared with me" by `shared_role` and `share_id`, and a root that was
-/// only pulled has neither.
+/// Write what the collection says about the share onto its space, and mark
+/// the local root folder as its top, so the folder shows as shared. The
+/// frontend files a folder under "shared with me" by its role and share.
 ///
 /// There are two cases, told apart by who the folder's owner is:
 ///
@@ -518,9 +514,8 @@ fn discard_read_only_scope_edits(db: &Db, scope: &str) -> AppResult<ReadOnlyScop
 ///   and would file it under "shared with me". They get the same stamp
 ///   here, which keeps the folder in Home with the shared badge.
 ///
-/// - **Anyone else's device.** The share's owner, this account's role and
-///   the collection are stamped. A row that already says `shared_by_me` is
-///   left as it is.
+/// - **Anyone else's device.** The share's owner and this account's role
+///   are stamped. A space that already says `shared_by_me` is left as it is.
 fn project_shared_root(
     db: &Db,
     scope: &str,
@@ -532,33 +527,15 @@ fn project_shared_root(
     let owner_device =
         manifest.owner_username.is_some() && manifest.owner_username.as_deref() == self_username;
     db.with_conn(|conn| {
-        if owner_device {
-            conn.execute(
-                "UPDATE collections
-                    SET shared_owner = ?1, shared_role = ?2, share_id = ?3,
-                        shared_by_me = 1
-                  WHERE id = ?4 AND share_scope_id = ?3",
-                params![
-                    manifest.owner_username,
-                    role_db,
-                    scope,
-                    manifest.root_folder_id,
-                ],
-            )?;
-        } else {
-            conn.execute(
-                "UPDATE collections
-                    SET shared_owner = ?1, shared_role = ?2, share_id = ?3
-                  WHERE id = ?4 AND share_scope_id = ?3
-                    AND COALESCE(shared_by_me, 0) = 0",
-                params![
-                    manifest.owner_username,
-                    role_db,
-                    scope,
-                    manifest.root_folder_id,
-                ],
-            )?;
-        }
+        conn.execute(
+            "UPDATE spaces SET owner = ?2, role = ?3, shared_by_me = shared_by_me OR ?4
+              WHERE id = ?1 AND (?4 OR shared_by_me = 0)",
+            params![scope, manifest.owner_username, role_db, owner_device],
+        )?;
+        conn.execute(
+            "UPDATE collections SET anchor = 1 WHERE id = ?1 AND space_id = ?2",
+            params![manifest.root_folder_id, scope],
+        )?;
         Ok(())
     })
 }

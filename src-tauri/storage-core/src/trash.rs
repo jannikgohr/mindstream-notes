@@ -35,26 +35,24 @@ pub fn collection_is_trashed(conn: &Connection, id: &str) -> AppResult<bool> {
 /// row of someone else's share stays, or deleting it would take that row
 /// along. `gone` is those folders with every folder under them.
 const PURGED: &str = "WITH RECURSIVE purgeable(scope) AS (
-         SELECT NULL
-         UNION ALL
-         SELECT share_scope_id FROM collections WHERE share_id IS NOT NULL AND shared_by_me = 1
+         SELECT id FROM spaces WHERE kind = 'vault' OR shared_by_me = 1
      ), holds_foreign(id) AS (
          SELECT parent_collection_id FROM notes
-          WHERE NOT EXISTS(SELECT 1 FROM purgeable p WHERE p.scope IS notes.share_scope_id)
+          WHERE NOT EXISTS(SELECT 1 FROM purgeable p WHERE p.scope = notes.space_id)
          UNION
          SELECT id FROM collections
-          WHERE NOT EXISTS(SELECT 1 FROM purgeable p WHERE p.scope IS collections.share_scope_id)
+          WHERE NOT EXISTS(SELECT 1 FROM purgeable p WHERE p.scope = collections.space_id)
          UNION
          SELECT c.parent_collection_id FROM collections c JOIN holds_foreign h ON c.id = h.id
      ), folder_roots(id) AS (
          SELECT id FROM collections
           WHERE trashed_at < ?1
-            AND EXISTS(SELECT 1 FROM purgeable p WHERE p.scope IS collections.share_scope_id)
+            AND EXISTS(SELECT 1 FROM purgeable p WHERE p.scope = collections.space_id)
             AND id NOT IN (SELECT id FROM holds_foreign WHERE id IS NOT NULL)
      ), note_roots(id) AS (
          SELECT id FROM notes
           WHERE trashed_at < ?1
-            AND EXISTS(SELECT 1 FROM purgeable p WHERE p.scope IS notes.share_scope_id)
+            AND EXISTS(SELECT 1 FROM purgeable p WHERE p.scope = notes.space_id)
      ), gone(id) AS (
          SELECT id FROM folder_roots
          UNION

@@ -629,7 +629,7 @@ fn note_scope(db: &Db, id: &str) -> Option<String> {
 }
 
 /// Create a folder already stamped with `scope` (the note paths only read a
-/// parent's `share_scope_id`, so the full share-root marking isn't needed).
+/// parent's `space_id`, so the full share-root marking isn't needed).
 fn scoped_folder(db: &Db, name: &str, scope: &str) -> String {
     let folder = db
         .with_conn(|c| {
@@ -644,7 +644,7 @@ fn scoped_folder(db: &Db, name: &str, scope: &str) -> String {
         .unwrap();
     db.with_conn(|c| {
         c.execute(
-            "UPDATE collections SET share_scope_id = ?1 WHERE id = ?2",
+            "UPDATE collections SET space_id = ?1 WHERE id = ?2",
             params![scope, folder.id],
         )?;
         Ok::<(), AppError>(())
@@ -676,6 +676,11 @@ fn move_note(db: &Db, id: &str, parent: Option<&str>) {
 #[test]
 fn create_note_inherits_parent_share_scope() {
     let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        mindstream_storage_core::spaces::add_shared(c, "scope_1")?;
+        Ok(())
+    })
+    .unwrap();
     let folder = scoped_folder(&db, "Shared", "scope_1");
     let scoped = empty_note(&db, Some(folder));
     let vault = empty_note(&db, None);
@@ -690,6 +695,11 @@ fn create_note_inherits_parent_share_scope() {
 #[test]
 fn moving_a_note_into_a_share_rehomes_it() {
     let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        mindstream_storage_core::spaces::add_shared(c, "scope_1")?;
+        Ok(())
+    })
+    .unwrap();
     let folder = scoped_folder(&db, "Shared", "scope_1");
     let note = empty_note(&db, None);
     assert_eq!(note_scope(&db, &note.summary.id), None);
@@ -704,17 +714,22 @@ fn moving_a_note_into_a_share_rehomes_it() {
 #[test]
 fn moving_a_note_out_of_a_share_rehomes_note_and_assets_and_tombstones() {
     let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        mindstream_storage_core::spaces::add_shared(c, "scope_1")?;
+        Ok(())
+    })
+    .unwrap();
     let folder = scoped_folder(&db, "Shared", "scope_1");
     let note = empty_note(&db, Some(folder));
     // Simulate a note + asset that were already pushed into the scope
     // collection, so leaving the scope must tombstone them there.
     db.with_conn(|c| {
         c.execute(
-            "UPDATE notes SET etebase_uid = 'scope_note', share_scope_id = 'scope_1' WHERE id = ?1",
+            "UPDATE notes SET etebase_uid = 'scope_note', space_id = 'scope_1' WHERE id = ?1",
             params![note.summary.id],
         )?;
         c.execute(
-            "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified, etebase_uid, share_scope_id, dirty, content_hash)
+            "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified, etebase_uid, space_id, dirty, content_hash)
              VALUES ('a1', ?1, 'image/png', x'00', 1, 1, 1, 'scope_asset', 'scope_1', 0, 'hash_' || 'a1')",
             params![note.summary.id],
         )?;
@@ -729,7 +744,7 @@ fn moving_a_note_out_of_a_share_rehomes_note_and_assets_and_tombstones() {
     let (asset_scope, asset_uid): (Option<String>, Option<String>) = db
         .with_conn(|c| {
             Ok(c.query_row(
-                "SELECT share_scope_id, etebase_uid FROM assets WHERE id = 'a1'",
+                "SELECT NULLIF(space_id, 'vault'), etebase_uid FROM assets WHERE id = 'a1'",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )?)
@@ -742,7 +757,7 @@ fn moving_a_note_out_of_a_share_rehomes_note_and_assets_and_tombstones() {
     let tombstones: Vec<(String, Option<String>)> = db
         .with_conn(|c| {
             let mut stmt = c.prepare(
-                "SELECT etebase_uid, share_scope_id FROM tombstones ORDER BY etebase_uid",
+                "SELECT etebase_uid, NULLIF(space_id, 'vault') FROM tombstones ORDER BY etebase_uid",
             )?;
             let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)

@@ -13,14 +13,15 @@ export interface NoteRow {
   etebase_uid: string | null;
   trashed_at: string | null;
   parent_collection_id: string | null;
-  share_scope_id: string | null;
+  /** The shared folder's space the note is in; `null` for the vault. */
+  shared_space: string | null;
   claim: string;
   note_kind: string;
   yrs_state: Uint8Array | null;
 }
 
 const COLUMNS =
-  'id, title, body, dirty, etebase_uid, trashed_at, parent_collection_id, share_scope_id, claim, note_kind, yrs_state';
+  "id, title, body, dirty, etebase_uid, trashed_at, parent_collection_id, NULLIF(space_id, 'vault') AS shared_space, claim, note_kind, yrs_state";
 
 export function notes(d: Device) {
   return d.query<NoteRow>(
@@ -37,14 +38,18 @@ export interface FolderRow {
   id: string;
   name: string;
   parent_collection_id: string | null;
-  share_scope_id: string | null;
+  shared_space: string | null;
+  /** Set on the top of a folder this account shares. */
   shared_by_me: number;
   dirty: number;
 }
 
 export function folders(d: Device) {
   return d.query<FolderRow>(
-    'SELECT id, name, parent_collection_id, share_scope_id, shared_by_me, dirty FROM collections WHERE name LIKE ? ORDER BY name',
+    `SELECT c.id, c.name, c.parent_collection_id, NULLIF(c.space_id, 'vault') AS shared_space,
+            c.anchor * s.shared_by_me AS shared_by_me, c.dirty
+       FROM collections c JOIN spaces s ON s.id = c.space_id
+      WHERE c.name LIKE ? ORDER BY c.name`,
     `${PREFIX}%`
   );
 }
@@ -52,7 +57,7 @@ export function folders(d: Device) {
 /** `S:` for a shared space, then the folder names; `/` is the vault root. */
 export function path(
   d: Device,
-  r: { parent_collection_id: string | null; share_scope_id: string | null }
+  r: { parent_collection_id: string | null; shared_space: string | null }
 ) {
   const names: string[] = [];
   let current = r.parent_collection_id;
@@ -68,13 +73,13 @@ export function path(
     names.unshift(folder.name);
     current = folder.parent;
   }
-  return `${r.share_scope_id ? 'S:' : ''}/${names.join('/')}`;
+  return `${r.shared_space ? 'S:' : ''}/${names.join('/')}`;
 }
 
 export function folderPath(d: Device, f: FolderRow) {
   const at = path(d, {
     parent_collection_id: f.id,
-    share_scope_id: f.share_scope_id
+    shared_space: f.shared_space
   });
   return `${at}${folderTrashed(d, f.id) ? ' [trashed]' : ''}`;
 }

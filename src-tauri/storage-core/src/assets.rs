@@ -15,7 +15,7 @@
 //! one purged.
 //!
 //! `owning_note_id` survives as a nullable *creator anchor*. It still rides
-//! the sync wire (`AssetPayload`), still decides `share_scope_id` inheritance,
+//! the sync wire (`AssetPayload`), still decides `space_id` inheritance,
 //! and is re-pointed at a surviving referrer when the creator is purged — but
 //! it never decides when bytes are freed.
 //!
@@ -35,7 +35,7 @@
 //! identical bytes reuses the existing row and just adds a reference, so an
 //! import that sees the same attachment in fifty notes stores it once.
 //!
-//! The lookup key is `(share_scope_id, content_hash)`, never the hash alone:
+//! The lookup key is `(space_id, content_hash)`, never the hash alone:
 //! reusing across scopes would let a vault-local blob be pulled into a shared
 //! collection and pushed to that scope's recipients, which crosses an E2EE
 //! boundary.
@@ -120,11 +120,11 @@ pub fn import_ink_pdf_note_inner(conn: &Connection, input: ImportInkPdfNote) -> 
     )?;
     if input.bytes.is_empty() {
         let asset = load_summary(&tx, &input.asset_id)?;
-        let scope: Option<String> = tx.query_row(
-            "SELECT share_scope_id FROM assets WHERE id = ?1",
+        let scope = crate::spaces::scope(tx.query_row(
+            "SELECT space_id FROM assets WHERE id = ?1",
             params![input.asset_id],
             |row| row.get(0),
-        )?;
+        )?);
         if !matches!(asset.mime_type.as_str(), "application/pdf" | "image/jpeg")
             || scope != crate::sharing::note_scope(&tx, &note.summary.id)?
         {
@@ -199,33 +199,14 @@ pub fn store_deduped(
     // Inherit the owning note's share scope so an image dropped into a shared
     // note is routed into that scope's asset collection (and pulled by
     // recipients) rather than the vault.
-    let share_scope_id = crate::sharing::note_scope(conn, note_id)?;
+    let scope = crate::sharing::note_scope(conn, note_id)?;
     let hash = content_hash(bytes);
 
     // Scope-local dedup only. Matching on the hash alone would let a
     // vault-local blob be adopted into a shared scope (and pushed to that
     // scope's recipients), or a shared blob be reused vault-side — either
     // direction crosses the E2EE boundary the scopes exist to draw.
-    let existing: Option<String> = match &share_scope_id {
-        Some(scope) => conn
-            .query_row(
-                "SELECT id FROM assets
-                 WHERE share_scope_id = ?1 AND content_hash = ?2
-                 LIMIT 1",
-                params![scope, hash],
-                |r| r.get(0),
-            )
-            .optional()?,
-        None => conn
-            .query_row(
-                "SELECT id FROM assets
-                 WHERE share_scope_id IS NULL AND content_hash = ?1
-                 LIMIT 1",
-                params![hash],
-                |r| r.get(0),
-            )
-            .optional()?,
-    };
+    let existing = crate::sharing::find_asset_in_scope(conn, scope.as_deref(), &hash)?;
 
     if let Some(asset_id) = existing {
         add_ref(conn, &asset_id, note_id)?;
@@ -236,7 +217,7 @@ pub fn store_deduped(
     }
 
     let id = format!("asset_{}", uuid::Uuid::new_v4());
-    insert_asset(conn, &id, note_id, mime_type, bytes, &hash, share_scope_id)?;
+    insert_asset(conn, &id, note_id, mime_type, bytes, &hash, scope)?;
     Ok(StoredAsset {
         id,
         deduplicated: false,
@@ -262,7 +243,7 @@ pub fn upload_with_id(conn: &Connection, id: String, input: UploadAsset) -> AppR
 pub fn store_with_id(conn: &Connection, id: &str, input: UploadAsset) -> AppResult<()> {
     crate::sharing::ensure_note_writable(conn, &input.owning_note_id)?;
     require_note(conn, &input.owning_note_id)?;
-    let share_scope_id = crate::sharing::note_scope(conn, &input.owning_note_id)?;
+    let scope = crate::sharing::note_scope(conn, &input.owning_note_id)?;
     let hash = content_hash(&input.bytes);
     insert_asset(
         conn,
@@ -271,7 +252,7 @@ pub fn store_with_id(conn: &Connection, id: &str, input: UploadAsset) -> AppResu
         &input.mime_type,
         &input.bytes,
         &hash,
-        share_scope_id,
+        scope,
     )
 }
 
@@ -302,12 +283,12 @@ pub fn insert_asset(
     mime_type: &str,
     bytes: &[u8],
     content_hash: &str,
-    share_scope_id: Option<String>,
+    scope: Option<String>,
 ) -> AppResult<()> {
     let now = crate::time::now_ms();
     conn.execute(
         "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size,
-                            created, modified, share_scope_id, content_hash)
+                            created, modified, space_id, content_hash)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8)",
         params![
             id,
@@ -316,7 +297,7 @@ pub fn insert_asset(
             bytes,
             bytes.len() as i64,
             now,
-            share_scope_id,
+            crate::spaces::id(scope.as_deref()),
             content_hash,
         ],
     )?;
@@ -491,10 +472,10 @@ pub fn live_note_referencing_asset(
     // only those get their CRDT decoded to tell live from deleted content.
     let mut stmt = conn.prepare(
         "SELECT id, body, yrs_state FROM notes
-         WHERE share_scope_id IS ?2 AND claim = 'home'
+         WHERE space_id = ?2 AND claim = 'home'
            AND (instr(body, ?1) > 0 OR instr(yrs_state, CAST(?1 AS BLOB)) > 0)",
     )?;
-    let rows = stmt.query_map(params![asset_id, scope], |r| {
+    let rows = stmt.query_map(params![asset_id, crate::spaces::id(scope)], |r| {
         Ok((
             r.get::<_, String>(0)?,
             r.get::<_, String>(1)?,

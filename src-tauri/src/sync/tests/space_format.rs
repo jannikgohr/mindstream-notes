@@ -14,9 +14,9 @@ fn new_note(db: &Db, id: &str, scope: Option<&str>, folder: Option<&str>) {
     db.with_conn(|conn| {
         conn.execute(
             "INSERT INTO notes (id, title, body, position, created, modified, dirty,
-                                share_scope_id, parent_collection_id)
+                                space_id, parent_collection_id)
              VALUES (?1, ?1, 'body', 0, 1, 1, 1, ?2, ?3)",
-            params![id, scope, folder],
+            params![id, spaces::for_tests(conn, scope), folder],
         )?;
         Ok(())
     })
@@ -73,11 +73,11 @@ fn a_space_raised_past_this_app_pauses_alone() {
     let scope = space.uid().to_string();
     let db = open_memory_for_tests();
     db.with_conn(|conn| {
+        spaces::share_for_tests(conn, &scope, Some("admin"), Some(&username), true)?;
         conn.execute(
-            "INSERT INTO collections (id, name, created, modified, dirty, share_scope_id,
-                                      share_id, shared_role, shared_owner, shared_by_me)
-             VALUES ('root', 'Shared', 1, 1, 1, ?1, ?1, 'admin', ?2, 1)",
-            params![scope, username],
+            "INSERT INTO collections (id, name, created, modified, dirty, space_id, anchor)
+             VALUES ('root', 'Shared', 1, 1, 1, ?1, 1)",
+            params![scope],
         )?;
         Ok(())
     })
@@ -89,7 +89,10 @@ fn a_space_raised_past_this_app_pauses_alone() {
     assert!(!dirty(&db, "vault-first") && !dirty(&db, "shared-first"));
 
     // Another device of the account runs a newer app and raises the vault.
-    let vault_uid = load_collection_state(&db, KIND_VAULT).unwrap().0.unwrap();
+    let vault_uid = db
+        .with_conn(|c| Ok(spaces::vault_collection(c)?))
+        .unwrap()
+        .unwrap();
     let newer = Account::login_key(
         etebase::Client::new_with_format("format-test-newer", &url, format::SPACE_FORMAT + 1)
             .unwrap(),
@@ -124,7 +127,6 @@ fn a_space_raised_past_this_app_pauses_alone() {
         Ok(())
     })
     .unwrap();
-    set_reconcile_passes(&db, KIND_VAULT, 0).unwrap();
     let delta = run_ok(&db, &account, &username);
     assert_eq!(delta.formats.len(), 1, "an idle sync dropped the notice");
 

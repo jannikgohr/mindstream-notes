@@ -144,23 +144,18 @@ fn read_account_identity_returns_none_for_local_only_db() {
     let identity = db.with_conn(|c| session_identity(c, None)).unwrap();
     assert!(
         identity.is_none(),
-        "fresh local DB has no sync_state rows, no identity to record"
+        "fresh local DB has no vault collection, no identity to record"
     );
 }
 
 #[test]
-fn read_account_identity_returns_uids_when_sync_state_is_populated() {
+fn read_account_identity_returns_the_vault_once_the_device_knows_it() {
     let db = open_memory_for_tests();
     seed_notes_and_folders(&db);
     db.with_conn(|c| {
         c.execute(
-            "INSERT INTO sync_state(kind, etebase_collection_uid, stoken)
-             VALUES ('notes', 'uid-notes-123', 'stok-1')",
-            [],
-        )?;
-        c.execute(
-            "INSERT INTO sync_state(kind, etebase_collection_uid, stoken)
-             VALUES ('folders', 'uid-folders-456', 'stok-2')",
+            "UPDATE spaces SET collection_uid = 'uid-vault-123', stoken = 'stok-1'
+              WHERE id = 'vault'",
             [],
         )?;
         Ok(())
@@ -170,9 +165,8 @@ fn read_account_identity_returns_uids_when_sync_state_is_populated() {
     let identity = db
         .with_conn(|c| session_identity(c, None))
         .unwrap()
-        .expect("identity present when both UIDs are stored");
-    assert_eq!(identity.etebase_collection_uid_notes, "uid-notes-123");
-    assert_eq!(identity.etebase_collection_uid_folders, "uid-folders-456");
+        .expect("identity present when the vault is known");
+    assert_eq!(identity.vault_collection_uid, "uid-vault-123");
     assert!(
         identity.server_url.is_none(),
         "no session ⇒ no friendly url"
@@ -186,13 +180,8 @@ fn read_account_identity_carries_session_strings_through() {
     seed_notes_and_folders(&db);
     db.with_conn(|c| {
         c.execute(
-            "INSERT INTO sync_state(kind, etebase_collection_uid, stoken)
-             VALUES ('notes', 'uid-notes-123', 'stok-1')",
-            [],
-        )?;
-        c.execute(
-            "INSERT INTO sync_state(kind, etebase_collection_uid, stoken)
-             VALUES ('folders', 'uid-folders-456', 'stok-2')",
+            "UPDATE spaces SET collection_uid = 'uid-vault-123', stoken = 'stok-1'
+              WHERE id = 'vault'",
             [],
         )?;
         Ok(())
@@ -212,26 +201,6 @@ fn read_account_identity_carries_session_strings_through() {
         identity.server_url.as_deref(),
         Some("https://etebase.example/")
     );
-}
-
-#[test]
-fn read_account_identity_skips_half_synced_state() {
-    // Only one kind pushed — an in-progress sync state. We refuse
-    // to record an account identity for this; the import side
-    // can't reliably match against a partial pair.
-    let db = open_memory_for_tests();
-    seed_notes_and_folders(&db);
-    db.with_conn(|c| {
-        c.execute(
-            "INSERT INTO sync_state(kind, etebase_collection_uid, stoken)
-             VALUES ('notes', 'uid-notes-123', 'stok-1')",
-            [],
-        )?;
-        Ok(())
-    })
-    .unwrap();
-    let identity = db.with_conn(|c| session_identity(c, None)).unwrap();
-    assert!(identity.is_none());
 }
 
 #[test]
@@ -745,7 +714,7 @@ fn validate_rejects_a_random_sqlite_file() {
 #[test]
 fn sanitize_clears_sync_metadata_and_tombstones() {
     // Set up an on-disk DB that looks "fully synced" — every row
-    // has etebase_uid + etag, sync_state is populated, a tombstone
+    // has etebase_uid + etag, the spaces have cursors, a tombstone
     // is queued. After sanitize, none of that should remain.
     let tmp = std::env::temp_dir().join(format!("ms-import-san-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&tmp).unwrap();
@@ -771,14 +740,13 @@ fn sanitize_clears_sync_metadata_and_tombstones() {
         )
         .unwrap();
         conn.execute(
-            "INSERT INTO sync_state(kind, etebase_collection_uid, stoken)
-             VALUES ('notes', 'uid-n', 'stok-n')",
+            "UPDATE spaces SET collection_uid = 'uid-v', stoken = 'stok-v' WHERE id = 'vault'",
             [],
         )
         .unwrap();
         conn.execute(
-            "INSERT INTO sync_state(kind, etebase_collection_uid, stoken)
-             VALUES ('folders', 'uid-f', 'stok-f')",
+            "INSERT INTO account (id, server_url, username, stoken)
+             VALUES (1, 'https://sync.example', 'ada', 'stok-a')",
             [],
         )
         .unwrap();
@@ -811,10 +779,18 @@ fn sanitize_clears_sync_metadata_and_tombstones() {
         )
         .unwrap();
     assert!(coll_uid.is_none());
-    let sync_count: i64 = conn
-        .query_row("SELECT COUNT(*) FROM sync_state", [], |r| r.get(0))
+    let vault: (Option<String>, Option<String>) = conn
+        .query_row(
+            "SELECT collection_uid, stoken FROM spaces WHERE id = 'vault'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
         .unwrap();
-    assert_eq!(sync_count, 0);
+    assert_eq!(vault, (None, None));
+    let accounts: i64 = conn
+        .query_row("SELECT COUNT(*) FROM account", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(accounts, 0);
     let tomb_count: i64 = conn
         .query_row("SELECT COUNT(*) FROM tombstones", [], |r| r.get(0))
         .unwrap();
@@ -1204,13 +1180,35 @@ fn merge_into_read_only_destination_rolls_back_every_import() {
     migrations::run(&mut backup).unwrap();
     seed_backup_db(&backup, "SHARED");
     seed_backup_db(&backup, "NEW");
-    live_db.with_conn_mut(|c| {
-        seed_backup_db(c, "SHARED");
-        c.execute("DELETE FROM notes WHERE id = 'note_SHARED'", [])?;
-        c.execute("UPDATE collections SET shared_role = 'read_only', share_scope_id = 'scope' WHERE id = 'coll_SHARED'", [])?;
-        assert!(merge_into(c, &backup).is_err());
-        assert_eq!(c.query_row("SELECT count(*) FROM notes", [], |r| r.get::<_, i64>(0))?, 0);
-        assert_eq!(c.query_row("SELECT count(*) FROM collections WHERE id = 'coll_NEW'", [], |r| r.get::<_, i64>(0))?, 0);
-        Ok(())
-    }).unwrap();
+    live_db
+        .with_conn_mut(|c| {
+            seed_backup_db(c, "SHARED");
+            c.execute("DELETE FROM notes WHERE id = 'note_SHARED'", [])?;
+            mindstream_storage_core::spaces::share_for_tests(
+                c,
+                "scope",
+                Some("read_only"),
+                Some("bo"),
+                false,
+            )?;
+            c.execute(
+                "UPDATE collections SET space_id = 'scope', anchor = 1 WHERE id = 'coll_SHARED'",
+                [],
+            )?;
+            assert!(merge_into(c, &backup).is_err());
+            assert_eq!(
+                c.query_row("SELECT count(*) FROM notes", [], |r| r.get::<_, i64>(0))?,
+                0
+            );
+            assert_eq!(
+                c.query_row(
+                    "SELECT count(*) FROM collections WHERE id = 'coll_NEW'",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )?,
+                0
+            );
+            Ok(())
+        })
+        .unwrap();
 }

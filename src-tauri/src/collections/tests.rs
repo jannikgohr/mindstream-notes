@@ -196,15 +196,16 @@ fn scope_of(db: &Db, id: &str) -> Option<String> {
         .unwrap()
 }
 
-/// Turn an existing folder into a share root: stamp the scope + the
-/// `share_id` anchor the same way `record_outgoing_share` does, and re-home
-/// its (currently empty) subtree so it lives in the scope.
+/// Turn an existing folder into a share root the way
+/// `record_outgoing_share` does: its space, re-homed into it, and marked as
+/// the space's top.
 fn make_share_root(db: &Db, id: &str, scope: &str) {
     db.with_conn(|c| {
+        mindstream_storage_core::spaces::share_for_tests(c, scope, Some("admin"), None, true)?;
         crate::sharing::rehome_folder_subtree(c, id, Some(scope))?;
         c.execute(
-            "UPDATE collections SET share_id = ?1, shared_by_me = 1 WHERE id = ?2",
-            params!["folders_uid", id],
+            "UPDATE collections SET anchor = 1 WHERE id = ?1",
+            params![id],
         )?;
         Ok::<(), AppError>(())
     })
@@ -229,6 +230,11 @@ fn move_under(db: &Db, id: &str, parent: Option<&str>) {
 #[test]
 fn create_inherits_parent_share_scope() {
     let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        mindstream_storage_core::spaces::add_shared(c, "scope_1")?;
+        Ok(())
+    })
+    .unwrap();
     let shared = create_root(&db, "Shared");
     make_share_root(&db, &shared.id, "scope_1");
 
@@ -254,6 +260,11 @@ fn create_inherits_parent_share_scope() {
 #[test]
 fn moving_a_folder_into_a_share_rehomes_the_subtree() {
     let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        mindstream_storage_core::spaces::add_shared(c, "scope_1")?;
+        Ok(())
+    })
+    .unwrap();
     let shared = create_root(&db, "Shared");
     make_share_root(&db, &shared.id, "scope_1");
 
@@ -284,6 +295,11 @@ fn moving_a_folder_into_a_share_rehomes_the_subtree() {
 #[test]
 fn moving_a_folder_out_of_a_share_rehomes_to_the_vault() {
     let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        mindstream_storage_core::spaces::add_shared(c, "scope_1")?;
+        Ok(())
+    })
+    .unwrap();
     let shared = create_root(&db, "Shared");
     make_share_root(&db, &shared.id, "scope_1");
     let child = db
@@ -307,6 +323,11 @@ fn moving_a_folder_out_of_a_share_rehomes_to_the_vault() {
 #[test]
 fn moving_a_share_root_within_the_vault_keeps_its_scope() {
     let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        mindstream_storage_core::spaces::add_shared(c, "scope_1")?;
+        Ok(())
+    })
+    .unwrap();
     let shared = create_root(&db, "Shared");
     make_share_root(&db, &shared.id, "scope_1");
     let other = create_root(&db, "Other"); // unscoped vault folder

@@ -231,10 +231,10 @@ fn a_stale_local_rendering_takes_the_repaired_remote_one() {
 fn insert_asset(conn: &Connection, scope: Option<&str>) {
     conn.execute(
         "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified,
-                            etebase_uid, etebase_etag, dirty, share_scope_id, content_hash)
+                            etebase_uid, etebase_etag, dirty, space_id, content_hash)
          VALUES (?1, 'note_ichi', 'image/gif', X'474946', 3, 1, 1,
                  'uid_gif', 'etag_gif', 0, ?2, 'hash_' || ?1)",
-        params![GIF, scope],
+        params![GIF, spaces::for_tests(conn, scope)],
     )
     .unwrap();
 }
@@ -357,6 +357,11 @@ fn a_reference_from_another_space_does_not_keep_an_asset() {
     let base = yrs_doc::editor_state_for_tests("Heyo Ichi");
     let db = open_memory_for_tests();
     db.with_conn(|c| {
+        mindstream_storage_core::spaces::add_shared(c, "share_a")?;
+        Ok(())
+    })
+    .unwrap();
+    db.with_conn(|c| {
         insert_note(
             c,
             "note_ichi",
@@ -366,7 +371,7 @@ fn a_reference_from_another_space_does_not_keep_an_asset() {
             0,
         );
         c.execute(
-            "UPDATE notes SET share_scope_id = 'share_a' WHERE id = 'note_ichi'",
+            "UPDATE notes SET space_id = 'share_a' WHERE id = 'note_ichi'",
             [],
         )?;
         insert_asset(c, None);

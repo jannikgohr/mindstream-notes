@@ -41,7 +41,11 @@ impl Fixture {
             },
         )
         .unwrap();
-        conn.execute("INSERT INTO sync_state(kind, etebase_collection_uid, stoken) VALUES ('notes', 'source-notes', 'n'), ('folders', 'source-folders', 'f')", []).unwrap();
+        conn.execute(
+            "UPDATE spaces SET collection_uid = 'source-vault', stoken = 'v' WHERE id = 'vault'",
+            [],
+        )
+        .unwrap();
         let plugin = crate::plugins::packages::discover(&fixture.root.join("plugins"), Some(ID))
             .unwrap()
             .pop()
@@ -159,9 +163,12 @@ fn portable_round_trip_restores_values_data_and_gates_packages_on_another_device
         "Portable note"
     );
     assert_eq!(
-        conn.query_row("SELECT COUNT(*) FROM sync_state", [], |row| row
-            .get::<_, u32>(0))
-            .unwrap(),
+        conn.query_row(
+            "SELECT COUNT(*) FROM spaces WHERE collection_uid IS NOT NULL OR stoken IS NOT NULL",
+            [],
+            |row| row.get::<_, u32>(0)
+        )
+        .unwrap(),
         0
     );
     let plugin = crate::plugins::packages::discover(&root.join("plugins"), Some(ID))

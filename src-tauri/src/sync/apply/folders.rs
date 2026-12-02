@@ -75,9 +75,9 @@ pub(in crate::sync) fn claim_folder(
             db.with_conn(|c| {
                 c.execute(
                     "UPDATE tombstones SET seen_etag = ?3
-                      WHERE kind = 'folder' AND etebase_uid = ?1 AND share_scope_id IS ?2
+                      WHERE kind = 'folder' AND etebase_uid = ?1 AND space_id = ?2
                         AND row_id = ?4",
-                    params![uid, scope, etag, payload.id],
+                    params![uid, spaces::id(scope), etag, payload.id],
                 )?;
                 Ok(())
             })?;
@@ -103,6 +103,7 @@ pub(in crate::sync) fn apply_folder_payload(
     scope: Option<&str>,
     preserve_dirty_local_edits: bool,
 ) -> AppResult<Option<FolderPayload>> {
+    let space = spaces::id(scope);
     let now = mindstream_storage_core::time::now_ms();
 
     // Folder metadata (parent / name / position / trash) is last-write-wins, not a
@@ -114,7 +115,7 @@ pub(in crate::sync) fn apply_folder_payload(
     let existing: Option<Existing> = db.with_conn(|c| {
         Ok(c.query_row(
             &format!(
-                "SELECT dirty, created, modified, share_scope_id, {KEY_COLUMNS}
+                "SELECT dirty, created, modified, space_id, {KEY_COLUMNS}
                    FROM collections WHERE id = ?1"
             ),
             params![payload.id],
@@ -127,7 +128,7 @@ pub(in crate::sync) fn apply_folder_payload(
     // it left. A name changed here is still kept.
     let changes_space = existing
         .as_ref()
-        .is_some_and(|(_, _, _, local_scope, _)| local_scope.as_deref() != scope);
+        .is_some_and(|(_, _, _, local_space, _)| local_space.as_deref() != Some(space));
     let keep_local_meta =
         preserve_dirty_local_edits && matches!(existing, Some((dirty, ..)) if dirty != 0);
     let remote_created = wire_time(payload.created).unwrap_or(now);
@@ -168,7 +169,8 @@ pub(in crate::sync) fn apply_folder_payload(
                 // reclaimed into its scope without losing the local name.
                 c.execute(
                     "UPDATE collections
-                     SET etebase_uid = ?1, etebase_etag = ?2, dirty = 1, share_scope_id = ?3,
+                     SET etebase_uid = ?1, etebase_etag = ?2, dirty = 1, space_id = ?3,
+                         anchor = CASE WHEN ?5 THEN 0 ELSE anchor END,
                          parent_collection_id =
                              CASE WHEN ?5 OR ?12 THEN ?6 ELSE parent_collection_id END,
                          trashed_at = CASE WHEN ?5 THEN ?7 ELSE trashed_at END,
@@ -177,7 +179,7 @@ pub(in crate::sync) fn apply_folder_payload(
                     params![
                         uid,
                         etag,
-                        scope,
+                        space,
                         payload.id,
                         changes_space,
                         resolved_parent,
@@ -195,7 +197,8 @@ pub(in crate::sync) fn apply_folder_payload(
                     "UPDATE collections
                      SET parent_collection_id = ?1, name = ?2, position = ?3,
                          created = ?4, modified = ?5, etebase_uid = ?6,
-                         etebase_etag = ?7, dirty = 0, share_scope_id = ?8,
+                         etebase_etag = ?7, dirty = 0, space_id = ?8,
+                         anchor = CASE WHEN ?15 THEN 0 ELSE anchor END,
                          trashed_at = ?10, moved_at = ?11, carry_gen = ?12, carry_depth = ?13,
                          carried_at = ?14
                      WHERE id = ?9",
@@ -207,13 +210,14 @@ pub(in crate::sync) fn apply_folder_payload(
                         remote_modified,
                         uid,
                         etag,
-                        scope,
+                        space,
                         payload.id,
                         remote_trashed_at,
                         order.moved_at,
                         order.carry_gen,
                         order.carry_depth,
                         order.carried_at,
+                        changes_space,
                     ],
                 )?;
             }
@@ -221,7 +225,7 @@ pub(in crate::sync) fn apply_folder_payload(
                 c.execute(
                     "INSERT INTO collections (id, parent_collection_id, name, position,
                                                created, modified, etebase_uid, etebase_etag, dirty,
-                                               share_scope_id, trashed_at, moved_at, carry_gen,
+                                               space_id, trashed_at, moved_at, carry_gen,
                                                carry_depth, carried_at)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9, ?10, ?11, ?12, ?13, ?14)",
                     params![
@@ -233,7 +237,7 @@ pub(in crate::sync) fn apply_folder_payload(
                         remote_modified,
                         uid,
                         etag,
-                        scope,
+                        space,
                         remote_trashed_at,
                         order.moved_at,
                         order.carry_gen,
@@ -259,14 +263,14 @@ pub(in crate::sync) fn apply_folder_payload(
                     SELECT c.id, m.depth + 1
                       FROM collections c JOIN moved m ON c.parent_collection_id = m.id
                      WHERE c.etebase_uid IS NULL AND c.claim = 'home' AND c.trashed_at IS NULL
-                       AND c.share_scope_id IS ?3
+                       AND c.space_id = ?3
                 ), unsent(id, depth) AS (
                     SELECT n.id, m.depth + 1
                       FROM notes n JOIN moved m ON m.id = n.parent_collection_id
                      WHERE n.etebase_uid IS NULL AND n.claim = 'home' AND n.trashed_at IS NULL
-                       AND n.share_scope_id IS ?3
+                       AND n.space_id = ?3
                 )";
-            let moved = params![scope, payload.id, left];
+            let moved = params![space, payload.id, left];
             let rows = |sql: &str| -> AppResult<Vec<(String, i64)>> {
                 let mut stmt = c.prepare(&format!("{UNPUSHED} SELECT id, depth FROM {sql}"))?;
                 let rows = stmt.query_map(moved, |r| Ok((r.get(0)?, r.get(1)?)))?;
@@ -285,8 +289,8 @@ pub(in crate::sync) fn apply_folder_payload(
                 for (id, depth) in rows {
                     mindstream_storage_core::moves::carried_row(c, table, id, *depth)?;
                     c.execute(
-                        &format!("UPDATE {table} SET share_scope_id = ?2, dirty = 1 WHERE id = ?1"),
-                        params![id, scope],
+                        &format!("UPDATE {table} SET space_id = ?2, dirty = 1 WHERE id = ?1"),
+                        params![id, space],
                     )?;
                 }
             }

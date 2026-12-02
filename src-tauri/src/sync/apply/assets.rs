@@ -72,6 +72,7 @@ pub(in crate::sync) fn apply_asset_payload(
     etag: &str,
     scope: Option<&str>,
 ) -> AppResult<ApplyAssetOutcome> {
+    let space = spaces::id(scope);
     let content_hash = crate::assets::content_hash(&payload.bytes);
     let now = mindstream_storage_core::time::now_ms();
     let created = wire_time(payload.created).unwrap_or(now);
@@ -85,8 +86,8 @@ pub(in crate::sync) fn apply_asset_payload(
         // one and lose its place in the next push.
         let retired: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM tombstones
-              WHERE kind = 'asset' AND etebase_uid = ?1 AND share_scope_id IS ?2)",
-            params![uid, scope],
+              WHERE kind = 'asset' AND etebase_uid = ?1 AND space_id = ?2)",
+            params![uid, space],
             |r| r.get(0),
         )?;
         if retired {
@@ -103,8 +104,8 @@ pub(in crate::sync) fn apply_asset_payload(
         // somebody attaching things to a note that is not theirs.
         let note_exists: bool = tx
             .query_row(
-                "SELECT 1 FROM notes WHERE id = ?1 AND share_scope_id IS ?2",
-                params![payload.owning_note_id, scope],
+                "SELECT 1 FROM notes WHERE id = ?1 AND space_id = ?2",
+                params![payload.owning_note_id, space],
                 |_| Ok(true),
             )
             .optional()?
@@ -136,7 +137,7 @@ pub(in crate::sync) fn apply_asset_payload(
                 "UPDATE assets
                  SET owning_note_id = ?1, mime_type = ?2, bytes = ?3,
                      size = ?4, modified = ?5, etebase_uid = ?6,
-                     etebase_etag = ?7, dirty = 0, share_scope_id = ?8,
+                     etebase_etag = ?7, dirty = 0, space_id = ?8,
                      content_hash = ?9, claim = 'home'
                  WHERE id = ?10",
                 params![
@@ -147,7 +148,7 @@ pub(in crate::sync) fn apply_asset_payload(
                     modified,
                     uid,
                     etag,
-                    scope,
+                    space,
                     content_hash,
                     payload.id,
                 ],
@@ -156,7 +157,7 @@ pub(in crate::sync) fn apply_asset_payload(
             tx.execute(
                 "INSERT INTO assets(id, owning_note_id, mime_type, bytes,
                                     size, created, modified, etebase_uid,
-                                    etebase_etag, dirty, share_scope_id,
+                                    etebase_etag, dirty, space_id,
                                     content_hash)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, ?10, ?11)",
                 params![
@@ -169,7 +170,7 @@ pub(in crate::sync) fn apply_asset_payload(
                     modified,
                     uid,
                     etag,
-                    scope,
+                    space,
                     content_hash,
                 ],
             )?;
@@ -189,9 +190,9 @@ pub(in crate::sync) fn apply_asset_payload(
             let pattern = format!("%{}%", payload.id);
             let mut stmt = tx.prepare(
                 "SELECT id, body FROM notes
-                 WHERE (body LIKE ?1 OR note_kind IN ('ink', 'pdf')) AND share_scope_id IS ?2",
+                 WHERE (body LIKE ?1 OR note_kind IN ('ink', 'pdf')) AND space_id = ?2",
             )?;
-            let rows = stmt.query_map(params![pattern, scope], |row| {
+            let rows = stmt.query_map(params![pattern, space], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
             })?;
             rows.collect::<rusqlite::Result<Vec<_>>>()?

@@ -1,205 +1,142 @@
-//! Finding — and converging on — the Etebase Collection that is the vault.
+//! Finding the Etebase Collection that is the vault, or making it.
 //!
-//! Two fresh devices can each create their own collection in the
-//! first-sync race. The reconcile window makes every device deterministically
-//! adopt the lexicographically smallest live uid, and the loser migrates its
-//! rows over. Once stable, a cached uid short-circuits the listing.
+//! The server keeps one vault per account and refuses a second, also when
+//! two new devices make theirs at the same moment. The device it refuses
+//! uses the vault that is there.
 
 use super::*;
 
-/// How many consecutive stable syncs (winner == cached) we require before
-/// disarming the reconcile window and reverting to the cache fast path. Each
-/// create/migrate re-arms to this value. Three passes at the "live" 30s
-/// cadence is ~90s — comfortably longer than the concurrent first-sync window
-/// where two fresh devices could otherwise cement a split-brain.
-pub(super) const RECONCILE_PASSES: i64 = 3;
+/// What [`ensure_vault`] asks of the server: the collection manager, or a
+/// stand-in in tests.
+pub(super) trait VaultServer {
+    type Collection: Clone;
+    fn uid(collection: &Self::Collection) -> &str;
+    fn usable(collection: &Self::Collection) -> bool;
+    fn fetch(&self, uid: &str) -> AppResult<Self::Collection>;
+    fn list(&self) -> AppResult<Vec<Self::Collection>>;
+    /// Make the vault. `None` when the server has one for the account
+    /// already.
+    fn create(&self) -> AppResult<Option<Self::Collection>>;
+}
 
-/// Find the Etebase Collection of `collection_type` that we previously
-/// created, or create one, keeping the account's devices converged on a
-/// single collection per singleton `kind`.
-///
-/// Cache-first once *disarmed*: a cached uid that still fetches is returned
-/// without listing, so steady-state sync stays cheap.
-///
-/// While *armed* (`reconcile_passes_left > 0`) — the window after any
-/// create/migrate, and the few syncs after this migration lands — we list the
-/// account's collections of this type and converge on the lexicographically
-/// smallest live uid. That min is a deterministic winner every device computes
-/// identically, so two fresh devices that each created their own collection in
-/// the first-sync race both adopt the same one; the loser migrates its rows
-/// over (see `switch_to_collection`) and the abandoned collection is simply
-/// left orphaned server-side. A stable pass decrements the counter; reaching
-/// zero disarms.
-///
-/// `listed` is what the sync's opening list returned for this type, if the
-/// caller has one. When the cached collection is among it there is nothing
-/// to fetch.
-pub(super) fn ensure_collection(
-    db: &Db,
-    cm: &CollectionManager,
-    kind: &str,
-    collection_type: &str,
-    listed: &[Collection],
-) -> AppResult<Collection> {
-    let (cached_uid, passes_left) = load_collection_state(db, kind)?;
+impl VaultServer for CollectionManager {
+    type Collection = Collection;
 
-    // Disarmed fast path: trust the cache exactly like before. Only fall
-    // through to the (re)listing path if the cached collection can't be
-    // fetched — a cache miss must not silently mint a duplicate.
-    if passes_left == 0 {
-        if let Some(uid) = &cached_uid {
-            let known = listed
-                .iter()
-                .find(|col| col.uid() == uid.as_str())
-                .cloned()
-                .map(Ok)
-                .unwrap_or_else(|| cm.fetch(uid, None));
-            match known {
-                Ok(col) => {
-                    let candidate = VaultCollectionCandidate::from(&col);
-                    if usable_vault_collection(&candidate) {
-                        return Ok(col);
-                    }
-                    log::warn!(
-                        "[sync] cached collection {} for {kind} is not usable as a vault singleton; reconciling",
-                        col.uid()
-                    );
-                }
-                Err(e) => log::warn!("[sync] cached collection {uid} for {kind} unfetchable: {e}"),
+    fn uid(collection: &Collection) -> &str {
+        collection.uid()
+    }
+
+    fn usable(collection: &Collection) -> bool {
+        usable_vault_collection(&VaultCollectionCandidate::from(collection))
+    }
+
+    fn fetch(&self, uid: &str) -> AppResult<Collection> {
+        CollectionManager::fetch(self, uid, None)
+            .map_err(|e| AppError::InvalidArg(format!("fetch {COLLECTION_TYPE_VAULT}: {e}")))
+    }
+
+    fn list(&self) -> AppResult<Vec<Collection>> {
+        Ok(CollectionManager::list(self, COLLECTION_TYPE_VAULT, None)
+            .map_err(|e| AppError::InvalidArg(format!("list {COLLECTION_TYPE_VAULT}: {e}")))?
+            .data()
+            .to_vec())
+    }
+
+    fn create(&self) -> AppResult<Option<Collection>> {
+        let mut meta = ItemMetadata::new();
+        meta.set_name(Some("Mindstream Notes"))
+            .set_mtime(Some(now_unix_ms()));
+        let col = CollectionManager::create(self, COLLECTION_TYPE_VAULT, &meta, &[])
+            .map_err(|e| AppError::InvalidArg(format!("create {COLLECTION_TYPE_VAULT}: {e}")))?;
+        match self.upload_vault(&col) {
+            Ok(()) => Ok(Some(col)),
+            Err(EtebaseError::Conflict(detail)) => {
+                log::info!("[sync] the server has a vault for this account already ({detail})");
+                Ok(None)
             }
+            Err(e) => Err(AppError::InvalidArg(format!(
+                "upload {COLLECTION_TYPE_VAULT}: {e}"
+            ))),
+        }
+    }
+}
+
+/// The account's vault collection: the one this device uses, or else the
+/// one the server has, or else a new one.
+///
+/// A cached vault that the opening list of the sync has, or that fetches, is
+/// used as it is. `listed` is what that list returned for the vault's type.
+pub(super) fn ensure_vault<S: VaultServer>(
+    db: &Db,
+    server: &S,
+    listed: &[S::Collection],
+) -> AppResult<S::Collection> {
+    let cached = db.with_conn(|c| Ok(mindstream_storage_core::spaces::vault_collection(c)?))?;
+    if let Some(uid) = &cached {
+        let known = listed
+            .iter()
+            .find(|col| S::uid(col) == uid.as_str())
+            .cloned()
+            .map(Ok)
+            .unwrap_or_else(|| server.fetch(uid));
+        match known {
+            Ok(col) if S::usable(&col) => return Ok(col),
+            Ok(_) => log::warn!("[sync] the vault collection {uid} cannot be used any more"),
+            Err(e) => log::warn!("[sync] the vault collection {uid} cannot be fetched: {e}"),
         }
     }
 
-    let list = cm
-        .list(collection_type, None)
-        .map_err(|e| AppError::InvalidArg(format!("list {collection_type}: {e}")))?;
-    let winner_uid = list
-        .data()
-        .iter()
-        .map(VaultCollectionCandidate::from)
-        .filter(usable_vault_collection)
-        .map(|candidate| candidate.uid.to_string())
-        .min();
-
-    if let Some(winner) = winner_uid {
-        if cached_uid.as_deref() == Some(winner.as_str()) {
-            // Stable this pass — count down toward disarm.
-            set_reconcile_passes(db, kind, passes_left.saturating_sub(1))?;
-        } else {
-            // Adopt/migrate onto the winner and re-arm the window. On a fresh
-            // device this is the harmless "adopt existing" case (rows are
-            // already dirty with NULL item uids); on a loser it re-homes rows
-            // off the duplicate collection.
-            switch_to_collection(db, kind, &winner)?;
-        }
-        return cm
-            .fetch(&winner, None)
-            .map_err(|e| AppError::InvalidArg(format!("fetch {collection_type}: {e}")));
+    let existing = |server: &S| -> AppResult<Option<S::Collection>> {
+        Ok(server.list()?.into_iter().find(|col| S::usable(col)))
+    };
+    let vault = match existing(server)? {
+        Some(vault) => vault,
+        None => match server.create()? {
+            Some(vault) => vault,
+            // Another device of the account made the vault since the list.
+            None => existing(server)?.ok_or_else(|| {
+                AppError::InvalidArg(
+                    "the server refused a vault for this account and lists none".into(),
+                )
+            })?,
+        },
+    };
+    if cached.as_deref() != Some(S::uid(&vault)) {
+        switch_to_collection(db, S::uid(&vault))?;
     }
-
-    // None exist yet — create, upload, arm the window.
-    let mut meta = ItemMetadata::new();
-    meta.set_name(Some("Mindstream Notes"))
-        .set_mtime(Some(now_unix_ms()));
-    let col = cm
-        .create(collection_type, &meta, &[])
-        .map_err(|e| AppError::InvalidArg(format!("create {collection_type}: {e}")))?;
-    cm.upload(&col, None)
-        .map_err(|e| AppError::InvalidArg(format!("upload {collection_type}: {e}")))?;
-    save_collection_uid(db, kind, col.uid())?;
-    Ok(col)
+    Ok(vault)
 }
 
-/// Read the cached collection uid and remaining reconcile passes for `kind`.
-/// A missing row means "never synced this kind" → armed (RECONCILE_PASSES) so
-/// the first sync goes through the listing/converge path.
-pub(super) fn load_collection_state(db: &Db, kind: &str) -> AppResult<(Option<String>, i64)> {
+/// Move this device onto the vault collection `uid`. Clears the pull
+/// cursor, and routes every vault row back through push's create path by
+/// clearing its item uid and etag and marking it dirty. The collection
+/// holds the copies other devices made; rows meet them by id on the next
+/// pull, and rows only this device had are created there. Shared folders'
+/// rows keep their own routing.
+pub(super) fn switch_to_collection(db: &Db, uid: &str) -> AppResult<()> {
     db.with_conn(|c| {
-        Ok(c.query_row(
-            "SELECT etebase_collection_uid, reconcile_passes_left
-             FROM sync_state WHERE kind = ?1",
-            params![kind],
-            |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, i64>(1)?)),
-        )
-        .optional()?
-        .unwrap_or((None, RECONCILE_PASSES)))
-    })
-}
-
-pub(super) fn set_reconcile_passes(db: &Db, kind: &str, passes: i64) -> AppResult<()> {
-    db.with_conn(|c| {
+        let leaving = mindstream_storage_core::spaces::vault_collection(c)?.is_some();
         c.execute(
-            "UPDATE sync_state SET reconcile_passes_left = ?1 WHERE kind = ?2",
-            params![passes, kind],
+            "UPDATE spaces SET collection_uid = ?1, stoken = NULL, holds = 0 WHERE id = 'vault'",
+            params![uid],
         )?;
-        Ok(())
-    })
-}
-
-/// Point `kind`'s cache at a newly created collection and arm the reconcile
-/// window. Resets stoken because a new collection uid invalidates the old
-/// pull cursor.
-pub(super) fn save_collection_uid(db: &Db, kind: &str, uid: &str) -> AppResult<()> {
-    db.with_conn(|c| {
-        c.execute(
-            "INSERT INTO sync_state (kind, etebase_collection_uid, stoken, reconcile_passes_left)
-             VALUES (?1, ?2, NULL, ?3)
-             ON CONFLICT(kind) DO UPDATE SET
-                etebase_collection_uid = excluded.etebase_collection_uid,
-                stoken = NULL,
-                reconcile_passes_left = excluded.reconcile_passes_left",
-            params![kind, uid, RECONCILE_PASSES],
-        )?;
-        Ok(())
-    })
-}
-
-/// Migrate this device onto the reconcile winner for `kind`. Points the cache
-/// at `winner_uid`, clears the stale pull cursor, re-arms the window, and
-/// routes every vault row back through push's create path against the winner
-/// by clearing its old collection-scoped item uid/etag and marking it dirty.
-/// The winner already holds the surviving copies; rows converge by their
-/// stable app id on the next pull, and rows only this device had are
-/// re-created in the winner. Scoped (shared) rows keep their own routing.
-pub(super) fn switch_to_collection(db: &Db, kind: &str, winner_uid: &str) -> AppResult<()> {
-    db.with_conn(|c| {
-        let leaving: bool = c
-            .query_row(
-                "SELECT etebase_collection_uid IS NOT NULL FROM sync_state WHERE kind = ?1",
-                params![kind],
-                |r| r.get(0),
-            )
-            .optional()?
-            .unwrap_or(false);
-        c.execute(
-            "INSERT INTO sync_state (kind, etebase_collection_uid, stoken, reconcile_passes_left)
-             VALUES (?1, ?2, NULL, ?3)
-             ON CONFLICT(kind) DO UPDATE SET
-                etebase_collection_uid = excluded.etebase_collection_uid,
-                stoken = NULL,
-                reconcile_passes_left = excluded.reconcile_passes_left",
-            params![kind, winner_uid, RECONCILE_PASSES],
-        )?;
-        if kind != KIND_VAULT {
-            return Ok(());
-        }
         c.execute_batch(
             "UPDATE notes SET dirty = 1, etebase_uid = NULL, etebase_etag = NULL
-              WHERE share_scope_id IS NULL;
+              WHERE space_id = 'vault';
              UPDATE collections SET dirty = 1, etebase_uid = NULL, etebase_etag = NULL
-              WHERE share_scope_id IS NULL;
+              WHERE space_id = 'vault';
              UPDATE assets SET dirty = 1, etebase_uid = NULL, etebase_etag = NULL
-              WHERE share_scope_id IS NULL;
+              WHERE space_id = 'vault';
              UPDATE signatures SET dirty = 1, etebase_uid = NULL, etebase_etag = NULL;",
         )?;
         // Deletions queued against the collection this device is leaving
-        // name items the winner never had. Signed in again, it leaves none:
+        // name items the new one never had. Signed in again, it leaves none:
         // a move it has not sent still starts from an item of the vault.
         if leaving {
-            c.execute("DELETE FROM tombstones WHERE share_scope_id IS NULL", [])?;
+            c.execute("DELETE FROM tombstones WHERE space_id = 'vault'", [])?;
         }
         Ok(())
     })?;
-    log::info!("[sync] {kind} reconciled onto collection {winner_uid}");
+    log::info!("[sync] the vault is collection {uid}");
     Ok(())
 }

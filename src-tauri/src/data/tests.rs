@@ -374,12 +374,17 @@ fn trash_in_every_space(db: &Db) -> (String, String, String) {
     let mine = make_folder(db, "mine", None);
     let theirs = make_folder(db, "theirs", None);
     db.with_conn(|c| {
+        mindstream_storage_core::spaces::share_for_tests(c, "own", Some("admin"), None, true)?;
+        mindstream_storage_core::spaces::share_for_tests(
+            c,
+            "other",
+            Some("read_write"),
+            Some("bo"),
+            false,
+        )?;
         c.execute_batch(&format!(
-            "UPDATE collections SET share_id = 'own', share_scope_id = 'own', shared_by_me = 1
-              WHERE id = '{mine}';
-             UPDATE collections SET share_id = 'other', share_scope_id = 'other',
-                    shared_role = 'read_write'
-              WHERE id = '{theirs}';"
+            "UPDATE collections SET space_id = 'own', anchor = 1 WHERE id = '{mine}';
+             UPDATE collections SET space_id = 'other', anchor = 1 WHERE id = '{theirs}';"
         ))?;
         Ok(())
     })

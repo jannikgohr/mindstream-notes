@@ -71,8 +71,8 @@ pub(super) fn folder_and_owner(
     db.with_conn(|conn| {
         let row = conn
             .query_row(
-                "SELECT name, shared_owner, COALESCE(shared_by_me, 0)
-                   FROM collections WHERE id = ?1",
+                "SELECT c.name, s.owner, s.shared_by_me
+                   FROM collections c JOIN spaces s ON s.id = c.space_id WHERE c.id = ?1",
                 params![root_folder_id],
                 |row| {
                     Ok((
@@ -97,12 +97,18 @@ mod tests {
 
     fn folder(db: &Db, id: &str, name: &str, owner: Option<&str>, by_me: bool) {
         db.with_conn(|conn| {
+            mindstream_storage_core::spaces::share_for_tests(
+                conn,
+                "scope_1",
+                Some("read_write"),
+                owner,
+                by_me,
+            )?;
             conn.execute(
                 "INSERT INTO collections(id, parent_collection_id, name, position,
-                                         created, modified, dirty, share_scope_id,
-                                         shared_owner, shared_by_me)
-                 VALUES (?1, NULL, ?2, 0, 1, 1, 0, 'scope_1', ?3, ?4)",
-                params![id, name, owner, by_me],
+                                         created, modified, dirty, space_id, anchor)
+                 VALUES (?1, NULL, ?2, 0, 1, 1, 0, 'scope_1', 1)",
+                params![id, name],
             )?;
             Ok(())
         })

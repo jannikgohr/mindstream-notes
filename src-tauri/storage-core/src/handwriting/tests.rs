@@ -137,13 +137,9 @@ fn a_read_only_share_is_refused() {
     let mut conn = vault();
     let id = ink_note(&conn, &ink_state(&[("a", vec![vec![(10.0, 10.0)]])]));
     recognizer_enabled(&conn, P).unwrap();
-    conn.execute_batch(
-        "INSERT INTO collections(id, name, position, created, modified, share_scope_id, shared_role, shared_by_me)
-         VALUES ('shared', 'Shared', 0, 1, 1, 'scope', 'read_only', 0);",
-    )
-    .unwrap();
+    crate::spaces::share_for_tests(&conn, "scope", Some("read_only"), Some("ada"), false).unwrap();
     conn.execute(
-        "UPDATE notes SET share_scope_id = 'scope' WHERE id = ?1",
+        "UPDATE notes SET space_id = 'scope' WHERE id = ?1",
         params![id],
     )
     .unwrap();

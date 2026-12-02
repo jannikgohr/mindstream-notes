@@ -807,6 +807,14 @@ impl CollectionManager {
         Ok(())
     }
 
+    /// Upload a new [`Collection`] as the account's vault. A Mindstream
+    /// server keeps one vault per account and refuses another with
+    /// [`Error::Conflict`].
+    pub fn upload_vault(&self, collection: &Collection) -> Result<()> {
+        self.collection_manager_online
+            .create_as(&collection.col, None, true)
+    }
+
     /// Upload a [`Collection`] using a transaction
     ///
     /// This call ensures that the collection hasn't changed since we last fetched it

@@ -8,9 +8,8 @@
 //! restore, slice D the in-process merge. Everything they need to read
 //! the manifest is defined here so they reuse the same types.
 //!
-//! Account identity in the manifest follows the design we settled on:
-//! the `etebase_collection_uid` for notes + folders read from the
-//! source DB's `sync_state` table. Same UID → same account. The
+//! Account identity in the manifest is the uid of the source DB's vault
+//! collection, from its `spaces` table. Same uid → same account. The
 //! friendly `username` / `server_url` come from the on-disk session
 //! file purely for UI surfacing on mismatch — they don't gate the
 //! match decision.

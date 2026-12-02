@@ -551,8 +551,26 @@ impl CollectionManagerOnline {
         collection: &EncryptedCollection,
         options: Option<&FetchOptions>,
     ) -> Result<()> {
+        self.create_as(collection, options, false)
+    }
+
+    /// `vault` marks the collection as the account's vault, of which a
+    /// Mindstream server keeps one.
+    pub fn create_as(
+        &self,
+        collection: &EncryptedCollection,
+        options: Option<&FetchOptions>,
+        vault: bool,
+    ) -> Result<()> {
+        #[derive(Serialize)]
+        struct Body<'a> {
+            #[serde(flatten)]
+            collection: &'a EncryptedCollection,
+            vault: bool,
+        }
+
         let url = apply_fetch_options(self.api_base.clone(), options);
-        let body = rmp_serde::to_vec_named(&collection)?;
+        let body = rmp_serde::to_vec_named(&Body { collection, vault })?;
 
         let res = self.client.post(url.as_str(), body)?;
         res.error_for_status()?;

@@ -67,6 +67,14 @@ Folders, notes, attachments and signatures are item types inside it. A note
 belongs to exactly one space. Moving it into or out of a shared folder deletes
 it from one collection and creates it in the other.
 
+An account has one vault. The server cannot read a collection's type, so the
+client says it is making the vault (`vault` in the create body,
+`CollectionManager::upload_vault` in the fork), and a unique index on the
+owner refuses a second one with 409 `vault_exists`, also when two devices
+make theirs at the same moment. The device that is refused lists the vault
+that exists and uses it. A deleted vault still holds the index, so an account
+whose vault was deleted cannot make another; the app never deletes it.
+
 The server cannot tell a note from an attachment, because an item's type sits
 in its encrypted metadata. Two consequences follow:
 
@@ -75,8 +83,8 @@ in its encrypted metadata. Two consequences follow:
 - Account limits can only use what the server can count: bytes, spaces, members
   per space, blob size and sessions. It cannot count notes.
 
-Locally a row belongs to a shared folder when its `share_scope_id` is the uid
-of the folder's collection. The collection is found by that uid in one fetch,
+Locally a row belongs to a shared folder when its `space_id` is the uid of
+the folder's collection. The collection is found by that uid in one fetch,
 so there is no list of manifests to search and nothing a second collection
 could claim.
 

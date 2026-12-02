@@ -210,8 +210,8 @@ edits on the Y.Text.
   its metadata: a folder (placement metadata), a note (a msgpack `NotePayload`
   carrying the yrs CRDT state and the tags' CRDT state plus
   parent/position/trash), an attachment or
-  a signature. Each sync finds or creates the collection, pulls by its one
-  `stoken` and applies what came kind by kind
+  a signature. Each sync finds or creates the collection (the server keeps one
+  per account), pulls by its one `stoken` and applies what came kind by kind
   ([`sync/pull.rs`](../../src-tauri/src/sync/pull.rs)), so a note's folder is in
   place before the note. It then pushes dirty rows via
   `ItemManager::transaction`, folders first. On a `Conflict` it refetches
@@ -230,11 +230,19 @@ told apart by type exactly as in the vault, and its content is a small manifest
 naming the root folder and who shared it. So sharing is one invitation and one
 membership, with no state in which someone holds part of a folder.
 
-Sharing **re-homes** the subtree: every row under the root is stamped with the
-collection's uid as `share_scope_id` and detached from the vault, and
-`sync::scopes` pushes and pulls it there. Items created in or moved into a
-shared folder later inherit the scope. A row carries one `share_scope_id` or
-none, so it lives in exactly one collection. Scoped sync is best effort: an
+Locally each space is a row of `spaces`: the vault, and one per shared folder
+with the collection's uid as its id. It holds the space's pull cursor and what
+this account is in a shared folder (role, owner, shared by me). Every synced
+row names its space in `space_id`, which cannot be NULL, and nothing cascades
+from a space: leaving a folder, stopping a share or losing one says what
+becomes of its rows before the space goes. The top folder of a shared folder
+has `anchor` set. The `account` table records which account the database
+syncs with and the account's cursor.
+
+Sharing **re-homes** the subtree: every row under the root is moved into the
+collection's space and detached from the vault, and `sync::scopes` pushes and
+pulls it there. Items created in or moved into a shared folder later inherit
+the space. A row is in one space, so it lives in exactly one collection. Scoped sync is best effort: an
 error there is logged, never propagated, so a broken share can't wedge the
 user's own vault sync.
 

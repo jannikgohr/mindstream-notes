@@ -59,14 +59,7 @@ fn kind_of(table: &str) -> &'static str {
 // ---------- spaces ----------
 
 fn vault_uid(conn: &Connection) -> AppResult<Option<String>> {
-    Ok(conn
-        .query_row(
-            "SELECT etebase_collection_uid FROM sync_state WHERE kind = ?1",
-            params![KIND_VAULT],
-            |r| r.get(0),
-        )
-        .optional()?
-        .flatten())
+    Ok(spaces::vault_collection(conn)?)
 }
 
 /// The collection uid of the space `scope`, as links name it.
@@ -82,6 +75,17 @@ pub(super) fn wire_space(conn: &Connection, scope: Option<&str>) -> AppResult<St
 /// `None`, a shared folder's is its uid.
 pub(super) fn scope_of_space(conn: &Connection, space: &str) -> AppResult<Option<String>> {
     Ok((vault_uid(conn)?.as_deref() != Some(space)).then(|| space.to_string()))
+}
+
+/// The local space a link names, for a delete queued against its item. A
+/// shared folder this device has not pulled yet is added, unseen, so that
+/// the delete has a space to wait in; a sync pulls it, or finds it gone.
+fn queue_space(conn: &Connection, space: &str) -> AppResult<String> {
+    let scope = scope_of_space(conn, space)?;
+    if let Some(scope) = &scope {
+        spaces::add_shared(conn, scope)?;
+    }
+    Ok(spaces::id(scope.as_deref()).to_string())
 }
 
 /// What this device can do with a space a link names.
@@ -100,16 +104,17 @@ fn reach(conn: &Connection, space: &str) -> AppResult<Reach> {
     if vault_uid(conn)?.as_deref() == Some(space) {
         return Ok(Reach::Writable);
     }
-    let anchor: Option<bool> = conn
+    // A shared folder is seen once a pull has said what this account is in
+    // it.
+    let read_only: Option<bool> = conn
         .query_row(
-            "SELECT shared_role = 'read_only' AND COALESCE(shared_by_me, 0) = 0
-               FROM collections WHERE share_scope_id = ?1 AND share_id IS NOT NULL",
+            "SELECT role = 'read_only' AND shared_by_me = 0
+               FROM spaces WHERE id = ?1 AND kind = 'shared' AND role IS NOT NULL",
             params![space],
-            |r| r.get::<_, Option<bool>>(0),
+            |r| r.get(0),
         )
-        .optional()?
-        .map(|read_only| read_only.unwrap_or(false));
-    Ok(match anchor {
+        .optional()?;
+    Ok(match read_only {
         Some(true) => Reach::ReadOnly,
         Some(false) => Reach::Writable,
         None => Reach::Unseen,
@@ -123,19 +128,15 @@ fn shared_with_me(conn: &Connection, scope: Option<&str>) -> AppResult<bool> {
         return Ok(false);
     };
     Ok(conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM collections
-          WHERE share_scope_id = ?1 AND share_id IS NOT NULL AND COALESCE(shared_by_me, 0) = 0)",
+        "SELECT EXISTS(SELECT 1 FROM spaces
+          WHERE id = ?1 AND kind = 'shared' AND role IS NOT NULL AND shared_by_me = 0)",
         params![scope],
         |r| r.get(0),
     )?)
 }
 
 fn read_only_scope(t: &str) -> String {
-    format!(
-        "EXISTS(SELECT 1 FROM collections o
-                 WHERE o.share_scope_id = {t}.share_scope_id AND o.shared_role = 'read_only'
-                   AND COALESCE(o.shared_by_me, 0) = 0)"
-    )
+    spaces::read_only_sql(&format!("{t}.space_id"))
 }
 
 // ---------- rows ----------
@@ -162,14 +163,14 @@ fn row(conn: &Connection, table: &str, id: &str) -> AppResult<Option<Row>> {
     Ok(conn
         .query_row(
             &format!(
-                "SELECT share_scope_id, etebase_uid, claim, from_space, from_uid,
+                "SELECT space_id, etebase_uid, claim, from_space, from_uid,
                         awaits_space, awaits_uid, modified, {KEY_COLUMNS}
                    FROM {table} WHERE id = ?1"
             ),
             params![id],
             |r| {
                 Ok(Row {
-                    scope: r.get(0)?,
+                    scope: spaces::scope(r.get(0)?),
                     uid: r.get(1)?,
                     claim: r.get(2)?,
                     from: link(r.get(3)?, r.get(4)?),
@@ -353,11 +354,11 @@ pub(super) fn apply_remote_delete(
             tx.execute(
                 &format!(
                     "INSERT OR REPLACE INTO moves_seen
-                        (space, uid, to_space, to_uid, {KEY_COLUMNS}, row_id)
+                        (space_id, uid, to_space, to_uid, {KEY_COLUMNS}, row_id)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"
                 ),
                 params![
-                    wire_space(&tx, scope)?,
+                    spaces::id(scope),
                     etebase_uid,
                     to.map(|to| &to.space),
                     to.map(|to| &to.uid),
@@ -395,14 +396,14 @@ fn deleted_item(
         .query_row(
             &format!(
                 "SELECT id FROM {table}
-                  WHERE share_scope_id IS ?2
+                  WHERE space_id = ?2
                     AND (etebase_uid = ?1
                          OR (etebase_uid IS NULL AND claim = 'home'
                              AND from_space = ?3 AND from_uid = ?1
                              AND NOT EXISTS(SELECT 1 FROM tombstones t
                                              WHERE t.row_id = {table}.id)))"
             ),
-            params![uid, scope, here.space],
+            params![uid, spaces::id(scope), here.space],
             |r| r.get(0),
         )
         .optional()?;
@@ -482,9 +483,9 @@ fn resolve_pending(
     let queued: Vec<Queued> = {
         let mut stmt = conn.prepare(
             "SELECT row_id, deleted_at, seen_etag FROM tombstones
-              WHERE kind = ?1 AND etebase_uid = ?2 AND share_scope_id IS ?3",
+              WHERE kind = ?1 AND etebase_uid = ?2 AND space_id = ?3",
         )?;
-        let rows = stmt.query_map(params![kind, uid, scope], |r| {
+        let rows = stmt.query_map(params![kind, uid, spaces::id(scope)], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?))
         })?;
         rows.collect::<rusqlite::Result<_>>()?
@@ -498,8 +499,8 @@ fn resolve_pending(
     };
     let drop_queued = || -> AppResult<()> {
         conn.execute(
-            "DELETE FROM tombstones WHERE kind = ?1 AND etebase_uid = ?2 AND share_scope_id IS ?3",
-            params![kind, uid, scope],
+            "DELETE FROM tombstones WHERE kind = ?1 AND etebase_uid = ?2 AND space_id = ?3",
+            params![kind, uid, spaces::id(scope)],
         )?;
         Ok(())
     };
@@ -546,13 +547,13 @@ fn resolve_pending(
                             // pull, see [`drop_emptied_folders`].
                             conn.execute(
                                 "INSERT OR REPLACE INTO tombstones
-                                    (kind, etebase_uid, queued_at, share_scope_id, row_id,
+                                    (kind, etebase_uid, queued_at, space_id, row_id,
                                      deleted_at)
                                  VALUES ('folder', ?1, ?2, ?3, ?4, ?5)",
                                 params![
                                     uid,
                                     mindstream_storage_core::time::now_ms(),
-                                    scope,
+                                    spaces::id(scope),
                                     id,
                                     fate.order.map_or(i64::MAX, |order| order.moved_at)
                                 ],
@@ -581,12 +582,12 @@ fn resolve_pending(
                 // The copy goes too, once its item says it is that row: the
                 // delete that names it is one end only. Sent without that,
                 // see `push`. The item may have made the row again here.
-                let there = scope_of_space(conn, &to.space)?;
+                let there = queue_space(conn, &to.space)?;
                 let copy: Option<(String, Option<String>)> = conn
                     .query_row(
                         &format!(
                             "SELECT id, etebase_etag FROM {table}
-                              WHERE etebase_uid = ?1 AND share_scope_id IS ?2"
+                              WHERE etebase_uid = ?1 AND space_id = ?2"
                         ),
                         params![to.uid, there],
                         |r| Ok((r.get(0)?, r.get(1)?)),
@@ -615,7 +616,7 @@ fn resolve_pending(
                             // [`drop_emptied_folders`].
                             conn.execute(
                                 "INSERT OR REPLACE INTO tombstones
-                                    (kind, etebase_uid, queued_at, share_scope_id, seen_etag,
+                                    (kind, etebase_uid, queued_at, space_id, seen_etag,
                                      row_id, deleted_at)
                                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                                 params![
@@ -638,7 +639,7 @@ fn resolve_pending(
                 };
                 conn.execute(
                     "INSERT OR REPLACE INTO tombstones
-                        (kind, etebase_uid, queued_at, share_scope_id, seen_etag, row_id,
+                        (kind, etebase_uid, queued_at, space_id, seen_etag, row_id,
                          deleted_at)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                     params![
@@ -663,17 +664,17 @@ fn resolve_pending(
 /// the same request (`push`).
 fn go_on_from(conn: &Connection, table: &str, id: &str, to: &Link) -> AppResult<()> {
     conn.execute(
-        "INSERT INTO tombstones (kind, etebase_uid, queued_at, share_scope_id, seen_etag, row_id)
+        "INSERT INTO tombstones (kind, etebase_uid, queued_at, space_id, seen_etag, row_id)
          VALUES (?1, ?2, ?3, ?4, NULL, ?5)
          ON CONFLICT(kind, etebase_uid) DO UPDATE SET
-            share_scope_id = excluded.share_scope_id, deleted_at = NULL,
+            space_id = excluded.space_id, deleted_at = NULL,
             seen_etag = CASE WHEN row_id IS excluded.row_id THEN seen_etag END,
             row_id = excluded.row_id",
         params![
             kind_of(table),
             to.uid,
             mindstream_storage_core::time::now_ms(),
-            scope_of_space(conn, &to.space)?,
+            queue_space(conn, &to.space)?,
             id
         ],
     )?;
@@ -702,14 +703,16 @@ fn delete_unsent(conn: &Connection, table: &str, id: &str) -> AppResult<()> {
 /// The item `uid` of `space` now matters to a row here. If a pull saw it
 /// go already, that is applied now.
 fn follow_seen(conn: &Connection, space: &str, uid: &str) -> AppResult<()> {
+    let scope = scope_of_space(conn, space)?;
+    let space_id = spaces::id(scope.as_deref());
     type Seen = (Option<String>, Option<String>, MoveKey, Option<String>);
     let seen: Option<Seen> = conn
         .query_row(
             &format!(
                 "SELECT to_space, to_uid, {KEY_COLUMNS}, row_id FROM moves_seen
-                  WHERE space = ?1 AND uid = ?2"
+                  WHERE space_id = ?1 AND uid = ?2"
             ),
-            params![space, uid],
+            params![space_id, uid],
             |r| Ok((r.get(0)?, r.get(1)?, read_key(r, 2)?, r.get(6)?)),
         )
         .optional()?;
@@ -717,15 +720,14 @@ fn follow_seen(conn: &Connection, space: &str, uid: &str) -> AppResult<()> {
         return Ok(());
     };
     conn.execute(
-        "DELETE FROM moves_seen WHERE space = ?1 AND uid = ?2",
-        params![space, uid],
+        "DELETE FROM moves_seen WHERE space_id = ?1 AND uid = ?2",
+        params![space_id, uid],
     )?;
     let fate = Fate {
         moved_to: link(to_space, to_uid),
         order: Some(order),
         row,
     };
-    let scope = scope_of_space(conn, space)?;
     for table in ["collections", "notes"] {
         deleted_item(conn, table, uid, scope.as_deref(), &fate)?;
     }
@@ -743,14 +745,14 @@ fn delete_asset(conn: &Connection, etebase_uid: &str, scope: Option<&str>) -> Ap
         // names it.
         conn.execute(
             "UPDATE assets SET owning_note_id = ?3
-             WHERE etebase_uid = ?1 AND share_scope_id IS ?2",
-            params![etebase_uid, scope, note_id],
+             WHERE etebase_uid = ?1 AND space_id = ?2",
+            params![etebase_uid, spaces::id(scope), note_id],
         )?;
     }
     let detached = conn.execute(
         "UPDATE assets SET etebase_uid = NULL, etebase_etag = NULL, claim = 'let_go'
-         WHERE etebase_uid = ?1 AND share_scope_id IS ?2 AND dirty = 1",
-        params![etebase_uid, scope],
+         WHERE etebase_uid = ?1 AND space_id = ?2 AND dirty = 1",
+        params![etebase_uid, spaces::id(scope)],
     )?;
     if detached > 0 {
         return Ok(());
@@ -759,8 +761,8 @@ fn delete_asset(conn: &Connection, etebase_uid: &str, scope: Option<&str>) -> Ap
         conn.execute(
             "UPDATE assets SET etebase_uid = NULL, etebase_etag = NULL, claim = 'let_go',
                     dirty = 1
-             WHERE etebase_uid = ?1 AND share_scope_id IS ?2",
-            params![etebase_uid, scope],
+             WHERE etebase_uid = ?1 AND space_id = ?2",
+            params![etebase_uid, spaces::id(scope)],
         )?;
         log::warn!(
             "[sync] kept asset item {etebase_uid}: deleted remotely but a note here still shows it; re-uploading"
@@ -768,8 +770,8 @@ fn delete_asset(conn: &Connection, etebase_uid: &str, scope: Option<&str>) -> Ap
         return Ok(());
     }
     conn.execute(
-        "DELETE FROM assets WHERE etebase_uid = ?1 AND share_scope_id IS ?2",
-        params![etebase_uid, scope],
+        "DELETE FROM assets WHERE etebase_uid = ?1 AND space_id = ?2",
+        params![etebase_uid, spaces::id(scope)],
     )?;
     Ok(())
 }
@@ -783,8 +785,8 @@ fn note_still_drawing(
 ) -> AppResult<Option<String>> {
     let asset_id: Option<String> = conn
         .query_row(
-            "SELECT id FROM assets WHERE etebase_uid = ?1 AND share_scope_id IS ?2",
-            params![etebase_uid, scope],
+            "SELECT id FROM assets WHERE etebase_uid = ?1 AND space_id = ?2",
+            params![etebase_uid, spaces::id(scope)],
             |r| r.get(0),
         )
         .optional()?;
@@ -855,12 +857,12 @@ pub(super) fn may_write(
         if let Some(came_from) = came_from {
             conn.execute(
                 "DELETE FROM tombstones
-                  WHERE kind = ?1 AND row_id = ?2 AND etebase_uid = ?3 AND share_scope_id IS ?4",
+                  WHERE kind = ?1 AND row_id = ?2 AND etebase_uid = ?3 AND space_id = ?4",
                 params![
                     kind_of(table),
                     id,
                     came_from.uid,
-                    scope_of_space(conn, &came_from.space)?
+                    spaces::id(scope_of_space(conn, &came_from.space)?.as_deref())
                 ],
             )?;
         }
@@ -915,8 +917,8 @@ fn pending_source(
     let queued: Option<(Option<String>, Option<i64>)> = conn
         .query_row(
             "SELECT row_id, deleted_at FROM tombstones
-              WHERE kind = ?1 AND etebase_uid = ?2 AND share_scope_id IS ?3",
-            params![kind, uid, scope],
+              WHERE kind = ?1 AND etebase_uid = ?2 AND space_id = ?3",
+            params![kind, uid, spaces::id(scope)],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
@@ -966,9 +968,9 @@ fn pending_source(
     let source = scope_of_space(conn, &came_from.space)?;
     let starts_there: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM tombstones
-          WHERE kind = ?1 AND etebase_uid = ?2 AND share_scope_id IS ?3 AND row_id = ?4
+          WHERE kind = ?1 AND etebase_uid = ?2 AND space_id = ?3 AND row_id = ?4
             AND deleted_at IS NULL)",
-        params![kind, came_from.uid, source, id],
+        params![kind, came_from.uid, spaces::id(source.as_deref()), id],
         |r| r.get(0),
     )?;
     if !starts_there {
@@ -986,7 +988,7 @@ fn pending_source(
     // This move won and goes on from the item, or the item takes the row.
     let goes_on: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM tombstones
-          WHERE kind = ?1 AND etebase_uid = ?2 AND share_scope_id IS NULL)",
+          WHERE kind = ?1 AND etebase_uid = ?2 AND space_id = 'vault')",
         params![kind, uid],
         |r| r.get(0),
     )?;
@@ -1023,9 +1025,9 @@ pub(super) fn arrived(
 pub(super) fn may_write_asset(conn: &Connection, id: &str, scope: Option<&str>) -> AppResult<bool> {
     let home: Option<(Option<String>, Option<String>, String)> = conn
         .query_row(
-            "SELECT share_scope_id, etebase_uid, claim FROM assets WHERE id = ?1",
+            "SELECT space_id, etebase_uid, claim FROM assets WHERE id = ?1",
             params![id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((spaces::scope(r.get(0)?), r.get(1)?, r.get(2)?)),
         )
         .optional()?;
     Ok(match home {
@@ -1076,7 +1078,7 @@ pub(super) fn drop_emptied_folders(conn: &mut Connection) -> AppResult<()> {
     let tx = conn.transaction()?;
     let doomed = "SELECT t.row_id FROM tombstones t JOIN collections c ON c.id = t.row_id
                    WHERE t.kind = 'folder' AND t.deleted_at IS NOT NULL
-                     AND c.etebase_uid IS NULL AND c.share_scope_id IS NOT t.share_scope_id";
+                     AND c.etebase_uid IS NULL AND c.space_id != t.space_id";
     loop {
         let empty: Vec<String> = {
             let mut stmt = tx.prepare(&format!(
@@ -1102,7 +1104,7 @@ pub(super) fn drop_emptied_folders(conn: &mut Connection) -> AppResult<()> {
     // item is queued for deletion: it goes with its item if it is empty now.
     let copies = "SELECT t.row_id FROM tombstones t JOIN collections c ON c.id = t.row_id
                    WHERE t.kind = 'folder' AND t.deleted_at IS NOT NULL
-                     AND c.etebase_uid = t.etebase_uid AND c.share_scope_id IS t.share_scope_id";
+                     AND c.etebase_uid = t.etebase_uid AND c.space_id = t.space_id";
     loop {
         let empty: Vec<String> = {
             let mut stmt = tx.prepare(&format!(
@@ -1147,24 +1149,22 @@ pub(super) fn forget_moves_seen(conn: &Connection) -> AppResult<()> {
 pub(super) fn follow_parent_space(conn: &mut Connection) -> AppResult<()> {
     let elsewhere = |t: &str| {
         format!(
-            "SELECT {t}.id, p.share_scope_id FROM {t}
+            "SELECT {t}.id, p.space_id FROM {t}
                JOIN collections p ON p.id = {t}.parent_collection_id
               WHERE {t}.claim = 'home' AND p.claim = 'home' AND {t}.trashed_at IS NULL
-                AND {t}.share_scope_id IS NOT p.share_scope_id
-                AND NOT EXISTS(SELECT 1 FROM collections o
-                                WHERE o.share_scope_id = p.share_scope_id
-                                  AND o.shared_role = 'read_only'
-                                  AND COALESCE(o.shared_by_me, 0) = 0)"
+                AND {t}.space_id != p.space_id
+                AND NOT {}",
+            read_only_scope("p")
         )
     };
     let tx = conn.transaction()?;
     loop {
         let folders: Vec<(String, Option<String>)> = {
             let mut stmt = tx.prepare(&format!(
-                "{} AND collections.share_id IS NULL",
+                "{} AND collections.anchor = 0",
                 elsewhere("collections")
             ))?;
-            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, spaces::scope(r.get(1)?))))?;
             rows.collect::<rusqlite::Result<_>>()?
         };
         let Some((id, scope)) = folders.into_iter().next() else {
@@ -1177,7 +1177,7 @@ pub(super) fn follow_parent_space(conn: &mut Connection) -> AppResult<()> {
     }
     let notes: Vec<(String, Option<String>)> = {
         let mut stmt = tx.prepare(&elsewhere("notes"))?;
-        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, spaces::scope(r.get(1)?))))?;
         rows.collect::<rusqlite::Result<_>>()?
     };
     for (id, scope) in notes {
@@ -1191,10 +1191,10 @@ pub(super) fn follow_parent_space(conn: &mut Connection) -> AppResult<()> {
             mindstream_storage_core::tombstones::queue_tombstone(&tx, "note", &uid)?;
         }
         tx.execute(
-            "UPDATE notes SET share_scope_id = ?2, etebase_uid = NULL, etebase_etag = NULL,
+            "UPDATE notes SET space_id = ?2, etebase_uid = NULL, etebase_etag = NULL,
                     dirty = 1
               WHERE id = ?1",
-            params![id, scope],
+            params![id, spaces::id(scope.as_deref())],
         )?;
         mindstream_storage_core::sharing::rehome_assets_for_notes(
             &tx,
@@ -1208,7 +1208,7 @@ pub(super) fn follow_parent_space(conn: &mut Connection) -> AppResult<()> {
     // restore would put it, so that every device has it in the same place.
     for t in ["notes", "collections"] {
         let anchor = if t == "collections" {
-            "AND share_id IS NULL"
+            "AND anchor = 0"
         } else {
             ""
         };
@@ -1216,11 +1216,11 @@ pub(super) fn follow_parent_space(conn: &mut Connection) -> AppResult<()> {
             &format!(
                 "UPDATE {t} SET dirty = 1, parent_collection_id =
                         (SELECT r.id FROM collections r
-                          WHERE r.share_scope_id = {t}.share_scope_id AND r.share_id IS NOT NULL)
+                          WHERE r.space_id = {t}.space_id AND r.anchor = 1)
                   WHERE trashed_at IS NOT NULL AND claim = 'home' {anchor}
                     AND EXISTS(SELECT 1 FROM collections p
                                 WHERE p.id = {t}.parent_collection_id
-                                  AND p.share_scope_id IS NOT {t}.share_scope_id)"
+                                  AND p.space_id != {t}.space_id)"
             ),
             [],
         )?;
@@ -1240,15 +1240,15 @@ pub(super) fn bring_attachments_along(conn: &Connection) -> AppResult<()> {
     // more, and an image that another note has too has that one for owner.
     let notes: Vec<(String, Option<String>)> = {
         let mut stmt = conn.prepare(&format!(
-            "SELECT DISTINCT n.id, n.share_scope_id FROM notes n
+            "SELECT DISTINCT n.id, n.space_id FROM notes n
                JOIN assets a ON a.owning_note_id = n.id
                              OR a.id IN (SELECT asset_id FROM asset_refs WHERE note_id = n.id)
               WHERE n.claim = 'home' AND a.claim = 'home'
-                AND a.share_scope_id IS NOT n.share_scope_id
+                AND a.space_id != n.space_id
                 AND NOT {}",
             read_only_scope("n")
         ))?;
-        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, spaces::scope(r.get(1)?))))?;
         rows.collect::<rusqlite::Result<_>>()?
     };
     for (id, scope) in notes {
@@ -1276,10 +1276,10 @@ pub(super) fn recover_as_new_note(tx: &Connection, id: &str) -> AppResult<()> {
         "INSERT INTO notes
                 (id, parent_collection_id, title, body, position, created, modified,
                  trashed_at, yrs_state, dirty, favourite, note_kind,
-                 tags_state, share_scope_id)
+                 tags_state, space_id)
          SELECT ?2, parent_collection_id, title, body, position, created, modified, trashed_at,
                 yrs_state, 1, favourite, note_kind, tags_state,
-                share_scope_id
+                space_id
            FROM notes WHERE id = ?1",
         params![id, new],
     )?;
@@ -1288,11 +1288,11 @@ pub(super) fn recover_as_new_note(tx: &Connection, id: &str) -> AppResult<()> {
     tx.execute(
         "UPDATE notes SET parent_collection_id =
                 (SELECT r.id FROM collections r
-                  WHERE r.share_scope_id = notes.share_scope_id AND r.share_id IS NOT NULL)
+                  WHERE r.space_id = notes.space_id AND r.anchor = 1)
           WHERE id = ?1 AND trashed_at IS NULL
             AND EXISTS(SELECT 1 FROM collections p
                         WHERE p.id = notes.parent_collection_id
-                          AND p.share_scope_id IS NOT notes.share_scope_id)",
+                          AND p.space_id != notes.space_id)",
         params![new],
     )?;
     tx.execute(
@@ -1306,7 +1306,7 @@ pub(super) fn recover_as_new_note(tx: &Connection, id: &str) -> AppResult<()> {
     let attached: Vec<(String, Option<String>)> = {
         let mut stmt = tx.prepare(
             "SELECT a.id, a.etebase_uid FROM assets a
-               JOIN notes n ON n.id = ?1 AND a.share_scope_id IS n.share_scope_id
+               JOIN notes n ON n.id = ?1 AND a.space_id = n.space_id
               WHERE a.owning_note_id = ?1
                  OR a.id IN (SELECT asset_id FROM asset_refs WHERE note_id = ?1)",
         )?;
@@ -1317,8 +1317,8 @@ pub(super) fn recover_as_new_note(tx: &Connection, id: &str) -> AppResult<()> {
         let own = format!("asset_{}", uuid::Uuid::new_v4());
         tx.execute(
             "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created,
-                                modified, share_scope_id, content_hash, dirty)
-             SELECT ?2, ?3, mime_type, bytes, size, created, ?4, share_scope_id, content_hash, 1
+                                modified, space_id, content_hash, dirty)
+             SELECT ?2, ?3, mime_type, bytes, size, created, ?4, space_id, content_hash, 1
                FROM assets WHERE id = ?1",
             params![asset, own, new, now],
         )?;
@@ -1352,27 +1352,5 @@ pub(super) fn recover_as_new_note(tx: &Connection, id: &str) -> AppResult<()> {
     }
     tx.execute("DELETE FROM notes WHERE id = ?1", params![id])?;
     log::info!("[sync] kept the unsent changes of note {id} as a new note {new}");
-    Ok(())
-}
-
-/// Forget what sync keeps about the pulls of a shared folder this account
-/// no longer has. A hold left behind would keep the account's cursor from
-/// ever moving on: nothing visits the folder again to clear it.
-pub(crate) fn forget_pull_markers(
-    conn: &Connection,
-    live_scopes: &dyn Fn(&str) -> bool,
-) -> AppResult<()> {
-    let markers: Vec<String> = {
-        let mut stmt =
-            conn.prepare("SELECT kind FROM sync_state WHERE kind LIKE 'held:scope:%'")?;
-        let rows = stmt.query_map([], |r| r.get(0))?;
-        rows.collect::<rusqlite::Result<_>>()?
-    };
-    for marker in markers {
-        let scope = marker.splitn(3, ':').nth(2).unwrap_or_default();
-        if !live_scopes(scope) {
-            conn.execute("DELETE FROM sync_state WHERE kind = ?1", params![marker])?;
-        }
-    }
     Ok(())
 }

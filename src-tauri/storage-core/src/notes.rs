@@ -420,14 +420,14 @@ pub fn create_as(
     let note_kind = input.note_kind.unwrap_or_else(default_note_kind);
     // Inherit the parent folder's share scope so a note created inside a shared
     // folder is routed into that scope's collection (and pulled by recipients)
-    // rather than the vault. Root / vault parent → NULL, i.e. vault-local.
-    let share_scope_id = match input.parent_collection_id.as_deref() {
+    // rather than the vault. Root / vault parent → the vault.
+    let scope = match input.parent_collection_id.as_deref() {
         Some(parent) => crate::sharing::collection_scope(conn, parent)?,
         None => None,
     };
     conn.execute(
         "INSERT INTO notes(id, parent_collection_id, title, body, position,
-                            created, modified, dirty, note_kind, share_scope_id, yrs_state)
+                            created, modified, dirty, note_kind, space_id, yrs_state)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, 1, ?7, ?8, ?9)",
         params![
             id,
@@ -437,7 +437,7 @@ pub fn create_as(
             position,
             now,
             note_kind,
-            share_scope_id,
+            crate::spaces::id(scope.as_deref()),
             yrs_state,
         ],
     )?;

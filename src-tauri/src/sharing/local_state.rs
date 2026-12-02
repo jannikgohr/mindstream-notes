@@ -3,10 +3,9 @@
 
 use super::*;
 
-/// Stamp the local root folder as shared by this account. `scope` is the
-/// uid of the shared collection, which is both what the rows under the root
-/// are tagged with and what marks the root as the top of a share. Whoever
-/// shares a folder is its admin.
+/// Record the space of a folder this account has just shared, and mark the
+/// local root folder as its top. `scope` is the uid of the shared
+/// collection. Whoever shares a folder is its admin.
 pub(super) fn record_outgoing_share(
     conn: &Connection,
     collection_id: &str,
@@ -15,16 +14,14 @@ pub(super) fn record_outgoing_share(
 ) -> AppResult<()> {
     let now = mindstream_storage_core::time::now_ms();
     let role_db = share_access_level_to_db(ShareAccessLevel::Admin);
+    mindstream_storage_core::spaces::add_shared(conn, scope)?;
     conn.execute(
-        "UPDATE collections
-            SET share_scope_id = ?1,
-                share_id = ?1,
-                shared_role = ?2,
-                shared_owner = ?3,
-                shared_by_me = 1,
-                modified = ?4
-          WHERE id = ?5",
-        params![scope, role_db, owner, now, collection_id],
+        "UPDATE spaces SET role = ?2, owner = ?3, shared_by_me = 1 WHERE id = ?1",
+        params![scope, role_db, owner],
+    )?;
+    conn.execute(
+        "UPDATE collections SET space_id = ?1, anchor = 1, modified = ?2 WHERE id = ?3",
+        params![scope, now, collection_id],
     )?;
     Ok(())
 }
@@ -46,6 +43,7 @@ pub(super) fn move_into_space(
     created: bool,
     owner: Option<&str>,
 ) -> AppResult<()> {
+    mindstream_storage_core::spaces::add_shared(conn, scope)?;
     if created || subtree_outside_scope(conn, collection_id, scope)? {
         rehome_folder_subtree(conn, collection_id, Some(scope))?;
     }
@@ -72,11 +70,11 @@ pub(super) fn subtree_outside_scope(
         )
         SELECT EXISTS(
             SELECT 1 FROM collections
-             WHERE id IN (SELECT id FROM subtree) AND share_scope_id IS NOT ?2
+             WHERE id IN (SELECT id FROM subtree) AND space_id != ?2
         ) OR EXISTS(
             SELECT 1 FROM notes
              WHERE parent_collection_id IN (SELECT id FROM subtree)
-               AND share_scope_id IS NOT ?2
+               AND space_id != ?2
         )",
         params![root_folder_id, scope],
         |row| row.get(0),
@@ -85,39 +83,20 @@ pub(super) fn subtree_outside_scope(
 
 /// Reverse a share on the owner's side, locally: re-home the folder's subtree
 /// from its shared scope back into the vault (so the owner keeps the content as a
-/// personal folder) and strip the anchor's share membership columns. The caller
+/// personal folder), and stop marking the folder as the top of a share. The caller
 /// revokes the server-side scope collections separately. Pure DB mutation, so it
 /// is unit-testable without a server.
 pub(super) fn detach_owner_share(conn: &Connection, root_folder_id: &str) -> AppResult<()> {
-    // Only re-home when the folder is actually scoped: rehome detaches + repushes
-    // the whole subtree, which is needless churn (and tombstones vault items) if
-    // the share was already broken with a NULL scope. Either way we clear the
-    // anchor's share columns below so it reads as an ordinary personal folder.
-    let scope: Option<String> = conn
-        .query_row(
-            "SELECT share_scope_id FROM collections WHERE id = ?1",
-            params![root_folder_id],
-            |row| row.get::<_, Option<String>>(0),
-        )
-        .optional()?
-        .flatten();
-    if scope.is_some() {
-        // Subtree home to the vault: tombstones the scoped rows, clears
-        // share_scope_id across the subtree, and marks dirty for the vault push.
-        rehome_folder_subtree(conn, root_folder_id, None)?;
-    }
     let now = mindstream_storage_core::time::now_ms();
     conn.execute(
-        "UPDATE collections
-            SET shared_by_me = 0,
-                share_id = NULL,
-                shared_role = NULL,
-                shared_owner = NULL,
-                share_scope_id = NULL,
-                modified = ?1
-          WHERE id = ?2",
+        "UPDATE collections SET anchor = 0, modified = ?1 WHERE id = ?2",
         params![now, root_folder_id],
     )?;
+    if collection_scope(conn, root_folder_id)?.is_some() {
+        // Subtree home to the vault: tombstones the shared rows, moves the
+        // subtree to the vault, and marks it dirty for the vault push.
+        rehome_folder_subtree(conn, root_folder_id, None)?;
+    }
     Ok(())
 }
 
@@ -125,7 +104,7 @@ pub(super) fn detach_owner_share(conn: &Connection, root_folder_id: &str) -> App
 ///
 /// For every folder under `root_folder_id` (inclusive) and every note/asset
 /// beneath them: queue a delete for anything already pushed (done first, so
-/// `queue_tombstone` reads each row's *current* `share_scope_id` and routes the
+/// `queue_tombstone` reads each row's *current* `space_id` and routes the
 /// delete to the collection the row currently lives in — the vault when the
 /// subtree was unscoped, or the source scope when moving between shares), then
 /// stamp the target scope, clear `etebase_uid`, and mark dirty so the next sync
@@ -135,7 +114,7 @@ pub(super) fn detach_owner_share(conn: &Connection, root_folder_id: &str) -> App
 ///
 /// Callers must only invoke this when the scope actually changes; it always
 /// detaches + repushes, which is wasted churn when source == target. Callers
-/// must also skip folders that are themselves a share anchor (`share_id` set) —
+/// must also skip folders that are themselves a share anchor (`anchor` set) —
 /// a share root's scope is defined by the share, not by where it sits in the
 /// owner's tree, so moving it around must not strip the scope.
 ///
@@ -184,18 +163,20 @@ pub(super) fn local_share_state(
     collection_id: &str,
 ) -> AppResult<CollectionShareState> {
     conn.query_row(
-        "SELECT id, share_id, shared_role, shared_owner, shared_by_me
-           FROM collections
-          WHERE id = ?1",
+        &format!(
+            "SELECT {} FROM collections c {} WHERE c.id = ?1",
+            mindstream_storage_core::collections::COLUMNS,
+            mindstream_storage_core::collections::SPACE_JOIN
+        ),
         params![collection_id],
         |row| {
-            let role: Option<String> = row.get(2)?;
+            let role: Option<String> = row.get("shared_role")?;
             Ok(CollectionShareState {
-                collection_id: row.get(0)?,
-                share_id: row.get(1)?,
+                collection_id: row.get("id")?,
+                share_id: row.get("share_id")?,
                 shared_role: role.as_deref().and_then(share_access_level_from_db),
-                shared_owner: row.get(3)?,
-                shared_by_me: row.get::<_, i64>(4)? != 0,
+                shared_owner: row.get("shared_owner")?,
+                shared_by_me: row.get::<_, i64>("shared_by_me")? != 0,
                 members: Vec::new(),
                 outgoing_invitations: Vec::new(),
             })

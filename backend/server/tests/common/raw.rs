@@ -156,22 +156,31 @@ impl Device {
     }
 
     pub async fn create_collection(&self) -> String {
+        let (collection, status, _) = self.create_collection_as(false).await;
+        assert_eq!(status, 201, "create collection");
+        collection
+    }
+
+    /// Make a collection, `vault` saying whether it is the account's vault.
+    /// Returns its uid, the status and the body.
+    pub async fn create_collection_as(&self, vault: bool) -> (String, u16, Value) {
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
         struct Create {
             item: WireItem,
             collection_key: serde_bytes::ByteBuf,
             collection_type: serde_bytes::ByteBuf,
+            vault: bool,
         }
         let collection = uid();
         let body = Create {
             item: item(&collection),
             collection_key: bytes(b"key"),
             collection_type: bytes(b"type"),
+            vault,
         };
-        let (status, _) = self.post("/collection/", &body).await;
-        assert_eq!(status, 201, "create collection");
-        collection
+        let (status, body) = self.post("/collection/", &body).await;
+        (collection, status, body)
     }
 
     /// Push one new item and return its uid.

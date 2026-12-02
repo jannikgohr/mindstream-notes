@@ -51,6 +51,7 @@ use etebase::managers::{CollectionManager, ItemManager};
 use etebase::utils::randombytes;
 use etebase::{Account, Collection, CollectionAccessLevel, FetchOptions, Item, ItemMetadata};
 use hkdf::Hkdf;
+use mindstream_storage_core::spaces;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
@@ -59,13 +60,11 @@ use tauri::{AppHandle, Emitter, Manager};
 use apply::*;
 pub(crate) use changes::forget_account_cursor;
 use changes::*;
-pub(crate) use claim::forget_pull_markers;
 use claim::*;
 use collections::*;
 use limits::LimitReached;
 use local_rows::*;
 use payloads::*;
-pub(crate) use pull::held_key;
 use pull::*;
 use push::*;
 
@@ -82,8 +81,6 @@ const ITEM_TYPE_FOLDER: &str = "ms-md-folder";
 const ITEM_TYPE_ASSET: &str = "ms-md-asset";
 const ITEM_TYPE_SIGNATURE: &str = "ms-md-signature";
 
-/// The `sync_state` row of the vault collection: its uid and its cursor.
-const KIND_VAULT: &str = "vault";
 // What kind of row a tombstone or a remote uid belongs to.
 const KIND_NOTES: &str = "notes";
 const KIND_FOLDERS: &str = "folders";
@@ -233,6 +230,10 @@ pub(crate) fn run_session(
     account: &Account,
     self_username: Option<&str>,
 ) -> Result<Option<SyncDelta>, String> {
+    if let Some(info) = auth::read_session_info(app).map_err(|e| e.to_string())? {
+        db.with_conn(|c| sign_in(c, &info.server_url, &info.username))
+            .map_err(|e| e.to_string())?;
+    }
     let seal = auth::room_key_seal(app);
     match run(db, account, self_username, seal.as_ref()) {
         Ok(mut delta) => {
@@ -489,15 +490,14 @@ pub struct SyncDelta {
 /// changed it, this device has something to send to it, or the device has
 /// not settled on a vault collection yet. `None` when it is left alone.
 fn open_vault(db: &Db, cm: &CollectionManager, changes: &Changes) -> AppResult<Option<Collection>> {
-    let (cached_uid, passes_left) = load_collection_state(db, KIND_VAULT)?;
-    let settled = cached_uid.is_some() && passes_left == 0;
-    // Any vault collection in the answer counts, the one in use or another.
-    // A second one is what `ensure_collection` exists to sort out.
+    let settled = db
+        .with_conn(|c| Ok(spaces::vault_collection(c)?))?
+        .is_some();
     let changed = !changes.vault.is_empty();
     if !visits_vault(changes.full, settled, changed, vault_has_local_work(db)?) {
         return Ok(None);
     }
-    ensure_collection(db, cm, KIND_VAULT, COLLECTION_TYPE_VAULT, &changes.vault).map(Some)
+    ensure_vault(db, cm, &changes.vault).map(Some)
 }
 
 fn run(
@@ -548,7 +548,6 @@ fn run(
     // applied before the notes in it and a note before its assets.
     let vault = SpacePull {
         scope: None,
-        stoken_key: KIND_VAULT,
         preserve_dirty_local_edits: true,
     };
     let mut held: Vec<Held> = Vec::new();
@@ -639,7 +638,7 @@ fn run(
     // A space held back for its format keeps it back too, so every sync
     // visits that space again and says so until the hold ends.
     if shared.complete && !holds_remain(db)? && delta.formats.is_empty() {
-        save_stoken(db, KIND_ACCOUNT, changes.stoken.as_deref())?;
+        save_account_cursor(db, changes.stoken.as_deref())?;
     }
 
     delta.report.held_back = delta.limits.len();
@@ -670,8 +669,8 @@ fn now_unix_ms() -> i64 {
 
 // Public helper used by notes/collections after a purge: queue server-side
 // delete on the next sync. Caller queues BEFORE removing the local row, so the
-// row is still present here — we read its `share_scope_id` to route the delete
-// to the scope's collection (or the vault-wide one when NULL). See
+// row is still present here — we read its `space_id` to route the delete
+// to the space's collection. See
 // `drain_tombstones`.
 pub fn queue_tombstone(conn: &Connection, kind: &str, etebase_uid: &str) -> AppResult<()> {
     mindstream_storage_core::tombstones::queue_tombstone(conn, kind, etebase_uid)

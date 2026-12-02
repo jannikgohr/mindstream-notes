@@ -248,9 +248,10 @@ fn shared_space(db: &Db) -> (String, String) {
     let anchor = collection(db, "Shared", None);
     let inside = collection(db, "Inside", Some(anchor.id.clone()));
     db.with_conn(|c| {
+        mindstream_storage_core::spaces::share_for_tests(c, "scope_1", Some("admin"), None, true)?;
         crate::sharing::rehome_folder_subtree(c, &anchor.id, Some("scope_1"))?;
         c.execute(
-            "UPDATE collections SET share_id = 'scope_1', shared_by_me = 1 WHERE id = ?1",
+            "UPDATE collections SET anchor = 1 WHERE id = ?1",
             params![anchor.id],
         )?;
         Ok::<(), AppError>(())
@@ -364,6 +365,11 @@ fn restore_goes_to_the_top_of_the_vault_when_its_folder_is_trashed() {
 #[test]
 fn restore_in_a_shared_folder_goes_to_its_top_and_stays_in_its_space() {
     let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        mindstream_storage_core::spaces::add_shared(c, "scope_1")?;
+        Ok(())
+    })
+    .unwrap();
     let (anchor, inside) = shared_space(&db);
     let from_trashed = note(&db, Some(inside.clone()));
     let from_gone = note(&db, Some(inside.clone()));
@@ -561,7 +567,7 @@ fn note(db: &crate::db::Db, parent_collection_id: Option<String>) -> crate::note
 fn scope_of(db: &Db, table: &str, id: &str) -> Option<String> {
     db.with_conn(|c| {
         Ok(c.query_row(
-            &format!("SELECT share_scope_id FROM {table} WHERE id = ?1"),
+            &format!("SELECT NULLIF(space_id, 'vault') FROM {table} WHERE id = ?1"),
             params![id],
             |r| r.get::<_, Option<String>>(0),
         )?)
@@ -572,12 +578,17 @@ fn scope_of(db: &Db, table: &str, id: &str) -> Option<String> {
 #[test]
 fn batch_move_into_a_share_rehomes_note_and_folder_subtree() {
     let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        mindstream_storage_core::spaces::add_shared(c, "scope_1")?;
+        Ok(())
+    })
+    .unwrap();
     let shared = collection(&db, "Shared", None);
     // Mark the destination as a share root (scope + anchor).
     db.with_conn(|c| {
         crate::sharing::rehome_folder_subtree(c, &shared.id, Some("scope_1"))?;
         c.execute(
-            "UPDATE collections SET share_id = 'folders_uid', shared_by_me = 1 WHERE id = ?1",
+            "UPDATE collections SET anchor = 1 WHERE id = ?1",
             params![shared.id],
         )?;
         Ok::<(), AppError>(())

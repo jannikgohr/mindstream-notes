@@ -28,9 +28,8 @@ const MIGRATIONS: &[Migration] = &[Migration {
     //
     // Sync columns, on each synced table: `etebase_uid` is the server item
     // (NULL until the first push), `etebase_etag` the revision last merged,
-    // `dirty` says the row has changes to push. `share_scope_id` names the
-    // shared folder a row belongs to and decides which collection it syncs
-    // with; NULL is the vault.
+    // `dirty` says the row has changes to push. `space_id` names the space
+    // a row belongs to (`spaces`) and so the collection it syncs with.
     //
     // A note or folder also carries the order of its moves (`moved_at`,
     // `carry_gen`, `carry_depth`, `carried_at`, see `moves`) and its `claim`:
@@ -45,6 +44,40 @@ const MIGRATIONS: &[Migration] = &[Migration {
     // What is in a trashed folder is in the trash with it and keeps its own
     // `trashed_at`, so restoring the folder brings back only what it hid.
     sql: r#"
+        -- One row per space this device knows: the vault, always there, and
+        -- each shared folder, whose id is its collection's uid. The vault's
+        -- `collection_uid` is NULL until the device has found or made it.
+        -- `stoken` is the space's pull cursor and `holds` counts the syncs it
+        -- has held back for items it could not apply yet (`sync::pull`).
+        -- `role`, `owner` and `shared_by_me` say what this account is in a
+        -- shared folder. A space goes only once its rows have: nothing
+        -- cascades from here.
+        CREATE TABLE spaces (
+            id             TEXT PRIMARY KEY,
+            kind           TEXT NOT NULL CHECK (kind IN ('vault', 'shared')),
+            collection_uid TEXT UNIQUE,
+            stoken         TEXT,
+            holds          INTEGER NOT NULL DEFAULT 0 CHECK (holds >= 0),
+            role           TEXT CHECK (role IN ('read_only', 'read_write', 'admin')),
+            owner          TEXT,
+            shared_by_me   INTEGER NOT NULL DEFAULT 0 CHECK (shared_by_me IN (0, 1)),
+            CHECK ((kind = 'vault') = (id = 'vault')),
+            CHECK (kind = 'vault' OR collection_uid = id),
+            CHECK (kind = 'shared' OR (role IS NULL AND owner IS NULL AND shared_by_me = 0))
+        ) STRICT;
+        INSERT INTO spaces (id, kind) VALUES ('vault', 'vault');
+
+        -- The account this database syncs with, and its cursor over the
+        -- account's collections (`sync::changes`). A sign-out clears the
+        -- cursor and keeps who it was.
+        CREATE TABLE account (
+            id         INTEGER PRIMARY KEY CHECK (id = 1),
+            server_url TEXT NOT NULL,
+            username   TEXT NOT NULL,
+            stoken     TEXT
+        ) STRICT;
+
+        -- `anchor` marks the top folder of a shared folder's space.
         CREATE TABLE collections (
             id                   TEXT PRIMARY KEY,
             parent_collection_id TEXT REFERENCES collections(id) ON DELETE CASCADE,
@@ -67,25 +100,17 @@ const MIGRATIONS: &[Migration] = &[Migration {
             carry_gen            INTEGER NOT NULL DEFAULT 0 CHECK (carry_gen >= 0),
             carry_depth          INTEGER NOT NULL DEFAULT 0 CHECK (carry_depth >= 0),
             carried_at           INTEGER NOT NULL DEFAULT 0 CHECK (carried_at >= 0),
-            share_scope_id       TEXT,
-            share_id             TEXT,
-            shared_role          TEXT CHECK (shared_role IN ('read_only', 'read_write', 'admin')),
-            shared_owner         TEXT,
-            shared_by_me         INTEGER NOT NULL DEFAULT 0 CHECK (shared_by_me IN (0, 1))
+            space_id             TEXT NOT NULL DEFAULT 'vault' REFERENCES spaces(id),
+            anchor               INTEGER NOT NULL DEFAULT 0 CHECK (anchor IN (0, 1)),
+            CHECK (anchor = 0 OR space_id != 'vault')
         ) STRICT;
         CREATE INDEX idx_collections_parent ON collections(parent_collection_id);
         CREATE INDEX idx_collections_trashed ON collections(trashed_at);
         CREATE INDEX idx_collections_dirty ON collections(dirty) WHERE dirty = 1;
         CREATE INDEX idx_collections_etebase_uid ON collections(etebase_uid)
             WHERE etebase_uid IS NOT NULL;
-        CREATE INDEX idx_collections_share_scope ON collections(share_scope_id)
-            WHERE share_scope_id IS NOT NULL;
-        CREATE INDEX idx_collections_share_id ON collections(share_id)
-            WHERE share_id IS NOT NULL;
-        CREATE INDEX idx_collections_shared_role ON collections(shared_role)
-            WHERE shared_role IS NOT NULL;
-        CREATE INDEX idx_collections_shared_by_me ON collections(shared_by_me)
-            WHERE shared_by_me = 1;
+        CREATE INDEX idx_collections_space ON collections(space_id);
+        CREATE UNIQUE INDEX idx_collections_anchor ON collections(space_id) WHERE anchor = 1;
 
         -- `note_kind` has no CHECK: plugins add kinds. It also names the
         -- shape of `yrs_state`: the editor's y-prosemirror fragment for
@@ -125,7 +150,7 @@ const MIGRATIONS: &[Migration] = &[Migration {
             carry_gen            INTEGER NOT NULL DEFAULT 0 CHECK (carry_gen >= 0),
             carry_depth          INTEGER NOT NULL DEFAULT 0 CHECK (carry_depth >= 0),
             carried_at           INTEGER NOT NULL DEFAULT 0 CHECK (carried_at >= 0),
-            share_scope_id       TEXT,
+            space_id             TEXT NOT NULL DEFAULT 'vault' REFERENCES spaces(id),
             change_seq           INTEGER NOT NULL DEFAULT 0,
             changed_at           INTEGER NOT NULL DEFAULT 0 CHECK (changed_at >= 0)
         ) STRICT;
@@ -133,8 +158,7 @@ const MIGRATIONS: &[Migration] = &[Migration {
         CREATE INDEX idx_notes_dirty ON notes(dirty) WHERE dirty = 1;
         CREATE INDEX idx_notes_etebase_uid ON notes(etebase_uid) WHERE etebase_uid IS NOT NULL;
         CREATE INDEX idx_notes_favourite ON notes(favourite) WHERE favourite = 1;
-        CREATE INDEX idx_notes_share_scope ON notes(share_scope_id)
-            WHERE share_scope_id IS NOT NULL;
+        CREATE INDEX idx_notes_space ON notes(space_id);
         CREATE INDEX idx_notes_change_seq ON notes(change_seq, note_kind);
         -- Every column a note summary reads, in listing order. Without it,
         -- listing the tree walks each note's body and CRDT state.
@@ -243,7 +267,7 @@ const MIGRATIONS: &[Migration] = &[Migration {
         -- sync wire, and ON DELETE SET NULL keeps it from deciding when the
         -- blob dies.
         -- `content_hash` is the sha256 of `bytes`. A lookup by hash always
-        -- includes the scope: matching across scopes would reuse a vault
+        -- includes the space: matching across spaces would reuse a vault
         -- asset inside a shared folder and push it to its members.
         CREATE TABLE assets (
             id             TEXT PRIMARY KEY,
@@ -258,18 +282,16 @@ const MIGRATIONS: &[Migration] = &[Migration {
             etebase_etag   TEXT,
             dirty          INTEGER NOT NULL DEFAULT 1 CHECK (dirty IN (0, 1)),
             claim          TEXT NOT NULL DEFAULT 'home' CHECK (claim IN ('home', 'let_go')),
-            share_scope_id TEXT
+            space_id       TEXT NOT NULL DEFAULT 'vault' REFERENCES spaces(id)
         ) STRICT;
         CREATE INDEX idx_assets_owning_note ON assets(owning_note_id);
         CREATE INDEX idx_assets_dirty ON assets(dirty) WHERE dirty = 1;
         CREATE INDEX idx_assets_etebase_uid ON assets(etebase_uid) WHERE etebase_uid IS NOT NULL;
-        CREATE INDEX idx_assets_share_scope ON assets(share_scope_id)
-            WHERE share_scope_id IS NOT NULL;
         -- Not UNIQUE. Two devices that attach the same file offline each
         -- upload an item of their own, and a pull has to store both: notes
         -- name an attachment by id. A move between spaces, a PDF import and
         -- a backup merge keep ids for the same reason.
-        CREATE INDEX idx_assets_scope_hash ON assets(share_scope_id, content_hash);
+        CREATE INDEX idx_assets_space_hash ON assets(space_id, content_hash);
 
         CREATE TABLE asset_refs (
             asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
@@ -350,17 +372,6 @@ const MIGRATIONS: &[Migration] = &[Migration {
         CREATE INDEX idx_signatures_etebase_uid ON signatures(etebase_uid)
             WHERE etebase_uid IS NOT NULL;
 
-        -- One row per key, see `sync` for the key prefixes.
-        -- `reconcile_passes_left` counts down the syncs in which a device
-        -- still lists the account's collections, so that two new devices
-        -- which each created the vault converge on one.
-        CREATE TABLE sync_state (
-            kind                   TEXT PRIMARY KEY,
-            etebase_collection_uid TEXT,
-            stoken                 TEXT,
-            reconcile_passes_left  INTEGER NOT NULL DEFAULT 3
-        ) STRICT;
-
         -- Deletes queued for the server. `seen_etag` is the revision this
         -- device had merged when it queued the delete and `row_id` the row
         -- the item belonged to: a delete of any other revision would take
@@ -373,7 +384,7 @@ const MIGRATIONS: &[Migration] = &[Migration {
                            CHECK (kind IN ('note', 'folder', 'asset', 'signature')),
             etebase_uid    TEXT NOT NULL,
             queued_at      INTEGER NOT NULL CHECK (queued_at > 0),
-            share_scope_id TEXT,
+            space_id       TEXT NOT NULL DEFAULT 'vault' REFERENCES spaces(id),
             seen_etag      TEXT,
             row_id         TEXT,
             deleted_at     INTEGER CHECK (deleted_at > 0),
@@ -381,13 +392,14 @@ const MIGRATIONS: &[Migration] = &[Migration {
         ) STRICT;
 
         -- Moves this device saw in a pull that nothing here was waiting
-        -- for yet: the item `uid` of the space `space` was deleted, moved to
-        -- `to_uid` of `to_space`, or for good when those are NULL, with the
-        -- order of that move and the row it says it was. Spaces are collection uids. A row that later
-        -- learns it was moved to that item goes on from here
-        -- (`sync::claim`). Only kept while a pull still holds items back.
+        -- for yet: the item `uid` of the space `space_id` was deleted, moved
+        -- to `to_uid` of `to_space` (a collection uid), or for good when
+        -- those are NULL, with the order of that move and the row it says it
+        -- was. A row that later learns it was moved to that item goes on
+        -- from here (`sync::claim`). Only kept while a pull still holds items
+        -- back.
         CREATE TABLE moves_seen (
-            space       TEXT NOT NULL,
+            space_id    TEXT NOT NULL REFERENCES spaces(id),
             uid         TEXT NOT NULL,
             to_space    TEXT,
             to_uid      TEXT,
@@ -396,7 +408,7 @@ const MIGRATIONS: &[Migration] = &[Migration {
             carry_depth INTEGER NOT NULL,
             carried_at  INTEGER NOT NULL,
             row_id      TEXT,
-            PRIMARY KEY (space, uid)
+            PRIMARY KEY (space_id, uid)
         ) STRICT, WITHOUT ROWID;
 
         -- The first public key seen for each person this account shares

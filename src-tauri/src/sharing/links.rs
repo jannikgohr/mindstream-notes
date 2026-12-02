@@ -171,6 +171,10 @@ pub async fn create_share_link(
     app: AppHandle,
     input: CreateShareLinkInput,
 ) -> CommandResult<CreatedShareLink> {
+    // A sync must not write the folder's space while it moves into its share.
+    let held = app.clone();
+    let scheduler = held.state::<crate::sync::scheduler::SyncScheduler>();
+    let _guard = scheduler.acquire_in_flight().await;
     let job = app.state::<crate::vault_jobs::Jobs>().enter()?;
     tauri::async_runtime::spawn_blocking(move || -> CommandResult<CreatedShareLink> {
         let _job = job;
@@ -278,7 +282,7 @@ pub async fn open_share_link(app: AppHandle, link: String) -> CommandResult<Shar
         let db = app.state::<Db>();
         let already_member = db.with_conn(|conn| {
             Ok(conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM collections WHERE share_scope_id = ?1)",
+                "SELECT EXISTS(SELECT 1 FROM collections WHERE space_id = ?1)",
                 params![preview.collection_uid()],
                 |row| row.get::<_, bool>(0),
             )?)

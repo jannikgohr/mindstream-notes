@@ -197,6 +197,11 @@ fn apply_note_keeps_dirty_v2_rendered_body() {
     // push uploads the stale remote body and loses the local edit.
     let db = open_memory_for_tests();
     db.with_conn(|c| {
+        mindstream_storage_core::spaces::add_shared(c, "scope_1")?;
+        Ok(())
+    })
+    .unwrap();
+    db.with_conn(|c| {
         c.execute(
             "INSERT INTO notes(id, parent_collection_id, title, body, position,
                                created, modified, trashed_at, yrs_state,
@@ -231,6 +236,11 @@ fn apply_note_keeps_dirty_v2_rendered_body() {
 #[test]
 fn apply_note_read_only_pull_discards_local_crdt_edits() {
     let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        mindstream_storage_core::spaces::add_shared(c, "scope_1")?;
+        Ok(())
+    })
+    .unwrap();
     let local_state = yrs_doc::init_with_markdown("local");
     let local_tags = vec!["local".to_string()];
     let local_tags_state = tags_crdt::init(&local_tags);
@@ -239,7 +249,7 @@ fn apply_note_read_only_pull_discards_local_crdt_edits() {
             "INSERT INTO notes(id, parent_collection_id, title, body, position,
                                created, modified, trashed_at, yrs_state,
                                etebase_uid, etebase_etag, dirty,
-                               favourite, note_kind, tags_state, share_scope_id)
+                               favourite, note_kind, tags_state, space_id)
              VALUES ('note_read_only', NULL, 'Local Title', 'local rendered', 0,
                      1, 1, NULL, ?1, 'uid_ro', 'etag_old', 1,
                      1, 'markdown', ?2, 'scope_1')",
@@ -626,7 +636,7 @@ fn insert_shared_folder(db: &Db) {
     db.with_conn(|c| {
         c.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position, created,
-                                     modified, share_scope_id)
+                                     modified, space_id)
              VALUES ('shared', NULL, 'Shared', 0, 1, 1, 'scope_1')",
             [],
         )?;
@@ -638,7 +648,7 @@ fn insert_shared_folder(db: &Db) {
 fn home_of(db: &Db, id: &str) -> (Option<String>, Option<String>, Option<String>, i64) {
     db.with_conn(|c| {
         Ok(c.query_row(
-            "SELECT parent_collection_id, share_scope_id, etebase_uid, dirty
+            "SELECT parent_collection_id, NULLIF(space_id, 'vault'), etebase_uid, dirty
              FROM notes WHERE id = ?1",
             params![id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
@@ -650,6 +660,11 @@ fn home_of(db: &Db, id: &str) -> (Option<String>, Option<String>, Option<String>
 #[test]
 fn a_moved_note_takes_in_the_edit_it_never_pulled() {
     let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        mindstream_storage_core::spaces::add_shared(c, "scope_1")?;
+        Ok(())
+    })
+    .unwrap();
     let base = yrs_doc::editor_state_for_tests("Draft");
     insert_synced_note(&db, &base);
     insert_shared_folder(&db);
@@ -702,6 +717,11 @@ fn only_a_note_that_moved_takes_in_an_unseen_revision() {
 #[test]
 fn a_note_another_space_takes_over_lands_in_that_space_s_folder() {
     let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        mindstream_storage_core::spaces::add_shared(c, "scope_1")?;
+        Ok(())
+    })
+    .unwrap();
     insert_dirty_local_note(&db, "local edit");
     insert_shared_folder(&db);
     // The vault's delete let the edited row go; the shared folder claims it.
@@ -744,12 +764,17 @@ fn a_queued_delete_names_the_row_its_item_belonged_to() {
 #[test]
 fn a_note_moved_out_and_back_before_a_sync_keeps_its_item() {
     let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        mindstream_storage_core::spaces::add_shared(c, "scope_1")?;
+        Ok(())
+    })
+    .unwrap();
     let base = yrs_doc::editor_state_for_tests("Draft");
     insert_shared_folder(&db);
     insert_synced_note(&db, &base);
     db.with_conn(|c| {
         c.execute(
-            "UPDATE notes SET parent_collection_id = 'shared', share_scope_id = 'scope_1'
+            "UPDATE notes SET parent_collection_id = 'shared', space_id = 'scope_1'
               WHERE id = 'note_x'",
             [],
         )?;
