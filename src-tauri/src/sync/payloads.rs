@@ -7,6 +7,7 @@
 //! space's format to say, not the items'.
 
 use super::*;
+use mindstream_storage_core::moves::MoveKey;
 
 /// A time a pulled item carries, if it can stand in a row. The rows' CHECKs
 /// take only positive times.
@@ -46,6 +47,8 @@ pub(super) struct NotePayload {
     pub(super) crypto_key: Vec<u8>,
     pub(super) favourite: bool,
     pub(super) note_kind: String,
+    pub(super) order: MoveKey,
+    pub(super) came_from: Option<Link>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -58,6 +61,8 @@ pub(super) struct FolderPayload {
     pub(super) modified: i64,
     /// None means not trashed.
     pub(super) trashed_at: Option<i64>,
+    pub(super) order: MoveKey,
+    pub(super) came_from: Option<Link>,
 }
 
 /// Wire format for a drawing-asset Etebase Item.
@@ -101,18 +106,48 @@ pub(super) struct SignaturePayload {
     pub(super) modified: i64,
 }
 
-/// What ends up in `Item::content` for a placement record, see
-/// `mindstream_storage_core::placements`. `id` is the note or folder it is
-/// for, and one row has one record.
-#[derive(Debug, Serialize, Deserialize)]
-pub(super) struct PlacementPayload {
-    pub(super) id: String,
-    /// The shared folder's scope, or `None` for the vault.
-    pub(super) scope: Option<String>,
-    pub(super) moved_at: i64,
-    pub(super) carried_at: i64,
-    pub(super) depth: i64,
-    pub(super) gen: i64,
-    pub(super) deleted: bool,
-    pub(super) nonce: String,
+/// One item of one space: the collection's uid and the item's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Link {
+    pub(super) space: String,
+    pub(super) uid: String,
+}
+
+/// The metadata of an item, as this app writes it. A deleted note or folder
+/// keeps it, encrypted and signed like the content was: `moved_to` names
+/// the item the row went on as, `None` for a delete for good, `order`
+/// is the move's and `row` the note or folder it was, see `mindstream_storage_core::moves`. Other readers see
+/// the type, name and time they expect.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub(super) struct ItemMeta {
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub(super) item_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) mtime: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) moved_to: Option<Link>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) order: Option<MoveKey>,
+    /// The note or folder the item was, so that a delete can be told to be
+    /// that row's without its content.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) row: Option<String>,
+}
+
+impl ItemMeta {
+    pub(super) fn of(item: &Item) -> ItemMeta {
+        item.meta_raw()
+            .ok()
+            .and_then(|raw| rmp_serde::from_slice(&raw).ok())
+            .unwrap_or_default()
+    }
+
+    pub(super) fn set_on(&self, item: &mut Item) -> AppResult<()> {
+        let raw = rmp_serde::to_vec_named(self)
+            .map_err(|e| AppError::InvalidArg(format!("encode item meta: {e}")))?;
+        item.set_meta_raw(&raw)
+            .map_err(|e| AppError::InvalidArg(format!("set item meta: {e}")))
+    }
 }

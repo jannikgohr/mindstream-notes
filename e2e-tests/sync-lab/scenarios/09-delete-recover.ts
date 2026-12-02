@@ -1,7 +1,7 @@
 // a1 deletes three notes for good while a2 has unpushed edits to two of
 // them. F is shared with an account that has no device here.
-//   shared (in F, with an image): comes back as a new note in F after one
-//     extra sync, with its image under a new id.
+//   shared (in F, with an image): comes back as a new note in F, with its
+//     image under a new id.
 //   vault: comes back under its own id.
 //   clean (no edit on a2): stays deleted.
 import {
@@ -41,11 +41,8 @@ await scenario(
     }
     await step(a1);
     await step(a2);
-    const waiting = row(a2, ids.shared);
-    if (waiting?.released !== 2 || waiting.etebase_uid !== null) {
-      problems.push(
-        `a2: shared note did not wait a sync (released=${waiting?.released}, uid=${waiting?.etebase_uid})`
-      );
+    if (row(a2, ids.shared)) {
+      problems.push('a2: the shared note kept its id after a delete for good');
     }
     await step(a2);
     const recovered = notes(a2).filter((r) => r.title === 'SL shared');

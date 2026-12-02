@@ -163,6 +163,14 @@ pub(super) fn save_collection_uid(db: &Db, kind: &str, uid: &str) -> AppResult<(
 /// re-created in the winner. Scoped (shared) rows keep their own routing.
 pub(super) fn switch_to_collection(db: &Db, kind: &str, winner_uid: &str) -> AppResult<()> {
     db.with_conn(|c| {
+        let leaving: bool = c
+            .query_row(
+                "SELECT etebase_collection_uid IS NOT NULL FROM sync_state WHERE kind = ?1",
+                params![kind],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(false);
         c.execute(
             "INSERT INTO sync_state (kind, etebase_collection_uid, stoken, reconcile_passes_left)
              VALUES (?1, ?2, NULL, ?3)
@@ -182,12 +190,14 @@ pub(super) fn switch_to_collection(db: &Db, kind: &str, winner_uid: &str) -> App
               WHERE share_scope_id IS NULL;
              UPDATE assets SET dirty = 1, etebase_uid = NULL, etebase_etag = NULL
               WHERE share_scope_id IS NULL;
-             UPDATE signatures SET dirty = 1, etebase_uid = NULL, etebase_etag = NULL;
-             UPDATE placements SET dirty = 1, etebase_uid = NULL, etebase_etag = NULL;
-             -- Deletions queued against the collection this device is leaving
-             -- name items the winner never had.
-             DELETE FROM tombstones WHERE share_scope_id IS NULL;",
+             UPDATE signatures SET dirty = 1, etebase_uid = NULL, etebase_etag = NULL;",
         )?;
+        // Deletions queued against the collection this device is leaving
+        // name items the winner never had. Signed in again, it leaves none:
+        // a move it has not sent still starts from an item of the vault.
+        if leaving {
+            c.execute("DELETE FROM tombstones WHERE share_scope_id IS NULL", [])?;
+        }
         Ok(())
     })?;
     log::info!("[sync] {kind} reconciled onto collection {winner_uid}");

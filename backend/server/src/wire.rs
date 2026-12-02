@@ -182,6 +182,19 @@ pub struct ItemBatch {
     pub deps: Option<Vec<ItemRef>>,
 }
 
+/// A move between collections, see `collections::move_items`.
+#[derive(Deserialize, Debug)]
+pub struct MoveBatch {
+    pub items: Vec<Item>,
+    pub sources: Vec<MoveSource>,
+}
+
+#[derive(Deserialize, Debug)]
+pub struct MoveSource {
+    pub collection: String,
+    pub items: Vec<Item>,
+}
+
 /// The query options the client appends to list and fetch requests.
 #[derive(Deserialize, Debug, Default)]
 #[serde(rename_all = "camelCase")]

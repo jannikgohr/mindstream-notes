@@ -8,6 +8,7 @@
 //! them before push gets a chance to send them.
 
 use super::*;
+use mindstream_storage_core::moves::{read_key, MoveKey, KEY_COLUMNS};
 
 /// Local note fields read before applying a pulled item: yrs_state and
 /// note_kind drive the CRDT body merge, and the rest is the last-write-wins metadata we
@@ -27,6 +28,7 @@ pub(in crate::sync) struct LocalNoteState {
     pub(super) note_kind: String,
     pub(super) tags_state: Vec<u8>,
     pub(super) share_scope_id: Option<String>,
+    pub(super) order: MoveKey,
 }
 
 /// A note that a pull wrote to its row.
@@ -49,7 +51,8 @@ pub(in crate::sync) fn apply_note(
     preserve_dirty_local_edits: bool,
 ) -> AppResult<Pulled<Option<AppliedNote>>> {
     if item.is_deleted() {
-        db.with_conn(|c| apply_remote_delete(c, "notes", item.uid(), scope))?;
+        let fate = Fate::of(&ItemMeta::of(item));
+        db.with_conn(|c| apply_remote_delete(c, "notes", item.uid(), scope, &fate))?;
         return Ok(Pulled::Done(None));
     }
     if item.is_missing_content() {
@@ -60,10 +63,6 @@ pub(in crate::sync) fn apply_note(
         .map_err(|e| AppError::InvalidArg(format!("note content: {e}")))?;
     let payload: NotePayload = rmp_serde::from_slice(&raw)
         .map_err(|e| AppError::InvalidArg(format!("note msgpack: {e}")))?;
-    db.with_conn(|c| keep_item_the_record_names(c, "notes", &payload.id, item.uid(), scope))?;
-    if absorb_retired_note(db, &payload, item.uid(), scope)? {
-        return Ok(Pulled::Done(None));
-    }
     let etag = item.etag().to_string();
     let written = claim_note(
         db,
@@ -92,34 +91,29 @@ pub(in crate::sync) fn claim_note(
     scope: Option<&str>,
     preserve_dirty_local_edits: bool,
 ) -> AppResult<Pulled<Option<String>>> {
-    // A folder this account can only read takes what the server has and
-    // drops what the row holds. A note that comes into one from another
-    // space with unpushed changes is left to be kept as a new note where it
-    // was, see `recover_unclaimed_notes`. The item creates it afterwards.
-    let would_drop_edits = !preserve_dirty_local_edits
-        && db.with_conn(|c| {
-            Ok(c.query_row(
-                "SELECT EXISTS(SELECT 1 FROM notes
-                  WHERE id = ?1 AND dirty = 1 AND share_scope_id IS NOT ?2)",
-                params![payload.id, scope],
-                |r| r.get::<_, bool>(0),
-            )?)
-        })?;
-    if would_drop_edits {
-        return Ok(Pulled::Refused);
-    }
-    db.with_conn(|c| follow_record(c, "notes", &payload.id, scope, preserve_dirty_local_edits))?;
-    if !db.with_conn(|c| may_claim(c, "notes", &payload.id, scope))? {
-        return Ok(Pulled::Refused);
+    let claim = db.with_conn(|c| {
+        may_write(
+            c,
+            "notes",
+            &payload.id,
+            uid,
+            scope,
+            payload.came_from.as_ref(),
+            &payload.order,
+            payload.modified,
+            etag,
+        )
+    })?;
+    match claim {
+        Claim::Refuse => return Ok(Pulled::Refused),
+        Claim::Retired => {
+            absorb_retired_note(db, payload, uid, etag, scope)?;
+            return Ok(Pulled::Done(None));
+        }
+        Claim::Write | Claim::Take => {}
     }
     let written = apply_note_payload(db, payload, uid, etag, scope, preserve_dirty_local_edits)?;
-    db.with_conn(|c| {
-        Ok(mindstream_storage_core::placements::arrived(
-            c,
-            &payload.id,
-            scope,
-        )?)
-    })?;
+    db.with_conn(|c| arrived(c, "notes", &payload.id, payload.came_from.as_ref()))?;
     Ok(Pulled::Done(written))
 }
 
@@ -149,20 +143,19 @@ struct Home<'a> {
     scope: Option<&'a str>,
 }
 
-/// A pulled revision of an item this device has queued for deletion. The
-/// item is retired, and no row goes under it: the queued delete would take
-/// the item from under the row, and the next push would go into a deleted
-/// item. That happened to a note moved out of a space and back in before a
-/// sync. Where the note the item was still exists, the revision's content
-/// is taken into it, as the delete step would take it. Returns whether the
-/// item is retired.
+/// A pulled revision of an item a move of this device starts from, and
+/// that the move stands over (`claim::Claim::Retired`). Nothing goes under
+/// the item: the queued delete would take it from under the row. What the
+/// revision holds is taken into the note where the move put it, and the
+/// delete now names that revision.
 pub(in crate::sync) fn absorb_retired_note(
     db: &Db,
     payload: &NotePayload,
     uid: &str,
+    etag: &str,
     scope: Option<&str>,
-) -> AppResult<bool> {
-    let retired: Option<Option<String>> = db.with_conn(|c| {
+) -> AppResult<()> {
+    let left_by: Option<Option<String>> = db.with_conn(|c| {
         Ok(c.query_row(
             "SELECT row_id FROM tombstones
               WHERE kind = 'note' AND etebase_uid = ?1 AND share_scope_id IS ?2",
@@ -171,13 +164,19 @@ pub(in crate::sync) fn absorb_retired_note(
         )
         .optional()?)
     })?;
-    let Some(left_by) = retired else {
-        return Ok(false);
-    };
-    if left_by.as_deref() == Some(payload.id.as_str()) {
-        absorb_unseen_note(db, payload, uid)?;
+    if left_by.flatten().as_deref() == Some(payload.id.as_str())
+        && absorb_unseen_note(db, payload, uid)?
+    {
+        db.with_conn(|c| {
+            c.execute(
+                "UPDATE tombstones SET seen_etag = ?3
+                  WHERE kind = 'note' AND etebase_uid = ?1 AND share_scope_id IS ?2",
+                params![uid, scope, etag],
+            )?;
+            Ok(())
+        })?;
     }
-    Ok(true)
+    Ok(())
 }
 
 /// Take the content of a revision this device never pulled into a note it
@@ -235,10 +234,12 @@ fn apply_at(
         // the body, plus the LWW metadata to preserve when the row is dirty.
         let existing: Option<LocalNoteState> = tx
             .query_row(
-                "SELECT yrs_state, dirty, created, modified,
-                        parent_collection_id, trashed_at, title, body, position,
-                        favourite, note_kind, tags_state, share_scope_id
-                 FROM notes WHERE id = ?1",
+                &format!(
+                    "SELECT yrs_state, dirty, created, modified,
+                            parent_collection_id, trashed_at, title, body, position,
+                            favourite, note_kind, tags_state, share_scope_id, {KEY_COLUMNS}
+                     FROM notes WHERE id = ?1"
+                ),
                 params![payload.id],
                 |r| {
                     Ok(LocalNoteState {
@@ -255,6 +256,7 @@ fn apply_at(
                         note_kind: r.get(10)?,
                         tags_state: r.get::<_, Option<Vec<u8>>>(11)?.unwrap_or_default(),
                         share_scope_id: r.get(12)?,
+                        order: read_key(r, 13)?,
                     })
                 },
             )
@@ -314,7 +316,12 @@ fn apply_at(
         // server. The body above is still CRDT-merged regardless.
         let keep_local_meta =
             preserve_dirty_local_edits && existing.as_ref().is_some_and(|l| l.dirty != 0);
-        let remote_parent = if changes_space || !keep_local_meta {
+        // Where the row is is a move of it, and the later move stands even
+        // over unsent changes here.
+        let moved_later = existing
+            .as_ref()
+            .is_some_and(|local| payload.order.is_later_than(&local.order));
+        let remote_parent = if changes_space || !keep_local_meta || moved_later {
             resolve_parent_id(&tx, payload.parent_folder_id.as_deref())?
         } else {
             None
@@ -423,7 +430,7 @@ fn apply_at(
         // a dangling reference (see its doc) so one bad parent can't abort the
         // pull with a FOREIGN KEY violation; a kept-local parent is already a
         // valid local id, so it needs no resolving.
-        let final_parent = if keep_local_meta && !changes_space {
+        let final_parent = if keep_local_meta && !changes_space && !moved_later {
             existing
                 .as_ref()
                 .and_then(|l| l.parent_collection_id.clone())
@@ -490,6 +497,15 @@ fn apply_at(
             dirty_after
         };
 
+        // The later of the two orders, unless the row changes space: then
+        // the item's move is the one that stands.
+        let order = match &existing {
+            Some(local) if !changes_space && !remote_authoritative => {
+                local.order.max(payload.order)
+            }
+            _ => payload.order,
+        };
+
         let exists = existing.is_some();
         if exists {
             tx.execute(
@@ -499,7 +515,7 @@ fn apply_at(
                      etebase_uid = ?9, etebase_etag = ?10, dirty = ?11,
                      favourite = ?12, note_kind = ?13,
                      tags_state = ?14, share_scope_id = ?15,
-                     released = CASE WHEN ?9 IS NULL THEN released ELSE 0 END
+                     moved_at = ?17, carry_gen = ?18, carry_depth = ?19, carried_at = ?20
                  WHERE id = ?16",
                 params![
                     final_parent,
@@ -518,6 +534,10 @@ fn apply_at(
                     final_tags_state,
                     scope,
                     payload.id,
+                    order.moved_at,
+                    order.carry_gen,
+                    order.carry_depth,
+                    order.carried_at,
                 ],
             )?;
         } else {
@@ -525,8 +545,10 @@ fn apply_at(
                 "INSERT INTO notes (id, parent_collection_id, title, body, position,
                                     created, modified, trashed_at, yrs_state,
                                     etebase_uid, etebase_etag, dirty,
-                                    favourite, note_kind, tags_state, share_scope_id)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                                    favourite, note_kind, tags_state, share_scope_id,
+                                    moved_at, carry_gen, carry_depth, carried_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+                         ?17, ?18, ?19, ?20)",
                 params![
                     payload.id,
                     final_parent,
@@ -544,6 +566,10 @@ fn apply_at(
                     final_note_kind,
                     final_tags_state,
                     scope,
+                    order.moved_at,
+                    order.carry_gen,
+                    order.carry_depth,
+                    order.carried_at,
                 ],
             )?;
         }

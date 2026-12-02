@@ -491,7 +491,7 @@ pub fn live_note_referencing_asset(
     // only those get their CRDT decoded to tell live from deleted content.
     let mut stmt = conn.prepare(
         "SELECT id, body, yrs_state FROM notes
-         WHERE share_scope_id IS ?2
+         WHERE share_scope_id IS ?2 AND claim = 'home'
            AND (instr(body, ?1) > 0 OR instr(yrs_state, CAST(?1 AS BLOB)) > 0)",
     )?;
     let rows = stmt.query_map(params![asset_id, scope], |r| {

@@ -6,6 +6,7 @@
 //! whole batch has landed.
 
 use super::*;
+use mindstream_storage_core::moves::{read_key, MoveKey, KEY_COLUMNS};
 
 /// Apply one pulled folder item to the local DB.
 ///
@@ -21,7 +22,8 @@ pub(in crate::sync) fn apply_folder(
     if item.is_deleted() {
         // Server-side delete: drop our row if we have one matched by uid,
         // unless it has unpushed edits — see `apply_remote_delete`.
-        db.with_conn(|c| apply_remote_delete(c, "collections", item.uid(), scope))?;
+        let fate = Fate::of(&ItemMeta::of(item));
+        db.with_conn(|c| apply_remote_delete(c, "collections", item.uid(), scope, &fate))?;
         return Ok(Pulled::Done(None));
     }
     if item.is_missing_content() {
@@ -53,37 +55,40 @@ pub(in crate::sync) fn claim_folder(
     scope: Option<&str>,
     preserve_dirty_local_edits: bool,
 ) -> AppResult<Pulled<Option<FolderPayload>>> {
-    db.with_conn(|c| keep_item_the_record_names(c, "collections", &payload.id, uid, scope))?;
-    // A local delete or re-home has already retired this remote identity.
-    // Pull runs before the queued delete is pushed, so the server can still
-    // return its old copy. Reattaching that copy would undo the new scope and
-    // let the subsequent vault tombstone delete the re-homed folder.
-    let retired = db.with_conn(|c| {
-        Ok(c.query_row(
-            "SELECT EXISTS(SELECT 1 FROM tombstones
-             WHERE kind = 'folder' AND etebase_uid = ?1 AND share_scope_id IS ?2)",
-            params![uid, scope],
-            |r| r.get::<_, bool>(0),
-        )?)
-    })?;
-    if retired {
-        return Ok(Pulled::Done(None));
-    }
-    db.with_conn(|c| {
-        follow_record(
+    let claim = db.with_conn(|c| {
+        may_write(
             c,
             "collections",
             &payload.id,
+            uid,
             scope,
-            preserve_dirty_local_edits,
+            payload.came_from.as_ref(),
+            &payload.order,
+            payload.modified,
+            etag,
         )
     })?;
-    if !db.with_conn(|c| may_claim(c, "collections", &payload.id, scope))? {
-        return Ok(Pulled::Refused);
+    match claim {
+        Claim::Refuse => return Ok(Pulled::Refused),
+        // The move that left it stands. A folder has nothing to merge.
+        Claim::Retired => {
+            db.with_conn(|c| {
+                c.execute(
+                    "UPDATE tombstones SET seen_etag = ?3
+                      WHERE kind = 'folder' AND etebase_uid = ?1 AND share_scope_id IS ?2
+                        AND row_id = ?4",
+                    params![uid, scope, etag, payload.id],
+                )?;
+                Ok(())
+            })?;
+            return Ok(Pulled::Done(None));
+        }
+        Claim::Write | Claim::Take => {}
     }
     let id = payload.id.clone();
+    let came_from = payload.came_from.clone();
     let applied = apply_folder_payload(db, payload, uid, etag, scope, preserve_dirty_local_edits)?;
-    db.with_conn(|c| Ok(mindstream_storage_core::placements::arrived(c, &id, scope)?))?;
+    db.with_conn(|c| arrived(c, "collections", &id, came_from.as_ref()))?;
     Ok(Pulled::Done(applied))
 }
 
@@ -105,12 +110,15 @@ pub(in crate::sync) fn apply_folder_payload(
     // overwrite that metadata with the remote's older copy — otherwise an
     // offline rename / move / reorder silently reverts. Mirrors the note
     // metadata-preservation path in `apply_note_payload`.
-    type Existing = (i64, i64, i64, Option<String>);
+    type Existing = (i64, i64, i64, Option<String>, MoveKey);
     let existing: Option<Existing> = db.with_conn(|c| {
         Ok(c.query_row(
-            "SELECT dirty, created, modified, share_scope_id FROM collections WHERE id = ?1",
+            &format!(
+                "SELECT dirty, created, modified, share_scope_id, {KEY_COLUMNS}
+                   FROM collections WHERE id = ?1"
+            ),
             params![payload.id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, read_key(r, 4)?)),
         )
         .optional()?)
     })?;
@@ -119,17 +127,30 @@ pub(in crate::sync) fn apply_folder_payload(
     // it left. A name changed here is still kept.
     let changes_space = existing
         .as_ref()
-        .is_some_and(|(.., local_scope)| local_scope.as_deref() != scope);
+        .is_some_and(|(_, _, _, local_scope, _)| local_scope.as_deref() != scope);
     let keep_local_meta =
         preserve_dirty_local_edits && matches!(existing, Some((dirty, ..)) if dirty != 0);
     let remote_created = wire_time(payload.created).unwrap_or(now);
     let remote_modified = wire_time(payload.modified).unwrap_or_else(|| {
         existing
             .as_ref()
-            .map_or(now, |(_, _, modified, _)| *modified)
+            .map_or(now, |(_, _, modified, ..)| *modified)
     });
     // A time that cannot stand in a row still says the folder is trashed.
     let remote_trashed_at = payload.trashed_at.map(|at| wire_time(at).unwrap_or(now));
+    // Where the row is is a move of it, and the later move stands even over
+    // unsent changes here.
+    let moved_later = existing
+        .as_ref()
+        .is_some_and(|(.., local)| payload.order.is_later_than(local));
+    // The later of the two orders, unless the row changes space: then the
+    // item's move is the one that stands.
+    let order = match &existing {
+        Some((.., local)) if !changes_space && preserve_dirty_local_edits => {
+            local.max(payload.order)
+        }
+        _ => payload.order,
+    };
 
     db.with_conn(|c| {
         // Defensive: if the payload's parent folder isn't in collections
@@ -148,10 +169,10 @@ pub(in crate::sync) fn apply_folder_payload(
                 c.execute(
                     "UPDATE collections
                      SET etebase_uid = ?1, etebase_etag = ?2, dirty = 1, share_scope_id = ?3,
-                         released = 0,
                          parent_collection_id =
-                             CASE WHEN ?5 THEN ?6 ELSE parent_collection_id END,
-                         trashed_at = CASE WHEN ?5 THEN ?7 ELSE trashed_at END
+                             CASE WHEN ?5 OR ?12 THEN ?6 ELSE parent_collection_id END,
+                         trashed_at = CASE WHEN ?5 THEN ?7 ELSE trashed_at END,
+                         moved_at = ?8, carry_gen = ?9, carry_depth = ?10, carried_at = ?11
                      WHERE id = ?4",
                     params![
                         uid,
@@ -161,6 +182,11 @@ pub(in crate::sync) fn apply_folder_payload(
                         changes_space,
                         resolved_parent,
                         remote_trashed_at,
+                        order.moved_at,
+                        order.carry_gen,
+                        order.carry_depth,
+                        order.carried_at,
+                        moved_later,
                     ],
                 )?;
             }
@@ -170,7 +196,8 @@ pub(in crate::sync) fn apply_folder_payload(
                      SET parent_collection_id = ?1, name = ?2, position = ?3,
                          created = ?4, modified = ?5, etebase_uid = ?6,
                          etebase_etag = ?7, dirty = 0, share_scope_id = ?8,
-                         released = 0, trashed_at = ?10
+                         trashed_at = ?10, moved_at = ?11, carry_gen = ?12, carry_depth = ?13,
+                         carried_at = ?14
                      WHERE id = ?9",
                     params![
                         resolved_parent,
@@ -183,6 +210,10 @@ pub(in crate::sync) fn apply_folder_payload(
                         scope,
                         payload.id,
                         remote_trashed_at,
+                        order.moved_at,
+                        order.carry_gen,
+                        order.carry_depth,
+                        order.carried_at,
                     ],
                 )?;
             }
@@ -190,8 +221,9 @@ pub(in crate::sync) fn apply_folder_payload(
                 c.execute(
                     "INSERT INTO collections (id, parent_collection_id, name, position,
                                                created, modified, etebase_uid, etebase_etag, dirty,
-                                               share_scope_id, trashed_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9, ?10)",
+                                               share_scope_id, trashed_at, moved_at, carry_gen,
+                                               carry_depth, carried_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9, ?10, ?11, ?12, ?13, ?14)",
                     params![
                         payload.id,
                         resolved_parent,
@@ -203,98 +235,66 @@ pub(in crate::sync) fn apply_folder_payload(
                         etag,
                         scope,
                         remote_trashed_at,
+                        order.moved_at,
+                        order.carry_gen,
+                        order.carry_depth,
+                        order.carried_at,
                     ],
                 )?;
             }
         }
         if changes_space {
-            let left = existing.as_ref().and_then(|(.., left)| left.clone());
+            let left = existing
+                .as_ref()
+                .and_then(|(_, _, _, left, _)| left.clone());
             // What was made in the folder and never went up has no item to
             // follow it with: subfolders, the notes in them and in the
             // folder itself, and their attachments. It goes where the
-            // folder went. A row that was let go has an item coming, which
-            // claims it and brings its name and place.
-            // Not a row whose own record names a third space. That record
-            // says where it belongs, and an item there will take it.
-            // Not a row in the trash either: being trashed beats the carry.
-            const UNPUSHED: &str = "WITH RECURSIVE placed_elsewhere(id) AS (
-                    SELECT id FROM placements
-                     WHERE share_scope_id IS NOT ?1 AND share_scope_id IS NOT ?3
-                ), moved(id, depth) AS (
+            // folder went, as carried by it. So does what this device moved
+            // into it and has not sent yet. Not a row in the trash: being
+            // trashed beats the carry.
+            const UNPUSHED: &str = "WITH RECURSIVE moved(id, depth) AS (
                     SELECT ?2, 0
                     UNION ALL
                     SELECT c.id, m.depth + 1
                       FROM collections c JOIN moved m ON c.parent_collection_id = m.id
-                     WHERE c.etebase_uid IS NULL AND c.released = 0 AND c.trashed_at IS NULL
-                       AND c.id NOT IN (SELECT id FROM placed_elsewhere)
+                     WHERE c.etebase_uid IS NULL AND c.claim = 'home' AND c.trashed_at IS NULL
+                       AND c.share_scope_id IS ?3
                 ), unsent(id, depth) AS (
                     SELECT n.id, m.depth + 1
                       FROM notes n JOIN moved m ON m.id = n.parent_collection_id
-                     WHERE n.etebase_uid IS NULL AND n.released = 0 AND n.trashed_at IS NULL
-                       AND n.id NOT IN (SELECT id FROM placed_elsewhere)
+                     WHERE n.etebase_uid IS NULL AND n.claim = 'home' AND n.trashed_at IS NULL
+                       AND n.share_scope_id IS ?3
                 )";
             let moved = params![scope, payload.id, left];
+            let rows = |sql: &str| -> AppResult<Vec<(String, i64)>> {
+                let mut stmt = c.prepare(&format!("{UNPUSHED} SELECT id, depth FROM {sql}"))?;
+                let rows = stmt.query_map(moved, |r| Ok((r.get(0)?, r.get(1)?)))?;
+                Ok(rows.collect::<rusqlite::Result<_>>()?)
+            };
+            let notes = rows("unsent")?;
+            let folders = rows("moved WHERE id != ?2")?;
             if !preserve_dirty_local_edits {
-                // A folder this account can only read would drop them. They
-                // are let go where they are, to be kept as new notes there
-                // (`recover_unclaimed_notes`).
-                c.execute(
-                    &format!(
-                        "{UNPUSHED} UPDATE notes SET released = 1, dirty = 1
-                          WHERE id IN (SELECT id FROM unsent)"
-                    ),
-                    moved,
-                )?;
+                // A folder this account can only read would drop them.
+                for (id, _) in &notes {
+                    recover_as_new_note(c, id)?;
+                }
                 return Ok(());
             }
-            c.execute(
-                &format!(
-                    "{UNPUSHED} UPDATE assets SET share_scope_id = ?1
-                      WHERE etebase_uid IS NULL
-                        AND owning_note_id IN (SELECT id FROM unsent)"
-                ),
-                moved,
-            )?;
-            // Only this device knows of them, so it is the one to write
-            // down that they went. A record that went on naming the space
-            // they left would be the account's word for a place it has
-            // taken them out of.
-            c.execute(
-                &format!(
-                    "{UNPUSHED} UPDATE placements
-                        SET share_scope_id = ?1, carried_at = MAX(?4, carried_at + 1),
-                            gen = seen_gen + 1,
-                            depth = COALESCE(
-                                (SELECT depth FROM moved WHERE id = placements.id),
-                                (SELECT depth FROM unsent WHERE id = placements.id), 1),
-                            nonce = ?5, deleted = 0, strays = '[]',
-                            taken_from = '[]', dirty = 1
-                      WHERE share_scope_id IS ?3 AND ?1 IS NOT ?3
-                        AND (id IN (SELECT id FROM moved WHERE id != ?2)
-                             OR id IN (SELECT id FROM unsent))"
-                ),
-                params![
-                    scope,
-                    payload.id,
-                    left,
-                    Utc::now().timestamp_millis(),
-                    uuid::Uuid::new_v4().to_string()
-                ],
-            )?;
-            c.execute(
-                &format!(
-                    "{UNPUSHED} UPDATE notes SET share_scope_id = ?1, dirty = 1
-                      WHERE id IN (SELECT id FROM unsent)"
-                ),
-                moved,
-            )?;
-            c.execute(
-                &format!(
-                    "{UNPUSHED} UPDATE collections SET share_scope_id = ?1, dirty = 1
-                      WHERE id != ?2 AND id IN (SELECT id FROM moved)"
-                ),
-                moved,
-            )?;
+            for (table, rows) in [("notes", &notes), ("collections", &folders)] {
+                for (id, depth) in rows {
+                    mindstream_storage_core::moves::carried_row(c, table, id, *depth)?;
+                    c.execute(
+                        &format!("UPDATE {table} SET share_scope_id = ?2, dirty = 1 WHERE id = ?1"),
+                        params![id, scope],
+                    )?;
+                }
+            }
+            let notes: Vec<String> = notes.into_iter().map(|(id, _)| id).collect();
+            mindstream_storage_core::sharing::rehome_assets_for_notes(c, &notes, scope)?;
+            for (table, kind) in [("collections", "folder"), ("notes", "note")] {
+                mindstream_storage_core::sharing::take_back_left_items(c, table, kind)?;
+            }
         }
         Ok(())
     })?;
@@ -302,7 +302,7 @@ pub(in crate::sync) fn apply_folder_payload(
     // When we preserved local metadata, the local parent is authoritative —
     // return None so `repair_folder_parents` won't reattach it from the remote
     // payload (a folder moved to root offline must stay at root).
-    if keep_local_meta && !changes_space {
+    if keep_local_meta && !changes_space && !moved_later {
         Ok(None)
     } else {
         Ok(Some(payload))

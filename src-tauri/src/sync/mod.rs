@@ -10,8 +10,6 @@
 //!     parent/position/tags/trash.
 //!   * `ms-md-asset` — an attachment, as an `AssetPayload`.
 //!   * `ms-md-signature` — a saved signature.
-//!   * `ms-md-placement` — where the account last moved a note or folder
-//!     to, a `PlacementPayload`. Only the vault's count, see [`claim`].
 //!
 //! On every sync we (1) find or create the collection, (2) pull by its one
 //! stoken and apply remote items to SQLite in an order they can be applied
@@ -61,10 +59,8 @@ use tauri::{AppHandle, Emitter, Manager};
 use apply::*;
 pub(crate) use changes::forget_account_cursor;
 use changes::*;
+pub(crate) use claim::forget_pull_markers;
 use claim::*;
-pub(crate) use claim::{
-    come_back_for_scope, forget_pull_markers, keep_own_placements, PLACEMENTS_OWNER,
-};
 use collections::*;
 use limits::LimitReached;
 use local_rows::*;
@@ -85,7 +81,6 @@ const ITEM_TYPE_NOTE: &str = "ms-md-note";
 const ITEM_TYPE_FOLDER: &str = "ms-md-folder";
 const ITEM_TYPE_ASSET: &str = "ms-md-asset";
 const ITEM_TYPE_SIGNATURE: &str = "ms-md-signature";
-const ITEM_TYPE_PLACEMENT: &str = "ms-md-placement";
 
 /// The `sync_state` row of the vault collection: its uid and its cursor.
 const KIND_VAULT: &str = "vault";
@@ -94,7 +89,6 @@ const KIND_NOTES: &str = "notes";
 const KIND_FOLDERS: &str = "folders";
 const KIND_ASSETS: &str = "assets";
 const KIND_SIGNATURES: &str = "signatures";
-const KIND_PLACEMENTS: &str = "placements";
 
 // v2: a room's key comes from the note's key and uid alone. v1 also took
 // eight bytes of an epoch, and a salt for a note in a shared folder.
@@ -240,16 +234,6 @@ pub(crate) fn run_session(
     self_username: Option<&str>,
 ) -> Result<Option<SyncDelta>, String> {
     let seal = auth::room_key_seal(app);
-    // The session this sync runs as, read once. Without it the records of
-    // moves cannot be told to be this account's, and nothing is synced.
-    let owned = auth::read_session_info(app)
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| "not signed in".to_string())
-        .and_then(|info| {
-            db.with_conn(|c| keep_own_placements(c, &auth::account_identity(&info)))
-                .map_err(|e| e.to_string())
-        });
-    owned?;
     match run(db, account, self_username, seal.as_ref()) {
         Ok(mut delta) => {
             // What the sync saw of the notes' keys is kept for the next
@@ -287,7 +271,6 @@ fn mark_local_by_remote_uid_dirty(db: &Db, kind: &str, etebase_uid: &str) -> App
         KIND_NOTES => "notes",
         KIND_ASSETS => "assets",
         KIND_SIGNATURES => "signatures",
-        KIND_PLACEMENTS => "placements",
         _ => return Ok(false),
     };
     db.with_conn(|c| {
@@ -556,13 +539,10 @@ fn run(
 
     // --- Pull phase ---
     // Every space that is visited is pulled before anything is pushed, the
-    // ones with only something to send included. A shared subtree's
-    // items are tombstoned out of the vault and recreated in a scope; a
-    // device holding offline edits *detaches* its vault copy during the
-    // vault pull (see `apply_remote_delete`) rather than deleting it. The
-    // scope's pull then reclaims that row by stable `id` and stamps its
-    // scope, so the vault push below skips it. Pushed any earlier, the
-    // detached row would go back up as an orphan vault copy.
+    // ones with only something to send included. A row another device moved
+    // is a delete in one space and a new item in another, and what this
+    // device holds of it waits for the second (`claim`). Pushed any
+    // earlier, it would go back up where it was.
     //
     // One stream for every kind. `pull_space` sees to it that a folder is
     // applied before the notes in it and a note before its assets.
@@ -601,38 +581,42 @@ fn run(
     };
 
     // Items whose row was still at home in another space when they came.
-    // Every space has been pulled now, so a row that was moving has been
-    // let go by the space it left.
+    // Every space has been pulled now, so the delete that says where a row
+    // went has been seen, if it was there to see.
     settle_held(db, held, &mut delta)?;
-    db.with_conn_mut(drop_rows_deleted_elsewhere)?;
-    db.with_conn_mut(carry_waited_out_rows)?;
+    db.with_conn_mut(drop_emptied_folders)?;
     db.with_conn_mut(follow_parent_space)?;
     db.with_conn(bring_attachments_along)?;
-    db.with_conn_mut(keep_notes_of_unclaimed_folders)?;
-    db.with_conn(reupload_unclaimed_folders)?;
-    db.with_conn_mut(recover_unclaimed_notes)?;
-    db.with_conn(replay_requested_spaces)?;
+    db.with_conn_mut(finish_waiting)?;
+    if !holds_remain(db)? {
+        db.with_conn(forget_moves_seen)?;
+    }
 
     // --- Push phase ---
-    // Deletions first, in every space, and only then what is new. A row
-    // that moves from one space to another is a deletion in the first and a
-    // creation in the second. In this order no device ever finds it in
-    // both, which is what lets a pull refuse an item whose row is at home
-    // somewhere else (see `claim`).
+    // Deletes for good first, in every space, and only then what is new.
+    // A row that moves from one space to another goes up in one request
+    // with the delete of the item it left (`push::send`).
+    let mut sources = Sources::default();
     if let Some(vault_im) = vault_push {
-        // Before anything else: a record has to be on the server by the
-        // time the item it speaks for is, see `claim`.
-        push_placements(db, vault_im, &mut delta.report.conflicts_resolved)?;
-        for kind in ["placement", "folder", "note", "asset"] {
+        sources.add(None, vault_im);
+        for kind in ["folder", "note", "asset"] {
             let absorbed = Some(&mut delta.notes_pulled_ids);
             drain_tombstones_absorbing(db, vault_im, kind, None, absorbed)?;
         }
     }
+    scopes::add_sources(&shared.open, &mut sources);
     scopes::drain_scope_tombstones(db, &shared.open, &mut delta.notes_pulled_ids);
-    scopes::push_scopes(db, &cm, &shared.open, &mut delta, seal);
+    scopes::push_scopes(db, &cm, &shared.open, &mut delta, seal, &sources);
 
     if let Some(vault_im) = vault_push {
-        if let Err(err) = push_vault(db, vault_im, &mut delta.report, &mut delta.room_keys, seal) {
+        if let Err(err) = push_vault(
+            db,
+            vault_im,
+            &mut delta.report,
+            &sources,
+            &mut delta.room_keys,
+            seal,
+        ) {
             // A full vault is not a sync that failed. Everything was
             // pulled, the shared folders were pushed, and what could not go
             // up waits where it is. The user is told which limit it was.
@@ -668,13 +652,14 @@ fn push_vault(
     db: &Db,
     im: &ItemManager,
     report: &mut SyncReport,
+    sources: &Sources,
     room_keys: &mut room_keys::Learned,
     seal: Option<&room_keys::Seal>,
 ) -> AppResult<()> {
     // Folders first, so that no device ever pulls a note whose folder the
     // server has not been told about.
-    push_folders(db, im, report, None)?;
-    push_notes(db, im, report, None, room_keys, seal)?;
+    push_folders(db, im, report, None, sources)?;
+    push_notes(db, im, report, None, sources, room_keys, seal)?;
     push_assets(db, im, report, None)?;
     push_signatures(db, im, report)
 }

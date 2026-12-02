@@ -22,6 +22,8 @@ pub(super) fn remote_note(id: &str, parent: Option<&str>, trashed_at: Option<&st
         crypto_key: vec![],
         favourite: false,
         note_kind: "markdown".into(),
+        order: Default::default(),
+        came_from: None,
     }
 }
 
@@ -34,5 +36,7 @@ pub(super) fn remote_folder(id: &str, parent: Option<&str>, name: &str) -> Folde
         created: at("2026-04-01T12:00:00Z"),
         modified: at("2026-04-02T12:00:00Z"),
         trashed_at: None,
+        order: Default::default(),
+        came_from: None,
     }
 }

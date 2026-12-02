@@ -41,7 +41,8 @@ pub(in crate::sync) fn apply_asset(
         return Ok(Pulled::Done(ApplyAssetOutcome::Skipped));
     }
     if item.is_deleted() {
-        db.with_conn(|c| apply_remote_delete(c, "assets", item.uid(), scope))?;
+        let fate = Fate::of(&ItemMeta::of(item));
+        db.with_conn(|c| apply_remote_delete(c, "assets", item.uid(), scope, &fate))?;
         return Ok(Pulled::Done(ApplyAssetOutcome::Skipped));
     }
     if item.is_missing_content() {
@@ -52,7 +53,7 @@ pub(in crate::sync) fn apply_asset(
         .map_err(|e| AppError::InvalidArg(format!("asset content: {e}")))?;
     let payload: AssetPayload = rmp_serde::from_slice(&raw)
         .map_err(|e| AppError::InvalidArg(format!("asset msgpack: {e}")))?;
-    if !db.with_conn(|c| may_claim(c, "assets", &payload.id, scope))? {
+    if !db.with_conn(|c| may_write_asset(c, &payload.id, scope))? {
         return Ok(Pulled::Refused);
     }
     let etag = item.etag().to_string();
@@ -136,7 +137,7 @@ pub(in crate::sync) fn apply_asset_payload(
                  SET owning_note_id = ?1, mime_type = ?2, bytes = ?3,
                      size = ?4, modified = ?5, etebase_uid = ?6,
                      etebase_etag = ?7, dirty = 0, share_scope_id = ?8,
-                     content_hash = ?9, released = 0
+                     content_hash = ?9, claim = 'home'
                  WHERE id = ?10",
                 params![
                     payload.owning_note_id,

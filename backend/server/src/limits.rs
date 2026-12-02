@@ -121,7 +121,10 @@ const BUDGET_LOCK: i64 = 0x4d53_5155_4f54_4100;
 /// writes to different collections could both find the same room and both
 /// take it. Writes to one collection already take turns on its row lock, but
 /// the storage budget is the account's, not the collection's.
-async fn lock_budget(conn: &mut PgConnection, account_id: i64) -> Result<(), sqlx::Error> {
+pub(crate) async fn lock_budget(
+    conn: &mut PgConnection,
+    account_id: i64,
+) -> Result<(), sqlx::Error> {
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
         .bind(BUDGET_LOCK ^ account_id)
         .execute(conn)

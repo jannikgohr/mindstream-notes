@@ -371,15 +371,19 @@ pub fn same_identity(backup: &AccountIdentity, current: &AccountIdentity) -> boo
 pub fn sanitize_for_foreign_account(staged: &mut Connection) -> AppResult<()> {
     let tx = staged.transaction()?;
     tx.execute(
-        "UPDATE notes SET etebase_uid = NULL, etebase_etag = NULL, dirty = 1",
+        "UPDATE notes SET etebase_uid = NULL, etebase_etag = NULL, dirty = 1, claim = 'home',
+                waited = 0, from_space = NULL, from_uid = NULL, awaits_space = NULL,
+                awaits_uid = NULL",
         [],
     )?;
     tx.execute(
-        "UPDATE collections SET etebase_uid = NULL, etebase_etag = NULL, dirty = 1",
+        "UPDATE collections SET etebase_uid = NULL, etebase_etag = NULL, dirty = 1, claim = 'home',
+                waited = 0, from_space = NULL, from_uid = NULL, awaits_space = NULL,
+                awaits_uid = NULL",
         [],
     )?;
     tx.execute(
-        "UPDATE assets SET etebase_uid = NULL, etebase_etag = NULL, dirty = 1",
+        "UPDATE assets SET etebase_uid = NULL, etebase_etag = NULL, dirty = 1, claim = 'home'",
         [],
     )?;
     tx.execute(
@@ -390,7 +394,7 @@ pub fn sanitize_for_foreign_account(staged: &mut Connection) -> AppResult<()> {
     // queued tombstones for the foreign account.
     tx.execute("DELETE FROM sync_state", [])?;
     tx.execute("DELETE FROM tombstones", [])?;
-    tx.execute("DELETE FROM placements", [])?;
+    tx.execute("DELETE FROM moves_seen", [])?;
     tx.commit()?;
     Ok(())
 }

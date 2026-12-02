@@ -115,6 +115,7 @@ fn push_preserves_keys_with_a_current_stale_missing_or_unreadable_cache() {
             &im,
             &mut report,
             None,
+            &Sources::default(),
             &mut learned,
             Some(if mode == "unreadable" {
                 &wrong_seal

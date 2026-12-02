@@ -72,12 +72,6 @@ pub struct SessionInfo {
     pub server_url: String,
 }
 
-/// What tells one account from another on this device: its server and its
-/// user there.
-pub(crate) fn account_identity(info: &SessionInfo) -> String {
-    format!("{}\n{}", info.server_url, info.username)
-}
-
 #[derive(Debug, Serialize)]
 pub struct ServerCheckResult {
     pub ok: bool,
@@ -370,9 +364,8 @@ fn clear_local_state(path: &Path, keyring_account: &CredentialIdentity) {
     }
 }
 
-/// Wipe **all** server-bound state so the next login starts from a
-/// clean slate, regardless of whether the user signs back into the
-/// same account or a different one.
+/// Wipe the server-bound state a sign-out leaves stale, so the next login
+/// works whether it is to the same account or another.
 ///
 /// What gets cleared:
 ///
@@ -380,18 +373,21 @@ fn clear_local_state(path: &Path, keyring_account: &CredentialIdentity) {
 ///     to whichever server we were just on. Surviving this across
 ///     logout produced the original `bad_stoken` error when signing
 ///     in to a different server.
-///   * `tombstones` — queued server-side deletes. Reference UIDs on
-///     the old server that don't exist on the new one.
-///   * per-row `etebase_uid` / `etebase_etag` on notes, collections,
-///     assets — point at items on the old server that aren't there
-///     on the new one. Pushing dirty rows with stale UIDs is the
-///     "fetch note <uid>: Server error" failure: push_notes tries to
-///     update an item that doesn't exist.
+///   * `etebase_uid` / `etebase_etag` on vault rows and attachments —
+///     they point at the vault of the account that signed out. Pushing
+///     dirty rows with stale UIDs is the "fetch note <uid>: Server error"
+///     failure: push_notes tries to update an item that doesn't exist.
+///
+/// What stays: queued deletes, the items of shared folders' rows, and for
+/// a vault row the item it was (`from_uid`).
+/// A move this device made and has not sent starts from such an item,
+/// and one another device made meanwhile is only known by it
+/// (`sync::claim`). On another server or account a queued delete names an
+/// item that is not there and goes unsent, and the shared folders are
+/// gone with their rows.
 ///
 /// Every row also gets `dirty = 1` so the next sync pushes a fresh
-/// copy of everything to whatever server the user logs into. The
-/// built-in `trash` collection stays clean — it's a local-only
-/// construct that's never pushed.
+/// copy of everything to whatever server the user logs into.
 ///
 /// Cost on a **same-server** re-login: a full re-pull followed by a
 /// full re-push, since every row is dirty. It does *not* duplicate the
@@ -401,41 +397,49 @@ fn clear_local_state(path: &Path, keyring_account: &CredentialIdentity) {
 /// own id (see `apply_note_payload`, which keys on `notes.id`). The
 /// push then updates those items in place. Covered by
 /// `apply_note_relinks_a_row_whose_etebase_uid_was_cleared`.
-///
-/// The genuine loss is `tombstones`: deletions queued locally but not
-/// yet pushed are dropped, so those items come back on the re-pull.
-/// That's the lesser evil compared to the alternative — silent "my
-/// notes vanished" on a server switch.
-fn reset_sync_cursors(db: &Db, account: Option<&str>) -> AppResult<()> {
+fn reset_sync_cursors(db: &Db) -> AppResult<()> {
+    use rusqlite::OptionalExtension;
     db.with_conn_mut(|c| {
         let tx = c.transaction()?;
-        tx.execute(
-            "DELETE FROM sync_state WHERE kind != ?1",
-            rusqlite::params![crate::sync::PLACEMENTS_OWNER],
-        )?;
-        tx.execute("DELETE FROM tombstones", [])?;
-        // Kept, like the rows they are for: signing back in, a move this
-        // device made and that lost still has to give way to the one that
-        // won, and the record of it is how the device knows.
-        tx.execute(
-            "UPDATE placements SET etebase_uid = NULL, etebase_etag = NULL, dirty = 1",
-            [],
-        )?;
-        if let Some(account) = account {
-            crate::sync::keep_own_placements(&tx, account)?;
+        // A vault row keeps the item it was, as the one its next item comes
+        // from. Another device may move it meanwhile, and the delete it sees
+        // on signing back in names that item (`sync::claim`).
+        let vault: Option<String> = tx
+            .query_row(
+                "SELECT etebase_collection_uid FROM sync_state WHERE kind = 'vault'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
+        if let Some(vault) = vault {
+            for table in ["notes", "collections"] {
+                tx.execute(
+                    &format!(
+                        "UPDATE {table} SET from_space = ?1, from_uid = etebase_uid
+                          WHERE share_scope_id IS NULL AND etebase_uid IS NOT NULL
+                            AND claim = 'home'"
+                    ),
+                    rusqlite::params![vault],
+                )?;
+            }
         }
+        tx.execute("DELETE FROM sync_state", [])?;
+        tx.execute("DELETE FROM moves_seen", [])?;
         // The room keys kept here were sealed for the session that is
         // ending. Nothing can open them once its secret is gone, and the
         // next sign-in brings them again.
         crate::sync::room_keys::forget_all(&tx)?;
-        // Strip server-side identifiers from every row so the next
-        // sync treats them as freshly-created locally.
         tx.execute(
-            "UPDATE notes SET etebase_uid = NULL, etebase_etag = NULL, dirty = 1",
+            "UPDATE notes SET dirty = 1,
+                    etebase_uid = CASE WHEN share_scope_id IS NULL THEN NULL ELSE etebase_uid END,
+                    etebase_etag = CASE WHEN share_scope_id IS NULL THEN NULL ELSE etebase_etag END",
             [],
         )?;
         tx.execute(
-            "UPDATE collections SET etebase_uid = NULL, etebase_etag = NULL, dirty = 1",
+            "UPDATE collections SET dirty = 1,
+                    etebase_uid = CASE WHEN share_scope_id IS NULL THEN NULL ELSE etebase_uid END,
+                    etebase_etag = CASE WHEN share_scope_id IS NULL THEN NULL ELSE etebase_etag END",
             [],
         )?;
         tx.execute(
@@ -496,7 +500,7 @@ pub fn end_session_locally(app: &AppHandle) {
     };
     clear_local_state(&path, &active_keyring_account(app));
     if let Some(db) = app.try_state::<Db>() {
-        if let Err(err) = reset_sync_cursors(db.inner(), Some(&account_identity(&info))) {
+        if let Err(err) = reset_sync_cursors(db.inner()) {
             log::warn!("[auth] reset_sync_cursors after the session ended: {err}");
         }
     }
@@ -577,9 +581,6 @@ pub async fn etebase_logout(app: AppHandle) -> CommandResult<()> {
     let path = session_path(&app).map_err(String::from)?;
     let stored = read_stored(&path).map_err(String::from)?;
     let keyring_account = active_keyring_account(&app);
-    let account = stored
-        .as_ref()
-        .map(|stored| format!("{}\n{}", stored.server_url, stored.username));
 
     if let Some(stored) = stored {
         // Both `restore_account` and `account.logout()` end up
@@ -624,7 +625,7 @@ pub async fn etebase_logout(app: AppHandle) -> CommandResult<()> {
     // retry. Worst case: pull_folders self-heals from bad_stoken on
     // the next login.
     if let Some(db) = app.try_state::<Db>() {
-        if let Err(err) = reset_sync_cursors(db.inner(), account.as_deref()) {
+        if let Err(err) = reset_sync_cursors(db.inner()) {
             log::warn!("[auth] reset_sync_cursors on logout: {err}");
         }
     }
@@ -954,7 +955,7 @@ mod tests {
     }
 
     #[test]
-    fn reset_sync_cursors_wipes_server_side_state_and_re_dirties_rows() {
+    fn reset_sync_cursors_forgets_the_vaults_items_and_keeps_what_a_move_needs() {
         let db = open_memory_for_tests();
         seed_synced_state(&db);
         // A room key this device kept for the session that is ending.
@@ -965,7 +966,18 @@ mod tests {
         })
         .unwrap();
 
-        reset_sync_cursors(&db, None).unwrap();
+        db.with_conn(|c| {
+            c.execute(
+                "INSERT INTO notes (id, title, body, created, modified, share_scope_id,
+                                    etebase_uid, etebase_etag, dirty)
+                 VALUES ('shared', 'Shared', '', 1, 1, 'scope', 'shared-uid', 'shared-etag', 0)",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        reset_sync_cursors(&db).unwrap();
 
         db.with_conn(|c| {
             let room_keys: i64 = c
@@ -980,7 +992,16 @@ mod tests {
                 .query_row("SELECT COUNT(*) FROM tombstones", [], |r| r.get(0))
                 .unwrap();
             assert_eq!(sync_state_count, 0);
-            assert_eq!(tombstone_count, 0);
+            // A queued delete may start a move this device has not sent.
+            assert_eq!(tombstone_count, 1);
+            let shared: (Option<String>, i64) = c
+                .query_row(
+                    "SELECT etebase_uid, dirty FROM notes WHERE id = 'shared'",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!(shared, (Some("shared-uid".into()), 1));
 
             // Per-row server identifiers cleared, rows marked dirty.
             for (table, id) in [("notes", "n1"), ("collections", "c1"), ("assets", "a1")] {

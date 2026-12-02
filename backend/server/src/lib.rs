@@ -318,6 +318,10 @@ pub fn router(state: AppState) -> Router {
             post(collections::transaction),
         )
         .route(
+            "/collection/{collection}/item/move/",
+            post(collections::move_items),
+        )
+        .route(
             "/collection/{collection}/item/{item}/",
             get(collections::fetch_item),
         )

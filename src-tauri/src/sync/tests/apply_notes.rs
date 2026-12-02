@@ -268,6 +268,8 @@ fn apply_note_read_only_pull_discards_local_crdt_edits() {
         crypto_key: vec![],
         favourite: false,
         note_kind: "markdown".into(),
+        order: Default::default(),
+        came_from: None,
     };
 
     apply_note_payload(&db, &remote, "uid_ro", "etag_new", Some("scope_1"), false).unwrap();
@@ -703,7 +705,7 @@ fn a_note_another_space_takes_over_lands_in_that_space_s_folder() {
     insert_dirty_local_note(&db, "local edit");
     insert_shared_folder(&db);
     // The vault's delete let the edited row go; the shared folder claims it.
-    db.with_conn(|c| apply_remote_delete(c, "notes", "uid_x", None))
+    db.with_conn(|c| apply_remote_delete(c, "notes", "uid_x", None, &Fate::for_good()))
         .unwrap();
     let mut moved = remote_note("note_x", Some("shared"), None);
     moved.body = "converted".into();
@@ -740,15 +742,12 @@ fn a_queued_delete_names_the_row_its_item_belonged_to() {
 }
 
 #[test]
-fn a_note_moved_out_and_back_does_not_go_back_under_its_retired_item() {
+fn a_note_moved_out_and_back_before_a_sync_keeps_its_item() {
     let db = open_memory_for_tests();
     let base = yrs_doc::editor_state_for_tests("Draft");
     insert_shared_folder(&db);
     insert_synced_note(&db, &base);
-    let mine = yrs_doc::append_editor_block_for_tests(&base, 9, "My line", None);
     db.with_conn(|c| {
-        // In the shared folder, synced; then out to the vault and back in,
-        // edited on the way, all before a sync.
         c.execute(
             "UPDATE notes SET parent_collection_id = 'shared', share_scope_id = 'scope_1'
               WHERE id = 'note_x'",
@@ -756,37 +755,17 @@ fn a_note_moved_out_and_back_does_not_go_back_under_its_retired_item() {
         )?;
         mindstream_storage_core::sharing::rehome_note_subtree(c, "note_x", None)?;
         mindstream_storage_core::sharing::rehome_note_subtree(c, "note_x", Some("scope_1"))?;
-        c.execute(
-            "UPDATE notes SET yrs_state = ?1 WHERE id = 'note_x'",
-            params![mine],
-        )?;
         Ok(())
     })
     .unwrap();
-    // The pull brings the old item with another device's edit.
-    let mut theirs = remote_note("note_x", Some("shared"), None);
-    theirs.yrs_state = yrs_doc::append_editor_block_for_tests(&base, 7, "Their line", None);
-
-    assert!(absorb_retired_note(&db, &theirs, "uid_x", Some("scope_1")).unwrap());
 
     let (_, scope, uid, dirty) = home_of(&db, "note_x");
     assert_eq!(
-        (scope.as_deref(), uid, dirty),
-        (Some("scope_1"), None, 1),
-        "it goes up as a new item, not into the one being deleted"
+        (scope.as_deref(), uid.as_deref(), dirty),
+        (Some("scope_1"), Some("uid_x"), 1)
     );
-    let live = yrs_doc::live_strings(&body_state(&db, "note_x").1);
-    assert!(
-        live.contains("Their line") && live.contains("My line"),
-        "{live}"
-    );
-    // An item nobody queued for deletion is applied the usual way.
-    assert!(!absorb_retired_note(&db, &theirs, "uid_other", Some("scope_1")).unwrap());
-    // The item of a note deleted for good does not bring the note back.
-    db.with_conn(|c| {
-        c.execute("DELETE FROM notes WHERE id = 'note_x'", [])?;
-        Ok(())
-    })
-    .unwrap();
-    assert!(absorb_retired_note(&db, &theirs, "uid_x", Some("scope_1")).unwrap());
+    let queued: i64 = db
+        .with_conn(|c| Ok(c.query_row("SELECT count(*) FROM tombstones", [], |r| r.get(0))?))
+        .unwrap();
+    assert_eq!(queued, 0, "nothing to delete where it came back to");
 }

@@ -270,7 +270,7 @@ fn a_remote_asset_delete_keeps_an_image_a_note_here_still_shows() {
     })
     .unwrap();
 
-    db.with_conn(|c| apply_remote_delete(c, "assets", "uid_gif", None))
+    db.with_conn(|c| apply_remote_delete(c, "assets", "uid_gif", None, &Fate::for_good()))
         .unwrap();
 
     assert_eq!(
@@ -301,9 +301,9 @@ fn a_kept_asset_whose_owner_was_deleted_is_uploaded_again() {
     .unwrap();
 
     // Another device deleted the first note, then the GIF.
-    db.with_conn(|c| apply_remote_delete(c, "notes", "uid_note", None))
+    db.with_conn(|c| apply_remote_delete(c, "notes", "uid_note", None, &Fate::for_good()))
         .unwrap();
-    db.with_conn(|c| apply_remote_delete(c, "assets", "uid_gif", None))
+    db.with_conn(|c| apply_remote_delete(c, "assets", "uid_gif", None, &Fate::for_good()))
         .unwrap();
 
     let owner: Option<String> = db
@@ -346,7 +346,7 @@ fn a_remote_asset_delete_removes_an_image_no_note_shows_any_more() {
     })
     .unwrap();
 
-    db.with_conn(|c| apply_remote_delete(c, "assets", "uid_gif", None))
+    db.with_conn(|c| apply_remote_delete(c, "assets", "uid_gif", None, &Fate::for_good()))
         .unwrap();
 
     assert_eq!(asset_row(&db), None, "a removed image is deleted as before");
@@ -374,7 +374,7 @@ fn a_reference_from_another_space_does_not_keep_an_asset() {
     })
     .unwrap();
 
-    db.with_conn(|c| apply_remote_delete(c, "assets", "uid_gif", None))
+    db.with_conn(|c| apply_remote_delete(c, "assets", "uid_gif", None, &Fate::for_good()))
         .unwrap();
 
     assert_eq!(asset_row(&db), None);
@@ -409,7 +409,7 @@ fn a_kept_asset_belongs_to_the_note_that_shows_it() {
                                    dirty = ?1",
                 params![dirty],
             )?;
-            apply_remote_delete(c, "assets", "uid_gif", None)
+            apply_remote_delete(c, "assets", "uid_gif", None, &Fate::for_good())
         })
         .unwrap();
         assert_eq!(owner_of_gif(&db).as_deref(), Some("note_ni"), "{dirty}");

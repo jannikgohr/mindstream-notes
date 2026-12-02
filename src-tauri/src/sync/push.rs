@@ -2,11 +2,16 @@
 //!
 //! Every `push_*` builds items from the rows `local_rows` hands it and
 //! commits them through [`transact_or_resolve`], which retries a
-//! conflicting transaction after re-merging the server's copy.
+//! conflicting transaction after re-merging the server's copy. A note or
+//! folder that moved here from another space goes up in one request with
+//! the delete of the item it left, each naming the other (see `claim`).
 
 use super::*;
 
+use std::collections::HashSet;
+
 use etebase::PrefetchOption;
+use mindstream_storage_core::moves::MoveKey;
 
 // ---------- Push ----------
 
@@ -102,16 +107,298 @@ fn take_existing(existing: &mut HashMap<String, Item>, what: &str, uid: &str) ->
     })
 }
 
+// ---------- moves ----------
+
+/// The spaces this sync may write to, for the moves that start in them.
+#[derive(Default)]
+pub(super) struct Sources<'a> {
+    spaces: Vec<(Option<String>, &'a ItemManager)>,
+}
+
+impl<'a> Sources<'a> {
+    pub(super) fn add(&mut self, scope: Option<&str>, im: &'a ItemManager) {
+        self.spaces.push((scope.map(str::to_string), im));
+    }
+
+    fn get(&self, scope: Option<&str>) -> Option<&'a ItemManager> {
+        self.spaces
+            .iter()
+            .find(|(of, _)| of.as_deref() == scope)
+            .map(|(_, im)| *im)
+    }
+}
+
+/// Where a row that goes up as a new item was before.
+struct Origin {
+    came_from: Link,
+    /// The item to delete in the same request, and the space it is in.
+    /// `None` when there is nothing left to delete there.
+    source: Option<(Option<String>, Item)>,
+}
+
+/// What the rows about to go up as new items in `scope` were before, by
+/// index: the move each finishes (see `claim`). A move goes up in one
+/// request with the delete of the item it left, which has to be the
+/// revision this device last saw. A row whose item changed or went since
+/// is left for the next sync's pull to sort out (`skip`), and so is one
+/// whose old space cannot be written to now.
+///
+/// A space that is gone, or an item it no longer has, leaves nothing to
+/// delete. The new item still says where it came from: a device that moved
+/// the row from there too can tell the two moves apart by it.
+fn origins(
+    db: &Db,
+    sources: &Sources,
+    table: &str,
+    rows: &[(usize, &str)],
+) -> AppResult<(HashMap<usize, Origin>, HashSet<usize>)> {
+    let kind = if table == "notes" { "note" } else { "folder" };
+    let mut found = HashMap::new();
+    let mut skip = HashSet::new();
+    // Read before anything is fetched: (row, source scope, uid, seen).
+    type Pending = (usize, Option<String>, String, Option<String>);
+    let mut pending: Vec<Pending> = Vec::new();
+    db.with_conn(|c| {
+        for (index, id) in rows {
+            let queued: Option<(Option<String>, String, Option<String>)> = c
+                .query_row(
+                    &format!(
+                        "SELECT t.share_scope_id, t.etebase_uid, t.seen_etag
+                           FROM tombstones t JOIN {table} r ON r.id = t.row_id
+                          WHERE t.kind = ?1 AND t.row_id = ?2 AND t.deleted_at IS NULL
+                            AND t.share_scope_id IS NOT r.share_scope_id"
+                    ),
+                    params![kind, id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()?;
+            match queued {
+                Some((scope, uid, seen)) => pending.push((*index, scope, uid, seen)),
+                None => {
+                    let from: Option<(Option<String>, Option<String>)> = c
+                        .query_row(
+                            &format!("SELECT from_space, from_uid FROM {table} WHERE id = ?1"),
+                            params![id],
+                            |r| Ok((r.get(0)?, r.get(1)?)),
+                        )
+                        .optional()?;
+                    if let Some(Some(came_from)) = from.map(|(space, uid)| claim_link(space, uid)) {
+                        found.insert(
+                            *index,
+                            Origin {
+                                came_from,
+                                source: None,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+        Ok(())
+    })?;
+
+    let mut by_scope: HashMap<Option<String>, Vec<Pending>> = HashMap::new();
+    for entry in pending {
+        by_scope.entry(entry.1.clone()).or_default().push(entry);
+    }
+    for (scope, entries) in by_scope {
+        let space = db.with_conn(|c| wire_space(c, scope.as_deref()))?;
+        let link = |uid: &str| Link {
+            space: space.clone(),
+            uid: uid.to_string(),
+        };
+        let Some(im) = sources.get(scope.as_deref()) else {
+            let gone = db.with_conn(|c| source_gone(c, scope.as_deref()))?;
+            for (index, _, uid, _) in entries {
+                if gone {
+                    let origin = Origin {
+                        came_from: link(&uid),
+                        source: None,
+                    };
+                    found.insert(index, origin);
+                } else {
+                    skip.insert(index);
+                }
+            }
+            continue;
+        };
+        let uids: Vec<&str> = entries.iter().map(|(_, _, uid, _)| uid.as_str()).collect();
+        let mut existing = fetch_existing(im, &uids, Existing::Revision)?;
+        for (index, _, uid, seen) in entries {
+            match existing.remove(&uid) {
+                None => {
+                    found.insert(
+                        index,
+                        Origin {
+                            came_from: link(&uid),
+                            source: None,
+                        },
+                    );
+                }
+                // Not yet confirmed by the item itself, see `claim`.
+                Some(_) if seen.is_none() => {
+                    skip.insert(index);
+                }
+                Some(item) if item.is_deleted() || unseen(seen.as_deref(), &item) => {
+                    log::info!(
+                        "[sync] {kind} item {uid} changed before its move went up; next sync"
+                    );
+                    skip.insert(index);
+                }
+                Some(item) => {
+                    found.insert(
+                        index,
+                        Origin {
+                            came_from: link(&uid),
+                            source: Some((scope.clone(), item)),
+                        },
+                    );
+                }
+            }
+        }
+    }
+    Ok((found, skip))
+}
+
+fn claim_link(space: Option<String>, uid: Option<String>) -> Option<Link> {
+    Some(Link {
+        space: space?,
+        uid: uid?,
+    })
+}
+
+/// Whether the shared folder `scope` is gone from this device: no row is in
+/// it any more. The vault never is.
+fn source_gone(conn: &Connection, scope: Option<&str>) -> AppResult<bool> {
+    let Some(scope) = scope else {
+        return Ok(false);
+    };
+    Ok(!conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM collections WHERE share_scope_id = ?1)
+             OR EXISTS(SELECT 1 FROM notes WHERE share_scope_id = ?1)",
+        params![scope],
+        |r| r.get(0),
+    )?)
+}
+
+/// The new item `created` for a row whose move starts at `origin`: the
+/// item it leaves, deleted, and saying where the row went.
+fn deletion_for(
+    origin: &mut Origin,
+    created: &Item,
+    target_space: &str,
+    order: MoveKey,
+    row: &str,
+) -> AppResult<()> {
+    let Some((_, item)) = origin.source.as_mut() else {
+        return Ok(());
+    };
+    let mut meta = ItemMeta::of(item);
+    meta.mtime = Some(now_unix_ms());
+    meta.moved_to = Some(Link {
+        space: target_space.to_string(),
+        uid: created.uid().to_string(),
+    });
+    meta.order = Some(order);
+    meta.row = Some(row.to_string());
+    meta.set_on(item)?;
+    item.delete()
+        .map_err(|e| AppError::InvalidArg(format!("mark moved {}: {e}", item.uid())))
+}
+
+/// Send `items`, with the deletes the moves among them finish. Returns the
+/// indexes of the rows that went up. On a conflict the moves wait for the
+/// next sync, whose pull sees what changed, and the rest goes up.
+fn send(
+    db: &Db,
+    im: &ItemManager,
+    mut items: Vec<(usize, Item)>,
+    origins: &HashMap<usize, Origin>,
+    conflicts: &mut usize,
+) -> AppResult<Vec<(usize, Item)>> {
+    let mut deletes: Vec<(String, Vec<&Item>)> = Vec::new();
+    for (index, _) in &items {
+        let Some((scope, item)) = origins.get(index).and_then(|o| o.source.as_ref()) else {
+            continue;
+        };
+        let space = db.with_conn(|c| wire_space(c, scope.as_deref()))?;
+        match deletes.iter_mut().find(|(of, _)| *of == space) {
+            Some((_, list)) => list.push(item),
+            None => deletes.push((space, vec![item])),
+        }
+    }
+    if !deletes.is_empty() {
+        let sources: Vec<(&str, Vec<&Item>)> = deletes
+            .iter()
+            .map(|(space, list)| (space.as_str(), list.clone()))
+            .collect();
+        match im.move_items(items.iter().map(|(_, item)| item), &sources) {
+            Ok(()) => return Ok(items),
+            Err(EtebaseError::Conflict(msg)) => {
+                log::warn!("[sync] a move met a change on the server; it waits a sync: {msg}");
+                *conflicts += 1;
+                items.retain(|(index, _)| {
+                    origins
+                        .get(index)
+                        .is_none_or(|origin| origin.source.is_none())
+                });
+            }
+            Err(e) => return Err(AppError::from_server("transaction moves", e)),
+        }
+    }
+    let mut plain: Vec<Item> = items.iter().map(|(_, item)| item.clone()).collect();
+    transact_or_resolve(im, &mut plain, conflicts)
+        .map_err(|e| AppError::from_server("transaction", e))?;
+    Ok(items
+        .into_iter()
+        .zip(plain)
+        .map(|((index, _), item)| (index, item))
+        .collect())
+}
+
+/// A row went up as a new item: what its move left behind is done, and
+/// the item came from `came_from` for good.
+fn moved_up(conn: &Connection, table: &str, id: &str, came_from: Option<&Link>) -> AppResult<()> {
+    let kind = if table == "notes" { "note" } else { "folder" };
+    // Only the item this move left. One the row left since, moved again
+    // while this went up, is the next move's to delete.
+    if let Some(came_from) = came_from {
+        conn.execute(
+            "DELETE FROM tombstones
+              WHERE kind = ?1 AND row_id = ?2 AND etebase_uid = ?3 AND deleted_at IS NULL",
+            params![kind, id, came_from.uid],
+        )?;
+    }
+    conn.execute(
+        &format!("UPDATE {table} SET from_space = ?2, from_uid = ?3 WHERE id = ?1"),
+        params![
+            id,
+            came_from.map(|link| &link.space),
+            came_from.map(|link| &link.uid)
+        ],
+    )?;
+    Ok(())
+}
+
 pub(super) fn push_folders(
     db: &Db,
     im: &ItemManager,
     report: &mut SyncReport,
     scope: Option<&str>,
+    sources: &Sources,
 ) -> AppResult<()> {
     let dirty = load_dirty_folders(db, scope)?;
     if dirty.is_empty() {
         return drain_tombstones(db, im, "folder", scope);
     }
+    let target_space = db.with_conn(|c| wire_space(c, scope))?;
+    let new: Vec<(usize, &str)> = dirty
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row.etebase_uid.is_none())
+        .map(|(index, row)| (index, row.id.as_str()))
+        .collect();
+    let (mut origins, skip) = origins(db, sources, "collections", &new)?;
 
     let mut existing = fetch_existing(
         im,
@@ -119,9 +406,11 @@ pub(super) fn push_folders(
         Existing::Revision,
     )?;
 
-    // Build (Item, payload, local_id) tuples for each dirty row.
-    let mut prepared: Vec<(Item, String)> = Vec::with_capacity(dirty.len());
-    for row in &dirty {
+    let mut prepared: Vec<(usize, Item)> = Vec::with_capacity(dirty.len());
+    for (index, row) in dirty.iter().enumerate() {
+        if skip.contains(&index) {
+            continue;
+        }
         let payload = FolderPayload {
             id: row.id.clone(),
             parent_folder_id: row.parent_collection_id.clone(),
@@ -130,6 +419,11 @@ pub(super) fn push_folders(
             created: row.created,
             modified: row.modified,
             trashed_at: row.trashed_at,
+            order: row.order,
+            came_from: origins
+                .get(&index)
+                .map(|o| o.came_from.clone())
+                .or_else(|| row.came_from.clone()),
         };
         let bytes = rmp_serde::to_vec_named(&payload)
             .map_err(|e| AppError::InvalidArg(format!("encode folder: {e}")))?;
@@ -150,18 +444,18 @@ pub(super) fn push_folders(
             im.create(&meta, &bytes)
                 .map_err(|e| AppError::InvalidArg(format!("create folder item: {e}")))?
         };
-        prepared.push((item, row.id.clone()));
+        if let Some(origin) = origins.get_mut(&index) {
+            deletion_for(origin, &item, &target_space, row.order, &row.id)?;
+        }
+        prepared.push((index, item));
     }
 
-    let mut items: Vec<Item> = prepared.into_iter().map(|(i, _)| i).collect();
-    transact_or_resolve(im, &mut items, &mut report.conflicts_resolved)
-        .map_err(|e| AppError::from_server("transaction folders", e))?;
-
-    let pushed = items.len();
-    // Persist new uids/etags + clear dirty flag.
+    let sent = send(db, im, prepared, &origins, &mut report.conflicts_resolved)?;
+    let pushed = sent.len();
     db.with_conn_mut(|c| {
         let tx = c.transaction()?;
-        for (item, row) in items.iter().zip(&dirty) {
+        for (index, item) in &sent {
+            let row = &dirty[*index];
             acknowledge_push(
                 &tx,
                 PushReceipt {
@@ -175,6 +469,10 @@ pub(super) fn push_folders(
                     tags_state: &[],
                 },
             )?;
+            if row.etebase_uid.is_none() {
+                let came_from = origins.get(index).map(|o| &o.came_from);
+                moved_up(&tx, "collections", &row.id, came_from)?;
+            }
         }
         tx.commit()?;
         Ok(())
@@ -189,6 +487,7 @@ pub(super) fn push_notes(
     im: &ItemManager,
     report: &mut SyncReport,
     scope: Option<&str>,
+    sources: &Sources,
     room_keys: &mut room_keys::Learned,
     seal: Option<&room_keys::Seal>,
 ) -> AppResult<()> {
@@ -196,6 +495,14 @@ pub(super) fn push_notes(
     if dirty.is_empty() {
         return drain_tombstones(db, im, "note", scope);
     }
+    let target_space = db.with_conn(|c| wire_space(c, scope))?;
+    let new: Vec<(usize, &str)> = dirty
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row.etebase_uid.is_none())
+        .map(|(index, row)| (index, row.id.as_str()))
+        .collect();
+    let (mut origins, skip) = origins(db, sources, "notes", &new)?;
 
     // The revision is enough when the key learned from that exact revision
     // is still here. Prefer this sync's pull, then the sealed cache. A miss
@@ -238,11 +545,14 @@ pub(super) fn push_notes(
     let fetched = fetch_existing(im, &missing, Existing::Content)?;
     existing.extend(fetched);
 
-    let mut prepared: Vec<(Item, String)> = Vec::with_capacity(dirty.len());
+    let mut prepared: Vec<(usize, Item)> = Vec::with_capacity(dirty.len());
     // The key each note goes up with: carried over, or made here for a note
     // that is new to the server.
-    let mut keys: Vec<(&str, Vec<u8>)> = Vec::with_capacity(dirty.len());
-    for row in &dirty {
+    let mut keys: HashMap<usize, Vec<u8>> = HashMap::with_capacity(dirty.len());
+    for (index, row) in dirty.iter().enumerate() {
+        if skip.contains(&index) {
+            continue;
+        }
         let (existing_item, key_for_payload): (Option<Item>, Vec<u8>) = match &row.etebase_uid {
             Some(uid) => {
                 let existing = take_existing(&mut existing, "note", uid)?;
@@ -277,6 +587,11 @@ pub(super) fn push_notes(
             crypto_key: key_for_payload.clone(),
             favourite: row.favourite,
             note_kind: row.note_kind.clone(),
+            order: row.order,
+            came_from: origins
+                .get(&index)
+                .map(|o| o.came_from.clone())
+                .or_else(|| row.came_from.clone()),
         };
         let bytes = rmp_serde::to_vec_named(&payload)
             .map_err(|e| AppError::InvalidArg(format!("encode note: {e}")))?;
@@ -296,23 +611,27 @@ pub(super) fn push_notes(
             im.create(&meta, &bytes)
                 .map_err(|e| AppError::InvalidArg(format!("create note item: {e}")))?
         };
-        prepared.push((item, row.id.clone()));
-        keys.push((&row.id, key_for_payload));
+        if let Some(origin) = origins.get_mut(&index) {
+            deletion_for(origin, &item, &target_space, row.order, &row.id)?;
+        }
+        prepared.push((index, item));
+        keys.insert(index, key_for_payload);
     }
 
-    let mut items: Vec<Item> = prepared.into_iter().map(|(i, _)| i).collect();
-    transact_or_resolve(im, &mut items, &mut report.conflicts_resolved)
-        .map_err(|e| AppError::from_server("transaction notes", e))?;
+    let sent = send(db, im, prepared, &origins, &mut report.conflicts_resolved)?;
     // Only now are these the keys the server has. A push that was refused
     // made keys nobody will ever see.
-    for ((note_id, key), item) in keys.iter().zip(&items) {
-        room_keys.note(note_id, key, item.uid(), item.etag());
+    for (index, item) in &sent {
+        if let Some(key) = keys.get(index) {
+            room_keys.note(&dirty[*index].id, key, item.uid(), item.etag());
+        }
     }
 
-    let pushed = items.len();
+    let pushed = sent.len();
     db.with_conn_mut(|c| {
         let tx = c.transaction()?;
-        for (item, row) in items.iter().zip(&dirty) {
+        for (index, item) in &sent {
+            let row = &dirty[*index];
             acknowledge_push(
                 &tx,
                 PushReceipt {
@@ -326,6 +645,10 @@ pub(super) fn push_notes(
                     tags_state: &row.tags_state,
                 },
             )?;
+            if row.etebase_uid.is_none() {
+                let came_from = origins.get(index).map(|o| &o.came_from);
+                moved_up(&tx, "notes", &row.id, came_from)?;
+            }
         }
         tx.commit()?;
         Ok(())
@@ -505,165 +828,6 @@ pub(super) fn push_signatures(db: &Db, im: &ItemManager, report: &mut SyncReport
     drain_tombstones(db, im, "signature", None)
 }
 
-/// Send the placement records this device wrote or has the later version
-/// of. On a conflict the local record goes over the server's: a later one
-/// there comes back with the next pull and wins then.
-pub(super) fn push_placements(db: &Db, im: &ItemManager, conflicts: &mut usize) -> AppResult<()> {
-    // A folder's move writes one for every row in it. They go a few
-    // hundred at a time, so that a large folder is not one request.
-    // A batch that met a conflict is fetched and met again. Nothing else
-    // goes up before the records have: a record has to be on the server
-    // by the time the item it speaks for is.
-    for _ in 0..5 {
-        let before = *conflicts;
-        for dirty in load_dirty_placements(db)?.chunks(200) {
-            push_placement_batch(db, im, dirty, conflicts)?;
-        }
-        if *conflicts == before {
-            return Ok(());
-        }
-    }
-    Err(AppError::from_server(
-        "transaction placements",
-        EtebaseError::Conflict("records kept changing on the server".into()),
-    ))
-}
-
-fn push_placement_batch(
-    db: &Db,
-    im: &ItemManager,
-    dirty: &[(
-        mindstream_storage_core::placements::Placement,
-        Option<String>,
-    )],
-    conflicts: &mut usize,
-) -> AppResult<()> {
-    let mut existing = fetch_existing(
-        im,
-        &uids_on_server(dirty.iter().map(|(_, uid)| uid)),
-        Existing::Content,
-    )?;
-    // A record another device put there since the pull is met before it is
-    // written over. A later one is taken in and stays.
-    let mut sent: Vec<&(
-        mindstream_storage_core::placements::Placement,
-        Option<String>,
-    )> = Vec::with_capacity(dirty.len());
-    let mut items: Vec<Item> = Vec::with_capacity(dirty.len());
-    for entry in dirty {
-        let (record, uid) = entry;
-        let newer = uid
-            .as_ref()
-            .and_then(|uid| existing.get(uid))
-            .filter(|item| !item.is_deleted() && !item.is_missing_content())
-            .and_then(|item| {
-                let raw = item.content().ok()?;
-                let there = rmp_serde::from_slice::<PlacementPayload>(&raw).ok()?;
-                let there = mindstream_storage_core::placements::Placement {
-                    id: there.id,
-                    scope: there.scope,
-                    moved_at: there.moved_at,
-                    carried_at: there.carried_at,
-                    depth: there.depth,
-                    gen: there.gen,
-                    nonce: there.nonce,
-                    deleted: there.deleted,
-                    taken_from: Vec::new(),
-                    lost: Vec::new(),
-                };
-                (there.id == record.id)
-                    .then(|| (there, item.uid().to_string(), item.etag().to_string()))
-            });
-        if let Some((there, uid, etag)) = newer {
-            let seen: Option<String> = db.with_conn(|c| {
-                Ok(c.query_row(
-                    "SELECT etebase_etag FROM placements WHERE id = ?1",
-                    params![record.id],
-                    |r| r.get(0),
-                )?)
-            })?;
-            let later = there.is_later_than(record);
-            if later || seen.as_deref() != Some(etag.as_str()) {
-                db.with_conn(|c| take_placement(c, &there, &uid, &etag))?;
-            }
-            if later {
-                continue;
-            }
-        }
-        sent.push(entry);
-        let payload = PlacementPayload {
-            id: record.id.clone(),
-            scope: record.scope.clone(),
-            moved_at: record.moved_at,
-            carried_at: record.carried_at,
-            depth: record.depth,
-            gen: record.gen,
-            deleted: record.deleted,
-            nonce: record.nonce.clone(),
-        };
-        let bytes = rmp_serde::to_vec_named(&payload)
-            .map_err(|e| AppError::InvalidArg(format!("encode placement: {e}")))?;
-        let mut meta = ItemMetadata::new();
-        meta.set_item_type(Some(ITEM_TYPE_PLACEMENT))
-            .set_name(Some(record.id.clone()))
-            .set_mtime(Some(now_unix_ms()));
-        // A record whose item is gone from the server gets a new one.
-        let held = uid.as_ref().and_then(|uid| existing.remove(uid));
-        let item = match held.filter(|item| !item.is_deleted()) {
-            Some(mut item) => {
-                item.set_meta(&meta)
-                    .map_err(|e| AppError::InvalidArg(format!("set_meta placement: {e}")))?;
-                item.set_content(&bytes)
-                    .map_err(|e| AppError::InvalidArg(format!("set_content placement: {e}")))?;
-                item
-            }
-            None => im
-                .create(&meta, &bytes)
-                .map_err(|e| AppError::InvalidArg(format!("create placement item: {e}")))?,
-        };
-        items.push(item);
-    }
-    if items.is_empty() {
-        return Ok(());
-    }
-    // A record that changed on the server since it was fetched has to be
-    // met before it is written over, see `push_placements`.
-    match im.transaction(items.iter(), None) {
-        Ok(()) => {}
-        Err(EtebaseError::Conflict(msg)) => {
-            log::warn!("[sync] placement records changed on the server: {msg}");
-            *conflicts += 1;
-            return Ok(());
-        }
-        Err(e) => return Err(AppError::from_server("transaction placements", e)),
-    }
-    // A carry made while this one was going up counted from what the
-    // server held before it. It comes after this one, so its `gen` moves up.
-    db.with_conn(|c| {
-        for (item, (record, _)) in items.iter().zip(sent) {
-            c.execute(
-                "UPDATE placements
-                    SET etebase_uid = ?2, etebase_etag = ?3,
-                        gen = CASE WHEN nonce != ?4 AND moved_at = ?6 AND gen > 0 AND gen <= ?5
-                                   THEN ?5 + 1 ELSE gen END,
-                        seen_gen = CASE WHEN moved_at = ?6 THEN MAX(seen_gen, ?5)
-                                        ELSE seen_gen END,
-                        dirty = CASE WHEN nonce = ?4 THEN 0 ELSE dirty END
-                  WHERE id = ?1",
-                params![
-                    record.id,
-                    item.uid(),
-                    item.etag(),
-                    record.nonce,
-                    record.gen,
-                    record.moved_at
-                ],
-            )?;
-        }
-        Ok(())
-    })
-}
-
 /// Try a transaction; on `Error::Conflict`, refetch the colliding items,
 /// CRDT-merge any note bodies, and retry. Bounded retry count so a
 /// pathological case doesn't loop forever.
@@ -774,14 +938,22 @@ pub(super) fn drain_tombstones_absorbing(
     scope: Option<&str>,
     absorbed: Option<&mut Vec<String>>,
 ) -> AppResult<()> {
-    type Queued = (String, Option<String>, Option<String>);
+    type Queued = (String, Option<String>, Option<String>, Option<i64>);
     let queued: Vec<Queued> = db.with_conn(|c| {
+        // The first half of a move goes up with the second, see `send`.
         let mut stmt = c.prepare(
-            "SELECT etebase_uid, seen_etag, row_id FROM tombstones
-             WHERE kind = ?1 AND share_scope_id IS ?2",
+            "SELECT etebase_uid, seen_etag, row_id, deleted_at FROM tombstones t
+             WHERE kind = ?1 AND share_scope_id IS ?2
+               AND NOT (deleted_at IS NULL AND (
+                   EXISTS(SELECT 1 FROM notes r
+                           WHERE t.kind = 'note' AND r.id = t.row_id AND r.etebase_uid IS NULL
+                             AND r.share_scope_id IS NOT t.share_scope_id)
+                OR EXISTS(SELECT 1 FROM collections r
+                           WHERE t.kind = 'folder' AND r.id = t.row_id AND r.etebase_uid IS NULL
+                             AND r.share_scope_id IS NOT t.share_scope_id)))",
         )?;
         let rows = stmt.query_map(params![kind, scope], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     })?;
@@ -795,7 +967,7 @@ pub(super) fn drain_tombstones_absorbing(
 
     let changed: Vec<&str> = queued
         .iter()
-        .filter(|(uid, seen, _)| {
+        .filter(|(uid, seen, ..)| {
             kind == "note"
                 && existing
                     .get(uid)
@@ -818,7 +990,7 @@ pub(super) fn drain_tombstones_absorbing(
                     let moved = queued
                         .iter()
                         .find(|(queued_uid, ..)| *queued_uid == uid)
-                        .and_then(|(.., row_id)| row_id.as_deref());
+                        .and_then(|(_, _, row_id, _)| row_id.as_deref());
                     if let Some(payload) = payload.filter(|p| Some(p.id.as_str()) == moved) {
                         if absorb_unseen_note(db, &payload, &uid)? {
                             log::info!(
@@ -836,14 +1008,35 @@ pub(super) fn drain_tombstones_absorbing(
 
     let mut uids: Vec<&str> = Vec::with_capacity(queued.len());
     let mut items: Vec<Item> = Vec::with_capacity(queued.len());
-    for (uid, ..) in &queued {
+    for (uid, seen, row_id, deleted_at) in &queued {
         if waiting.contains(&uid.as_str()) {
+            continue;
+        }
+        // Gone already, moved by a device that did not know of this delete
+        // for good. The next pull sees where to, and which of the two wins.
+        if deleted_at.is_some() && existing.get(uid).is_some_and(Item::is_deleted) {
+            continue;
+        }
+        // A note or folder delete that names no revision rests on the word of
+        // the item it deletes, which has not come yet (`claim`).
+        if seen.is_none() && (kind == "note" || kind == "folder") {
             continue;
         }
         uids.push(uid);
         match existing.remove(uid) {
             Some(mut item) => {
                 if !item.is_deleted() {
+                    // A delete for good says when, as a move would.
+                    if let Some(moved_at) = deleted_at {
+                        let mut meta = ItemMeta::of(&item);
+                        meta.mtime = Some(now_unix_ms());
+                        meta.order = Some(MoveKey {
+                            moved_at: *moved_at,
+                            ..MoveKey::default()
+                        });
+                        meta.row = row_id.clone();
+                        meta.set_on(&mut item)?;
+                    }
                     item.delete()
                         .map_err(|e| AppError::InvalidArg(format!("mark deleted {uid}: {e}")))?;
                 }
@@ -902,15 +1095,15 @@ fn acknowledge_push(conn: &Connection, receipt: PushReceipt<'_>) -> AppResult<()
     };
     // A row that has an item again is nobody's to claim. Signatures never
     // leave the vault and have no such mark.
-    let released = if matches!(receipt.kind, PushedKind::Signature) {
+    let home = if matches!(receipt.kind, PushedKind::Signature) {
         ""
     } else {
-        "released = 0,"
+        "claim = 'home',"
     };
     // Always retain a newly assigned identity, even if a concurrent edit must
     // remain dirty. Rehomed/deleted rows must not regain their old identity.
     let sql = format!(
-        "UPDATE {table} SET etebase_uid = ?1, etebase_etag = ?2, {released}
+        "UPDATE {table} SET etebase_uid = ?1, etebase_etag = ?2, {home}
         dirty = CASE WHEN modified = ?4 THEN 0 ELSE dirty END
         WHERE id = ?3 AND etebase_uid IS ?5 AND {scope_guard}"
     );

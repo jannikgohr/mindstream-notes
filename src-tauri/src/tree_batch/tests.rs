@@ -445,18 +445,18 @@ fn trashing_is_written_down_as_the_rows_own_move() {
             id: note.summary.id.clone(),
         }],
     );
-    let record = db
+    let order = db
         .with_conn(|c| {
-            Ok(mindstream_storage_core::placements::of(
+            Ok(mindstream_storage_core::moves::key_of(
                 c,
+                "notes",
                 &note.summary.id,
             )?)
         })
         .unwrap()
-        .expect("a record of the trash");
-    assert_eq!(record.scope, None);
-    assert!(record.moved_at > 0);
-    assert_eq!(record.carried_at, 0);
+        .expect("the note");
+    assert!(order.moved_at > 0);
+    assert_eq!((order.carry_gen, order.carried_at), (0, 0));
 }
 
 #[test]
@@ -476,13 +476,17 @@ fn a_pulled_trash_is_restored_and_written_down() {
         .unwrap();
     assert_eq!(note_parent_of(&db, &note.summary.id), Some(home.id));
     assert!(!note_trashed(&db, &note.summary.id));
-    assert!(db
-        .with_conn(|c| Ok(mindstream_storage_core::placements::of(
+    assert!(
+        db.with_conn(|c| Ok(mindstream_storage_core::moves::key_of(
             c,
+            "notes",
             &note.summary.id
         )?))
         .unwrap()
-        .is_some());
+        .expect("the note")
+        .moved_at
+            > 0
+    );
 }
 
 #[test]

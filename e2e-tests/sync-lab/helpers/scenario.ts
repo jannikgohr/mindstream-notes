@@ -10,7 +10,7 @@ import {
 } from '../lab.js';
 import { audit, type Expected } from './expect.js';
 import { log, say, setLogFile } from './log.js';
-import { describe, syncedPlacements } from './read.js';
+import { describe } from './read.js';
 import { signIn, steps } from './sync.js';
 
 export interface Spec {
@@ -86,10 +86,6 @@ export async function scenario(
     report = describeAll(devices);
 
     if (spec.fresh) {
-      const reference = devices.find(
-        (device) => device.account === accounts[spec.fresh!]
-      );
-      const records = reference && syncedPlacements(reference);
       await stopAll();
       say(`signing a fresh ${spec.fresh} device in`);
       const fresh = await startDevice('fresh', 3, runDir);
@@ -99,9 +95,6 @@ export async function scenario(
       problems.push(
         ...(await audit([fresh], forFresh(expected, spec.devices, spec.fresh)))
       );
-      if (syncedPlacements(fresh) !== records) {
-        problems.push(`fresh: move records differ from ${reference?.name}'s`);
-      }
       report.push(...describeAll([fresh]));
     }
   } catch (error) {
