@@ -114,7 +114,10 @@ async function openVault(): Promise<BrowserStorageClient> {
         scope: 'vault',
         ...(testId ? { testId } : {})
       });
-      await recoverBrowserNotes(connection);
+      // Drafts name notes a pending 0.4 import brings back; see
+      // importOldBrowserVault.
+      if (!(await connection.request('oldVaultPending', undefined)))
+        await recoverBrowserNotes(connection);
     }
   } catch (error) {
     connection?.dispose();
@@ -209,7 +212,14 @@ export async function browserOldVaultPending(): Promise<boolean> {
 
 export async function importOldBrowserVault(): Promise<unknown> {
   const connection = await connect();
-  return connection.request('importOldVault', undefined, BACKUP_TIMEOUT_MS);
+  const outcome = await connection.request(
+    'importOldVault',
+    undefined,
+    BACKUP_TIMEOUT_MS
+  );
+  if (!(await connection.request('oldVaultPending', undefined)))
+    await recoverBrowserNotes(connection);
+  return outcome;
 }
 
 export async function discardBrowserBackup(token: string): Promise<void> {

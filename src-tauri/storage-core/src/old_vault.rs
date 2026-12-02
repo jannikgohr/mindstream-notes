@@ -260,8 +260,8 @@ fn import(conn: &mut Connection, old: &Connection, source: &str) -> AppResult<Ou
     let notes = crate::import::writer::index_search_after(&tx, || {
         let mut read = old.prepare(
             "SELECT id, parent_collection_id, title, body, position, created, modified,
-                    trashed_at, trashed_from, favourite, note_kind, yrs_state, payload_schema,
-                    tags_state, pdf_text, pdf_text_signature
+                    trashed_at, trashed_from, favourite, note_kind, yrs_state, tags_state,
+                    pdf_text, pdf_text_signature
              FROM notes ORDER BY rowid",
         )?;
         let mut rows = read.query([])?;
@@ -288,11 +288,12 @@ fn import(conn: &mut Connection, old: &Connection, source: &str) -> AppResult<Ou
             let kind: String = r.get(10)?;
             // A Markdown note's old plain-text document is no editor document,
             // and neither device may build one: the editor seeds it from the
-            // body on first open, the same way on every device.
+            // body on first open, the same way on every device. The bytes say
+            // which it is: 0.4 stamped `payload_schema` 2 on every push.
             let state = r
                 .get::<_, Option<Vec<u8>>>(11)?
                 .filter(|state| !state.is_empty())
-                .filter(|_| kind != "markdown" || r.get::<_, i64>(12).is_ok_and(|s| s == 2));
+                .filter(|state| kind != "markdown" || crate::yrs_doc::has_editor_content(state));
             let inserted = insert.execute(params![
                 id,
                 parent,
@@ -305,9 +306,9 @@ fn import(conn: &mut Connection, old: &Connection, source: &str) -> AppResult<Ou
                 r.get::<_, i64>(9)?,
                 kind,
                 state,
-                r.get::<_, Option<Vec<u8>>>(13)?,
+                r.get::<_, Option<Vec<u8>>>(12)?,
+                r.get::<_, Option<String>>(13)?,
                 r.get::<_, Option<String>>(14)?,
-                r.get::<_, Option<String>>(15)?,
             ])?;
             if inserted == 0 {
                 continue;
@@ -362,6 +363,14 @@ fn import(conn: &mut Connection, old: &Connection, source: &str) -> AppResult<Ou
         while let Some(r) = rows.next()? {
             insert.execute(params![r.get::<_, String>(0)?, r.get::<_, String>(1)?])?;
         }
+        // 0.4 kept an attachment another note still showed when its owner was
+        // purged. This version uploads only owned attachments.
+        tx.execute(
+            "UPDATE assets SET owning_note_id =
+                 (SELECT MIN(note_id) FROM asset_refs WHERE asset_id = assets.id)
+             WHERE owning_note_id IS NULL",
+            [],
+        )?;
     }
     {
         let mut read = old

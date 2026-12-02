@@ -370,9 +370,11 @@ an older one is refused with the file left as it was. What the import leaves:
   custom dictionary and the handwriting recognizer choice are not imported.
 - A Markdown note without an editor document (or with the old plain-text one)
   comes over as its body alone, so that no two devices build documents that
-  merge into doubled text. If two devices changed such a note before either
-  synced, the later push wins and the other change survives only in that
-  device's old file.
+  merge into doubled text. If two devices hold different bodies for such a
+  note, the later push wins, even from the device that had not changed it, and
+  the other body survives only in that device's old file. Whether a Markdown
+  state is an editor document is read from its bytes: 0.4 stamped
+  `payload_schema` 2 on every push.
 - A note's tags without an old `tags_state` come over as `note_tags` only, and
   the first pull takes the remote list wholesale.
 - A failed import is tried again at every start until it succeeds, so a

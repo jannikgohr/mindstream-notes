@@ -132,6 +132,14 @@ fn fill(old: &Connection) {
         Some(yrs_doc::init_with_markdown("v1")),
         1,
     );
+    // 0.4 stamped schema 2 on every push, whatever the state held.
+    note(
+        "n_v1_stamped",
+        None,
+        "markdown",
+        Some(yrs_doc::init_with_markdown("v1")),
+        2,
+    );
     note("n_plain", None, "markdown", None, 1);
     note("n_empty_state", None, "markdown", Some(Vec::new()), 2);
     note(
@@ -190,8 +198,10 @@ fn fill(old: &Connection) {
          INSERT INTO assets (id, owning_note_id, mime_type, bytes, size, created, modified,
                              etebase_uid, dirty, share_scope_id, content_hash)
          VALUES ('asset_img', 'n_plain', 'image/png', x'89504e47', 4, '{CREATED}', '{MODIFIED}', 'uid-a', 0, NULL, NULL),
-                ('asset_pdf', 'n_pdf', 'application/pdf', x'25504446', 4, '{CREATED}', '{MODIFIED}', 'uid-p', 0, 'S2', 'stale');
-         INSERT INTO asset_refs VALUES ('asset_img', 'n_plain'), ('asset_pdf', 'n_pdf');
+                ('asset_pdf', 'n_pdf', 'application/pdf', x'25504446', 4, '{CREATED}', '{MODIFIED}', 'uid-p', 0, 'S2', 'stale'),
+                ('asset_orphan', NULL, 'image/png', x'00', 1, '{CREATED}', '{MODIFIED}', NULL, 0, NULL, NULL);
+         INSERT INTO asset_refs VALUES ('asset_img', 'n_plain'), ('asset_pdf', 'n_pdf'),
+                                       ('asset_orphan', 'n_v2');
          INSERT INTO pdf_page_text VALUES ('asset_pdf', 0, 1, 'page one');
          INSERT INTO signatures (id, data, created, modified, etebase_uid, dirty)
          VALUES ('sig_1', '{{\"strokes\":[]}}', '{CREATED}', '{MODIFIED}', 'uid-s', 0);
@@ -238,7 +248,7 @@ fn a_0_4_vault_comes_over_with_its_ids_and_nothing_of_its_sync_state() {
         panic!("{outcome:?}");
     };
     shared_folders.sort();
-    assert_eq!((note_count, folders, attachments), (13, 7, 2));
+    assert_eq!((note_count, folders, attachments), (14, 7, 3));
     assert_eq!(shared_folders, ["Folder f_in", "Folder f_owned"]);
     assert_eq!(
         std::fs::read(dir.old()).unwrap(),
@@ -272,7 +282,7 @@ fn a_0_4_vault_comes_over_with_its_ids_and_nothing_of_its_sync_state() {
         .unwrap();
     assert_eq!(tags_state, old_tags_state);
 
-    for id in ["n_v1", "n_plain", "n_empty_state"] {
+    for id in ["n_v1", "n_v1_stamped", "n_plain", "n_empty_state"] {
         assert!(notes::load(&new, id).unwrap().yrs_state.is_empty(), "{id}");
     }
     assert_eq!(
@@ -371,7 +381,15 @@ fn a_0_4_vault_comes_over_with_its_ids_and_nothing_of_its_sync_state() {
         )
         .unwrap();
     assert_eq!(pdf_hash, crate::asset_hash::content_hash(b"%PDF"));
-    assert_eq!(count(&new, "SELECT COUNT(*) FROM asset_refs"), 2);
+    assert_eq!(count(&new, "SELECT COUNT(*) FROM asset_refs"), 3);
+    assert_eq!(
+        count(
+            &new,
+            "SELECT COUNT(*) FROM assets WHERE id = 'asset_orphan' AND owning_note_id = 'n_v2'"
+        ),
+        1,
+        "an attachment whose owner 0.4 purged goes to a note that shows it"
+    );
     assert_eq!(
         count(
             &new,
@@ -473,7 +491,7 @@ fn a_v0_4_0_database_is_imported() {
     let mut new = fresh("mindstream-obsolete.db");
     let outcome = run(&mut new, open_in(&dir.0)).unwrap().unwrap();
     assert!(
-        matches!(outcome, Outcome::Imported { notes: 13, .. }),
+        matches!(outcome, Outcome::Imported { notes: 14, .. }),
         "{outcome:?}"
     );
 }

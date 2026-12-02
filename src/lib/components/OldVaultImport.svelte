@@ -34,6 +34,10 @@
       return;
     }
     phase = 'importing';
+    // A supervised desktop window stays hidden until it reports ready.
+    const { loadProfilesAtStartup } =
+      await import('$lib/stores/profiles.svelte');
+    await loadProfilesAtStartup();
     try {
       outcome = await importOldVault();
     } catch (error) {
