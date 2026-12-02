@@ -428,7 +428,7 @@ it syncs inside `yrs_state` and merges with it. The code is
   state. Ink saves always merge. A save that names no revision replaces the
   stored state and drops data written meanwhile, which is why the PDF viewer
   names its revision too.
-- A host write is a synced edit (`dirty`, `modified` bumped) and changes the
+- A host write is a synced edit (`rev` and `modified` bumped) and changes the
   note, so it raises `note.changed` for every subscriber, the writer
   included.
 - The data stays when the plugin is disabled or removed. The note details

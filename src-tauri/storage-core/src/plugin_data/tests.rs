@@ -24,7 +24,7 @@ fn note(conn: &Connection, kind: NoteKind, state: Option<&[u8]>) -> String {
     )
     .unwrap();
     conn.execute(
-        "UPDATE notes SET yrs_state = ?2, dirty = 0 WHERE id = ?1",
+        "UPDATE notes SET yrs_state = ?2, rev = rev + 1, pushed_rev = rev + 1 WHERE id = ?1",
         params![note.summary.id, state],
     )
     .unwrap();
@@ -86,10 +86,14 @@ fn set_get_delete_and_list_round_trip() {
         entries(&conn, P, &id),
         [pair("progress", "0.5"), pair("tags", r#"["a","b"]"#)]
     );
-    let dirty: i64 = conn
-        .query_row("SELECT dirty FROM notes WHERE id = ?1", [&id], |r| r.get(0))
+    let unsent: i64 = conn
+        .query_row(
+            "SELECT rev > pushed_rev FROM notes WHERE id = ?1",
+            [&id],
+            |r| r.get(0),
+        )
         .unwrap();
-    assert_eq!(dirty, 1, "the write syncs");
+    assert_eq!(unsent, 1, "the write syncs");
 
     write(&mut conn, P, &id, &[del("progress"), set("tags", "[]")]).unwrap();
     assert_eq!(entries(&conn, P, &id), [pair("tags", "[]")]);
