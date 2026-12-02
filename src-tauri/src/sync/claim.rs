@@ -439,7 +439,7 @@ fn deleted_item(
         matched = true;
         // The item it waits for was never seen: its own delete has to say
         // it was this row.
-        if fate.row.as_ref().is_some_and(|row| *row != id) {
+        if fate.row.as_deref() != Some(id.as_str()) {
             give_up(conn, table, &id)?;
             continue;
         }
@@ -594,18 +594,38 @@ fn resolve_pending(
                     Some((copy, etag)) if copy == row_id => {
                         // Not one changed after the delete, nor a folder
                         // something is still in.
-                        let kept: bool = conn.query_row(
+                        let (edited, holds): (bool, bool) = conn.query_row(
                             &format!(
-                                "SELECT modified > ?2
-                                     OR EXISTS(SELECT 1 FROM notes WHERE parent_collection_id = ?1)
+                                "SELECT modified > ?2,
+                                        EXISTS(SELECT 1 FROM notes WHERE parent_collection_id = ?1)
                                      OR EXISTS(SELECT 1 FROM collections
                                                 WHERE parent_collection_id = ?1)
                                    FROM {table} WHERE id = ?1"
                             ),
                             params![copy, deleted_at],
-                            |r| r.get(0),
+                            |r| Ok((r.get(0)?, r.get(1)?)),
                         )?;
-                        if kept {
+                        if edited {
+                            continue;
+                        }
+                        if holds {
+                            // What is in it may go later in this pull, see
+                            // [`drop_emptied_folders`].
+                            conn.execute(
+                                "INSERT OR REPLACE INTO tombstones
+                                    (kind, etebase_uid, queued_at, share_scope_id, seen_etag,
+                                     row_id, deleted_at)
+                                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                                params![
+                                    kind,
+                                    to.uid,
+                                    mindstream_storage_core::time::now_ms(),
+                                    there,
+                                    etag,
+                                    copy,
+                                    deleted_at
+                                ],
+                            )?;
                             continue;
                         }
                         conn.execute(&format!("DELETE FROM {table} WHERE id = ?1"), params![copy])?;
@@ -914,7 +934,16 @@ fn pending_source(
         let Some(row) = row(conn, table, id)?.filter(|_| row_id.as_deref() == Some(id)) else {
             return Ok(Some(Claim::Retired));
         };
-        if row.scope.as_deref() == scope || !order.is_later_than(&row.key) {
+        // Moved out and back before it was sent: the row is that item's
+        // again, and nothing is to be deleted.
+        if row.scope.as_deref() == scope {
+            conn.execute(
+                "DELETE FROM tombstones WHERE kind = ?1 AND etebase_uid = ?2",
+                params![kind, uid],
+            )?;
+            return Ok(None);
+        }
+        if !order.is_later_than(&row.key) {
             return Ok(Some(Claim::Retired));
         }
         // The other device put the row somewhere on purpose, later. The
@@ -1062,6 +1091,32 @@ pub(super) fn drop_emptied_folders(conn: &mut Connection) -> AppResult<()> {
     }
     tx.execute(
         &format!("DELETE FROM tombstones WHERE kind = 'folder' AND row_id IN ({doomed})"),
+        [],
+    )?;
+    // The same for a copy such a carry made that a pull brought here, whose
+    // item is queued for deletion: it goes with its item if it is empty now.
+    let copies = "SELECT t.row_id FROM tombstones t JOIN collections c ON c.id = t.row_id
+                   WHERE t.kind = 'folder' AND t.deleted_at IS NOT NULL
+                     AND c.etebase_uid = t.etebase_uid AND c.share_scope_id IS t.share_scope_id";
+    loop {
+        let empty: Vec<String> = {
+            let mut stmt = tx.prepare(&format!(
+                "{copies}
+                   AND NOT EXISTS(SELECT 1 FROM notes n WHERE n.parent_collection_id = c.id)
+                   AND NOT EXISTS(SELECT 1 FROM collections k WHERE k.parent_collection_id = c.id)"
+            ))?;
+            let rows = stmt.query_map([], |r| r.get(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        if empty.is_empty() {
+            break;
+        }
+        for id in empty {
+            tx.execute("DELETE FROM collections WHERE id = ?1", params![id])?;
+        }
+    }
+    tx.execute(
+        &format!("DELETE FROM tombstones WHERE kind = 'folder' AND row_id IN ({copies})"),
         [],
     )?;
     tx.commit()?;
