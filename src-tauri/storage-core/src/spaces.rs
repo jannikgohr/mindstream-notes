@@ -118,6 +118,20 @@ mod tests {
     }
 
     #[test]
+    fn a_shared_folder_never_becomes_the_vault() {
+        let conn = db();
+        assert!(add_shared(&conn, VAULT).is_err());
+        let vault: (String, Option<String>) = conn
+            .query_row(
+                "SELECT kind, role FROM spaces WHERE id = ?1",
+                [VAULT],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(vault, ("vault".to_string(), None));
+    }
+
+    #[test]
     fn a_space_goes_only_once_its_rows_have() {
         let conn = db();
         add_shared(&conn, "shared").unwrap();

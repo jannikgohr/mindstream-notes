@@ -76,7 +76,9 @@ client says it is making the vault (`vault` in the create body,
 owner refuses a second one with 409 `vault_exists`, also when two devices
 make theirs at the same moment. The device that is refused lists the vault
 that exists and uses it. A deleted vault still holds the index, so an account
-whose vault was deleted cannot make another; the app never deletes it.
+whose vault was deleted cannot make another; the app never deletes it. No
+collection may have the uid `vault` (400 `reserved_uid`): that is the app's
+local id for the vault space, and a shared folder's id is its uid.
 
 The server cannot tell a note from an attachment, because an item's type sits
 in its encrypted metadata. Two consequences follow:
