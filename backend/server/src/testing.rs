@@ -19,9 +19,8 @@ pub async fn pool() -> PgPool {
                 "these tests need Postgres ({err}). Run `docker compose -f                  backend/server/compose.dev.yml up -d`, or set MINDSTREAM_TEST_DATABASE_URL."
             )
         });
-    sqlx::migrate!("./migrations")
-        .run(&pool)
+    crate::generation::prepare(&pool)
         .await
-        .expect("migrations");
+        .expect("a database at this data generation");
     pool
 }

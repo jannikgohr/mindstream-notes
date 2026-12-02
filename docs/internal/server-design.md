@@ -16,25 +16,26 @@ Running and configuring it is in [self-hosting](../self-hosting.md),
 
 ## Decisions
 
-| Area     | Decision                                                                                              |
-| -------- | ----------------------------------------------------------------------------------------------------- |
-| Client   | Keep the Etebase client library and its encryption. Stock Etebase servers need not work with the app. |
-| Server   | One server hosts storage, auth and the live rooms for every note kind.                                |
-| Server   | Written in Rust, fresh, not ported from the Python reference server.                                  |
-| Server   | Postgres is the only database, for self-hosted and managed alike.                                     |
-| Server   | Licensed AGPL. The app stays MIT OR Apache-2.0.                                                       |
-| Data     | One collection per space: one for the vault and one for each shared folder.                           |
-| Rooms    | The server enforces write permission. Peers do not check signatures.                                  |
-| Rooms    | No key changes when a member is removed. The server keeps them out of the folder and its rooms.       |
-| Sharing  | Invite links, including signup on self-hosted servers.                                                |
-| Accounts | Sessions are per device. There is no silent token refresh.                                            |
-| Accounts | Two-factor sign-in with TOTP, compatible with the common authenticator apps.                          |
-| Accounts | A recovery key. Recovery still requires the second factor when one is enrolled.                       |
-| Accounts | No reset of the second factor by email.                                                               |
-| Accounts | A signed-in device plus the re-entered password may enrol a new authenticator.                        |
-| Managed  | The `managed` server type will run on this server, with account limits, paid subscriptions and tiers. |
-| Managed  | The owner of a space pays for its storage. Collaborators need no paid account.                        |
-| Managed  | Limits and the interface that sets them are public. The program that takes payment is private.        |
+| Area     | Decision                                                                                                   |
+| -------- | ---------------------------------------------------------------------------------------------------------- |
+| Client   | Keep the Etebase client library and its encryption. Stock Etebase servers need not work with the app.      |
+| Server   | One server hosts storage, auth and the live rooms for every note kind.                                     |
+| Server   | Written in Rust, fresh, not ported from the Python reference server.                                       |
+| Server   | Postgres is the only database, for self-hosted and managed alike.                                          |
+| Server   | Licensed AGPL. The app stays MIT OR Apache-2.0.                                                            |
+| Data     | One collection per space: one for the vault and one for each shared folder.                                |
+| Data     | A breaking release raises the data generation. A server refuses any other generation and converts nothing. |
+| Rooms    | The server enforces write permission. Peers do not check signatures.                                       |
+| Rooms    | No key changes when a member is removed. The server keeps them out of the folder and its rooms.            |
+| Sharing  | Invite links, including signup on self-hosted servers.                                                     |
+| Accounts | Sessions are per device. There is no silent token refresh.                                                 |
+| Accounts | Two-factor sign-in with TOTP, compatible with the common authenticator apps.                               |
+| Accounts | A recovery key. Recovery still requires the second factor when one is enrolled.                            |
+| Accounts | No reset of the second factor by email.                                                                    |
+| Accounts | A signed-in device plus the re-entered password may enrol a new authenticator.                             |
+| Managed  | The `managed` server type will run on this server, with account limits, paid subscriptions and tiers.      |
+| Managed  | The owner of a space pays for its storage. Collaborators need no paid account.                             |
+| Managed  | Limits and the interface that sets them are public. The program that takes payment is private.             |
 
 ## Shape
 
