@@ -582,8 +582,8 @@ pub(super) fn follow_parent_space(conn: &mut Connection) -> AppResult<()> {
         let Some((id, scope)) = folders.into_iter().next() else {
             break;
         };
-        mindstream_storage_core::sharing::carry_folder_subtree(&tx, &id, scope.as_deref())?;
-        mindstream_storage_core::placements::moved_along(&tx, &id, scope.as_deref())?;
+        mindstream_storage_core::sharing::carry_folder_subtree(&tx, &id, scope.as_deref(), true)?;
+        mindstream_storage_core::placements::moved_along(&tx, &id, scope.as_deref(), true)?;
         carried_here(&tx, &id, scope.as_deref(), 1)?;
         log::info!("[sync] folder {id} follows the folder it is in to its space");
     }

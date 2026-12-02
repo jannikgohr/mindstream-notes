@@ -972,6 +972,45 @@ fn note_in_a_folder_of_another_space_follows_the_folder() {
     .unwrap();
 }
 
+/// A folder that follows its parent's space leaves what is in the trash
+/// behind, at the top of its own space: the trash beats the carry.
+#[test]
+fn a_following_folder_leaves_its_trashed_notes_behind() {
+    let db = open_memory_for_tests();
+    db.with_conn_mut(|c| {
+        shared_folder(c, "share_a", true);
+        c.execute(
+            "INSERT INTO collections(id, parent_collection_id, name, position, created,
+                                     modified, etebase_uid, dirty)
+             VALUES ('folder', 'share_a', 'folder', 0, 1, 1, 'uid_f', 0)",
+            [],
+        )?;
+        note(c, "kept", None, Some("uid_kept"), 0);
+        note(c, "binned", None, Some("uid_binned"), 0);
+        c.execute(
+            "UPDATE notes SET parent_collection_id = 'folder' WHERE id IN ('kept', 'binned')",
+            [],
+        )?;
+        c.execute("UPDATE notes SET trashed_at = 5 WHERE id = 'binned'", [])?;
+
+        follow_parent_space(c)?;
+        let row = |id: &str| -> rusqlite::Result<(Option<String>, Option<String>)> {
+            c.query_row(
+                "SELECT share_scope_id, parent_collection_id FROM notes WHERE id = ?1",
+                params![id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+        };
+        assert_eq!(
+            row("kept")?,
+            (Some("share_a".into()), Some("folder".into()))
+        );
+        assert_eq!(row("binned")?, (None, None));
+        Ok(())
+    })
+    .unwrap();
+}
+
 #[test]
 fn later_of_two_records_for_a_row_stays() {
     let db = open_memory_for_tests();

@@ -88,34 +88,49 @@ pub fn rehome_folder_subtree(
     root_folder_id: &str,
     target_scope: Option<&str>,
 ) -> AppResult<()> {
-    carry_folder_subtree(conn, root_folder_id, target_scope)?;
-    crate::placements::moved_along(conn, root_folder_id, target_scope)?;
+    carry_folder_subtree(conn, root_folder_id, target_scope, false)?;
+    crate::placements::moved_along(conn, root_folder_id, target_scope, false)?;
     crate::placements::moved(conn, root_folder_id, target_scope)
 }
 
 /// [`rehome_folder_subtree`] with nothing written down, for sync, which
-/// writes its own record of why the folder went.
+/// writes its own record of why the folder went. `leave_trashed` leaves
+/// what is in the trash where it is.
 pub fn carry_folder_subtree(
     conn: &Connection,
     root_folder_id: &str,
     target_scope: Option<&str>,
+    leave_trashed: bool,
 ) -> AppResult<()> {
     // A folder inside that is the top of a share of its own stays in its
     // space, with what is in it.
-    const MOVING: &str = "WITH RECURSIVE subtree(id) AS (
+    let kept = |t: &str| {
+        if leave_trashed {
+            format!("AND {t}.trashed_at IS NULL")
+        } else {
+            String::new()
+        }
+    };
+    let moving_cte = format!(
+        "WITH RECURSIVE subtree(id) AS (
             SELECT ?1
             UNION ALL
             SELECT c.id FROM collections c JOIN subtree s ON c.parent_collection_id = s.id
-             WHERE c.share_id IS NULL
+             WHERE c.share_id IS NULL {}
         ), folders(id) AS (
             SELECT id FROM subtree
         ), moving(id) AS (
             SELECT n.id FROM notes n JOIN subtree s ON s.id = n.parent_collection_id
-        )";
+             WHERE true {}
+        )",
+        kept("c"),
+        kept("n")
+    );
+    let moving_sql = moving_cte.as_str();
 
     let moving = params![root_folder_id, target_scope];
     let column = |sql: &str| -> AppResult<Vec<String>> {
-        let mut stmt = conn.prepare(&format!("{MOVING} {sql}"))?;
+        let mut stmt = conn.prepare(&format!("{moving_sql} {sql}"))?;
         let rows = stmt.query_map(params![root_folder_id], |r| r.get(0))?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     };
@@ -139,7 +154,7 @@ pub fn carry_folder_subtree(
     // 2. Stamp the target scope, detach from the source, and mark dirty.
     conn.execute(
         &format!(
-            "{MOVING} UPDATE collections
+            "{moving_sql} UPDATE collections
                 SET share_scope_id = ?2, etebase_uid = NULL, dirty = 1, released = 0
               WHERE id IN (SELECT id FROM folders)"
         ),
@@ -147,7 +162,7 @@ pub fn carry_folder_subtree(
     )?;
     conn.execute(
         &format!(
-            "{MOVING} UPDATE notes
+            "{moving_sql} UPDATE notes
                 SET share_scope_id = ?2, etebase_uid = NULL, dirty = 1, released = 0
               WHERE id IN (SELECT id FROM moving)"
         ),

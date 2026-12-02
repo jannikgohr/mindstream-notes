@@ -219,15 +219,29 @@ pub fn folder_of(conn: &Connection, table: &str, id: &str) -> AppResult<Option<S
 }
 
 /// The rows under the folder `root` went into `scope` with it, and that
-/// is written down for each, as a carry.
-pub fn moved_along(conn: &Connection, root: &str, scope: Option<&str>) -> AppResult<()> {
+/// is written down for each, as a carry. `leave_trashed` as for
+/// `sharing::carry_folder_subtree`.
+pub fn moved_along(
+    conn: &Connection,
+    root: &str,
+    scope: Option<&str>,
+    leave_trashed: bool,
+) -> AppResult<()> {
+    let kept = |t: &str| {
+        if leave_trashed {
+            format!("AND {t}.trashed_at IS NULL")
+        } else {
+            String::new()
+        }
+    };
     conn.execute(
-        "WITH RECURSIVE subtree(id, depth) AS (
+        &format!(
+            "WITH RECURSIVE subtree(id, depth) AS (
             SELECT ?1, 0
             UNION ALL
             SELECT c.id, s.depth + 1
               FROM collections c JOIN subtree s ON c.parent_collection_id = s.id
-             WHERE c.share_id IS NULL
+             WHERE c.share_id IS NULL {}
         )
         INSERT INTO placements
             (id, share_scope_id, moved_at, carried_at, depth, gen, nonce, dirty)
@@ -235,6 +249,7 @@ pub fn moved_along(conn: &Connection, root: &str, scope: Option<&str>) -> AppRes
             SELECT id, depth FROM subtree WHERE id != ?1
             UNION ALL
             SELECT n.id, s.depth + 1 FROM notes n JOIN subtree s ON s.id = n.parent_collection_id
+             WHERE true {}
         ) WHERE true
         ON CONFLICT(id) DO UPDATE SET
             share_scope_id = excluded.share_scope_id,
@@ -246,6 +261,9 @@ pub fn moved_along(conn: &Connection, root: &str, scope: Option<&str>) -> AppRes
             nonce = excluded.nonce,
             taken_from = '[]',
             dirty = 1",
+            kept("c"),
+            kept("n")
+        ),
         params![
             root,
             scope,
