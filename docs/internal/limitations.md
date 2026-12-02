@@ -383,7 +383,8 @@ an older one is refused with the file left as it was. What the import leaves:
 and its two commands, the staged-database step in both `set_aside_obsolete`
 functions, `OldVaultImport.svelte` with `api/old-vault.ts`, the browser
 `oldVaultPending`/`importOldVault` requests, the `oldVault.*` strings,
-`src/sync/tests/old_vault.rs`, and `docs/moving-to-0.5.md` with its links.
+`src/sync/tests/old_vault.rs`, the sync-lab scenario `16-old-vault.ts` with the
+`databases` option of its helpers, and `docs/moving-to-0.5.md` with its links.
 
 A vault written by a newer version is refused with a message to update the
 app. On the desktop the vault's window process exits with that message in its

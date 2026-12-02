@@ -20,6 +20,8 @@ export interface Spec {
   accounts?: string[];
   /** After the audit, sign a new device into this account and audit it too. */
   fresh?: string;
+  /** Device name → a database from 0.4 it starts on. */
+  databases?: Record<string, string>;
 }
 
 export interface Context {
@@ -75,7 +77,12 @@ export async function scenario(
       spec.devices
     ).entries()) {
       say(`starting ${deviceName}`);
-      d[deviceName] = await startDevice(deviceName, slot, runDir);
+      d[deviceName] = await startDevice(
+        deviceName,
+        slot,
+        runDir,
+        spec.databases?.[deviceName]
+      );
       if (tag) await signIn(d[deviceName], accounts[tag]);
       else d[deviceName].offline();
     }
