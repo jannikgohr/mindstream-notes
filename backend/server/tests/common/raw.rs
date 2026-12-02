@@ -164,6 +164,15 @@ impl Device {
     /// Make a collection, `vault` saying whether it is the account's vault.
     /// Returns its uid, the status and the body.
     pub async fn create_collection_as(&self, vault: bool) -> (String, u16, Value) {
+        self.create_collection_named(&uid(), vault).await
+    }
+
+    /// [`Self::create_collection_as`] with the uid `collection`.
+    pub async fn create_collection_named(
+        &self,
+        collection: &str,
+        vault: bool,
+    ) -> (String, u16, Value) {
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
         struct Create {
@@ -172,7 +181,7 @@ impl Device {
             collection_type: serde_bytes::ByteBuf,
             vault: bool,
         }
-        let collection = uid();
+        let collection = collection.to_owned();
         let body = Create {
             item: item(&collection),
             collection_key: bytes(b"key"),

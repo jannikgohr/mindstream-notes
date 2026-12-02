@@ -1022,3 +1022,82 @@ fn cursor_waits_a_bounded_number_of_syncs_for_a_refused_item() {
     }
     assert_eq!(waits, MAX_HOLDS - 1);
 }
+
+// ---------- orders as pulled ----------
+
+fn sent<T: Serialize>(value: &T) -> Vec<u8> {
+    rmp_serde::to_vec_named(value).unwrap()
+}
+
+#[test]
+fn a_pulled_order_from_far_ahead_leaves_later_moves_working() {
+    let db = device();
+    let ahead = MoveKey {
+        moved_at: i64::MAX,
+        carry_gen: i64::MAX,
+        carry_depth: i64::MAX,
+        carried_at: i64::MAX,
+    };
+    assert!(pull(
+        &db,
+        &NotePayload::pulled(&sent(&item("n", Some("G"), None, ahead))).unwrap(),
+        "uid_n",
+        Some("G")
+    ));
+    let folder = FolderPayload {
+        order: ahead,
+        ..remote_folder("f", Some("G"), "f")
+    };
+    claim_folder(
+        &db,
+        FolderPayload::pulled(&sent(&folder)).unwrap(),
+        "uid_f",
+        "etag",
+        Some("G"),
+        true,
+    )
+    .unwrap();
+
+    let now = mindstream_storage_core::time::now_ms();
+    db.with_conn(|c| {
+        for (table, id) in [("notes", "n"), ("collections", "f")] {
+            mindstream_storage_core::moves::carried_row(c, table, id, 1)?;
+            mindstream_storage_core::moves::moved(c, table, id)?;
+            mindstream_storage_core::tree_batch::trash_row(c, table, id, now)?;
+            mindstream_storage_core::tree_batch::restore_row(c, table, id, now)?;
+            mindstream_storage_core::moves::deleted(c, table, id)?;
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_pulled_order_below_zero_does_not_stop_the_pull() {
+    let db = device();
+    let below = MoveKey {
+        moved_at: -5,
+        carry_gen: -1,
+        carry_depth: -1,
+        carried_at: -5,
+    };
+    assert!(pull(
+        &db,
+        &NotePayload::pulled(&sent(&item("n", Some("G"), None, below))).unwrap(),
+        "uid_n",
+        Some("G")
+    ));
+    let folder = FolderPayload {
+        order: below,
+        ..remote_folder("f", Some("G"), "f")
+    };
+    claim_folder(
+        &db,
+        FolderPayload::pulled(&sent(&folder)).unwrap(),
+        "uid_f",
+        "etag",
+        Some("G"),
+        true,
+    )
+    .unwrap();
+}

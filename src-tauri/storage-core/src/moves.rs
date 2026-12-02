@@ -35,6 +35,9 @@
 use crate::error::AppResult;
 use rusqlite::{params, Connection, OptionalExtension};
 
+const AHEAD_MS: i64 = 24 * 60 * 60 * 1000;
+const MOST_COUNTED: i64 = 1 << 32;
+
 /// Where a row is in the order of its moves. The later of two wins.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MoveKey {
@@ -64,6 +67,24 @@ impl MoveKey {
             other
         } else {
             self
+        }
+    }
+
+    /// A key another device sent, as this device keeps it: nothing below
+    /// zero, no time more than a day past this device's clock, and counts
+    /// that later moves can still add to. A move dated further ahead counts
+    /// as one a day ahead, so a move made here after that wins over it.
+    pub fn pulled(self) -> MoveKey {
+        self.bounded(crate::time::now_ms())
+    }
+
+    fn bounded(self, now: i64) -> MoveKey {
+        let latest = now.saturating_add(AHEAD_MS);
+        MoveKey {
+            moved_at: self.moved_at.clamp(0, latest),
+            carry_gen: self.carry_gen.clamp(0, MOST_COUNTED),
+            carry_depth: self.carry_depth.clamp(0, MOST_COUNTED),
+            carried_at: self.carried_at.clamp(0, latest),
         }
     }
 
@@ -230,4 +251,36 @@ pub fn folder_of(conn: &Connection, table: &str, id: &str) -> AppResult<Option<S
         )
         .optional()?
         .flatten())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: i64 = 1_800_000_000_000;
+
+    fn at(moved_at: i64) -> MoveKey {
+        MoveKey {
+            moved_at,
+            ..MoveKey::default()
+        }
+    }
+
+    #[test]
+    fn a_pulled_key_from_far_ahead_wins_for_a_day_at_most() {
+        assert!(at(NOW)
+            .bounded(NOW)
+            .is_later_than(&at(NOW - 10).bounded(NOW)));
+
+        let ahead = MoveKey {
+            moved_at: i64::MAX,
+            carry_gen: i64::MAX,
+            carry_depth: i64::MAX,
+            carried_at: i64::MAX,
+        }
+        .bounded(NOW);
+        assert!(ahead.is_later_than(&at(NOW)));
+        assert!(at(NOW + AHEAD_MS + 1).is_later_than(&ahead));
+        assert_eq!(ahead.bounded(NOW + 5 * AHEAD_MS), ahead, "kept, it stays");
+    }
 }

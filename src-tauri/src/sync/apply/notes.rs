@@ -62,8 +62,7 @@ pub(in crate::sync) fn apply_note(
     let raw = item
         .content()
         .map_err(|e| AppError::InvalidArg(format!("note content: {e}")))?;
-    let payload: NotePayload = rmp_serde::from_slice(&raw)
-        .map_err(|e| AppError::InvalidArg(format!("note msgpack: {e}")))?;
+    let payload = NotePayload::pulled(&raw)?;
     let etag = item.etag().to_string();
     let written = claim_note(db, &payload, item.uid(), &etag, scope, preserve_local_edits)?;
     Ok(match written {

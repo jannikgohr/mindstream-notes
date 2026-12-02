@@ -573,6 +573,15 @@ pub async fn create_collection(
     validate_items(std::slice::from_ref(&body.item))?;
     sharing::validate_membership_keys(&body.collection_key, &body.collection_type)?;
     let collection_uid = body.item.uid.clone();
+    // The app files a shared folder's rows under its collection's uid, and
+    // the vault's under this one.
+    if collection_uid == "vault" {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "reserved_uid",
+            "This collection uid is reserved",
+        ));
+    }
 
     let mut tx = state.pool.begin().await?;
     limits::check_new_space(&mut tx, user.account_id).await?;

@@ -56,3 +56,13 @@ async fn of_vaults_made_at_once_one_is_kept() {
     let (_, status, _) = device.create_collection_as(false).await;
     assert_eq!(status, 201, "a collection that is not the vault");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_collection_is_named_like_the_apps_vault() {
+    let device = Device::signup(server(), "vault-named").await;
+    for vault in [false, true] {
+        let (_, status, body) = device.create_collection_named("vault", vault).await;
+        assert_eq!(status, 400, "{body:?}");
+        assert_eq!(body["code"].as_str(), Some("reserved_uid"), "{body:?}");
+    }
+}
