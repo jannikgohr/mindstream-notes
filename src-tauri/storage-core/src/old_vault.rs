@@ -471,7 +471,7 @@ pub fn old_database_for_tests(path: &std::path::Path, version: u32) -> Connectio
     {
         let (to, sql) = block.split_once('\n').unwrap();
         conn.execute_batch(sql).unwrap();
-        conn.pragma_update(None, "user_version", to.parse::<u32>().unwrap())
+        conn.pragma_update(None, "user_version", to.trim().parse::<u32>().unwrap())
             .unwrap();
     }
     conn
