@@ -39,55 +39,50 @@ fn discard_read_only_scope_edits_removes_local_rows_and_rewinds_stokens() {
             [],
         )?;
         c.execute(
-            "INSERT INTO collections(id, parent_collection_id, name, position,
-                                     created, modified, dirty, etebase_uid,
-                                     space_id)
-             VALUES ('remote_folder', NULL, 'Local rename', 0, 1, 1, 1,
-                     'uid_folder', 'scope_1')",
+            "INSERT INTO collections (id, parent_collection_id, name, position, created, modified,
+                 pushed_rev, space_id)
+             VALUES ('remote_folder', NULL, 'Local rename', 0, 1, 1, 0, 'scope_1')",
+            [],
+        )?;
+        mindstream_storage_core::sync_items::live_for_tests(c, "collections", "remote_folder", "uid_folder", "etag");
+        c.execute(
+            "INSERT INTO collections (id, parent_collection_id, name, position, created, modified,
+                 pushed_rev, space_id)
+             VALUES ('local_folder', NULL, 'Bad local folder', 1, 1, 1, 0, 'scope_1')",
             [],
         )?;
         c.execute(
-            "INSERT INTO collections(id, parent_collection_id, name, position,
-                                     created, modified, dirty, space_id)
-             VALUES ('local_folder', NULL, 'Bad local folder', 1, 1, 1, 1,
-                     'scope_1')",
+            "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified,
+                 trashed_at, yrs_state, pushed_rev, favourite, note_kind, tags_state,
+                 space_id)
+             VALUES ('remote_note', NULL, 'Local title', 'local body', 0, 1, 1, NULL, x'0102', 0, 1,
+                     'markdown', x'0304', 'scope_1')",
             [],
         )?;
-        c.execute(
-            "INSERT INTO notes(id, parent_collection_id, title, body, position,
-                               created, modified, trashed_at, yrs_state,
-                               etebase_uid, etebase_etag, dirty,
-                               favourite, note_kind, tags_state, space_id)
-             VALUES ('remote_note', NULL, 'Local title', 'local body', 0,
-                     1, 1, NULL, x'0102', 'uid_note', 'etag_note', 1,
-                     1, 'markdown', x'0304', 'scope_1')",
-            [],
-        )?;
+        mindstream_storage_core::sync_items::live_for_tests(c, "notes", "remote_note", "uid_note", "etag_note");
         c.execute(
             "INSERT INTO note_tags(note_id, tag) VALUES ('remote_note', 'local')",
             [],
         )?;
         c.execute(
-            "INSERT INTO notes(id, parent_collection_id, title, body, position,
-                               created, modified, dirty,
-                               favourite, note_kind, space_id)
-             VALUES ('local_note', NULL, 'Bad local note', '', 1, 1, 1,
-                     1, 0, 'markdown', 'scope_1')",
+            "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified,
+                 pushed_rev, favourite, note_kind, space_id)
+             VALUES ('local_note', NULL, 'Bad local note', '', 1, 1, 1, 0, 0, 'markdown', 'scope_1')",
             [],
         )?;
         c.execute(
-            "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size,
-                                created, modified, dirty, etebase_uid,
-                                space_id, content_hash)
-             VALUES ('remote_asset', 'remote_note', 'text/plain', x'01', 1,
-                     1, 1, 1, 'uid_asset', 'scope_1', 'hash_' || 'remote_asset')",
+            "INSERT INTO assets (id, owning_note_id, mime_type, bytes, size, created, modified,
+                 pushed_rev, space_id, content_hash)
+             VALUES ('remote_asset', 'remote_note', 'text/plain', x'01', 1, 1, 1, 0, 'scope_1',
+                     'hash_' || 'remote_asset')",
             [],
         )?;
+        mindstream_storage_core::sync_items::live_for_tests(c, "assets", "remote_asset", "uid_asset", "etag");
         c.execute(
-            "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size,
-                                created, modified, dirty, space_id, content_hash)
-             VALUES ('local_asset', 'local_note', 'text/plain', x'02', 1,
-                     1, 1, 1, 'scope_1', 'hash_' || 'local_asset')",
+            "INSERT INTO assets (id, owning_note_id, mime_type, bytes, size, created, modified,
+                 pushed_rev, space_id, content_hash)
+             VALUES ('local_asset', 'local_note', 'text/plain', x'02', 1, 1, 1, 0, 'scope_1',
+                     'hash_' || 'local_asset')",
             [],
         )?;
         for (kind, uid) in [
@@ -96,8 +91,8 @@ fn discard_read_only_scope_edits_removes_local_rows_and_rewinds_stokens() {
             ("asset", "uid_asset_delete"),
         ] {
             c.execute(
-                "INSERT INTO tombstones(kind, etebase_uid, queued_at, space_id)
-                 VALUES (?1, ?2, 1, 'scope_1')",
+                "INSERT INTO sync_items (kind, uid, space_id, state)
+             VALUES (?1, ?2, 'scope_1', 'retiring')",
                 params![kind, uid],
             )?;
         }
@@ -114,24 +109,24 @@ fn discard_read_only_scope_edits_removes_local_rows_and_rewinds_stokens() {
     assert_eq!(repair.notes_reset, 1);
     assert_eq!(repair.assets_discarded, 1);
     assert_eq!(repair.assets_reset, 1);
-    assert_eq!(repair.tombstones_discarded, 3);
+    assert_eq!(repair.deletes_discarded, 3);
     assert_eq!(repair.total(), 9);
 
     let (remote_folder_dirty, remote_note_dirty, remote_asset_dirty): (i64, i64, i64) = db
         .with_conn(|c| {
             Ok((
                 c.query_row(
-                    "SELECT dirty FROM collections WHERE id = 'remote_folder'",
+                    "SELECT (rev > pushed_rev) FROM collections WHERE id = 'remote_folder'",
                     [],
                     |r| r.get(0),
                 )?,
                 c.query_row(
-                    "SELECT dirty FROM notes WHERE id = 'remote_note'",
+                    "SELECT (rev > pushed_rev) FROM notes WHERE id = 'remote_note'",
                     [],
                     |r| r.get(0),
                 )?,
                 c.query_row(
-                    "SELECT dirty FROM assets WHERE id = 'remote_asset'",
+                    "SELECT (rev > pushed_rev) FROM assets WHERE id = 'remote_asset'",
                     [],
                     |r| r.get(0),
                 )?,
@@ -161,7 +156,7 @@ fn discard_read_only_scope_edits_removes_local_rows_and_rewinds_stokens() {
                     (SELECT COUNT(*) FROM collections WHERE id = 'local_folder') +
                     (SELECT COUNT(*) FROM notes WHERE id = 'local_note') +
                     (SELECT COUNT(*) FROM assets WHERE id = 'local_asset') +
-                    (SELECT COUNT(*) FROM tombstones WHERE space_id = 'scope_1')",
+                    (SELECT COUNT(*) FROM sync_items WHERE state = 'retiring' AND space_id = 'scope_1')",
                 [],
                 |r| r.get(0),
             )?)
@@ -180,9 +175,9 @@ fn project_shared_root_marks_recipient_root_as_shared() {
     db.with_conn(|c| {
         mindstream_storage_core::spaces::add_shared(c, "scope_1")?;
         c.execute(
-            "INSERT INTO collections(id, parent_collection_id, name, position,
-                                     created, modified, dirty, space_id)
-             VALUES ('folder_root', NULL, 'Shared', 0, 1, 1, 0, 'scope_1')",
+            "INSERT INTO collections (id, parent_collection_id, name, position, created, modified,
+                 pushed_rev, space_id)
+             VALUES ('folder_root', NULL, 'Shared', 0, 1, 1, 1, 'scope_1')",
             [],
         )?;
         Ok(())
@@ -215,17 +210,17 @@ fn project_shared_root_leaves_a_folder_outside_the_share_alone() {
     let db = open_memory_for_tests();
     db.with_conn(|c| {
         c.execute(
-            "INSERT INTO collections(id, parent_collection_id, name, position,
-                                     created, modified, dirty)
-             VALUES ('my_folder', NULL, 'Mine', 0, 1, 1, 0)",
+            "INSERT INTO collections (id, parent_collection_id, name, position, created, modified,
+                 pushed_rev)
+             VALUES ('my_folder', NULL, 'Mine', 0, 1, 1, 1)",
             [],
         )?;
         mindstream_storage_core::spaces::add_shared(c, "scope_1")?;
         mindstream_storage_core::spaces::add_shared(c, "scope_2")?;
         c.execute(
-            "INSERT INTO collections(id, parent_collection_id, name, position,
-                                     created, modified, dirty, space_id)
-             VALUES ('other_share', NULL, 'Theirs', 1, 1, 1, 0, 'scope_2')",
+            "INSERT INTO collections (id, parent_collection_id, name, position, created, modified,
+                 pushed_rev, space_id)
+             VALUES ('other_share', NULL, 'Theirs', 1, 1, 1, 1, 'scope_2')",
             [],
         )?;
         Ok(())
@@ -263,9 +258,9 @@ fn project_shared_root_leaves_owner_row_untouched() {
             true,
         )?;
         c.execute(
-            "INSERT INTO collections(id, parent_collection_id, name, position,
-                                     created, modified, dirty, space_id, anchor)
-             VALUES ('folder_root', NULL, 'Shared', 0, 1, 1, 0, 'scope_1', 1)",
+            "INSERT INTO collections (id, parent_collection_id, name, position, created, modified,
+                 pushed_rev, space_id, anchor)
+             VALUES ('folder_root', NULL, 'Shared', 0, 1, 1, 1, 'scope_1', 1)",
             [],
         )?;
         Ok(())
@@ -301,9 +296,9 @@ fn project_shared_root_stamps_owner_second_device() {
     db.with_conn(|c| {
         mindstream_storage_core::spaces::add_shared(c, "scope_1")?;
         c.execute(
-            "INSERT INTO collections(id, parent_collection_id, name, position,
-                                     created, modified, dirty, space_id)
-             VALUES ('folder_root', NULL, 'Shared', 0, 1, 1, 0, 'scope_1')",
+            "INSERT INTO collections (id, parent_collection_id, name, position, created, modified,
+                 pushed_rev, space_id)
+             VALUES ('folder_root', NULL, 'Shared', 0, 1, 1, 1, 'scope_1')",
             [],
         )?;
         Ok(())

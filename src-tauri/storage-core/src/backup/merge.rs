@@ -65,8 +65,8 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
         }
         tx.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position, created, modified,
-                                     trashed_at, dirty)
-             VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6, 1)",
+                                     trashed_at)
+             VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6)",
             params![id, name, position, created, modified, trashed_at],
         )?;
         added_folder_ids.insert(id.clone());
@@ -172,9 +172,9 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
         crate::sharing::ensure_parent_writable(&tx, resolved_parent.as_deref())?;
         tx.execute(
             "INSERT INTO notes(id, parent_collection_id, title, body, position,
-                                created, modified, dirty, note_kind, trashed_at,
+                                created, modified, note_kind, trashed_at,
                                 favourite, yrs_state, tags_state)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8, ?9, ?10, ?11, ?12)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 id,
                 resolved_parent,
@@ -260,8 +260,8 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
         crate::sharing::ensure_note_writable(&tx, owning_note_id)?;
         tx.execute(
             "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size,
-                                created, modified, dirty, content_hash)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8)",
+                                created, modified, content_hash)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 id,
                 owning_note_id,
@@ -304,12 +304,12 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
         if exists.is_some() {
             continue;
         }
-        // dirty = 1 so the imported signature re-pushes under the current
+        // A new row, so the imported signature goes up under the current
         // account. Not surfaced in MergeReport — the import preview/report
         // only counts notes/folders/assets, so that contract stays put.
         tx.execute(
-            "INSERT INTO signatures(id, data, created, modified, dirty)
-             VALUES (?1, ?2, ?3, ?4, 1)",
+            "INSERT INTO signatures(id, data, created, modified)
+             VALUES (?1, ?2, ?3, ?4)",
             params![id, data, created, modified],
         )?;
     }

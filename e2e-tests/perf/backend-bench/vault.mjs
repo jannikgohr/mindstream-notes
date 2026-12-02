@@ -203,7 +203,7 @@ export class Device {
   }
 
   /**
-   * `push_notes`: every dirty row goes into one transaction, and each row that
+   * `push_notes`: every changed row goes into one transaction, and each row that
    * already exists on the server is fetched first, one request per row, to
    * carry its per-note key over.
    */

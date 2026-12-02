@@ -92,7 +92,7 @@ pub fn create(conn: &Connection, input: CreateCollection) -> AppResult<Collectio
         Some(parent) => crate::sharing::collection_scope(conn, parent)?,
         None => None,
     };
-    // dirty defaults to 1 in the schema; row will be picked up by the next sync push.
+    // A new row needs pushing (`rev > pushed_rev` by default).
     conn.execute(
         "INSERT INTO collections(id, parent_collection_id, name, position, created, modified, space_id)
          VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)",
@@ -177,7 +177,7 @@ pub fn update(conn: &Connection, input: UpdateCollection) -> AppResult<Collectio
     }
     // Any update is a sync candidate.
     conn.execute(
-        "UPDATE collections SET dirty = 1 WHERE id = ?1",
+        "UPDATE collections SET rev = rev + 1 WHERE id = ?1",
         params![input.id],
     )?;
     get(conn, &input.id)
@@ -191,24 +191,12 @@ pub fn delete(conn: &Connection, id: &str) -> AppResult<()> {
         tx.commit()?;
         return Ok(());
     }
-    // Queue a server-side delete if this folder had been synced. See the
-    // matching path in notes::purge for the same rationale.
-    let etebase_uid: Option<String> = conn
-        .query_row(
-            "SELECT etebase_uid FROM collections WHERE id = ?1",
-            params![id],
-            |r| r.get::<_, Option<String>>(0),
-        )
-        .optional()?
-        .flatten();
-    if let Some(uid) = etebase_uid {
-        crate::tombstones::queue_tombstone(conn, "folder", &uid)?;
-    }
     // The row takes everything in the folder with it, and each of those has
     // an item of its own on the server. Left there, they come back as live
     // notes on the next device that syncs. Their attachments are left to
     // the sweep, as before: it checks what other notes still show.
-    // Each is written down as deleted too, the folder with them.
+    // Each is written down as deleted too, the folder with them, and each
+    // item queued for deletion.
     crate::moves::deleted(conn, "collections", id)?;
     for (kind, table) in [("note", "notes"), ("folder", "collections")] {
         let parent = if kind == "note" {
@@ -216,24 +204,21 @@ pub fn delete(conn: &Connection, id: &str) -> AppResult<()> {
         } else {
             "id"
         };
-        let inside: Vec<(String, Option<String>)> = {
+        let inside: Vec<String> = {
             let mut stmt = conn.prepare(&format!(
                 "WITH RECURSIVE inside(id) AS (
                     SELECT ?1
                     UNION ALL
                     SELECT c.id FROM collections c JOIN inside i ON c.parent_collection_id = i.id
                  )
-                 SELECT id, etebase_uid FROM {table}
+                 SELECT id FROM {table}
                   WHERE id != ?1 AND {parent} IN (SELECT id FROM inside)"
             ))?;
-            let rows = stmt.query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let rows = stmt.query_map(params![id], |r| r.get(0))?;
             rows.collect::<rusqlite::Result<_>>()?
         };
-        for (inside, uid) in inside {
+        for inside in inside {
             crate::moves::deleted(conn, table, &inside)?;
-            if let Some(uid) = uid {
-                crate::tombstones::queue_tombstone(conn, kind, &uid)?;
-            }
         }
     }
     let n = conn.execute("DELETE FROM collections WHERE id = ?1", params![id])?;

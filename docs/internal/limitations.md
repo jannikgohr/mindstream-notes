@@ -105,7 +105,7 @@ not `Ctrl+Z`. Documented here so it isn't "fixed" back into the undo stack.
 ### A remote delete never destroys an unpushed local edit — _by design_
 
 When a pull delivers the delete of an item whose row here has unpushed edits
-(`dirty = 1`, or for a folder anything under it), the row is kept
+(`rev > pushed_rev`, or for a folder anything under it), the row is kept
 (`apply_remote_delete` in `src-tauri/src/sync/claim.rs`). What happens next
 depends on what the deleted revision says, in its encrypted metadata, became
 of the row:
@@ -127,20 +127,20 @@ of the row:
 While a row waits, nothing of it and nothing under it is sent. A row that
 waited three syncs for an item that did not come gives up the same way.
 
-A **clean** (non-dirty) row is still a real delete, with one exception: a clean
-**asset** that a note on this device still shows, from its body or the live part
-of its Yjs state, is kept and re-uploaded the same way (`note_still_drawing` in
-`src-tauri/src/sync/claim.rs`). That note becomes its owner: other devices skip
+A **clean** row, one with nothing to push, is still a real delete, with one
+exception: a clean **asset** that a note on this device still shows, from its
+body or the live part of its Yjs state, is kept and re-uploaded the same way
+(`delete_asset` in `src-tauri/src/sync/claim.rs`). That note becomes its owner: other devices skip
 an asset whose owner they do not have, and the note that created it may be
 deleted later. The device that sent the delete judged from its
 own copy of the note, which can lag. History doesn't count as a reference here:
 it is per-device, and counting it would bring back images that were removed on
 purpose. A device on an older version that keeps deleting such an asset gets it
 re-uploaded after each of its deletes until it updates. **Signatures** are
-excluded — they hard-delete on a tombstone regardless of dirty state.
+excluded: they hard-delete on a remote delete whatever they hold.
 
 Known asymmetry: note bodies are CRDT-merged, but note/folder _metadata_
-(title, parent, trash, rename) is last-write-wins — preserved when dirty, but
+(title, parent, trash, rename) is last-write-wins — preserved when unsent, but
 not merged. A concurrent offline rename on two devices resolves last-writer-wins,
 not by combining.
 
@@ -155,7 +155,7 @@ say so, see `sync::claim`. An item forged in a shared folder under the id of
 a note it names gets nothing.
 
 - **A move takes in what it has not seen.** The delete names the revision the
-  device last merged (`tombstones.seen_etag`). A pull that brings a newer one
+  device last merged (the `etag` of the item, `retiring` in `sync_items`). A pull that brings a newer one
   merges it into the moved row (`absorb_retired_note`), and the delete then
   names that. A move whose item changed between the pull and the push is
   refused by the server and waits for the next sync. So does one whose old
@@ -238,7 +238,7 @@ with it (`recover_as_new_note`). Links to the old id do not follow.
   copies of the device that stopped sharing claim them by id and its own
   unpushed edits merge in.
 - **A member keeps what never synced.** When a folder is taken away (sharing
-  stopped, member removed, folder deleted), notes with `dirty = 1` move to the
+  stopped, member removed, folder deleted), notes with changes to push move to the
   top of the member's vault before the purge (`keep_unpushed_notes`), as new
   rows: under its old id a kept note would block the shared one if the folder
   came back. A kept note holds the whole note, the owner's text included: the
@@ -246,7 +246,7 @@ with it (`recover_as_new_note`). Links to the old id do not follow.
   downgrade to Can view, which still discards the member's unpushed edits.
 - **A deleted folder does not take unpushed notes with it.** Deleting a
   folder's row deletes the rows in it, so a pulled folder delete first moves
-  the notes with `dirty = 1` in its subtree out (`keep_unpushed_notes_under`).
+  the notes with changes to push in its subtree out (`keep_unpushed_notes_under`).
   In a folder shared with this account they are kept as above. Anywhere else
   the folder itself is let go. If the delete was half of a move, the folder's
   copy in the other space claims the row, and what was made in it and never
@@ -314,7 +314,7 @@ The rules and why Rust can't re-render are in
 A note's kind names the shape of its state: the editor's fragment for
 Markdown ([markdown-editor.md](markdown-editor.md)), a Y.Text `body` for plugin
 documents, the editor's own document for the other kinds. A pull can't merge a
-dirty Markdown row that has no state yet with a fragment, or a plugin document
+Markdown row with unsent edits and no state yet with a fragment, or a plugin document
 both sides changed. `apply_note_payload` then copies the row into a new note
 (`keep_conflict_copy`, in the pull's transaction) and the original takes the
 remote state and body. The original's label becomes the remote one, so a later
@@ -354,15 +354,6 @@ each add them hold two copies after a sync, like any two notes with the same
 text. Delete the copy you don't want. Nothing ties a copy to the text it came
 from, so an app update never changes one, and it can be shared and moved like
 any note.
-
-### A push can miss an edit made in the same millisecond — _known limitation_
-
-After a push, `acknowledge_push` (`src-tauri/src/sync/push.rs`) clears a row's
-`dirty` flag only if its `modified` time still equals the one it uploaded.
-Times are whole milliseconds, so an edit that lands in the same millisecond as
-the uploaded one, after the push read the row, looks unchanged and stays
-unsent until the row changes again. Nothing is lost on the device. The planned
-`rev` / `pushed_rev` pair replaces the comparison.
 
 ## Persistence & backend
 

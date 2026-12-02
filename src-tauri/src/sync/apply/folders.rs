@@ -1,7 +1,7 @@
 //! Applying a pulled folder item, plus the parent re-linking pass.
 //!
 //! Folder placement is last-write-wins on `modified`, with the local row
-//! winning while it is dirty. Parents that haven't been pulled yet are
+//! winning while it has changes to push. Parents that haven't been pulled yet are
 //! left NULL and stitched back up by [`repair_folder_parents`] once the
 //! whole batch has landed.
 
@@ -17,7 +17,7 @@ pub(in crate::sync) fn apply_folder(
     db: &Db,
     item: &Item,
     scope: Option<&str>,
-    preserve_dirty_local_edits: bool,
+    preserve_local_edits: bool,
 ) -> AppResult<Pulled<Option<FolderPayload>>> {
     if item.is_deleted() {
         // Server-side delete: drop our row if we have one matched by uid,
@@ -35,14 +35,7 @@ pub(in crate::sync) fn apply_folder(
     let payload: FolderPayload = rmp_serde::from_slice(&raw)
         .map_err(|e| AppError::InvalidArg(format!("folder msgpack: {e}")))?;
     let etag = item.etag().to_string();
-    claim_folder(
-        db,
-        payload,
-        item.uid(),
-        &etag,
-        scope,
-        preserve_dirty_local_edits,
-    )
+    claim_folder(db, payload, item.uid(), &etag, scope, preserve_local_edits)
 }
 
 /// Apply a decoded folder payload if its space may write the row it names,
@@ -53,7 +46,7 @@ pub(in crate::sync) fn claim_folder(
     uid: &str,
     etag: &str,
     scope: Option<&str>,
-    preserve_dirty_local_edits: bool,
+    preserve_local_edits: bool,
 ) -> AppResult<Pulled<Option<FolderPayload>>> {
     let claim = db.with_conn(|c| {
         may_write(
@@ -74,9 +67,9 @@ pub(in crate::sync) fn claim_folder(
         Claim::Retired => {
             db.with_conn(|c| {
                 c.execute(
-                    "UPDATE tombstones SET seen_etag = ?3
-                      WHERE kind = 'folder' AND etebase_uid = ?1 AND space_id = ?2
-                        AND row_id = ?4",
+                    "UPDATE sync_items SET etag = ?3
+                      WHERE kind = 'folder' AND uid = ?1 AND space_id = ?2
+                        AND row_id = ?4 AND state = 'retiring'",
                     params![uid, spaces::id(scope), etag, payload.id],
                 )?;
                 Ok(())
@@ -87,7 +80,7 @@ pub(in crate::sync) fn claim_folder(
     }
     let id = payload.id.clone();
     let came_from = payload.came_from.clone();
-    let applied = apply_folder_payload(db, payload, uid, etag, scope, preserve_dirty_local_edits)?;
+    let applied = apply_folder_payload(db, payload, uid, etag, scope, preserve_local_edits)?;
     db.with_conn(|c| arrived(c, "collections", &id, came_from.as_ref()))?;
     Ok(Pulled::Done(applied))
 }
@@ -101,21 +94,21 @@ pub(in crate::sync) fn apply_folder_payload(
     uid: &str,
     etag: &str,
     scope: Option<&str>,
-    preserve_dirty_local_edits: bool,
+    preserve_local_edits: bool,
 ) -> AppResult<Option<FolderPayload>> {
     let space = spaces::id(scope);
     let now = mindstream_storage_core::time::now_ms();
 
     // Folder metadata (parent / name / position / trash) is last-write-wins, not a
-    // CRDT. When the local row has unpushed edits (dirty), a pull must NOT
+    // CRDT. When the local row has unpushed edits, a pull must NOT
     // overwrite that metadata with the remote's older copy — otherwise an
     // offline rename / move / reorder silently reverts. Mirrors the note
     // metadata-preservation path in `apply_note_payload`.
-    type Existing = (i64, i64, i64, Option<String>, MoveKey);
+    type Existing = (bool, i64, i64, Option<String>, MoveKey);
     let existing: Option<Existing> = db.with_conn(|c| {
         Ok(c.query_row(
             &format!(
-                "SELECT dirty, created, modified, space_id, {KEY_COLUMNS}
+                "SELECT rev > pushed_rev, created, modified, space_id, {KEY_COLUMNS}
                    FROM collections WHERE id = ?1"
             ),
             params![payload.id],
@@ -129,8 +122,7 @@ pub(in crate::sync) fn apply_folder_payload(
     let changes_space = existing
         .as_ref()
         .is_some_and(|(_, _, _, local_space, _)| local_space.as_deref() != Some(space));
-    let keep_local_meta =
-        preserve_dirty_local_edits && matches!(existing, Some((dirty, ..)) if dirty != 0);
+    let keep_local_meta = preserve_local_edits && matches!(existing, Some((true, ..)));
     let remote_created = wire_time(payload.created).unwrap_or(now);
     let remote_modified = wire_time(payload.modified).unwrap_or_else(|| {
         existing
@@ -147,9 +139,7 @@ pub(in crate::sync) fn apply_folder_payload(
     // The later of the two orders, unless the row changes space: then the
     // item's move is the one that stands.
     let order = match &existing {
-        Some((.., local)) if !changes_space && preserve_dirty_local_edits => {
-            local.max(payload.order)
-        }
+        Some((.., local)) if !changes_space && preserve_local_edits => local.max(payload.order),
         _ => payload.order,
     };
 
@@ -164,21 +154,19 @@ pub(in crate::sync) fn apply_folder_payload(
         match existing {
             Some(_) if keep_local_meta => {
                 // Keep the local metadata; only (re)stamp the server identity
-                // and scope, forcing dirty=1 so the next push reconciles. This
+                // and scope, keeping it unsent so the next push reconciles. This
                 // is what makes an offline rename survive a re-home: the row is
                 // reclaimed into its scope without losing the local name.
                 c.execute(
                     "UPDATE collections
-                     SET etebase_uid = ?1, etebase_etag = ?2, dirty = 1, space_id = ?3,
-                         anchor = CASE WHEN ?5 THEN 0 ELSE anchor END,
+                     SET rev = rev + 1, space_id = ?1,
+                         anchor = CASE WHEN ?3 THEN 0 ELSE anchor END,
                          parent_collection_id =
-                             CASE WHEN ?5 OR ?12 THEN ?6 ELSE parent_collection_id END,
-                         trashed_at = CASE WHEN ?5 THEN ?7 ELSE trashed_at END,
-                         moved_at = ?8, carry_gen = ?9, carry_depth = ?10, carried_at = ?11
-                     WHERE id = ?4",
+                             CASE WHEN ?3 OR ?10 THEN ?4 ELSE parent_collection_id END,
+                         trashed_at = CASE WHEN ?3 THEN ?5 ELSE trashed_at END,
+                         moved_at = ?6, carry_gen = ?7, carry_depth = ?8, carried_at = ?9
+                     WHERE id = ?2",
                     params![
-                        uid,
-                        etag,
                         space,
                         payload.id,
                         changes_space,
@@ -194,22 +182,21 @@ pub(in crate::sync) fn apply_folder_payload(
             }
             Some(_) => {
                 c.execute(
-                    "UPDATE collections
-                     SET parent_collection_id = ?1, name = ?2, position = ?3,
-                         created = ?4, modified = ?5, etebase_uid = ?6,
-                         etebase_etag = ?7, dirty = 0, space_id = ?8,
-                         anchor = CASE WHEN ?15 THEN 0 ELSE anchor END,
-                         trashed_at = ?10, moved_at = ?11, carry_gen = ?12, carry_depth = ?13,
-                         carried_at = ?14
-                     WHERE id = ?9",
+                    &format!(
+                        "UPDATE collections
+                         SET parent_collection_id = ?1, name = ?2, position = ?3,
+                             created = ?4, modified = ?5, {SYNCED}, space_id = ?6,
+                             anchor = CASE WHEN ?13 THEN 0 ELSE anchor END,
+                             trashed_at = ?8, moved_at = ?9, carry_gen = ?10,
+                             carry_depth = ?11, carried_at = ?12
+                         WHERE id = ?7"
+                    ),
                     params![
                         resolved_parent,
                         payload.name,
                         payload.position,
                         remote_created,
                         remote_modified,
-                        uid,
-                        etag,
                         space,
                         payload.id,
                         remote_trashed_at,
@@ -224,10 +211,10 @@ pub(in crate::sync) fn apply_folder_payload(
             None => {
                 c.execute(
                     "INSERT INTO collections (id, parent_collection_id, name, position,
-                                               created, modified, etebase_uid, etebase_etag, dirty,
+                                               created, modified, rev, pushed_rev,
                                                space_id, trashed_at, moved_at, carry_gen,
                                                carry_depth, carried_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9, ?10, ?11, ?12, ?13, ?14)",
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, 1, ?7, ?8, ?9, ?10, ?11, ?12)",
                     params![
                         payload.id,
                         resolved_parent,
@@ -235,8 +222,6 @@ pub(in crate::sync) fn apply_folder_payload(
                         payload.position,
                         remote_created,
                         remote_modified,
-                        uid,
-                        etag,
                         space,
                         remote_trashed_at,
                         order.moved_at,
@@ -247,6 +232,7 @@ pub(in crate::sync) fn apply_folder_payload(
                 )?;
             }
         }
+        sync_items::set_live(c, "folder", &payload.id, space, uid, etag)?;
         if changes_space {
             let left = existing
                 .as_ref()
@@ -262,12 +248,18 @@ pub(in crate::sync) fn apply_folder_payload(
                     UNION ALL
                     SELECT c.id, m.depth + 1
                       FROM collections c JOIN moved m ON c.parent_collection_id = m.id
-                     WHERE c.etebase_uid IS NULL AND c.claim = 'home' AND c.trashed_at IS NULL
+                     WHERE NOT EXISTS(SELECT 1 FROM sync_items s
+                                       WHERE s.kind = 'folder' AND s.row_id = c.id
+                                         AND s.state = 'live')
+                       AND c.claim = 'home' AND c.trashed_at IS NULL
                        AND c.space_id = ?3
                 ), unsent(id, depth) AS (
                     SELECT n.id, m.depth + 1
                       FROM notes n JOIN moved m ON m.id = n.parent_collection_id
-                     WHERE n.etebase_uid IS NULL AND n.claim = 'home' AND n.trashed_at IS NULL
+                     WHERE NOT EXISTS(SELECT 1 FROM sync_items s
+                                       WHERE s.kind = 'note' AND s.row_id = n.id
+                                         AND s.state = 'live')
+                       AND n.claim = 'home' AND n.trashed_at IS NULL
                        AND n.space_id = ?3
                 )";
             let moved = params![space, payload.id, left];
@@ -278,7 +270,7 @@ pub(in crate::sync) fn apply_folder_payload(
             };
             let notes = rows("unsent")?;
             let folders = rows("moved WHERE id != ?2")?;
-            if !preserve_dirty_local_edits {
+            if !preserve_local_edits {
                 // A folder this account can only read would drop them.
                 for (id, _) in &notes {
                     recover_as_new_note(c, id)?;
@@ -289,7 +281,7 @@ pub(in crate::sync) fn apply_folder_payload(
                 for (id, depth) in rows {
                     mindstream_storage_core::moves::carried_row(c, table, id, *depth)?;
                     c.execute(
-                        &format!("UPDATE {table} SET space_id = ?2, dirty = 1 WHERE id = ?1"),
+                        &format!("UPDATE {table} SET space_id = ?2, rev = rev + 1 WHERE id = ?1"),
                         params![id, space],
                     )?;
                 }
@@ -360,10 +352,12 @@ pub(in crate::sync) fn repair_folder_parents(db: &Db, applied: &[FolderPayload])
                 continue;
             };
             tx.execute(
-                "UPDATE collections SET parent_collection_id = ?1
-                 WHERE id = ?2
+                &format!(
+                    "UPDATE collections SET parent_collection_id = ?1, {UNCHANGED}
+                     WHERE id = ?2
                    AND parent_collection_id IS NULL
-                   AND EXISTS (SELECT 1 FROM collections WHERE id = ?1)",
+                   AND EXISTS (SELECT 1 FROM collections WHERE id = ?1)"
+                ),
                 params![parent, p.id],
             )?;
         }

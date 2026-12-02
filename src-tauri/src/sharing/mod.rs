@@ -28,6 +28,7 @@ use etebase::{
     Account, Collection, CollectionAccessLevel, FetchOptions, InvitationPreview, ItemMetadata,
     SignedInvitation,
 };
+use mindstream_storage_core::sync_items::{has_live_sql, UNCHANGED};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};

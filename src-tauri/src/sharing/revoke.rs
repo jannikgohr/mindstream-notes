@@ -137,7 +137,7 @@ fn purge_lost_scope(db: &Db, scope: &str) -> AppResult<()> {
 }
 
 fn purge_scope_rows(tx: &Connection, scope: &str) -> AppResult<()> {
-    for table in ["assets", "notes", "collections", "tombstones"] {
+    for table in ["assets", "notes", "collections", "sync_items"] {
         tx.execute(
             &format!("DELETE FROM {table} WHERE space_id = ?1"),
             params![scope],
@@ -160,11 +160,23 @@ pub(super) fn purge_local_subtree(db: &Db, root_id: &str) -> AppResult<()> {
         let tx = conn.transaction()?;
         // Deletions queued for rows that are about to vanish.
         tx.execute(
-            &format!("{SUBTREE_CTE} DELETE FROM tombstones WHERE etebase_uid IN (SELECT etebase_uid FROM collections WHERE id IN (SELECT id FROM subtree) AND etebase_uid IS NOT NULL)"),
+            &format!(
+                "{SUBTREE_CTE} DELETE FROM sync_items
+                  WHERE kind = 'folder' AND state = 'retiring'
+                    AND EXISTS(SELECT 1 FROM collections r
+                                WHERE r.id = sync_items.row_id AND r.space_id = sync_items.space_id
+                                  AND r.id IN (SELECT id FROM subtree))"
+            ),
             params![root_id],
         )?;
         tx.execute(
-            &format!("{SUBTREE_CTE} DELETE FROM tombstones WHERE etebase_uid IN (SELECT etebase_uid FROM notes WHERE parent_collection_id IN (SELECT id FROM subtree) AND etebase_uid IS NOT NULL)"),
+            &format!(
+                "{SUBTREE_CTE} DELETE FROM sync_items
+                  WHERE kind = 'note' AND state = 'retiring'
+                    AND EXISTS(SELECT 1 FROM notes r
+                                WHERE r.id = sync_items.row_id AND r.space_id = sync_items.space_id
+                                  AND r.parent_collection_id IN (SELECT id FROM subtree))"
+            ),
             params![root_id],
         )?;
         // Children first, so a foreign key check cannot trip.
@@ -255,7 +267,7 @@ pub(crate) fn keep_unpushed_notes(
     let unpushed: Vec<String> = {
         let mut stmt = conn.prepare(
             "SELECT id FROM notes
-              WHERE space_id = ?1 AND dirty = 1
+              WHERE space_id = ?1 AND rev > pushed_rev
                 AND (?2 IS NULL OR parent_collection_id IN (
                     WITH RECURSIVE subtree(id) AS (
                         SELECT ?2
@@ -272,10 +284,10 @@ pub(crate) fn keep_unpushed_notes(
         let kept = format!("note_{}", uuid::Uuid::new_v4());
         conn.execute(
             "INSERT INTO notes (id, parent_collection_id, title, body, position, created,
-                                modified, trashed_at, yrs_state, dirty,
+                                modified, trashed_at, yrs_state,
                                 favourite, note_kind, tags_state)
              SELECT ?2, NULL, title || ' (unsynced, from ' || ?3 || ')', body, position,
-                    created, modified, trashed_at, yrs_state, 1, favourite,
+                    created, modified, trashed_at, yrs_state, favourite,
                     note_kind, tags_state
                FROM notes WHERE id = ?1",
             params![old, kept, folder],
@@ -285,9 +297,14 @@ pub(crate) fn keep_unpushed_notes(
             params![old, kept],
         )?;
         conn.execute(
+            "DELETE FROM sync_items
+              WHERE kind = 'asset' AND state = 'live'
+                AND row_id IN (SELECT id FROM assets WHERE owning_note_id = ?1)",
+            params![old],
+        )?;
+        conn.execute(
             "UPDATE assets
-                SET owning_note_id = ?2, space_id = 'vault', etebase_uid = NULL,
-                    etebase_etag = NULL, claim = 'home', dirty = 1
+                SET owning_note_id = ?2, space_id = 'vault', claim = 'home', rev = rev + 1
               WHERE owning_note_id = ?1",
             params![old, kept],
         )?;
@@ -367,12 +384,14 @@ pub(crate) fn release_owned_scope(db: &Db, scope: &str) -> AppResult<()> {
             "UPDATE collections SET anchor = 0 WHERE space_id = ?1",
             params![scope],
         )?;
+        tx.execute(
+            "DELETE FROM sync_items WHERE space_id = ?1 AND state = 'live'",
+            params![scope],
+        )?;
         for table in ["collections", "notes", "assets"] {
             tx.execute(
                 &format!(
-                    "UPDATE {table}
-                        SET space_id = 'vault', etebase_uid = NULL, etebase_etag = NULL,
-                            claim = 'home'
+                    "UPDATE {table} SET space_id = 'vault', claim = 'home', {UNCHANGED}
                       WHERE space_id = ?1"
                 ),
                 params![scope],
@@ -512,16 +531,21 @@ pub(super) fn forget_deleted_scope(conn: &Connection, scope: &str) -> AppResult<
     for (table, kind) in [("notes", "note"), ("collections", "folder")] {
         conn.execute(
             &format!(
-                "UPDATE {table} SET from_space = t.space_id, from_uid = t.etebase_uid
-                   FROM tombstones t
+                "UPDATE {table} SET from_space = t.space_id, from_uid = t.uid
+                   FROM sync_items t
                   WHERE t.kind = ?2 AND t.row_id = {table}.id AND t.space_id = ?1
-                    AND t.deleted_at IS NULL AND {table}.etebase_uid IS NULL
-                    AND {table}.claim = 'home' AND {table}.space_id != ?1"
+                    AND t.state = 'retiring' AND t.deleted_at IS NULL
+                    AND NOT {}
+                    AND {table}.claim = 'home' AND {table}.space_id != ?1",
+                has_live_sql(kind, &format!("{table}.id"))
             ),
             params![scope, kind],
         )?;
     }
-    conn.execute("DELETE FROM tombstones WHERE space_id = ?1", params![scope])?;
+    conn.execute(
+        "DELETE FROM sync_items WHERE space_id = ?1 AND state = 'retiring'",
+        params![scope],
+    )?;
     if scope_in_use(conn, scope)? {
         conn.execute(
             "UPDATE spaces SET stoken = NULL, holds = 0 WHERE id = ?1",

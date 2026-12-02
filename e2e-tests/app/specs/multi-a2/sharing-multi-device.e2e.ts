@@ -506,9 +506,9 @@ describe('T4 collection sharing across the owner’s two devices', function () {
     // A fresh folder pushed to the vault, then renamed locally and NOT re-synced
     // — the same "unpushed at share time" precondition the offline case needs
     // (no true network-offline toggle exists yet, see the note on the 4.8 `it`).
-    // Sharing it re-homes the subtree into a scope (migrate_subtree_into_scope
-    // clears the vault etebase_uid + tombstones the old row). The risk this
-    // guards: the rename is a dirty last-write-wins metadata change, so the
+    // Sharing it re-homes the subtree into a scope (its vault item is queued
+    // for deletion). The risk this guards: the rename is an unsent
+    // last-write-wins metadata change, so the
     // re-home + scope push must KEEP the new name, not revert to the server's
     // pre-rename copy (nor resurrect an orphan vault folder under the old name).
     const RENAME_ORIG = `Rename Origin ${RUN_ID}`;

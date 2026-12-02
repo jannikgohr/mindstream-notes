@@ -220,7 +220,7 @@ fn signed_ink_index_commands_reject_stale_text_without_dirtying_the_note() {
         .unwrap();
     db.with_conn(|c| {
         c.execute(
-            "UPDATE notes SET dirty = 0 WHERE id = ?1",
+            "UPDATE notes SET pushed_rev = rev WHERE id = ?1",
             [&note.summary.id],
         )?;
         Ok(())
@@ -257,7 +257,7 @@ fn signed_ink_index_commands_reject_stale_text_without_dirtying_the_note() {
     let stored: (String, String, i64, String) = db
         .with_conn(|c| {
             c.query_row(
-                "SELECT pdf_text, pdf_text_signature, dirty, modified FROM notes WHERE id = ?1",
+                "SELECT pdf_text, pdf_text_signature, (rev > pushed_rev), modified FROM notes WHERE id = ?1",
                 [&note.summary.id],
                 |r| {
                     let modified = mindstream_storage_core::time::to_rfc3339(r.get(3)?);

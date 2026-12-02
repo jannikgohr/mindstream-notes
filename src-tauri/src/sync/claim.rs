@@ -163,9 +163,10 @@ fn row(conn: &Connection, table: &str, id: &str) -> AppResult<Option<Row>> {
     Ok(conn
         .query_row(
             &format!(
-                "SELECT space_id, etebase_uid, claim, from_space, from_uid,
+                "SELECT space_id, {}, claim, from_space, from_uid,
                         awaits_space, awaits_uid, modified, {KEY_COLUMNS}
-                   FROM {table} WHERE id = ?1"
+                   FROM {table} WHERE id = ?1",
+                live_uid_sql(kind_of(table), &format!("{table}.id"))
             ),
             params![id],
             |r| {
@@ -188,7 +189,7 @@ fn row(conn: &Connection, table: &str, id: &str) -> AppResult<Option<Row>> {
 fn holds_unsent(conn: &Connection, table: &str, id: &str) -> AppResult<bool> {
     if table == "notes" {
         return Ok(conn.query_row(
-            "SELECT dirty = 1 FROM notes WHERE id = ?1",
+            "SELECT rev > pushed_rev FROM notes WHERE id = ?1",
             params![id],
             |r| r.get(0),
         )?);
@@ -199,9 +200,11 @@ fn holds_unsent(conn: &Connection, table: &str, id: &str) -> AppResult<bool> {
             UNION ALL
             SELECT c.id FROM collections c JOIN subtree s ON c.parent_collection_id = s.id
         )
-        SELECT EXISTS(SELECT 1 FROM collections WHERE id IN (SELECT id FROM subtree) AND dirty = 1)
+        SELECT EXISTS(SELECT 1 FROM collections
+                       WHERE id IN (SELECT id FROM subtree) AND rev > pushed_rev)
             OR EXISTS(SELECT 1 FROM notes
-                       WHERE parent_collection_id IN (SELECT id FROM subtree) AND dirty = 1)",
+                       WHERE parent_collection_id IN (SELECT id FROM subtree)
+                         AND rev > pushed_rev)",
         params![id],
         |r| r.get(0),
     )?)
@@ -215,10 +218,11 @@ fn wait_for(conn: &Connection, table: &str, id: &str, from: &Link, to: &Link) ->
         // That folder would keep nothing of what the row holds.
         Reach::ReadOnly => return give_up(conn, table, id),
     };
+    sync_items::forget(conn, kind_of(table), id)?;
     conn.execute(
         &format!(
             "UPDATE {table}
-                SET claim = ?2, waited = 0, etebase_uid = NULL, etebase_etag = NULL,
+                SET claim = ?2, waited = 0,
                     from_space = ?3, from_uid = ?4, awaits_space = ?5, awaits_uid = ?6
               WHERE id = ?1"
         ),
@@ -264,12 +268,12 @@ fn give_up(conn: &Connection, table: &str, id: &str) -> AppResult<()> {
         }
         _ => {}
     }
+    sync_items::forget(conn, kind_of(table), id)?;
     conn.execute(
         &format!(
             "UPDATE {table}
-                SET claim = 'home', waited = 0, etebase_uid = NULL, etebase_etag = NULL,
-                    dirty = 1, from_space = NULL, from_uid = NULL, awaits_space = NULL,
-                    awaits_uid = NULL
+                SET claim = 'home', waited = 0, rev = rev + 1, from_space = NULL,
+                    from_uid = NULL, awaits_space = NULL, awaits_uid = NULL
               WHERE id = ?1"
         ),
         params![id],
@@ -390,23 +394,7 @@ fn deleted_item(
         uid: uid.to_string(),
     };
 
-    // Or the row that was the item before this device signed out, see
-    // `auth::reset_sync_cursors`.
-    let home: Option<String> = conn
-        .query_row(
-            &format!(
-                "SELECT id FROM {table}
-                  WHERE space_id = ?2
-                    AND (etebase_uid = ?1
-                         OR (etebase_uid IS NULL AND claim = 'home'
-                             AND from_space = ?3 AND from_uid = ?1
-                             AND NOT EXISTS(SELECT 1 FROM tombstones t
-                                             WHERE t.row_id = {table}.id)))"
-            ),
-            params![uid, spaces::id(scope), here.space],
-            |r| r.get(0),
-        )
-        .optional()?;
+    let home = sync_items::row_of(conn, kind_of(table), spaces::id(scope), uid)?;
     if let Some(id) = home {
         matched = true;
         let unsent = holds_unsent(conn, table, &id)?;
@@ -482,8 +470,8 @@ fn resolve_pending(
     type Queued = (Option<String>, Option<i64>, Option<String>);
     let queued: Vec<Queued> = {
         let mut stmt = conn.prepare(
-            "SELECT row_id, deleted_at, seen_etag FROM tombstones
-              WHERE kind = ?1 AND etebase_uid = ?2 AND space_id = ?3",
+            "SELECT row_id, deleted_at, etag FROM sync_items
+              WHERE kind = ?1 AND uid = ?2 AND space_id = ?3 AND state = 'retiring'",
         )?;
         let rows = stmt.query_map(params![kind, uid, spaces::id(scope)], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?))
@@ -499,7 +487,8 @@ fn resolve_pending(
     };
     let drop_queued = || -> AppResult<()> {
         conn.execute(
-            "DELETE FROM tombstones WHERE kind = ?1 AND etebase_uid = ?2 AND space_id = ?3",
+            "DELETE FROM sync_items
+              WHERE kind = ?1 AND uid = ?2 AND space_id = ?3 AND state = 'retiring'",
             params![kind, uid, spaces::id(scope)],
         )?;
         Ok(())
@@ -546,14 +535,12 @@ fn resolve_pending(
                             // What is in it may be deleted later in this
                             // pull, see [`drop_emptied_folders`].
                             conn.execute(
-                                "INSERT OR REPLACE INTO tombstones
-                                    (kind, etebase_uid, queued_at, space_id, row_id,
-                                     deleted_at)
-                                 VALUES ('folder', ?1, ?2, ?3, ?4, ?5)",
+                                "INSERT OR REPLACE INTO sync_items
+                                    (space_id, uid, kind, state, row_id, deleted_at)
+                                 VALUES (?1, ?2, 'folder', 'retiring', ?3, ?4)",
                                 params![
-                                    uid,
-                                    mindstream_storage_core::time::now_ms(),
                                     spaces::id(scope),
+                                    uid,
                                     id,
                                     fate.order.map_or(i64::MAX, |order| order.moved_at)
                                 ],
@@ -585,11 +572,9 @@ fn resolve_pending(
                 let there = queue_space(conn, &to.space)?;
                 let copy: Option<(String, Option<String>)> = conn
                     .query_row(
-                        &format!(
-                            "SELECT id, etebase_etag FROM {table}
-                              WHERE etebase_uid = ?1 AND space_id = ?2"
-                        ),
-                        params![to.uid, there],
+                        "SELECT row_id, etag FROM sync_items
+                          WHERE uid = ?1 AND space_id = ?2 AND kind = ?3 AND state = 'live'",
+                        params![to.uid, there, kind],
                         |r| Ok((r.get(0)?, r.get(1)?)),
                     )
                     .optional()?;
@@ -615,19 +600,9 @@ fn resolve_pending(
                             // What is in it may go later in this pull, see
                             // [`drop_emptied_folders`].
                             conn.execute(
-                                "INSERT OR REPLACE INTO tombstones
-                                    (kind, etebase_uid, queued_at, space_id, seen_etag,
-                                     row_id, deleted_at)
-                                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                                params![
-                                    kind,
-                                    to.uid,
-                                    mindstream_storage_core::time::now_ms(),
-                                    there,
-                                    etag,
-                                    copy,
-                                    deleted_at
-                                ],
+                                "UPDATE sync_items SET state = 'retiring', deleted_at = ?3
+                                  WHERE space_id = ?1 AND uid = ?2",
+                                params![there, to.uid, deleted_at],
                             )?;
                             continue;
                         }
@@ -638,19 +613,10 @@ fn resolve_pending(
                     None => None,
                 };
                 conn.execute(
-                    "INSERT OR REPLACE INTO tombstones
-                        (kind, etebase_uid, queued_at, space_id, seen_etag, row_id,
-                         deleted_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                    params![
-                        kind,
-                        to.uid,
-                        mindstream_storage_core::time::now_ms(),
-                        there,
-                        seen,
-                        row_id,
-                        deleted_at
-                    ],
+                    "INSERT OR REPLACE INTO sync_items
+                        (space_id, uid, kind, state, row_id, etag, deleted_at)
+                     VALUES (?1, ?2, ?3, 'retiring', ?4, ?5, ?6)",
+                    params![there, to.uid, kind, row_id, seen, deleted_at],
                 )?;
                 follow_seen(conn, &to.space, &to.uid)?;
             }
@@ -663,25 +629,18 @@ fn resolve_pending(
 /// to `to`: it is moved back from there, with the item there deleted in
 /// the same request (`push`).
 fn go_on_from(conn: &Connection, table: &str, id: &str, to: &Link) -> AppResult<()> {
+    sync_items::forget(conn, kind_of(table), id)?;
     conn.execute(
-        "INSERT INTO tombstones (kind, etebase_uid, queued_at, space_id, seen_etag, row_id)
-         VALUES (?1, ?2, ?3, ?4, NULL, ?5)
-         ON CONFLICT(kind, etebase_uid) DO UPDATE SET
-            space_id = excluded.space_id, deleted_at = NULL,
-            seen_etag = CASE WHEN row_id IS excluded.row_id THEN seen_etag END,
+        "INSERT INTO sync_items (space_id, uid, kind, state, row_id)
+         VALUES (?1, ?2, ?3, 'retiring', ?4)
+         ON CONFLICT (space_id, uid) DO UPDATE SET
+            state = 'retiring', deleted_at = NULL,
+            etag = CASE WHEN row_id IS excluded.row_id THEN etag END,
             row_id = excluded.row_id",
-        params![
-            kind_of(table),
-            to.uid,
-            mindstream_storage_core::time::now_ms(),
-            queue_space(conn, &to.space)?,
-            id
-        ],
+        params![queue_space(conn, &to.space)?, to.uid, kind_of(table), id],
     )?;
     conn.execute(
-        &format!(
-            "UPDATE {table} SET etebase_uid = NULL, etebase_etag = NULL, dirty = 1 WHERE id = ?1"
-        ),
+        &format!("UPDATE {table} SET rev = rev + 1 WHERE id = ?1"),
         params![id],
     )?;
     follow_seen(conn, &to.space, &to.uid)
@@ -690,7 +649,7 @@ fn go_on_from(conn: &Connection, table: &str, id: &str, to: &Link) -> AppResult<
 /// Delete a row that has no item, and what it held.
 fn delete_unsent(conn: &Connection, table: &str, id: &str) -> AppResult<()> {
     conn.execute(
-        "DELETE FROM tombstones WHERE row_id = ?1 AND kind = ?2",
+        "DELETE FROM sync_items WHERE row_id = ?1 AND kind = ?2",
         params![id, kind_of(table)],
     )?;
     if table == "notes" {
@@ -735,67 +694,50 @@ fn follow_seen(conn: &Connection, space: &str, uid: &str) -> AppResult<()> {
 }
 
 fn delete_asset(conn: &Connection, etebase_uid: &str, scope: Option<&str>) -> AppResult<()> {
-    let drawn_by = note_still_drawing(conn, etebase_uid, scope)?;
+    let Some(id) = sync_items::row_of(conn, "asset", spaces::id(scope), etebase_uid)? else {
+        return Ok(());
+    };
+    let unsent: bool = conn.query_row(
+        "SELECT rev > pushed_rev FROM assets WHERE id = ?1",
+        params![id],
+        |r| r.get(0),
+    )?;
+    let drawn_by = crate::assets::live_note_referencing_asset(conn, &id, scope)?;
     if let Some(note_id) = &drawn_by {
         // An asset that is uploaded again goes up under a note that still
         // shows it. The note that created it may be the one just deleted,
-        // which left `owning_note_id` NULL, and a dirty asset without an
-        // owner is never uploaded. Or it is still here and no longer shows
-        // the asset: once it is deleted, other devices skip an asset that
-        // names it.
+        // which left `owning_note_id` NULL, and an asset without an owner is
+        // never uploaded. Or it is still here and no longer shows the asset:
+        // once it is deleted, other devices skip an asset that names it.
         conn.execute(
-            "UPDATE assets SET owning_note_id = ?3
-             WHERE etebase_uid = ?1 AND space_id = ?2",
-            params![etebase_uid, spaces::id(scope), note_id],
+            "UPDATE assets SET owning_note_id = ?2 WHERE id = ?1",
+            params![id, note_id],
         )?;
     }
-    let detached = conn.execute(
-        "UPDATE assets SET etebase_uid = NULL, etebase_etag = NULL, claim = 'let_go'
-         WHERE etebase_uid = ?1 AND space_id = ?2 AND dirty = 1",
-        params![etebase_uid, spaces::id(scope)],
-    )?;
-    if detached > 0 {
-        return Ok(());
-    }
-    if drawn_by.is_some() {
+    if unsent || drawn_by.is_some() {
+        sync_items::forget(conn, "asset", &id)?;
         conn.execute(
-            "UPDATE assets SET etebase_uid = NULL, etebase_etag = NULL, claim = 'let_go',
-                    dirty = 1
-             WHERE etebase_uid = ?1 AND space_id = ?2",
-            params![etebase_uid, spaces::id(scope)],
+            "UPDATE assets SET claim = 'let_go', rev = rev + 1 WHERE id = ?1",
+            params![id],
         )?;
-        log::warn!(
-            "[sync] kept asset item {etebase_uid}: deleted remotely but a note here still shows it; re-uploading"
-        );
+        if !unsent {
+            log::warn!(
+                "[sync] kept asset item {etebase_uid}: deleted remotely but a note here still shows it; re-uploading"
+            );
+        }
         return Ok(());
     }
-    conn.execute(
-        "DELETE FROM assets WHERE etebase_uid = ?1 AND space_id = ?2",
-        params![etebase_uid, spaces::id(scope)],
-    )?;
+    conn.execute("DELETE FROM assets WHERE id = ?1", params![id])?;
     Ok(())
 }
 
-/// A note whose current content still references the asset row behind item
-/// `etebase_uid`, see [`crate::assets::live_note_references_asset`].
-fn note_still_drawing(
-    conn: &Connection,
-    etebase_uid: &str,
-    scope: Option<&str>,
-) -> AppResult<Option<String>> {
-    let asset_id: Option<String> = conn
-        .query_row(
-            "SELECT id FROM assets WHERE etebase_uid = ?1 AND space_id = ?2",
-            params![etebase_uid, spaces::id(scope)],
-            |r| r.get(0),
-        )
-        .optional()?;
-    match asset_id {
-        Some(id) => Ok(crate::assets::live_note_referencing_asset(
-            conn, &id, scope,
-        )?),
-        None => Ok(None),
-    }
+/// Drop the delete queued here for the item `uid` of `scope`.
+fn drop_retiring(conn: &Connection, scope: Option<&str>, uid: &str) -> AppResult<()> {
+    conn.execute(
+        "DELETE FROM sync_items WHERE space_id = ?1 AND uid = ?2 AND state = 'retiring'",
+        params![spaces::id(scope), uid],
+    )?;
+    Ok(())
 }
 
 // ---------- pulled items ----------
@@ -856,8 +798,9 @@ pub(super) fn may_write(
         // delete queued here went with the other.
         if let Some(came_from) = came_from {
             conn.execute(
-                "DELETE FROM tombstones
-                  WHERE kind = ?1 AND row_id = ?2 AND etebase_uid = ?3 AND space_id = ?4",
+                "DELETE FROM sync_items
+                  WHERE kind = ?1 AND row_id = ?2 AND uid = ?3 AND space_id = ?4
+                    AND state = 'retiring'",
                 params![
                     kind_of(table),
                     id,
@@ -916,8 +859,8 @@ fn pending_source(
     let kind = kind_of(table);
     let queued: Option<(Option<String>, Option<i64>)> = conn
         .query_row(
-            "SELECT row_id, deleted_at FROM tombstones
-              WHERE kind = ?1 AND etebase_uid = ?2 AND space_id = ?3",
+            "SELECT row_id, deleted_at FROM sync_items
+              WHERE kind = ?1 AND uid = ?2 AND space_id = ?3 AND state = 'retiring'",
             params![kind, uid, spaces::id(scope)],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -927,15 +870,12 @@ fn pending_source(
             // The copy of a row this device deleted, if it says it is.
             if modified <= deleted_at && row_id.as_deref() == Some(id) {
                 conn.execute(
-                    "UPDATE tombstones SET seen_etag = ?3 WHERE kind = ?1 AND etebase_uid = ?2",
-                    params![kind, uid, etag],
+                    "UPDATE sync_items SET etag = ?3 WHERE space_id = ?1 AND uid = ?2",
+                    params![spaces::id(scope), uid, etag],
                 )?;
                 return Ok(Some(Claim::Retired));
             }
-            conn.execute(
-                "DELETE FROM tombstones WHERE kind = ?1 AND etebase_uid = ?2",
-                params![kind, uid],
-            )?;
+            drop_retiring(conn, scope, uid)?;
             return Ok(None);
         }
         let Some(row) = row(conn, table, id)?.filter(|_| row_id.as_deref() == Some(id)) else {
@@ -944,10 +884,7 @@ fn pending_source(
         // Moved out and back before it was sent: the row is that item's
         // again, and nothing is to be deleted.
         if row.scope.as_deref() == scope {
-            conn.execute(
-                "DELETE FROM tombstones WHERE kind = ?1 AND etebase_uid = ?2",
-                params![kind, uid],
-            )?;
+            drop_retiring(conn, scope, uid)?;
             return Ok(None);
         }
         if !order.is_later_than(&row.key) {
@@ -955,10 +892,7 @@ fn pending_source(
         }
         // The other device put the row somewhere on purpose, later. The
         // item takes it back, as one that took it over.
-        conn.execute(
-            "DELETE FROM tombstones WHERE kind = ?1 AND etebase_uid = ?2",
-            params![kind, uid],
-        )?;
+        drop_retiring(conn, scope, uid)?;
         return Ok(Some(Claim::Take));
     }
 
@@ -967,9 +901,9 @@ fn pending_source(
     };
     let source = scope_of_space(conn, &came_from.space)?;
     let starts_there: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM tombstones
-          WHERE kind = ?1 AND etebase_uid = ?2 AND space_id = ?3 AND row_id = ?4
-            AND deleted_at IS NULL)",
+        "SELECT EXISTS(SELECT 1 FROM sync_items
+          WHERE kind = ?1 AND uid = ?2 AND space_id = ?3 AND row_id = ?4
+            AND state = 'retiring' AND deleted_at IS NULL)",
         params![kind, came_from.uid, spaces::id(source.as_deref()), id],
         |r| r.get(0),
     )?;
@@ -987,8 +921,8 @@ fn pending_source(
     resolve_pending(conn, table, &came_from.uid, source.as_deref(), &fate)?;
     // This move won and goes on from the item, or the item takes the row.
     let goes_on: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM tombstones
-          WHERE kind = ?1 AND etebase_uid = ?2 AND space_id = 'vault')",
+        "SELECT EXISTS(SELECT 1 FROM sync_items
+          WHERE kind = ?1 AND uid = ?2 AND space_id = 'vault' AND state = 'retiring')",
         params![kind, uid],
         |r| r.get(0),
     )?;
@@ -1025,7 +959,10 @@ pub(super) fn arrived(
 pub(super) fn may_write_asset(conn: &Connection, id: &str, scope: Option<&str>) -> AppResult<bool> {
     let home: Option<(Option<String>, Option<String>, String)> = conn
         .query_row(
-            "SELECT space_id, etebase_uid, claim FROM assets WHERE id = ?1",
+            &format!(
+                "SELECT space_id, {}, claim FROM assets WHERE id = ?1",
+                live_uid_sql("asset", "assets.id")
+            ),
             params![id],
             |r| Ok((spaces::scope(r.get(0)?), r.get(1)?, r.get(2)?)),
         )
@@ -1076,9 +1013,12 @@ pub(super) fn finish_waiting(conn: &mut Connection) -> AppResult<()> {
 /// put it, as a folder an edit kept.
 pub(super) fn drop_emptied_folders(conn: &mut Connection) -> AppResult<()> {
     let tx = conn.transaction()?;
-    let doomed = "SELECT t.row_id FROM tombstones t JOIN collections c ON c.id = t.row_id
-                   WHERE t.kind = 'folder' AND t.deleted_at IS NOT NULL
-                     AND c.etebase_uid IS NULL AND c.space_id != t.space_id";
+    let doomed = format!(
+        "SELECT t.row_id FROM sync_items t JOIN collections c ON c.id = t.row_id
+          WHERE t.kind = 'folder' AND t.state = 'retiring' AND t.deleted_at IS NOT NULL
+            AND NOT {} AND c.space_id != t.space_id",
+        has_live_sql("folder", "c.id")
+    );
     loop {
         let empty: Vec<String> = {
             let mut stmt = tx.prepare(&format!(
@@ -1097,14 +1037,18 @@ pub(super) fn drop_emptied_folders(conn: &mut Connection) -> AppResult<()> {
         }
     }
     tx.execute(
-        &format!("DELETE FROM tombstones WHERE kind = 'folder' AND row_id IN ({doomed})"),
+        &format!(
+            "DELETE FROM sync_items
+              WHERE kind = 'folder' AND state = 'retiring' AND row_id IN ({doomed})"
+        ),
         [],
     )?;
     // The same for a copy such a carry made that a pull brought here, whose
-    // item is queued for deletion: it goes with its item if it is empty now.
-    let copies = "SELECT t.row_id FROM tombstones t JOIN collections c ON c.id = t.row_id
-                   WHERE t.kind = 'folder' AND t.deleted_at IS NOT NULL
-                     AND c.etebase_uid = t.etebase_uid AND c.space_id = t.space_id";
+    // item is queued for deletion: it goes with its item if it is empty now,
+    // and keeps the item otherwise.
+    let copies = "SELECT t.row_id FROM sync_items t JOIN collections c ON c.id = t.row_id
+                   WHERE t.kind = 'folder' AND t.state = 'retiring'
+                     AND t.deleted_at IS NOT NULL AND c.space_id = t.space_id";
     loop {
         let empty: Vec<String> = {
             let mut stmt = tx.prepare(&format!(
@@ -1123,7 +1067,12 @@ pub(super) fn drop_emptied_folders(conn: &mut Connection) -> AppResult<()> {
         }
     }
     tx.execute(
-        &format!("DELETE FROM tombstones WHERE kind = 'folder' AND row_id IN ({copies})"),
+        &format!(
+            "UPDATE sync_items SET state = 'live', deleted_at = NULL
+              WHERE kind = 'folder' AND state = 'retiring' AND deleted_at IS NOT NULL
+                AND row_id IN ({copies})
+                AND space_id = (SELECT space_id FROM collections WHERE id = sync_items.row_id)"
+        ),
         [],
     )?;
     tx.commit()?;
@@ -1182,18 +1131,9 @@ pub(super) fn follow_parent_space(conn: &mut Connection) -> AppResult<()> {
     };
     for (id, scope) in notes {
         mindstream_storage_core::moves::carried_row(&tx, "notes", &id, 1)?;
-        let uid: Option<String> = tx.query_row(
-            "SELECT etebase_uid FROM notes WHERE id = ?1",
-            params![id],
-            |r| r.get(0),
-        )?;
-        if let Some(uid) = uid {
-            mindstream_storage_core::tombstones::queue_tombstone(&tx, "note", &uid)?;
-        }
+        sync_items::retire(&tx, "note", &id)?;
         tx.execute(
-            "UPDATE notes SET space_id = ?2, etebase_uid = NULL, etebase_etag = NULL,
-                    dirty = 1
-              WHERE id = ?1",
+            "UPDATE notes SET space_id = ?2, rev = rev + 1 WHERE id = ?1",
             params![id, spaces::id(scope.as_deref())],
         )?;
         mindstream_storage_core::sharing::rehome_assets_for_notes(
@@ -1214,7 +1154,7 @@ pub(super) fn follow_parent_space(conn: &mut Connection) -> AppResult<()> {
         };
         tx.execute(
             &format!(
-                "UPDATE {t} SET dirty = 1, parent_collection_id =
+                "UPDATE {t} SET rev = rev + 1, parent_collection_id =
                         (SELECT r.id FROM collections r
                           WHERE r.space_id = {t}.space_id AND r.anchor = 1)
                   WHERE trashed_at IS NOT NULL AND claim = 'home' {anchor}
@@ -1275,10 +1215,10 @@ pub(super) fn recover_as_new_note(tx: &Connection, id: &str) -> AppResult<()> {
     tx.execute(
         "INSERT INTO notes
                 (id, parent_collection_id, title, body, position, created, modified,
-                 trashed_at, yrs_state, dirty, favourite, note_kind,
+                 trashed_at, yrs_state, favourite, note_kind,
                  tags_state, space_id)
          SELECT ?2, parent_collection_id, title, body, position, created, modified, trashed_at,
-                yrs_state, 1, favourite, note_kind, tags_state,
+                yrs_state, favourite, note_kind, tags_state,
                 space_id
            FROM notes WHERE id = ?1",
         params![id, new],
@@ -1303,22 +1243,22 @@ pub(super) fn recover_as_new_note(tx: &Connection, id: &str) -> AppResult<()> {
         "UPDATE note_versions SET note_id = ?2 WHERE note_id = ?1",
         params![id, new],
     )?;
-    let attached: Vec<(String, Option<String>)> = {
+    let attached: Vec<String> = {
         let mut stmt = tx.prepare(
-            "SELECT a.id, a.etebase_uid FROM assets a
+            "SELECT a.id FROM assets a
                JOIN notes n ON n.id = ?1 AND a.space_id = n.space_id
               WHERE a.owning_note_id = ?1
                  OR a.id IN (SELECT asset_id FROM asset_refs WHERE note_id = ?1)",
         )?;
-        let rows = stmt.query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let rows = stmt.query_map(params![id], |r| r.get(0))?;
         rows.collect::<rusqlite::Result<_>>()?
     };
-    for (asset, asset_uid) in attached {
+    for asset in attached {
         let own = format!("asset_{}", uuid::Uuid::new_v4());
         tx.execute(
             "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created,
-                                modified, space_id, content_hash, dirty)
-             SELECT ?2, ?3, mime_type, bytes, size, created, ?4, space_id, content_hash, 1
+                                modified, space_id, content_hash)
+             SELECT ?2, ?3, mime_type, bytes, size, created, ?4, space_id, content_hash
                FROM assets WHERE id = ?1",
             params![asset, own, new, now],
         )?;
@@ -1338,14 +1278,15 @@ pub(super) fn recover_as_new_note(tx: &Connection, id: &str) -> AppResult<()> {
         match shown_by {
             Some(other) => {
                 tx.execute(
-                    "UPDATE assets SET owning_note_id = ?2 WHERE id = ?1 AND owning_note_id = ?3",
+                    &format!(
+                        "UPDATE assets SET owning_note_id = ?2, {UNCHANGED}
+                          WHERE id = ?1 AND owning_note_id = ?3"
+                    ),
                     params![asset, other, id],
                 )?;
             }
             None => {
-                if let Some(uid) = asset_uid {
-                    mindstream_storage_core::tombstones::queue_tombstone(tx, "asset", &uid)?;
-                }
+                sync_items::retire(tx, "asset", &asset)?;
                 tx.execute("DELETE FROM assets WHERE id = ?1", params![asset])?;
             }
         }

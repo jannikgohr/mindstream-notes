@@ -17,7 +17,7 @@ use crate::error::{CommandError, CommandErrorCode, CommandResult};
 
 /// Persist an ink note state update through the same merge/write path
 /// sync uses. The editor sends Yrs/Yjs v1 update bytes; Rust merges
-/// them into the existing row's `yrs_state` and bumps `dirty`.
+/// them into the existing row's `yrs_state`, which needs a push then.
 #[tauri::command]
 pub fn drawing_save_ink_state(
     db: tauri::State<'_, crate::db::Db>,

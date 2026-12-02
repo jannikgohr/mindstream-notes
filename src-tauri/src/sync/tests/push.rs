@@ -14,8 +14,8 @@ fn dirty_notes_load_only_their_own_sorted_tags_in_the_requested_space() {
             ("clean", 0, None),
         ] {
             conn.execute(
-                "INSERT INTO notes (id, title, body, position, created, modified, dirty, space_id)
-                 VALUES (?1, 'N', '', 0, 1, 1, ?2, ?3)",
+                "INSERT INTO notes (id, title, body, position, created, modified, pushed_rev, space_id)
+             VALUES (?1, 'N', '', 0, 1, 1, 1 - ?2, ?3)",
                 params![id, dirty, spaces::for_tests(conn, scope)],
             )?;
             for tag in ["z", "a"] {
@@ -29,13 +29,13 @@ fn dirty_notes_load_only_their_own_sorted_tags_in_the_requested_space() {
     })
     .unwrap();
     for (scope, id) in [(None, "vault"), (Some("space"), "shared")] {
-        let notes = load_dirty_notes(&db, scope).unwrap();
+        let notes = load_unpushed_notes(&db, scope).unwrap();
         assert_eq!(notes.len(), 1);
         assert_eq!(notes[0].id, id);
         assert_eq!(notes[0].tags, [format!("a-{id}"), format!("z-{id}")]);
         assert_eq!(tags_crdt::tags(&notes[0].tags_state), notes[0].tags);
     }
-    assert!(load_dirty_notes(&db, Some("empty")).unwrap().is_empty());
+    assert!(load_unpushed_notes(&db, Some("empty")).unwrap().is_empty());
 }
 
 #[test]
@@ -80,12 +80,20 @@ fn push_preserves_keys_with_a_current_stale_missing_or_unreadable_cache() {
         im.batch([&item].into_iter(), None).unwrap();
         db.with_conn(|conn| {
             conn.execute(
-                "INSERT INTO notes (id, title, body, position, created, modified, dirty, etebase_uid)
-                 VALUES (?1, 'Local title', 'new body', 0, 1, 1, 1, ?2)",
-                params![mode, item.uid()],
+                "INSERT INTO notes (id, title, body, position, created, modified, pushed_rev)
+             VALUES (?1, 'Local title', 'new body', 0, 1, 1, 0)",
+                params![mode],
             )?;
+            mindstream_storage_core::sync_items::live_for_tests(
+                conn,
+                "notes",
+                mode,
+                item.uid(),
+                "etag",
+            );
             Ok(())
-        }).unwrap();
+        })
+        .unwrap();
 
         let mut learned = room_keys::Learned::default();
         if mode != "missing" {
@@ -104,10 +112,13 @@ fn push_preserves_keys_with_a_current_stale_missing_or_unreadable_cache() {
             if mode == "moved" {
                 item = im.create(&meta, &bytes).unwrap();
                 db.with_conn(|conn| {
-                    conn.execute(
-                        "UPDATE notes SET etebase_uid = ?1 WHERE id = ?2",
-                        params![item.uid(), mode],
-                    )?;
+                    mindstream_storage_core::sync_items::live_for_tests(
+                        conn,
+                        "notes",
+                        mode,
+                        item.uid(),
+                        item.etag(),
+                    );
                     Ok(())
                 })
                 .unwrap();
@@ -165,4 +176,83 @@ fn push_preserves_keys_with_a_current_stale_missing_or_unreadable_cache() {
             assert_eq!(merged.crypto_key, local_payload.crypto_key);
         }
     }
+}
+
+/// A queued delete goes to the server once, and one that no pulled item has
+/// confirmed yet is not sent (`claim`).
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_retiring_item_is_deleted_once_and_an_unconfirmed_one_waits() {
+    let url = std::env::var("MINDSTREAM_TEST_SERVER_URL")
+        .unwrap_or_else(|_| "http://127.0.0.1:13735".into());
+    let account = Account::signup_key(
+        etebase::Client::new_with_format("drain-test", &url, format::SPACE_FORMAT).unwrap(),
+        &etebase::User::new(
+            &format!("drain-{}", uuid::Uuid::new_v4()),
+            "test@example.com",
+        ),
+        &randombytes(32),
+    )
+    .unwrap();
+    let cm = account.collection_manager().unwrap();
+    let collection = cm
+        .create(COLLECTION_TYPE_VAULT, &ItemMetadata::new(), b"")
+        .unwrap();
+    cm.upload(&collection, None).unwrap();
+    let im = cm.item_manager(&collection).unwrap();
+    let mut meta = ItemMetadata::new();
+    meta.set_item_type(Some(ITEM_TYPE_NOTE));
+    let make = |id: &str| {
+        let bytes = rmp_serde::to_vec_named(&remote_note(id, None, None)).unwrap();
+        let item = im.create(&meta, &bytes).unwrap();
+        im.batch([&item].into_iter(), None).unwrap();
+        item
+    };
+    let confirmed = make("gone");
+    let unconfirmed = make("moving");
+
+    let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        sync_items::retiring_for_tests(
+            c,
+            spaces::VAULT,
+            "note",
+            confirmed.uid(),
+            Some(confirmed.etag()),
+            Some("gone"),
+        );
+        sync_items::retiring_for_tests(
+            c,
+            spaces::VAULT,
+            "note",
+            unconfirmed.uid(),
+            None,
+            Some("moving"),
+        );
+        Ok(())
+    })
+    .unwrap();
+    let queued = |db: &Db| -> Vec<String> {
+        db.with_conn(|c| {
+            let mut stmt = c.prepare("SELECT uid FROM sync_items WHERE state = 'retiring'")?;
+            let rows = stmt.query_map([], |r| r.get(0))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+        .unwrap()
+    };
+
+    drain_retiring(&db, &im, "note", None).unwrap();
+    let gone = im.fetch(confirmed.uid(), None).unwrap();
+    assert!(gone.is_deleted());
+    assert!(!im.fetch(unconfirmed.uid(), None).unwrap().is_deleted());
+    assert_eq!(queued(&db), [unconfirmed.uid().to_string()]);
+
+    drain_retiring(&db, &im, "note", None).unwrap();
+    assert_eq!(
+        im.fetch(confirmed.uid(), None).unwrap().etag(),
+        gone.etag(),
+        "the delete is not sent again"
+    );
+    assert!(!im.fetch(unconfirmed.uid(), None).unwrap().is_deleted());
+    assert_eq!(queued(&db), [unconfirmed.uid().to_string()]);
 }

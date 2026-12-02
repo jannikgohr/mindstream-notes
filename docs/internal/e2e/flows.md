@@ -384,8 +384,8 @@ invitation now.
 
 ### 4.8 Offline note edit survives a re-home (P1)
 
-- **Why e2e:** the tombstone path _detaches_ a dirty row instead of deleting
-  it, and sync runs pull → scope → push so the detached row is reclaimed by
+- **Why e2e:** a remote delete _detaches_ a row with unsent edits instead of
+  deleting it, and sync runs pull → scope → push so the detached row is reclaimed by
   stable `id` before the vault push could resurrect it (`apply_remote_delete`
   in `sync/claim.rs`, the phased `run()` in `sync/mod.rs`). Each part is
   unit-tested; the round trip needs two real devices.
@@ -401,10 +401,10 @@ invitation now.
 ### 4.9 Offline folder rename survives a re-home (P2)
 
 - **Why e2e:** folder metadata is last-write-wins, so `apply_folder_payload`
-  keeps local name/parent/position on a dirty row and returns `None` so
+  keeps local name/parent/position on an unsent row and returns `None` so
   `repair_folder_parents` can't reattach it.
 - **Steps:** as 4.8, renaming F (or a subfolder) on A1 instead.
-- **Proves:** the rename is kept, stays dirty and is pushed into the shared
+- **Proves:** the rename is kept, stays unsent and is pushed into the shared
   copy.
 - **Watch for:** the rename reverting to the pre-share name; a folder moved to
   root in the same window getting reattached under its old parent.
@@ -412,14 +412,14 @@ invitation now.
 
 ### 4.10 Edit-wins-over-delete conflict (P2)
 
-- **Why e2e:** detach-on-dirty makes a locally edited row survive a remote
-  tombstone. A deliberate behaviour, only visible with two peers.
+- **Why e2e:** detaching an unsent row makes a locally edited row survive a
+  remote delete. A deliberate behaviour, only visible with two peers.
 - **Steps:** one account on A and B, same vault note N. A edits N offline. B
   deletes N and syncs. A syncs.
 - **Proves:** N comes back with A's edit and reappears on B after its next
   pull. An unedited note deleted on B stays deleted on A.
 - **Watch for:** signatures are not covered by edit-wins; they still
-  hard-delete on a tombstone (`apply_signature`).
+  hard-delete on a remote delete (`apply_signature`).
 - **Covered:** `multi/sync-history.e2e.ts`.
 
 ### 4.11 Joining by an invite link (P1)
@@ -622,11 +622,12 @@ the app does not sign itself back in.
 
 ### 6.4 Same-server sign-out/sign-in does not duplicate the vault (P1)
 
-- **Why e2e:** `reset_sync_cursors` clears every `etebase_uid` on sign-out. The
-  vault re-converges only if `ensure_vault` adopts instead of creating,
-  `run` pulls before pushing, `apply_note_payload` re-links by payload id, and
-  `push_notes` takes its update branch. Only the third has a unit test
-  (`apply_note_relinks_a_row_whose_etebase_uid_was_cleared`).
+- **Why e2e:** a sign-out keeps the vault's collection and every item
+  (`sync_items`), so signing back in to the same account pushes only what
+  changed. Each part is unit-tested
+  (`reset_sync_cursors_keeps_what_the_device_knows_of_the_servers_items`,
+  `another_account_signing_in_drops_the_items_of_the_last`); the round trip
+  needs a real server.
 - **Steps:** sign in → create N notes and sync → sign out → sign into the
   **same** account → sync → assert the server holds N items, not 2N, and no
   duplicate titles appear.

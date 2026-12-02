@@ -6,9 +6,7 @@
  * devices. Editors store app-owned asset URLs in note content / state, and
  * resolvers materialise them back into blob URLs via `fetchDrawingAsset`.
  *
- * Local-only for this slice — `dirty = 1` on insert, so when the
- * Etebase sync layer for assets ships (slice 2b), every existing row
- * gets pushed automatically.
+ * A new row needs pushing (`rev > pushed_rev`), so the next sync uploads it.
  */
 
 import {

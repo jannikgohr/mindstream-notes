@@ -187,9 +187,9 @@ is a write.
   price is that commits happen one at a time across the server. If that ever
   limits throughput, cursors can be handed out from a watermark of finished
   transactions instead.
-- **An acknowledged push must survive a power cut.** The client clears a note's
-  dirty flag when the server acknowledges it, so a lost commit would never be
-  sent again. Commits are flushed to disk before they are acknowledged.
+- **An acknowledged push must survive a power cut.** The client records a
+  note as pushed when the server acknowledges it, so a lost commit would never
+  be sent again. Commits are flushed to disk before they are acknowledged.
 - **A list and its cursor come from one snapshot.** The collection list reads
   what changed, what was removed and the cursor it hands back in several
   statements. Under the default isolation a change committing between two of

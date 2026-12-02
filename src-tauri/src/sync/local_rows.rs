@@ -1,7 +1,7 @@
-//! Reading dirty local rows and the spaces' pull cursors.
+//! Reading the local rows that need pushing and the spaces' pull cursors.
 //!
 //! Everything push needs to know about the SQLite side lives here: the
-//! `Dirty*` row structs, their loaders, and the cursors. Keeping it separate
+//! `Unpushed*` row structs, their loaders, and the cursors. Keeping it separate
 //! from `push` means the SQL can be tested without an Etebase account.
 
 use super::*;
@@ -9,7 +9,7 @@ use mindstream_storage_core::moves::{read_key, MoveKey, KEY_COLUMNS};
 
 // ---------- Local row reading ----------
 
-pub(super) struct DirtyFolder {
+pub(super) struct UnpushedFolder {
     pub(super) id: String,
     pub(super) parent_collection_id: Option<String>,
     pub(super) name: String,
@@ -17,6 +17,8 @@ pub(super) struct DirtyFolder {
     pub(super) created: i64,
     pub(super) modified: i64,
     pub(super) etebase_uid: Option<String>,
+    /// The `rev` read, which the push acknowledges.
+    pub(super) rev: i64,
     pub(super) trashed_at: Option<i64>,
     pub(super) order: MoveKey,
     /// The item this row's item came from, see `claim::arrived`.
@@ -45,7 +47,7 @@ pub(super) fn usable_vault_collection(candidate: &VaultCollectionCandidate) -> b
     !candidate.is_deleted && !matches!(candidate.access_level, CollectionAccessLevel::ReadOnly)
 }
 
-pub(super) struct DirtyNote {
+pub(super) struct UnpushedNote {
     pub(super) id: String,
     pub(super) parent_collection_id: Option<String>,
     pub(super) title: String,
@@ -55,6 +57,7 @@ pub(super) struct DirtyNote {
     pub(super) trashed_at: Option<i64>,
     pub(super) yrs_state: Vec<u8>,
     pub(super) etebase_uid: Option<String>,
+    pub(super) rev: i64,
     pub(super) tags: Vec<String>,
     /// Rendered markdown snapshot, pushed so peers don't have to render
     /// markdown from the XmlFragment.
@@ -93,21 +96,25 @@ fn in_waiting_folder(parent: &str) -> String {
     )
 }
 
-pub(super) fn load_dirty_folders(db: &Db, scope: Option<&str>) -> AppResult<Vec<DirtyFolder>> {
+pub(super) fn load_unpushed_folders(
+    db: &Db,
+    scope: Option<&str>,
+) -> AppResult<Vec<UnpushedFolder>> {
     db.with_conn(|c| {
         // The scope predicate routes each row to its home collection: a NULL `scope`
         // matches only unscoped (vault) rows, a scope id matches only that
         // scope's rows.
         let mut stmt = c.prepare(&format!(
-            "SELECT id, parent_collection_id, name, position, created, modified, etebase_uid,
-                    trashed_at, {KEY_COLUMNS}, from_space, from_uid
-             FROM collections WHERE dirty = 1
+            "SELECT id, parent_collection_id, name, position, created, modified, {},
+                    trashed_at, {KEY_COLUMNS}, from_space, from_uid, rev
+             FROM collections WHERE rev > pushed_rev
                AND NOT {}
                AND space_id = ?1",
+            live_uid_sql("folder", "collections.id"),
             in_waiting_folder("collections.id")
         ))?;
         let rows = stmt.query_map(params![spaces::id(scope)], |r| {
-            Ok(DirtyFolder {
+            Ok(UnpushedFolder {
                 id: r.get(0)?,
                 parent_collection_id: r.get(1)?,
                 name: r.get(2)?,
@@ -115,6 +122,7 @@ pub(super) fn load_dirty_folders(db: &Db, scope: Option<&str>) -> AppResult<Vec<
                 created: r.get(4)?,
                 modified: r.get(5)?,
                 etebase_uid: r.get(6)?,
+                rev: r.get(14)?,
                 trashed_at: r.get(7)?,
                 order: read_key(r, 8)?,
                 came_from: stored_link(r.get(12)?, r.get(13)?),
@@ -124,19 +132,20 @@ pub(super) fn load_dirty_folders(db: &Db, scope: Option<&str>) -> AppResult<Vec<
     })
 }
 
-pub(super) fn load_dirty_notes(db: &Db, scope: Option<&str>) -> AppResult<Vec<DirtyNote>> {
-    let rows: Vec<DirtyNote> = db.with_conn(|c| {
+pub(super) fn load_unpushed_notes(db: &Db, scope: Option<&str>) -> AppResult<Vec<UnpushedNote>> {
+    let rows: Vec<UnpushedNote> = db.with_conn(|c| {
         let mut stmt = c.prepare(&format!(
             "SELECT id, parent_collection_id, title, position, created, modified,
-                    trashed_at, yrs_state, etebase_uid, body, favourite, note_kind,
-                    tags_state, {KEY_COLUMNS}, from_space, from_uid
-             FROM notes WHERE dirty = 1 AND claim = 'home'
+                    trashed_at, yrs_state, {}, body, favourite, note_kind,
+                    tags_state, {KEY_COLUMNS}, from_space, from_uid, rev
+             FROM notes WHERE rev > pushed_rev AND claim = 'home'
                AND NOT {}
                AND space_id = ?1",
+            live_uid_sql("note", "notes.id"),
             in_waiting_folder("notes.parent_collection_id")
         ))?;
         let rows = stmt.query_map(params![spaces::id(scope)], |r| {
-            Ok(DirtyNote {
+            Ok(UnpushedNote {
                 id: r.get(0)?,
                 parent_collection_id: r.get(1)?,
                 title: r.get(2)?,
@@ -146,6 +155,7 @@ pub(super) fn load_dirty_notes(db: &Db, scope: Option<&str>) -> AppResult<Vec<Di
                 trashed_at: r.get(6)?,
                 yrs_state: r.get::<_, Option<Vec<u8>>>(7)?.unwrap_or_default(),
                 etebase_uid: r.get(8)?,
+                rev: r.get(19)?,
                 tags: Vec::new(),
                 body: r.get(9)?,
                 favourite: r.get::<_, i64>(10)? != 0,
@@ -169,7 +179,7 @@ pub(super) fn load_dirty_notes(db: &Db, scope: Option<&str>) -> AppResult<Vec<Di
         let mut stmt = c.prepare(
             "SELECT t.note_id, t.tag FROM notes n
              JOIN note_tags t ON t.note_id = n.id
-             WHERE n.dirty = 1
+             WHERE n.rev > n.pushed_rev
                AND n.space_id = ?1
              ORDER BY t.tag",
         )?;
@@ -193,7 +203,7 @@ pub(super) fn load_dirty_notes(db: &Db, scope: Option<&str>) -> AppResult<Vec<Di
         .collect())
 }
 
-pub(super) struct DirtyAsset {
+pub(super) struct UnpushedAsset {
     pub(super) id: String,
     pub(super) owning_note_id: String,
     pub(super) mime_type: String,
@@ -202,26 +212,29 @@ pub(super) struct DirtyAsset {
     pub(super) created: i64,
     pub(super) modified: i64,
     pub(super) etebase_uid: Option<String>,
+    pub(super) rev: i64,
 }
 
-pub(super) fn load_dirty_assets(db: &Db, scope: Option<&str>) -> AppResult<Vec<DirtyAsset>> {
+pub(super) fn load_unpushed_assets(db: &Db, scope: Option<&str>) -> AppResult<Vec<UnpushedAsset>> {
     db.with_conn(|c| {
-        let mut stmt = c.prepare(
-            // owning_note_id IS NOT NULL filters out assets orphaned by a
-            // note delete that hasn't been swept yet. AssetPayload requires a
-            // live anchor, and an orphan is about to be freed anyway — the
-            // sweep queues its tombstone when it goes.
+        // owning_note_id IS NOT NULL filters out assets orphaned by a
+        // note delete that hasn't been swept yet. AssetPayload requires a
+        // live anchor, and an orphan is about to be freed anyway: the sweep
+        // retires its item when it goes.
+        let mut stmt = c.prepare(&format!(
             "SELECT id, owning_note_id, mime_type, bytes, size,
-                    created, modified, etebase_uid
-             FROM assets WHERE dirty = 1
+                    created, modified, {}, rev
+             FROM assets WHERE rev > pushed_rev
                AND owning_note_id IS NOT NULL
                AND NOT EXISTS(SELECT 1 FROM notes n
                                WHERE n.id = assets.owning_note_id
-                                 AND (n.claim != 'home' OR n.etebase_uid IS NULL))
+                                 AND (n.claim != 'home' OR NOT {}))
                AND space_id = ?1",
-        )?;
+            live_uid_sql("asset", "assets.id"),
+            has_live_sql("note", "n.id")
+        ))?;
         let rows = stmt.query_map(params![spaces::id(scope)], |r| {
-            Ok(DirtyAsset {
+            Ok(UnpushedAsset {
                 id: r.get(0)?,
                 owning_note_id: r.get(1)?,
                 mime_type: r.get(2)?,
@@ -230,33 +243,37 @@ pub(super) fn load_dirty_assets(db: &Db, scope: Option<&str>) -> AppResult<Vec<D
                 created: r.get(5)?,
                 modified: r.get(6)?,
                 etebase_uid: r.get(7)?,
+                rev: r.get(8)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     })
 }
 
-pub(super) struct DirtySignature {
+pub(super) struct UnpushedSignature {
     pub(super) id: String,
     pub(super) data: String,
     pub(super) created: i64,
     pub(super) modified: i64,
     pub(super) etebase_uid: Option<String>,
+    pub(super) rev: i64,
 }
 
-pub(super) fn load_dirty_signatures(db: &Db) -> AppResult<Vec<DirtySignature>> {
+pub(super) fn load_unpushed_signatures(db: &Db) -> AppResult<Vec<UnpushedSignature>> {
     db.with_conn(|c| {
-        let mut stmt = c.prepare(
-            "SELECT id, data, created, modified, etebase_uid
-             FROM signatures WHERE dirty = 1",
-        )?;
+        let mut stmt = c.prepare(&format!(
+            "SELECT id, data, created, modified, {}, rev
+             FROM signatures WHERE rev > pushed_rev",
+            live_uid_sql("signature", "signatures.id")
+        ))?;
         let rows = stmt.query_map([], |r| {
-            Ok(DirtySignature {
+            Ok(UnpushedSignature {
                 id: r.get(0)?,
                 data: r.get(1)?,
                 created: r.get(2)?,
                 modified: r.get(3)?,
                 etebase_uid: r.get(4)?,
+                rev: r.get(5)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -301,13 +318,14 @@ pub(super) fn vault_has_local_work(db: &Db) -> AppResult<bool> {
     db.with_conn(|c| {
         Ok(c.query_row(
             "SELECT EXISTS(SELECT 1 FROM collections
-                            WHERE dirty = 1 AND space_id = 'vault')
-                 OR EXISTS(SELECT 1 FROM notes WHERE dirty = 1 AND space_id = 'vault')
+                            WHERE rev > pushed_rev AND space_id = 'vault')
+                 OR EXISTS(SELECT 1 FROM notes WHERE rev > pushed_rev AND space_id = 'vault')
                  OR EXISTS(SELECT 1 FROM assets
-                            WHERE dirty = 1 AND owning_note_id IS NOT NULL
+                            WHERE rev > pushed_rev AND owning_note_id IS NOT NULL
                               AND space_id = 'vault')
-                 OR EXISTS(SELECT 1 FROM signatures WHERE dirty = 1)
-                 OR EXISTS(SELECT 1 FROM tombstones WHERE space_id = 'vault')",
+                 OR EXISTS(SELECT 1 FROM signatures WHERE rev > pushed_rev)
+                 OR EXISTS(SELECT 1 FROM sync_items
+                            WHERE space_id = 'vault' AND state = 'retiring')",
             [],
             |r| r.get(0),
         )?)
@@ -319,17 +337,17 @@ pub(super) fn scopes_with_local_work(db: &Db) -> AppResult<Vec<String>> {
     db.with_conn(|c| {
         let mut stmt = c.prepare(
             "SELECT space_id FROM collections
-              WHERE dirty = 1 AND space_id != 'vault'
+              WHERE rev > pushed_rev AND space_id != 'vault'
              UNION
              SELECT space_id FROM notes
-              WHERE dirty = 1 AND space_id != 'vault'
+              WHERE rev > pushed_rev AND space_id != 'vault'
              UNION
              SELECT space_id FROM assets
-              WHERE dirty = 1 AND owning_note_id IS NOT NULL
+              WHERE rev > pushed_rev AND owning_note_id IS NOT NULL
                 AND space_id != 'vault'
              UNION
-             SELECT space_id FROM tombstones
-              WHERE space_id != 'vault'
+             SELECT space_id FROM sync_items
+              WHERE space_id != 'vault' AND state = 'retiring'
              ORDER BY 1",
         )?;
         let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;

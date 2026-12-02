@@ -35,7 +35,7 @@ import { fetchDrawingAsset, isTauri, uploadDrawingAsset } from '$lib/api';
 /**
  * URL scheme stored in document bodies (for example markdown
  * `![alt](url)`). Stable across devices because the asset id is
- * client-generated — sync uses `etebase_uid` for routing but the
+ * client-generated: sync routes by the server item's uid, but the
  * public id never changes.
  */
 export const ASSET_SCHEME = 'asset:mindstream/';

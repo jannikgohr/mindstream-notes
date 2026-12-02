@@ -93,8 +93,8 @@ pub(super) fn detach_owner_share(conn: &Connection, root_folder_id: &str) -> App
         params![now, root_folder_id],
     )?;
     if collection_scope(conn, root_folder_id)?.is_some() {
-        // Subtree home to the vault: tombstones the shared rows, moves the
-        // subtree to the vault, and marks it dirty for the vault push.
+        // Subtree home to the vault: retires the shared rows' items, moves
+        // the subtree to the vault, and marks it for the vault push.
         rehome_folder_subtree(conn, root_folder_id, None)?;
     }
     Ok(())
@@ -103,14 +103,11 @@ pub(super) fn detach_owner_share(conn: &Connection, root_folder_id: &str) -> App
 /// Re-home a folder subtree into `target_scope` (`None` = the vault).
 ///
 /// For every folder under `root_folder_id` (inclusive) and every note/asset
-/// beneath them: queue a delete for anything already pushed (done first, so
-/// `queue_tombstone` reads each row's *current* `space_id` and routes the
-/// delete to the collection the row currently lives in — the vault when the
-/// subtree was unscoped, or the source scope when moving between shares), then
-/// stamp the target scope, clear `etebase_uid`, and mark dirty so the next sync
-/// creates it fresh in the target collection. This is the "one home" model — a
-/// row lives only in its scope collection. Idempotent: rows already at the
-/// target have no `etebase_uid` and so queue no tombstone.
+/// beneath them: retire the item it has (`sync_items`), which stays in the
+/// space it is in, then stamp the target scope and mark the row so the next
+/// sync creates it fresh in the target collection. This is the "one home"
+/// model — a row lives only in its scope collection. Idempotent: rows
+/// already at the target have no item and so retire none.
 ///
 /// Callers must only invoke this when the scope actually changes; it always
 /// detaches + repushes, which is wasted churn when source == target. Callers

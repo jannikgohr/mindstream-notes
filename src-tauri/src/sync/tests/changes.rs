@@ -4,8 +4,8 @@ use super::*;
 
 fn folder(conn: &Connection, id: &str, scope: Option<&str>, dirty: i64) {
     conn.execute(
-        "INSERT INTO collections(id, name, position, created, modified, space_id, dirty)
-         VALUES (?1, ?1, 0, 1, 1, ?2, ?3)",
+        "INSERT INTO collections (id, name, position, created, modified, space_id, pushed_rev)
+             VALUES (?1, ?1, 0, 1, 1, ?2, 1 - ?3)",
         params![id, spaces::for_tests(conn, scope), dirty],
     )
     .unwrap();
@@ -13,8 +13,8 @@ fn folder(conn: &Connection, id: &str, scope: Option<&str>, dirty: i64) {
 
 fn note(conn: &Connection, id: &str, scope: Option<&str>, dirty: i64) {
     conn.execute(
-        "INSERT INTO notes(id, title, body, position, created, modified, space_id, dirty)
-         VALUES (?1, ?1, '', 0, 1, 1, ?2, ?3)",
+        "INSERT INTO notes (id, title, body, position, created, modified, space_id, pushed_rev)
+             VALUES (?1, ?1, '', 0, 1, 1, ?2, 1 - ?3)",
         params![id, spaces::for_tests(conn, scope), dirty],
     )
     .unwrap();
@@ -22,9 +22,9 @@ fn note(conn: &Connection, id: &str, scope: Option<&str>, dirty: i64) {
 
 fn asset(conn: &Connection, id: &str, owner: Option<&str>, scope: Option<&str>, dirty: i64) {
     conn.execute(
-        "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified,
-                            space_id, dirty, content_hash)
-         VALUES (?1, ?2, 'image/png', x'00', 1, 1, 1, ?3, ?4, 'hash_' || ?1)",
+        "INSERT INTO assets (id, owning_note_id, mime_type, bytes, size, created, modified,
+                 space_id, pushed_rev, content_hash)
+             VALUES (?1, ?2, 'image/png', x'00', 1, 1, 1, ?3, 1 - ?4, 'hash_' || ?1)",
         params![id, owner, spaces::for_tests(conn, scope), dirty],
     )
     .unwrap();
@@ -32,8 +32,8 @@ fn asset(conn: &Connection, id: &str, owner: Option<&str>, scope: Option<&str>, 
 
 fn tombstone(conn: &Connection, kind: &str, uid: &str, scope: Option<&str>) {
     conn.execute(
-        "INSERT INTO tombstones(kind, etebase_uid, queued_at, space_id)
-         VALUES (?1, ?2, 1, ?3)",
+        "INSERT INTO sync_items (kind, uid, space_id, state)
+             VALUES (?1, ?2, ?3, 'retiring')",
         params![kind, uid, spaces::for_tests(conn, scope)],
     )
     .unwrap();
@@ -58,7 +58,7 @@ fn settled() -> Db {
 fn dirty(db: &Db, table: &str, id: &str) {
     db.with_conn(|c| {
         c.execute(
-            &format!("UPDATE {table} SET dirty = 1 WHERE id = ?1"),
+            &format!("UPDATE {table} SET rev = rev + 1 WHERE id = ?1"),
             params![id],
         )?;
         Ok(())
@@ -138,8 +138,8 @@ fn signature_waiting_is_work_for_the_vault() {
     let db = settled();
     db.with_conn(|c| {
         c.execute(
-            "INSERT INTO signatures(id, data, created, modified, dirty)
-             VALUES ('s1', 'data', 1, 1, 1)",
+            "INSERT INTO signatures (id, data, created, modified, pushed_rev)
+             VALUES ('s1', 'data', 1, 1, 0)",
             [],
         )?;
         Ok(())
@@ -269,6 +269,63 @@ fn another_account_starts_without_the_cursor_and_the_same_one_keeps_it() {
     db.with_conn(|c| sign_in(c, "https://sync.example", "bo"))
         .unwrap();
     assert_eq!(load_account_cursor(&db).unwrap(), None);
+}
+
+/// A sign-out keeps what this device knows of the server's items, see
+/// `auth::reset_sync_cursors`. The same account signing in again carries on
+/// with it; another one starts over and gets every row.
+#[test]
+fn another_account_signing_in_drops_the_items_of_the_last() {
+    let db = settled();
+    signed_in(&db);
+    let unsent = |db: &Db| -> i64 {
+        db.with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT (SELECT COUNT(*) FROM notes WHERE rev > pushed_rev)
+                      + (SELECT COUNT(*) FROM collections WHERE rev > pushed_rev)
+                      + (SELECT COUNT(*) FROM assets WHERE rev > pushed_rev)",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap()
+    };
+    let items = |db: &Db| -> i64 {
+        db.with_conn(|c| Ok(c.query_row("SELECT COUNT(*) FROM sync_items", [], |r| r.get(0))?))
+            .unwrap()
+    };
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE spaces SET collection_uid = 'vault_col' WHERE id = 'vault'",
+            [],
+        )?;
+        for (table, id) in [
+            ("notes", "n_vault"),
+            ("notes", "n_share"),
+            ("assets", "a_vault"),
+        ] {
+            sync_items::live_for_tests(c, table, id, &format!("{id}_uid"), "etag");
+        }
+        c.execute(
+            "INSERT INTO sync_items (space_id, uid, kind, state, row_id, etag)
+             VALUES ('vault', 'left', 'note', 'retiring', 'n_vault', 'etag')",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let before = unsent(&db);
+
+    signed_in(&db);
+    assert_eq!(items(&db), 4, "the same account keeps them");
+    assert_eq!(unsent(&db), before);
+
+    db.with_conn(|c| sign_in(c, "https://sync.example", "bo"))
+        .unwrap();
+    assert_eq!(items(&db), 0);
+    assert_eq!(unsent(&db), 6, "every row goes up to the new account");
+    let vault: Option<String> = db.with_conn(|c| Ok(spaces::vault_collection(c)?)).unwrap();
+    assert_eq!(vault, None);
 }
 
 /// The first sync of every run asks about everything, so opening the

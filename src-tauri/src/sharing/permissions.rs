@@ -61,11 +61,12 @@ mod tests {
         db.with_conn_mut(|c| {
             read_only_share(c, &folder)?;
             c.execute(
-                "UPDATE collections SET dirty = 0 WHERE id = ?1",
+                "UPDATE collections SET pushed_rev = rev WHERE id = ?1",
                 params![folder],
             )?;
             c.execute(
-                "UPDATE notes SET space_id = 'scope', dirty = 0 WHERE id = ?1",
+                "UPDATE notes SET space_id = 'scope', rev = rev + 1, pushed_rev = rev + 1
+                  WHERE id = ?1",
                 params![note],
             )?;
             let edit = serde_json::from_value(
@@ -125,15 +126,18 @@ mod tests {
             assert!(loaded.summary.tags.is_empty());
             assert_eq!(
                 c.query_row(
-                    "SELECT dirty FROM notes WHERE id = ?1",
+                    "SELECT (rev > pushed_rev) FROM notes WHERE id = ?1",
                     params![note],
                     |r| r.get::<_, i64>(0)
                 )?,
                 0
             );
             assert_eq!(
-                c.query_row("SELECT count(*) FROM tombstones", [], |r| r
-                    .get::<_, i64>(0))?,
+                c.query_row(
+                    "SELECT count(*) FROM sync_items WHERE state = 'retiring'",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )?,
                 0
             );
             // A detached local item still inherits its scope's permission.

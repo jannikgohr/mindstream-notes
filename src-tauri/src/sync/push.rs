@@ -1,4 +1,4 @@
-//! Push half of the sync loop: send dirty local rows to Etebase.
+//! Push half of the sync loop: send the local rows that changed to Etebase.
 //!
 //! Every `push_*` builds items from the rows `local_rows` hands it and
 //! commits them through [`transact_or_resolve`], which retries a
@@ -163,10 +163,10 @@ fn origins(
             let queued: Option<(Option<String>, String, Option<String>)> = c
                 .query_row(
                     &format!(
-                        "SELECT t.space_id, t.etebase_uid, t.seen_etag
-                           FROM tombstones t JOIN {table} r ON r.id = t.row_id
-                          WHERE t.kind = ?1 AND t.row_id = ?2 AND t.deleted_at IS NULL
-                            AND t.space_id != r.space_id"
+                        "SELECT t.space_id, t.uid, t.etag
+                           FROM sync_items t JOIN {table} r ON r.id = t.row_id
+                          WHERE t.kind = ?1 AND t.row_id = ?2 AND t.state = 'retiring'
+                            AND t.deleted_at IS NULL AND t.space_id != r.space_id"
                     ),
                     params![kind, id],
                     |r| Ok((spaces::scope(r.get(0)?), r.get(1)?, r.get(2)?)),
@@ -364,8 +364,9 @@ fn moved_up(conn: &Connection, table: &str, id: &str, came_from: Option<&Link>) 
     // while this went up, is the next move's to delete.
     if let Some(came_from) = came_from {
         conn.execute(
-            "DELETE FROM tombstones
-              WHERE kind = ?1 AND row_id = ?2 AND etebase_uid = ?3 AND deleted_at IS NULL",
+            "DELETE FROM sync_items
+              WHERE kind = ?1 AND row_id = ?2 AND uid = ?3 AND state = 'retiring'
+                AND deleted_at IS NULL",
             params![kind, id, came_from.uid],
         )?;
     }
@@ -387,12 +388,12 @@ pub(super) fn push_folders(
     scope: Option<&str>,
     sources: &Sources,
 ) -> AppResult<()> {
-    let dirty = load_dirty_folders(db, scope)?;
-    if dirty.is_empty() {
-        return drain_tombstones(db, im, "folder", scope);
+    let rows = load_unpushed_folders(db, scope)?;
+    if rows.is_empty() {
+        return drain_retiring(db, im, "folder", scope);
     }
     let target_space = db.with_conn(|c| wire_space(c, scope))?;
-    let new: Vec<(usize, &str)> = dirty
+    let new: Vec<(usize, &str)> = rows
         .iter()
         .enumerate()
         .filter(|(_, row)| row.etebase_uid.is_none())
@@ -402,12 +403,12 @@ pub(super) fn push_folders(
 
     let mut existing = fetch_existing(
         im,
-        &uids_on_server(dirty.iter().map(|row| &row.etebase_uid)),
+        &uids_on_server(rows.iter().map(|row| &row.etebase_uid)),
         Existing::Revision,
     )?;
 
-    let mut prepared: Vec<(usize, Item)> = Vec::with_capacity(dirty.len());
-    for (index, row) in dirty.iter().enumerate() {
+    let mut prepared: Vec<(usize, Item)> = Vec::with_capacity(rows.len());
+    for (index, row) in rows.iter().enumerate() {
         if skip.contains(&index) {
             continue;
         }
@@ -455,13 +456,13 @@ pub(super) fn push_folders(
     db.with_conn_mut(|c| {
         let tx = c.transaction()?;
         for (index, item) in &sent {
-            let row = &dirty[*index];
+            let row = &rows[*index];
             acknowledge_push(
                 &tx,
                 PushReceipt {
                     kind: PushedKind::Folder,
                     id: &row.id,
-                    modified: row.modified,
+                    rev: row.rev,
                     previous_uid: row.etebase_uid.as_deref(),
                     scope,
                     uid: item.uid(),
@@ -479,7 +480,7 @@ pub(super) fn push_folders(
     })?;
     report.folders_pushed += pushed;
 
-    drain_tombstones(db, im, "folder", scope)
+    drain_retiring(db, im, "folder", scope)
 }
 
 pub(super) fn push_notes(
@@ -491,12 +492,12 @@ pub(super) fn push_notes(
     room_keys: &mut room_keys::Learned,
     seal: Option<&room_keys::Seal>,
 ) -> AppResult<()> {
-    let dirty = load_dirty_notes(db, scope)?;
-    if dirty.is_empty() {
-        return drain_tombstones(db, im, "note", scope);
+    let rows = load_unpushed_notes(db, scope)?;
+    if rows.is_empty() {
+        return drain_retiring(db, im, "note", scope);
     }
     let target_space = db.with_conn(|c| wire_space(c, scope))?;
-    let new: Vec<(usize, &str)> = dirty
+    let new: Vec<(usize, &str)> = rows
         .iter()
         .enumerate()
         .filter(|(_, row)| row.etebase_uid.is_none())
@@ -510,12 +511,12 @@ pub(super) fn push_notes(
     // a newer one. The transaction's etag handles changes after this read.
     let mut existing = fetch_existing(
         im,
-        &uids_on_server(dirty.iter().map(|row| &row.etebase_uid)),
+        &uids_on_server(rows.iter().map(|row| &row.etebase_uid)),
         Existing::Revision,
     )?;
     let mut cached = db.with_conn(|conn| {
         let mut cached = HashMap::new();
-        for row in &dirty {
+        for row in &rows {
             let Some(item) = row.etebase_uid.as_ref().and_then(|uid| existing.get(uid)) else {
                 continue;
             };
@@ -545,11 +546,11 @@ pub(super) fn push_notes(
     let fetched = fetch_existing(im, &missing, Existing::Content)?;
     existing.extend(fetched);
 
-    let mut prepared: Vec<(usize, Item)> = Vec::with_capacity(dirty.len());
+    let mut prepared: Vec<(usize, Item)> = Vec::with_capacity(rows.len());
     // The key each note goes up with: carried over, or made here for a note
     // that is new to the server.
-    let mut keys: HashMap<usize, Vec<u8>> = HashMap::with_capacity(dirty.len());
-    for (index, row) in dirty.iter().enumerate() {
+    let mut keys: HashMap<usize, Vec<u8>> = HashMap::with_capacity(rows.len());
+    for (index, row) in rows.iter().enumerate() {
         if skip.contains(&index) {
             continue;
         }
@@ -623,7 +624,7 @@ pub(super) fn push_notes(
     // made keys nobody will ever see.
     for (index, item) in &sent {
         if let Some(key) = keys.get(index) {
-            room_keys.note(&dirty[*index].id, key, item.uid(), item.etag());
+            room_keys.note(&rows[*index].id, key, item.uid(), item.etag());
         }
     }
 
@@ -631,13 +632,13 @@ pub(super) fn push_notes(
     db.with_conn_mut(|c| {
         let tx = c.transaction()?;
         for (index, item) in &sent {
-            let row = &dirty[*index];
+            let row = &rows[*index];
             acknowledge_push(
                 &tx,
                 PushReceipt {
                     kind: PushedKind::Note,
                     id: &row.id,
-                    modified: row.modified,
+                    rev: row.rev,
                     previous_uid: row.etebase_uid.as_deref(),
                     scope,
                     uid: item.uid(),
@@ -655,39 +656,38 @@ pub(super) fn push_notes(
     })?;
     report.notes_pushed += pushed;
 
-    drain_tombstones(db, im, "note", scope)
+    drain_retiring(db, im, "note", scope)
 }
 
-/// Upload dirty asset rows to the assets Etebase collection.
+/// Upload the asset rows that changed to the assets Etebase collection.
 ///
 /// Mirrors push_notes but simpler: no key/encryption metadata to roll
 /// over (Etebase's per-collection key handles E2EE itself). After
-/// the batch transaction we clear `dirty` and stamp the assigned
-/// etebase_uid / etag on each local row.
+/// the batch transaction each row is acknowledged with its item.
 ///
-/// Drains the asset tombstone queue at the end — entries are added by
-/// notes::purge when a freeform note with synced assets gets purged.
+/// Drains the assets' queued deletes at the end: an asset is retired when
+/// nothing shows it any more.
 pub(super) fn push_assets(
     db: &Db,
     im: &ItemManager,
     report: &mut SyncReport,
     scope: Option<&str>,
 ) -> AppResult<()> {
-    let dirty = load_dirty_assets(db, scope)?;
-    if dirty.is_empty() {
-        return drain_tombstones(db, im, "asset", scope);
+    let rows = load_unpushed_assets(db, scope)?;
+    if rows.is_empty() {
+        return drain_retiring(db, im, "asset", scope);
     }
 
     // The revision alone: an attachment's old bytes are of no use to the
     // push that replaces them.
     let mut existing = fetch_existing(
         im,
-        &uids_on_server(dirty.iter().map(|row| &row.etebase_uid)),
+        &uids_on_server(rows.iter().map(|row| &row.etebase_uid)),
         Existing::Revision,
     )?;
 
-    let mut prepared: Vec<(Item, String)> = Vec::with_capacity(dirty.len());
-    for row in &dirty {
+    let mut prepared: Vec<(Item, String)> = Vec::with_capacity(rows.len());
+    for row in &rows {
         let payload = AssetPayload {
             id: row.id.clone(),
             owning_note_id: row.owning_note_id.clone(),
@@ -729,13 +729,13 @@ pub(super) fn push_assets(
     let pushed = items.len();
     db.with_conn_mut(|c| {
         let tx = c.transaction()?;
-        for (item, row) in items.iter().zip(&dirty) {
+        for (item, row) in items.iter().zip(&rows) {
             acknowledge_push(
                 &tx,
                 PushReceipt {
                     kind: PushedKind::Asset,
                     id: &row.id,
-                    modified: row.modified,
+                    rev: row.rev,
                     previous_uid: row.etebase_uid.as_deref(),
                     scope,
                     uid: item.uid(),
@@ -749,27 +749,27 @@ pub(super) fn push_assets(
     })?;
     report.assets_pushed += pushed;
 
-    drain_tombstones(db, im, "asset", scope)
+    drain_retiring(db, im, "asset", scope)
 }
 
-/// Push dirty signatures as per-signature items, then drain the signature
-/// tombstone queue. Mirrors `push_assets` — the geometry blob is small but
+/// Push changed signatures as per-signature items, then drain the queued
+/// signature deletes. Mirrors `push_assets` — the geometry blob is small but
 /// the lifecycle (create vs fetch+set_content, etag round-trip, conflict
 /// resolution) is identical.
 pub(super) fn push_signatures(db: &Db, im: &ItemManager, report: &mut SyncReport) -> AppResult<()> {
-    let dirty = load_dirty_signatures(db)?;
-    if dirty.is_empty() {
-        return drain_tombstones(db, im, "signature", None);
+    let rows = load_unpushed_signatures(db)?;
+    if rows.is_empty() {
+        return drain_retiring(db, im, "signature", None);
     }
 
     let mut existing = fetch_existing(
         im,
-        &uids_on_server(dirty.iter().map(|row| &row.etebase_uid)),
+        &uids_on_server(rows.iter().map(|row| &row.etebase_uid)),
         Existing::Revision,
     )?;
 
-    let mut prepared: Vec<(Item, String)> = Vec::with_capacity(dirty.len());
-    for row in &dirty {
+    let mut prepared: Vec<(Item, String)> = Vec::with_capacity(rows.len());
+    for row in &rows {
         let payload = SignaturePayload {
             id: row.id.clone(),
             data: row.data.clone(),
@@ -805,13 +805,13 @@ pub(super) fn push_signatures(db: &Db, im: &ItemManager, report: &mut SyncReport
     let pushed = items.len();
     db.with_conn_mut(|c| {
         let tx = c.transaction()?;
-        for (item, row) in items.iter().zip(&dirty) {
+        for (item, row) in items.iter().zip(&rows) {
             acknowledge_push(
                 &tx,
                 PushReceipt {
                     kind: PushedKind::Signature,
                     id: &row.id,
-                    modified: row.modified,
+                    rev: row.rev,
                     previous_uid: row.etebase_uid.as_deref(),
                     scope: None,
                     uid: item.uid(),
@@ -825,7 +825,7 @@ pub(super) fn push_signatures(db: &Db, im: &ItemManager, report: &mut SyncReport
     })?;
     report.signatures_pushed += pushed;
 
-    drain_tombstones(db, im, "signature", None)
+    drain_retiring(db, im, "signature", None)
 }
 
 /// Try a transaction; on `Error::Conflict`, refetch the colliding items,
@@ -907,16 +907,15 @@ pub(super) fn refetch_and_remerge(
 }
 
 /// Drain queued deletes for `kind` against the collection `im` is bound to.
-/// `scope` selects which tombstones belong here: `None` = the vault's
-/// collection, `Some(id)` = that shared folder's collection. Routing by scope keeps a scoped delete from being fired at the
-/// vault collection (where its uid doesn't exist) and vice versa.
-pub(super) fn drain_tombstones(
+/// `scope` selects which items belong here: `None` = the vault's
+/// collection, `Some(id)` = that shared folder's collection.
+pub(super) fn drain_retiring(
     db: &Db,
     im: &ItemManager,
     kind: &str,
     scope: Option<&str>,
 ) -> AppResult<()> {
-    drain_tombstones_absorbing(db, im, kind, scope, None)
+    drain_retiring_absorbing(db, im, kind, scope, None)
 }
 
 /// A queued delete whose item the server has in a revision this device
@@ -926,11 +925,11 @@ fn unseen(seen: Option<&str>, item: &Item) -> bool {
     !item.is_deleted() && seen.is_some_and(|seen| seen != item.etag())
 }
 
-/// [`drain_tombstones`], and where a note this device moved out of the space
+/// [`drain_retiring`], and where a note this device moved out of the space
 /// has a revision it never merged, that content is taken into the moved row
 /// first. `absorbed` gets those notes' ids so open editors hear of them.
 /// Without it such a delete waits for a sync that can tell them.
-pub(super) fn drain_tombstones_absorbing(
+pub(super) fn drain_retiring_absorbing(
     db: &Db,
     im: &ItemManager,
     kind: &str,
@@ -940,17 +939,19 @@ pub(super) fn drain_tombstones_absorbing(
     type Queued = (String, Option<String>, Option<String>, Option<i64>);
     let queued: Vec<Queued> = db.with_conn(|c| {
         // The first half of a move goes up with the second, see `send`.
-        let mut stmt = c.prepare(
-            "SELECT etebase_uid, seen_etag, row_id, deleted_at FROM tombstones t
-             WHERE kind = ?1 AND space_id = ?2
+        let mut stmt = c.prepare(&format!(
+            "SELECT uid, etag, row_id, deleted_at FROM sync_items t
+             WHERE kind = ?1 AND space_id = ?2 AND state = 'retiring'
                AND NOT (deleted_at IS NULL AND (
                    EXISTS(SELECT 1 FROM notes r
-                           WHERE t.kind = 'note' AND r.id = t.row_id AND r.etebase_uid IS NULL
+                           WHERE t.kind = 'note' AND r.id = t.row_id AND NOT {}
                              AND r.space_id != t.space_id)
                 OR EXISTS(SELECT 1 FROM collections r
-                           WHERE t.kind = 'folder' AND r.id = t.row_id AND r.etebase_uid IS NULL
+                           WHERE t.kind = 'folder' AND r.id = t.row_id AND NOT {}
                              AND r.space_id != t.space_id)))",
-        )?;
+            has_live_sql("note", "r.id"),
+            has_live_sql("folder", "r.id")
+        ))?;
         let rows = stmt.query_map(params![kind, spaces::id(scope)], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
         })?;
@@ -1042,7 +1043,7 @@ pub(super) fn drain_tombstones_absorbing(
                 items.push(item);
             }
             // Nothing there to delete. The queue entry goes all the same.
-            None => log::warn!("[sync] tombstone {uid}: the server does not have the item"),
+            None => log::warn!("[sync] delete of {uid}: the server does not have the item"),
         }
     }
 
@@ -1052,9 +1053,9 @@ pub(super) fn drain_tombstones_absorbing(
     }
 
     db.with_conn(|c| {
-        let mut stmt = c.prepare("DELETE FROM tombstones WHERE kind = ?1 AND etebase_uid = ?2")?;
+        let mut stmt = c.prepare("DELETE FROM sync_items WHERE space_id = ?1 AND uid = ?2")?;
         for uid in &uids {
-            stmt.execute(params![kind, uid])?;
+            stmt.execute(params![spaces::id(scope), uid])?;
         }
         Ok(())
     })?;
@@ -1072,7 +1073,9 @@ enum PushedKind {
 struct PushReceipt<'a> {
     kind: PushedKind,
     id: &'a str,
-    modified: i64,
+    /// The `rev` the push read. An edit since has a later one and still
+    /// needs pushing.
+    rev: i64,
     previous_uid: Option<&'a str>,
     scope: Option<&'a str>,
     uid: &'a str,
@@ -1087,55 +1090,53 @@ fn acknowledge_push(conn: &Connection, receipt: PushReceipt<'_>) -> AppResult<()
         PushedKind::Asset => ("assets", "asset"),
         PushedKind::Signature => ("signatures", "signature"),
     };
-    let scope_guard = if matches!(receipt.kind, PushedKind::Signature) {
-        "?6 = 'vault'"
+    let space = spaces::id(receipt.scope);
+    // Signatures never leave the vault.
+    let row_space: Option<String> = if matches!(receipt.kind, PushedKind::Signature) {
+        conn.query_row(
+            "SELECT 'vault' FROM signatures WHERE id = ?1",
+            params![receipt.id],
+            |r| r.get(0),
+        )
+        .optional()?
     } else {
-        "space_id = ?6"
+        conn.query_row(
+            &format!("SELECT space_id FROM {table} WHERE id = ?1"),
+            params![receipt.id],
+            |r| r.get(0),
+        )
+        .optional()?
     };
-    // A row that has an item again is nobody's to claim. Signatures never
-    // leave the vault and have no such mark.
-    let home = if matches!(receipt.kind, PushedKind::Signature) {
-        ""
+    let still_its = row_space.as_deref() == Some(space)
+        && sync_items::live_uid(conn, kind, receipt.id)?.as_deref() == receipt.previous_uid;
+    // A row that went or moved on while this went up keeps nothing of it,
+    // and the item is deleted again.
+    if !still_its {
+        conn.execute(
+            "INSERT INTO sync_items (space_id, uid, kind, state, row_id, etag)
+             VALUES (?1, ?2, ?3, 'retiring', ?4, ?5)
+             ON CONFLICT (space_id, uid) DO NOTHING",
+            params![space, receipt.uid, kind, receipt.id, receipt.etag],
+        )?;
+        return Ok(());
+    }
+    sync_items::set_live(conn, kind, receipt.id, space, receipt.uid, receipt.etag)?;
+    // A row that has an item again is nobody's to claim. The tags state the
+    // push made goes in only if nothing changed since.
+    let (home, tags) = match receipt.kind {
+        PushedKind::Signature => ("", ""),
+        PushedKind::Note => (
+            ", claim = 'home'",
+            ", tags_state = CASE WHEN rev = ?2 THEN ?3 ELSE tags_state END",
+        ),
+        _ => (", claim = 'home'", ""),
+    };
+    let sql =
+        format!("UPDATE {table} SET pushed_rev = MAX(pushed_rev, ?2) {home} {tags} WHERE id = ?1");
+    if tags.is_empty() {
+        conn.execute(&sql, params![receipt.id, receipt.rev])?;
     } else {
-        "claim = 'home',"
-    };
-    // Always retain a newly assigned identity, even if a concurrent edit must
-    // remain dirty. Rehomed/deleted rows must not regain their old identity.
-    let sql = format!(
-        "UPDATE {table} SET etebase_uid = ?1, etebase_etag = ?2, {home}
-        dirty = CASE WHEN modified = ?4 THEN 0 ELSE dirty END
-        WHERE id = ?3 AND etebase_uid IS ?5 AND {scope_guard}"
-    );
-    let changed = conn.execute(
-        &sql,
-        params![
-            receipt.uid,
-            receipt.etag,
-            receipt.id,
-            receipt.modified,
-            receipt.previous_uid,
-            spaces::id(receipt.scope)
-        ],
-    )?;
-    if changed == 0 {
-        conn.execute(
-            "INSERT OR IGNORE INTO tombstones
-                (kind, etebase_uid, space_id, queued_at, seen_etag, row_id)
-            VALUES (?1, ?2, ?3, ?6, ?4, ?5)",
-            params![
-                kind,
-                receipt.uid,
-                spaces::id(receipt.scope),
-                receipt.etag,
-                receipt.id,
-                mindstream_storage_core::time::now_ms()
-            ],
-        )?;
-    } else if matches!(receipt.kind, PushedKind::Note) {
-        conn.execute(
-            "UPDATE notes SET tags_state = ?1 WHERE id = ?2 AND modified = ?3",
-            params![receipt.tags_state, receipt.id, receipt.modified],
-        )?;
+        conn.execute(&sql, params![receipt.id, receipt.rev, receipt.tags_state])?;
     }
     Ok(())
 }
@@ -1144,73 +1145,97 @@ fn acknowledge_push(conn: &Connection, receipt: PushReceipt<'_>) -> AppResult<()
 mod receipt_tests {
     use super::*;
 
-    fn pushed_at(note: &crate::notes::Note) -> i64 {
-        mindstream_storage_core::time::from_rfc3339(&note.summary.modified).unwrap()
+    fn note(c: &Connection) -> String {
+        crate::notes::create(
+            c,
+            crate::notes::CreateNote {
+                title: None,
+                body: None,
+                parent_collection_id: None,
+                note_kind: None,
+            },
+        )
+        .unwrap()
+        .summary
+        .id
+    }
+
+    fn receipt<'a>(row: &'a UnpushedNote, uid: &'a str, etag: &'a str) -> PushReceipt<'a> {
+        PushReceipt {
+            kind: PushedKind::Note,
+            id: &row.id,
+            rev: row.rev,
+            previous_uid: row.etebase_uid.as_deref(),
+            scope: None,
+            uid,
+            etag,
+            tags_state: &row.tags_state,
+        }
+    }
+
+    fn unpushed(db: &Db) -> Vec<UnpushedNote> {
+        load_unpushed_notes(db, None).unwrap()
     }
 
     #[test]
-    fn concurrent_edits_keep_dirty_and_tags_but_receive_the_first_push_identity() {
+    fn an_edit_in_the_same_millisecond_as_a_push_goes_up_with_the_next() {
         let db = crate::db::open_memory_for_tests();
+        let id = db.with_conn(|c| Ok(note(c))).unwrap();
+        let read = unpushed(&db).pop().unwrap();
+        // While the push is on its way: an edit that a clock does not tell
+        // apart from what was read.
         db.with_conn(|c| {
-            let note = crate::notes::create(
-                c,
-                crate::notes::CreateNote {
-                    title: None,
-                    body: None,
-                    parent_collection_id: None,
-                    note_kind: None,
-                },
-            )?;
-            let newer = pushed_at(&note) + 1;
             c.execute(
-                "UPDATE notes SET modified = ?2, tags_state = X'CAFE' WHERE id = ?1",
-                params![note.summary.id, newer],
+                "UPDATE notes SET title = 'Later', modified = ?2 WHERE id = ?1",
+                params![id, read.modified],
             )?;
-            acknowledge_push(
-                c,
-                PushReceipt {
-                    kind: PushedKind::Note,
-                    id: &note.summary.id,
-                    modified: pushed_at(&note),
-                    previous_uid: None,
-                    scope: None,
-                    uid: "new-uid",
-                    etag: "new-etag",
-                    tags_state: &[1, 2],
-                },
-            )?;
-            let (dirty, uid, state): (i64, String, Vec<u8>) = c.query_row(
-                "SELECT dirty, etebase_uid, tags_state FROM notes WHERE id = ?1",
-                params![note.summary.id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )?;
-            assert_eq!(dirty, 1);
-            assert_eq!(uid, "new-uid");
-            assert_eq!(state, vec![0xCA, 0xFE]);
-            acknowledge_push(
-                c,
-                PushReceipt {
-                    kind: PushedKind::Note,
-                    id: &note.summary.id,
-                    modified: newer,
-                    previous_uid: Some("new-uid"),
-                    scope: None,
-                    uid: "new-uid",
-                    etag: "next-etag",
-                    tags_state: &[0xCA, 0xFE],
-                },
-            )?;
-            assert_eq!(
-                c.query_row(
-                    "SELECT dirty FROM notes WHERE id = ?1",
-                    params![note.summary.id],
-                    |r| r.get::<_, i64>(0)
-                )?,
-                0
-            );
+            acknowledge_push(c, receipt(&read, "uid", "etag-1"))?;
             Ok(())
         })
         .unwrap();
+
+        let next = unpushed(&db);
+        assert_eq!(next.len(), 1, "the edit still goes up");
+        assert_eq!(next[0].title, "Later");
+        assert_eq!(next[0].etebase_uid.as_deref(), Some("uid"));
+
+        db.with_conn(|c| acknowledge_push(c, receipt(&next[0], "uid", "etag-2")))
+            .unwrap();
+        assert!(unpushed(&db).is_empty(), "acknowledging is not a change");
+    }
+
+    #[test]
+    fn tags_made_for_a_push_are_kept_only_if_nothing_changed_since() {
+        let db = crate::db::open_memory_for_tests();
+        let id = db.with_conn(|c| Ok(note(c))).unwrap();
+        let mut read = unpushed(&db).pop().unwrap();
+        read.tags_state = vec![1, 2];
+        db.with_conn(|c| {
+            c.execute(
+                "UPDATE notes SET tags_state = X'CAFE' WHERE id = ?1",
+                params![id],
+            )?;
+            acknowledge_push(c, receipt(&read, "uid", "etag"))
+        })
+        .unwrap();
+        let next = unpushed(&db).pop().unwrap();
+        assert_eq!(next.tags_state, vec![0xCA, 0xFE]);
+
+        let mut again = next;
+        again.tags_state = vec![3, 4];
+        db.with_conn(|c| acknowledge_push(c, receipt(&again, "uid", "etag-2")))
+            .unwrap();
+        let state: Vec<u8> = db
+            .with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT tags_state FROM notes WHERE id = ?1",
+                    params![id],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(state, vec![3, 4]);
+        assert!(unpushed(&db).is_empty());
     }
 
     #[test]
@@ -1224,29 +1249,18 @@ mod receipt_tests {
         })
         .unwrap();
         db.with_conn(|c| {
-            let note = crate::notes::create(
-                c,
-                crate::notes::CreateNote {
-                    title: None,
-                    body: None,
-                    parent_collection_id: None,
-                    note_kind: None,
-                },
-            )?;
+            let id = note(c);
             c.execute(
                 "UPDATE notes SET space_id = 'new-scope' WHERE id = ?1",
-                params![note.summary.id],
+                params![id],
             )?;
-            for (id, uid) in [
-                (note.summary.id.as_str(), "rehome-uid"),
-                ("deleted", "deleted-uid"),
-            ] {
+            for (id, uid) in [(id.as_str(), "rehome-uid"), ("deleted", "deleted-uid")] {
                 acknowledge_push(
                     c,
                     PushReceipt {
                         kind: PushedKind::Note,
                         id,
-                        modified: pushed_at(&note),
+                        rev: 1,
                         previous_uid: None,
                         scope: Some("old-scope"),
                         uid,
@@ -1255,15 +1269,11 @@ mod receipt_tests {
                     },
                 )?;
             }
-            let uid: Option<String> = c.query_row(
-                "SELECT etebase_uid FROM notes WHERE id = ?1",
-                params![note.summary.id],
-                |r| r.get(0),
-            )?;
-            assert!(uid.is_none());
+            assert!(sync_items::live_uid(c, "note", &id)?.is_none());
             assert_eq!(
                 c.query_row(
-                    "SELECT count(*) FROM tombstones WHERE space_id = 'old-scope'",
+                    "SELECT count(*) FROM sync_items
+                      WHERE space_id = 'old-scope' AND state = 'retiring' AND etag = 'etag'",
                     [],
                     |r| r.get::<_, i64>(0)
                 )?,

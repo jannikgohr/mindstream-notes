@@ -147,11 +147,11 @@ pub struct NoteSummary {
     pub tags: Vec<String>,
     pub trashed: bool,
     pub favourite: bool,
-    /// True once the note has been pushed to the remote at least once
-    /// (i.e. `etebase_uid IS NOT NULL`). The frontend watches this to
+    /// True while the note has an item in its space (`sync_items`), from its
+    /// first push or pull on. The frontend watches this to
     /// know when live collab becomes reachable for a fresh note —
     /// `note_room_info` resolves the room key off the server payload,
-    /// which only exists post-push. Doesn't track dirty-ness; a synced
+    /// which only exists post-push. Says nothing of unsent edits: a synced
     /// row with unsynced edits still reports `pushed: true`.
     pub pushed: bool,
     /// Discriminator that tells the frontend which editor component to render.
@@ -234,7 +234,6 @@ pub struct UpdateNote {
 pub(crate) fn row_to_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<NoteSummary> {
     let trashed_at: Option<i64> = row.get("trashed_at")?;
     let favourite: i64 = row.get("favourite")?;
-    let etebase_uid: Option<String> = row.get("etebase_uid")?;
     Ok(NoteSummary {
         id: row.get("id")?,
         parent_collection_id: row.get("parent_collection_id")?,
@@ -245,7 +244,7 @@ pub(crate) fn row_to_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<NoteSu
         tags: Vec::new(),
         trashed: trashed_at.is_some(),
         favourite: favourite != 0,
-        pushed: etebase_uid.is_some(),
+        pushed: row.get("pushed")?,
         note_kind: row.get("note_kind")?,
     })
 }
@@ -277,7 +276,9 @@ fn load_all_tags(conn: &Connection) -> AppResult<HashMap<String, Vec<String>>> {
 }
 
 const LIST_ALL_SQL: &str = "SELECT id, parent_collection_id, title, position, created, modified,
-        trashed_at, favourite, etebase_uid, note_kind
+        trashed_at, favourite, note_kind,
+        EXISTS(SELECT 1 FROM sync_items s
+                WHERE s.kind = 'note' AND s.row_id = notes.id AND s.state = 'live') AS pushed
  FROM notes
  ORDER BY parent_collection_id, position, title";
 
@@ -286,7 +287,10 @@ pub fn list(conn: &Connection, include_trashed: bool) -> AppResult<Vec<NoteSumma
         LIST_ALL_SQL
     } else {
         "SELECT id, parent_collection_id, title, position, created, modified,
-                trashed_at, favourite, etebase_uid, note_kind
+                trashed_at, favourite, note_kind,
+                EXISTS(SELECT 1 FROM sync_items s
+                        WHERE s.kind = 'note' AND s.row_id = active_notes.id
+                          AND s.state = 'live') AS pushed
          FROM active_notes
          ORDER BY parent_collection_id, position, title"
     };
@@ -321,7 +325,10 @@ pub fn load_yrs_state(conn: &Connection, id: &str) -> AppResult<Vec<u8>> {
 pub fn load(conn: &Connection, id: &str) -> AppResult<Note> {
     let mut stmt = conn.prepare(
         "SELECT id, parent_collection_id, title, position, created, modified,
-                trashed_at, favourite, etebase_uid, note_kind,
+                trashed_at, favourite, note_kind,
+                EXISTS(SELECT 1 FROM sync_items s
+                        WHERE s.kind = 'note' AND s.row_id = notes.id AND s.state = 'live')
+                    AS pushed,
                 body, yrs_state, change_seq
          FROM notes WHERE id = ?1",
     )?;
@@ -352,7 +359,7 @@ pub fn load(conn: &Connection, id: &str) -> AppResult<Note> {
 use crate::{tags_crdt, yrs_doc};
 /// Cheap-write helper for ink notes: merges incoming Yrs bytes into
 /// the existing `yrs_state`, then updates JUST that column plus
-/// `modified` / `dirty`, no body / tags / parent shuffling.
+/// `modified`, no body / tags / parent shuffling.
 /// Used by the drawing save worker to flush in-memory `StrokesDoc`
 /// bytes to disk without going through the full `update` path
 /// (which is shaped for general note updates incl. body diffing,
@@ -392,7 +399,7 @@ pub fn save_yrs_state(conn: &mut Connection, id: &str, bytes: &[u8]) -> AppResul
         yrs_doc::merge_remote(&existing_state, bytes)
     };
     tx.execute(
-        "UPDATE notes SET yrs_state = ?1, modified = ?2, dirty = 1 WHERE id = ?3",
+        "UPDATE notes SET yrs_state = ?1, modified = ?2 WHERE id = ?3",
         params![merged_state, now, id],
     )?;
     crate::assets::register_body_refs(&tx, id, "")?;
@@ -427,8 +434,8 @@ pub fn create_as(
     };
     conn.execute(
         "INSERT INTO notes(id, parent_collection_id, title, body, position,
-                            created, modified, dirty, note_kind, space_id, yrs_state)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, 1, ?7, ?8, ?9)",
+                            created, modified, note_kind, space_id, yrs_state)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, ?9)",
         params![
             id,
             input.parent_collection_id,
@@ -636,11 +643,9 @@ pub fn update(conn: &mut Connection, input: UpdateNote) -> AppResult<Note> {
             params![fav as i64, now, input.id],
         )?;
     }
-    // Any update is a sync candidate. Doing this once at the end keeps the
-    // per-field UPDATEs above unchanged and avoids a half-marked row if one
-    // of them no-ops (e.g. UpdateNote with everything None).
+    // Any update is a sync candidate, even one that changed nothing.
     tx.execute(
-        "UPDATE notes SET dirty = 1 WHERE id = ?1",
+        "UPDATE notes SET rev = rev + 1 WHERE id = ?1",
         params![input.id],
     )?;
 
@@ -675,20 +680,10 @@ pub fn purge(conn: &Connection, id: &str) -> AppResult<()> {
 /// [`purge`] with nothing written down, for sync, which deletes a row
 /// because of a record.
 pub fn purge_unrecorded(conn: &Connection, id: &str) -> AppResult<()> {
-    let etebase_uid: Option<String> = conn
-        .query_row(
-            "SELECT etebase_uid FROM notes WHERE id = ?1",
-            params![id],
-            |r| r.get::<_, Option<String>>(0),
-        )
-        .optional()?
-        .flatten();
-    if let Some(uid) = etebase_uid {
-        crate::tombstones::queue_tombstone(conn, "note", &uid)?;
-    }
+    crate::sync_items::retire(conn, "note", id)?;
 
-    // Release this note's claim on its assets BEFORE the DELETE, while both
-    // the reference rows and the assets' etebase_uids are still readable.
+    // Release this note's claim on its assets BEFORE the DELETE, while the
+    // reference rows are still readable.
     //
     // Assets no longer cascade off the owning note (see the assets module
     // docs): an image pasted into two notes has to survive the first one
@@ -744,6 +739,11 @@ mod list_tests {
         let mut conn = Connection::open_in_memory().unwrap();
         crate::migrations::run(&mut conn).unwrap();
         let plan = plan(&conn, LIST_ALL_SQL);
-        assert_eq!(plan, "SCAN notes USING COVERING INDEX idx_notes_summary");
+        assert_eq!(
+            plan,
+            "SCAN notes USING COVERING INDEX idx_notes_summary\n\
+             CORRELATED SCALAR SUBQUERY 1\n\
+             SEARCH s USING COVERING INDEX idx_sync_items_live (kind=? AND row_id=?)"
+        );
     }
 }

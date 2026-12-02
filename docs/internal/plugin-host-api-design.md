@@ -393,10 +393,9 @@ Ways to see and undo the state:
 - Pausing jobs while the Android app is in the background, beyond the vault
   pausing its work.
 
-A host write bumps the note's `modified` time like any synced edit, because
-sync clears `dirty` only when `modified` did not change during a push. Turning
-recognition on in a vault with existing ink notes therefore touches each of
-them once.
+A host write is a synced edit like any other: it moves the note's `rev`, so
+the next sync pushes it. Turning recognition on in a vault with existing ink
+notes therefore touches each of them once.
 
 ## Plugin data on notes
 

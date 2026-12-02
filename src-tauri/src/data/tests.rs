@@ -263,10 +263,7 @@ fn sweep_returns_zero_without_starting_transaction_work_when_nothing_is_old() {
 
 fn set_note_uid(db: &Db, id: &str, uid: &str) {
     db.with_conn(|c| {
-        c.execute(
-            "UPDATE notes SET etebase_uid = ?1 WHERE id = ?2",
-            params![uid, id],
-        )?;
+        mindstream_storage_core::sync_items::live_for_tests(c, "notes", id, uid, "etag");
         Ok(())
     })
     .unwrap();
@@ -274,10 +271,7 @@ fn set_note_uid(db: &Db, id: &str, uid: &str) {
 
 fn set_folder_uid(db: &Db, id: &str, uid: &str) {
     db.with_conn(|c| {
-        c.execute(
-            "UPDATE collections SET etebase_uid = ?1 WHERE id = ?2",
-            params![uid, id],
-        )?;
+        mindstream_storage_core::sync_items::live_for_tests(c, "collections", id, uid, "etag");
         Ok(())
     })
     .unwrap();
@@ -285,20 +279,15 @@ fn set_folder_uid(db: &Db, id: &str, uid: &str) {
 
 fn add_pushed_asset(db: &Db, note_id: &str, uid: &str) {
     let now = mindstream_storage_core::time::now_ms();
+    let id = uuid::Uuid::new_v4().to_string();
     db.with_conn(|c| {
         c.execute(
-            "INSERT INTO assets
-                 (id, owning_note_id, mime_type, bytes, size, created, modified, etebase_uid,
-                  content_hash)
-             VALUES (?1, ?2, 'image/png', ?3, 3, ?4, ?4, ?5, 'hash_' || ?1)",
-            params![
-                uuid::Uuid::new_v4().to_string(),
-                note_id,
-                vec![1u8, 2, 3],
-                now,
-                uid
-            ],
+            "INSERT INTO assets (id, owning_note_id, mime_type, bytes, size, created, modified,
+                 content_hash)
+             VALUES (?1, ?2, 'image/png', ?3, 3, ?4, ?4, 'hash_' || ?1)",
+            params![id, note_id, vec![1u8, 2, 3], now],
         )?;
+        mindstream_storage_core::sync_items::live_for_tests(c, "assets", &id, uid, "etag");
         Ok(())
     })
     .unwrap();
@@ -306,7 +295,8 @@ fn add_pushed_asset(db: &Db, note_id: &str, uid: &str) {
 
 fn tombstone_kinds(db: &Db) -> Vec<String> {
     db.with_conn(|c| {
-        let mut stmt = c.prepare("SELECT kind FROM tombstones ORDER BY kind")?;
+        let mut stmt =
+            c.prepare("SELECT kind FROM sync_items WHERE state = 'retiring' ORDER BY kind")?;
         let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     })
@@ -455,7 +445,13 @@ fn empty_trash_keeps_a_trashed_folder_holding_someone_elses_share() {
     db.with_conn(|c| crate::collections::get(c, &theirs))
         .unwrap();
     let tombstones: i64 = db
-        .with_conn(|c| Ok(c.query_row("SELECT COUNT(*) FROM tombstones", [], |r| r.get(0))?))
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT COUNT(*) FROM sync_items WHERE state = 'retiring'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
         .unwrap();
     assert_eq!(tombstones, 0);
 }

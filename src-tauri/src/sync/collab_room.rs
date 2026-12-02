@@ -174,7 +174,10 @@ pub async fn note_room_info(
         .with_conn(|c| {
             let note_lookup: Option<(Option<String>, Option<String>)> = c
                 .query_row(
-                    "SELECT etebase_uid, space_id FROM notes WHERE id = ?1",
+                    &format!(
+                        "SELECT {}, space_id FROM notes WHERE id = ?1",
+                        live_uid_sql("note", "notes.id")
+                    ),
                     params![&id],
                     |r| Ok((r.get::<_, Option<String>>(0)?, spaces::scope(r.get(1)?))),
                 )

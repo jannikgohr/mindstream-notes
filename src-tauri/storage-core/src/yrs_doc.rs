@@ -550,7 +550,7 @@ pub fn has_editor_content(state: &[u8]) -> bool {
 /// `other` into it would change nothing: no insert `container` lacks, no
 /// deletion it has not seen.
 ///
-/// A pull uses this to tell a dirty row whose content has nothing to add
+/// A pull uses this to tell a row needing a push whose content has nothing to add
 /// from one that carries unpushed edits. Only the second may keep its own
 /// rendered body over the remote one (see `apply_note_payload`).
 ///

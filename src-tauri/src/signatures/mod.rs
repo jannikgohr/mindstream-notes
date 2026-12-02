@@ -88,7 +88,13 @@ mod tests {
         let all = db.with_conn(list).unwrap();
         assert!(all.is_empty());
         let tombstones: i64 = db
-            .with_conn(|c| Ok(c.query_row("SELECT COUNT(*) FROM tombstones", [], |r| r.get(0))?))
+            .with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT COUNT(*) FROM sync_items WHERE state = 'retiring'",
+                    [],
+                    |r| r.get(0),
+                )?)
+            })
             .unwrap();
         assert_eq!(tombstones, 0, "no remote uid means no tombstone");
     }
@@ -99,8 +105,15 @@ mod tests {
         save(&db, "sig_1", r#"{}"#);
         // Simulate a prior successful push.
         db.with_conn(|c| {
+            mindstream_storage_core::sync_items::live_for_tests(
+                c,
+                "signatures",
+                "sig_1",
+                "uid_remote",
+                "etag",
+            );
             c.execute(
-                "UPDATE signatures SET etebase_uid = 'uid_remote', dirty = 0 WHERE id = 'sig_1'",
+                "UPDATE signatures SET pushed_rev = rev WHERE id = 'sig_1'",
                 [],
             )?;
             Ok(())
@@ -112,7 +125,7 @@ mod tests {
         let queued: i64 = db
             .with_conn(|c| {
                 Ok(c.query_row(
-                    "SELECT COUNT(*) FROM tombstones WHERE kind = 'signature' AND etebase_uid = 'uid_remote'",
+                    "SELECT COUNT(*) FROM sync_items WHERE state = 'retiring' AND kind = 'signature' AND uid = 'uid_remote'",
                     [],
                     |r| r.get(0),
                 )?)

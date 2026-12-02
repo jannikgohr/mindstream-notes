@@ -213,11 +213,23 @@ edits on the Y.Text.
   a signature. Each sync finds or creates the collection (the server keeps one
   per account), pulls by its one `stoken` and applies what came kind by kind
   ([`sync/pull.rs`](../../src-tauri/src/sync/pull.rs)), so a note's folder is in
-  place before the note. It then pushes dirty rows via
+  place before the note. It then pushes the rows that changed (below) via
   `ItemManager::transaction`, folders first. On a `Conflict` it refetches
   the item, merges the remote CRDT state into the local one (or takes remote
   non-CRDT fields for metadata-only rows), and retries — optimistic concurrency
   with the CRDT doing the actual conflict-free merge.
+- **Sync bookkeeping — `sync_items` and `rev`.** What this device knows of the
+  server's items is one `sync_items` row per item of a space: `live` for the
+  local row it is, `retiring` for a delete still to send. A row needs pushing
+  while `rev > pushed_rev`. Triggers move `rev` on every change to what an item
+  carries, and a push sets `pushed_rev` to the `rev` it read, so an edit made
+  during a push stays ahead of it. The trap: a write that records sync
+  (applying a pulled item, acknowledging a push, a repair other devices make
+  too) sets `rev` or `pushed_rev` itself (`sync_items::SYNCED`, `UNCHANGED`),
+  or the trigger counts it as an edit and the pull is pushed back. A sign-out
+  keeps `sync_items`, and another account signing in drops it
+  (`sync::changes::sign_in`). `moves_seen` stays apart: it holds deletes other
+  devices made, not items this device has.
 - **Live collaboration.** The collab providers exchange encrypted Yjs updates
   through the note's room on the server (above), separate from at-rest sync.
 

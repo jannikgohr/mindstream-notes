@@ -257,11 +257,11 @@ fn save_with_tags_persists_them() {
 
 fn dirty_flag(db: &Db, id: &str) -> i64 {
     db.with_conn(|c| {
-        Ok(
-            c.query_row("SELECT dirty FROM notes WHERE id = ?1", params![id], |r| {
-                r.get::<_, i64>(0)
-            })?,
-        )
+        Ok(c.query_row(
+            "SELECT (rev > pushed_rev) FROM notes WHERE id = ?1",
+            params![id],
+            |r| r.get::<_, i64>(0),
+        )?)
     })
     .unwrap()
 }
@@ -343,7 +343,7 @@ fn ink_save_path_merges_yrs_state_and_marks_dirty() {
 
     db.with_conn(|c| {
         Ok(c.execute(
-            "UPDATE notes SET dirty = 0 WHERE id = ?1",
+            "UPDATE notes SET pushed_rev = rev WHERE id = ?1",
             params![n.summary.id],
         )?)
     })
@@ -444,7 +444,7 @@ fn body_edit_re_marks_dirty_and_updates_yrs_state() {
     // Pretend we just synced this row: clear dirty + capture state.
     db.with_conn(|c| {
         Ok(c.execute(
-            "UPDATE notes SET dirty = 0 WHERE id = ?1",
+            "UPDATE notes SET pushed_rev = rev WHERE id = ?1",
             params![n.summary.id],
         )?)
     })
@@ -581,19 +581,16 @@ fn purging_note_with_synced_assets_queues_asset_tombstones() {
     // only. Only the pushed one should produce a tombstone.
     db.with_conn(|c| {
         c.execute(
-            "INSERT INTO assets(id, owning_note_id, mime_type, bytes,
-                                size, created, modified, etebase_uid, content_hash)
-             VALUES (?1, ?2, 'image/png', X'89504E47', 4,
-                     1704067200000, 1704067200000,
-                     'eb-uid-synced', 'hash_' || ?1)",
+            "INSERT INTO assets (id, owning_note_id, mime_type, bytes, size, created, modified,
+                 content_hash)
+             VALUES (?1, ?2, 'image/png', X'89504E47', 4, 1704067200000, 1704067200000, 'hash_' || ?1)",
             params!["asset_synced", note.summary.id],
         )?;
+        mindstream_storage_core::sync_items::live_for_tests(c, "assets", "asset_synced", "eb-uid-synced", "etag");
         c.execute(
-            "INSERT INTO assets(id, owning_note_id, mime_type, bytes,
-                                size, created, modified, etebase_uid, content_hash)
-             VALUES (?1, ?2, 'image/png', X'89504E47', 4,
-                     1704067200000, 1704067200000,
-                     NULL, 'hash_' || ?1)",
+            "INSERT INTO assets (id, owning_note_id, mime_type, bytes, size, created, modified,
+                 content_hash)
+             VALUES (?1, ?2, 'image/png', X'89504E47', 4, 1704067200000, 1704067200000, 'hash_' || ?1)",
             params!["asset_local_only", note.summary.id],
         )?;
         Ok(())
@@ -605,7 +602,7 @@ fn purging_note_with_synced_assets_queues_asset_tombstones() {
     let tombstones: Vec<String> = db
         .with_conn(|c| {
             let mut stmt = c.prepare(
-                "SELECT etebase_uid FROM tombstones WHERE kind = 'asset' ORDER BY etebase_uid",
+                "SELECT uid FROM sync_items WHERE state = 'retiring' AND kind = 'asset' ORDER BY uid",
             )?;
             let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -724,15 +721,30 @@ fn moving_a_note_out_of_a_share_rehomes_note_and_assets_and_tombstones() {
     // Simulate a note + asset that were already pushed into the scope
     // collection, so leaving the scope must tombstone them there.
     db.with_conn(|c| {
+        mindstream_storage_core::sync_items::live_for_tests(
+            c,
+            "notes",
+            &note.summary.id,
+            "scope_note",
+            "etag",
+        );
         c.execute(
-            "UPDATE notes SET etebase_uid = 'scope_note', space_id = 'scope_1' WHERE id = ?1",
+            "UPDATE notes SET space_id = 'scope_1' WHERE id = ?1",
             params![note.summary.id],
         )?;
         c.execute(
-            "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified, etebase_uid, space_id, dirty, content_hash)
-             VALUES ('a1', ?1, 'image/png', x'00', 1, 1, 1, 'scope_asset', 'scope_1', 0, 'hash_' || 'a1')",
+            "INSERT INTO assets (id, owning_note_id, mime_type, bytes, size, created, modified,
+                 space_id, pushed_rev, content_hash)
+             VALUES ('a1', ?1, 'image/png', x'00', 1, 1, 1, 'scope_1', 1, 'hash_' || 'a1')",
             params![note.summary.id],
         )?;
+        mindstream_storage_core::sync_items::live_for_tests(
+            c,
+            "assets",
+            "a1",
+            "scope_asset",
+            "etag",
+        );
         Ok::<(), AppError>(())
     })
     .unwrap();
@@ -744,7 +756,7 @@ fn moving_a_note_out_of_a_share_rehomes_note_and_assets_and_tombstones() {
     let (asset_scope, asset_uid): (Option<String>, Option<String>) = db
         .with_conn(|c| {
             Ok(c.query_row(
-                "SELECT NULLIF(space_id, 'vault'), etebase_uid FROM assets WHERE id = 'a1'",
+                "SELECT NULLIF(space_id, 'vault'), (SELECT uid FROM sync_items WHERE kind = 'asset' AND row_id = assets.id AND state = 'live') FROM assets WHERE id = 'a1'",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )?)
@@ -756,9 +768,8 @@ fn moving_a_note_out_of_a_share_rehomes_note_and_assets_and_tombstones() {
     // Deletes for the old scope copies are queued against scope_1.
     let tombstones: Vec<(String, Option<String>)> = db
         .with_conn(|c| {
-            let mut stmt = c.prepare(
-                "SELECT etebase_uid, NULLIF(space_id, 'vault') FROM tombstones ORDER BY etebase_uid",
-            )?;
+            let mut stmt =
+                c.prepare("SELECT uid, NULLIF(space_id, 'vault') FROM sync_items ORDER BY uid")?;
             let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
         })
@@ -778,11 +789,11 @@ fn purge_failure_rolls_back_note_and_asset_tombstones() {
     let db = open_memory_for_tests();
     let id = empty_note(&db, None).summary.id;
     db.with_conn(|c| {
-        c.execute("UPDATE notes SET etebase_uid = 'remote-note' WHERE id = ?1", params![id])?;
+        mindstream_storage_core::sync_items::live_for_tests(c, "notes", &id, "remote-note", "etag");
         c.execute_batch("CREATE TRIGGER refuse_delete BEFORE DELETE ON notes BEGIN SELECT RAISE(ABORT, 'simulated disk failure'); END;")?;
         assert!(purge(c, &id).is_err());
         assert!(load(c, &id).is_ok());
-        assert_eq!(c.query_row("SELECT count(*) FROM tombstones", [], |r| r.get::<_, i64>(0))?, 0);
+        assert_eq!(c.query_row("SELECT count(*) FROM sync_items WHERE state = 'retiring'", [], |r| r.get::<_, i64>(0))?, 0);
         Ok(())
     }).unwrap();
 }

@@ -38,7 +38,7 @@ pub(super) struct SpacePull<'a> {
     pub(super) scope: Option<&'a str>,
     /// False for a share this account can only read. Its local rows give way
     /// to the remote ones, whatever state they are in.
-    pub(super) preserve_dirty_local_edits: bool,
+    pub(super) preserve_local_edits: bool,
 }
 
 /// What an item is, read from the type in its metadata.
@@ -74,8 +74,8 @@ impl ItemKind {
         Self::from_item_type(item_type(item).as_deref())
     }
 
-    /// The name the rest of the sync knows this kind by: in tombstones, and
-    /// when a local row is looked up by its remote uid.
+    /// The name the rest of the sync knows this kind by when a local row is
+    /// looked up by its remote uid.
     pub(super) fn kind(self) -> &'static str {
         match self {
             ItemKind::Folder => KIND_FOLDERS,
@@ -115,7 +115,7 @@ pub(super) fn by_kind<T>(items: impl IntoIterator<Item = (Option<ItemKind>, T)>)
 /// until [`settle_held`] has dealt with them.
 pub(super) struct Held {
     scope: Option<String>,
-    preserve_dirty_local_edits: bool,
+    preserve_local_edits: bool,
     /// The cursor the pull reached.
     stoken: Option<String>,
     items: Vec<(ItemKind, Item)>,
@@ -169,7 +169,7 @@ pub(super) fn settle_held(db: &Db, held: Vec<Held>, delta: &mut SyncDelta) -> Ap
     for space in held {
         let pull = SpacePull {
             scope: space.scope.as_deref(),
-            preserve_dirty_local_edits: space.preserve_dirty_local_edits,
+            preserve_local_edits: space.preserve_local_edits,
         };
         let mut applier = Applier {
             db,
@@ -286,7 +286,7 @@ fn pull_space_once(
     if !refused.is_empty() {
         return Ok(Some(Held {
             scope: space.scope.map(str::to_string),
-            preserve_dirty_local_edits: space.preserve_dirty_local_edits,
+            preserve_local_edits: space.preserve_local_edits,
             stoken: new_stoken,
             items: refused,
         }));
@@ -490,7 +490,7 @@ impl Applier<'_> {
 
     fn apply(&mut self, kind: ItemKind, item: &Item) -> AppResult<()> {
         let scope = self.space.scope;
-        let preserve = self.space.preserve_dirty_local_edits;
+        let preserve = self.space.preserve_local_edits;
         let report = &mut self.delta.report;
         // An attachment of a note that waits has to wait with it. Passed
         // over now, nothing would bring it again once the note is applied.
@@ -562,9 +562,9 @@ impl Applier<'_> {
     fn note_corrupt(&self, kind: ItemKind, item: &Item, err: &AppError) -> AppResult<()> {
         let name = kind.kind();
         if self.space.scope.is_none() {
-            if mark_local_by_remote_uid_dirty(self.db, name, item.uid())? {
+            if mark_local_by_remote_uid_unsent(self.db, name, item.uid())? {
                 log::warn!(
-                    "[sync] marked local {name} item {} dirty for remote repair",
+                    "[sync] marked local {name} item {} for a push to repair the server's",
                     item.uid()
                 );
             } else {

@@ -171,8 +171,8 @@ pub fn carried(conn: &Connection, root: &str, leave_trashed: bool) -> AppResult<
                  UPDATE {table}
                     SET carry_gen = CASE
                             WHEN carry_gen > 0 AND EXISTS(
-                                SELECT 1 FROM tombstones t WHERE t.row_id = {table}.id
-                                   AND t.kind IN ('note', 'folder'))
+                                SELECT 1 FROM sync_items t WHERE t.row_id = {table}.id
+                                   AND t.kind IN ('note', 'folder') AND t.state = 'retiring')
                             THEN carry_gen ELSE carry_gen + 1 END,
                         carry_depth = (SELECT depth FROM carried WHERE carried.id = {table}.id),
                         carried_at = MAX(?2, carried_at + 1)
@@ -191,8 +191,8 @@ pub fn carried_row(conn: &Connection, table: &str, id: &str, depth: i64) -> AppR
             "UPDATE {table}
                 SET carry_gen = CASE
                         WHEN carry_gen > 0 AND EXISTS(
-                            SELECT 1 FROM tombstones t WHERE t.row_id = {table}.id
-                               AND t.kind IN ('note', 'folder'))
+                            SELECT 1 FROM sync_items t WHERE t.row_id = {table}.id
+                               AND t.kind IN ('note', 'folder') AND t.state = 'retiring')
                         THEN carry_gen ELSE carry_gen + 1 END,
                     carry_depth = ?2, carried_at = MAX(?3, carried_at + 1)
               WHERE id = ?1"
@@ -208,23 +208,13 @@ pub fn carried_row(conn: &Connection, table: &str, id: &str, depth: i64) -> AppR
 /// A row that never had an item has nothing to queue: no other device has
 /// it.
 pub fn deleted(conn: &Connection, table: &str, id: &str) -> AppResult<()> {
-    let row: Option<(Option<String>, MoveKey)> = conn
-        .query_row(
-            &format!("SELECT etebase_uid, {KEY_COLUMNS} FROM {table} WHERE id = ?1"),
-            params![id],
-            |r| Ok((r.get(0)?, read_key(r, 1)?)),
-        )
-        .optional()?;
-    let Some((uid, key)) = row else {
+    let Some(key) = key_of(conn, table, id)? else {
         return Ok(());
     };
-    if let Some(uid) = uid {
-        let kind = if table == "notes" { "note" } else { "folder" };
-        crate::tombstones::queue_tombstone(conn, kind, &uid)?;
-    }
+    crate::sync_items::retire(conn, crate::sync_items::kind_of(table), id)?;
     conn.execute(
-        "UPDATE tombstones SET deleted_at = ?2
-          WHERE row_id = ?1 AND kind IN ('note', 'folder')",
+        "UPDATE sync_items SET deleted_at = ?2
+          WHERE row_id = ?1 AND kind IN ('note', 'folder') AND state = 'retiring'",
         params![id, key.deleted().moved_at],
     )?;
     Ok(())

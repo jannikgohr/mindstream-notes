@@ -10,8 +10,8 @@
 //!   * `pdf_note_needs_text`    — cheap per-note check for the on-open path.
 //!
 //! `pdf_text` is deliberately NOT synced (it's reproducible from the PDF bytes
-//! every device already has), so writing it must never dirty the note — none of
-//! these touch `modified` / `dirty`.
+//! every device already has), so writing it must never make the note need a
+//! push. None of these touch `modified` or `rev`.
 //! Ink page-list changes invalidate the note cache. A matching background
 //! signature guards asynchronous writes; pdf_page_text caches source pages.
 
@@ -22,7 +22,7 @@ use crate::error::AppResult;
 /// Persist the extracted text for a PDF note. No-ops unless the note is a PDF
 /// note that is still un-indexed (`pdf_text IS NULL`) — the guard makes repeat
 /// calls (import + on-open + sweep racing) harmless and keeps the first writer's
-/// result stable. Pointedly leaves `modified`/`dirty` untouched: this is derived
+/// result stable. Pointedly leaves `modified`/`rev` untouched: this is derived
 /// local data and must not trigger a sync push.
 pub fn store_text(conn: &Connection, note_id: &str, text: &str) -> AppResult<()> {
     conn.execute(

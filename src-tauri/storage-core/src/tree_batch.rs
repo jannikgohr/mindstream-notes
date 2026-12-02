@@ -101,7 +101,7 @@ pub fn trash_many_items(conn: &mut Connection, items: Vec<TreeItemRef>) -> AppRe
 pub fn trash_row(conn: &Connection, table: &str, id: &str, now: i64) -> AppResult<()> {
     let changed = conn.execute(
         &format!(
-            "UPDATE {table} SET trashed_at = COALESCE(trashed_at, ?1), modified = ?1, dirty = 1
+            "UPDATE {table} SET trashed_at = COALESCE(trashed_at, ?1), modified = ?1, rev = rev + 1
               WHERE id = ?2"
         ),
         params![now, id],
@@ -218,7 +218,7 @@ pub fn restore_row(conn: &Connection, table: &str, id: &str, now: i64) -> AppRes
     conn.execute(
         &format!(
             "UPDATE {table} SET trashed_at = NULL, parent_collection_id = ?1, modified = ?2,
-                    dirty = 1
+                    rev = rev + 1
               WHERE id = ?3"
         ),
         params![target, now, id],
@@ -330,7 +330,7 @@ pub fn move_note(
     let was_in = crate::moves::folder_of(conn, "notes", id)?;
     let changed = conn.execute(
         "UPDATE notes
-         SET parent_collection_id = ?1, modified = ?2, dirty = 1
+         SET parent_collection_id = ?1, modified = ?2, rev = rev + 1
          WHERE id = ?3",
         params![target_collection_id, now, id],
     )?;
@@ -371,7 +371,7 @@ pub fn move_folder(
     let was_in = crate::moves::folder_of(conn, "collections", id)?;
     let changed = conn.execute(
         "UPDATE collections
-         SET parent_collection_id = ?1, modified = ?2, dirty = 1
+         SET parent_collection_id = ?1, modified = ?2, rev = rev + 1
          WHERE id = ?3",
         params![target_collection_id, now, id],
     )?;

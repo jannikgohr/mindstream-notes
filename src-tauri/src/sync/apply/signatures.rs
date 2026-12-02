@@ -11,10 +11,9 @@ use super::*;
 pub(in crate::sync) fn apply_signature(db: &Db, item: &Item) -> AppResult<bool> {
     if item.is_deleted() {
         db.with_conn(|c| {
-            c.execute(
-                "DELETE FROM signatures WHERE etebase_uid = ?1",
-                params![item.uid()],
-            )?;
+            if let Some(id) = sync_items::row_of(c, "signature", spaces::VAULT, item.uid())? {
+                c.execute("DELETE FROM signatures WHERE id = ?1", params![id])?;
+            }
             Ok(())
         })?;
         return Ok(false);
@@ -46,20 +45,17 @@ pub(in crate::sync) fn apply_signature(db: &Db, item: &Item) -> AppResult<bool> 
         if exists {
             // Geometry blob, not a CRDT — last-write-wins on the remote copy.
             tx.execute(
-                "UPDATE signatures
-                 SET data = ?1, modified = ?2, etebase_uid = ?3,
-                     etebase_etag = ?4, dirty = 0
-                 WHERE id = ?5",
-                params![payload.data, modified, uid, etag, payload.id],
+                &format!("UPDATE signatures SET data = ?1, modified = ?2, {SYNCED} WHERE id = ?3"),
+                params![payload.data, modified, payload.id],
             )?;
         } else {
             tx.execute(
-                "INSERT INTO signatures(id, data, created, modified,
-                                        etebase_uid, etebase_etag, dirty)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0)",
-                params![payload.id, payload.data, created, modified, uid, etag,],
+                "INSERT INTO signatures(id, data, created, modified, rev, pushed_rev)
+                 VALUES (?1, ?2, ?3, ?4, 1, 1)",
+                params![payload.id, payload.data, created, modified],
             )?;
         }
+        sync_items::set_live(&tx, "signature", &payload.id, spaces::VAULT, &uid, &etag)?;
         tx.commit()?;
         Ok(true)
     })

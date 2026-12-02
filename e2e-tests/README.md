@@ -103,7 +103,7 @@ Starts real app instances as devices of one or two accounts against the
 backend stack, cuts their connections, restarts them and signs them out and
 in. Each scenario then reads every device's database and checks that each
 note is there once, in the right place, with every device's edits, that its
-images decode, and that nothing is left dirty, queued or held. The scenarios
+images decode, and that nothing is left unsent, queued or held. The scenarios
 cover moves between spaces made offline on several devices, member edits to
 notes the owner moved or deleted, delete and recovery, a delete against a
 folder move, sign-out, sharing during a sync and every note kind. Expected results follow

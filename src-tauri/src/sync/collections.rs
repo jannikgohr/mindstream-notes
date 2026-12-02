@@ -109,7 +109,7 @@ pub(super) fn ensure_vault<S: VaultServer>(
 
 /// Move this device onto the vault collection `uid`. Clears the pull
 /// cursor, and routes every vault row back through push's create path by
-/// clearing its item uid and etag and marking it dirty. The collection
+/// forgetting its item and marking it for a push. The collection
 /// holds the copies other devices made; rows meet them by id on the next
 /// pull, and rows only this device had are created there. Shared folders'
 /// rows keep their own routing.
@@ -121,20 +121,17 @@ pub(super) fn switch_to_collection(db: &Db, uid: &str) -> AppResult<()> {
             params![uid],
         )?;
         c.execute_batch(
-            "UPDATE notes SET dirty = 1, etebase_uid = NULL, etebase_etag = NULL
-              WHERE space_id = 'vault';
-             UPDATE collections SET dirty = 1, etebase_uid = NULL, etebase_etag = NULL
-              WHERE space_id = 'vault';
-             UPDATE assets SET dirty = 1, etebase_uid = NULL, etebase_etag = NULL
-              WHERE space_id = 'vault';
-             UPDATE signatures SET dirty = 1, etebase_uid = NULL, etebase_etag = NULL;",
+            "UPDATE notes SET pushed_rev = 0 WHERE space_id = 'vault';
+             UPDATE collections SET pushed_rev = 0 WHERE space_id = 'vault';
+             UPDATE assets SET pushed_rev = 0 WHERE space_id = 'vault';
+             UPDATE signatures SET pushed_rev = 0;",
         )?;
         // Deletions queued against the collection this device is leaving
-        // name items the new one never had. Signed in again, it leaves none:
-        // a move it has not sent still starts from an item of the vault.
-        if leaving {
-            c.execute("DELETE FROM tombstones WHERE space_id = 'vault'", [])?;
-        }
+        // name items the new one never had.
+        c.execute(
+            "DELETE FROM sync_items WHERE space_id = 'vault' AND (?1 OR state = 'live')",
+            params![leaving],
+        )?;
         Ok(())
     })?;
     log::info!("[sync] the vault is collection {uid}");

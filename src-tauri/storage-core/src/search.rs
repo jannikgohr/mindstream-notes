@@ -190,7 +190,10 @@ const NOTE_TEXT: &str = "SELECT title,
 
 /// Nothing for a note in the trash or in a trashed folder.
 const LOAD_NOTE: &str = "SELECT id, parent_collection_id, title, position, created, modified,
-        trashed_at, favourite, etebase_uid, note_kind
+        trashed_at, favourite, note_kind,
+        EXISTS(SELECT 1 FROM sync_items s
+                WHERE s.kind = 'note' AND s.row_id = active_notes.id AND s.state = 'live')
+            AS pushed
      FROM active_notes WHERE id = (SELECT id FROM notes WHERE rowid = ?1)";
 
 /// Whether every term is in one of `fields`.

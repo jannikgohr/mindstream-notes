@@ -271,20 +271,18 @@ fn rehome_detaches_then_scope_pull_reclaims_with_local_edits() {
     .unwrap();
     db.with_conn(|c| {
         c.execute(
-            "INSERT INTO collections(id, parent_collection_id, name, position,
-                                     created, modified, dirty)
-             VALUES ('folder_f', NULL, 'F', 0, 1, 1, 0)",
+            "INSERT INTO collections (id, parent_collection_id, name, position, created, modified,
+                 pushed_rev)
+             VALUES ('folder_f', NULL, 'F', 0, 1, 1, 1)",
             [],
         )?;
         c.execute(
-            "INSERT INTO notes(id, parent_collection_id, title, body, position,
-                               created, modified, trashed_at, yrs_state,
-                               etebase_uid, etebase_etag, dirty,
-                               favourite, note_kind)
-             VALUES ('note_n', 'folder_f', 'A offline title', '', 0, 1, 1, NULL,
-                     NULL, 'uid_vault', 'etag_old', 1, 0, 'markdown')",
+            "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified,
+                 trashed_at, yrs_state, pushed_rev, favourite, note_kind)
+             VALUES ('note_n', 'folder_f', 'A offline title', '', 0, 1, 1, NULL, NULL, 0, 0, 'markdown')",
             [],
         )?;
+        mindstream_storage_core::sync_items::live_for_tests(c, "notes", "note_n", "uid_vault", "etag_old");
         Ok(())
     })
     .unwrap();
@@ -318,7 +316,7 @@ fn rehome_detaches_then_scope_pull_reclaims_with_local_edits() {
     let (scope, uid, dirty, title): (Option<String>, Option<String>, i64, String) = db
         .with_conn(|c| {
             Ok(c.query_row(
-                "SELECT space_id, etebase_uid, dirty, title
+                "SELECT space_id, (SELECT uid FROM sync_items WHERE kind = 'note' AND row_id = notes.id AND state = 'live'), (rev > pushed_rev), title
                  FROM notes WHERE id = 'note_n'",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
@@ -361,22 +359,36 @@ fn switch_to_collection_rehomes_vault_rows_only() {
         spaces::add_shared(c, "scope_1")?;
         // A deletion queued against the old collection, and one against a share.
         c.execute(
-            "INSERT INTO tombstones (kind, etebase_uid, queued_at, space_id)
-             VALUES ('note', 'gone_v', 1, 'vault'), ('note', 'gone_s', 1, 'scope_1')",
+            "INSERT INTO sync_items (kind, uid, space_id, state)
+             VALUES ('note', 'gone_v', 'vault', 'retiring'),
+                    ('note', 'gone_s', 'scope_1', 'retiring')",
             [],
         )?;
         c.execute(
-            "INSERT INTO notes(id, title, body, position, created, modified,
-                               etebase_uid, etebase_etag, dirty, note_kind)
-             VALUES ('note_vault', 'V', '', 0, 1, 1, 'item_v', 'etag_v', 0, 'markdown')",
+            "INSERT INTO notes (id, title, body, position, created, modified, pushed_rev, note_kind)
+             VALUES ('note_vault', 'V', '', 0, 1, 1, 1, 'markdown')",
             [],
         )?;
+        mindstream_storage_core::sync_items::live_for_tests(
+            c,
+            "notes",
+            "note_vault",
+            "item_v",
+            "etag_v",
+        );
         c.execute(
-            "INSERT INTO notes(id, title, body, position, created, modified,
-                               etebase_uid, etebase_etag, dirty, note_kind, space_id)
-             VALUES ('note_scoped', 'S', '', 0, 1, 1, 'item_s', 'etag_s', 0, 'markdown', 'scope_1')",
+            "INSERT INTO notes (id, title, body, position, created, modified, pushed_rev, note_kind,
+                 space_id)
+             VALUES ('note_scoped', 'S', '', 0, 1, 1, 1, 'markdown', 'scope_1')",
             [],
         )?;
+        mindstream_storage_core::sync_items::live_for_tests(
+            c,
+            "notes",
+            "note_scoped",
+            "item_s",
+            "etag_s",
+        );
         Ok(())
     })
     .unwrap();
@@ -385,7 +397,7 @@ fn switch_to_collection_rehomes_vault_rows_only() {
 
     let waiting: Vec<String> = db
         .with_conn(|c| {
-            let mut stmt = c.prepare("SELECT etebase_uid FROM tombstones")?;
+            let mut stmt = c.prepare("SELECT uid FROM sync_items WHERE state = 'retiring'")?;
             let rows = stmt.query_map([], |r| r.get(0))?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
         })
@@ -403,7 +415,7 @@ fn switch_to_collection_rehomes_vault_rows_only() {
     let (v_uid, v_etag, v_dirty): (Option<String>, Option<String>, i64) = db
         .with_conn(|c| {
             Ok(c.query_row(
-                "SELECT etebase_uid, etebase_etag, dirty FROM notes WHERE id = 'note_vault'",
+                "SELECT (SELECT uid FROM sync_items WHERE kind = 'note' AND row_id = notes.id AND state = 'live'), (SELECT etag FROM sync_items WHERE kind = 'note' AND row_id = notes.id AND state = 'live'), (rev > pushed_rev) FROM notes WHERE id = 'note_vault'",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )?)
@@ -416,7 +428,7 @@ fn switch_to_collection_rehomes_vault_rows_only() {
     let (s_uid, s_dirty): (Option<String>, i64) = db
         .with_conn(|c| {
             Ok(c.query_row(
-                "SELECT etebase_uid, dirty FROM notes WHERE id = 'note_scoped'",
+                "SELECT (SELECT uid FROM sync_items WHERE kind = 'note' AND row_id = notes.id AND state = 'live'), (rev > pushed_rev) FROM notes WHERE id = 'note_scoped'",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )?)
@@ -493,8 +505,8 @@ impl VaultServer for Server {
 fn dirty_vault_note(db: &Db) {
     db.with_conn(|c| {
         c.execute(
-            "INSERT INTO notes(id, title, body, position, created, modified, dirty, note_kind)
-             VALUES ('n', 'N', '', 0, 1, 1, 1, 'markdown')",
+            "INSERT INTO notes (id, title, body, position, created, modified, pushed_rev, note_kind)
+             VALUES ('n', 'N', '', 0, 1, 1, 0, 'markdown')",
             [],
         )?;
         Ok(())
@@ -517,7 +529,13 @@ fn a_device_that_loses_the_vault_race_uses_the_vault_that_won() {
     assert_eq!(server.created.get(), 0);
     assert_eq!(vault_space(&db).0.as_deref(), Some("theirs"));
     let dirty: i64 = db
-        .with_conn(|c| Ok(c.query_row("SELECT dirty FROM notes WHERE id = 'n'", [], |r| r.get(0))?))
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT (rev > pushed_rev) FROM notes WHERE id = 'n'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
         .unwrap();
     assert_eq!(dirty, 1, "the device's notes go up into that vault");
 }

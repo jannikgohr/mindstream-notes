@@ -123,8 +123,8 @@ mod tests {
         add_shared(&conn, "shared").unwrap();
         note(&conn, "n", Some("shared")).unwrap();
         conn.execute(
-            "INSERT INTO tombstones (kind, etebase_uid, queued_at, space_id)
-             VALUES ('note', 'gone', 1, 'shared')",
+            "INSERT INTO sync_items (space_id, uid, kind, state)
+             VALUES ('shared', 'gone', 'note', 'retiring')",
             [],
         )
         .unwrap();
@@ -132,7 +132,7 @@ mod tests {
         assert!(remove_shared(&conn, "shared").is_err());
         conn.execute("DELETE FROM notes", []).unwrap();
         assert!(remove_shared(&conn, "shared").is_err(), "a queued delete");
-        conn.execute("DELETE FROM tombstones", []).unwrap();
+        conn.execute("DELETE FROM sync_items", []).unwrap();
         remove_shared(&conn, "shared").unwrap();
 
         remove_shared(&conn, VAULT).unwrap();

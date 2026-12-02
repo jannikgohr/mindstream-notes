@@ -112,10 +112,9 @@ mod tests {
         assert_eq!(fingerprint(&db), before);
 
         db.with_conn(|conn| {
-            conn.execute(
-                "UPDATE notes SET dirty = 0, etebase_uid = 'uid' WHERE id = 'note'",
-                [],
-            )?;
+            mindstream_storage_core::sync_items::live_for_tests(
+                conn, "notes", "note", "uid", "etag",
+            );
             Ok(())
         })
         .unwrap();

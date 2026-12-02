@@ -158,17 +158,29 @@ fn delete_cascades_to_child_collections() {
         .unwrap();
     // Everything in it has an item of its own on the server.
     db.with_conn(|c| {
-        c.execute(
-            "UPDATE collections SET etebase_uid = 'uid_' || name WHERE id IN (?1, ?2)",
-            rusqlite::params![parent.id, child.id],
-        )?;
+        for folder in [&parent, &child] {
+            mindstream_storage_core::sync_items::live_for_tests(
+                c,
+                "collections",
+                &folder.id,
+                &format!("uid_{}", folder.name),
+                "etag",
+            );
+        }
         for (id, folder) in [("n_top", &parent.id), ("n_deep", &child.id)] {
             c.execute(
-                "INSERT INTO notes(id, parent_collection_id, title, body, position, created,
-                                   modified, etebase_uid, dirty)
-                 VALUES (?1, ?2, ?1, '', 0, 1, 1, 'uid_' || ?1, 0)",
+                "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified,
+                 pushed_rev)
+             VALUES (?1, ?2, ?1, '', 0, 1, 1, 1)",
                 rusqlite::params![id, folder],
             )?;
+            mindstream_storage_core::sync_items::live_for_tests(
+                c,
+                "notes",
+                id,
+                &format!("uid_{id}"),
+                "etag",
+            );
         }
         Ok(())
     })
@@ -179,7 +191,8 @@ fn delete_cascades_to_child_collections() {
     assert!(res.is_err(), "child should have been cascaded");
     let queued: Vec<String> = db
         .with_conn(|c| {
-            let mut stmt = c.prepare("SELECT etebase_uid FROM tombstones ORDER BY 1")?;
+            let mut stmt =
+                c.prepare("SELECT uid FROM sync_items WHERE state = 'retiring' ORDER BY 1")?;
             let rows = stmt.query_map([], |r| r.get(0))?;
             Ok(rows.collect::<rusqlite::Result<_>>()?)
         })
