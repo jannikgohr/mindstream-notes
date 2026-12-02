@@ -36,8 +36,8 @@ use crate::sharing::{
 use super::format::{self, FormatHold, Standing};
 use super::{
     drain_tombstones_absorbing, pull_space, push_assets, push_folders, push_notes, room_keys,
-    save_stoken, scopes_to_fetch, scopes_with_local_work, Changes, Held, LimitReached, SpacePull,
-    SyncDelta,
+    save_stoken, scopes_to_fetch, scopes_with_local_work, Changes, Held, LimitReached, Sources,
+    SpacePull, SyncDelta,
 };
 
 /// A shared folder this sync has pulled, and may have to push to.
@@ -339,6 +339,14 @@ pub(super) fn drain_scope_tombstones(db: &Db, scopes: &[OpenScope], absorbed: &m
     }
 }
 
+/// The shared folders this sync may write to, for the moves that start in
+/// them.
+pub(super) fn add_sources<'a>(scopes: &'a [OpenScope], sources: &mut Sources<'a>) {
+    for open in scopes.iter().filter(|open| open.pushes()) {
+        sources.add(Some(open.scope()), &open.im);
+    }
+}
+
 /// Push what changed locally in each shared folder this device may write
 /// to. A folder that fails is logged and the others go on.
 pub(super) fn push_scopes(
@@ -347,9 +355,10 @@ pub(super) fn push_scopes(
     scopes: &[OpenScope],
     delta: &mut SyncDelta,
     seal: Option<&room_keys::Seal>,
+    sources: &Sources,
 ) {
     for open in scopes {
-        if let Err(e) = push_one_scope(db, cm, open, delta, seal) {
+        if let Err(e) = push_one_scope(db, cm, open, delta, seal, sources) {
             log::warn!("[sync] shared folder {} push failed: {e}", open.scope());
             // The one failure the user can do something about, or ask the
             // folder's owner to.
@@ -368,6 +377,7 @@ fn push_one_scope(
     open: &OpenScope,
     delta: &mut SyncDelta,
     seal: Option<&room_keys::Seal>,
+    sources: &Sources,
 ) -> AppResult<()> {
     if !open.pushes() {
         return Ok(());
@@ -375,12 +385,13 @@ fn push_one_scope(
     let scope = open.scope();
     // Folders first, so nobody pulls a note whose folder the server has not
     // been told about.
-    push_folders(db, &open.im, &mut delta.report, Some(scope))?;
+    push_folders(db, &open.im, &mut delta.report, Some(scope), sources)?;
     push_notes(
         db,
         &open.im,
         &mut delta.report,
         Some(scope),
+        sources,
         &mut delta.room_keys,
         seal,
     )?;
@@ -443,42 +454,42 @@ fn discard_read_only_scope_edits(db: &Db, scope: &str) -> AppResult<ReadOnlyScop
             // An image added to a note that waits to leave waits with it.
             "DELETE FROM assets
              WHERE share_scope_id = ?1 AND dirty = 1 AND etebase_uid IS NULL
-               AND released < 3
+               AND claim = 'home'
                AND NOT EXISTS(SELECT 1 FROM notes n
-                               WHERE n.id = assets.owning_note_id AND n.released >= 3)",
+                               WHERE n.id = assets.owning_note_id AND n.claim != 'home')",
             params![scope],
         )?;
         let notes_discarded = tx.execute(
             "DELETE FROM notes
              WHERE share_scope_id = ?1 AND dirty = 1 AND etebase_uid IS NULL
-               AND released < 3",
+               AND claim = 'home'",
             params![scope],
         )?;
         let folders_discarded = tx.execute(
             "DELETE FROM collections
              WHERE share_scope_id = ?1 AND dirty = 1 AND etebase_uid IS NULL
-               AND released < 3",
+               AND claim = 'home'",
             params![scope],
         )?;
 
         let notes_reset = tx.execute(
             "UPDATE notes
                 SET dirty = 0, yrs_state = NULL, tags_state = NULL
-              WHERE share_scope_id = ?1 AND dirty = 1 AND released < 3",
+              WHERE share_scope_id = ?1 AND dirty = 1 AND claim = 'home'",
             params![scope],
         )?;
         let folders_reset = tx.execute(
             "UPDATE collections
                 SET dirty = 0
-              WHERE share_scope_id = ?1 AND dirty = 1 AND released < 3",
+              WHERE share_scope_id = ?1 AND dirty = 1 AND claim = 'home'",
             params![scope],
         )?;
         let assets_reset = tx.execute(
             "UPDATE assets
                 SET dirty = 0
-              WHERE share_scope_id = ?1 AND dirty = 1 AND released < 3
+              WHERE share_scope_id = ?1 AND dirty = 1 AND claim = 'home'
                 AND NOT EXISTS(SELECT 1 FROM notes n
-                                WHERE n.id = assets.owning_note_id AND n.released >= 3)",
+                                WHERE n.id = assets.owning_note_id AND n.claim != 'home')",
             params![scope],
         )?;
 

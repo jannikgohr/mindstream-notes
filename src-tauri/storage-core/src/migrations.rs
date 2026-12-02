@@ -30,9 +30,16 @@ const MIGRATIONS: &[Migration] = &[Migration {
     // (NULL until the first push), `etebase_etag` the revision last merged,
     // `dirty` says the row has changes to push. `share_scope_id` names the
     // shared folder a row belongs to and decides which collection it syncs
-    // with; NULL is the vault. `released` counts up from 0 for a row whose
-    // item the server deleted while this device still held edits, the one
-    // state in which another space may take the row over (`sync::claim`).
+    // with; NULL is the vault.
+    //
+    // A note or folder also carries the order of its moves (`moved_at`,
+    // `carry_gen`, `carry_depth`, `carried_at`, see `moves`) and its `claim`:
+    // `home` in its space, `awaiting` the item another space has for it, or
+    // `grace` while an item of a space this device cannot see may still
+    // continue the move. `from_*` is the item it was let go from and
+    // `awaits_*` the item it waits for, by collection uid; `waited` counts
+    // the syncs it has waited (`sync::claim`). An asset is `home` or
+    // `let_go`, which another space's item for it may take over.
     //
     // `trashed_at` on a note or folder puts it in the trash where it is.
     // What is in a trashed folder is in the trash with it and keeps its own
@@ -49,7 +56,17 @@ const MIGRATIONS: &[Migration] = &[Migration {
             etebase_uid          TEXT,
             etebase_etag         TEXT,
             dirty                INTEGER NOT NULL DEFAULT 1 CHECK (dirty IN (0, 1)),
-            released             INTEGER NOT NULL DEFAULT 0 CHECK (released >= 0),
+            claim                TEXT NOT NULL DEFAULT 'home'
+                                 CHECK (claim IN ('home', 'awaiting', 'grace')),
+            waited               INTEGER NOT NULL DEFAULT 0 CHECK (waited >= 0),
+            from_space           TEXT,
+            from_uid             TEXT,
+            awaits_space         TEXT,
+            awaits_uid           TEXT,
+            moved_at             INTEGER NOT NULL DEFAULT 0 CHECK (moved_at >= 0),
+            carry_gen            INTEGER NOT NULL DEFAULT 0 CHECK (carry_gen >= 0),
+            carry_depth          INTEGER NOT NULL DEFAULT 0 CHECK (carry_depth >= 0),
+            carried_at           INTEGER NOT NULL DEFAULT 0 CHECK (carried_at >= 0),
             share_scope_id       TEXT,
             share_id             TEXT,
             shared_role          TEXT CHECK (shared_role IN ('read_only', 'read_write', 'admin')),
@@ -97,7 +114,17 @@ const MIGRATIONS: &[Migration] = &[Migration {
             etebase_uid          TEXT,
             etebase_etag         TEXT,
             dirty                INTEGER NOT NULL DEFAULT 1 CHECK (dirty IN (0, 1)),
-            released             INTEGER NOT NULL DEFAULT 0 CHECK (released >= 0),
+            claim                TEXT NOT NULL DEFAULT 'home'
+                                 CHECK (claim IN ('home', 'awaiting', 'grace')),
+            waited               INTEGER NOT NULL DEFAULT 0 CHECK (waited >= 0),
+            from_space           TEXT,
+            from_uid             TEXT,
+            awaits_space         TEXT,
+            awaits_uid           TEXT,
+            moved_at             INTEGER NOT NULL DEFAULT 0 CHECK (moved_at >= 0),
+            carry_gen            INTEGER NOT NULL DEFAULT 0 CHECK (carry_gen >= 0),
+            carry_depth          INTEGER NOT NULL DEFAULT 0 CHECK (carry_depth >= 0),
+            carried_at           INTEGER NOT NULL DEFAULT 0 CHECK (carried_at >= 0),
             share_scope_id       TEXT,
             change_seq           INTEGER NOT NULL DEFAULT 0,
             changed_at           INTEGER NOT NULL DEFAULT 0 CHECK (changed_at >= 0)
@@ -230,7 +257,7 @@ const MIGRATIONS: &[Migration] = &[Migration {
             etebase_uid    TEXT,
             etebase_etag   TEXT,
             dirty          INTEGER NOT NULL DEFAULT 1 CHECK (dirty IN (0, 1)),
-            released       INTEGER NOT NULL DEFAULT 0 CHECK (released >= 0),
+            claim          TEXT NOT NULL DEFAULT 'home' CHECK (claim IN ('home', 'let_go')),
             share_scope_id TEXT
         ) STRICT;
         CREATE INDEX idx_assets_owning_note ON assets(owning_note_id);
@@ -337,45 +364,39 @@ const MIGRATIONS: &[Migration] = &[Migration {
         -- Deletes queued for the server. `seen_etag` is the revision this
         -- device had merged when it queued the delete and `row_id` the row
         -- the item belonged to: a delete of any other revision would take
-        -- content with it that this device never saw.
+        -- content with it that this device never saw. While that row is in
+        -- another space and has no item there yet, the delete is the first
+        -- half of a move (`sync::push`). `deleted_at` is set on a delete for
+        -- good: when it was, as a move's `moved_at`.
         CREATE TABLE tombstones (
             kind           TEXT NOT NULL
-                           CHECK (kind IN ('note', 'folder', 'asset', 'signature', 'placement')),
+                           CHECK (kind IN ('note', 'folder', 'asset', 'signature')),
             etebase_uid    TEXT NOT NULL,
             queued_at      INTEGER NOT NULL CHECK (queued_at > 0),
             share_scope_id TEXT,
             seen_etag      TEXT,
             row_id         TEXT,
+            deleted_at     INTEGER CHECK (deleted_at > 0),
             PRIMARY KEY (kind, etebase_uid)
         ) STRICT;
 
-        -- Where this account last put a note or folder that it moved from
-        -- one space to another, see `placements`. `moved_at`, `gen`, `depth`,
-        -- `carried_at` and `nonce` order two records for one row. `deleted`
-        -- says the move was a delete for good. `strays`, `seen_gen`, `lost`
-        -- and `taken_from` are this device's own and do not sync;
-        -- `taken_from` is a JSON list of the spaces (null for the vault)
-        -- that the row may be taken from.
-        CREATE TABLE placements (
-            id             TEXT PRIMARY KEY,
-            share_scope_id TEXT,
-            moved_at       INTEGER NOT NULL CHECK (moved_at >= 0),
-            carried_at     INTEGER NOT NULL DEFAULT 0 CHECK (carried_at >= 0),
-            depth          INTEGER NOT NULL DEFAULT 0,
-            gen            INTEGER NOT NULL DEFAULT 0,
-            seen_gen       INTEGER NOT NULL DEFAULT 0,
-            lost           TEXT NOT NULL DEFAULT '[]',
-            deleted        INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0, 1)),
-            strays         TEXT NOT NULL DEFAULT '[]',
-            nonce          TEXT NOT NULL,
-            taken_from     TEXT NOT NULL DEFAULT '[]',
-            etebase_uid    TEXT,
-            etebase_etag   TEXT,
-            dirty          INTEGER NOT NULL DEFAULT 1 CHECK (dirty IN (0, 1))
-        ) STRICT;
-        CREATE INDEX idx_placements_dirty ON placements(dirty) WHERE dirty = 1;
-        CREATE INDEX idx_placements_etebase_uid ON placements(etebase_uid)
-            WHERE etebase_uid IS NOT NULL;
+        -- Moves this device saw in a pull that nothing here was waiting
+        -- for yet: the item `uid` of the space `space` was deleted, moved to
+        -- `to_uid` of `to_space`, or for good when those are NULL, with the
+        -- order of that move. Spaces are collection uids. A row that later
+        -- learns it was moved to that item goes on from here
+        -- (`sync::claim`). Only kept while a pull still holds items back.
+        CREATE TABLE moves_seen (
+            space       TEXT NOT NULL,
+            uid         TEXT NOT NULL,
+            to_space    TEXT,
+            to_uid      TEXT,
+            moved_at    INTEGER NOT NULL,
+            carry_gen   INTEGER NOT NULL,
+            carry_depth INTEGER NOT NULL,
+            carried_at  INTEGER NOT NULL,
+            PRIMARY KEY (space, uid)
+        ) STRICT, WITHOUT ROWID;
 
         -- The first public key seen for each person this account shares
         -- with, so that a different one later is noticed. A name is one

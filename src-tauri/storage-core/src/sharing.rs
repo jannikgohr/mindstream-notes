@@ -81,21 +81,21 @@ pub fn ensure_subtree_writable(conn: &Connection, id: &str) -> AppResult<()> {
 
 use std::collections::HashSet;
 /// Move the folder `root_folder_id` and what is under it into
-/// `target_scope`, as the user's own move, which is written down for every
-/// row that goes (see [`crate::placements`]).
+/// `target_scope`, as the user's own move of the folder, which carries what
+/// is in it (see [`crate::moves`]).
 pub fn rehome_folder_subtree(
     conn: &Connection,
     root_folder_id: &str,
     target_scope: Option<&str>,
 ) -> AppResult<()> {
+    crate::moves::carried(conn, root_folder_id, false)?;
     carry_folder_subtree(conn, root_folder_id, target_scope, false)?;
-    crate::placements::moved_along(conn, root_folder_id, target_scope, false)?;
-    crate::placements::moved(conn, root_folder_id, target_scope)
+    crate::moves::moved(conn, "collections", root_folder_id)
 }
 
-/// [`rehome_folder_subtree`] with nothing written down, for sync, which
-/// writes its own record of why the folder went. `leave_trashed` leaves
-/// what is in the trash where it is.
+/// [`rehome_folder_subtree`] without the order of the moves, for sync,
+/// which writes its own. `leave_trashed` leaves what is in the trash where
+/// it is.
 pub fn carry_folder_subtree(
     conn: &Connection,
     root_folder_id: &str,
@@ -155,7 +155,7 @@ pub fn carry_folder_subtree(
     conn.execute(
         &format!(
             "{moving_sql} UPDATE collections
-                SET share_scope_id = ?2, etebase_uid = NULL, dirty = 1, released = 0
+                SET share_scope_id = ?2, etebase_uid = NULL, dirty = 1
               WHERE id IN (SELECT id FROM folders)"
         ),
         moving,
@@ -163,12 +163,41 @@ pub fn carry_folder_subtree(
     conn.execute(
         &format!(
             "{moving_sql} UPDATE notes
-                SET share_scope_id = ?2, etebase_uid = NULL, dirty = 1, released = 0
+                SET share_scope_id = ?2, etebase_uid = NULL, dirty = 1
               WHERE id IN (SELECT id FROM moving)"
         ),
         moving,
     )?;
     rehome_assets_for_notes(conn, &moving_notes, target_scope)?;
+    for (table, kind) in [("collections", "folder"), ("notes", "note")] {
+        take_back_left_items(conn, table, kind)?;
+    }
+    Ok(())
+}
+
+/// A row that comes back to a space whose item for it is still queued for
+/// deletion, moved out and back before a sync, takes that item again.
+pub fn take_back_left_items(conn: &Connection, table: &str, kind: &str) -> AppResult<()> {
+    conn.execute(
+        &format!(
+            "UPDATE {table} SET etebase_uid = t.etebase_uid, etebase_etag = t.seen_etag
+               FROM tombstones t
+              WHERE t.kind = ?1 AND t.row_id = {table}.id AND t.deleted_at IS NULL
+                AND t.share_scope_id IS {table}.share_scope_id
+                AND {table}.etebase_uid IS NULL"
+        ),
+        params![kind],
+    )?;
+    conn.execute(
+        &format!(
+            "DELETE FROM tombstones
+              WHERE kind = ?1 AND deleted_at IS NULL
+                AND EXISTS(SELECT 1 FROM {table} r
+                            WHERE r.id = tombstones.row_id
+                              AND r.etebase_uid = tombstones.etebase_uid)"
+        ),
+        params![kind],
+    )?;
     Ok(())
 }
 
@@ -194,11 +223,12 @@ pub fn rehome_note_subtree(
         crate::tombstones::queue_tombstone(conn, "note", &uid)?;
     }
     conn.execute(
-        "UPDATE notes SET share_scope_id = ?2, etebase_uid = NULL, dirty = 1, released = 0 WHERE id = ?1",
+        "UPDATE notes SET share_scope_id = ?2, etebase_uid = NULL, dirty = 1 WHERE id = ?1",
         params![note_id, target_scope],
     )?;
     rehome_assets_for_notes(conn, &[note_id.to_string()], target_scope)?;
-    crate::placements::moved(conn, note_id, target_scope)
+    take_back_left_items(conn, "notes", "note")?;
+    crate::moves::moved(conn, "notes", note_id)
 }
 
 #[derive(Debug)]
@@ -293,7 +323,7 @@ pub fn rehome_assets_for_notes(
             }
             conn.execute(
                 "UPDATE assets SET owning_note_id = ?1, share_scope_id = ?2,
-                        etebase_uid = NULL, modified = ?3, dirty = 1, released = 0 WHERE id = ?4",
+                        etebase_uid = NULL, modified = ?3, dirty = 1, claim = 'home' WHERE id = ?4",
                 params![moving_refs[0], target_scope, now, asset.id],
             )?;
             continue;
@@ -338,7 +368,7 @@ pub fn rehome_assets_for_notes(
             )?;
         }
     }
-    Ok(())
+    take_back_left_items(conn, "assets", "asset")
 }
 
 pub fn record_asset_remap(

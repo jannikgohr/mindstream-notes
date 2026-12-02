@@ -129,9 +129,6 @@ fn purge_lost_scope(db: &Db, scope: &str) -> AppResult<()> {
     log::info!("[sharing] shared folder {scope} is no longer accessible; removing it locally");
     db.with_conn_mut(|conn| {
         let tx = conn.transaction()?;
-        // Before the notes with unpushed changes get new ids: it goes by
-        // the ids they have.
-        crate::sync::come_back_for_scope(&tx, scope)?;
         keep_unpushed_notes(&tx, scope, None)?;
         purge_scope_rows(&tx, scope)?;
         tx.commit()?;
@@ -140,7 +137,6 @@ fn purge_lost_scope(db: &Db, scope: &str) -> AppResult<()> {
 }
 
 fn purge_scope_rows(tx: &Connection, scope: &str) -> AppResult<()> {
-    crate::sync::come_back_for_scope(tx, scope)?;
     tx.execute(
         "DELETE FROM assets WHERE share_scope_id = ?1",
         params![scope],
@@ -316,7 +312,7 @@ pub(crate) fn keep_unpushed_notes(
         conn.execute(
             "UPDATE assets
                 SET owning_note_id = ?2, share_scope_id = NULL, etebase_uid = NULL,
-                    etebase_etag = NULL, released = 0, dirty = 1
+                    etebase_etag = NULL, claim = 'home', dirty = 1
               WHERE owning_note_id = ?1",
             params![old, kept],
         )?;
@@ -402,7 +398,7 @@ pub(crate) fn release_owned_scope(db: &Db, scope: &str) -> AppResult<()> {
                 &format!(
                     "UPDATE {table}
                         SET share_scope_id = NULL, etebase_uid = NULL, etebase_etag = NULL,
-                            released = 0
+                            claim = 'home'
                       WHERE share_scope_id = ?1"
                 ),
                 params![scope],
@@ -537,8 +533,22 @@ fn delete_best_effort(cm: &CollectionManager, mut collection: Collection) -> boo
 
 /// The deletes queued for a shared collection that is gone, and its
 /// cursors. Its items went with it. Left queued, they name a space with
-/// work to send on every sync, which then never finds it.
+/// work to send on every sync, which then never finds it. A row this
+/// device moved out of it and has not sent yet still goes up saying where
+/// it came from, see `sync::claim`.
 pub(super) fn forget_deleted_scope(conn: &Connection, scope: &str) -> AppResult<()> {
+    for (table, kind) in [("notes", "note"), ("collections", "folder")] {
+        conn.execute(
+            &format!(
+                "UPDATE {table} SET from_space = t.share_scope_id, from_uid = t.etebase_uid
+                   FROM tombstones t
+                  WHERE t.kind = ?2 AND t.row_id = {table}.id AND t.share_scope_id = ?1
+                    AND t.deleted_at IS NULL AND {table}.etebase_uid IS NULL
+                    AND {table}.claim = 'home' AND {table}.share_scope_id IS NOT ?1"
+            ),
+            params![scope, kind],
+        )?;
+    }
     conn.execute(
         "DELETE FROM tombstones WHERE share_scope_id = ?1",
         params![scope],

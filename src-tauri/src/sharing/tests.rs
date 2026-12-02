@@ -715,6 +715,16 @@ fn detach_owner_share_rehomes_to_vault_and_clears_share_metadata() {
             |r| r.get(0),
         )?;
         assert_eq!(tombstoned, 2, "pushed rows tombstoned on detach");
+
+        // The collection is deleted next. The rows still go up saying where
+        // they came from, for a device that moved one of them meanwhile.
+        forget_deleted_scope(conn, "scope_1")?;
+        let from: (Option<String>, Option<String>) = conn.query_row(
+            "SELECT from_space, from_uid FROM notes WHERE id = 'n1'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        assert_eq!(from, (Some("scope_1".into()), Some("scope_n1_uid".into())));
         Ok::<(), AppError>(())
     })
     .unwrap();
@@ -954,18 +964,18 @@ fn a_folder_another_device_stopped_sharing_goes_back_to_the_vault() {
     purge_lost_shares(&db, &["scope_1".to_string()]).unwrap();
 
     db.with_conn(|conn| {
-        let folder: (Option<String>, Option<String>, i64, i64) = conn.query_row(
-            "SELECT share_scope_id, etebase_uid, shared_by_me, released FROM collections WHERE id = 'root'",
+        let folder: (Option<String>, Option<String>, i64, String) = conn.query_row(
+            "SELECT share_scope_id, etebase_uid, shared_by_me, claim FROM collections WHERE id = 'root'",
             [],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )?;
-        assert_eq!(folder, (None, None, 0, 0));
-        let note: (String, Option<String>, Option<String>, i64, i64) = conn.query_row(
-            "SELECT body, share_scope_id, etebase_uid, dirty, released FROM notes WHERE id = 'n1'",
+        assert_eq!(folder, (None, None, 0, "home".to_string()));
+        let note: (String, Option<String>, Option<String>, i64, String) = conn.query_row(
+            "SELECT body, share_scope_id, etebase_uid, dirty, claim FROM notes WHERE id = 'n1'",
             [],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )?;
-        assert_eq!(note, ("unpushed edit".into(), None, None, 1, 0));
+        assert_eq!(note, ("unpushed edit".into(), None, None, 1, "home".to_string()));
         let queued: i64 = conn.query_row("SELECT COUNT(*) FROM tombstones", [], |r| r.get(0))?;
         assert_eq!(queued, 0, "nothing is left on the server to delete");
         Ok::<(), AppError>(())

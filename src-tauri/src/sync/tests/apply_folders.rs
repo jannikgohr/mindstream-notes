@@ -203,7 +203,7 @@ fn apply_remote_delete_removes_a_clean_row() {
     })
     .unwrap();
 
-    db.with_conn(|c| apply_remote_delete(c, "notes", "uid_clean", None))
+    db.with_conn(|c| apply_remote_delete(c, "notes", "uid_clean", None, &Fate::for_good()))
         .unwrap();
 
     let count: i64 = db
@@ -237,7 +237,7 @@ fn apply_remote_delete_detaches_a_dirty_row() {
     })
     .unwrap();
 
-    db.with_conn(|c| apply_remote_delete(c, "notes", "uid_dirty", None))
+    db.with_conn(|c| apply_remote_delete(c, "notes", "uid_dirty", None, &Fate::for_good()))
         .unwrap();
 
     let (uid, etag, dirty, title): (Option<String>, Option<String>, i64, String) = db
@@ -269,12 +269,12 @@ fn a_folder_another_space_takes_over_brings_its_unpushed_notes_along() {
              VALUES ('shared', 'Shared', 0, 1, 1, 'scope_1', 'uid_root', 0)",
             [],
         )?;
-        // A subfolder another device moved out of the shared folder, let go
-        // by the pulled delete of its item because of the new note in it.
+        // A subfolder another device moved out of the shared folder, waiting
+        // for its item there because of the new note in it.
         c.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position, created,
-                                     modified, share_scope_id, released, dirty)
-             VALUES ('sub', 'shared', 'Sub', 0, 1, 1, 'scope_1', 1, 0)",
+                                     modified, share_scope_id, claim, dirty)
+             VALUES ('sub', 'shared', 'Sub', 0, 1, 1, 'scope_1', 'awaiting', 0)",
             [],
         )?;
         c.execute(

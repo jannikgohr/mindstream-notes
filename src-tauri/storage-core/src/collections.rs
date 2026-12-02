@@ -138,7 +138,7 @@ pub fn update(conn: &Connection, input: UpdateCollection) -> AppResult<Collectio
                 ));
             }
         }
-        let was_in = crate::placements::folder_of(conn, "collections", &input.id)?;
+        let was_in = crate::moves::folder_of(conn, "collections", &input.id)?;
         conn.execute(
             "UPDATE collections SET parent_collection_id = ?1, modified = ?2 WHERE id = ?3",
             params![parent, now, input.id],
@@ -158,7 +158,7 @@ pub fn update(conn: &Connection, input: UpdateCollection) -> AppResult<Collectio
             if new_scope != old_scope {
                 crate::sharing::rehome_folder_subtree(conn, &input.id, new_scope.as_deref())?;
             } else {
-                crate::placements::moved_within(conn, "collections", &input.id, was_in.as_deref())?;
+                crate::moves::moved_within(conn, "collections", &input.id, was_in.as_deref())?;
             }
         }
     }
@@ -202,7 +202,7 @@ pub fn delete(conn: &Connection, id: &str) -> AppResult<()> {
     // notes on the next device that syncs. Their attachments are left to
     // the sweep, as before: it checks what other notes still show.
     // Each is written down as deleted too, the folder with them.
-    crate::placements::deleted(conn, "collections", id)?;
+    crate::moves::deleted(conn, "collections", id)?;
     for (kind, table) in [("note", "notes"), ("folder", "collections")] {
         let parent = if kind == "note" {
             "parent_collection_id"
@@ -223,7 +223,7 @@ pub fn delete(conn: &Connection, id: &str) -> AppResult<()> {
             rows.collect::<rusqlite::Result<_>>()?
         };
         for (inside, uid) in inside {
-            crate::placements::deleted(conn, table, &inside)?;
+            crate::moves::deleted(conn, table, &inside)?;
             if let Some(uid) = uid {
                 crate::tombstones::queue_tombstone(conn, kind, &uid)?;
             }

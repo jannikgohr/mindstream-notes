@@ -6,6 +6,7 @@
 //! tested without an Etebase account.
 
 use super::*;
+use mindstream_storage_core::moves::{read_key, MoveKey, KEY_COLUMNS};
 
 // ---------- Local row reading ----------
 
@@ -18,6 +19,9 @@ pub(super) struct DirtyFolder {
     pub(super) modified: i64,
     pub(super) etebase_uid: Option<String>,
     pub(super) trashed_at: Option<i64>,
+    pub(super) order: MoveKey,
+    /// The item this row's item came from, see `claim::arrived`.
+    pub(super) came_from: Option<Link>,
 }
 
 #[derive(Clone, Copy)]
@@ -61,6 +65,16 @@ pub(super) struct DirtyNote {
     pub(super) favourite: bool,
     pub(super) note_kind: String,
     pub(super) tags_state: Vec<u8>,
+    pub(super) order: MoveKey,
+    /// The item this row's item came from, see `claim::arrived`.
+    pub(super) came_from: Option<Link>,
+}
+
+fn stored_link(space: Option<String>, uid: Option<String>) -> Option<Link> {
+    Some(Link {
+        space: space?,
+        uid: uid?,
+    })
 }
 
 pub(super) fn load_tags_for_note(conn: &Connection, note_id: &str) -> AppResult<Vec<String>> {
@@ -69,9 +83,8 @@ pub(super) fn load_tags_for_note(conn: &Connection, note_id: &str) -> AppResult<
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
-/// Whether a folder from `{parent}` up waits to learn what became of it,
-/// see `claim::keep_notes_of_unclaimed_folders`. Nothing in it is sent
-/// meanwhile.
+/// Whether a folder from `{parent}` up waits for an item of another space,
+/// see `claim`. Nothing in it is sent meanwhile.
 fn in_waiting_folder(parent: &str) -> String {
     format!(
         "EXISTS(WITH RECURSIVE up(id) AS (
@@ -79,7 +92,7 @@ fn in_waiting_folder(parent: &str) -> String {
                     UNION
                     SELECT c.parent_collection_id FROM collections c JOIN up ON c.id = up.id
                 )
-                SELECT 1 FROM up JOIN collections w ON w.id = up.id WHERE w.released = 2)"
+                SELECT 1 FROM up JOIN collections w ON w.id = up.id WHERE w.claim != 'home')"
     )
 }
 
@@ -90,8 +103,8 @@ pub(super) fn load_dirty_folders(db: &Db, scope: Option<&str>) -> AppResult<Vec<
         // scope's rows.
         let mut stmt = c.prepare(&format!(
             "SELECT id, parent_collection_id, name, position, created, modified, etebase_uid,
-                    trashed_at
-             FROM collections WHERE dirty = 1 AND released < 3
+                    trashed_at, {KEY_COLUMNS}, from_space, from_uid
+             FROM collections WHERE dirty = 1
                AND NOT {}
                AND ((?1 IS NULL AND share_scope_id IS NULL) OR share_scope_id = ?1)",
             in_waiting_folder("collections.id")
@@ -106,6 +119,8 @@ pub(super) fn load_dirty_folders(db: &Db, scope: Option<&str>) -> AppResult<Vec<
                 modified: r.get(5)?,
                 etebase_uid: r.get(6)?,
                 trashed_at: r.get(7)?,
+                order: read_key(r, 8)?,
+                came_from: stored_link(r.get(12)?, r.get(13)?),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -117,8 +132,8 @@ pub(super) fn load_dirty_notes(db: &Db, scope: Option<&str>) -> AppResult<Vec<Di
         let mut stmt = c.prepare(&format!(
             "SELECT id, parent_collection_id, title, position, created, modified,
                     trashed_at, yrs_state, etebase_uid, body, favourite, note_kind,
-                    tags_state
-             FROM notes WHERE dirty = 1 AND released < 2
+                    tags_state, {KEY_COLUMNS}, from_space, from_uid
+             FROM notes WHERE dirty = 1 AND claim = 'home'
                AND NOT {}
                AND ((?1 IS NULL AND share_scope_id IS NULL) OR share_scope_id = ?1)",
             in_waiting_folder("notes.parent_collection_id")
@@ -139,6 +154,8 @@ pub(super) fn load_dirty_notes(db: &Db, scope: Option<&str>) -> AppResult<Vec<Di
                 favourite: r.get::<_, i64>(10)? != 0,
                 note_kind: r.get(11)?,
                 tags_state: r.get::<_, Option<Vec<u8>>>(12)?.unwrap_or_default(),
+                order: read_key(r, 13)?,
+                came_from: stored_link(r.get(17)?, r.get(18)?),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -199,10 +216,10 @@ pub(super) fn load_dirty_assets(db: &Db, scope: Option<&str>) -> AppResult<Vec<D
             // sweep queues its tombstone when it goes.
             "SELECT id, owning_note_id, mime_type, bytes, size,
                     created, modified, etebase_uid
-             FROM assets WHERE dirty = 1 AND released < 3
+             FROM assets WHERE dirty = 1
                AND owning_note_id IS NOT NULL
                AND NOT EXISTS(SELECT 1 FROM notes n
-                               WHERE n.id = assets.owning_note_id AND n.released >= 3)
+                               WHERE n.id = assets.owning_note_id AND n.claim != 'home')
                AND ((?1 IS NULL AND share_scope_id IS NULL) OR share_scope_id = ?1)",
         )?;
         let rows = stmt.query_map(params![scope], |r| {
@@ -243,28 +260,6 @@ pub(super) fn load_dirty_signatures(db: &Db) -> AppResult<Vec<DirtySignature>> {
                 modified: r.get(3)?,
                 etebase_uid: r.get(4)?,
             })
-        })?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-    })
-}
-
-/// The placement records that have not gone up, with the item each has.
-pub(super) fn load_dirty_placements(
-    db: &Db,
-) -> AppResult<
-    Vec<(
-        mindstream_storage_core::placements::Placement,
-        Option<String>,
-    )>,
-> {
-    db.with_conn(|c| {
-        let mut stmt = c.prepare(
-            "SELECT id, share_scope_id, moved_at, carried_at, nonce, taken_from, depth, gen,
-                    lost, deleted, etebase_uid
-               FROM placements WHERE dirty = 1",
-        )?;
-        let rows = stmt.query_map([], |r| {
-            Ok((mindstream_storage_core::placements::read(r)?, r.get(10)?))
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     })
@@ -315,7 +310,6 @@ pub(super) fn vault_has_local_work(db: &Db) -> AppResult<bool> {
                             WHERE dirty = 1 AND owning_note_id IS NOT NULL
                               AND share_scope_id IS NULL)
                  OR EXISTS(SELECT 1 FROM signatures WHERE dirty = 1)
-                 OR EXISTS(SELECT 1 FROM placements WHERE dirty = 1)
                  OR EXISTS(SELECT 1 FROM tombstones WHERE share_scope_id IS NULL)",
             [],
             |r| r.get(0),

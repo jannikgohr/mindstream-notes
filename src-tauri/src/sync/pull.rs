@@ -50,16 +50,12 @@ pub(super) enum ItemKind {
     Note,
     Asset,
     Signature,
-    Placement,
 }
 
 impl ItemKind {
     /// The order items can be applied in: a note's folder before the note,
-    /// an asset's note before the asset. Signatures depend on nothing. The
-    /// records of where rows were moved to come first, since they decide
-    /// which of the items after them may take a row.
-    pub(super) const IN_ORDER: [ItemKind; 5] = [
-        ItemKind::Placement,
+    /// an asset's note before the asset. Signatures depend on nothing.
+    pub(super) const IN_ORDER: [ItemKind; 4] = [
         ItemKind::Folder,
         ItemKind::Note,
         ItemKind::Asset,
@@ -72,7 +68,6 @@ impl ItemKind {
             ITEM_TYPE_NOTE => Some(ItemKind::Note),
             ITEM_TYPE_ASSET => Some(ItemKind::Asset),
             ITEM_TYPE_SIGNATURE => Some(ItemKind::Signature),
-            ITEM_TYPE_PLACEMENT => Some(ItemKind::Placement),
             _ => None,
         }
     }
@@ -89,7 +84,6 @@ impl ItemKind {
             ItemKind::Note => KIND_NOTES,
             ItemKind::Asset => KIND_ASSETS,
             ItemKind::Signature => KIND_SIGNATURES,
-            ItemKind::Placement => KIND_PLACEMENTS,
         }
     }
 
@@ -102,15 +96,14 @@ impl ItemKind {
             ItemKind::Note => 50,
             ItemKind::Asset => 5,
             ItemKind::Signature => 20,
-            ItemKind::Placement => 200,
         }
     }
 }
 
 /// Sort a listing into what can be applied, kind by kind. Items of no known
 /// kind are left out: another app's, or a newer version's.
-pub(super) fn by_kind<T>(items: impl IntoIterator<Item = (Option<ItemKind>, T)>) -> [Vec<T>; 5] {
-    let mut sorted: [Vec<T>; 5] = Default::default();
+pub(super) fn by_kind<T>(items: impl IntoIterator<Item = (Option<ItemKind>, T)>) -> [Vec<T>; 4] {
+    let mut sorted: [Vec<T>; 4] = Default::default();
     for (kind, item) in items {
         if let Some(kind) = kind {
             sorted[kind as usize].push(item);
@@ -133,11 +126,10 @@ pub(super) struct Held {
 
 /// How many syncs in a row a space's cursor may wait for an item that
 /// cannot be applied. A row that is moving between spaces is settled by the
-/// next sync at the latest: the old space has let it go by then, or the
-/// record that the account moved it has come. An item that is still refused
-/// after this many is not one of those. The account moved the row somewhere
-/// else since, or somebody put the item there to take over a row that is
-/// not theirs, and it is dropped.
+/// next sync at the latest: the delete that says where it went has come by
+/// then. An item that is still refused after this many is not one of those.
+/// Somebody put it there to take over a row that is not theirs, and it is
+/// dropped.
 pub(super) const MAX_HOLDS: u32 = 3;
 
 /// Whether a space that still holds refused items waits another sync, given
@@ -169,9 +161,9 @@ fn clear_holds(db: &Db, stoken_key: &str) -> AppResult<()> {
 /// pulled, and move each space's cursor on when nothing of it is left over.
 ///
 /// What is still refused holds the cursor where it was, so the next sync
-/// pulls the same items again and tries again. That covers a second device
-/// that pulled the space a row moved into before the space it moved out of
-/// had deleted it. It is bounded by [`MAX_HOLDS`].
+/// pulls the same items again and tries again. That covers a device that
+/// pulled the space a row moved into before the move, and the space it
+/// moved out of after. It is bounded by [`MAX_HOLDS`].
 pub(super) fn settle_held(db: &Db, held: Vec<Held>, delta: &mut SyncDelta) -> AppResult<()> {
     for space in held {
         let pull = SpacePull {
@@ -207,37 +199,18 @@ pub(super) fn settle_held(db: &Db, held: Vec<Held>, delta: &mut SyncDelta) -> Ap
                     save_stoken(db, &held_key(&space.stoken_key), Some(&count.to_string()))?;
                     continue;
                 }
-                None => {
-                    log::error!(
-                        "[sync] {}: dropping {} item(s) that name rows of another space ({})",
-                        space.stoken_key,
-                        uids.len(),
-                        uids.join(", ")
-                    );
-                    let rows = named_rows(&refused);
-                    db.with_conn(|c| note_passed_over(c, &space.stoken_key, &rows))?;
-                }
+                None => log::error!(
+                    "[sync] {}: dropping {} item(s) that name rows of another space ({})",
+                    space.stoken_key,
+                    uids.len(),
+                    uids.join(", ")
+                ),
             }
         }
         save_stoken(db, &space.stoken_key, space.stoken.as_deref())?;
         clear_holds(db, &space.stoken_key)?;
     }
     Ok(())
-}
-
-/// The notes and folders these refused items are for.
-fn named_rows(refused: &[(ItemKind, Item)]) -> Vec<String> {
-    refused
-        .iter()
-        .filter_map(|(kind, item)| {
-            let raw = item.content().ok()?;
-            match kind {
-                ItemKind::Note => Some(rmp_serde::from_slice::<NotePayload>(&raw).ok()?.id),
-                ItemKind::Folder => Some(rmp_serde::from_slice::<FolderPayload>(&raw).ok()?.id),
-                _ => None,
-            }
-        })
-        .collect()
 }
 
 /// Pull everything that changed in a space since the last pull. Returns the
@@ -470,7 +443,7 @@ impl Applier<'_> {
     ) -> AppResult<Option<String>> {
         let what = self.space.stoken_key;
         let mut cursor = since.map(str::to_string);
-        let mut wanted: [Vec<String>; 5] = Default::default();
+        let mut wanted: [Vec<String>; 4] = Default::default();
         loop {
             let opts = FetchOptions::new()
                 .stoken(cursor.as_deref())
@@ -569,11 +542,7 @@ impl Applier<'_> {
                 Pulled::Refused => refuse(),
             }),
             // Signatures are the account's own. A shared folder has none.
-            // Nor has it a say in where the account's rows belong: a record
-            // counts for coming through the vault, which members cannot
-            // write.
-            ItemKind::Signature | ItemKind::Placement if scope.is_some() => Ok(()),
-            ItemKind::Placement => apply_placement(self.db, item),
+            ItemKind::Signature if scope.is_some() => Ok(()),
             ItemKind::Signature => apply_signature(self.db, item).map(|applied| {
                 if applied {
                     report.signatures_pulled += 1;

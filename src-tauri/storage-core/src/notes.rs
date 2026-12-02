@@ -581,7 +581,7 @@ pub fn update(conn: &mut Connection, input: UpdateNote) -> AppResult<Note> {
     }
     crate::assets::register_body_refs(&tx, &input.id, "")?;
     if let Some(parent) = &input.parent_collection_id {
-        let was_in = crate::placements::folder_of(&tx, "notes", &input.id)?;
+        let was_in = crate::moves::folder_of(&tx, "notes", &input.id)?;
         tx.execute(
             "UPDATE notes SET parent_collection_id = ?1, modified = ?2 WHERE id = ?3",
             params![parent, now, input.id],
@@ -597,7 +597,7 @@ pub fn update(conn: &mut Connection, input: UpdateNote) -> AppResult<Note> {
         if new_scope != old_scope {
             crate::sharing::rehome_note_subtree(&tx, &input.id, new_scope.as_deref())?;
         } else {
-            crate::placements::moved_within(&tx, "notes", &input.id, was_in.as_deref())?;
+            crate::moves::moved_within(&tx, "notes", &input.id, was_in.as_deref())?;
         }
     }
     if let Some(position) = input.position {
@@ -668,7 +668,7 @@ pub fn purge(conn: &Connection, id: &str) -> AppResult<()> {
         tx.commit()?;
         return Ok(());
     }
-    crate::placements::deleted(conn, "notes", id)?;
+    crate::moves::deleted(conn, "notes", id)?;
     purge_unrecorded(conn, id)
 }
 
