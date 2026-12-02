@@ -1,6 +1,20 @@
-use super::super::load_stoken;
+use super::super::load_cursor;
 use super::*;
 use crate::db::open_memory_for_tests;
+
+/// What the folder `id` shows of its share: owner, role, share, by me.
+fn shown(db: &Db, id: &str) -> (Option<String>, Option<String>, Option<String>, bool) {
+    db.with_conn(|c| {
+        let folder = mindstream_storage_core::collections::get(c, id)?;
+        Ok((
+            folder.shared_owner,
+            folder.shared_role,
+            folder.share_id,
+            folder.shared_by_me,
+        ))
+    })
+    .unwrap()
+}
 
 fn manifest(root_folder_id: &str, owner: Option<&str>) -> ShareManifest {
     ShareManifest {
@@ -13,21 +27,28 @@ fn manifest(root_folder_id: &str, owner: Option<&str>) -> ShareManifest {
 fn discard_read_only_scope_edits_removes_local_rows_and_rewinds_stokens() {
     let db = open_memory_for_tests();
     db.with_conn(|c| {
+        mindstream_storage_core::spaces::share_for_tests(
+            c,
+            "scope_1",
+            Some("read_only"),
+            Some("alice"),
+            false,
+        )?;
         c.execute(
-            "INSERT INTO sync_state(kind, stoken) VALUES (?1, 'old-stoken')",
-            params![scope_stoken_key("scope_1")],
+            "UPDATE spaces SET stoken = 'old-stoken' WHERE id = 'scope_1'",
+            [],
         )?;
         c.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position,
                                      created, modified, dirty, etebase_uid,
-                                     share_scope_id)
+                                     space_id)
              VALUES ('remote_folder', NULL, 'Local rename', 0, 1, 1, 1,
                      'uid_folder', 'scope_1')",
             [],
         )?;
         c.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position,
-                                     created, modified, dirty, share_scope_id)
+                                     created, modified, dirty, space_id)
              VALUES ('local_folder', NULL, 'Bad local folder', 1, 1, 1, 1,
                      'scope_1')",
             [],
@@ -36,7 +57,7 @@ fn discard_read_only_scope_edits_removes_local_rows_and_rewinds_stokens() {
             "INSERT INTO notes(id, parent_collection_id, title, body, position,
                                created, modified, trashed_at, yrs_state,
                                etebase_uid, etebase_etag, dirty,
-                               favourite, note_kind, tags_state, share_scope_id)
+                               favourite, note_kind, tags_state, space_id)
              VALUES ('remote_note', NULL, 'Local title', 'local body', 0,
                      1, 1, NULL, x'0102', 'uid_note', 'etag_note', 1,
                      1, 'markdown', x'0304', 'scope_1')",
@@ -49,7 +70,7 @@ fn discard_read_only_scope_edits_removes_local_rows_and_rewinds_stokens() {
         c.execute(
             "INSERT INTO notes(id, parent_collection_id, title, body, position,
                                created, modified, dirty,
-                               favourite, note_kind, share_scope_id)
+                               favourite, note_kind, space_id)
              VALUES ('local_note', NULL, 'Bad local note', '', 1, 1, 1,
                      1, 0, 'markdown', 'scope_1')",
             [],
@@ -57,14 +78,14 @@ fn discard_read_only_scope_edits_removes_local_rows_and_rewinds_stokens() {
         c.execute(
             "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size,
                                 created, modified, dirty, etebase_uid,
-                                share_scope_id, content_hash)
+                                space_id, content_hash)
              VALUES ('remote_asset', 'remote_note', 'text/plain', x'01', 1,
                      1, 1, 1, 'uid_asset', 'scope_1', 'hash_' || 'remote_asset')",
             [],
         )?;
         c.execute(
             "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size,
-                                created, modified, dirty, share_scope_id, content_hash)
+                                created, modified, dirty, space_id, content_hash)
              VALUES ('local_asset', 'local_note', 'text/plain', x'02', 1,
                      1, 1, 1, 'scope_1', 'hash_' || 'local_asset')",
             [],
@@ -75,7 +96,7 @@ fn discard_read_only_scope_edits_removes_local_rows_and_rewinds_stokens() {
             ("asset", "uid_asset_delete"),
         ] {
             c.execute(
-                "INSERT INTO tombstones(kind, etebase_uid, queued_at, share_scope_id)
+                "INSERT INTO tombstones(kind, etebase_uid, queued_at, space_id)
                  VALUES (?1, ?2, 1, 'scope_1')",
                 params![kind, uid],
             )?;
@@ -85,7 +106,7 @@ fn discard_read_only_scope_edits_removes_local_rows_and_rewinds_stokens() {
     .unwrap();
 
     let repair = discard_read_only_scope_edits(&db, "scope_1").unwrap();
-    save_stoken(&db, &scope_stoken_key("scope_1"), None).unwrap();
+    save_cursor(&db, Some("scope_1"), None).unwrap();
 
     assert_eq!(repair.folders_discarded, 1);
     assert_eq!(repair.folders_reset, 1);
@@ -140,17 +161,14 @@ fn discard_read_only_scope_edits_removes_local_rows_and_rewinds_stokens() {
                     (SELECT COUNT(*) FROM collections WHERE id = 'local_folder') +
                     (SELECT COUNT(*) FROM notes WHERE id = 'local_note') +
                     (SELECT COUNT(*) FROM assets WHERE id = 'local_asset') +
-                    (SELECT COUNT(*) FROM tombstones WHERE share_scope_id = 'scope_1')",
+                    (SELECT COUNT(*) FROM tombstones WHERE space_id = 'scope_1')",
                 [],
                 |r| r.get(0),
             )?)
         })
         .unwrap();
     assert_eq!(local_count, 0);
-    assert_eq!(
-        load_stoken(&db, &scope_stoken_key("scope_1")).unwrap(),
-        None
-    );
+    assert_eq!(load_cursor(&db, Some("scope_1")).unwrap(), None);
 }
 
 #[test]
@@ -160,9 +178,10 @@ fn project_shared_root_marks_recipient_root_as_shared() {
     // "shared with me" rather than Home.
     let db = open_memory_for_tests();
     db.with_conn(|c| {
+        mindstream_storage_core::spaces::add_shared(c, "scope_1")?;
         c.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position,
-                                     created, modified, dirty, share_scope_id)
+                                     created, modified, dirty, space_id)
              VALUES ('folder_root', NULL, 'Shared', 0, 1, 1, 0, 'scope_1')",
             [],
         )?;
@@ -180,20 +199,11 @@ fn project_shared_root_marks_recipient_root_as_shared() {
     )
     .unwrap();
 
-    let (owner, role, share_id, by_me): (Option<String>, Option<String>, Option<String>, i64) = db
-        .with_conn(|c| {
-            Ok(c.query_row(
-                "SELECT shared_owner, shared_role, share_id, shared_by_me
-                   FROM collections WHERE id = 'folder_root'",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-            )?)
-        })
-        .unwrap();
+    let (owner, role, share_id, by_me) = shown(&db, "folder_root");
     assert_eq!(owner.as_deref(), Some("alice"));
     assert_eq!(role.as_deref(), Some("read_only"));
     assert_eq!(share_id.as_deref(), Some("scope_1"));
-    assert_eq!(by_me, 0);
+    assert!(!by_me);
 }
 
 /// The manifest is written by whoever shares the folder, so the folder it
@@ -210,9 +220,11 @@ fn project_shared_root_leaves_a_folder_outside_the_share_alone() {
              VALUES ('my_folder', NULL, 'Mine', 0, 1, 1, 0)",
             [],
         )?;
+        mindstream_storage_core::spaces::add_shared(c, "scope_1")?;
+        mindstream_storage_core::spaces::add_shared(c, "scope_2")?;
         c.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position,
-                                     created, modified, dirty, share_scope_id)
+                                     created, modified, dirty, space_id)
              VALUES ('other_share', NULL, 'Theirs', 1, 1, 1, 0, 'scope_2')",
             [],
         )?;
@@ -231,18 +243,9 @@ fn project_shared_root_leaves_a_folder_outside_the_share_alone() {
         .unwrap();
     }
 
-    let stamped: i64 = db
-        .with_conn(|c| {
-            Ok(c.query_row(
-                "SELECT COUNT(*) FROM collections
-                  WHERE shared_role IS NOT NULL OR share_id IS NOT NULL
-                     OR shared_owner IS NOT NULL",
-                [],
-                |r| r.get(0),
-            )?)
-        })
-        .unwrap();
-    assert_eq!(stamped, 0);
+    for folder in ["my_folder", "other_share"] {
+        assert_eq!(shown(&db, folder), (None, None, None, false), "{folder}");
+    }
 }
 
 #[test]
@@ -252,12 +255,17 @@ fn project_shared_root_leaves_owner_row_untouched() {
     // downgraded to a shared-with-me projection.
     let db = open_memory_for_tests();
     db.with_conn(|c| {
+        mindstream_storage_core::spaces::share_for_tests(
+            c,
+            "scope_1",
+            Some("admin"),
+            Some("alice"),
+            true,
+        )?;
         c.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position,
-                                     created, modified, dirty, share_scope_id,
-                                     shared_by_me, shared_role, shared_owner)
-             VALUES ('folder_root', NULL, 'Shared', 0, 1, 1, 0, 'scope_1',
-                     1, 'admin', 'alice')",
+                                     created, modified, dirty, space_id, anchor)
+             VALUES ('folder_root', NULL, 'Shared', 0, 1, 1, 0, 'scope_1', 1)",
             [],
         )?;
         Ok(())
@@ -275,17 +283,8 @@ fn project_shared_root_leaves_owner_row_untouched() {
     )
     .unwrap();
 
-    let (owner, role, by_me): (Option<String>, Option<String>, i64) = db
-        .with_conn(|c| {
-            Ok(c.query_row(
-                "SELECT shared_owner, shared_role, shared_by_me
-                   FROM collections WHERE id = 'folder_root'",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )?)
-        })
-        .unwrap();
-    assert_eq!(by_me, 1, "owner's shared_by_me stamp is preserved");
+    let (owner, role, _, by_me) = shown(&db, "folder_root");
+    assert!(by_me, "owner's shared_by_me stamp is preserved");
     assert_eq!(owner.as_deref(), Some("alice"), "owner metadata untouched");
     assert_eq!(role.as_deref(), Some("admin"));
 }
@@ -300,9 +299,10 @@ fn project_shared_root_stamps_owner_second_device() {
     // "shared with me".
     let db = open_memory_for_tests();
     db.with_conn(|c| {
+        mindstream_storage_core::spaces::add_shared(c, "scope_1")?;
         c.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position,
-                                     created, modified, dirty, share_scope_id)
+                                     created, modified, dirty, space_id)
              VALUES ('folder_root', NULL, 'Shared', 0, 1, 1, 0, 'scope_1')",
             [],
         )?;
@@ -319,17 +319,8 @@ fn project_shared_root_stamps_owner_second_device() {
     )
     .unwrap();
 
-    let (owner, share_id, by_me): (Option<String>, Option<String>, i64) = db
-        .with_conn(|c| {
-            Ok(c.query_row(
-                "SELECT shared_owner, share_id, shared_by_me
-                   FROM collections WHERE id = 'folder_root'",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )?)
-        })
-        .unwrap();
-    assert_eq!(by_me, 1, "owner's other device is stamped shared_by_me");
+    let (owner, _, share_id, by_me) = shown(&db, "folder_root");
+    assert!(by_me, "owner's other device is stamped shared_by_me");
     assert_eq!(owner.as_deref(), Some("alice"));
     assert_eq!(share_id.as_deref(), Some("scope_1"));
 }

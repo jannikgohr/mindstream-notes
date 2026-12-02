@@ -1,4 +1,4 @@
-//! Collection selection, stoken errors and reconcile migration.
+//! Finding the vault, stoken errors and moving onto another vault collection.
 
 use super::fixtures::*;
 use super::*;
@@ -99,7 +99,6 @@ fn describe_run_error_replaces_the_opaque_401_detail() {
 #[test]
 fn usable_vault_collection_rejects_read_only_and_deleted_ones() {
     let candidate = |is_deleted, access_level| VaultCollectionCandidate {
-        uid: "a_collection",
         is_deleted,
         access_level,
     };
@@ -266,6 +265,11 @@ fn rehome_detaches_then_scope_pull_reclaims_with_local_edits() {
     // (which makes the vault push skip it, so no orphan copy is created).
     let db = open_memory_for_tests();
     db.with_conn(|c| {
+        mindstream_storage_core::spaces::add_shared(c, "scope_1")?;
+        Ok(())
+    })
+    .unwrap();
+    db.with_conn(|c| {
         c.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position,
                                      created, modified, dirty)
@@ -314,7 +318,7 @@ fn rehome_detaches_then_scope_pull_reclaims_with_local_edits() {
     let (scope, uid, dirty, title): (Option<String>, Option<String>, i64, String) = db
         .with_conn(|c| {
             Ok(c.query_row(
-                "SELECT share_scope_id, etebase_uid, dirty, title
+                "SELECT space_id, etebase_uid, dirty, title
                  FROM notes WHERE id = 'note_n'",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
@@ -343,36 +347,33 @@ fn rehome_detaches_then_scope_pull_reclaims_with_local_edits() {
 
 #[test]
 fn switch_to_collection_rehomes_vault_rows_only() {
-    // The reconcile "loser" migrates onto the winner: its vault rows get
-    // dirtied with their old collection-scoped item uid/etag cleared (so
-    // push re-creates them in the winner), while scoped rows are left
-    // untouched. The cache repoints and
-    // the pull cursor resets.
+    // A device that moves onto another vault collection: its vault rows get
+    // dirtied with their old item uid and etag cleared, so push makes them
+    // again there, while shared rows keep theirs. The vault's collection is
+    // the new one and its pull cursor starts over.
     let db = open_memory_for_tests();
     db.with_conn(|c| {
-        // Pre-existing cache pointing at the loser collection with a stoken.
         c.execute(
-            "INSERT INTO sync_state (kind, etebase_collection_uid, stoken, reconcile_passes_left)
-             VALUES ('vault', 'loser_uid', 'stok_old', 1)",
+            "UPDATE spaces SET collection_uid = 'old_uid', stoken = 'stok_old'
+              WHERE id = 'vault'",
             [],
         )?;
-        // A deletion queued against the loser, and one against a share.
+        spaces::add_shared(c, "scope_1")?;
+        // A deletion queued against the old collection, and one against a share.
         c.execute(
-            "INSERT INTO tombstones (kind, etebase_uid, queued_at, share_scope_id)
-             VALUES ('note', 'gone_v', 1, NULL), ('note', 'gone_s', 1, 'scope_1')",
+            "INSERT INTO tombstones (kind, etebase_uid, queued_at, space_id)
+             VALUES ('note', 'gone_v', 1, 'vault'), ('note', 'gone_s', 1, 'scope_1')",
             [],
         )?;
-        // Vault note synced to the loser collection.
         c.execute(
             "INSERT INTO notes(id, title, body, position, created, modified,
                                etebase_uid, etebase_etag, dirty, note_kind)
              VALUES ('note_vault', 'V', '', 0, 1, 1, 'item_v', 'etag_v', 0, 'markdown')",
             [],
         )?;
-        // Scoped (shared) note — must keep its own routing.
         c.execute(
             "INSERT INTO notes(id, title, body, position, created, modified,
-                               etebase_uid, etebase_etag, dirty, note_kind, share_scope_id)
+                               etebase_uid, etebase_etag, dirty, note_kind, space_id)
              VALUES ('note_scoped', 'S', '', 0, 1, 1, 'item_s', 'etag_s', 0, 'markdown', 'scope_1')",
             [],
         )?;
@@ -380,7 +381,7 @@ fn switch_to_collection_rehomes_vault_rows_only() {
     })
     .unwrap();
 
-    switch_to_collection(&db, KIND_VAULT, "winner_uid").unwrap();
+    switch_to_collection(&db, "new_uid").unwrap();
 
     let waiting: Vec<String> = db
         .with_conn(|c| {
@@ -392,26 +393,12 @@ fn switch_to_collection_rehomes_vault_rows_only() {
     assert_eq!(
         waiting,
         vec!["gone_s".to_string()],
-        "a deletion queued against the loser names an item the winner never had"
+        "a deletion queued against the old collection names an item the new one never had"
     );
 
-    let (uid, stoken, passes): (Option<String>, Option<String>, i64) = db
-        .with_conn(|c| {
-            Ok(c.query_row(
-                "SELECT etebase_collection_uid, stoken, reconcile_passes_left
-                 FROM sync_state WHERE kind = 'vault'",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )?)
-        })
-        .unwrap();
-    assert_eq!(
-        uid.as_deref(),
-        Some("winner_uid"),
-        "cache repoints to winner"
-    );
+    let (uid, stoken) = vault_space(&db);
+    assert_eq!(uid.as_deref(), Some("new_uid"));
     assert_eq!(stoken, None, "stale pull cursor is cleared");
-    assert_eq!(passes, RECONCILE_PASSES, "window re-arms on migrate");
 
     let (v_uid, v_etag, v_dirty): (Option<String>, Option<String>, i64) = db
         .with_conn(|c| {
@@ -422,12 +409,9 @@ fn switch_to_collection_rehomes_vault_rows_only() {
             )?)
         })
         .unwrap();
-    assert_eq!(v_uid, None, "vault row's loser item uid is cleared");
-    assert_eq!(v_etag, None, "vault row's loser etag is cleared");
-    assert_eq!(
-        v_dirty, 1,
-        "vault row is dirtied to re-create in the winner"
-    );
+    assert_eq!(v_uid, None, "vault row's old item uid is cleared");
+    assert_eq!(v_etag, None, "vault row's old etag is cleared");
+    assert_eq!(v_dirty, 1, "vault row is dirtied to be made again");
 
     let (s_uid, s_dirty): (Option<String>, i64) = db
         .with_conn(|c| {
@@ -443,5 +427,125 @@ fn switch_to_collection_rehomes_vault_rows_only() {
         Some("item_s"),
         "scoped row keeps its routing"
     );
-    assert_eq!(s_dirty, 0, "scoped row is not touched by a vault reconcile");
+    assert_eq!(
+        s_dirty, 0,
+        "scoped row is not touched by a move of the vault"
+    );
+}
+
+fn vault_space(db: &Db) -> (Option<String>, Option<String>) {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT collection_uid, stoken FROM spaces WHERE id = 'vault'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?)
+    })
+    .unwrap()
+}
+
+/// A server with the account's vault collections, as uid and whether it can
+/// be used. `made` is what another device makes between this device's list
+/// and its create, which the server then refuses.
+#[derive(Default)]
+struct Server {
+    vaults: std::cell::RefCell<Vec<(String, bool)>>,
+    made: std::cell::RefCell<Option<String>>,
+    created: std::cell::Cell<usize>,
+}
+
+impl VaultServer for Server {
+    type Collection = (String, bool);
+
+    fn uid(collection: &(String, bool)) -> &str {
+        &collection.0
+    }
+
+    fn usable(collection: &(String, bool)) -> bool {
+        collection.1
+    }
+
+    fn fetch(&self, uid: &str) -> AppResult<(String, bool)> {
+        self.vaults
+            .borrow()
+            .iter()
+            .find(|(known, _)| known == uid)
+            .cloned()
+            .ok_or_else(|| AppError::NotFound(uid.into()))
+    }
+
+    fn list(&self) -> AppResult<Vec<(String, bool)>> {
+        Ok(self.vaults.borrow().clone())
+    }
+
+    fn create(&self) -> AppResult<Option<(String, bool)>> {
+        if let Some(theirs) = self.made.borrow_mut().take() {
+            self.vaults.borrow_mut().push((theirs, true));
+            return Ok(None);
+        }
+        self.created.set(self.created.get() + 1);
+        let mine = ("mine".to_string(), true);
+        self.vaults.borrow_mut().push(mine.clone());
+        Ok(Some(mine))
+    }
+}
+
+fn dirty_vault_note(db: &Db) {
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO notes(id, title, body, position, created, modified, dirty, note_kind)
+             VALUES ('n', 'N', '', 0, 1, 1, 1, 'markdown')",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_device_that_loses_the_vault_race_uses_the_vault_that_won() {
+    let db = open_memory_for_tests();
+    dirty_vault_note(&db);
+    let server = Server {
+        made: Some("theirs".to_string()).into(),
+        ..Server::default()
+    };
+
+    let vault = ensure_vault(&db, &server, &[]).unwrap();
+
+    assert_eq!(vault.0, "theirs");
+    assert_eq!(server.created.get(), 0);
+    assert_eq!(vault_space(&db).0.as_deref(), Some("theirs"));
+    let dirty: i64 = db
+        .with_conn(|c| Ok(c.query_row("SELECT dirty FROM notes WHERE id = 'n'", [], |r| r.get(0))?))
+        .unwrap();
+    assert_eq!(dirty, 1, "the device's notes go up into that vault");
+}
+
+#[test]
+fn a_new_account_makes_its_vault_and_a_known_one_is_used_as_it_is() {
+    let db = open_memory_for_tests();
+    let server = Server::default();
+    assert_eq!(ensure_vault(&db, &server, &[]).unwrap().0, "mine");
+    assert_eq!(vault_space(&db).0.as_deref(), Some("mine"));
+
+    db.with_conn(|c| {
+        c.execute("UPDATE spaces SET stoken = 'kept' WHERE id = 'vault'", [])?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(ensure_vault(&db, &server, &[]).unwrap().0, "mine");
+    assert_eq!(server.created.get(), 1);
+    assert_eq!(vault_space(&db).1.as_deref(), Some("kept"));
+}
+
+#[test]
+fn a_device_that_signs_in_uses_the_vault_the_account_has() {
+    let db = open_memory_for_tests();
+    let server = Server {
+        vaults: vec![("gone".to_string(), false), ("theirs".to_string(), true)].into(),
+        ..Server::default()
+    };
+    assert_eq!(ensure_vault(&db, &server, &[]).unwrap().0, "theirs");
+    assert_eq!(server.created.get(), 0);
 }

@@ -27,7 +27,7 @@ pub(in crate::sync) struct LocalNoteState {
     pub(super) favourite: i64,
     pub(super) note_kind: String,
     pub(super) tags_state: Vec<u8>,
-    pub(super) share_scope_id: Option<String>,
+    pub(super) scope: Option<String>,
     pub(super) order: MoveKey,
 }
 
@@ -158,8 +158,8 @@ pub(in crate::sync) fn absorb_retired_note(
     let left_by: Option<Option<String>> = db.with_conn(|c| {
         Ok(c.query_row(
             "SELECT row_id FROM tombstones
-              WHERE kind = 'note' AND etebase_uid = ?1 AND share_scope_id IS ?2",
-            params![uid, scope],
+              WHERE kind = 'note' AND etebase_uid = ?1 AND space_id = ?2",
+            params![uid, spaces::id(scope)],
             |r| r.get(0),
         )
         .optional()?)
@@ -170,8 +170,8 @@ pub(in crate::sync) fn absorb_retired_note(
         db.with_conn(|c| {
             c.execute(
                 "UPDATE tombstones SET seen_etag = ?3
-                  WHERE kind = 'note' AND etebase_uid = ?1 AND share_scope_id IS ?2",
-                params![uid, scope, etag],
+                  WHERE kind = 'note' AND etebase_uid = ?1 AND space_id = ?2",
+                params![uid, spaces::id(scope), etag],
             )?;
             Ok(())
         })?;
@@ -195,9 +195,9 @@ pub(in crate::sync) fn absorb_unseen_note(
         type Row = (Option<String>, Option<String>, Option<String>);
         let row: Option<Row> = c
             .query_row(
-                "SELECT etebase_uid, etebase_etag, share_scope_id FROM notes WHERE id = ?1",
+                "SELECT etebase_uid, etebase_etag, space_id FROM notes WHERE id = ?1",
                 params![payload.id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, spaces::scope(r.get(2)?))),
             )
             .optional()?;
         let Some((row_uid, row_etag, row_scope)) = row else {
@@ -237,7 +237,7 @@ fn apply_at(
                 &format!(
                     "SELECT yrs_state, dirty, created, modified,
                             parent_collection_id, trashed_at, title, body, position,
-                            favourite, note_kind, tags_state, share_scope_id, {KEY_COLUMNS}
+                            favourite, note_kind, tags_state, space_id, {KEY_COLUMNS}
                      FROM notes WHERE id = ?1"
                 ),
                 params![payload.id],
@@ -255,7 +255,7 @@ fn apply_at(
                         favourite: r.get(9)?,
                         note_kind: r.get(10)?,
                         tags_state: r.get::<_, Option<Vec<u8>>>(11)?.unwrap_or_default(),
-                        share_scope_id: r.get(12)?,
+                        scope: spaces::scope(r.get(12)?),
                         order: read_key(r, 13)?,
                     })
                 },
@@ -305,7 +305,7 @@ fn apply_at(
         // old folder belongs to the space it left.
         let changes_space = existing
             .as_ref()
-            .is_some_and(|local| local.share_scope_id.as_deref() != scope);
+            .is_some_and(|local| local.scope.as_deref() != scope);
         // Metadata (parent / trashed_at / title / position / favourite /
         // note_kind) is last-write-wins, not a CRDT. When the local row has
         // unpushed changes (dirty), a pull must NOT overwrite that metadata
@@ -514,7 +514,7 @@ fn apply_at(
                      created = ?5, modified = ?6, trashed_at = ?7, yrs_state = ?8,
                      etebase_uid = ?9, etebase_etag = ?10, dirty = ?11,
                      favourite = ?12, note_kind = ?13,
-                     tags_state = ?14, share_scope_id = ?15,
+                     tags_state = ?14, space_id = ?15,
                      moved_at = ?17, carry_gen = ?18, carry_depth = ?19, carried_at = ?20
                  WHERE id = ?16",
                 params![
@@ -532,7 +532,7 @@ fn apply_at(
                     final_favourite,
                     final_note_kind,
                     final_tags_state,
-                    scope,
+                    spaces::id(scope),
                     payload.id,
                     order.moved_at,
                     order.carry_gen,
@@ -545,7 +545,7 @@ fn apply_at(
                 "INSERT INTO notes (id, parent_collection_id, title, body, position,
                                     created, modified, trashed_at, yrs_state,
                                     etebase_uid, etebase_etag, dirty,
-                                    favourite, note_kind, tags_state, share_scope_id,
+                                    favourite, note_kind, tags_state, space_id,
                                     moved_at, carry_gen, carry_depth, carried_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
                          ?17, ?18, ?19, ?20)",
@@ -565,7 +565,7 @@ fn apply_at(
                     final_favourite,
                     final_note_kind,
                     final_tags_state,
-                    scope,
+                    spaces::id(scope),
                     order.moved_at,
                     order.carry_gen,
                     order.carry_depth,
@@ -618,7 +618,7 @@ fn keep_conflict_copy(
     tx.execute(
         "INSERT INTO notes (id, parent_collection_id, title, body, position, created,
                             modified, trashed_at, yrs_state, dirty,
-                            favourite, note_kind, share_scope_id)
+                            favourite, note_kind, space_id)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, 1, ?9, ?10, ?11)",
         params![
             id,
@@ -631,7 +631,7 @@ fn keep_conflict_copy(
             state,
             local.favourite,
             local.note_kind,
-            scope,
+            spaces::id(scope),
         ],
     )?;
     let mut stmt = tx.prepare("INSERT INTO note_tags(note_id, tag) VALUES (?1, ?2)")?;

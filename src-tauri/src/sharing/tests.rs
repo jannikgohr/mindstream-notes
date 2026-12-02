@@ -90,6 +90,11 @@ fn share_access_level_collection_access_round_trips() {
 #[test]
 fn rehome_folder_subtree_stamps_detaches_and_tombstones() {
     let db = crate::db::open_memory_for_tests();
+    db.with_conn(|c| {
+        mindstream_storage_core::spaces::add_shared(c, "scope_1")?;
+        Ok(())
+    })
+    .unwrap();
     db.with_conn(|conn| {
         conn.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position, created, modified, etebase_uid, dirty)
@@ -134,7 +139,7 @@ fn rehome_folder_subtree_stamps_detaches_and_tombstones() {
             ("assets", "a1"),
         ] {
             let (scope, uid, dirty): (Option<String>, Option<String>, i64) = conn.query_row(
-                &format!("SELECT share_scope_id, etebase_uid, dirty FROM {table} WHERE id = ?1"),
+                &format!("SELECT NULLIF(space_id, 'vault'), etebase_uid, dirty FROM {table} WHERE id = ?1"),
                 params![id],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )?;
@@ -144,9 +149,9 @@ fn rehome_folder_subtree_stamps_detaches_and_tombstones() {
         }
 
         // Only the four already-pushed rows get a tombstone, all routed to
-        // the vault (share_scope_id NULL) so the old vault items are deleted.
+        // the vault (space_id NULL) so the old vault items are deleted.
         let mut stmt = conn
-            .prepare("SELECT etebase_uid, share_scope_id FROM tombstones ORDER BY etebase_uid")?;
+            .prepare("SELECT etebase_uid, NULLIF(space_id, 'vault') FROM tombstones ORDER BY etebase_uid")?;
         let rows: Vec<(String, Option<String>)> = stmt
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -175,7 +180,7 @@ fn asset_row(
     id: &str,
 ) -> (Option<String>, Option<String>, i64, Vec<u8>) {
     conn.query_row(
-        "SELECT owning_note_id, share_scope_id, dirty, bytes FROM assets WHERE id = ?1",
+        "SELECT owning_note_id, NULLIF(space_id, 'vault'), dirty, bytes FROM assets WHERE id = ?1",
         params![id],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
     )
@@ -185,6 +190,11 @@ fn asset_row(
 #[test]
 fn moving_asset_owner_across_scope_keeps_both_notes_assets_accessible() {
     let db = crate::db::open_memory_for_tests();
+    db.with_conn(|c| {
+        mindstream_storage_core::spaces::add_shared(c, "scope_x")?;
+        Ok(())
+    })
+    .unwrap();
     db.with_conn(|conn| {
         insert_rehome_note(conn, "owner", None);
         insert_rehome_note(conn, "staying", None);
@@ -232,6 +242,11 @@ fn moving_asset_owner_across_scope_keeps_both_notes_assets_accessible() {
 #[test]
 fn moving_non_owner_across_scope_leaves_original_blob_unchanged() {
     let db = crate::db::open_memory_for_tests();
+    db.with_conn(|c| {
+        mindstream_storage_core::spaces::add_shared(c, "scope_x")?;
+        Ok(())
+    })
+    .unwrap();
     db.with_conn(|conn| {
         insert_rehome_note(conn, "owner", None);
         insert_rehome_note(conn, "moving", None);
@@ -267,6 +282,11 @@ fn moving_non_owner_across_scope_leaves_original_blob_unchanged() {
 #[test]
 fn moving_entire_folder_keeps_asset_id_and_unrelated_blobs() {
     let db = crate::db::open_memory_for_tests();
+    db.with_conn(|c| {
+        mindstream_storage_core::spaces::add_shared(c, "scope_x")?;
+        Ok(())
+    })
+    .unwrap();
     db.with_conn(|conn| {
         conn.execute(
             "INSERT INTO collections(id, name, position, created, modified, dirty)
@@ -278,7 +298,7 @@ fn moving_entire_folder_keeps_asset_id_and_unrelated_blobs() {
         insert_rehome_note(conn, "target_note", None);
         insert_rehome_note(conn, "unrelated_note", None);
         conn.execute(
-            "UPDATE notes SET share_scope_id = 'scope_x' WHERE id = 'target_note'",
+            "UPDATE notes SET space_id = 'scope_x' WHERE id = 'target_note'",
             [],
         )?;
         let original = crate::assets::store_deduped(conn, "first", "image/png", b"shared")?;
@@ -311,6 +331,11 @@ fn moving_entire_folder_keeps_asset_id_and_unrelated_blobs() {
 #[test]
 fn scope_split_preserves_history_and_normalizes_late_saves_after_creator_purge() {
     let db = crate::db::open_memory_for_tests();
+    db.with_conn(|c| {
+        mindstream_storage_core::spaces::add_shared(c, "scope_x")?;
+        Ok(())
+    })
+    .unwrap();
     db.with_conn(|conn| {
         insert_rehome_note(conn, "creator", None);
         insert_rehome_note(conn, "moving", None);
@@ -422,18 +447,18 @@ fn share_manifest_names_the_root_and_who_shared_it() {
 
 fn insert_folder(conn: &rusqlite::Connection, id: &str, parent: Option<&str>, scope: Option<&str>) {
     conn.execute(
-        "INSERT INTO collections(id, parent_collection_id, name, position, created, modified, share_scope_id, dirty)
+        "INSERT INTO collections(id, parent_collection_id, name, position, created, modified, space_id, dirty)
          VALUES (?1, ?2, ?1, 0, 1, 1, ?3, 0)",
-        params![id, parent, scope],
+        params![id, parent, mindstream_storage_core::spaces::for_tests(conn, scope)],
     )
     .unwrap();
 }
 
 fn insert_note(conn: &rusqlite::Connection, id: &str, folder: &str, scope: Option<&str>) {
     conn.execute(
-        "INSERT INTO notes(id, parent_collection_id, title, body, position, created, modified, share_scope_id, dirty)
+        "INSERT INTO notes(id, parent_collection_id, title, body, position, created, modified, space_id, dirty)
          VALUES (?1, ?2, ?1, '', 0, 1, 1, ?3, 0)",
-        params![id, folder, scope],
+        params![id, folder, mindstream_storage_core::spaces::for_tests(conn, scope)],
     )
     .unwrap();
 }
@@ -445,19 +470,16 @@ fn sharing_a_folder_marks_its_root_as_shared_by_its_admin() {
         insert_folder(conn, "root", None, None);
         record_outgoing_share(conn, "root", "col_shared", Some("alice"))?;
 
-        let (scope, share_id, role, owner, by_me): (String, String, String, String, i64) = conn
-            .query_row(
-                "SELECT share_scope_id, share_id, shared_role, shared_owner, shared_by_me
-                   FROM collections WHERE id = 'root'",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-            )?;
-        // The collection's uid is both the scope of the rows and the anchor.
-        assert_eq!(scope, "col_shared");
-        assert_eq!(share_id, "col_shared");
-        assert_eq!(role, "admin");
-        assert_eq!(owner, "alice");
-        assert_eq!(by_me, 1);
+        let root = crate::collections::get(conn, "root")?;
+        // The collection's uid is both the space of the rows and the share.
+        assert_eq!(
+            collection_scope(conn, "root")?.as_deref(),
+            Some("col_shared")
+        );
+        assert_eq!(root.share_id.as_deref(), Some("col_shared"));
+        assert_eq!(root.shared_role.as_deref(), Some("admin"));
+        assert_eq!(root.shared_owner.as_deref(), Some("alice"));
+        assert!(root.shared_by_me);
         assert!(is_share_anchor(conn, "root")?);
         Ok::<(), AppError>(())
     })
@@ -484,7 +506,7 @@ fn sharing_a_folder_takes_its_trashed_notes_along() {
             ("collections", "binned"),
         ] {
             let (scope, trashed_at): (Option<String>, Option<i64>) = conn.query_row(
-                &format!("SELECT share_scope_id, trashed_at FROM {table} WHERE id = ?1"),
+                &format!("SELECT NULLIF(space_id, 'vault'), trashed_at FROM {table} WHERE id = ?1"),
                 params![id],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )?;
@@ -532,39 +554,28 @@ fn folder_that_is_wholly_in_its_scope_has_nothing_to_move() {
 fn purge_local_scope_removes_scoped_rows_and_cursors() {
     let db = crate::db::open_memory_for_tests();
     db.with_conn(|conn| {
+        mindstream_storage_core::spaces::share_for_tests(conn, "scope_x", Some("read_write"), None, false)?;
+        mindstream_storage_core::spaces::share_for_tests(conn, "scope_y", Some("read_write"), None, false)?;
         conn.execute(
-            "INSERT INTO collections(id, parent_collection_id, name, position, created, modified, share_scope_id, dirty)
+            "INSERT INTO collections(id, parent_collection_id, name, position, created, modified, space_id, dirty)
              VALUES ('c', NULL, 'C', 0, 1, 1, 'scope_x', 0)",
             [],
         )?;
         conn.execute(
-            "INSERT INTO notes(id, parent_collection_id, title, body, position, created, modified, share_scope_id, dirty)
+            "INSERT INTO notes(id, parent_collection_id, title, body, position, created, modified, space_id, dirty)
              VALUES ('n', 'c', 'N', '', 0, 1, 1, 'scope_x', 0)",
             [],
         )?;
         conn.execute(
-            "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified, share_scope_id, dirty, content_hash)
+            "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified, space_id, dirty, content_hash)
              VALUES ('a', 'n', 'text/plain', x'00', 1, 1, 1, 'scope_x', 0, 'hash_' || 'a')",
             [],
         )?;
         conn.execute(
-            "INSERT INTO tombstones(kind, etebase_uid, queued_at, share_scope_id) VALUES ('note', 'u', 1, 'scope_x')",
+            "INSERT INTO tombstones(kind, etebase_uid, queued_at, space_id) VALUES ('note', 'u', 1, 'scope_x')",
             [],
         )?;
-        for kind in [
-            scope_stoken_key("scope_x"),
-            crate::sync::held_key(&scope_stoken_key("scope_x")),
-        ] {
-            conn.execute(
-                "INSERT INTO sync_state(kind, stoken) VALUES (?1, 's')",
-                params![kind],
-            )?;
-        }
-        // Another folder's cursor stays.
-        conn.execute(
-            "INSERT INTO sync_state(kind, stoken) VALUES (?1, 's')",
-            params![scope_stoken_key("scope_y")],
-        )?;
+        conn.execute("UPDATE spaces SET stoken = 's', holds = 1", [])?;
         Ok::<(), AppError>(())
     })
     .unwrap();
@@ -574,17 +585,21 @@ fn purge_local_scope_removes_scoped_rows_and_cursors() {
     db.with_conn(|conn| {
         let remaining: i64 = conn.query_row(
             "SELECT
-                (SELECT COUNT(*) FROM collections WHERE share_scope_id = 'scope_x') +
-                (SELECT COUNT(*) FROM notes WHERE share_scope_id = 'scope_x') +
-                (SELECT COUNT(*) FROM assets WHERE share_scope_id = 'scope_x') +
-                (SELECT COUNT(*) FROM tombstones WHERE share_scope_id = 'scope_x') +
-                (SELECT COUNT(*) FROM sync_state WHERE kind LIKE '%:scope_x')",
+                (SELECT COUNT(*) FROM collections WHERE space_id = 'scope_x') +
+                (SELECT COUNT(*) FROM notes WHERE space_id = 'scope_x') +
+                (SELECT COUNT(*) FROM assets WHERE space_id = 'scope_x') +
+                (SELECT COUNT(*) FROM tombstones WHERE space_id = 'scope_x') +
+                (SELECT COUNT(*) FROM spaces WHERE id = 'scope_x')",
             [],
             |r| r.get(0),
         )?;
         assert_eq!(remaining, 0);
-        let others: i64 = conn.query_row("SELECT COUNT(*) FROM sync_state", [], |r| r.get(0))?;
-        assert_eq!(others, 1);
+        // Another folder's space and cursor stay.
+        let others: Option<String> =
+            conn.query_row("SELECT stoken FROM spaces WHERE id = 'scope_y'", [], |r| {
+                r.get(0)
+            })?;
+        assert_eq!(others.as_deref(), Some("s"));
         Ok::<(), AppError>(())
     })
     .unwrap();
@@ -597,8 +612,8 @@ fn purge_local_subtree_removes_root_and_descendants_even_without_scope() {
     let db = crate::db::open_memory_for_tests();
     db.with_conn(|conn| {
         conn.execute(
-            "INSERT INTO collections(id, parent_collection_id, name, position, created, modified, share_id, shared_role, dirty)
-             VALUES ('root', NULL, 'Shared', 0, 1, 1, 'folders_uid', 'read_write', 0)",
+            "INSERT INTO collections(id, parent_collection_id, name, position, created, modified, dirty)
+             VALUES ('root', NULL, 'Shared', 0, 1, 1, 0)",
             [],
         )?;
         conn.execute(
@@ -658,17 +673,17 @@ fn purge_local_subtree_removes_root_and_descendants_even_without_scope() {
 #[test]
 fn detach_owner_share_rehomes_to_vault_and_clears_share_metadata() {
     // Stop-sharing's local half: an owner's shared_by_me root + subtree must
-    // come back to the vault (share_scope_id NULL, dirty, tombstoned) with the
-    // anchor's share columns cleared.
+    // come back to the vault (dirty, tombstoned) and stop being a share.
     let db = crate::db::open_memory_for_tests();
     db.with_conn(|conn| {
+        mindstream_storage_core::spaces::share_for_tests(conn, "scope_1", Some("admin"), Some("alice"), true)?;
         conn.execute(
-            "INSERT INTO collections(id, parent_collection_id, name, position, created, modified, etebase_uid, share_scope_id, share_id, shared_role, shared_owner, shared_by_me, dirty)
-             VALUES ('root', NULL, 'Shared', 0, 1, 1, 'scope_root_uid', 'scope_1', 'folders_uid', 'read_write', 'alice', 1, 0)",
+            "INSERT INTO collections(id, parent_collection_id, name, position, created, modified, etebase_uid, space_id, anchor, dirty)
+             VALUES ('root', NULL, 'Shared', 0, 1, 1, 'scope_root_uid', 'scope_1', 1, 0)",
             [],
         )?;
         conn.execute(
-            "INSERT INTO notes(id, parent_collection_id, title, body, position, created, modified, etebase_uid, share_scope_id, dirty)
+            "INSERT INTO notes(id, parent_collection_id, title, body, position, created, modified, etebase_uid, space_id, dirty)
              VALUES ('n1', 'root', 'N1', '', 0, 1, 1, 'scope_n1_uid', 'scope_1', 0)",
             [],
         )?;
@@ -680,27 +695,16 @@ fn detach_owner_share_rehomes_to_vault_and_clears_share_metadata() {
         .unwrap();
 
     db.with_conn(|conn| {
-        let (scope, share_id, role, owner, by_me): (
-            Option<String>,
-            Option<String>,
-            Option<String>,
-            Option<String>,
-            i64,
-        ) = conn.query_row(
-            "SELECT share_scope_id, share_id, shared_role, shared_owner, shared_by_me
-               FROM collections WHERE id = 'root'",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-        )?;
-        assert!(scope.is_none(), "root scope cleared");
-        assert!(share_id.is_none(), "share_id cleared");
-        assert!(role.is_none(), "shared_role cleared");
-        assert!(owner.is_none(), "shared_owner cleared");
-        assert_eq!(by_me, 0, "shared_by_me cleared");
+        let root = crate::collections::get(conn, "root")?;
+        assert!(collection_scope(conn, "root")?.is_none(), "root back in the vault");
+        assert!(root.share_id.is_none(), "share_id cleared");
+        assert!(root.shared_role.is_none(), "shared_role cleared");
+        assert!(root.shared_owner.is_none(), "shared_owner cleared");
+        assert!(!root.shared_by_me, "shared_by_me cleared");
 
         // Subtree note is back on the vault and marked dirty for re-push.
         let (note_scope, note_dirty): (Option<String>, i64) = conn.query_row(
-            "SELECT share_scope_id, dirty FROM notes WHERE id = 'n1'",
+            "SELECT NULLIF(space_id, 'vault'), dirty FROM notes WHERE id = 'n1'",
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
@@ -725,41 +729,9 @@ fn detach_owner_share_rehomes_to_vault_and_clears_share_metadata() {
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
         assert_eq!(from, (Some("scope_1".into()), Some("scope_n1_uid".into())));
-        Ok::<(), AppError>(())
-    })
-    .unwrap();
-}
-
-#[test]
-fn detach_owner_share_clears_metadata_on_null_scope_without_rehome() {
-    // A broken/dev-era outgoing share: shared_by_me but NULL scope. Stopping it
-    // must still clear the share columns (so the folder becomes personal) and
-    // must NOT tombstone the already-pushed vault row (no scope to re-home).
-    let db = crate::db::open_memory_for_tests();
-    db.with_conn(|conn| {
-        conn.execute(
-            "INSERT INTO collections(id, parent_collection_id, name, position, created, modified, etebase_uid, share_id, shared_role, shared_owner, shared_by_me, dirty)
-             VALUES ('root', NULL, 'Broken share', 0, 1, 1, 'vault_root', 'folders_uid', 'read_write', 'me', 1, 0)",
-            [],
-        )?;
-        Ok::<(), AppError>(())
-    })
-    .unwrap();
-
-    db.with_conn(|conn| detach_owner_share(conn, "root"))
-        .unwrap();
-
-    db.with_conn(|conn| {
-        let (share_id, by_me): (Option<String>, i64) = conn.query_row(
-            "SELECT share_id, shared_by_me FROM collections WHERE id = 'root'",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
-        assert!(share_id.is_none(), "share_id cleared");
-        assert_eq!(by_me, 0, "shared_by_me cleared");
-        let tombstones: i64 =
-            conn.query_row("SELECT COUNT(*) FROM tombstones", [], |r| r.get(0))?;
-        assert_eq!(tombstones, 0, "no re-home churn on a NULL-scope share");
+        let space: i64 =
+            conn.query_row("SELECT COUNT(*) FROM spaces WHERE id = 'scope_1'", [], |r| r.get(0))?;
+        assert_eq!(space, 0, "the space goes once nothing is in it");
         Ok::<(), AppError>(())
     })
     .unwrap();
@@ -878,11 +850,13 @@ fn moving_a_folder_into_its_collection_marks_the_root_once() {
 /// A shared root as a device holds it: received from someone, or shared by
 /// this account.
 fn insert_shared_root(conn: &rusqlite::Connection, id: &str, scope: &str, by_me: bool) {
+    let role = if by_me { "admin" } else { "read_write" };
+    mindstream_storage_core::spaces::share_for_tests(conn, scope, Some(role), None, by_me).unwrap();
     conn.execute(
         "INSERT INTO collections(id, parent_collection_id, name, position, created, modified,
-                                 share_scope_id, share_id, shared_role, shared_by_me, dirty)
-         VALUES (?1, NULL, ?1, 0, 1, 1, ?2, ?2, ?3, ?4, 0)",
-        params![id, scope, if by_me { "admin" } else { "read_write" }, by_me],
+                                 space_id, anchor, dirty)
+         VALUES (?1, NULL, ?1, 0, 1, 1, ?2, 1, 0)",
+        params![id, scope],
     )
     .unwrap();
 }
@@ -943,18 +917,19 @@ fn nothing_lost_removes_nothing() {
 fn a_folder_another_device_stopped_sharing_goes_back_to_the_vault() {
     let db = crate::db::open_memory_for_tests();
     db.with_conn(|conn| {
+        mindstream_storage_core::spaces::share_for_tests(conn, "scope_1", Some("admin"), Some("alice"), true)?;
         conn.execute(
-            "INSERT INTO collections(id, parent_collection_id, name, position, created, modified, etebase_uid, share_scope_id, share_id, shared_role, shared_owner, shared_by_me, dirty)
-             VALUES ('root', NULL, 'Shared', 0, 1, 1, 'scope_root_uid', 'scope_1', 'folders_uid', 'admin', 'alice', 1, 0)",
+            "INSERT INTO collections(id, parent_collection_id, name, position, created, modified, etebase_uid, space_id, anchor, dirty)
+             VALUES ('root', NULL, 'Shared', 0, 1, 1, 'scope_root_uid', 'scope_1', 1, 0)",
             [],
         )?;
         conn.execute(
-            "INSERT INTO notes(id, parent_collection_id, title, body, position, created, modified, etebase_uid, share_scope_id, dirty)
+            "INSERT INTO notes(id, parent_collection_id, title, body, position, created, modified, etebase_uid, space_id, dirty)
              VALUES ('n1', 'root', 'N1', 'unpushed edit', 0, 1, 1, 'scope_n1_uid', 'scope_1', 1)",
             [],
         )?;
         conn.execute(
-            "INSERT INTO tombstones(kind, etebase_uid, queued_at, share_scope_id) VALUES ('note', 'u', 1, 'scope_1')",
+            "INSERT INTO tombstones(kind, etebase_uid, queued_at, space_id) VALUES ('note', 'u', 1, 'scope_1')",
             [],
         )?;
         Ok::<(), AppError>(())
@@ -965,13 +940,15 @@ fn a_folder_another_device_stopped_sharing_goes_back_to_the_vault() {
 
     db.with_conn(|conn| {
         let folder: (Option<String>, Option<String>, i64, String) = conn.query_row(
-            "SELECT share_scope_id, etebase_uid, shared_by_me, claim FROM collections WHERE id = 'root'",
+            "SELECT NULLIF(space_id, 'vault'), etebase_uid, anchor, claim FROM collections WHERE id = 'root'",
             [],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )?;
         assert_eq!(folder, (None, None, 0, "home".to_string()));
+        let spaces: i64 = conn.query_row("SELECT COUNT(*) FROM spaces", [], |r| r.get(0))?;
+        assert_eq!(spaces, 1, "only the vault is left");
         let note: (String, Option<String>, Option<String>, i64, String) = conn.query_row(
-            "SELECT body, share_scope_id, etebase_uid, dirty, claim FROM notes WHERE id = 'n1'",
+            "SELECT body, NULLIF(space_id, 'vault'), etebase_uid, dirty, claim FROM notes WHERE id = 'n1'",
             [],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )?;
@@ -987,9 +964,10 @@ fn a_folder_another_device_stopped_sharing_goes_back_to_the_vault() {
 fn a_folder_taken_away_leaves_the_notes_with_unpushed_changes() {
     let db = crate::db::open_memory_for_tests();
     db.with_conn(|conn| {
+        mindstream_storage_core::spaces::share_for_tests(conn, "scope_1", Some("read_write"), Some("alice"), false)?;
         conn.execute(
-            "INSERT INTO collections(id, parent_collection_id, name, position, created, modified, etebase_uid, share_scope_id, share_id, shared_role, shared_owner, shared_by_me, dirty)
-             VALUES ('root', NULL, 'Team', 0, 1, 1, 'scope_root_uid', 'scope_1', 'folders_uid', 'read_write', 'alice', 0, 0)",
+            "INSERT INTO collections(id, parent_collection_id, name, position, created, modified, etebase_uid, space_id, anchor, dirty)
+             VALUES ('root', NULL, 'Team', 0, 1, 1, 'scope_root_uid', 'scope_1', 1, 0)",
             [],
         )?;
         for (id, body, uid, dirty) in [
@@ -998,7 +976,7 @@ fn a_folder_taken_away_leaves_the_notes_with_unpushed_changes() {
             ("new", "my note", None, 1),
         ] {
             conn.execute(
-                "INSERT INTO notes(id, parent_collection_id, title, body, position, created, modified, etebase_uid, share_scope_id, dirty)
+                "INSERT INTO notes(id, parent_collection_id, title, body, position, created, modified, etebase_uid, space_id, dirty)
                  VALUES (?1, 'root', ?1, ?2, 0, 1, 1, ?3, 'scope_1', ?4)",
                 params![id, body, uid, dirty],
             )?;
@@ -1009,7 +987,7 @@ fn a_folder_taken_away_leaves_the_notes_with_unpushed_changes() {
 
     db.with_conn(|conn| {
         conn.execute(
-            "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified, share_scope_id, content_hash)
+            "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified, space_id, content_hash)
              VALUES ('image', 'edited', 'image/png', X'01', 1, 1, 1, 'scope_1', 'hash_' || 'image')",
             [],
         )?;
@@ -1029,7 +1007,7 @@ fn a_folder_taken_away_leaves_the_notes_with_unpushed_changes() {
                 "SELECT EXISTS(SELECT 1 FROM asset_refs r
                    JOIN notes n ON n.id = r.note_id
                    JOIN assets a ON a.id = r.asset_id AND a.owning_note_id = n.id
-                  WHERE a.id = 'image' AND a.share_scope_id IS NULL
+                  WHERE a.id = 'image' AND a.space_id = 'vault'
                     AND n.title LIKE 'edited (unsynced%')",
                 [],
                 |r| r.get(0),
@@ -1052,7 +1030,7 @@ fn a_folder_taken_away_leaves_the_notes_with_unpushed_changes() {
     let kept: Vec<Kept> = db
         .with_conn(|conn| {
             let mut stmt = conn.prepare(
-                "SELECT title, body, parent_collection_id, share_scope_id, etebase_uid, dirty
+                "SELECT title, body, parent_collection_id, NULLIF(space_id, 'vault'), etebase_uid, dirty
                    FROM notes ORDER BY title",
             )?;
             let rows = stmt.query_map([], |r| {

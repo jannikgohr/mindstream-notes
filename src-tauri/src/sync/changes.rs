@@ -15,9 +15,6 @@
 use super::*;
 use crate::sharing::COLLECTION_TYPE_SHARED;
 
-/// Where the account's cursor is kept in `sync_state`.
-pub(super) const KIND_ACCOUNT: &str = "account";
-
 /// How many collections to ask for at a time.
 const PAGE: usize = 100;
 
@@ -41,7 +38,7 @@ pub(super) struct Changes {
 /// sync has done nothing yet, and the caller is told so apart from every
 /// other failure.
 pub(super) fn account_changes(db: &Db, cm: &CollectionManager) -> Result<Changes, RunError> {
-    let since = load_stoken(db, KIND_ACCOUNT)?;
+    let since = load_account_cursor(db)?;
     match list_changes(cm, since.as_deref()) {
         // A cursor the server does not know: the account moved to another
         // server, or this one was set up again. Ask for everything.
@@ -49,7 +46,7 @@ pub(super) fn account_changes(db: &Db, cm: &CollectionManager) -> Result<Changes
             log::warn!(
                 "[sync] the server does not know the account's cursor, starting over ({err})"
             );
-            save_stoken(db, KIND_ACCOUNT, None)?;
+            save_account_cursor(db, None)?;
             list_changes(cm, None)
         }
         other => other,
@@ -122,7 +119,7 @@ fn list_changes(cm: &CollectionManager, since: Option<&str>) -> Result<Changes, 
 pub(super) fn holds_remain(db: &Db) -> AppResult<bool> {
     db.with_conn(|c| {
         Ok(c.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sync_state WHERE kind LIKE 'held:%')",
+            "SELECT EXISTS(SELECT 1 FROM spaces WHERE holds > 0)",
             [],
             |r| r.get(0),
         )?)
@@ -131,9 +128,36 @@ pub(super) fn holds_remain(db: &Db) -> AppResult<bool> {
 
 /// Drop the account's cursor, so the next sync asks about everything.
 pub(crate) fn forget_account_cursor(conn: &Connection) -> AppResult<()> {
+    conn.execute("UPDATE account SET stoken = NULL", [])?;
+    Ok(())
+}
+
+pub(super) fn load_account_cursor(db: &Db) -> AppResult<Option<String>> {
+    db.with_conn(|c| {
+        Ok(c.query_row("SELECT stoken FROM account", [], |r| r.get(0))
+            .optional()?
+            .flatten())
+    })
+}
+
+/// Kept on the account's row, which every sync starts by writing, see
+/// [`super::run_session`].
+pub(super) fn save_account_cursor(db: &Db, stoken: Option<&str>) -> AppResult<()> {
+    db.with_conn(|c| {
+        c.execute("UPDATE account SET stoken = ?1", params![stoken])?;
+        Ok(())
+    })
+}
+
+/// Record the account this database syncs with. Another account than the
+/// one recorded starts without a cursor.
+pub(crate) fn sign_in(conn: &Connection, server_url: &str, username: &str) -> AppResult<()> {
     conn.execute(
-        "DELETE FROM sync_state WHERE kind = ?1",
-        params![KIND_ACCOUNT],
+        "INSERT INTO account (id, server_url, username) VALUES (1, ?1, ?2)
+         ON CONFLICT (id) DO UPDATE SET
+            server_url = excluded.server_url, username = excluded.username, stoken = NULL
+          WHERE server_url != excluded.server_url OR username != excluded.username",
+        params![server_url, username],
     )?;
     Ok(())
 }
@@ -154,8 +178,8 @@ pub(super) fn scopes_to_fetch(changed: &[&str], with_local_work: &[String]) -> V
 
 /// Whether the vault is visited this sync.
 ///
-/// `settled` is false until the device has a vault collection it trusts,
-/// see `ensure_collection`. Until then every sync looks.
+/// `settled` is false until the device knows its vault collection, see
+/// `ensure_vault`. Until then every sync looks.
 pub(super) fn visits_vault(full: bool, settled: bool, changed: bool, local_work: bool) -> bool {
     full || !settled || changed || local_work
 }

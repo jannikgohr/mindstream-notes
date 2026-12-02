@@ -278,7 +278,7 @@ pub async fn open_share_link(app: AppHandle, link: String) -> CommandResult<Shar
         let db = app.state::<Db>();
         let already_member = db.with_conn(|conn| {
             Ok(conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM collections WHERE share_scope_id = ?1)",
+                "SELECT EXISTS(SELECT 1 FROM collections WHERE space_id = ?1)",
                 params![preview.collection_uid()],
                 |row| row.get::<_, bool>(0),
             )?)

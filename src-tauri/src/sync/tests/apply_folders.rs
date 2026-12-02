@@ -7,6 +7,11 @@ use super::*;
 fn stale_vault_pull_does_not_undo_a_local_folder_rehome() {
     let db = open_memory_for_tests();
     db.with_conn(|c| {
+        mindstream_storage_core::spaces::add_shared(c, "new-scope")?;
+        Ok(())
+    })
+    .unwrap();
+    db.with_conn(|c| {
         c.execute(
             "INSERT INTO collections(id, name, position, created, modified, etebase_uid, dirty)
              VALUES ('rehome', 'Renamed Offline', 0, 1, 1, 'old-vault-uid', 1)",
@@ -28,7 +33,7 @@ fn stale_vault_pull_does_not_undo_a_local_folder_rehome() {
     assert!(matches!(repaired, Pulled::Done(None)));
     db.with_conn(|c| {
         let state: (String, Option<String>, Option<String>, i64) = c.query_row(
-            "SELECT name, share_scope_id, etebase_uid, dirty FROM collections WHERE id = 'rehome'",
+            "SELECT name, NULLIF(space_id, 'vault'), etebase_uid, dirty FROM collections WHERE id = 'rehome'",
             [],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )?;
@@ -46,6 +51,11 @@ fn apply_folder_keeps_local_metadata_when_dirty() {
     // An offline folder rename (dirty=1) must not revert to the remote's
     // older name on pull — mirrors the note metadata-preservation path.
     let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        mindstream_storage_core::spaces::add_shared(c, "scope_1")?;
+        Ok(())
+    })
+    .unwrap();
     db.with_conn(|c| {
         c.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position,
@@ -68,7 +78,7 @@ fn apply_folder_keeps_local_metadata_when_dirty() {
     let (name, dirty, scope): (String, i64, Option<String>) = db
         .with_conn(|c| {
             Ok(c.query_row(
-                "SELECT name, dirty, share_scope_id FROM collections WHERE id = 'folder_r'",
+                "SELECT name, dirty, NULLIF(space_id, 'vault') FROM collections WHERE id = 'folder_r'",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )?)
@@ -263,8 +273,13 @@ fn apply_remote_delete_detaches_a_dirty_row() {
 fn a_folder_another_space_takes_over_brings_its_unpushed_notes_along() {
     let db = open_memory_for_tests();
     db.with_conn(|c| {
+        mindstream_storage_core::spaces::add_shared(c, "scope_1")?;
+        Ok(())
+    })
+    .unwrap();
+    db.with_conn(|c| {
         c.execute(
-            "INSERT INTO collections(id, name, position, created, modified, share_scope_id,
+            "INSERT INTO collections(id, name, position, created, modified, space_id,
                                      etebase_uid, dirty)
              VALUES ('shared', 'Shared', 0, 1, 1, 'scope_1', 'uid_root', 0)",
             [],
@@ -273,33 +288,33 @@ fn a_folder_another_space_takes_over_brings_its_unpushed_notes_along() {
         // for its item there because of the new note in it.
         c.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position, created,
-                                     modified, share_scope_id, claim, dirty)
+                                     modified, space_id, claim, dirty)
              VALUES ('sub', 'shared', 'Sub', 0, 1, 1, 'scope_1', 'awaiting', 0)",
             [],
         )?;
         c.execute(
             "INSERT INTO notes(id, parent_collection_id, title, body, position, created,
-                               modified, share_scope_id, dirty)
+                               modified, space_id, dirty)
              VALUES ('new', 'sub', 'New', 'made offline', 0, 1, 1, 'scope_1', 1)",
             [],
         )?;
         // And a folder made inside it offline, with a note of its own.
         c.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position, created,
-                                     modified, share_scope_id, dirty)
+                                     modified, space_id, dirty)
              VALUES ('inner', 'sub', 'Inner', 0, 1, 1, 'scope_1', 1)",
             [],
         )?;
         c.execute(
             "INSERT INTO notes(id, parent_collection_id, title, body, position, created,
-                               modified, share_scope_id, dirty)
+                               modified, space_id, dirty)
              VALUES ('deep', 'inner', 'Deep', 'made offline', 0, 1, 1, 'scope_1', 1)",
             [],
         )?;
         // One trashed here stays where it was trashed.
         c.execute(
             "INSERT INTO notes(id, parent_collection_id, title, body, position, created,
-                               modified, share_scope_id, dirty, trashed_at)
+                               modified, space_id, dirty, trashed_at)
              VALUES ('binned', 'sub', 'Binned', '', 0, 1, 1, 'scope_1', 1, 5)",
             [],
         )?;
@@ -319,7 +334,7 @@ fn a_folder_another_space_takes_over_brings_its_unpushed_notes_along() {
 
     db.with_conn(|c| {
         let folder: (Option<String>, Option<String>, String) = c.query_row(
-            "SELECT parent_collection_id, share_scope_id, name FROM collections
+            "SELECT parent_collection_id, NULLIF(space_id, 'vault'), name FROM collections
               WHERE id = 'sub'",
             [],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
@@ -330,7 +345,7 @@ fn a_folder_another_space_takes_over_brings_its_unpushed_notes_along() {
             "at the vault's top, where it was moved, under its new name"
         );
         let note: (Option<String>, Option<String>, i64) = c.query_row(
-            "SELECT parent_collection_id, share_scope_id, dirty FROM notes WHERE id = 'new'",
+            "SELECT parent_collection_id, NULLIF(space_id, 'vault'), dirty FROM notes WHERE id = 'new'",
             [],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
@@ -340,15 +355,15 @@ fn a_folder_another_space_takes_over_brings_its_unpushed_notes_along() {
             "still in its folder, and no longer shared"
         );
         let shared: i64 = c.query_row(
-            "SELECT (SELECT COUNT(*) FROM notes WHERE share_scope_id IS NOT NULL AND id != 'binned')
+            "SELECT (SELECT COUNT(*) FROM notes WHERE space_id != 'vault' AND id != 'binned')
                   + (SELECT COUNT(*) FROM collections
-                      WHERE share_scope_id IS NOT NULL AND id != 'shared')",
+                      WHERE space_id != 'vault' AND id != 'shared')",
             [],
             |r| r.get(0),
         )?;
         assert_eq!(shared, 0, "the folder made inside it and its note follow");
         let binned: Option<String> = c.query_row(
-            "SELECT share_scope_id FROM notes WHERE id = 'binned'",
+            "SELECT NULLIF(space_id, 'vault') FROM notes WHERE id = 'binned'",
             [],
             |r| r.get(0),
         )?;

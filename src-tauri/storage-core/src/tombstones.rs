@@ -8,12 +8,10 @@ pub fn queue_tombstone(conn: &Connection, kind: &str, etebase_uid: &str) -> AppR
         _ => None,
     };
     type Row = (Option<String>, Option<String>, Option<String>);
-    let (share_scope_id, seen_etag, row_id): Row = match table {
+    let (space_id, seen_etag, row_id): Row = match table {
         Some(table) => conn
             .query_row(
-                &format!(
-                    "SELECT share_scope_id, etebase_etag, id FROM {table} WHERE etebase_uid = ?1"
-                ),
+                &format!("SELECT space_id, etebase_etag, id FROM {table} WHERE etebase_uid = ?1"),
                 params![etebase_uid],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
@@ -23,13 +21,13 @@ pub fn queue_tombstone(conn: &Connection, kind: &str, etebase_uid: &str) -> AppR
     };
     conn.execute(
         "INSERT OR IGNORE INTO tombstones
-            (kind, etebase_uid, queued_at, share_scope_id, seen_etag, row_id)
+            (kind, etebase_uid, queued_at, space_id, seen_etag, row_id)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![
             kind,
             etebase_uid,
             crate::time::now_ms(),
-            share_scope_id,
+            space_id.as_deref().unwrap_or(crate::spaces::VAULT),
             seen_etag,
             row_id
         ],
@@ -37,16 +35,16 @@ pub fn queue_tombstone(conn: &Connection, kind: &str, etebase_uid: &str) -> AppR
     Ok(())
 }
 
-/// Read the `share_scope_id` of the row that owns `etebase_uid` in `table`
-/// (a crate-internal constant at every call site). `None` when the row is
-/// already gone or unscoped.
+/// The shared folder of the row that owns `etebase_uid` in `table` (a
+/// crate-internal constant at every call site). `None` when the row is
+/// already gone or in the vault.
 pub fn scope_of(conn: &Connection, table: &str, etebase_uid: &str) -> AppResult<Option<String>> {
     Ok(conn
         .query_row(
-            &format!("SELECT share_scope_id FROM {table} WHERE etebase_uid = ?1"),
+            &format!("SELECT space_id FROM {table} WHERE etebase_uid = ?1"),
             params![etebase_uid],
-            |r| r.get::<_, Option<String>>(0),
+            |r| r.get::<_, String>(0),
         )
         .optional()?
-        .flatten())
+        .and_then(crate::spaces::scope))
 }

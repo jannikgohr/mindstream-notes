@@ -35,7 +35,7 @@ impl From<ShareAccessLevel> for CollectionAccessLevel {
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct IncomingShare {
     pub invitation_id: String,
-    /// The shared collection. Once accepted it is the `share_scope_id` of
+    /// The shared collection. Once accepted it is the `space_id` of
     /// every row the folder holds.
     pub collection_uid: String,
     /// The folder's name. Missing when the server did not send the

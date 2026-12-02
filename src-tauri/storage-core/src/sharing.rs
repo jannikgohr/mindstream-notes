@@ -4,17 +4,18 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 pub fn ensure_collection_writable(conn: &Connection, id: &str) -> AppResult<()> {
     let denied: bool = conn.query_row(
-        "WITH RECURSIVE ancestors(id, parent_collection_id, share_scope_id, shared_role, shared_by_me) AS (
-            SELECT id, parent_collection_id, share_scope_id, shared_role, shared_by_me FROM collections WHERE id = ?1
-            UNION
-            SELECT c.id, c.parent_collection_id, c.share_scope_id, c.shared_role, c.shared_by_me
-            FROM collections c JOIN ancestors a ON a.parent_collection_id = c.id
-        )
-        SELECT EXISTS(SELECT 1 FROM ancestors a WHERE
-            (a.shared_role = 'read_only' AND a.shared_by_me = 0)
-            OR EXISTS(SELECT 1 FROM collections owner WHERE owner.share_scope_id = a.share_scope_id
-                AND owner.shared_role = 'read_only' AND owner.shared_by_me = 0))",
-        params![id], |r| r.get(0),
+        &format!(
+            "WITH RECURSIVE ancestors(id, parent_collection_id, space_id) AS (
+                SELECT id, parent_collection_id, space_id FROM collections WHERE id = ?1
+                UNION
+                SELECT c.id, c.parent_collection_id, c.space_id
+                FROM collections c JOIN ancestors a ON a.parent_collection_id = c.id
+            )
+            SELECT EXISTS(SELECT 1 FROM ancestors a WHERE {})",
+            crate::spaces::read_only_sql("a.space_id")
+        ),
+        params![id],
+        |r| r.get(0),
     )?;
     if denied {
         return Err(AppError::InvalidArg(
@@ -32,25 +33,22 @@ pub fn ensure_parent_writable(conn: &Connection, parent: Option<&str>) -> AppRes
 }
 
 pub fn ensure_note_writable(conn: &Connection, id: &str) -> AppResult<()> {
-    let row: Option<(Option<String>, Option<String>)> = conn
+    let row: Option<(Option<String>, bool)> = conn
         .query_row(
-            "SELECT parent_collection_id, share_scope_id FROM notes WHERE id = ?1",
+            &format!(
+                "SELECT parent_collection_id, {} FROM notes n WHERE id = ?1",
+                crate::spaces::read_only_sql("n.space_id")
+            ),
             params![id],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
-    let Some((parent, scope)) = row else {
+    let Some((parent, read_only)) = row else {
         return Ok(());
     };
     ensure_parent_writable(conn, parent.as_deref())?;
-    if let Some(scope) = scope {
-        let denied: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM collections WHERE share_scope_id = ?1 AND shared_role = 'read_only' AND shared_by_me = 0)",
-            params![scope], |r| r.get(0),
-        )?;
-        if denied {
-            return Err(AppError::InvalidArg("This shared note is read-only".into()));
-        }
+    if read_only {
+        return Err(AppError::InvalidArg("This shared note is read-only".into()));
     }
     Ok(())
 }
@@ -58,16 +56,16 @@ pub fn ensure_note_writable(conn: &Connection, id: &str) -> AppResult<()> {
 pub fn ensure_subtree_writable(conn: &Connection, id: &str) -> AppResult<()> {
     ensure_collection_writable(conn, id)?;
     let denied: bool = conn.query_row(
-        "WITH RECURSIVE subtree(id) AS (
-            SELECT id FROM collections WHERE id = ?1 UNION
-            SELECT c.id FROM collections c JOIN subtree s ON c.parent_collection_id = s.id
-        ) SELECT EXISTS(SELECT 1 FROM collections c JOIN subtree s ON c.id = s.id
-            WHERE (c.shared_role = 'read_only' AND c.shared_by_me = 0)
-            OR EXISTS(SELECT 1 FROM collections owner WHERE owner.share_scope_id = c.share_scope_id
-                AND owner.shared_role = 'read_only' AND owner.shared_by_me = 0))
-            OR EXISTS(SELECT 1 FROM notes n JOIN subtree s ON n.parent_collection_id = s.id
-                JOIN collections owner ON owner.share_scope_id = n.share_scope_id
-                WHERE owner.shared_role = 'read_only' AND owner.shared_by_me = 0)",
+        &format!(
+            "WITH RECURSIVE subtree(id) AS (
+                SELECT id FROM collections WHERE id = ?1 UNION
+                SELECT c.id FROM collections c JOIN subtree s ON c.parent_collection_id = s.id
+            ) SELECT EXISTS(SELECT 1 FROM collections c JOIN subtree s ON c.id = s.id WHERE {})
+                OR EXISTS(SELECT 1 FROM notes n JOIN subtree s ON n.parent_collection_id = s.id
+                           WHERE {})",
+            crate::spaces::read_only_sql("c.space_id"),
+            crate::spaces::read_only_sql("n.space_id")
+        ),
         params![id],
         |r| r.get(0),
     )?;
@@ -116,7 +114,7 @@ pub fn carry_folder_subtree(
             SELECT ?1
             UNION ALL
             SELECT c.id FROM collections c JOIN subtree s ON c.parent_collection_id = s.id
-             WHERE c.share_id IS NULL {}
+             WHERE c.anchor = 0 {}
         ), folders(id) AS (
             SELECT id FROM subtree
         ), moving(id) AS (
@@ -128,7 +126,8 @@ pub fn carry_folder_subtree(
     );
     let moving_sql = moving_cte.as_str();
 
-    let moving = params![root_folder_id, target_scope];
+    let target = crate::spaces::id(target_scope);
+    let moving = params![root_folder_id, target];
     let column = |sql: &str| -> AppResult<Vec<String>> {
         let mut stmt = conn.prepare(&format!("{moving_sql} {sql}"))?;
         let rows = stmt.query_map(params![root_folder_id], |r| r.get(0))?;
@@ -144,8 +143,8 @@ pub fn carry_folder_subtree(
         conn.execute(
             &format!(
                 "{moving_sql} INSERT OR IGNORE INTO tombstones
-                     (kind, etebase_uid, queued_at, share_scope_id, row_id)
-                 SELECT ?2, from_uid, ?3, share_scope_id, id FROM {table}
+                     (kind, etebase_uid, queued_at, space_id, row_id)
+                 SELECT ?2, from_uid, ?3, space_id, id FROM {table}
                   WHERE id IN (SELECT id FROM {set})
                     AND etebase_uid IS NULL AND from_uid IS NOT NULL AND claim = 'home'
                     AND NOT EXISTS(SELECT 1 FROM tombstones t WHERE t.row_id = {table}.id)"
@@ -174,7 +173,7 @@ pub fn carry_folder_subtree(
     conn.execute(
         &format!(
             "{moving_sql} UPDATE collections
-                SET share_scope_id = ?2, etebase_uid = NULL, dirty = 1
+                SET space_id = ?2, etebase_uid = NULL, dirty = 1
               WHERE id IN (SELECT id FROM folders)"
         ),
         moving,
@@ -182,7 +181,7 @@ pub fn carry_folder_subtree(
     conn.execute(
         &format!(
             "{moving_sql} UPDATE notes
-                SET share_scope_id = ?2, etebase_uid = NULL, dirty = 1
+                SET space_id = ?2, etebase_uid = NULL, dirty = 1
               WHERE id IN (SELECT id FROM moving)"
         ),
         moving,
@@ -203,7 +202,7 @@ pub fn take_back_left_items(conn: &Connection, table: &str, kind: &str) -> AppRe
                FROM tombstones t
               WHERE t.kind = ?1 AND t.row_id = {table}.id AND t.deleted_at IS NULL
                 AND t.seen_etag IS NOT NULL
-                AND t.share_scope_id IS {table}.share_scope_id
+                AND t.space_id = {table}.space_id
                 AND {table}.etebase_uid IS NULL"
         ),
         params![kind],
@@ -244,15 +243,15 @@ pub fn rehome_note_subtree(
     }
     // A row that lost its item at a sign-out still knows which it was.
     conn.execute(
-        "INSERT OR IGNORE INTO tombstones (kind, etebase_uid, queued_at, share_scope_id, row_id)
-         SELECT 'note', from_uid, ?2, share_scope_id, id FROM notes
+        "INSERT OR IGNORE INTO tombstones (kind, etebase_uid, queued_at, space_id, row_id)
+         SELECT 'note', from_uid, ?2, space_id, id FROM notes
           WHERE id = ?1 AND etebase_uid IS NULL AND from_uid IS NOT NULL AND claim = 'home'
             AND NOT EXISTS(SELECT 1 FROM tombstones t WHERE t.row_id = notes.id)",
         params![note_id, crate::time::now_ms()],
     )?;
     conn.execute(
-        "UPDATE notes SET share_scope_id = ?2, etebase_uid = NULL, dirty = 1 WHERE id = ?1",
-        params![note_id, target_scope],
+        "UPDATE notes SET space_id = ?2, etebase_uid = NULL, dirty = 1 WHERE id = ?1",
+        params![note_id, crate::spaces::id(target_scope)],
     )?;
     rehome_assets_for_notes(conn, &[note_id.to_string()], target_scope)?;
     take_back_left_items(conn, "notes", "note")?;
@@ -268,7 +267,7 @@ pub struct RehomeAsset {
     size: i64,
     created: i64,
     etebase_uid: Option<String>,
-    scope: Option<String>,
+    space_id: String,
     content_hash: String,
 }
 
@@ -299,7 +298,7 @@ pub fn rehome_assets_for_notes(
     for asset_id in asset_ids {
         let asset = conn.query_row(
             "SELECT id, owning_note_id, mime_type, bytes, size, created,
-                    etebase_uid, share_scope_id, content_hash
+                    etebase_uid, space_id, content_hash
                FROM assets WHERE id = ?1",
             params![asset_id],
             |r| {
@@ -311,12 +310,12 @@ pub fn rehome_assets_for_notes(
                     size: r.get(4)?,
                     created: r.get(5)?,
                     etebase_uid: r.get(6)?,
-                    scope: r.get(7)?,
+                    space_id: r.get(7)?,
                     content_hash: r.get(8)?,
                 })
             },
         )?;
-        if asset.scope.as_deref() == target_scope {
+        if asset.space_id == crate::spaces::id(target_scope) {
             continue;
         }
         let mut refs: Vec<String> = {
@@ -350,9 +349,14 @@ pub fn rehome_assets_for_notes(
                 crate::tombstones::queue_tombstone(conn, "asset", uid)?;
             }
             conn.execute(
-                "UPDATE assets SET owning_note_id = ?1, share_scope_id = ?2,
+                "UPDATE assets SET owning_note_id = ?1, space_id = ?2,
                         etebase_uid = NULL, modified = ?3, dirty = 1, claim = 'home' WHERE id = ?4",
-                params![moving_refs[0], target_scope, now, asset.id],
+                params![
+                    moving_refs[0],
+                    crate::spaces::id(target_scope),
+                    now,
+                    asset.id
+                ],
             )?;
             continue;
         }
@@ -363,7 +367,7 @@ pub fn rehome_assets_for_notes(
                 let id = format!("asset_{}", uuid::Uuid::new_v4());
                 conn.execute(
                     "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created,
-                                        modified, share_scope_id, content_hash, dirty)
+                                        modified, space_id, content_hash, dirty)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1)",
                     params![
                         id,
@@ -373,7 +377,7 @@ pub fn rehome_assets_for_notes(
                         asset.size,
                         asset.created,
                         now,
-                        target_scope,
+                        crate::spaces::id(target_scope),
                         asset.content_hash
                     ],
                 )?;
@@ -426,13 +430,12 @@ pub fn find_asset_in_scope(
     scope: Option<&str>,
     hash: &str,
 ) -> AppResult<Option<String>> {
-    let sql = if scope.is_some() {
-        "SELECT id FROM assets WHERE share_scope_id = ?1 AND content_hash = ?2 LIMIT 1"
-    } else {
-        "SELECT id FROM assets WHERE share_scope_id IS NULL AND content_hash = ?2 LIMIT 1"
-    };
     Ok(conn
-        .query_row(sql, params![scope, hash], |r| r.get(0))
+        .query_row(
+            "SELECT id FROM assets WHERE space_id = ?1 AND content_hash = ?2 LIMIT 1",
+            params![crate::spaces::id(scope), hash],
+            |r| r.get(0),
+        )
         .optional()?)
 }
 
@@ -460,43 +463,36 @@ pub fn rewrite_note_asset_id(
 /// The share scope a folder currently belongs to (`None` = the vault). Used to
 /// inherit a parent's scope on create and to detect scope changes on move.
 pub fn collection_scope(conn: &Connection, id: &str) -> AppResult<Option<String>> {
-    Ok(conn
-        .query_row(
-            "SELECT share_scope_id FROM collections WHERE id = ?1",
-            params![id],
-            |r| r.get::<_, Option<String>>(0),
-        )
-        .optional()?
-        .flatten())
+    space_of(conn, "collections", id)
 }
 
 /// The share scope a note currently belongs to (`None` = the vault). Mirror of
 /// [`collection_scope`] for the note move + asset-inherit paths.
 pub fn note_scope(conn: &Connection, id: &str) -> AppResult<Option<String>> {
-    Ok(conn
-        .query_row(
-            "SELECT share_scope_id FROM notes WHERE id = ?1",
-            params![id],
-            |r| r.get::<_, Option<String>>(0),
-        )
-        .optional()?
-        .flatten())
+    space_of(conn, "notes", id)
 }
 
-/// Whether a folder is a share anchor: the root of a share, whose scope is
-/// fixed by the share itself and not inherited from its parent. Both the
-/// owner (`record_outgoing_share`) and everyone else (`project_shared_root`)
-/// stamp `share_id` on the root only. What is under it carries
-/// `share_scope_id` and no `share_id`. Callers use this to leave a share's
-/// root in its scope when it is moved.
+fn space_of(conn: &Connection, table: &str, id: &str) -> AppResult<Option<String>> {
+    Ok(conn
+        .query_row(
+            &format!("SELECT space_id FROM {table} WHERE id = ?1"),
+            params![id],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?
+        .and_then(crate::spaces::scope))
+}
+
+/// Whether a folder is the top of a shared folder, whose space is fixed by
+/// the share and not inherited from its parent. Callers use this to leave a
+/// share's root in its space when it is moved.
 pub fn is_share_anchor(conn: &Connection, id: &str) -> AppResult<bool> {
     Ok(conn
         .query_row(
-            "SELECT share_id FROM collections WHERE id = ?1",
+            "SELECT anchor = 1 FROM collections WHERE id = ?1",
             params![id],
-            |r| r.get::<_, Option<String>>(0),
+            |r| r.get(0),
         )
         .optional()?
-        .flatten()
-        .is_some())
+        .unwrap_or(false))
 }

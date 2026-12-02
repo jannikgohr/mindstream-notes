@@ -193,7 +193,7 @@ pub fn run_import(
 
     // ---- Destination ---------------------------------------------------
     let destination = resolve_destination(store, options)?;
-    let share_scope_id = match destination.as_deref() {
+    let scope = match destination.as_deref() {
         Some(id) => store.with_conn_mut(|c| crate::sharing::collection_scope(c, id))?,
         None => None,
     };
@@ -201,7 +201,7 @@ pub fn run_import(
         store,
         &index.folders,
         destination.as_deref(),
-        share_scope_id.as_deref(),
+        scope.as_deref(),
     )?;
     on_progress(ImportProgress {
         phase: "folders",
@@ -257,7 +257,7 @@ pub fn run_import(
                 &mut batch,
                 &mut batch_counts,
                 destination.as_deref(),
-                share_scope_id.as_deref(),
+                scope.as_deref(),
                 &mut positions,
                 &mut report,
             )?;
@@ -274,7 +274,7 @@ pub fn run_import(
         &mut batch,
         &mut batch_counts,
         destination.as_deref(),
-        share_scope_id.as_deref(),
+        scope.as_deref(),
         &mut positions,
         &mut report,
     )?;
@@ -284,7 +284,7 @@ pub fn run_import(
         store,
         link_index.placeholders(),
         destination.as_deref(),
-        share_scope_id.as_deref(),
+        scope.as_deref(),
         &mut positions,
     )?;
 
@@ -375,20 +375,14 @@ fn flush(
     batch: &mut Vec<writer::PreparedNote>,
     counts: &mut PreparedCounts,
     destination: Option<&str>,
-    share_scope_id: Option<&str>,
+    scope: Option<&str>,
     positions: &mut writer::PositionCounters,
     report: &mut ImportReport,
 ) -> AppResult<()> {
     if batch.is_empty() {
         return Ok(());
     }
-    let outcome = writer::write_batch(
-        store,
-        std::mem::take(batch),
-        destination,
-        share_scope_id,
-        positions,
-    )?;
+    let outcome = writer::write_batch(store, std::mem::take(batch), destination, scope, positions)?;
     let counts = std::mem::take(counts);
     report.notes_created += outcome.notes;
     report.attachments_imported += outcome.attachments;

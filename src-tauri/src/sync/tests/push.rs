@@ -8,18 +8,26 @@ use super::*;
 fn dirty_notes_load_only_their_own_sorted_tags_in_the_requested_space() {
     let db = open_memory_for_tests();
     db.with_conn(|conn| {
-        for (id, dirty, scope) in [("vault", 1, None), ("shared", 1, Some("space")), ("clean", 0, None)] {
+        for (id, dirty, scope) in [
+            ("vault", 1, None),
+            ("shared", 1, Some("space")),
+            ("clean", 0, None),
+        ] {
             conn.execute(
-                "INSERT INTO notes (id, title, body, position, created, modified, dirty, share_scope_id)
+                "INSERT INTO notes (id, title, body, position, created, modified, dirty, space_id)
                  VALUES (?1, 'N', '', 0, 1, 1, ?2, ?3)",
-                params![id, dirty, scope],
+                params![id, dirty, spaces::for_tests(conn, scope)],
             )?;
             for tag in ["z", "a"] {
-                conn.execute("INSERT INTO note_tags (note_id, tag) VALUES (?1, ?2)", params![id, format!("{tag}-{id}")])?;
+                conn.execute(
+                    "INSERT INTO note_tags (note_id, tag) VALUES (?1, ?2)",
+                    params![id, format!("{tag}-{id}")],
+                )?;
             }
         }
         Ok(())
-    }).unwrap();
+    })
+    .unwrap();
     for (scope, id) in [(None, "vault"), (Some("space"), "shared")] {
         let notes = load_dirty_notes(&db, scope).unwrap();
         assert_eq!(notes.len(), 1);

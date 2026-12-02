@@ -12,19 +12,20 @@ fn device() -> Db {
     let db = open_memory_for_tests();
     db.with_conn(|c| {
         c.execute(
-            "INSERT INTO sync_state (kind, etebase_collection_uid) VALUES ('vault', ?1)",
+            "UPDATE spaces SET collection_uid = ?1 WHERE id = 'vault'",
             params![VAULT],
         )?;
         for (scope, role, mine) in [
-            ("F", "admin", 1),
-            ("G", "read_write", 0),
-            ("R", "read_only", 0),
+            ("F", "admin", true),
+            ("G", "read_write", false),
+            ("R", "read_only", false),
         ] {
+            spaces::share_for_tests(c, scope, Some(role), None, mine)?;
             c.execute(
-                "INSERT INTO collections (id, name, created, modified, share_scope_id, share_id,
-                                          shared_role, shared_by_me, etebase_uid, dirty)
-                 VALUES (?1, ?1, 1, 1, ?1, ?1, ?2, ?3, 'root_' || ?1, 0)",
-                params![scope, role, mine],
+                "INSERT INTO collections (id, name, created, modified, space_id, anchor,
+                                          etebase_uid, dirty)
+                 VALUES (?1, ?1, 1, 1, ?1, 1, 'root_' || ?1, 0)",
+                params![scope],
             )?;
         }
         Ok(())
@@ -54,9 +55,9 @@ fn note(db: &Db, id: &str, scope: Option<&str>, uid: Option<&str>, dirty: bool, 
     db.with_conn(|c| {
         c.execute(
             "INSERT INTO notes (id, parent_collection_id, title, created, modified,
-                                share_scope_id, etebase_uid, etebase_etag, dirty,
+                                space_id, etebase_uid, etebase_etag, dirty,
                                 moved_at, carry_gen, carry_depth, carried_at)
-             VALUES (?1, ?2, ?1, 1, 1000, ?2, ?3, 'etag', ?4, ?5, ?6, ?7, ?8)",
+             VALUES (?1, ?2, ?1, 1, 1000, ?9, ?3, 'etag', ?4, ?5, ?6, ?7, ?8)",
             params![
                 id,
                 scope,
@@ -65,7 +66,8 @@ fn note(db: &Db, id: &str, scope: Option<&str>, uid: Option<&str>, dirty: bool, 
                 order.moved_at,
                 order.carry_gen,
                 order.carry_depth,
-                order.carried_at
+                order.carried_at,
+                spaces::id(scope)
             ],
         )?;
         Ok(())
@@ -137,7 +139,7 @@ fn pull(db: &Db, payload: &NotePayload, uid: &str, scope: Option<&str>) -> bool 
 fn state(db: &Db, id: &str) -> Option<(Option<String>, Option<String>, String)> {
     db.with_conn(|c| {
         Ok(c.query_row(
-            "SELECT share_scope_id, etebase_uid, claim FROM notes WHERE id = ?1",
+            "SELECT NULLIF(space_id, 'vault'), etebase_uid, claim FROM notes WHERE id = ?1",
             params![id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
@@ -163,7 +165,7 @@ type Queued = (Option<String>, String, Option<String>, Option<i64>);
 fn queued(db: &Db) -> Vec<Queued> {
     db.with_conn(|c| {
         let mut stmt = c.prepare(
-            "SELECT share_scope_id, etebase_uid, row_id, deleted_at FROM tombstones
+            "SELECT NULLIF(space_id, 'vault'), etebase_uid, row_id, deleted_at FROM tombstones
               WHERE kind = 'note' ORDER BY etebase_uid",
         )?;
         let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
@@ -232,7 +234,7 @@ fn a_clean_note_whose_item_moved_waits_and_its_attachments_go_ahead() {
     let image: (Option<String>, Option<String>) = db
         .with_conn(|c| {
             Ok(c.query_row(
-                "SELECT share_scope_id, etebase_uid FROM assets WHERE id = 'img'",
+                "SELECT NULLIF(space_id, 'vault'), etebase_uid FROM assets WHERE id = 'img'",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )?)
@@ -486,7 +488,7 @@ fn a_member_keeps_its_edit_of_a_note_the_owner_took_where_it_cannot_follow() {
     assert_eq!(state(&db, "away"), None);
     let kept: Vec<String> = db
         .with_conn(|c| {
-            let mut stmt = c.prepare("SELECT body FROM notes WHERE share_scope_id = 'G'")?;
+            let mut stmt = c.prepare("SELECT body FROM notes WHERE space_id = 'G'")?;
             let rows = stmt.query_map([], |r| r.get(0))?;
             Ok(rows.collect::<rusqlite::Result<_>>()?)
         })
@@ -620,7 +622,7 @@ fn of_two_moves_into_one_space_the_later_places_the_row() {
         for folder in ["A", "B"] {
             c.execute(
                 "INSERT INTO collections (id, parent_collection_id, name, created, modified,
-                                          share_scope_id, etebase_uid, dirty)
+                                          space_id, etebase_uid, dirty)
                  VALUES (?1, 'F', ?1, 1, 1, 'F', 'uid_' || ?1, 0)",
                 params![folder],
             )?;
@@ -820,14 +822,14 @@ fn a_folder_copy_whose_contents_are_deleted_later_in_the_pull_goes_too() {
         c.execute("DELETE FROM collections WHERE id = 'q'", [])?;
         // The other device's copy and a note in it came first.
         c.execute(
-            "INSERT INTO collections (id, name, created, modified, share_scope_id, etebase_uid,
+            "INSERT INTO collections (id, name, created, modified, space_id, etebase_uid,
                                       etebase_etag, dirty)
              VALUES ('q', 'Q', 1, 1, 'F', 'f_q', 'etag_f', 0)",
             [],
         )?;
         c.execute(
             "INSERT INTO notes (id, parent_collection_id, title, created, modified,
-                                share_scope_id, etebase_uid, etebase_etag, dirty)
+                                space_id, etebase_uid, etebase_etag, dirty)
              VALUES ('inside', 'q', 'inside', 1, 1, 'F', 'f_i', 'etag', 0)",
             [],
         )?;

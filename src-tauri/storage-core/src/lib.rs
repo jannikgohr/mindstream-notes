@@ -22,6 +22,7 @@ pub mod search;
 pub mod serde_helpers;
 pub mod sharing;
 pub mod signatures;
+pub mod spaces;
 pub mod tags_crdt;
 pub mod time;
 pub mod tombstones;

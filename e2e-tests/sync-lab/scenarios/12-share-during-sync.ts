@@ -71,7 +71,7 @@ await scenario(
     await steps([a1, m], 4);
 
     for (const f of folders(a1)) {
-      if (!f.shared_by_me || !f.share_scope_id)
+      if (!f.shared_by_me || !f.shared_space)
         problems.push(`a1: ${f.name} is no longer shared`);
     }
     return {

@@ -118,7 +118,7 @@ pub fn write_folders(
     store: &impl ImportStore,
     folders: &[FolderIndex],
     destination: Option<&str>,
-    share_scope_id: Option<&str>,
+    scope: Option<&str>,
 ) -> AppResult<usize> {
     if folders.is_empty() {
         return Ok(0);
@@ -130,7 +130,7 @@ pub fn write_folders(
         {
             let mut stmt = tx.prepare_cached(
                 "INSERT INTO collections(id, parent_collection_id, name, position,
-                                         created, modified, dirty, share_scope_id)
+                                         created, modified, dirty, space_id)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?5, 1, ?6)",
             )?;
             for folder in folders {
@@ -142,7 +142,7 @@ pub fn write_folders(
                     folder.name,
                     position,
                     now,
-                    share_scope_id,
+                    crate::spaces::id(scope),
                 ])?;
             }
         }
@@ -192,7 +192,7 @@ pub fn write_batch(
     store: &impl ImportStore,
     batch: Vec<PreparedNote>,
     destination: Option<&str>,
-    share_scope_id: Option<&str>,
+    scope: Option<&str>,
     positions: &mut PositionCounters,
 ) -> AppResult<BatchOutcome> {
     if batch.is_empty() {
@@ -201,7 +201,7 @@ pub fn write_batch(
     store.with_conn_mut(|conn| {
         let tx = Batch::begin(conn)?;
         let outcome = index_search_after(&tx, || {
-            write_notes(&tx, batch, destination, share_scope_id, positions)
+            write_notes(&tx, batch, destination, scope, positions)
         })?;
         tx.commit()?;
         Ok(outcome)
@@ -212,7 +212,7 @@ fn write_notes(
     tx: &Connection,
     batch: Vec<PreparedNote>,
     destination: Option<&str>,
-    share_scope_id: Option<&str>,
+    scope: Option<&str>,
     positions: &mut PositionCounters,
 ) -> AppResult<BatchOutcome> {
     let now = crate::time::now_ms();
@@ -238,7 +238,7 @@ fn write_notes(
         // vault to produce state the editor may never look at.
         tx.prepare_cached(
             "INSERT INTO notes(id, parent_collection_id, title, body, position,
-                               created, modified, dirty, note_kind, share_scope_id)
+                               created, modified, dirty, note_kind, space_id)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8, ?9)",
         )?
         .execute(params![
@@ -250,7 +250,7 @@ fn write_notes(
             created,
             modified,
             NoteKind::Markdown,
-            share_scope_id,
+            crate::spaces::id(scope),
         ])?;
 
         for tag in &note.tags {
@@ -361,7 +361,7 @@ pub fn write_placeholders(
     store: &impl ImportStore,
     placeholders: &[super::links::Placeholder],
     destination: Option<&str>,
-    share_scope_id: Option<&str>,
+    scope: Option<&str>,
     positions: &mut PositionCounters,
 ) -> AppResult<usize> {
     if placeholders.is_empty() {
@@ -373,7 +373,7 @@ pub fn write_placeholders(
         index_search_after(&tx, || {
             let mut stmt = tx.prepare_cached(
                 "INSERT INTO notes(id, parent_collection_id, title, body, position,
-                                   created, modified, dirty, note_kind, share_scope_id)
+                                   created, modified, dirty, note_kind, space_id)
                  VALUES (?1, ?2, ?3, '', ?4, ?5, ?5, 1, ?6, ?7)",
             )?;
             for placeholder in placeholders {
@@ -390,7 +390,7 @@ pub fn write_placeholders(
                     position,
                     now,
                     NoteKind::Markdown,
-                    share_scope_id,
+                    crate::spaces::id(scope),
                 ])?;
             }
             Ok(())

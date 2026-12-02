@@ -147,7 +147,7 @@ pub fn carried(conn: &Connection, root: &str, leave_trashed: bool) -> AppResult<
             UNION ALL
             SELECT c.id, s.depth + 1
               FROM collections c JOIN subtree s ON c.parent_collection_id = s.id
-             WHERE c.share_id IS NULL {}
+             WHERE c.anchor = 0 {}
         )",
         kept("c")
     );

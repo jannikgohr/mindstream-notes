@@ -163,13 +163,13 @@ fn origins(
             let queued: Option<(Option<String>, String, Option<String>)> = c
                 .query_row(
                     &format!(
-                        "SELECT t.share_scope_id, t.etebase_uid, t.seen_etag
+                        "SELECT t.space_id, t.etebase_uid, t.seen_etag
                            FROM tombstones t JOIN {table} r ON r.id = t.row_id
                           WHERE t.kind = ?1 AND t.row_id = ?2 AND t.deleted_at IS NULL
-                            AND t.share_scope_id IS NOT r.share_scope_id"
+                            AND t.space_id != r.space_id"
                     ),
                     params![kind, id],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    |r| Ok((spaces::scope(r.get(0)?), r.get(1)?, r.get(2)?)),
                 )
                 .optional()?;
             match queued {
@@ -274,8 +274,8 @@ fn source_gone(conn: &Connection, scope: Option<&str>) -> AppResult<bool> {
         return Ok(false);
     };
     Ok(!conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM collections WHERE share_scope_id = ?1)
-             OR EXISTS(SELECT 1 FROM notes WHERE share_scope_id = ?1)",
+        "SELECT EXISTS(SELECT 1 FROM collections WHERE space_id = ?1)
+             OR EXISTS(SELECT 1 FROM notes WHERE space_id = ?1)",
         params![scope],
         |r| r.get(0),
     )?)
@@ -907,9 +907,8 @@ pub(super) fn refetch_and_remerge(
 }
 
 /// Drain queued deletes for `kind` against the collection `im` is bound to.
-/// `scope` selects which tombstones belong here: `None` = the vault-wide
-/// collection (`share_scope_id IS NULL`), `Some(id)` = that share scope's
-/// collection. Routing by scope keeps a scoped delete from being fired at the
+/// `scope` selects which tombstones belong here: `None` = the vault's
+/// collection, `Some(id)` = that shared folder's collection. Routing by scope keeps a scoped delete from being fired at the
 /// vault collection (where its uid doesn't exist) and vice versa.
 pub(super) fn drain_tombstones(
     db: &Db,
@@ -943,16 +942,16 @@ pub(super) fn drain_tombstones_absorbing(
         // The first half of a move goes up with the second, see `send`.
         let mut stmt = c.prepare(
             "SELECT etebase_uid, seen_etag, row_id, deleted_at FROM tombstones t
-             WHERE kind = ?1 AND share_scope_id IS ?2
+             WHERE kind = ?1 AND space_id = ?2
                AND NOT (deleted_at IS NULL AND (
                    EXISTS(SELECT 1 FROM notes r
                            WHERE t.kind = 'note' AND r.id = t.row_id AND r.etebase_uid IS NULL
-                             AND r.share_scope_id IS NOT t.share_scope_id)
+                             AND r.space_id != t.space_id)
                 OR EXISTS(SELECT 1 FROM collections r
                            WHERE t.kind = 'folder' AND r.id = t.row_id AND r.etebase_uid IS NULL
-                             AND r.share_scope_id IS NOT t.share_scope_id)))",
+                             AND r.space_id != t.space_id)))",
         )?;
-        let rows = stmt.query_map(params![kind, scope], |r| {
+        let rows = stmt.query_map(params![kind, spaces::id(scope)], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -1089,9 +1088,9 @@ fn acknowledge_push(conn: &Connection, receipt: PushReceipt<'_>) -> AppResult<()
         PushedKind::Signature => ("signatures", "signature"),
     };
     let scope_guard = if matches!(receipt.kind, PushedKind::Signature) {
-        "?6 IS NULL"
+        "?6 = 'vault'"
     } else {
-        "share_scope_id IS ?6"
+        "space_id = ?6"
     };
     // A row that has an item again is nobody's to claim. Signatures never
     // leave the vault and have no such mark.
@@ -1115,18 +1114,18 @@ fn acknowledge_push(conn: &Connection, receipt: PushReceipt<'_>) -> AppResult<()
             receipt.id,
             receipt.modified,
             receipt.previous_uid,
-            receipt.scope
+            spaces::id(receipt.scope)
         ],
     )?;
     if changed == 0 {
         conn.execute(
             "INSERT OR IGNORE INTO tombstones
-                (kind, etebase_uid, share_scope_id, queued_at, seen_etag, row_id)
+                (kind, etebase_uid, space_id, queued_at, seen_etag, row_id)
             VALUES (?1, ?2, ?3, ?6, ?4, ?5)",
             params![
                 kind,
                 receipt.uid,
-                receipt.scope,
+                spaces::id(receipt.scope),
                 receipt.etag,
                 receipt.id,
                 mindstream_storage_core::time::now_ms()
@@ -1218,6 +1217,13 @@ mod receipt_tests {
     fn completed_push_for_a_rehomed_or_deleted_note_queues_scoped_cleanup() {
         let db = crate::db::open_memory_for_tests();
         db.with_conn(|c| {
+            for space in ["old-scope", "new-scope"] {
+                mindstream_storage_core::spaces::add_shared(c, space)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        db.with_conn(|c| {
             let note = crate::notes::create(
                 c,
                 crate::notes::CreateNote {
@@ -1228,7 +1234,7 @@ mod receipt_tests {
                 },
             )?;
             c.execute(
-                "UPDATE notes SET share_scope_id = 'new-scope' WHERE id = ?1",
+                "UPDATE notes SET space_id = 'new-scope' WHERE id = ?1",
                 params![note.summary.id],
             )?;
             for (id, uid) in [
@@ -1257,7 +1263,7 @@ mod receipt_tests {
             assert!(uid.is_none());
             assert_eq!(
                 c.query_row(
-                    "SELECT count(*) FROM tombstones WHERE share_scope_id = 'old-scope'",
+                    "SELECT count(*) FROM tombstones WHERE space_id = 'old-scope'",
                     [],
                     |r| r.get::<_, i64>(0)
                 )?,

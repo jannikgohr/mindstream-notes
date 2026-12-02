@@ -122,7 +122,7 @@ try:
     with sqlite3.connect(vault / "mindstream.db") as conn:
         enabled, accepted = conn.execute("SELECT enabled, accepted_hash FROM plugins WHERE id = 'com.test.portable'").fetchone()
         assert not enabled and not accepted
-        assert conn.execute("SELECT COUNT(*) FROM sync_state").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM spaces WHERE collection_uid IS NOT NULL OR stoken IS NOT NULL").fetchone()[0] == 0
     assert any(path.joinpath("plugin-data/before").is_file() for path in (vault / "backups").glob("pre-restore-files-*"))
     fixture.operation("open", vault_id="target")
     h.wait(lambda: fixture.ready("target"))

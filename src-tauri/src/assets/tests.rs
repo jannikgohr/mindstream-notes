@@ -640,11 +640,16 @@ fn the_sweep_frees_an_upload_the_note_never_saved() {
 #[test]
 fn upload_inherits_owning_note_share_scope() {
     let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        mindstream_storage_core::spaces::add_shared(c, "scope_1")?;
+        Ok(())
+    })
+    .unwrap();
     let note_id = make_markdown_note(&db);
     // Put the note into a share scope, as create-time inheritance would.
     db.with_conn(|c| {
         c.execute(
-            "UPDATE notes SET share_scope_id = 'scope_1' WHERE id = ?1",
+            "UPDATE notes SET space_id = 'scope_1' WHERE id = ?1",
             params![note_id],
         )?;
         Ok::<(), AppError>(())
@@ -667,7 +672,7 @@ fn upload_inherits_owning_note_share_scope() {
     let scope: Option<String> = db
         .with_conn(|c| {
             Ok(c.query_row(
-                "SELECT share_scope_id FROM assets WHERE id = ?1",
+                "SELECT NULLIF(space_id, 'vault') FROM assets WHERE id = ?1",
                 params![asset.summary.id],
                 |r| r.get(0),
             )?)
@@ -850,11 +855,16 @@ fn identical_bytes_in_different_scopes_are_not_shared() {
     // collection and push it to that scope's recipients. Storing it twice is
     // the cost of not crossing an E2EE boundary.
     let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        mindstream_storage_core::spaces::add_shared(c, "scope_1")?;
+        Ok(())
+    })
+    .unwrap();
     let vault_note = make_markdown_note(&db);
     let shared_note = make_markdown_note(&db);
     db.with_conn(|c| {
         c.execute(
-            "UPDATE notes SET share_scope_id = 'scope_1' WHERE id = ?1",
+            "UPDATE notes SET space_id = 'scope_1' WHERE id = ?1",
             params![shared_note],
         )?;
         Ok::<(), AppError>(())
@@ -875,7 +885,7 @@ fn identical_bytes_in_different_scopes_are_not_shared() {
     let scope: Option<String> = db
         .with_conn(|c| {
             Ok(c.query_row(
-                "SELECT share_scope_id FROM assets WHERE id = ?1",
+                "SELECT NULLIF(space_id, 'vault') FROM assets WHERE id = ?1",
                 params![b],
                 |r| r.get(0),
             )?)
@@ -1036,11 +1046,16 @@ fn the_sweep_frees_an_image_whose_last_reference_went_with_a_folder() {
 #[test]
 fn stale_save_after_scope_move_uses_remap_after_original_blob_is_purged() {
     let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        mindstream_storage_core::spaces::add_shared(c, "scope_x")?;
+        Ok(())
+    })
+    .unwrap();
     let moving = make_markdown_note(&db);
     let staying = make_markdown_note(&db);
     db.with_conn(|c| {
         c.execute(
-            "INSERT INTO collections(id, name, position, created, modified, share_scope_id)
+            "INSERT INTO collections(id, name, position, created, modified, space_id)
              VALUES ('shared_folder', 'Shared', 0, 1, 1, 'scope_x')",
             [],
         )?;

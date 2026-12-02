@@ -36,8 +36,6 @@ const HEADER_PAGE: usize = 500;
 pub(super) struct SpacePull<'a> {
     /// `None` for the vault, the share scope's id for a shared folder.
     pub(super) scope: Option<&'a str>,
-    /// Where this space's cursor is kept in `sync_state`.
-    pub(super) stoken_key: &'a str,
     /// False for a share this account can only read. Its local rows give way
     /// to the remote ones, whatever state they are in.
     pub(super) preserve_dirty_local_edits: bool,
@@ -117,7 +115,6 @@ pub(super) fn by_kind<T>(items: impl IntoIterator<Item = (Option<ItemKind>, T)>)
 /// until [`settle_held`] has dealt with them.
 pub(super) struct Held {
     scope: Option<String>,
-    stoken_key: String,
     preserve_dirty_local_edits: bool,
     /// The cursor the pull reached.
     stoken: Option<String>,
@@ -138,21 +135,25 @@ pub(super) fn hold_again(held_before: u32) -> Option<u32> {
     (held_before + 1 < MAX_HOLDS).then_some(held_before + 1)
 }
 
-/// Where the number of syncs a space's cursor has waited is kept.
-pub(crate) fn held_key(stoken_key: &str) -> String {
-    format!("held:{stoken_key}")
-}
-
-fn load_holds(db: &Db, stoken_key: &str) -> AppResult<u32> {
-    Ok(load_stoken(db, &held_key(stoken_key))?
-        .and_then(|count| count.parse().ok())
-        .unwrap_or(0))
-}
-
-fn clear_holds(db: &Db, stoken_key: &str) -> AppResult<()> {
-    let key = held_key(stoken_key);
+/// How many syncs the cursor of the space `scope` has waited.
+fn load_holds(db: &Db, scope: Option<&str>) -> AppResult<u32> {
     db.with_conn(|c| {
-        c.execute("DELETE FROM sync_state WHERE kind = ?1", params![key])?;
+        Ok(c.query_row(
+            "SELECT holds FROM spaces WHERE id = ?1",
+            params![spaces::id(scope)],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or(0))
+    })
+}
+
+fn save_holds(db: &Db, scope: Option<&str>, holds: u32) -> AppResult<()> {
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE spaces SET holds = ?2 WHERE id = ?1",
+            params![spaces::id(scope), holds],
+        )?;
         Ok(())
     })
 }
@@ -168,7 +169,6 @@ pub(super) fn settle_held(db: &Db, held: Vec<Held>, delta: &mut SyncDelta) -> Ap
     for space in held {
         let pull = SpacePull {
             scope: space.scope.as_deref(),
-            stoken_key: &space.stoken_key,
             preserve_dirty_local_edits: space.preserve_dirty_local_edits,
         };
         let mut applier = Applier {
@@ -188,27 +188,27 @@ pub(super) fn settle_held(db: &Db, held: Vec<Held>, delta: &mut SyncDelta) -> Ap
 
         if !refused.is_empty() {
             let uids: Vec<&str> = refused.iter().map(|(_, item)| item.uid()).collect();
-            match hold_again(load_holds(db, &space.stoken_key)?) {
+            match hold_again(load_holds(db, pull.scope)?) {
                 Some(count) => {
                     log::warn!(
                         "[sync] {}: {} item(s) name rows that live in another space ({}); trying again next sync",
-                        space.stoken_key,
+                        spaces::id(pull.scope),
                         uids.len(),
                         uids.join(", ")
                     );
-                    save_stoken(db, &held_key(&space.stoken_key), Some(&count.to_string()))?;
+                    save_holds(db, pull.scope, count)?;
                     continue;
                 }
                 None => log::error!(
                     "[sync] {}: dropping {} item(s) that name rows of another space ({})",
-                    space.stoken_key,
+                    spaces::id(pull.scope),
                     uids.len(),
                     uids.join(", ")
                 ),
             }
         }
-        save_stoken(db, &space.stoken_key, space.stoken.as_deref())?;
-        clear_holds(db, &space.stoken_key)?;
+        save_cursor(db, pull.scope, space.stoken.as_deref())?;
+        save_holds(db, pull.scope, 0)?;
     }
     Ok(())
 }
@@ -235,9 +235,9 @@ pub(super) fn pull_space(
             Err(err) if !already_retried && is_bad_stoken_error(&err) => {
                 log::warn!(
                     "[sync] bad_stoken on {} pull, resetting the cursor and retrying ({err})",
-                    space.stoken_key
+                    spaces::id(space.scope)
                 );
-                save_stoken(db, space.stoken_key, None)?;
+                save_cursor(db, space.scope, None)?;
                 already_retried = true;
             }
             Err(err) => return Err(err),
@@ -251,7 +251,7 @@ fn pull_space_once(
     space: &SpacePull<'_>,
     delta: &mut SyncDelta,
 ) -> AppResult<Option<Held>> {
-    let stoken = load_stoken(db, space.stoken_key)?;
+    let stoken = load_cursor(db, space.scope)?;
     let mut applier = Applier {
         db,
         space,
@@ -266,9 +266,9 @@ fn pull_space_once(
         None => applier.pull_in_batches(im, None)?,
         Some(since) => {
             let opts = FetchOptions::new().stoken(Some(since));
-            let page = im
-                .list(Some(&opts))
-                .map_err(|e| AppError::InvalidArg(format!("list {}: {e}", space.stoken_key)))?;
+            let page = im.list(Some(&opts)).map_err(|e| {
+                AppError::InvalidArg(format!("list {}: {e}", spaces::id(space.scope)))
+            })?;
             if page.done() {
                 applier.apply_page(im, page.data())?;
                 page.stoken().map(str::to_string).or_else(|| stoken.clone())
@@ -286,18 +286,17 @@ fn pull_space_once(
     if !refused.is_empty() {
         return Ok(Some(Held {
             scope: space.scope.map(str::to_string),
-            stoken_key: space.stoken_key.to_string(),
             preserve_dirty_local_edits: space.preserve_dirty_local_edits,
             stoken: new_stoken,
             items: refused,
         }));
     }
     if new_stoken != stoken {
-        save_stoken(db, space.stoken_key, new_stoken.as_deref())?;
+        save_cursor(db, space.scope, new_stoken.as_deref())?;
     }
     // Nothing waits here any more, whatever an earlier sync counted. A
     // count left behind would hold the account's cursor back for good.
-    clear_holds(db, space.stoken_key)?;
+    save_holds(db, space.scope, 0)?;
     Ok(None)
 }
 
@@ -409,7 +408,7 @@ impl Applier<'_> {
                         continue;
                     }
                     None => {
-                        let what = self.space.stoken_key;
+                        let what = spaces::id(self.space.scope);
                         return Err(AppError::InvalidArg(format!("fetch {what} items: {e}")));
                     }
                 },
@@ -441,7 +440,7 @@ impl Applier<'_> {
         im: &ItemManager,
         since: Option<&str>,
     ) -> AppResult<Option<String>> {
-        let what = self.space.stoken_key;
+        let what = spaces::id(self.space.scope);
         let mut cursor = since.map(str::to_string);
         let mut wanted: [Vec<String>; 4] = Default::default();
         loop {

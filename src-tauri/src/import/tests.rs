@@ -1730,7 +1730,8 @@ fn importing_directly_into_a_read_only_share_writes_nothing() {
         .write("Sub/Source.md", "# Source\n![pic](pic.png)")
         .write_bytes("Sub/pic.png", &[1, 2, 3]);
     db.with_conn(|c| {
-        c.execute("INSERT INTO collections(id, name, created, modified, share_scope_id, shared_role, shared_by_me) VALUES ('locked', 'Read only', 1, 1, 'scope', 'read_only', 0)", [])?;
+        mindstream_storage_core::spaces::share_for_tests(c, "scope", Some("read_only"), Some("bo"), false)?;
+        c.execute("INSERT INTO collections(id, name, created, modified, space_id, anchor) VALUES ('locked', 'Read only', 1, 1, 'scope', 1)", [])?;
         Ok(())
     }).unwrap();
     let counts = || {

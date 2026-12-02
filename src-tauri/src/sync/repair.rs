@@ -24,10 +24,7 @@ use crate::auth;
 use crate::db::Db;
 use crate::error::{AppError, AppResult, CommandResult};
 
-use super::{
-    catch_blocking_panic, ensure_collection, item_type, scheduler, ItemKind, COLLECTION_TYPE_VAULT,
-    KIND_VAULT,
-};
+use super::{catch_blocking_panic, ensure_vault, item_type, scheduler, ItemKind};
 
 #[derive(Debug, Default, Serialize, Clone)]
 pub struct CorruptAudit {
@@ -92,7 +89,7 @@ fn audit_impl(db: &Db, account: &Account) -> AppResult<CorruptAudit> {
 
     let mut audit = CorruptAudit::default();
 
-    let vault_col = ensure_collection(db, &cm, KIND_VAULT, COLLECTION_TYPE_VAULT, &[])?;
+    let vault_col = ensure_vault(db, &cm, &[])?;
     let vault_im = cm
         .item_manager(&vault_col)
         .map_err(|e| AppError::InvalidArg(format!("item_manager(vault): {e}")))?;
@@ -257,7 +254,7 @@ fn purge_impl(
         .map_err(|e| AppError::InvalidArg(format!("collection_manager: {e}")))?;
 
     // --- Note: verify corrupt, then tombstone. ---
-    let vault_col = ensure_collection(db, &cm, KIND_VAULT, COLLECTION_TYPE_VAULT, &[])?;
+    let vault_col = ensure_vault(db, &cm, &[])?;
     let notes_im = cm
         .item_manager(&vault_col)
         .map_err(|e| AppError::InvalidArg(format!("item_manager(vault): {e}")))?;

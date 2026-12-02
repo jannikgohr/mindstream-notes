@@ -409,8 +409,9 @@ fn ink_conversion_rejects_a_pdf_from_another_share_scope_atomically() {
                 bytes: vec![37, 80, 68, 70],
             },
         )?;
+        mindstream_storage_core::spaces::add_shared(c, "other_scope")?;
         c.execute(
-            "UPDATE assets SET share_scope_id = 'other_scope' WHERE id = ?1",
+            "UPDATE assets SET space_id = 'other_scope' WHERE id = ?1",
             params![asset.summary.id],
         )?;
         let before: i64 = c.query_row("SELECT COUNT(*) FROM notes", [], |r| r.get(0))?;

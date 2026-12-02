@@ -329,7 +329,7 @@ checks that a shared drawing loads only trusted embeds, for owner and guest.
 - **Steps:** B accepts → assert the notification clears → after a sync, assert
   the root appears **in B's Shared view**, not Home.
 - **Proves:** the accept, and the projection that marks the root shared.
-- **Watch for:** the root in Home with no `shared_role`/`share_id`; a
+- **Watch for:** the root in Home with no role or share on its space; a
   read-only recipient whose root stays empty after the first sync.
 - **Covered.**
 
@@ -367,7 +367,7 @@ invitation now.
   rights, B's edit converges back to A.
 - **Proves:** rows move from the vault into the shared collection and land on
   the recipient with assets; items created in or moved into the subtree inherit
-  its `share_scope_id` without a re-invite.
+  its space without a re-invite.
 - **Watch for:** the root arriving under B's tree root by orphan reparenting;
   moving the share root within the vault losing its scope; a read-only
   recipient's local edit looping as a failed push.
@@ -623,7 +623,7 @@ the app does not sign itself back in.
 ### 6.4 Same-server sign-out/sign-in does not duplicate the vault (P1)
 
 - **Why e2e:** `reset_sync_cursors` clears every `etebase_uid` on sign-out. The
-  vault re-converges only if `ensure_collection` adopts instead of creating,
+  vault re-converges only if `ensure_vault` adopts instead of creating,
   `run` pulls before pushing, `apply_note_payload` re-links by payload id, and
   `push_notes` takes its update branch. Only the third has a unit test
   (`apply_note_relinks_a_row_whose_etebase_uid_was_cleared`).

@@ -11,7 +11,7 @@
 //! in which someone holds part of a shared folder. An invite link is the
 //! same invitation, addressed to whoever holds the link (see `links`).
 //!
-//! Locally a row belongs to a shared folder when its `share_scope_id` is
+//! Locally a row belongs to a shared folder when its `space_id` is
 //! that collection's uid. Sharing a folder re-homes its subtree: every
 //! folder, note and attachment under the root is stamped with the uid and
 //! detached from the vault (see `rehome_folder_subtree`), and `sync::scopes`

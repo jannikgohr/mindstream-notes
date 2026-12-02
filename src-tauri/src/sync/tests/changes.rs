@@ -4,18 +4,18 @@ use super::*;
 
 fn folder(conn: &Connection, id: &str, scope: Option<&str>, dirty: i64) {
     conn.execute(
-        "INSERT INTO collections(id, name, position, created, modified, share_scope_id, dirty)
+        "INSERT INTO collections(id, name, position, created, modified, space_id, dirty)
          VALUES (?1, ?1, 0, 1, 1, ?2, ?3)",
-        params![id, scope, dirty],
+        params![id, spaces::for_tests(conn, scope), dirty],
     )
     .unwrap();
 }
 
 fn note(conn: &Connection, id: &str, scope: Option<&str>, dirty: i64) {
     conn.execute(
-        "INSERT INTO notes(id, title, body, position, created, modified, share_scope_id, dirty)
+        "INSERT INTO notes(id, title, body, position, created, modified, space_id, dirty)
          VALUES (?1, ?1, '', 0, 1, 1, ?2, ?3)",
-        params![id, scope, dirty],
+        params![id, spaces::for_tests(conn, scope), dirty],
     )
     .unwrap();
 }
@@ -23,18 +23,18 @@ fn note(conn: &Connection, id: &str, scope: Option<&str>, dirty: i64) {
 fn asset(conn: &Connection, id: &str, owner: Option<&str>, scope: Option<&str>, dirty: i64) {
     conn.execute(
         "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified,
-                            share_scope_id, dirty, content_hash)
+                            space_id, dirty, content_hash)
          VALUES (?1, ?2, 'image/png', x'00', 1, 1, 1, ?3, ?4, 'hash_' || ?1)",
-        params![id, owner, scope, dirty],
+        params![id, owner, spaces::for_tests(conn, scope), dirty],
     )
     .unwrap();
 }
 
 fn tombstone(conn: &Connection, kind: &str, uid: &str, scope: Option<&str>) {
     conn.execute(
-        "INSERT INTO tombstones(kind, etebase_uid, queued_at, share_scope_id)
+        "INSERT INTO tombstones(kind, etebase_uid, queued_at, space_id)
          VALUES (?1, ?2, 1, ?3)",
-        params![kind, uid, scope],
+        params![kind, uid, spaces::for_tests(conn, scope)],
     )
     .unwrap();
 }
@@ -213,38 +213,62 @@ fn folder_with_work_is_fetched_unless_the_list_brought_it() {
 
 #[test]
 fn space_that_still_waits_holds_the_account_cursor_back() {
-    let db = open_memory_for_tests();
+    let db = settled();
     assert!(!holds_remain(&db).unwrap());
 
     // A cursor of a space is not a hold.
-    save_stoken(&db, "scope:share_a", Some("st_1")).unwrap();
-    save_stoken(&db, KIND_VAULT, Some("st_2")).unwrap();
+    save_cursor(&db, Some("share_a"), Some("st_1")).unwrap();
+    save_cursor(&db, None, Some("st_2")).unwrap();
     assert!(!holds_remain(&db).unwrap());
 
-    save_stoken(&db, &held_key("scope:share_a"), Some("1")).unwrap();
+    db.with_conn(|c| {
+        c.execute("UPDATE spaces SET holds = 1 WHERE id = 'share_a'", [])?;
+        Ok(())
+    })
+    .unwrap();
     assert!(holds_remain(&db).unwrap());
+}
+
+fn signed_in(db: &Db) {
+    db.with_conn(|c| sign_in(c, "https://sync.example", "ada"))
+        .unwrap();
 }
 
 #[test]
 fn forgetting_the_account_cursor_leaves_every_other_cursor() {
-    let db = open_memory_for_tests();
-    save_stoken(&db, KIND_ACCOUNT, Some("st_account")).unwrap();
-    save_stoken(&db, KIND_VAULT, Some("st_vault")).unwrap();
-    save_stoken(&db, "scope:share_a", Some("st_share")).unwrap();
+    let db = settled();
+    signed_in(&db);
+    save_account_cursor(&db, Some("st_account")).unwrap();
+    save_cursor(&db, None, Some("st_vault")).unwrap();
+    save_cursor(&db, Some("share_a"), Some("st_share")).unwrap();
 
     db.with_conn(forget_account_cursor).unwrap();
 
-    assert_eq!(load_stoken(&db, KIND_ACCOUNT).unwrap(), None);
+    assert_eq!(load_account_cursor(&db).unwrap(), None);
+    assert_eq!(load_cursor(&db, None).unwrap().as_deref(), Some("st_vault"));
     assert_eq!(
-        load_stoken(&db, KIND_VAULT).unwrap().as_deref(),
-        Some("st_vault")
-    );
-    assert_eq!(
-        load_stoken(&db, "scope:share_a").unwrap().as_deref(),
+        load_cursor(&db, Some("share_a")).unwrap().as_deref(),
         Some("st_share")
     );
     // Forgetting what is not there is fine.
     db.with_conn(forget_account_cursor).unwrap();
+}
+
+#[test]
+fn another_account_starts_without_the_cursor_and_the_same_one_keeps_it() {
+    let db = settled();
+    signed_in(&db);
+    save_account_cursor(&db, Some("st_account")).unwrap();
+
+    signed_in(&db);
+    assert_eq!(
+        load_account_cursor(&db).unwrap().as_deref(),
+        Some("st_account")
+    );
+
+    db.with_conn(|c| sign_in(c, "https://sync.example", "bo"))
+        .unwrap();
+    assert_eq!(load_account_cursor(&db).unwrap(), None);
 }
 
 /// The first sync of every run asks about everything, so opening the
@@ -259,16 +283,14 @@ fn opening_the_database_forgets_the_account_cursor() {
     let path = dir.join("notes.db");
     {
         let db = Db::open(&path).unwrap();
-        save_stoken(&db, KIND_ACCOUNT, Some("st_account")).unwrap();
-        save_stoken(&db, KIND_VAULT, Some("st_vault")).unwrap();
+        signed_in(&db);
+        save_account_cursor(&db, Some("st_account")).unwrap();
+        save_cursor(&db, None, Some("st_vault")).unwrap();
     }
 
     let db = Db::open(&path).unwrap();
-    assert_eq!(load_stoken(&db, KIND_ACCOUNT).unwrap(), None);
-    assert_eq!(
-        load_stoken(&db, KIND_VAULT).unwrap().as_deref(),
-        Some("st_vault")
-    );
+    assert_eq!(load_account_cursor(&db).unwrap(), None);
+    assert_eq!(load_cursor(&db, None).unwrap().as_deref(), Some("st_vault"));
 
     drop(db);
     let _ = std::fs::remove_dir_all(&dir);

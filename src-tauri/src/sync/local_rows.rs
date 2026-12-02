@@ -1,9 +1,8 @@
-//! Reading dirty local rows and the per-kind sync cursors.
+//! Reading dirty local rows and the spaces' pull cursors.
 //!
 //! Everything push needs to know about the SQLite side lives here: the
-//! `Dirty*` row structs, their loaders, and the `sync_state` stoken
-//! accessors. Keeping it separate from `push` means the SQL can be
-//! tested without an Etebase account.
+//! `Dirty*` row structs, their loaders, and the cursors. Keeping it separate
+//! from `push` means the SQL can be tested without an Etebase account.
 
 use super::*;
 use mindstream_storage_core::moves::{read_key, MoveKey, KEY_COLUMNS};
@@ -25,16 +24,14 @@ pub(super) struct DirtyFolder {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct VaultCollectionCandidate<'a> {
-    pub(super) uid: &'a str,
+pub(super) struct VaultCollectionCandidate {
     pub(super) is_deleted: bool,
     pub(super) access_level: CollectionAccessLevel,
 }
 
-impl<'a> From<&'a Collection> for VaultCollectionCandidate<'a> {
-    fn from(collection: &'a Collection) -> Self {
+impl From<&Collection> for VaultCollectionCandidate {
+    fn from(collection: &Collection) -> Self {
         Self {
-            uid: collection.uid(),
             is_deleted: collection.is_deleted(),
             access_level: collection.access_level(),
         }
@@ -44,7 +41,7 @@ impl<'a> From<&'a Collection> for VaultCollectionCandidate<'a> {
 /// Whether a collection of the vault's type can be this account's vault.
 /// One the account can only read is somebody else's, shared by a client that
 /// is not this app.
-pub(super) fn usable_vault_collection(candidate: &VaultCollectionCandidate<'_>) -> bool {
+pub(super) fn usable_vault_collection(candidate: &VaultCollectionCandidate) -> bool {
     !candidate.is_deleted && !matches!(candidate.access_level, CollectionAccessLevel::ReadOnly)
 }
 
@@ -106,10 +103,10 @@ pub(super) fn load_dirty_folders(db: &Db, scope: Option<&str>) -> AppResult<Vec<
                     trashed_at, {KEY_COLUMNS}, from_space, from_uid
              FROM collections WHERE dirty = 1
                AND NOT {}
-               AND ((?1 IS NULL AND share_scope_id IS NULL) OR share_scope_id = ?1)",
+               AND space_id = ?1",
             in_waiting_folder("collections.id")
         ))?;
-        let rows = stmt.query_map(params![scope], |r| {
+        let rows = stmt.query_map(params![spaces::id(scope)], |r| {
             Ok(DirtyFolder {
                 id: r.get(0)?,
                 parent_collection_id: r.get(1)?,
@@ -135,10 +132,10 @@ pub(super) fn load_dirty_notes(db: &Db, scope: Option<&str>) -> AppResult<Vec<Di
                     tags_state, {KEY_COLUMNS}, from_space, from_uid
              FROM notes WHERE dirty = 1 AND claim = 'home'
                AND NOT {}
-               AND ((?1 IS NULL AND share_scope_id IS NULL) OR share_scope_id = ?1)",
+               AND space_id = ?1",
             in_waiting_folder("notes.parent_collection_id")
         ))?;
-        let rows = stmt.query_map(params![scope], |r| {
+        let rows = stmt.query_map(params![spaces::id(scope)], |r| {
             Ok(DirtyNote {
                 id: r.get(0)?,
                 parent_collection_id: r.get(1)?,
@@ -173,10 +170,10 @@ pub(super) fn load_dirty_notes(db: &Db, scope: Option<&str>) -> AppResult<Vec<Di
             "SELECT t.note_id, t.tag FROM notes n
              JOIN note_tags t ON t.note_id = n.id
              WHERE n.dirty = 1
-               AND ((?1 IS NULL AND n.share_scope_id IS NULL) OR n.share_scope_id = ?1)
+               AND n.space_id = ?1
              ORDER BY t.tag",
         )?;
-        let mut rs = stmt.query(params![scope])?;
+        let mut rs = stmt.query(params![spaces::id(scope)])?;
         while let Some(r) = rs.next()? {
             let id: String = r.get(0)?;
             let tag: String = r.get(1)?;
@@ -221,9 +218,9 @@ pub(super) fn load_dirty_assets(db: &Db, scope: Option<&str>) -> AppResult<Vec<D
                AND NOT EXISTS(SELECT 1 FROM notes n
                                WHERE n.id = assets.owning_note_id
                                  AND (n.claim != 'home' OR n.etebase_uid IS NULL))
-               AND ((?1 IS NULL AND share_scope_id IS NULL) OR share_scope_id = ?1)",
+               AND space_id = ?1",
         )?;
-        let rows = stmt.query_map(params![scope], |r| {
+        let rows = stmt.query_map(params![spaces::id(scope)], |r| {
             Ok(DirtyAsset {
                 id: r.get(0)?,
                 owning_note_id: r.get(1)?,
@@ -266,13 +263,14 @@ pub(super) fn load_dirty_signatures(db: &Db) -> AppResult<Vec<DirtySignature>> {
     })
 }
 
-// ---------- sync_state helpers ----------
+// ---------- cursors ----------
 
-pub(super) fn load_stoken(db: &Db, kind: &str) -> AppResult<Option<String>> {
+/// The pull cursor of the space `scope`.
+pub(super) fn load_cursor(db: &Db, scope: Option<&str>) -> AppResult<Option<String>> {
     db.with_conn(|c| {
         Ok(c.query_row(
-            "SELECT stoken FROM sync_state WHERE kind = ?1",
-            params![kind],
+            "SELECT stoken FROM spaces WHERE id = ?1",
+            params![spaces::id(scope)],
             |r| r.get::<_, Option<String>>(0),
         )
         .optional()?
@@ -280,13 +278,11 @@ pub(super) fn load_stoken(db: &Db, kind: &str) -> AppResult<Option<String>> {
     })
 }
 
-pub(super) fn save_stoken(db: &Db, kind: &str, stoken: Option<&str>) -> AppResult<()> {
+pub(super) fn save_cursor(db: &Db, scope: Option<&str>, stoken: Option<&str>) -> AppResult<()> {
     db.with_conn(|c| {
         c.execute(
-            "INSERT INTO sync_state (kind, stoken)
-             VALUES (?1, ?2)
-             ON CONFLICT(kind) DO UPDATE SET stoken = excluded.stoken",
-            params![kind, stoken],
+            "UPDATE spaces SET stoken = ?2 WHERE id = ?1",
+            params![spaces::id(scope), stoken],
         )?;
         Ok(())
     })
@@ -305,13 +301,13 @@ pub(super) fn vault_has_local_work(db: &Db) -> AppResult<bool> {
     db.with_conn(|c| {
         Ok(c.query_row(
             "SELECT EXISTS(SELECT 1 FROM collections
-                            WHERE dirty = 1 AND share_scope_id IS NULL)
-                 OR EXISTS(SELECT 1 FROM notes WHERE dirty = 1 AND share_scope_id IS NULL)
+                            WHERE dirty = 1 AND space_id = 'vault')
+                 OR EXISTS(SELECT 1 FROM notes WHERE dirty = 1 AND space_id = 'vault')
                  OR EXISTS(SELECT 1 FROM assets
                             WHERE dirty = 1 AND owning_note_id IS NOT NULL
-                              AND share_scope_id IS NULL)
+                              AND space_id = 'vault')
                  OR EXISTS(SELECT 1 FROM signatures WHERE dirty = 1)
-                 OR EXISTS(SELECT 1 FROM tombstones WHERE share_scope_id IS NULL)",
+                 OR EXISTS(SELECT 1 FROM tombstones WHERE space_id = 'vault')",
             [],
             |r| r.get(0),
         )?)
@@ -322,18 +318,18 @@ pub(super) fn vault_has_local_work(db: &Db) -> AppResult<bool> {
 pub(super) fn scopes_with_local_work(db: &Db) -> AppResult<Vec<String>> {
     db.with_conn(|c| {
         let mut stmt = c.prepare(
-            "SELECT share_scope_id FROM collections
-              WHERE dirty = 1 AND share_scope_id IS NOT NULL
+            "SELECT space_id FROM collections
+              WHERE dirty = 1 AND space_id != 'vault'
              UNION
-             SELECT share_scope_id FROM notes
-              WHERE dirty = 1 AND share_scope_id IS NOT NULL
+             SELECT space_id FROM notes
+              WHERE dirty = 1 AND space_id != 'vault'
              UNION
-             SELECT share_scope_id FROM assets
+             SELECT space_id FROM assets
               WHERE dirty = 1 AND owning_note_id IS NOT NULL
-                AND share_scope_id IS NOT NULL
+                AND space_id != 'vault'
              UNION
-             SELECT share_scope_id FROM tombstones
-              WHERE share_scope_id IS NOT NULL
+             SELECT space_id FROM tombstones
+              WHERE space_id != 'vault'
              ORDER BY 1",
         )?;
         let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;

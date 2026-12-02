@@ -5,20 +5,21 @@
 
 use super::*;
 
-/// A folder's local share metadata:
-/// `(share_scope_id, share_id, shared_role, shared_by_me)`.
+/// A folder's local share metadata: `(scope, share_id, shared_role,
+/// shared_by_me)`, the last two from its space.
 pub(super) type ShareMetadataRow = (Option<String>, Option<String>, Option<String>, bool);
 
 fn share_metadata(db: &Db, collection_id: &str) -> AppResult<Option<ShareMetadataRow>> {
     db.with_conn(|conn| {
         Ok(conn
             .query_row(
-                "SELECT share_scope_id, share_id, shared_role, COALESCE(shared_by_me, 0)
-                   FROM collections WHERE id = ?1",
+                "SELECT c.space_id, CASE WHEN c.anchor = 1 THEN c.space_id END, s.role,
+                        s.shared_by_me
+                   FROM collections c JOIN spaces s ON s.id = c.space_id WHERE c.id = ?1",
                 params![collection_id],
                 |row| {
                     Ok((
-                        row.get::<_, Option<String>>(0)?,
+                        mindstream_storage_core::spaces::scope(row.get(0)?),
                         row.get::<_, Option<String>>(1)?,
                         row.get::<_, Option<String>>(2)?,
                         row.get::<_, i64>(3)? != 0,
@@ -104,13 +105,8 @@ fn leave_best_effort(cm: &CollectionManager, uid: &str) {
     }
 }
 
-/// The key a scope's pull cursor is kept under in `sync_state`.
-pub(crate) fn scope_stoken_key(scope: &str) -> String {
-    format!("scope:{scope}")
-}
-
 /// Delete every row this device holds of a scope: its folders, notes and
-/// attachments, the deletions queued for it, and its cursors. Used when the
+/// attachments, the deletions queued for it, and the space itself. Used when the
 /// folder is left or taken away, so it stops showing and nothing of it is
 /// pushed again.
 pub(crate) fn purge_local_scope(db: &Db, scope: &str) -> AppResult<()> {
@@ -137,29 +133,13 @@ fn purge_lost_scope(db: &Db, scope: &str) -> AppResult<()> {
 }
 
 fn purge_scope_rows(tx: &Connection, scope: &str) -> AppResult<()> {
-    tx.execute(
-        "DELETE FROM assets WHERE share_scope_id = ?1",
-        params![scope],
-    )?;
-    tx.execute(
-        "DELETE FROM notes WHERE share_scope_id = ?1",
-        params![scope],
-    )?;
-    tx.execute(
-        "DELETE FROM collections WHERE share_scope_id = ?1",
-        params![scope],
-    )?;
-    tx.execute(
-        "DELETE FROM tombstones WHERE share_scope_id = ?1",
-        params![scope],
-    )?;
-    tx.execute(
-        "DELETE FROM sync_state WHERE kind IN (?1, ?2)",
-        params![
-            scope_stoken_key(scope),
-            crate::sync::held_key(&scope_stoken_key(scope)),
-        ],
-    )?;
+    for table in ["assets", "notes", "collections", "tombstones"] {
+        tx.execute(
+            &format!("DELETE FROM {table} WHERE space_id = ?1"),
+            params![scope],
+        )?;
+    }
+    mindstream_storage_core::spaces::remove_shared(tx, scope)?;
     Ok(())
 }
 
@@ -205,11 +185,7 @@ pub(super) fn purge_local_subtree(db: &Db, root_id: &str) -> AppResult<()> {
 pub(crate) fn local_received_scopes(db: &Db) -> AppResult<Vec<String>> {
     db.with_conn(|conn| {
         let mut stmt = conn.prepare(
-            "SELECT DISTINCT share_scope_id
-               FROM collections
-              WHERE COALESCE(shared_by_me, 0) = 0
-                AND share_scope_id IS NOT NULL
-                AND share_id IS NOT NULL",
+            "SELECT id FROM spaces WHERE kind = 'shared' AND shared_by_me = 0 ORDER BY id",
         )?;
         let rows = stmt
             .query_map([], |row| row.get::<_, String>(0))?
@@ -234,9 +210,7 @@ pub(super) fn scopes_to_purge<'a>(
 /// Remove the shared folders this account has lost. `live_scopes` must be
 /// every shared collection the server lists for the account, from a listing
 /// that ran to its end: a folder is removed for being absent from it, so a
-/// partial list would remove folders that are still shared. A local root
-/// only exists after a first pull, so there is no half-arrived folder to
-/// take for a lost one.
+/// partial list would remove folders that are still shared.
 pub(crate) fn reconcile_revoked_shares(db: &Db, live_scopes: &HashSet<String>) -> AppResult<()> {
     let local_scopes = local_received_scopes(db)?;
     for scope in scopes_to_purge(&local_scopes, live_scopes) {
@@ -246,10 +220,7 @@ pub(crate) fn reconcile_revoked_shares(db: &Db, live_scopes: &HashSet<String>) -
     for scope in scopes_to_purge(&owned_scopes, live_scopes) {
         release_owned_scope(db, scope)?;
     }
-    // A folder whose root never arrived here has no rows to go by.
-    db.with_conn(|conn| {
-        crate::sync::forget_pull_markers(conn, &|scope| live_scopes.contains(scope))
-    })
+    Ok(())
 }
 
 /// Before rows of a shared folder that was shared with this account are
@@ -271,7 +242,7 @@ pub(crate) fn keep_unpushed_notes(
 ) -> AppResult<()> {
     let folder: String = conn
         .query_row(
-            "SELECT name FROM collections WHERE share_scope_id = ?1 AND share_id IS NOT NULL",
+            "SELECT name FROM collections WHERE space_id = ?1 AND anchor = 1",
             params![scope],
             |r| r.get(0),
         )
@@ -280,7 +251,7 @@ pub(crate) fn keep_unpushed_notes(
     let unpushed: Vec<String> = {
         let mut stmt = conn.prepare(
             "SELECT id FROM notes
-              WHERE share_scope_id = ?1 AND dirty = 1
+              WHERE space_id = ?1 AND dirty = 1
                 AND (?2 IS NULL OR parent_collection_id IN (
                     WITH RECURSIVE subtree(id) AS (
                         SELECT ?2
@@ -311,7 +282,7 @@ pub(crate) fn keep_unpushed_notes(
         )?;
         conn.execute(
             "UPDATE assets
-                SET owning_note_id = ?2, share_scope_id = NULL, etebase_uid = NULL,
+                SET owning_note_id = ?2, space_id = 'vault', etebase_uid = NULL,
                     etebase_etag = NULL, claim = 'home', dirty = 1
               WHERE owning_note_id = ?1",
             params![old, kept],
@@ -345,13 +316,7 @@ pub(crate) fn local_shared_scopes(db: &Db) -> AppResult<Vec<String>> {
 /// no row here is in any more. Returns whether that was so.
 pub(crate) fn forget_emptied_scope(db: &Db, scope: &str) -> AppResult<bool> {
     db.with_conn(|conn| {
-        let in_use: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM collections WHERE share_scope_id = ?1)
-                 OR EXISTS(SELECT 1 FROM notes WHERE share_scope_id = ?1)
-                 OR EXISTS(SELECT 1 FROM assets WHERE share_scope_id = ?1)",
-            params![scope],
-            |r| r.get(0),
-        )?;
+        let in_use = scope_in_use(conn, scope)?;
         if !in_use {
             forget_deleted_scope(conn, scope)?;
         }
@@ -359,14 +324,21 @@ pub(crate) fn forget_emptied_scope(db: &Db, scope: &str) -> AppResult<bool> {
     })
 }
 
+fn scope_in_use(conn: &Connection, scope: &str) -> AppResult<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM collections WHERE space_id = ?1)
+             OR EXISTS(SELECT 1 FROM notes WHERE space_id = ?1)
+             OR EXISTS(SELECT 1 FROM assets WHERE space_id = ?1)",
+        params![scope],
+        |r| r.get(0),
+    )?)
+}
+
 /// The scopes of the folders this device holds as shared by this account.
 fn local_owned_scopes(db: &Db) -> AppResult<Vec<String>> {
     db.with_conn(|conn| {
         let mut stmt = conn.prepare(
-            "SELECT DISTINCT share_scope_id
-               FROM collections
-              WHERE COALESCE(shared_by_me, 0) = 1
-                AND share_scope_id IS NOT NULL",
+            "SELECT id FROM spaces WHERE kind = 'shared' AND shared_by_me = 1 ORDER BY id",
         )?;
         let rows = stmt
             .query_map([], |row| row.get::<_, String>(0))?
@@ -388,18 +360,16 @@ pub(crate) fn release_owned_scope(db: &Db, scope: &str) -> AppResult<()> {
     db.with_conn_mut(|conn| {
         let tx = conn.transaction()?;
         tx.execute(
-            "UPDATE collections
-                SET shared_by_me = 0, share_id = NULL, shared_role = NULL, shared_owner = NULL
-              WHERE share_scope_id = ?1",
+            "UPDATE collections SET anchor = 0 WHERE space_id = ?1",
             params![scope],
         )?;
         for table in ["collections", "notes", "assets"] {
             tx.execute(
                 &format!(
                     "UPDATE {table}
-                        SET share_scope_id = NULL, etebase_uid = NULL, etebase_etag = NULL,
+                        SET space_id = 'vault', etebase_uid = NULL, etebase_etag = NULL,
                             claim = 'home'
-                      WHERE share_scope_id = ?1"
+                      WHERE space_id = ?1"
                 ),
                 params![scope],
             )?;
@@ -431,9 +401,7 @@ pub(crate) fn purge_lost_shares(db: &Db, lost: &[String]) -> AppResult<()> {
     {
         release_owned_scope(db, scope)?;
     }
-    db.with_conn(|conn| {
-        crate::sync::forget_pull_markers(conn, &|scope| !lost.iter().any(|gone| gone == scope))
-    })
+    Ok(())
 }
 
 /// Stop sharing a folder the current user owns. The owner keeps the folder:
@@ -531,34 +499,32 @@ fn delete_best_effort(cm: &CollectionManager, mut collection: Collection) -> boo
     }
 }
 
-/// The deletes queued for a shared collection that is gone, and its
-/// cursors. Its items went with it. Left queued, they name a space with
-/// work to send on every sync, which then never finds it. A row this
-/// device moved out of it and has not sent yet still goes up saying where
-/// it came from, see `sync::claim`.
+/// The deletes queued for a shared collection that is gone, and the space
+/// once no row is in it. Its items went with it. Left queued, they name a
+/// space with work to send on every sync, which then never finds it. A row
+/// this device moved out of it and has not sent yet still goes up saying
+/// where it came from, see `sync::claim`.
 pub(super) fn forget_deleted_scope(conn: &Connection, scope: &str) -> AppResult<()> {
     for (table, kind) in [("notes", "note"), ("collections", "folder")] {
         conn.execute(
             &format!(
-                "UPDATE {table} SET from_space = t.share_scope_id, from_uid = t.etebase_uid
+                "UPDATE {table} SET from_space = t.space_id, from_uid = t.etebase_uid
                    FROM tombstones t
-                  WHERE t.kind = ?2 AND t.row_id = {table}.id AND t.share_scope_id = ?1
+                  WHERE t.kind = ?2 AND t.row_id = {table}.id AND t.space_id = ?1
                     AND t.deleted_at IS NULL AND {table}.etebase_uid IS NULL
-                    AND {table}.claim = 'home' AND {table}.share_scope_id IS NOT ?1"
+                    AND {table}.claim = 'home' AND {table}.space_id != ?1"
             ),
             params![scope, kind],
         )?;
     }
-    conn.execute(
-        "DELETE FROM tombstones WHERE share_scope_id = ?1",
-        params![scope],
-    )?;
-    conn.execute(
-        "DELETE FROM sync_state WHERE kind IN (?1, ?2)",
-        params![
-            scope_stoken_key(scope),
-            crate::sync::held_key(&scope_stoken_key(scope)),
-        ],
-    )?;
+    conn.execute("DELETE FROM tombstones WHERE space_id = ?1", params![scope])?;
+    if scope_in_use(conn, scope)? {
+        conn.execute(
+            "UPDATE spaces SET stoken = NULL, holds = 0 WHERE id = ?1",
+            params![scope],
+        )?;
+    } else {
+        mindstream_storage_core::spaces::remove_shared(conn, scope)?;
+    }
     Ok(())
 }
