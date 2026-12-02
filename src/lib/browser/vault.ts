@@ -217,8 +217,13 @@ export async function importOldBrowserVault(): Promise<unknown> {
     undefined,
     BACKUP_TIMEOUT_MS
   );
-  if (!(await connection.request('oldVaultPending', undefined)))
-    await recoverBrowserNotes(connection);
+  try {
+    if (!(await connection.request('oldVaultPending', undefined)))
+      await recoverBrowserNotes(connection);
+  } catch (error) {
+    // The import has committed or reported; drafts wait for the next start.
+    console.warn('[old-vault] draft recovery after import failed', error);
+  }
   return outcome;
 }
 
