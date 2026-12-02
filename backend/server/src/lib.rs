@@ -116,8 +116,8 @@ impl std::fmt::Display for StartError {
                 "This database was written by a Mindstream server older than \
                  {DATA_GENERATION_RELEASE}, and this version cannot use it. Nothing was changed.\n\
                  To keep using that data, run the server version you ran before.\n\
-                 To start over, point the server at an empty database. The files in the \
-                 old blob directory are then unused and can be removed.\n\
+                 To start over, point the server at an empty database and an empty blob \
+                 directory. Keep the old pair to go back.\n\
                  See {}",
                 generation::docs_link()
             ),

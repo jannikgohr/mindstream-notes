@@ -221,9 +221,9 @@ database's generation with its own:
 To keep using the old data, go back to the server version you ran before. Its
 database is as it left it.
 
-To start over, point the server at an empty database. With the compose setup,
-back up both volumes first if you may want to go back, then from
-`backend/server`:
+To start over, point the server at an empty database and an empty blob
+directory. With the compose setup, back up both volumes first if you may want to
+go back, then from `backend/server`:
 
 ```sh
 docker compose down
@@ -231,8 +231,9 @@ docker volume rm server_postgres server_blobs
 docker compose up -d
 ```
 
-Without compose, set `MINDSTREAM_DATABASE_URL` to a new database. The files in
-the old `MINDSTREAM_BLOB_DIR` belong to nothing after that and can be removed.
+Without compose, set `MINDSTREAM_DATABASE_URL` to a new database and
+`MINDSTREAM_BLOB_DIR` to a new directory. The old database and blob directory
+belong together: keep both to go back, or remove both.
 
 Apps follow the same line. Apps before 0.5.0 speak protocol 1, which
 `/api/v1/mindstream/info/` reports as `protocol`. This server speaks protocol
