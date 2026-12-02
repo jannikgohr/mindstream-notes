@@ -545,7 +545,9 @@ cross as JSON text.
   the note a job names. Any other note is refused as `invalid`. A plugin sees
   only its own keys, never another plugin's data or the note's content.
 - `get` and `keys` see the call's own writes. Writes are stored when the
-  export returns without an error, and dropped if it fails.
+  export returns without an error, and dropped if it fails. The cap is checked
+  again then: if another call's writes left no room meanwhile, this call's
+  writes to that note are dropped and logged.
 - Keys are 1 to 512 bytes. Keys and values together hold at most 64 KiB per
   plugin per note. A write past that throws `invalid` and changes nothing;
   nothing is cut short.

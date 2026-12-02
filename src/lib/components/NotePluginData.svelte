@@ -23,26 +23,31 @@
     readOnly
   }: { noteId: string; modified: string; readOnly: boolean } = $props();
 
-  let carried = $state<CarriedNoteData[]>([]);
+  /** The rows and the note they were loaded for. */
+  let carried = $state<{ noteId: string; items: CarriedNoteData[] }>({
+    noteId: '',
+    items: []
+  });
   let busy = $state(false);
 
   async function load(id: string) {
-    const next = await noteDataCarried(id).catch((err: unknown) => {
+    const items = await noteDataCarried(id).catch((err: unknown) => {
       console.warn('[sidebar] failed to load plugin data', err);
       return [];
     });
-    if (id === noteId) carried = next;
+    if (id === noteId) carried = { noteId: id, items };
   }
 
   $effect(() => {
     void modified;
     void load(noteId);
   });
+  const items = $derived(carried.noteId === noteId ? carried.items : []);
 
   const name = (pluginId: string) =>
     pluginById(pluginId)?.manifest.name ?? pluginId;
 
-  async function remove(item: CarriedNoteData) {
+  async function remove(id: string, item: CarriedNoteData) {
     const ok = await confirm({
       title: tUi('metadata.pluginData.remove.title').replace(
         '{plugin}',
@@ -55,7 +60,7 @@
     if (!ok) return;
     busy = true;
     try {
-      await noteDataRemove(noteId, item.pluginId);
+      await noteDataRemove(id, item.pluginId);
     } catch (err) {
       await alert({
         title: tUi('metadata.pluginData.remove.failed'),
@@ -63,16 +68,16 @@
       });
     } finally {
       busy = false;
-      await load(noteId);
+      if (id === noteId) await load(id);
     }
   }
 </script>
 
-{#if carried.length > 0}
+{#if items.length > 0}
   <div class="mt-5 border-t border-border pt-5">
     <SectionHeader as="h4">{tUi('metadata.pluginData')}</SectionHeader>
     <ul class="mt-3 space-y-2">
-      {#each carried as item (item.pluginId)}
+      {#each items as item (item.pluginId)}
         <li class="flex min-w-0 items-center justify-between gap-2 text-xs">
           <span class="min-w-0 truncate" use:tooltip={item.pluginId}>
             {name(item.pluginId)}
@@ -86,7 +91,7 @@
                 type="button"
                 class="rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50"
                 disabled={busy}
-                onclick={() => void remove(item)}
+                onclick={() => void remove(carried.noteId, item)}
                 aria-label={tUi('metadata.pluginData.remove.label').replace(
                   '{plugin}',
                   name(item.pluginId)

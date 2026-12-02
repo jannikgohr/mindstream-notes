@@ -584,7 +584,10 @@ export function browserHostImports(
   };
   // This call's view: the snapshot with its own writes applied.
   const dataNote = call.noteData?.note
-    ? { ...call.noteData.note, entries: { ...call.noteData.note.entries } }
+    ? {
+        ...call.noteData.note,
+        entries: new Map(Object.entries(call.noteData.note.entries))
+      }
     : undefined;
   const noteData = (permission: string, note: string) => {
     need(permission);
@@ -607,7 +610,7 @@ export function browserHostImports(
       } catch {
         refuse('invalid', `${name}: the value is not JSON`);
       }
-    } else if (!Object.hasOwn(data.entries, key)) return;
+    } else if (!data.entries.has(key)) return;
     if (!data.hasDocument)
       refuse(
         'unavailable',
@@ -618,10 +621,10 @@ export function browserHostImports(
         'unavailable',
         `${note} is in a shared folder this account may not edit`
       );
-    const entries = { ...data.entries };
-    if (value === null) delete entries[key];
-    else entries[key] = value;
-    const size = Object.entries(entries).reduce(
+    const entries = new Map(data.entries);
+    if (value === null) entries.delete(key);
+    else entries.set(key, value);
+    const size = [...entries].reduce(
       (sum, [k, v]) => sum + utf8Length(k) + utf8Length(v),
       0
     );
@@ -787,11 +790,10 @@ export function browserHostImports(
     },
     'mindstream:plugin/note-data': {
       get(note: string, key: string) {
-        const entries = noteData('noteData.read', note).entries;
-        return Object.hasOwn(entries, key) ? entries[key] : undefined;
+        return noteData('noteData.read', note).entries.get(key);
       },
       keys: (note: string) =>
-        Object.keys(noteData('noteData.read', note).entries).sort(),
+        [...noteData('noteData.read', note).entries.keys()].sort(),
       set: (note: string, key: string, value: string) =>
         writeNoteData(note, key, value),
       delete: (note: string, key: string) => writeNoteData(note, key, null)

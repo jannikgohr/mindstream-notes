@@ -489,9 +489,13 @@ describe('note data imports', () => {
     host.delete('n', 'missing');
     expect(host.keys('n')).toEqual(['a']);
     expect(host.get('n', 'kept')).toBeUndefined();
+    host.set('n', '__proto__', '2');
+    expect(host.get('n', '__proto__')).toBe('2');
+    expect(host.keys('n')).toEqual(['__proto__', 'a']);
     expect(effects.noteData).toEqual([
       { noteId: 'n', key: 'a', value: '{"x":1}' },
-      { noteId: 'n', key: 'kept', value: null }
+      { noteId: 'n', key: 'kept', value: null },
+      { noteId: 'n', key: '__proto__', value: '2' }
     ]);
   });
 
