@@ -34,6 +34,11 @@ import type {
   WriteOutcome,
   CheckedRequest
 } from '../api/plugin-jobs';
+import type {
+  CarriedNoteData,
+  NoteDataSubject,
+  NoteDataWriteOutcome
+} from '../api/plugin-note-data';
 
 type Operation<A, R> = { args: A; result: R };
 type Empty = Record<string, never>;
@@ -160,6 +165,16 @@ export interface BrowserCommands {
   ink_active_recognizer: Operation<Empty, string | null>;
   ink_set_active_recognizer: Operation<{ pluginId: string | null }, void>;
   ink_recognizer_enabled: Operation<{ pluginId: string }, void>;
+  note_data_subject: Operation<
+    { pluginId: string; noteId: string },
+    NoteDataSubject | null
+  >;
+  note_data_write: Operation<
+    { pluginId: string; noteId: string; writes: [string, string | null][] },
+    NoteDataWriteOutcome
+  >;
+  note_data_carried: Operation<{ noteId: string }, CarriedNoteData[]>;
+  note_data_remove: Operation<{ noteId: string; pluginId: string }, void>;
   ink_recognizer_disabled: Operation<
     { pluginId: string; others: string[] },
     void
@@ -236,7 +251,11 @@ const commands = {
   ink_active_recognizer: true,
   ink_set_active_recognizer: true,
   ink_recognizer_enabled: true,
-  ink_recognizer_disabled: true
+  ink_recognizer_disabled: true,
+  note_data_subject: true,
+  note_data_write: true,
+  note_data_carried: true,
+  note_data_remove: true
 } satisfies Record<BrowserCommand, true>;
 export function isBrowserCommand(command: unknown): command is BrowserCommand {
   return typeof command === 'string' && Object.hasOwn(commands, command);

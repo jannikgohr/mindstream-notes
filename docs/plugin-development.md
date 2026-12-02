@@ -236,6 +236,8 @@ doing anything, it is not a permission.
 | `notes.watch`              | be called when notes change (`contributes.noteEvents`), with ids and kinds, never content        |
 | `ink.read`                 | read the pages of the ink note an event or job is about, and render the job's page as an image   |
 | `ink.writeRecognizedText`  | store recognized text for ink pages. Only this device's active recognizer's text is stored       |
+| `noteData.read`            | read the plugin's own data on the note an event or job is about                                  |
+| `noteData.write`           | store and delete it. The data lives in the note and syncs with it                                |
 | `network.settingOrigin`    | send job requests to the origin of a URL the user typed into one of the plugin's settings        |
 
 There is deliberately no `notes.write`: the app performs every note write, from
@@ -387,6 +389,8 @@ every operation, even if the plugin bypasses the SDK wrappers.
 | `storage.read/readJson/list`               | `pluginStorage.read`      | plugin-owned files; missing files return `undefined` |
 | `storage.write/writeJson/delete`           | `pluginStorage.write`     | contained relative paths; at most 4 MiB per file     |
 | `nativeTools.available/run`                | `nativeTools.runDeclared` | declared PATH binaries, launched directly            |
+| `noteData.get/keys`                        | `noteData.read`           | the plugin's own data on the call's note             |
+| `noteData.set/delete`                      | `noteData.write`          | JSON values, at most 64 KiB per plugin per note      |
 
 Host refusals throw `HostError` with `kind` equal to `denied`, `invalid`,
 `unavailable` or `failed`. A missing permission is `denied`. Timeouts and
@@ -458,7 +462,7 @@ kind. Each export may be used by one subscription.
 Slow work runs as a job, so no call waits on the network. Rust plugins import
 the `jobs` and `ink` interfaces from the WIT world; the TypeScript SDK declares
 them but has no wrappers yet. `jobs.queue` takes a dedupe key, a JSON payload
-of at most 16 KiB, the names of two exports and optionally the ink note and
+of at most 16 KiB, the names of two exports and optionally the note and ink
 page the job is about. The jobs a call queues are stored when it returns
 without an error.
 
@@ -516,6 +520,47 @@ settings UI masks it, it is left out of backups, and removing the plugin
 deletes it. The app encrypts it under a key in the system keystore; the browser
 keeps it in the site's storage. Your exports see `true` when it is set, never
 the value; use it through a request header's `fromSetting`.
+
+## Data on a note (`noteData.read`, `noteData.write`)
+
+A plugin can keep its own data on a note, as key and JSON value pairs. The
+data lives in the note, so it syncs and merges with it like the note's
+content, also into shared folders.
+
+```ts
+import { definePlugin, noteData } from '@mindstream/plugin-sdk';
+
+export const invoke = definePlugin({
+  noteChanged({ noteId, revision }: { noteId: string; revision: number }) {
+    if (noteData.get(noteId, 'firstSeen') === undefined)
+      noteData.set(noteId, 'firstSeen', revision);
+  }
+});
+```
+
+Rust plugins import the `note-data` interface from the WIT world, where values
+cross as JSON text.
+
+- Calls reach only the note the call is about: the note of a note event, or
+  the note a job names. Any other note is refused as `invalid`. A plugin sees
+  only its own keys, never another plugin's data or the note's content.
+- `get` and `keys` see the call's own writes. Writes are stored when the
+  export returns without an error, and dropped if it fails.
+- Keys are 1 to 512 bytes. Keys and values together hold at most 64 KiB per
+  plugin per note. A write past that throws `invalid` and changes nothing;
+  nothing is cut short.
+- Two devices that write different keys keep both. Two writes to the same
+  key keep one of them.
+- A write changes the note, so it raises a `note.changed` event for it,
+  including for the plugin that wrote. Write only when the value changes.
+- A note in the trash, a note in a shared folder this account may only read,
+  and a note that has no document yet are `unavailable` for writes. A Markdown
+  note gets its document when it is first opened in the editor, so an
+  imported note takes no data before that. Reading such a note returns no
+  data.
+- The data stays when the plugin is disabled or removed. People see which
+  plugins keep data on a note under **Plugin data** in the note's details,
+  and remove it there.
 
 ## Source editor language modes
 

@@ -455,3 +455,88 @@ describe('jobs and ink imports', () => {
     ]);
   });
 });
+
+describe('note data imports', () => {
+  const both = ['noteData.read', 'noteData.write'];
+  const dataCall = (
+    granted: string[],
+    note: { editable: boolean; hasDocument: boolean } | null = {
+      editable: true,
+      hasDocument: true
+    }
+  ): HostCall => ({
+    pluginId: 'com.test.plugin',
+    granted,
+    notes: [],
+    nativeTools: [],
+    noteData: {
+      noteId: 'n',
+      note: note ? { ...note, entries: { kept: '1' } } : undefined
+    }
+  });
+  const data = (call: HostCall, effects?: HostEffects) =>
+    browserHostImports(call, effects)['mindstream:plugin/note-data'] as Record<
+      string,
+      (...args: unknown[]) => unknown
+    >;
+
+  it('read their own writes and collect them', () => {
+    const effects: HostEffects = { jobs: [], texts: [] };
+    const host = data(dataCall(both), effects);
+    expect(host.get('n', 'kept')).toBe('1');
+    host.set('n', 'a', '{"x":1}');
+    host.delete('n', 'kept');
+    host.delete('n', 'missing');
+    expect(host.keys('n')).toEqual(['a']);
+    expect(host.get('n', 'kept')).toBeUndefined();
+    expect(effects.noteData).toEqual([
+      { noteId: 'n', key: 'a', value: '{"x":1}' },
+      { noteId: 'n', key: 'kept', value: null }
+    ]);
+  });
+
+  it('reach only the subject and need their grants', () => {
+    const host = data(dataCall(both));
+    expect(refusal(() => host.keys('other'))).toMatchObject({
+      tag: 'invalid'
+    });
+    expect(
+      refusal(() => data(dataCall(['noteData.read'])).set('n', 'a', '1'))
+    ).toEqual({ tag: 'denied', val: 'noteData.write' });
+    expect(refusal(() => data(dataCall(['noteData.write'])).keys('n'))).toEqual(
+      { tag: 'denied', val: 'noteData.read' }
+    );
+    expect(refusal(() => data(dataCall(both, null)).keys('n'))).toMatchObject({
+      tag: 'unavailable'
+    });
+  });
+
+  it('refuse what could not be stored and keep the old value', () => {
+    const effects: HostEffects = { jobs: [], texts: [] };
+    const host = data(dataCall(both), effects);
+    for (const key of ['', 'k'.repeat(513)])
+      expect(refusal(() => host.set('n', key, '1'))).toMatchObject({
+        tag: 'invalid'
+      });
+    expect(refusal(() => host.set('n', 'a', '{nope'))).toMatchObject({
+      tag: 'invalid'
+    });
+    const fits = `"${'x'.repeat(64 * 1024 - 8)}"`;
+    host.set('n', 'a', fits);
+    const tooBig = refusal(() => host.set('n', 'b', '1'));
+    expect(tooBig).toMatchObject({ tag: 'invalid' });
+    expect(String((tooBig as { val: string }).val)).toContain('65536');
+    expect(host.get('n', 'a')).toBe(fits);
+    expect(effects.noteData).toHaveLength(1);
+    for (const note of [
+      { editable: false, hasDocument: true },
+      { editable: true, hasDocument: false }
+    ]) {
+      const blocked: HostEffects = { jobs: [], texts: [] };
+      expect(
+        refusal(() => data(dataCall(both, note), blocked).set('n', 'a', '1'))
+      ).toMatchObject({ tag: 'unavailable' });
+      expect(blocked.noteData ?? []).toEqual([]);
+    }
+  });
+});

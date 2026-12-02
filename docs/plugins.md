@@ -54,6 +54,17 @@ confirmation lists those vaults. Its settings and data are kept, and anything it
 is already doing finishes first. If you install it again later, every vault has
 to approve it again, even when the files are identical.
 
+## Plugin data on notes
+
+A plugin with the note data permissions can keep its own data on a note. The
+data is part of the note: it syncs to your other devices and to everyone the
+note is shared with. It stays when you disable or remove the plugin.
+
+The note's details list every plugin that keeps data on it under **Plugin
+data**, with its size, installed or not. The **×** next to a plugin removes its
+data from that note. That is a change to the note, so it syncs too. Notes in a
+folder shared with you read-only show the data without the button.
+
 ## The plugins that come with the app
 
 The browser version has Graph, Handwriting recognition, Journal, Templates and

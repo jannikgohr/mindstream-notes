@@ -414,8 +414,9 @@ declare module 'mindstream:plugin/jobs@0.1.0' {
     prepare: string;
     continuation: string;
     /**
-     * The ink note and page the job reads and writes. `ink.*` calls in
-     * its exports reach only these. A page needs its note.
+     * The note and ink page the job reads and writes. `ink.*` and
+     * `note-data.*` calls in its exports reach only these. A page needs
+     * its note.
      */
     note: string | null;
     page: string | null;
@@ -481,6 +482,31 @@ declare module 'mindstream:plugin/native-tools@0.1.0' {
     stderr: string;
     timedOut: boolean;
   }
+}
+
+declare module 'mindstream:plugin/note-data@0.1.0' {
+  /**
+   * The value stored under `key`, or none.
+   */
+  export function get(note: string, key: string): string | null;
+  /**
+   * Every key the plugin keeps on the note, sorted.
+   */
+  export function keys(note: string): Array<string>;
+  /**
+   * Store `value`, which must be JSON, under `key`, a string of 1 to 512
+   * bytes. A write that would take the plugin's data on the note past
+   * 64 KiB is refused as `invalid` and changes nothing. A note that has no
+   * document yet, such as a Markdown note never opened in the editor, or
+   * one in a shared folder this account may not edit, is `unavailable`.
+   */
+  export function set(note: string, key: string, value: string): void;
+  /**
+   * Remove `key`. Removing what is not there succeeds.
+   */
+  export { _delete as delete };
+  function _delete(note: string, key: string): void;
+  export type Error = import('mindstream:plugin/types@0.1.0').Error;
 }
 
 declare module 'mindstream:plugin/notes@0.1.0' {

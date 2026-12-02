@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use mindstream_plugin_runtime as runtime;
-use mindstream_storage_core::handwriting;
 use mindstream_storage_core::plugin_jobs::{self, request};
+use mindstream_storage_core::{handwriting, plugin_data};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -96,6 +96,7 @@ pub(crate) fn apply_effects(
     if !stale_notes.is_empty() {
         let _ = app.emit(AppEvent::IndexStale.as_str(), &stale_notes);
     }
+    write_note_data(&db, plugin_id, effects.note_data)?;
     if effects.jobs.is_empty() {
         return Ok(true);
     }
@@ -114,6 +115,29 @@ pub(crate) fn apply_effects(
     let fit = db.with_conn_mut(|c| Ok(plugin_jobs::queue(c, plugin_id, &jobs, now())?))?;
     changed(app, plugin_id);
     Ok(fit)
+}
+
+/// Stores a call's note data, one transaction per note, in the order the
+/// call set it.
+pub(crate) fn write_note_data(
+    db: &Db,
+    plugin_id: &str,
+    mut writes: Vec<runtime::host::NoteDataWrite>,
+) -> AppResult<()> {
+    writes.sort_by(|a, b| a.note_id.cmp(&b.note_id));
+    for note in writes.chunk_by(|a, b| a.note_id == b.note_id) {
+        let note_id = &note[0].note_id;
+        let entries: Vec<_> = note
+            .iter()
+            .map(|w| (w.key.clone(), w.value.clone()))
+            .collect();
+        let outcome =
+            db.with_conn_mut(|c| Ok(plugin_data::write(c, plugin_id, note_id, &entries)?))?;
+        if outcome != plugin_data::WriteOutcome::Written {
+            log::debug!("[plugins] {plugin_id}: data for {note_id} not stored: {outcome:?}");
+        }
+    }
+    Ok(())
 }
 
 /// Whether a job call failed because the plugin can no longer run, rather
@@ -544,5 +568,27 @@ pub fn ink_set_active_recognizer(
 ) -> CommandResult<()> {
     db.with_conn(|c| Ok(handwriting::set_active_recognizer(c, plugin_id.as_deref())?))?;
     let _ = app.emit(AppEvent::PluginsChanged.as_str(), ());
+    Ok(())
+}
+
+/// Each plugin's data on the note, for the note details.
+#[tauri::command]
+pub fn note_data_carried(
+    db: tauri::State<'_, Db>,
+    note_id: String,
+) -> CommandResult<Vec<plugin_data::Carried>> {
+    Ok(db.with_conn(|c| Ok(plugin_data::carried(c, &note_id)?))?)
+}
+
+/// Deletes one plugin's data from the note, as a synced edit.
+#[tauri::command]
+pub fn note_data_remove(
+    app: AppHandle,
+    db: tauri::State<'_, Db>,
+    note_id: String,
+    plugin_id: String,
+) -> CommandResult<()> {
+    let _save = app.state::<crate::vault_jobs::Saves>().enter()?;
+    db.with_conn_mut(|c| Ok(plugin_data::remove(c, &note_id, &plugin_id)?))?;
     Ok(())
 }

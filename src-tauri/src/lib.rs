@@ -762,6 +762,8 @@ pub fn run() {
                 plugins::jobs::ink_remove_recognized_text,
                 plugins::jobs::ink_active_recognizer,
                 plugins::jobs::ink_set_active_recognizer,
+                plugins::jobs::note_data_carried,
+                plugins::jobs::note_data_remove,
                 plugins::plugins_run_script,
                 plugins::preview_service::plugins_native_service_status,
                 plugins::preview_service::plugins_preview_start,

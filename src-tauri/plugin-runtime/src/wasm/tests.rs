@@ -432,6 +432,103 @@ fn a_call_with_every_permission_reaches_every_host_interface() {
     }
 }
 
+fn note_data_call(
+    component: &[u8],
+    permissions: &[&str],
+    data: Option<crate::host::NoteData>,
+) -> (Value, crate::host::CallEffects) {
+    let (report, _, effects) = runtime()
+        .invoke_with_effects(
+            WasmCall {
+                component,
+                export: "noteData",
+                input: &json!({ "noteId": "n1" }),
+                setup: CallSetup {
+                    plugin_id: "com.test.conformance".into(),
+                    permissions: permissions.iter().map(|p| p.to_string()).collect(),
+                    note_data: Some(crate::host::NoteDataSubject {
+                        note_id: "n1".into(),
+                        note: data,
+                    }),
+                    ..CallSetup::default()
+                },
+                limits: limits::WASM.resolve(None, None),
+                native_allowance: limits::NATIVE_ALLOWANCE,
+                cache_dir: None,
+            },
+            None,
+            None,
+        )
+        .unwrap();
+    (report, effects)
+}
+
+#[test]
+fn note_data_reaches_the_subject_in_both_languages() {
+    use crate::host::{NoteData, NoteDataWrite, PERM_NOTE_DATA_READ, PERM_NOTE_DATA_WRITE};
+    let data = || {
+        Some(NoteData {
+            editable: true,
+            has_document: true,
+            entries: [("count".to_string(), "41".to_string())].into(),
+        })
+    };
+    let write = |key: &str, value: Option<&str>| NoteDataWrite {
+        note_id: "n1".into(),
+        key: key.into(),
+        value: value.map(str::to_string),
+    };
+    let both = [PERM_NOTE_DATA_READ, PERM_NOTE_DATA_WRITE];
+    let mut reports = Vec::new();
+    for (lang, component) in COMPONENTS {
+        let (report, effects) = note_data_call(component, &both, data());
+        assert_eq!(report["before"]["ok"], json!(["count"]), "{lang}");
+        assert_eq!(report["keys"]["ok"], json!(["count", "profile"]), "{lang}");
+        assert_eq!(report["read"]["ok"], r#"{"name":"Ada"}"#, "{lang}");
+        assert_eq!(report["deleteMissing"]["ok"], Value::Null, "{lang}");
+        for refused in ["emptyKey", "tooLarge", "otherNote"] {
+            assert_eq!(err_kind(&report[refused]), "invalid", "{lang} {refused}");
+        }
+        assert_eq!(report["after"]["ok"], json!(["count"]), "{lang}");
+        assert_eq!(
+            effects.note_data,
+            [
+                write("count", Some("42")),
+                write("profile", Some(r#"{"name":"Ada"}"#)),
+                write("profile", None),
+            ],
+            "{lang}"
+        );
+        reports.push(report);
+    }
+    assert_eq!(reports[0], reports[1]);
+
+    for (lang, component) in COMPONENTS {
+        let (report, effects) = note_data_call(component, &[], data());
+        assert_eq!(
+            report["before"]["err"]["message"], "noteData.read",
+            "{lang}"
+        );
+        assert_eq!(
+            report["count"]["err"]["message"], "noteData.write",
+            "{lang}"
+        );
+        assert!(effects.note_data.is_empty(), "{lang}");
+
+        let (report, effects) = note_data_call(
+            component,
+            &both,
+            Some(NoteData {
+                has_document: false,
+                ..NoteData::default()
+            }),
+        );
+        assert_eq!(report["before"]["ok"], json!([]), "{lang}");
+        assert_eq!(err_kind(&report["count"]), "unavailable", "{lang}");
+        assert!(effects.note_data.is_empty(), "{lang}");
+    }
+}
+
 #[test]
 fn both_languages_report_the_same_thing() {
     // Field by field above; here the whole report, so nothing is missed.

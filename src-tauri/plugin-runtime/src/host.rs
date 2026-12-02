@@ -28,6 +28,8 @@ pub const PERM_STORAGE_WRITE: &str = "pluginStorage.write";
 pub const PERM_NATIVE_TOOLS: &str = "nativeTools.runDeclared";
 pub const PERM_INK_READ: &str = "ink.read";
 pub const PERM_INK_WRITE: &str = "ink.writeRecognizedText";
+pub const PERM_NOTE_DATA_READ: &str = "noteData.read";
+pub const PERM_NOTE_DATA_WRITE: &str = "noteData.write";
 
 /// Largest job payload, and the most jobs one call may queue.
 pub const MAX_JOB_PAYLOAD_BYTES: usize = 16 * 1024;
@@ -35,6 +37,10 @@ pub const MAX_JOBS_PER_CALL: usize = 1000;
 /// Longest text stored for one page.
 pub const MAX_RECOGNIZED_TEXT_BYTES: usize = 64 * 1024;
 const OTHER_NOTE: &str = "ink calls reach only the note this call is about";
+/// `plugin_data::MAX_BYTES` and `MAX_KEY_BYTES` in storage-core.
+pub const MAX_NOTE_DATA_BYTES: usize = 64 * 1024;
+pub const MAX_NOTE_DATA_KEY_BYTES: usize = 512;
+const OTHER_NOTE_DATA: &str = "note data calls reach only the note this call is about";
 
 /// Largest single file storage reads or writes. Plugin storage is for a
 /// plugin's own state, not a corpus, and an unbounded read would pull an
@@ -173,11 +179,22 @@ pub struct RecognizedWrite {
     pub text: String,
 }
 
+/// Note data a call asked to store, in the order it was set. Written after
+/// the call returns, in a transaction that checks the size again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoteDataWrite {
+    pub note_id: String,
+    pub key: String,
+    /// JSON, or `None` to delete the key.
+    pub value: Option<String>,
+}
+
 /// What a call asked the host to do once it returns.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CallEffects {
     pub jobs: Vec<QueuedJob>,
     pub texts: Vec<RecognizedWrite>,
+    pub note_data: Vec<NoteDataWrite>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -213,6 +230,24 @@ pub struct InkSubject {
     pub note: Option<InkNote>,
 }
 
+/// The calling plugin's data on the note a call is about: a note event's
+/// note, or a job's note. `note` is `None` when it is not a note outside the
+/// trash.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NoteDataSubject {
+    pub note_id: String,
+    pub note: Option<NoteData>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NoteData {
+    pub editable: bool,
+    /// Whether the note has a Yjs document to hold data.
+    pub has_document: bool,
+    /// Key to JSON text.
+    pub entries: std::collections::BTreeMap<String, String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InkWriteError {
     Stale,
@@ -242,6 +277,8 @@ pub struct CallSetup {
     pub ink: Option<InkSubject>,
     /// Whether the plugin is this device's active recognizer.
     pub active_recognizer: bool,
+    /// Snapshot behind `note-data.*`. `None` when the call is about no note.
+    pub note_data: Option<NoteDataSubject>,
 }
 
 /// The host side of one plugin call.
@@ -258,6 +295,7 @@ pub struct HostContext {
     dated: std::cell::OnceCell<Vec<NoteDates>>,
     ink: Option<InkSubject>,
     active_recognizer: bool,
+    note_data: std::cell::RefCell<Option<NoteDataSubject>>,
     effects: std::cell::RefCell<CallEffects>,
 }
 
@@ -276,6 +314,7 @@ impl HostContext {
             dated: std::cell::OnceCell::new(),
             ink: setup.ink,
             active_recognizer: setup.active_recognizer,
+            note_data: std::cell::RefCell::new(setup.note_data),
             effects: Default::default(),
         }
     }
@@ -604,6 +643,93 @@ impl HostContext {
         Ok(())
     }
 
+    // ---- noteData.read / .write ---------------------------------------------
+
+    /// The note's data as this call left it so far, after checking the
+    /// permission and that the call is about `note`.
+    fn note_data<T>(
+        &self,
+        permission: &'static str,
+        note: &str,
+        f: impl FnOnce(&mut NoteData) -> HostResult<T>,
+    ) -> HostResult<T> {
+        self.require(permission)?;
+        let mut subject = self.note_data.borrow_mut();
+        let subject = subject
+            .as_mut()
+            .filter(|s| s.note_id == note)
+            .ok_or_else(|| HostError::Invalid(OTHER_NOTE_DATA.into()))?;
+        let data = subject.note.as_mut().ok_or_else(|| {
+            HostError::Unavailable(format!("{note} is not a note outside the trash"))
+        })?;
+        f(data)
+    }
+
+    pub fn note_data_get(&self, note: &str, key: &str) -> HostResult<Option<String>> {
+        self.note_data(PERM_NOTE_DATA_READ, note, |data| {
+            Ok(data.entries.get(key).cloned())
+        })
+    }
+
+    pub fn note_data_keys(&self, note: &str) -> HostResult<Vec<String>> {
+        self.note_data(PERM_NOTE_DATA_READ, note, |data| {
+            Ok(data.entries.keys().cloned().collect())
+        })
+    }
+
+    /// Checked against the snapshot now and against the vault when written.
+    /// `None` deletes the key.
+    pub fn note_data_set(&self, note: &str, key: &str, value: Option<&str>) -> HostResult<()> {
+        let call = if value.is_some() {
+            "note-data.set"
+        } else {
+            "note-data.delete"
+        };
+        self.note_data(PERM_NOTE_DATA_WRITE, note, |data| {
+            if key.is_empty() || key.len() > MAX_NOTE_DATA_KEY_BYTES {
+                return Err(HostError::Invalid(format!(
+                    "{call}: a key must be 1 to {MAX_NOTE_DATA_KEY_BYTES} bytes"
+                )));
+            }
+            if let Some(value) = value {
+                if serde_json::from_str::<serde_json::Value>(value).is_err() {
+                    return Err(HostError::Invalid(format!("{call}: the value is not JSON")));
+                }
+            }
+            if value.is_none() && !data.entries.contains_key(key) {
+                return Ok(());
+            }
+            if !data.has_document {
+                return Err(HostError::Unavailable(format!(
+                    "{note} has no document yet. A note gets one when it is first opened and saved"
+                )));
+            }
+            if !data.editable {
+                return Err(HostError::Unavailable(format!(
+                    "{note} is in a shared folder this account may not edit"
+                )));
+            }
+            let mut entries = data.entries.clone();
+            match value {
+                Some(value) => entries.insert(key.into(), value.into()),
+                None => entries.remove(key),
+            };
+            let size: usize = entries.iter().map(|(k, v)| k.len() + v.len()).sum();
+            if size > MAX_NOTE_DATA_BYTES {
+                return Err(HostError::Invalid(format!(
+                    "{call}: the plugin's data on this note would be {size} bytes, more than the {MAX_NOTE_DATA_BYTES} allowed"
+                )));
+            }
+            data.entries = entries;
+            self.effects.borrow_mut().note_data.push(NoteDataWrite {
+                note_id: note.into(),
+                key: key.into(),
+                value: value.map(str::to_string),
+            });
+            Ok(())
+        })
+    }
+
     // ---- pluginStorage.read / .write --------------------------------------
 
     fn storage_root(&self) -> HostResult<&PathBuf> {
@@ -881,6 +1007,135 @@ mod tests {
         host.ink_set_recognized_text(text("a", "1:a")).unwrap();
         host.ink_set_recognized_text(text("a", "1:a")).unwrap();
         assert_eq!(host.take_effects().texts, vec![text("a", "1:a")]);
+    }
+
+    fn data_ctx(permissions: &[&str], data: Option<NoteData>) -> HostContext {
+        HostContext::new(
+            CallSetup {
+                plugin_id: "com.test.plugin".into(),
+                permissions: permissions.iter().map(|p| p.to_string()).collect(),
+                note_data: Some(NoteDataSubject {
+                    note_id: "n".into(),
+                    note: data,
+                }),
+                ..CallSetup::default()
+            },
+            limits::WASM.resolve(None, None),
+            limits::NATIVE_ALLOWANCE,
+        )
+    }
+
+    fn data(editable: bool, has_document: bool) -> Option<NoteData> {
+        Some(NoteData {
+            editable,
+            has_document,
+            entries: [("kept".to_string(), "1".to_string())].into(),
+        })
+    }
+
+    fn written(key: &str, value: Option<&str>) -> NoteDataWrite {
+        NoteDataWrite {
+            note_id: "n".into(),
+            key: key.into(),
+            value: value.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn note_data_reads_its_own_writes_and_collects_them() {
+        let host = data_ctx(
+            &[PERM_NOTE_DATA_READ, PERM_NOTE_DATA_WRITE],
+            data(true, true),
+        );
+        assert_eq!(
+            host.note_data_get("n", "kept").unwrap().as_deref(),
+            Some("1")
+        );
+        host.note_data_set("n", "a", Some(r#"{"x":1}"#)).unwrap();
+        host.note_data_set("n", "kept", None).unwrap();
+        host.note_data_set("n", "missing", None).unwrap();
+        assert_eq!(host.note_data_keys("n").unwrap(), ["a"]);
+        assert_eq!(
+            host.note_data_get("n", "a").unwrap().as_deref(),
+            Some(r#"{"x":1}"#)
+        );
+        assert_eq!(host.note_data_get("n", "kept").unwrap(), None);
+        assert_eq!(
+            host.take_effects().note_data,
+            [written("a", Some(r#"{"x":1}"#)), written("kept", None)]
+        );
+    }
+
+    #[test]
+    fn note_data_reaches_only_the_subject_and_needs_its_grants() {
+        let host = data_ctx(
+            &[PERM_NOTE_DATA_READ, PERM_NOTE_DATA_WRITE],
+            data(true, true),
+        );
+        assert!(matches!(
+            host.note_data_get("other", "kept"),
+            Err(HostError::Invalid(_))
+        ));
+        assert!(matches!(
+            host.note_data_set("other", "a", Some("1")),
+            Err(HostError::Invalid(_))
+        ));
+        let read = data_ctx(&[PERM_NOTE_DATA_READ], data(true, true));
+        assert!(matches!(
+            read.note_data_set("n", "a", Some("1")),
+            Err(HostError::Denied(PERM_NOTE_DATA_WRITE))
+        ));
+        let write = data_ctx(&[PERM_NOTE_DATA_WRITE], data(true, true));
+        assert!(matches!(
+            write.note_data_keys("n"),
+            Err(HostError::Denied(PERM_NOTE_DATA_READ))
+        ));
+        let none = ctx(&[PERM_NOTE_DATA_READ], None);
+        assert!(matches!(
+            none.note_data_keys("n"),
+            Err(HostError::Invalid(_))
+        ));
+        let trashed = data_ctx(&[PERM_NOTE_DATA_READ], None);
+        assert!(matches!(
+            trashed.note_data_keys("n"),
+            Err(HostError::Unavailable(_))
+        ));
+    }
+
+    #[test]
+    fn note_data_refuses_what_could_not_be_stored() {
+        let both = [PERM_NOTE_DATA_READ, PERM_NOTE_DATA_WRITE];
+        let host = data_ctx(&both, data(true, true));
+        for key in ["", &"k".repeat(MAX_NOTE_DATA_KEY_BYTES + 1)] {
+            assert!(matches!(
+                host.note_data_set("n", key, Some("1")),
+                Err(HostError::Invalid(_))
+            ));
+        }
+        assert!(matches!(
+            host.note_data_set("n", "a", Some("{nope")),
+            Err(HostError::Invalid(_))
+        ));
+        let fits = format!("\"{}\"", "x".repeat(MAX_NOTE_DATA_BYTES - 5 - 3));
+        host.note_data_set("n", "a", Some(&fits)).unwrap();
+        let Err(HostError::Invalid(message)) = host.note_data_set("n", "b", Some("1")) else {
+            panic!("a write past the cap was taken");
+        };
+        assert!(message.contains("65536"), "{message}");
+        assert_eq!(
+            host.note_data_get("n", "a").unwrap().as_deref(),
+            Some(fits.as_str())
+        );
+        assert_eq!(host.take_effects().note_data.len(), 1);
+
+        for (editable, has_document) in [(false, true), (true, false)] {
+            let host = data_ctx(&both, data(editable, has_document));
+            assert!(matches!(
+                host.note_data_set("n", "a", Some("1")),
+                Err(HostError::Unavailable(_))
+            ));
+            assert!(host.take_effects().note_data.is_empty());
+        }
     }
 
     #[test]

@@ -23,6 +23,7 @@
 import * as clockHost from 'mindstream:plugin/clock@0.1.0';
 import * as markdownHost from 'mindstream:plugin/markdown@0.1.0';
 import * as nativeToolsHost from 'mindstream:plugin/native-tools@0.1.0';
+import * as noteDataHost from 'mindstream:plugin/note-data@0.1.0';
 import * as notesHost from 'mindstream:plugin/notes@0.1.0';
 import * as runtimeHost from 'mindstream:plugin/runtime@0.1.0';
 import * as storageHost from 'mindstream:plugin/storage@0.1.0';
@@ -49,7 +50,10 @@ export type Permission =
   | 'pluginStorage.read'
   | 'pluginStorage.write'
   | 'nativeTools.runDeclared'
-  | 'nativeServices.run';
+  | 'nativeServices.run'
+  | 'notes.watch'
+  | 'noteData.read'
+  | 'noteData.write';
 
 /** Why a host call refused or failed. */
 export type HostErrorKind = 'denied' | 'invalid' | 'unavailable' | 'failed';
@@ -305,6 +309,46 @@ export const storage = {
   /** Remove a file or a directory tree. Removing what is not there succeeds. */
   delete(path: string): void {
     hostCall(() => storageHost.delete(path));
+  }
+};
+
+// ---- noteData.read / .write --------------------------------------------------
+
+/**
+ * The plugin's own data on the note a call is about: a note event's note or
+ * the note a job names. It lives in the note, syncs and merges with it, and
+ * stays when the plugin is removed. Values are JSON; keys and values hold at
+ * most 64 KiB per plugin per note. Writes are stored when the export returns
+ * without an error. Reading needs `noteData.read`, writing `noteData.write`.
+ */
+export const noteData = {
+  /** The value stored under `key`, parsed, or `undefined`. */
+  get<T = unknown>(note: string, key: string): T | undefined {
+    const json = hostCall(() => noteDataHost.get(note, key));
+    return json === undefined || json === null
+      ? undefined
+      : (JSON.parse(json) as T);
+  },
+
+  /** Every key the plugin keeps on the note, sorted. */
+  keys(note: string): string[] {
+    return hostCall(() => noteDataHost.keys(note));
+  },
+
+  /**
+   * Store `value` as JSON under `key` (1 to 512 bytes). A write past the
+   * size cap throws `invalid` and changes nothing.
+   */
+  set(note: string, key: string, value: unknown): void {
+    const json = JSON.stringify(value);
+    if (json === undefined)
+      throw new HostError('invalid', `the value for '${key}' is not JSON`);
+    hostCall(() => noteDataHost.set(note, key, json));
+  },
+
+  /** Remove `key`. Removing what is not there succeeds. */
+  delete(note: string, key: string): void {
+    hostCall(() => noteDataHost.delete(note, key));
   }
 };
 

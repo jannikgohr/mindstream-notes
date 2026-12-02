@@ -27,6 +27,8 @@ export const KNOWN_PERMISSIONS = [
   'notes.watch',
   'ink.read',
   'ink.writeRecognizedText',
+  'noteData.read',
+  'noteData.write',
   'network.settingOrigin'
 ];
 

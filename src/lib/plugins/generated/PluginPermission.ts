@@ -23,4 +23,6 @@ export type PluginPermission =
   | 'notes.watch'
   | 'ink.read'
   | 'ink.writeRecognizedText'
+  | 'noteData.read'
+  | 'noteData.write'
   | 'network.settingOrigin';

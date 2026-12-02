@@ -24,7 +24,7 @@ wasmtime::component::bindgen!({
 });
 
 use mindstream::plugin::{
-    batch, clock, ink, jobs, markdown, native_tools, notes, runtime, storage, types,
+    batch, clock, ink, jobs, markdown, native_tools, note_data, notes, runtime, storage, types,
 };
 
 /// What a store holds for one call.
@@ -327,5 +327,23 @@ impl ink::Host for CallState {
 
     fn is_active_recognizer(&mut self) -> wasmtime::Result<bool> {
         Ok(self.host.ink_is_active_recognizer())
+    }
+}
+
+impl note_data::Host for CallState {
+    fn get(&mut self, note: String, key: String) -> Result<Option<String>, HostError> {
+        self.host.note_data_get(&note, &key)
+    }
+
+    fn keys(&mut self, note: String) -> Result<Vec<String>, HostError> {
+        self.host.note_data_keys(&note)
+    }
+
+    fn set(&mut self, note: String, key: String, value: String) -> Result<(), HostError> {
+        self.host.note_data_set(&note, &key, Some(&value))
+    }
+
+    fn delete(&mut self, note: String, key: String) -> Result<(), HostError> {
+        self.host.note_data_set(&note, &key, None)
     }
 }

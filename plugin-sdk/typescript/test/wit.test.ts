@@ -44,6 +44,7 @@ describe('generated QuickJS WIT declarations', () => {
         'jobs',
         'markdown',
         'native-tools',
+        'note-data',
         'notes',
         'runtime',
         'storage',

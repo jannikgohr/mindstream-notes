@@ -147,6 +147,12 @@ pub enum PluginPermission {
     /// text is stored.
     #[serde(rename = "ink.writeRecognizedText")]
     InkWriteRecognizedText,
+    /// Read the plugin's own data on the note a note event or job is about.
+    #[serde(rename = "noteData.read")]
+    NoteDataRead,
+    /// Write it. The data lives in the note and syncs with it.
+    #[serde(rename = "noteData.write")]
+    NoteDataWrite,
     /// Send job requests to the origin of a URL the user typed into one of
     /// the plugin's settings (`network.destinations`).
     #[serde(rename = "network.settingOrigin")]
@@ -168,6 +174,8 @@ impl PluginPermission {
             Self::NotesWatch => "notes.watch",
             Self::InkRead => "ink.read",
             Self::InkWriteRecognizedText => "ink.writeRecognizedText",
+            Self::NoteDataRead => "noteData.read",
+            Self::NoteDataWrite => "noteData.write",
             Self::NetworkSettingOrigin => "network.settingOrigin",
         }
     }

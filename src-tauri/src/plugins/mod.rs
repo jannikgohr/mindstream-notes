@@ -898,6 +898,8 @@ pub struct ScriptCall {
     /// Snapshot behind `ink.*`, for a call about one ink note.
     pub ink: Option<runtime::host::InkSubject>,
     pub active_recognizer: bool,
+    /// Snapshot behind `note-data.*`, for a call about one note.
+    pub note_data: Option<runtime::host::NoteDataSubject>,
     /// The plugin's component as read when its checksum was verified
     /// (`DiscoveredPlugin::entry_bytes`). Required for every call, including
     /// embedded plugins; a call without it is refused.
@@ -968,6 +970,7 @@ pub fn run_plugin_script_with_effects(
                 cancel: call.cancel,
                 ink: call.ink,
                 active_recognizer: call.active_recognizer,
+                note_data: call.note_data,
             },
             limits,
             native_allowance: runtime::limits::NATIVE_ALLOWANCE,
@@ -1132,7 +1135,22 @@ pub(crate) fn ink_subject(
     })
 }
 
-/// [`run_export`] for a call about an ink note, returning the effects the
+pub(crate) fn note_data_subject(
+    conn: &Connection,
+    plugin_id: &str,
+    note_id: String,
+) -> AppResult<runtime::host::NoteDataSubject> {
+    let note = mindstream_storage_core::plugin_data::subject(conn, plugin_id, &note_id)?.map(|s| {
+        runtime::host::NoteData {
+            editable: s.editable,
+            has_document: s.has_document,
+            entries: s.entries,
+        }
+    });
+    Ok(runtime::host::NoteDataSubject { note_id, note })
+}
+
+/// [`run_export`] for a call about one note, returning the effects the
 /// caller applies once it decides the call counted.
 pub(crate) async fn run_export_about(
     app: &AppHandle,
@@ -1161,6 +1179,16 @@ pub(crate) async fn run_export_about(
         db.with_conn(note_snapshot)?
     } else {
         Vec::new()
+    };
+    let note_data = match &subject {
+        Some((note_id, _))
+            if granted.iter().any(|p| {
+                p == runtime::host::PERM_NOTE_DATA_READ || p == runtime::host::PERM_NOTE_DATA_WRITE
+            }) =>
+        {
+            Some(db.with_conn(|c| note_data_subject(c, &id, note_id.clone()))?)
+        }
+        _ => None,
     };
     let ink = match subject {
         Some(subject) if granted.iter().any(|p| p == runtime::host::PERM_INK_READ) => {
@@ -1223,6 +1251,7 @@ pub(crate) async fn run_export_about(
                 cancel: registration.token().clone(),
                 ink,
                 active_recognizer,
+                note_data,
                 verified_entry,
                 cache_dir,
             },

@@ -23,6 +23,7 @@ import {
   type JobRequest,
   type QueuedJobRow
 } from '$lib/api/plugin-jobs';
+import { noteDataWrite } from '$lib/api/plugin-note-data';
 import type { HostEffects } from './browser-host';
 import { pluginById } from './registry.svelte';
 import {
@@ -67,6 +68,20 @@ export async function applyEffects(
     if (outcome === 'written') stale.push(write.noteId);
   }
   if (stale.length) await emit(TauriEventName.IndexStale, stale);
+  // `write_note_data` in jobs.rs: one write per note, in the order made.
+  const byNote = new Map<string, [string, string | null][]>();
+  for (const { noteId, key, value } of effects.noteData ?? []) {
+    const writes = byNote.get(noteId) ?? [];
+    writes.push([key, value]);
+    byNote.set(noteId, writes);
+  }
+  for (const [noteId, writes] of byNote) {
+    const outcome = await noteDataWrite(pluginId, noteId, writes);
+    if (outcome !== 'written')
+      console.debug(
+        `[plugins] ${pluginId}: data for ${noteId} not stored: ${outcome}`
+      );
+  }
   if (!effects.jobs.length) return true;
   const fit = await pluginJobsQueue(pluginId, effects.jobs);
   await emit(TauriEventName.PluginJobsChanged, pluginId);

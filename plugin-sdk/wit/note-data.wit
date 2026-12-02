@@ -1,0 +1,36 @@
+package mindstream:plugin@0.1.0;
+
+/// The calling plugin's own data on the note a call is about: the note of a
+/// note event, or the note a job names. Other notes are refused as
+/// `invalid`, and no plugin can reach another plugin's data or the note's
+/// content through these calls. Reading needs `noteData.read`; setting and
+/// deleting need `noteData.write`.
+///
+/// The data lives in the note, so it syncs and merges with it, also into
+/// shared folders, and stays when the plugin is disabled or removed. Values
+/// are JSON text. Keys and values together hold at most 64 KiB per plugin
+/// per note.
+///
+/// Writes are applied when the export returns without an error. Until then
+/// `get` and `keys` see this call's own writes. A write changes the note, so
+/// a plugin that writes from a `note.changed` event gets an event for its own
+/// write and should leave a note alone when its data is already current.
+interface note-data {
+    use types.{error};
+
+    /// The value stored under `key`, or none.
+    get: func(note: string, key: string) -> result<option<string>, error>;
+
+    /// Every key the plugin keeps on the note, sorted.
+    keys: func(note: string) -> result<list<string>, error>;
+
+    /// Store `value`, which must be JSON, under `key`, a string of 1 to 512
+    /// bytes. A write that would take the plugin's data on the note past
+    /// 64 KiB is refused as `invalid` and changes nothing. A note that has no
+    /// document yet, such as a Markdown note never opened in the editor, or
+    /// one in a shared folder this account may not edit, is `unavailable`.
+    set: func(note: string, key: string, value: string) -> result<_, error>;
+
+    /// Remove `key`. Removing what is not there succeeds.
+    delete: func(note: string, key: string) -> result<_, error>;
+}

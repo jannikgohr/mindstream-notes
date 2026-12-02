@@ -6,7 +6,14 @@
   "runtime": "wasm",
   "entry": "plugin.wasm",
   "icon": "icons/hello.svg",
-  "permissions": ["notes.read", "pluginStorage.read", "pluginStorage.write"],
+  "permissions": [
+    "notes.read",
+    "pluginStorage.read",
+    "pluginStorage.write",
+    "notes.watch",
+    "noteData.read",
+    "noteData.write"
+  ],
   "contributes": {
     "documentation": [{ "file": "docs/guide.md" }],
     "toolbar": [
@@ -18,6 +25,7 @@
         "action": { "type": "script", "export": "greet" }
       }
     ],
+    "noteEvents": [{ "on": "note.changed", "export": "markSeen" }],
     "i18n": { "en": { "toolbar.greet": "Greet" } }
   }
 }

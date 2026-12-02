@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use crate::error::{AppError, AppResult};
 use crate::{
     assets, collections, content_stats, demo_notes, handwriting, history, note_events, note_links,
-    notes, plugin_jobs, search, signatures, tree_batch,
+    notes, plugin_data, plugin_jobs, search, signatures, tree_batch,
 };
 
 #[derive(Deserialize)]
@@ -233,6 +233,23 @@ pub enum VaultRequest {
         plugin_id: String,
         others: Vec<String>,
     },
+    NoteDataSubject {
+        plugin_id: String,
+        note_id: String,
+    },
+    NoteDataWrite {
+        plugin_id: String,
+        note_id: String,
+        /// `[key, value]`, where a null value deletes the key.
+        writes: Vec<(String, Option<String>)>,
+    },
+    NoteDataCarried {
+        note_id: String,
+    },
+    NoteDataRemove {
+        note_id: String,
+        plugin_id: String,
+    },
 }
 
 fn result<T: Serialize>(value: T) -> AppResult<Value> {
@@ -437,6 +454,18 @@ pub fn dispatch(conn: &mut Connection, request: VaultRequest) -> AppResult<Value
         }
         InkRecognizerDisabled { plugin_id, others } => {
             result(handwriting::recognizer_disabled(conn, &plugin_id, &others)?)
+        }
+        NoteDataSubject { plugin_id, note_id } => {
+            result(plugin_data::subject(conn, &plugin_id, &note_id)?)
+        }
+        NoteDataWrite {
+            plugin_id,
+            note_id,
+            writes,
+        } => result(plugin_data::write(conn, &plugin_id, &note_id, &writes)?),
+        NoteDataCarried { note_id } => result(plugin_data::carried(conn, &note_id)?),
+        NoteDataRemove { note_id, plugin_id } => {
+            result(plugin_data::remove(conn, &note_id, &plugin_id)?)
         }
         PdfNoteNeedsText { note_id } => result(crate::pdf_text::note_needs_text(conn, &note_id)?),
         SetPdfText {
