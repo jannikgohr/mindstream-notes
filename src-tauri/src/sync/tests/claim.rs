@@ -107,6 +107,7 @@ fn moved_to(space: &str, uid: &str, order: MoveKey) -> Fate {
     Fate {
         moved_to: Some(at(space, uid)),
         order: Some(order),
+        row: None,
     }
 }
 
@@ -394,6 +395,7 @@ fn a_delete_for_good_beats_a_carry_and_the_copy_goes_too() {
         &Fate {
             moved_to: None,
             order: Some(key(2000)),
+            row: None,
         },
     );
     assert_eq!(state(&db, "n"), None);
@@ -409,6 +411,7 @@ fn a_delete_for_good_beats_a_carry_and_the_copy_goes_too() {
         &Fate {
             moved_to: None,
             order: Some(key(500)),
+            row: None,
         },
     );
     assert_eq!(state(&db, "kept"), home(Some("F"), None));
@@ -703,6 +706,7 @@ fn a_carried_folder_deleted_for_good_goes_once_what_was_in_it_did() {
     let gone = Fate {
         moved_to: None,
         order: Some(key(2000)),
+        row: None,
     };
     db.with_conn(|c| apply_remote_delete(c, "collections", "uid_q", None, &gone))
         .unwrap();
@@ -718,6 +722,59 @@ fn a_carried_folder_deleted_for_good_goes_once_what_was_in_it_did() {
         })
         .unwrap();
     assert_eq!(left, 0);
+    assert!(queued(&db).is_empty());
+}
+
+#[test]
+fn a_move_made_while_signed_out_starts_from_the_item_the_row_was() {
+    let db = device();
+    note(&db, "n", None, None, true, key(10));
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE notes SET from_space = ?1, from_uid = 'uid_v' WHERE id = 'n'",
+            params![VAULT],
+        )?;
+        mindstream_storage_core::sharing::rehome_note_subtree(c, "n", Some("F"))?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        queued(&db),
+        vec![(None, "uid_v".into(), Some("n".into()), None)]
+    );
+    // Signed in, the pull brings the item and confirms it.
+    let there = item("n", None, None, key(10));
+    assert!(pull(&db, &there, "uid_v", None));
+    assert_eq!(seen_of(&db, "uid_v"), Some(Some("etag_new".into())));
+    assert_eq!(state(&db, "n"), home(Some("F"), None));
+}
+
+#[test]
+fn a_copy_made_again_here_and_changed_after_the_delete_stays() {
+    let db = device();
+    note(&db, "kept", None, Some("uid_k"), false, key(10));
+    db.with_conn(|c| {
+        mindstream_storage_core::moves::deleted(c, "notes", "kept")?;
+        c.execute("DELETE FROM notes WHERE id = 'kept'", [])?;
+        Ok(())
+    })
+    .unwrap();
+    // The other device's copy came first, changed after the delete.
+    let mut copy = item(
+        "kept",
+        Some("F"),
+        Some(at(VAULT, "uid_k")),
+        carry(10, 1, 20),
+    );
+    copy.modified = i64::MAX / 2;
+    assert!(pull(&db, &copy, "f_kept", Some("F")));
+    deleted(
+        &db,
+        "uid_k",
+        None,
+        &moved_to("F", "f_kept", carry(10, 1, 20)),
+    );
+    assert_eq!(state(&db, "kept"), home(Some("F"), Some("f_kept")));
     assert!(queued(&db).is_empty());
 }
 

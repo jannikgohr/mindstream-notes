@@ -135,6 +135,25 @@ pub fn carry_folder_subtree(
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     };
 
+    // A row that lost its item at a sign-out still knows which it was
+    // (`from_uid`), and the move starts there.
+    for (table, kind, set) in [
+        ("collections", "folder", "folders"),
+        ("notes", "note", "moving"),
+    ] {
+        conn.execute(
+            &format!(
+                "{moving_sql} INSERT OR IGNORE INTO tombstones
+                     (kind, etebase_uid, queued_at, share_scope_id, row_id)
+                 SELECT ?2, from_uid, ?3, share_scope_id, id FROM {table}
+                  WHERE id IN (SELECT id FROM {set})
+                    AND etebase_uid IS NULL AND from_uid IS NOT NULL AND claim = 'home'
+                    AND NOT EXISTS(SELECT 1 FROM tombstones t WHERE t.row_id = {table}.id)"
+            ),
+            params![root_folder_id, kind, crate::time::now_ms()],
+        )?;
+    }
+
     // 1. Queue tombstones for already-pushed rows before we stamp/detach, so
     //    each delete routes to the row's current (source) scope collection.
     for uid in column(
@@ -183,6 +202,7 @@ pub fn take_back_left_items(conn: &Connection, table: &str, kind: &str) -> AppRe
             "UPDATE {table} SET etebase_uid = t.etebase_uid, etebase_etag = t.seen_etag
                FROM tombstones t
               WHERE t.kind = ?1 AND t.row_id = {table}.id AND t.deleted_at IS NULL
+                AND t.seen_etag IS NOT NULL
                 AND t.share_scope_id IS {table}.share_scope_id
                 AND {table}.etebase_uid IS NULL"
         ),
@@ -191,7 +211,7 @@ pub fn take_back_left_items(conn: &Connection, table: &str, kind: &str) -> AppRe
     conn.execute(
         &format!(
             "DELETE FROM tombstones
-              WHERE kind = ?1 AND deleted_at IS NULL
+              WHERE kind = ?1 AND deleted_at IS NULL AND seen_etag IS NOT NULL
                 AND EXISTS(SELECT 1 FROM {table} r
                             WHERE r.id = tombstones.row_id
                               AND r.etebase_uid = tombstones.etebase_uid)"
@@ -222,6 +242,14 @@ pub fn rehome_note_subtree(
     {
         crate::tombstones::queue_tombstone(conn, "note", &uid)?;
     }
+    // A row that lost its item at a sign-out still knows which it was.
+    conn.execute(
+        "INSERT OR IGNORE INTO tombstones (kind, etebase_uid, queued_at, share_scope_id, row_id)
+         SELECT 'note', from_uid, ?2, share_scope_id, id FROM notes
+          WHERE id = ?1 AND etebase_uid IS NULL AND from_uid IS NOT NULL AND claim = 'home'
+            AND NOT EXISTS(SELECT 1 FROM tombstones t WHERE t.row_id = notes.id)",
+        params![note_id, crate::time::now_ms()],
+    )?;
     conn.execute(
         "UPDATE notes SET share_scope_id = ?2, etebase_uid = NULL, dirty = 1 WHERE id = ?1",
         params![note_id, target_scope],

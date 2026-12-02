@@ -115,8 +115,8 @@ pub(super) struct Link {
 
 /// The metadata of an item, as this app writes it. A deleted note or folder
 /// keeps it, encrypted and signed like the content was: `moved_to` names
-/// the item the row went on as, `None` for a delete for good, and `order`
-/// is the move's, see `mindstream_storage_core::moves`. Other readers see
+/// the item the row went on as, `None` for a delete for good, `order`
+/// is the move's and `row` the note or folder it was, see `mindstream_storage_core::moves`. Other readers see
 /// the type, name and time they expect.
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub(super) struct ItemMeta {
@@ -130,6 +130,10 @@ pub(super) struct ItemMeta {
     pub(super) moved_to: Option<Link>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) order: Option<MoveKey>,
+    /// The note or folder the item was, so that a delete can be told to be
+    /// that row's without its content.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) row: Option<String>,
 }
 
 impl ItemMeta {

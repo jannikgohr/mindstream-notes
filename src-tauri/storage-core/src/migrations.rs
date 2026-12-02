@@ -383,7 +383,7 @@ const MIGRATIONS: &[Migration] = &[Migration {
         -- Moves this device saw in a pull that nothing here was waiting
         -- for yet: the item `uid` of the space `space` was deleted, moved to
         -- `to_uid` of `to_space`, or for good when those are NULL, with the
-        -- order of that move. Spaces are collection uids. A row that later
+        -- order of that move and the row it says it was. Spaces are collection uids. A row that later
         -- learns it was moved to that item goes on from here
         -- (`sync::claim`). Only kept while a pull still holds items back.
         CREATE TABLE moves_seen (
@@ -395,6 +395,7 @@ const MIGRATIONS: &[Migration] = &[Migration {
             carry_gen   INTEGER NOT NULL,
             carry_depth INTEGER NOT NULL,
             carried_at  INTEGER NOT NULL,
+            row_id      TEXT,
             PRIMARY KEY (space, uid)
         ) STRICT, WITHOUT ROWID;
 

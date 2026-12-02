@@ -288,6 +288,7 @@ fn deletion_for(
     created: &Item,
     target_space: &str,
     order: MoveKey,
+    row: &str,
 ) -> AppResult<()> {
     let Some((_, item)) = origin.source.as_mut() else {
         return Ok(());
@@ -299,6 +300,7 @@ fn deletion_for(
         uid: created.uid().to_string(),
     });
     meta.order = Some(order);
+    meta.row = Some(row.to_string());
     meta.set_on(item)?;
     item.delete()
         .map_err(|e| AppError::InvalidArg(format!("mark moved {}: {e}", item.uid())))
@@ -443,7 +445,7 @@ pub(super) fn push_folders(
                 .map_err(|e| AppError::InvalidArg(format!("create folder item: {e}")))?
         };
         if let Some(origin) = origins.get_mut(&index) {
-            deletion_for(origin, &item, &target_space, row.order)?;
+            deletion_for(origin, &item, &target_space, row.order, &row.id)?;
         }
         prepared.push((index, item));
     }
@@ -610,7 +612,7 @@ pub(super) fn push_notes(
                 .map_err(|e| AppError::InvalidArg(format!("create note item: {e}")))?
         };
         if let Some(origin) = origins.get_mut(&index) {
-            deletion_for(origin, &item, &target_space, row.order)?;
+            deletion_for(origin, &item, &target_space, row.order, &row.id)?;
         }
         prepared.push((index, item));
         keys.insert(index, key_for_payload);
@@ -1006,7 +1008,7 @@ pub(super) fn drain_tombstones_absorbing(
 
     let mut uids: Vec<&str> = Vec::with_capacity(queued.len());
     let mut items: Vec<Item> = Vec::with_capacity(queued.len());
-    for (uid, seen, _, deleted_at) in &queued {
+    for (uid, seen, row_id, deleted_at) in &queued {
         if waiting.contains(&uid.as_str()) {
             continue;
         }
@@ -1032,6 +1034,7 @@ pub(super) fn drain_tombstones_absorbing(
                             moved_at: *moved_at,
                             ..MoveKey::default()
                         });
+                        meta.row = row_id.clone();
                         meta.set_on(&mut item)?;
                     }
                     item.delete()

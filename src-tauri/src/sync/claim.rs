@@ -281,6 +281,8 @@ fn give_up(conn: &Connection, table: &str, id: &str) -> AppResult<()> {
 /// What a deleted item's metadata says became of the row.
 pub(super) struct Fate {
     pub(super) moved_to: Option<Link>,
+    /// The row the deleted item says it was.
+    pub(super) row: Option<String>,
     /// `None` from a client that wrote none: as late as can be.
     pub(super) order: Option<MoveKey>,
 }
@@ -292,6 +294,7 @@ impl Fate {
         Fate {
             moved_to: None,
             order: None,
+            row: None,
         }
     }
 
@@ -299,6 +302,7 @@ impl Fate {
         Fate {
             moved_to: meta.moved_to.clone(),
             order: meta.order,
+            row: meta.row.clone(),
         }
     }
 
@@ -349,8 +353,8 @@ pub(super) fn apply_remote_delete(
             tx.execute(
                 &format!(
                     "INSERT OR REPLACE INTO moves_seen
-                        (space, uid, to_space, to_uid, {KEY_COLUMNS})
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"
+                        (space, uid, to_space, to_uid, {KEY_COLUMNS}, row_id)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"
                 ),
                 params![
                     wire_space(&tx, scope)?,
@@ -360,7 +364,8 @@ pub(super) fn apply_remote_delete(
                     order.moved_at,
                     order.carry_gen,
                     order.carry_depth,
-                    order.carried_at
+                    order.carried_at,
+                    fate.row
                 ],
             )?;
         }
@@ -432,6 +437,12 @@ fn deleted_item(
     };
     for id in waiting {
         matched = true;
+        // The item it waits for was never seen: its own delete has to say
+        // it was this row.
+        if fate.row.as_ref().is_some_and(|row| *row != id) {
+            give_up(conn, table, &id)?;
+            continue;
+        }
         match &fate.moved_to {
             Some(to) => wait_for(conn, table, &id, &here, to)?,
             None => give_up(conn, table, &id)?,
@@ -465,12 +476,15 @@ fn resolve_pending(
     fate: &Fate,
 ) -> AppResult<bool> {
     let kind = kind_of(table);
-    let queued: Vec<(Option<String>, Option<i64>)> = {
+    type Queued = (Option<String>, Option<i64>, Option<String>);
+    let queued: Vec<Queued> = {
         let mut stmt = conn.prepare(
-            "SELECT row_id, deleted_at FROM tombstones
+            "SELECT row_id, deleted_at, seen_etag FROM tombstones
               WHERE kind = ?1 AND etebase_uid = ?2 AND share_scope_id IS ?3",
         )?;
-        let rows = stmt.query_map(params![kind, uid, scope], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let rows = stmt.query_map(params![kind, uid, scope], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?;
         rows.collect::<rusqlite::Result<_>>()?
     };
     if queued.is_empty() {
@@ -487,7 +501,13 @@ fn resolve_pending(
         )?;
         Ok(())
     };
-    for (row_id, deleted_at) in queued {
+    for (row_id, deleted_at, seen) in queued {
+        // Queued on the word of a delete that named this item, and never
+        // confirmed by it: only its own delete saying it was the row counts.
+        if seen.is_none() && fate.row != row_id {
+            drop_queued()?;
+            continue;
+        }
         let moving = match row_id.as_deref() {
             Some(id) => row(conn, table, id)?
                 .filter(|row| row.scope.as_deref() != scope && row.uid.is_none()),
@@ -572,6 +592,22 @@ fn resolve_pending(
                     .optional()?;
                 let seen = match copy {
                     Some((copy, etag)) if copy == row_id => {
+                        // Not one changed after the delete, nor a folder
+                        // something is still in.
+                        let kept: bool = conn.query_row(
+                            &format!(
+                                "SELECT modified > ?2
+                                     OR EXISTS(SELECT 1 FROM notes WHERE parent_collection_id = ?1)
+                                     OR EXISTS(SELECT 1 FROM collections
+                                                WHERE parent_collection_id = ?1)
+                                   FROM {table} WHERE id = ?1"
+                            ),
+                            params![copy, deleted_at],
+                            |r| r.get(0),
+                        )?;
+                        if kept {
+                            continue;
+                        }
                         conn.execute(&format!("DELETE FROM {table} WHERE id = ?1"), params![copy])?;
                         etag
                     }
@@ -641,17 +677,18 @@ fn delete_unsent(conn: &Connection, table: &str, id: &str) -> AppResult<()> {
 /// The item `uid` of `space` now matters to a row here. If a pull saw it
 /// go already, that is applied now.
 fn follow_seen(conn: &Connection, space: &str, uid: &str) -> AppResult<()> {
-    let seen: Option<(Option<String>, Option<String>, MoveKey)> = conn
+    type Seen = (Option<String>, Option<String>, MoveKey, Option<String>);
+    let seen: Option<Seen> = conn
         .query_row(
             &format!(
-                "SELECT to_space, to_uid, {KEY_COLUMNS} FROM moves_seen
+                "SELECT to_space, to_uid, {KEY_COLUMNS}, row_id FROM moves_seen
                   WHERE space = ?1 AND uid = ?2"
             ),
             params![space, uid],
-            |r| Ok((r.get(0)?, r.get(1)?, read_key(r, 2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, read_key(r, 2)?, r.get(6)?)),
         )
         .optional()?;
-    let Some((to_space, to_uid, order)) = seen else {
+    let Some((to_space, to_uid, order, row)) = seen else {
         return Ok(());
     };
     conn.execute(
@@ -661,6 +698,7 @@ fn follow_seen(conn: &Connection, space: &str, uid: &str) -> AppResult<()> {
     let fate = Fate {
         moved_to: link(to_space, to_uid),
         order: Some(order),
+        row,
     };
     let scope = scope_of_space(conn, space)?;
     for table in ["collections", "notes"] {
@@ -908,6 +946,7 @@ fn pending_source(
             uid: uid.to_string(),
         }),
         order: Some(*order),
+        row: Some(id.to_string()),
     };
     resolve_pending(conn, table, &came_from.uid, source.as_deref(), &fate)?;
     // This move won and goes on from the item, or the item takes the row.
