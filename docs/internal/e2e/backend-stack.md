@@ -19,6 +19,9 @@ pnpm backend:test:logs server   # print the server's log
 
 The first `up` builds the server image, which compiles the server and takes a
 few minutes. Later ones reuse it unless the server's source changed.
+A stack whose volumes are from before a
+[data generation](../../server-administration.md#data-generations) change
+stops at start. `pnpm backend:test:reset` gives it empty ones.
 
 The T4 specs default to this stack (`http://localhost:18080`), so there is
 nothing to set. `MINDSTREAM_E2E_BACKEND_URL` overrides the target if you need

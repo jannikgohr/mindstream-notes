@@ -189,11 +189,10 @@ The steps are in the
 
 Changes that need you to act before an upgrade are listed here, newest first.
 
-**Coming from a server on protocol 1.** `/api/v1/mindstream/info/` reports
-protocol 2 from this release on. What a protocol 1 server stores cannot be read
-by the apps that speak protocol 2, and those apps refuse a protocol 1 server.
-There is no upgrade path: export the notes from the old app, start the new
-server on empty volumes, and import them into the new app.
+**Coming from a server older than 0.5.0.** This release starts a new
+[data generation](#data-generations) and refuses the old database. There is no
+upgrade path: export the notes from the old app, start the new server on an
+empty database, and import them into the new app.
 
 **Coming from a server older than 0.3.0.** Storage counts keys, names and
 references besides content, so the first start recounts every collection and
@@ -202,6 +201,43 @@ over it. Nothing is removed, but only deletions go through until there is room,
 so raise the limit first if that matters. Accounts without limits are not
 affected. Signing in no longer says that a username does not exist, so app
 versions before 0.3.0 show "Wrong password." for a mistyped name.
+
+## Data generations
+
+The database records which generation of server data it holds. A release whose
+data older servers cannot use, or that cannot use theirs, starts a new
+generation. 0.5.0 starts generation 2. Releases before it are generation 1 and
+never recorded one.
+
+Before the server or one of its commands changes anything, it compares the
+database's generation with its own:
+
+- An empty database gets this release's tables and generation.
+- The same generation starts as usual.
+- An older generation, or a database without one, is refused with a message
+  and a non-zero exit. Nothing is changed.
+- A newer generation is refused the same way. Update the server.
+
+To keep using the old data, go back to the server version you ran before. Its
+database is as it left it.
+
+To start over, point the server at an empty database. With the compose setup,
+back up both volumes first if you may want to go back, then from
+`backend/server`:
+
+```sh
+docker compose down
+docker volume rm server_postgres server_blobs
+docker compose up -d
+```
+
+Without compose, set `MINDSTREAM_DATABASE_URL` to a new database. The files in
+the old `MINDSTREAM_BLOB_DIR` belong to nothing after that and can be removed.
+
+Apps follow the same line. Apps before 0.5.0 speak protocol 1, which
+`/api/v1/mindstream/info/` reports as `protocol`. This server speaks protocol
+2, and neither side talks to the other. Update the app on every device that
+connects to it.
 
 ## Threat model notes
 

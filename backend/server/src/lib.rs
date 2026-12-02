@@ -18,6 +18,7 @@ mod error;
 mod events;
 mod feed;
 mod format;
+mod generation;
 mod hub;
 mod join;
 mod keys;
@@ -91,10 +92,16 @@ impl Deref for AppState {
     }
 }
 
-#[derive(Debug)]
+pub use generation::{DATA_GENERATION, DATA_GENERATION_RELEASE};
+
 pub enum StartError {
     Database(sqlx::Error),
     Migration(sqlx::migrate::MigrateError),
+    /// Written by a server from before this generation, or one that never
+    /// recorded it.
+    OldData,
+    /// Written by a server of the generation it holds, which is newer.
+    NewerData(i32),
     Blobs(std::io::Error),
     SecretKey(std::io::Error),
 }
@@ -104,9 +111,35 @@ impl std::fmt::Display for StartError {
         match self {
             StartError::Database(err) => write!(f, "database: {err}"),
             StartError::Migration(err) => write!(f, "migration: {err}"),
+            StartError::OldData => write!(
+                f,
+                "This database was written by a Mindstream server older than \
+                 {DATA_GENERATION_RELEASE}, and this version cannot use it. Nothing was changed.\n\
+                 To keep using that data, run the server version you ran before.\n\
+                 To start over, point the server at an empty database. The files in the \
+                 old blob directory are then unused and can be removed.\n\
+                 See {}",
+                generation::docs_link()
+            ),
+            StartError::NewerData(found) => write!(
+                f,
+                "This database was written by a newer Mindstream server (data generation \
+                 {found}; this server knows {DATA_GENERATION}), and this version cannot use \
+                 it. Nothing was changed.\n\
+                 Update the server to use that data.\n\
+                 See {}",
+                generation::docs_link()
+            ),
             StartError::Blobs(err) => write!(f, "blob directory: {err}"),
             StartError::SecretKey(err) => write!(f, "secret key: {err}"),
         }
+    }
+}
+
+// `main` prints its error with Debug, and the refusals are meant to be read.
+impl std::fmt::Debug for StartError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(self, f)
     }
 }
 
@@ -121,10 +154,7 @@ impl AppState {
             .connect(&config.database_url)
             .await
             .map_err(StartError::Database)?;
-        sqlx::migrate!("./migrations")
-            .run(&pool)
-            .await
-            .map_err(StartError::Migration)?;
+        generation::prepare(&pool).await?;
         let keys = Keys::load(&pool).await.map_err(StartError::Database)?;
         let blobs = BlobStore::open(&config.blob_dir)
             .await

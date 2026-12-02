@@ -1,28 +1,77 @@
 //! What a new release does to a database that is already in use.
 //!
-//! Every other test starts from an empty schema, where a migration that
-//! changes rows has nothing to change.
+//! Every other test starts from an empty schema, which records the current
+//! data generation on its first start.
 
 mod common;
 
 use std::path::PathBuf;
 
-use mindstream_server::{admin, AppState, Config};
+use mindstream_server::{AppState, Config, StartError, DATA_GENERATION};
 use sqlx::migrate::Migrator;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::PgPool;
 
 /// A schema of its own in the test database, so that its migrations start
-/// from nothing, and the options that reach it.
-async fn empty_schema() -> (String, PgConnectOptions, PgPool) {
+/// from nothing, and a pool that reaches it.
+async fn empty_schema() -> (String, PgPool) {
     let schema = format!("upgrade_{}", common::unique());
     let main = PgPool::connect_lazy(&common::database_url()).unwrap();
     sqlx::query(&format!("CREATE SCHEMA {schema}"))
         .execute(&main)
         .await
         .unwrap();
+    main.close().await;
     let options: PgConnectOptions = common::database_url().parse().unwrap();
-    (schema, options, main)
+    let pool = PgPoolOptions::new()
+        .max_connections(2)
+        .connect_with(options.options([("search_path", schema.as_str())]))
+        .await
+        .unwrap();
+    (schema, pool)
+}
+
+async fn drop_schema(schema: &str, pool: PgPool) {
+    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+}
+
+async fn start(schema: &str) -> Result<AppState, StartError> {
+    let config = Config::for_tests(
+        format!(
+            "{}?options=-c%20search_path%3D{schema}",
+            common::database_url()
+        ),
+        std::env::temp_dir().join(format!("mindstream-upgrade-blobs-{schema}")),
+    );
+    AppState::connect(config).await
+}
+
+async fn recorded_generation(pool: &PgPool) -> i32 {
+    sqlx::query_scalar("SELECT generation FROM data_generation")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// Every column of every table in the schema, and the migrations it has.
+async fn shape(schema: &str, pool: &PgPool) -> (Vec<(String, String)>, Vec<i64>) {
+    let columns = sqlx::query_as(
+        "SELECT table_name::text, column_name::text FROM information_schema.columns
+         WHERE table_schema = $1 ORDER BY 1, 2",
+    )
+    .bind(schema)
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    let migrations = sqlx::query_scalar("SELECT version FROM _sqlx_migrations ORDER BY version")
+        .fetch_all(pool)
+        .await
+        .unwrap();
+    (columns, migrations)
 }
 
 /// The migrations up to and including `last`, as they are in the source tree.
@@ -42,9 +91,7 @@ async fn migrations_up_to(last: u32) -> (Migrator, PathBuf) {
 
 /// Two collections, as the last release left them: a shared one that has
 /// been written to, with an invitation and a link waiting and someone taken
-/// out, and one that holds only itself. What they are charged is what that
-/// release counted, which is less than this one counts. The sizes are spelled
-/// out so the test can add them up by hand.
+/// out, and one that holds only itself.
 const IN_USE: &str = r"
 INSERT INTO accounts (username, username_key, email, version, salt, login_pubkey, pubkey,
                       encrypted_content)
@@ -105,58 +152,96 @@ SELECT c.id, a.id, 9
 FROM collections c JOIN accounts a ON a.username = 'gone' WHERE c.uid = 'shared';
 ";
 
-/// items 21, revisions 74, chunks 164, members 20, invitation 10, link 15.
-const SHARED_COUNTS: i64 = 304;
-/// item 9, revision 15, member 10.
-const PLAIN_COUNTS: i64 = 34;
+#[tokio::test]
+async fn an_empty_database_records_its_generation_and_starts_again() {
+    let (schema, pool) = empty_schema().await;
+
+    start(&schema).await.expect("a fresh start");
+    assert_eq!(recorded_generation(&pool).await, DATA_GENERATION);
+    let fresh = shape(&schema, &pool).await;
+
+    start(&schema).await.expect("a second start");
+    assert_eq!(recorded_generation(&pool).await, DATA_GENERATION);
+    assert_eq!(shape(&schema, &pool).await, fresh);
+
+    drop_schema(&schema, pool).await;
+}
 
 #[tokio::test]
-async fn an_upgrade_counts_what_the_last_release_left_uncounted() {
-    let (schema, options, main) = empty_schema().await;
-    let options = options.options([("search_path", schema.as_str())]);
-    let old = PgPoolOptions::new()
-        .max_connections(2)
-        .connect_with(options.clone())
+async fn data_from_the_last_release_is_refused_and_left_alone() {
+    let (schema, pool) = empty_schema().await;
+    let (last_release, copied) = migrations_up_to(11).await;
+    last_release.run(&pool).await.unwrap();
+    sqlx::raw_sql(IN_USE).execute(&pool).await.unwrap();
+    let before = shape(&schema, &pool).await;
+
+    let refused = start(&schema).await.err().expect("old data is refused");
+    assert!(matches!(refused, StartError::OldData), "{refused}");
+    assert_eq!(shape(&schema, &pool).await, before);
+    let accounts: i64 = sqlx::query_scalar("SELECT count(*) FROM accounts")
+        .fetch_one(&pool)
         .await
         .unwrap();
-    let (last_release, copied) = migrations_up_to(9).await;
-    last_release.run(&old).await.unwrap();
-    sqlx::raw_sql(IN_USE).execute(&old).await.unwrap();
+    assert_eq!(accounts, 4);
 
-    let config = Config::for_tests(
-        format!(
-            "{}?options=-c%20search_path%3D{schema}",
-            common::database_url()
-        ),
-        std::env::temp_dir().join(format!("mindstream-upgrade-blobs-{schema}")),
-    );
-    let state = AppState::connect(config).await.expect("the upgrade ran");
-
-    let charged: Vec<(String, i64)> =
-        sqlx::query_as("SELECT uid, bytes_used FROM collections ORDER BY uid")
-            .fetch_all(&old)
-            .await
-            .unwrap();
-    assert_eq!(
-        charged,
-        [
-            ("plain".to_owned(), PLAIN_COUNTS),
-            ("shared".to_owned(), SHARED_COUNTS)
-        ]
-    );
-    // The recount the running server audits itself by agrees.
-    assert_eq!(admin::storage_drift(&state).await.unwrap(), []);
-    // Nobody recorded who took this one out, so they are not held to it.
-    let by_admin: Vec<bool> = sqlx::query_scalar("SELECT by_admin FROM removed_members")
-        .fetch_all(&old)
-        .await
-        .unwrap();
-    assert_eq!(by_admin, [false]);
-
-    old.close().await;
-    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
-        .execute(&main)
-        .await
-        .unwrap();
+    drop_schema(&schema, pool).await;
     std::fs::remove_dir_all(copied).unwrap();
+}
+
+#[tokio::test]
+async fn data_from_a_newer_server_is_refused() {
+    let (schema, pool) = empty_schema().await;
+    start(&schema).await.expect("a fresh start");
+    sqlx::query("UPDATE data_generation SET generation = generation + 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let before = shape(&schema, &pool).await;
+
+    let refused = start(&schema).await.err().expect("newer data is refused");
+    assert!(
+        matches!(refused, StartError::NewerData(found) if found == DATA_GENERATION + 1),
+        "{refused}"
+    );
+    assert_eq!(shape(&schema, &pool).await, before);
+
+    drop_schema(&schema, pool).await;
+}
+
+/// A first start that fails after the migrations ran, here because a domain
+/// holds the type name the generation's table needs, leaves nothing behind
+/// that would look like old data.
+#[tokio::test]
+async fn a_first_start_that_fails_late_leaves_the_database_empty() {
+    let (schema, pool) = empty_schema().await;
+    sqlx::query("CREATE DOMAIN data_generation AS integer")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let failed = start(&schema)
+        .await
+        .err()
+        .expect("the generation cannot be recorded");
+    assert!(
+        failed
+            .to_string()
+            .contains("type \"data_generation\" already exists"),
+        "{failed}"
+    );
+    let tables: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_tables WHERE schemaname = $1")
+        .bind(&schema)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(tables, 0);
+
+    sqlx::query("DROP DOMAIN data_generation")
+        .execute(&pool)
+        .await
+        .unwrap();
+    start(&schema).await.expect("the next start begins afresh");
+    assert_eq!(recorded_generation(&pool).await, DATA_GENERATION);
+
+    drop_schema(&schema, pool).await;
 }

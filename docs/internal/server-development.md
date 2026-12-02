@@ -20,6 +20,12 @@ cargo test
 `MINDSTREAM_TEST_DATABASE_URL` points the tests at another database. They create
 accounts with fresh names and leave their data behind.
 
+A dev database left from before a [data generation](../server-administration.md#data-generations)
+change is refused. Recreate it with `docker compose -f backend/server/compose.dev.yml down -v`
+and `up -d`. `DATA_GENERATION` and `DATA_GENERATION_RELEASE` in
+[generation.rs](../../backend/server/src/generation.rs) change together, in the
+release whose data older servers cannot use.
+
 The tests drive the server with the same client library the app uses:
 
 - [`tests/access.rs`](../../backend/server/tests/access.rs) tries to break each

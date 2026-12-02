@@ -240,5 +240,7 @@ docker compose up -d --build
 
 The example `~/mindstream-notes` assumes you cloned into your home directory.
 Review the [upgrade notes](server-administration.md#upgrading) before upgrading.
+A server that cannot use the data it finds says so and exits without changing
+it; see [Data generations](server-administration.md#data-generations).
 **Do not run `docker compose down -v`** unless you intentionally want to delete
 persistent data.
