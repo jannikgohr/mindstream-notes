@@ -130,7 +130,9 @@ pub struct CollectionCreate {
     pub item: Item,
     pub collection_key: ByteBuf,
     pub collection_type: ByteBuf,
-    /// The account's vault, of which it has one.
+    /// The account's vault, of which it has one. A client that does not say
+    /// is making something else.
+    #[serde(default)]
     pub vault: bool,
 }
 

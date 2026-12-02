@@ -35,6 +35,10 @@ fn share_metadata(db: &Db, collection_id: &str) -> AppResult<Option<ShareMetadat
 /// and the other members are unaffected, and the user can be invited again.
 #[tauri::command]
 pub async fn leave_shared_collection(app: AppHandle, collection_id: String) -> CommandResult<()> {
+    // A sync must not write into the folder's space while it goes.
+    let held = app.clone();
+    let scheduler = held.state::<crate::sync::scheduler::SyncScheduler>();
+    let _guard = scheduler.acquire_in_flight().await;
     let job = app.state::<crate::vault_jobs::Jobs>().enter()?;
     let blocking_job = job.clone();
     tauri::async_runtime::spawn_blocking(move || {

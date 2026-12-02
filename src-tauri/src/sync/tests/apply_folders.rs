@@ -376,3 +376,45 @@ fn a_folder_another_space_takes_over_brings_its_unpushed_notes_along() {
     })
     .unwrap();
 }
+
+/// The top of a shared folder that the vault's item takes back, after a move
+/// of it there won over the share, is a vault folder again.
+#[test]
+fn a_shared_folder_the_vault_takes_back_is_no_longer_its_top() {
+    let db = open_memory_for_tests();
+    for dirty in [0, 1] {
+        db.with_conn(|c| {
+            spaces::share_for_tests(c, "shared", Some("admin"), Some("ada"), true)?;
+            c.execute(
+                "INSERT INTO collections(id, name, position, created, modified, space_id, anchor,
+                                         dirty)
+                 VALUES ('top', 'Top', 0, 1, 1, 'shared', 1, ?1)",
+                params![dirty],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        apply_folder_payload(
+            &db,
+            remote_folder("top", None, "Top"),
+            "vault_uid",
+            "etag",
+            None,
+            true,
+        )
+        .unwrap();
+
+        db.with_conn(|c| {
+            let state: (String, i64) = c.query_row(
+                "SELECT space_id, anchor FROM collections WHERE id = 'top'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            assert_eq!(state, ("vault".into(), 0), "dirty {dirty}");
+            c.execute("DELETE FROM collections", [])?;
+            Ok(())
+        })
+        .unwrap();
+    }
+}

@@ -170,6 +170,7 @@ pub(in crate::sync) fn apply_folder_payload(
                 c.execute(
                     "UPDATE collections
                      SET etebase_uid = ?1, etebase_etag = ?2, dirty = 1, space_id = ?3,
+                         anchor = CASE WHEN ?5 THEN 0 ELSE anchor END,
                          parent_collection_id =
                              CASE WHEN ?5 OR ?12 THEN ?6 ELSE parent_collection_id END,
                          trashed_at = CASE WHEN ?5 THEN ?7 ELSE trashed_at END,
@@ -197,6 +198,7 @@ pub(in crate::sync) fn apply_folder_payload(
                      SET parent_collection_id = ?1, name = ?2, position = ?3,
                          created = ?4, modified = ?5, etebase_uid = ?6,
                          etebase_etag = ?7, dirty = 0, space_id = ?8,
+                         anchor = CASE WHEN ?15 THEN 0 ELSE anchor END,
                          trashed_at = ?10, moved_at = ?11, carry_gen = ?12, carry_depth = ?13,
                          carried_at = ?14
                      WHERE id = ?9",
@@ -215,6 +217,7 @@ pub(in crate::sync) fn apply_folder_payload(
                         order.carry_gen,
                         order.carry_depth,
                         order.carried_at,
+                        changes_space,
                     ],
                 )?;
             }
