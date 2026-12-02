@@ -2,7 +2,10 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 
 const noteDataCarried = vi.fn();
-const noteDataRemove = vi.fn(async () => undefined);
+let removed: (call: [string, string]) => void = () => {};
+const noteDataRemove = vi.fn(async (id: string, plugin: string) =>
+  removed([id, plugin])
+);
 let answer: (ok: boolean) => void = () => {};
 
 vi.mock('$lib/api/plugin-note-data', () => ({
@@ -39,7 +42,7 @@ it('removes from the note the row was listed for, even after a switch', async ()
   expect(
     screen.queryByRole('button', { name: 'Remove data from com.example.p' })
   ).toBeNull();
+  const call = new Promise<[string, string]>((resolve) => (removed = resolve));
   answer(true);
-  await vi.waitFor(() => expect(noteDataRemove).toHaveBeenCalled());
-  expect(noteDataRemove).toHaveBeenCalledWith('a', 'com.example.p');
+  expect(await call).toEqual(['a', 'com.example.p']);
 });
