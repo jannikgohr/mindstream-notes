@@ -468,7 +468,8 @@ export const mockApi = {
     assets.set(a.id, a);
     return { ...a };
   },
-  async fetchDrawingAsset(id: string): Promise<Asset> {
+  // One space here: every note sees every attachment.
+  async fetchDrawingAsset(_noteId: string, id: string): Promise<Asset> {
     const a = assets.get(id);
     if (!a) throw new Error(`asset ${id} not found`);
     return { ...a };

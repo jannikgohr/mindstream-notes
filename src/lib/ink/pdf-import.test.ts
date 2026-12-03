@@ -105,7 +105,11 @@ describe('convert PDF to an independent ink note', () => {
   it('keeps source metadata, imports saved page images, and indexes the new note', async () => {
     const progress = vi.fn();
     expect(await convertPdfToInk('original', progress)).toBe('converted');
-    expect(h.fetch).toHaveBeenCalledWith('source', 'application/pdf');
+    expect(h.fetch).toHaveBeenCalledWith(
+      'original',
+      'source',
+      'application/pdf'
+    );
     expect(h.build).not.toHaveBeenCalled();
     expect(h.images).toHaveBeenCalledWith(
       pdf,
@@ -237,7 +241,11 @@ describe('prepare shared PDF handwriting', () => {
     const progress = vi.fn();
     await preparePdfHandwriting('original', progress);
     expect(h.build).not.toHaveBeenCalled();
-    expect(h.fetch).toHaveBeenCalledWith('source', 'application/pdf');
+    expect(h.fetch).toHaveBeenCalledWith(
+      'original',
+      'source',
+      'application/pdf'
+    );
     expect(h.images).toHaveBeenCalledWith(pdf, [0, 1], 'original', progress);
   });
   it('rebuilds persisted backgrounds when annotation signatures change', async () => {
@@ -296,8 +304,8 @@ describe('legacy flattened PDF upgrades', () => {
       progress = vi.fn();
     await upgradePdfBackgrounds('ink', ink, apply, progress);
     expect(h.fetch.mock.calls).toEqual([
-      ['flattened', 'application/pdf'],
-      ['original-text', 'application/pdf']
+      ['ink', 'flattened', 'application/pdf'],
+      ['ink', 'original-text', 'application/pdf']
     ]);
     expect(ink.pages().map((p) => p.background!.text)).toEqual([
       'original words ',

@@ -202,12 +202,22 @@ export async function appendImage(
   marker: string
 ) {
   const asset = await uploadImage(d, id, color);
+  await showImage(d, id, asset, marker);
+  return asset;
+}
+
+/** Append the image `asset` the note's space has, then `marker`. */
+export async function showImage(
+  d: Device,
+  id: string,
+  asset: string,
+  marker: string
+) {
   await saveFragment(d, id, (fragment) => {
     const block = new Y.XmlElement('image-block');
     block.setAttribute('src', `asset:mindstream/${asset}`);
     fragment.insert(fragment.length, [block, paragraph(marker)]);
   });
-  return asset;
 }
 
 // ---- Other kinds ----

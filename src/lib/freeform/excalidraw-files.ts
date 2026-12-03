@@ -75,27 +75,16 @@ export function bytesToDataUrl(bytes: number[], mimeType: string): string {
   return `data:${mimeType};base64,${bytesToBase64(bytes)}`;
 }
 
-/** Fetch an asset and render it back as a base64 data URL. */
-async function fetchDataUrl(assetId: string): Promise<string | null> {
-  try {
-    const asset = await fetchDrawingAsset(assetId);
-    return bytesToDataUrl(asset.bytes, asset.mime_type);
-  } catch (err) {
-    console.warn('[freeform] image asset %s unavailable:', assetId, err);
-    return null;
-  }
-}
-
 /**
  * Turn stored entries into the `BinaryFiles` Excalidraw renders from,
  * inlining asset bytes. Legacy inline entries pass through untouched.
  *
- * `dataUrlFor` lets a caller supply a cached fetch; the default hits the
- * assets table each time, which is what a one-shot export wants.
+ * `dataUrlFor` fetches an attachment of the drawing's note: a cached fetch,
+ * or the assets table each time, which is what a one-shot export wants.
  */
 export async function inlineStoredFiles(
   stored: Record<string, PersistedFileRef | BinaryFileData>,
-  dataUrlFor: (assetId: string) => Promise<string | null> = fetchDataUrl
+  dataUrlFor: (assetId: string) => Promise<string | null>
 ): Promise<BinaryFiles> {
   const files: BinaryFiles = {};
   await Promise.all(
@@ -230,7 +219,7 @@ export class ExcalidrawFileStore {
     const cached = this.dataUrls.get(assetId);
     if (cached) return cached;
     try {
-      const asset = await fetchDrawingAsset(assetId);
+      const asset = await fetchDrawingAsset(this.opts.noteId, assetId);
       const dataURL = bytesToDataUrl(asset.bytes, asset.mime_type);
       this.dataUrls.set(assetId, dataURL);
       return dataURL;

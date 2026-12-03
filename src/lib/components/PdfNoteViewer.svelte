@@ -1657,7 +1657,7 @@
       const assetId = pdfAssetIdFromBody(note.body);
       if (!assetId) throw new Error('PDF asset is missing.');
 
-      const bytes = await fetchAssetBytes(assetId, 'application/pdf');
+      const bytes = await fetchAssetBytes(noteId, assetId, 'application/pdf');
 
       const pdfjs = await import('pdfjs-dist');
       const pdfViewer = await import('pdfjs-dist/web/pdf_viewer.mjs');

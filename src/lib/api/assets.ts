@@ -2,9 +2,10 @@
  * Asset API. Mirror of src-tauri/src/assets/mod.rs.
  *
  * Assets are byte blobs (images, files) owned by notes. Each asset is
- * keyed by a client-generated UUID (`asset_<uuid>`) that's stable across
- * devices. Editors store app-owned asset URLs in note content / state, and
- * resolvers materialise them back into blob URLs via `fetchDrawingAsset`.
+ * keyed by its space and a client-generated id (`asset_<uuid>`) that never
+ * changes, so a note finds an attachment by its own id and the asset id, in
+ * the note's space. Editors store app-owned asset URLs in note content /
+ * state, and resolvers materialise them back via `fetchDrawingAsset`.
  *
  * A new row needs pushing (`rev > pushed_rev`), so the next sync uploads it.
  */
@@ -83,12 +84,14 @@ export async function uploadDrawingAssetBytes(
   );
 }
 
+/** The attachment `id` as the note `noteId` shows it. */
 export async function fetchAssetBytes(
+  noteId: string,
   id: string,
   mimeType?: string
 ): Promise<Uint8Array> {
   if (!isTauri()) {
-    const asset = await fetchDrawingAsset(id);
+    const asset = await fetchDrawingAsset(noteId, id);
     if (mimeType && asset.mime_type !== mimeType)
       throw new Error('Stored file has an unexpected type.');
     return new Uint8Array(asset.bytes);
@@ -98,6 +101,7 @@ export async function fetchAssetBytes(
     await invokeTauri<ArrayBuffer | number[]>(
       TauriCommandName.FetchAssetBytes,
       {
+        noteId,
         id,
         mimeType
       }
@@ -134,11 +138,12 @@ export function uploadDrawingAsset(input: UploadAssetInput): Promise<Asset> {
   );
 }
 
-export function fetchDrawingAsset(id: string): Promise<Asset> {
+/** The attachment `id` as the note `noteId` shows it. */
+export function fetchDrawingAsset(noteId: string, id: string): Promise<Asset> {
   return invokeOrFallback<Asset>(
     TauriCommandName.FetchDrawingAsset,
-    { id },
-    () => mockApi.fetchDrawingAsset(id),
+    { noteId, id },
+    () => mockApi.fetchDrawingAsset(noteId, id),
     parseAsset
   );
 }

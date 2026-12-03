@@ -62,7 +62,7 @@ export async function convertPdfToInk(
   if (!sourceId) throw new Error('PDF source is missing.');
   const bytes = needsSnapshot(source.yrs_state, true)
     ? await buildPdfNoteBytes(noteId)
-    : await fetchAssetBytes(sourceId, 'application/pdf');
+    : await fetchAssetBytes(noteId, sourceId, 'application/pdf');
   const pdf = await openPdf(bytes);
   const ink = new InkDocument();
   try {
@@ -132,7 +132,7 @@ export async function preparePdfHandwriting(
   }
   const bytes = needsSnapshot(source.yrs_state, false, false)
     ? await buildPdfNoteBytes(noteId, false, false)
-    : await fetchAssetBytes(assetId, 'application/pdf');
+    : await fetchAssetBytes(noteId, assetId, 'application/pdf');
   const pdf = await openPdf(bytes);
   try {
     return (
@@ -170,7 +170,7 @@ export async function upgradePdfBackgrounds(
     for (const assetId of assets) {
       signal?.throwIfAborted();
       const pdf = await openPdf(
-        await fetchAssetBytes(assetId, 'application/pdf')
+        await fetchAssetBytes(noteId, assetId, 'application/pdf')
       );
       try {
         for (const original of originals.filter(
@@ -192,7 +192,7 @@ export async function upgradePdfBackgrounds(
             let textSource = textSources.get(id);
             if (!textSource) {
               textSource = await openPdf(
-                await fetchAssetBytes(id, 'application/pdf')
+                await fetchAssetBytes(noteId, id, 'application/pdf')
               );
               textSources.set(id, textSource);
             }

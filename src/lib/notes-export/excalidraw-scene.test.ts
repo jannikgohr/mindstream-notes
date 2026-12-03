@@ -61,7 +61,10 @@ describe('drawing export scene integration', () => {
       created: 1
     });
 
-    const file = await buildExcalidrawFile(Y.encodeStateAsUpdate(doc));
+    const file = await buildExcalidrawFile(
+      'note_a',
+      Y.encodeStateAsUpdate(doc)
+    );
     expect(file).toMatchObject({
       type: 'excalidraw',
       version: 2,
@@ -72,7 +75,7 @@ describe('drawing export scene integration', () => {
       dataURL: 'data:image/png;base64,AQID',
       mimeType: 'image/png'
     });
-    expect(fetchDrawingAsset).toHaveBeenCalledWith('asset-1');
+    expect(fetchDrawingAsset).toHaveBeenCalledWith('note_a', 'asset-1');
   });
 
   it('returns independent scene objects so export mutations cannot alter the live document', () => {
@@ -130,7 +133,7 @@ describe('drawing export scene integration', () => {
     expect(meta.has('elements')).toBe(false);
     expect(meta.has('files')).toBe(false);
     expect(
-      (await buildExcalidrawFile(Y.encodeStateAsUpdate(doc)))!.files
+      (await buildExcalidrawFile('note_a', Y.encodeStateAsUpdate(doc)))!.files
     ).toEqual({ 'image-1': file });
     expect(fetchDrawingAsset).not.toHaveBeenCalled();
   });
@@ -143,7 +146,7 @@ describe('drawing export scene integration', () => {
     const bytes = Y.encodeStateAsUpdate(doc);
     const destroy = vi.spyOn(Y.Doc.prototype, 'destroy');
     fetchDrawingAsset.mockRejectedValue(new Error('Missing image asset'));
-    await expect(buildExcalidrawFile(bytes)).rejects.toThrow(
+    await expect(buildExcalidrawFile('note_a', bytes)).rejects.toThrow(
       'Missing image asset'
     );
     expect(destroy).toHaveBeenCalledOnce();

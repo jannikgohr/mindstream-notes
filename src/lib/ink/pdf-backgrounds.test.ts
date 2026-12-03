@@ -77,7 +77,7 @@ const image = (
 function cache() {
   const changed = vi.fn(),
     failed = vi.fn();
-  const value = createPdfBackgroundCache(changed, failed);
+  const value = createPdfBackgroundCache(() => 'note', changed, failed);
   caches.push(value);
   return { value, changed, failed };
 }
@@ -342,32 +342,33 @@ describe('background search text', () => {
     const pages = [legacy(asset, 1), image(), legacy(asset, 0)];
     pages[1].background!.text = 'saved image text';
     h.cachedText.mockImplementation(
-      async (_asset, index, text) =>
+      async (_note, _asset, index, text) =>
         text ?? (index === 0 ? 'cached first' : null)
     );
-    expect(await extractInkBackgroundText(pages)).toBe(
+    expect(await extractInkBackgroundText('note', pages)).toBe(
       'page 2 \n\nsaved image text\n\ncached first'
     );
     expect(pdf.getPage.mock.calls).toEqual([[2]]);
-    expect(h.cachedText).toHaveBeenCalledWith(asset, 1, 'page 2 ');
+    expect(h.cachedText).toHaveBeenCalledWith('note', asset, 1, 'page 2 ');
     expect(destroy).toHaveBeenCalledOnce();
     const calls = h.cachedText.mock.calls.length;
-    await extractInkBackgroundText(pages);
+    await extractInkBackgroundText('note', pages);
     expect(h.cachedText).toHaveBeenCalledTimes(calls);
     expect(h.fetch).toHaveBeenCalledOnce();
   });
   it('reads the original text asset when a legacy background is flattened', async () => {
     const page = legacy();
     page.background!.textAssetId = `original-${++serial}`;
-    await extractInkBackgroundText([page]);
+    await extractInkBackgroundText('note', [page]);
     expect(h.fetch).toHaveBeenCalledWith(
+      'note',
       page.background!.textAssetId,
       'application/pdf'
     );
   });
   it('destroys the document when extraction fails', async () => {
     pdf.getPage.mockRejectedValueOnce(new Error('text error'));
-    await expect(extractInkBackgroundText([legacy()])).rejects.toThrow(
+    await expect(extractInkBackgroundText('note', [legacy()])).rejects.toThrow(
       'text error'
     );
     expect(destroy).toHaveBeenCalledOnce();
@@ -376,11 +377,12 @@ describe('background search text', () => {
     h.cachedText.mockResolvedValue('cached');
     const asset = `bounded-${++serial}`;
     await extractInkBackgroundText(
+      'note',
       Array.from({ length: 257 }, (_, i) => legacy(asset, i))
     );
     h.cachedText.mockClear();
-    await extractInkBackgroundText([legacy(asset, 0)]);
-    expect(h.cachedText).toHaveBeenCalledWith(asset, 0);
+    await extractInkBackgroundText('note', [legacy(asset, 0)]);
+    expect(h.cachedText).toHaveBeenCalledWith('note', asset, 0);
     expect(h.fetch).not.toHaveBeenCalled();
   });
   it('indexes ink text with its current background signature', async () => {

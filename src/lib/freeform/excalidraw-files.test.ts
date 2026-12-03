@@ -47,7 +47,7 @@ beforeEach(() => {
     pushed: false,
     bytes: input.bytes
   }));
-  fetchDrawingAsset.mockImplementation(async (id: string) => ({
+  fetchDrawingAsset.mockImplementation(async (_noteId: string, id: string) => ({
     id,
     owning_note_id: 'note-1',
     mime_type: 'image/png',
@@ -173,6 +173,7 @@ describe('ExcalidrawFileStore', () => {
     expect(first['file-1'].dataURL).toBe(PNG_DATA_URL);
     expect(second['file-1'].dataURL).toBe(PNG_DATA_URL);
     expect(fetchDrawingAsset).toHaveBeenCalledTimes(1);
+    expect(fetchDrawingAsset).toHaveBeenCalledWith('note-1', 'asset_1');
   });
 
   it('migrates a legacy inline file into the assets table', async () => {
@@ -204,10 +205,13 @@ describe('ExcalidrawFileStore', () => {
 
 describe('inlineStoredFiles', () => {
   it('inlines references and passes legacy entries through', async () => {
-    const resolved = await inlineStoredFiles({
-      'ref-1': { assetId: 'asset_1', mimeType: 'image/png', created: 1 },
-      'legacy-1': file('legacy-1')
-    });
+    const resolved = await inlineStoredFiles(
+      {
+        'ref-1': { assetId: 'asset_1', mimeType: 'image/png', created: 1 },
+        'legacy-1': file('legacy-1')
+      },
+      async () => PNG_DATA_URL
+    );
 
     expect(resolved['ref-1'].dataURL).toBe(PNG_DATA_URL);
     expect(resolved['legacy-1'].dataURL).toBe(PNG_DATA_URL);

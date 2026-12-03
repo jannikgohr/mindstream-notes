@@ -22,14 +22,16 @@ import {
 } from './core';
 import { mockApi } from './mock-store';
 
+/** The text of a PDF page the note `noteId` shows, stored first if given. */
 export function cachedPdfPageText(
+  noteId: string,
   assetId: string,
   pageIndex: number,
   text?: string
 ): Promise<string | null> {
   return invokeOrFallback<string | null>(
     TauriCommandName.PdfPageText,
-    { assetId, pageIndex, ...(text !== undefined ? { text } : {}) },
+    { noteId, assetId, pageIndex, ...(text !== undefined ? { text } : {}) },
     async () => text ?? null,
     (value) =>
       value === null ? null : assertString(value, 'pdf_page_text response')

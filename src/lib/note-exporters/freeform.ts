@@ -15,7 +15,7 @@ export const freeformExporters: NoteExporter[] = (
     await import('$lib/freeform/asset-path');
     const { buildExcalidrawFile } =
       await import('$lib/notes-export/excalidraw');
-    const scene = (await buildExcalidrawFile(note.yrs_state)) ?? {
+    const scene = (await buildExcalidrawFile(note.id, note.yrs_state)) ?? {
       type: 'excalidraw',
       version: 2,
       source: 'https://excalidraw.com',

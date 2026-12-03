@@ -55,7 +55,7 @@ async function indexOne(noteId: string): Promise<void> {
   const assetId = pdfAssetIdFromBody(note.body);
   if (!assetId) return;
   const text = await extractPdfText(
-    await fetchAssetBytes(assetId, 'application/pdf')
+    await fetchAssetBytes(noteId, assetId, 'application/pdf')
   );
   await setPdfText(noteId, text);
 }

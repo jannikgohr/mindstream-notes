@@ -17,7 +17,7 @@ vi.mock('$lib/freeform/excalidraw-yjs', () => ({
 // Image bytes live in the assets table; the export has to inline them or the
 // .excalidraw file opens elsewhere with broken images.
 vi.mock('$lib/api/assets', () => ({
-  fetchDrawingAsset: vi.fn(async (id: string) => ({
+  fetchDrawingAsset: vi.fn(async (_noteId: string, id: string) => ({
     id,
     owning_note_id: 'note-1',
     mime_type: 'image/png',
@@ -40,12 +40,12 @@ const encodedDoc = (): Uint8Array => {
 
 describe('buildExcalidrawFile', () => {
   it('returns null for an empty byte array', async () => {
-    expect(await buildExcalidrawFile([])).toBeNull();
-    expect(await buildExcalidrawFile(new Uint8Array())).toBeNull();
+    expect(await buildExcalidrawFile('note_a', [])).toBeNull();
+    expect(await buildExcalidrawFile('note_a', new Uint8Array())).toBeNull();
   });
 
   it('wraps a decoded scene in the standard excalidraw envelope', async () => {
-    const file = await buildExcalidrawFile(encodedDoc());
+    const file = await buildExcalidrawFile('note_a', encodedDoc());
     expect(file).not.toBeNull();
     expect(file).toMatchObject({
       type: 'excalidraw',
@@ -57,7 +57,7 @@ describe('buildExcalidrawFile', () => {
   });
 
   it('inlines asset bytes for referenced images', async () => {
-    const file = await buildExcalidrawFile(encodedDoc());
+    const file = await buildExcalidrawFile('note_a', encodedDoc());
 
     // A bare reference would export as an image the receiving app can't load.
     expect(file?.files['file-1']).toMatchObject({
@@ -68,11 +68,13 @@ describe('buildExcalidrawFile', () => {
   });
 
   it('accepts a plain number[] as well as a Uint8Array', async () => {
-    const file = await buildExcalidrawFile(Array.from(encodedDoc()));
+    const file = await buildExcalidrawFile('note_a', Array.from(encodedDoc()));
     expect(file?.type).toBe('excalidraw');
   });
 
   it('rejects corrupt state rather than exporting an empty scene', async () => {
-    await expect(buildExcalidrawFile([1, 2, 3, 4, 5])).rejects.toThrow();
+    await expect(
+      buildExcalidrawFile('note_a', [1, 2, 3, 4, 5])
+    ).rejects.toThrow();
   });
 });

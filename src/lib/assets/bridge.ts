@@ -11,7 +11,8 @@
  * side registers a `mindstream:` URI scheme handler (see
  * `serve_asset_bytes` in `src-tauri/src/lib.rs`). resolveUrl just
  * rewrites the stored `asset:mindstream/<id>` form to the
- * platform-specific URL the handler is reachable at. Synchronous, no
+ * platform-specific URL the handler is reachable at, naming the note,
+ * whose space the attachment is looked up in. Synchronous, no
  * IPC round-trip, no blob URLs — which is what lets editor image
  * blocks set `<img src>` in one shot without the browser logging
  * `ERR_UNKNOWN_URL_SCHEME` against the original URL.
@@ -34,9 +35,9 @@ import { fetchDrawingAsset, isTauri, uploadDrawingAsset } from '$lib/api';
 
 /**
  * URL scheme stored in document bodies (for example markdown
- * `![alt](url)`). Stable across devices because the asset id is
- * client-generated: sync routes by the server item's uid, but the
- * public id never changes.
+ * `![alt](url)`). Stable across devices and spaces because the asset id
+ * is client-generated and never changes: a note moved to another space
+ * takes its attachments along under the same ids.
  */
 export const ASSET_SCHEME = 'asset:mindstream/';
 
@@ -83,13 +84,15 @@ export interface AssetBridge {
  * Both rewrites land in the same Rust handler; we just have to emit
  * the form that platform expects so the request reaches it.
  */
-function mapAssetUrlToWebview(url: string): string {
-  const id = encodeURIComponent(url.slice(ASSET_SCHEME.length));
+export function mapAssetUrlToWebview(noteId: string, url: string): string {
+  const path = `${encodeURIComponent(noteId)}/${encodeURIComponent(
+    url.slice(ASSET_SCHEME.length)
+  )}`;
   const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
   if (/windows|android/i.test(ua)) {
-    return `http://${TAURI_SCHEME}.localhost/${id}`;
+    return `http://${TAURI_SCHEME}.localhost/${path}`;
   }
-  return `${TAURI_SCHEME}://localhost/${id}`;
+  return `${TAURI_SCHEME}://localhost/${path}`;
 }
 
 export function createAssetBridge(noteId: string): AssetBridge {
@@ -104,7 +107,7 @@ export function createAssetBridge(noteId: string): AssetBridge {
 
   async function loadAssetBlob(id: string, url: string): Promise<string> {
     try {
-      const asset = await fetchDrawingAsset(id);
+      const asset = await fetchDrawingAsset(noteId, id);
       const blob = new Blob([new Uint8Array(asset.bytes)], {
         type: asset.mime_type
       });
@@ -137,7 +140,7 @@ export function createAssetBridge(noteId: string): AssetBridge {
     resolveUrl(url: string): Promise<string> | string {
       // Pass-through for any URL we don't own.
       if (!url.startsWith(ASSET_SCHEME)) return url;
-      if (isTauri()) return mapAssetUrlToWebview(url);
+      if (isTauri()) return mapAssetUrlToWebview(noteId, url);
       // Non-Tauri fallback (Vite preview, SSR): blob URL via IPC.
       const cached = resolved.get(url);
       if (cached) return cached;

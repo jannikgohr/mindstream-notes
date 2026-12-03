@@ -31,6 +31,7 @@ export interface ExcalidrawFile {
  * broken images.
  */
 export async function buildExcalidrawFile(
+  noteId: string,
   yrsState: number[] | Uint8Array
 ): Promise<ExcalidrawFile | null> {
   const bytes =
@@ -58,7 +59,7 @@ export async function buildExcalidrawFile(
         const { fetchDrawingAsset } = await import('$lib/api/assets');
         const { bytesToDataUrl } =
           await import('$lib/freeform/excalidraw-files');
-        const asset = await fetchDrawingAsset(id);
+        const asset = await fetchDrawingAsset(noteId, id);
         return bytesToDataUrl(asset.bytes, asset.mime_type);
       })) as Record<string, unknown>
     };

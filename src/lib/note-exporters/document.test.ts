@@ -18,13 +18,14 @@ const body =
 
 describe('Markdown document exports', () => {
   it('embeds stored assets into a standalone Markdown file', async () => {
-    expect(await inlineNoteAssets('![image](asset:mindstream/asset_one)')).toBe(
-      '![image](data:image/png;base64,AQID)'
-    );
+    expect(
+      await inlineNoteAssets('note_a', '![image](asset:mindstream/asset_one)')
+    ).toBe('![image](data:image/png;base64,AQID)');
   });
 
   it('renders tables, tasks and formatting while dropping raw HTML and unsafe links', async () => {
     const doc = await parseDocument({
+      id: 'note_a',
       title: '<script>title</script>',
       body:
         body + '\n<script>alert(1)</script>\n\n[bad](javascript:alert%281%29)'
@@ -43,6 +44,7 @@ describe('Markdown document exports', () => {
   it('writes valid PDF bytes with a title, embedded fonts, and multiple pages for long documents', async () => {
     const bytes = await documentPdf(
       await parseDocument({
+        id: 'note_a',
         title: 'Café résumé',
         body: body + '\n\nLong paragraph. '.repeat(3000)
       })
@@ -55,7 +57,7 @@ describe('Markdown document exports', () => {
 
   it('writes Word paragraphs, tables, numbering, formatting and external links', async () => {
     const bytes = await documentDocx(
-      await parseDocument({ title: 'Report', body })
+      await parseDocument({ id: 'note_a', title: 'Report', body })
     );
     const archive = unzipSync(bytes);
     const xml = strFromU8(archive['word/document.xml']);

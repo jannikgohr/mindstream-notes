@@ -24,10 +24,14 @@ export function safeDocumentUrl(url: string): boolean {
   );
 }
 
-export async function inlineNoteAssets(body: string): Promise<string> {
+/** `body` of the note `noteId` with its attachments inlined as data URLs. */
+export async function inlineNoteAssets(
+  noteId: string,
+  body: string
+): Promise<string> {
   const urls = new Map<string, string>();
   for (const id of extractAssetIds(body)) {
-    const asset = await fetchDrawingAsset(id);
+    const asset = await fetchDrawingAsset(noteId, id);
     urls.set(id, bytesToDataUrl(asset.bytes, asset.mime_type));
   }
   return body.replace(
@@ -102,7 +106,7 @@ export function referencedImage(
 }
 
 export async function parseDocument(
-  note: Pick<Note, 'title' | 'body'>
+  note: Pick<Note, 'id' | 'title' | 'body'>
 ): Promise<MarkdownDocument> {
   const [{ unified }, { default: remarkParse }, { default: remarkGfm }] =
     await Promise.all([
@@ -113,7 +117,7 @@ export async function parseDocument(
   const tree = unified()
     .use(remarkParse)
     .use(remarkGfm)
-    .parse(await inlineNoteAssets(note.body));
+    .parse(await inlineNoteAssets(note.id, note.body));
   const definitions = new Map<string, Definition>();
   walkMarkdown(tree, (node) => {
     if (node.type === 'definition')

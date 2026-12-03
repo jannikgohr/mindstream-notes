@@ -491,9 +491,10 @@ async function uploadAssetFixture(
 
 async function fetchAssetFixture(
   client: WebdriverIO.Browser,
+  noteId: string,
   id: string
 ): Promise<AssetRow> {
-  return invokeTauri<AssetRow>(client, 'fetch_drawing_asset', { id });
+  return invokeTauri<AssetRow>(client, 'fetch_drawing_asset', { noteId, id });
 }
 
 async function moveNoteFixture(
@@ -940,7 +941,11 @@ describe('T4 sharing a folder', function () {
     await expectNoteBodyContains(browserB, nestedNote.id, nestedBody);
     await expectNoteBodyContains(browserB, movedNote.id, movedBody);
     await expectNoteBodyContains(browserB, assetNote.id, asset.id);
-    const fetchedAsset = await fetchAssetFixture(browserB, asset.id);
+    const fetchedAsset = await fetchAssetFixture(
+      browserB,
+      assetNote.id,
+      asset.id
+    );
     expect(fetchedAsset.bytes).toEqual(tinyPng);
 
     await B.click(sharedNoteTitle);

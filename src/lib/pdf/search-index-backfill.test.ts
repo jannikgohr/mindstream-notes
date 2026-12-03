@@ -20,7 +20,7 @@ vi.mock('$lib/ink/pdf-backgrounds', () => ({ indexInkNote: indexInkNoteMock }));
 vi.mock('$lib/api', () => ({
   pdfNotesMissingText: (...a: unknown[]) => pdfNotesMissingTextMock(...a),
   loadNote: (...a: unknown[]) => loadNoteMock(...a),
-  fetchAssetBytes: async (id: string, mime: string) => {
+  fetchAssetBytes: async (_noteId: string, id: string, mime: string) => {
     const asset = await fetchDrawingAssetMock(id);
     if (asset.mime_type !== mime) throw new Error('Unexpected file type');
     return new Uint8Array(asset.bytes);

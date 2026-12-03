@@ -22,6 +22,7 @@ import { traceStrokeCurve } from '$lib/ink/stroke-curve';
 const WIDTH_QUANTUM = 0.25;
 
 export async function buildInkPdf(
+  noteId: string,
   yrsState: number[] | Uint8Array
 ): Promise<Uint8Array | null> {
   const bytes =
@@ -39,7 +40,7 @@ export async function buildInkPdf(
   }
 
   try {
-    if (inkDoc.hasPages()) return await buildPagedInkPdf(inkDoc);
+    if (inkDoc.hasPages()) return await buildPagedInkPdf(noteId, inkDoc);
     const strokes = inkDoc.visibleStrokes();
     // The editor keeps a trailing blank page (and a 2-page minimum) so
     // there's always room to keep drawing. The export wants the opposite
@@ -68,7 +69,10 @@ export async function buildInkPdf(
   }
 }
 
-async function buildPagedInkPdf(ink: InkDocument): Promise<Uint8Array> {
+async function buildPagedInkPdf(
+  noteId: string,
+  ink: InkDocument
+): Promise<Uint8Array> {
   const lib = await import('pdf-lib');
   const pdf = await lib.PDFDocument.create();
   const sources = new Map<
@@ -80,7 +84,7 @@ async function buildPagedInkPdf(ink: InkDocument): Promise<Uint8Array> {
     if (record.background?.kind === 'image') {
       page = pdf.addPage([record.width / 2, record.height / 2]);
       const image = await pdf.embedJpg(
-        await fetchAssetBytes(record.background.assetId, 'image/jpeg')
+        await fetchAssetBytes(noteId, record.background.assetId, 'image/jpeg')
       );
       page.drawImage(image, {
         x: 0,
@@ -92,7 +96,9 @@ async function buildPagedInkPdf(ink: InkDocument): Promise<Uint8Array> {
       const { assetId, pageIndex } = record.background;
       let source = sources.get(assetId);
       if (!source) {
-        source = await lib.PDFDocument.load(await fetchAssetBytes(assetId));
+        source = await lib.PDFDocument.load(
+          await fetchAssetBytes(noteId, assetId)
+        );
         sources.set(assetId, source);
       }
       const [copied] = await pdf.copyPages(source, [pageIndex]);
