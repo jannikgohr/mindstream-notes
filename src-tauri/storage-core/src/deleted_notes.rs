@@ -5,13 +5,13 @@ use rusqlite::{params, Connection};
 use crate::error::AppResult;
 
 /// The note `id` of the space `space_id` was deleted for good at
-/// `deleted_at`. A later record of the same note replaces an earlier one.
+/// `deleted_at`. The space keeps the later of two records of one note.
 pub fn record(conn: &Connection, id: &str, space_id: &str, deleted_at: i64) -> AppResult<()> {
     conn.execute(
-        "INSERT INTO deleted_notes (id, space_id, deleted_at) VALUES (?1, ?2, ?3)
-         ON CONFLICT (id) DO UPDATE SET space_id = excluded.space_id,
+        "INSERT INTO deleted_notes (space_id, id, deleted_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT (space_id, id) DO UPDATE SET
                 deleted_at = MAX(deleted_at, excluded.deleted_at)",
-        params![id, space_id, deleted_at],
+        params![space_id, id, deleted_at],
     )?;
     Ok(())
 }
@@ -23,11 +23,12 @@ pub fn record(conn: &Connection, id: &str, space_id: &str, deleted_at: i64) -> A
 pub const SHARED_CAP: i64 = 10_000;
 
 /// Which of `ids` name a note deleted for good that this device has no row
-/// of. A row with the same id, one an edit kept or a backup brought back, is
-/// the note again.
+/// of, in any space it has. A link does not say which space its note was in.
+/// A row with the same id, one an edit kept or a backup brought back, is the
+/// note again.
 pub fn among(conn: &Connection, ids: &[String]) -> AppResult<Vec<String>> {
     let mut stmt = conn.prepare(
-        "SELECT d.id FROM deleted_notes d
+        "SELECT DISTINCT d.id FROM deleted_notes d
           WHERE d.id IN (SELECT value FROM json_each(?1))
             AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.id = d.id)
           ORDER BY d.id",
@@ -45,9 +46,9 @@ pub fn trim(conn: &Connection) -> AppResult<()> {
 
 fn trim_to(conn: &Connection, cap: i64) -> AppResult<()> {
     conn.execute(
-        "DELETE FROM deleted_notes WHERE id IN (
-            SELECT id FROM (
-                SELECT id, row_number() OVER (
+        "DELETE FROM deleted_notes WHERE (space_id, id) IN (
+            SELECT space_id, id FROM (
+                SELECT space_id, id, row_number() OVER (
                     PARTITION BY space_id ORDER BY deleted_at DESC, id DESC) AS newer
                 FROM deleted_notes WHERE space_id != 'vault')
              WHERE newer > ?1)",
@@ -168,5 +169,15 @@ mod tests {
             among(&conn, &ids).unwrap(),
             ["s2", "s3", "v1", "v2", "v3"].map(String::from).to_vec()
         );
+    }
+
+    #[test]
+    fn a_space_keeps_its_own_record_when_another_space_goes() {
+        let conn = open();
+        crate::spaces::add_shared(&conn, "shared-col").unwrap();
+        record(&conn, "mine", crate::spaces::VAULT, 5).unwrap();
+        record(&conn, "mine", "shared-col", 9).unwrap();
+        crate::spaces::remove_shared(&conn, "shared-col").unwrap();
+        assert_eq!(all(&conn), vec!["mine".to_string()]);
     }
 }

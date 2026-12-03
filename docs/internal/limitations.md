@@ -409,25 +409,45 @@ which comes first.
 A note link names its note by id, and links may cross spaces, so a link can
 name a note this account has no access to. Each device keeps the ids of notes
 deleted for good (`deleted_notes`): its own deletes, and every delete for good
-a pull sees. A delete for good carries the note's id in its metadata, and the
-server keeps the deleted item, so a device that joins a space later learns
-them on its first pull. No wire change was needed. The editor marks a link
-as in the trash, deleted, or unknown (`noteLinkTarget`).
+a pull sees. The server keeps a deleted item until its whole collection goes,
+and the item's encrypted metadata names the note (`ItemMeta.row`), so a device
+that joins a space later learns the record on its first pull. No wire change
+and no server list: the server sees items, not notes, and a plain list of
+note ids would let it follow a note across moves and spaces. The editor marks
+a link as in the trash, deleted, or unknown (`noteLinkTarget`).
 
+- **A live note wins.** A link reads as its note, then the trash, then a
+  record, then unknown. A note row with the id again, kept by an unsent edit
+  or brought back by a backup, wins over any record of it.
+- **A move is not a delete.** A deleted item whose metadata says `moved_to`
+  is recorded nowhere. A link to a note moved out of reach reads as unknown.
 - **Unknown is two cases.** A note in a space this device does not have, and
   a note deleted in such a space, look the same. The tooltip is worded to be
   true of both.
-- **The records belong to their space.** Leaving a shared folder drops its
-  records, and links into it read as unknown. A note row with the id again,
-  kept by an unsent edit or brought back by a backup, wins over its record.
-- **A shared space keeps its latest 10,000.** Its members choose what their
-  deletes say, note ids included, so one of them could fill the table or
-  make a link to a note this device never had read as deleted. Each sync
-  trims every shared space to its latest records
+- **Each space keeps its own records.** A record is keyed by space and id, so
+  one space never overwrites or removes another's. Leaving a shared folder
+  drops its records, and links into it read as unknown. A link does not say
+  which space its note was in, so a record in any space this device has
+  counts.
+- **A member can forge a record** — _accepted_. A member with write access
+  can create an item naming any note in its metadata and delete it, and every
+  reader of that folder records the note as deleted. Since a live note wins,
+  the worst is a deleted mark on a link that should read as unknown, from
+  someone already trusted to delete real notes there. Recording only ids this
+  device once saw live would stop that, and would also keep a device that
+  joins later from learning earlier deletes, so it is not done.
+- **A shared space keeps its latest 10,000.** A member could also fill the
+  table. Each sync trims every shared space to its latest records
   (`deleted_notes::SHARED_CAP`); a record that goes only makes its links read
   as unknown. The vault's records are this account's own and have no cap.
 - **The editor asks only about its links.** The ids come one note's links at
   a time (`deleted_notes_among`), never as the whole record.
+- **What drops records.** Trimming, leaving a space, an owner deleting a
+  shared folder (the server drops its items), and a deleted item that does
+  not read (set aside, see above). Each makes its links read as unknown. A
+  pull from the start lists every deleted item again and rebuilds the
+  record. A backup holds the table; after a restore the next pull goes on
+  from the backup's cursor and adds what was deleted since.
 - **The server does not limit how many items a member creates and deletes.**
   Only the owner's storage plan bounds it. That is a server question for all
   items, outside this record.

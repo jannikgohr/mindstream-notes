@@ -489,13 +489,16 @@ const MIGRATIONS: &[Migration] = &[Migration {
         -- Notes deleted for good, by id, in the space they were deleted in:
         -- this device deleted them, or a pull saw their item deleted for
         -- good. A link to one reads as deleted rather than as a note this
-        -- device never had. The records of a space go when the space does
+        -- device never had. Each space keeps its own records and they go
+        -- with it, so one space's say never removes another's
         -- (`deleted_notes`).
         CREATE TABLE deleted_notes (
-            id         TEXT PRIMARY KEY,
             space_id   TEXT NOT NULL REFERENCES spaces(id),
-            deleted_at INTEGER NOT NULL CHECK (deleted_at > 0)
+            id         TEXT NOT NULL,
+            deleted_at INTEGER NOT NULL CHECK (deleted_at > 0),
+            PRIMARY KEY (space_id, id)
         ) STRICT, WITHOUT ROWID;
+        CREATE INDEX idx_deleted_notes_id ON deleted_notes(id);
 
         -- Items a pull could not read, set aside so that the pull goes on:
         -- the item `uid` of the space `space_id` in the revision `etag`.
