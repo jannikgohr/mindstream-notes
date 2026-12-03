@@ -8,35 +8,6 @@
 use super::*;
 use mindstream_storage_core::moves::{read_key, MoveKey, KEY_COLUMNS};
 
-/// Apply one pulled folder item to the local DB.
-///
-/// Returns `Some(payload)` if we wrote a row (so the pull can
-/// queue it for the repair pass), `None` for deletes and missing-
-/// content items where there's nothing to re-link.
-pub(in crate::sync) fn apply_folder(
-    db: &Db,
-    item: &Item,
-    scope: Option<&str>,
-    preserve_local_edits: bool,
-) -> AppResult<Pulled<Option<FolderPayload>>> {
-    if item.is_deleted() {
-        // Server-side delete: drop our row if we have one matched by uid,
-        // unless it has unpushed edits — see `apply_remote_delete`.
-        let fate = Fate::of(&ItemMeta::of(item));
-        db.with_conn(|c| apply_remote_delete(c, "collections", item.uid(), scope, &fate))?;
-        return Ok(Pulled::Done(None));
-    }
-    if item.is_missing_content() {
-        return Ok(Pulled::Done(None));
-    }
-    let raw = item
-        .content()
-        .map_err(|e| AppError::InvalidArg(format!("folder content: {e}")))?;
-    let payload = FolderPayload::pulled(&raw)?;
-    let etag = item.etag().to_string();
-    claim_folder(db, payload, item.uid(), &etag, scope, preserve_local_edits)
-}
-
 /// Apply a decoded folder payload if its space may write the row it names,
 /// see [`crate::sync::claim`].
 pub(in crate::sync) fn claim_folder(

@@ -24,7 +24,13 @@ use crate::auth;
 use crate::db::Db;
 use crate::error::{AppError, AppResult, CommandResult};
 
-use super::{catch_blocking_panic, ensure_vault, item_type, scheduler, ItemKind};
+use super::{catch_blocking_panic, ensure_vault, scheduler, ItemKind};
+
+fn item_type(item: &Item) -> Option<String> {
+    item.meta()
+        .ok()
+        .and_then(|meta| meta.item_type().map(str::to_string))
+}
 
 #[derive(Debug, Default, Serialize, Clone)]
 pub struct CorruptAudit {

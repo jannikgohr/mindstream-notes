@@ -482,6 +482,25 @@ const MIGRATIONS: &[Migration] = &[Migration {
             PRIMARY KEY (space_id, uid)
         ) STRICT, WITHOUT ROWID;
 
+        -- Items a pull could not read, set aside so that the pull goes on:
+        -- the item `uid` of the space `space_id` in the revision `etag`.
+        -- `reason` names the step that failed, `kind` is what the item is
+        -- when that is known. The row this device has of the item, if any,
+        -- stays as it was. A later revision is tried again, and one that
+        -- reads, or a push over it, ends the entry (`sync::quarantine`).
+        -- Not part of a backup.
+        CREATE TABLE quarantine (
+            space_id TEXT NOT NULL REFERENCES spaces(id),
+            uid      TEXT NOT NULL,
+            etag     TEXT NOT NULL,
+            reason   TEXT NOT NULL
+                     CHECK (reason IN ('key', 'meta', 'kind', 'content', 'payload')),
+            kind     TEXT CHECK (kind IN ('note', 'folder', 'asset', 'signature')),
+            deleted  INTEGER NOT NULL CHECK (deleted IN (0, 1)),
+            seen_at  INTEGER NOT NULL CHECK (seen_at > 0),
+            PRIMARY KEY (space_id, uid)
+        ) STRICT, WITHOUT ROWID;
+
         -- The first public key seen for each person this account shares
         -- with, so that a different one later is noticed. A name is one
         -- person on one server only. See `sharing::pins`.

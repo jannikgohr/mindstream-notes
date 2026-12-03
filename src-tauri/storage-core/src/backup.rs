@@ -176,9 +176,23 @@ pub fn suggested_filename() -> String {
 /// it. `secure_delete` has the freed pages overwritten, so that they are
 /// gone from the file and not only from the table. A restored backup gets
 /// them again from the server.
+///
+/// The items a pull set aside as unreadable (`quarantine`) say what the
+/// server held when this device last looked, not what the backup holds. A
+/// space that had any is pulled from the start after a restore instead, and
+/// finds them again if they are still there.
 pub fn leave_device_secrets_out(snapshot: &Connection) -> AppResult<()> {
     snapshot.pragma_update(None, "secure_delete", "ON")?;
     snapshot.execute("DELETE FROM room_keys", [])?;
+    let quarantined = snapshot.execute(
+        "UPDATE spaces SET stoken = NULL
+          WHERE id IN (SELECT space_id FROM quarantine)",
+        [],
+    )?;
+    if quarantined > 0 {
+        snapshot.execute("UPDATE account SET stoken = NULL", [])?;
+    }
+    snapshot.execute("DELETE FROM quarantine", [])?;
     Ok(())
 }
 
@@ -449,6 +463,44 @@ mod tests {
             .query_row("PRAGMA secure_delete", [], |r| r.get(0))
             .unwrap();
         assert_eq!(secure, 1);
+    }
+
+    #[test]
+    fn a_space_with_unreadable_items_is_pulled_again_after_a_restore() {
+        let conn = snapshot();
+        conn.execute_batch(
+            "INSERT INTO account (id, server_url, username, stoken) VALUES (1, 's', 'u', 'acct');
+             INSERT INTO spaces (id, kind, collection_uid, stoken) VALUES ('bad', 'shared', 'bad', 'b');
+             INSERT INTO spaces (id, kind, collection_uid, stoken) VALUES ('fine', 'shared', 'fine', 'f');
+             UPDATE spaces SET stoken = 'v' WHERE id = 'vault';
+             INSERT INTO quarantine (space_id, uid, etag, reason, kind, deleted, seen_at)
+             VALUES ('bad', 'item', 'rev', 'payload', 'note', 0, 1);",
+        )
+        .unwrap();
+        leave_device_secrets_out(&conn).unwrap();
+        let cursors: Vec<(String, Option<String>)> = conn
+            .prepare("SELECT id, stoken FROM spaces ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            cursors,
+            [
+                ("bad".to_string(), None),
+                ("fine".to_string(), Some("f".to_string())),
+                ("vault".to_string(), Some("v".to_string())),
+            ]
+        );
+        let account: Option<String> = conn
+            .query_row("SELECT stoken FROM account", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(account, None);
+        let left: i64 = conn
+            .query_row("SELECT COUNT(*) FROM quarantine", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, 0);
     }
 
     #[test]

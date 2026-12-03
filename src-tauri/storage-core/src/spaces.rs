@@ -34,6 +34,7 @@ pub fn add_shared(conn: &Connection, uid: &str) -> AppResult<()> {
 /// gone or moved first: the schema refuses to leave them without a space.
 pub fn remove_shared(conn: &Connection, id: &str) -> AppResult<()> {
     conn.execute("DELETE FROM moves_seen WHERE space_id = ?1", params![id])?;
+    conn.execute("DELETE FROM quarantine WHERE space_id = ?1", params![id])?;
     conn.execute(
         "DELETE FROM spaces WHERE id = ?1 AND kind = 'shared'",
         params![id],

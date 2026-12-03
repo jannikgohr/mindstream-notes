@@ -370,7 +370,8 @@ fn clear_local_state(path: &Path, keyring_account: &CredentialIdentity) {
 /// What gets cleared: every space's pull cursor and the account's cursor,
 /// tied to whichever server we were just on (surviving a logout, they
 /// produced the original `bad_stoken` error on signing in to a different
-/// server), the moves a pull saw, and the room keys sealed for the session.
+/// server), the moves a pull saw, the items it could not read (a pull from
+/// the start finds them again), and the room keys sealed for the session.
 ///
 /// What stays: what this device knows of the server's items
 /// (`sync_items`), queued deletes included, the vault's collection, the
@@ -386,6 +387,7 @@ fn reset_sync_cursors(db: &Db) -> AppResult<()> {
         tx.execute("UPDATE spaces SET stoken = NULL, holds = 0", [])?;
         tx.execute("UPDATE account SET stoken = NULL", [])?;
         tx.execute("DELETE FROM moves_seen", [])?;
+        tx.execute("DELETE FROM quarantine", [])?;
         // The room keys kept here were sealed for the session that is
         // ending. Nothing can open them once its secret is gone, and the
         // next sign-in brings them again.

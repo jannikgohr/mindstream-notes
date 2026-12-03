@@ -33,48 +33,6 @@ pub(in crate::sync) struct LocalNoteState {
     pub(super) order: MoveKey,
 }
 
-/// A note that a pull wrote to its row.
-pub(in crate::sync) struct AppliedNote {
-    pub id: String,
-    /// The key the note carries for its live room. Empty for a note from
-    /// before there were any.
-    pub room_key: Vec<u8>,
-}
-
-/// Apply one pulled note item. Returns the note when a row was
-/// written (insert or update) so the caller can include it in the
-/// `sync-completed` event payload — open editors merge the new
-/// yrs_state into their live Y.Doc instead of going stale. Returns None
-/// for deletes (no live editor to refresh) and missing-content items.
-pub(in crate::sync) fn apply_note(
-    db: &Db,
-    item: &Item,
-    scope: Option<&str>,
-    preserve_local_edits: bool,
-) -> AppResult<Pulled<Option<AppliedNote>>> {
-    if item.is_deleted() {
-        let fate = Fate::of(&ItemMeta::of(item));
-        db.with_conn(|c| apply_remote_delete(c, "notes", item.uid(), scope, &fate))?;
-        return Ok(Pulled::Done(None));
-    }
-    if item.is_missing_content() {
-        return Ok(Pulled::Done(None));
-    }
-    let raw = item
-        .content()
-        .map_err(|e| AppError::InvalidArg(format!("note content: {e}")))?;
-    let payload = NotePayload::pulled(&raw)?;
-    let etag = item.etag().to_string();
-    let written = claim_note(db, &payload, item.uid(), &etag, scope, preserve_local_edits)?;
-    Ok(match written {
-        Pulled::Refused => Pulled::Refused,
-        Pulled::Done(written) => Pulled::Done(written.map(|id| AppliedNote {
-            id,
-            room_key: payload.crypto_key,
-        })),
-    })
-}
-
 /// Apply a decoded note payload if its space may write the row it names,
 /// see [`crate::sync::claim`].
 pub(in crate::sync) fn claim_note(

@@ -21,45 +21,18 @@ pub(in crate::sync) enum ApplyAssetOutcome {
     Skipped,
 }
 
-pub(in crate::sync) fn item_type(item: &Item) -> Option<String> {
-    item.meta()
-        .ok()
-        .and_then(|meta| meta.item_type().map(str::to_string))
-}
-
-/// Apply one pulled asset item to local SQLite. Returns the outcome so
-/// the caller can decide whether to advance the stoken (orphans pin it).
-pub(in crate::sync) fn apply_asset(
+/// Apply a decoded asset payload if its space may write the row it names.
+pub(in crate::sync) fn apply_asset_payload_claimed(
     db: &Db,
-    item: &Item,
+    payload: &AssetPayload,
+    uid: &str,
+    etag: &str,
     scope: Option<&str>,
 ) -> AppResult<Pulled<ApplyAssetOutcome>> {
-    if item_type(item)
-        .as_deref()
-        .is_some_and(|kind| kind != ITEM_TYPE_ASSET)
-    {
-        return Ok(Pulled::Done(ApplyAssetOutcome::Skipped));
-    }
-    if item.is_deleted() {
-        let fate = Fate::of(&ItemMeta::of(item));
-        db.with_conn(|c| apply_remote_delete(c, "assets", item.uid(), scope, &fate))?;
-        return Ok(Pulled::Done(ApplyAssetOutcome::Skipped));
-    }
-    if item.is_missing_content() {
-        return Ok(Pulled::Done(ApplyAssetOutcome::Skipped));
-    }
-    let raw = item
-        .content()
-        .map_err(|e| AppError::InvalidArg(format!("asset content: {e}")))?;
-    let payload: AssetPayload = rmp_serde::from_slice(&raw)
-        .map_err(|e| AppError::InvalidArg(format!("asset msgpack: {e}")))?;
     if !db.with_conn(|c| may_write_asset(c, &payload.id, scope))? {
         return Ok(Pulled::Refused);
     }
-    let etag = item.etag().to_string();
-    let uid = item.uid().to_string();
-
-    apply_asset_payload(db, &payload, &uid, &etag, scope).map(Pulled::Done)
+    apply_asset_payload(db, payload, uid, etag, scope).map(Pulled::Done)
 }
 
 /// Apply a decoded asset payload to local SQLite. Split out from `apply_asset`

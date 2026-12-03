@@ -167,6 +167,7 @@ pub fn forget_account(conn: &Connection) -> AppResult<()> {
     conn.execute_batch(
         "DELETE FROM sync_items;
          DELETE FROM moves_seen;
+         DELETE FROM quarantine;
          UPDATE spaces SET stoken = NULL, holds = 0,
                 collection_uid = CASE WHEN kind = 'vault' THEN NULL ELSE collection_uid END;
          UPDATE account SET stoken = NULL;

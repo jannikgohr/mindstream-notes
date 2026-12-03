@@ -169,6 +169,15 @@ impl ItemMeta {
             .unwrap_or_default()
     }
 
+    /// The metadata a delete of `item` goes up with: what it had, under the
+    /// type of the row it was. A revision whose metadata does not read, or
+    /// names a type no device knows, would make a delete no device applies.
+    pub(super) fn for_delete(item: &Item, item_type: &str) -> ItemMeta {
+        let mut meta = Self::of(item);
+        meta.item_type = Some(item_type.to_string());
+        meta
+    }
+
     pub(super) fn set_on(&self, item: &mut Item) -> AppResult<()> {
         let raw = rmp_serde::to_vec_named(self)
             .map_err(|e| AppError::InvalidArg(format!("encode item meta: {e}")))?;

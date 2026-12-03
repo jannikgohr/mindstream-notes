@@ -16,5 +16,6 @@ mod fixtures;
 mod old_vault;
 mod protocol_check;
 mod push;
+mod quarantine;
 mod space_format;
 mod stale_body;

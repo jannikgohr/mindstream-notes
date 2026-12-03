@@ -48,6 +48,12 @@ pub(super) enum Pulled<T> {
     Refused,
 }
 
+impl<T> Pulled<T> {
+    pub(super) fn done(&self) -> bool {
+        matches!(self, Pulled::Done(_))
+    }
+}
+
 fn kind_of(table: &str) -> &'static str {
     if table == "notes" {
         "note"
@@ -836,6 +842,13 @@ pub(super) fn may_write(
         row.claim == "grace" && came_from.is_some() && came_from == row.awaits.as_ref();
     if row.claim != "home" && (awaited || carried_on) {
         return Ok(Claim::Write);
+    }
+    // The delete where the row was does not read. The item that says it
+    // came from there is all there is to go by.
+    if let Some(from) = came_from {
+        if quarantine::source_set_aside(conn, from, row.scope.as_deref(), row.uid.as_deref())? {
+            return Ok(Claim::Write);
+        }
     }
     log::info!(
         "[sync] {table} {id}: item {uid} refused; the row is {} in {:?}, the item came from {:?}",

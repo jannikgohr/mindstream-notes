@@ -303,7 +303,8 @@ fn deletion_for(
     let Some((_, item)) = origin.source.as_mut() else {
         return Ok(());
     };
-    let mut meta = ItemMeta::of(item);
+    let item_type = ItemMeta::of(created).item_type.unwrap_or_default();
+    let mut meta = ItemMeta::for_delete(item, &item_type);
     meta.mtime = Some(now_unix_ms());
     meta.moved_to = Some(Link {
         space: target_space.to_string(),
@@ -893,7 +894,16 @@ pub(super) fn refetch_and_remerge(
             continue;
         }
 
-        let server_bytes = server.content()?;
+        // A revision that does not read has nothing to merge, and goes
+        // under this one like a deleted one does.
+        let Ok(server_bytes) = server.content() else {
+            let bytes = item.content()?;
+            let meta = item.meta_raw()?;
+            *item = server;
+            item.set_meta_raw(&meta)?;
+            item.set_content(&bytes)?;
+            continue;
+        };
         // Try note first; fall back to folder.
         if let Ok(server_payload) = rmp_serde::from_slice::<NotePayload>(&server_bytes) {
             let local_bytes = item.content()?;
@@ -1041,17 +1051,17 @@ pub(super) fn drain_retiring_absorbing(
         match existing.remove(uid) {
             Some(mut item) => {
                 if !item.is_deleted() {
+                    let mut meta = ItemMeta::for_delete(&item, item_type_of(kind));
                     // A delete for good says when, as a move would.
                     if let Some(moved_at) = deleted_at {
-                        let mut meta = ItemMeta::of(&item);
                         meta.mtime = Some(now_unix_ms());
                         meta.order = Some(MoveKey {
                             moved_at: *moved_at,
                             ..MoveKey::default()
                         });
                         meta.row = row_id.clone();
-                        meta.set_on(&mut item)?;
                     }
+                    meta.set_on(&mut item)?;
                     item.delete()
                         .map_err(|e| AppError::InvalidArg(format!("mark deleted {uid}: {e}")))?;
                 }
@@ -1075,6 +1085,16 @@ pub(super) fn drain_retiring_absorbing(
         Ok(())
     })?;
     Ok(())
+}
+
+/// The item type the rows of `kind` go up as.
+fn item_type_of(kind: &str) -> &'static str {
+    match kind {
+        "note" => ITEM_TYPE_NOTE,
+        "folder" => ITEM_TYPE_FOLDER,
+        "asset" => ITEM_TYPE_ASSET,
+        _ => ITEM_TYPE_SIGNATURE,
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -1106,6 +1126,8 @@ fn acknowledge_push(conn: &Connection, receipt: PushReceipt<'_>) -> AppResult<()
         PushedKind::Signature => ("signatures", "signature"),
     };
     let space = spaces::id(receipt.scope);
+    // What the server had under the item, read or not, is gone.
+    quarantine::clear(conn, receipt.scope, receipt.uid)?;
     // Signatures never leave the vault.
     let row_space: Option<String> = if matches!(receipt.kind, PushedKind::Signature) {
         conn.query_row(
@@ -1190,6 +1212,31 @@ mod receipt_tests {
 
     fn unpushed(db: &Db) -> Vec<UnpushedNote> {
         load_unpushed_notes(db, None).unwrap()
+    }
+
+    #[test]
+    fn a_push_over_an_item_that_did_not_read_ends_its_quarantine() {
+        let db = crate::db::open_memory_for_tests();
+        db.with_conn(|c| Ok(note(c))).unwrap();
+        let read = unpushed(&db).pop().unwrap();
+        db.with_conn(|c| {
+            quarantine::set_aside(
+                c,
+                None,
+                "uid",
+                "bad",
+                quarantine::Unreadable::Payload,
+                Some(ItemKind::Note),
+                false,
+            )?;
+            acknowledge_push(c, receipt(&read, "uid", "good"))?;
+            Ok(())
+        })
+        .unwrap();
+        let left: i64 = db
+            .with_conn(|c| Ok(c.query_row("SELECT COUNT(*) FROM quarantine", [], |r| r.get(0))?))
+            .unwrap();
+        assert_eq!(left, 0);
     }
 
     #[test]
