@@ -16,6 +16,16 @@ pub fn record(conn: &Connection, id: &str, space_id: &str, deleted_at: i64) -> A
     Ok(())
 }
 
+/// The note `id` lived on in `space_id` after `at`: it was moved out. A
+/// record of a delete from before then is wrong now.
+pub fn forget_until(conn: &Connection, id: &str, space_id: &str, at: i64) -> AppResult<()> {
+    conn.execute(
+        "DELETE FROM deleted_notes WHERE space_id = ?1 AND id = ?2 AND deleted_at <= ?3",
+        params![space_id, id, at],
+    )?;
+    Ok(())
+}
+
 /// How many records a shared space keeps. Its members choose what their
 /// deletes say, so one of them could otherwise fill this table. A record
 /// that goes only turns a link that read as deleted into one that reads as

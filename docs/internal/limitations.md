@@ -416,9 +416,14 @@ and no server list: the server sees items, not notes, and a plain list of
 note ids would let it follow a note across moves and spaces. The editor marks
 a link as in the trash, deleted, or unknown (`noteLinkTarget`).
 
-- **A live note wins.** A link reads as its note, then the trash, then a
-  record, then unknown. A note row with the id again, kept by an unsent edit
-  or brought back by a backup, wins over any record of it.
+- **A live note wins, and ends its record.** A link reads as its note, then
+  the trash, then a record, then unknown. A delete for good of a note an
+  unsent edit kept here is not recorded. A note row that comes back, revived
+  by an edit, moved back or restored from a backup, removes every record of
+  its id (trigger `notes_undeleted`). A move out of a space removes that
+  space's earlier record of the note, since the note lived on after it: a
+  device that joins later and pulls a delete for good, then the revived
+  note's move out, does not read it as deleted.
 - **A move is not a delete.** A deleted item whose metadata says `moved_to`
   is recorded nowhere. A link to a note moved out of reach reads as unknown,
   so to the reader it looks the same as a note they never had access to. A

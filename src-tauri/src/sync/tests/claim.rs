@@ -1446,10 +1446,7 @@ fn deleted_for_good(row: &str, at: i64) -> Fate {
 
 fn deleted_notes(db: &Db) -> Vec<(String, String)> {
     db.with_conn(|c| {
-        let mut stmt = c.prepare(
-            "SELECT id, space_id FROM deleted_notes d
-              WHERE NOT EXISTS (SELECT 1 FROM notes n WHERE n.id = d.id) ORDER BY id",
-        )?;
+        let mut stmt = c.prepare("SELECT id, space_id FROM deleted_notes ORDER BY id")?;
         let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     })
@@ -1491,5 +1488,40 @@ fn a_note_an_unsent_edit_keeps_is_not_deleted() {
     note(&db, "n", Some("G"), Some("uid_n"), true, key(10));
     deleted(&db, "uid_n", Some("G"), &deleted_for_good("n", 500));
     assert!(state(&db, "n").is_some());
+    assert!(deleted_notes(&db).is_empty());
+}
+
+/// The note `row` moved out of the space at `at`, to a space this device
+/// cannot see.
+fn moved_out(row: &str, at: i64) -> Fate {
+    Fate {
+        row: Some(row.into()),
+        ..moved_to("unseen", "uid_x", key(at))
+    }
+}
+
+#[test]
+fn a_note_revived_and_then_moved_out_is_not_deleted_for_a_device_that_joins_later() {
+    // The first pull lists the old item's delete for good, then the delete
+    // of the item the revived note had, which moved it out.
+    let db = device();
+    deleted(&db, "uid_n", Some("G"), &deleted_for_good("n", 500));
+    deleted(&db, "uid_n2", Some("G"), &moved_out("n", 600));
+    assert!(deleted_notes(&db).is_empty());
+}
+
+#[test]
+fn a_move_from_before_a_delete_for_good_leaves_the_record() {
+    let db = device();
+    deleted(&db, "uid_n", Some("G"), &deleted_for_good("n", 500));
+    deleted(&db, "uid_old", Some("G"), &moved_out("n", 400));
+    assert_eq!(deleted_notes(&db), vec![("n".into(), "G".into())]);
+}
+
+#[test]
+fn a_note_that_comes_back_is_no_longer_recorded_as_deleted() {
+    let db = device();
+    deleted(&db, "uid_n", Some("G"), &deleted_for_good("n", 500));
+    note(&db, "n", Some("G"), Some("uid_n2"), false, key(600));
     assert!(deleted_notes(&db).is_empty());
 }
