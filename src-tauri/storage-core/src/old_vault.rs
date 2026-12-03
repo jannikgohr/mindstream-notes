@@ -273,6 +273,12 @@ fn import(conn: &mut Connection, old: &Connection, source: &str) -> AppResult<Ou
              ON CONFLICT (id) DO NOTHING",
         )?;
         let mut tag = tx.prepare("INSERT INTO note_tags (note_id, tag) VALUES (?1, ?2)")?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS old_vault_body_only (
+                 note_id TEXT PRIMARY KEY REFERENCES notes (id) ON DELETE CASCADE,
+                 copy_rev INTEGER
+             ) STRICT;",
+        )?;
         let mut tags = old.prepare("SELECT tag FROM note_tags WHERE note_id = ?1")?;
         let mut count = 0;
         while let Some(r) = rows.next()? {
@@ -294,6 +300,7 @@ fn import(conn: &mut Connection, old: &Connection, source: &str) -> AppResult<Ou
                 .get::<_, Option<Vec<u8>>>(11)?
                 .filter(|state| !state.is_empty())
                 .filter(|state| kind != "markdown" || crate::yrs_doc::has_editor_content(state));
+            let body_only = kind == "markdown" && state.is_none();
             let inserted = insert.execute(params![
                 id,
                 parent,
@@ -314,6 +321,9 @@ fn import(conn: &mut Connection, old: &Connection, source: &str) -> AppResult<Ou
                 continue;
             }
             count += 1;
+            if body_only {
+                mark_body_only(&tx, &id, None)?;
+            }
             for name in tags.query_map([&id], |r| r.get::<_, String>(0))? {
                 tag.execute(params![id, name?])?;
             }
@@ -419,6 +429,85 @@ fn import(conn: &mut Connection, old: &Connection, source: &str) -> AppResult<Ou
         attachments,
         shared_folders,
     })
+}
+
+/// List `note_id` for [`first_meeting`]. The import lists its body-only
+/// notes, and the sync the conflict copies it makes of them, with the copy's
+/// `rev` as it was made.
+pub fn mark_body_only(conn: &Connection, note_id: &str, copy_rev: Option<i64>) -> AppResult<()> {
+    conn.execute(
+        "INSERT OR IGNORE INTO old_vault_body_only (note_id, copy_rev) VALUES (?1, ?2)",
+        rusqlite::params![note_id, copy_rev],
+    )?;
+    Ok(())
+}
+
+/// What [`first_meeting`] found the row to be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Meeting {
+    /// A note the import brought over as its body alone, or a copy below
+    /// that was edited since.
+    Import,
+    /// A conflict copy this device made of one of them, untouched since.
+    Copy,
+}
+
+/// Whether `note_id` is a listed note that has not met its server item yet,
+/// and forget that it was. Another device may have imported different text
+/// for it, and the two bodies are two versions, not an edit and its base.
+/// Another device may also have made the same copy first and changed it
+/// since. The pull of that item calls this.
+pub fn first_meeting(conn: &Connection, note_id: &str) -> AppResult<Option<Meeting>> {
+    let table: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_schema
+                         WHERE type = 'table' AND name = 'old_vault_body_only')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !table {
+        return Ok(None);
+    }
+    let listed: Option<bool> = conn
+        .query_row(
+            "SELECT b.copy_rev IS NOT NULL AND b.copy_rev = n.rev
+               FROM old_vault_body_only b JOIN notes n ON n.id = b.note_id
+              WHERE b.note_id = ?1
+                AND NOT EXISTS (SELECT 1 FROM sync_items
+                                 WHERE kind = 'note' AND row_id = ?1 AND state = 'live')",
+            [note_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    conn.execute(
+        "DELETE FROM old_vault_body_only WHERE note_id = ?1",
+        [note_id],
+    )?;
+    Ok(listed.map(|copy| if copy { Meeting::Copy } else { Meeting::Import }))
+}
+
+/// Of two versions of an imported note, whether the local one keeps the
+/// note's id: the later `modified`, and on equal times the body that sorts
+/// later, so every device picks the same one.
+pub fn local_keeps_id(local: (i64, &str), remote: (i64, &str)) -> bool {
+    local > remote
+}
+
+/// The id of the conflict copy that keeps `body` of `note_id`. Every device
+/// that copies the same text gives it the same id, so a device that imported
+/// that text later finds the copy instead of making another.
+pub fn conflict_copy_id(note_id: &str, body: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::new()
+        .chain_update(note_id)
+        .chain_update([0])
+        .chain_update(body)
+        .finalize();
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    format!(
+        "note_{}",
+        uuid::Builder::from_custom_bytes(bytes).into_uuid()
+    )
 }
 
 /// An old time as ms. A time before 1970 fits no column.

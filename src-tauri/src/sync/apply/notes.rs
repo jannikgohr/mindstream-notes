@@ -9,6 +9,7 @@
 
 use super::*;
 use mindstream_storage_core::moves::{read_key, MoveKey, KEY_COLUMNS};
+use mindstream_storage_core::old_vault::Meeting;
 
 /// Local note fields read before applying a pulled item: yrs_state and
 /// note_kind drive the CRDT body merge, and the rest is the last-write-wins metadata we
@@ -259,6 +260,69 @@ fn apply_at(
         } else {
             Vec::new()
         };
+
+        // 0.5.x only, goes with the 0.4 import: two devices that imported a
+        // note saved only as its body hold two versions of it. The later one
+        // keeps the id, which links name, and a different text in the other
+        // becomes a conflict copy.
+        // A copy this device made gives way to the same copy another device
+        // made first, whatever was done to that one since, unless it was
+        // edited here too.
+        let meeting = match &existing {
+            Some(_) if preserve_local_edits => {
+                mindstream_storage_core::old_vault::first_meeting(&tx, &payload.id)?
+            }
+            _ => None,
+        };
+        let import_meeting = match (&existing, meeting) {
+            (Some(local), Some(Meeting::Import)) => Some((
+                mindstream_storage_core::old_vault::local_keeps_id(
+                    (local.modified, &local.body),
+                    (payload.modified, &payload.body),
+                ),
+                local.body != payload.body,
+            )),
+            (Some(_), Some(Meeting::Copy)) => Some((false, false)),
+            _ => None,
+        };
+        if let (Some(local), Some((local_wins, differ))) = (&existing, import_meeting) {
+            if local_wins && differ {
+                let remote = LocalNoteState {
+                    yrs_state: payload.yrs_state.clone(),
+                    unsent: false,
+                    created: wire_time(payload.created).unwrap_or(local.created),
+                    modified: wire_time(payload.modified).unwrap_or(local.modified),
+                    parent_collection_id: resolve_parent_id(
+                        &tx,
+                        payload.parent_folder_id.as_deref(),
+                    )?,
+                    trashed_at: payload.trashed_at.and_then(wire_time),
+                    title: payload.title.clone(),
+                    body: payload.body.clone(),
+                    position: payload.position,
+                    favourite: payload.favourite as i64,
+                    note_kind: payload.note_kind.clone(),
+                    tags_state: payload.tags_state.clone(),
+                    scope: scope.map(str::to_string),
+                    order: payload.order,
+                };
+                let tags = tags_crdt::tags(&payload.tags_state);
+                keep_import_copy(&tx, &payload.id, &remote, &tags, scope)?;
+            }
+            if local_wins {
+                // The row stays as it is and goes up over the item.
+                if let (Some(uid), Some(etag)) = (uid, etag) {
+                    sync_items::set_live(&tx, "note", &payload.id, spaces::id(scope), uid, etag)?;
+                }
+                tx.commit()?;
+                return Ok(Some(payload.id.clone()));
+            }
+            if differ {
+                keep_import_copy(&tx, &payload.id, local, &local_tags, scope)?;
+            }
+        }
+        // Where the import's two versions met, the row takes the remote one.
+        let preserve_local_edits = preserve_local_edits && import_meeting.is_none();
 
         let remote_authoritative = !preserve_local_edits;
         // This device already holds every update the pull brings, as when its
@@ -604,19 +668,61 @@ fn keep_conflict_copy(
         now.format("%Y-%m-%d")
     );
     let now = now.timestamp_millis();
+    insert_copy(tx, &id, &title, (now, now), local, parent, tags, scope)?;
+    Ok(())
+}
+
+/// Keep one of two imported versions of a note as its conflict copy. Every
+/// device makes the same copy of the same version: its id comes from the
+/// text and its title and times from the version.
+fn keep_import_copy(
+    tx: &Connection,
+    note_id: &str,
+    version: &LocalNoteState,
+    tags: &[String],
+    scope: Option<&str>,
+) -> AppResult<()> {
+    let id = mindstream_storage_core::old_vault::conflict_copy_id(note_id, &version.body);
+    let date = chrono::DateTime::from_timestamp_millis(version.modified)
+        .unwrap_or_default()
+        .format("%Y-%m-%d");
+    let title = format!("{} (conflict, {date})", version.title);
+    let times = (version.created, version.modified);
+    let parent = version.parent_collection_id.as_deref();
+    if insert_copy(tx, &id, &title, times, version, parent, tags, scope)? {
+        // Another device may have made this copy first, and renamed it since.
+        let rev: i64 = tx.query_row("SELECT rev FROM notes WHERE id = ?1", [&id], |r| r.get(0))?;
+        mindstream_storage_core::old_vault::mark_body_only(tx, &id, Some(rev))?;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn insert_copy(
+    tx: &Connection,
+    id: &str,
+    title: &str,
+    (created, modified): (i64, i64),
+    local: &LocalNoteState,
+    parent: Option<&str>,
+    tags: &[String],
+    scope: Option<&str>,
+) -> AppResult<bool> {
     let state = (!local.yrs_state.is_empty()).then_some(&local.yrs_state);
-    tx.execute(
+    let inserted = tx.execute(
         "INSERT INTO notes (id, parent_collection_id, title, body, position, created,
                             modified, trashed_at, yrs_state,
                             favourite, note_kind, space_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, ?9, ?10, ?11)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+         ON CONFLICT (id) DO NOTHING",
         params![
             id,
             parent,
             title,
             local.body,
             local.position,
-            now,
+            created,
+            modified,
             local.trashed_at,
             state,
             local.favourite,
@@ -624,12 +730,15 @@ fn keep_conflict_copy(
             spaces::id(scope),
         ],
     )?;
+    if inserted == 0 {
+        return Ok(false);
+    }
     let mut stmt = tx.prepare("INSERT INTO note_tags(note_id, tag) VALUES (?1, ?2)")?;
     for tag in tags {
         stmt.execute(params![id, tag])?;
     }
-    crate::assets::register_body_refs(tx, &id, &local.body)?;
-    Ok(())
+    crate::assets::register_body_refs(tx, id, &local.body)?;
+    Ok(true)
 }
 
 /// A plugin document is edited as its body, and its state only mirrors the

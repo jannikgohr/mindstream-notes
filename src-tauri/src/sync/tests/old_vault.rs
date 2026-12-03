@@ -35,6 +35,21 @@ fn old_vault_file(dir: &std::path::Path) {
     .unwrap();
 }
 
+/// An old vault whose `plain` note holds `body`, last changed at `modified`.
+fn old_vault_with_plain(body: &str, modified: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("ms-old-vault-sync-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    old_vault_file(&dir);
+    rusqlite::Connection::open(dir.join("old.db"))
+        .unwrap()
+        .execute(
+            "UPDATE notes SET body = ?1, modified = ?2 WHERE id = 'plain'",
+            [body, modified],
+        )
+        .unwrap();
+    dir
+}
+
 fn device(dir: &std::path::Path) -> Db {
     let db = open_memory_for_tests();
     db.with_conn(|c| Ok(old_vault::mark_pending(c, "old.db")?))
@@ -172,8 +187,18 @@ impl Vault {
 
     /// Every item, folders first, as a pull hands them over.
     fn pull(&self, db: &Db) {
+        self.pull_rows(db, |_| true);
+    }
+
+    /// The items of the rows `pick` names, as a pull cut short hands them
+    /// over.
+    fn pull_rows(&self, db: &Db, pick: impl Fn(&str) -> bool) {
         for kind in ["folder", "note", "asset"] {
-            for (uid, _, _, payload, revision) in self.items.iter().filter(|item| item.1 == kind) {
+            for (uid, _, _, payload, revision) in self
+                .items
+                .iter()
+                .filter(|item| item.1 == kind && pick(&item.2))
+            {
                 let etag = format!("{uid}-{revision}");
                 match kind {
                     "folder" => {
@@ -253,12 +278,6 @@ fn two_devices_that_import_the_same_old_vault_sync_to_one_copy() {
         )),
         &format!("{BASE}\n\nSECOND"),
     );
-    edit(
-        &second,
-        "plain",
-        None,
-        "Plain text ![x](asset:mindstream/asset_1) and more",
-    );
 
     let mut vault = Vault::default();
     vault.push(&first);
@@ -318,12 +337,206 @@ fn two_devices_that_import_the_same_old_vault_sync_to_one_copy() {
         let plain = db
             .with_conn(|c| Ok(mindstream_storage_core::notes::load(c, "plain")?))
             .unwrap();
-        assert_eq!(
-            plain.body,
-            "Plain text ![x](asset:mindstream/asset_1) and more"
-        );
+        assert_eq!(plain.body, "Plain text ![x](asset:mindstream/asset_1)");
         assert!(plain.yrs_state.is_empty());
         assert_eq!(plain.summary.tags, ["kept"]);
     }
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Each note as (id, title, body).
+fn notes_of(db: &Db) -> Vec<(String, String, String)> {
+    db.with_conn(|c| {
+        Ok(c.prepare("SELECT id, title, body FROM notes ORDER BY id")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?)
+    })
+    .unwrap()
+}
+
+/// Two devices held different text for a note only ever saved as Markdown,
+/// as when one edited it offline before the upgrade. Both texts survive: the
+/// later one under the note's id, which links name, the other in a conflict
+/// copy. Which device syncs first changes nothing, and a third device that
+/// imported the older text adds nothing.
+#[test]
+fn a_body_only_note_imported_with_different_text_keeps_both() {
+    // (kept text and time, copied text and time)
+    let cases = [
+        (
+            ("Plain, edited offline", "2026-02-01T00:00:00Z"),
+            ("Plain, as last synced", "2026-01-15T09:00:00Z"),
+        ),
+        // Equal times: the text that sorts later keeps the id.
+        (
+            ("Plain B", "2026-01-15T09:00:00Z"),
+            ("Plain A", "2026-01-15T09:00:00Z"),
+        ),
+    ];
+    for ((kept, kept_at), (copied, copied_at)) in cases {
+        let mut ends = Vec::new();
+        for keeper_first in [true, false] {
+            let kept_dir = old_vault_with_plain(kept, kept_at);
+            let copied_dir = old_vault_with_plain(copied, copied_at);
+            let keeper = device(&kept_dir);
+            let other = device(&copied_dir);
+            let (first, second) = if keeper_first {
+                (&keeper, &other)
+            } else {
+                (&other, &keeper)
+            };
+
+            let mut vault = Vault::default();
+            vault.push(first);
+            vault.pull(second);
+            vault.push(second);
+            vault.pull(first);
+            vault.push(first);
+            vault.pull(second);
+
+            let end = notes_of(first);
+            assert_eq!(notes_of(second), end, "both devices agree");
+            let plain: Vec<_> = end
+                .iter()
+                .filter(|(id, title, _)| id == "plain" || title.starts_with("Plain ("))
+                .map(|(id, title, body)| (id == "plain", title.as_str(), body.as_str()))
+                .collect();
+            assert_eq!(
+                plain,
+                [
+                    (false, "Plain (conflict, 2026-01-15)", copied),
+                    (true, "Plain", kept)
+                ],
+                "keeper_first: {keeper_first}"
+            );
+            assert_eq!(vault.items.len(), 5, "the copy went up once");
+
+            // Someone renames and edits the copy before a third device that
+            // imported the older text joins. That device finds the copy under
+            // the id it would have given it, and the changes stand.
+            let copy_id = end
+                .iter()
+                .find(|(id, ..)| id != "plain" && id.starts_with("note_"))
+                .unwrap()
+                .0
+                .clone();
+            first
+                .with_conn_mut(|c| {
+                    mindstream_storage_core::notes::update(
+                        c,
+                        mindstream_storage_core::notes::UpdateNote {
+                            id: copy_id.clone(),
+                            title: Some("Plain, kept".into()),
+                            body: Some(format!("{copied}, and kept")),
+                            parent_collection_id: None,
+                            position: None,
+                            tags: None,
+                            yrs_state: None,
+                            favourite: None,
+                            base_revision: None,
+                        },
+                    )?;
+                    Ok(())
+                })
+                .unwrap();
+            vault.push(first);
+            vault.pull(second);
+            let end = notes_of(first);
+            assert!(end.iter().any(|(_, title, _)| title == "Plain, kept"));
+            let late_dir = old_vault_with_plain(copied, copied_at);
+            let late = device(&late_dir);
+            vault.pull(&late);
+            vault.push(&late);
+            vault.pull(first);
+            assert_eq!(notes_of(&late), end, "a later device agrees");
+            assert_eq!(notes_of(first), end);
+            assert_eq!(vault.items.len(), 5, "the later device added no item");
+
+            ends.push(end);
+            for dir in [kept_dir, copied_dir, late_dir] {
+                std::fs::remove_dir_all(&dir).ok();
+            }
+        }
+        assert_eq!(ends[0], ends[1], "the sync order changes nothing");
+    }
+}
+
+/// The same text, last changed at different times on two devices, keeps the
+/// later time whichever device syncs first, so a third device's text is
+/// weighed against the same version either way.
+#[test]
+fn the_same_imported_text_keeps_its_later_time() {
+    let mut ends = Vec::new();
+    for later_first in [true, false] {
+        let later_dir = old_vault_with_plain("Plain A", "2026-01-03T00:00:00Z");
+        let earlier_dir = old_vault_with_plain("Plain A", "2026-01-01T00:00:00Z");
+        let third_dir = old_vault_with_plain("Plain B", "2026-01-02T00:00:00Z");
+        let later = device(&later_dir);
+        let earlier = device(&earlier_dir);
+        let (first, second) = if later_first {
+            (&later, &earlier)
+        } else {
+            (&earlier, &later)
+        };
+        let mut vault = Vault::default();
+        vault.push(first);
+        vault.pull(second);
+        vault.push(second);
+        let third = device(&third_dir);
+        vault.pull(&third);
+        vault.push(&third);
+        vault.pull(first);
+        vault.pull(second);
+
+        let end = notes_of(&third);
+        assert_eq!(notes_of(first), end);
+        assert_eq!(notes_of(second), end);
+        let plain = end.iter().find(|(id, ..)| id == "plain").unwrap();
+        assert_eq!(plain.2, "Plain A", "later_first: {later_first}");
+        ends.push(end);
+        for dir in [later_dir, earlier_dir, third_dir] {
+            std::fs::remove_dir_all(&dir).ok();
+        }
+    }
+    assert_eq!(ends[0], ends[1], "the sync order changes nothing");
+}
+
+/// A pull that stopped after it made a copy, then the copy edited here before
+/// the next pull brought the same copy from the server: the edit stays.
+#[test]
+fn an_edit_to_a_copy_made_here_survives_the_copy_from_the_server() {
+    let kept_dir = old_vault_with_plain("Plain, edited offline", "2026-02-01T00:00:00Z");
+    let copied_dir = old_vault_with_plain("Plain, as last synced", "2026-01-15T09:00:00Z");
+    let keeper = device(&kept_dir);
+    let other = device(&copied_dir);
+    let mut vault = Vault::default();
+    vault.push(&keeper);
+    vault.pull(&other);
+    vault.push(&other);
+
+    let late_dir = old_vault_with_plain("Plain, as last synced", "2026-01-15T09:00:00Z");
+    let late = device(&late_dir);
+    vault.pull_rows(&late, |row| row == "plain");
+    let copy = notes_of(&late)
+        .into_iter()
+        .find(|(_, title, _)| title.starts_with("Plain ("))
+        .unwrap()
+        .0;
+    edit(&late, &copy, None, "Plain, as last synced, edited here");
+    vault.pull(&late);
+
+    let bodies: Vec<String> = notes_of(&late).into_iter().map(|note| note.2).collect();
+    assert!(
+        bodies
+            .iter()
+            .any(|body| body == "Plain, as last synced, edited here"),
+        "{bodies:?}"
+    );
+    assert!(
+        bodies.iter().any(|body| body == "Plain, as last synced"),
+        "{bodies:?}"
+    );
+    for dir in [kept_dir, copied_dir, late_dir] {
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }
