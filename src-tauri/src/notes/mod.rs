@@ -61,6 +61,16 @@ pub async fn list_note_links<R: tauri::Runtime>(
     .map_err(|e| crate::error::CommandError::task(format!("Note link scan task: {e}")))?
 }
 
+/// Which of `ids` name a note deleted for good, for the links that name them.
+#[tauri::command]
+pub fn deleted_notes_among(
+    db: tauri::State<'_, Db>,
+    ids: Vec<String>,
+) -> CommandResult<Vec<String>> {
+    db.with_conn(|c| mindstream_storage_core::deleted_notes::among(c, &ids).map_err(Into::into))
+        .map_err(Into::into)
+}
+
 #[tauri::command]
 pub fn list_notes(
     db: tauri::State<'_, Db>,

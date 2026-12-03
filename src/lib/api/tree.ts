@@ -35,14 +35,9 @@ export interface LoadedTree {
   collectionsById: Record<string, Collection>;
 }
 
-export interface LoadedVault extends LoadedTree {
-  /** Notes deleted for good that links may still name. */
-  deletedNoteIds: string[];
-}
-
 /** Load both lists from Rust and weave them into a tree. */
-export async function loadTree(): Promise<LoadedVault> {
-  const { collections, notes, deletedNoteIds } = await invokeOrFallback(
+export async function loadTree(): Promise<LoadedTree> {
+  const { collections, notes } = await invokeOrFallback(
     TauriCommandName.LoadTree,
     {},
     () => mockApi.loadTree(),
@@ -51,21 +46,13 @@ export async function loadTree(): Promise<LoadedVault> {
       if (!Array.isArray(raw.collections) || !Array.isArray(raw.notes)) {
         throw new Error('tree collections and notes must be arrays');
       }
-      const deleted = raw.deleted_notes ?? [];
-      if (
-        !Array.isArray(deleted) ||
-        !deleted.every((id) => typeof id === 'string')
-      ) {
-        throw new Error('tree deleted_notes must be an array of ids');
-      }
       return {
         collections: raw.collections.map(parseCollection),
-        notes: raw.notes.map(parseNoteSummary),
-        deletedNoteIds: deleted
+        notes: raw.notes.map(parseNoteSummary)
       };
     }
   );
-  return { ...composeTree(collections, notes), deletedNoteIds };
+  return composeTree(collections, notes);
 }
 
 export function composeTree(

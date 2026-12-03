@@ -144,6 +144,7 @@ export enum TauriCommandName {
   ListNoteVersions = 'list_note_versions',
   ListNotes = 'list_notes',
   ListNoteLinks = 'list_note_links',
+  DeletedNotesAmong = 'deleted_notes_among',
   ListShareLinks = 'list_share_links',
   ListProfiles = 'list_profiles',
   ListSignatures = 'list_signatures',

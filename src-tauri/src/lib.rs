@@ -683,6 +683,7 @@ pub fn run() {
                 // Notes
                 notes::list_notes,
                 notes::list_note_links,
+                notes::deleted_notes_among,
                 tree::load_tree,
                 client_errors::report_client_error,
                 notes::load_note,

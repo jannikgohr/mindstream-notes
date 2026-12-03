@@ -40,8 +40,6 @@ class TreeState {
   tree = $state.raw<TreeNode[]>([]);
   notesById = $state<Record<string, NoteSummary>>({});
   collectionsById = $state<Record<string, Collection>>({});
-  /** Notes deleted for good that links may still name. */
-  deletedNoteIds = $state.raw<ReadonlySet<string>>(new Set());
   loading = $state(false);
   error = $state<string | null>(null);
   /** Has loadTree() ever resolved? Used by Layout to gate the dock setup. */
@@ -95,7 +93,6 @@ async function doLoadTree(): Promise<void> {
     tree.tree = result.tree;
     tree.notesById = result.notesById;
     tree.collectionsById = result.collectionsById;
-    tree.deletedNoteIds = new Set(result.deletedNoteIds);
     // The vault answered with its notes: this window owns it and may write.
     markVaultReady();
   } catch (err) {

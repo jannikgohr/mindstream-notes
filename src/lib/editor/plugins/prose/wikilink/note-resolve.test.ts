@@ -1,7 +1,18 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Collection, NoteSummary } from '$lib/api';
-import { tree } from '$lib/stores/tree.svelte';
-import { noteLinkTarget } from './note-resolve';
+
+const lookup = vi.hoisted(() =>
+  vi.fn(async (_ids: string[]) => ['gone', 'restored'])
+);
+vi.mock('$lib/api', async (original) => ({
+  ...(await original<typeof import('$lib/api')>()),
+  deletedNotesAmong: lookup
+}));
+
+const { tree } = await import('$lib/stores/tree.svelte');
+const { deletedNotesAnswered } =
+  await import('$lib/stores/deleted-notes.svelte');
+const { noteLinkTarget } = await import('./note-resolve');
 
 function note(id: string, extra: Partial<NoteSummary> = {}): NoteSummary {
   return {
@@ -22,6 +33,7 @@ function note(id: string, extra: Partial<NoteSummary> = {}): NoteSummary {
 
 describe('noteLinkTarget', () => {
   beforeEach(() => {
+    lookup.mockClear();
     tree.ready = true;
     tree.collectionsById = {
       binned: {
@@ -38,10 +50,12 @@ describe('noteLinkTarget', () => {
       }),
       restored: note('restored')
     };
-    tree.deletedNoteIds = new Set(['gone', 'restored']);
   });
 
-  it('tells the four targets apart', () => {
+  it('tells the four targets apart once the lookup answers', async () => {
+    expect(noteLinkTarget('gone')).toBe('note');
+    expect(noteLinkTarget('never-seen')).toBe('note');
+    await deletedNotesAnswered();
     expect(noteLinkTarget('live')).toBe('note');
     expect(noteLinkTarget('trashed')).toBe('trashed');
     expect(noteLinkTarget('inBinnedFolder')).toBe('trashed');
@@ -49,7 +63,19 @@ describe('noteLinkTarget', () => {
     expect(noteLinkTarget('never-seen')).toBe('unknown');
   });
 
-  it('takes a note this device has over a record of its deletion', () => {
+  it('asks only about ids the tree does not have, once per tree', async () => {
+    noteLinkTarget('live');
+    noteLinkTarget('gone');
+    noteLinkTarget('never-seen');
+    await deletedNotesAnswered();
+    noteLinkTarget('gone');
+    expect(lookup).toHaveBeenCalledTimes(1);
+    expect(lookup).toHaveBeenCalledWith(['gone', 'never-seen']);
+  });
+
+  it('takes a note this device has over a record of its deletion', async () => {
+    noteLinkTarget('restored');
+    await deletedNotesAnswered();
     expect(noteLinkTarget('restored')).toBe('note');
   });
 

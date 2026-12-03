@@ -224,8 +224,7 @@ export const mockApi = {
   loadTree() {
     return {
       collections: structuredClone(collections),
-      notes: [...notes.values()].map(summary),
-      deletedNoteIds: [] as string[]
+      notes: [...notes.values()].map(summary)
     };
   },
   // ---- Collections ----

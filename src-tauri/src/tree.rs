@@ -13,8 +13,6 @@ use std::sync::{Mutex, PoisonError};
 pub struct TreeSnapshot {
     collections: Vec<collections::Collection>,
     notes: Vec<notes::NoteSummary>,
-    /// Notes deleted for good that links may still name.
-    deleted_notes: Vec<String>,
 }
 
 pub fn snapshot(db: &Db) -> AppResult<TreeSnapshot> {
@@ -23,7 +21,6 @@ pub fn snapshot(db: &Db) -> AppResult<TreeSnapshot> {
         let result = TreeSnapshot {
             collections: collections::list(&tx)?,
             notes: notes::list(&tx, true)?,
-            deleted_notes: mindstream_storage_core::deleted_notes::ids(&tx)?,
         };
         tx.commit()?;
         Ok(result)

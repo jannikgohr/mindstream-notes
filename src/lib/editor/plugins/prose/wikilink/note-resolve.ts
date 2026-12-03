@@ -7,6 +7,7 @@
  */
 
 import { ancestorIsTrash } from '$lib/editor/trash';
+import { isDeletedNote } from '$lib/stores/deleted-notes.svelte';
 import { tree } from '$lib/stores/tree.svelte';
 
 /* --- Note link resolution -------------------------------------------------- */
@@ -33,7 +34,10 @@ export function noteLinkTarget(id: string): NoteLinkTarget {
       ? 'trashed'
       : 'note';
   }
-  return tree.deletedNoteIds.has(id) ? 'deleted' : 'unknown';
+  const deleted = isDeletedNote(id);
+  // Until the answer comes, as for a tree not loaded yet.
+  if (deleted === null) return 'note';
+  return deleted ? 'deleted' : 'unknown';
 }
 
 export function resolveNoteTitleById(id: string, fallback: string): string {

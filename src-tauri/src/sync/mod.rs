@@ -615,6 +615,9 @@ fn run(
     if !holds_remain(db)? {
         db.with_conn(forget_moves_seen)?;
     }
+    // A shared space's members choose what its deletes say, so its record of
+    // deleted notes is kept short.
+    db.with_conn(|c| Ok(mindstream_storage_core::deleted_notes::trim(c)?))?;
 
     // --- Push phase ---
     // Deletes for good first, in every space, and only then what is new.

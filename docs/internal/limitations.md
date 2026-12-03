@@ -420,9 +420,17 @@ as in the trash, deleted, or unknown (`noteLinkTarget`).
 - **The records belong to their space.** Leaving a shared folder drops its
   records, and links into it read as unknown. A note row with the id again,
   kept by an unsent edit or brought back by a backup, wins over its record.
-- **They are kept without a limit.** A record is one short row per note
-  deleted for good. Dropping old ones would turn a link that reads as deleted
-  into one that reads as unknown, for no saving that matters.
+- **A shared space keeps its latest 10,000.** Its members choose what their
+  deletes say, note ids included, so one of them could fill the table or
+  make a link to a note this device never had read as deleted. Each sync
+  trims every shared space to its latest records
+  (`deleted_notes::SHARED_CAP`); a record that goes only makes its links read
+  as unknown. The vault's records are this account's own and have no cap.
+- **The editor asks only about its links.** The ids come one note's links at
+  a time (`deleted_notes_among`), never as the whole record.
+- **The server does not limit how many items a member creates and deletes.**
+  Only the owner's storage plan bounds it. That is a server question for all
+  items, outside this record.
 
 ### A save names the revision it was made from — _by design_
 

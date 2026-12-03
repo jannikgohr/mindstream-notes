@@ -61,6 +61,7 @@ export interface BrowserCommands {
   delete_collection: Operation<Id, void>;
   search_notes: Operation<{ query: string }, SearchHit[]>;
   list_note_links: Operation<{ around?: NoteLinksAround }, NoteLinks[]>;
+  deleted_notes_among: Operation<{ ids: string[] }, string[]>;
   note_word_count: Operation<{ noteId: string }, number>;
   move_many: Operation<
     { items: TreeItemRef[]; targetCollectionId: string | null },
@@ -199,6 +200,7 @@ const commands = {
   delete_collection: true,
   search_notes: true,
   list_note_links: true,
+  deleted_notes_among: true,
   note_word_count: true,
   move_many: true,
   trash_many: true,
