@@ -31,9 +31,13 @@ export async function notesReplaced(replaced: NoteReplaced[]): Promise<void> {
   for (const { old_id, new_id } of replaced) {
     rememberReplacedNote(old_id, new_id);
   }
-  await flushPendingEditorSaves().catch((err) => {
-    console.warn('[sync] saving editors before a note copy failed', err);
-  });
+  // A save already on its way to the old id fails. The second flush sends
+  // what it held to the copy.
+  await flushPendingEditorSaves()
+    .catch(() => flushPendingEditorSaves())
+    .catch((err) => {
+      console.warn('[sync] saving editors before a note copy failed', err);
+    });
   for (const listener of [...listeners]) {
     try {
       await listener(replaced);
@@ -46,8 +50,11 @@ export async function notesReplaced(replaced: NoteReplaced[]): Promise<void> {
 export function installReplacedNotesBridge(): () => void {
   if (!isTauri()) return () => {};
   const unlisten = listen(TauriEventName.SyncCompleted, (sync) => {
-    for (const id of sync.notes_pulled_ids) forgetReplacedNote(id);
-    void notesReplaced(sync.notes_replaced ?? []);
+    // A note a sync brings back under its id is no longer redirected, once
+    // the editors that were open on it have moved to its copy.
+    void notesReplaced(sync.notes_replaced ?? []).then(() => {
+      for (const id of sync.notes_pulled_ids) forgetReplacedNote(id);
+    });
   });
   return () => {
     void unlisten.then((off) => off());

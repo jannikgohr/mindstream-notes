@@ -1352,7 +1352,23 @@ pub(super) fn keep_as_copy(tx: &Connection, id: &str) -> AppResult<String> {
         params![id],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
-    let new = mindstream_storage_core::notes::copy_id(id, &body);
+    let mut new = mindstream_storage_core::notes::copy_id(id, &body);
+    // A copy of the same text that was moved to another space since is no
+    // longer this one's to add to.
+    let elsewhere: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM notes c, notes o
+                        WHERE c.id = ?1 AND o.id = ?2 AND c.space_id != o.space_id)",
+        params![new, id],
+        |r| r.get(0),
+    )?;
+    if elsewhere {
+        let space: String = tx.query_row(
+            "SELECT space_id FROM notes WHERE id = ?1",
+            params![id],
+            |r| r.get(0),
+        )?;
+        new = mindstream_storage_core::notes::copy_id(&new, &space);
+    }
     let date = chrono::DateTime::from_timestamp_millis(modified)
         .unwrap_or_default()
         .format("%Y-%m-%d");
@@ -1373,6 +1389,7 @@ pub(super) fn keep_as_copy(tx: &Connection, id: &str) -> AppResult<String> {
     } else {
         merge_into_copy(tx, id, &new)?;
     }
+    copy_attachments(tx, id, &new)?;
     tx.execute("DELETE FROM notes WHERE id = ?1", params![id])?;
     record_replaced(tx, id, &new)?;
     log::info!("[sync] kept the unsent changes of note {id} as its copy {new}");
@@ -1405,10 +1422,9 @@ fn merge_into_copy(tx: &Connection, id: &str, new: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// What [`keep_as_copy`] gives the copy `new` of the note `id` besides its
-/// row: its place, tags, history and attachments.
+/// What [`keep_as_copy`] gives the copy `new` of the note `id` it made,
+/// besides its row: its place, tags and history.
 fn copy_contents(tx: &Connection, id: &str, new: &str) -> AppResult<()> {
-    let now = mindstream_storage_core::time::now_ms();
     // Its folder may have left for a space the note could not follow to.
     // It then goes to the top of the space it is in.
     tx.execute(
@@ -1429,6 +1445,13 @@ fn copy_contents(tx: &Connection, id: &str, new: &str) -> AppResult<()> {
         "UPDATE note_versions SET note_id = ?2 WHERE note_id = ?1",
         params![id, new],
     )?;
+    Ok(())
+}
+
+/// The attachments of the note `id`, for its copy `new`, under ids derived
+/// from the copy's, which the copy then shows.
+fn copy_attachments(tx: &Connection, id: &str, new: &str) -> AppResult<()> {
+    let now = mindstream_storage_core::time::now_ms();
     // Attachments of a note that waited went ahead to where it was moved.
     // The copy takes them too, into its own space, and leaves them there.
     let attached: Vec<(String, bool)> = {

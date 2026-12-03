@@ -1385,8 +1385,11 @@ fn a_never_sent_note_keeps_its_id_when_its_folder_is_moved_out_of_reach() {
     .unwrap();
     note(&db, "fresh", Some("G"), None, true, key(10));
     note(&db, "sent", Some("G"), Some("uid_s"), true, key(10));
+    // Waits for where another move took it: no item here, and sent.
+    note(&db, "waits", Some("G"), None, true, key(10));
     db.with_conn(|c| {
         c.execute("UPDATE notes SET parent_collection_id = 'k'", [])?;
+        c.execute("UPDATE notes SET claim = 'awaiting' WHERE id = 'waits'", [])?;
         apply_remote_delete(
             c,
             "collections",
@@ -1399,7 +1402,30 @@ fn a_never_sent_note_keeps_its_id_when_its_folder_is_moved_out_of_reach() {
     .unwrap();
     assert_eq!(state(&db, "fresh"), home(None, None));
     assert_eq!(state(&db, "sent"), None);
-    let kept = replaced(&db);
+    assert_eq!(state(&db, "waits"), None);
+    let kept: Vec<String> = replaced(&db).into_iter().map(|(old, _)| old).collect();
+    assert_eq!(kept, ["sent", "waits"]);
+}
+
+/// A copy of the same text that someone moved to another folder since is
+/// not added to: this device's leftover becomes a copy of its own here.
+#[test]
+fn a_copy_moved_elsewhere_is_not_added_to() {
+    let db = device();
+    note(&db, "d", Some("G"), Some("uid_d"), true, key(10));
+    let first = mindstream_storage_core::notes::copy_id("d", "");
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO notes (id, parent_collection_id, title, created, modified, space_id)
+             VALUES (?1, 'F', 'd (conflict)', 1, 1000, 'F')",
+            params![first],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    deleted(&db, "uid_d", Some("G"), &moved_to("R", "uid_rd", key(20)));
+    let kept = notes_in(&db, Some("G"));
     assert_eq!(kept.len(), 1);
-    assert_eq!(kept[0].0, "sent");
+    assert_ne!(kept[0].0, first);
+    assert_eq!(notes_in(&db, Some("F")).len(), 1);
 }

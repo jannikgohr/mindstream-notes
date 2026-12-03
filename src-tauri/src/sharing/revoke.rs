@@ -284,9 +284,13 @@ pub(crate) fn keep_unpushed_notes(
     };
     let mut kept_as = Vec::new();
     for old in &unpushed {
-        // Never sent: nobody else has its id, and it keeps it.
+        // Never sent: nobody else has its id, and it keeps it. A note that
+        // waits for where it was moved has no item here either, and was.
         let sent = conn.query_row(
-            &format!("SELECT {}", has_live_sql("note", "?1")),
+            &format!(
+                "SELECT claim != 'home' OR {} FROM notes WHERE id = ?1",
+                has_live_sql("note", "?1")
+            ),
             params![old],
             |r| r.get::<_, bool>(0),
         )?;
