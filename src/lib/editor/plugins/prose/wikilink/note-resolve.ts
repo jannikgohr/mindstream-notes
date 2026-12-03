@@ -6,6 +6,7 @@
  * which is why both directions live here.
  */
 
+import { ancestorIsTrash } from '$lib/editor/trash';
 import { tree } from '$lib/stores/tree.svelte';
 
 /* --- Note link resolution -------------------------------------------------- */
@@ -14,6 +15,26 @@ import { tree } from '$lib/stores/tree.svelte';
 // render-time neutralizer), so it lives at the plugins root. Re-exported
 // here so wikilink consumers can still reach everything through this module.
 export { noteHref, parseNoteHref } from '../../wikilink-href';
+
+/**
+ * What a note link's id leads to. `unknown` covers a note in a space this
+ * device has no access to and one that is gone without this device ever
+ * having had it: the two look the same from here.
+ */
+export type NoteLinkTarget = 'note' | 'trashed' | 'deleted' | 'unknown';
+
+export function noteLinkTarget(id: string): NoteLinkTarget {
+  // Before the tree loads every link would read as unknown.
+  if (!tree.ready) return 'note';
+  const note = tree.notesById[id];
+  if (note) {
+    return note.trashed ||
+      ancestorIsTrash(note.parent_collection_id, tree.collectionsById)
+      ? 'trashed'
+      : 'note';
+  }
+  return tree.deletedNoteIds.has(id) ? 'deleted' : 'unknown';
+}
 
 export function resolveNoteTitleById(id: string, fallback: string): string {
   const title = tree.notesById[id]?.title.trim();

@@ -15,7 +15,15 @@ import { requestOpenNote } from '$lib/stores/open-note-intent.svelte';
 import { tree } from '$lib/stores/tree.svelte';
 import { parseNoteHref } from '../../wikilink-href';
 import type { WikilinkBridge } from '../../wikilink-bridge.svelte';
-import { resolveNoteIdByTitle, resolveNoteTitleById } from './note-resolve';
+import {
+  noteLinkTarget,
+  resolveNoteIdByTitle,
+  resolveNoteTitleById
+} from './note-resolve';
+import {
+  followMissingNoteLink,
+  noteLinkTargetIcon
+} from '../../note-link-target';
 import {
   WIKILINK_RE,
   boundaryEditAt,
@@ -42,7 +50,35 @@ export interface WikilinkPluginOptions {
 
 /* --- Decoration + click handler ------------------------------------------- */
 
-const decorationPluginKey = new PluginKey('mindstream-wikilink-decoration');
+const decorationPluginKey = new PluginKey<DecorationSet>(
+  'mindstream-wikilink-decoration'
+);
+
+/** Rebuild the decorations: whether a link's note is there has changed. */
+export function refreshWikilinkDecorations(view: EditorView): void {
+  view.dispatch(view.state.tr.setMeta(decorationPluginKey, { refresh: true }));
+}
+
+/** The icon after a link whose note is not there to open. */
+function targetWidget(pos: number, noteId: string): Decoration | null {
+  const target = noteLinkTarget(noteId);
+  if (target === 'note') return null;
+  let destroy = () => {};
+  return Decoration.widget(
+    pos,
+    () => {
+      const icon = noteLinkTargetIcon(noteId, target);
+      destroy = icon.destroy;
+      return icon.dom;
+    },
+    {
+      side: 1,
+      ignoreSelection: true,
+      key: `note-link-target:${target}:${noteId}`,
+      destroy: () => destroy()
+    }
+  );
+}
 
 function closestNoteLinkElement(target: EventTarget | null): Element | null {
   if (!(target instanceof Element)) return null;
@@ -276,6 +312,14 @@ export function wikilinkDecorationPlugin(
     doc: Parameters<typeof DecorationSet.create>[0]
   ): DecorationSet {
     const decos: Decoration[] = [];
+    // A link split over several text nodes (part of it bold, say) gets one
+    // icon, after its last node.
+    let link: { href: string; noteId: string; end: number } | null = null;
+    const endLink = () => {
+      const widget = link && targetWidget(link.end, link.noteId);
+      if (widget) decos.push(widget);
+      link = null;
+    };
     // descendants over textblocks; wikilinks span only text within one
     // block (the regex forbids \n).
     doc.descendants((node, pos) => {
@@ -285,15 +329,22 @@ export function wikilinkDecorationPlugin(
         parseNoteHref(mark.attrs.href)
       );
       const noteId = parseNoteHref(noteLinkMark?.attrs.href);
-      if (noteId) {
+      const href = noteLinkMark?.attrs.href as string | undefined;
+      if (link && !(href === link.href && pos === link.end)) endLink();
+      if (noteId && href) {
         const title = resolveNoteTitleById(noteId, text.trim() || text);
+        const target = noteLinkTarget(noteId);
         decos.push(
           Decoration.inline(pos, pos + text.length, {
-            class: 'wikilink wikilink-note-link',
+            class:
+              target === 'note'
+                ? 'wikilink wikilink-note-link'
+                : `wikilink wikilink-note-link wikilink-target-${target}`,
             'data-note-id': noteId,
             'data-wikilink-title': title
           })
         );
+        link = { href, noteId, end: pos + text.length };
         return;
       }
 
@@ -312,6 +363,7 @@ export function wikilinkDecorationPlugin(
         decos.push(Decoration.inline(from, to, attrs));
       }
     });
+    endLink();
     return DecorationSet.create(doc, decos);
   }
 
@@ -380,7 +432,7 @@ export function wikilinkDecorationPlugin(
         return build(state.doc);
       },
       apply(tr, prev) {
-        if (!tr.docChanged) return prev;
+        if (!tr.docChanged && !tr.getMeta(decorationPluginKey)) return prev;
         return build(tr.doc);
       }
     },
@@ -458,6 +510,19 @@ export function wikilinkDecorationPlugin(
         // link sits in the line.
         clearLinkEditState(view);
 
+        // The icon of a link whose note is not there explains itself on a
+        // plain click or tap.
+        const icon =
+          event.target instanceof Element
+            ? event.target.closest('.note-link-target-icon')
+            : null;
+        const iconNoteId = icon?.getAttribute('data-note-id');
+        if (iconNoteId && followMissingNoteLink(iconNoteId)) {
+          event.preventDefault();
+          bridge.cancel();
+          return true;
+        }
+
         // Ctrl/Cmd always opens. Plain left click opens when the user
         // opts into note links behaving like ordinary navigation.
         const openModifier = event.metaKey || event.ctrlKey;
@@ -475,6 +540,15 @@ export function wikilinkDecorationPlugin(
         const linkEl = target.closest('.wikilink');
         if (!linkEl) return false;
         const noteId = linkEl.getAttribute('data-note-id');
+        // A link that names its note never falls back to its title, which
+        // could open some other note of that name.
+        if (noteId && linkEl.classList.contains('wikilink-note-link')) {
+          event.preventDefault();
+          bridge.cancel();
+          if (!followMissingNoteLink(noteId))
+            requestOpenNote(noteId, { preview: true });
+          return true;
+        }
         if (
           noteId &&
           tree.notesById[noteId] &&

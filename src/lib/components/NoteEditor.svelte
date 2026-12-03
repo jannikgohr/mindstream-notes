@@ -90,6 +90,7 @@
     createMarkdownSearchBridge,
     createUserMentionBridge,
     refreshMentionDecorations,
+    refreshWikilinkDecorations,
     type MentionUser
   } from '$lib/editor/plugins';
   import {
@@ -497,6 +498,22 @@
     return () => {
       cancelled = true;
     };
+  });
+
+  // A linked note can go to the trash, come back, or be deleted for good
+  // while this note is open. The tree is replaced whole when that happens.
+  $effect(() => {
+    void tree.notesById;
+    void tree.collectionsById;
+    void tree.deletedNoteIds;
+    if (!crepe) return;
+    try {
+      crepe.editor.action((ctx) =>
+        refreshWikilinkDecorations(ctx.get(editorViewCtx))
+      );
+    } catch {
+      // Editor not fully materialised yet; it builds them when it is.
+    }
   });
 
   onMount(async () => {

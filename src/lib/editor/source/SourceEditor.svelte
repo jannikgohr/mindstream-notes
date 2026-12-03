@@ -43,11 +43,14 @@
   } from '@codemirror/language';
   import { tags as t } from '@lezer/highlight';
   import {
+    refreshNoteLinkTargets,
     sourceAutoPair,
     sourceDiagnostics,
+    sourceNoteLinkTargets,
     sourceUserMention,
     sourceWikilink
   } from '$lib/editor/plugins';
+  import { tree } from '$lib/stores/tree.svelte';
   import type { SourceDiagnosticsOptions } from '$lib/editor/plugins';
   import type { WikilinkBridge } from '$lib/editor/plugins/wikilink-bridge.svelte';
   import type { UserMentionBridge } from '$lib/editor/plugins/user-mention-bridge.svelte';
@@ -366,7 +369,7 @@
     const ext: Extension[] = [];
     if (autoPairEnabled) ext.push(sourceAutoPair());
     if (wikilinksEnabled && wikilinkBridge) {
-      ext.push(sourceWikilink(wikilinkBridge));
+      ext.push(sourceWikilink(wikilinkBridge), sourceNoteLinkTargets());
     }
     if (userMentionsEnabled && userMentionBridge) {
       ext.push(sourceUserMention(userMentionBridge));
@@ -480,6 +483,14 @@
     view?.dispatch({
       effects: languageComp.reconfigure(sourceLanguageExtensions(language))
     });
+  });
+  // A linked note can go to the trash, come back, or be deleted for good
+  // while this note is open. The tree is replaced whole when that happens.
+  $effect(() => {
+    void tree.notesById;
+    void tree.collectionsById;
+    void tree.deletedNoteIds;
+    view?.dispatch({ effects: refreshNoteLinkTargets.of(null) });
   });
   $effect(() => {
     void autoPairEnabled;

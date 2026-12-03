@@ -53,6 +53,7 @@ export { createWikilinkBridge } from '../../wikilink-bridge.svelte';
 export { noteHref, parseNoteHref } from '../../wikilink-href';
 
 export {
+  refreshWikilinkDecorations,
   wikilinkDecorationPlugin,
   type WikilinkPluginOptions
 } from './decoration';
