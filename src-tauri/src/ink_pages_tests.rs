@@ -7,7 +7,16 @@ use yrs::{Any, Doc, Map, ReadTxn, StateVector, Transact};
 use crate::{assets, db::open_memory_for_tests, error::AppError, notes, pdf_text, sync::yrs_doc};
 
 fn pages_state(asset_id: &str) -> Vec<u8> {
+    pages_state_over(&[], asset_id)
+}
+
+/// `state` with its page showing the background `asset_id`.
+fn pages_state_over(state: &[u8], asset_id: &str) -> Vec<u8> {
     let doc = Doc::new();
+    if !state.is_empty() {
+        let update = <yrs::Update as yrs::updates::decoder::Decode>::decode_v1(state).unwrap();
+        doc.transact_mut().apply_update(update).unwrap();
+    }
     let pages = doc.get_or_insert_map("ink:pages");
     let order = doc.get_or_insert_map("ink:pageOrder");
     let deleted = doc.get_or_insert_map("ink:deletedPages");
@@ -293,7 +302,7 @@ fn ink_search_rejects_stale_extraction_and_updates_fts_without_dirtying() {
     })
     .unwrap();
     // A new background signature invalidates both cached content and FTS candidates.
-    let changed = pages_state("asset_other");
+    let changed = pages_state_over(&state, "asset_other");
     db.with_conn_mut(|c| notes::save_yrs_state(c, &ink, &changed))
         .unwrap();
     db.with_conn(|c| {
