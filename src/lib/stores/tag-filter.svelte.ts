@@ -36,7 +36,10 @@ export function tagsForNewNote(): readonly string[] {
 }
 
 /** A note matches when it has every selected tag; `work` covers `work/urgent`. */
-function noteHasTags(noteTags: readonly string[], selected: readonly string[]) {
+export function noteHasTags(
+  noteTags: readonly string[],
+  selected: readonly string[]
+) {
   return selected.every((s) =>
     noteTags.some((t) => t === s || t.startsWith(`${s}/`))
   );
