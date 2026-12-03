@@ -341,8 +341,8 @@ Sharing a folder is one invitation, one membership and one accept.
   name in it proves nothing. The app takes the owner from the collection's
   `owner`, and treats a folder as its own only when that is the signed-in
   account and the server lists it as admin. That decides who is offered Stop
-  Sharing instead of Leave, who raises the format and purges the trash, and
-  whose full storage a sync notice names.
+  Sharing instead of Leave, who purges the trash, and whose full storage a
+  sync notice names.
 - **Inviting someone else moves nothing.** Sharing a folder moves its rows
   into the folder's collection once. What is added later inherits the scope
   as it is added, so a second invitation has nothing to move.
