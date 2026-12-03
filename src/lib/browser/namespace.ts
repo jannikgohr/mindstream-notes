@@ -11,6 +11,7 @@ export function vaultNamespace(testId?: string) {
         directory: '.mindstream-browser-vault',
         lock: 'mindstream:sqlite-vault:pool',
         draft: 'mindstream:browser-vault:draft:v1:',
+        source: 'mindstream:browser-vault:source:v1:',
         archive: 'mindstream:browser-vault:recovery:v1:',
         reset: undefined
       }
@@ -18,6 +19,7 @@ export function vaultNamespace(testId?: string) {
         directory: `.mindstream-browser-test-${testId}`,
         lock: `mindstream:sqlite-test-${testId}:pool`,
         draft: `mindstream:browser-test:${testId}:draft:v1:`,
+        source: `mindstream:browser-test:${testId}:source:v1:`,
         archive: `mindstream:browser-test:${testId}:recovery:v1:`,
         reset: `mindstream:browser-test:${testId}:reset`
       };

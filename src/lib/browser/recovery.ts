@@ -89,9 +89,15 @@ function parseRecord(raw: string, key: string): DraftRecord {
   };
 }
 
-/** Record edits synchronously before either editor debounce can lose them. */
-export function checkpointBrowserNote(snapshot: () => Draft | null): void {
-  const { draft: PREFIX } = browserRecoveryNamespace();
+/** Record edits synchronously before either editor debounce can lose them.
+ * `typed` is source-view text the note's state does not hold yet. It cannot
+ * wait for an unload handler: Firefox stops the page's script when a reload
+ * starts, so one may die halfway. A checkpoint without it holds that text. */
+export function checkpointBrowserNote(
+  snapshot: () => Draft | null,
+  typed?: () => string
+): void {
+  const { draft: PREFIX, source: SOURCE } = browserRecoveryNamespace();
   if (!enabled()) return;
   const draft = snapshot();
   if (!draft) return;
@@ -120,9 +126,56 @@ export function checkpointBrowserNote(snapshot: () => Draft | null): void {
       ...new Set([...parents, ...(active?.base === base ? [active.token] : [])])
     ].slice(-16);
     localStorage.setItem(PREFIX + draft.id, JSON.stringify(record));
+    if (typed === undefined) localStorage.removeItem(SOURCE + draft.id);
+    else if (draft.body !== undefined)
+      localStorage.setItem(
+        SOURCE + draft.id,
+        JSON.stringify({ id: draft.id, typed: typed(), over: draft.body })
+      );
   } catch (error) {
     recoveryStatus.unavailable = true;
     throw error;
+  }
+}
+
+/** Source-view text typed over `body` that a reload kept from the state.
+ * Text typed over content that has changed since is set aside as a copy. */
+export function browserSourceTypedOver(
+  id: string,
+  body: () => string | undefined
+): string | null {
+  const { source: SOURCE } = browserRecoveryNamespace();
+  if (!enabled()) return null;
+  let raw: string | null;
+  try {
+    raw = localStorage.getItem(SOURCE + id);
+  } catch {
+    return null;
+  }
+  if (raw === null) return null;
+  let record: { id?: unknown; typed?: unknown; over?: unknown } | null = null;
+  try {
+    record = JSON.parse(raw);
+  } catch {
+    /* Kept below as an unreadable copy. */
+  }
+  if (
+    record?.id === id &&
+    typeof record.typed === 'string' &&
+    record.over === body()
+  )
+    return record.typed;
+  retain(SOURCE + id, raw, record ? 'conflict' : 'invalid');
+  return null;
+}
+
+export function clearBrowserSource(id: string): void {
+  const { source: SOURCE } = browserRecoveryNamespace();
+  if (!enabled()) return;
+  try {
+    localStorage.removeItem(SOURCE + id);
+  } catch {
+    recoveryStatus.unavailable = true;
   }
 }
 
@@ -203,7 +256,8 @@ export function captureBrowserAcknowledgement(
 }
 
 function retain(key: string, raw: string, reason: string): void {
-  const { draft: PREFIX, archive: ARCHIVE } = browserRecoveryNamespace();
+  const { draft, source, archive: ARCHIVE } = browserRecoveryNamespace();
+  const PREFIX = key.startsWith(source) ? source : draft;
   let archiveKey: string | undefined;
   const addCopy = (copyKey: string) => {
     const existing = recoveryStatus.copies.find((copy) => copy.key === copyKey);
@@ -348,7 +402,11 @@ export function clearBrowserTestRecovery(id: string): void {
     throw new Error('Only the active browser test vault can be reset');
   const names = vaultNamespace(id);
   for (const key of Object.keys(localStorage)) {
-    if (key.startsWith(names.draft) || key.startsWith(names.archive))
+    if (
+      key.startsWith(names.draft) ||
+      key.startsWith(names.source) ||
+      key.startsWith(names.archive)
+    )
       localStorage.removeItem(key);
   }
   revisions.clear();

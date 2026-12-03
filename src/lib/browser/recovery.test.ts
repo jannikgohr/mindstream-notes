@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  browserSourceTypedOver,
   checkpointBrowserNote,
+  clearBrowserSource,
   captureBrowserAcknowledgement,
   recoverBrowserNotes,
   rememberBrowserNote,
@@ -67,6 +69,57 @@ describe('browser pending note recovery', () => {
       recoveryToken: expect.any(String)
     });
     expect(raw()).toBeNull();
+  });
+
+  it('keeps source-view typing the state lacks until the reopened editor takes it', async () => {
+    checkpointBrowserNote(
+      () => ({ id: 'note', body: 'Before', yrs_state: [1, 2] }),
+      () => 'Before and typed'
+    );
+    const request = requestWith();
+    await recoverBrowserNotes(connection(request));
+    expect(raw()).toBeNull();
+    expect(browserSourceTypedOver('note', () => 'Before')).toBe(
+      'Before and typed'
+    );
+    clearBrowserSource('note');
+    expect(browserSourceTypedOver('note', () => 'Before')).toBeNull();
+    expect(Object.keys(localStorage)).toEqual([]);
+  });
+
+  it('drops source-view typing only once a checkpoint of the state holding it is written', () => {
+    const typed = () => ({ id: 'note', body: 'Before', yrs_state: [1, 2] });
+    const applied = () => ({ id: 'note', body: 'Typed', yrs_state: [1, 3] });
+    checkpointBrowserNote(typed, () => 'Typed');
+    const setItem = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new Error('quota');
+    });
+    expect(() => checkpointBrowserNote(applied)).toThrow('quota');
+    setItem.mockRestore();
+    expect(browserSourceTypedOver('note', () => 'Before')).toBe('Typed');
+    checkpointBrowserNote(applied);
+    expect(browserSourceTypedOver('note', () => 'Before')).toBeNull();
+    expect(recoveryStatus.copies).toEqual([]);
+  });
+
+  it('keeps source-view typing over since-changed content as a recovery copy', () => {
+    checkpointBrowserNote(
+      () => ({ id: 'note', body: 'Before', yrs_state: [1, 2] }),
+      () => 'Before and typed'
+    );
+    expect(
+      browserSourceTypedOver('note', () => 'Changed elsewhere')
+    ).toBeNull();
+    expect(recoveryStatus.copies).toEqual([
+      {
+        key: expect.stringMatching(
+          /^mindstream:browser-vault:recovery:v1:note:/
+        ),
+        raw: expect.stringContaining('Before and typed'),
+        reason: 'conflict'
+      }
+    ]);
+    expect(browserSourceTypedOver('note', () => 'Before')).toBeNull();
   });
 
   it('rebases newer typing onto an acknowledged save without clearing it', async () => {

@@ -604,6 +604,10 @@ describe('test vault reset lifecycle', () => {
     sessionStorage.setItem('mindstream:browser-test:qa:reset', '1');
     localStorage.setItem('mindstream:browser-test:qa:draft:v1:note', 'discard');
     localStorage.setItem(
+      'mindstream:browser-test:qa:source:v1:note',
+      'discard'
+    );
+    localStorage.setItem(
       'mindstream:browser-test:qa:recovery:v1:note',
       'discard'
     );
@@ -616,6 +620,9 @@ describe('test vault reset lifecycle', () => {
     ]);
     expect(
       localStorage.getItem('mindstream:browser-test:qa:draft:v1:note')
+    ).toBeNull();
+    expect(
+      localStorage.getItem('mindstream:browser-test:qa:source:v1:note')
     ).toBeNull();
     expect(
       localStorage.getItem('mindstream:browser-test:qa:recovery:v1:note')

@@ -103,8 +103,13 @@ The app permits one owning tab per vault, browser profile, and origin. A second 
 reports that the database is already open. Close the owner and reload the
 second tab to take ownership. Browser editors synchronously copy pending content
 into a localStorage recovery journal before their save debounce. The next owner
-replays that content into SQLite before reading the vault. Successful saves
-remove only their own recovery copy, preserving edits made while a save waits.
+replays that content into SQLite before reading the vault. Source-view typing
+reaches the note's CRDT state only after a short debounce, so the journal keeps
+that text beside the state. When the note next opens, the editor applies it if
+the note still holds the content it was typed over, and otherwise keeps it as a
+retained copy. Recovery never relies on unload handlers: Firefox stops the page's
+script when its reload command starts, so a `pagehide` save can die halfway.
+Successful saves remove only their own recovery copy, preserving edits made while a save waits.
 Editor saves carry a token that SQLite commits in the same transaction as the
 note. Recovery can identify an earlier committed save even if its response was
 lost or the backend normalized the content. A later independent content write
