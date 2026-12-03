@@ -1,7 +1,9 @@
 <script lang="ts">
   import {
+    browserSourceTypedOver,
     checkpointBrowserNote,
-    captureBrowserAcknowledgement
+    captureBrowserAcknowledgement,
+    clearBrowserSource
   } from '$lib/browser/recovery';
   import { registerNoteOutline } from '$lib/stores/note-outline.svelte';
   import { ancestorIsTrash } from '$lib/editor/trash';
@@ -800,6 +802,12 @@
       };
       localYDoc.on('update', yDocUpdateHandler);
       saveReady = true;
+      const typed = browserSourceTypedOver(
+        noteId,
+        () => currentNoteSaveInput()?.body
+      );
+      if (typed !== null && applyMarkdown(typed) && !saveScheduler.pending)
+        clearBrowserSource(noteId);
       // If the note opened directly in Source/Split, the source editor mounted
       // before Crepe bound (getMarkdown was null then) — seed it now.
       if (viewMode !== 'wysiwyg' && sourceEditor && getMarkdown) {
@@ -1279,8 +1287,8 @@
    * The resulting ops still ride the normal save + broadcast path, so History's
    * Restore converges across devices like any other edit.
    */
-  function applyMarkdown(markdown: string) {
-    if (!crepe || isReadOnly) return;
+  function applyMarkdown(markdown: string): boolean {
+    if (!crepe || isReadOnly) return false;
     try {
       crepe.editor.action((ctx) => {
         const view = ctx.get(editorViewCtx);
@@ -1302,8 +1310,10 @@
         tr.setMeta('addToHistory', false);
         view.dispatch(tr);
       });
+      return true;
     } catch (err) {
       console.error('[NoteEditor] applyMarkdown failed', err);
+      return false;
     }
   }
 
@@ -1365,7 +1375,9 @@
    */
   function handleSourceInput(markdown: string) {
     if (isReadOnly) return;
-    applyMarkdown(markdown);
+    // A change clears the source copy with the checkpoint that holds it.
+    if (applyMarkdown(markdown) && !saveScheduler.pending)
+      clearBrowserSource(noteId);
   }
 
   /** Debounced doc → source refresh: serialize the live doc and push it into
@@ -1905,13 +1917,14 @@
             readonly={isReadOnly}
             tabSize={sourceTabSize}
             onInput={handleSourceInput}
-            onCheckpoint={() => {
+            onCheckpoint={(typed) => {
               if (!isReadOnly) {
                 try {
                   // The source editor writes through the live doc, so the
                   // checkpoint takes the doc's state: a Markdown note is
-                  // never saved by its body alone.
-                  checkpointBrowserNote(currentNoteSaveInput);
+                  // never saved by its body alone. The typing it lacks until
+                  // the debounce applies it is kept beside it.
+                  checkpointBrowserNote(currentNoteSaveInput, typed);
                 } catch (error) {
                   savingState = 'error';
                   console.error(

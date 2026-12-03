@@ -142,70 +142,93 @@ test('a note created and edited in the app survives hard reload and closing its 
   await expect(reopened.locator('.ProseMirror').first()).toContainText(body);
 });
 
+// Firefox stops the page's script when its own reload command starts, so an
+// unload handler may die halfway. Edits must already be recoverable without one.
+const withoutUnloadHandlers = test.extend({
+  page: async ({ page }, use) => {
+    await page.addInitScript(() => {
+      const add = EventTarget.prototype.addEventListener;
+      EventTarget.prototype.addEventListener = function (type, ...rest) {
+        if (type === 'pagehide' || type === 'visibilitychange') return;
+        add.call(this, type, ...rest);
+      };
+    });
+    await use(page);
+  }
+});
+
 for (const action of ['reload', 'close', 'source reload'] as const) {
-  test(`edits survive immediate ${action} without waiting for autosave`, async ({
-    page,
-    context
-  }) => {
-    const title = `Immediate ${action} recovery`;
-    const body = `Last keystroke before ${action} must survive`;
-    await clickFileTreeCreateAction(page, 'New note');
-    const draft = page.getByRole('textbox', { name: 'New note', exact: true });
-    await draft.fill(title);
-    await draft.press('Enter');
-    await page
-      .getByRole('group', { name: 'File tree' })
-      .getByRole('button', { name: title, exact: true })
-      .click();
-    await expect(page.locator('.ProseMirror').first()).toBeVisible();
-    const notes = await rpc(page, 'list_notes', {});
-    const id = notes.find((note) => note.title === title)!.id;
-    // Configure reload before editing. No save polling or debounce wait here.
-    await page.route('**/*', (route) => route.continue());
-    if (action === 'source reload') {
-      const mode = page.getByRole('button', { name: /^Editor view mode:/ });
-      for (
-        let i = 0;
-        i < 3 &&
-        (await mode.getAttribute('aria-label')) !== 'Editor view mode: Source';
-        i++
-      )
-        await mode.click();
-      const source = page
-        .locator('.cm-content[contenteditable="true"]')
-        .first();
-      await expect(source).toBeVisible();
-      await source.fill(body);
-    } else {
-      await page.locator('.ProseMirror').first().fill(body);
-    }
-    let reopened = page;
-    if (action === 'close') {
-      await page.close();
-      reopened = await context.newPage();
-      await observeStorage(reopened);
-      await boot(reopened);
-    } else {
-      await page.reload();
-    }
-    await reopened
-      .getByRole('group', { name: 'File tree' })
-      .getByRole('button', { name: title, exact: true })
-      .click();
-    await expect(reopened.locator('.ProseMirror').first()).toContainText(body);
-    await expect
-      .poll(async () => (await rpc(reopened, 'load_note', { id })).body)
-      .toContain(body);
-    await expect
-      .poll(() =>
-        reopened.evaluate(() =>
-          Object.keys(localStorage).filter((key) =>
-            key.startsWith('mindstream:browser-vault:draft:v1:')
+  withoutUnloadHandlers(
+    `edits survive immediate ${action} without waiting for autosave`,
+    async ({ page, context }) => {
+      const title = `Immediate ${action} recovery`;
+      const body = `Last keystroke before ${action} must survive`;
+      await clickFileTreeCreateAction(page, 'New note');
+      const draft = page.getByRole('textbox', {
+        name: 'New note',
+        exact: true
+      });
+      await draft.fill(title);
+      await draft.press('Enter');
+      await page
+        .getByRole('group', { name: 'File tree' })
+        .getByRole('button', { name: title, exact: true })
+        .click();
+      await expect(page.locator('.ProseMirror').first()).toBeVisible();
+      const notes = await rpc(page, 'list_notes', {});
+      const id = notes.find((note) => note.title === title)!.id;
+      // Configure reload before editing. No save polling or debounce wait here.
+      await page.route('**/*', (route) => route.continue());
+      if (action === 'source reload') {
+        const mode = page.getByRole('button', { name: /^Editor view mode:/ });
+        for (
+          let i = 0;
+          i < 3 &&
+          (await mode.getAttribute('aria-label')) !==
+            'Editor view mode: Source';
+          i++
+        )
+          await mode.click();
+        const source = page
+          .locator('.cm-content[contenteditable="true"]')
+          .first();
+        await expect(source).toBeVisible();
+        await source.fill(body);
+      } else {
+        await page.locator('.ProseMirror').first().fill(body);
+      }
+      let reopened = page;
+      if (action === 'close') {
+        await page.close();
+        reopened = await context.newPage();
+        await observeStorage(reopened);
+        await boot(reopened);
+      } else {
+        await page.reload();
+      }
+      await reopened
+        .getByRole('group', { name: 'File tree' })
+        .getByRole('button', { name: title, exact: true })
+        .click();
+      await expect(reopened.locator('.ProseMirror').first()).toContainText(
+        body
+      );
+      await expect
+        .poll(async () => (await rpc(reopened, 'load_note', { id })).body)
+        .toContain(body);
+      await expect
+        .poll(() =>
+          reopened.evaluate(() =>
+            Object.keys(localStorage).filter(
+              (key) =>
+                key.startsWith('mindstream:browser-vault:draft:v1:') ||
+                key.startsWith('mindstream:browser-vault:source:v1:')
+            )
           )
         )
-      )
-      .toEqual([]);
-  });
+        .toEqual([]);
+    }
+  );
 }
 
 test('handwritten strokes persist through normal saves and an immediate reload', async ({
