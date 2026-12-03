@@ -689,7 +689,7 @@ both `set_aside_obsolete` functions, `OldVaultImport.svelte` with
 call in `src/sync/scopes.rs`, the `settle_share` loop in `src/sync/mod.rs`,
 the `share_pending_sql` check in `follow_parent_space`,
 `src/sync/tests/old_vault.rs`, the sync-lab scenarios `16-old-vault.ts` and
-`19-old-vault-reshare.ts` with the `databases` option of their helpers, and
+`20-old-vault-reshare.ts` with the `databases` option of their helpers, and
 `docs/moving-to-0.5.md` with its links.
 
 A vault written by a newer version is refused with a message to update the
