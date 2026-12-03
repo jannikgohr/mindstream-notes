@@ -199,11 +199,13 @@ Nothing on the server carries over. Accounts, shared folders, invite links and
 signup codes are gone, and each account holds one vault. The notes come from
 the apps: 0.5 imports each device's notes on its first start and uploads them
 once its user has created their account again. With `MINDSTREAM_SIGNUP` at
-`closed` or `invite`, make a signup code for each person before you switch.
+`closed` or `invite`, make a signup code for each person on the new server once
+it runs, before they sign up.
 
 Apps and server must both run 0.5 to sync. A 0.4 app loses its sign-in on the
-new server and is told to update when it signs in again. A 0.5 app on the old
-server stops syncing and says the server needs updating. Either way nobody's
+new server. Signing in again fails as if the password were wrong, and signing
+up tells it to update. A 0.5 app on the old server stops syncing and says the
+server needs updating. Either way nobody's
 notes are lost while they wait, so you can update the server before or after
 the apps. [Moving to 0.5](moving-to-0.5.md#updating-a-household-or-team) tells
 your users what to do in each case, and in which order to bring their devices

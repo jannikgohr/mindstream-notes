@@ -64,10 +64,12 @@ database, so the update leaves them as they were.
 ## What does not come over
 
 - Version history. The old database still has it, but 0.5 can't show it.
-- Plugins and their settings. Install the plugins again in
-  **Settings → Plugins**.
+- Which plugins are turned on and approved in the vault, and their settings
+  for it. Plugins you installed stay on the device. Turn them on and approve
+  them again in **Settings → Plugins**.
 - The custom dictionary and the choice of handwriting recognizer
-- Your sign-in and sync state. See [Sync after the update](#sync-after-the-update).
+- Sync state. You stay signed in, but see
+  [Sync after the update](#sync-after-the-update).
 - Shared folders, see below
 
 ## Shared folders
@@ -86,8 +88,8 @@ invitation. Your copy and the owner's folder hold the same notes under the same
 ids, and while your copy exists, the app leaves those notes out of the shared
 folder without saying so. To delete it:
 
-1. Copy out anything you changed in the folder that the owner doesn't have, for
-   example by exporting those notes.
+1. Make a backup under **Settings → Data & Backup**, and copy out anything you
+   changed in the folder that the owner doesn't have.
 2. Move your copy of the folder to the trash, then choose **Delete
    permanently** on it in the trash. Leaving it in the trash is not enough.
 3. Accept the invitation. The folder appears under **Shared**. Add your changes
@@ -102,12 +104,12 @@ While the server still runs 0.4, a 0.5 app stays signed in but stops syncing.
 A notification says the server uses an older protocol and has to be updated.
 Nothing is sent to the old server, and your changes wait on the device.
 
-Once the server runs 0.5, your old account is gone from it. The app tries to
-sign in again by itself, fails, signs out and asks you to sign in. Create the
-account again instead: the same username and password work if nobody took the
-name first. If the server only lets people in with a signup code, ask its
-administrator for one. You get a new recovery key. Keep it. The old one
-belonged to the old server.
+Once the server runs 0.5, your old account is gone from it. At its next sync
+the app finds its session refused, signs out and says so in a notification.
+Your notes stay on the device. Create the account again. The same username and
+password work if nobody took the name first. If the server only lets people in
+with a signup code, ask its administrator for one. You get a new recovery key.
+Keep it. The old one belonged to the old server.
 
 ### Several devices
 
@@ -119,7 +121,8 @@ Bring the devices to the new server one at a time:
 
 1. On the first device, create the account and wait until its first sync is
    done.
-2. On each other device, sign in to that account.
+2. On the next device, sign in to that account and wait until its first sync
+   is done. Repeat for each device.
 
 If two devices sync for the first time at the same moment, the server can end
 up with every note twice. You still see each note once, but the server holds
@@ -142,7 +145,9 @@ run 0.5, and nobody loses notes in between: they stay on the device and sync
 once both sides are updated.
 
 Server first. A device that still runs 0.4 loses its sign-in. Signing in again
-says the server uses a newer protocol and asks to update the app. Each person
+fails as if the password were wrong, because the account no longer exists, and
+creating it again says the server uses a newer protocol and asks to update the
+app. Each person
 then updates, the app imports their notes, and they create their account
 again.
 
@@ -167,7 +172,8 @@ For the server side, see
 0.5 import the result:
 
 1. Go back to 0.4.0, as [Going back to 0.4](#going-back-to-04) describes.
-2. Restore the backup there.
+2. Restore the backup there with **Restore this vault**, not **Merge missing
+   items**, and choose **Restart now**. Check that the restored vault opens.
 3. Update to 0.5 again. The first start imports the restored vault as described
    above.
 
@@ -180,8 +186,9 @@ not as the vault they came from.
 0.4 can't open the database 0.5 made, and you shouldn't start 0.4.0 on it. On
 the desktop, the old database is still there:
 
-1. Export from 0.5 anything you wrote or changed since the update. It does not
-   go back with you.
+1. Make a backup in 0.5 and export anything you wrote or changed since the
+   update. It does not go back with you, and 0.4 can't read the backup, but it
+   keeps your 0.5 work if you update again.
 2. Quit Mindstream.
 3. In the vault's data folder, move `mindstream.db` somewhere else, along with
    `mindstream.db-wal` and `mindstream.db-shm` if they exist.
@@ -195,8 +202,9 @@ administrator whether they kept the old server's data. Without it, 0.4 can only
 work on its own.
 
 On Android, an older version can't be installed over a newer one. Uninstalling
-0.5 deletes its data and the kept old database, so the way back is to install
-0.4.0 and restore the backup you made before the update.
+0.5 deletes its data and the kept old database. Make a backup in 0.5 first and
+save it outside the app. Then uninstall, install 0.4.0, and restore the backup
+you made in 0.4 before the update.
 
 ## A vault older than 0.4.0
 
@@ -204,8 +212,10 @@ The import reads vaults from 0.4.0 only. A vault last opened in an older
 version is left as it was, and the app says so. To bring it over:
 
 1. Quit Mindstream.
-2. In the vault's data folder, move `mindstream.db` somewhere else, and rename
-   the `mindstream-obsolete-…db` file the message named to `mindstream.db`.
+2. In the vault's data folder, move `mindstream.db` and its `-wal` and `-shm`
+   files aside, and rename the `mindstream-obsolete-…db` file the message named
+   to `mindstream.db`, with its own `-wal` and `-shm` files, as in
+   [Going back to 0.4](#going-back-to-04).
 3. Install Mindstream 0.4.0, open the vault once, and quit it.
 4. Install 0.5 again and start it. It brings the notes over as described above.
 
