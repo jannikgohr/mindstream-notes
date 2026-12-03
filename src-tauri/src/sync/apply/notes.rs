@@ -57,6 +57,20 @@ pub(in crate::sync) fn claim_note(
             payload.modified,
             etag,
         )?;
+        let claim = match claim {
+            Claim::Reshared
+                if !take_reshared(
+                    c,
+                    "notes",
+                    &payload.id,
+                    payload.parent_folder_id.as_deref(),
+                    scope,
+                )? =>
+            {
+                Claim::Refuse
+            }
+            claim => claim,
+        };
         match claim {
             Claim::Refuse => Ok(None),
             Claim::Retired => Ok(Some(None)),

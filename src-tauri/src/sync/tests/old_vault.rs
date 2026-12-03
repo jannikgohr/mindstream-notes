@@ -939,3 +939,63 @@ fn a_member_s_addition_to_an_editor_document_stays_in_its_text() {
     assert_eq!(note.body, mine);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// An item of the shared folder that sits in a folder the member's vault
+/// holds outside the copy, such as one the member moved out, stays the
+/// owner's: the member's row is not attached to a folder of the vault.
+#[test]
+fn an_item_in_a_folder_the_member_moved_out_is_not_taken() {
+    let dir = member_vault();
+    let (db, vault) = member(&dir);
+    db.with_conn(|c| {
+        c.execute_batch(
+            "INSERT INTO collections (id, name, created, modified)
+             VALUES ('moved_out', 'Moved out', 1, 1);",
+        )?;
+        spaces::share_for_tests(c, "space", Some("read_write"), Some("owner"), false)?;
+        Ok(old_vault::share_met(c, "space", "folder")?)
+    })
+    .unwrap();
+    let mut items = owner_items(&vault, &["folder", "plain"], "Plain");
+    for item in items.iter_mut().filter(|item| item.2 == "plain") {
+        let mut payload: NotePayload = rmp_serde::from_slice(&item.3).unwrap();
+        payload.parent_folder_id = Some("moved_out".into());
+        item.3 = rmp_serde::to_vec_named(&payload).unwrap();
+    }
+    assert_eq!(pull_shared(&db, "space", &items, true), ["folder"]);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The owner deletes the shared folder's top while the member's own note
+/// still waits in it, as after a pull that stopped: the note stays.
+#[test]
+fn a_shared_folder_deleted_over_a_member_s_note_keeps_the_note() {
+    let dir = member_vault();
+    let (db, vault) = member(&dir);
+    db.with_conn(|c| {
+        spaces::share_for_tests(c, "space", Some("read_write"), Some("owner"), false)?;
+        Ok(old_vault::share_met(c, "space", "folder")?)
+    })
+    .unwrap();
+    let items = owner_items(&vault, &["folder"], "");
+    assert_eq!(pull_shared(&db, "space", &items, true), ["folder"]);
+    db.with_conn(|c| {
+        apply_remote_delete(
+            c,
+            "collections",
+            &items[0].0,
+            Some("space"),
+            &Fate::for_good(),
+        )
+    })
+    .unwrap();
+    let kept = rows(
+        &db,
+        "SELECT id, parent_collection_id FROM notes WHERE id IN ('added', 'plain') ORDER BY id",
+    );
+    assert_eq!(
+        kept,
+        [("added".to_string(), None), ("plain".to_string(), None)]
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}

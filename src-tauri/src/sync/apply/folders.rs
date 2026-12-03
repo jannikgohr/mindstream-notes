@@ -33,6 +33,20 @@ pub(in crate::sync) fn claim_folder(
             payload.modified,
             etag,
         )?;
+        let claim = match claim {
+            Claim::Reshared
+                if !take_reshared(
+                    &tx,
+                    "collections",
+                    &payload.id,
+                    payload.parent_folder_id.as_deref(),
+                    scope,
+                )? =>
+            {
+                Claim::Refuse
+            }
+            claim => claim,
+        };
         let pulled = match claim {
             Claim::Refuse => Pulled::Refused,
             // The move that left it stands. A folder has nothing to merge.

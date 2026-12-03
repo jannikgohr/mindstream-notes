@@ -538,6 +538,9 @@ fn deleted_item(
             }
             None if unsent => give_up(conn, table, &id, Lost::Deleted)?,
             _ => {
+                if table == "collections" {
+                    keep_other_spaces(conn, &id)?;
+                }
                 conn.execute(&format!("DELETE FROM {table} WHERE id = ?1"), params![id])?;
             }
         }
@@ -566,6 +569,28 @@ fn deleted_item(
         }
     }
     Ok(matched)
+}
+
+/// Rows of another space somewhere in the folder `id`, about to be deleted,
+/// go to the top of their own space instead of going with it. A member's
+/// copy from the 0.4 import waits in a shared folder that way for a sync.
+fn keep_other_spaces(conn: &Connection, id: &str) -> AppResult<()> {
+    for table in ["notes", "collections"] {
+        conn.execute(
+            &format!(
+                "WITH RECURSIVE subtree(id) AS (
+                     SELECT ?1
+                     UNION
+                     SELECT c.id FROM collections c JOIN subtree s ON c.parent_collection_id = s.id
+                 )
+                 UPDATE {table} SET parent_collection_id = NULL, rev = rev + 1
+                  WHERE parent_collection_id IN (SELECT id FROM subtree)
+                    AND space_id != (SELECT space_id FROM collections WHERE id = ?1)"
+            ),
+            params![id],
+        )?;
+    }
+    Ok(())
 }
 
 /// The item `uid` of `scope` is gone, and this device has a delete queued
@@ -902,6 +927,30 @@ fn drop_retiring(conn: &Connection, scope: Option<&str>, uid: &str) -> AppResult
 
 // ---------- pulled items ----------
 
+/// Take the row `id` of `table` for the shared folder `scope` after
+/// [`Claim::Reshared`], retiring its vault item. Not when the item puts it in
+/// a folder of another space, such as one the member moved out of the copy:
+/// the row would join a folder of the vault, and the item stays unapplied.
+pub(super) fn take_reshared(
+    conn: &Connection,
+    table: &str,
+    id: &str,
+    parent: Option<&str>,
+    scope: Option<&str>,
+) -> AppResult<bool> {
+    let elsewhere: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM collections WHERE id = ?1 AND space_id != ?2)",
+        params![parent, spaces::id(scope)],
+        |r| r.get(0),
+    )?;
+    if elsewhere {
+        log::info!("[sync] {table} {id}: its folder is in another space here; refused");
+        return Ok(false);
+    }
+    sync_items::retire(conn, kind_of(table), id)?;
+    Ok(true)
+}
+
 /// What a pulled note or folder item may do with the row it names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Claim {
@@ -996,7 +1045,6 @@ pub(super) fn may_write(
     }
     if let (None, Some(space)) = (row.scope.as_deref(), scope) {
         if mindstream_storage_core::old_vault::reshared(conn, table, id, space)? {
-            sync_items::retire(conn, kind_of(table), id)?;
             return Ok(Claim::Reshared);
         }
     }
