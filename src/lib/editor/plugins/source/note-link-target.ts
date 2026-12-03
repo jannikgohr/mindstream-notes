@@ -1,6 +1,6 @@
 /**
  * The icon after a note link whose note is not there to open, on the source
- * surface. The link itself stays as written; the icon follows its `)`.
+ * surface. The link itself stays as written; the icon goes before its `[`.
  */
 
 import {
@@ -27,7 +27,9 @@ import { inCodeContext } from './code-context';
 /** Dispatch when whether a link's note is there may have changed. */
 export const refreshNoteLinkTargets = StateEffect.define<null>();
 
-const NOTE_LINK = /\]\((mindstream:\/\/note\/[^\s)]+)\)/g;
+const NOTE_LINK =
+  /\[((?:[^[\]\\\n]|\\.)*)\]\((mindstream:\/\/note\/[^\s)]+)\)/g;
+const DELETED = Decoration.mark({ class: 'cm-note-link-deleted' });
 
 class TargetIcon extends WidgetType {
   private destroyers = new WeakMap<HTMLElement, () => void>();
@@ -69,16 +71,21 @@ function build(view: EditorView): DecorationSet {
   for (const { from, to } of view.visibleRanges) {
     const text = view.state.doc.sliceString(from, to);
     for (const match of text.matchAll(NOTE_LINK)) {
-      const end = from + match.index + match[0].length;
-      const noteId = parseNoteHref(match[1]);
-      if (!noteId || inCodeContext(view.state, end - 1)) continue;
+      const start = from + match.index;
+      const noteId = parseNoteHref(match[2]);
+      if (!noteId || inCodeContext(view.state, start)) continue;
       const target = noteLinkTarget(noteId);
       if (target === 'note') continue;
       builder.add(
-        end,
-        end,
-        Decoration.widget({ widget: new TargetIcon(noteId, target), side: 1 })
+        start,
+        start,
+        Decoration.widget({
+          widget: new TargetIcon(noteId, target),
+          side: -1
+        })
       );
+      if (target === 'deleted' && match[1])
+        builder.add(start + 1, start + 1 + match[1].length, DELETED);
     }
   }
   return builder.finish();

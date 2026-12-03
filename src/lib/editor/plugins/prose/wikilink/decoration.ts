@@ -59,7 +59,7 @@ export function refreshWikilinkDecorations(view: EditorView): void {
   view.dispatch(view.state.tr.setMeta(decorationPluginKey, { refresh: true }));
 }
 
-/** The icon after a link whose note is not there to open. */
+/** The icon before a link whose note is not there to open. */
 function targetWidget(pos: number, noteId: string): Decoration | null {
   const target = noteLinkTarget(noteId);
   if (target === 'note') return null;
@@ -244,9 +244,21 @@ export function wikilinkDecorationPlugin(
     // Side classes drive the bracket compensation transform, so they follow
     // the *note link* answer, not merely "is there a boundary here".
     const bracketed = boundary?.noteLink === true;
-    if (bracketed && boundary?.mode === 'outside') {
-      updateBracketOffset(view, boundary);
+    // A link whose note is not there has its icon at its start, between the
+    // caret's position and the brackets.
+    const iconed =
+      bracketed &&
+      boundary?.side === 'start' &&
+      noteLinkTarget(
+        parseNoteHref(
+          leadingBoundaryLinkMark(view.state, view.state.selection.from)?.attrs
+            .href
+        ) ?? ''
+      ) !== 'note';
+    if (bracketed && (boundary?.mode === 'outside' || iconed)) {
+      updateBracketOffset(view, boundary!);
     }
+    view.dom.classList.toggle('wikilink-boundary-iconed', iconed);
     view.dom.classList.toggle(
       'wikilink-boundary-inside',
       bracketed && boundary?.mode === 'inside'
@@ -313,13 +325,8 @@ export function wikilinkDecorationPlugin(
   ): DecorationSet {
     const decos: Decoration[] = [];
     // A link split over several text nodes (part of it bold, say) gets one
-    // icon, after its last node.
-    let link: { href: string; noteId: string; end: number } | null = null;
-    const endLink = () => {
-      const widget = link && targetWidget(link.end, link.noteId);
-      if (widget) decos.push(widget);
-      link = null;
-    };
+    // icon, before its first node.
+    let link: { href: string; end: number } | null = null;
     // descendants over textblocks; wikilinks span only text within one
     // block (the regex forbids \n).
     doc.descendants((node, pos) => {
@@ -330,8 +337,11 @@ export function wikilinkDecorationPlugin(
       );
       const noteId = parseNoteHref(noteLinkMark?.attrs.href);
       const href = noteLinkMark?.attrs.href as string | undefined;
-      if (link && !(href === link.href && pos === link.end)) endLink();
+      const continued = !!link && href === link.href && pos === link.end;
+      link = null;
       if (noteId && href) {
+        const widget = continued ? null : targetWidget(pos, noteId);
+        if (widget) decos.push(widget);
         const title = resolveNoteTitleById(noteId, text.trim() || text);
         const target = noteLinkTarget(noteId);
         decos.push(
@@ -344,7 +354,7 @@ export function wikilinkDecorationPlugin(
             'data-wikilink-title': title
           })
         );
-        link = { href, noteId, end: pos + text.length };
+        link = { href, end: pos + text.length };
         return;
       }
 
@@ -363,7 +373,6 @@ export function wikilinkDecorationPlugin(
         decos.push(Decoration.inline(from, to, attrs));
       }
     });
-    endLink();
     return DecorationSet.create(doc, decos);
   }
 
@@ -420,7 +429,8 @@ export function wikilinkDecorationPlugin(
             'wikilink-boundary-inside',
             'wikilink-boundary-outside',
             'wikilink-boundary-start',
-            'wikilink-boundary-end'
+            'wikilink-boundary-end',
+            'wikilink-boundary-iconed'
           );
           delete view.dom.dataset.wikilinkBoundary;
           delete view.dom.dataset.wikilinkBoundarySide;
