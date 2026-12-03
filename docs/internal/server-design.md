@@ -227,7 +227,10 @@ Format 1 is the first.
   format than the collection's is refused with 426 and `format_too_old`, one
   that names a higher one with 403 and `format_not_raised`. A missing header
   counts as 0. So an app too old for a space cannot damage it even when its
-  own check fails. A new collection starts at its creator's format.
+  own check fails. The owner's delete of the whole collection is the one
+  write let through at any format: nobody reads what it writes, and Stop
+  Sharing must not fail for a raise that lands between its last pull and
+  the delete. A new collection starts at its creator's format.
 - **Only the owner raises it, and never down.**
   `POST /collection/{uid}/format/` raises it to the caller's format, moves the
   collection's cursor so the other devices list it, and refuses anyone but the
@@ -246,10 +249,10 @@ Format 1 is the first.
   from an app at another format than the space's. A raise closes the space's
   rooms; every client asks for a new ticket when its room closes, and only
   one at the new format gets it. A ticket names the format it was issued at,
-  and the checks at admission and once inside refuse it after a raise. Not
-  covered yet: a room that was open before a raise whose event the server
-  missed while its database listener was down stays open, because the
-  recheck after a reconnect does not compare formats.
+  and the checks at admission and once inside refuse it after a raise. The
+  recheck after the listener reconnects compares the format each socket was
+  let in at with its space's, so a raise the server missed closes the room
+  then.
 - **Not tied to the server's version.** One server holds spaces of every
   format, and the rules above are the same for all of them.
 

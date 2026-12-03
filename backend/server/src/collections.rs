@@ -1504,7 +1504,6 @@ async fn write_in(
 ) -> ApiResult<Written> {
     let collection = membership(tx, user.account_id, collection_uid, true).await?;
     collection.require_write()?;
-    format::check_write(&collection, declared)?;
     // The collection's own item holds its name, and for a shared folder who
     // shared which folder. Like inviting and removing members, changing it
     // is for an admin.
@@ -1531,6 +1530,12 @@ async fn write_in(
     };
     if deletes_collection && user.account_id != collection.owner_id {
         return Err(ApiError::owner_required());
+    }
+    // Deleting the collection writes nothing anyone reads again, so the
+    // owner may do it at any format. Stop Sharing must not fail for a raise
+    // that lands between its last pull and this delete.
+    if items.is_empty() || !items.iter().all(is_deletion) {
+        format::check_write(&collection, declared)?;
     }
 
     // The client may require that nothing at all changed in the collection

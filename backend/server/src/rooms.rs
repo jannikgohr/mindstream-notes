@@ -198,6 +198,32 @@ pub(crate) async fn close_deleted_rooms(
     Ok(())
 }
 
+/// Close the sockets let into a room at an older format than their
+/// collection's now. A raise closes them by event, which a server that was
+/// not listening at the time missed.
+pub(crate) async fn close_rooms_behind(state: &AppState) -> Result<(), sqlx::Error> {
+    let mut collections: Vec<i64> = state
+        .hub
+        .open_rooms()
+        .into_iter()
+        .map(|key| key.collection_id)
+        .collect();
+    if collections.is_empty() {
+        return Ok(());
+    }
+    collections.sort_unstable();
+    collections.dedup();
+    let formats: Vec<(i64, i32)> =
+        sqlx::query_as("SELECT id, format FROM collections WHERE id = ANY($1)")
+            .bind(&collections)
+            .fetch_all(&state.pool)
+            .await?;
+    for (collection, format) in formats {
+        state.hub.format_is(collection, i64::from(format));
+    }
+    Ok(())
+}
+
 /// Wait for the ticket and decide whether its holder may enter and with
 /// what access.
 async fn admit(state: &AppState, socket: &mut WebSocket) -> Result<(RoomTicket, String, i16), u16> {
@@ -227,10 +253,14 @@ async fn serve(state: AppState, mut socket: WebSocket) {
         mut frames,
         queued,
         kick,
-    } = match state
-        .hub
-        .join(key, ticket.account_id, ticket.session_id, username, access)
-    {
+    } = match state.hub.join(
+        key,
+        ticket.account_id,
+        ticket.session_id,
+        username,
+        access,
+        ticket.format,
+    ) {
         Ok(joined) => joined,
         Err(code) => return close(&mut socket, code).await,
     };
