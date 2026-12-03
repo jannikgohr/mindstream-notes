@@ -216,6 +216,41 @@ fn holds_unsent(conn: &Connection, table: &str, id: &str) -> AppResult<bool> {
     )?)
 }
 
+/// The row `id` of `table`, whose own item `left` was just deleted by a
+/// revision that does not read, after a delete seen earlier said it came
+/// from `left`, was this row and went on (`moves_seen`): it follows that
+/// step, see `quarantine`.
+pub(super) fn follow_missed_move(
+    conn: &Connection,
+    table: &str,
+    id: &str,
+    left: &Link,
+) -> AppResult<bool> {
+    let seen: Option<(String, String, String, String)> = conn
+        .query_row(
+            "SELECT space_id, uid, to_space, to_uid FROM moves_seen
+              WHERE row_id = ?1 AND to_space IS NOT NULL AND to_uid IS NOT NULL
+                AND from_space = ?2 AND from_uid = ?3
+              ORDER BY moved_at DESC, carry_gen DESC LIMIT 1",
+            params![id, left.space, left.uid],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?;
+    let Some((space_id, uid, to_space, to_uid)) = seen else {
+        return Ok(false);
+    };
+    let here = Link {
+        space: wire_space(conn, spaces::scope(space_id).as_deref())?,
+        uid,
+    };
+    let to = Link {
+        space: to_space,
+        uid: to_uid,
+    };
+    wait_for(conn, table, id, &here, &to)?;
+    Ok(true)
+}
+
 /// Let the row `id` wait for the item `to`, having been the item `from`.
 fn wait_for(conn: &Connection, table: &str, id: &str, from: &Link, to: &Link) -> AppResult<()> {
     let claim = match reach(conn, &to.space)? {
@@ -292,6 +327,8 @@ fn give_up(conn: &Connection, table: &str, id: &str) -> AppResult<()> {
 /// What a deleted item's metadata says became of the row.
 pub(super) struct Fate {
     pub(super) moved_to: Option<Link>,
+    /// Where the deleted item had itself come from.
+    pub(super) came_from: Option<Link>,
     /// The row the deleted item says it was.
     pub(super) row: Option<String>,
     /// `None` from a client that wrote none: as late as can be.
@@ -304,6 +341,7 @@ impl Fate {
     pub(super) fn for_good() -> Fate {
         Fate {
             moved_to: None,
+            came_from: None,
             order: None,
             row: None,
         }
@@ -312,6 +350,7 @@ impl Fate {
     pub(super) fn of(meta: &ItemMeta) -> Fate {
         Fate {
             moved_to: meta.moved_to.clone(),
+            came_from: meta.came_from.clone(),
             order: meta.order.map(MoveKey::pulled),
             row: meta.row.clone(),
         }
@@ -364,8 +403,9 @@ pub(super) fn apply_remote_delete(
             tx.execute(
                 &format!(
                     "INSERT OR REPLACE INTO moves_seen
-                        (space_id, uid, to_space, to_uid, {KEY_COLUMNS}, row_id)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"
+                        (space_id, uid, to_space, to_uid, {KEY_COLUMNS}, row_id,
+                         from_space, from_uid)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
                 ),
                 params![
                     spaces::id(scope),
@@ -376,7 +416,9 @@ pub(super) fn apply_remote_delete(
                     order.carry_gen,
                     order.carry_depth,
                     order.carried_at,
-                    fate.row
+                    fate.row,
+                    fate.came_from.as_ref().map(|from| &from.space),
+                    fate.came_from.as_ref().map(|from| &from.uid)
                 ],
             )?;
         }
@@ -415,6 +457,15 @@ fn deleted_item(
     };
 
     let home = sync_items::row_of(conn, kind_of(table), spaces::id(scope), uid)?.or(deferred);
+    // A row that missed a move out of its own item, whose delete does not
+    // read, and this delete says it was that row and went on: it follows
+    // from here, see `quarantine`.
+    if let (None, Some(id), Some(to)) = (&home, &fate.row, &fate.moved_to) {
+        if quarantine::left_unreadably(conn, table, id, scope, fate.came_from.as_ref())? {
+            matched = true;
+            wait_for(conn, table, id, &here, to)?;
+        }
+    }
     if let Some(id) = home {
         matched = true;
         let unsent = holds_unsent(conn, table, &id)?;
@@ -686,18 +737,32 @@ fn delete_unsent(conn: &Connection, table: &str, id: &str) -> AppResult<()> {
 fn follow_seen(conn: &Connection, space: &str, uid: &str) -> AppResult<()> {
     let scope = scope_of_space(conn, space)?;
     let space_id = spaces::id(scope.as_deref());
-    type Seen = (Option<String>, Option<String>, MoveKey, Option<String>);
+    type Seen = (
+        Option<String>,
+        Option<String>,
+        MoveKey,
+        Option<String>,
+        Option<Link>,
+    );
     let seen: Option<Seen> = conn
         .query_row(
             &format!(
-                "SELECT to_space, to_uid, {KEY_COLUMNS}, row_id FROM moves_seen
-                  WHERE space_id = ?1 AND uid = ?2"
+                "SELECT to_space, to_uid, {KEY_COLUMNS}, row_id, from_space, from_uid
+                   FROM moves_seen WHERE space_id = ?1 AND uid = ?2"
             ),
             params![space_id, uid],
-            |r| Ok((r.get(0)?, r.get(1)?, read_key(r, 2)?, r.get(6)?)),
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    read_key(r, 2)?,
+                    r.get(6)?,
+                    link(r.get(7)?, r.get(8)?),
+                ))
+            },
         )
         .optional()?;
-    let Some((to_space, to_uid, order, row)) = seen else {
+    let Some((to_space, to_uid, order, row, came_from)) = seen else {
         return Ok(());
     };
     conn.execute(
@@ -706,6 +771,7 @@ fn follow_seen(conn: &Connection, space: &str, uid: &str) -> AppResult<()> {
     )?;
     let fate = Fate {
         moved_to: link(to_space, to_uid),
+        came_from,
         order: Some(order),
         row,
     };
@@ -872,7 +938,9 @@ pub(super) fn may_write(
 /// * An item of the vault that came from where the row's move starts: the
 ///   account moved the row twice from the same item, and the server has the
 ///   other. The later stands, see [`resolve_pending`]. Only in the vault,
-///   which nobody else can write: elsewhere the delete has to say so too.
+///   which nobody else can write: elsewhere the delete has to say so too,
+///   unless it does not read (`quarantine`). Then only someone who may
+///   write where the row was can have deleted it, as in the vault.
 #[allow(clippy::too_many_arguments)]
 fn pending_source(
     conn: &Connection,
@@ -925,10 +993,15 @@ fn pending_source(
         return Ok(Some(Claim::Take));
     }
 
-    let (Some(came_from), None) = (came_from, scope) else {
+    let Some(came_from) = came_from else {
         return Ok(None);
     };
     let source = scope_of_space(conn, &came_from.space)?;
+    // Elsewhere the delete has to say where the row went, unless it cannot
+    // be read: then the item is all there is to go by (`quarantine`).
+    if scope.is_some() && !quarantine::unreadable_delete(conn, source.as_deref(), &came_from.uid)? {
+        return Ok(None);
+    }
     let starts_there: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM sync_items
           WHERE kind = ?1 AND uid = ?2 AND space_id = ?3 AND row_id = ?4
@@ -941,9 +1014,10 @@ fn pending_source(
     }
     let fate = Fate {
         moved_to: Some(Link {
-            space: wire_space(conn, None)?,
+            space: wire_space(conn, scope)?,
             uid: uid.to_string(),
         }),
+        came_from: Some(came_from.clone()),
         order: Some(*order),
         row: Some(id.to_string()),
     };
@@ -951,8 +1025,8 @@ fn pending_source(
     // This move won and goes on from the item, or the item takes the row.
     let goes_on: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM sync_items
-          WHERE kind = ?1 AND uid = ?2 AND space_id = 'vault' AND state = 'retiring')",
-        params![kind, uid],
+          WHERE kind = ?1 AND uid = ?2 AND space_id = ?3 AND state = 'retiring')",
+        params![kind, uid, spaces::id(scope)],
         |r| r.get(0),
     )?;
     Ok(goes_on.then_some(Claim::Retired))
@@ -1114,7 +1188,17 @@ pub(super) fn drop_emptied_folders(conn: &mut Connection) -> AppResult<()> {
 
 /// What a pull saw go is kept only while an item is held back for it.
 pub(super) fn forget_moves_seen(conn: &Connection) -> AppResult<()> {
-    conn.execute("DELETE FROM moves_seen", [])?;
+    // Kept: a move out of the item its row is still at home in here. Its
+    // own delete has not been met, and may not read when it is
+    // (`quarantine`).
+    conn.execute(
+        "DELETE FROM moves_seen
+          WHERE NOT EXISTS(SELECT 1 FROM sync_items t JOIN spaces s ON s.id = t.space_id
+                            WHERE t.state = 'live' AND t.row_id = moves_seen.row_id
+                              AND t.uid = moves_seen.from_uid
+                              AND COALESCE(s.collection_uid, s.id) = moves_seen.from_space)",
+        [],
+    )?;
     Ok(())
 }
 

@@ -113,6 +113,10 @@ fn take_existing(existing: &mut HashMap<String, Item>, what: &str, uid: &str) ->
 #[derive(Default)]
 pub(super) struct Sources<'a> {
     spaces: Vec<(Option<String>, &'a ItemManager)>,
+    /// Every space this sync had to visit was pulled.
+    pub(super) pulled_all: bool,
+    /// When this sync began, in ms.
+    pub(super) started_at: i64,
 }
 
 impl<'a> Sources<'a> {
@@ -238,6 +242,33 @@ fn origins(
                 // Not yet confirmed by the item itself, see `claim`.
                 Some(_) if seen.is_none() => {
                     skip.insert(index);
+                }
+                // Deleted by a revision that does not read, and no item of
+                // the spaces this sync pulled came from it to meet this move
+                // (`claim::pending_source`). Nothing is left to delete: the
+                // move goes up as a new item that came from it. Only once a
+                // sync that began after the delete was seen has pulled every
+                // space: the list of spaces this one pulled may predate the
+                // item the delete went with.
+                Some(item)
+                    if item.is_deleted()
+                        && sources.pulled_all
+                        && db.with_conn(|c| {
+                            quarantine::unreadable_delete_seen_before(
+                                c,
+                                scope.as_deref(),
+                                &uid,
+                                sources.started_at,
+                            )
+                        })? =>
+                {
+                    found.insert(
+                        index,
+                        Origin {
+                            came_from: link(&uid),
+                            source: None,
+                        },
+                    );
                 }
                 Some(item) if item.is_deleted() || unseen(seen.as_deref(), &item) => {
                     log::info!(

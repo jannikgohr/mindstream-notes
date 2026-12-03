@@ -107,6 +107,7 @@ fn at(space: &str, uid: &str) -> Link {
 
 fn moved_to(space: &str, uid: &str, order: MoveKey) -> Fate {
     Fate {
+        came_from: None,
         moved_to: Some(at(space, uid)),
         order: Some(order),
         row: None,
@@ -419,6 +420,7 @@ fn a_delete_for_good_beats_a_carry_and_the_copy_goes_too() {
         "uid_v",
         None,
         &Fate {
+            came_from: None,
             moved_to: None,
             order: Some(key(2000)),
             row: None,
@@ -435,6 +437,7 @@ fn a_delete_for_good_beats_a_carry_and_the_copy_goes_too() {
         "uid_k",
         None,
         &Fate {
+            came_from: None,
             moved_to: None,
             order: Some(key(500)),
             row: None,
@@ -709,6 +712,7 @@ fn a_carried_folder_deleted_for_good_goes_once_what_was_in_it_did() {
     })
     .unwrap();
     let gone = Fate {
+        came_from: None,
         moved_to: None,
         order: Some(key(2000)),
         row: None,
@@ -818,6 +822,7 @@ fn a_folder_copy_whose_contents_are_deleted_later_in_the_pull_goes_too() {
         "f_i",
         Some("F"),
         &Fate {
+            came_from: None,
             moved_to: None,
             order: Some(key(2000)),
             row: Some("inside".into()),
@@ -884,6 +889,7 @@ fn deferred_folder_copy() -> Db {
 fn a_deferred_folder_copy_still_meets_its_own_delete() {
     let db = deferred_folder_copy();
     let gone = Fate {
+        came_from: None,
         moved_to: None,
         order: Some(key(3000)),
         row: Some("q".into()),

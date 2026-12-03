@@ -521,6 +521,7 @@ fn run(
     seal: Option<&room_keys::Seal>,
 ) -> Result<SyncDelta, RunError> {
     auth::account::check_server(server_url).map_err(RunError::from_server_check)?;
+    let started_at = mindstream_storage_core::time::now_ms();
     let mut delta = SyncDelta::default();
     let cm = account
         .collection_manager()
@@ -612,6 +613,9 @@ fn run(
     // A row that moves from one space to another goes up in one request
     // with the delete of the item it left (`push::send`).
     let mut sources = Sources::default();
+    // A space paused for its format was not pulled either.
+    sources.pulled_all = shared.complete && delta.formats.is_empty();
+    sources.started_at = started_at;
     if let Some(vault_im) = vault_push {
         sources.add(None, vault_im);
         for kind in ["folder", "note", "asset"] {

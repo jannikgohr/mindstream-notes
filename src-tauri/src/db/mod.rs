@@ -169,7 +169,7 @@ impl Db {
     fn lock_recovering(&self) -> std::sync::MutexGuard<'_, Connection> {
         #[cfg(test)]
         if let Some(cut_in) = cut_in::due() {
-            cut_in(&self.0.lock().expect("unpoisoned in tests"));
+            cut_in(&mut self.0.lock().expect("unpoisoned in tests"));
         }
         self.0.lock().unwrap_or_else(|poisoned| {
             log::warn!(
@@ -189,14 +189,14 @@ pub mod cut_in {
     use super::Connection;
     use std::cell::RefCell;
 
-    type CutIn = Box<dyn FnOnce(&Connection)>;
+    type CutIn = Box<dyn FnOnce(&mut Connection)>;
 
     thread_local! {
         static NEXT: RefCell<Option<(usize, CutIn)>> = RefCell::new(None);
     }
 
     /// Run `write` just before the lock this thread takes after the next `pass`.
-    pub fn after(pass: usize, write: impl FnOnce(&Connection) + 'static) {
+    pub fn after(pass: usize, write: impl FnOnce(&mut Connection) + 'static) {
         NEXT.with(|next| *next.borrow_mut() = Some((pass, Box::new(write))));
     }
 

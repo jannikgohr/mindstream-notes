@@ -187,25 +187,38 @@ pub(super) fn set_aside(
         )?;
         return Ok(());
     }
-    // Deleted meanwhile, by a delete that does not say where to. There is
-    // nothing left to delete. A move of the row goes on as a new item that
-    // came from this one, which devices that cannot read the delete either
-    // believe on its own (`source_set_aside`).
-    let space = wire_space(conn, scope)?;
-    for (table, kind) in [("notes", "note"), ("collections", "folder")] {
-        conn.execute(
-            &format!(
-                "UPDATE {table} SET from_space = ?3, from_uid = ?2
-                  WHERE id = (SELECT row_id FROM sync_items
-                               WHERE space_id = ?1 AND uid = ?2 AND kind = ?4
-                                 AND state = 'retiring' AND deleted_at IS NULL)
-                    AND space_id != ?1"
-            ),
-            params![spaces::id(scope), uid, space, kind],
-        )?;
+    // The row of this item may already have been seen moving on from where
+    // a move this delete was half of put it.
+    let row: Option<(String, String)> = conn
+        .query_row(
+            "SELECT kind, row_id FROM sync_items
+              WHERE space_id = ?1 AND uid = ?2 AND state = 'live' AND kind IN ('note', 'folder')",
+            params![spaces::id(scope), uid],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    if let Some((kind, id)) = row {
+        let table = if kind == "note" {
+            "notes"
+        } else {
+            "collections"
+        };
+        let left = Link {
+            space: wire_space(conn, scope)?,
+            uid: uid.to_string(),
+        };
+        if follow_missed_move(conn, table, &id, &left)? {
+            clear(conn, scope, uid)?;
+        }
     }
+    // A delete that does not read leaves a move queued here from the same
+    // item to meet the item that delete went with, which says where the
+    // row went and when (`claim::pending_source`). With none, the move goes
+    // up on its own once every space has been pulled (`push::origins`). A
+    // delete for good queued here has nothing left to delete.
     conn.execute(
-        "DELETE FROM sync_items WHERE space_id = ?1 AND uid = ?2 AND state = 'retiring'",
+        "DELETE FROM sync_items
+          WHERE space_id = ?1 AND uid = ?2 AND state = 'retiring' AND deleted_at IS NOT NULL",
         params![spaces::id(scope), uid],
     )?;
     Ok(())
@@ -231,6 +244,36 @@ pub(super) fn clear_space(conn: &Connection, scope: Option<&str>) -> AppResult<(
     Ok(())
 }
 
+/// Whether the item `uid` of `scope` was deleted by a revision that does
+/// not read.
+pub(super) fn unreadable_delete(
+    conn: &Connection,
+    scope: Option<&str>,
+    uid: &str,
+) -> AppResult<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM quarantine
+          WHERE space_id = ?1 AND uid = ?2 AND deleted = 1)",
+        params![spaces::id(scope), uid],
+        |r| r.get(0),
+    )?)
+}
+
+/// [`unreadable_delete`], and a pull met it before `before` (ms).
+pub(super) fn unreadable_delete_seen_before(
+    conn: &Connection,
+    scope: Option<&str>,
+    uid: &str,
+    before: i64,
+) -> AppResult<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM quarantine
+          WHERE space_id = ?1 AND uid = ?2 AND deleted = 1 AND seen_at < ?3)",
+        params![spaces::id(scope), uid, before],
+        |r| r.get(0),
+    )?)
+}
+
 /// Whether `came_from`, which an item names as where the row it carries
 /// was, is a delete that did not read, of the item the row has there.
 /// Then that item is all there is to go by, see the module docs. The entry
@@ -251,11 +294,92 @@ pub(super) fn source_set_aside(
     Ok(removed > 0)
 }
 
+/// Whether the row `id` of `table` is at home outside `scope` under an item
+/// deleted by a revision that does not read, and `came_from` names that
+/// item. A delete in `scope` that came from there and says it was this row
+/// is then the next step of the move it missed. The entry ends: the row
+/// follows that step.
+pub(super) fn left_unreadably(
+    conn: &Connection,
+    table: &str,
+    id: &str,
+    scope: Option<&str>,
+    came_from: Option<&Link>,
+) -> AppResult<bool> {
+    // Only the step that starts at the row's own item.
+    let Some(came_from) = came_from else {
+        return Ok(false);
+    };
+    let kind = if table == "notes" { "note" } else { "folder" };
+    let left: Option<(String, String)> = conn
+        .query_row(
+            &format!(
+                "SELECT t.space_id, t.uid FROM {table} r
+                   JOIN sync_items t ON t.kind = ?2 AND t.row_id = r.id AND t.state = 'live'
+                   JOIN quarantine q ON q.space_id = t.space_id AND q.uid = t.uid
+                    AND q.deleted = 1
+                  WHERE r.id = ?1 AND r.claim = 'home' AND r.space_id != ?3"
+            ),
+            params![id, kind, spaces::id(scope)],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((space_id, uid)) = left else {
+        return Ok(false);
+    };
+    let scope = spaces::scope(space_id);
+    if came_from.uid != uid || wire_space(conn, scope.as_deref())? != came_from.space {
+        return Ok(false);
+    }
+    clear(conn, scope.as_deref(), &uid)?;
+    Ok(true)
+}
+
 /// Rows that wait for an item that did not read, see the module docs. Each
 /// goes where it was moved, at the top of that space, as the item would
 /// have put it but with what it holds here. Nothing of it goes up for that:
 /// a push is the user's choice, and a push of it writes over the item.
 pub(super) fn arrive_where_awaited(db: &Db) -> AppResult<()> {
+    // A later move of this device that would go on from an item nobody can
+    // read waits for that item to say it is the row (`claim`), which it
+    // never can. Deleting it on the word of one end is what that wait
+    // keeps from happening, so the earlier move stands and the row goes to
+    // its item instead.
+    db.with_conn(|c| {
+        let stuck: Vec<(String, String, String, String)> = {
+            let mut stmt = c.prepare(
+                "SELECT t.kind, t.row_id, t.space_id, t.uid
+                   FROM sync_items t JOIN quarantine q
+                     ON q.space_id = t.space_id AND q.uid = t.uid
+                    AND q.deleted = 0 AND q.reason != 'key'
+                  WHERE t.state = 'retiring' AND t.etag IS NULL AND t.deleted_at IS NULL
+                    AND t.kind IN ('note', 'folder') AND t.row_id IS NOT NULL",
+            )?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        for (kind, row_id, space_id, uid) in stuck {
+            let table = if kind == "note" {
+                "notes"
+            } else {
+                "collections"
+            };
+            let space = wire_space(c, spaces::scope(space_id.clone()).as_deref())?;
+            c.execute(
+                "DELETE FROM sync_items WHERE space_id = ?1 AND uid = ?2 AND state = 'retiring'",
+                params![space_id, uid],
+            )?;
+            c.execute(
+                &format!(
+                    "UPDATE {table} SET claim = 'awaiting', waited = 0,
+                            awaits_space = ?2, awaits_uid = ?3
+                      WHERE id = ?1"
+                ),
+                params![row_id, space, uid],
+            )?;
+        }
+        Ok(())
+    })?;
     let waiting: Vec<(String, String, String, String, Option<String>)> = db.with_conn(|c| {
         let mut found = Vec::new();
         for table in ["collections", "notes"] {
@@ -751,17 +875,29 @@ pub async fn quarantine_restore(
 }
 
 /// Write an item that does not read into a space, as a broken or hostile
-/// client would: over the note `note_id` when given, else as a new note
-/// item. Returns its uid. For the sync lab.
+/// client would: metadata that does not read over the item `uid`, which
+/// stays deleted if it was, or content that does not read over the note
+/// `note_id`, or a new note item. Returns its uid. For the sync lab.
 #[cfg(feature = "e2e-data-dir")]
 #[tauri::command]
 pub async fn e2e_write_unreadable(
     app: tauri::AppHandle,
     space: Option<String>,
     note_id: Option<String>,
+    uid: Option<String>,
 ) -> CommandResult<String> {
     with_account(app, "e2e", move |db, account| {
         let im = space_items(db, account, space.as_deref())?;
+        if let Some(uid) = uid {
+            let mut item = im
+                .fetch(&uid, None)
+                .map_err(|e| AppError::from_server("fetch item", e))?;
+            item.set_meta_raw(b"\xc1")
+                .map_err(|e| AppError::InvalidArg(e.to_string()))?;
+            im.batch([&item].into_iter(), None)
+                .map_err(|e| AppError::from_server("write item", e))?;
+            return Ok(uid);
+        }
         let item = match note_id {
             Some(id) => {
                 let (uid, _) = db

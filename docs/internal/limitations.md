@@ -261,16 +261,32 @@ own `encryption_key` is derived and cannot fail.
   row anyway when it names the row's own live item as `came_from`
   (`quarantine::source_set_aside`, called from `claim::may_write`): only
   someone who may write where the row was can have deleted it there, and they
-  could have named the item themselves. When the item a row waits for does
-  not read, the row goes there as it is, at the top of that space and without
-  being pushed (`quarantine::arrive_where_awaited`, run after `settle_held`),
-  instead of giving up and being deleted while clean. A delete that does not
-  read and that no item follows leaves the row where it was, marked. Two
-  devices that move one vault note into different shared folders while the
-  first move's delete does not read can end with the note in both folders,
-  one on each device: the second device's row is in its own target by the
-  time it sees the first one's item, and has no live item in the vault for
-  that item to name — _known limitation_.
+  could have named the item themselves. A move this device has queued from
+  that same item meets the arriving item as it meets one of the vault
+  (`claim::pending_source`): the item stands for the move the delete could
+  not describe, and the later of the two by `MoveKey` wins, so a note ends in
+  one place on every device whichever syncs first. A device that missed both
+  moves follows the chain: a readable delete that came from the row's own
+  item (the `came_from` every revision's metadata carries), says it was the
+  row and went on puts a row whose own item was deleted unreadably into the
+  usual wait for where it went, whichever of the two deletes comes first
+  (`quarantine::left_unreadably` in `claim::deleted_item`,
+  `claim::follow_missed_move` from `quarantine::set_aside`). `moves_seen`
+  keeps such a delete past the sync while the row is still at home in the
+  item it came from, since its own delete may come later. The queued move
+  waits until a sync that began after the delete was met has pulled every
+  space, since the list of spaces the meeting sync pulled may predate the
+  item the delete went with. With no such item it then goes up as a new item
+  that came from the deleted one (`push::origins`). A delete for good queued
+  for it is dropped.
+  When the item a row waits for does not read, the row goes there as it is,
+  at the top of that space and without being pushed
+  (`quarantine::arrive_where_awaited`, run after `settle_held`), instead of
+  giving up and being deleted while clean. A later move of this device that
+  would go on from such an item gives way to it the same way: the item cannot
+  say it is the row, and deleting it on the word of one end is what that rule
+  prevents. Here the earlier move wins — _by design_. A delete that does not
+  read and that no item follows leaves the row where it was, marked.
 - **Recovery** (`quarantine_find_readable`, `quarantine_restore`) walks the
   item's revisions newest first, at most 500, and offers the first one that
   reads and is not a delete. Putting it back writes its metadata and content
