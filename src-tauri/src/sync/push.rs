@@ -281,6 +281,16 @@ fn source_gone(conn: &Connection, scope: Option<&str>) -> AppResult<bool> {
     )?)
 }
 
+/// Put the payload's `came_from` in the item's metadata too, which a
+/// deletion keeps and its content does not.
+fn came_from_on(item: &mut Item, came_from: Option<Link>) -> AppResult<()> {
+    ItemMeta {
+        came_from,
+        ..ItemMeta::of(item)
+    }
+    .set_on(item)
+}
+
 /// The new item `created` for a row whose move starts at `origin`: the
 /// item it leaves, deleted, and saying where the row went.
 fn deletion_for(
@@ -412,6 +422,10 @@ pub(super) fn push_folders(
         if skip.contains(&index) {
             continue;
         }
+        let came_from = origins
+            .get(&index)
+            .map(|o| o.came_from.clone())
+            .or_else(|| row.came_from.clone());
         let payload = FolderPayload {
             id: row.id.clone(),
             parent_folder_id: row.parent_collection_id.clone(),
@@ -421,10 +435,7 @@ pub(super) fn push_folders(
             modified: row.modified,
             trashed_at: row.trashed_at,
             order: row.order,
-            came_from: origins
-                .get(&index)
-                .map(|o| o.came_from.clone())
-                .or_else(|| row.came_from.clone()),
+            came_from: came_from.clone(),
         };
         let bytes = rmp_serde::to_vec_named(&payload)
             .map_err(|e| AppError::InvalidArg(format!("encode folder: {e}")))?;
@@ -432,7 +443,7 @@ pub(super) fn push_folders(
         meta.set_item_type(Some(ITEM_TYPE_FOLDER))
             .set_name(Some(row.name.clone()))
             .set_mtime(Some(now_unix_ms()));
-        let item = if let Some(uid) = &row.etebase_uid {
+        let mut item = if let Some(uid) = &row.etebase_uid {
             let mut existing = take_existing(&mut existing, "folder", uid)?;
             existing
                 .set_meta(&meta)
@@ -445,6 +456,7 @@ pub(super) fn push_folders(
             im.create(&meta, &bytes)
                 .map_err(|e| AppError::InvalidArg(format!("create folder item: {e}")))?
         };
+        came_from_on(&mut item, came_from)?;
         if let Some(origin) = origins.get_mut(&index) {
             deletion_for(origin, &item, &target_space, row.order, &row.id)?;
         }
@@ -574,6 +586,10 @@ pub(super) fn push_notes(
             None => (None, randombytes(32)),
         };
 
+        let came_from = origins
+            .get(&index)
+            .map(|o| o.came_from.clone())
+            .or_else(|| row.came_from.clone());
         let payload = NotePayload {
             id: row.id.clone(),
             parent_folder_id: row.parent_collection_id.clone(),
@@ -589,10 +605,7 @@ pub(super) fn push_notes(
             favourite: row.favourite,
             note_kind: row.note_kind.clone(),
             order: row.order,
-            came_from: origins
-                .get(&index)
-                .map(|o| o.came_from.clone())
-                .or_else(|| row.came_from.clone()),
+            came_from: came_from.clone(),
         };
         let bytes = rmp_serde::to_vec_named(&payload)
             .map_err(|e| AppError::InvalidArg(format!("encode note: {e}")))?;
@@ -600,7 +613,7 @@ pub(super) fn push_notes(
         meta.set_item_type(Some(ITEM_TYPE_NOTE))
             .set_name(Some(row.title.clone()))
             .set_mtime(Some(now_unix_ms()));
-        let item = if let Some(mut existing) = existing_item {
+        let mut item = if let Some(mut existing) = existing_item {
             existing
                 .set_meta(&meta)
                 .map_err(|e| AppError::InvalidArg(format!("set_meta note: {e}")))?;
@@ -612,6 +625,7 @@ pub(super) fn push_notes(
             im.create(&meta, &bytes)
                 .map_err(|e| AppError::InvalidArg(format!("create note item: {e}")))?
         };
+        came_from_on(&mut item, came_from)?;
         if let Some(origin) = origins.get_mut(&index) {
             deletion_for(origin, &item, &target_space, row.order, &row.id)?;
         }
