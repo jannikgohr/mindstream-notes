@@ -488,33 +488,65 @@ fn a_member_follows_a_note_the_owner_moves_between_two_folders_it_has() {
     assert_eq!(state(&db, "n"), home(Some("F"), Some("uid_f")));
 }
 
+/// The notes of `scope`, as (id, title).
+fn notes_in(db: &Db, scope: Option<&str>) -> Vec<(String, String)> {
+    db.with_conn(|c| {
+        let mut stmt = c.prepare("SELECT id, title FROM notes WHERE space_id = ?1 ORDER BY id")?;
+        let rows = stmt.query_map(params![spaces::id(scope)], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    })
+    .unwrap()
+}
+
+fn replaced(db: &Db) -> Vec<(String, String)> {
+    db.with_conn(take_replaced)
+        .unwrap()
+        .into_iter()
+        .map(|r| (r.old_id, r.new_id))
+        .collect()
+}
+
+fn for_good(row: &str) -> Fate {
+    Fate {
+        moved_to: None,
+        order: Some(key(20)),
+        row: Some(row.into()),
+    }
+}
+
 #[test]
 fn a_member_keeps_its_edit_of_a_note_the_owner_took_where_it_cannot_follow() {
-    let db = device();
     // To the owner's vault, which this device cannot see: it waits a sync
-    // for the move to carry on somewhere it can.
-    note(&db, "away", Some("G"), Some("uid_a"), true, key(10));
-    deleted(
-        &db,
-        "uid_a",
-        Some("G"),
-        &moved_to("owner_vault", "x", key(20)),
-    );
-    assert_eq!(state(&db, "away").unwrap().2, "grace");
-    for _ in 0..2 {
-        db.with_conn_mut(finish_waiting).unwrap();
-    }
-    assert_eq!(state(&db, "away"), None);
-    let kept: Vec<String> = db
-        .with_conn(|c| {
-            let mut stmt = c.prepare("SELECT body FROM notes WHERE space_id = 'G'")?;
-            let rows = stmt.query_map([], |r| r.get(0))?;
-            Ok(rows.collect::<rusqlite::Result<_>>()?)
+    // for the move to carry on somewhere it can, then keeps its edit as a
+    // conflict copy in G. Every device with the same text makes the same one.
+    let copies: Vec<Vec<(String, String)>> = (0..2)
+        .map(|_| {
+            let db = device();
+            note(&db, "away", Some("G"), Some("uid_a"), true, key(10));
+            deleted(
+                &db,
+                "uid_a",
+                Some("G"),
+                &moved_to("owner_vault", "x", key(20)),
+            );
+            assert_eq!(state(&db, "away").unwrap().2, "grace");
+            for _ in 0..2 {
+                db.with_conn_mut(finish_waiting).unwrap();
+            }
+            assert_eq!(state(&db, "away"), None);
+            let kept = notes_in(&db, Some("G"));
+            assert_eq!(kept.len(), 1, "one copy in G");
+            assert_eq!(kept[0].1, "away (conflict, 1970-01-01)");
+            assert_eq!(state(&db, &kept[0].0), home(Some("G"), None));
+            assert_eq!(replaced(&db), vec![("away".to_string(), kept[0].0.clone())]);
+            assert!(replaced(&db).is_empty(), "reported once");
+            kept
         })
-        .unwrap();
-    assert_eq!(kept.len(), 1, "a new note in G");
+        .collect();
+    assert_eq!(copies[0], copies[1]);
 
     // Carried on into F from there: that item takes it over.
+    let db = device();
     note(&db, "back", Some("G"), Some("uid_b"), true, key(10));
     deleted(
         &db,
@@ -526,14 +558,51 @@ fn a_member_keeps_its_edit_of_a_note_the_owner_took_where_it_cannot_follow() {
     assert!(pull(&db, &on, "uid_fb", Some("F")));
     assert_eq!(state(&db, "back"), home(Some("F"), Some("uid_fb")));
 
-    // Into a folder it can only read: kept as a new note at once, and the
-    // item there makes the note without the edit.
+    // Into a folder it can only read: kept as a copy at once, and the item
+    // there makes the note without the edit.
     note(&db, "ro", Some("G"), Some("uid_r"), true, key(10));
     deleted(&db, "uid_r", Some("G"), &moved_to("R", "uid_rr", key(20)));
     assert_eq!(state(&db, "ro"), None);
+    assert_eq!(replaced(&db).len(), 1);
     let there = item("ro", Some("R"), Some(at("G", "uid_r")), key(20));
     assert!(pull(&db, &there, "uid_rr", Some("R")));
     assert_eq!(state(&db, "ro"), home(Some("R"), Some("uid_rr")));
+}
+
+#[test]
+fn an_edit_wins_over_a_delete_and_keeps_the_id_in_every_space() {
+    let db = device();
+    for (id, scope) in [("v", None), ("f", Some("F")), ("g", Some("G"))] {
+        let uid = format!("uid_{id}");
+        note(&db, id, scope, Some(&uid), true, key(10));
+        deleted(&db, &uid, scope, &for_good(id));
+        // Home where it was, with no item: the push makes one under its id.
+        assert_eq!(state(&db, id), home(scope, None), "{id}");
+    }
+    // Moved to F, then deleted for good there before this device saw it.
+    note(&db, "m", Some("G"), Some("uid_m"), true, key(10));
+    deleted(&db, "uid_m", Some("G"), &moved_to("F", "uid_fm", key(20)));
+    assert_eq!(state(&db, "m").unwrap().2, "awaiting");
+    deleted(&db, "uid_fm", Some("F"), &for_good("m"));
+    assert_eq!(state(&db, "m"), home(Some("G"), None));
+    assert!(replaced(&db).is_empty());
+
+    // The device that deleted it takes the note back from the new item.
+    let deleter = device();
+    let back = item("g", Some("G"), None, key(10));
+    assert!(pull(&deleter, &back, "uid_g2", Some("G")));
+    assert_eq!(state(&deleter, "g"), home(Some("G"), Some("uid_g2")));
+}
+
+#[test]
+fn a_vault_note_moved_where_this_device_cannot_follow_leaves_a_copy() {
+    let db = device();
+    note(&db, "v", None, Some("uid_v"), true, key(10));
+    deleted(&db, "uid_v", None, &moved_to("R", "uid_rv", key(20)));
+    assert_eq!(state(&db, "v"), None);
+    let kept = notes_in(&db, None);
+    assert_eq!(kept.len(), 1);
+    assert_eq!(replaced(&db), vec![("v".to_string(), kept[0].0.clone())]);
 }
 
 #[test]
@@ -1133,4 +1202,92 @@ fn deleted_item_meta_round_trips_with_and_without_came_from() {
     assert_eq!(read.came_from, None);
     assert_eq!(read.order, Some(key(20)));
     assert_eq!(read.row.as_deref(), Some("n"));
+}
+
+/// A folder that waited to go to a folder that has since become read-only
+/// here leaves behind the notes in it that were never sent. Nobody else has
+/// their ids, so they keep them, at the top of their own space.
+#[test]
+fn a_note_never_sent_stays_with_its_id_when_its_folder_goes_where_it_cannot() {
+    let db = device();
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO collections (id, parent_collection_id, name, created, modified,
+                 space_id, pushed_rev, claim, from_space, from_uid, awaits_space, awaits_uid)
+             VALUES ('k', 'G', 'k', 1, 1, 'G', 1, 'awaiting', 'G', 'uid_k', 'R', 'uid_rk')",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    note(&db, "u", Some("G"), None, true, key(10));
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE notes SET parent_collection_id = 'k' WHERE id = 'u'",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let folder = FolderPayload {
+        came_from: Some(at("G", "uid_k")),
+        ..remote_folder("k", Some("R"), "k")
+    };
+    claim_folder(&db, folder, "uid_rk", "etag", Some("R"), false).unwrap();
+    let parent: Option<String> = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT parent_collection_id FROM notes WHERE id = 'u'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(state(&db, "u"), home(Some("G"), None));
+    assert_eq!(parent.as_deref(), Some("G"));
+    assert!(replaced(&db).is_empty());
+}
+
+/// Deleting a folder sends a delete for good for it and for each note in
+/// it. A member's edited note keeps its id, and so does the folder it is in.
+#[test]
+fn a_member_keeps_a_deleted_folder_and_its_edited_note_under_their_ids() {
+    let db = device();
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO collections (id, parent_collection_id, name, created, modified,
+                 space_id, pushed_rev)
+             VALUES ('k', 'G', 'k', 1, 1, 'G', 1)",
+            [],
+        )?;
+        mindstream_storage_core::sync_items::live_for_tests(c, "collections", "k", "uid_k", "e");
+        Ok(())
+    })
+    .unwrap();
+    note(&db, "edited", Some("G"), Some("uid_e"), true, key(10));
+    note(&db, "clean", Some("G"), Some("uid_c"), false, key(10));
+    db.with_conn(|c| {
+        c.execute("UPDATE notes SET parent_collection_id = 'k'", [])?;
+        c.execute("UPDATE notes SET pushed_rev = rev WHERE id = 'clean'", [])?;
+        apply_remote_delete(c, "collections", "uid_k", Some("G"), &for_good("k"))?;
+        apply_remote_delete(c, "notes", "uid_e", Some("G"), &for_good("edited"))?;
+        apply_remote_delete(c, "notes", "uid_c", Some("G"), &for_good("clean"))?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(state(&db, "edited"), home(Some("G"), None));
+    assert_eq!(state(&db, "clean"), None);
+    let folder: Option<(String, i64)> = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT space_id, rev > pushed_rev FROM collections WHERE id = 'k'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
+        })
+        .unwrap();
+    assert_eq!(folder, Some(("G".to_string(), 1)));
+    assert!(notes_in(&db, None).is_empty(), "nothing went to the vault");
+    assert!(replaced(&db).is_empty());
 }

@@ -16,7 +16,7 @@
 import { pushState } from '$app/navigation';
 import { setNoteFavourite } from '$lib/stores/tree.svelte';
 import { tree } from '$lib/stores/tree.svelte';
-import { setActiveNote } from '$lib/state.svelte';
+import { setActiveNote, ui } from '$lib/state.svelte';
 import { isTauri } from '$lib/api/core';
 import { writeNativeDeviceUi } from '$lib/native-device-ui.svelte';
 import { readAppStorage, writeAppStorage } from '$lib/storage/app-storage';
@@ -231,6 +231,22 @@ function pushBase(next: BaseSnapshot): void {
     // stays empty.
     pushState('', {});
   }
+}
+
+/**
+ * A sync kept the note `oldId` as its copy `newId`: the editor showing it
+ * carries on in the copy, and back leads to the copy too. Returns whether
+ * the note was open.
+ */
+export function carryOnInCopy(oldId: string, newId: string): boolean {
+  for (const snapshot of [...backStack, currentBase]) {
+    if (snapshot.screen === 'editor' && snapshot.noteId === oldId) {
+      snapshot.noteId = newId;
+    }
+  }
+  if (ui.activeNoteId !== oldId) return false;
+  setActiveNote(newId);
+  return true;
 }
 
 /** Apply a popped snapshot back onto mobileState / the active note. */

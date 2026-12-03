@@ -73,12 +73,15 @@
   import { pruneHistoryOnStartup } from '$lib/history/retention';
   import { tUi } from '$lib/settings/i18n.svelte';
   import {
+    carryOnInCopy,
     installMobileHistoryNav,
     mobileState,
     navigateToEditor,
     navigateToTabView
   } from './state.svelte';
   import { onOpenTabView } from '$lib/plugins/tab-views';
+  import { onNotesReplaced } from '$lib/sync/replaced-notes';
+  import { pushToast } from '$lib/components/toast.svelte';
 
   $effect(() => {
     void nativeDeviceUi.revision;
@@ -110,7 +113,17 @@
     // note swap; the editor's $effect tears down and re-mounts.
     const unsubIntent = subscribeOpenNoteRequest((id) => openNote(id));
     const unsubTabViews = onOpenTabView(navigateToTabView);
+    // A note kept as a copy, see `sync/replaced-notes.ts`.
+    const unsubCopies = onNotesReplaced((replaced) => {
+      let open = false;
+      for (const { old_id, new_id } of replaced) {
+        open = carryOnInCopy(old_id, new_id) || open;
+      }
+      if (open)
+        pushToast(tUi('notifications.sync.noteCopied'), { durationMs: 0 });
+    });
     return () => {
+      unsubCopies();
       unsubHistory();
       unsubIntent();
       unsubTabViews();

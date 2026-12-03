@@ -5,6 +5,7 @@
  * fetches the full note + body on demand. Soft-delete via trash_note.
  */
 
+import { currentNoteId } from '$lib/notes/replaced-ids';
 import {
   assertBoolean,
   assertNumber,
@@ -267,6 +268,9 @@ export function saveNote(
   recoveryToken?: string
 ): Promise<Note> {
   assertUpdateNoteInput(input);
+  // An editor still open on a note a sync replaced with its copy.
+  const id = currentNoteId(input.id);
+  if (id !== input.id) input = { ...input, id };
   return invokeOrFallback<Note>(
     TauriCommandName.SaveNote,
     { input, ...(recoveryToken ? { recoveryToken } : {}) },

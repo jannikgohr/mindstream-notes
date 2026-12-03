@@ -246,6 +246,7 @@ pub(crate) fn run_session(
                 log::warn!("[sync] could not keep the room keys of this sync: {err}");
             }
             delta.tree_changed = TREE.moved(db);
+            delta.notes_replaced = db.with_conn(take_replaced).map_err(|e| e.to_string())?;
             Ok(Some(delta))
         }
         Err(RunError::Unreachable(detail)) => {
@@ -316,6 +317,10 @@ pub struct SyncCompletedEvent {
     /// The spaces this sync left alone or did not push to for their format,
     /// see [`format`]. Empty takes an earlier notice away.
     pub formats: Vec<format::FormatHold>,
+    /// Notes this sync replaced with a copy, because the note was moved
+    /// where this device cannot follow and held unsent changes (`claim`).
+    /// A tab open on the old id carries on in the copy.
+    pub notes_replaced: Vec<NoteReplaced>,
 }
 
 /// Emitted when the pre-sync reachability probe fails — the active
@@ -460,6 +465,7 @@ pub async fn sync_now(app: AppHandle) -> CommandResult<SyncReport> {
         tree_changed: delta.tree_changed,
         limits: delta.limits,
         formats: delta.formats,
+        notes_replaced: delta.notes_replaced,
     };
     let event_name = AppEvent::SyncCompleted.as_str();
     if let Err(err) = app.emit(event_name, &event) {
@@ -494,6 +500,8 @@ pub struct SyncDelta {
     pub limits: Vec<LimitReached>,
     /// See [`SyncCompletedEvent::formats`].
     pub formats: Vec<format::FormatHold>,
+    /// See [`SyncCompletedEvent::notes_replaced`].
+    pub notes_replaced: Vec<NoteReplaced>,
     /// The key of each note this sync pulled or pushed, to be sealed and
     /// kept once it is over. See [`room_keys`].
     pub room_keys: room_keys::Learned,

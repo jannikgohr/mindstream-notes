@@ -334,6 +334,7 @@
     "notifications.title": "Benachrichtigungen",
     "notifications.empty": "Derzeit keine Benachrichtigungen.",
     "notifications.dismiss": "Benachrichtigung ausblenden",
+    "notifications.sync.noteCopied": "Diese Notiz wurde an einen Ort verschoben, an den dieses Gerät nicht folgen kann. Was du noch nicht synchronisiert hattest, bleibt hier als Kopie.",
     "notifications.sync.offline.title": "Sync-Server nicht erreichbar",
     "notifications.sync.offline.message": "Die Synchronisierung pausiert — {server} antwortet nicht. Prüfe deine Verbindung oder dein VPN und tippe zum erneuten Versuch.",
     "notifications.sync.signedOut.title": "Auf diesem Gerät abgemeldet",

@@ -262,9 +262,10 @@ fn apply_folder_at(
             let notes = rows("unsent")?;
             let folders = rows("moved WHERE id != ?2")?;
             if !preserve_local_edits {
-                // A folder this account can only read would drop them.
+                // A folder this account can only read would drop them. They
+                // were never sent, and stay in their own space.
                 for (id, _) in &notes {
-                    recover_as_new_note(c, id)?;
+                    stay_behind(c, id)?;
                 }
                 break 'write;
             }

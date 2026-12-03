@@ -50,12 +50,15 @@ synced yet, the note comes back when that device syncs. The app never throws
 away edits that have not reached the server, so the edit wins over the delete.
 Delete the note again once both devices are in sync.
 
-In a shared folder the edited note comes back as a new note in the same
-folder. That also happens when someone moved the note out of the folder
-instead of deleting it: the moved note stays where it was put, and your edit
-is kept next to where it used to be. If the note, or the folder it is in, was
-moved to another shared folder you can edit, your edit goes into the moved
-note instead.
+This holds in shared folders too: the note comes back under the same name and
+links, for everyone in the folder.
+
+If someone moved the note out of the folder instead, to a place your device
+can't follow, the moved note stays where it was put and your edit is kept as a
+copy where it used to be, named `<title> (conflict, <date>)`. A note you have
+open moves to the copy with a short notice. If the note, or the folder it is
+in, was moved to another shared folder you can edit, your edit goes into the
+moved note instead.
 
 ### Renames and moves don't merge — _by design_
 

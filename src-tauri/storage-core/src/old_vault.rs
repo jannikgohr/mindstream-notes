@@ -492,22 +492,10 @@ pub fn local_keeps_id(local: (i64, &str), remote: (i64, &str)) -> bool {
     local > remote
 }
 
-/// The id of the conflict copy that keeps `body` of `note_id`. Every device
-/// that copies the same text gives it the same id, so a device that imported
-/// that text later finds the copy instead of making another.
+/// The id of the conflict copy that keeps `body` of `note_id`, see
+/// [`crate::notes::copy_id`].
 pub fn conflict_copy_id(note_id: &str, body: &str) -> String {
-    use sha2::{Digest, Sha256};
-    let digest = Sha256::new()
-        .chain_update(note_id)
-        .chain_update([0])
-        .chain_update(body)
-        .finalize();
-    let mut bytes = [0; 16];
-    bytes.copy_from_slice(&digest[..16]);
-    format!(
-        "note_{}",
-        uuid::Builder::from_custom_bytes(bytes).into_uuid()
-    )
+    crate::notes::copy_id(note_id, body)
 }
 
 /// An old time as ms. A time before 1970 fits no column.

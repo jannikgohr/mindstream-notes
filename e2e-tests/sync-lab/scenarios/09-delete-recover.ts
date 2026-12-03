@@ -1,8 +1,7 @@
 // a1 deletes three notes for good while a2 has unpushed edits to two of
 // them. F is shared with an account that has no device here.
-//   shared (in F, with an image): comes back as a new note in F, with its
-//     image under a new id.
-//   vault: comes back under its own id.
+//   shared (in F, with an image) and vault: come back under their own ids,
+//     the image too.
 //   clean (no edit on a2): stays deleted.
 import {
   append,
@@ -40,25 +39,19 @@ await scenario(
       await purge(a1, id);
     }
     await step(a1);
-    await step(a2);
-    if (row(a2, ids.shared)) {
-      problems.push('a2: the shared note kept its id after a delete for good');
-    }
-    await step(a2);
+    await steps([a2, a2]);
     const recovered = notes(a2).filter((r) => r.title === 'SL shared');
     if (
       recovered.length !== 1 ||
-      recovered[0].id === ids.shared ||
+      recovered[0].id !== ids.shared ||
       !recovered[0].etebase_uid
     ) {
-      problems.push(
-        'a2: shared note was not replaced and pushed on the second sync'
-      );
+      problems.push('a2: the shared note did not go up again under its id');
     }
     await steps([a1, a2], 5);
     for (const d of devices) {
-      if (d.query('SELECT id FROM assets WHERE id = ?', image).length) {
-        problems.push(`${d.name}: the deleted note's image row remains`);
+      if (!row(d, ids.shared)) {
+        problems.push(`${d.name}: the shared note did not come back`);
       }
     }
 
@@ -66,9 +59,10 @@ await scenario(
       notes: [
         {
           title: 'SL shared',
-          notId: ids.shared,
+          id: ids.shared,
           at: 'S:/SL F',
           marks: ['SEED-shared', 'IMG-shared', 'A2-shared'],
+          images: [image],
           imageCount: 1
         },
         {

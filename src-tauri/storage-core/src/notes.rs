@@ -322,6 +322,35 @@ pub fn load_yrs_state(conn: &Connection, id: &str) -> AppResult<Vec<u8>> {
     Ok(state.flatten().unwrap_or_default())
 }
 
+/// The id of a copy that keeps `body` of the note `note_id`. Every device
+/// that copies the same text gives it the same id, so two devices holding
+/// the same leftover make one copy, and a device that sees it later finds
+/// it instead of making another.
+pub fn copy_id(note_id: &str, body: &str) -> String {
+    format!("note_{}", derived_uuid(&[note_id, body]))
+}
+
+/// The id of the copy of the attachment `asset_id` that the note copy
+/// `copy_id` shows, the same on every device for the same copy.
+pub fn copy_asset_id(copy_id: &str, asset_id: &str) -> String {
+    format!("asset_{}", derived_uuid(&[copy_id, asset_id]))
+}
+
+fn derived_uuid(parts: &[&str]) -> uuid::Uuid {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    for (i, part) in parts.iter().enumerate() {
+        if i > 0 {
+            hash.update([0]);
+        }
+        hash.update(part);
+    }
+    let digest = hash.finalize();
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    uuid::Builder::from_custom_bytes(bytes).into_uuid()
+}
+
 pub fn load(conn: &Connection, id: &str) -> AppResult<Note> {
     let mut stmt = conn.prepare(
         "SELECT id, parent_collection_id, title, position, created, modified,

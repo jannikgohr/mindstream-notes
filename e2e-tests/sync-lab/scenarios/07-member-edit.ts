@@ -1,7 +1,9 @@
 // A member edits notes offline that the owner then takes out of the shared
 // folder F in different ways. m can write to F and G and only read R.
-//   D1 (images) purged, D7 (image) moved to the vault, Q7 moved into R: m's
-//   edit comes back as a new note in F, with new images.
+//   D1 (images) purged: m's edit wins over the delete, and D1 comes back
+//   in F under its id, with its images, on every device.
+//   D7 (image) moved to the owner's vault, Q7 moved into R: m cannot follow,
+//   so its edit stays in F as a conflict copy with a new id and new images.
 //   D2 trashed: it stays in F. m's edit syncs last and its metadata wins
 //   (last-write-wins, documented), so D2 is out of the trash again, with
 //   both edits.
@@ -11,7 +13,11 @@
 //   to m's own vault as "(unsynced, from …)" (documented).
 //   D8 in subfolder F/T, and the owner moves T into G: m's edit merges, and
 //   D9, which m made in T while offline, goes along.
+// m has D7 open, and types into it while it syncs: the tab moves to the
+// copy with a notice, and what was typed is in the copy.
 // a2, a second owner device, signs in only at the end.
+import type { Device } from '../lab.js';
+import { waitForClientReady } from '../../app/helpers/harness.js';
 import {
   accept,
   append,
@@ -28,9 +34,80 @@ import {
 import { scenario } from '../helpers/scenario.js';
 import { signIn, step, steps } from '../helpers/sync.js';
 
+/** Click the first element `selector` finds whose text is `text`. */
+async function clickText(d: Device, selector: string, text: string, n = 1) {
+  await d.client.waitUntil(
+    () =>
+      d.client.execute(
+        (sel: string, want: string, clicks: number) => {
+          const el = Array.from(
+            document.querySelectorAll<HTMLElement>(sel)
+          ).find((e) => e.textContent?.trim() === want);
+          if (!el) return false;
+          for (let i = 0; i < clicks; i++) el.click();
+          if (clicks > 1)
+            el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+          return true;
+        },
+        selector,
+        text,
+        n
+      ),
+    { timeout: 15_000, interval: 250 }
+  );
+}
+
+/** Open the note `title` of the shared folder `folder` in a tab. */
+async function openShared(d: Device, folder: string, title: string) {
+  await d.client.refresh();
+  await waitForClientReady(d.client, `tree:${d.name}`);
+  await clickText(d, 'button[aria-label]', 'Shared');
+  await clickText(d, 'button[data-file-tree-node]', folder);
+  await clickText(d, '[data-file-tree-node] button', title, 2);
+  await d.client.waitUntil(
+    () =>
+      d.client.execute(
+        () => !!document.querySelector('[data-note-editor] .ProseMirror')
+      ),
+    { timeout: 15_000, interval: 250 }
+  );
+}
+
+/** Type `text` at the end of the open editor. */
+async function typeAtEnd(d: Device, text: string) {
+  await d.client.execute(() => {
+    const editor = document.querySelector<HTMLElement>(
+      '[data-note-editor] .ProseMirror'
+    );
+    editor?.focus();
+    const range = document.createRange();
+    if (editor) range.selectNodeContents(editor);
+    range.collapse(false);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  });
+  await d.client.keys(['Enter', ...text]);
+}
+
+/** The note the open editor shows, its text, and the notices shown. */
+async function openEditor(d: Device) {
+  return d.client.execute(() => ({
+    id: document
+      .querySelector('[data-note-editor]')
+      ?.getAttribute('data-note-editor'),
+    text: document.querySelector('[data-note-editor] .ProseMirror')
+      ?.textContent,
+    notices: Array.from(
+      document.querySelectorAll('[aria-live] *'),
+      (el) => el.textContent ?? ''
+    ).join(' ')
+  }));
+}
+
 await scenario(
   { devices: { a1: 'owner', m: 'member', a2: null } },
-  async ({ d: { a1, m, a2 }, accounts }) => {
+  async ({ d: { a1, m, a2 }, accounts, problems }) => {
     const f = await createFolder(a1, 'SL F');
     const g = await createFolder(a1, 'SL G');
     const r = await createFolder(a1, 'SL R');
@@ -58,6 +135,7 @@ await scenario(
     await appendImage(m, ids.D1, '#d9711e', 'IMG-M-D1');
     const d9 = await createNote(m, 'SL D9', t);
     await append(m, d9, 'M-D9');
+    await openShared(m, 'SL F', 'SL D7');
 
     await trash(a1, ids.D1);
     await purge(a1, ids.D1);
@@ -78,7 +156,23 @@ await scenario(
     await moveNote(a1, ids.D5, f);
     await step(a1);
 
+    await typeAtEnd(m, 'M-TYPED-D7');
     await steps([m], 4);
+    let open = await openEditor(m);
+    await m.client
+      .waitUntil(
+        async () => {
+          open = await openEditor(m);
+          return open.id !== ids.D7 && !!open.text?.includes('M-TYPED-D7');
+        },
+        { timeout: 15_000, interval: 250 }
+      )
+      .catch(() => {
+        problems.push(`m: the open tab did not carry on in the copy of D7`);
+      });
+    if (!open.notices.includes("can't follow")) {
+      problems.push('m: no notice said why the tab moved to a copy');
+    }
     await steps([a1, m], 4);
     await signIn(a2, accounts.owner);
     await steps([a2, a1, m], 3);
@@ -88,9 +182,10 @@ await scenario(
       notes: [
         {
           title: 'SL D1',
-          notId: ids.D1,
+          id: ids.D1,
           at: 'S:/SL F',
           marks: ['M-D1', 'IMG-A1-D1', 'IMG-M-D1'],
+          images: seedImages.slice(0, 1),
           imageCount: 2
         },
         {
@@ -136,9 +231,10 @@ await scenario(
         },
         {
           title: 'SL D7',
+          copy: true,
           notId: ids.D7,
           at: 'S:/SL F',
-          marks: ['M-D7', 'IMG-A1-D7'],
+          marks: ['M-D7', 'M-TYPED-D7', 'IMG-A1-D7'],
           imageCount: 1
         },
         {
@@ -148,7 +244,13 @@ await scenario(
           marks: ['SEED-Q7', 'A1-Q7'],
           absent: ['M-Q7']
         },
-        { title: 'SL Q7', notId: ids.Q7, at: 'S:/SL F', marks: ['M-Q7'] },
+        {
+          title: 'SL Q7',
+          copy: true,
+          notId: ids.Q7,
+          at: 'S:/SL F',
+          marks: ['M-Q7']
+        },
         {
           title: 'SL D8',
           id: ids.D8,

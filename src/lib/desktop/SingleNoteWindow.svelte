@@ -9,7 +9,7 @@
    * newer-app-version peer) render `UnknownNoteKindError` instead of
    * silently mounting `NoteEditor` and corrupting the body on save.
    */
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { ArrowLeftToLine } from '@lucide/svelte';
   import { PanelRight } from '@jis3r/icons';
   import CuedIcon from '$lib/components/icons/CuedIcon.svelte';
@@ -24,6 +24,7 @@
   import { ensureTreeLoaded, tree } from '$lib/stores/tree.svelte';
   import { subscribeOpenNoteRequest } from '$lib/stores/open-note-intent.svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
+  import { onNotesReplaced } from '$lib/sync/replaced-notes';
   import {
     previewRightSidebarWidth,
     setActiveNote,
@@ -41,7 +42,9 @@
   interface Props {
     noteId: string;
   }
-  let { noteId }: Props = $props();
+  let { noteId: openedAs }: Props = $props();
+  // The window's note, or the copy a sync kept of it.
+  let noteId = $state(untrack(() => openedAs));
 
   let loadedTitle = $state('Note');
   // The tree follows renames, here and in the other windows.
@@ -109,6 +112,18 @@
       );
     });
   });
+
+  // A note kept as a copy, see `sync/replaced-notes.ts`: the window
+  // carries on in the copy.
+  onMount(() =>
+    onNotesReplaced((replaced) => {
+      const copy = replaced.find((r) => r.old_id === noteId);
+      if (!copy) return;
+      noteId = copy.new_id;
+      setActiveNote(noteId);
+      pushToast(tUi('notifications.sync.noteCopied'), { durationMs: 0 });
+    })
+  );
 
   // Files dragged in from the OS reach the editor when it declares it can
   // use them (see $lib/file-drop). PDFs aren't imported from here: the new

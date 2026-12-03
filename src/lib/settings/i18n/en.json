@@ -496,6 +496,7 @@
     "notifications.title": "Notifications",
     "notifications.empty": "No notifications right now.",
     "notifications.dismiss": "Dismiss notification",
+    "notifications.sync.noteCopied": "This note was moved where this device can't follow. What you hadn't synced yet stays here as a copy.",
     "notifications.sync.offline.title": "Can't reach your sync server",
     "notifications.sync.offline.message": "Sync is paused — {server} isn't responding. Check your connection or VPN, then tap to retry.",
     "notifications.sync.signedOut.title": "Signed out on this device",

@@ -257,7 +257,7 @@ fn wait_for(conn: &Connection, table: &str, id: &str, from: &Link, to: &Link) ->
         Reach::Writable => "awaiting",
         Reach::Unseen => "grace",
         // That folder would keep nothing of what the row holds.
-        Reach::ReadOnly => return give_up(conn, table, id),
+        Reach::ReadOnly => return give_up(conn, table, id, Lost::Moved),
     };
     sync_items::forget(conn, kind_of(table), id)?;
     conn.execute(
@@ -280,13 +280,26 @@ fn wait_for(conn: &Connection, table: &str, id: &str, from: &Link, to: &Link) ->
     follow_seen(conn, &to.space, &to.uid)
 }
 
-/// The row `id` lost its item for good, or the item it waited for is not
-/// coming, and it holds what was not sent. In the vault, and in a folder
-/// this account shares, it goes up again under its id: an edit wins over a
-/// delete. In a folder shared with this account, a note is kept as a new
-/// note, see [`recover_as_new_note`], and a folder's changed notes go to the
-/// vault, see [`crate::sharing::keep_unpushed_notes`].
-fn give_up(conn: &Connection, table: &str, id: &str) -> AppResult<()> {
+/// How a row came to lose its item, as far as this device can tell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Lost {
+    /// Deleted for good: the delete says it went nowhere.
+    Deleted,
+    /// Moved where this device cannot follow, or it cannot tell: the id
+    /// lives on somewhere else.
+    Moved,
+}
+
+/// The row `id` lost its item, and holds what was not sent.
+///
+/// Deleted for good, it goes up again under its id, in every space: an edit
+/// wins over a delete. Moved where this device cannot follow, the id went
+/// with the item. Under it here the row would be one id in two spaces, which
+/// the devices that followed the move refuse. So a note's unsent changes stay
+/// as a copy with an id of its own, see [`keep_as_copy`]. A folder of a
+/// space shared with this account sends its changed notes to the vault, see
+/// [`crate::sharing::keep_unpushed_notes`].
+fn give_up(conn: &Connection, table: &str, id: &str, lost: Lost) -> AppResult<()> {
     let Some(row) = row(conn, table, id)? else {
         return Ok(());
     };
@@ -295,19 +308,26 @@ fn give_up(conn: &Connection, table: &str, id: &str) -> AppResult<()> {
         conn.execute(&format!("DELETE FROM {table} WHERE id = ?1"), params![id])?;
         return Ok(());
     }
-    let shared = row.scope.is_some();
-    match table {
-        "notes" if shared => return recover_as_new_note(conn, id),
-        "collections" if shared_with_me(conn, row.scope.as_deref())? => {
-            crate::sharing::keep_unpushed_notes(
-                conn,
-                row.scope.as_deref().unwrap_or(""),
-                Some(id),
-            )?;
-            conn.execute("DELETE FROM collections WHERE id = ?1", params![id])?;
-            return Ok(());
+    if lost == Lost::Moved {
+        match table {
+            "notes" => {
+                keep_as_copy(conn, id)?;
+                return Ok(());
+            }
+            "collections" if shared_with_me(conn, row.scope.as_deref())? => {
+                let kept = crate::sharing::keep_unpushed_notes(
+                    conn,
+                    row.scope.as_deref().unwrap_or(""),
+                    Some(id),
+                )?;
+                for (old, new) in kept {
+                    record_replaced(conn, &old, &new)?;
+                }
+                conn.execute("DELETE FROM collections WHERE id = ?1", params![id])?;
+                return Ok(());
+            }
+            _ => {}
         }
-        _ => {}
     }
     sync_items::forget(conn, kind_of(table), id)?;
     conn.execute(
@@ -482,7 +502,7 @@ fn deleted_item(
             {
                 wait_for(conn, table, &id, &here, to)?
             }
-            None if unsent => give_up(conn, table, &id)?,
+            None if unsent => give_up(conn, table, &id, Lost::Deleted)?,
             _ => {
                 conn.execute(&format!("DELETE FROM {table} WHERE id = ?1"), params![id])?;
             }
@@ -502,12 +522,13 @@ fn deleted_item(
         // The item it waits for was never seen: its own delete has to say
         // it was this row.
         if fate.row.as_deref() != Some(id.as_str()) {
-            give_up(conn, table, &id)?;
+            give_up(conn, table, &id, Lost::Moved)?;
             continue;
         }
         match &fate.moved_to {
             Some(to) => wait_for(conn, table, &id, &here, to)?,
-            None => give_up(conn, table, &id)?,
+            // Moved, then deleted for good where it went.
+            None => give_up(conn, table, &id, Lost::Deleted)?,
         }
     }
     Ok(matched)
@@ -1081,9 +1102,10 @@ pub(super) fn may_write_asset(conn: &Connection, id: &str, scope: Option<&str>) 
 // ---------- after the pulls ----------
 
 /// Rows that wait count one more sync. One that has waited long enough
-/// stays where it is, see [`give_up`]: under `grace` after one sync, which
-/// is when a move carried on elsewhere would have come; otherwise after a
-/// few, when the item it waited for is not coming after all.
+/// gives up, see [`give_up`]: under `grace` after one sync, which is when a
+/// move carried on elsewhere would have come; otherwise after a few, when
+/// the item it waited for is not coming after all. Either way the row was
+/// moved, and where it went this device cannot tell.
 ///
 /// Folders first: a folder's changed notes go with it.
 pub(super) fn finish_waiting(conn: &mut Connection) -> AppResult<()> {
@@ -1098,7 +1120,7 @@ pub(super) fn finish_waiting(conn: &mut Connection) -> AppResult<()> {
             rows.collect::<rusqlite::Result<_>>()?
         };
         for id in over {
-            give_up(&tx, table, &id)?;
+            give_up(&tx, table, &id, Lost::Moved)?;
         }
         tx.execute(
             &format!("UPDATE {table} SET waited = waited + 1 WHERE claim != 'home'"),
@@ -1314,34 +1336,53 @@ pub(super) fn bring_attachments_along(conn: &Connection) -> AppResult<()> {
     Ok(())
 }
 
-/// Give the note `id` a new id, and its attachments with it, so that what
-/// this device holds of a note somebody else took where this device cannot
-/// follow survives as a note of its own in the shared folder. Under its old
-/// id it would go up as an item that the devices of whoever moved it
-/// refuse, visible to some members and not to others. An attachment keeps
-/// its id for the other notes that show it, and goes otherwise: under the
-/// old id it would stand in the way of the one the note has wherever it was
-/// moved to.
+/// Keep what this device holds of the note `id`, which was moved where this
+/// device cannot follow, as a conflict copy where the note was. The copy's
+/// id comes from the note's id and text, and so do its attachments' ids, so
+/// every device that holds the same leftover makes the same copy. An
+/// attachment keeps its id for the other notes that show it, and goes
+/// otherwise: under the old id it would stand in the way of the one the note
+/// has wherever it was moved to. Returns the copy's id.
 ///
-/// FIXME: an editor open on the note closes when its id changes. The sync
-/// should report old and new id so the tab can carry on, see
-/// docs/internal/limitations.md.
-pub(super) fn recover_as_new_note(tx: &Connection, id: &str) -> AppResult<()> {
-    let new = format!("note_{}", uuid::Uuid::new_v4());
-    let now = mindstream_storage_core::time::now_ms();
-    tx.execute(
+/// An editor open on the note carries on in the copy: the sync reports both
+/// ids (`SyncCompletedEvent::notes_replaced`).
+pub(super) fn keep_as_copy(tx: &Connection, id: &str) -> AppResult<String> {
+    let (title, body, modified): (String, String, i64) = tx.query_row(
+        "SELECT title, body, modified FROM notes WHERE id = ?1",
+        params![id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let new = mindstream_storage_core::notes::copy_id(id, &body);
+    let date = chrono::DateTime::from_timestamp_millis(modified)
+        .unwrap_or_default()
+        .format("%Y-%m-%d");
+    let made = tx.execute(
         "INSERT INTO notes
                 (id, parent_collection_id, title, body, position, created, modified,
                  trashed_at, yrs_state, favourite, note_kind,
                  tags_state, space_id)
-         SELECT ?2, parent_collection_id, title, body, position, created, modified, trashed_at,
+         SELECT ?2, parent_collection_id, ?3, body, position, created, modified, trashed_at,
                 yrs_state, favourite, note_kind, tags_state,
                 space_id
-           FROM notes WHERE id = ?1",
-        params![id, new],
-    )?;
+           FROM notes WHERE id = ?1
+         ON CONFLICT (id) DO NOTHING",
+        params![id, new, format!("{title} (conflict, {date})")],
+    )? > 0;
+    if made {
+        copy_contents(tx, id, &new)?;
+    }
+    tx.execute("DELETE FROM notes WHERE id = ?1", params![id])?;
+    record_replaced(tx, id, &new)?;
+    log::info!("[sync] kept the unsent changes of note {id} as its copy {new}");
+    Ok(new)
+}
+
+/// What [`keep_as_copy`] gives the copy `new` of the note `id` besides its
+/// row: its place, tags, history and attachments.
+fn copy_contents(tx: &Connection, id: &str, new: &str) -> AppResult<()> {
+    let now = mindstream_storage_core::time::now_ms();
     // Its folder may have left for a space the note could not follow to.
-    // It then goes to the top of the shared folder it is in.
+    // It then goes to the top of the space it is in.
     tx.execute(
         "UPDATE notes SET parent_collection_id =
                 (SELECT r.id FROM collections r
@@ -1371,16 +1412,19 @@ pub(super) fn recover_as_new_note(tx: &Connection, id: &str) -> AppResult<()> {
         rows.collect::<rusqlite::Result<_>>()?
     };
     for asset in attached {
-        let own = format!("asset_{}", uuid::Uuid::new_v4());
+        let own = mindstream_storage_core::notes::copy_asset_id(new, &asset);
         tx.execute(
             "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created,
                                 modified, space_id, content_hash)
              SELECT ?2, ?3, mime_type, bytes, size, created, ?4, space_id, content_hash
-               FROM assets WHERE id = ?1",
+               FROM assets WHERE id = ?1
+             ON CONFLICT (id) DO NOTHING",
             params![asset, own, new, now],
         )?;
-        mindstream_storage_core::sharing::rewrite_note_asset_id(tx, &new, &asset, &own)?;
-        mindstream_storage_core::assets::add_ref(tx, &own, &new)?;
+        mindstream_storage_core::sharing::rewrite_note_asset_id(tx, new, &asset, &own)?;
+        // A save from an editor that still shows the old attachment.
+        mindstream_storage_core::sharing::record_asset_remap(tx, new, &asset, &own)?;
+        mindstream_storage_core::assets::add_ref(tx, &own, new)?;
         tx.execute(
             "DELETE FROM asset_refs WHERE asset_id = ?1 AND note_id = ?2",
             params![asset, id],
@@ -1408,7 +1452,70 @@ pub(super) fn recover_as_new_note(tx: &Connection, id: &str) -> AppResult<()> {
             }
         }
     }
-    tx.execute("DELETE FROM notes WHERE id = ?1", params![id])?;
-    log::info!("[sync] kept the unsent changes of note {id} as a new note {new}");
     Ok(())
+}
+
+/// A note that stays where it is while the folder it was in went where it
+/// cannot follow: to a space this account can only read. It was never sent,
+/// so nobody else has its id, and it keeps it. It goes to the top of its own
+/// space.
+pub(super) fn stay_behind(tx: &Connection, id: &str) -> AppResult<()> {
+    tx.execute(
+        "UPDATE notes SET parent_collection_id =
+                (SELECT r.id FROM collections r
+                  WHERE r.space_id = notes.space_id AND r.anchor = 1)
+          WHERE id = ?1
+            AND EXISTS(SELECT 1 FROM collections p
+                        WHERE p.id = notes.parent_collection_id
+                          AND p.space_id != notes.space_id)",
+        params![id],
+    )?;
+    Ok(())
+}
+
+/// A note whose id this sync replaced with a copy's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NoteReplaced {
+    pub old_id: String,
+    pub new_id: String,
+}
+
+/// Note the copy `new` of `old` for the end of the sync. A temporary table
+/// of the one connection, so a sync that rolls back reports nothing.
+fn record_replaced(conn: &Connection, old: &str, new: &str) -> AppResult<()> {
+    conn.execute(
+        "CREATE TEMP TABLE IF NOT EXISTS replaced_notes (old_id TEXT PRIMARY KEY, new_id TEXT)",
+        [],
+    )?;
+    // A copy of a copy made earlier in the same sync: the editor follows on.
+    conn.execute(
+        "UPDATE temp.replaced_notes SET new_id = ?2 WHERE new_id = ?1",
+        params![old, new],
+    )?;
+    conn.execute(
+        "INSERT OR REPLACE INTO temp.replaced_notes (old_id, new_id) VALUES (?1, ?2)",
+        params![old, new],
+    )?;
+    Ok(())
+}
+
+/// The notes this sync replaced with copies, see [`record_replaced`].
+pub(super) fn take_replaced(conn: &Connection) -> AppResult<Vec<NoteReplaced>> {
+    conn.execute(
+        "CREATE TEMP TABLE IF NOT EXISTS replaced_notes (old_id TEXT PRIMARY KEY, new_id TEXT)",
+        [],
+    )?;
+    let replaced = {
+        let mut stmt =
+            conn.prepare("SELECT old_id, new_id FROM temp.replaced_notes ORDER BY old_id")?;
+        let rows = stmt.query_map([], |r| {
+            Ok(NoteReplaced {
+                old_id: r.get(0)?,
+                new_id: r.get(1)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    conn.execute("DELETE FROM temp.replaced_notes", [])?;
+    Ok(replaced)
 }

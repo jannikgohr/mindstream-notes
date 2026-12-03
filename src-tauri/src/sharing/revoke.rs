@@ -249,13 +249,14 @@ pub(crate) fn reconcile_revoked_shares(db: &Db, live_scopes: &HashSet<String>) -
 ///
 /// The kept note is a new row, as a conflict copy is. Under its old id it
 /// would stand in the way of the shared note if the folder came back.
+/// Returns each note's old and new id.
 ///
 /// Leaving a folder does not do this. That is the user's own choice.
 pub(crate) fn keep_unpushed_notes(
     conn: &Connection,
     scope: &str,
     under: Option<&str>,
-) -> AppResult<()> {
+) -> AppResult<Vec<(String, String)>> {
     let folder: String = conn
         .query_row(
             "SELECT name FROM collections WHERE space_id = ?1 AND anchor = 1",
@@ -280,6 +281,7 @@ pub(crate) fn keep_unpushed_notes(
         let rows = stmt.query_map(params![scope, under], |r| r.get(0))?;
         rows.collect::<rusqlite::Result<_>>()?
     };
+    let mut kept_as = Vec::new();
     for old in &unpushed {
         let kept = format!("note_{}", uuid::Uuid::new_v4());
         conn.execute(
@@ -316,6 +318,7 @@ pub(crate) fn keep_unpushed_notes(
             params![old, kept],
         )?;
         conn.execute("DELETE FROM notes WHERE id = ?1", params![old])?;
+        kept_as.push((old.clone(), kept));
     }
     if !unpushed.is_empty() {
         log::info!(
@@ -323,7 +326,7 @@ pub(crate) fn keep_unpushed_notes(
             unpushed.len()
         );
     }
-    Ok(())
+    Ok(kept_as)
 }
 
 /// Every scope this device holds a shared folder of.

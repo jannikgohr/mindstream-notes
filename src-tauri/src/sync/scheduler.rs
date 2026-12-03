@@ -223,6 +223,7 @@ async fn tick(app: &AppHandle) -> Result<(), String> {
         tree_changed: delta.tree_changed,
         limits: delta.limits,
         formats: delta.formats,
+        notes_replaced: delta.notes_replaced,
     };
     let event_name = AppEvent::SyncCompleted.as_str();
     if let Err(err) = app.emit(event_name, &event) {

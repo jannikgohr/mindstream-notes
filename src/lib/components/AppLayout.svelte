@@ -57,6 +57,7 @@
   import { installWorkerCloseBridge } from '$lib/vaults/close-bridge';
   import { retainUndoWhileHidden } from '$lib/editor/retained-undo';
   import { installSyncStatusBridge } from '$lib/notifications/sync-status';
+  import { installReplacedNotesBridge } from '$lib/sync/replaced-notes';
   import { installSyncTreeRefreshBridge } from '$lib/sync/tree-refresh-bridge';
   import { installQuarantineBridge } from '$lib/sync/quarantine.svelte';
   import { loadPlugins, watchPluginChanges } from '$lib/plugins/load';
@@ -144,6 +145,8 @@
     // `sync-completed`; without this the file tree keeps showing pre-sync
     // state until something calls runSync from the UI.
     const teardownTreeRefresh = installSyncTreeRefreshBridge();
+    // A note the sync kept as a copy: open tabs carry on in the copy.
+    const teardownReplacedNotes = installReplacedNotesBridge();
     // Items a sync could not read: the file tree's marks and the notice.
     const teardownQuarantine = installQuarantineBridge();
     // An invite link clicked outside the app, now or to start it.
@@ -158,6 +161,7 @@
       stopShortcutOwnership();
       teardownSyncStatus();
       teardownTreeRefresh();
+      teardownReplacedNotes();
       teardownQuarantine();
       teardownOpenedLinks();
       void teardownGlobalShortcuts();
