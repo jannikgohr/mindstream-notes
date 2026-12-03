@@ -11,7 +11,8 @@
  * survive a close.
  */
 
-export const searchDialog = $state({ open: false });
+// `filtersOpen` lasts the session, so a user who filters keeps the panel.
+export const searchDialog = $state({ open: false, filtersOpen: false });
 
 export function openSearch() {
   searchDialog.open = true;

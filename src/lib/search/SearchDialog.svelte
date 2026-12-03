@@ -14,17 +14,54 @@
    */
   import { onDestroy, tick } from 'svelte';
   import { Dialog } from 'bits-ui';
-  import { Folder, X } from '@lucide/svelte';
+  import {
+    Folder,
+    RotateCcw,
+    SlidersHorizontal,
+    Star,
+    X
+  } from '@lucide/svelte';
   import { Search as SearchIcon } from '@jis3r/icons';
   import CuedIcon from '$lib/components/icons/CuedIcon.svelte';
   import { searchNotes, type SearchHit } from '$lib/api';
   import { splitByRanges } from '$lib/api/search-matcher';
   import NoteKindIcon from '$lib/components/NoteKindIcon.svelte';
+  import FilterChip from '$lib/components/filter-chips/FilterChip.svelte';
+  import { formatNoteDateTime } from '$lib/date-time';
+  import { isKnownNoteKind, NoteKindEnum } from '$lib/api/notes';
+  import { pluginNoteKind } from '$lib/plugins/registry.svelte';
+  import { resolvePluginString } from '$lib/plugins/plugin-i18n';
   import { folderPathLabel } from '$lib/notes/folder-path';
   import { requestOpenNote } from '$lib/stores/open-note-intent.svelte';
   import { tree } from '$lib/stores/tree.svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
   import { closeSearch, searchDialog } from './store.svelte';
+  import {
+    EMPTY_NOTE_SEARCH_FILTERS,
+    exactFilterValue,
+    hasActiveNoteSearchFilters,
+    kindFilterOptions,
+    matchesNoteSearchFilters,
+    recentNotes,
+    suggestFilterValues,
+    tagFilterOptions,
+    type FilterOption,
+    type NoteSearchFilters
+  } from './filters';
+  import {
+    completeFilterKey,
+    parseFilterToken,
+    replaceWord,
+    stripFilterTokens,
+    wordAt,
+    type Word
+  } from './query-tokens';
+  import SearchFilterPanel from './SearchFilterPanel.svelte';
+  import SearchSuggestions from './SearchSuggestions.svelte';
+
+  const RECENT_LIMIT = 20;
+  const SUGGESTION_LIMIT = 50;
+  const BUILT_IN_KINDS: string[] = Object.values(NoteKindEnum);
 
   let query = $state('');
   let debouncedQuery = $state('');
@@ -33,11 +70,183 @@
   let selectedIndex = $state(0);
   let inputEl: HTMLInputElement | null = $state(null);
   let listEl: HTMLDivElement | null = $state(null);
+  let filters = $state<NoteSearchFilters>({ ...EMPTY_NOTE_SEARCH_FILTERS });
+  // Fixed per opening, so the edit windows don't drift while it is open.
+  let openedAt = $state(Date.now());
+  let caret = $state(0);
+  let suggestionIndex = $state(0);
+  // The ghost completion lines up with the text only while nothing scrolls.
+  let inputFits = $state(true);
+
+  const browsing = $derived(debouncedQuery.length === 0);
+  const filtering = $derived(hasActiveNoteSearchFilters(filters));
+  const rows = $derived<SearchHit[]>(
+    browsing
+      ? recentNotes(
+          Object.values(tree.notesById),
+          filters,
+          openedAt,
+          RECENT_LIMIT
+        ).map((note) => ({
+          note,
+          snippet: '',
+          title_matches: [],
+          snippet_matches: []
+        }))
+      : hits.filter((hit) =>
+          matchesNoteSearchFilters(hit.note, filters, openedAt)
+        )
+  );
+
+  const kindOptions = $derived(
+    kindFilterOptions(Object.values(tree.notesById), BUILT_IN_KINDS, kindLabel)
+  );
+  const tagOptions = $derived(tagFilterOptions(Object.values(tree.notesById)));
+
+  const word = $derived(wordAt(query, caret));
+  const token = $derived(parseFilterToken(word.text));
+  const matches = $derived(
+    token
+      ? suggestFilterValues(
+          token.key === 'tag' ? tagOptions : kindOptions,
+          token.value,
+          token.key === 'tag' ? filters.tags : filters.kinds,
+          SUGGESTION_LIMIT + 1
+        )
+      : []
+  );
+  const suggestions = $derived(matches.slice(0, SUGGESTION_LIMIT));
+  const ghost = $derived.by(() => {
+    if (!inputFits || caret !== query.length) return '';
+    if (!token) {
+      const key = completeFilterKey(word.text);
+      return key ? key.slice(word.text.length) : '';
+    }
+    const top = suggestions[suggestionIndex];
+    if (!top) return '';
+    const full = top.key === 'tag' ? top.value : top.label;
+    return full.toLowerCase().startsWith(token.value.toLowerCase())
+      ? full.slice(token.value.length)
+      : '';
+  });
+
+  const pills = $derived([
+    ...filters.kinds.map((kind) => ({
+      id: `type:${kind}`,
+      kind,
+      label: kindLabel(kind) ?? kind,
+      remove: () =>
+        setFilters({ kinds: filters.kinds.filter((k) => k !== kind) })
+    })),
+    ...filters.tags.map((tag) => ({
+      id: `tag:${tag}`,
+      kind: null,
+      label: `#${tag}`,
+      remove: () => setFilters({ tags: filters.tags.filter((t) => t !== tag) })
+    })),
+    ...(filters.editedWithin
+      ? [
+          {
+            id: 'edited',
+            kind: null,
+            label: `${tUi('search.filter.edited')}: ${tUi(`search.filter.edited.${filters.editedWithin}`)}`,
+            remove: () => setFilters({ editedWithin: null })
+          }
+        ]
+      : []),
+    ...(filters.favouritesOnly
+      ? [
+          {
+            id: 'favourites',
+            kind: null,
+            label: tUi('search.filter.favourites'),
+            remove: () => setFilters({ favouritesOnly: false })
+          }
+        ]
+      : [])
+  ]);
+
+  function kindLabel(kind: string): string | null {
+    if (isKnownNoteKind(kind)) return tUi(`search.kind.${kind}`);
+    const ref = pluginNoteKind(kind);
+    return ref
+      ? resolvePluginString(ref.pluginId, ref.contribution.labelKey)
+      : null;
+  }
+
+  function setFilters(patch: Partial<NoteSearchFilters>) {
+    filters = { ...filters, ...patch };
+    selectedIndex = 0;
+  }
+
+  function syncCaret() {
+    if (!inputEl) return;
+    caret = inputEl.selectionStart ?? query.length;
+    inputFits = inputEl.scrollWidth <= inputEl.clientWidth;
+  }
+
+  async function setQuery(text: string, at: number) {
+    query = text;
+    caret = at;
+    suggestionIndex = 0;
+    await tick();
+    inputEl?.focus();
+    inputEl?.setSelectionRange(at, at);
+    syncCaret();
+  }
+
+  function onInput(e: Event & { currentTarget: HTMLInputElement }) {
+    query = e.currentTarget.value;
+    suggestionIndex = 0;
+    syncCaret();
+    // A space after an exact `tag:x` or `type:x` finishes it.
+    if (!(e instanceof InputEvent) || e.data !== ' ') return;
+    const done = wordAt(query, caret - 1);
+    const t = parseFilterToken(done.text);
+    if (!t?.value) return;
+    const option = exactFilterValue(
+      t.key === 'tag' ? tagOptions : kindOptions,
+      t.value
+    );
+    if (option) applyOption(option, done);
+  }
+
+  /** Turns the word into a filter and takes it out of the text. */
+  function applyOption(option: FilterOption, at: Word) {
+    if (option.key === 'tag') {
+      if (!filters.tags.includes(option.value))
+        setFilters({ tags: [...filters.tags, option.value] });
+    } else if (!filters.kinds.includes(option.value)) {
+      setFilters({ kinds: [...filters.kinds, option.value] });
+    }
+    let { text, caret: next } = replaceWord(query, at, '');
+    // Ready for the next word.
+    if (text && next === text.length) {
+      text += ' ';
+      next += 1;
+    }
+    void setQuery(text, next);
+  }
+
+  function addTagWord() {
+    const head = query.trimEnd();
+    const text = `${head}${head ? ' ' : ''}tag:`;
+    void setQuery(text, text.length);
+  }
+
+  function moveSuggestion(delta: number) {
+    if (suggestions.length === 0) return;
+    suggestionIndex =
+      (suggestionIndex + delta + suggestions.length) % suggestions.length;
+    listEl
+      ?.querySelector(`[data-suggestion-index="${suggestionIndex}"]`)
+      ?.scrollIntoView({ block: 'nearest' });
+  }
 
   // 100ms debounce — covers fast typists without piling up Rust calls.
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
   $effect(() => {
-    const q = query;
+    const q = stripFilterTokens(query).trim();
     if (debounceTimer) clearTimeout(debounceTimer);
     debounceTimer = setTimeout(() => {
       debouncedQuery = q;
@@ -99,6 +308,10 @@
     debouncedQuery = '';
     hits = [];
     selectedIndex = 0;
+    filters = { ...EMPTY_NOTE_SEARCH_FILTERS };
+    openedAt = Date.now();
+    caret = 0;
+    suggestionIndex = 0;
   }
 
   /**
@@ -117,8 +330,8 @@
   }
 
   function moveSelection(delta: number) {
-    if (hits.length === 0) return;
-    selectedIndex = (selectedIndex + delta + hits.length) % hits.length;
+    if (rows.length === 0) return;
+    selectedIndex = (selectedIndex + delta + rows.length) % rows.length;
     scrollSelectedIntoView();
   }
 
@@ -131,24 +344,63 @@
   }
 
   function activate(index: number) {
-    const hit = hits[index];
+    const hit = rows[index];
     if (!hit) return;
     closeSearch();
     requestOpenNote(hit.note.id, { preview: true });
   }
 
   function onKeydown(e: KeyboardEvent) {
-    if (e.key === 'ArrowDown') {
+    const inInput = e.target === inputEl;
+    if (token) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        moveSuggestion(e.key === 'ArrowDown' ? 1 : -1);
+      } else if (
+        inInput &&
+        (e.key === 'Enter' || (e.key === 'Tab' && !e.shiftKey))
+      ) {
+        e.preventDefault();
+        const option = suggestions[suggestionIndex];
+        if (option) applyOption(option, word);
+      }
+      return;
+    }
+    if (inInput && e.key === 'Tab' && !e.shiftKey) {
+      const key = completeFilterKey(word.text);
+      if (!key) return;
+      e.preventDefault();
+      const next = replaceWord(query, word, key);
+      void setQuery(next.text, next.caret);
+    } else if (
+      inInput &&
+      e.key === 'Backspace' &&
+      inputEl?.selectionStart === 0 &&
+      inputEl.selectionEnd === 0 &&
+      pills.length > 0
+    ) {
+      e.preventDefault();
+      pills[pills.length - 1].remove();
+    } else if (e.key === 'ArrowDown') {
       e.preventDefault();
       moveSelection(1);
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       moveSelection(-1);
     } else if (e.key === 'Enter') {
+      // Enter on a filter chip toggles the chip.
+      if (!inInput) return;
       e.preventDefault();
       activate(selectedIndex);
     }
-    // Esc is handled by bits-ui Dialog automatically.
+    // Esc is handled by bits-ui Dialog, except over a half-typed filter.
+  }
+
+  function onEscape(e: KeyboardEvent) {
+    if (!token) return;
+    e.preventDefault();
+    const next = replaceWord(query, word, '');
+    void setQuery(next.text, next.caret);
   }
 
   function pathLabel(parentId: string | null): string {
@@ -174,6 +426,7 @@
     />
     <Dialog.Content
       onkeydown={onKeydown}
+      onEscapeKeydown={onEscape}
       onOpenAutoFocus={handleOpenAutoFocus}
       class="fixed left-1/2 top-[8vh] z-350 flex max-h-[min(72vh,640px)] w-[min(720px,94vw)] -translate-x-1/2 flex-col overflow-hidden rounded-lg border border-border bg-background text-foreground shadow-xl focus:outline-none"
     >
@@ -190,14 +443,90 @@
           cue={query}
           class="shrink-0 text-muted-foreground"
         />
-        <input
-          bind:this={inputEl}
-          bind:value={query}
-          type="text"
-          placeholder={tUi('search.notes.placeholder')}
-          aria-label={tUi('search.notes.label')}
-          class="h-11 w-full bg-transparent text-base placeholder:text-muted-foreground focus:outline-none sm:h-9 sm:text-sm"
-        />
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div
+          class="flex min-w-0 flex-1 flex-wrap items-center gap-1 py-1 sm:py-0.5"
+          onmousedown={(e) => {
+            if ((e.target as Element).closest('button')) e.preventDefault();
+          }}
+        >
+          {#each pills as pill (pill.id)}
+            <FilterChip
+              active
+              onclick={pill.remove}
+              label={tUi('search.filter.remove').replace('{name}', pill.label)}
+              title={tUi('search.filter.remove').replace('{name}', pill.label)}
+            >
+              {#if pill.kind}<NoteKindIcon kind={pill.kind} />{/if}
+              {#if pill.id === 'favourites'}<Star aria-hidden="true" />{/if}
+              <span class={pill.id.startsWith('tag:') ? 'font-mono' : ''}
+                >{pill.label}</span
+              >
+              <X aria-hidden="true" />
+            </FilterChip>
+          {/each}
+          <div class="relative min-w-32 flex-1">
+            <input
+              bind:this={inputEl}
+              value={query}
+              oninput={onInput}
+              onkeyup={syncCaret}
+              onclick={syncCaret}
+              onselect={syncCaret}
+              type="text"
+              spellcheck="false"
+              autocomplete="off"
+              placeholder={pills.length ? '' : tUi('search.notes.placeholder')}
+              aria-label={tUi('search.notes.label')}
+              class="h-9 w-full bg-transparent text-base leading-[normal] placeholder:text-muted-foreground focus:outline-none sm:h-7 sm:text-sm sm:leading-[normal]"
+            />
+            {#if ghost}
+              <div
+                class="pointer-events-none absolute inset-0 flex items-center overflow-hidden whitespace-pre text-base leading-[normal] sm:text-sm sm:leading-[normal]"
+                aria-hidden="true"
+              >
+                <span class="invisible">{query}</span><span
+                  class="text-muted-foreground/70">{ghost}</span
+                ><kbd
+                  class="ml-2 hidden rounded border border-border bg-muted px-1 font-sans text-[10px] leading-4 text-muted-foreground sm:inline"
+                  >Tab</kbd
+                >
+              </div>
+            {/if}
+          </div>
+        </div>
+        <button
+          type="button"
+          class="relative grid size-11 shrink-0 place-items-center rounded-md transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:size-8 {searchDialog.filtersOpen ||
+          filtering
+            ? 'bg-accent-brand/10 text-accent-brand'
+            : 'text-muted-foreground'}"
+          title={tUi('search.filter.toggle')}
+          aria-label={tUi('search.filter.toggle')}
+          aria-expanded={searchDialog.filtersOpen}
+          onmousedown={(e) => e.preventDefault()}
+          onclick={() => (searchDialog.filtersOpen = !searchDialog.filtersOpen)}
+        >
+          <SlidersHorizontal class="size-4" />
+          {#if pills.length > 0}
+            <span
+              class="absolute -right-0.5 -top-0.5 grid h-3.5 min-w-3.5 place-items-center rounded-full bg-accent-brand px-0.5 text-[9px] font-semibold leading-none text-accent-brand-foreground"
+              aria-hidden="true">{pills.length}</span
+            >
+          {/if}
+        </button>
+        {#if filtering}
+          <button
+            type="button"
+            class="grid size-11 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:size-8"
+            title={tUi('search.filter.clear')}
+            aria-label={tUi('search.filter.clear')}
+            onmousedown={(e) => e.preventDefault()}
+            onclick={() => setFilters(EMPTY_NOTE_SEARCH_FILTERS)}
+          >
+            <RotateCcw class="size-4" />
+          </button>
+        {/if}
         <Dialog.Close
           class="grid size-11 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:size-8"
           aria-label={tUi('search.close')}
@@ -206,20 +535,49 @@
         </Dialog.Close>
       </header>
 
+      {#if searchDialog.filtersOpen}
+        <SearchFilterPanel
+          {filters}
+          kinds={kindOptions}
+          hasTags={tagOptions.length > 0}
+          onChange={setFilters}
+          onAddTag={addTagWord}
+        />
+      {/if}
+
       <div bind:this={listEl} class="min-h-0 flex-1 overflow-y-auto">
-        {#if debouncedQuery.trim().length === 0}
-          <p class="px-4 py-8 text-center text-sm text-muted-foreground">
-            {tUi('search.empty')}
-          </p>
-        {:else if loading && hits.length === 0}
+        {#if token}
+          <SearchSuggestions
+            filterKey={token.key}
+            typed={token.value}
+            options={suggestions}
+            truncated={matches.length > SUGGESTION_LIMIT}
+            selectedIndex={suggestionIndex}
+            onPick={(option) => applyOption(option, word)}
+            onHover={(i) => (suggestionIndex = i)}
+          />
+        {:else if !browsing && loading && hits.length === 0}
           <p class="px-4 py-8 text-center text-sm text-muted-foreground">…</p>
-        {:else if hits.length === 0}
+        {:else if rows.length === 0}
           <p class="px-4 py-8 text-center text-sm text-muted-foreground">
-            {tUi('search.noResults')}
+            {#if filtering}
+              {tUi('search.filter.noMatches')}
+            {:else if browsing}
+              {tUi('search.empty')}
+            {:else}
+              {tUi('search.noResults')}
+            {/if}
           </p>
         {:else}
+          {#if browsing}
+            <h3
+              class="px-3 pb-1 pt-3 text-[11px] font-medium uppercase tracking-wider text-muted-foreground"
+            >
+              {tUi('search.recent')}
+            </h3>
+          {/if}
           <ul class="flex flex-col py-1">
-            {#each hits as hit, i (hit.note.id)}
+            {#each rows as hit, i (hit.note.id)}
               {@const isActive = i === selectedIndex}
               {@const path = pathLabel(hit.note.parent_collection_id)}
               {@const titleParts = splitByRanges(
@@ -236,7 +594,9 @@
                   data-result-index={i}
                   onmouseenter={() => (selectedIndex = i)}
                   onclick={() => activate(i)}
-                  class="flex w-full flex-col items-start gap-1 border-l-2 px-3 py-2 text-left text-sm transition-colors {isActive
+                  class="flex w-full flex-col items-start gap-1 border-l-2 px-3 text-left text-sm transition-colors {browsing
+                    ? 'py-1.5'
+                    : 'py-2'} {isActive
                     ? 'border-accent-brand bg-accent-brand/10 text-foreground'
                     : 'border-transparent text-foreground hover:bg-accent/60'}"
                 >
@@ -245,7 +605,11 @@
                       kind={hit.note.note_kind}
                       class="size-4 shrink-0 text-muted-foreground"
                     />
-                    <span class="truncate font-semibold">
+                    <span
+                      class="min-w-0 truncate {browsing
+                        ? 'font-medium'
+                        : 'flex-1 font-semibold'}"
+                    >
                       {#each titleParts as part}
                         {#if part.highlight}
                           <mark
@@ -256,6 +620,20 @@
                         {:else}{part.text}{/if}
                       {/each}
                     </span>
+                    {#if browsing}
+                      <span
+                        class="flex min-w-0 flex-1 items-center gap-1 text-xs text-muted-foreground"
+                      >
+                        {#if path}
+                          <Folder class="size-3 shrink-0 text-folder-icon" />
+                          <span class="truncate">{path}</span>
+                        {/if}
+                      </span>
+                    {/if}
+                    <span
+                      class="shrink-0 text-xs tabular-nums text-muted-foreground"
+                      >{formatNoteDateTime(hit.note.modified)}</span
+                    >
                   </span>
                   {#if hit.snippet}
                     <span
@@ -272,7 +650,7 @@
                       {/each}
                     </span>
                   {/if}
-                  {#if path}
+                  {#if path && !browsing}
                     <span
                       class="flex items-center gap-1 pl-6 text-xs text-muted-foreground"
                     >
@@ -288,9 +666,10 @@
       </div>
 
       <footer
-        class="hidden shrink-0 items-center justify-end border-t border-border px-3 py-2 text-xs text-muted-foreground sm:flex"
+        class="hidden shrink-0 items-center justify-between gap-4 border-t border-border px-3 py-2 text-xs text-muted-foreground sm:flex"
       >
-        {tUi('search.hint')}
+        <span>{tUi('search.syntaxHint')}</span>
+        <span>{tUi('search.hint')}</span>
       </footer>
     </Dialog.Content>
   </Dialog.Portal>

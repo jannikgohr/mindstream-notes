@@ -1,6 +1,9 @@
 <script lang="ts">
   import { Link, RotateCcw, Search, X } from '@lucide/svelte';
   import { Button } from '$lib/components/ui/button';
+  import FilterChip from '$lib/components/filter-chips/FilterChip.svelte';
+  import FilterGroup from '$lib/components/filter-chips/FilterGroup.svelte';
+  import FilterStrip from '$lib/components/filter-chips/FilterStrip.svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
   import type { KanbanSearchFilters } from '$lib/kanban/kanban-search';
   import type {
@@ -138,48 +141,38 @@
     </Button>
   </div>
 
-  <div class="kanban-filter-strip" aria-label={tUi('editor.kanban.filters')}>
+  <FilterStrip label={tUi('editor.kanban.filters')}>
     {#if columns.length > 0}
-      <div class="kanban-filter-group">
-        <span>{tUi('editor.kanban.searchList')}</span>
+      <FilterGroup label={tUi('editor.kanban.searchList')}>
         {#each columns as column (column.id)}
-          <button
-            type="button"
-            class:active={filters.columns.includes(column.id)}
-            aria-pressed={filters.columns.includes(column.id)}
+          <FilterChip
+            active={filters.columns.includes(column.id)}
             onclick={() => toggleString('columns', column.id)}
           >
             {column.label}
-          </button>
+          </FilterChip>
         {/each}
-      </div>
+      </FilterGroup>
     {/if}
 
     {#if priorities.length > 0}
-      <div class="kanban-filter-group">
-        <span>{tUi('editor.kanban.searchPriority')}</span>
+      <FilterGroup label={tUi('editor.kanban.searchPriority')}>
         {#each priorities as priority (priority.id)}
-          <button
-            type="button"
-            class:active={filters.priorities.includes(priority.id)}
-            aria-pressed={filters.priorities.includes(priority.id)}
+          <FilterChip
+            active={filters.priorities.includes(priority.id)}
             onclick={() => togglePriority(priority.id)}
           >
             {priority.label}
-          </button>
+          </FilterChip>
         {/each}
-      </div>
+      </FilterGroup>
     {/if}
 
     {#if labels.length > 0}
-      <div class="kanban-filter-group">
-        <span>{tUi('editor.kanban.searchLabels')}</span>
+      <FilterGroup label={tUi('editor.kanban.searchLabels')}>
         {#each labels as label (label.id)}
-          <button
-            type="button"
-            class="kanban-filter-label"
-            class:active={filters.labels.includes(label.id)}
-            aria-pressed={filters.labels.includes(label.id)}
+          <FilterChip
+            active={filters.labels.includes(label.id)}
             onclick={() => toggleString('labels', label.id)}
           >
             <span
@@ -188,38 +181,32 @@
               aria-hidden="true"
             ></span>
             {label.label}
-          </button>
+          </FilterChip>
         {/each}
-      </div>
+      </FilterGroup>
     {/if}
 
     {#if users.length > 0}
-      <div class="kanban-filter-group">
-        <span>{tUi('editor.kanban.searchAssignees')}</span>
+      <FilterGroup label={tUi('editor.kanban.searchAssignees')}>
         {#each users as user (user.id)}
-          <button
-            type="button"
-            class:active={filters.users.includes(user.id)}
-            aria-pressed={filters.users.includes(user.id)}
+          <FilterChip
+            active={filters.users.includes(user.id)}
             onclick={() => toggleString('users', user.id)}
           >
             {user.label}
-          </button>
+          </FilterChip>
         {/each}
-      </div>
+      </FilterGroup>
     {/if}
 
-    <button
-      type="button"
-      class="kanban-linked-filter"
-      class:active={filters.linkedOnly}
-      aria-pressed={filters.linkedOnly}
+    <FilterChip
+      active={filters.linkedOnly}
       onclick={() => update({ linkedOnly: !filters.linkedOnly })}
     >
       <Link aria-hidden="true" />
       {tUi('editor.kanban.searchLinkedOnly')}
-    </button>
-  </div>
+    </FilterChip>
+  </FilterStrip>
 </div>
 
 <style>
@@ -293,87 +280,10 @@
     color: var(--destructive);
   }
 
-  .kanban-filter-strip {
-    display: flex;
-    min-width: 0;
-    align-items: center;
-    gap: 0.5rem;
-    overflow-x: auto;
-    scrollbar-width: thin;
-    scrollbar-color: oklch(from var(--foreground) l c h / 0.3) transparent;
-  }
-
-  .kanban-filter-strip::-webkit-scrollbar {
-    width: 12px;
-    height: 12px;
-  }
-
-  .kanban-filter-strip::-webkit-scrollbar-track {
-    background: transparent;
-  }
-
-  .kanban-filter-strip::-webkit-scrollbar-thumb {
-    background: oklch(from var(--foreground) l c h / 0.22);
-    background-clip: content-box;
-    border: 3px solid transparent;
-    border-radius: 8px;
-  }
-
-  .kanban-filter-group {
-    display: inline-flex;
-    flex: 0 0 auto;
-    align-items: center;
-    gap: 0.25rem;
-  }
-
-  .kanban-filter-group > span {
-    color: var(--muted-foreground);
-    font-size: 0.6875rem;
-    font-weight: 600;
-  }
-
-  .kanban-filter-group button,
-  .kanban-linked-filter {
-    display: inline-flex;
-    height: 1.625rem;
-    align-items: center;
-    gap: 0.25rem;
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    background: var(--card);
-    color: var(--foreground);
-    cursor: pointer;
-    padding: 0 0.5rem;
-    font-size: 0.6875rem;
-    white-space: nowrap;
-  }
-
-  .kanban-filter-group button:hover,
-  .kanban-linked-filter:hover {
-    background: var(--accent);
-    color: var(--accent-foreground);
-  }
-
-  .kanban-filter-group button.active,
-  .kanban-linked-filter.active {
-    border-color: color-mix(in srgb, var(--primary) 55%, var(--border));
-    background: color-mix(in srgb, var(--primary) 16%, transparent);
-    color: var(--foreground);
-  }
-
   .kanban-filter-swatch {
     width: 0.5rem;
     height: 0.5rem;
     flex: 0 0 auto;
     border-radius: 999px;
-  }
-
-  .kanban-linked-filter {
-    flex: 0 0 auto;
-  }
-
-  .kanban-linked-filter :global(svg) {
-    width: 0.75rem;
-    height: 0.75rem;
   }
 </style>

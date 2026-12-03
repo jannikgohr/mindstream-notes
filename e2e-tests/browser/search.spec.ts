@@ -46,3 +46,46 @@ test('closes the search dialog with Escape', async ({ page }) => {
   await input.press('Escape');
   await expect(page.getByPlaceholder('Search notes')).toBeHidden();
 });
+
+test('lists recent notes before typing and narrows them with filters', async ({
+  page
+}) => {
+  await page.getByRole('button', { name: 'Search notes' }).click();
+  const dialog = page.getByRole('dialog');
+
+  await expect(dialog.getByText('Recent notes')).toBeVisible();
+  await expect(dialog.getByText('Sprint planning')).toBeVisible();
+
+  // No seeded note is a favourite.
+  await dialog.getByRole('button', { name: 'Filters', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Favourites', exact: true }).click();
+  await expect(dialog.getByText('No notes match these filters.')).toBeVisible();
+  await expect(
+    dialog.getByRole('textbox', { name: 'Search notes' })
+  ).toBeFocused();
+
+  await dialog.getByRole('button', { name: 'Clear filters' }).click();
+  await expect(dialog.getByText('Sprint planning')).toBeVisible();
+});
+
+test('completes type: words with Tab and removes the pill with Backspace', async ({
+  page
+}) => {
+  await page.getByRole('button', { name: 'Search notes' }).click();
+  const dialog = page.getByRole('dialog');
+  const input = dialog.getByRole('textbox', { name: 'Search notes' });
+
+  await input.pressSequentially('ty');
+  await input.press('Tab');
+  await expect(input).toHaveValue('type:');
+  await expect(dialog.getByText('Note types')).toBeVisible();
+
+  await input.press('Tab');
+  await expect(input).toHaveValue('');
+  const pill = dialog.getByRole('button', { name: 'Remove filter Text' });
+  await expect(pill).toBeVisible();
+  await expect(dialog.getByText('Sprint planning')).toBeVisible();
+
+  await input.press('Backspace');
+  await expect(pill).toHaveCount(0);
+});
