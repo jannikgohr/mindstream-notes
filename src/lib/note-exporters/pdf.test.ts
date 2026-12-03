@@ -58,6 +58,7 @@ describe('exportPrintReadyPdfNote', () => {
     await exportPrintReadyPdfNote('n1');
 
     expect(fetchAssetBytes).toHaveBeenCalledWith(
+      'n1',
       'asset_lease',
       'application/pdf'
     );

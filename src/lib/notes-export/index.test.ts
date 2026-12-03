@@ -347,9 +347,13 @@ describe('native export sessions', () => {
       log.mockRestore();
     }
     expect(state.fetchDrawingAsset).not.toHaveBeenCalled();
-    expect(native.types).toHaveBeenCalledWith(['asset_one', 'asset_gone']);
+    expect(native.types).toHaveBeenCalledWith('image', [
+      'asset_one',
+      'asset_gone'
+    ]);
     expect(native.session.copyAsset).toHaveBeenCalledWith(
       '_assets/asset_one.png',
+      'image',
       'asset_one',
       'image/png'
     );
@@ -366,6 +370,7 @@ describe('native export sessions', () => {
     await exportVaultToFolder('/export');
     expect(native.session.copyAsset).toHaveBeenCalledWith(
       'Same title.pdf',
+      'plain',
       'asset_pdf',
       'application/pdf'
     );

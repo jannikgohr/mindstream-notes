@@ -58,7 +58,7 @@ describe('exportInkNotePdf', () => {
 
     await exportInkNotePdf('n1');
 
-    expect(buildInkPdf).toHaveBeenCalledWith([1, 2, 3]);
+    expect(buildInkPdf).toHaveBeenCalledWith('n1', [1, 2, 3]);
     expect(saveFileExport).toHaveBeenCalledWith(
       expect.objectContaining({ suggestedName: 'A-B-C.pdf', bytes })
     );

@@ -15,7 +15,7 @@
 //! Ink page-list changes invalidate the note cache. A matching background
 //! signature guards asynchronous writes; pdf_page_text caches source pages.
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::error::AppResult;
 
@@ -75,4 +75,35 @@ pub fn store_ink_text(
         conn.execute("UPDATE notes SET pdf_text = ?2, pdf_text_signature = ?3 WHERE id = ?1 AND note_kind = 'ink'", params![note_id, text, signature])?;
     }
     Ok(())
+}
+
+/// The text of page `page_index` of the PDF `asset_id` as the note `note_id`
+/// shows it, from the note's own space. `text`, when given, is stored first.
+pub fn page_text(
+    conn: &Connection,
+    note_id: &str,
+    asset_id: &str,
+    page_index: u32,
+    text: Option<&str>,
+) -> AppResult<Option<String>> {
+    let Some(space) = crate::assets::note_space(conn, note_id)? else {
+        return Ok(None);
+    };
+    if let Some(text) = text {
+        conn.execute(
+            "INSERT OR REPLACE INTO pdf_page_text(space_id, asset_id, page_index, text)
+             SELECT ?1, ?2, ?3, ?4
+              WHERE EXISTS(SELECT 1 FROM assets WHERE space_id = ?1 AND id = ?2)",
+            params![space, asset_id, page_index, text],
+        )?;
+    }
+    Ok(conn
+        .query_row(
+            "SELECT text FROM pdf_page_text
+              WHERE space_id = ?1 AND asset_id = ?2 AND page_index = ?3
+                AND extraction_version = 1",
+            params![space, asset_id, page_index],
+            |r| r.get(0),
+        )
+        .optional()?)
 }

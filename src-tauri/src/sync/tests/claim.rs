@@ -232,18 +232,45 @@ fn a_clean_note_whose_item_moved_waits_and_its_attachments_go_ahead() {
 
     deleted(&db, "uid_v", None, &moved_to("F", "uid_f", key(20)));
     assert_eq!(state(&db, "n").unwrap().2, "awaiting");
-    let image: (Option<String>, Option<String>) = db
+    // Where the attachment is, with its item there.
+    let image = || -> Vec<(String, Option<String>)> {
+        db.with_conn(|c| {
+            let mut stmt = c.prepare(&format!(
+                "SELECT space_id, {} FROM assets a WHERE id = 'img' ORDER BY space_id",
+                sync_items::asset_live_uid_sql("a")
+            ))?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+        .unwrap()
+    };
+    assert_eq!(
+        image(),
+        vec![("F".into(), None), ("vault".into(), Some("uid_img".into()))],
+        "the attachment goes ahead, and stays for the note while it waits"
+    );
+    // The mover's device let go of the vault's item. The note still shows
+    // the attachment here while it waits.
+    db.with_conn(|c| apply_remote_delete(c, "assets", "uid_img", None, &for_good("img")))
+        .unwrap();
+    assert_eq!(
+        image(),
+        vec![("F".into(), None), ("vault".into(), None)],
+        "a waiting note keeps what it shows"
+    );
+    assert!(pull(&db, &moved, "uid_f", Some("F")));
+    assert_eq!(state(&db, "n"), home(Some("F"), Some("uid_f")));
+    assert_eq!(image(), vec![("F".into(), None)], "nothing is left behind");
+    let left: bool = db
         .with_conn(|c| {
             Ok(c.query_row(
-                "SELECT NULLIF(space_id, 'vault'), (SELECT uid FROM sync_items WHERE kind = 'asset' AND row_id = assets.id AND state = 'live') FROM assets WHERE id = 'img'",
+                "SELECT EXISTS(SELECT 1 FROM sync_items WHERE uid = 'uid_img')",
                 [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| r.get(0),
             )?)
         })
         .unwrap();
-    assert_eq!(image, (Some("F".into()), None), "the attachment goes ahead");
-    assert!(pull(&db, &moved, "uid_f", Some("F")));
-    assert_eq!(state(&db, "n"), home(Some("F"), Some("uid_f")));
+    assert!(!left, "the vault's item went with the mover's delete");
 
     // Not coming after all: a clean note that waited out goes.
     note(&db, "lost", None, Some("uid_l"), false, key(10));
@@ -1353,19 +1380,25 @@ fn a_copy_takes_the_attachments_that_went_ahead() {
         db.with_conn_mut(finish_waiting).unwrap();
     }
     let copy = notes_in(&db, Some("G")).remove(0).0;
-    let own = mindstream_storage_core::notes::copy_asset_id(&copy, "x");
-    let spaces: Vec<(String, String)> = db
+    let rows: Vec<(String, String, Option<String>)> = db
         .with_conn(|c| {
-            let mut stmt = c.prepare("SELECT id, space_id FROM assets ORDER BY id")?;
-            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let mut stmt =
+                c.prepare("SELECT space_id, id, owning_note_id FROM assets ORDER BY space_id")?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
         })
         .unwrap();
-    assert!(spaces.contains(&(own, "G".to_string())), "{spaces:?}");
-    assert!(
-        spaces.contains(&("x".to_string(), "F".to_string())),
-        "{spaces:?}"
+    assert_eq!(
+        rows,
+        vec![
+            ("F".to_string(), "x".to_string(), None),
+            ("G".to_string(), "x".to_string(), Some(copy.clone())),
+        ]
     );
+    let shown = db
+        .with_conn(|c| crate::assets::load_for_note(c, &copy, "x"))
+        .unwrap();
+    assert_eq!(shown.bytes, vec![0]);
 }
 
 /// A folder moved where a member cannot follow sends its changed notes to

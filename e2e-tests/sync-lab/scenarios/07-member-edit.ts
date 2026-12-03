@@ -3,7 +3,8 @@
 //   D1 (images) purged: m's edit wins over the delete, and D1 comes back
 //   in F under its id, with its images, on every device.
 //   D7 (image) moved to the owner's vault, Q7 moved into R: m cannot follow,
-//   so its edit stays in F as a conflict copy with a new id and new images.
+//   so its edit stays in F as a conflict copy with a new id; its image
+//   keeps its id.
 //   D2 trashed: it stays in F. m's edit syncs last and its metadata wins
 //   (last-write-wins, documented), so D2 is out of the trash again, with
 //   both edits.
@@ -235,6 +236,7 @@ await scenario(
           notId: ids.D7,
           at: 'S:/SL F',
           marks: ['M-D7', 'M-TYPED-D7', 'IMG-A1-D7'],
+          images: [seedImages[1]],
           imageCount: 1
         },
         {

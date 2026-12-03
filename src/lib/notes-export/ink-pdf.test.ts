@@ -51,12 +51,18 @@ describe('PDF-backed ink export', () => {
         ]
       }
     ]);
-    const result = await PDFDocument.load((await buildInkPdf(ink.encode()))!);
+    const result = await PDFDocument.load(
+      (await buildInkPdf('note_a', ink.encode()))!
+    );
     expect(result.getPageCount()).toBe(1);
     expect(result.getPage(0).getSize()).toEqual({ width: 842, height: 595 });
     expect(result.getPage(0).getRotation().angle).toBe(0);
     expect(fetchAssetBytes).toHaveBeenCalledTimes(1);
-    expect(fetchAssetBytes).toHaveBeenCalledWith('asset_jpeg', 'image/jpeg');
+    expect(fetchAssetBytes).toHaveBeenCalledWith(
+      'note_a',
+      'asset_jpeg',
+      'image/jpeg'
+    );
     ink.doc.destroy();
   });
   it('exports background-only pages, their original dimensions, rotation, crop, and explicit blanks in order', async () => {
@@ -83,7 +89,9 @@ describe('PDF-backed ink export', () => {
         background: { assetId: 'asset_pdf', pageIndex: 0 }
       }
     ]);
-    const result = await PDFDocument.load((await buildInkPdf(ink.encode()))!);
+    const result = await PDFDocument.load(
+      (await buildInkPdf('note_a', ink.encode()))!
+    );
     expect(result.getPageCount()).toBe(3);
     expect(result.getPage(0).getRotation().angle).toBe(90);
     expect(result.getPage(0).getCropBox()).toEqual({
@@ -94,7 +102,7 @@ describe('PDF-backed ink export', () => {
     });
     expect(result.getPage(1).getSize()).toEqual({ width: 595, height: 842 });
     expect(result.getPage(2).getSize()).toEqual({ width: 595, height: 842 });
-    expect(fetchAssetBytes).toHaveBeenCalledWith('asset_pdf');
+    expect(fetchAssetBytes).toHaveBeenCalledWith('note_a', 'asset_pdf');
     ink.doc.destroy();
   });
   it('keeps stroke geometry on the correct page after a page move and a save/reopen', async () => {
@@ -118,7 +126,7 @@ describe('PDF-backed ink export', () => {
     const reopened = InkDocument.fromBytes(ink.encode());
     expect(reopened.pageStrokes('a')[0].points).toEqual(points);
     const result = await PDFDocument.load(
-      (await buildInkPdf(reopened.encode()))!
+      (await buildInkPdf('note_a', reopened.encode()))!
     );
     expect(result.getPages().map((page) => page.getSize())).toEqual([
       { width: 842, height: 595 },
@@ -137,7 +145,9 @@ describe('PDF-backed ink export', () => {
         points: [{ x: 300, y: 40, pressure: 1 }]
       }
     ]);
-    const pdf = await PDFDocument.load((await buildInkPdf(ink.encode()))!);
+    const pdf = await PDFDocument.load(
+      (await buildInkPdf('note_a', ink.encode()))!
+    );
     const contents = pdf.getPages()[0].node.Contents();
     const streams =
       contents instanceof PDFArray
@@ -168,7 +178,9 @@ describe('PDF-backed ink export', () => {
         ]
       }
     ]);
-    const pdf = await PDFDocument.load((await buildInkPdf(ink.encode()))!);
+    const pdf = await PDFDocument.load(
+      (await buildInkPdf('note_a', ink.encode()))!
+    );
     const contents = pdf.getPages()[0].node.Contents();
     const streams =
       contents instanceof PDFArray
@@ -201,7 +213,7 @@ it.each([false, true])(
         throw new Error('draw failed');
       });
     try {
-      const result = buildInkPdf(new Uint8Array());
+      const result = buildInkPdf('note_a', new Uint8Array());
       if (throws) await expect(result).rejects.toThrow('draw failed');
       else expect(await result).toBeInstanceOf(Uint8Array);
       expect(ink.doc.isDestroyed).toBe(true);

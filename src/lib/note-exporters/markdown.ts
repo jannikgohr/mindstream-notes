@@ -20,7 +20,7 @@ export const markdownExporters: NoteExporter[] = (
         textFile(
           note.title,
           format,
-          renderMarkdownFile(note, await inlineNoteAssets(note.body))
+          renderMarkdownFile(note, await inlineNoteAssets(note.id, note.body))
         )
       );
       return;

@@ -460,11 +460,10 @@ fn discard_read_only_scope_edits(db: &Db, scope: &str) -> AppResult<ReadOnlyScop
             // An image added to a note that waits to leave waits with it.
             &format!(
                 "DELETE FROM assets
-             WHERE space_id = ?1 AND rev > pushed_rev AND NOT {}
-               AND claim = 'home'
+             WHERE space_id = ?1 AND rev > pushed_rev AND {} IS NULL
                AND NOT EXISTS(SELECT 1 FROM notes n
                                WHERE n.id = assets.owning_note_id AND n.claim != 'home')",
-                mindstream_storage_core::sync_items::has_live_sql("asset", "assets.id")
+                mindstream_storage_core::sync_items::asset_live_uid_sql("assets")
             ),
             params![scope],
         )?;
@@ -500,7 +499,7 @@ fn discard_read_only_scope_edits(db: &Db, scope: &str) -> AppResult<ReadOnlyScop
         let assets_reset = tx.execute(
             "UPDATE assets
                 SET pushed_rev = rev
-              WHERE space_id = ?1 AND rev > pushed_rev AND claim = 'home'
+              WHERE space_id = ?1 AND rev > pushed_rev
                 AND NOT EXISTS(SELECT 1 FROM notes n
                                 WHERE n.id = assets.owning_note_id AND n.claim != 'home')",
             params![scope],

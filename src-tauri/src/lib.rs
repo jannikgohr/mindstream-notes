@@ -1181,10 +1181,10 @@ fn asset_allowed_origin(origin: Option<&str>) -> Option<&'static str> {
     None
 }
 
-/// URI scheme handler for `mindstream://localhost/<asset_id>` (and the
-/// `http://mindstream.localhost/<asset_id>` form wry uses on
-/// Windows/Android). Looks up the asset row, streams the bytes back
-/// with a sanitised MIME type.
+/// URI scheme handler for `mindstream://localhost/<note_id>/<asset_id>`
+/// (and the `http://mindstream.localhost/...` form wry uses on
+/// Windows/Android). Looks up the attachment in the note's space, streams
+/// the bytes back with a sanitised MIME type.
 ///
 /// Returns 404 with an empty body on any lookup failure — the
 /// markdown image just falls back to its alt text in the editor, which
@@ -1194,22 +1194,14 @@ fn serve_asset_bytes<R: tauri::Runtime>(
     ctx: tauri::UriSchemeContext<'_, R>,
     request: tauri::http::Request<Vec<u8>>,
 ) -> tauri::http::Response<Cow<'static, [u8]>> {
-    // Path is `/asset_<uuid>` regardless of platform — both rewrite
-    // forms (`mindstream://localhost/...` and `http://mindstream.localhost/...`)
-    // produce the same `path()` after parsing.
-    let raw_path = request.uri().path();
-    let id = raw_path.trim_start_matches('/');
-    // Defensive: ids are `asset_<uuid>` (plain ASCII), but if the
-    // webview happens to percent-encode anything we still want to
-    // match what's in the assets table.
-    let id = match urlencoding::decode(id) {
-        Ok(decoded) => decoded.into_owned(),
-        Err(_) => id.to_string(),
-    };
+    // Path is `/<note_id>/<asset_id>` regardless of platform — both
+    // rewrite forms (`mindstream://localhost/...` and
+    // `http://mindstream.localhost/...`) produce the same `path()`.
+    let (note_id, id) = asset_path(request.uri().path());
 
     let app = ctx.app_handle();
     let db = app.state::<Db>();
-    let load_result = db.with_conn(|c| crate::assets::load(c, &id));
+    let load_result = db.with_conn(|c| crate::assets::load_for_note(c, &note_id, &id));
 
     // Only the app's own origin may read these bytes cross-origin.
     let allow_origin = asset_allowed_origin(
@@ -1240,15 +1232,10 @@ fn serve_asset_bytes<R: tauri::Runtime>(
                     tauri::http::header::CONTENT_SECURITY_POLICY,
                     "default-src 'none'; style-src 'unsafe-inline'; sandbox",
                 )
-                // Bytes for a given asset id never change (a new upload
-                // produces a new id), so allow long-lived caching. Sync's
-                // "fetch fresh bytes for previously-missing asset" path
-                // goes from 404 → 200 — browsers don't aggressively cache
-                // 404s, so this stays correct.
-                .header(
-                    tauri::http::header::CACHE_CONTROL,
-                    "public, max-age=31536000, immutable",
-                )
+                // The URL names the note, not its space, and a note can
+                // move to a space whose copy of the id differs, so the
+                // webview asks again each time.
+                .header(tauri::http::header::CACHE_CONTROL, "no-cache")
                 // Responses differ by Origin, so caches must not share them.
                 .header(tauri::http::header::VARY, "Origin");
             if let Some(origin) = allow_origin {
@@ -1266,6 +1253,18 @@ fn serve_asset_bytes<R: tauri::Runtime>(
             log::warn!("[asset-scheme] {id} lookup failed: {err}");
             empty_asset_response(tauri::http::StatusCode::NOT_FOUND)
         }
+    }
+}
+
+/// The note and attachment ids in an asset URL's path, percent-decoded.
+fn asset_path(path: &str) -> (String, String) {
+    let decode = |part: &str| match urlencoding::decode(part) {
+        Ok(decoded) => decoded.into_owned(),
+        Err(_) => part.to_string(),
+    };
+    match path.trim_start_matches('/').split_once('/') {
+        Some((note, asset)) => (decode(note), decode(asset)),
+        None => (String::new(), decode(path.trim_start_matches('/'))),
     }
 }
 
@@ -1306,6 +1305,24 @@ mod asset_scheme_tests {
                 "{origin} must not be echoed"
             );
         }
+    }
+
+    /// The path `mapAssetUrlToWebview` in `src/lib/assets/bridge.ts` builds.
+    #[test]
+    fn an_asset_path_names_the_note_and_the_attachment() {
+        assert_eq!(
+            super::asset_path("/note_1/asset_2"),
+            ("note_1".to_string(), "asset_2".to_string())
+        );
+        assert_eq!(
+            super::asset_path("/note%20a/asset_b%2Fc"),
+            ("note a".to_string(), "asset_b/c".to_string())
+        );
+        assert_eq!(
+            super::asset_path("/asset_2").0,
+            "",
+            "no note, nothing found"
+        );
     }
 
     #[test]

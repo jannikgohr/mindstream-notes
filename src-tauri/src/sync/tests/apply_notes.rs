@@ -673,15 +673,30 @@ fn a_moved_note_takes_in_the_edit_it_never_pulled() {
         Ok(())
     })
     .unwrap();
-    // Another device edited the note where it was, after this one last pulled.
+    // Another device edited the note where it was, after this one last
+    // pulled, and linked an attachment of the vault there.
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO assets (id, mime_type, bytes, size, created, modified, content_hash)
+             VALUES ('asset_img', 'image/png', x'00', 1, 1, 1, 'h')",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let line = "Their line asset:mindstream/asset_img";
     let mut theirs = remote_note("note_x", None, None);
-    theirs.yrs_state = yrs_doc::append_editor_block_for_tests(&base, 7, "Their line", None);
-    theirs.body = "Draft\n\nTheir line".into();
+    theirs.yrs_state = yrs_doc::append_editor_block_for_tests(&base, 7, line, None);
+    theirs.body = format!("Draft\n\n{line}");
 
     assert!(absorb_unseen_note(&db, &theirs, "uid_x").unwrap());
 
     let (_, state) = body_state(&db, "note_x");
     assert!(yrs_doc::live_strings(&state).contains("Their line"));
+    let shown = db
+        .with_conn(|c| crate::assets::load_for_note(c, "note_x", "asset_img"))
+        .unwrap();
+    assert_eq!(shown.summary.owning_note_id.as_deref(), Some("note_x"));
     assert_eq!(
         home_of(&db, "note_x"),
         (Some("shared".into()), Some("scope_1".into()), None, 1),

@@ -70,11 +70,12 @@ describe('binary PDF asset IPC', () => {
     vi.mocked(invoke)
       .mockResolvedValueOnce(bytes.buffer)
       .mockResolvedValueOnce(Array.from(bytes));
-    expect(await fetchAssetBytes('asset_pdf', 'application/pdf')).toEqual(
-      bytes
-    );
-    expect(await fetchAssetBytes('asset_pdf')).toEqual(bytes);
+    expect(
+      await fetchAssetBytes('note_a', 'asset_pdf', 'application/pdf')
+    ).toEqual(bytes);
+    expect(await fetchAssetBytes('note_a', 'asset_pdf')).toEqual(bytes);
     expect(invoke).toHaveBeenNthCalledWith(1, 'fetch_asset_bytes', {
+      noteId: 'note_a',
       id: 'asset_pdf',
       mimeType: 'application/pdf'
     });

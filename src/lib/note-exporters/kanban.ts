@@ -38,7 +38,9 @@ export const kanbanExporters: NoteExporter[] = (
             : JSON.stringify(board, null, 2);
       const body =
         format === 'md'
-          ? await (await import('./document')).inlineNoteAssets(content)
+          ? await (
+              await import('./document')
+            ).inlineNoteAssets(note.id, content)
           : content;
       await saveExportFile(textFile(note.title, format, body));
     }

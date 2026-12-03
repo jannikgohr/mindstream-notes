@@ -89,7 +89,7 @@ describe('Markdown note exporters', () => {
       await markdownExporters
         .find((entry) => entry.id === `markdown.${format}`)!
         .run(note.id);
-      expect(fetchDrawingAsset).toHaveBeenCalledWith('chart');
+      expect(fetchDrawingAsset).toHaveBeenCalledWith('note-1', 'chart');
       expect(strFromU8(saveFileExport.mock.calls[0][0].bytes)).toContain(
         'data:image/png;base64,AQID'
       );

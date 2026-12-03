@@ -113,7 +113,7 @@ async function loadPdfNoteSources(
 ): Promise<PdfNoteSources> {
   const { note, assetId } = await loadPdfNote(noteId);
 
-  const bytes = await fetchAssetBytes(assetId, 'application/pdf');
+  const bytes = await fetchAssetBytes(noteId, assetId, 'application/pdf');
 
   const pdfBytes = await applyFormValuesToPdf(bytes, liveFormValuesFrom(note));
   const annotations = [
@@ -217,7 +217,7 @@ export async function exportOriginalPdfNote(noteId: string): Promise<void> {
     {
       format: 'pdf',
       name: `${sanitizePdfFilename(note.title)} (original).pdf`,
-      bytes: await fetchAssetBytes(assetId, 'application/pdf')
+      bytes: await fetchAssetBytes(noteId, assetId, 'application/pdf')
     },
     tUi('export.save.originalPdf')
   );
@@ -230,7 +230,7 @@ export async function exportPdfAnnotationsMarkdown(
   const { annotationsMarkdown } = await import('./pdf-markdown');
   const content = await annotationsMarkdown(
     note.title,
-    await fetchAssetBytes(assetId, 'application/pdf'),
+    await fetchAssetBytes(noteId, assetId, 'application/pdf'),
     liveAnnotationsFrom(note)
   );
   await saveExportFile(textFile(`${note.title} annotations`, 'md', content));

@@ -81,10 +81,11 @@ describe('ExportSession', () => {
 
   it('passes asset copies and save options through', async () => {
     const session = await ExportSession.begin({ kind: 'folder', root: '/x' });
-    await session.copyAsset('_assets/a.png', 'asset_a', 'image/png');
+    await session.copyAsset('_assets/a.png', 'note_a', 'asset_a', 'image/png');
     expect(ipc.invoke).toHaveBeenCalledWith('export_copy_asset', {
       token: 'token-1',
       path: '_assets/a.png',
+      noteId: 'note_a',
       assetId: 'asset_a',
       mimeType: 'image/png'
     });
@@ -118,17 +119,17 @@ describe('ExportSession', () => {
 
 describe('exportAssetTypes', () => {
   it('skips the call for no ids and parses the reply', async () => {
-    expect(await exportAssetTypes([])).toEqual(new Map());
+    expect(await exportAssetTypes('note_a', [])).toEqual(new Map());
     expect(ipc.invoke).not.toHaveBeenCalled();
     ipc.invoke.mockResolvedValueOnce({ asset_a: 'image/png' });
-    expect(await exportAssetTypes(['asset_a', 'asset_b'])).toEqual(
+    expect(await exportAssetTypes('note_a', ['asset_a', 'asset_b'])).toEqual(
       new Map([['asset_a', 'image/png']])
     );
   });
 
   it('rejects a reply that is not a map of strings', async () => {
     ipc.invoke.mockResolvedValueOnce({ asset_a: 3 });
-    await expect(exportAssetTypes(['asset_a'])).rejects.toThrow();
+    await expect(exportAssetTypes('note_a', ['asset_a'])).rejects.toThrow();
   });
 });
 

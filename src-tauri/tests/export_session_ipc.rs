@@ -103,7 +103,8 @@ impl Fixture {
         self.call("export_write", body)
     }
 
-    fn upload(&self, mime: &str, bytes: &[u8]) -> String {
+    /// A new note with an attachment: the note's id and the attachment's.
+    fn upload(&self, mime: &str, bytes: &[u8]) -> (String, String) {
         let note: Value = self
             .json("create_note", json!({ "input": { "title": "Owner" } }))
             .unwrap()
@@ -118,7 +119,10 @@ impl Fixture {
             .unwrap()
             .deserialize()
             .unwrap();
-        summary["id"].as_str().unwrap().to_string()
+        (
+            note["id"].as_str().unwrap().to_string(),
+            summary["id"].as_str().unwrap().to_string(),
+        )
     }
 
     fn staging(&self) -> PathBuf {
@@ -150,12 +154,12 @@ fn a_folder_export_joins_chunks_and_copies_assets_on_both_bridges() {
         let fixture = Fixture::new();
         let root = tempfile::tempdir().unwrap();
         let picture = [137u8, 80, 78, 71, 0, 255];
-        let asset = fixture.upload("image/png", &picture);
+        let (note, asset) = fixture.upload("image/png", &picture);
 
         let types: HashMap<String, String> = fixture
             .json(
                 "export_asset_types",
-                json!({ "ids": [asset.clone(), "asset_missing"] }),
+                json!({ "noteId": note, "ids": [asset.clone(), "asset_missing"] }),
             )
             .unwrap()
             .deserialize()
@@ -175,6 +179,7 @@ fn a_folder_export_joins_chunks_and_copies_assets_on_both_bridges() {
                 json!({
                     "token": token,
                     "path": format!("Grüße/_assets/{asset}.png"),
+                    "noteId": note,
                     "assetId": asset,
                     "mimeType": "image/png"
                 }),
@@ -208,7 +213,7 @@ fn a_folder_export_joins_chunks_and_copies_assets_on_both_bridges() {
 fn asset_copies_check_the_stored_type_and_that_the_asset_exists() {
     let fixture = Fixture::new();
     let root = tempfile::tempdir().unwrap();
-    let asset = fixture.upload("image/png", &[1, 2, 3]);
+    let (note, asset) = fixture.upload("image/png", &[1, 2, 3]);
     let token = fixture.begin(json!({ "kind": "folder", "root": root.path() }));
     let wrong_type = fixture
         .json(
@@ -216,6 +221,7 @@ fn asset_copies_check_the_stored_type_and_that_the_asset_exists() {
             json!({
                 "token": token,
                 "path": "doc.pdf",
+                "noteId": note,
                 "assetId": asset,
                 "mimeType": "application/pdf"
             }),
@@ -225,7 +231,7 @@ fn asset_copies_check_the_stored_type_and_that_the_asset_exists() {
     assert!(fixture
         .json(
             "export_copy_asset",
-            json!({ "token": token, "path": "gone.png", "assetId": "asset_gone" }),
+            json!({ "token": token, "path": "gone.png", "noteId": note, "assetId": "asset_gone" }),
         )
         .is_err());
     assert!(!root.path().join("doc.pdf").exists());
@@ -335,7 +341,10 @@ fn malformed_requests_are_refused() {
 
     let ids: Vec<String> = (0..10_001).map(|i| format!("asset_{i}")).collect();
     assert!(fixture
-        .json("export_asset_types", json!({ "ids": ids }))
+        .json(
+            "export_asset_types",
+            json!({ "noteId": "note_x", "ids": ids })
+        )
         .is_err());
 }
 
@@ -361,7 +370,7 @@ fn finish_to(fixture: &Fixture, token: &str, destination: Option<PathBuf>) -> bo
 fn a_finished_archive_lands_at_the_picked_path_with_every_entry() {
     let fixture = Fixture::new();
     let picture = [137u8, 80, 78, 71, 0, 255];
-    let asset = fixture.upload("image/png", &picture);
+    let (note, asset) = fixture.upload("image/png", &picture);
     let token = fixture.begin(json!({ "kind": "archive" }));
     fixture
         .write(&token, "Work/Note.md", true, 5, b"# Hey", true)
@@ -369,7 +378,7 @@ fn a_finished_archive_lands_at_the_picked_path_with_every_entry() {
     fixture
         .json(
             "export_copy_asset",
-            json!({ "token": token, "path": "Work/_assets/a.png", "assetId": asset }),
+            json!({ "token": token, "path": "Work/_assets/a.png", "noteId": note, "assetId": asset }),
         )
         .unwrap();
 

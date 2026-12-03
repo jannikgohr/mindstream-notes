@@ -68,6 +68,7 @@ export class ExportSession {
   /** Copy a stored asset into the export without loading it here. */
   copyAsset = async (
     path: string,
+    noteId: string,
     assetId: string,
     mimeType?: string
   ): Promise<void> => {
@@ -75,6 +76,7 @@ export class ExportSession {
       await invokeTauri<unknown>(TauriCommandName.ExportCopyAsset, {
         token: this.token,
         path,
+        noteId,
         assetId,
         mimeType
       }),
@@ -127,13 +129,20 @@ export async function saveFileNatively(
   return session.finish(save);
 }
 
-/** MIME types of stored assets, keyed by id. Unknown ids are left out. */
+/**
+ * MIME types of the attachments the note `noteId` shows, keyed by id.
+ * Unknown ids are left out.
+ */
 export async function exportAssetTypes(
+  noteId: string,
   ids: string[]
 ): Promise<Map<string, string>> {
   if (ids.length === 0) return new Map();
   const raw = assertRecord(
-    await invokeTauri<unknown>(TauriCommandName.ExportAssetTypes, { ids }),
+    await invokeTauri<unknown>(TauriCommandName.ExportAssetTypes, {
+      noteId,
+      ids
+    }),
     'export_asset_types response'
   );
   return new Map(

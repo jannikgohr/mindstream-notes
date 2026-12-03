@@ -62,7 +62,7 @@ describe('freeform exports', () => {
   it('saves an editable scene with embedded files and deleted elements intact', async () => {
     await exporter('excalidraw').run('drawing');
     expect(loadNote).toHaveBeenCalledWith('drawing');
-    expect(buildExcalidrawFile).toHaveBeenCalledWith([1, 2, 3]);
+    expect(buildExcalidrawFile).toHaveBeenCalledWith('drawing', [1, 2, 3]);
     expect(saveFileExport).toHaveBeenCalledOnce();
     const file = saveFileExport.mock.calls[0][0];
     expect(file).toMatchObject({

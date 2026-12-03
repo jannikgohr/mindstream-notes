@@ -238,9 +238,13 @@
   let backgroundProgress = $state('');
   const backgroundUpgrade = new AbortController();
   let upgradingBackgrounds = false;
-  const backgrounds = createPdfBackgroundCache(scheduleDraw, (error) => {
-    backgroundError = String(error);
-  });
+  const backgrounds = createPdfBackgroundCache(
+    () => noteId,
+    scheduleDraw,
+    (error) => {
+      backgroundError = String(error);
+    }
+  );
 
   const historyCapture = createHistoryCapture({
     noteId: () => noteId,
@@ -3207,6 +3211,7 @@
   <div bind:this={canvasHostEl} class="relative min-h-0 flex-1">
     {#if pageManagerOpen && allowPageEditing}
       <InkPageManager
+        {noteId}
         pages={documentPages}
         disabled={isTrashed || !doc}
         initialPageId={sorterPageId}

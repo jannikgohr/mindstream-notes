@@ -21,20 +21,6 @@ pub(in crate::sync) enum ApplyAssetOutcome {
     Skipped,
 }
 
-/// Apply a decoded asset payload if its space may write the row it names.
-pub(in crate::sync) fn apply_asset_payload_claimed(
-    db: &Db,
-    payload: &AssetPayload,
-    uid: &str,
-    etag: &str,
-    scope: Option<&str>,
-) -> AppResult<Pulled<ApplyAssetOutcome>> {
-    if !db.with_conn(|c| may_write_asset(c, &payload.id, scope))? {
-        return Ok(Pulled::Refused);
-    }
-    apply_asset_payload(db, payload, uid, etag, scope).map(Pulled::Done)
-}
-
 /// Apply a decoded asset payload to local SQLite. Split out from `apply_asset`
 /// so reference reconciliation can be tested without constructing an Etebase
 /// item.
@@ -93,10 +79,45 @@ pub(in crate::sync) fn apply_asset_payload(
             return Ok(ApplyAssetOutcome::Orphaned);
         }
 
+        // Two devices that each took the attachment into this space put up
+        // an item each. Every device keeps the smaller uid and deletes the
+        // other, so all of them end with the same one.
+        let other: Option<(String, String)> = tx
+            .query_row(
+                "SELECT uid, etag FROM sync_items
+                  WHERE kind = 'asset' AND row_id = ?1 AND space_id = ?2 AND state = 'live'
+                    AND uid != ?3",
+                params![payload.id, space, uid],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        if let Some((other, other_etag)) = &other {
+            let (keep, lose, lose_etag) = if other.as_str() < uid {
+                (other.as_str(), uid, etag)
+            } else {
+                (uid, other.as_str(), other_etag.as_str())
+            };
+            log::info!(
+                "[sync] attachment {} has two items in its space; keeping {keep}",
+                payload.id
+            );
+            tx.execute(
+                "INSERT INTO sync_items (space_id, uid, kind, state, row_id, etag)
+                 VALUES (?1, ?2, 'asset', 'retiring', ?3, ?4)
+                 ON CONFLICT (space_id, uid) DO UPDATE SET
+                    state = 'retiring', row_id = excluded.row_id, etag = excluded.etag",
+                params![space, lose, payload.id, lose_etag],
+            )?;
+            if keep != uid {
+                tx.commit()?;
+                return Ok(ApplyAssetOutcome::Skipped);
+            }
+        }
+
         let exists = tx
             .query_row(
-                "SELECT 1 FROM assets WHERE id = ?1",
-                params![payload.id],
+                "SELECT 1 FROM assets WHERE space_id = ?1 AND id = ?2",
+                params![space, payload.id],
                 |_| Ok(true),
             )
             .optional()?
@@ -110,9 +131,8 @@ pub(in crate::sync) fn apply_asset_payload(
                 &format!(
                     "UPDATE assets
                      SET owning_note_id = ?1, mime_type = ?2, bytes = ?3,
-                         size = ?4, modified = ?5, {SYNCED}, space_id = ?6,
-                         content_hash = ?7, claim = 'home'
-                     WHERE id = ?8"
+                         size = ?4, modified = ?5, {SYNCED}, content_hash = ?7
+                     WHERE space_id = ?6 AND id = ?8"
                 ),
                 params![
                     payload.owning_note_id,

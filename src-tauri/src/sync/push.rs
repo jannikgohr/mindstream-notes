@@ -95,12 +95,16 @@ fn fetch_existing(
     Ok(found)
 }
 
-/// 0.5.x only, goes with the 0.4 import: the rows of `kind` among `rows`
-/// that the import brought over and that go up for the first time get a uid
-/// every device that imported them derives the same (`named`). A row whose
-/// item another device put up since this sync's pull is left out: the next
-/// pull brings that item. Two devices whose first syncs overlap so make one
+/// The rows of `kind` among `rows` that go up for the first time and that
+/// another device may put up too get a uid every such device derives the
+/// same (`named`). A row whose item another device put up since this sync's
+/// pull is left out: the next pull brings that item. Two devices so make one
 /// item of each row instead of two.
+///
+/// Those rows are every attachment, in every space: its id names one row of
+/// a space, and every device that follows a move copies it into the new
+/// space. In 0.5.x, also the rows the 0.4 import brought over, whose first
+/// syncs on two devices can overlap.
 fn first_uploads<R>(
     db: &Db,
     im: &ItemManager,
@@ -109,7 +113,8 @@ fn first_uploads<R>(
     rows: Vec<R>,
     row: impl Fn(&R) -> (&str, Option<&str>),
 ) -> AppResult<(Vec<R>, HashMap<String, String>)> {
-    if scope.is_some() {
+    let every = kind == "asset";
+    if scope.is_some() && !every {
         return Ok((rows, HashMap::new()));
     }
     let listed = {
@@ -119,11 +124,15 @@ fn first_uploads<R>(
             .filter(|(_, uid)| uid.is_none())
             .map(|(id, _)| id)
             .collect();
-        db.with_conn(|c| {
-            Ok(mindstream_storage_core::old_vault::first_uploads(
-                c, kind, &new,
-            )?)
-        })?
+        if every {
+            new.into_iter().map(str::to_string).collect()
+        } else {
+            db.with_conn(|c| {
+                Ok(mindstream_storage_core::old_vault::first_uploads(
+                    c, kind, &new,
+                )?)
+            })?
+        }
     };
     if listed.is_empty() {
         return Ok((rows, HashMap::new()));
@@ -1327,11 +1336,19 @@ fn acknowledge_push(conn: &Connection, receipt: PushReceipt<'_>) -> AppResult<()
     let space = spaces::id(receipt.scope);
     // What the server had under the item, read or not, is gone.
     quarantine::clear(conn, receipt.scope, receipt.uid)?;
-    // Signatures never leave the vault.
+    // Signatures never leave the vault, and an attachment is a row of each
+    // space it is in.
     let row_space: Option<String> = if matches!(receipt.kind, PushedKind::Signature) {
         conn.query_row(
             "SELECT 'vault' FROM signatures WHERE id = ?1",
             params![receipt.id],
+            |r| r.get(0),
+        )
+        .optional()?
+    } else if matches!(receipt.kind, PushedKind::Asset) {
+        conn.query_row(
+            "SELECT space_id FROM assets WHERE space_id = ?1 AND id = ?2",
+            params![space, receipt.id],
             |r| r.get(0),
         )
         .optional()?
@@ -1343,8 +1360,19 @@ fn acknowledge_push(conn: &Connection, receipt: PushReceipt<'_>) -> AppResult<()
         )
         .optional()?
     };
-    let still_its = row_space.as_deref() == Some(space)
-        && sync_items::live_uid(conn, kind, receipt.id)?.as_deref() == receipt.previous_uid;
+    let live_uid: Option<String> = if matches!(receipt.kind, PushedKind::Asset) {
+        conn.query_row(
+            "SELECT uid FROM sync_items
+              WHERE kind = 'asset' AND row_id = ?1 AND space_id = ?2 AND state = 'live'",
+            params![receipt.id, space],
+            |r| r.get(0),
+        )
+        .optional()?
+    } else {
+        sync_items::live_uid(conn, kind, receipt.id)?
+    };
+    let still_its =
+        row_space.as_deref() == Some(space) && live_uid.as_deref() == receipt.previous_uid;
     // A row that went or moved on while this went up keeps nothing of it,
     // and the item is deleted again.
     if !still_its {
@@ -1365,6 +1393,13 @@ fn acknowledge_push(conn: &Connection, receipt: PushReceipt<'_>) -> AppResult<()
             ", claim = 'home'",
             ", tags_state = CASE WHEN rev = ?2 THEN ?3 ELSE tags_state END",
         ),
+        PushedKind::Asset => {
+            conn.execute(
+                "UPDATE assets SET pushed_rev = MAX(pushed_rev, ?2) WHERE id = ?1 AND space_id = ?3",
+                params![receipt.id, receipt.rev, space],
+            )?;
+            return Ok(());
+        }
         _ => (", claim = 'home'", ""),
     };
     let sql =

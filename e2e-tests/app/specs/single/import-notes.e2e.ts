@@ -235,6 +235,7 @@ describe('T3 notes importer', function () {
     expect(planAssetId).toBe(homeAssetId);
     if (!homeAssetId) throw new Error('Imported home note has no asset ID');
     const asset = await invokeTauri<AssetRow>('fetch_drawing_asset', {
+      noteId: home?.id,
       id: homeAssetId
     });
     expect(asset.mime_type).toBe('image/png');

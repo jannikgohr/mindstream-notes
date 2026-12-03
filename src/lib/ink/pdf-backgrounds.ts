@@ -120,8 +120,12 @@ export async function pdfPages(bytes: Uint8Array): Promise<InkPage[]> {
   }
 }
 
-/** A bounded render cache per editor; PDF work never blocks pointer handlers. */
+/**
+ * A bounded render cache per editor; PDF work never blocks pointer handlers.
+ * `noteId` names the note whose attachments it draws.
+ */
 export function createPdfBackgroundCache(
+  noteId: () => string,
   changed: () => void,
   failed: (error: unknown) => void
 ) {
@@ -139,7 +143,7 @@ export function createPdfBackgroundCache(
   const renders = new Map<string, { cancel(): void }>();
   let closed = false;
   async function loadImage(id: string): Promise<HTMLCanvasElement> {
-    const bytes = await fetchAssetBytes(id, 'image/jpeg');
+    const bytes = await fetchAssetBytes(noteId(), id, 'image/jpeg');
     const bitmap = await createImageBitmap(
       new Blob([new Uint8Array(bytes)], { type: 'image/jpeg' })
     );
@@ -168,7 +172,9 @@ export function createPdfBackgroundCache(
   const documentFor = (assetId: string) => {
     let source = sources.get(assetId);
     if (!source) {
-      source = fetchAssetBytes(assetId, 'application/pdf').then(openPdf);
+      source = fetchAssetBytes(noteId(), assetId, 'application/pdf').then(
+        openPdf
+      );
       sources.set(assetId, source);
       void source.catch(() => sources.delete(assetId));
     }
@@ -309,6 +315,7 @@ export function createPdfBackgroundCache(
 
 const pageText = new Map<string, string>();
 export async function extractInkBackgroundText(
+  noteId: string,
   pages: InkPage[],
   recognized: { pageId: string; text: string }[] = []
 ): Promise<string> {
@@ -333,9 +340,10 @@ export async function extractInkBackgroundText(
         (p.background.textAssetId ?? p.background.assetId) === assetId
     );
     for (const page of relevant) {
-      const key = `${assetId}:${page.background!.pageIndex}`;
+      const key = `${noteId}:${assetId}:${page.background!.pageIndex}`;
       if (!pageText.has(key)) {
         const cached = await cachedPdfPageText(
+          noteId,
           assetId,
           page.background!.pageIndex
         );
@@ -343,11 +351,11 @@ export async function extractInkBackgroundText(
       }
     }
     const missing = relevant.filter(
-      (p) => !pageText.has(`${assetId}:${p.background!.pageIndex}`)
+      (p) => !pageText.has(`${noteId}:${assetId}:${p.background!.pageIndex}`)
     );
     if (missing.length) {
       const pdf = await openPdf(
-        await fetchAssetBytes(assetId, 'application/pdf')
+        await fetchAssetBytes(noteId, assetId, 'application/pdf')
       );
       try {
         for (const page of missing) {
@@ -356,8 +364,16 @@ export async function extractInkBackgroundText(
           const value = content.items
             .map((item) => ('str' in item ? item.str : ''))
             .join(' ');
-          pageText.set(`${assetId}:${page.background!.pageIndex}`, value);
-          await cachedPdfPageText(assetId, page.background!.pageIndex, value);
+          pageText.set(
+            `${noteId}:${assetId}:${page.background!.pageIndex}`,
+            value
+          );
+          await cachedPdfPageText(
+            noteId,
+            assetId,
+            page.background!.pageIndex,
+            value
+          );
         }
       } finally {
         await pdf.destroy();
@@ -366,7 +382,7 @@ export async function extractInkBackgroundText(
     for (const page of relevant)
       text.set(
         page.id,
-        pageText.get(`${assetId}:${page.background!.pageIndex}`) ?? ''
+        pageText.get(`${noteId}:${assetId}:${page.background!.pageIndex}`) ?? ''
       );
   }
   const result = pages
@@ -390,7 +406,7 @@ export async function indexInkNote(noteId: string): Promise<void> {
     const pages = ink.pages();
     const recognized = readRecognizedText(ink.doc);
     const signature = backgroundSignature(pages, recognized);
-    const text = await extractInkBackgroundText(pages, recognized);
+    const text = await extractInkBackgroundText(noteId, pages, recognized);
     await setPdfText(noteId, text, signature);
   } finally {
     ink.doc.destroy();

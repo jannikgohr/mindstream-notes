@@ -69,7 +69,7 @@ describe('persistent ink page images', () => {
   it('loads JPEGs once and reuses them at every zoom level without fetching a PDF', async () => {
     const changed = vi.fn();
     const failed = vi.fn();
-    const cache = createPdfBackgroundCache(changed, failed);
+    const cache = createPdfBackgroundCache(() => 'note', changed, failed);
     cache.beginFrame();
     expect(cache.get(page, 1)).toBeNull();
     cache.endFrame();
@@ -79,7 +79,7 @@ describe('persistent ink page images', () => {
     for (const scale of [0.5, 2, 4, 8])
       expect(cache.get(page, scale)).toBe(first);
     expect(fetchAssetBytes).toHaveBeenCalledTimes(2);
-    expect(fetchAssetBytes.mock.calls.map(([id]) => id).sort()).toEqual([
+    expect(fetchAssetBytes.mock.calls.map(([, id]) => id).sort()).toEqual([
       'asset_jpeg',
       'asset_preview'
     ]);
@@ -89,7 +89,7 @@ describe('persistent ink page images', () => {
 
   it('uses persisted text in page order without opening any source PDF', async () => {
     expect(
-      await extractInkBackgroundText([
+      await extractInkBackgroundText('note', [
         page,
         {
           ...page,

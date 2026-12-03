@@ -654,20 +654,19 @@ impl Applier<'_> {
                 Pulled::Refused => refuse(),
             },
             Body::Asset(payload) => {
-                match apply_asset_payload_claimed(db, &payload, uid, etag, scope)? {
-                    Pulled::Done(ApplyAssetOutcome::Applied(id)) => {
+                match apply_asset_payload(db, &payload, uid, etag, scope)? {
+                    ApplyAssetOutcome::Applied(id) => {
                         report.assets_pulled += 1;
                         self.delta.assets_pulled_ids.push(id);
                     }
-                    Pulled::Done(ApplyAssetOutcome::Orphaned) if note_waits => refuse(),
+                    ApplyAssetOutcome::Orphaned if note_waits => refuse(),
                     // Its note is not in this space, or could not be read. The
                     // note was applied before it if it was coming at all, so
                     // waiting would not help.
-                    Pulled::Done(ApplyAssetOutcome::Orphaned) => {
+                    ApplyAssetOutcome::Orphaned => {
                         log::warn!("[sync] asset item {uid} has no note here; skipped")
                     }
-                    Pulled::Done(ApplyAssetOutcome::Skipped) => {}
-                    Pulled::Refused => refuse(),
+                    ApplyAssetOutcome::Skipped => {}
                 }
             }
             Body::Signature(payload) => {

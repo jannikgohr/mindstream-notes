@@ -37,8 +37,7 @@ const MIGRATIONS: &[Migration] = &[Migration {
     // `grace` while an item of a space this device cannot see may still
     // continue the move. `from_*` is the item it was let go from and
     // `awaits_*` the item it waits for, by collection uid; `waited` counts
-    // the syncs it has waited (`sync::claim`). An asset is `home` or
-    // `let_go`, which another space's item for it may take over.
+    // the syncs it has waited (`sync::claim`).
     //
     // `trashed_at` on a note or folder puts it in the trash where it is.
     // What is in a trashed folder is in the trash with it and keeps its own
@@ -259,7 +258,11 @@ const MIGRATIONS: &[Migration] = &[Migration {
         ) STRICT;
         CREATE INDEX idx_note_versions_note ON note_versions(note_id, created DESC);
 
-        -- An asset lives while `asset_refs` names a note for it.
+        -- An attachment is keyed by its space and its id, and its id never
+        -- changes: a note moved to another space takes a copy of each
+        -- attachment it shows under the same id, so nothing in the note is
+        -- rewritten. A note finds an attachment in its own space only.
+        -- An asset lives while a note of its space names it in `asset_refs`.
         -- `owning_note_id` is only the note that created it: it is on the
         -- sync wire, and ON DELETE SET NULL keeps it from deciding when the
         -- blob dies.
@@ -267,7 +270,7 @@ const MIGRATIONS: &[Migration] = &[Migration {
         -- includes the space: matching across spaces would reuse a vault
         -- asset inside a shared folder and push it to its members.
         CREATE TABLE assets (
-            id             TEXT PRIMARY KEY,
+            id             TEXT NOT NULL,
             owning_note_id TEXT REFERENCES notes(id) ON DELETE SET NULL,
             mime_type      TEXT NOT NULL,
             bytes          BLOB NOT NULL,
@@ -277,8 +280,8 @@ const MIGRATIONS: &[Migration] = &[Migration {
             modified       INTEGER NOT NULL CHECK (modified > 0),
             rev            INTEGER NOT NULL DEFAULT 1 CHECK (rev > 0),
             pushed_rev     INTEGER NOT NULL DEFAULT 0 CHECK (pushed_rev >= 0 AND pushed_rev <= rev),
-            claim          TEXT NOT NULL DEFAULT 'home' CHECK (claim IN ('home', 'let_go')),
-            space_id       TEXT NOT NULL DEFAULT 'vault' REFERENCES spaces(id)
+            space_id       TEXT NOT NULL DEFAULT 'vault' REFERENCES spaces(id),
+            PRIMARY KEY (space_id, id)
         ) STRICT;
         CREATE INDEX idx_assets_owning_note ON assets(owning_note_id);
         CREATE INDEX idx_assets_unpushed ON assets(space_id) WHERE rev > pushed_rev;
@@ -287,24 +290,16 @@ const MIGRATIONS: &[Migration] = &[Migration {
         -- name an attachment by id. A move between spaces, a PDF import and
         -- a backup merge keep ids for the same reason.
         CREATE INDEX idx_assets_space_hash ON assets(space_id, content_hash);
+        CREATE INDEX idx_assets_id ON assets(id);
 
+        -- The note `note_id` shows the attachment `asset_id` of its own
+        -- space, wherever that note is: a move changes no row here.
         CREATE TABLE asset_refs (
-            asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
-            note_id  TEXT NOT NULL REFERENCES notes(id)  ON DELETE CASCADE,
+            asset_id TEXT NOT NULL,
+            note_id  TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
             PRIMARY KEY (asset_id, note_id)
         ) STRICT;
         CREATE INDEX idx_asset_refs_note ON asset_refs(note_id);
-
-        -- An editor opened before a scope move can still save the old id.
-        -- A redirect outlives the original asset; the destination and note
-        -- foreign keys remove it when it is no longer usable.
-        CREATE TABLE asset_id_remaps (
-            note_id      TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
-            old_asset_id TEXT NOT NULL,
-            new_asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
-            PRIMARY KEY (note_id, old_asset_id)
-        ) STRICT;
-        CREATE INDEX idx_asset_id_remaps_target ON asset_id_remaps(new_asset_id);
 
         -- What the asset sweep must look at again: notes whose content or
         -- history changed or that gained a reference row, and assets that
@@ -346,11 +341,14 @@ const MIGRATIONS: &[Migration] = &[Migration {
         END;
 
         CREATE TABLE pdf_page_text (
-            asset_id           TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+            space_id           TEXT NOT NULL,
+            asset_id           TEXT NOT NULL,
             page_index         INTEGER NOT NULL,
             extraction_version INTEGER NOT NULL DEFAULT 1,
             text               TEXT NOT NULL,
-            PRIMARY KEY (asset_id, page_index, extraction_version)
+            PRIMARY KEY (space_id, asset_id, page_index, extraction_version),
+            FOREIGN KEY (space_id, asset_id) REFERENCES assets(space_id, id)
+                ON DELETE CASCADE ON UPDATE CASCADE
         ) STRICT;
 
         -- `data` is JSON owned by the frontend: { width, height, strokes[] }.
@@ -375,6 +373,8 @@ const MIGRATIONS: &[Migration] = &[Migration {
         -- While its row is in another space with no live item there yet, the
         -- delete is the first half of a move (`sync::push`). `deleted_at` is
         -- set on a delete for good: when it was, as a move's `moved_at`.
+        -- An attachment has one live item per space it is in, so its key
+        -- includes the space.
         -- `held` marks the item of a folder copy that a delete for good
         -- reached while something was still in it: the copy keeps the item
         -- if it still holds something once every space has been pulled
@@ -393,7 +393,9 @@ const MIGRATIONS: &[Migration] = &[Migration {
             CHECK (state = 'retiring'
                    OR (row_id IS NOT NULL AND etag IS NOT NULL AND deleted_at IS NULL))
         ) STRICT, WITHOUT ROWID;
-        CREATE UNIQUE INDEX idx_sync_items_live ON sync_items(kind, row_id) WHERE state = 'live';
+        CREATE UNIQUE INDEX idx_sync_items_live
+            ON sync_items(kind, row_id, CASE WHEN kind = 'asset' THEN space_id ELSE '' END)
+            WHERE state = 'live';
         CREATE INDEX idx_sync_items_row ON sync_items(row_id);
         CREATE INDEX idx_sync_items_uid ON sync_items(uid);
 
@@ -406,7 +408,9 @@ const MIGRATIONS: &[Migration] = &[Migration {
             DELETE FROM sync_items WHERE kind = 'folder' AND row_id = old.id AND state = 'live';
         END;
         CREATE TRIGGER assets_item_gone AFTER DELETE ON assets BEGIN
-            DELETE FROM sync_items WHERE kind = 'asset' AND row_id = old.id AND state = 'live';
+            DELETE FROM sync_items
+             WHERE kind = 'asset' AND row_id = old.id AND space_id = old.space_id
+               AND state = 'live';
         END;
         CREATE TRIGGER signatures_item_gone AFTER DELETE ON signatures BEGIN
             DELETE FROM sync_items WHERE kind = 'signature' AND row_id = old.id AND state = 'live';
@@ -452,7 +456,7 @@ const MIGRATIONS: &[Migration] = &[Migration {
               OR new.size IS NOT old.size OR new.created IS NOT old.created
               OR new.modified IS NOT old.modified OR new.space_id IS NOT old.space_id)
         BEGIN
-            UPDATE assets SET rev = rev + 1 WHERE id = new.id;
+            UPDATE assets SET rev = rev + 1 WHERE space_id = new.space_id AND id = new.id;
         END;
         CREATE TRIGGER signatures_rev AFTER UPDATE ON signatures
             WHEN new.rev = old.rev AND new.pushed_rev = old.pushed_rev AND (

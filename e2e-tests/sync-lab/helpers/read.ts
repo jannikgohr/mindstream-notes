@@ -190,10 +190,13 @@ export function imagesOf(r: NoteRow): string[] {
   return [...new Set([...found].map((m) => m[1]))];
 }
 
-export function assetRow(d: Device, id: string) {
+/** The attachment `id` as the note `noteId` shows it: in the note's space. */
+export function assetRow(d: Device, noteId: string, id: string) {
   return d.query<{ owner: string | null; size: number; len: number }>(
-    'SELECT owning_note_id AS owner, size, length(bytes) AS len FROM assets WHERE id = ?',
-    id
+    `SELECT owning_note_id AS owner, size, length(bytes) AS len FROM assets
+      WHERE id = ? AND space_id = (SELECT space_id FROM notes WHERE id = ?)`,
+    id,
+    noteId
   )[0];
 }
 

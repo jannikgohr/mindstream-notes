@@ -58,6 +58,7 @@ describe('document images and URLs', () => {
 
   it('embeds a remote image once when direct and reference images share its URL', async () => {
     const doc = await parseDocument({
+      id: 'note_a',
       title: 'Images',
       body: '![Direct](https://example.com/chart.png) ![Reference][chart]\n\n[chart]: https://example.com/chart.png "Chart"'
     });
@@ -74,6 +75,7 @@ describe('document images and URLs', () => {
 
   it('keeps already embedded images without using the network or canvas', async () => {
     const doc = await parseDocument({
+      id: 'note_a',
       title: 'Inline',
       body: `![Pixel](${PNG})`
     });
@@ -89,6 +91,7 @@ describe('document images and URLs', () => {
     'data:text/html;base64,PHNjcmlwdD4='
   ])('rejects an image source that cannot be embedded: %s', async (url) => {
     const doc = await parseDocument({
+      id: 'note_a',
       title: 'Unsafe image',
       body: `![Image](${url})`
     });
@@ -198,7 +201,7 @@ last
   it('writes embedded Word images with scaled dimensions and reference hyperlinks', async () => {
     const archive = unzipSync(
       await documentDocx(
-        await parseDocument({ title: 'Illustrated report', body })
+        await parseDocument({ id: 'note_a', title: 'Illustrated report', body })
       )
     );
     const xml = strFromU8(archive['word/document.xml']);
@@ -224,7 +227,7 @@ last
   it('writes an illustrated PDF that can be reopened and has image resources', async () => {
     const pdf = await PDFDocument.load(
       await documentPdf(
-        await parseDocument({ title: 'Illustrated report', body })
+        await parseDocument({ id: 'note_a', title: 'Illustrated report', body })
       )
     );
     expect(pdf.getTitle()).toBe('Illustrated report');
@@ -240,6 +243,7 @@ last
     'decodes a remote image once across embedding and rendering',
     async (render) => {
       const doc = await parseDocument({
+        id: 'note_a',
         title: 'Remote image',
         body: '![Chart](https://example.com/chart.png)'
       });
@@ -252,6 +256,7 @@ last
     'rejects unsafe nested images before rendering',
     async (render) => {
       const doc = await parseDocument({
+        id: 'note_a',
         title: 'Unsafe nested image',
         body: '- nested\n\n  ![Image](file:///private/image.png)'
       });
@@ -267,6 +272,7 @@ last
         new Error('Image unavailable')
       );
       const doc = await parseDocument({
+        id: 'note_a',
         title: 'Broken image',
         body: `![Image](${PNG})`
       });

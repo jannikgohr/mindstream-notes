@@ -269,6 +269,8 @@ fn apply_folder_at(
                 }
                 break 'write;
             }
+            let moving: Vec<String> = notes.iter().map(|(id, _)| id.clone()).collect();
+            mindstream_storage_core::sharing::rehome_assets_for_notes(c, &moving, scope, true)?;
             for (table, rows) in [("notes", &notes), ("collections", &folders)] {
                 for (id, depth) in rows {
                     mindstream_storage_core::moves::carried_row(c, table, id, *depth)?;
@@ -278,8 +280,6 @@ fn apply_folder_at(
                     )?;
                 }
             }
-            let notes: Vec<String> = notes.into_iter().map(|(id, _)| id).collect();
-            mindstream_storage_core::sharing::rehome_assets_for_notes(c, &notes, scope)?;
             for (table, kind) in [("collections", "folder"), ("notes", "note")] {
                 mindstream_storage_core::sharing::take_back_left_items(c, table, kind)?;
             }

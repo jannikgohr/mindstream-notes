@@ -7,7 +7,16 @@ use yrs::{Any, Doc, Map, ReadTxn, StateVector, Transact};
 use crate::{assets, db::open_memory_for_tests, error::AppError, notes, pdf_text, sync::yrs_doc};
 
 fn pages_state(asset_id: &str) -> Vec<u8> {
+    pages_state_over(&[], asset_id)
+}
+
+/// `state` with its page showing the background `asset_id`.
+fn pages_state_over(state: &[u8], asset_id: &str) -> Vec<u8> {
     let doc = Doc::new();
+    if !state.is_empty() {
+        let update = <yrs::Update as yrs::updates::decoder::Decode>::decode_v1(state).unwrap();
+        doc.transact_mut().apply_update(update).unwrap();
+    }
     let pages = doc.get_or_insert_map("ink:pages");
     let order = doc.get_or_insert_map("ink:pageOrder");
     let deleted = doc.get_or_insert_map("ink:deletedPages");
@@ -89,11 +98,6 @@ fn image_backgrounds_retain_and_remap_both_image_and_thumbnail_assets() {
         yrs_doc::ink_asset_ids(&state),
         ["asset_image", "asset_thumb"]
     );
-    let rewritten = yrs_doc::replace_asset_id(&state, "asset_thumb", "asset_preview_new");
-    assert_eq!(
-        yrs_doc::ink_asset_ids(&rewritten),
-        ["asset_image", "asset_preview_new"]
-    );
     let db = open_memory_for_tests();
     db.with_conn(|c| {
         let owner = create_ink(c);
@@ -120,7 +124,7 @@ fn image_backgrounds_retain_and_remap_both_image_and_thumbnail_assets() {
         )?;
         notes::purge(c, &owner)?;
         for id in ["asset_image", "asset_thumb"] {
-            assets::load(c, id)?;
+            assets::load_only_for_tests(c, id)?;
         }
         let signature = yrs_doc::ink_background_signature(&note.yrs_state);
         pdf_text::store_ink_text(
@@ -135,18 +139,12 @@ fn image_backgrounds_retain_and_remap_both_image_and_thumbnail_assets() {
 }
 
 #[test]
-fn ink_pages_sign_visible_sources_and_remap_asset_ids() {
+fn ink_pages_sign_visible_sources() {
     let state = pages_state("asset_old");
     assert_eq!(yrs_doc::ink_asset_ids(&state), ["asset_old"]);
     assert_eq!(
         yrs_doc::ink_background_signature(&state),
         r#"[["page_a","asset_old",4]]"#
-    );
-    let rewritten = yrs_doc::replace_asset_id(&state, "asset_old", "asset_new");
-    assert_eq!(yrs_doc::ink_asset_ids(&rewritten), ["asset_new"]);
-    assert_eq!(
-        yrs_doc::ink_background_signature(&rewritten),
-        r#"[["page_a","asset_new",4]]"#
     );
 }
 
@@ -240,7 +238,7 @@ fn ink_conversion_rejects_assets_the_page_document_does_not_reference() {
 }
 
 #[test]
-fn ink_background_survives_source_note_deletion_and_late_save_remaps() {
+fn ink_background_survives_source_note_deletion() {
     let db = open_memory_for_tests();
     let (source, ink, asset_id) = db
         .with_conn(|c| {
@@ -262,18 +260,9 @@ fn ink_background_survives_source_note_deletion_and_late_save_remaps() {
         .unwrap();
     db.with_conn(|c| {
         notes::purge(c, &source)?;
-        assets::load(c, &asset_id)
+        assets::load_only_for_tests(c, &asset_id)
     })
     .unwrap();
-    db.with_conn(|c| {
-        assets::upload_with_id(c, "asset_remapped".into(), assets::UploadAsset { owning_note_id: ink.clone(), mime_type: "application/pdf".into(), bytes: vec![9] })?;
-        c.execute("INSERT INTO asset_id_remaps(note_id, old_asset_id, new_asset_id) VALUES (?1, ?2, 'asset_remapped')", params![ink, asset_id])?;
-        Ok(())
-    }).unwrap();
-    db.with_conn_mut(|c| notes::save_yrs_state(c, &ink, &state))
-        .unwrap();
-    let saved = db.with_conn(|c| notes::load(c, &ink)).unwrap();
-    assert_eq!(yrs_doc::ink_asset_ids(&saved.yrs_state), ["asset_remapped"]);
 }
 
 #[test]
@@ -313,7 +302,7 @@ fn ink_search_rejects_stale_extraction_and_updates_fts_without_dirtying() {
     })
     .unwrap();
     // A new background signature invalidates both cached content and FTS candidates.
-    let changed = yrs_doc::replace_asset_id(&state, "asset_pdf", "asset_other");
+    let changed = pages_state_over(&state, "asset_other");
     db.with_conn_mut(|c| notes::save_yrs_state(c, &ink, &changed))
         .unwrap();
     db.with_conn(|c| {
@@ -390,7 +379,10 @@ fn ink_conversion_reuses_pdf_blob_and_retains_it_after_source_purge() {
         assert_eq!(blobs, 1);
         notes::load(c, &source.summary.id)?;
         notes::purge(c, &source.summary.id)?;
-        assert_eq!(assets::load(c, &asset_id)?.bytes, [37, 80, 68, 70]);
+        assert_eq!(
+            assets::load_only_for_tests(c, &asset_id)?.bytes,
+            [37, 80, 68, 70]
+        );
         assert_eq!(
             yrs_doc::ink_asset_ids(&notes::load(c, &ink.summary.id)?.yrs_state),
             [asset_id]

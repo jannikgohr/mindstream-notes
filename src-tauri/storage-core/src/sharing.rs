@@ -145,6 +145,7 @@ pub fn carry_folder_subtree(
             params![root_folder_id, kind],
         )?;
     }
+    rehome_assets_for_notes(conn, &moving_notes, target_scope, true)?;
     conn.execute(
         &format!(
             "{moving_sql} UPDATE collections SET space_id = ?2, rev = rev + 1
@@ -159,7 +160,6 @@ pub fn carry_folder_subtree(
         ),
         moving,
     )?;
-    rehome_assets_for_notes(conn, &moving_notes, target_scope)?;
     for (table, kind) in [("collections", "folder"), ("notes", "note")] {
         take_back_left_items(conn, table, kind)?;
     }
@@ -196,174 +196,172 @@ pub fn rehome_note_subtree(
     target_scope: Option<&str>,
 ) -> AppResult<()> {
     crate::sync_items::retire(conn, "note", note_id)?;
+    rehome_assets_for_notes(conn, &[note_id.to_string()], target_scope, true)?;
     conn.execute(
         "UPDATE notes SET space_id = ?2, rev = rev + 1 WHERE id = ?1",
         params![note_id, crate::spaces::id(target_scope)],
     )?;
-    rehome_assets_for_notes(conn, &[note_id.to_string()], target_scope)?;
     take_back_left_items(conn, "notes", "note")?;
     crate::moves::moved(conn, "notes", note_id)
 }
 
-#[derive(Debug)]
-pub struct RehomeAsset {
-    id: String,
-    owner: Option<String>,
-    mime_type: String,
-    bytes: Vec<u8>,
-    size: i64,
-    created: i64,
-    space_id: String,
-    content_hash: String,
-}
-
-/// Put every asset referenced by `moving_notes` in the same scope as those
-/// notes. A blob referenced only by moving notes keeps its id. A blob shared
-/// with stationary notes is copied into the target scope and only the moving
-/// notes are rewritten to the new id.
+/// Give the space `target_scope` the attachments that the notes
+/// `moving_notes` show or made, under the same ids, before the notes move
+/// there from the space each is in now. Nothing in the notes changes.
+///
+/// One the target has already stays as it is. Otherwise it is copied there.
+/// When the notes `leave` their space now, an attachment no other note there
+/// shows does not stay behind: it moves, or goes if the target had it. A note
+/// that waits for its new space to send it (`sync::claim`) does not leave
+/// yet, and keeps showing what it has where it is.
 pub fn rehome_assets_for_notes(
     conn: &Connection,
     moving_notes: &[String],
     target_scope: Option<&str>,
+    leave: bool,
 ) -> AppResult<()> {
     if moving_notes.is_empty() {
         return Ok(());
     }
+    let target = crate::spaces::id(target_scope);
     let moving: HashSet<&str> = moving_notes.iter().map(String::as_str).collect();
-    let mut asset_ids = HashSet::new();
+    let mut attached = std::collections::BTreeMap::<(String, String), String>::new();
     for note_id in moving_notes {
         let mut stmt = conn.prepare(
-            "SELECT asset_id FROM asset_refs WHERE note_id = ?1
-             UNION SELECT id FROM assets WHERE owning_note_id = ?1",
+            "SELECT a.space_id, a.id FROM assets a JOIN notes n ON n.id = ?1
+              WHERE a.space_id = n.space_id AND a.space_id != ?2
+                AND (a.owning_note_id = n.id
+                     OR a.id IN (SELECT asset_id FROM asset_refs WHERE note_id = n.id))",
         )?;
-        let rows = stmt.query_map(params![note_id], |r| r.get::<_, String>(0))?;
-        for row in rows {
-            asset_ids.insert(row?);
+        let rows = stmt.query_map(params![note_id, target], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        for key in rows {
+            attached.entry(key?).or_insert_with(|| note_id.clone());
         }
     }
-    for asset_id in asset_ids {
-        let asset = conn.query_row(
-            "SELECT id, owning_note_id, mime_type, bytes, size, created,
-                    space_id, content_hash
-               FROM assets WHERE id = ?1",
-            params![asset_id],
-            |r| {
-                Ok(RehomeAsset {
-                    id: r.get(0)?,
-                    owner: r.get(1)?,
-                    mime_type: r.get(2)?,
-                    bytes: r.get(3)?,
-                    size: r.get(4)?,
-                    created: r.get(5)?,
-                    space_id: r.get(6)?,
-                    content_hash: r.get(7)?,
-                })
-            },
-        )?;
-        if asset.space_id == crate::spaces::id(target_scope) {
-            continue;
-        }
-        let mut refs: Vec<String> = {
-            let mut stmt = conn.prepare("SELECT note_id FROM asset_refs WHERE asset_id = ?1")?;
-            let rows = stmt.query_map(params![asset.id], |r| r.get(0))?;
-            rows.collect::<rusqlite::Result<Vec<_>>>()?
-        };
-        // Older sync payloads may have only the creator anchor.
-        if refs.is_empty() {
-            if let Some(owner) = asset.owner.as_ref() {
-                crate::assets::add_ref(conn, &asset.id, owner)?;
-                refs.push(owner.clone());
-            }
-        }
-        let moving_refs: Vec<&String> = refs
-            .iter()
-            .filter(|id| moving.contains(id.as_str()))
-            .collect();
-        if moving_refs.is_empty() {
-            continue;
-        }
-        let stationary: Vec<&String> = refs
-            .iter()
-            .filter(|id| !moving.contains(id.as_str()))
-            .collect();
-        let now = crate::time::now_ms();
-
-        if stationary.is_empty() {
-            // Keep existing ids stable, including identical destination blobs.
-            crate::sync_items::retire(conn, "asset", &asset.id)?;
-            conn.execute(
-                "UPDATE assets SET owning_note_id = ?1, space_id = ?2,
-                        modified = ?3, rev = rev + 1, claim = 'home' WHERE id = ?4",
-                params![
-                    moving_refs[0],
-                    crate::spaces::id(target_scope),
-                    now,
-                    asset.id
-                ],
+    let now = crate::time::now_ms();
+    for ((space, id), mover) in attached {
+        let staying: Option<String> = {
+            let mut stmt = conn.prepare(
+                "SELECT r.note_id FROM asset_refs r JOIN notes n ON n.id = r.note_id
+                  WHERE r.asset_id = ?1 AND n.space_id = ?2 ORDER BY r.note_id",
             )?;
-            continue;
-        }
-
-        let target_id = match find_asset_in_scope(conn, target_scope, &asset.content_hash)? {
-            Some(id) => id,
-            None => {
-                let id = format!("asset_{}", uuid::Uuid::new_v4());
+            let rows = stmt.query_map(params![id, space], |r| r.get::<_, String>(0))?;
+            let mut staying = None;
+            for note in rows {
+                let note = note?;
+                if !moving.contains(note.as_str()) {
+                    staying = Some(note);
+                    break;
+                }
+            }
+            staying
+        };
+        let in_target: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM assets WHERE space_id = ?1 AND id = ?2)",
+            params![target, id],
+            |r| r.get(0),
+        )?;
+        if leave && staying.is_none() {
+            if in_target {
+                crate::assets::delete_asset(conn, &space, &id)?;
+            } else {
+                crate::sync_items::retire_asset(conn, &space, &id)?;
                 conn.execute(
-                    "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created,
-                                        modified, space_id, content_hash)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                    params![
-                        id,
-                        moving_refs[0],
-                        asset.mime_type,
-                        asset.bytes,
-                        asset.size,
-                        asset.created,
-                        now,
-                        crate::spaces::id(target_scope),
-                        asset.content_hash
-                    ],
+                    "UPDATE assets SET space_id = ?3, owning_note_id = ?4, modified = ?5,
+                            rev = rev + 1
+                      WHERE space_id = ?1 AND id = ?2",
+                    params![space, id, target, mover, now],
                 )?;
-                id
             }
-        };
-        for note_id in moving_refs {
-            rewrite_note_asset_id(conn, note_id, &asset.id, &target_id)?;
-            record_asset_remap(conn, note_id, &asset.id, &target_id)?;
-            conn.execute(
-                "DELETE FROM asset_refs WHERE asset_id = ?1 AND note_id = ?2",
-                params![asset.id, note_id],
-            )?;
-            crate::assets::add_ref(conn, &target_id, note_id)?;
+            continue;
         }
-        if asset.owner.as_deref().is_none_or(|id| moving.contains(id)) {
+        if !in_target {
             conn.execute(
-                "UPDATE assets SET owning_note_id = ?1, modified = ?2, rev = rev + 1 WHERE id = ?3",
-                params![stationary[0], now, asset.id],
+                "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created,
+                                    modified, space_id, content_hash)
+                 SELECT id, ?3, mime_type, bytes, size, created, ?4, ?5, content_hash
+                   FROM assets WHERE space_id = ?1 AND id = ?2",
+                params![space, id, mover, now, target],
             )?;
+        }
+        // The note that made it leaves: one that stays is its owner now, so
+        // the item it goes up as names a note of its space.
+        let owner: Option<String> = conn.query_row(
+            "SELECT owning_note_id FROM assets WHERE space_id = ?1 AND id = ?2",
+            params![space, id],
+            |r| r.get(0),
+        )?;
+        if let (true, Some(staying)) = (leave, staying) {
+            if owner.as_deref().is_none_or(|owner| moving.contains(owner)) {
+                conn.execute(
+                    "UPDATE assets SET owning_note_id = ?3, modified = ?4, rev = rev + 1
+                      WHERE space_id = ?1 AND id = ?2",
+                    params![space, id, staying, now],
+                )?;
+            }
         }
     }
-    take_back_left_items(conn, "assets", "asset")
+    take_back_left_assets(conn)
 }
 
-pub fn record_asset_remap(
-    conn: &Connection,
-    note_id: &str,
-    old_id: &str,
-    new_id: &str,
-) -> AppResult<()> {
-    // Carry older aliases forward before the old destination is deleted.
-    conn.execute(
-        "UPDATE asset_id_remaps SET new_asset_id = ?1
-          WHERE note_id = ?2 AND new_asset_id = ?3",
-        params![new_id, note_id, old_id],
+/// Copy into the space of the note `note_id` what it shows now and only the
+/// space `from` has, under the same ids. For a revision of the note that
+/// came from `from` after the note had left it.
+pub fn bring_shown_assets(conn: &Connection, note_id: &str, from: &str) -> AppResult<()> {
+    let (body, state): (String, Option<Vec<u8>>) = conn.query_row(
+        "SELECT body, yrs_state FROM notes WHERE id = ?1",
+        params![note_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
+    let mut shown = std::collections::HashMap::new();
+    crate::assets::count_asset_refs(&body, &mut shown);
+    if let Some(state) = state.filter(|s| !s.is_empty()) {
+        crate::assets::count_asset_refs(&crate::yrs_doc::live_strings(&state), &mut shown);
+        let drawn = crate::yrs_doc::drawing_asset_ids(&state);
+        for id in crate::yrs_doc::ink_asset_ids(&state)
+            .into_iter()
+            .chain(drawn)
+        {
+            shown.insert(id, 1);
+        }
+    }
+    let now = crate::time::now_ms();
+    for id in shown.keys() {
+        let copied = conn.execute(
+            "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created,
+                                modified, space_id, content_hash)
+             SELECT a.id, ?2, a.mime_type, a.bytes, a.size, a.created, ?4, n.space_id,
+                    a.content_hash
+               FROM assets a JOIN notes n ON n.id = ?2
+              WHERE a.space_id = ?3 AND a.id = ?1 AND n.space_id != ?3
+             ON CONFLICT (space_id, id) DO NOTHING",
+            params![id, note_id, from, now],
+        )?;
+        if copied > 0 {
+            crate::assets::add_ref(conn, id, note_id)?;
+        }
+    }
+    Ok(())
+}
+
+/// [`take_back_left_items`] for attachments, whose items are per space.
+fn take_back_left_assets(conn: &Connection) -> AppResult<()> {
     conn.execute(
-        "INSERT INTO asset_id_remaps(note_id, old_asset_id, new_asset_id)
-         VALUES (?1, ?2, ?3)
-         ON CONFLICT(note_id, old_asset_id)
-         DO UPDATE SET new_asset_id = excluded.new_asset_id",
-        params![note_id, old_id, new_id],
+        "UPDATE sync_items SET state = 'live'
+          WHERE kind = 'asset' AND state = 'retiring' AND deleted_at IS NULL
+            AND etag IS NOT NULL
+            AND EXISTS(SELECT 1 FROM assets a
+                        WHERE a.id = sync_items.row_id AND a.space_id = sync_items.space_id)
+            -- Of two items for one attachment, the one a pull kept.
+            AND sync_items.uid = (SELECT MIN(o.uid) FROM sync_items o
+                                   WHERE o.kind = 'asset' AND o.state = 'retiring'
+                                     AND o.deleted_at IS NULL AND o.etag IS NOT NULL
+                                     AND o.row_id = sync_items.row_id
+                                     AND o.space_id = sync_items.space_id)
+            AND NOT EXISTS(SELECT 1 FROM sync_items l
+                            WHERE l.kind = 'asset' AND l.row_id = sync_items.row_id
+                              AND l.space_id = sync_items.space_id AND l.state = 'live')",
+        [],
     )?;
     Ok(())
 }
@@ -380,27 +378,6 @@ pub fn find_asset_in_scope(
             |r| r.get(0),
         )
         .optional()?)
-}
-
-pub fn rewrite_note_asset_id(
-    conn: &Connection,
-    note_id: &str,
-    old_id: &str,
-    new_id: &str,
-) -> AppResult<()> {
-    let (body, state): (String, Option<Vec<u8>>) = conn.query_row(
-        "SELECT body, yrs_state FROM notes WHERE id = ?1",
-        params![note_id],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
-    let rewritten_body = body.replace(old_id, new_id);
-    let rewritten_state =
-        state.map(|bytes| crate::yrs_doc::replace_asset_id(&bytes, old_id, new_id));
-    conn.execute(
-        "UPDATE notes SET body = ?1, yrs_state = ?2, rev = rev + 1 WHERE id = ?3",
-        params![rewritten_body, rewritten_state, note_id],
-    )?;
-    crate::history::rewrite_asset_id_in_snapshots(conn, note_id, old_id, new_id)
 }
 
 /// The share scope a folder currently belongs to (`None` = the vault). Used to

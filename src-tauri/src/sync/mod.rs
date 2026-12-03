@@ -610,7 +610,6 @@ fn run(
     quarantine::arrive_where_awaited(db)?;
     db.with_conn_mut(drop_emptied_folders)?;
     db.with_conn_mut(follow_parent_space)?;
-    db.with_conn(bring_attachments_along)?;
     db.with_conn_mut(finish_waiting)?;
     if !holds_remain(db)? {
         db.with_conn(forget_moves_seen)?;

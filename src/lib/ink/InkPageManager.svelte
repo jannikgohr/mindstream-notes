@@ -27,6 +27,7 @@
   } from '$lib/edge-auto-scroll';
   import type { PageImageProgress } from './page-images';
   let {
+    noteId,
     pages,
     disabled,
     onBlank,
@@ -39,6 +40,7 @@
     contentRevision,
     strokesForPage
   }: {
+    noteId: string;
     pages: InkPage[];
     disabled: boolean;
     onBlank: (at: number) => void;
@@ -73,6 +75,7 @@
   let closeButton: HTMLButtonElement;
   let thumbnailRevision = $state(0);
   const thumbnails = createPdfBackgroundCache(
+    () => noteId,
     () => thumbnailRevision++,
     (e) => console.warn('[ink] thumbnail failed', e)
   );

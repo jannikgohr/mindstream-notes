@@ -330,12 +330,6 @@ pub fn copy_id(note_id: &str, body: &str) -> String {
     format!("note_{}", derived_uuid(&[note_id, body]))
 }
 
-/// The id of the copy of the attachment `asset_id` that the note copy
-/// `copy_id` shows, the same on every device for the same copy.
-pub fn copy_asset_id(copy_id: &str, asset_id: &str) -> String {
-    format!("asset_{}", derived_uuid(&[copy_id, asset_id]))
-}
-
 fn derived_uuid(parts: &[&str]) -> uuid::Uuid {
     use sha2::{Digest, Sha256};
     let mut hash = Sha256::new();
@@ -418,8 +412,6 @@ pub fn save_yrs_state(conn: &mut Connection, id: &str, bytes: &[u8]) -> AppResul
         return Ok(false);
     };
     let existing_state = existing_state.unwrap_or_default();
-    let (_, normalized) = crate::assets::normalize_asset_ids_for_note(&tx, id, "", Some(bytes))?;
-    let bytes = normalized.as_deref().unwrap_or(bytes);
     let merged_state = if existing_state.is_empty() {
         bytes.to_vec()
     } else if bytes.is_empty() {
@@ -529,13 +521,7 @@ pub fn update(conn: &mut Connection, input: UpdateNote) -> AppResult<Note> {
         )?;
     }
     if let Some(new_body) = &input.body {
-        let (new_body, supplied_state) = crate::assets::normalize_asset_ids_for_note(
-            &tx,
-            &input.id,
-            new_body,
-            input.yrs_state.as_deref(),
-        )?;
-        if let Some(supplied_state) = &supplied_state {
+        if let Some(supplied_state) = &input.yrs_state {
             let supplied_state = match stored_state(&tx)? {
                 stored if !stored.is_empty() => yrs_doc::merge_remote(&stored, supplied_state),
                 _ => supplied_state.clone(),
@@ -572,7 +558,7 @@ pub fn update(conn: &mut Connection, input: UpdateNote) -> AppResult<Note> {
                 } else {
                     old_state
                 };
-                Some(yrs_doc::apply_local_edit(&base_state, &old_body, &new_body))
+                Some(yrs_doc::apply_local_edit(&base_state, &old_body, new_body))
             };
             tx.execute(
                 "UPDATE notes SET body = ?1, yrs_state = ?2, modified = ?3 WHERE id = ?4",
@@ -584,29 +570,18 @@ pub fn update(conn: &mut Connection, input: UpdateNote) -> AppResult<Note> {
         // reconciliation sweep, because the authoritative check also has to
         // read the note's history snapshots and that is far too expensive to
         // do on a save. See assets::register_body_refs.
-        crate::assets::register_body_refs(&tx, &input.id, &new_body)?;
+        crate::assets::register_body_refs(&tx, &input.id, new_body)?;
     } else if let Some(supplied_state) = &input.yrs_state {
         // Editor supplies a fresh yrs_state but no body — used by
         // note kinds whose document content lives entirely in the
         // CRDT and has no body equivalent (ink notes from C2 of the
         // native-egui-layer roadmap; future shape-only kinds). We
         // trust the supplied bytes verbatim.
-        let body: String = tx.query_row(
-            "SELECT body FROM notes WHERE id = ?1",
-            params![input.id],
-            |r| r.get(0),
-        )?;
-        let (_, normalized_state) = crate::assets::normalize_asset_ids_for_note(
-            &tx,
-            &input.id,
-            &body,
-            Some(supplied_state),
-        )?;
-        let state = match (normalized_state, stored_state(&tx)?) {
-            (Some(state), stored) if !stored.is_empty() => {
-                Some(yrs_doc::merge_remote(&stored, &state))
-            }
-            (state, _) => state,
+        let stored = stored_state(&tx)?;
+        let state = if stored.is_empty() {
+            supplied_state.clone()
+        } else {
+            yrs_doc::merge_remote(&stored, supplied_state)
         };
         tx.execute(
             "UPDATE notes

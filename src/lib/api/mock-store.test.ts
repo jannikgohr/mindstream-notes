@@ -33,9 +33,9 @@ describe('mock-store PDF-backed ink notes', () => {
       expect(imported.id).not.toBe(source.id);
       expect(imported.note_kind).toBe('ink');
       expect(imported.yrs_state).toEqual(Array.from(ink.encode()));
-      expect((await mockApi.fetchDrawingAsset(asset.id)).bytes).toEqual([
-        1, 2, 3
-      ]);
+      expect(
+        (await mockApi.fetchDrawingAsset('note_any', asset.id)).bytes
+      ).toEqual([1, 2, 3]);
       expect((await mockApi.loadNote(source.id)).note_kind).toBe('pdf');
       const copied = await mockApi.importInkPdfNote({
         bytes: [4, 5],
@@ -43,11 +43,12 @@ describe('mock-store PDF-backed ink notes', () => {
         yrs_state: []
       });
       expect(
-        (await mockApi.fetchDrawingAsset('new-pdf-asset')).owning_note_id
+        (await mockApi.fetchDrawingAsset('note_any', 'new-pdf-asset'))
+          .owning_note_id
       ).toBe(copied.id);
-      expect((await mockApi.fetchDrawingAsset('new-pdf-asset')).bytes).toEqual([
-        4, 5
-      ]);
+      expect(
+        (await mockApi.fetchDrawingAsset('note_any', 'new-pdf-asset')).bytes
+      ).toEqual([4, 5]);
       await expect(
         mockApi.importInkPdfNote({
           bytes: [],
@@ -387,7 +388,7 @@ describe('mock-store assets', () => {
       bytes
     });
     expect(asset.size).toBe(bytes.length);
-    const fetched = await mockApi.fetchDrawingAsset(asset.id);
+    const fetched = await mockApi.fetchDrawingAsset('note_any', asset.id);
     expect(fetched.bytes).toEqual(bytes);
   });
 
@@ -402,9 +403,9 @@ describe('mock-store assets', () => {
   });
 
   it('throws fetching a missing asset', async () => {
-    await expect(mockApi.fetchDrawingAsset('missing')).rejects.toThrow(
-      /not found/
-    );
+    await expect(
+      mockApi.fetchDrawingAsset('note_any', 'missing')
+    ).rejects.toThrow(/not found/);
   });
 
   it('purging a note cascades to its assets', async () => {
@@ -415,9 +416,9 @@ describe('mock-store assets', () => {
       bytes: [9]
     });
     await mockApi.purgeNote(n.id);
-    await expect(mockApi.fetchDrawingAsset(asset.id)).rejects.toThrow(
-      /not found/
-    );
+    await expect(
+      mockApi.fetchDrawingAsset('note_any', asset.id)
+    ).rejects.toThrow(/not found/);
   });
 
   it('imports a PDF note with an asset pointer in its body', async () => {
@@ -429,7 +430,7 @@ describe('mock-store assets', () => {
     expect(note.note_kind).toBe('pdf');
     const body = JSON.parse(note.body) as { pdfAssetId: string };
     expect(body.pdfAssetId).toMatch(/^asset_/);
-    const asset = await mockApi.fetchDrawingAsset(body.pdfAssetId);
+    const asset = await mockApi.fetchDrawingAsset('note_any', body.pdfAssetId);
     expect(asset.mime_type).toBe('application/pdf');
   });
 

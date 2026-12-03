@@ -456,7 +456,8 @@ test('folders, metadata, attachment bytes, history, and editor CRDT state persis
     yrs_state: state
   });
   expect(
-    (await rpc(page, 'fetch_drawing_asset', { id: asset.id })).bytes
+    (await rpc(page, 'fetch_drawing_asset', { noteId: note.id, id: asset.id }))
+      .bytes
   ).toEqual([137, 80, 78, 71, 0, 255]);
   expect(
     await rpc(page, 'list_note_versions', { noteId: note.id })
@@ -937,7 +938,12 @@ test('a folder of notes imports with its links and attachments', async ({
     const asset = /asset:mindstream\/([\w-]+)/.exec(start.body)?.[1];
     expect(asset).toBeTruthy();
     expect(
-      (await rpc(page, 'fetch_drawing_asset', { id: asset! })).bytes
+      (
+        await rpc(page, 'fetch_drawing_asset', {
+          noteId: start.id,
+          id: asset!
+        })
+      ).bytes
     ).toEqual(Array.from(picture));
   } finally {
     await rm(vault, { recursive: true, force: true });

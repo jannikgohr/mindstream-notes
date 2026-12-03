@@ -175,12 +175,25 @@ pub(in crate::sync) fn absorb_unseen_note(
             "UPDATE notes SET rev = rev + 1 WHERE id = ?1",
             params![payload.id],
         )?;
+        // The space the revision came from: the item the note left there.
+        let left: Option<String> = c
+            .query_row(
+                "SELECT space_id FROM sync_items
+                  WHERE kind = 'note' AND uid = ?1 AND row_id = ?2 AND state = 'retiring'",
+                params![uid, payload.id],
+                |r| r.get(0),
+            )
+            .optional()?;
         let home = Home {
             uid: live.as_ref().map(|(uid, _)| uid.as_str()),
             etag: live.as_ref().map(|(_, etag)| etag.as_str()),
             scope: row_scope.as_deref(),
         };
         apply_at(c, payload, home, true)?;
+        // What it shows from where it was comes along, as with the move.
+        if let Some(left) = left {
+            mindstream_storage_core::sharing::bring_shown_assets(c, &payload.id, &left)?;
+        }
         Ok(true)
     })
 }
@@ -192,6 +205,8 @@ fn apply_at(
     preserve_local_edits: bool,
 ) -> AppResult<Option<String>> {
     let Home { uid, etag, scope } = home;
+    // The pull's own say: the stored role catches up only after it.
+    let writable = preserve_local_edits;
     {
         let tx = c.transaction()?;
 
@@ -530,6 +545,17 @@ fn apply_at(
         };
 
         let exists = existing.is_some();
+        // A note that comes into this space from another brings what it
+        // shows along, as a move here would. Not into a folder this account
+        // can only read: whoever moved it there put its attachments up.
+        if changes_space && writable {
+            mindstream_storage_core::sharing::rehome_assets_for_notes(
+                &tx,
+                std::slice::from_ref(&payload.id),
+                scope,
+                true,
+            )?;
+        }
         if exists {
             tx.execute(
                 "UPDATE notes

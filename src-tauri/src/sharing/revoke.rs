@@ -323,23 +323,22 @@ pub(crate) fn keep_unpushed_notes(
                 params![old, folder],
             )?;
         }
+        // What it shows goes to the vault with it, under the same ids. The
+        // folder's own rows go with the folder.
         conn.execute(
-            "DELETE FROM sync_items
-              WHERE kind = 'asset' AND state = 'live'
-                AND row_id IN (SELECT id FROM assets WHERE owning_note_id = ?1)",
-            params![old],
-        )?;
-        conn.execute(
-            "UPDATE assets
-                SET owning_note_id = ?2, space_id = 'vault', claim = 'home', rev = rev + 1
-              WHERE owning_note_id = ?1",
-            params![old, kept],
+            "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified,
+                                space_id, content_hash)
+             SELECT id, ?2, mime_type, bytes, size, created, modified, 'vault', content_hash
+               FROM assets
+              WHERE space_id = ?3
+                AND (owning_note_id = ?1
+                     OR id IN (SELECT asset_id FROM asset_refs WHERE note_id = ?1))
+             ON CONFLICT (space_id, id) DO NOTHING",
+            params![old, kept, scope],
         )?;
         if !sent {
             continue;
         }
-        // The old row takes its references with it, and an attachment
-        // nothing references is swept.
         conn.execute(
             "INSERT OR IGNORE INTO asset_refs(asset_id, note_id)
              SELECT asset_id, ?2 FROM asset_refs WHERE note_id = ?1",
@@ -419,7 +418,7 @@ pub(crate) fn release_owned_scope(db: &Db, scope: &str) -> AppResult<()> {
             "DELETE FROM sync_items WHERE space_id = ?1 AND state = 'live'",
             params![scope],
         )?;
-        for table in ["collections", "notes", "assets"] {
+        for table in ["collections", "notes"] {
             tx.execute(
                 &format!(
                     "UPDATE {table} SET space_id = 'vault', claim = 'home', {UNCHANGED}
@@ -428,6 +427,14 @@ pub(crate) fn release_owned_scope(db: &Db, scope: &str) -> AppResult<()> {
                 params![scope],
             )?;
         }
+        // An attachment the vault has under the same id already is that one.
+        tx.execute(
+            &format!(
+                "UPDATE OR IGNORE assets SET space_id = 'vault', {UNCHANGED} WHERE space_id = ?1"
+            ),
+            params![scope],
+        )?;
+        tx.execute("DELETE FROM assets WHERE space_id = ?1", params![scope])?;
         forget_deleted_scope(&tx, scope)?;
         tx.commit()?;
         Ok(())

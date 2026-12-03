@@ -11,7 +11,7 @@ export async function exportInkNotePdf(noteId: string): Promise<void> {
     throw new Error('PDF export is only available for handwritten notes.');
   }
 
-  const pdfBytes = await buildInkPdf(note.yrs_state);
+  const pdfBytes = await buildInkPdf(note.id, note.yrs_state);
   if (!pdfBytes) {
     throw new Error('Handwritten note state is unreadable.');
   }
@@ -43,7 +43,7 @@ export const inkExporters: NoteExporter[] = [
       const note = await loadNote(noteId);
       if (note.note_kind !== 'ink')
         throw new Error('PNG export is only available for handwritten notes.');
-      const bytes = await buildInkPdf(note.yrs_state);
+      const bytes = await buildInkPdf(note.id, note.yrs_state);
       if (!bytes) throw new Error('Handwritten note state is unreadable.');
       const { pdfPngFiles } = await import('./pdf-images');
       await saveExportFile(

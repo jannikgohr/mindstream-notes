@@ -49,9 +49,17 @@ export type ExportWriter = (
  * webview. Without one, assets are fetched and passed to the writer.
  */
 export interface AssetCopier {
-  /** MIME types by asset id. Ids that no longer exist are left out. */
-  types(ids: string[]): Promise<Map<string, string>>;
-  copy(path: string, assetId: string, mimeType?: string): Promise<void>;
+  /**
+   * MIME types by asset id, of the attachments the note `noteId` shows. Ids
+   * that no longer exist are left out.
+   */
+  types(noteId: string, ids: string[]): Promise<Map<string, string>>;
+  copy(
+    path: string,
+    noteId: string,
+    assetId: string,
+    mimeType?: string
+  ): Promise<void>;
 }
 
 export interface ExportReport {
@@ -386,7 +394,7 @@ async function exportMarkdown(
   let types = new Map<string, string>();
   if (assets && ids.length > 0) {
     try {
-      types = await assets.types(ids);
+      types = await assets.types(note.id, ids);
     } catch (err) {
       // Every asset below then fails on its own and is counted as an error.
       console.warn('[notes-export] could not look up assets', note.id, err);
@@ -401,12 +409,17 @@ async function exportMarkdown(
           takenFor(assetSubdir),
           `${id}${extensionForMime(mime)}`
         );
-        await assets.copy(joinRel(assetSubdir, assetFilename), id, mime);
+        await assets.copy(
+          joinRel(assetSubdir, assetFilename),
+          note.id,
+          id,
+          mime
+        );
         filenameById.set(id, assetFilename);
         assetsWritten++;
         continue;
       }
-      const asset = await api.fetchDrawingAsset(id);
+      const asset = await api.fetchDrawingAsset(note.id, id);
       const ext = extensionForMime(asset.mime_type);
       const assetFilename = dedupeAgainst(takenFor(assetSubdir), `${id}${ext}`);
       await write(
@@ -448,7 +461,7 @@ async function exportFreeform(
   takenFor: (dir: string) => Set<string>
 ): Promise<AssetWriteSummary> {
   // Export an empty scene for a fresh note so it still round-trips.
-  const excalidraw = (await buildExcalidrawFile(note.yrs_state)) ?? {
+  const excalidraw = (await buildExcalidrawFile(note.id, note.yrs_state)) ?? {
     type: 'excalidraw' as const,
     version: 2,
     source: 'https://excalidraw.com',
@@ -493,7 +506,7 @@ async function exportPdf(
   // Nothing to draw onto the PDF, so the stored file is the export. Copy it
   // natively rather than loading a possibly large document here.
   if (assets && !pdfNoteHasOverlays(note)) {
-    await assets.copy(path, pdfAssetId, 'application/pdf');
+    await assets.copy(path, note.id, pdfAssetId, 'application/pdf');
     return { assets_written: 0 };
   }
   await write(path, await buildPdfNoteBytes(note.id));
@@ -510,7 +523,7 @@ async function exportInk(
   // array. buildInkPdf hydrates it and renders one PDF page per ink
   // page; a blank doc still produces a valid (blank) PDF so the file
   // appears in the export just like exportFreeform's empty scene.
-  const pdfBytes = await buildInkPdf(note.yrs_state);
+  const pdfBytes = await buildInkPdf(note.id, note.yrs_state);
   if (!pdfBytes) {
     console.warn(
       '[notes-export] ink note yrs_state unreadable, skipping',

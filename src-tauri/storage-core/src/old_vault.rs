@@ -361,7 +361,7 @@ fn import(conn: &mut Connection, old: &Connection, source: &str) -> AppResult<Ou
             "INSERT INTO assets (id, owning_note_id, mime_type, bytes, size, content_hash,
                                  created, modified)
              VALUES (?1, (SELECT id FROM notes WHERE id = ?2), ?3, ?4, ?5, ?6, ?7, ?8)
-             ON CONFLICT (id) DO NOTHING",
+             ON CONFLICT (space_id, id) DO NOTHING",
         )?;
         while let Some(r) = rows.next()? {
             let bytes: Vec<u8> = r.get(3)?;
@@ -391,7 +391,7 @@ fn import(conn: &mut Connection, old: &Connection, source: &str) -> AppResult<Ou
         let mut insert = tx.prepare(
             "INSERT OR IGNORE INTO asset_refs (asset_id, note_id)
              SELECT ?1, ?2
-             WHERE EXISTS (SELECT 1 FROM assets WHERE id = ?1)
+             WHERE EXISTS (SELECT 1 FROM assets WHERE space_id = 'vault' AND id = ?1)
                AND EXISTS (SELECT 1 FROM notes WHERE id = ?2)",
         )?;
         while let Some(r) = rows.next()? {
@@ -411,8 +411,10 @@ fn import(conn: &mut Connection, old: &Connection, source: &str) -> AppResult<Ou
             .prepare("SELECT asset_id, page_index, extraction_version, text FROM pdf_page_text")?;
         let mut rows = read.query([])?;
         let mut insert = tx.prepare(
-            "INSERT OR IGNORE INTO pdf_page_text (asset_id, page_index, extraction_version, text)
-             SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM assets WHERE id = ?1)",
+            "INSERT OR IGNORE INTO pdf_page_text
+                    (space_id, asset_id, page_index, extraction_version, text)
+             SELECT 'vault', ?1, ?2, ?3, ?4
+              WHERE EXISTS (SELECT 1 FROM assets WHERE space_id = 'vault' AND id = ?1)",
         )?;
         while let Some(r) = rows.next()? {
             insert.execute(params![

@@ -78,7 +78,7 @@ describe('Kanban note exporters', () => {
       } else {
         expect(strFromU8(saved.bytes)).toContain('- [ ] Review');
         expect(strFromU8(saved.bytes)).toContain('data:image/png;base64,AQID');
-        expect(fetchDrawingAsset).toHaveBeenCalledWith('chart');
+        expect(fetchDrawingAsset).toHaveBeenCalledWith('board', 'chart');
       }
     }
   );

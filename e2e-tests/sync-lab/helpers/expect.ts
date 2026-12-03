@@ -57,11 +57,11 @@ function matches(e: ExpectedNote, r: NoteRow) {
 const label = (e: ExpectedNote) =>
   `${e.copy ? 'copy of ' : ''}${e.title}${e.notId ? ' (new id)' : ''}`;
 
-async function decodes(d: Device, id: string) {
+async function decodes(d: Device, noteId: string, id: string) {
   try {
     const { bytes } = await d.invoke<{ bytes: number[] }>(
       'fetch_drawing_asset',
-      { id }
+      { noteId, id }
     );
     return await d.client.executeAsync(
       (data: number[], done: (ok: boolean) => void) => {
@@ -115,13 +115,13 @@ async function checkNotes(d: Device, expected: ExpectedNote[]) {
       );
     }
     for (const id of images) {
-      const asset = assetRow(d, id);
+      const asset = assetRow(d, r.id, id);
       if (asset?.owner !== r.id) {
         problems.push(
           `${d.name}: ${name} image ${id} is owned by ${asset?.owner ?? 'nobody'}`
         );
       }
-      if (!(await decodes(d, id)))
+      if (!(await decodes(d, r.id, id)))
         problems.push(`${d.name}: ${name} image ${id} does not load`);
     }
     if (!r.etebase_uid && !inTrash(d, r))

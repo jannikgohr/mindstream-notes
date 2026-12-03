@@ -21,9 +21,11 @@ function setTauri(on: boolean): void {
 
 describe('pdf-text — browser fallback (mock store)', () => {
   it('returns no cached page text and echoes newly extracted text in browser mode', async () => {
-    await expect(cachedPdfPageText('asset', 2)).resolves.toBeNull();
-    await expect(cachedPdfPageText('asset', 2, '')).resolves.toBe('');
-    await expect(cachedPdfPageText('asset', 2, 'kiwi')).resolves.toBe('kiwi');
+    await expect(cachedPdfPageText('note', 'asset', 2)).resolves.toBeNull();
+    await expect(cachedPdfPageText('note', 'asset', 2, '')).resolves.toBe('');
+    await expect(cachedPdfPageText('note', 'asset', 2, 'kiwi')).resolves.toBe(
+      'kiwi'
+    );
   });
   it('setPdfText resolves without a backend', async () => {
     await expect(setPdfText('n1', 'hello')).resolves.toBeUndefined();
@@ -48,20 +50,26 @@ describe('pdf-text — Tauri (validation path)', () => {
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce('')
       .mockResolvedValueOnce('kiwi');
-    await expect(cachedPdfPageText('asset', 2)).resolves.toBeNull();
+    await expect(cachedPdfPageText('note', 'asset', 2)).resolves.toBeNull();
     expect(invoke).toHaveBeenLastCalledWith('pdf_page_text', {
+      noteId: 'note',
       assetId: 'asset',
       pageIndex: 2
     });
-    await expect(cachedPdfPageText('asset', 2, '')).resolves.toBe('');
+    await expect(cachedPdfPageText('note', 'asset', 2, '')).resolves.toBe('');
     expect(invoke).toHaveBeenLastCalledWith('pdf_page_text', {
+      noteId: 'note',
       assetId: 'asset',
       pageIndex: 2,
       text: ''
     });
-    await expect(cachedPdfPageText('asset', 2, 'kiwi')).resolves.toBe('kiwi');
+    await expect(cachedPdfPageText('note', 'asset', 2, 'kiwi')).resolves.toBe(
+      'kiwi'
+    );
     invoke.mockResolvedValueOnce(123);
-    await expect(cachedPdfPageText('asset', 2)).rejects.toThrow(/string/);
+    await expect(cachedPdfPageText('note', 'asset', 2)).rejects.toThrow(
+      /string/
+    );
   });
 
   it('forwards the expected background signature to reject stale index writes', async () => {
