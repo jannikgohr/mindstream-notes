@@ -383,19 +383,40 @@ an older one is refused with the file left as it was. What the import leaves:
   custom dictionary and the handwriting recognizer choice are not imported.
 - A Markdown note without an editor document (or with the old plain-text one)
   comes over as its body alone, so that no two devices build documents that
-  merge into doubled text. If two devices hold different bodies for such a
-  note, the later push wins, even from the device that had not changed it, and
-  the other body survives only in that device's old file. Whether a Markdown
-  state is an editor document is read from its bytes: 0.4 stamped
-  `payload_schema` 2 on every push.
+  merge into doubled text. Whether a Markdown state is an editor document is
+  read from its bytes: 0.4 stamped `payload_schema` 2 on every push.
+- Two devices can import different bodies for such a note (one had an unsynced
+  edit). The import lists these notes in a local `old_vault_body_only` table,
+  and the first pull of the note's item on a device that has not pushed it yet
+  (`old_vault::first_meeting`, in `apply_at`) treats the pulled body as a
+  second version, not an edit. The later `modified` keeps the note's id,
+  whole, with its time; on equal times the body that sorts later does. A
+  different text in the other version becomes a conflict copy whose id is a
+  hash of the note id and its body and whose title and times come from that
+  version (`keep_import_copy`), so every device, whichever syncs first and
+  including one that imports later, makes the same copy once. The copy is
+  listed too, and a later device's copy gives way to the one already on the
+  server, so a rename or edit made there stands, unless the copy was edited
+  here first; then the two meet as versions. No wire field: each device only
+  needs to know its own row came from the import. The cost: an edit made after
+  the import but before the device's first sync counts as a difference too,
+  and leaves a copy of the older text. A row stays listed until a pull reaches
+  its item, so a device that pushed it, never pulled it back and then signed
+  in to another account that holds the same id treats that account's copy the
+  same way. Not covered: two devices whose first syncs overlap (both pull
+  before either pushes) each upload their own item for every imported row, and
+  for such a note the later upload wins as before; and a device that imports
+  text the server already has as a copy, but with a later time than that copy,
+  promotes it and leaves the old copy too.
 - A note's tags without an old `tags_state` come over as `note_tags` only, and
   the first pull takes the remote list wholesale.
 - A failed import is tried again at every start until it succeeds, so a
   database that always fails shows its message every time.
 
 **Release follow-up:** the import is carried for 0.5.x only. After that, delete
-`storage-core/src/old_vault.rs` and its folder, `src-tauri/src/old_vault.rs`
-and its two commands, the staged-database step in both `set_aside_obsolete`
+`storage-core/src/old_vault.rs` and its folder, the import branch of
+`apply_at` with `keep_import_copy` in `src/sync/apply/notes.rs`,
+`src-tauri/src/old_vault.rs` and its two commands, the staged-database step in both `set_aside_obsolete`
 functions, `OldVaultImport.svelte` with `api/old-vault.ts`, the browser
 `oldVaultPending`/`importOldVault` requests, the `oldVault.*` strings,
 `src/sync/tests/old_vault.rs`, the sync-lab scenario `16-old-vault.ts` with the

@@ -2,7 +2,11 @@
 // copy, which brings it over, then both sync with the same account on a fresh
 // server. Each note, folder and attachment ends up once, nothing doubled.
 //   E: opened in the editor under 0.4. a1 and a2 each add a line.
-//   P: only ever saved as Markdown, with an image. a2 adds a line.
+//   P: only ever saved as Markdown, with an image. Same text on both.
+//   Q, R: only ever saved as Markdown, with different text on each device, as
+//   after an edit that had not synced. Q is newer on a1, which syncs first, R
+//   on a2, which syncs second. The newer text keeps the note's id and the
+//   older one becomes a conflict copy, on every device.
 // Remove after 0.5.x with the old vault import.
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -54,8 +58,18 @@ function png() {
   ]);
 }
 
-/** The vault both devices held, at the last 0.4 schema. */
-function oldVault() {
+/** E's editor document, the same bytes on both devices. */
+const seedE = (() => {
+  const doc = new Y.Doc();
+  const paragraph = new Y.XmlElement('paragraph');
+  paragraph.insert(0, [new Y.XmlText('SEED-E')]);
+  doc.getXmlFragment('prosemirror').insert(0, [paragraph]);
+  return Y.encodeStateAsUpdate(doc);
+})();
+
+/** The vault both devices held, at the last 0.4 schema, with `texts` as the
+ *  bodies and times of Q and R. */
+function oldVault(texts: Record<'q' | 'r', [string, string]>) {
   const file = join(
     mkdtempSync(join(tmpdir(), 'sync-lab-old-vault-')),
     'old.db'
@@ -70,10 +84,6 @@ function oldVault() {
     db.exec(block.slice(newline + 1));
     db.exec(`PRAGMA user_version = ${Number(block.slice(0, newline))}`);
   }
-  const doc = new Y.Doc();
-  const paragraph = new Y.XmlElement('paragraph');
-  paragraph.insert(0, [new Y.XmlText('SEED-E')]);
-  doc.getXmlFragment('prosemirror').insert(0, [paragraph]);
   const at = '2026-11-01T10:00:00Z';
   const image = png();
   db.prepare(
@@ -92,7 +102,7 @@ function oldVault() {
     'SEED-E',
     at,
     at,
-    Y.encodeStateAsUpdate(doc),
+    seedE,
     2,
     'old-uid-e'
   );
@@ -107,6 +117,19 @@ function oldVault() {
     1,
     'old-uid-p'
   );
+  for (const [key, [body, modified]] of Object.entries(texts)) {
+    note.run(
+      `note_old_${key}`,
+      null,
+      `SL ${key.toUpperCase()}`,
+      body,
+      at,
+      modified,
+      null,
+      2,
+      `old-uid-${key}`
+    );
+  }
   db.prepare(
     `INSERT INTO assets (id, owning_note_id, mime_type, bytes, size, created, modified, dirty)
      VALUES ('asset_old_p', 'note_old_p', 'image/png', ?, ?, ?, ?, 0)`
@@ -116,24 +139,32 @@ function oldVault() {
   return file;
 }
 
-const file = oldVault();
+const older = '2026-11-01T10:00:00Z';
+const newer = '2026-11-02T10:00:00Z';
+const files = {
+  a1: oldVault({ q: ['Q-NEW', newer], r: ['R-OLD', older] }),
+  a2: oldVault({ q: ['Q-OLD', older], r: ['R-NEW', newer] })
+};
 
 await scenario(
   {
     devices: { a1: 'owner', a2: 'owner' },
-    databases: { a1: file, a2: file },
+    databases: files,
     fresh: 'owner'
   },
   async ({ d: { a1, a2 }, problems }) => {
     await append(a1, 'note_old_e', 'A1-E');
     await append(a2, 'note_old_e', 'A2-E');
-    await a2.invoke('save_note', {
-      input: {
-        id: 'note_old_p',
-        body: 'SEED-P\n\n![x](asset:mindstream/asset_old_p)\n\nA2-P'
-      }
-    });
     await steps([a1, a2, a1, a2]);
+    const copies = (d: typeof a1) =>
+      d
+        .query<{ id: string }>(
+          "SELECT id FROM notes WHERE title LIKE '% (conflict, %' ORDER BY id"
+        )
+        .map((r) => r.id)
+        .join(' ');
+    if (copies(a1) !== copies(a2))
+      problems.push(`copies differ: a1 ${copies(a1)}, a2 ${copies(a2)}`);
     for (const d of [a1, a2]) {
       const shown = text(row(d, 'note_old_e')!);
       if (shown.split('SEED-E').length !== 2)
@@ -151,9 +182,37 @@ await scenario(
           title: 'SL P',
           id: 'note_old_p',
           at: '/',
-          marks: ['SEED-P', 'A2-P'],
+          marks: ['SEED-P'],
           images: ['asset_old_p'],
           imageCount: 1
+        },
+        {
+          title: 'SL Q',
+          id: 'note_old_q',
+          at: '/',
+          marks: ['Q-NEW'],
+          absent: ['Q-OLD']
+        },
+        {
+          title: 'SL Q',
+          copy: true,
+          at: '/',
+          marks: ['Q-OLD'],
+          absent: ['Q-NEW']
+        },
+        {
+          title: 'SL R',
+          id: 'note_old_r',
+          at: '/',
+          marks: ['R-NEW'],
+          absent: ['R-OLD']
+        },
+        {
+          title: 'SL R',
+          copy: true,
+          at: '/',
+          marks: ['R-OLD'],
+          absent: ['R-NEW']
         }
       ],
       folders: [{ name: 'SL F', at: '/SL F' }]

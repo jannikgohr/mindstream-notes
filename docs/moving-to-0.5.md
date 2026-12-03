@@ -64,11 +64,16 @@ folders. Share a folder again to work on it together.
 Import on each device, then sign in to the same account on each. Notes, folders
 and attachments the devices had synced before keep their ids, so each one
 uploads once and the devices match up. Changes a device had not synced before
-the update come along with it. One case can lose a change: a note that had only
-ever been saved as plain text, never in the editor, comes over as its text
-alone. If the devices hold different text for it, because one of them had not
-synced a change yet, the device that syncs last wins, even if it changed
-nothing. The other text is still in that device's old database.
+the update come along with it.
+
+A note that had only ever been saved as plain text, never in the editor, comes
+over as its text alone. If the devices hold different text for it when they
+first sync, because one of them had not synced a change yet, both texts are
+kept. The one changed last stays in the note, so links to it show the newest
+text. The other becomes a copy titled `<title> (conflict, <date>)`, where the
+date is when that text was last changed. Delete the copy once you have taken
+what you need from it. This also happens when you edit such a note on one
+device after the import but before that device first syncs.
 
 ## A vault older than 0.4.0
 
