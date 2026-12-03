@@ -7,6 +7,7 @@
 use super::fixtures::{remote_folder, remote_note};
 use super::*;
 use crate::sync::quarantine::{self as q, Remote, Unreadable};
+use mindstream_storage_core::moves::MoveKey;
 
 /// An item as a pull gets it, made up.
 struct Fake {
@@ -604,14 +605,11 @@ fn a_queued_delete_still_unconfirmed_stays_so() {
 }
 
 #[test]
-fn a_move_from_an_item_deleted_meanwhile_goes_on_as_a_new_item() {
+fn a_move_queued_from_an_item_deleted_meanwhile_waits_for_its_rival() {
     let db = open_memory_for_tests();
     db.with_conn(|c| {
-        c.execute(
-            "UPDATE spaces SET collection_uid = 'vault-uid' WHERE id = 'vault'",
-            [],
-        )?;
         insert_note(c, "n", Some("share"), None);
+        insert_note(c, "gone", None, None);
         mindstream_storage_core::sync_items::retiring_for_tests(
             c,
             "vault",
@@ -620,23 +618,72 @@ fn a_move_from_an_item_deleted_meanwhile_goes_on_as_a_new_item() {
             Some("seen"),
             Some("n"),
         );
-        q::set_aside(c, None, "u", "gone", Unreadable::Meta, None, true)
+        c.execute(
+            "INSERT INTO sync_items (space_id, uid, kind, state, row_id, etag, deleted_at)
+             VALUES ('vault', 'v', 'note', 'retiring', 'gone', 'seen', 5)",
+            [],
+        )?;
+        q::set_aside(c, None, "u", "x", Unreadable::Meta, None, true)?;
+        q::set_aside(c, None, "v", "y", Unreadable::Meta, None, true)
     })
     .unwrap();
-    let (from_space, from_uid, queued): (Option<String>, Option<String>, i64) = db
+    // The move stays queued for the item the delete went with to meet it
+    // (`claim::pending_source`). The delete for good has nothing left.
+    let queued: Vec<String> = db
         .with_conn(|c| {
-            Ok(c.query_row(
-                "SELECT from_space, from_uid, (SELECT COUNT(*) FROM sync_items)
-                   FROM notes WHERE id = 'n'",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )?)
+            let mut stmt = c.prepare("SELECT uid FROM sync_items ORDER BY uid")?;
+            let rows = stmt.query_map([], |r| r.get(0))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
         })
         .unwrap();
-    assert_eq!(
-        (from_space.as_deref(), from_uid.as_deref(), queued),
-        (Some("vault-uid"), Some("u"), 0)
-    );
+    assert_eq!(queued, ["u"]);
+}
+
+#[test]
+fn a_move_that_would_go_on_from_an_unreadable_item_gives_way_to_it() {
+    let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        spaces::share_for_tests(c, "share", Some("read_write"), Some("ada"), false)?;
+        c.execute(
+            "INSERT INTO collections (id, name, created, modified, pushed_rev, space_id, anchor)
+             VALUES ('top', 'Shared', 1, 1, 1, 'share', 1)",
+            [],
+        )?;
+        c.execute(
+            "UPDATE spaces SET collection_uid = 'vault-uid' WHERE id = 'vault'",
+            [],
+        )?;
+        spaces::share_for_tests(c, "mine", Some("admin"), Some("me"), true)?;
+        insert_note(c, "n", Some("mine"), None);
+        // Queued to go on from the item the other move made, which has not
+        // said it is this row and cannot: it does not read.
+        mindstream_storage_core::sync_items::retiring_for_tests(
+            c,
+            "share",
+            "note",
+            "x",
+            None,
+            Some("n"),
+        );
+        q::set_aside(
+            c,
+            Some("share"),
+            "x",
+            "bad",
+            Unreadable::Payload,
+            None,
+            false,
+        )
+    })
+    .unwrap();
+
+    q::arrive_where_awaited(&db).unwrap();
+
+    assert_eq!(space_of(&db, "n").as_deref(), Some("share"));
+    let live = db
+        .with_conn(|c| Ok(mindstream_storage_core::sync_items::live(c, "note", "n")?))
+        .unwrap();
+    assert_eq!(live, Some(("x".into(), "bad".into())));
 }
 
 #[test]
@@ -777,4 +824,298 @@ fn what_a_note_that_did_not_read_held_comes_when_it_reads_again() {
         })
         .unwrap();
     assert_eq!(pictures, 1, "the picture did not come with the note");
+}
+
+/// A shared folder of `account`, with its top folder `root` on `db`.
+fn shared_space(db: &Db, account: &Account, username: &str, root: &str) -> String {
+    use crate::sharing::{ShareManifest, COLLECTION_TYPE_SHARED};
+    let manifest = ShareManifest {
+        root_folder_id: root.into(),
+    };
+    let cm = account.collection_manager().unwrap();
+    let space = cm
+        .create(
+            COLLECTION_TYPE_SHARED,
+            &ItemMetadata::new(),
+            &serde_json::to_vec(&manifest).unwrap(),
+        )
+        .unwrap();
+    cm.upload(&space, None).unwrap();
+    let scope = space.uid().to_string();
+    db.with_conn(|conn| {
+        spaces::share_for_tests(conn, &scope, Some("admin"), Some(username), true)?;
+        conn.execute(
+            "INSERT INTO collections (id, name, created, modified, pushed_rev, space_id, anchor)
+             VALUES (?1, ?1, 1, 1, 0, ?2, 1)",
+            params![root, scope],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    scope
+}
+
+fn space_of(db: &Db, id: &str) -> Option<String> {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT space_id FROM notes WHERE id = ?1",
+            params![id],
+            |r| r.get(0),
+        )
+        .optional()?)
+    })
+    .unwrap()
+}
+
+fn move_note(db: &Db, id: &str, folder: Option<&str>) {
+    db.with_conn_mut(|c| {
+        crate::tree_batch::move_many_items(
+            c,
+            vec![crate::tree_batch::TreeItemRef::Note { id: id.into() }],
+            folder.map(str::to_string),
+        )
+    })
+    .unwrap();
+}
+
+/// The live items the server has for the note `id`, as (space, uid).
+fn live_items_of(account: &Account, spaces: &[&str], id: &str) -> Vec<(String, String)> {
+    let cm = account.collection_manager().unwrap();
+    let mut found = Vec::new();
+    for space in spaces {
+        let im = cm.item_manager(&cm.fetch(space, None).unwrap()).unwrap();
+        for item in im.list(None).unwrap().data() {
+            if item.is_deleted() {
+                continue;
+            }
+            let named = item
+                .content()
+                .ok()
+                .and_then(|raw| NotePayload::pulled(&raw).ok())
+                .is_some_and(|payload| payload.id == id);
+            if named {
+                found.push((space.to_string(), item.uid().to_string()));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn two_moves_from_a_delete_that_does_not_read_end_in_one_place() {
+    for second_is_later in [true, false] {
+        let (account, username) = signup("quarantine-two-moves");
+        let first = open_memory_for_tests();
+        let a = shared_space(&first, &account, &username, "a-root");
+        let b = shared_space(&first, &account, &username, "b-root");
+        new_note(&first, "n");
+        sync(&first, &account, &username).unwrap();
+        // The second device moves the note too. The third has it and misses
+        // both moves.
+        let second = open_memory_for_tests();
+        let third = open_memory_for_tests();
+        for device in [&second, &third] {
+            sync(device, &account, &username).unwrap();
+            sync(device, &account, &username).unwrap();
+            assert_eq!(space_of(device, "n").as_deref(), Some("vault"));
+        }
+        let from = first
+            .with_conn(|c| Ok(mindstream_storage_core::sync_items::live(c, "note", "n")?))
+            .unwrap()
+            .unwrap()
+            .0;
+
+        // Apart, one device moves the vault note into A and the other into
+        // B. The order of the two moves, not of their syncs, says which is
+        // later.
+        move_note(&first, "n", Some("a-root"));
+        move_note(&second, "n", Some("b-root"));
+        let now = mindstream_storage_core::time::now_ms();
+        let (first_at, second_at) = if second_is_later {
+            (now - 2_000, now - 1_000)
+        } else {
+            (now - 1_000, now - 2_000)
+        };
+        for (db, at) in [(&first, first_at), (&second, second_at)] {
+            db.with_conn(|c| {
+                c.execute("UPDATE notes SET moved_at = ?1 WHERE id = 'n'", params![at])?;
+                Ok(())
+            })
+            .unwrap();
+        }
+
+        // The first device's move goes up, and its delete of the vault item
+        // stops reading.
+        sync(&first, &account, &username).unwrap();
+        let im = vault_items(&first, &account);
+        let mut gone = im.fetch(&from, None).unwrap();
+        assert!(gone.is_deleted());
+        gone.set_meta_raw(b"\xc1").unwrap();
+        im.batch([&gone].into_iter(), None).unwrap();
+
+        for _ in 0..4 {
+            sync(&second, &account, &username).unwrap();
+            sync(&first, &account, &username).unwrap();
+        }
+        for _ in 0..4 {
+            sync(&third, &account, &username).unwrap();
+        }
+        let fourth = open_memory_for_tests();
+        sync(&fourth, &account, &username).unwrap();
+        sync(&fourth, &account, &username).unwrap();
+
+        let winner = if second_is_later { &b } else { &a };
+        for (name, db) in [
+            ("first", &first),
+            ("second", &second),
+            ("third", &third),
+            ("fourth", &fourth),
+        ] {
+            assert_eq!(
+                space_of(db, "n").as_ref(),
+                Some(winner),
+                "{name} has the note elsewhere (second later: {second_is_later})"
+            );
+        }
+        let live = live_items_of(&account, &[&a, &b], "n");
+        assert_eq!(
+            live.iter().map(|(space, _)| space).collect::<Vec<_>>(),
+            [winner],
+            "the server has the note in {live:?} (second later: {second_is_later})"
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_move_from_a_delete_no_item_follows_goes_up_one_sync_later() {
+    let (account, username) = signup("quarantine-lone-move");
+    let first = open_memory_for_tests();
+    let a = shared_space(&first, &account, &username, "a-root");
+    new_note(&first, "n");
+    sync(&first, &account, &username).unwrap();
+    let second = open_memory_for_tests();
+    sync(&second, &account, &username).unwrap();
+    sync(&second, &account, &username).unwrap();
+    let from = first
+        .with_conn(|c| Ok(mindstream_storage_core::sync_items::live(c, "note", "n")?))
+        .unwrap()
+        .unwrap()
+        .0;
+
+    // The second device moves the note into A while the vault item is
+    // deleted by a revision that does not read and that no item follows.
+    move_note(&second, "n", Some("a-root"));
+    let im = vault_items(&first, &account);
+    let mut gone = im.fetch(&from, None).unwrap();
+    gone.delete().unwrap();
+    gone.set_meta_raw(b"\xc1").unwrap();
+    im.batch([&gone].into_iter(), None).unwrap();
+
+    // The sync that meets the delete may have listed its spaces before an
+    // item that came from it was made, so the move waits one sync.
+    sync(&second, &account, &username).unwrap();
+    assert!(live_items_of(&account, &[&a], "n").is_empty());
+    sync(&second, &account, &username).unwrap();
+    assert_eq!(live_items_of(&account, &[&a], "n").len(), 1);
+    assert_eq!(space_of(&second, "n").as_ref(), Some(&a));
+}
+
+/// A device that missed both moves, the first one's delete unreadable,
+/// follows the second whichever of the two deletes it meets first, and
+/// across syncs. Only a delete that came from the row's own item counts.
+#[test]
+fn a_row_that_missed_a_move_out_of_an_unreadable_delete_follows_the_next() {
+    let setup = || {
+        let db = open_memory_for_tests();
+        db.with_conn(|c| {
+            c.execute(
+                "UPDATE spaces SET collection_uid = 'vault-uid' WHERE id = 'vault'",
+                [],
+            )?;
+            spaces::share_for_tests(c, "a", Some("admin"), Some("me"), true)?;
+            spaces::share_for_tests(c, "b", Some("admin"), Some("me"), true)?;
+            insert_note(c, "n", None, None);
+            mindstream_storage_core::sync_items::live_for_tests(c, "notes", "n", "u", "e");
+            Ok(())
+        })
+        .unwrap();
+        db
+    };
+    let unreadable = |c: &Connection| {
+        q::set_aside(
+            c,
+            None,
+            "u",
+            "x",
+            Unreadable::Meta,
+            Some(ItemKind::Note),
+            true,
+        )
+    };
+    let fate = |from: &str| Fate {
+        came_from: Some(Link {
+            space: "vault-uid".into(),
+            uid: from.into(),
+        }),
+        moved_to: Some(Link {
+            space: "b".into(),
+            uid: "b1".into(),
+        }),
+        order: Some(MoveKey {
+            moved_at: 5,
+            ..Default::default()
+        }),
+        row: Some("n".into()),
+    };
+    let claim_b1 = |db: &Db| {
+        db.with_conn(|c| {
+            may_write(
+                c,
+                "notes",
+                "n",
+                "b1",
+                Some("b"),
+                Some(&Link {
+                    space: "a".into(),
+                    uid: "a1".into(),
+                }),
+                &Default::default(),
+                2,
+                "etag",
+            )
+        })
+        .unwrap()
+    };
+    for (from, unreadable_first, wanted) in [
+        ("u", true, Claim::Write),
+        ("u", false, Claim::Write),
+        ("other", true, Claim::Refuse),
+        ("other", false, Claim::Refuse),
+    ] {
+        let db = setup();
+        db.with_conn(|c| {
+            if unreadable_first {
+                unreadable(c)?;
+                apply_remote_delete(c, "notes", "a1", Some("a"), &fate(from))?;
+            } else {
+                apply_remote_delete(c, "notes", "a1", Some("a"), &fate(from))?;
+                // A sync ends in between.
+                forget_moves_seen(c)?;
+                unreadable(c)?;
+            }
+            // The sync ends before B is pulled.
+            forget_moves_seen(c)
+        })
+        .unwrap();
+        assert_eq!(
+            claim_b1(&db),
+            wanted,
+            "from {from}, unreadable first: {unreadable_first}"
+        );
+        if wanted == Claim::Refuse {
+            assert_eq!(space_of(&db, "n").as_deref(), Some("vault"));
+        }
+    }
 }

@@ -466,9 +466,11 @@ const MIGRATIONS: &[Migration] = &[Migration {
         -- for yet: the item `uid` of the space `space_id` was deleted, moved
         -- to `to_uid` of `to_space` (a collection uid), or for good when
         -- those are NULL, with the order of that move and the row it says it
-        -- was. A row that later learns it was moved to that item goes on
-        -- from here (`sync::claim`). Only kept while a pull still holds items
-        -- back.
+        -- was, and the item it had come from (`from_*`). A row that later
+        -- learns it was moved to that item goes on from here
+        -- (`sync::claim`). Only kept while a pull still holds items back, or
+        -- while the row is still at home in the item it came from: its own
+        -- delete may not have been met yet (`sync::quarantine`).
         CREATE TABLE moves_seen (
             space_id    TEXT NOT NULL REFERENCES spaces(id),
             uid         TEXT NOT NULL,
@@ -479,6 +481,8 @@ const MIGRATIONS: &[Migration] = &[Migration {
             carry_depth INTEGER NOT NULL,
             carried_at  INTEGER NOT NULL,
             row_id      TEXT,
+            from_space  TEXT,
+            from_uid    TEXT,
             PRIMARY KEY (space_id, uid)
         ) STRICT, WITHOUT ROWID;
 
