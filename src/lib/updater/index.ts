@@ -34,6 +34,16 @@ export interface AvailableUpdate {
   breaking?: { upgradeNotes: string | null };
 }
 
+function httpsLink(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Whether updating from `current` crosses `last_breaking` in the release
  * manifest: the newest release whose data or server older versions cannot
@@ -51,13 +61,7 @@ export function breakingUpdate(
     compareVersions(current, lastBreaking) >= 0
   )
     return undefined;
-  const notes = manifest?.upgrade_notes;
-  return {
-    upgradeNotes:
-      typeof notes === 'string' && /^https:\/\/[^/\s]+\//.test(notes)
-        ? notes
-        : null
-  };
+  return { upgradeNotes: httpsLink(manifest?.upgrade_notes) };
 }
 
 interface CheckOptions {

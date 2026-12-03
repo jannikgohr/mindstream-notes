@@ -125,6 +125,7 @@ describe('breakingUpdate', () => {
       7,
       'http://example.com/a',
       'https://',
+      'https://example.com:invalid/notes',
       'javascript:x'
     ])
       expect(

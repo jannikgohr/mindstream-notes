@@ -77,7 +77,7 @@ break needs every later manifest to warn it.
   before anything is built. It fails when the file is missing or malformed,
   when `last_breaking` is newer than the release or older than at the previous
   release tag, and when `markers` changed since that tag while `last_breaking`
-  did not move past it.
+  did not move forward.
   `scripts/release-compatibility.sh v0.5.0` prints the keys it would add to
   `latest.json`.
 - An app that finds no `last_breaking`, or one it cannot read, updates without a
