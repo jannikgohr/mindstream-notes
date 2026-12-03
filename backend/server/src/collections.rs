@@ -240,6 +240,7 @@ struct ItemRow {
 struct CollectionRow {
     col_stoken: i64,
     format: i32,
+    owner: String,
     access_level: i16,
     member_key: Vec<u8>,
     collection_type: Vec<u8>,
@@ -352,12 +353,14 @@ pub(crate) async fn main_items(
 
 // ---------- collections ----------
 
-const COLLECTION_COLUMNS: &str = "c.stoken AS col_stoken, c.format, m.access_level, \
+const COLLECTION_COLUMNS: &str = "c.stoken AS col_stoken, c.format, owner.username AS owner, \
+     m.access_level, \
      m.encryption_key AS member_key, m.collection_type, \
      i.uid, i.version, i.encryption_key, i.stoken, \
      r.uid AS rev_uid, r.meta, r.deleted, r.chunk_ids";
 const COLLECTION_TABLES: &str = "members m \
      JOIN collections c ON c.id = m.collection_id \
+     JOIN accounts owner ON owner.id = c.owner_id \
      JOIN items i ON i.collection_id = c.id AND i.is_main \
      JOIN revisions r ON r.item_id = i.id AND r.uid = i.revision_uid";
 
@@ -389,6 +392,7 @@ fn to_wire_collections(
                 collection_type: ByteBuf::from(row.collection_type),
                 stoken: state.keys.stoken(row.col_stoken),
                 format: row.format,
+                owner: row.owner,
                 item: to_wire_item(row.item, &mut loaded)?,
             })
         })
