@@ -66,6 +66,24 @@ pub(in crate::sync) fn apply_folder_payload(
     scope: Option<&str>,
     preserve_local_edits: bool,
 ) -> AppResult<Option<FolderPayload>> {
+    // One transaction, so a rename, move or delete made here cannot land
+    // between reading the row and writing over it.
+    db.with_conn_mut(|c| {
+        let tx = c.transaction()?;
+        let applied = apply_folder_at(&tx, payload, uid, etag, scope, preserve_local_edits)?;
+        tx.commit()?;
+        Ok(applied)
+    })
+}
+
+fn apply_folder_at(
+    c: &Connection,
+    payload: FolderPayload,
+    uid: &str,
+    etag: &str,
+    scope: Option<&str>,
+    preserve_local_edits: bool,
+) -> AppResult<Option<FolderPayload>> {
     let space = spaces::id(scope);
     let now = mindstream_storage_core::time::now_ms();
 
@@ -75,8 +93,8 @@ pub(in crate::sync) fn apply_folder_payload(
     // offline rename / move / reorder silently reverts. Mirrors the note
     // metadata-preservation path in `apply_note_payload`.
     type Existing = (bool, i64, i64, Option<String>, MoveKey);
-    let existing: Option<Existing> = db.with_conn(|c| {
-        Ok(c.query_row(
+    let existing: Option<Existing> = c
+        .query_row(
             &format!(
                 "SELECT rev > pushed_rev, created, modified, space_id, {KEY_COLUMNS}
                    FROM collections WHERE id = ?1"
@@ -84,8 +102,7 @@ pub(in crate::sync) fn apply_folder_payload(
             params![payload.id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, read_key(r, 4)?)),
         )
-        .optional()?)
-    })?;
+        .optional()?;
     // A row another space takes over lands where that space has it, as a
     // note does (`apply_note_payload`). Its old parent belongs to the space
     // it left. A name changed here is still kept.
@@ -113,7 +130,7 @@ pub(in crate::sync) fn apply_folder_payload(
         _ => payload.order,
     };
 
-    db.with_conn(|c| {
+    'write: {
         // Defensive: if the payload's parent folder isn't in collections
         // yet (subfolder arrived before its parent in this pull, or the
         // server orphaned it), store NULL for now. `repair_folder_parents`
@@ -245,7 +262,7 @@ pub(in crate::sync) fn apply_folder_payload(
                 for (id, _) in &notes {
                     recover_as_new_note(c, id)?;
                 }
-                return Ok(());
+                break 'write;
             }
             for (table, rows) in [("notes", &notes), ("collections", &folders)] {
                 for (id, depth) in rows {
@@ -262,8 +279,7 @@ pub(in crate::sync) fn apply_folder_payload(
                 mindstream_storage_core::sharing::take_back_left_items(c, table, kind)?;
             }
         }
-        Ok(())
-    })?;
+    }
 
     // When we preserved local metadata, the local parent is authoritative —
     // return None so `repair_folder_parents` won't reattach it from the remote
