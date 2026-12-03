@@ -19,6 +19,7 @@
 
 import { compilePattern, isDiagnosticSyntaxId } from '$lib/diagnostics/syntax';
 import pkg from '../../../package.json';
+import { compareVersions, SEMVER_RE } from '$lib/version';
 import {
   CONTRIBUTION_POINTS,
   CURRENT_MANIFEST_VERSION,
@@ -81,8 +82,6 @@ const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
  * since these are opaque map keys, not user-facing slugs.
  */
 const I18N_KEY_RE = /^[A-Za-z0-9]+(?:[-._][A-Za-z0-9]+)*$/;
-/** `major.minor.patch`, the shape `minAppVersion` is compared in. */
-const SEMVER_RE = /^\d+\.\d+\.\d+$/;
 
 /**
  * This app's version, read through a function so a test can stub it rather
@@ -90,17 +89,6 @@ const SEMVER_RE = /^\d+\.\d+\.\d+$/;
  */
 export function appVersion(): string {
   return pkg.version;
-}
-
-/** `-1`, `0` or `1` comparing two `major.minor.patch` strings numerically. */
-export function compareVersions(a: string, b: string): number {
-  const pa = a.split('.').map(Number);
-  const pb = b.split('.').map(Number);
-  for (let i = 0; i < 3; i++) {
-    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
-    if (d !== 0) return d < 0 ? -1 : 1;
-  }
-  return 0;
 }
 
 /**

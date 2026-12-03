@@ -10,6 +10,7 @@ import {
   recordChunk
 } from './progress.svelte';
 import pkg from '../../../package.json';
+import { compareVersions, SEMVER_RE } from '$lib/version';
 import {
   checkCoordinatedUpdate,
   installCoordinatedUpdate,
@@ -29,6 +30,32 @@ export interface AvailableUpdate {
   currentVersion: string;
   coordinated?: boolean;
   coordinatedId?: string;
+  /** Set when older versions cannot read the data this update writes. */
+  breaking?: { upgradeNotes: string | null };
+}
+
+/**
+ * Whether updating from `current` crosses `last_breaking` in the release
+ * manifest: the newest release whose data or server older versions cannot
+ * use. See compatibility.json. A missing or malformed value means no.
+ */
+export function breakingUpdate(
+  current: string,
+  manifest: Record<string, unknown> | undefined
+): AvailableUpdate['breaking'] {
+  const lastBreaking = manifest?.last_breaking;
+  if (
+    typeof lastBreaking !== 'string' ||
+    !SEMVER_RE.test(lastBreaking) ||
+    !SEMVER_RE.test(current) ||
+    compareVersions(current, lastBreaking) >= 0
+  )
+    return undefined;
+  const notes = manifest?.upgrade_notes;
+  return {
+    upgradeNotes:
+      typeof notes === 'string' && notes.startsWith('https://') ? notes : null
+  };
 }
 
 interface CheckOptions {
@@ -77,6 +104,10 @@ export async function checkForAvailableUpdate(
           coordinatedId: offer.id,
           version: offer.version,
           currentVersion: offer.currentVersion,
+          breaking: breakingUpdate(offer.currentVersion, {
+            last_breaking: offer.lastBreaking,
+            upgrade_notes: offer.upgradeNotes
+          }),
           update: {
             version: offer.version,
             downloadAndInstall: async () => installCoordinatedUpdate(offer.id)
@@ -118,7 +149,8 @@ export async function checkForAvailableUpdate(
   return {
     update,
     version: update.version,
-    currentVersion: pkg.version
+    currentVersion: pkg.version,
+    breaking: breakingUpdate(pkg.version, update.rawJson)
   };
 }
 
@@ -130,6 +162,13 @@ export async function installAvailableUpdate(
     message: tUi('updater.available.message')
       .replace('{from}', available.currentVersion)
       .replace('{to}', available.version),
+    warning: available.breaking && tUi('updater.available.breaking'),
+    link: available.breaking?.upgradeNotes
+      ? {
+          label: tUi('updater.available.upgradeNotes'),
+          href: available.breaking.upgradeNotes
+        }
+      : undefined,
     confirmLabel: tUi('updater.install'),
     cancelLabel: tUi('updater.later')
   });

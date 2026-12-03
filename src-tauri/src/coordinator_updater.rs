@@ -16,6 +16,10 @@ pub(crate) struct Available {
     pub id: Uuid,
     pub version: String,
     pub current_version: String,
+    /// The release manifest's `last_breaking` and `upgrade_notes`, see
+    /// compatibility.json at the repository root.
+    pub last_breaking: Option<String>,
+    pub upgrade_notes: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -66,11 +70,20 @@ pub(crate) fn check(app: &AppHandle, force: bool) -> AppResult<Option<Available>
     let update = tauri::async_runtime::block_on(updater.check())
         .map_err(|error| AppError::InvalidArg(error.to_string()))?;
     book.offer = update.map(|update| {
+        let manifest = |key: &str| {
+            update
+                .raw_json
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        };
         (
             Available {
                 id: Uuid::new_v4(),
                 version: update.version.clone(),
                 current_version: update.current_version.clone(),
+                last_breaking: manifest("last_breaking"),
+                upgrade_notes: manifest("upgrade_notes"),
             },
             update,
         )

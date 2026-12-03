@@ -32,6 +32,8 @@ in the [documentation index](../README.md).
   how to run the Wikipedia test vault
 - [Writing documentation](writing-docs.md): the shared vocabulary and style
   rules for the user docs
+- [Releasing](releasing.md): the release checklist, and when a release counts
+  as breaking for the update prompt
 
 ## Design
 

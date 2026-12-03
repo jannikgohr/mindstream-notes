@@ -1,0 +1,81 @@
+# Releasing
+
+[`.github/workflows/release.yml`](../../.github/workflows/release.yml) runs on a
+pushed `v*.*.*` tag, or by hand from the Actions tab. It builds every platform
+into a draft GitHub release and writes `latest.json`, the manifest the in-app
+updater reads from the latest published release. Try the bundles, then publish
+the draft. From that moment every installed app is offered the update.
+
+## Checklist
+
+1. Set the version in `package.json`, `src-tauri/tauri.conf.json` and
+   `src-tauri/Cargo.toml`, and let `src-tauri/Cargo.lock` follow. Commit it as
+   `chore(version): release X.Y.Z`.
+2. Decide whether the release is breaking, as described below. If it is, update
+   `compatibility.json` in the same pull request as the change that breaks. If
+   it is not, leave the file alone.
+3. Tag the commit `vX.Y.Z` and push the tag.
+4. When the workflow is done, install the bundles, check the update from the
+   previous release, and publish the draft.
+
+## Breaking releases
+
+[`compatibility.json`](../../compatibility.json) names in `last_breaking` the
+newest release whose data or server older apps cannot use, and in
+`upgrade_notes` a page that tells users what changes. The release workflow
+copies both into `latest.json`. An app older than `last_breaking` warns in its
+update prompt and links the notes. An app at or above it asks as usual.
+
+Every release repeats the value instead of flagging itself, because users skip
+releases. A user on 0.5.0 who is offered 0.6.1 must still be warned when 0.6.0
+broke something, and 0.6.1's manifest is the only one their app reads.
+
+A release is breaking when an app from before it can no longer use what the new
+one leaves behind:
+
+- The protocol level rises: `PROTOCOL_LEVEL` in `backend/server/src/lib.rs` and
+  `SUPPORTED_PROTOCOL` in `src-tauri/src/auth/account.rs`. Older apps stop
+  syncing with an updated server.
+- The local database lineage changes: `APPLICATION_ID` in
+  `src-tauri/storage-core/src/migrations.rs`. The new app refuses the old
+  database file and the old app refuses the new one.
+- Anything else that leaves older apps unable to read the data, such as a new
+  baseline schema that replaces the migration list.
+
+These are not breaking:
+
+- An appended migration. Only a downgraded app meets the newer schema, and the
+  updater never downgrades.
+- A raised `SPACE_FORMAT`. The app upgrades its spaces itself, and an older app
+  pauses the raised space and tells the user to update.
+- A new server data generation on its own (`DATA_GENERATION`). It stops a server
+  downgrade, and apps only notice it when the protocol level moves too.
+
+For a breaking release, edit `compatibility.json`:
+
+1. Set `last_breaking` to the version of the release, such as `"0.6.0"`.
+2. Write upgrade notes for users, like [Moving to 0.5](../moving-to-0.5.md), and
+   set `upgrade_notes` to their link at the release tag:
+   `https://github.com/jannikgohr/mindstream-notes/blob/v0.6.0/docs/...`. The
+   tag link keeps working after `main` moves on.
+3. Set `markers` to the new values.
+
+Later releases leave the file alone. Never set `last_breaking` to a release that
+breaks nothing, and never delete the file: an app that is still older than the
+break needs every later manifest to warn it.
+
+## What enforces it
+
+- Tests pin each breaking marker to `markers`:
+  `src-tauri/src/compatibility_tests.rs` and
+  `backend/server/tests/compatibility.rs`. Changing a marker fails CI until
+  `compatibility.json` changes with it.
+- The first job of the release workflow runs
+  [`scripts/release-compatibility.sh`](../../scripts/release-compatibility.sh)
+  before anything is built. It fails when the file is missing or malformed,
+  when `last_breaking` is newer than the release, and when `markers` changed
+  since the previous release tag while `last_breaking` did not.
+  `scripts/release-compatibility.sh v0.5.0` prints the keys it would add to
+  `latest.json`.
+- An app that finds no `last_breaking`, or one it cannot read, updates without a
+  warning. A broken manifest never blocks an update.

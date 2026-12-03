@@ -21,6 +21,8 @@ pub mod backup;
 pub mod browser_identity;
 pub mod client_errors;
 pub mod collections;
+#[cfg(test)]
+mod compatibility_tests;
 pub mod content_stats;
 #[cfg(desktop)]
 pub mod coordinator_autostart;

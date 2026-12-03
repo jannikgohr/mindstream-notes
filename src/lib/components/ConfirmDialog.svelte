@@ -10,6 +10,7 @@
 
   import { AlertDialog } from 'bits-ui';
   import { Button } from '$lib/components/ui/button';
+  import { openExternalUrl } from '$lib/api/external-url';
   import { confirmQueue } from './confirm-dialog.svelte';
 
   // The head of the queue is the dialog we render right now. When the
@@ -77,6 +78,26 @@
           <AlertDialog.Description class="mt-2 text-sm text-muted-foreground">
             {current.message}
           </AlertDialog.Description>
+        {/if}
+        {#if current.warning}
+          <p
+            class="mt-3 rounded-md border border-warning-border bg-warning-subtle px-3 py-2 text-sm text-warning"
+          >
+            {current.warning}
+          </p>
+        {/if}
+        {#if current.link}
+          {@const link = current.link}
+          <a
+            href={link.href}
+            class="mt-3 inline-block text-sm text-primary underline underline-offset-2"
+            onclick={(event) => {
+              event.preventDefault();
+              void openExternalUrl(link.href);
+            }}
+          >
+            {link.label}
+          </a>
         {/if}
 
         <div class="mt-5 flex justify-end gap-2">
