@@ -50,7 +50,12 @@
   import { startNoteEvents } from '$lib/plugins/note-events';
   import { startPluginJobs } from '$lib/plugins/jobs';
   import { pruneHistoryOnStartup } from '$lib/history/retention';
-  import { listen, TauriEventName, type NoteReplaced } from '$lib/api/events';
+  import {
+    listen,
+    TauriEventName,
+    type NoteReplaced,
+    type NoteWindowNotice
+  } from '$lib/api/events';
   import {
     setActiveNote,
     previewLeftSidebarWidth,
@@ -987,7 +992,7 @@
     // Note windows ask here instead of opening a window themselves.
     const noteWindowUnlisten = listen(
       TauriEventName.NoteWindowRequested,
-      ({ noteId }) => void openInNewWindow(noteId),
+      ({ noteId, notice }) => void openInNewWindow(noteId, notice),
       { thisWindow: true }
     );
 
@@ -1249,7 +1254,7 @@
    * sees the window's edits and saves over them. `openNoteWindow` focuses
    * the note's window instead when it already has one.
    */
-  async function openInNewWindow(id: string) {
+  async function openInNewWindow(id: string, notice?: NoteWindowNotice) {
     // Another window may have just created it, before this tree knew.
     if (!tree.notesById[id]) await loadTree();
     const note = tree.notesById[id];
@@ -1257,10 +1262,10 @@
     const panel = openPanels.get(id);
     if (panel && dock) {
       panel.api.setActive();
-      await openNoteWindow(note.id, note.title, panel.group, dock);
+      await openNoteWindow(note.id, note.title, panel.group, dock, notice);
       return;
     }
-    await openNoteWindow(note.id, note.title, null, null);
+    await openNoteWindow(note.id, note.title, null, null, notice);
   }
 </script>
 

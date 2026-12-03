@@ -9,7 +9,7 @@
    * newer-app-version peer) render `UnknownNoteKindError` instead of
    * silently mounting `NoteEditor` and corrupting the body on save.
    */
-  import { onMount, untrack } from 'svelte';
+  import { onMount } from 'svelte';
   import { ArrowLeftToLine } from '@lucide/svelte';
   import { PanelRight } from '@jis3r/icons';
   import CuedIcon from '$lib/components/icons/CuedIcon.svelte';
@@ -42,9 +42,7 @@
   interface Props {
     noteId: string;
   }
-  let { noteId: openedAs }: Props = $props();
-  // The window's note, or the copy a sync kept of it.
-  let noteId = $state(untrack(() => openedAs));
+  let { noteId }: Props = $props();
 
   let loadedTitle = $state('Note');
   // The tree follows renames, here and in the other windows.
@@ -75,6 +73,12 @@
 
   onMount(() => {
     initWindowChrome();
+    // Opened for a note a sync kept as a copy, see below.
+    if (
+      new URLSearchParams(window.location.search).get('notice') ===
+      'note-copied'
+    )
+      pushToast(tUi('notifications.sync.noteCopied'), { durationMs: 0 });
     setActiveNote(noteId);
     void ensureTreeLoaded();
     let cancelled = false;
@@ -113,15 +117,19 @@
     });
   });
 
-  // A note kept as a copy, see `sync/replaced-notes.ts`: the window
-  // carries on in the copy.
+  // A note kept as a copy, see `sync/replaced-notes.ts`. Windows are found
+  // by the note they were opened for, so the copy opens in a window of its
+  // own, from the main window, and this one closes.
   onMount(() =>
-    onNotesReplaced((replaced) => {
+    onNotesReplaced(async (replaced) => {
       const copy = replaced.find((r) => r.old_id === noteId);
       if (!copy) return;
-      noteId = copy.new_id;
-      setActiveNote(noteId);
-      pushToast(tUi('notifications.sync.noteCopied'), { durationMs: 0 });
+      await requestNoteWindow(
+        copy.new_id,
+        tree.notesById[copy.new_id]?.title ?? title,
+        'note-copied'
+      );
+      await closeCurrentWindow();
     })
   );
 

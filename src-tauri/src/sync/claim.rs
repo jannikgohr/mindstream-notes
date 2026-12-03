@@ -1370,11 +1370,39 @@ pub(super) fn keep_as_copy(tx: &Connection, id: &str) -> AppResult<String> {
     )? > 0;
     if made {
         copy_contents(tx, id, &new)?;
+    } else {
+        merge_into_copy(tx, id, &new)?;
     }
     tx.execute("DELETE FROM notes WHERE id = ?1", params![id])?;
     record_replaced(tx, id, &new)?;
     log::info!("[sync] kept the unsent changes of note {id} as its copy {new}");
     Ok(new)
+}
+
+/// The copy `new` was here already, made from the same text. A drawing or
+/// another kind whose text does not show all of it may still hold more here:
+/// it goes into the copy, merged as a pull merges it.
+fn merge_into_copy(tx: &Connection, id: &str, new: &str) -> AppResult<()> {
+    let (ours, theirs): (Option<Vec<u8>>, Option<Vec<u8>>) = tx.query_row(
+        "SELECT o.yrs_state, c.yrs_state FROM notes o, notes c WHERE o.id = ?1 AND c.id = ?2",
+        params![id, new],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let ours = ours.unwrap_or_default();
+    let theirs = theirs.unwrap_or_default();
+    if ours.is_empty() || mindstream_storage_core::yrs_doc::contains_state(&theirs, &ours) {
+        return Ok(());
+    }
+    let merged = if theirs.is_empty() {
+        ours
+    } else {
+        mindstream_storage_core::yrs_doc::merge_remote(&theirs, &ours)
+    };
+    tx.execute(
+        "UPDATE notes SET yrs_state = ?2, rev = rev + 1 WHERE id = ?1",
+        params![new, merged],
+    )?;
+    Ok(())
 }
 
 /// What [`keep_as_copy`] gives the copy `new` of the note `id` besides its
@@ -1401,22 +1429,25 @@ fn copy_contents(tx: &Connection, id: &str, new: &str) -> AppResult<()> {
         "UPDATE note_versions SET note_id = ?2 WHERE note_id = ?1",
         params![id, new],
     )?;
-    let attached: Vec<String> = {
+    // Attachments of a note that waited went ahead to where it was moved.
+    // The copy takes them too, into its own space, and leaves them there.
+    let attached: Vec<(String, bool)> = {
         let mut stmt = tx.prepare(
-            "SELECT a.id FROM assets a
-               JOIN notes n ON n.id = ?1 AND a.space_id = n.space_id
+            "SELECT a.id, a.space_id = n.space_id FROM assets a
+               JOIN notes n ON n.id = ?1
               WHERE a.owning_note_id = ?1
                  OR a.id IN (SELECT asset_id FROM asset_refs WHERE note_id = ?1)",
         )?;
-        let rows = stmt.query_map(params![id], |r| r.get(0))?;
+        let rows = stmt.query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?)))?;
         rows.collect::<rusqlite::Result<_>>()?
     };
-    for asset in attached {
+    for (asset, here) in attached {
         let own = mindstream_storage_core::notes::copy_asset_id(new, &asset);
         tx.execute(
             "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created,
                                 modified, space_id, content_hash)
-             SELECT ?2, ?3, mime_type, bytes, size, created, ?4, space_id, content_hash
+             SELECT ?2, ?3, mime_type, bytes, size, created, ?4,
+                    (SELECT space_id FROM notes WHERE id = ?3), content_hash
                FROM assets WHERE id = ?1
              ON CONFLICT (id) DO NOTHING",
             params![asset, own, new, now],
@@ -1429,6 +1460,9 @@ fn copy_contents(tx: &Connection, id: &str, new: &str) -> AppResult<()> {
             "DELETE FROM asset_refs WHERE asset_id = ?1 AND note_id = ?2",
             params![asset, id],
         )?;
+        if !here {
+            continue;
+        }
         let shown_by: Option<String> = tx
             .query_row(
                 "SELECT note_id FROM asset_refs WHERE asset_id = ?1 LIMIT 1",

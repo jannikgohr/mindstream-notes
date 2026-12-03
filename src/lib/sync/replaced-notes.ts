@@ -10,7 +10,10 @@
 import { isTauri } from '$lib/api/core';
 import { listen, TauriEventName, type NoteReplaced } from '$lib/api/events';
 import { flushPendingEditorSaves } from '$lib/editor/suspend-flush';
-import { rememberReplacedNote } from '$lib/notes/replaced-ids';
+import {
+  forgetReplacedNote,
+  rememberReplacedNote
+} from '$lib/notes/replaced-ids';
 
 type Listener = (replaced: NoteReplaced[]) => void | Promise<void>;
 const listeners = new Set<Listener>();
@@ -43,6 +46,7 @@ export async function notesReplaced(replaced: NoteReplaced[]): Promise<void> {
 export function installReplacedNotesBridge(): () => void {
   if (!isTauri()) return () => {};
   const unlisten = listen(TauriEventName.SyncCompleted, (sync) => {
+    for (const id of sync.notes_pulled_ids) forgetReplacedNote(id);
     void notesReplaced(sync.notes_replaced ?? []);
   });
   return () => {

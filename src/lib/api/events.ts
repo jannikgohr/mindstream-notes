@@ -71,6 +71,9 @@ export interface SyncCompletedPayload {
   notes_replaced?: NoteReplaced[];
 }
 
+/** Why a note window opened on its own, shown in it as a notice. */
+export type NoteWindowNotice = 'note-copied';
+
 /** A note a sync replaced with a copy. Mirrors `sync::claim::NoteReplaced`. */
 export interface NoteReplaced {
   old_id: string;
@@ -182,7 +185,7 @@ export type TauriEvents = {
    * another note. Only the main window knows every tab and window a note is
    * open in, so it decides where the note opens. See `requestNoteWindow`.
    */
-  'note-window-requested': { noteId: string };
+  'note-window-requested': { noteId: string; notice?: NoteWindowNotice };
   'plugins-changed': null;
   'ui-settings-changed': null;
   'desktop-settings-changed': null;

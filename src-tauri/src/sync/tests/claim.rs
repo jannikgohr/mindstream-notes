@@ -1291,3 +1291,115 @@ fn a_member_keeps_a_deleted_folder_and_its_edited_note_under_their_ids() {
     assert!(notes_in(&db, None).is_empty(), "nothing went to the vault");
     assert!(replaced(&db).is_empty());
 }
+
+/// Two devices kept the same text of a drawing as a copy, with different
+/// strokes: the second takes its strokes into the copy the first made.
+#[test]
+fn a_copy_made_elsewhere_takes_in_what_this_device_holds_beyond_its_text() {
+    use mindstream_storage_core::yrs_doc;
+    let db = device();
+    let theirs = yrs_doc::init_with_markdown("theirs");
+    let ours = yrs_doc::init_with_markdown("ours");
+    note(&db, "d", Some("G"), Some("uid_d"), true, key(10));
+    let copy = mindstream_storage_core::notes::copy_id("d", "");
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE notes SET yrs_state = ?1 WHERE id = 'd'",
+            params![ours],
+        )?;
+        c.execute(
+            "INSERT INTO notes (id, parent_collection_id, title, created, modified, space_id,
+                 pushed_rev, yrs_state)
+             VALUES (?1, 'G', 'd (conflict)', 1, 1000, 'G', 1, ?2)",
+            params![copy, theirs],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    deleted(&db, "uid_d", Some("G"), &moved_to("R", "uid_rd", key(20)));
+    let state: Vec<u8> = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT yrs_state FROM notes WHERE id = ?1",
+                params![copy],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert!(yrs_doc::contains_state(&state, &ours));
+    assert!(yrs_doc::contains_state(&state, &theirs));
+}
+
+/// A note that waited for a space it could see had its attachments go
+/// ahead there. When the wait runs out, its copy has them in its own space.
+#[test]
+fn a_copy_takes_the_attachments_that_went_ahead() {
+    let db = device();
+    note(&db, "a", Some("G"), Some("uid_a"), true, key(10));
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO assets (id, owning_note_id, mime_type, bytes, size, created, modified,
+                 space_id, content_hash)
+             VALUES ('x', 'a', 'image/png', x'00', 1, 1, 1, 'G', 'h')",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    deleted(&db, "uid_a", Some("G"), &moved_to("F", "uid_fa", key(20)));
+    assert_eq!(state(&db, "a").unwrap().2, "awaiting");
+    for _ in 0..4 {
+        db.with_conn_mut(finish_waiting).unwrap();
+    }
+    let copy = notes_in(&db, Some("G")).remove(0).0;
+    let own = mindstream_storage_core::notes::copy_asset_id(&copy, "x");
+    let spaces: Vec<(String, String)> = db
+        .with_conn(|c| {
+            let mut stmt = c.prepare("SELECT id, space_id FROM assets ORDER BY id")?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+        .unwrap();
+    assert!(spaces.contains(&(own, "G".to_string())), "{spaces:?}");
+    assert!(
+        spaces.contains(&("x".to_string(), "F".to_string())),
+        "{spaces:?}"
+    );
+}
+
+/// A folder moved where a member cannot follow sends its changed notes to
+/// the member's vault. One the member made there and never sent keeps its id.
+#[test]
+fn a_never_sent_note_keeps_its_id_when_its_folder_is_moved_out_of_reach() {
+    let db = device();
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO collections (id, parent_collection_id, name, created, modified,
+                 space_id, pushed_rev)
+             VALUES ('k', 'G', 'k', 1, 1, 'G', 1)",
+            [],
+        )?;
+        mindstream_storage_core::sync_items::live_for_tests(c, "collections", "k", "uid_k", "e");
+        Ok(())
+    })
+    .unwrap();
+    note(&db, "fresh", Some("G"), None, true, key(10));
+    note(&db, "sent", Some("G"), Some("uid_s"), true, key(10));
+    db.with_conn(|c| {
+        c.execute("UPDATE notes SET parent_collection_id = 'k'", [])?;
+        apply_remote_delete(
+            c,
+            "collections",
+            "uid_k",
+            Some("G"),
+            &moved_to("R", "uid_rk", key(20)),
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(state(&db, "fresh"), home(None, None));
+    assert_eq!(state(&db, "sent"), None);
+    let kept = replaced(&db);
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].0, "sent");
+}

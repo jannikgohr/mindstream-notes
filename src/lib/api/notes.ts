@@ -268,9 +268,14 @@ export function saveNote(
   recoveryToken?: string
 ): Promise<Note> {
   assertUpdateNoteInput(input);
-  // An editor still open on a note a sync replaced with its copy.
+  // An editor still open on a note a sync replaced with its copy. The copy
+  // has a revision of its own: a state is merged into it whatever the base,
+  // and a body alone is applied to it as an edit.
   const id = currentNoteId(input.id);
-  if (id !== input.id) input = { ...input, id };
+  if (id !== input.id) {
+    input = { ...input, id };
+    if (input.yrs_state === undefined) delete input.base_revision;
+  }
   return invokeOrFallback<Note>(
     TauriCommandName.SaveNote,
     { input, ...(recoveryToken ? { recoveryToken } : {}) },

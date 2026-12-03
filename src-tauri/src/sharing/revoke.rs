@@ -248,8 +248,9 @@ pub(crate) fn reconcile_revoked_shares(db: &Db, live_scopes: &HashSet<String>) -
 /// narrows it to one folder's subtree.
 ///
 /// The kept note is a new row, as a conflict copy is. Under its old id it
-/// would stand in the way of the shared note if the folder came back.
-/// Returns each note's old and new id.
+/// would stand in the way of the shared note if the folder came back. A note
+/// that was never sent keeps its id: the folder never had it. Returns each
+/// replaced note's old and new id.
 ///
 /// Leaving a folder does not do this. That is the user's own choice.
 pub(crate) fn keep_unpushed_notes(
@@ -283,21 +284,41 @@ pub(crate) fn keep_unpushed_notes(
     };
     let mut kept_as = Vec::new();
     for old in &unpushed {
-        let kept = format!("note_{}", uuid::Uuid::new_v4());
-        conn.execute(
-            "INSERT INTO notes (id, parent_collection_id, title, body, position, created,
-                                modified, trashed_at, yrs_state,
-                                favourite, note_kind, tags_state)
-             SELECT ?2, NULL, title || ' (unsynced, from ' || ?3 || ')', body, position,
-                    created, modified, trashed_at, yrs_state, favourite,
-                    note_kind, tags_state
-               FROM notes WHERE id = ?1",
-            params![old, kept, folder],
+        // Never sent: nobody else has its id, and it keeps it.
+        let sent = conn.query_row(
+            &format!("SELECT {}", has_live_sql("note", "?1")),
+            params![old],
+            |r| r.get::<_, bool>(0),
         )?;
-        conn.execute(
-            "INSERT INTO note_tags(note_id, tag) SELECT ?2, tag FROM note_tags WHERE note_id = ?1",
-            params![old, kept],
-        )?;
+        let kept = if sent {
+            format!("note_{}", uuid::Uuid::new_v4())
+        } else {
+            old.clone()
+        };
+        if sent {
+            conn.execute(
+                "INSERT INTO notes (id, parent_collection_id, title, body, position, created,
+                                    modified, trashed_at, yrs_state,
+                                    favourite, note_kind, tags_state)
+                 SELECT ?2, NULL, title || ' (unsynced, from ' || ?3 || ')', body, position,
+                        created, modified, trashed_at, yrs_state, favourite,
+                        note_kind, tags_state
+                   FROM notes WHERE id = ?1",
+                params![old, kept, folder],
+            )?;
+            conn.execute(
+                "INSERT INTO note_tags(note_id, tag) SELECT ?2, tag FROM note_tags WHERE note_id = ?1",
+                params![old, kept],
+            )?;
+        } else {
+            conn.execute(
+                "UPDATE notes
+                    SET parent_collection_id = NULL, space_id = 'vault', rev = rev + 1,
+                        title = title || ' (unsynced, from ' || ?2 || ')'
+                  WHERE id = ?1",
+                params![old, folder],
+            )?;
+        }
         conn.execute(
             "DELETE FROM sync_items
               WHERE kind = 'asset' AND state = 'live'
@@ -310,6 +331,9 @@ pub(crate) fn keep_unpushed_notes(
               WHERE owning_note_id = ?1",
             params![old, kept],
         )?;
+        if !sent {
+            continue;
+        }
         // The old row takes its references with it, and an attachment
         // nothing references is swept.
         conn.execute(
