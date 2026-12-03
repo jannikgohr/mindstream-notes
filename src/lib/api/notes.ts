@@ -223,6 +223,16 @@ export interface NoteLinks {
   targets: string[];
 }
 
+/** Which of `ids` name a note deleted for good that this device has no row of. */
+export function deletedNotesAmong(ids: string[]): Promise<string[]> {
+  return invokeOrFallback<string[]>(
+    TauriCommandName.DeletedNotesAmong,
+    { ids },
+    async () => [],
+    (value) => assertStringArray(value, 'deleted notes')
+  );
+}
+
 /** Which notes' links to read: those `of`, and those linking to one in `linkingTo`. */
 export interface NoteLinksAround {
   of: string[];

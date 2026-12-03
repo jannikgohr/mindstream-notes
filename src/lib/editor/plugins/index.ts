@@ -71,7 +71,7 @@ export {
   renderMermaidPreview,
   type SlashMenuBuilder
 } from './prose/mermaid';
-export { wikilinkPlugins } from './prose/wikilink';
+export { refreshWikilinkDecorations, wikilinkPlugins } from './prose/wikilink';
 export {
   refreshMentionDecorations,
   userMentionPlugins,
@@ -88,6 +88,10 @@ export {
 
 export { sourceAutoPair } from './source/auto-pair';
 export { sourceWikilink } from './source/wikilink';
+export {
+  refreshNoteLinkTargets,
+  sourceNoteLinkTargets
+} from './source/note-link-target';
 export { sourceUserMention } from './source/user-mention';
 export {
   setDiagnostics,

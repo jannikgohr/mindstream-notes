@@ -323,7 +323,7 @@ folder left. The copy's id is derived from the note's id and body
 devices holding the same leftover make the same copy, and a device that sees
 it later finds it. Each device still uploads its own item for it, which one
 row takes in turn — _known limitation_, as for import copies. Links to the
-old id do not follow.
+old id do not follow, and read as unknown here (see below).
 
 Which of the two happened is read from the deleted item's metadata: a move
 names where the row went (`ItemMeta::moved_to`), a delete for good does not.
@@ -403,6 +403,67 @@ which comes first.
   trashed notes along, and the share dialog says how many.
 - **One trash view shows everything** — _known limitation_. Owned and
   shared-with-me items are mixed. TODO: separate trash views for the two.
+
+### A link tells a deleted note from one it cannot see — _by design_
+
+A note link names its note by id, and links may cross spaces, so a link can
+name a note this account has no access to. Each device keeps the ids of notes
+deleted for good (`deleted_notes`): its own deletes, and every delete for good
+a pull sees. The server keeps a deleted item until its whole collection goes,
+and the item's encrypted metadata names the note (`ItemMeta.row`), so a device
+that joins a space later learns the record on its first pull. No wire change
+and no server list: the server sees items, not notes, and a plain list of
+note ids would let it follow a note across moves and spaces. The editor marks
+a link as in the trash, deleted, or unknown (`noteLinkTarget`).
+
+- **A live note wins, and ends its record.** A link reads as its note, then
+  the trash, then a record, then unknown. A delete for good of a note an
+  unsent edit kept here is not recorded. A note row that comes back, revived
+  by an edit, moved back or restored from a backup, removes every record of
+  its id (trigger `notes_undeleted`). A move out of a space removes that
+  space's earlier record of the note, since the note lived on after it: a
+  device that joins later and pulls a delete for good, then the revived
+  note's move out, does not read it as deleted.
+- **A move is not a delete.** A deleted item whose metadata says `moved_to`
+  is recorded nowhere. A link to a note moved out of reach reads as unknown,
+  so to the reader it looks the same as a note they never had access to. A
+  separate "moved away" state was left out: it could not say whether the
+  reader could ever open the note, and after a move the old link never leads
+  to the conflict copy. The deleted items still carry `moved_to`, so it can
+  be added later without a format change.
+- **Unknown is two cases.** A note in a space this device does not have, and
+  a note deleted in such a space, look the same. The tooltip is worded to be
+  true of both.
+- **Each space keeps its own records.** A record is keyed by space and id, so
+  one space never overwrites or removes another's. Leaving a shared folder
+  drops its records, and links into it read as unknown. A link does not say
+  which space its note was in, so a record in any space this device has
+  counts.
+- **A member can forge a record** — _accepted_. A member with write access
+  can create an item naming any note in its metadata and delete it, and every
+  reader of that folder records the note as deleted. Since a live note wins,
+  the worst is a deleted mark on a link that should read as unknown, from
+  someone already trusted to delete real notes there. Recording only ids this
+  device once saw live would stop that, and would also keep a device that
+  joins later from learning earlier deletes, so it is not done.
+- **A shared space keeps its latest 10,000.** A member could also fill the
+  table. Each sync trims every shared space to its latest records
+  (`deleted_notes::SHARED_CAP`); a record that goes only makes its links read
+  as unknown. The vault's records are this account's own and have no cap.
+- **The editor asks only about its links.** The ids come one note's links at
+  a time (`deleted_notes_among`), never as the whole record.
+- **What drops records.** Trimming, leaving a space, an owner deleting a
+  shared folder (the server drops its items), and a deleted item that does
+  not read (set aside, see above). Each makes its links read as unknown. A
+  pull from the start lists every deleted item again and rebuilds the
+  record. A backup holds the table; after a restore the next pull goes on
+  from the backup's cursor and adds what was deleted since.
+  Another account signing in on this device starts without the last
+  account's records, as does a backup restored into another account
+  (`sync_items::forget_account`).
+- **The server does not limit how many items a member creates and deletes.**
+  Only the owner's storage plan bounds it. That is a server question for all
+  items, outside this record.
 
 ### A save names the revision it was made from — _by design_
 

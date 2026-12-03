@@ -1,5 +1,13 @@
 <script lang="ts">
-  import { ExternalLink, FileQuestion, Search, X } from '@lucide/svelte';
+  import {
+    ExternalLink,
+    FileQuestion,
+    Search,
+    Trash2,
+    X
+  } from '@lucide/svelte';
+  import { noteLinkTargetLabel } from '$lib/editor/plugins/note-link-target';
+  import { noteLinkTarget } from '$lib/editor/plugins/prose/wikilink/note-resolve';
   import NoteKindIcon from '$lib/components/NoteKindIcon.svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
   import { rankSubstringMatches } from '$lib/search/substring-rank';
@@ -45,6 +53,13 @@
   const selected = $derived(
     value ? options.find((option) => option.id === value) : undefined
   );
+  // Why the linked note cannot be opened as it is. The picker leaves out
+  // only notes trashed themselves, so this asks the note, not the picker.
+  const missing = $derived.by(() => {
+    if (!value) return null;
+    const target = noteLinkTarget(value);
+    return target === 'note' ? null : target;
+  });
 
   const results = $derived.by(() => {
     const q = query.trim().toLowerCase();
@@ -170,10 +185,14 @@
     {/if}
   </div>
 
-  {#if value && !selected}
+  {#if missing}
     <div class="kanban-note-missing">
-      <FileQuestion aria-hidden="true" />
-      {tUi('editor.kanban.missingLinkedNote')}
+      {#if missing === 'unknown'}
+        <FileQuestion aria-hidden="true" />
+      {:else}
+        <Trash2 aria-hidden="true" />
+      {/if}
+      {noteLinkTargetLabel(missing)}
     </div>
   {/if}
 

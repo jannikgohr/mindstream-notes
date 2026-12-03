@@ -4,6 +4,7 @@ pub mod assets;
 pub mod backup;
 pub mod collections;
 pub mod content_stats;
+pub mod deleted_notes;
 pub mod demo_notes;
 pub mod error;
 pub mod handwriting;

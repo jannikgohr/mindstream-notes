@@ -31,6 +31,7 @@
 //! row. See [`resolve_pending`].
 
 use super::*;
+use mindstream_storage_core::deleted_notes;
 use mindstream_storage_core::moves::{read_key, MoveKey, KEY_COLUMNS};
 
 /// How many syncs a row waits for an item of a space it can see, or one of
@@ -394,6 +395,9 @@ impl Fate {
 /// see [`resolve_pending`]. A delete nothing here was waiting for is kept
 /// (`moves_seen`): a row may learn later that it was moved to that item.
 ///
+/// A note's delete for good is recorded whether this device had the note or
+/// not, so that a link to it reads as deleted, see [`record_note_fate`].
+///
 /// An asset gets one more exception: a clean asset that a note here still
 /// references from its body or live CRDT is kept and re-uploaded, the same
 /// way an edited row is. The device that deleted it judged from its own copy
@@ -443,7 +447,36 @@ pub(super) fn apply_remote_delete(
             )?;
         }
     }
+    if table == "notes" {
+        record_note_fate(&tx, scope, fate)?;
+    }
     tx.commit()?;
+    Ok(())
+}
+
+/// What a note's deleted item says for the record of deleted notes
+/// (`deleted_notes`). A delete for good is recorded, unless the note is still
+/// here: an unsent edit kept it. A move out of the space ends an earlier
+/// record of the note there, because the note lived on after it. One from a
+/// client that wrote no order or row says too little either way.
+fn record_note_fate(conn: &Connection, scope: Option<&str>, fate: &Fate) -> AppResult<()> {
+    let (Some(row), Some(order)) = (&fate.row, fate.order) else {
+        return Ok(());
+    };
+    let space = spaces::id(scope);
+    if fate.moved_to.is_some() {
+        deleted_notes::forget_until(conn, row, space, order.moved_at)?;
+        return Ok(());
+    }
+    let here: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM notes WHERE id = ?1)",
+        params![row],
+        |r| r.get(0),
+    )?;
+    if !here {
+        // A pulled order can be clamped to 0, which the record refuses.
+        deleted_notes::record(conn, row, space, order.moved_at.max(1))?;
+    }
     Ok(())
 }
 

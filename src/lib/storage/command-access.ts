@@ -113,6 +113,7 @@ const COMMAND_ACCESS: Record<`${TauriCommandName}`, CommandAccess> = {
   list_note_versions: 'read',
   list_notes: 'read',
   list_note_links: 'read',
+  deleted_notes_among: 'read',
   list_share_links: 'read',
   list_profiles: 'read',
   list_signatures: 'read',

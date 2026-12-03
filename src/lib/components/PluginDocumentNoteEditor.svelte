@@ -1297,7 +1297,7 @@ parentWindow.postMessage({ type: 'mindstream-plugin-preview-ready' }, '*');
       {/if}
     </div>
     {#if isTrashed}
-      <TrashBanner />
+      <TrashBanner {noteId} />
     {:else if isReadOnlyScope}
       <ViewOnlyBanner />
     {/if}

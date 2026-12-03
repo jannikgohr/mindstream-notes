@@ -38,7 +38,7 @@
   import { onDestroy, onMount, untrack } from 'svelte';
   import { createHistoryCapture } from '$lib/history/capture-scheduler';
   import * as Y from 'yjs';
-  import { Trash2 } from '@lucide/svelte';
+  import TrashBanner from './note-editor/TrashBanner.svelte';
   import { userPrefersMode } from 'mode-watcher';
   import {
     getRoomSocketUrl,
@@ -647,13 +647,7 @@
 
 <div class="flex h-full w-full flex-col">
   {#if isTrashed}
-    <div
-      class="flex shrink-0 items-center gap-2 border-b border-destructive/30 bg-destructive/10 px-4 py-2 text-xs text-destructive"
-      role="status"
-    >
-      <Trash2 class="size-3.5 shrink-0" aria-hidden="true" />
-      <span>{tUi('editor.trash.banner')}</span>
-    </div>
+    <TrashBanner {noteId} />
   {/if}
   <!--
     Excalidraw sizes itself to the containing block. The

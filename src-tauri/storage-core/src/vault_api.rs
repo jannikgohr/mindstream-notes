@@ -58,6 +58,9 @@ pub enum VaultRequest {
         #[serde(default)]
         around: Option<note_links::Around>,
     },
+    DeletedNotesAmong {
+        ids: Vec<String>,
+    },
     NoteWordCount {
         note_id: String,
     },
@@ -288,6 +291,7 @@ pub fn dispatch(conn: &mut Connection, request: VaultRequest) -> AppResult<Value
         DeleteCollection { id } => result(collections::delete(conn, &id)?),
         SearchNotes { query } => result(search::search(conn, &query)?),
         ListNoteLinks { around } => result(note_links::read(conn, around)?),
+        DeletedNotesAmong { ids } => result(crate::deleted_notes::among(conn, &ids)?),
         NoteWordCount { note_id } => result(content_stats::note_word_count_inner(conn, &note_id)?),
         MoveMany {
             items,

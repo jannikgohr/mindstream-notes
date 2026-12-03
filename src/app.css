@@ -1838,6 +1838,64 @@ body.dv-tab-dragging .freeform-canvas-host * {
   .prosemirror-virtual-cursor {
   transform: translateX(calc(-1 * var(--wikilink-bracket-offset, 0.7em)));
 }
+/* The icon before a link whose note is not there sits between the caret's
+ * position and the brackets: outside, the caret stays clear of the icon's
+ * left edge; inside, it moves past the icon (0.9em + 0.2em margin) and the
+ * brackets. */
+.ProseMirror.wikilink-boundary-outside.wikilink-boundary-iconed
+  .prosemirror-virtual-cursor {
+  transform: translateX(-0.25em);
+}
+.ProseMirror.wikilink-boundary-inside.wikilink-boundary-iconed
+  .prosemirror-virtual-cursor {
+  transform: translateX(calc(1.1em + var(--wikilink-bracket-offset, 0.7em)));
+}
+/* A link whose note is not there to open: in the trash, deleted for good,
+ * or unknown to this device. It goes muted with an icon before it, and a
+ * deleted one is struck through. */
+.wikilink-note-link:is(
+  .wikilink-target-trashed,
+  .wikilink-target-deleted,
+  .wikilink-target-unknown
+) {
+  background: color-mix(in oklch, var(--muted-foreground), transparent 90%);
+  color: var(--muted-foreground);
+}
+.wikilink-note-link:is(
+    .wikilink-target-trashed,
+    .wikilink-target-deleted,
+    .wikilink-target-unknown
+  )::before,
+.wikilink-note-link:is(
+    .wikilink-target-trashed,
+    .wikilink-target-deleted,
+    .wikilink-target-unknown
+  )::after {
+  color: color-mix(in oklch, var(--muted-foreground), transparent 35%);
+}
+.wikilink-note-link.wikilink-target-deleted,
+.cm-note-link-deleted {
+  text-decoration: line-through;
+  text-decoration-color: currentColor;
+}
+.note-link-target-icon {
+  display: inline-block;
+  width: 0.9em;
+  height: 0.9em;
+  margin-right: 0.2em;
+  vertical-align: -0.1em;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  user-select: none;
+}
+.note-link-target-icon svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.note-link-target-icon:hover {
+  color: var(--foreground);
+}
 /* Crepe's stock link editor exposes the internal note ID. Note links have
  * their own editor behavior, so keep the generic URL tooltip out of sight. */
 .milkdown .milkdown-link-preview:has(.link-display[href^='mindstream://note/']),

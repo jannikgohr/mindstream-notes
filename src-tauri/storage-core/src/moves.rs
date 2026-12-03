@@ -227,17 +227,26 @@ pub fn carried_row(conn: &Connection, table: &str, id: &str, depth: i64) -> AppR
 /// queued for deletion, and so is any item a move of it left behind and
 /// not yet deleted, each as a delete for good with the time of this one.
 /// A row that never had an item has nothing to queue: no other device has
-/// it.
+/// it. A note is recorded as deleted either way (`deleted_notes`).
 pub fn deleted(conn: &Connection, table: &str, id: &str) -> AppResult<()> {
     let Some(key) = key_of(conn, table, id)? else {
         return Ok(());
     };
+    let deleted_at = key.deleted().moved_at;
     crate::sync_items::retire(conn, crate::sync_items::kind_of(table), id)?;
     conn.execute(
         "UPDATE sync_items SET deleted_at = ?2
           WHERE row_id = ?1 AND kind IN ('note', 'folder') AND state = 'retiring'",
-        params![id, key.deleted().moved_at],
+        params![id, deleted_at],
     )?;
+    if table == "notes" {
+        let space: String = conn.query_row(
+            "SELECT space_id FROM notes WHERE id = ?1",
+            params![id],
+            |r| r.get(0),
+        )?;
+        crate::deleted_notes::record(conn, id, &space, deleted_at)?;
+    }
     Ok(())
 }
 

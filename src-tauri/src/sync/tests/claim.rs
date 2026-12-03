@@ -1430,3 +1430,105 @@ fn a_copy_moved_elsewhere_is_not_added_to() {
     assert_ne!(kept[0].0, first);
     assert_eq!(notes_in(&db, Some("F")).len(), 1);
 }
+
+/// The delete for good the deleting device sends, read back as a pull
+/// reads it (`drain_retiring_absorbing`).
+fn deleted_for_good(row: &str, at: i64) -> Fate {
+    let meta = ItemMeta {
+        item_type: Some(ITEM_TYPE_NOTE.into()),
+        order: Some(key(at)),
+        row: Some(row.into()),
+        ..ItemMeta::default()
+    };
+    let raw = rmp_serde::to_vec_named(&meta).unwrap();
+    Fate::of(&rmp_serde::from_slice(&raw).unwrap())
+}
+
+fn deleted_notes(db: &Db) -> Vec<(String, String)> {
+    db.with_conn(|c| {
+        let mut stmt = c.prepare("SELECT id, space_id FROM deleted_notes ORDER BY id")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    })
+    .unwrap()
+}
+
+#[test]
+fn another_device_of_the_space_records_a_note_deleted_for_good() {
+    let db = device();
+    note(&db, "n", Some("G"), Some("uid_n"), false, key(10));
+    deleted(&db, "uid_n", Some("G"), &deleted_for_good("n", 500));
+    assert_eq!(state(&db, "n"), None);
+    assert_eq!(deleted_notes(&db), vec![("n".into(), "G".into())]);
+}
+
+#[test]
+fn a_device_that_joins_later_records_a_note_it_never_had() {
+    // A first pull lists the space's deleted items too.
+    let db = device();
+    deleted(&db, "uid_n", Some("G"), &deleted_for_good("n", 500));
+    assert_eq!(deleted_notes(&db), vec![("n".into(), "G".into())]);
+}
+
+#[test]
+fn a_note_moved_out_of_reach_is_not_recorded_as_deleted() {
+    let db = device();
+    note(&db, "n", Some("G"), Some("uid_n"), false, key(10));
+    let fate = Fate {
+        row: Some("n".into()),
+        ..moved_to("unseen", "uid_x", key(500))
+    };
+    deleted(&db, "uid_n", Some("G"), &fate);
+    assert!(deleted_notes(&db).is_empty());
+}
+
+#[test]
+fn a_note_an_unsent_edit_keeps_is_not_deleted() {
+    let db = device();
+    note(&db, "n", Some("G"), Some("uid_n"), true, key(10));
+    deleted(&db, "uid_n", Some("G"), &deleted_for_good("n", 500));
+    assert!(state(&db, "n").is_some());
+    assert!(deleted_notes(&db).is_empty());
+}
+
+/// The note `row` moved out of the space at `at`, to a space this device
+/// cannot see.
+fn moved_out(row: &str, at: i64) -> Fate {
+    Fate {
+        row: Some(row.into()),
+        ..moved_to("unseen", "uid_x", key(at))
+    }
+}
+
+#[test]
+fn a_note_revived_and_then_moved_out_is_not_deleted_for_a_device_that_joins_later() {
+    // The first pull lists the old item's delete for good, then the delete
+    // of the item the revived note had, which moved it out.
+    let db = device();
+    deleted(&db, "uid_n", Some("G"), &deleted_for_good("n", 500));
+    deleted(&db, "uid_n2", Some("G"), &moved_out("n", 600));
+    assert!(deleted_notes(&db).is_empty());
+}
+
+#[test]
+fn a_move_from_before_a_delete_for_good_leaves_the_record() {
+    let db = device();
+    deleted(&db, "uid_n", Some("G"), &deleted_for_good("n", 500));
+    deleted(&db, "uid_old", Some("G"), &moved_out("n", 400));
+    assert_eq!(deleted_notes(&db), vec![("n".into(), "G".into())]);
+}
+
+#[test]
+fn a_note_that_comes_back_is_no_longer_recorded_as_deleted() {
+    let db = device();
+    deleted(&db, "uid_n", Some("G"), &deleted_for_good("n", 500));
+    note(&db, "n", Some("G"), Some("uid_n2"), false, key(600));
+    assert!(deleted_notes(&db).is_empty());
+}
+
+#[test]
+fn a_delete_for_good_from_time_zero_is_recorded_without_failing_the_pull() {
+    let db = device();
+    deleted(&db, "uid_n", Some("G"), &deleted_for_good("n", 0));
+    assert_eq!(deleted_notes(&db), vec![("n".into(), "G".into())]);
+}

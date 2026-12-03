@@ -33,6 +33,7 @@
     type VersionSummary
   } from '$lib/api';
   import { markNoteSaved, tree } from '$lib/stores/tree.svelte';
+  import { deletedNotes } from '$lib/stores/deleted-notes.svelte';
   import { collectionScopeIsReadOnly } from '$lib/stores/note-source.svelte';
   import { resolveShareScopeUsers } from '$lib/notes/share-users';
   import {
@@ -90,6 +91,7 @@
     createMarkdownSearchBridge,
     createUserMentionBridge,
     refreshMentionDecorations,
+    refreshWikilinkDecorations,
     type MentionUser
   } from '$lib/editor/plugins';
   import {
@@ -497,6 +499,23 @@
     return () => {
       cancelled = true;
     };
+  });
+
+  // A linked note can go to the trash, come back, or be deleted for good
+  // while this note is open. The tree is replaced whole when that happens,
+  // and whether a missing note was deleted is answered after the links ask.
+  $effect(() => {
+    void tree.notesById;
+    void tree.collectionsById;
+    void deletedNotes.version;
+    if (!crepe) return;
+    try {
+      crepe.editor.action((ctx) =>
+        refreshWikilinkDecorations(ctx.get(editorViewCtx))
+      );
+    } catch {
+      // Editor not fully materialised yet; it builds them when it is.
+    }
   });
 
   onMount(async () => {
@@ -1802,7 +1821,7 @@
     </div>
   {/if}
   {#if isTrashed}
-    <TrashBanner>
+    <TrashBanner {noteId}>
       {#if showInlineModeToggle}
         <EditorModeToggle value={viewMode} onCycle={cycleViewMode} />
       {/if}
