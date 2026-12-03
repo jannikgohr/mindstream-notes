@@ -230,12 +230,32 @@ async fn concurrent_writes_to_different_collections_share_one_budget() {
 /// buffered, not after the whole body is in memory.
 #[tokio::test]
 async fn oversized_chunk_upload_is_refused_up_front() {
+    const MIB: usize = 1024 * 1024;
     let device = Device::signup(common::server(), "chunk-cap").await;
     let collection = device.create_collection().await;
-    let upload = |bytes: usize| upload_bytes(&device, &collection, bytes);
-    assert_eq!(upload(3 * 1024 * 1024).await, 413);
+    // The server reads a chunk upload up to twice the largest chunk. This
+    // sends one byte past that of a body that says it is larger still, and
+    // nothing after it, so the answer cannot have waited for the rest. A
+    // client that went on sending would race the server closing the
+    // connection, and could fail writing before it read the answer.
+    let mut stream = TcpStream::connect(device.url.trim_start_matches("http://"))
+        .await
+        .unwrap();
+    let head = format!(
+        "PUT /api/v1/collection/{collection}/item/{}/chunk/{}/ HTTP/1.1\r\nHost: test\r\n\
+         Authorization: Token {}\r\nContent-Length: {}\r\n\r\n",
+        new_uid(),
+        new_uid(),
+        device.token,
+        3 * MIB
+    );
+    stream.write_all(head.as_bytes()).await.unwrap();
+    stream.write_all(&vec![7u8; 2 * MIB + 1]).await.unwrap();
+    let mut status = [0u8; 12];
+    stream.read_exact(&mut status).await.unwrap();
+    assert_eq!(&status[9..12], b"413");
     // A chunk of exactly the largest legal size still reaches the handler.
-    assert_eq!(upload(1024 * 1024).await, 201);
+    assert_eq!(upload_bytes(&device, &collection, MIB).await, 201);
 }
 
 async fn upload_bytes(device: &Device, collection: &str, bytes: usize) -> u16 {
