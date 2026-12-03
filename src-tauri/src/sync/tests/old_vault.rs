@@ -871,7 +871,8 @@ fn a_member_that_never_synced_takes_the_shared_folder_too() {
 /// A pull of the shared folder that stops after the folder itself was taken
 /// leaves the copy's notes in the vault under it. The carry that sends rows
 /// to their folder's space must not take them before the shared folder's
-/// pull has settled which of them it has.
+/// pull has settled which of them it has, and losing the shared folder then
+/// must not delete them with it.
 #[test]
 fn an_unfinished_pull_of_the_shared_folder_carries_nothing_into_it() {
     let dir = member_vault();
@@ -888,13 +889,19 @@ fn an_unfinished_pull_of_the_shared_folder_carries_nothing_into_it() {
         &db,
         "SELECT id, space_id FROM notes WHERE id IN ('added', 'plain') ORDER BY id",
     );
-    assert_eq!(
-        in_vault,
-        [
-            ("added".to_string(), Some("vault".to_string())),
-            ("plain".to_string(), Some("vault".to_string()))
-        ]
+    let expected = [
+        ("added".to_string(), Some("vault".to_string())),
+        ("plain".to_string(), Some("vault".to_string())),
+    ];
+    assert_eq!(in_vault, expected);
+
+    // Taken away before the next sync: the vault's rows stay.
+    crate::sharing::purge_local_scope(&db, "space").unwrap();
+    let kept = rows(
+        &db,
+        "SELECT id, space_id FROM notes WHERE id IN ('added', 'plain') ORDER BY id",
     );
+    assert_eq!(kept, expected);
     std::fs::remove_dir_all(&dir).ok();
 }
 
