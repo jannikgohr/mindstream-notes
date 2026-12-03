@@ -120,7 +120,13 @@ describe('breakingUpdate', () => {
   );
 
   it('warns without a link when the notes are not an https link', () => {
-    for (const notes of [undefined, 7, 'http://example.com', 'javascript:x'])
+    for (const notes of [
+      undefined,
+      7,
+      'http://example.com/a',
+      'https://',
+      'javascript:x'
+    ])
       expect(
         breakingUpdate('0.4.0', {
           last_breaking: '0.5.0',

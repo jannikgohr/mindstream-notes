@@ -24,7 +24,9 @@ the draft. From that moment every installed app is offered the update.
 newest release whose data or server older apps cannot use, and in
 `upgrade_notes` a page that tells users what changes. The release workflow
 copies both into `latest.json`. An app older than `last_breaking` warns in its
-update prompt and links the notes. An app at or above it asks as usual.
+update prompt and links the notes. An app at or above it asks as usual. Only
+apps from 0.5.0 on read these keys: 0.4.x ignores them and offers 0.5.0 with
+its usual prompt.
 
 Every release repeats the value instead of flagging itself, because users skip
 releases. A user on 0.5.0 who is offered 0.6.1 must still be warned when 0.6.0
@@ -73,8 +75,9 @@ break needs every later manifest to warn it.
 - The first job of the release workflow runs
   [`scripts/release-compatibility.sh`](../../scripts/release-compatibility.sh)
   before anything is built. It fails when the file is missing or malformed,
-  when `last_breaking` is newer than the release, and when `markers` changed
-  since the previous release tag while `last_breaking` did not.
+  when `last_breaking` is newer than the release or older than at the previous
+  release tag, and when `markers` changed since that tag while `last_breaking`
+  did not move past it.
   `scripts/release-compatibility.sh v0.5.0` prints the keys it would add to
   `latest.json`.
 - An app that finds no `last_breaking`, or one it cannot read, updates without a

@@ -21,20 +21,28 @@ jq -e 'type == "object"' "$file" >/dev/null 2>&1 || fail "the file is not a JSON
 last=$(jq -r '.last_breaking | strings' "$file")
 notes=$(jq -r '.upgrade_notes | strings' "$file")
 [[ $last =~ $semver ]] || fail "last_breaking must be a version like 0.5.0, not '$last'."
-[[ $notes == https://* ]] || fail "upgrade_notes must be an https link, not '$notes'."
+[[ $notes =~ ^https://[^/[:space:]]+/ ]] || fail "upgrade_notes must be an https link, not '$notes'."
 jq -e '.markers | type == "object"' "$file" >/dev/null || fail "markers is missing."
 
-newer=$(jq -rn --arg a "$last" --arg b "$version" \
-  '[$a, $b] | map(split(".") | map(tonumber)) | .[0] > .[1]')
-[[ $newer == false ]] || fail "last_breaking $last is newer than the release $version."
+newer() {
+  jq -rn --arg a "$1" --arg b "$2" '[$a, $b] | map(split(".") | map(tonumber)) | .[0] > .[1]'
+}
 
-# A pinned marker that moved since the previous release without last_breaking
-# moving with it means a break that nobody declared.
+[[ $(newer "$last" "$version") == false ]] || fail "last_breaking $last is newer than the release $version."
+
+# last_breaking never goes back, and a pinned marker that moved since the
+# previous release is a break after that release.
 if previous_tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^ 2>/dev/null) &&
   previous=$(git show "$previous_tag:$file" 2>/dev/null); then
-  jq -e --argjson was "$previous" \
-    '.markers == $was.markers or .last_breaking != $was.last_breaking' "$file" >/dev/null ||
-    fail "markers changed since $previous_tag, but last_breaking is still $last. Set it to $version, or to the release that made the change."
+  was=$(jq -r '.last_breaking' <<<"$previous")
+  previous_version=${previous_tag#v}
+  previous_version=${previous_version%%-*}
+  [[ $(newer "$was" "$last") == false ]] ||
+    fail "last_breaking went back from $was to $last. It only ever moves forward."
+  if ! jq -e --argjson was "$previous" '.markers == $was.markers' "$file" >/dev/null &&
+    [[ $(newer "$last" "$previous_version") == false ]]; then
+    fail "markers changed since $previous_tag, but last_breaking $last is not newer than it. Set last_breaking to $version, or to the release that made the change."
+  fi
 fi
 
 jq -c '{last_breaking, upgrade_notes}' "$file"

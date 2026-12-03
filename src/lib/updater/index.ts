@@ -54,7 +54,9 @@ export function breakingUpdate(
   const notes = manifest?.upgrade_notes;
   return {
     upgradeNotes:
-      typeof notes === 'string' && notes.startsWith('https://') ? notes : null
+      typeof notes === 'string' && /^https:\/\/[^/\s]+\//.test(notes)
+        ? notes
+        : null
   };
 }
 
