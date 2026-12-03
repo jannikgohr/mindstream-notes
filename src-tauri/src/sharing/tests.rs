@@ -460,22 +460,14 @@ fn only_a_definite_no_from_the_server_counts_as_gone() {
 }
 
 #[test]
-fn share_manifest_names_the_root_and_who_shared_it() {
-    let manifest = build_share_manifest("coll_root", Some("alice"));
-
-    assert_eq!(manifest.root_folder_id, "coll_root");
-    assert_eq!(manifest.owner_username.as_deref(), Some("alice"));
+fn share_manifest_names_the_root_and_nothing_else() {
+    let manifest = build_share_manifest("coll_root");
 
     // It goes through the same JSON every member's device reads, and holds
-    // no key material: a room's key comes from the note alone.
+    // no key material: a room's key comes from the note alone. Who owns the
+    // folder is not in it: any admin can rewrite it, so the server says.
     let json = serde_json::to_value(&manifest).unwrap();
-    assert_eq!(
-        json,
-        serde_json::json!({
-            "root_folder_id": "coll_root",
-            "owner_username": "alice",
-        })
-    );
+    assert_eq!(json, serde_json::json!({ "root_folder_id": "coll_root" }));
     let decoded: ShareManifest = serde_json::from_value(json).unwrap();
     assert_eq!(decoded, manifest);
 }

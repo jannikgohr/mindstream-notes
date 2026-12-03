@@ -39,7 +39,6 @@ pub(super) fn resolve_or_create_space(
     cm: &CollectionManager,
     folder: &crate::collections::Collection,
     existing_scope: Option<&str>,
-    owner_username: Option<&str>,
 ) -> AppResult<(Collection, bool)> {
     if let Some(scope) = existing_scope {
         match open_space(cm, scope)? {
@@ -50,16 +49,15 @@ pub(super) fn resolve_or_create_space(
             ),
         }
     }
-    Ok((create_space(cm, folder, owner_username)?, true))
+    Ok((create_space(cm, folder)?, true))
 }
 
 /// Create and upload the collection for a folder about to be shared.
 pub(super) fn create_space(
     cm: &CollectionManager,
     folder: &crate::collections::Collection,
-    owner_username: Option<&str>,
 ) -> AppResult<Collection> {
-    let manifest = build_share_manifest(&folder.id, owner_username);
+    let manifest = build_share_manifest(&folder.id);
     let collection = cm
         .create(
             COLLECTION_TYPE_SHARED,
@@ -105,13 +103,9 @@ pub(crate) fn rename_space(
         .map_err(|e| AppError::InvalidArg(format!("upload shared folder name: {e}")))
 }
 
-pub(super) fn build_share_manifest(
-    root_folder_id: &str,
-    owner_username: Option<&str>,
-) -> ShareManifest {
+pub(super) fn build_share_manifest(root_folder_id: &str) -> ShareManifest {
     ShareManifest {
         root_folder_id: root_folder_id.to_string(),
-        owner_username: owner_username.map(str::to_string),
     }
 }
 

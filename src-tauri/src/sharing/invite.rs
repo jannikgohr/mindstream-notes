@@ -68,12 +68,8 @@ pub async fn invite_collection(
 
         // A folder that is shared already gets one more member. Only a
         // folder that is not gets a collection.
-        let (collection, created) = resolve_or_create_space(
-            &cm,
-            &folder,
-            existing_scope.as_deref(),
-            owner_username.as_deref(),
-        )?;
+        let (collection, created) =
+            resolve_or_create_space(&cm, &folder, existing_scope.as_deref())?;
 
         // Recorded before the invitation is sent. If sending fails, the
         // folder is shared with nobody yet and the next try finds its

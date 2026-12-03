@@ -1,6 +1,7 @@
 use super::super::load_cursor;
 use super::*;
 use crate::db::open_memory_for_tests;
+use crate::sharing::ShareManifest;
 
 /// What the folder `id` shows of its share: owner, role, share, by me.
 fn shown(db: &Db, id: &str) -> (Option<String>, Option<String>, Option<String>, bool) {
@@ -14,13 +15,6 @@ fn shown(db: &Db, id: &str) -> (Option<String>, Option<String>, Option<String>, 
         ))
     })
     .unwrap()
-}
-
-fn manifest(root_folder_id: &str, owner: Option<&str>) -> ShareManifest {
-    ShareManifest {
-        root_folder_id: root_folder_id.into(),
-        owner_username: owner.map(str::to_string),
-    }
 }
 
 #[test]
@@ -188,7 +182,8 @@ fn project_shared_root_marks_recipient_root_as_shared() {
     project_shared_root(
         &db,
         "scope_1",
-        &manifest("folder_root", Some("alice")),
+        "folder_root",
+        Some("alice"),
         CollectionAccessLevel::ReadOnly,
         Some("bob"),
     )
@@ -231,7 +226,8 @@ fn project_shared_root_leaves_a_folder_outside_the_share_alone() {
         project_shared_root(
             &db,
             "scope_1",
-            &manifest(claimed_root, Some("mallory")),
+            claimed_root,
+            Some("mallory"),
             CollectionAccessLevel::ReadOnly,
             Some("bob"),
         )
@@ -244,17 +240,16 @@ fn project_shared_root_leaves_a_folder_outside_the_share_alone() {
 }
 
 #[test]
-fn project_shared_root_leaves_owner_row_untouched() {
-    // The owner runs scope sync on their own scope too. Their root already
-    // carries the authoritative shared_by_me=1 stamp and must not be
-    // downgraded to a shared-with-me projection.
+fn the_servers_owner_overrides_a_stale_stamp() {
+    // A space stamped as this account's own, which the server says belongs
+    // to someone else, follows the server.
     let db = open_memory_for_tests();
     db.with_conn(|c| {
         mindstream_storage_core::spaces::share_for_tests(
             c,
             "scope_1",
             Some("admin"),
-            Some("alice"),
+            Some("bob"),
             true,
         )?;
         c.execute(
@@ -267,28 +262,27 @@ fn project_shared_root_leaves_owner_row_untouched() {
     })
     .unwrap();
 
-    // Recipient device ("bob" ≠ owner) whose row already carries the
-    // authoritative shared_by_me = 1 — the guard must leave it untouched.
     project_shared_root(
         &db,
         "scope_1",
-        &manifest("folder_root", Some("carol")),
+        "folder_root",
+        Some("carol"),
         CollectionAccessLevel::ReadOnly,
         Some("bob"),
     )
     .unwrap();
 
     let (owner, role, _, by_me) = shown(&db, "folder_root");
-    assert!(by_me, "owner's shared_by_me stamp is preserved");
-    assert_eq!(owner.as_deref(), Some("alice"), "owner metadata untouched");
-    assert_eq!(role.as_deref(), Some("admin"));
+    assert!(!by_me);
+    assert_eq!(owner.as_deref(), Some("carol"));
+    assert_eq!(role.as_deref(), Some("read_only"));
 }
 
 #[test]
 fn project_shared_root_stamps_owner_second_device() {
     // The owner shares from device A1 (which stamps shared_by_me = 1) and
     // syncs the same scope on device A2, which pulls the root with
-    // shared_by_me = 0. Because the syncing account matches the manifest
+    // shared_by_me = 0. Because the server names the syncing account as the
     // owner, A2 must also be stamped shared_by_me = 1 so the folder stays in
     // Home with the shared-by-me badge instead of falling under
     // "shared with me".
@@ -308,7 +302,8 @@ fn project_shared_root_stamps_owner_second_device() {
     project_shared_root(
         &db,
         "scope_1",
-        &manifest("folder_root", Some("alice")),
+        "folder_root",
+        Some("alice"),
         CollectionAccessLevel::Admin,
         Some("alice"),
     )
@@ -318,4 +313,43 @@ fn project_shared_root_stamps_owner_second_device() {
     assert!(by_me, "owner's other device is stamped shared_by_me");
     assert_eq!(owner.as_deref(), Some("alice"));
     assert_eq!(share_id.as_deref(), Some("scope_1"));
+}
+
+#[test]
+fn a_manifest_naming_the_invitee_as_owner_does_not_make_the_folder_theirs() {
+    // Alice shares with Bob as admin and writes Bob's name into the
+    // manifest. Bob's device must still file the folder as shared with him:
+    // the owner is the server's to say.
+    let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        mindstream_storage_core::spaces::add_shared(c, "scope_1")?;
+        c.execute(
+            "INSERT INTO collections (id, parent_collection_id, name, position, created, modified,
+                 pushed_rev, space_id)
+             VALUES ('folder_root', NULL, 'Shared', 0, 1, 1, 1, 'scope_1')",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let manifest: ShareManifest = serde_json::from_value(serde_json::json!({
+        "root_folder_id": "folder_root",
+        "owner_username": "bob",
+    }))
+    .unwrap();
+
+    project_shared_root(
+        &db,
+        "scope_1",
+        &manifest.root_folder_id,
+        Some("alice"),
+        CollectionAccessLevel::Admin,
+        Some("bob"),
+    )
+    .unwrap();
+
+    let (owner, role, _, by_me) = shown(&db, "folder_root");
+    assert!(!by_me, "a folder shared with bob is not bob's");
+    assert_eq!(owner.as_deref(), Some("alice"));
+    assert_eq!(role.as_deref(), Some("admin"));
 }

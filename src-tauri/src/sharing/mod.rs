@@ -5,7 +5,8 @@
 //! collection, told apart by the type in their metadata exactly as they are
 //! in the vault. The collection's own metadata carries the folder's name,
 //! which is what someone invited is shown before they answer. Its own
-//! content is a small manifest: which folder is the root and who shared it.
+//! content is a small manifest naming the root folder. Who owns it is the
+//! server's to say, see `Collection::owner`.
 //!
 //! So sharing is one invitation and one membership, and there is no state
 //! in which someone holds part of a shared folder. An invite link is the

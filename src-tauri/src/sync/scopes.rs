@@ -30,7 +30,7 @@ use crate::db::Db;
 use crate::error::{AppError, AppResult};
 use crate::sharing::{
     decode_manifest, open_space, purge_lost_shares, reconcile_revoked_shares, rename_space,
-    share_access_level_to_db, ShareAccessLevel, ShareManifest,
+    share_access_level_to_db, ShareAccessLevel,
 };
 
 use super::format::{self, FormatHold, Standing};
@@ -313,9 +313,16 @@ fn pull_one_scope(
 
     // The pull brings the root folder like any other, with a name and a
     // place and nothing that says it is shared. That it is, by whom and
-    // with what rights is the collection's to say, so it is written onto
-    // the space here.
-    project_shared_root(db, scope, &manifest, open.access, self_username)?;
+    // with what rights is the server's to say, so it is written onto the
+    // space here.
+    project_shared_root(
+        db,
+        scope,
+        &manifest.root_folder_id,
+        open.collection.owner(),
+        open.access,
+        self_username,
+    )?;
     Ok(open)
 }
 
@@ -512,38 +519,35 @@ fn discard_read_only_scope_edits(db: &Db, scope: &str) -> AppResult<ReadOnlyScop
     })
 }
 
-/// Write what the collection says about the share onto its space, and mark
-/// the local root folder as its top, so the folder shows as shared. The
+/// Write what the server says about the share onto its space, and mark the
+/// local root folder as its top, so the folder shows as shared. The
 /// frontend files a folder under "shared with me" by its role and share.
 ///
-/// There are two cases, told apart by who the folder's owner is:
-///
-/// - **A device of the owner.** `shared_by_me` is set on the device the
-///   folder was shared from. The owner's other devices pull the same folder
-///   and would file it under "shared with me". They get the same stamp
-///   here, which keeps the folder in Home with the shared badge.
-///
-/// - **Anyone else's device.** The share's owner and this account's role
-///   are stamped. A space that already says `shared_by_me` is left as it is.
+/// The owner is the server's: the username of the account that created the
+/// collection. The folder is this account's own when that is the signed-in
+/// account and the server lists it as admin, which covers the owner's other
+/// devices too. Nothing a member writes, the manifest included, decides it.
 fn project_shared_root(
     db: &Db,
     scope: &str,
-    manifest: &ShareManifest,
+    root_folder_id: &str,
+    owner: Option<&str>,
     access_level: CollectionAccessLevel,
     self_username: Option<&str>,
 ) -> AppResult<()> {
     let role_db = share_access_level_to_db(ShareAccessLevel::from(access_level));
-    let owner_device =
-        manifest.owner_username.is_some() && manifest.owner_username.as_deref() == self_username;
+    let by_me = access_level == CollectionAccessLevel::Admin
+        && owner
+            .zip(self_username)
+            .is_some_and(|(owner, me)| owner.eq_ignore_ascii_case(me));
     db.with_conn(|conn| {
         conn.execute(
-            "UPDATE spaces SET owner = ?2, role = ?3, shared_by_me = shared_by_me OR ?4
-              WHERE id = ?1 AND (?4 OR shared_by_me = 0)",
-            params![scope, manifest.owner_username, role_db, owner_device],
+            "UPDATE spaces SET owner = ?2, role = ?3, shared_by_me = ?4 WHERE id = ?1",
+            params![scope, owner, role_db, by_me],
         )?;
         conn.execute(
             "UPDATE collections SET anchor = 1 WHERE id = ?1 AND space_id = ?2",
-            params![manifest.root_folder_id, scope],
+            params![root_folder_id, scope],
         )?;
         Ok(())
     })

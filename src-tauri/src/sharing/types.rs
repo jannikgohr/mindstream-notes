@@ -92,5 +92,4 @@ pub struct ShareManifest {
     /// The local id of the folder at the top of what is shared. Ids travel
     /// with the rows, so it names the same folder on every device.
     pub root_folder_id: String,
-    pub owner_username: Option<String>,
 }

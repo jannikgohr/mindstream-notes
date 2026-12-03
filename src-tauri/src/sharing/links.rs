@@ -189,12 +189,8 @@ pub async fn create_share_link(
             .collection_manager()
             .map_err(|e| AppError::InvalidArg(format!("collection_manager: {e}")))?;
         let existing_scope = db.with_conn(|conn| collection_scope(conn, collection_id))?;
-        let (collection, created) = resolve_or_create_space(
-            &cm,
-            &folder,
-            existing_scope.as_deref(),
-            owner_username.as_deref(),
-        )?;
+        let (collection, created) =
+            resolve_or_create_space(&cm, &folder, existing_scope.as_deref())?;
 
         // Recorded before the link is made. If making it fails, the folder
         // is shared with nobody yet and the next try finds its collection.
