@@ -632,13 +632,10 @@ fn pull_shared(db: &Db, space: &str, items: &Items, writable: bool) -> Vec<Strin
                 }
                 _ => {
                     let payload: AssetPayload = rmp_serde::from_slice(payload).unwrap();
-                    let may = db
-                        .with_conn(|c| may_write_asset(c, &payload.id, Some(space)))
-                        .unwrap();
-                    if may {
-                        apply_asset_payload(db, &payload, uid, &etag, Some(space)).unwrap();
-                    }
-                    may
+                    matches!(
+                        apply_asset_payload(db, &payload, uid, &etag, Some(space)).unwrap(),
+                        ApplyAssetOutcome::Applied(_)
+                    )
                 }
             };
             if applied {
@@ -1033,4 +1030,50 @@ fn a_folder_that_comes_before_its_parent_is_taken() {
         ["a", "b", "folder"]
     );
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// An attachment of a note the shared folder takes moves with it, under its
+/// id. A copy stays in the vault only while a private note shows it too.
+#[test]
+fn an_attachment_follows_its_note_into_the_shared_folder() {
+    const BODY: &str = "Plain ![x](asset:mindstream/asset_1)";
+    for private_shows_it in [false, true] {
+        let dir = old_vault_with_plain(BODY, "2026-01-01T00:00:00Z");
+        rusqlite::Connection::open(dir.join("old.db"))
+            .unwrap()
+            .execute_batch(
+                "UPDATE collections SET share_id = 'old-share', shared_role = 'read_write',
+                        shared_owner = 'owner' WHERE id = 'folder';
+                 UPDATE notes SET parent_collection_id = 'folder' WHERE id = 'plain';",
+            )
+            .unwrap();
+        let (db, vault) = member(&dir);
+        if private_shows_it {
+            edit(&db, "private", None, "Mine ![x](asset:mindstream/asset_1)");
+        }
+        db.with_conn(|c| {
+            spaces::share_for_tests(c, "space", Some("read_write"), Some("owner"), false)?;
+            Ok(old_vault::share_met(c, "space", "folder")?)
+        })
+        .unwrap();
+        let items = owner_items(&vault, &["folder", "plain", "asset_1"], BODY);
+        assert_eq!(
+            pull_shared(&db, "space", &items, true),
+            ["asset_1", "folder", "plain"]
+        );
+        let assets = rows(
+            &db,
+            "SELECT space_id, owning_note_id FROM assets WHERE id = 'asset_1' ORDER BY space_id",
+        );
+        let mut want = vec![("space".to_string(), Some("plain".to_string()))];
+        if private_shows_it {
+            want.push(("vault".to_string(), Some("private".to_string())));
+        }
+        assert_eq!(assets, want, "private_shows_it: {private_shows_it}");
+        let plain = db
+            .with_conn(|c| Ok(mindstream_storage_core::notes::load(c, "plain")?))
+            .unwrap();
+        assert_eq!(plain.body, BODY);
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }
