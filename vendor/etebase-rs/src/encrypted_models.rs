@@ -811,6 +811,9 @@ impl EncryptedRevision {
         let encrypted_chunks: Result<Vec<_>> = chunks.into_iter().map(encrypt_item).collect();
 
         self.chunks = encrypted_chunks?;
+        // A revision with content is a live one, whatever it was written
+        // over. Upstream kept a deleted item deleted.
+        self.deleted = false;
         self.set_meta(crypto_manager, additional_data, &meta)?;
 
         Ok(())
@@ -969,6 +972,10 @@ impl EncryptedItem {
 
     pub(crate) fn mark_saved(&self) {
         *self.etag.borrow_mut() = Some(self.content.uid.clone());
+    }
+
+    pub(crate) fn set_encryption_key_for_tests(&mut self, key: Vec<u8>) {
+        self.encryption_key = Some(key);
     }
 
     pub fn is_locally_changed(&self) -> bool {

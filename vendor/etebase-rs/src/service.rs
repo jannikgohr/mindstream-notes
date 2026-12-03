@@ -22,7 +22,7 @@ use super::{
         Authenticator, CollectionInvitationManagerOnline, CollectionListResponse,
         CollectionManagerOnline, CollectionMember, CollectionMemberManagerOnline, FetchOptions,
         ItemListResponse, ItemManagerOnline, IteratorListResponse, LoginBodyResponse,
-        LoginChallange, LoginResponseUser, User, UserProfile,
+        LoginChallange, LoginResponseUser, UnreadableItem, User, UserProfile,
     },
     utils::{
         buffer_unpad, from_base64, randombytes_array, to_base64, MsgPackSerilization, StrBase64,
@@ -968,22 +968,45 @@ impl ItemManager {
         Ok(item)
     }
 
+    /// Open each item with its key. One whose key does not open is set
+    /// aside rather than failing the whole answer: another member of the
+    /// collection may have written it, and the rest is still readable.
+    fn open_items(&self, encrypted: Vec<EncryptedItem>) -> (Vec<Item>, Vec<UnreadableItem>) {
+        let mut items = Vec::with_capacity(encrypted.len());
+        let mut unreadable = Vec::new();
+        for item in encrypted {
+            match item.crypto_manager(&self.collection_crypto_manager) {
+                Ok(cm) => items.push(Item {
+                    item,
+                    cm: Arc::new(cm),
+                }),
+                Err(e) => unreadable.push(UnreadableItem {
+                    uid: item.uid().to_string(),
+                    etag: item.etag().to_string(),
+                    deleted: item.is_deleted(),
+                    error: e.to_string(),
+                }),
+            }
+        }
+        (items, unreadable)
+    }
+
     /// Fetch all [`Item`]s of a collection and return an [`ItemListResponse`]
+    ///
+    /// Items whose key does not open are not in its data but in
+    /// [`ItemListResponse::unreadable`], as they are for [`fetch_multi`](Self::fetch_multi),
+    /// [`fetch_updates`](Self::fetch_updates) and [`item_revisions`](Self::item_revisions).
     ///
     /// # Arguments:
     /// * `options` - parameters to tune or optimize the fetch
     pub fn list(&self, options: Option<&FetchOptions>) -> Result<ItemListResponse<Item>> {
         let response = self.item_manager_online.list(options)?;
-
-        let data: Result<Vec<Item>> = response
-            .data
-            .into_iter()
-            .map(|x| Item::new(x.crypto_manager(&self.collection_crypto_manager)?, x))
-            .collect();
+        let (data, unreadable) = self.open_items(response.data);
         Ok(ItemListResponse {
-            data: data?,
+            data,
             done: response.done,
             stoken: response.stoken,
+            unreadable,
         })
     }
 
@@ -999,16 +1022,12 @@ impl ItemManager {
     ) -> Result<IteratorListResponse<Item>> {
         let item = &item.item;
         let response = self.item_manager_online.item_revisions(item, options)?;
-
-        let data: Result<Vec<Item>> = response
-            .data
-            .into_iter()
-            .map(|x| Item::new(x.crypto_manager(&self.collection_crypto_manager)?, x))
-            .collect();
+        let (data, unreadable) = self.open_items(response.data);
         Ok(IteratorListResponse {
-            data: data?,
+            data,
             done: response.done,
             iterator: response.iterator,
+            unreadable,
         })
     }
 
@@ -1027,15 +1046,12 @@ impl ItemManager {
     {
         let items = items.map(|x| &x.item);
         let response = self.item_manager_online.fetch_updates(items, options)?;
-        let data: Result<Vec<Item>> = response
-            .data
-            .into_iter()
-            .map(|x| Item::new(x.crypto_manager(&self.collection_crypto_manager)?, x))
-            .collect();
+        let (data, unreadable) = self.open_items(response.data);
         Ok(ItemListResponse {
-            data: data?,
+            data,
             done: response.done,
             stoken: response.stoken,
+            unreadable,
         })
     }
 
@@ -1055,15 +1071,12 @@ impl ItemManager {
         I: Iterator<Item = &'a StrBase64>,
     {
         let response = self.item_manager_online.fetch_multi(items, options)?;
-        let data: Result<Vec<Item>> = response
-            .data
-            .into_iter()
-            .map(|x| Item::new(x.crypto_manager(&self.collection_crypto_manager)?, x))
-            .collect();
+        let (data, unreadable) = self.open_items(response.data);
         Ok(ItemListResponse {
-            data: data?,
+            data,
             done: response.done,
             stoken: response.stoken,
+            unreadable,
         })
     }
 
@@ -1694,6 +1707,12 @@ impl Item {
     pub fn etag(&self) -> &str {
         self.item.etag()
     }
+}
+
+/// Gives an item a key of its own that its collection cannot open. Only used for integration
+/// tests, not part of public API.
+pub fn test_set_encryption_key(item: &mut Item, key: Vec<u8>) {
+    item.item.set_encryption_key_for_tests(key);
 }
 
 /// Returns the UIDs of an item's chunks. Only used for integration tests, not part of public API.
