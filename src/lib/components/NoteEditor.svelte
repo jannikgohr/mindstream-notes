@@ -1819,7 +1819,7 @@
     </div>
   {/if}
   {#if isTrashed}
-    <TrashBanner>
+    <TrashBanner {noteId}>
       {#if showInlineModeToggle}
         <EditorModeToggle value={viewMode} onCycle={cycleViewMode} />
       {/if}

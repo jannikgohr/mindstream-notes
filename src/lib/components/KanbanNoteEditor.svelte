@@ -1517,7 +1517,7 @@
     </div>
   {:else}
     {#if isTrashed}
-      <TrashBanner />
+      <TrashBanner {noteId} />
     {/if}
     <div class="relative min-h-0 flex-1">
       <ThemeComponent>
