@@ -163,6 +163,16 @@ fn push_preserves_keys_with_a_current_stale_missing_or_unreadable_cache() {
             local
                 .set_content(&rmp_serde::to_vec_named(&local_payload).unwrap())
                 .unwrap();
+            let came_from = Some(Link {
+                space: "S".into(),
+                uid: "uid_s".into(),
+            });
+            ItemMeta {
+                came_from: came_from.clone(),
+                ..ItemMeta::of(&local)
+            }
+            .set_on(&mut local)
+            .unwrap();
             remote
                 .set_content(&rmp_serde::to_vec_named(&payload).unwrap())
                 .unwrap();
@@ -171,6 +181,7 @@ fn push_preserves_keys_with_a_current_stale_missing_or_unreadable_cache() {
             transact_or_resolve(&im, std::slice::from_mut(&mut local), &mut conflicts).unwrap();
             assert_eq!(conflicts, 1);
             let merged = im.fetch(local.uid(), None).unwrap();
+            assert_eq!(ItemMeta::of(&merged).came_from, came_from);
             let merged: NotePayload = rmp_serde::from_slice(&merged.content().unwrap()).unwrap();
             assert_eq!(merged.body, local_payload.body);
             assert_eq!(merged.crypto_key, local_payload.crypto_key);

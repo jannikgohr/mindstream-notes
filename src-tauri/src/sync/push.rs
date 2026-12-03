@@ -878,16 +878,17 @@ pub(super) fn refetch_and_remerge(
     // Fetch the latest server copy of each item we tried to push; if
     // it's a note, merge its yrs state into ours so neither side wins
     // outright. For folders, last-write-wins on the metadata is fine —
-    // folders are placeholders, not user-editable content.
+    // folders are placeholders, not user-editable content. The metadata is
+    // copied raw: `ItemMetadata` would drop this app's fields (`ItemMeta`).
     for item in items.iter_mut() {
         let server = im.fetch(item.uid(), None)?;
         if server.is_deleted() || server.is_missing_content() {
             // Server has nothing newer than what we're pushing, but our
             // etag was stale. Inherit the new etag and retry.
             let bytes = item.content()?;
-            let meta = item.meta()?;
+            let meta = item.meta_raw()?;
             *item = server;
-            item.set_meta(&meta)?;
+            item.set_meta_raw(&meta)?;
             item.set_content(&bytes)?;
             continue;
         }
@@ -903,18 +904,18 @@ pub(super) fn refetch_and_remerge(
                     tags_crdt::merge(&local_payload.tags_state, &server_payload.tags_state);
                 let merged = rmp_serde::to_vec_named(&local_payload)
                     .map_err(|e| EtebaseError::Generic(format!("re-encode merged note: {e}")))?;
+                let local_meta = item.meta_raw()?;
                 *item = server;
-                let local_meta = item.meta()?;
-                item.set_meta(&local_meta)?;
+                item.set_meta_raw(&local_meta)?;
                 item.set_content(&merged)?;
                 continue;
             }
         }
         // Folder (or unknown): take the local payload, ride the server etag.
         let local_bytes = item.content()?;
-        let local_meta = item.meta()?;
+        let local_meta = item.meta_raw()?;
         *item = server;
-        item.set_meta(&local_meta)?;
+        item.set_meta_raw(&local_meta)?;
         item.set_content(&local_bytes)?;
     }
     Ok(())
