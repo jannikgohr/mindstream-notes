@@ -1,31 +1,50 @@
 # Moving to 0.5
 
-Mindstream 0.5 stores notes in a new format. The first time it opens a vault
-from 0.4, it brings the notes over on its own. You don't need to export
-anything first.
+Mindstream 0.5 stores notes in a new format and talks to the sync server in a
+new way. On its first start it brings the notes of a 0.4 vault over by itself,
+so you don't need to export anything. What does not carry over is the
+connection to other devices and people: 0.4 and 0.5 can't sync with each
+other, and a 0.5 sync server starts empty.
+
+The update prompt in 0.4 offers 0.5 like any other update and gives no warning,
+which is why this page exists. Read it before you update if you sync or share
+folders.
+
+## Before you update
+
+- Make a backup in 0.4 under **Settings → Data & Backup**. It is your way back
+  if you change your mind, and on Android the only one.
+- If you sync, let every device sync once more, so they all hold the same
+  notes.
+- If someone else runs your sync server, ask them when they update it. See
+  [Updating a household or team](#updating-a-household-or-team).
 
 ## What happens on the first start
 
 1. The app moves the old database aside, unchanged, and starts a new one in its
    place.
-2. A screen says that your notes are being brought over. It stays until the
-   import is done. A large vault with many attachments can take a while. If the
-   app is closed in the middle, nothing is half done: the next start does the
-   whole import again.
-3. When it is done, a message says how many notes, folders and attachments came
-   over and where the old data is kept.
+2. A screen says that your notes are being brought over. You can't leave it
+   until the import is done. A large vault with many attachments can take a
+   while. If the app is closed in the middle, nothing is half done: the next
+   start does the whole import again.
+3. When it is done, the screen says how many notes, folders and attachments
+   came over, names the folders that were shared, and shows where the old data
+   is kept.
 
-The import happens once. Later starts open the new vault as usual.
+The import happens once. Later starts open the new vault as usual. Each vault
+on a device is imported the first time you open it.
 
 ## Where the old data is
 
 The import never changes or deletes the old database. It stays as a backup:
 
-- **Desktop and Android:** a file named
-  `mindstream-obsolete-<date>-<id>.db` in the vault's data folder, next to
-  `mindstream.db`. On the desktop, **Settings → Data → Open data folder** shows
-  it. Delete it once you are sure everything came over.
-- **Browser:** a database named `obsolete-<time>-notes.sqlite3` in this site's
+- Desktop: a file named `mindstream-obsolete-<date>-<id>.db` in the vault's data
+  folder, next to `mindstream.db`. **Settings → Data & Backup → Open data
+  folder** shows it. Delete it once you are sure everything came over and you
+  won't go back to 0.4.
+- Android: the same file, in storage that only the app can reach. Uninstalling
+  the app deletes it.
+- Browser: a database named `obsolete-<time>-notes.sqlite3` in the site's
   storage. It goes when you clear the site's data.
 
 ## What comes over
@@ -39,49 +58,177 @@ The import never changes or deletes the old database. It stays as a backup:
 - The trash: what was in the trash is still in the trash, in the folder it was
   deleted from. If that folder is gone, it is at the top of the vault.
 
+Settings such as the theme, language and shortcuts are not part of the
+database, so the update leaves them as they were.
+
 ## What does not come over
 
-- Version history
-- Sync state. The new version needs a sync server that runs 0.5, and uploads
-  your notes there when you sign in.
-- Shared folder memberships
-- Plugins, plugin settings and the custom dictionary. Install the plugins again
-  in **Settings → Plugins**.
-
-App settings, such as the theme, language and shortcuts, are not stored in the
-vault and are kept as they were.
+- Version history. The old database still has it, but 0.5 can't show it.
+- Plugins and their settings. Install the plugins again in
+  **Settings → Plugins**.
+- The custom dictionary and the choice of handwriting recognizer
+- Your sign-in and sync state. See [Sync after the update](#sync-after-the-update).
+- Shared folders, see below
 
 ## Shared folders
 
 Sharing does not carry over. A folder you shared, and a folder someone shared
 with you, both come over as plain folders in your vault, with everything in
-them. They are private copies now: changes no longer reach the other people,
-and theirs no longer reach you. The message after the import names these
-folders. Share a folder again to work on it together.
+them. The screen after the import lists them. They are private copies now.
+Your changes no longer reach the other people, and theirs no longer reach you.
 
-## Several devices
+To work on a folder together again, its owner shares it again once everyone has
+an account on the 0.5 server. Everyone has a new account key then, so if you
+compared key digits with someone before, compare them again.
 
-Import on each device, then sign in to the same account on each. Notes, folders
-and attachments the devices had synced before keep their ids, so each one
-uploads once and the devices match up. Changes a device had not synced before
-the update come along with it.
+If you were a member of the folder, delete your copy before you accept the
+invitation. Your copy and the owner's folder hold the same notes under the same
+ids, and while your copy exists, the app leaves those notes out of the shared
+folder without saying so. To delete it:
 
-A note that had only ever been saved as plain text, never in the editor, comes
-over as its text alone. If the devices hold different text for it when they
-first sync, because one of them had not synced a change yet, both texts are
-kept. The one changed last stays in the note, so links to it show the newest
-text. The other becomes a copy titled `<title> (conflict, <date>)`, where the
-date is when that text was last changed. Delete the copy once you have taken
-what you need from it. This also happens when you edit such a note on one
+1. Copy out anything you changed in the folder that the owner doesn't have, for
+   example by exporting those notes.
+2. Move your copy of the folder to the trash, then choose **Delete
+   permanently** on it in the trash. Leaving it in the trash is not enough.
+3. Accept the invitation. The folder appears under **Shared**. Add your changes
+   back there.
+
+## Sync after the update
+
+0.5 syncs only with a 0.5 server, and a 0.5 server starts with no accounts and
+no notes. Your notes reach the new server from your devices, after the import.
+
+While the server still runs 0.4, a 0.5 app stays signed in but stops syncing.
+A notification says the server uses an older protocol and has to be updated.
+Nothing is sent to the old server, and your changes wait on the device.
+
+Once the server runs 0.5, your old account is gone from it. The app tries to
+sign in again by itself, fails, signs out and asks you to sign in. Create the
+account again instead: the same username and password work if nobody took the
+name first. If the server only lets people in with a signup code, ask its
+administrator for one. You get a new recovery key. Keep it. The old one
+belonged to the old server.
+
+### Several devices
+
+Notes, folders and attachments keep their ids through the import, so two
+devices that synced before meet on the new server without duplicates. Changes
+a device had not synced before the update come along with it.
+
+Bring the devices to the new server one at a time:
+
+1. On the first device, create the account and wait until its first sync is
+   done.
+2. On each other device, sign in to that account.
+
+If two devices sync for the first time at the same moment, the server can end
+up with every note twice. You still see each note once, but the server holds
+twice the data, and an edit made on one device can get lost.
+
+A note that had only ever been saved as plain text, never opened in the editor,
+comes over as its text alone. If the devices hold different text for it when
+they first sync, because one of them had not synced a change yet, both texts
+are kept. The one changed last stays in the note, so links to it show the
+newest text. The other becomes a copy titled `<title> (conflict, <date>)`, where
+the date is when that text was last changed. Delete the copy once you have
+taken what you need from it. This also happens when you edit such a note on one
 device after the import but before that device first syncs.
+
+## Updating a household or team
+
+Everyone who uses a sync server has to move to 0.5 with it. The order is up to
+you. Either way, sync stops for each person until both their app and the server
+run 0.5, and nobody loses notes in between: they stay on the device and sync
+once both sides are updated.
+
+Server first. A device that still runs 0.4 loses its sign-in. Signing in again
+says the server uses a newer protocol and asks to update the app. Each person
+then updates, the app imports their notes, and they create their account
+again.
+
+Apps first. Each 0.5 app imports its notes and then says the server has to be
+updated. Once it is, each person creates their account again.
+
+Keep the gap short. Tell everyone the day, update the server, and have them
+update their apps right after. Then:
+
+1. Each person creates their account on the 0.5 server, then brings their
+   other devices over one at a time, as in [Several devices](#several-devices).
+2. Owners share their folders again.
+3. Members delete their own copy of each folder for good before they accept, as
+   [Shared folders](#shared-folders) describes.
+
+For the server side, see
+[Server administration](server-administration.md#upgrading).
+
+## Backups from 0.4
+
+0.5 can't read a backup made by 0.4 and refuses it. Restore it in 0.4.0 and let
+0.5 import the result:
+
+1. Go back to 0.4.0, as [Going back to 0.4](#going-back-to-04) describes.
+2. Restore the backup there.
+3. Update to 0.5 again. The first start imports the restored vault as described
+   above.
+
+Or export the notes as Markdown from 0.4 and
+[import](import.md) them into 0.5. They arrive as new notes in a new folder,
+not as the vault they came from.
+
+## Going back to 0.4
+
+0.4 can't open the database 0.5 made, and you shouldn't start 0.4.0 on it. On
+the desktop, the old database is still there:
+
+1. Export from 0.5 anything you wrote or changed since the update. It does not
+   go back with you.
+2. Quit Mindstream.
+3. In the vault's data folder, move `mindstream.db` somewhere else, along with
+   `mindstream.db-wal` and `mindstream.db-shm` if they exist.
+4. Rename the `mindstream-obsolete-…db` file to `mindstream.db`. If files with
+   the same name and `-wal` or `-shm` at the end sit next to it, rename them the
+   same way.
+5. Install Mindstream 0.4.0 and start it.
+
+A 0.4 app needs a 0.4 server. If your server runs 0.5 already, ask its
+administrator whether they kept the old server's data. Without it, 0.4 can only
+work on its own.
+
+On Android, an older version can't be installed over a newer one. Uninstalling
+0.5 deletes its data and the kept old database, so the way back is to install
+0.4.0 and restore the backup you made before the update.
 
 ## A vault older than 0.4.0
 
-The import reads vaults from 0.4.0 and later only. A vault last opened in an
-older version is left as it was, and the app says so. To bring it over:
+The import reads vaults from 0.4.0 only. A vault last opened in an older
+version is left as it was, and the app says so. To bring it over:
 
 1. Quit Mindstream.
 2. In the vault's data folder, move `mindstream.db` somewhere else, and rename
    the `mindstream-obsolete-…db` file the message named to `mindstream.db`.
 3. Install Mindstream 0.4.0, open the vault once, and quit it.
 4. Install 0.5 again and start it. It brings the notes over as described above.
+
+## Browser and Android
+
+The [web demo](../README.md#web-demo) imports its 0.4 notes the same way on the
+first visit after it updates. It has no sync or sharing, so nothing else on this
+page applies to it, and the old database can't be renamed back by hand.
+
+Android imports like the desktop. Its data folder can't be opened, so the steps
+above that move or rename files don't work there. Make a backup in 0.4 before
+you update.
+
+## Changes you may notice after the update
+
+- A note or folder the app can't read, for example one damaged on the server,
+  no longer stops sync. The app sets it aside, marks it in the file tree and
+  offers to recover it from the server's history. See
+  [How sync works](sync-and-sharing.md#how-sync-works).
+- A note keeps its id when it is deleted and an offline edit brings it back,
+  so links and open tabs keep working. An edit to a note someone moved to a
+  place you can't follow becomes a copy titled `<title> (conflict, <date>)`,
+  and an open tab moves to the copy. See
+  [Known limitations](known-limitations.md#a-deleted-note-comes-back-if-another-device-edited-it-offline--by-design).
+- The server, not the person who shared it, says who owns a shared folder. A
+  member can no longer appear as its owner.

@@ -190,11 +190,27 @@ The steps are in the
 Changes that need you to act before an upgrade are listed here, newest first.
 
 **Coming from a server older than 0.5.0.** This release starts a new
-[data generation](#data-generations) and refuses the old database. The apps of
-this release refuse an older server too. A device still signed in to one stops
-syncing and says the server needs updating. There is no upgrade path: export
-the notes from the old app, start the new server on an empty database, and
-import them into the new app.
+[data generation](#data-generations). It refuses to start on the old database,
+changes nothing in it, and prints a message that links to this page. Nothing
+migrates the old data: the new server starts on an empty database and an empty
+blob directory, and the old ones stay as they were if you keep them.
+
+Nothing on the server carries over. Accounts, shared folders, invite links and
+signup codes are gone, and each account holds one vault. The notes come from
+the apps: 0.5 imports each device's notes on its first start and uploads them
+once its user has created their account again. With `MINDSTREAM_SIGNUP` at
+`closed` or `invite`, make a signup code for each person before you switch.
+
+Apps and server must both run 0.5 to sync. A 0.4 app loses its sign-in on the
+new server and is told to update when it signs in again. A 0.5 app on the old
+server stops syncing and says the server needs updating. Either way nobody's
+notes are lost while they wait, so you can update the server before or after
+the apps. [Moving to 0.5](moving-to-0.5.md#updating-a-household-or-team) tells
+your users what to do in each case, and in which order to bring their devices
+over.
+
+To go back, stop the new server and run the old version on the old database and
+blob directory. Apps have to be back on 0.4 to use it.
 
 **Coming from a server older than 0.3.0.** Storage counts keys, names and
 references besides content, so the first start recounts every collection and
