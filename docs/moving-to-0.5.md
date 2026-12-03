@@ -91,7 +91,8 @@ this at its own next sync.
 
 - A note that is the same in your copy and in the owner's folder is simply
   shared again.
-- A note opened in the editor on both sides takes the changes from both.
+- A note that had been opened in the editor before the update takes the
+  changes from both sides.
 - If your version of a note differs and the two can't be combined, both are
   kept. The note keeps one version, and the other becomes a copy titled
   `<title> (conflict, <date>)`. For a note only ever saved as plain text, the
@@ -101,8 +102,9 @@ this at its own next sync.
 - Notes in your copy that the owner's folder doesn't have, such as notes you
   added after the update, stay yours and move to the top of your vault. Move
   them into the shared folder if you want to share them.
-- A note or folder you moved out of your copy stays where you put it, and you
-  don't see the owner's version of it in the shared folder.
+- A note or folder you moved out of your copy stays where you put it. You
+  don't see the owner's version of it in the shared folder, nor what the owner
+  keeps in such a folder.
 
 The folder's name and place come from the owner. If you renamed your copy, it
 takes the owner's name again.
