@@ -72,7 +72,13 @@
     type AssetBridge
   } from '$lib/assets/bridge';
   import { listen, TauriEventName } from '$lib/api/events';
-  import { buildCrepe } from '$lib/editor/crepe-setup';
+  import { buildCrepe, MATH_NODE } from '$lib/editor/crepe-setup';
+  import {
+    EDITOR_FRAGMENT,
+    findUnknownContent,
+    watchUnknownContent,
+    type UnknownContent
+  } from '$lib/editor/unknown-content';
   import { minimalDocDiff } from '$lib/editor/doc-diff';
   import {
     retainUndoOnUnload,
@@ -456,11 +462,24 @@
     );
   });
 
+  /**
+   * What the note holds that this editor's schema lacks. Such a note is never
+   * bound to the editor, which would delete it from the shared document: it
+   * shows read-only and nothing is saved for it here. See
+   * $lib/editor/unknown-content.
+   */
+  let unknownContent = $state<UnknownContent | null>(null);
+  /** The unknown content is only math, which is off on this device. */
+  let unknownContentIsMath = $state(false);
+  let stopUnknownWatch: (() => void) | null = null;
+
   // Anything that should disable editing. Trashed keeps its own banner and save
   // semantics; the read-only scope reuses the same input lock (setReadonly,
   // hidden toolbar, no replace) so a viewer can't type into content they can't
   // push.
-  const isReadOnly = $derived(isTrashed || isReadOnlyScope);
+  const isReadOnly = $derived(
+    isTrashed || isReadOnlyScope || unknownContent !== null
+  );
 
   /** Candidates are a property of the note, not of a surface — both panes'
    *  mention menus offer the same people, so every resolution path feeds both
@@ -608,6 +627,21 @@
         onDiagnosticMenuDismiss: closeDiagnosticPopover
       });
       await crepe.create();
+      const schema = crepe.editor.action((ctx) => ctx.get(schemaCtx));
+      const openedWithMath = mathEnabled;
+      const noteUnknownContent = (found: UnknownContent) => {
+        unknownContent = found;
+        unknownContentIsMath =
+          !openedWithMath &&
+          found.marks.length === 0 &&
+          found.attributes.length === 0 &&
+          found.nodes.every((name) => name === MATH_NODE);
+      };
+      const foundOnOpen = findUnknownContent(
+        localYDoc.getXmlFragment(EDITOR_FRAGMENT),
+        schema
+      );
+      if (foundOnOpen) noteUnknownContent(foundOnOpen);
 
       // Keep the block-drag drop indicator aligned with the cursor. The
       // indicator is `position: fixed` but lives inside Dockview's
@@ -653,6 +687,8 @@
               cycleViewMode();
               return true;
             }
+            // Commands dispatch straight to the view, past setReadonly.
+            if (isReadOnly) return false;
             // Source surface active → run the markdown *text* transform on the
             // CodeMirror view instead of the ProseMirror command. The same
             // command ids drive both surfaces (see SOURCE_ACTIONS), so the
@@ -696,6 +732,7 @@
           // Routes to whichever surface is active: raw text into CodeMirror
           // when Source is showing, parsed blocks into ProseMirror otherwise.
           insertMarkdown: (markdown: string) => {
+            if (isReadOnly) return false;
             if (activeSurface === 'source') {
               const view = sourceEditor?.getView() ?? null;
               if (!view) return false;
@@ -726,6 +763,22 @@
       let observedDocument: ProseMirrorNode;
       let currentDocument: () => ProseMirrorNode;
       crepe.editor.action((ctx) => {
+        if (foundOnOpen) return;
+        // Registered before the binding so it runs ahead of the binding's
+        // observer for any later transaction.
+        stopUnknownWatch = watchUnknownContent(
+          localYDoc,
+          schema,
+          (found, origin) => {
+            // Unbind first: y-prosemirror's observer for this same transaction
+            // runs right after this callback returns.
+            ctx.get(collabServiceCtx).disconnect();
+            stopUnknownWatch?.();
+            stopUnknownWatch = null;
+            noteUnknownContent(found);
+            keepTypingFromBeforeUnknownContent(origin);
+          }
+        );
         const cs = ctx.get(collabServiceCtx);
         cs.bindDoc(yDoc!);
         if (awareness) cs.setAwareness(awareness);
@@ -741,7 +794,8 @@
           seedDeterministicTemplate(ctx, yDoc!, note.body);
         }
         cs.connect();
-
+      });
+      crepe.editor.action((ctx) => {
         const serializer = ctx.get(serializerCtx);
         const view = ctx.get(editorViewCtx);
         getMarkdown = () => serializer(view.state.doc);
@@ -749,6 +803,15 @@
         observedDocument = view.state.doc;
         readLeadingHeading(view.state.doc);
       });
+      if (foundOnOpen) {
+        // Read-only from the start: no document hooks, no live room, no
+        // history. A sync still refreshes what is shown.
+        showReadOnlyMarkdown(note.body);
+        listenForSync();
+        crepeReady = true;
+        loading = false;
+        return;
+      }
 
       // Hook yDoc updates AFTER bind/applyTemplate/connect so the initial
       // fragment population doesn't trip a phantom save. From here on, a doc
@@ -870,16 +933,7 @@
       //      paints the now-present bytes.
       // Both are best-effort: if the editor is mid-teardown when the
       // event fires, the no-op'd refs short-circuit safely.
-      void listen(TauriEventName.SyncCompleted, (payload) => {
-        void handleSyncCompleted(
-          payload.notes_pulled_ids,
-          payload.assets_pulled_ids
-        ).catch((err: unknown) =>
-          console.error('[editor] sync refresh failed', err)
-        );
-      }).then((unlisten) => {
-        unsubSync = unlisten;
-      });
+      listenForSync();
 
       crepeReady = true;
       loading = false;
@@ -906,6 +960,110 @@
       console.error('[NoteEditor] load failed', err);
     }
   });
+
+  function listenForSync() {
+    void listen(TauriEventName.SyncCompleted, (payload) => {
+      void handleSyncCompleted(
+        payload.notes_pulled_ids,
+        payload.assets_pulled_ids
+      ).catch((err: unknown) =>
+        console.error('[editor] sync refresh failed', err)
+      );
+    }).then((unlisten) => {
+      unsubSync = unlisten;
+    });
+  }
+
+  /**
+   * Show `markdown` in the unbound editor. Only for a note with unknown
+   * content: nothing here reaches the Yjs document.
+   */
+  function showReadOnlyMarkdown(markdown: string) {
+    crepe?.editor.action((ctx) => {
+      const view = ctx.get(editorViewCtx);
+      const schema = ctx.get(schemaCtx);
+      let next: ProseMirrorNode | null = null;
+      try {
+        next = getDoc(markdown, ctx.get(parserCtx), schema) ?? null;
+      } catch (err) {
+        console.warn('[NoteEditor] stored body did not parse', err);
+      }
+      // Text the parser can't take still shows, as the raw Markdown.
+      next ??= schema.topNodeType.create(
+        null,
+        schema.nodes.code_block.create(
+          null,
+          markdown ? schema.text(markdown) : null
+        )
+      );
+      const tr = view.state.tr.replaceWith(
+        0,
+        view.state.doc.content.size,
+        next.content
+      );
+      tr.setMeta('addToHistory', false);
+      view.dispatch(tr);
+      readLeadingHeading(view.state.doc);
+    });
+    // The Source pane shows the stored text as it is.
+    getMarkdown = () => markdown;
+    sourceEditor?.setText(markdown);
+  }
+
+  /**
+   * Unknown content arrived while the note was open, and the editor has just
+   * been unbound. Typing in the rich-text pane is in the document already, so
+   * the document's state is saved without a body: a body rendered here would
+   * lack the new content. The same save stores content the live room brought,
+   * which a sync has not stored yet. Source-pane typing the debounce has not
+   * applied yet goes into a local history version instead.
+   */
+  function keepTypingFromBeforeUnknownContent(origin: unknown) {
+    if (sourceEditor?.hasPendingInput()) {
+      const typed = sourceEditor.getView()?.state.doc.toString();
+      if (typed !== undefined)
+        void captureNoteVersion(noteId, 'markdown', 'edited', typed)
+          .then((created) => created && bumpNoteHistory(noteId))
+          .catch((err: unknown) =>
+            console.error('[NoteEditor] recovery copy failed', err)
+          );
+    }
+    const writable = !isTrashed && !isReadOnlyScope;
+    if (
+      writable &&
+      (saveScheduler.pending || origin !== REMOTE_SYNC_ORIGIN) &&
+      yDoc
+    ) {
+      const state = Array.from(Y.encodeStateAsUpdate(yDoc));
+      void apiSaveNote({
+        id: noteId,
+        yrs_state: state,
+        ...(storedRevision.id === noteId &&
+        storedRevision.revision !== undefined
+          ? { base_revision: storedRevision.revision }
+          : {})
+      })
+        .then(() => {
+          markNoteSaved(noteId);
+          savingState = 'saved';
+        })
+        .catch((err: unknown) => {
+          savingState = 'error';
+          console.error('[NoteEditor] state save failed', err);
+        });
+    }
+    // Out of the Yjs transaction this runs in.
+    queueMicrotask(() => {
+      collabSession.disconnect();
+      unregisterHistory?.();
+      unregisterHistory = null;
+      if (historyTimer) {
+        clearTimeout(historyTimer);
+        historyTimer = null;
+      }
+      historyDirty = false;
+    });
+  }
 
   let unsubSession: (() => void) | null = null;
   /** Tauri `sync-completed` subscription. Unwrapped from a Promise<UnlistenFn>
@@ -943,7 +1101,8 @@
       const url = getRoomSocketUrl(
         (getSettingValue('account.serverUrl') as string | undefined) ?? ''
       );
-      if (!url || !(yDoc && awareness) || e2eCollabPaused) return null;
+      if (!url || !(yDoc && awareness) || e2eCollabPaused || unknownContent)
+        return null;
       return { noteId, url, value: { doc: yDoc, awareness } };
     },
     create: (context, connection) =>
@@ -996,6 +1155,11 @@
     notesPulledIds: string[],
     assetsPulledIds: string[]
   ) {
+    if (unknownContent) {
+      if (notesPulledIds.includes(noteId))
+        showReadOnlyMarkdown((await loadNote(noteId)).body);
+      return;
+    }
     if (notesPulledIds.includes(noteId) && yDoc) {
       try {
         const fresh = await loadNote(noteId);
@@ -1011,6 +1175,8 @@
             new Uint8Array(fresh.yrs_state),
             REMOTE_SYNC_ORIGIN
           );
+          // This pull brought content the editor doesn't know.
+          if (unknownContent) showReadOnlyMarkdown(fresh.body);
         }
       } catch (err) {
         console.warn('[NoteEditor] sync-completed note merge failed', err);
@@ -1140,6 +1306,8 @@
   });
 
   onDestroy(() => {
+    stopUnknownWatch?.();
+    stopUnknownWatch = null;
     releaseUndo?.();
     void saveScheduler.destroy();
     // Flush a final history version for edits made since the last capture,
@@ -1539,7 +1707,7 @@
   async function captureHistoryVersion(
     action: VersionAction
   ): Promise<VersionSummary | null> {
-    if (!getMarkdown) return null;
+    if (!getMarkdown || unknownContent) return null;
     return captureHistoryMarkdown(action, getMarkdown());
   }
 
@@ -1620,7 +1788,13 @@
     const capturedNoteId = input.id;
     const acknowledge = captureBrowserAcknowledgement(capturedNoteId);
     return async () => {
-      const saved = await apiSaveNote(input, acknowledge.token);
+      // Captured before the note turned out to hold unknown content: its body
+      // would replace the stored one, which shows that content.
+      const { body: _body, ...stateOnly } = input;
+      const saved = await apiSaveNote(
+        unknownContent ? stateOnly : input,
+        acknowledge.token
+      );
       if (yDoc && noteId === saved.id && storedRevision.id === saved.id) {
         storedRevision = takeInSaved(
           yDoc,
@@ -1838,6 +2012,18 @@
         <EditorModeToggle value={viewMode} onCycle={cycleViewMode} />
       {/if}
     </TrashBanner>
+  {:else if unknownContent}
+    <ViewOnlyBanner
+      message={tUi(
+        unknownContentIsMath
+          ? 'editor.unknownContent.mathBanner'
+          : 'editor.unknownContent.banner'
+      )}
+    >
+      {#if showInlineModeToggle}
+        <EditorModeToggle value={viewMode} onCycle={cycleViewMode} />
+      {/if}
+    </ViewOnlyBanner>
   {:else if isReadOnlyScope}
     <ViewOnlyBanner>
       {#if showInlineModeToggle}

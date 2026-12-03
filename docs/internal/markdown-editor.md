@@ -106,6 +106,40 @@ delete of an attachment a note still shows is refused (`note_still_drawing` in
 `src-tauri/src/sync/claim.rs`). Without both, a device pushing an old rendering
 can free an image the merged document still shows.
 
+## Content the editor doesn't know
+
+y-prosemirror deletes what the schema can't build. An element with an unknown
+node name, and a whole text run with an unknown mark, are deleted from the Yjs
+document as soon as the editor binds. An attribute the schema lacks is dropped
+on the next edit. All of it syncs to every device. So a newer version that adds
+a node, mark or attribute would lose it to every older device that opens the
+note.
+
+`src/lib/editor/unknown-content.ts` guards against this, against the live
+schema (it includes what Crepe features add, so math is unknown while the math
+setting is off):
+
+- Before binding, `NoteEditor` walks the fragment. A note with unknown content
+  is never bound: it shows its stored `body` read-only with a banner, and
+  nothing is saved, checkpointed, captured to history or sent to the live room
+  for it. Sync still stores remote updates, and the shown `body` refreshes when
+  one arrives. Reopening it in a version that knows the content edits it as
+  usual.
+- While bound, `watchUnknownContent` checks every transaction on
+  `beforeObserverCalls`, which runs before the binding's observer. On a find it
+  unbinds the editor inside that transaction, then switches to the read-only
+  state. The document is saved as state without a body, since a body rendered
+  here would lack the new content. That keeps typing from before the switch and
+  stores what the live room brought. Source-pane typing still
+  inside its debounce goes into a local history version.
+- Unknown attributes also count. Keeping them through an edit would mean
+  patching y-prosemirror's `updateYFragment`, so they make the note read-only
+  like the rest.
+
+Nothing else rewrites the fragment. Rust only merges states
+(`yrs_doc::merge_remote`), plugin data lives in its own map, and a body-only
+save of a Markdown note that has a state is refused.
+
 ## Other Milkdown instances
 
 These render Markdown without being the note editor. A rework has to keep their

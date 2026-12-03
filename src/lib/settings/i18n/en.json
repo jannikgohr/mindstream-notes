@@ -890,6 +890,8 @@
     "editor.plugin.noOwner": "No enabled plugin can open this note type.",
     "popout.notFound": "This note couldn't be found:",
     "editor.viewonly.banner": "This note is in a folder shared with you as view only. You can read it but not make changes.",
+    "editor.unknownContent.banner": "A newer version of Mindstream made this note. You can read it here, and updating Mindstream will let you edit it. Parts of it may not show.",
+    "editor.unknownContent.mathBanner": "This note uses math, which is turned off on this device. Turn on KaTeX math in the editor settings and open the note again to edit it.",
     "editor.menu.mermaid": "Mermaid diagram",
     "editor.mermaid.loadFailed": "Couldn't load Mermaid",
     "editor.wikilink.menu.label": "Link to note",

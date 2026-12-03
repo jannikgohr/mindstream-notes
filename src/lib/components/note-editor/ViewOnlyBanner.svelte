@@ -4,7 +4,8 @@
    * read-only access. The editor is also `setReadonly(true)` from NoteEditor;
    * this is the visible affordance that explains why editing is disabled.
    * Sibling to TrashBanner — neutral styling rather than destructive, since a
-   * view-only share isn't an error state.
+   * view-only share isn't an error state. `message` replaces the text for the
+   * other read-only states that aren't errors either.
    */
   import { Eye } from '@lucide/svelte';
   import type { Snippet } from 'svelte';
@@ -12,9 +13,10 @@
 
   interface Props {
     children?: Snippet;
+    message?: string;
   }
 
-  let { children }: Props = $props();
+  let { children, message }: Props = $props();
 </script>
 
 <div
@@ -22,7 +24,7 @@
 >
   <div class="flex min-w-0 items-center gap-2" role="status">
     <Eye class="size-3.5 shrink-0" aria-hidden="true" />
-    <span>{tUi('editor.viewonly.banner')}</span>
+    <span>{message ?? tUi('editor.viewonly.banner')}</span>
   </div>
   {#if children}
     <div class="-my-1 ml-auto shrink-0 text-foreground">

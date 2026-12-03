@@ -728,6 +728,8 @@
     "editor.plugin.noOwner": "Kein aktiviertes Plugin kann diesen Notiztyp öffnen.",
     "popout.notFound": "Diese Notiz wurde nicht gefunden:",
     "editor.viewonly.banner": "Diese Notiz liegt in einem Ordner, der nur zur Ansicht mit dir geteilt wurde. Du kannst sie lesen, aber nicht bearbeiten.",
+    "editor.unknownContent.banner": "Diese Notiz wurde mit einer neueren Version von Mindstream erstellt. Du kannst sie hier lesen und nach einem Update von Mindstream bearbeiten. Manche Teile werden eventuell nicht angezeigt.",
+    "editor.unknownContent.mathBanner": "Diese Notiz enthält Formeln, die auf diesem Gerät ausgeschaltet sind. Schalte in den Editor-Einstellungen „Mathe (KaTeX)“ ein und öffne die Notiz erneut, um sie zu bearbeiten.",
     "editor.menu.mermaid": "Mermaid-Diagramm",
     "editor.mermaid.loadFailed": "Mermaid konnte nicht geladen werden",
     "editor.wikilink.menu.label": "Notiz verlinken",

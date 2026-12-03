@@ -52,6 +52,12 @@ These are not breaking:
   pauses the raised space and tells the user to update.
 - A new server data generation on its own (`DATA_GENERATION`). It stops a server
   downgrade, and apps only notice it when the protocol level moves too.
+- A new node, mark or attribute in the Markdown editor's schema. From 0.5.0 on,
+  an app opens a note holding content its schema lacks read-only and never
+  writes it, so the older app leaves the new content alone. See
+  [the Markdown editor](markdown-editor.md#content-the-editor-doesnt-know).
+  Apps older than 0.5.0 delete such content on open, and the deletion syncs:
+  reaching them safely would take a raised `SPACE_FORMAT`.
 
 For a breaking release, edit `compatibility.json`:
 
