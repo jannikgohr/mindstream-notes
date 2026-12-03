@@ -309,10 +309,11 @@ async fn sending_slowly_does_not_use_up_the_time_a_sign_in_takes() {
 #[tokio::test]
 async fn bodies_are_held_to_the_room_the_server_has() {
     const MIB: usize = 1024 * 1024;
-    let url = common::start_server(|config| {
+    let (url, state) = common::start_server_with_state(|config| {
         config.max_body_bytes_in_flight = 3 * MIB;
         config.max_body_bytes_in_flight_per_address = 2 * MIB;
     });
+    let mut held = state.body_bytes_held();
     let device = Device::signup(&url, "parked").await;
     let from = |address: &str| {
         format!(
@@ -335,15 +336,12 @@ async fn bodies_are_held_to_the_room_the_server_has() {
     );
     parked.write_all(head.as_bytes()).await.unwrap();
     parked.write_all(&vec![0xc1u8; 3 * MIB / 2]).await.unwrap();
+    // Written is not yet read. Until the server has read all of this, a body
+    // from the same address would compete with it for the room.
+    held.wait_for(|bytes| *bytes == 3 * MIB / 2).await.unwrap();
 
-    // Once it has arrived, the same address has no room left for this.
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while post(&first, MIB).await != 503 {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("the parked body took no room");
+    // The same address has no room left for this.
+    assert_eq!(post(&first, MIB).await, 503);
     // There is still room for something smaller, which reaches the handler.
     assert_eq!(post(&first, MIB / 4).await, 400);
     // Another address has its own share of what is left, and no more.
@@ -352,13 +350,8 @@ async fn bodies_are_held_to_the_room_the_server_has() {
 
     // The room comes back with the request.
     drop(parked);
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while post(&first, MIB).await != 400 {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("the room did not come back");
+    held.wait_for(|bytes| *bytes == 0).await.unwrap();
+    assert_eq!(post(&first, MIB).await, 400);
 }
 
 /// A promise of a body costs nothing: only what has arrived takes room, so

@@ -82,14 +82,20 @@ fn storage_limit_stops_new_content_and_lets_deletions_through() {
     items.batch(iter::once(&first), None).unwrap();
     let second = items.create(&named("two"), &megabyte(2)).unwrap();
     assert_over(items.batch(iter::once(&second), None), "storage_full");
-    // Uploading the content ahead of the item is the same storage.
-    assert_over(items.upload_content(&second), "storage_full");
-    // Nothing of the refused upload was kept.
+    // Nothing of the refused write was kept.
     assert_eq!(items.list(None).unwrap().data().len(), 1);
 
-    // A small edit still fits, and a deletion always does.
+    // A small edit still fits.
     first.set_meta(&named("renamed")).unwrap();
     items.batch(iter::once(&first), None).unwrap();
+
+    // Uploading the content ahead of the item is the same storage. The
+    // chunks are uploaded one at a time in a shuffled order, and those that
+    // fitted stay for the upload to resume from, so this fills the storage
+    // up to a random few bytes.
+    assert_over(items.upload_content(&second), "storage_full");
+
+    // A deletion always goes through.
     first.delete().unwrap();
     items.batch(iter::once(&first), None).unwrap();
 
