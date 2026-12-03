@@ -980,6 +980,7 @@ fn a_shared_folder_deleted_over_a_member_s_note_keeps_the_note() {
     let items = owner_items(&vault, &["folder"], "");
     assert_eq!(pull_shared(&db, "space", &items, true), ["folder"]);
     db.with_conn(|c| {
+        c.execute("UPDATE notes SET rev = rev + 1 WHERE id = 'added'", [])?;
         apply_remote_delete(
             c,
             "collections",
@@ -989,6 +990,7 @@ fn a_shared_folder_deleted_over_a_member_s_note_keeps_the_note() {
         )
     })
     .unwrap();
+    assert!(rows(&db, "SELECT id, NULL FROM collections WHERE id = 'folder'").is_empty());
     let kept = rows(
         &db,
         "SELECT id, parent_collection_id FROM notes WHERE id IN ('added', 'plain') ORDER BY id",
@@ -996,6 +998,39 @@ fn a_shared_folder_deleted_over_a_member_s_note_keeps_the_note() {
     assert_eq!(
         kept,
         [("added".to_string(), None), ("plain".to_string(), None)]
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Folders of the shared folder come in any order. One that comes before the
+/// folder it is in is taken all the same.
+#[test]
+fn a_folder_that_comes_before_its_parent_is_taken() {
+    let dir = member_vault();
+    rusqlite::Connection::open(dir.join("old.db"))
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO collections (id, parent_collection_id, name, created, modified)
+             VALUES ('a', 'folder', 'A', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+                    ('b', 'a', 'B', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');",
+        )
+        .unwrap();
+    let db = open_memory_for_tests();
+    db.with_conn(|c| Ok(old_vault::mark_pending(c, "old.db")?))
+        .unwrap();
+    crate::old_vault::import(&db, &dir).unwrap().unwrap();
+    let mut vault = Vault::default();
+    vault.push(&db);
+    db.with_conn(|c| {
+        spaces::share_for_tests(c, "space", Some("read_write"), Some("owner"), false)?;
+        Ok(old_vault::share_met(c, "space", "folder")?)
+    })
+    .unwrap();
+    let mut items = owner_items(&vault, &["folder", "a", "b"], "");
+    items.sort_by_key(|item| std::cmp::Reverse(item.2.clone()));
+    assert_eq!(
+        pull_shared(&db, "space", &items, true),
+        ["a", "b", "folder"]
     );
     std::fs::remove_dir_all(&dir).ok();
 }

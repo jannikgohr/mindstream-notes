@@ -522,6 +522,10 @@ fn deleted_item(
     }
     if let Some(id) = home {
         matched = true;
+        // What is not of this space has no say in whether the folder goes.
+        if table == "collections" {
+            keep_other_spaces(conn, &id)?;
+        }
         let unsent = holds_unsent(conn, table, &id)?;
         let own = mindstream_storage_core::moves::key_of(conn, table, &id)?.unwrap_or_default();
         match &fate.moved_to {
@@ -538,9 +542,6 @@ fn deleted_item(
             }
             None if unsent => give_up(conn, table, &id, Lost::Deleted)?,
             _ => {
-                if table == "collections" {
-                    keep_other_spaces(conn, &id)?;
-                }
                 conn.execute(&format!("DELETE FROM {table} WHERE id = ?1"), params![id])?;
             }
         }
@@ -930,7 +931,9 @@ fn drop_retiring(conn: &Connection, scope: Option<&str>, uid: &str) -> AppResult
 /// Take the row `id` of `table` for the shared folder `scope` after
 /// [`Claim::Reshared`], retiring its vault item. Not when the item puts it in
 /// a folder of another space, such as one the member moved out of the copy:
-/// the row would join a folder of the vault, and the item stays unapplied.
+/// the row would join a folder of the vault, and the item stays unapplied. A
+/// folder this shared folder is about to take as well does not count: folders
+/// come in any order.
 pub(super) fn take_reshared(
     conn: &Connection,
     table: &str,
@@ -943,7 +946,13 @@ pub(super) fn take_reshared(
         params![parent, spaces::id(scope)],
         |r| r.get(0),
     )?;
-    if elsewhere {
+    let coming = match (elsewhere, parent, scope) {
+        (true, Some(parent), Some(space)) => {
+            mindstream_storage_core::old_vault::reshared(conn, "collections", parent, space)?
+        }
+        _ => false,
+    };
+    if elsewhere && !coming {
         log::info!("[sync] {table} {id}: its folder is in another space here; refused");
         return Ok(false);
     }
