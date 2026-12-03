@@ -1,6 +1,16 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { ExternalLink, FileQuestion, GripVertical } from '@lucide/svelte';
+  import {
+    ExternalLink,
+    FileQuestion,
+    GripVertical,
+    Trash2
+  } from '@lucide/svelte';
+  import {
+    followMissingNoteLink,
+    noteLinkTargetLabel
+  } from '$lib/editor/plugins/note-link-target';
+  import { noteLinkTarget } from '$lib/editor/plugins/prose/wikilink/note-resolve';
   import NoteKindIcon from '$lib/components/NoteKindIcon.svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
   import { requestOpenNote } from '$lib/stores/open-note-intent.svelte';
@@ -103,6 +113,12 @@
   const linkedNote = $derived(
     card.linkedNoteId ? tree.notesById[card.linkedNoteId] : undefined
   );
+  // A note not in the tree reads as unavailable until the lookup says more.
+  const linkTarget = $derived.by(() => {
+    if (!card.linkedNoteId) return null;
+    const target = noteLinkTarget(card.linkedNoteId);
+    return target === 'note' && !linkedNote ? 'unknown' : target;
+  });
   const deadline = $derived(
     cardShape.deadline
       ? formatDeadline(card.deadline, deadlineConfig?.format)
@@ -132,12 +148,23 @@
     };
   });
 
+  // The board's drag handling can swallow the click, so the pointer press
+  // acts; the click that may follow it does not act twice. Both listen in
+  // the capture phase: Svelte handles bubbling events at the root, after the
+  // board's own click listener has opened the card editor.
+  let pressed = false;
   function openLinkedNote(event: MouseEvent | PointerEvent): void {
     event.preventDefault();
     event.stopPropagation();
-    if (card.linkedNoteId && linkedNote && !linkedNote.trashed) {
-      requestOpenNote(card.linkedNoteId, { preview: true });
+    if (event.type === 'click' && pressed) {
+      pressed = false;
+      return;
     }
+    pressed = event.type === 'pointerdown';
+    const id = card.linkedNoteId;
+    if (!id) return;
+    if (linkTarget === 'note') requestOpenNote(id, { preview: true });
+    else followMissingNoteLink(id);
   }
 </script>
 
@@ -196,32 +223,41 @@
     </div>
   {/if}
 
-  {#if card.linkedNoteId}
+  {#if card.linkedNoteId && linkTarget}
     <button
       type="button"
       class="kanban-card-linked-note"
-      class:kanban-card-linked-note-missing={!linkedNote || linkedNote.trashed}
-      aria-label={tUi('editor.kanban.openLinkedNote')}
-      title={linkedNote && !linkedNote.trashed
-        ? undefined
-        : (linkedNote?.title ?? tUi('editor.kanban.missingLinkedNote'))}
-      use:tooltip={linkedNote && !linkedNote.trashed ? linkedNote.title : null}
-      onpointerdown={openLinkedNote}
-      onclick={openLinkedNote}
-      disabled={!linkedNote || linkedNote.trashed}
+      class:kanban-card-linked-note-missing={linkTarget !== 'note'}
+      class:kanban-card-linked-note-deleted={linkTarget === 'deleted'}
+      aria-label={linkTarget === 'note'
+        ? tUi('editor.kanban.openLinkedNote')
+        : noteLinkTargetLabel(linkTarget)}
+      use:tooltip={linkTarget === 'note'
+        ? linkedNote?.title
+        : noteLinkTargetLabel(linkTarget)}
+      onpointerdowncapture={openLinkedNote}
+      onclickcapture={openLinkedNote}
     >
-      {#if linkedNote}
+      {#if linkTarget === 'note' && linkedNote}
         <NoteKindIcon
           kind={linkedNote.note_kind}
           class="kanban-card-linked-note-icon"
         />
-      {:else}
+      {:else if linkTarget === 'unknown'}
         <FileQuestion aria-hidden="true" />
+      {:else}
+        <Trash2 aria-hidden="true" />
       {/if}
       <span>
-        {linkedNote?.title || tUi('editor.kanban.missingLinkedNote')}
+        {#if linkTarget === 'deleted'}
+          {tUi('editor.kanban.deletedLinkedNote')}
+        {:else if linkTarget === 'unknown'}
+          {tUi('editor.kanban.unavailableLinkedNote')}
+        {:else}
+          {linkedNote?.title || tUi('editor.kanban.untitled')}
+        {/if}
       </span>
-      {#if linkedNote && !linkedNote.trashed}
+      {#if linkTarget === 'note'}
         <ExternalLink aria-hidden="true" />
       {/if}
     </button>
@@ -473,6 +509,10 @@
 
   .kanban-card-linked-note-missing {
     color: var(--wx-color-font-alt);
+  }
+
+  .kanban-card-linked-note-deleted span {
+    text-decoration: line-through;
   }
 
   .kanban-card-progress-row {

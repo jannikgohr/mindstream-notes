@@ -29,6 +29,8 @@ function forThisTree(): void {
 
 /** Whether `id` is recorded as deleted, or `null` until that is known. */
 export function isDeletedNote(id: string): boolean | null {
+  // Read so that a component deriving from this hears the answer.
+  void deletedNotes.version;
   forThisTree();
   if (asked.has(id)) return deleted.has(id);
   queued.add(id);
