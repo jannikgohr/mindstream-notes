@@ -139,14 +139,20 @@ await scenario(
       // Rows made through commands reach the tree only with its next load.
       await d.client.refresh();
       await waitForClientReady(d.client, `tree:${d.name}`);
-      // Home leaves shared folders out, so the entry that leads to them
-      // carries the marks. In Shared, F is closed in a new profile and
-      // carries both. Opened, the mark of N2 moves down to S.
-      const views: Array<[string, string[]]> = [
-        ['home', ['nav:shared']],
-        ['shared', [`folder:${f}`]],
-        ['open F', [`folder:${f}`, `folder:${s}`]]
-      ];
+      // The owner has F in Home. Members have it only in Shared, so in
+      // Home the entry that leads there carries the marks. F is closed in a
+      // new profile and carries both; opened, the mark of N2 moves down to S.
+      const views: Array<[string, string[]]> =
+        d === a1
+          ? [
+              ['home', [`folder:${f}`]],
+              ['open F', [`folder:${f}`, `folder:${s}`]]
+            ]
+          : [
+              ['home', ['nav:shared']],
+              ['shared', [`folder:${f}`]],
+              ['open F', [`folder:${f}`, `folder:${s}`]]
+            ];
       for (const [view, want] of views) {
         if (view === 'shared') await click(d, '[aria-label="Shared"]');
         if (view === 'open F') {
