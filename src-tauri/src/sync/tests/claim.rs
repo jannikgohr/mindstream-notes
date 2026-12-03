@@ -1101,3 +1101,30 @@ fn a_pulled_order_below_zero_does_not_stop_the_pull() {
     )
     .unwrap();
 }
+
+/// A deleted revision's metadata says where its item came from, and one
+/// written before that field still reads.
+#[test]
+fn deleted_item_meta_round_trips_with_and_without_came_from() {
+    let meta = ItemMeta {
+        item_type: Some(ITEM_TYPE_NOTE.into()),
+        order: Some(key(20)),
+        row: Some("n".into()),
+        came_from: Some(at("F", "uid_f")),
+        ..ItemMeta::default()
+    };
+    let raw = rmp_serde::to_vec_named(&meta).unwrap();
+    let read: ItemMeta = rmp_serde::from_slice(&raw).unwrap();
+    assert_eq!(read.came_from, Some(at("F", "uid_f")));
+    assert_eq!(read.row.as_deref(), Some("n"));
+
+    let old = ItemMeta {
+        came_from: None,
+        ..meta
+    };
+    let raw = rmp_serde::to_vec_named(&old).unwrap();
+    let read: ItemMeta = rmp_serde::from_slice(&raw).unwrap();
+    assert_eq!(read.came_from, None);
+    assert_eq!(read.order, Some(key(20)));
+    assert_eq!(read.row.as_deref(), Some("n"));
+}

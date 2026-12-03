@@ -117,7 +117,12 @@ of the row:
 - **Moved** to a space this device does not have, such as the owner's vault:
   the row waits one sync (`claim = 'grace'`), for the move to be carried on
   into a space it has. An item that came from the one the row waits for
-  takes it over. Otherwise the edit is kept as below.
+  takes it over. Otherwise the edit is kept as below. That includes a move
+  carried on and then deleted for good before this device saw it: the
+  delete does not tie itself to the item the row waits for, so the edit is
+  kept even when the delete came after it — _known limitation_. Deleted
+  revisions already carry `came_from` in their metadata (`ItemMeta`) for a
+  later version to close this. Nothing reads it yet.
 - **Deleted for good**, or moved into a folder this account can only read:
   the edit wins over the delete. A note goes up again under its id in the
   vault, and is kept as a new note in a shared folder (below). A folder goes

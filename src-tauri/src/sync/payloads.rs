@@ -138,6 +138,9 @@ pub(super) struct Link {
 /// the item the row went on as, `None` for a delete for good, `order`
 /// is the move's and `row` the note or folder it was, see `mindstream_storage_core::moves`. Other readers see
 /// the type, name and time they expect.
+///
+/// `came_from` is the payload's own, written on every note and folder
+/// revision so that the deleted one still has it. Nothing reads it yet.
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub(super) struct ItemMeta {
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
@@ -154,6 +157,8 @@ pub(super) struct ItemMeta {
     /// that row's without its content.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) row: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) came_from: Option<Link>,
 }
 
 impl ItemMeta {

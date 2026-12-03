@@ -163,6 +163,16 @@ fn push_preserves_keys_with_a_current_stale_missing_or_unreadable_cache() {
             local
                 .set_content(&rmp_serde::to_vec_named(&local_payload).unwrap())
                 .unwrap();
+            let came_from = Some(Link {
+                space: "S".into(),
+                uid: "uid_s".into(),
+            });
+            ItemMeta {
+                came_from: came_from.clone(),
+                ..ItemMeta::of(&local)
+            }
+            .set_on(&mut local)
+            .unwrap();
             remote
                 .set_content(&rmp_serde::to_vec_named(&payload).unwrap())
                 .unwrap();
@@ -171,6 +181,7 @@ fn push_preserves_keys_with_a_current_stale_missing_or_unreadable_cache() {
             transact_or_resolve(&im, std::slice::from_mut(&mut local), &mut conflicts).unwrap();
             assert_eq!(conflicts, 1);
             let merged = im.fetch(local.uid(), None).unwrap();
+            assert_eq!(ItemMeta::of(&merged).came_from, came_from);
             let merged: NotePayload = rmp_serde::from_slice(&merged.content().unwrap()).unwrap();
             assert_eq!(merged.body, local_payload.body);
             assert_eq!(merged.crypto_key, local_payload.crypto_key);
@@ -255,4 +266,85 @@ fn a_retiring_item_is_deleted_once_and_an_unconfirmed_one_waits() {
     );
     assert!(!im.fetch(unconfirmed.uid(), None).unwrap().is_deleted());
     assert_eq!(queued(&db), [unconfirmed.uid().to_string()]);
+}
+
+/// A note that came from another item says so in every revision's
+/// metadata, and its delete for good keeps it.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_delete_for_good_says_where_the_item_came_from() {
+    let url = std::env::var("MINDSTREAM_TEST_SERVER_URL")
+        .unwrap_or_else(|_| "http://127.0.0.1:13735".into());
+    let account = Account::signup_key(
+        etebase::Client::new_with_format("came-from-test", &url, format::SPACE_FORMAT).unwrap(),
+        &etebase::User::new(
+            &format!("came-from-{}", uuid::Uuid::new_v4()),
+            "test@example.com",
+        ),
+        &randombytes(32),
+    )
+    .unwrap();
+    let cm = account.collection_manager().unwrap();
+    let collection = cm
+        .create(COLLECTION_TYPE_VAULT, &ItemMetadata::new(), b"")
+        .unwrap();
+    cm.upload(&collection, None).unwrap();
+    let im = cm.item_manager(&collection).unwrap();
+    let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE spaces SET collection_uid = ?1 WHERE id = 'vault'",
+            params![collection.uid()],
+        )?;
+        c.execute(
+            "INSERT INTO notes (id, title, body, position, created, modified, pushed_rev,
+                                from_space, from_uid)
+             VALUES ('n', 'N', 'body', 0, 1, 1, 0, 'S', 'uid_s')",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let came_from = Some(Link {
+        space: "S".into(),
+        uid: "uid_s".into(),
+    });
+
+    push_notes(
+        &db,
+        &im,
+        &mut SyncReport::default(),
+        None,
+        &Sources::default(),
+        &mut room_keys::Learned::default(),
+        None,
+    )
+    .unwrap();
+    let uid: String = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT uid FROM sync_items WHERE kind = 'note' AND row_id = 'n'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    let live = im.fetch(&uid, None).unwrap();
+    assert_eq!(ItemMeta::of(&live).came_from, came_from);
+
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE sync_items SET state = 'retiring', deleted_at = 5 WHERE row_id = 'n'",
+            [],
+        )?;
+        c.execute("DELETE FROM notes WHERE id = 'n'", [])?;
+        Ok(())
+    })
+    .unwrap();
+    drain_retiring(&db, &im, "note", None).unwrap();
+    let gone = im.fetch(&uid, None).unwrap();
+    assert!(gone.is_deleted());
+    let meta = ItemMeta::of(&gone);
+    assert_eq!(meta.came_from, came_from);
+    assert_eq!(meta.row.as_deref(), Some("n"));
 }
