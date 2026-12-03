@@ -192,6 +192,8 @@ fn apply_at(
     preserve_local_edits: bool,
 ) -> AppResult<Option<String>> {
     let Home { uid, etag, scope } = home;
+    // The pull's own say: the stored role catches up only after it.
+    let writable = preserve_local_edits;
     {
         let tx = c.transaction()?;
 
@@ -534,12 +536,7 @@ fn apply_at(
         // shows along, as a move here would. Not into a folder this account
         // can only read: whoever moved it there put its attachments up.
         if changes_space {
-            let read_only: bool = tx.query_row(
-                &format!("SELECT {}", spaces::read_only_sql("?1")),
-                params![spaces::id(scope)],
-                |r| r.get(0),
-            )?;
-            if !read_only {
+            if writable {
                 mindstream_storage_core::sharing::rehome_assets_for_notes(
                     &tx,
                     std::slice::from_ref(&payload.id),

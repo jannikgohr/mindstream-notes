@@ -1232,15 +1232,10 @@ fn serve_asset_bytes<R: tauri::Runtime>(
                     tauri::http::header::CONTENT_SECURITY_POLICY,
                     "default-src 'none'; style-src 'unsafe-inline'; sandbox",
                 )
-                // Bytes for a given asset id never change (a new upload
-                // produces a new id), so allow long-lived caching. Sync's
-                // "fetch fresh bytes for previously-missing asset" path
-                // goes from 404 → 200 — browsers don't aggressively cache
-                // 404s, so this stays correct.
-                .header(
-                    tauri::http::header::CACHE_CONTROL,
-                    "public, max-age=31536000, immutable",
-                )
+                // The URL names the note, not its space, and a note can
+                // move to a space whose copy of the id differs, so the
+                // webview asks again each time.
+                .header(tauri::http::header::CACHE_CONTROL, "no-cache")
                 // Responses differ by Origin, so caches must not share them.
                 .header(tauri::http::header::VARY, "Origin");
             if let Some(origin) = allow_origin {

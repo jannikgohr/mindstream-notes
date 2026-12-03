@@ -18,6 +18,7 @@ import {
   share,
   showImage
 } from '../helpers/data.js';
+import { row, text } from '../helpers/read.js';
 import { scenario } from '../helpers/scenario.js';
 import { step, steps } from '../helpers/sync.js';
 
@@ -108,7 +109,11 @@ await scenario(
     await append(a1, ids.N, 'A1-N');
     await moveNote(a2, ids.N, f);
     await typeAtEnd(a2, 'A2-TYPED');
-    await a2.client.pause(1_500);
+    await a2.client.waitUntil(
+      async () =>
+        !!row(a2, ids.N) && text(row(a2, ids.N)!).includes('A2-TYPED'),
+      { timeout: 15_000, interval: 250 }
+    );
     if (!(await editorDrawsImage(a2)))
       problems.push('a2: the open editor lost the image after the move');
 

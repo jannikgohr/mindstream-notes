@@ -303,3 +303,45 @@ fn a_vault_attachment_named_in_a_shared_note_stays_in_the_vault() {
         .unwrap();
     assert_eq!(shared, Vec::<(String, String)>::new());
 }
+
+/// Of two items one attachment had in a space, a pull queued one for
+/// deletion. Moved out and back before a sync, the attachment takes back the
+/// one the pull kept.
+#[test]
+fn an_attachment_moved_out_and_back_takes_back_the_item_a_pull_kept() {
+    let db = device(&yrs_doc::init_with_markdown(&body()));
+    db.with_conn(|c| {
+        mindstream_storage_core::sync_items::retiring_for_tests(
+            c,
+            "vault",
+            "asset",
+            "uid_y",
+            Some("etag"),
+            Some(X),
+        );
+        c.execute("DELETE FROM asset_refs WHERE note_id = 'stay'", [])?;
+        Ok(())
+    })
+    .unwrap();
+    for to in [Some("F"), None] {
+        db.with_conn(|c| {
+            mindstream_storage_core::sharing::rehome_note_subtree(c, "n", to).map_err(Into::into)
+        })
+        .unwrap();
+    }
+    let items: Vec<(String, String)> = db
+        .with_conn(|c| {
+            let mut stmt =
+                c.prepare("SELECT uid, state FROM sync_items WHERE kind = 'asset' ORDER BY uid")?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+        .unwrap();
+    assert_eq!(
+        items,
+        vec![
+            ("uid_x".to_string(), "live".to_string()),
+            ("uid_y".to_string(), "retiring".to_string())
+        ]
+    );
+}

@@ -249,19 +249,28 @@ fn a_clean_note_whose_item_moved_waits_and_its_attachments_go_ahead() {
         vec![("F".into(), None), ("vault".into(), Some("uid_img".into()))],
         "the attachment goes ahead, and stays for the note while it waits"
     );
+    // The mover's device let go of the vault's item. The note still shows
+    // the attachment here while it waits.
+    db.with_conn(|c| apply_remote_delete(c, "assets", "uid_img", None, &for_good("img")))
+        .unwrap();
+    assert_eq!(
+        image(),
+        vec![("F".into(), None), ("vault".into(), None)],
+        "a waiting note keeps what it shows"
+    );
     assert!(pull(&db, &moved, "uid_f", Some("F")));
     assert_eq!(state(&db, "n"), home(Some("F"), Some("uid_f")));
     assert_eq!(image(), vec![("F".into(), None)], "nothing is left behind");
-    let retiring: bool = db
+    let left: bool = db
         .with_conn(|c| {
             Ok(c.query_row(
-                "SELECT EXISTS(SELECT 1 FROM sync_items WHERE uid = 'uid_img' AND state = 'retiring')",
+                "SELECT EXISTS(SELECT 1 FROM sync_items WHERE uid = 'uid_img')",
                 [],
                 |r| r.get(0),
             )?)
         })
         .unwrap();
-    assert!(retiring, "the vault's item for it goes");
+    assert!(!left, "the vault's item went with the mover's delete");
 
     // Not coming after all: a clean note that waited out goes.
     note(&db, "lost", None, Some("uid_l"), false, key(10));

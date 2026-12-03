@@ -312,6 +312,12 @@ fn take_back_left_assets(conn: &Connection) -> AppResult<()> {
             AND etag IS NOT NULL
             AND EXISTS(SELECT 1 FROM assets a
                         WHERE a.id = sync_items.row_id AND a.space_id = sync_items.space_id)
+            -- Of two items for one attachment, the one a pull kept.
+            AND sync_items.uid = (SELECT MIN(o.uid) FROM sync_items o
+                                   WHERE o.kind = 'asset' AND o.state = 'retiring'
+                                     AND o.deleted_at IS NULL AND o.etag IS NOT NULL
+                                     AND o.row_id = sync_items.row_id
+                                     AND o.space_id = sync_items.space_id)
             AND NOT EXISTS(SELECT 1 FROM sync_items l
                             WHERE l.kind = 'asset' AND l.row_id = sync_items.row_id
                               AND l.space_id = sync_items.space_id AND l.state = 'live')",

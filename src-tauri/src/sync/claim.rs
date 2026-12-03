@@ -858,6 +858,19 @@ fn delete_asset(conn: &Connection, etebase_uid: &str, scope: Option<&str>) -> Ap
             params![space, id, note_id],
         )?;
     }
+    // A note here that waits for the space it was moved to still shows the
+    // attachment here until that space's item takes it, which then lets it
+    // go. The item is gone either way.
+    let waited_for: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM asset_refs r JOIN notes n ON n.id = r.note_id
+                        WHERE r.asset_id = ?2 AND n.space_id = ?1 AND n.claim != 'home')",
+        params![space, id],
+        |r| r.get(0),
+    )?;
+    if !unsent && drawn_by.is_none() && waited_for {
+        sync_items::forget_asset(conn, space, &id)?;
+        return Ok(());
+    }
     if unsent || drawn_by.is_some() {
         sync_items::forget_asset(conn, space, &id)?;
         conn.execute(

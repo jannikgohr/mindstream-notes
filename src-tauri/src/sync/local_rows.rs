@@ -228,7 +228,8 @@ pub(super) fn load_unpushed_assets(db: &Db, scope: Option<&str>) -> AppResult<Ve
                AND owning_note_id IS NOT NULL
                AND NOT EXISTS(SELECT 1 FROM notes n
                                WHERE n.id = assets.owning_note_id
-                                 AND (n.claim != 'home' OR NOT {}))
+                                 AND (n.claim != 'home' OR n.space_id != assets.space_id
+                                      OR NOT {}))
                AND space_id = ?1",
             sync_items::asset_live_uid_sql("assets"),
             has_live_sql("note", "n.id")
