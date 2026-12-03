@@ -21,7 +21,8 @@ jq -e 'type == "object"' "$file" >/dev/null 2>&1 || fail "the file is not a JSON
 last=$(jq -r '.last_breaking | strings' "$file")
 notes=$(jq -r '.upgrade_notes | strings' "$file")
 [[ $last =~ $semver ]] || fail "last_breaking must be a version like 0.5.0, not '$last'."
-[[ $notes =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?/[^[:space:]]*$ ]] || fail "upgrade_notes must be an https link, not '$notes'."
+node -e 'process.exit(new URL(process.argv[1]).protocol === "https:" ? 0 : 1)' "$notes" 2>/dev/null ||
+  fail "upgrade_notes must be an https link, not '$notes'."
 jq -e '.markers | type == "object"' "$file" >/dev/null || fail "markers is missing."
 
 newer() {
@@ -31,15 +32,15 @@ newer() {
 [[ $(newer "$last" "$version") == false ]] || fail "last_breaking $last is newer than the release $version."
 
 # last_breaking never goes back, and a pinned marker that moved since the
-# previous release moves it forward.
+# previous release makes this release the breaking one.
 if previous_tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^ 2>/dev/null) &&
   previous=$(git show "$previous_tag:$file" 2>/dev/null); then
   was=$(jq -r '.last_breaking' <<<"$previous")
   [[ $(newer "$was" "$last") == false ]] ||
     fail "last_breaking went back from $was to $last. It only ever moves forward."
   if ! jq -e --argjson was "$previous" '.markers == $was.markers' "$file" >/dev/null &&
-    [[ $(newer "$last" "$was") == false ]]; then
-    fail "markers changed since $previous_tag, but last_breaking is still $last. Set it to $version, or to the release that made the change."
+    [[ $last != "$version" ]]; then
+    fail "markers changed since $previous_tag, so this release breaks older apps, but last_breaking is $last. Set it to $version."
   fi
 fi
 
