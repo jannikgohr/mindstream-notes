@@ -31,6 +31,7 @@
 //! row. See [`resolve_pending`].
 
 use super::*;
+use mindstream_storage_core::deleted_notes;
 use mindstream_storage_core::moves::{read_key, MoveKey, KEY_COLUMNS};
 
 /// How many syncs a row waits for an item of a space it can see, or one of
@@ -394,6 +395,10 @@ impl Fate {
 /// see [`resolve_pending`]. A delete nothing here was waiting for is kept
 /// (`moves_seen`): a row may learn later that it was moved to that item.
 ///
+/// A note's delete for good is recorded whether this device had the note or
+/// not, so that a link to it reads as deleted (`deleted_notes`). One from a
+/// client that wrote no order or row says too little to record.
+///
 /// An asset gets one more exception: a clean asset that a note here still
 /// references from its body or live CRDT is kept and re-uploaded, the same
 /// way an edited row is. The device that deleted it judged from its own copy
@@ -417,6 +422,11 @@ pub(super) fn apply_remote_delete(
         return delete_asset(conn, etebase_uid, scope);
     }
     let tx = conn.unchecked_transaction()?;
+    if table == "notes" {
+        if let (None, Some(order), Some(row)) = (&fate.moved_to, fate.order, &fate.row) {
+            deleted_notes::record(&tx, row, spaces::id(scope), order.moved_at)?;
+        }
+    }
     if !deleted_item(&tx, table, etebase_uid, scope, fate)? {
         if let Some(order) = fate.order {
             let to = fate.moved_to.as_ref();

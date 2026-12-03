@@ -1430,3 +1430,66 @@ fn a_copy_moved_elsewhere_is_not_added_to() {
     assert_ne!(kept[0].0, first);
     assert_eq!(notes_in(&db, Some("F")).len(), 1);
 }
+
+/// The delete for good the deleting device sends, read back as a pull
+/// reads it (`drain_retiring_absorbing`).
+fn deleted_for_good(row: &str, at: i64) -> Fate {
+    let meta = ItemMeta {
+        item_type: Some(ITEM_TYPE_NOTE.into()),
+        order: Some(key(at)),
+        row: Some(row.into()),
+        ..ItemMeta::default()
+    };
+    let raw = rmp_serde::to_vec_named(&meta).unwrap();
+    Fate::of(&rmp_serde::from_slice(&raw).unwrap())
+}
+
+fn deleted_notes(db: &Db) -> Vec<(String, String)> {
+    db.with_conn(|c| {
+        let mut stmt = c.prepare(
+            "SELECT id, space_id FROM deleted_notes d
+              WHERE NOT EXISTS (SELECT 1 FROM notes n WHERE n.id = d.id) ORDER BY id",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    })
+    .unwrap()
+}
+
+#[test]
+fn another_device_of_the_space_records_a_note_deleted_for_good() {
+    let db = device();
+    note(&db, "n", Some("G"), Some("uid_n"), false, key(10));
+    deleted(&db, "uid_n", Some("G"), &deleted_for_good("n", 500));
+    assert_eq!(state(&db, "n"), None);
+    assert_eq!(deleted_notes(&db), vec![("n".into(), "G".into())]);
+}
+
+#[test]
+fn a_device_that_joins_later_records_a_note_it_never_had() {
+    // A first pull lists the space's deleted items too.
+    let db = device();
+    deleted(&db, "uid_n", Some("G"), &deleted_for_good("n", 500));
+    assert_eq!(deleted_notes(&db), vec![("n".into(), "G".into())]);
+}
+
+#[test]
+fn a_note_moved_out_of_reach_is_not_recorded_as_deleted() {
+    let db = device();
+    note(&db, "n", Some("G"), Some("uid_n"), false, key(10));
+    let fate = Fate {
+        row: Some("n".into()),
+        ..moved_to("unseen", "uid_x", key(500))
+    };
+    deleted(&db, "uid_n", Some("G"), &fate);
+    assert!(deleted_notes(&db).is_empty());
+}
+
+#[test]
+fn a_note_an_unsent_edit_keeps_is_not_deleted() {
+    let db = device();
+    note(&db, "n", Some("G"), Some("uid_n"), true, key(10));
+    deleted(&db, "uid_n", Some("G"), &deleted_for_good("n", 500));
+    assert!(state(&db, "n").is_some());
+    assert!(deleted_notes(&db).is_empty());
+}

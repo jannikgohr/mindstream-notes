@@ -264,7 +264,8 @@ pub fn dispatch(conn: &mut Connection, request: VaultRequest) -> AppResult<Value
             let tx = conn.transaction()?;
             let snapshot = json!({
                 "collections": collections::list(&tx)?,
-                "notes": notes::list(&tx, true)?
+                "notes": notes::list(&tx, true)?,
+                "deleted_notes": crate::deleted_notes::ids(&tx)?
             });
             tx.commit()?;
             Ok(snapshot)
