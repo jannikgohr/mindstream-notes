@@ -25,6 +25,7 @@ const notif = (
     kind === 'sync-limit' ||
     kind === 'sync-format' ||
     kind === 'sync-protocol' ||
+    kind === 'sync-quarantine' ||
     kind === 'plugin-gated' ||
     kind === 'plugin-new'
       ? 'generic'

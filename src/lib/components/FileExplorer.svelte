@@ -10,7 +10,8 @@
     FolderOpen,
     PencilRuler,
     Share2,
-    Trash2
+    Trash2,
+    TriangleAlert
   } from '@lucide/svelte';
   import { authSession } from '$lib/api/auth.svelte';
   import FileTreeSharedActions from './FileTreeSharedActions.svelte';
@@ -120,6 +121,16 @@
   import { toErrorMessage } from '$lib/api/errors';
   import { droppedPdfFiles, isFileDrag, PDF_ACCEPT } from '$lib/file-drop';
   import { importDroppedPdfs } from '$lib/file-drop-import';
+  import {
+    openQuarantineDialog,
+    quarantine
+  } from '$lib/sync/quarantine.svelte';
+  import {
+    markerRow,
+    markersByRow,
+    shownTree,
+    type RowKey
+  } from '$lib/sync/quarantine-markers';
 
   interface Props {
     source?: DesktopNoteSource;
@@ -224,6 +235,20 @@
     walk(sourceNodes);
     return open;
   });
+  // Items a sync could not read, marked on the row the user can see.
+  const quarantineTree = $derived(shownTree(sourceNodes, openFolders));
+  const quarantineMarkers = $derived(
+    quarantine.items.length === 0
+      ? new Map()
+      : markersByRow(quarantine.items, quarantineTree)
+  );
+  // Items of shared folders this view has no row for, as Home has none for
+  // a folder someone else shares.
+  const unplacedShared = $derived(
+    quarantine.items.filter(
+      (item) => item.space !== null && markerRow(item, quarantineTree) === null
+    )
+  );
   // Home-only gates: the top toolbar create buttons, the root-level draft, and
   // the drop-to-root target. None of these apply in the Shared view (you can't
   // create a new shared root, and a root drop = pulling an item out of its share
@@ -1241,6 +1266,9 @@
   {@const inline = active
     ? (view?.view.actions ?? []).filter((action) => action.inline)
     : []}
+  <!-- What of a shared folder has no row here is marked on the entry that
+       leads to it. -->
+  {@const hiddenShared = id === 'shared' && !active ? unplacedShared : []}
   <div class="relative flex min-w-0 shrink-0">
     <button
       type="button"
@@ -1258,6 +1286,20 @@
       {@render icon()}
       <span class="truncate">{label}</span>
     </button>
+    {#if hiddenShared.length}
+      <div class="absolute inset-y-0 right-1 flex items-center">
+        <button
+          type="button"
+          class="grid size-6 place-items-center rounded-md text-destructive hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          data-quarantine-marker="nav:shared"
+          use:tooltip={tUi('quarantine.marker')}
+          aria-label={tUi('quarantine.marker')}
+          onclick={() => openQuarantineDialog(hiddenShared)}
+        >
+          <TriangleAlert class="size-3.5 shrink-0" />
+        </button>
+      </div>
+    {/if}
     {#if view && inline.length}
       <div class="absolute inset-y-0 right-1 flex items-center">
         {#each inline as action (action.id)}
@@ -1339,6 +1381,51 @@
   />
 {/snippet}
 
+{#snippet quarantineMarker(row: RowKey)}
+  {@const items = quarantineMarkers.get(row)}
+  {#if items}
+    <button
+      type="button"
+      class="shrink-0 rounded p-1 text-destructive hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      data-quarantine-marker={row}
+      onclick={() => openQuarantineDialog(items)}
+      use:tooltip={tUi('quarantine.marker')}
+      aria-label={tUi('quarantine.marker')}
+    >
+      <TriangleAlert size={14} />
+    </button>
+  {/if}
+{/snippet}
+
+<!-- Inside the folder's row button, which a button cannot be: the row's
+     next sibling has to stay its children, and it opens on a click. -->
+{#snippet folderQuarantineMarker(row: RowKey, alone: boolean)}
+  {@const items = quarantineMarkers.get(row)}
+  {#if items}
+    <span
+      role="button"
+      tabindex="0"
+      class="shrink-0 rounded p-0.5 text-destructive hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      class:ml-auto={alone}
+      data-quarantine-marker={row}
+      use:tooltip={tUi('quarantine.marker')}
+      aria-label={tUi('quarantine.marker')}
+      onclick={(e) => {
+        e.stopPropagation();
+        openQuarantineDialog(items);
+      }}
+      onkeydown={(e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        e.stopPropagation();
+        openQuarantineDialog(items);
+      }}
+    >
+      <TriangleAlert size={14} />
+    </span>
+  {/if}
+{/snippet}
+
 {#snippet renderNode(node: TreeNode)}
   {#if node.kind === 'folder'}
     {@const isOver = dragOver === `f:${node.id}`}
@@ -1390,6 +1477,7 @@
             aria-label={tUi('nav.shared')}
           />
         {/if}
+        {@render folderQuarantineMarker(`folder:${node.id}`, !sharedByMe)}
       {/if}
     </button>
     {#if openFolders[node.id]}
@@ -1457,6 +1545,7 @@
           <span class="truncate">{node.name}</span>
         {/if}
       </button>
+      {@render quarantineMarker(`note:${node.id}`)}
       <!-- Row actions leave the layout until the row is hovered or focused,
            (keyboard focus counts, a mouse click does not), so idle titles use
            the full row width instead of truncating early. -->

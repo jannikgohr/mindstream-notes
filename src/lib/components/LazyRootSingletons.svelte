@@ -9,6 +9,7 @@
   import { updaterProgress } from '$lib/updater/progress.svelte';
   import { shareDialog } from './share-dialog.svelte';
   import { joinLinkDialog } from './join-link-dialog.svelte';
+  import { quarantineDialog } from '$lib/sync/quarantine.svelte';
   import { toasts } from './toast.svelte';
   import { createLazyComponent } from './lazy-component.svelte';
   import PluginMenuHost from './PluginMenuHost.svelte';
@@ -70,6 +71,11 @@
       shareDialog.collectionId !== null && shareDialog.view === 'access'
   });
 
+  const QuarantineDialog = createLazyComponent({
+    load: () => import('./QuarantineDialog.svelte'),
+    when: () => quarantineDialog.open
+  });
+
   const ToastHost = createLazyComponent({
     load: () => import('./ToastHost.svelte'),
     when: () => toasts.items.length > 0,
@@ -112,6 +118,9 @@
   {#key joinLinkDialog.opened}
     <JoinSharedFolderDialog.component />
   {/key}
+{/if}
+{#if QuarantineDialog.component}
+  <QuarantineDialog.component />
 {/if}
 {#if ToastHost.component}
   <ToastHost.component />

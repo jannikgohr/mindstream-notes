@@ -58,6 +58,7 @@
   import { retainUndoWhileHidden } from '$lib/editor/retained-undo';
   import { installSyncStatusBridge } from '$lib/notifications/sync-status';
   import { installSyncTreeRefreshBridge } from '$lib/sync/tree-refresh-bridge';
+  import { installQuarantineBridge } from '$lib/sync/quarantine.svelte';
   import { loadPlugins, watchPluginChanges } from '$lib/plugins/load';
   import { installPluginSettingsBridge } from '$lib/plugins/settings-bridge';
   import { startPickerSettingPruning } from '$lib/settings/pickers.svelte';
@@ -143,6 +144,8 @@
     // `sync-completed`; without this the file tree keeps showing pre-sync
     // state until something calls runSync from the UI.
     const teardownTreeRefresh = installSyncTreeRefreshBridge();
+    // Items a sync could not read: the file tree's marks and the notice.
+    const teardownQuarantine = installQuarantineBridge();
     // An invite link clicked outside the app, now or to start it.
     const teardownOpenedLinks = installOpenedInviteLinkBridge();
     const blockTouchZoom = (event: WheelEvent) => {
@@ -155,6 +158,7 @@
       stopShortcutOwnership();
       teardownSyncStatus();
       teardownTreeRefresh();
+      teardownQuarantine();
       teardownOpenedLinks();
       void teardownGlobalShortcuts();
       stopPluginChanges();

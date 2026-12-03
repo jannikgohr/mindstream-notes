@@ -10,6 +10,7 @@ export type NotificationKind =
   | 'sync-limit'
   | 'sync-format'
   | 'sync-protocol'
+  | 'sync-quarantine'
   | 'plugin-gated'
   | 'plugin-new';
 export type NotificationWidgetType = 'update' | 'share-invite' | 'generic';
