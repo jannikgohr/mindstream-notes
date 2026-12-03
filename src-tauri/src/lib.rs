@@ -879,6 +879,11 @@ pub fn run() {
                 sharing::e2e_create_standalone_collection_invite,
                 #[cfg(feature = "e2e-data-dir")]
                 sharing::e2e_remember_other_key,
+                sync::quarantine::quarantine_list,
+                sync::quarantine::quarantine_find_readable,
+                sync::quarantine::quarantine_restore,
+                #[cfg(feature = "e2e-data-dir")]
+                sync::quarantine::e2e_write_unreadable,
                 // One-shot recovery for items the pre-fix etebase encoder
                 // bug left corrupt on the server. Invoke from dev tools.
                 sync::repair::audit_corrupt_remote_items,

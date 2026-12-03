@@ -4,29 +4,12 @@
 
 use super::*;
 
-/// Apply one pulled signature item to local SQLite. Returns `true` when a
-/// row was inserted/updated (so the caller can bump the pulled counter),
-/// `false` for deletes and missing-content items. No FK gate — signatures
-/// are user-global, so there's nothing to orphan against.
-pub(in crate::sync) fn apply_signature(db: &Db, item: &Item) -> AppResult<bool> {
-    if item.is_deleted() {
-        db.with_conn(|c| {
-            if let Some(id) = sync_items::row_of(c, "signature", spaces::VAULT, item.uid())? {
-                c.execute("DELETE FROM signatures WHERE id = ?1", params![id])?;
-            }
-            Ok(())
-        })?;
-        return Ok(false);
+/// The signature item `uid` was deleted on the server.
+pub(in crate::sync) fn delete_signature(c: &Connection, uid: &str) -> AppResult<()> {
+    if let Some(id) = sync_items::row_of(c, "signature", spaces::VAULT, uid)? {
+        c.execute("DELETE FROM signatures WHERE id = ?1", params![id])?;
     }
-    if item.is_missing_content() {
-        return Ok(false);
-    }
-    let raw = item
-        .content()
-        .map_err(|e| AppError::InvalidArg(format!("signature content: {e}")))?;
-    let payload: SignaturePayload = rmp_serde::from_slice(&raw)
-        .map_err(|e| AppError::InvalidArg(format!("signature msgpack: {e}")))?;
-    db.with_conn_mut(|c| apply_signature_payload(c, &payload, item.uid(), item.etag()))
+    Ok(())
 }
 
 /// Write a pulled signature. One whose item this device queued for deletion

@@ -34,6 +34,7 @@ mod local_rows;
 mod payloads;
 mod pull;
 mod push;
+pub mod quarantine;
 pub mod repair;
 pub mod room_keys;
 pub mod scheduler;
@@ -114,17 +115,6 @@ fn panic_payload_to_string(payload: Box<dyn Any + Send>) -> String {
     } else {
         "unknown panic payload".to_string()
     }
-}
-
-fn is_corrupt_remote_content(err: &AppError) -> bool {
-    // Matches both the old panic-derived "out of bounds" message and the
-    // current etebase-rs error wording "Chunk index out of range" returned
-    // by EncryptedRevision::content() after the dedup-index fix.
-    matches!(
-        err,
-        AppError::InvalidArg(message)
-            if message.contains("content: Chunk index out of")
-    )
 }
 
 /// True for the `400 bad_stoken` etebase returns when our cached
@@ -281,27 +271,6 @@ pub(crate) fn run_session(
     }
 }
 
-fn mark_local_by_remote_uid_unsent(db: &Db, kind: &str, etebase_uid: &str) -> AppResult<bool> {
-    let table = match kind {
-        KIND_FOLDERS => "collections",
-        KIND_NOTES => "notes",
-        KIND_ASSETS => "assets",
-        KIND_SIGNATURES => "signatures",
-        _ => return Ok(false),
-    };
-    db.with_conn(|c| {
-        let changed = c.execute(
-            &format!(
-                "UPDATE {table} SET rev = rev + 1
-                  WHERE id = (SELECT row_id FROM sync_items
-                               WHERE uid = ?1 AND kind = ?2 AND state = 'live')"
-            ),
-            params![etebase_uid, sync_items::kind_of(table)],
-        )?;
-        Ok(changed > 0)
-    })
-}
-
 /// Result reported back to the UI after a sync attempt.
 #[derive(Debug, Default, Clone, Serialize)]
 pub struct SyncReport {
@@ -319,6 +288,8 @@ pub struct SyncReport {
     /// sync that reports any did not bring everything up to date, whatever
     /// the counts above say.
     pub held_back: usize,
+    /// Items this sync pulled and could not read, see [`quarantine`].
+    pub set_aside: usize,
 }
 
 /// Payload of the `sync-completed` Tauri event. JS listeners use this
@@ -627,6 +598,7 @@ fn run(
     // Every space has been pulled now, so the delete that says where a row
     // went has been seen, if it was there to see.
     settle_held(db, held, &mut delta)?;
+    quarantine::arrive_where_awaited(db)?;
     db.with_conn_mut(drop_emptied_folders)?;
     db.with_conn_mut(follow_parent_space)?;
     db.with_conn(bring_attachments_along)?;

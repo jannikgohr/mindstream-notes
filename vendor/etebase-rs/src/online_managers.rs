@@ -98,6 +98,38 @@ pub struct ItemListResponse<T> {
     pub(crate) data: Vec<T>,
     pub(crate) done: bool,
     pub(crate) stoken: Option<String>,
+    #[serde(skip)]
+    pub(crate) unreadable: Vec<UnreadableItem>,
+}
+
+/// An item whose key does not open with its collection's key. Nothing of it
+/// can be read, so it is left out of a response's data and named here.
+#[derive(Debug, Clone)]
+pub struct UnreadableItem {
+    pub(crate) uid: String,
+    pub(crate) etag: String,
+    pub(crate) deleted: bool,
+    pub(crate) error: String,
+}
+
+impl UnreadableItem {
+    pub fn uid(&self) -> &str {
+        &self.uid
+    }
+
+    /// The revision that could not be read.
+    pub fn etag(&self) -> &str {
+        &self.etag
+    }
+
+    pub fn is_deleted(&self) -> bool {
+        self.deleted
+    }
+
+    /// Why the key did not open.
+    pub fn error(&self) -> &str {
+        &self.error
+    }
 }
 
 impl<T> ItemListResponse<T> {
@@ -115,6 +147,11 @@ impl<T> ItemListResponse<T> {
     pub fn done(&self) -> bool {
         self.done
     }
+
+    /// The items of the response that cannot be read at all
+    pub fn unreadable(&self) -> &[UnreadableItem] {
+        &self.unreadable
+    }
 }
 
 /// The response of fetching a list
@@ -123,6 +160,8 @@ pub struct IteratorListResponse<T> {
     pub(crate) data: Vec<T>,
     pub(crate) done: bool,
     pub(crate) iterator: Option<String>,
+    #[serde(skip)]
+    pub(crate) unreadable: Vec<UnreadableItem>,
 }
 
 impl<T> IteratorListResponse<T> {
@@ -139,6 +178,11 @@ impl<T> IteratorListResponse<T> {
     /// Indicates whether there is no more data to fetch
     pub fn done(&self) -> bool {
         self.done
+    }
+
+    /// The items of the response that cannot be read at all
+    pub fn unreadable(&self) -> &[UnreadableItem] {
+        &self.unreadable
     }
 }
 
@@ -671,6 +715,7 @@ impl ItemManagerOnline {
             data,
             done: response.done,
             iterator: response.iterator,
+            unreadable: Vec::new(),
         })
     }
 

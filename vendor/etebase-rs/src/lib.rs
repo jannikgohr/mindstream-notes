@@ -25,7 +25,7 @@ pub mod http_custom_client {
 
 pub use online_managers::{
     CollectionListResponse, CollectionMember, FetchOptions, ItemListResponse, IteratorListResponse,
-    PrefetchOption, RemovedCollection, User, UserProfile,
+    PrefetchOption, RemovedCollection, UnreadableItem, User, UserProfile,
 };
 
 pub use encrypted_models::{CollectionAccessLevel, ItemMetadata, SignedInvitation};
@@ -48,7 +48,10 @@ pub mod managers {
 /// public API and may change at any time.
 #[doc(hidden)]
 pub mod test_helpers {
-    pub use super::{online_managers::test_reset, service::test_chunk_uids as chunk_uids};
+    pub use super::{
+        online_managers::test_reset,
+        service::{test_chunk_uids as chunk_uids, test_set_encryption_key as set_encryption_key},
+    };
 }
 
 pub const CURRENT_VERSION: u8 = 1;

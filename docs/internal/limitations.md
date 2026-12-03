@@ -220,6 +220,70 @@ a note it names gets nothing.
   one space further before that device syncs is not followed. The device's
   edit becomes a new note — _known limitation_.
 
+### An item that does not read is set aside — _by design_
+
+A pulled item that fails to read is recorded in `quarantine` (space, uid,
+revision, reason, kind) and the pull goes on and saves its cursor past it
+(`src-tauri/src/sync/quarantine.rs`, `Applier::apply` in `pull.rs`). Reading
+is one step before anything touches a row, `quarantine::read`, and its
+failures are the reasons stored:
+
+- `key`: the item's own key does not open with the collection key. The fork's
+  `ItemManager::list`, `fetch_multi`, `fetch_updates` and `item_revisions`
+  leave such an item out of `data()` and name it in `unreadable()` instead of
+  failing the answer. The key is fixed when the item is made, so no revision
+  of it ever reads, and it never names a row this device has.
+- `meta`: the metadata does not verify, decrypt or decode as `ItemMeta`. A
+  move's `order` of the wrong shape lands here too, rather than reading as a
+  delete for good.
+- `kind`: the metadata names no item type this app knows.
+- `content`: the content does not verify or decrypt.
+- `payload`: the content decrypts and does not decode as its kind's payload.
+
+What fails for the whole space keeps failing the sync as before: the
+collection key, the transport, the session, a newer format (`format.rs`) and
+local database errors. A space whose collection key opened cannot give
+per-item key failures for every item by accident, since an item key without its
+own `encryption_key` is derived and cannot fail.
+
+- **The row stays as it was.** Nothing is written to it, and it is not marked
+  for a push. A local edit goes up as usual: a push builds on the server's
+  current revision (`fetch_existing`), so it writes over the one that does not
+  read, and `acknowledge_push` ends the entry. `refetch_and_remerge` treats a
+  revision that does not read like a deleted one on a conflict.
+- **A later revision is read again.** It comes with the next pull because the
+  server lists it past the cursor. One that reads ends the entry, one that
+  does not updates it. Nothing retries an unchanged item: a newer app that
+  could read it finds it only through a pull from the start, which clears the
+  space's entries first. Signing out clears every entry with the cursors.
+- **Moves.** A delete whose metadata does not read gives no `moved_to`, so the
+  item where the row went cannot be checked against it. That item takes the
+  row anyway when it names the row's own live item as `came_from`
+  (`quarantine::source_set_aside`, called from `claim::may_write`): only
+  someone who may write where the row was can have deleted it there, and they
+  could have named the item themselves. When the item a row waits for does
+  not read, the row goes there as it is, at the top of that space and without
+  being pushed (`quarantine::arrive_where_awaited`, run after `settle_held`),
+  instead of giving up and being deleted while clean. A delete that does not
+  read and that no item follows leaves the row where it was, marked. Two
+  devices that move one vault note into different shared folders while the
+  first move's delete does not read can end with the note in both folders,
+  one on each device: the second device's row is in its own target by the
+  time it sees the first one's item, and has no live item in the vault for
+  that item to name — _known limitation_.
+- **Recovery** (`quarantine_find_readable`, `quarantine_restore`) walks the
+  item's revisions newest first, at most 500, and offers the first one that
+  reads and is not a delete. Putting it back writes its metadata and content
+  as a new revision on top of the current one, and only if it is still the
+  newest that reads. A member who may only read the folder is not offered it
+  and the command refuses. The UI marks the item's row, an attachment's note,
+  or the nearest closed folder above it; an item without a row is marked on
+  the shared folder's top, and in the vault only the notification lists it
+  (`src/lib/sync/quarantine-markers.ts`).
+- **Backups** leave `quarantine` out and clear the cursor of each space that
+  had entries, and the account cursor, so a restored vault pulls those spaces
+  from the start (`backup::leave_device_secrets_out`).
+
 ### An edit to a note someone else took out of a shared folder becomes a new note there — _by design_
 
 Under its old id the note would go up as an item that the devices of whoever
