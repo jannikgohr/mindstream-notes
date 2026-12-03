@@ -103,13 +103,11 @@ from that:
 - A backup leaves the list behind. After a restore, the app syncs the folders
   that had such items from the start and finds them again.
 
-### Notes added by setup can't be shared — _by design_
+### Each device has its own welcome notes — _by design_
 
-Setup can add a few welcome notes. They can't go into a shared folder: moving
-one there, or sharing a folder that holds one, is refused. Copy the text into a
-new note to share it. Devices set up with different app versions may each have
-their own copies of the welcome notes, and an unedited one does not sync until
-you change it.
+Setup can add a few welcome notes. They are ordinary notes, so you can edit,
+move and share them like any other. Two devices that each added them hold two
+copies after they sync. Delete the ones you don't need.
 
 ## Drawing canvases
 
