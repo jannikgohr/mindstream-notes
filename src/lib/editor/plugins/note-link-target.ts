@@ -68,7 +68,10 @@ export function followMissingNoteLink(noteId: string): boolean {
   // A click can come before the lookup has answered for a note that is not
   // here. It acts on the answer.
   if (tree.ready && !tree.notesById[noteId] && isDeletedNote(noteId) === null) {
-    void deletedNotesAnswered().then(() => followMissingNoteLink(noteId));
+    void deletedNotesAnswered().then(() => {
+      if (!followMissingNoteLink(noteId))
+        requestOpenNote(noteId, { preview: true });
+    });
     return true;
   }
   const target = noteLinkTarget(noteId);

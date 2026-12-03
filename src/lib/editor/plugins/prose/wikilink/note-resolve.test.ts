@@ -15,6 +15,8 @@ const { deletedNotesAnswered } =
 const { noteLinkTarget } = await import('./note-resolve');
 const { followMissingNoteLink } = await import('../../note-link-target');
 const { toasts } = await import('$lib/components/toast.svelte');
+const { subscribeOpenNoteRequest } =
+  await import('$lib/stores/open-note-intent.svelte');
 
 function note(id: string, extra: Partial<NoteSummary> = {}): NoteSummary {
   return {
@@ -111,5 +113,16 @@ describe('noteLinkTarget', () => {
     expect(toasts.items.map((t) => t.message)).toEqual([
       'This note was deleted for good.'
     ]);
+  });
+
+  it('opens a note a sync brought in while its click waited', async () => {
+    const opened: string[] = [];
+    const stop = subscribeOpenNoteRequest((id) => opened.push(id));
+    expect(followMissingNoteLink('arriving')).toBe(true);
+    tree.notesById = { ...tree.notesById, arriving: note('arriving') };
+    await deletedNotesAnswered();
+    await Promise.resolve();
+    stop();
+    expect(opened).toEqual(['arriving']);
   });
 });
