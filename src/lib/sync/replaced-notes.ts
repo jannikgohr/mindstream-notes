@@ -11,6 +11,7 @@ import { isTauri } from '$lib/api/core';
 import { listen, TauriEventName, type NoteReplaced } from '$lib/api/events';
 import { flushPendingEditorSaves } from '$lib/editor/suspend-flush';
 import {
+  currentNoteId,
   forgetReplacedNote,
   rememberReplacedNote
 } from '$lib/notes/replaced-ids';
@@ -29,8 +30,10 @@ export function onNotesReplaced(listener: Listener): () => void {
 
 export async function notesReplaced(replaced: NoteReplaced[]): Promise<void> {
   if (replaced.length === 0) return;
+  // The bridge registers them when its event arrives. A later event may
+  // have redirected the same note since, and stays.
   for (const { old_id, new_id } of replaced) {
-    rememberReplacedNote(old_id, new_id);
+    if (currentNoteId(old_id) === old_id) rememberReplacedNote(old_id, new_id);
   }
   // A save already on its way to the old id fails. The second flush sends
   // what it held to the copy.
