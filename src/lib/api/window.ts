@@ -12,7 +12,7 @@ import {
   isTauri,
   TauriCommandName
 } from './core';
-import { emitTo, TauriEventName } from './events';
+import { emitTo, TauriEventName, type NoteWindowNotice } from './events';
 import { getCustomWindowDecorations } from './desktop-settings';
 import { getWorkerBrowserOptions } from './browser-identity';
 import { currentThemeWindowBackground } from '$lib/settings/theme-presets';
@@ -71,11 +71,15 @@ export async function focusExistingNoteWindow(id: string): Promise<boolean> {
  */
 export async function requestNoteWindow(
   id: string,
-  title: string
+  title: string,
+  notice?: NoteWindowNotice
 ): Promise<void> {
   // Browser preview: no main window to ask, and no dock to move a tab from.
   if (!isTauri()) return openNoteWindow(id, title, null, null);
-  await emitTo('main', TauriEventName.NoteWindowRequested, { noteId: id });
+  await emitTo('main', TauriEventName.NoteWindowRequested, {
+    noteId: id,
+    ...(notice ? { notice } : {})
+  });
 }
 
 function noteWindowLabel(id: string): string {
@@ -123,7 +127,8 @@ export async function openNoteWindow(
   id: string,
   title: string,
   panelGroup: IDockviewGroupPanel | null,
-  dock: DockviewApi | null
+  dock: DockviewApi | null,
+  notice?: NoteWindowNotice
 ): Promise<void> {
   if (await focusExistingNoteWindow(id)) return;
 
@@ -178,7 +183,7 @@ export async function openNoteWindow(
 
   const win = new WebviewWindow(noteWindowLabel(id), {
     ...browserOptions,
-    url: `?window=editor&id=${encodeURIComponent(id)}`,
+    url: `?window=editor&id=${encodeURIComponent(id)}${notice ? `&notice=${notice}` : ''}`,
     title,
     width: 900,
     height: 700,

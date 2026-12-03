@@ -50,7 +50,12 @@
   import { startNoteEvents } from '$lib/plugins/note-events';
   import { startPluginJobs } from '$lib/plugins/jobs';
   import { pruneHistoryOnStartup } from '$lib/history/retention';
-  import { listen, TauriEventName } from '$lib/api/events';
+  import {
+    listen,
+    TauriEventName,
+    type NoteReplaced,
+    type NoteWindowNotice
+  } from '$lib/api/events';
   import {
     setActiveNote,
     previewLeftSidebarWidth,
@@ -84,6 +89,8 @@
   import { installFileDropRouter } from '$lib/file-drop';
   import { importDroppedPdfs } from '$lib/file-drop-import';
   import { pushToast } from '$lib/components/toast.svelte';
+  import { currentNoteId } from '$lib/notes/replaced-ids';
+  import { onNotesReplaced } from '$lib/sync/replaced-notes';
   import { settings } from '$lib/settings/store.svelte';
   import { getNoteStatus } from '$lib/stores/note-status.svelte';
   import { SvelteSet } from 'svelte/reactivity';
@@ -539,6 +546,40 @@
     touchedPreviewNotes.delete(noteId);
   }
 
+  /**
+   * A sync kept a note that was moved where this device cannot follow as a
+   * copy with a new id (`sync/replaced-notes.ts`). Its tab carries on in the
+   * copy, in the same place, once the editors have saved into it.
+   */
+  async function carryOnInCopies(replaced: NoteReplaced[]) {
+    let carried = false;
+    for (const { old_id, new_id } of replaced) {
+      const panel = openPanels.get(old_id);
+      if (!panel || !dock) continue;
+      if (!tree.notesById[new_id]) await loadTree();
+      const copy = tree.notesById[new_id];
+      if (copy && !openPanels.has(new_id)) {
+        const group = panel.group;
+        dock.addPanel({
+          id: `note:${new_id}`,
+          component: componentForNoteKind(copy.note_kind),
+          title: copy.title,
+          params: { noteId: new_id, noteKind: copy.note_kind },
+          position: {
+            referenceGroup: group,
+            index: group.panels.indexOf(panel)
+          },
+          ...(panel.api.isActive ? {} : { inactive: true })
+        });
+      }
+      previewNotes.delete(old_id);
+      panel.api.close();
+      carried ||= !!copy;
+    }
+    if (carried)
+      pushToast(tUi('notifications.sync.noteCopied'), { durationMs: 0 });
+  }
+
   function activateOpenNote(panel: IDockviewPanel, opts: OpenNoteOptions) {
     if (!opts.preview) pinNote(noteIdOf(panel));
     panel.api.setActive();
@@ -933,6 +974,7 @@
       void openNote(id, { preview });
     });
     const stopTabViews = onOpenTabView(openTabViewPanel);
+    const stopCopies = onNotesReplaced(carryOnInCopies);
     // The note waits in Rust: this window may have been loading when it was
     // made, as after the worker unloaded it.
     const openCreatedNotes = () =>
@@ -950,7 +992,7 @@
     // Note windows ask here instead of opening a window themselves.
     const noteWindowUnlisten = listen(
       TauriEventName.NoteWindowRequested,
-      ({ noteId }) => void openInNewWindow(noteId),
+      ({ noteId, notice }) => void openInNewWindow(noteId, notice),
       { thisWindow: true }
     );
 
@@ -1043,6 +1085,7 @@
       stopCloseFlush();
       unsub();
       stopTabViews();
+      stopCopies();
       void trayUnlisten.then((unlisten) => unlisten());
       void showAppUnlisten.then((unlisten) => unlisten());
       void noteWindowUnlisten.then((unlisten) => unlisten());
@@ -1165,6 +1208,8 @@
     }
     for (const [noteId, panel] of openPanels) {
       const note = notes[noteId];
+      // A note kept as a copy: its tab moves there, see carryOnInCopies.
+      if (!note && currentNoteId(noteId) !== noteId) continue;
       if (!note) {
         stale.push({ noteId, panel });
         continue;
@@ -1209,7 +1254,7 @@
    * sees the window's edits and saves over them. `openNoteWindow` focuses
    * the note's window instead when it already has one.
    */
-  async function openInNewWindow(id: string) {
+  async function openInNewWindow(id: string, notice?: NoteWindowNotice) {
     // Another window may have just created it, before this tree knew.
     if (!tree.notesById[id]) await loadTree();
     const note = tree.notesById[id];
@@ -1217,10 +1262,10 @@
     const panel = openPanels.get(id);
     if (panel && dock) {
       panel.api.setActive();
-      await openNoteWindow(note.id, note.title, panel.group, dock);
+      await openNoteWindow(note.id, note.title, panel.group, dock, notice);
       return;
     }
-    await openNoteWindow(note.id, note.title, null, null);
+    await openNoteWindow(note.id, note.title, null, null, notice);
   }
 </script>
 

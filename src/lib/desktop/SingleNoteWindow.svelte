@@ -24,6 +24,7 @@
   import { ensureTreeLoaded, tree } from '$lib/stores/tree.svelte';
   import { subscribeOpenNoteRequest } from '$lib/stores/open-note-intent.svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
+  import { onNotesReplaced } from '$lib/sync/replaced-notes';
   import {
     previewRightSidebarWidth,
     setActiveNote,
@@ -72,6 +73,12 @@
 
   onMount(() => {
     initWindowChrome();
+    // Opened for a note a sync kept as a copy, see below.
+    if (
+      new URLSearchParams(window.location.search).get('notice') ===
+      'note-copied'
+    )
+      pushToast(tUi('notifications.sync.noteCopied'), { durationMs: 0 });
     setActiveNote(noteId);
     void ensureTreeLoaded();
     let cancelled = false;
@@ -109,6 +116,22 @@
       );
     });
   });
+
+  // A note kept as a copy, see `sync/replaced-notes.ts`. Windows are found
+  // by the note they were opened for, so the copy opens in a window of its
+  // own, from the main window, and this one closes.
+  onMount(() =>
+    onNotesReplaced(async (replaced) => {
+      const copy = replaced.find((r) => r.old_id === noteId);
+      if (!copy) return;
+      await requestNoteWindow(
+        copy.new_id,
+        tree.notesById[copy.new_id]?.title ?? title,
+        'note-copied'
+      );
+      await closeCurrentWindow();
+    })
+  );
 
   // Files dragged in from the OS reach the editor when it declares it can
   // use them (see $lib/file-drop). PDFs aren't imported from here: the new

@@ -117,20 +117,23 @@ of the row:
 - **Moved** to a space this device does not have, such as the owner's vault:
   the row waits one sync (`claim = 'grace'`), for the move to be carried on
   into a space it has. An item that came from the one the row waits for
-  takes it over. Otherwise the edit is kept as below. That includes a move
-  carried on and then deleted for good before this device saw it: the
-  delete does not tie itself to the item the row waits for, so the edit is
-  kept even when the delete came after it — _known limitation_. Deleted
-  revisions already carry `came_from` in their metadata (`ItemMeta`) for a
-  later version to close this. Nothing reads it yet.
-- **Deleted for good**, or moved into a folder this account can only read:
-  the edit wins over the delete. A note goes up again under its id in the
-  vault, and is kept as a new note in a shared folder (below). A folder goes
-  up again in the vault and in a folder this account shares. In one shared
-  with this account, its changed notes go to the vault.
+  takes it over. Otherwise the row gives up as a move (below). That includes
+  a move carried on and then deleted for good before this device saw it:
+  the delete does not tie itself to the item the row waits for, so the edit
+  is kept as a copy even when the delete came after it — _known
+  limitation_. Deleted revisions already carry `came_from` in their
+  metadata (`ItemMeta`) for a later version to close this. Nothing reads it
+  yet.
+- **Deleted for good**: the edit wins over the delete, in every space. The
+  row goes up again under its id (`give_up` with `Lost::Deleted`).
+- **Moved where this device cannot follow**: into a folder this account can
+  only read, under `grace` for a sync, or `awaiting` for three syncs with no
+  item coming. The id went with the item, so a note is kept as a conflict
+  copy (below). A folder goes up again in the vault and in a folder this
+  account shares. In one shared with this account, its changed notes go to
+  the vault.
 
-While a row waits, nothing of it and nothing under it is sent. A row that
-waited three syncs for an item that did not come gives up the same way.
+While a row waits, nothing of it and nothing under it is sent.
 
 A **clean** row, one with nothing to push, is still a real delete, with one
 exception: a clean **asset** that a note on this device still shows, from its
@@ -218,7 +221,7 @@ a note it names gets nothing.
   — _known limitation_. Both are the note under the same id in two accounts.
 - A move that went where a device cannot see and is carried on more than
   one space further before that device syncs is not followed. The device's
-  edit becomes a new note — _known limitation_.
+  edit is kept as a copy — _known limitation_.
 
 ### An item that does not read is set aside — _by design_
 
@@ -300,19 +303,52 @@ own `encryption_key` is derived and cannot fail.
   had entries, and the account cursor, so a restored vault pulls those spaces
   from the start (`backup::leave_device_secrets_out`).
 
-### An edit to a note someone else took out of a shared folder becomes a new note there — _by design_
+### A note's id never changes; an edit to a note moved out of reach is kept as a copy — _by design_
 
-Under its old id the note would go up as an item that the devices of whoever
-moved it refuse, visible to some members and not to others. So a note of a
-shared folder whose item was deleted or moved where this device cannot
-follow, and that holds unsent changes, gets a new id, and its attachments
-with it (`recover_as_new_note`). Links to the old id do not follow.
+Links and open editors name notes by id, so a note keeps its id for good. A
+row that lost its item for good while it held unsent changes goes up again
+under its id, in the vault and in every shared folder, the member's too: the
+edit wins over the delete, and the note comes back for everyone. The
+deleter's devices have no row under the id any more, so the new item makes
+it again. A device that joins later pulls the old item's delete and the new
+item; the delete names no live item there, so the note stays.
 
-- **TODO**: an editor that has the note open closes when the note gets its
-  new id, with no word of why, and the note has to be opened again from the
-  tree. Nothing typed is lost that was saved. The sync should tell the
-  frontend which id became which (`SyncCompletedEvent`), and the tab should
-  carry on with the new note.
+A note moved where this device cannot follow is not pulled back by an
+unsent edit. Under its id the row would go up as an item that the devices of
+whoever moved it refuse, one id in two spaces. So the edit is kept as a
+conflict copy where the note was (`claim::keep_as_copy`), titled
+`<title> (conflict, <date of the edit>)`, at the top of its space if its
+folder left. The copy's id is derived from the note's id and body
+(`notes::copy_id`) and its attachments' from the copy's id and theirs, so two
+devices holding the same leftover make the same copy, and a device that sees
+it later finds it. Each device still uploads its own item for it, which one
+row takes in turn — _known limitation_, as for import copies. Links to the
+old id do not follow.
+
+Which of the two happened is read from the deleted item's metadata: a move
+names where the row went (`ItemMeta::moved_to`), a delete for good does not.
+When a device cannot tell (`grace` or `awaiting` ran out, or the awaited
+item's delete names another row) it is treated as a move: reviving an id
+that lives elsewhere is the worse mistake. A reader that wants to tell
+"deleted here" from "moved out of this space" for an id has the same
+evidence: the space's deleted item with `row` = the id, and `moved_to` set
+or not. A note revived under its id has a live item in that space again,
+which comes first.
+
+- **The open editor carries on in the copy.** `SyncCompletedEvent` lists
+  `notes_replaced` (old and new id). From the moment it arrives a save under
+  the old id goes to the copy (`notes/replaced-ids.ts`, in memory), every
+  editor is saved, and then the desktop tab, a note window and the phone's
+  editor move to the copy with a notice (`sync/replaced-notes.ts`). The copy
+  holds the note's Yjs state, so the save merges into it, and its attachments
+  record remaps for the old asset ids. The browser build has no sync yet.
+- **Notes never sent stay.** A folder carried into a folder this account can
+  only read leaves behind the notes in it that never went up. Nobody else
+  has their ids, so they keep them, at the top of their own space
+  (`claim::stay_behind`).
+- **Read-only members** hold no unsent changes: a pull of a folder they can
+  only read first drops what is unsent there
+  (`discard_read_only_scope_edits`).
 - **Placement follows the space.** A note or folder that another space takes
   over gets its parent from the incoming item, even with unpushed changes.
   Its old parent belongs to the space it left. A name changed here is still
@@ -340,8 +376,9 @@ with it (`recover_as_new_note`). Links to the old id do not follow.
 - **A deleted folder does not take unpushed notes with it.** Deleting a
   folder's row deletes the rows in it, so a pulled folder delete first moves
   the notes with changes to push in its subtree out (`keep_unpushed_notes_under`).
-  In a folder shared with this account they are kept as above. Anywhere else
-  the folder itself is let go. If the delete was half of a move, the folder's
+  A delete for good keeps the folder under its id with them, in every space.
+  A move out of reach of a folder shared with this account sends them to
+  the vault as above. If the delete was half of a move, the folder's
   copy in the other space claims the row, and what was made in it and never
   went up follows it there (`apply_folder_payload`). If no space has claimed
   it by the end of the pull, it was a delete, and the folder goes up again

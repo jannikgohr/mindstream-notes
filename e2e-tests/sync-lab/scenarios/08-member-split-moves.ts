@@ -1,8 +1,8 @@
 // A member's offline edit while the owner's two devices move the note to two
 // places. m can write to F and G and only read R; H is a vault folder. m
 // syncs only after the owner's devices have settled.
-//   Q4: a1 → G, later a2 → R.     Expect R; m's edit as a new note in F.
-//   Q5: a1 → G, later a2 → H.     Expect vault H; m's edit as a new note in F.
+//   Q4: a1 → G, later a2 → R.     Expect R; m's edit as a conflict copy in F.
+//   Q5: a1 → G, later a2 → H.     Expect vault H; m's edit as a conflict copy in F.
 //   Q6: a1 → vault, later a2 → G. Expect G with m's edit merged.
 import {
   accept,
@@ -58,7 +58,13 @@ await scenario(
           marks: owner('Q4'),
           absent: ['M-Q4']
         },
-        { title: 'SL Q4', notId: ids.Q4, at: 'S:/SL F', marks: ['M-Q4'] },
+        {
+          title: 'SL Q4',
+          copy: true,
+          notId: ids.Q4,
+          at: 'S:/SL F',
+          marks: ['M-Q4']
+        },
         {
           title: 'SL Q5',
           id: ids.Q5,
@@ -67,7 +73,13 @@ await scenario(
           marks: owner('Q5'),
           absent: ['M-Q5']
         },
-        { title: 'SL Q5', notId: ids.Q5, at: 'S:/SL F', marks: ['M-Q5'] },
+        {
+          title: 'SL Q5',
+          copy: true,
+          notId: ids.Q5,
+          at: 'S:/SL F',
+          marks: ['M-Q5']
+        },
         {
           title: 'SL Q6',
           id: ids.Q6,

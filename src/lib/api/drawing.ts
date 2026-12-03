@@ -7,6 +7,7 @@
  * on Android and are silent no-ops on desktop.
  */
 
+import { currentNoteId } from '$lib/notes/replaced-ids';
 import { assertVoid, TauriCommandName, invokeOrFallback } from './core';
 import { mockApi } from './mock-store';
 
@@ -122,6 +123,9 @@ export function drawingSaveInkState(
   yrsState: number[],
   recoveryToken?: string
 ): Promise<void> {
+  // An editor still open on a note a sync replaced with its copy. The
+  // update merges into the copy's state, which the note's was copied from.
+  noteId = currentNoteId(noteId);
   return invokeOrFallback<void>(
     TauriCommandName.DrawingSaveInkState,
     { noteId, yrsState, ...(recoveryToken ? { recoveryToken } : {}) },

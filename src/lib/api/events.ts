@@ -55,6 +55,9 @@ export type TauriEventKey = `${TauriEventName}`;
  *                       was reached. Empty when everything went up.
  *   formats           — the spaces left alone or not pushed to because
  *                       of their format. Empty when every space synced.
+ *   notes_replaced    — notes moved where this device cannot follow that
+ *                       held unsent changes, kept as copies with new ids.
+ *                       A tab on the old id carries on in the copy.
  *
  * Keep this enum in sync with Rust's `app_events::AppEvent`.
  */
@@ -65,6 +68,16 @@ export interface SyncCompletedPayload {
   tree_changed: boolean;
   limits?: SyncLimitReached[];
   formats?: SyncFormatHold[];
+  notes_replaced?: NoteReplaced[];
+}
+
+/** Why a note window opened on its own, shown in it as a notice. */
+export type NoteWindowNotice = 'note-copied';
+
+/** A note a sync replaced with a copy. Mirrors `sync::claim::NoteReplaced`. */
+export interface NoteReplaced {
+  old_id: string;
+  new_id: string;
 }
 
 /**
@@ -172,7 +185,7 @@ export type TauriEvents = {
    * another note. Only the main window knows every tab and window a note is
    * open in, so it decides where the note opens. See `requestNoteWindow`.
    */
-  'note-window-requested': { noteId: string };
+  'note-window-requested': { noteId: string; notice?: NoteWindowNotice };
   'plugins-changed': null;
   'ui-settings-changed': null;
   'desktop-settings-changed': null;
