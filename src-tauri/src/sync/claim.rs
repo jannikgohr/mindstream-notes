@@ -1355,18 +1355,16 @@ pub(super) fn keep_as_copy(tx: &Connection, id: &str) -> AppResult<String> {
     let mut new = mindstream_storage_core::notes::copy_id(id, &body);
     // A copy of the same text that was moved to another space since is no
     // longer this one's to add to.
-    let elsewhere: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM notes c, notes o
-                        WHERE c.id = ?1 AND o.id = ?2 AND c.space_id != o.space_id)",
-        params![new, id],
-        |r| r.get(0),
-    )?;
-    if elsewhere {
-        let space: String = tx.query_row(
-            "SELECT space_id FROM notes WHERE id = ?1",
-            params![id],
-            |r| r.get(0),
-        )?;
+    loop {
+        let elsewhere: Option<String> = tx
+            .query_row(
+                "SELECT o.space_id FROM notes c, notes o
+                  WHERE c.id = ?1 AND o.id = ?2 AND c.space_id != o.space_id",
+                params![new, id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(space) = elsewhere else { break };
         new = mindstream_storage_core::notes::copy_id(&new, &space);
     }
     let date = chrono::DateTime::from_timestamp_millis(modified)

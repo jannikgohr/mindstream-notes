@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
+import * as Y from 'yjs';
+
+import { drawingSaveInkState } from '$lib/api/drawing';
 import { createNote, loadNote, saveNote } from '$lib/api/notes';
 import { onAppSuspend } from '$lib/editor/suspend-flush';
 import { notesReplaced, onNotesReplaced } from './replaced-notes';
@@ -25,6 +28,16 @@ describe('a note the sync replaced with a copy', () => {
     expect(seen).toEqual([copy.id]);
     await saveNote({ id: 'note_gone', body: 'a late save' });
     expect((await loadNote(copy.id)).body).toBe('a late save');
+
+    const ink = new Y.Doc();
+    ink.getMap('ink:pages').set('p1', 'stroke');
+    await drawingSaveInkState(
+      'note_gone',
+      Array.from(Y.encodeStateAsUpdate(ink))
+    );
+    const saved = new Y.Doc();
+    Y.applyUpdate(saved, new Uint8Array((await loadNote(copy.id)).yrs_state));
+    expect(saved.getMap('ink:pages').get('p1')).toBe('stroke');
     stopShell();
     stopEditor();
   });

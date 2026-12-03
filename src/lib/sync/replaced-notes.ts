@@ -17,6 +17,7 @@ import {
 
 type Listener = (replaced: NoteReplaced[]) => void | Promise<void>;
 const listeners = new Set<Listener>();
+let handoffs: Promise<void> = Promise.resolve();
 
 /** Called once the editors have saved, with what this sync replaced. */
 export function onNotesReplaced(listener: Listener): () => void {
@@ -51,10 +52,13 @@ export function installReplacedNotesBridge(): () => void {
   if (!isTauri()) return () => {};
   const unlisten = listen(TauriEventName.SyncCompleted, (sync) => {
     // A note a sync brings back under its id is no longer redirected, once
-    // the editors that were open on it have moved to its copy.
-    void notesReplaced(sync.notes_replaced ?? []).then(() => {
-      for (const id of sync.notes_pulled_ids) forgetReplacedNote(id);
-    });
+    // the editors that were open on it have moved to its copy. One sync's
+    // handoff ends before the next one's starts.
+    handoffs = handoffs
+      .then(() => notesReplaced(sync.notes_replaced ?? []))
+      .then(() => {
+        for (const id of sync.notes_pulled_ids) forgetReplacedNote(id);
+      });
   });
   return () => {
     void unlisten.then((off) => off());
