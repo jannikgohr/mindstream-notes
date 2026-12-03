@@ -7,6 +7,7 @@
 * Mindstream: `ItemManager::move_items()` writes items to one collection and deletes items in others in one transaction, for moving an item between collections
 * Mindstream: `CollectionManager::upload_vault()` uploads a new collection as the account's vault, which the server keeps one of
 * Mindstream: `Collection::owner()` reads the username of a collection's owner, which the server sets from the account that created it
+* Mindstream: `ItemManager::named_uid()` derives an item uid from a name and the collection key, `ItemManager::create_with_uid()` creates an item under it, and `Item::is_new()` says whether the server has never had an item
 
 ### Changes
 * `ItemManager::list()`, `fetch_multi()`, `fetch_updates()` and `item_revisions()` no longer fail when one item's key does not open with the collection's. That item is left out of the data and named in the response's `unreadable()`

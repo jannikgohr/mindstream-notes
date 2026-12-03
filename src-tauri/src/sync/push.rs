@@ -95,6 +95,121 @@ fn fetch_existing(
     Ok(found)
 }
 
+/// 0.5.x only, goes with the 0.4 import: the rows of `kind` among `rows`
+/// that the import brought over and that go up for the first time get a uid
+/// every device that imported them derives the same (`named`). A row whose
+/// item another device put up since this sync's pull is left out: the next
+/// pull brings that item. Two devices whose first syncs overlap so make one
+/// item of each row instead of two.
+fn first_uploads<R>(
+    db: &Db,
+    im: &ItemManager,
+    kind: &str,
+    scope: Option<&str>,
+    rows: Vec<R>,
+    row: impl Fn(&R) -> (&str, Option<&str>),
+) -> AppResult<(Vec<R>, HashMap<String, String>)> {
+    if scope.is_some() {
+        return Ok((rows, HashMap::new()));
+    }
+    let listed = {
+        let new: Vec<&str> = rows
+            .iter()
+            .map(&row)
+            .filter(|(_, uid)| uid.is_none())
+            .map(|(id, _)| id)
+            .collect();
+        db.with_conn(|c| {
+            Ok(mindstream_storage_core::old_vault::first_uploads(
+                c, kind, &new,
+            )?)
+        })?
+    };
+    if listed.is_empty() {
+        return Ok((rows, HashMap::new()));
+    }
+    // A named item another device put up and deleted is never used again:
+    // the row goes up under the next name, which every device picks alike.
+    let name = |id: &str, generation: u32| {
+        let name = match generation {
+            0 => format!("{kind}:{id}"),
+            // A kind never starts with a digit, so no row's first name
+            // meets another row's later one.
+            n => format!("{n}:{kind}:{id}"),
+        };
+        im.named_uid(&name)
+            .map_err(|e| AppError::InvalidArg(format!("name {kind} item: {e}")))
+    };
+    let mut named = HashMap::with_capacity(listed.len());
+    let mut taken = HashSet::new();
+    let mut open: Vec<(String, u32)> = listed.into_iter().map(|id| (id, 0)).collect();
+    while !open.is_empty() {
+        let mut uids = Vec::with_capacity(open.len());
+        for (id, generation) in &open {
+            uids.push(name(id, *generation)?);
+        }
+        let there = {
+            let uids: Vec<&str> = uids.iter().map(String::as_str).collect();
+            fetch_existing(im, &uids, Existing::Revision)?
+        };
+        let mut next = Vec::new();
+        for ((id, generation), uid) in open.into_iter().zip(uids) {
+            match there.get(&uid) {
+                None => {
+                    named.insert(id, uid);
+                }
+                Some(item) if item.is_deleted() => next.push((id, generation + 1)),
+                Some(_) => {
+                    log::info!(
+                        "[sync] {kind} {id}: another device put it up first; the next pull brings it"
+                    );
+                    taken.insert(id);
+                }
+            }
+        }
+        open = next;
+    }
+    let rows = rows
+        .into_iter()
+        .filter(|r| !taken.contains(row(r).0))
+        .collect();
+    Ok((rows, named))
+}
+
+/// The reason a push gives when an item it meant to create under a named
+/// uid was created by another device first. Pushing that kind again leaves
+/// those rows to the next pull, and the refused item is one fewer to race
+/// for each time.
+const TAKEN_FIRST: &str = "taken_first";
+
+fn taken_first(err: &AppError) -> bool {
+    matches!(err, AppError::Refused { reason, .. } if *reason == TAKEN_FIRST)
+}
+
+fn server_error(doing: &str, err: EtebaseError) -> AppError {
+    match &err {
+        EtebaseError::Conflict(message) if message.starts_with(TAKEN_FIRST) => AppError::Refused {
+            reason: TAKEN_FIRST,
+            message: format!("{doing}: {err}"),
+        },
+        _ => AppError::from_server(doing, err),
+    }
+}
+
+/// Create a new item, under the uid `named` holds for its row if any.
+fn create_item(
+    im: &ItemManager,
+    named: &HashMap<String, String>,
+    id: &str,
+    meta: &ItemMetadata,
+    bytes: &[u8],
+) -> Result<Item, EtebaseError> {
+    match named.get(id) {
+        Some(uid) => im.create_with_uid(uid, meta, bytes),
+        None => im.create(meta, bytes),
+    }
+}
+
 /// The uids of the rows that are on the server already.
 fn uids_on_server<'a>(uids: impl Iterator<Item = &'a Option<String>>) -> Vec<&'a str> {
     uids.filter_map(|uid| uid.as_deref()).collect()
@@ -389,8 +504,7 @@ fn send(
         }
     }
     let mut plain: Vec<Item> = items.iter().map(|(_, item)| item.clone()).collect();
-    transact_or_resolve(im, &mut plain, conflicts)
-        .map_err(|e| AppError::from_server("transaction", e))?;
+    transact_or_resolve(im, &mut plain, conflicts).map_err(|e| server_error("transaction", e))?;
     Ok(items
         .into_iter()
         .zip(plain)
@@ -431,6 +545,9 @@ pub(super) fn push_folders(
     sources: &Sources,
 ) -> AppResult<()> {
     let rows = load_unpushed_folders(db, scope)?;
+    let (rows, named) = first_uploads(db, im, "folder", scope, rows, |row| {
+        (row.id.as_str(), row.etebase_uid.as_deref())
+    })?;
     if rows.is_empty() {
         return drain_retiring(db, im, "folder", scope);
     }
@@ -485,7 +602,7 @@ pub(super) fn push_folders(
                 .map_err(|e| AppError::InvalidArg(format!("set_content folder: {e}")))?;
             existing
         } else {
-            im.create(&meta, &bytes)
+            create_item(im, &named, &row.id, &meta, &bytes)
                 .map_err(|e| AppError::InvalidArg(format!("create folder item: {e}")))?
         };
         came_from_on(&mut item, came_from)?;
@@ -495,7 +612,13 @@ pub(super) fn push_folders(
         prepared.push((index, item));
     }
 
-    let sent = send(db, im, prepared, &origins, &mut report.conflicts_resolved)?;
+    let sent = match send(db, im, prepared, &origins, &mut report.conflicts_resolved) {
+        Err(err) if taken_first(&err) => {
+            log::info!("[sync] {err}; pushing the folders again");
+            return push_folders(db, im, report, scope, sources);
+        }
+        sent => sent?,
+    };
     let pushed = sent.len();
     db.with_conn_mut(|c| {
         let tx = c.transaction()?;
@@ -537,6 +660,9 @@ pub(super) fn push_notes(
     seal: Option<&room_keys::Seal>,
 ) -> AppResult<()> {
     let rows = load_unpushed_notes(db, scope)?;
+    let (rows, named) = first_uploads(db, im, "note", scope, rows, |row| {
+        (row.id.as_str(), row.etebase_uid.as_deref())
+    })?;
     if rows.is_empty() {
         return drain_retiring(db, im, "note", scope);
     }
@@ -654,7 +780,7 @@ pub(super) fn push_notes(
                 .map_err(|e| AppError::InvalidArg(format!("set_content note: {e}")))?;
             existing
         } else {
-            im.create(&meta, &bytes)
+            create_item(im, &named, &row.id, &meta, &bytes)
                 .map_err(|e| AppError::InvalidArg(format!("create note item: {e}")))?
         };
         came_from_on(&mut item, came_from)?;
@@ -665,7 +791,13 @@ pub(super) fn push_notes(
         keys.insert(index, key_for_payload);
     }
 
-    let sent = send(db, im, prepared, &origins, &mut report.conflicts_resolved)?;
+    let sent = match send(db, im, prepared, &origins, &mut report.conflicts_resolved) {
+        Err(err) if taken_first(&err) => {
+            log::info!("[sync] {err}; pushing the notes again");
+            return push_notes(db, im, report, scope, sources, room_keys, seal);
+        }
+        sent => sent?,
+    };
     // Only now are these the keys the server has. A push that was refused
     // made keys nobody will ever see.
     for (index, item) in &sent {
@@ -720,6 +852,9 @@ pub(super) fn push_assets(
     scope: Option<&str>,
 ) -> AppResult<()> {
     let rows = load_unpushed_assets(db, scope)?;
+    let (rows, named) = first_uploads(db, im, "asset", scope, rows, |row| {
+        (row.id.as_str(), row.etebase_uid.as_deref())
+    })?;
     if rows.is_empty() {
         return drain_retiring(db, im, "asset", scope);
     }
@@ -762,15 +897,22 @@ pub(super) fn push_assets(
                 .map_err(|e| AppError::InvalidArg(format!("set_content asset: {e}")))?;
             existing
         } else {
-            im.create(&meta, &bytes)
+            create_item(im, &named, &row.id, &meta, &bytes)
                 .map_err(|e| AppError::InvalidArg(format!("create asset item: {e}")))?
         };
         prepared.push((item, row.id.clone()));
     }
 
     let mut items: Vec<Item> = prepared.into_iter().map(|(i, _)| i).collect();
-    transact_or_resolve(im, &mut items, &mut report.conflicts_resolved)
-        .map_err(|e| AppError::from_server("transaction assets", e))?;
+    if let Err(err) = transact_or_resolve(im, &mut items, &mut report.conflicts_resolved)
+        .map_err(|e| server_error("transaction assets", e))
+    {
+        if taken_first(&err) {
+            log::info!("[sync] {err}; pushing the assets again");
+            return push_assets(db, im, report, scope);
+        }
+        return Err(err);
+    }
 
     let pushed = items.len();
     db.with_conn_mut(|c| {
@@ -804,6 +946,9 @@ pub(super) fn push_assets(
 /// resolution) is identical.
 pub(super) fn push_signatures(db: &Db, im: &ItemManager, report: &mut SyncReport) -> AppResult<()> {
     let rows = load_unpushed_signatures(db)?;
+    let (rows, named) = first_uploads(db, im, "signature", None, rows, |row| {
+        (row.id.as_str(), row.etebase_uid.as_deref())
+    })?;
     if rows.is_empty() {
         return drain_retiring(db, im, "signature", None);
     }
@@ -838,15 +983,22 @@ pub(super) fn push_signatures(db: &Db, im: &ItemManager, report: &mut SyncReport
                 .map_err(|e| AppError::InvalidArg(format!("set_content signature: {e}")))?;
             existing
         } else {
-            im.create(&meta, &bytes)
+            create_item(im, &named, &row.id, &meta, &bytes)
                 .map_err(|e| AppError::InvalidArg(format!("create signature item: {e}")))?
         };
         prepared.push((item, row.id.clone()));
     }
 
     let mut items: Vec<Item> = prepared.into_iter().map(|(i, _)| i).collect();
-    transact_or_resolve(im, &mut items, &mut report.conflicts_resolved)
-        .map_err(|e| AppError::from_server("transaction signatures", e))?;
+    if let Err(err) = transact_or_resolve(im, &mut items, &mut report.conflicts_resolved)
+        .map_err(|e| server_error("transaction signatures", e))
+    {
+        if taken_first(&err) {
+            log::info!("[sync] {err}; pushing the signatures again");
+            return push_signatures(db, im, report);
+        }
+        return Err(err);
+    }
 
     let pushed = items.len();
     db.with_conn_mut(|c| {
@@ -913,6 +1065,22 @@ pub(super) fn refetch_and_remerge(
     // folders are placeholders, not user-editable content. The metadata is
     // copied raw: `ItemMetadata` would drop this app's fields (`ItemMeta`).
     for item in items.iter_mut() {
+        if item.is_new() {
+            // An item this push meant to create under a named uid that
+            // another device created first. Merging into it here would skip
+            // what a pull does when two devices first meet on a row; the
+            // next pull does it.
+            match im.fetch(item.uid(), None) {
+                Ok(_) => {
+                    return Err(EtebaseError::Conflict(format!(
+                        "{TAKEN_FIRST}: item {} was put up by another device first",
+                        item.uid()
+                    )))
+                }
+                Err(EtebaseError::NotFound(_)) => continue,
+                Err(e) => return Err(e),
+            }
+        }
         let server = im.fetch(item.uid(), None)?;
         if server.is_deleted() || server.is_missing_content() {
             // Server has nothing newer than what we're pushing, but our

@@ -520,24 +520,39 @@ an older one is refused with the file left as it was. What the import leaves:
   and leaves a copy of the older text. A row stays listed until a pull reaches
   its item, so a device that pushed it, never pulled it back and then signed
   in to another account that holds the same id treats that account's copy the
-  same way. Not covered: two devices whose first syncs overlap (both pull
-  before either pushes) each upload their own item for every imported row, and
-  for such a note the later upload wins as before; and a device that imports
-  text the server already has as a copy, but with a later time than that copy,
-  promotes it and leaves the old copy too.
+  same way. Not covered: a device that imports text the server already has as
+  a copy, but with a later time than that copy, promotes it and leaves the old
+  copy too.
+- Two devices whose first syncs overlap (both pull before either pushes) would
+  each upload an item for every imported row: one row per id on every device,
+  but each row twice on the server for good, and a body-only note taking the
+  later upload. So the import lists every row it brought over
+  (`old_vault_rows`) until the row meets a server item (`sync_items::set_live`
+  calls `old_vault::met_server`). A listed row goes up the first time under a
+  uid derived from the row and the vault collection's key
+  (`ItemManager::named_uid`, so the server cannot derive it), the same on
+  every device (`first_uploads` in `src/sync/push.rs`). A push that finds the
+  item there already leaves the row to the next pull, and one that finds it
+  deleted (another device put it up and deleted it) takes the next name,
+  `1:kind:id` and so on; a push that loses the race inside its own request is
+  refused (`taken_first`), and that kind's push runs again, which then finds
+  those items. Rows made after the import get random uids as before.
 - A note's tags without an old `tags_state` come over as `note_tags` only, and
   the first pull takes the remote list wholesale.
 - A failed import is tried again at every start until it succeeds, so a
   database that always fails shows its message every time.
 
 **Release follow-up:** the import is carried for 0.5.x only. After that, delete
-`storage-core/src/old_vault.rs` and its folder, the import branch of
-`apply_at` with `keep_import_copy` in `src/sync/apply/notes.rs`,
-`src-tauri/src/old_vault.rs` and its two commands, the staged-database step in both `set_aside_obsolete`
-functions, `OldVaultImport.svelte` with `api/old-vault.ts`, the browser
-`oldVaultPending`/`importOldVault` requests, the `oldVault.*` strings,
-`src/sync/tests/old_vault.rs`, the sync-lab scenario `16-old-vault.ts` with the
-`databases` option of its helpers, and `docs/moving-to-0.5.md` with its links.
+`storage-core/src/old_vault.rs` and its folder, the import branch of `apply_at`
+with `keep_import_copy` in `src/sync/apply/notes.rs`, `first_uploads` and
+`create_item` in `src/sync/push.rs` with the `is_new` check in
+`refetch_and_remerge`, the `met_server` call in `set_live`,
+`src-tauri/src/old_vault.rs` and its two commands, the staged-database step in
+both `set_aside_obsolete` functions, `OldVaultImport.svelte` with
+`api/old-vault.ts`, the browser `oldVaultPending`/`importOldVault` requests, the
+`oldVault.*` strings, `src/sync/tests/old_vault.rs`, the sync-lab scenario
+`16-old-vault.ts` with the `databases` option of its helpers, and
+`docs/moving-to-0.5.md` with its links.
 
 A vault written by a newer version is refused with a message to update the
 app. On the desktop the vault's window process exits with that message in its

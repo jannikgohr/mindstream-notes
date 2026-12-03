@@ -7,6 +7,9 @@
 //   after an edit that had not synced. Q is newer on a1, which syncs first, R
 //   on a2, which syncs second. The newer text keeps the note's id and the
 //   older one becomes a conflict copy, on every device.
+// It runs twice: the devices' first syncs one after the other, then both at
+// once. Either way each row is one server item, which both devices link, and
+// a third device's first pull brings one item per row.
 // Remove after 0.5.x with the old vault import.
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -18,7 +21,9 @@ import { repoRoot } from '../../app/helpers/preflight.js';
 import { append } from '../helpers/data.js';
 import { row, text } from '../helpers/read.js';
 import { scenario } from '../helpers/scenario.js';
-import { steps } from '../helpers/sync.js';
+import type { Device } from '../lab.js';
+import { log } from '../helpers/log.js';
+import { step, steps } from '../helpers/sync.js';
 
 const crcTable = Array.from({ length: 256 }, (_, n) => {
   let c = n;
@@ -146,76 +151,122 @@ const files = {
   a2: oldVault({ q: ['Q-OLD', older], r: ['R-NEW', newer] })
 };
 
-await scenario(
-  {
-    devices: { a1: 'owner', a2: 'owner' },
-    databases: files,
-    fresh: 'owner'
-  },
-  async ({ d: { a1, a2 }, problems }) => {
-    await append(a1, 'note_old_e', 'A1-E');
-    await append(a2, 'note_old_e', 'A2-E');
-    await steps([a1, a2, a1, a2]);
-    const copies = (d: typeof a1) =>
-      d
-        .query<{ id: string }>(
-          "SELECT id FROM notes WHERE title LIKE '% (conflict, %' ORDER BY id"
-        )
-        .map((r) => r.id)
-        .join(' ');
-    if (copies(a1) !== copies(a2))
-      problems.push(`copies differ: a1 ${copies(a1)}, a2 ${copies(a2)}`);
-    for (const d of [a1, a2]) {
-      const shown = text(row(d, 'note_old_e')!);
-      if (shown.split('SEED-E').length !== 2)
-        problems.push(`${d.name}: SL E shows SEED-E more than once: ${shown}`);
+for (const together of [false, true]) {
+  await scenario(
+    {
+      devices: together
+        ? { a1: 'owner', a2: 'owner', a3: 'owner' }
+        : { a1: 'owner', a2: 'owner' },
+      databases: files,
+      fresh: 'owner'
+    },
+    async ({ d: { a1, a2, a3 }, problems }) => {
+      await append(a1, 'note_old_e', 'A1-E');
+      await append(a2, 'note_old_e', 'A2-E');
+      if (together) {
+        const first = await Promise.all([step(a1), step(a2)]);
+        // Only proof of the overlap when neither pull found anything.
+        log('first syncs', {
+          overlapped: first.every((r) => !r.notes_pulled && !r.folders_pulled)
+        });
+      }
+      await steps([a1, a2, a1, a2]);
+      const links = (d: typeof a1) =>
+        JSON.stringify(
+          d.query(
+            `SELECT kind, row_id, uid FROM sync_items WHERE state = 'live'
+            ORDER BY kind, row_id`
+          )
+        );
+      if (together) {
+        const ids = (d: Device) =>
+          new Set(
+            d
+              .query<{ id: string }>(
+                `SELECT id FROM notes UNION ALL SELECT id FROM collections
+                 UNION ALL SELECT id FROM assets`
+              )
+              .map((r) => r.id)
+          );
+        const here = ids(a3);
+        // The rows a3 does not have yet, each of which is one item.
+        const want = [...ids(a1)].filter((id) => !here.has(id)).length;
+        const pulled = await step(a3);
+        const items =
+          Number(pulled.notes_pulled) +
+          Number(pulled.folders_pulled) +
+          Number(pulled.assets_pulled);
+        if (items !== want)
+          problems.push(`a3 pulled ${items} items, want ${want}`);
+        await steps([a1, a2]);
+      }
+      if (links(a1) !== links(a2))
+        problems.push(`the devices link rows to different items:
+a1 ${links(a1)}
+a2 ${links(a2)}`);
+      const copies = (d: typeof a1) =>
+        d
+          .query<{ id: string }>(
+            "SELECT id FROM notes WHERE title LIKE '% (conflict, %' ORDER BY id"
+          )
+          .map((r) => r.id)
+          .join(' ');
+      if (copies(a1) !== copies(a2))
+        problems.push(`copies differ: a1 ${copies(a1)}, a2 ${copies(a2)}`);
+      for (const d of [a1, a2]) {
+        const shown = text(row(d, 'note_old_e')!);
+        if (shown.split('SEED-E').length !== 2)
+          problems.push(
+            `${d.name}: SL E shows SEED-E more than once: ${shown}`
+          );
+      }
+      return {
+        notes: [
+          {
+            title: 'SL E',
+            id: 'note_old_e',
+            at: '/SL F',
+            marks: ['SEED-E', 'A1-E', 'A2-E']
+          },
+          {
+            title: 'SL P',
+            id: 'note_old_p',
+            at: '/',
+            marks: ['SEED-P'],
+            images: ['asset_old_p'],
+            imageCount: 1
+          },
+          {
+            title: 'SL Q',
+            id: 'note_old_q',
+            at: '/',
+            marks: ['Q-NEW'],
+            absent: ['Q-OLD']
+          },
+          {
+            title: 'SL Q',
+            copy: true,
+            at: '/',
+            marks: ['Q-OLD'],
+            absent: ['Q-NEW']
+          },
+          {
+            title: 'SL R',
+            id: 'note_old_r',
+            at: '/',
+            marks: ['R-NEW'],
+            absent: ['R-OLD']
+          },
+          {
+            title: 'SL R',
+            copy: true,
+            at: '/',
+            marks: ['R-OLD'],
+            absent: ['R-NEW']
+          }
+        ],
+        folders: [{ name: 'SL F', at: '/SL F' }]
+      };
     }
-    return {
-      notes: [
-        {
-          title: 'SL E',
-          id: 'note_old_e',
-          at: '/SL F',
-          marks: ['SEED-E', 'A1-E', 'A2-E']
-        },
-        {
-          title: 'SL P',
-          id: 'note_old_p',
-          at: '/',
-          marks: ['SEED-P'],
-          images: ['asset_old_p'],
-          imageCount: 1
-        },
-        {
-          title: 'SL Q',
-          id: 'note_old_q',
-          at: '/',
-          marks: ['Q-NEW'],
-          absent: ['Q-OLD']
-        },
-        {
-          title: 'SL Q',
-          copy: true,
-          at: '/',
-          marks: ['Q-OLD'],
-          absent: ['Q-NEW']
-        },
-        {
-          title: 'SL R',
-          id: 'note_old_r',
-          at: '/',
-          marks: ['R-NEW'],
-          absent: ['R-OLD']
-        },
-        {
-          title: 'SL R',
-          copy: true,
-          at: '/',
-          marks: ['R-OLD'],
-          absent: ['R-NEW']
-        }
-      ],
-      folders: [{ name: 'SL F', at: '/SL F' }]
-    };
-  }
-);
+  );
+}
