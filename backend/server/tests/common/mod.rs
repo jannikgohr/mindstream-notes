@@ -52,6 +52,14 @@ pub async fn wait_until_blocked(pool: &sqlx::PgPool, marker: &str) {
 /// Start a server on a free port and return its URL. It lives until the test
 /// process exits.
 pub fn start_server(configure: impl FnOnce(&mut Config) + Send + 'static) -> String {
+    start_server_with_state(configure).0
+}
+
+/// [`start_server`], and the state of the server for watching it from
+/// inside.
+pub fn start_server_with_state(
+    configure: impl FnOnce(&mut Config) + Send + 'static,
+) -> (String, AppState) {
     let (ready, started) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -77,15 +85,15 @@ pub fn start_server(configure: impl FnOnce(&mut Config) + Send + 'static) -> Str
                 .await
                 .expect("bind a free port");
             ready
-                .send(listener.local_addr().expect("local address"))
+                .send((listener.local_addr().expect("local address"), state.clone()))
                 .expect("report the address");
             serve(listener, state, std::future::pending())
                 .await
                 .expect("serve");
         });
     });
-    let address = started.recv().expect("the test server did not start");
-    format!("http://{address}")
+    let (address, state) = started.recv().expect("the test server did not start");
+    (format!("http://{address}"), state)
 }
 
 /// The server most tests share: open signup, nothing else special.

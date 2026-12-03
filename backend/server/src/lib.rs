@@ -146,6 +146,11 @@ impl std::fmt::Debug for StartError {
 impl std::error::Error for StartError {}
 
 impl AppState {
+    /// Bytes of request bodies held in memory, now and as they change.
+    pub fn body_bytes_held(&self) -> tokio::sync::watch::Receiver<usize> {
+        self.bodies.held()
+    }
+
     /// Connect to the database, bring its schema up to date and load the
     /// server's secret.
     pub async fn connect(config: Config) -> Result<Self, StartError> {

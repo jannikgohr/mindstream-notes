@@ -118,6 +118,8 @@ pub struct Gate {
     per_caller: usize,
     total: usize,
     open: Mutex<Open>,
+    /// What is held in all, for whoever waits on it to change.
+    held: watch::Sender<usize>,
 }
 
 /// Places taken at a [`Gate`], given back when this is dropped.
@@ -135,7 +137,13 @@ impl Gate {
             per_caller,
             total,
             open: Mutex::new(Open::default()),
+            held: watch::Sender::new(0),
         })
+    }
+
+    /// What is held in all, now and as it changes.
+    pub fn held(&self) -> watch::Receiver<usize> {
+        self.held.subscribe()
     }
 
     /// Take a place for `address`, or `None` when it or the server has as
@@ -163,6 +171,7 @@ impl Gate {
             return None;
         }
         open.total += 1;
+        self.held.send_replace(open.total);
         Some(Permit {
             gate: Arc::clone(self),
             caller: None,
@@ -189,6 +198,7 @@ impl Permit {
             *held += places;
         }
         open.total += places;
+        self.gate.held.send_replace(open.total);
         self.places += places;
         true
     }
@@ -199,6 +209,7 @@ impl Permit {
         self.places -= places;
         let mut open = self.gate.open.lock().unwrap_or_else(|e| e.into_inner());
         open.total = open.total.saturating_sub(places);
+        self.gate.held.send_replace(open.total);
         let Some(caller) = self.caller else {
             return;
         };
