@@ -50,14 +50,30 @@ export async function notesReplaced(replaced: NoteReplaced[]): Promise<void> {
 
 export function installReplacedNotesBridge(): () => void {
   if (!isTauri()) return () => {};
+  let events = 0;
+  // The sync event that last redirected each old id.
+  const redirectedBy = new Map<string, number>();
   const unlisten = listen(TauriEventName.SyncCompleted, (sync) => {
+    const event = ++events;
+    const replaced = sync.notes_replaced ?? [];
+    // At once: the tree reloads meanwhile, and a tab whose note has a
+    // redirect waits for the handoff instead of closing.
+    for (const { old_id, new_id } of replaced) {
+      rememberReplacedNote(old_id, new_id);
+      redirectedBy.set(old_id, event);
+    }
     // A note a sync brings back under its id is no longer redirected, once
-    // the editors that were open on it have moved to its copy. One sync's
-    // handoff ends before the next one's starts.
+    // the editors that were open on it have moved to its copy, unless a
+    // later sync replaced it again. One sync's handoff ends before the
+    // next one's starts.
     handoffs = handoffs
-      .then(() => notesReplaced(sync.notes_replaced ?? []))
+      .then(() => notesReplaced(replaced))
       .then(() => {
-        for (const id of sync.notes_pulled_ids) forgetReplacedNote(id);
+        for (const id of sync.notes_pulled_ids) {
+          if ((redirectedBy.get(id) ?? 0) > event) continue;
+          redirectedBy.delete(id);
+          forgetReplacedNote(id);
+        }
       });
   });
   return () => {
