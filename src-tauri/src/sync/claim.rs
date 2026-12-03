@@ -903,7 +903,7 @@ fn drop_retiring(conn: &Connection, scope: Option<&str>, uid: &str) -> AppResult
 // ---------- pulled items ----------
 
 /// What a pulled note or folder item may do with the row it names.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Claim {
     /// Write it, or make it.
     Write,
@@ -915,6 +915,10 @@ pub(super) enum Claim {
     Retired,
     /// Not now, see [`Pulled::Refused`].
     Refuse,
+    /// Take a vault row the 0.4 import brought from a folder that was
+    /// shared then and is shared again in this space, see
+    /// `old_vault::reshared`. Its vault item goes. Remove after 0.5.x.
+    Reshared,
 }
 
 /// What the item `uid` of `scope`, which says it is the row `id` and came
@@ -930,6 +934,8 @@ pub(super) enum Claim {
 ///   cannot see, and takes it over too.
 /// * The item is one a move of this device starts from, see
 ///   [`pending_source`].
+/// * The row came from the 0.4 import, from a folder that this space shares
+///   again: take it, see [`Claim::Reshared`].
 /// * Anything else: no.
 ///
 /// `table` is a crate-internal literal.
@@ -986,6 +992,12 @@ pub(super) fn may_write(
     if let Some(from) = came_from {
         if quarantine::source_set_aside(conn, from, row.scope.as_deref(), row.uid.as_deref())? {
             return Ok(Claim::Write);
+        }
+    }
+    if let (None, Some(space)) = (row.scope.as_deref(), scope) {
+        if mindstream_storage_core::old_vault::reshared(conn, table, id, space)? {
+            sync_items::retire(conn, kind_of(table), id)?;
+            return Ok(Claim::Reshared);
         }
     }
     log::info!(

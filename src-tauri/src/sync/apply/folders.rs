@@ -45,11 +45,19 @@ pub(in crate::sync) fn claim_folder(
                 )?;
                 Pulled::Done(None)
             }
-            Claim::Write | Claim::Take => {
+            Claim::Write | Claim::Take | Claim::Reshared => {
                 let id = payload.id.clone();
                 let came_from = payload.came_from.clone();
-                let applied =
-                    apply_folder_at(&tx, payload, uid, etag, scope, preserve_local_edits)?;
+                let reshared = claim == Claim::Reshared;
+                let applied = apply_folder_at(
+                    &tx,
+                    payload,
+                    uid,
+                    etag,
+                    scope,
+                    preserve_local_edits,
+                    reshared,
+                )?;
                 arrived(&tx, "collections", &id, came_from.as_ref())?;
                 Pulled::Done(applied)
             }
@@ -74,7 +82,7 @@ pub(in crate::sync) fn apply_folder_payload(
     // between reading the row and writing over it.
     db.with_conn_mut(|c| {
         let tx = c.transaction()?;
-        let applied = apply_folder_at(&tx, payload, uid, etag, scope, preserve_local_edits)?;
+        let applied = apply_folder_at(&tx, payload, uid, etag, scope, preserve_local_edits, false)?;
         tx.commit()?;
         Ok(applied)
     })
@@ -87,6 +95,7 @@ fn apply_folder_at(
     etag: &str,
     scope: Option<&str>,
     preserve_local_edits: bool,
+    reshared: bool,
 ) -> AppResult<Option<FolderPayload>> {
     let space = spaces::id(scope);
     let now = mindstream_storage_core::time::now_ms();
@@ -113,7 +122,9 @@ fn apply_folder_at(
     let changes_space = existing
         .as_ref()
         .is_some_and(|(_, _, _, local_space, _)| local_space.as_deref() != Some(space));
-    let keep_local_meta = preserve_local_edits && matches!(existing, Some((true, ..)));
+    // A copy the 0.4 import made takes the shared folder's name and place,
+    // see `Claim::Reshared`.
+    let keep_local_meta = preserve_local_edits && !reshared && matches!(existing, Some((true, ..)));
     let remote_created = wire_time(payload.created).unwrap_or(now);
     let remote_modified = wire_time(payload.modified).unwrap_or_else(|| {
         existing
@@ -224,7 +235,10 @@ fn apply_folder_at(
             }
         }
         sync_items::set_live(c, "folder", &payload.id, space, uid, etag)?;
-        if changes_space {
+        // A copy the 0.4 import made is not carried: what the shared folder
+        // has comes by its own items, and the rest stays in the vault
+        // (`old_vault::settle_share`).
+        if changes_space && !reshared {
             let left = existing
                 .as_ref()
                 .and_then(|(_, _, _, left, _)| left.clone());

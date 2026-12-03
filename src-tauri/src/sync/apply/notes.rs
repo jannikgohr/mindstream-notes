@@ -60,11 +60,21 @@ pub(in crate::sync) fn claim_note(
         match claim {
             Claim::Refuse => Ok(None),
             Claim::Retired => Ok(Some(None)),
-            Claim::Write | Claim::Take => {
+            Claim::Write | Claim::Take | Claim::Reshared => {
+                let reshared = claim == Claim::Reshared;
+                if reshared {
+                    mindstream_storage_core::sharing::rehome_assets_for_notes(
+                        c,
+                        std::slice::from_ref(&payload.id),
+                        scope,
+                        true,
+                    )?;
+                }
                 let home = Home {
                     uid: Some(uid),
                     etag: Some(etag),
                     scope,
+                    reshared,
                 };
                 let written = apply_at(c, payload, home, preserve_local_edits)?;
                 arrived(c, "notes", &payload.id, payload.came_from.as_ref())?;
@@ -97,6 +107,7 @@ pub(in crate::sync) fn apply_note_payload(
         uid: Some(uid),
         etag: Some(etag),
         scope,
+        reshared: false,
     };
     db.with_conn_mut(|c| apply_at(c, payload, home, preserve_local_edits))
 }
@@ -106,6 +117,9 @@ struct Home<'a> {
     uid: Option<&'a str>,
     etag: Option<&'a str>,
     scope: Option<&'a str>,
+    /// The row is a copy the 0.4 import made of a shared folder's note,
+    /// which this space takes, see `Claim::Reshared`.
+    reshared: bool,
 }
 
 /// A pulled revision of an item a move of this device starts from, and
@@ -188,6 +202,7 @@ pub(in crate::sync) fn absorb_unseen_note(
             uid: live.as_ref().map(|(uid, _)| uid.as_str()),
             etag: live.as_ref().map(|(_, etag)| etag.as_str()),
             scope: row_scope.as_deref(),
+            reshared: false,
         };
         apply_at(c, payload, home, true)?;
         // What it shows from where it was comes along, as with the move.
@@ -204,7 +219,12 @@ fn apply_at(
     home: Home,
     preserve_local_edits: bool,
 ) -> AppResult<Option<String>> {
-    let Home { uid, etag, scope } = home;
+    let Home {
+        uid,
+        etag,
+        scope,
+        reshared,
+    } = home;
     // The pull's own say: the stored role catches up only after it.
     let writable = preserve_local_edits;
     {
@@ -254,7 +274,17 @@ fn apply_at(
         // A copy this device made gives way to the same copy another device
         // made first, whatever was done to that one since, unless it was
         // edited here too.
+        // A body-only note in a copy the import made of a shared folder
+        // meets the shared folder's version the same way.
         let meeting = match &existing {
+            Some(local)
+                if reshared
+                    && preserve_local_edits
+                    && is_markdown(local)
+                    && local.yrs_state.is_empty() =>
+            {
+                Some(Meeting::Import)
+            }
             Some(_) if preserve_local_edits => {
                 mindstream_storage_core::old_vault::first_meeting(&tx, &payload.id)?
             }
@@ -293,10 +323,23 @@ fn apply_at(
                     order: payload.order,
                 };
                 let tags = tags_crdt::tags(&payload.tags_state);
-                keep_import_copy(&tx, &payload.id, &remote, &tags, scope)?;
+                let parent = remote.parent_collection_id.clone();
+                keep_import_copy(&tx, &payload.id, &remote, &tags, scope, parent.as_deref())?;
             }
             if local_wins {
-                // The row stays as it is and goes up over the item.
+                // The row stays as it is and goes up over the item, where
+                // the shared folder has it when it takes the row.
+                if reshared {
+                    tx.execute(
+                        "UPDATE notes SET space_id = ?2, parent_collection_id = ?3, rev = rev + 1
+                          WHERE id = ?1",
+                        params![
+                            payload.id,
+                            spaces::id(scope),
+                            resolve_parent_id(&tx, payload.parent_folder_id.as_deref())?
+                        ],
+                    )?;
+                }
                 if let (Some(uid), Some(etag)) = (uid, etag) {
                     sync_items::set_live(&tx, "note", &payload.id, spaces::id(scope), uid, etag)?;
                 }
@@ -304,7 +347,34 @@ fn apply_at(
                 return Ok(Some(payload.id.clone()));
             }
             if differ {
-                keep_import_copy(&tx, &payload.id, local, &local_tags, scope)?;
+                let parent = if reshared {
+                    resolve_parent_id(&tx, payload.parent_folder_id.as_deref())?
+                } else {
+                    local.parent_collection_id.clone()
+                };
+                keep_import_copy(
+                    &tx,
+                    &payload.id,
+                    local,
+                    &local_tags,
+                    scope,
+                    parent.as_deref(),
+                )?;
+            }
+        }
+        // A member who may only read keeps a different copy of their own at
+        // the top of the vault.
+        if let Some(local) = existing
+            .as_ref()
+            .filter(|_| reshared && !preserve_local_edits)
+        {
+            let differs = if local.yrs_state.is_empty() {
+                local.body != payload.body
+            } else {
+                !yrs_doc::contains_state(&payload.yrs_state, &local.yrs_state)
+            };
+            if differs {
+                keep_import_copy(&tx, &payload.id, local, &local_tags, None, None)?;
             }
         }
         // Where the import's two versions met, the row takes the remote one.
@@ -326,8 +396,8 @@ fn apply_at(
             || existing.as_ref().is_some_and(|local| {
                 let same_shape = !is_markdown(local)
                     || local.yrs_state.is_empty() == payload.yrs_state.is_empty();
-                let both_edited =
-                    preserve_local_edits && both_edited_plugin_document(local, payload);
+                let both_edited = preserve_local_edits
+                    && both_edited_plugin_document(local, local.unsent || reshared, payload);
                 same_shape && !both_edited
             });
         // Unpushed edits that cannot be merged with the pulled state go into
@@ -335,7 +405,7 @@ fn apply_at(
         // being dropped.
         let conflict_copy = existing.as_ref().filter(|local| {
             preserve_local_edits
-                && local.unsent
+                && (local.unsent || reshared)
                 && !mergeable
                 && if is_markdown(local) {
                     !local.body.trim().is_empty() && local.body != payload.body
@@ -357,7 +427,9 @@ fn apply_at(
         // pull, e.g. the full re-pull triggered by a bad_stoken reset. Keep
         // the local metadata and keep it unsent so the next push reconciles the
         // server. The body above is still CRDT-merged regardless.
-        let keep_local_meta = preserve_local_edits && existing.as_ref().is_some_and(|l| l.unsent);
+        // A copy the import made takes the shared folder's name and place.
+        let keep_local_meta =
+            preserve_local_edits && !reshared && existing.as_ref().is_some_and(|l| l.unsent);
         // Where the row is is a move of it, and the later move stands even
         // over unsent changes here.
         let moved_later = existing
@@ -374,7 +446,18 @@ fn apply_at(
             } else {
                 &local.parent_collection_id
             };
-            keep_conflict_copy(&tx, local, parent.as_deref(), &local_tags, scope)?;
+            if reshared {
+                keep_import_copy(
+                    &tx,
+                    &payload.id,
+                    local,
+                    &local_tags,
+                    scope,
+                    parent.as_deref(),
+                )?;
+            } else {
+                keep_conflict_copy(&tx, local, parent.as_deref(), &local_tags, scope)?;
+            }
         }
         let (merged_state, unsent_after) = match &existing {
             // View-only/read-only shares must discard any local state. Those
@@ -678,6 +761,7 @@ fn keep_import_copy(
     version: &LocalNoteState,
     tags: &[String],
     scope: Option<&str>,
+    parent: Option<&str>,
 ) -> AppResult<()> {
     let id = mindstream_storage_core::old_vault::conflict_copy_id(note_id, &version.body);
     let date = chrono::DateTime::from_timestamp_millis(version.modified)
@@ -685,7 +769,6 @@ fn keep_import_copy(
         .format("%Y-%m-%d");
     let title = format!("{} (conflict, {date})", version.title);
     let times = (version.created, version.modified);
-    let parent = version.parent_collection_id.as_deref();
     if insert_copy(tx, &id, &title, times, version, parent, tags, scope)? {
         // Another device may have made this copy first, and renamed it since.
         let rev: i64 = tx.query_row("SELECT rev FROM notes WHERE id = ?1", [&id], |r| r.get(0))?;
@@ -741,9 +824,13 @@ fn insert_copy(
 /// A plugin document is edited as its body, and its state only mirrors the
 /// body. A merge of two sides that both changed would show one body and hide
 /// the other side's text in the state, so they cannot be merged.
-fn both_edited_plugin_document(local: &LocalNoteState, payload: &NotePayload) -> bool {
+fn both_edited_plugin_document(
+    local: &LocalNoteState,
+    edited: bool,
+    payload: &NotePayload,
+) -> bool {
     crate::notes::is_valid_plugin_note_kind(&local.note_kind)
-        && local.unsent
+        && edited
         && local.body != payload.body
         && !yrs_doc::contains_state(&payload.yrs_state, &local.yrs_state)
         && !yrs_doc::contains_state(&local.yrs_state, &payload.yrs_state)

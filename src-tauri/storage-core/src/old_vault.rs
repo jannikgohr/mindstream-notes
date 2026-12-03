@@ -247,6 +247,19 @@ fn import(conn: &mut Connection, old: &Connection, source: &str) -> AppResult<Ou
             [kind, id],
         )
     };
+    let shared_root = shared_roots(&folders);
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS old_vault_shared (
+             kind    TEXT NOT NULL,
+             row_id  TEXT NOT NULL,
+             root_id TEXT NOT NULL,
+             space   TEXT,
+             PRIMARY KEY (kind, row_id)
+         ) STRICT;",
+    )?;
+    let mut mark_shared = tx.prepare(
+        "INSERT OR IGNORE INTO old_vault_shared (kind, row_id, root_id) VALUES (?1, ?2, ?3)",
+    )?;
 
     let mut shared_folders = Vec::new();
     let mut folder_count = 0;
@@ -273,6 +286,9 @@ fn import(conn: &mut Connection, old: &Connection, source: &str) -> AppResult<Ou
             list("folder", &folder.id)?;
         }
         folder_count += inserted;
+        if let (1, Some(root)) = (inserted, shared_root.get(&folder.id)) {
+            mark_shared.execute(params!["folder", folder.id, root])?;
+        }
     }
 
     let notes = crate::import::writer::index_search_after(&tx, || {
@@ -340,6 +356,9 @@ fn import(conn: &mut Connection, old: &Connection, source: &str) -> AppResult<Ou
             }
             count += 1;
             list("note", &id)?;
+            if let Some(root) = parent.as_ref().and_then(|p| shared_root.get(p)) {
+                mark_shared.execute(params!["note", id, root])?;
+            }
             if body_only {
                 mark_body_only(&tx, &id, None)?;
             }
@@ -447,6 +466,7 @@ fn import(conn: &mut Connection, old: &Connection, source: &str) -> AppResult<Ou
         }
     }
 
+    drop(mark_shared);
     clear_pending(&tx)?;
     tx.commit()?;
     log::info!(
@@ -507,6 +527,160 @@ pub fn mark_body_only(conn: &Connection, note_id: &str, copy_rev: Option<i64>) -
         "INSERT OR IGNORE INTO old_vault_body_only (note_id, copy_rev) VALUES (?1, ?2)",
         rusqlite::params![note_id, copy_rev],
     )?;
+    Ok(())
+}
+
+/// Each folder inside a folder shared under 0.4, itself included, and the
+/// nearest such folder above it.
+fn shared_roots(folders: &[Folder]) -> HashMap<String, String> {
+    let by_id: HashMap<&str, &Folder> = folders.iter().map(|f| (f.id.as_str(), f)).collect();
+    let mut roots = HashMap::new();
+    for folder in folders {
+        let mut at = Some(folder);
+        let mut steps = 0;
+        while let Some(f) = at.filter(|_| steps <= folders.len()) {
+            if f.shared {
+                roots.insert(folder.id.clone(), f.id.clone());
+                break;
+            }
+            at = f.parent.as_deref().and_then(|p| by_id.get(p).copied());
+            steps += 1;
+        }
+    }
+    roots
+}
+
+// A folder shared under 0.4 comes over as a private copy on the owner's
+// device and on every member's, under the same ids. When the owner shares it
+// again, [`reshared`] lets a member's sync turn the copy into the shared
+// folder. Everything below goes with the import after 0.5.x.
+
+fn shared_table(conn: &Connection) -> AppResult<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_schema
+                         WHERE type = 'table' AND name = 'old_vault_shared')",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
+/// The shared folder `space` names `root_id` as its top. If the import
+/// brought that folder from a share and no other shared folder came for it
+/// first, its rows may go to `space`.
+pub fn share_met(conn: &Connection, space: &str, root_id: &str) -> AppResult<()> {
+    if !shared_table(conn)? {
+        return Ok(());
+    }
+    conn.execute(
+        "UPDATE old_vault_shared SET space = ?1
+          WHERE root_id = ?2
+            AND NOT EXISTS (SELECT 1 FROM old_vault_shared
+                             WHERE root_id = ?2 AND space IS NOT NULL)",
+        params![space, root_id],
+    )?;
+    Ok(())
+}
+
+/// The folders above the row `id` of `table`, and the row itself when it
+/// is a folder, by the place it has now.
+fn tree_sql(table: &str) -> String {
+    let start = if table == "notes" {
+        "SELECT parent_collection_id, 0 FROM notes WHERE id = ?1"
+    } else {
+        "SELECT id, 0 FROM collections WHERE id = ?1"
+    };
+    format!(
+        "WITH RECURSIVE above(id, depth) AS (
+             {start}
+             UNION ALL
+             SELECT c.parent_collection_id, a.depth + 1 FROM collections c
+               JOIN above a ON c.id = a.id
+              WHERE c.parent_collection_id IS NOT NULL AND a.depth < 10000
+         )"
+    )
+}
+
+/// Whether the shared folder `space` may take the row `id` of `table`
+/// (`notes` or `collections`) from the vault: the import brought the row
+/// from the folder that [`share_met`] gave to `space`, and the row is still
+/// in the vault and inside that folder.
+pub fn reshared(conn: &Connection, table: &str, id: &str, space: &str) -> AppResult<bool> {
+    if !shared_table(conn)? {
+        return Ok(false);
+    }
+    let kind = if table == "notes" { "note" } else { "folder" };
+    Ok(conn.query_row(
+        &format!(
+            "{}
+             SELECT EXISTS (
+                 SELECT 1 FROM old_vault_shared m JOIN {table} r ON r.id = m.row_id
+                  WHERE m.kind = ?2 AND m.row_id = ?1 AND m.space = ?3
+                    AND r.space_id = ?4
+                    AND m.root_id IN (SELECT id FROM above))",
+            tree_sql(table)
+        ),
+        params![id, kind, space, crate::spaces::VAULT],
+        |r| r.get(0),
+    )?)
+}
+
+/// Once `space` holds the folder it took, what is still in the vault inside
+/// it moves to the top of the vault and stays the user's own: rows made in
+/// the copy since the import, and rows the owner no longer has. Nothing more
+/// is taken for the folder after that.
+pub fn settle_share(conn: &Connection, space: &str) -> AppResult<()> {
+    if !shared_table(conn)? {
+        return Ok(());
+    }
+    let root: Option<String> = conn
+        .query_row(
+            "SELECT m.root_id FROM old_vault_shared m JOIN collections c ON c.id = m.root_id
+              WHERE m.space = ?1 AND c.space_id = ?1 LIMIT 1",
+            [space],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(root) = root else {
+        return Ok(());
+    };
+    // The owner's devices carry what was in the folder when it was shared.
+    let mine: bool = conn
+        .query_row(
+            "SELECT shared_by_me FROM spaces WHERE id = ?1",
+            [space],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or(false);
+    if mine {
+        conn.execute("DELETE FROM old_vault_shared WHERE root_id = ?1", [&root])?;
+        return Ok(());
+    }
+    let inside = "WITH RECURSIVE inside(id) AS (
+                      SELECT ?1
+                      UNION
+                      SELECT c.id FROM collections c JOIN inside i ON c.parent_collection_id = i.id
+                       WHERE c.space_id = ?2
+                  )";
+    for table in ["notes", "collections"] {
+        let left: Vec<String> = conn
+            .prepare(&format!(
+                "{inside} SELECT id FROM {table}
+                  WHERE space_id = ?3 AND parent_collection_id IN (SELECT id FROM inside)"
+            ))?
+            .query_map(params![root, space, crate::spaces::VAULT], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        for id in left {
+            conn.execute(
+                &format!(
+                    "UPDATE {table} SET parent_collection_id = NULL, rev = rev + 1 WHERE id = ?1"
+                ),
+                [&id],
+            )?;
+            crate::moves::moved(conn, table, &id)?;
+        }
+    }
+    conn.execute("DELETE FROM old_vault_shared WHERE root_id = ?1", [&root])?;
     Ok(())
 }
 
