@@ -304,6 +304,42 @@ pub fn rehome_assets_for_notes(
     take_back_left_assets(conn)
 }
 
+/// Copy into the space of the note `note_id` what it shows now and only the
+/// space `from` has, under the same ids. For a revision of the note that
+/// came from `from` after the note had left it.
+pub fn bring_shown_assets(conn: &Connection, note_id: &str, from: &str) -> AppResult<()> {
+    let (body, state): (String, Option<Vec<u8>>) = conn.query_row(
+        "SELECT body, yrs_state FROM notes WHERE id = ?1",
+        params![note_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let mut shown = std::collections::HashMap::new();
+    crate::assets::count_asset_refs(&body, &mut shown);
+    if let Some(state) = state.filter(|s| !s.is_empty()) {
+        crate::assets::count_asset_refs(&crate::yrs_doc::live_strings(&state), &mut shown);
+        for id in crate::yrs_doc::ink_asset_ids(&state) {
+            shown.insert(id, 1);
+        }
+    }
+    let now = crate::time::now_ms();
+    for id in shown.keys() {
+        let copied = conn.execute(
+            "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created,
+                                modified, space_id, content_hash)
+             SELECT a.id, ?2, a.mime_type, a.bytes, a.size, a.created, ?4, n.space_id,
+                    a.content_hash
+               FROM assets a JOIN notes n ON n.id = ?2
+              WHERE a.space_id = ?3 AND a.id = ?1 AND n.space_id != ?3
+             ON CONFLICT (space_id, id) DO NOTHING",
+            params![id, note_id, from, now],
+        )?;
+        if copied > 0 {
+            crate::assets::add_ref(conn, id, note_id)?;
+        }
+    }
+    Ok(())
+}
+
 /// [`take_back_left_items`] for attachments, whose items are per space.
 fn take_back_left_assets(conn: &Connection) -> AppResult<()> {
     conn.execute(
