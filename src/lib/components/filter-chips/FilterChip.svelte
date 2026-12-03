@@ -58,8 +58,9 @@
     color: var(--foreground);
   }
 
+  /* Opt-in: compact strips such as the kanban search keep their size. */
   @media (pointer: coarse) {
-    .filter-chip {
+    :global(.filter-chips-touch) .filter-chip {
       height: 2.75rem;
       padding: 0 0.75rem;
       font-size: 0.8125rem;

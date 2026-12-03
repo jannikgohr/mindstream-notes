@@ -33,6 +33,9 @@ test('shows nothing for a query with no matches', async ({ page }) => {
   await page.getByRole('button', { name: 'Search notes' }).click();
   const input = page.getByPlaceholder('Search notes');
   await input.fill('zzzznomatchzzzz');
+  // Before any results arrive, Enter must not open a recent note instead.
+  await input.press('Enter');
+  await expect(input).toBeVisible();
 
   // No result row should mention any of the seeded note titles.
   await expect(page.getByText('Sprint planning')).toHaveCount(0);
@@ -88,4 +91,16 @@ test('completes type: words with Tab and removes the pill with Backspace', async
 
   await input.press('Backspace');
   await expect(pill).toHaveCount(0);
+
+  // The toolbar opens search through the store; it must still open clean.
+  await input.pressSequentially('ty');
+  await input.press('Tab');
+  await input.press('Tab');
+  await input.pressSequentially('Sprint');
+  await input.press('Escape');
+  await expect(dialog).toBeHidden();
+  await page.getByRole('button', { name: 'Search notes' }).click();
+  await expect(input).toHaveValue('');
+  await expect(pill).toHaveCount(0);
+  await expect(dialog.getByText('Recent notes')).toBeVisible();
 });

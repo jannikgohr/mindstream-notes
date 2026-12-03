@@ -24,7 +24,7 @@
   }
 
   @media (pointer: coarse) {
-    .filter-group > span {
+    :global(.filter-chips-touch) .filter-group > span {
       font-size: 0.8125rem;
     }
   }

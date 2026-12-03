@@ -99,6 +99,16 @@ describe('tag suggestions', () => {
     ]);
   });
 
+  it('counts tags named like object keys', () => {
+    const odd = tagFilterOptions([
+      note('o', { age: 1, tags: ['constructor', '__proto__'] })
+    ]);
+    expect(odd.map((o) => [o.value, o.count])).toEqual([
+      ['__proto__', 1],
+      ['constructor', 1]
+    ]);
+  });
+
   it('puts prefix matches first and leaves out selected tags', () => {
     const values = (typed: string, selected: string[] = []) =>
       suggestFilterValues(options, typed, selected, 10).map((o) => o.value);

@@ -78,7 +78,9 @@
   // The ghost completion lines up with the text only while nothing scrolls.
   let inputFits = $state(true);
 
-  const browsing = $derived(debouncedQuery.length === 0);
+  const searchText = $derived(stripFilterTokens(query).trim());
+  // From the live text, so Enter right after typing can't open a recent note.
+  const browsing = $derived(searchText.length === 0);
   const filtering = $derived(hasActiveNoteSearchFilters(filters));
   const rows = $derived<SearchHit[]>(
     browsing
@@ -246,7 +248,7 @@
   // 100ms debounce — covers fast typists without piling up Rust calls.
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
   $effect(() => {
-    const q = stripFilterTokens(query).trim();
+    const q = searchText;
     if (debounceTimer) clearTimeout(debounceTimer);
     debounceTimer = setTimeout(() => {
       debouncedQuery = q;
@@ -428,7 +430,7 @@
       onkeydown={onKeydown}
       onEscapeKeydown={onEscape}
       onOpenAutoFocus={handleOpenAutoFocus}
-      class="fixed left-1/2 top-[8vh] z-350 flex max-h-[min(72vh,640px)] w-[min(720px,94vw)] -translate-x-1/2 flex-col overflow-hidden rounded-lg border border-border bg-background text-foreground shadow-xl focus:outline-none"
+      class="filter-chips-touch fixed left-1/2 top-[8vh] z-350 flex max-h-[min(72vh,640px)] w-[min(720px,94vw)] -translate-x-1/2 flex-col overflow-hidden rounded-lg border border-border bg-background text-foreground shadow-xl focus:outline-none"
     >
       <Dialog.Title class="sr-only">{tUi('search.open')}</Dialog.Title>
 
@@ -556,7 +558,7 @@
             onPick={(option) => applyOption(option, word)}
             onHover={(i) => (suggestionIndex = i)}
           />
-        {:else if !browsing && loading && hits.length === 0}
+        {:else if !browsing && (loading || debouncedQuery !== searchText) && hits.length === 0}
           <p class="px-4 py-8 text-center text-sm text-muted-foreground">…</p>
         {:else if rows.length === 0}
           <p class="px-4 py-8 text-center text-sm text-muted-foreground">

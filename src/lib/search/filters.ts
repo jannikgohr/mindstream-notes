@@ -98,19 +98,19 @@ export function kindFilterOptions(
 
 /** Every tag and parent tag in use, most used first, by notes carrying it. */
 export function tagFilterOptions(notes: Iterable<NoteSummary>): FilterOption[] {
-  const counts: Record<string, number> = {};
+  // Maps, so tags like `constructor` or `__proto__` count like any other.
+  const counts = new Map<string, number>();
   for (const note of notes) {
     if (note.trashed) continue;
-    const paths: Record<string, true> = {};
+    const paths = new Set<string>();
     for (const tag of note.tags) {
       const segments = tag.split('/');
       for (let i = 1; i <= segments.length; i++)
-        paths[segments.slice(0, i).join('/')] = true;
+        paths.add(segments.slice(0, i).join('/'));
     }
-    for (const path of Object.keys(paths))
-      counts[path] = (counts[path] ?? 0) + 1;
+    for (const path of paths) counts.set(path, (counts.get(path) ?? 0) + 1);
   }
-  return Object.entries(counts)
+  return [...counts]
     .sort(([a, x], [b, y]) => y - x || compareLabels(a, b))
     .map(([value, count]) => ({
       key: 'tag',
