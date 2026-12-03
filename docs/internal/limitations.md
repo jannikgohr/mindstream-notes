@@ -420,7 +420,12 @@ a link as in the trash, deleted, or unknown (`noteLinkTarget`).
   record, then unknown. A note row with the id again, kept by an unsent edit
   or brought back by a backup, wins over any record of it.
 - **A move is not a delete.** A deleted item whose metadata says `moved_to`
-  is recorded nowhere. A link to a note moved out of reach reads as unknown.
+  is recorded nowhere. A link to a note moved out of reach reads as unknown,
+  so to the reader it looks the same as a note they never had access to. A
+  separate "moved away" state was left out: it could not say whether the
+  reader could ever open the note, and after a move the old link never leads
+  to the conflict copy. The deleted items still carry `moved_to`, so it can
+  be added later without a format change.
 - **Unknown is two cases.** A note in a space this device does not have, and
   a note deleted in such a space, look the same. The tooltip is worded to be
   true of both.
