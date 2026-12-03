@@ -459,3 +459,68 @@ fn a_shared_folder_the_vault_takes_back_is_no_longer_its_top() {
         .unwrap();
     }
 }
+
+fn pulled_once(db: &Db, id: &str, uid: &str) {
+    apply_folder_payload(
+        db,
+        remote_folder(id, None, "Pulled"),
+        uid,
+        "etag_1",
+        None,
+        true,
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_rename_while_a_pull_applies_the_folder_goes_up() {
+    let db = open_memory_for_tests();
+    pulled_once(&db, "folder_r", "uid_r");
+    crate::db::cut_in::after(1, |c| {
+        let rename = mindstream_storage_core::collections::UpdateCollection {
+            id: "folder_r".into(),
+            name: Some("Renamed Here".into()),
+            parent_collection_id: None,
+            position: None,
+        };
+        mindstream_storage_core::collections::update(c, rename).unwrap();
+    });
+    let mut remote = remote_folder("folder_r", None, "Renamed Remotely");
+    remote.modified = at("2026-04-03T12:00:00Z");
+    apply_folder_payload(&db, remote, "uid_r", "etag_2", None, true).unwrap();
+
+    let (name, unsent): (String, bool) = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT name, rev > pushed_rev FROM collections WHERE id = 'folder_r'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        })
+        .unwrap();
+    assert_eq!((name.as_str(), unsent), ("Renamed Here", true));
+}
+
+#[test]
+fn a_delete_while_a_pull_applies_the_folder_stays_queued() {
+    let db = open_memory_for_tests();
+    pulled_once(&db, "folder_d", "uid_d");
+    crate::db::cut_in::after(1, |c| {
+        mindstream_storage_core::collections::delete(c, "folder_d").unwrap();
+    });
+    let mut remote = remote_folder("folder_d", None, "Renamed Remotely");
+    remote.modified = at("2026-04-03T12:00:00Z");
+    apply_folder_payload(&db, remote, "uid_d", "etag_2", None, true).unwrap();
+
+    let (rows, state): (i64, String) = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT (SELECT COUNT(*) FROM collections WHERE id = 'folder_d'), state
+                   FROM sync_items WHERE uid = 'uid_d'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        })
+        .unwrap();
+    assert_eq!((rows, state.as_str()), (0, "retiring"));
+}
