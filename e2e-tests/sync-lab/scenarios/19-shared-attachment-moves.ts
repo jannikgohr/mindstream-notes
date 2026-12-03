@@ -95,7 +95,7 @@ await scenario(
     const f = await createFolder(a1, 'SL F');
     const ids = await seededNotes(a1, null, ['N', 'S']);
     const x = await appendImage(a1, ids.N, '#284972', 'IMG-N');
-    const ref = `REF asset:mindstream/${x} END`;
+    const ref = `REF ${x} END`;
     await append(a1, ids.N, ref);
     await showImage(a1, ids.S, x, 'IMG-S');
     await step(a1);
