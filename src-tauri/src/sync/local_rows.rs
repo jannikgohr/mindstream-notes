@@ -230,7 +230,7 @@ pub(super) fn load_unpushed_assets(db: &Db, scope: Option<&str>) -> AppResult<Ve
                                WHERE n.id = assets.owning_note_id
                                  AND (n.claim != 'home' OR NOT {}))
                AND space_id = ?1",
-            live_uid_sql("asset", "assets.id"),
+            sync_items::asset_live_uid_sql("assets"),
             has_live_sql("note", "n.id")
         ))?;
         let rows = stmt.query_map(params![spaces::id(scope)], |r| {

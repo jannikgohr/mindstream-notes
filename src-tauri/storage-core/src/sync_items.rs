@@ -33,6 +33,16 @@ pub fn live_uid_sql(kind: &str, row: &str) -> String {
     )
 }
 
+/// The item the attachment `alias` (a row of `assets`) has in its space, as
+/// a SQL expression.
+pub fn asset_live_uid_sql(alias: &str) -> String {
+    format!(
+        "(SELECT uid FROM sync_items
+           WHERE kind = 'asset' AND row_id = {alias}.id AND space_id = {alias}.space_id
+             AND state = 'live')"
+    )
+}
+
 /// Whether the row `row` of `kind` has an item in its space, as SQL.
 pub fn has_live_sql(kind: &str, row: &str) -> String {
     format!(
@@ -75,7 +85,8 @@ pub fn row_of(
 }
 
 /// The row `row_id` of `kind` is the item `uid` of `space_id` at `etag`. An
-/// item it had before is forgotten, not deleted.
+/// item it had before is forgotten, not deleted. An attachment has one item
+/// in each space it is in, so only its item in `space_id` is replaced.
 pub fn set_live(
     conn: &Connection,
     kind: &str,
@@ -87,6 +98,7 @@ pub fn set_live(
     conn.execute(
         "DELETE FROM sync_items
           WHERE kind = ?1 AND row_id = ?2 AND state = 'live'
+            AND (kind != 'asset' OR space_id = ?3)
             AND NOT (space_id = ?3 AND uid = ?4)",
         params![kind, row_id, space_id, uid],
     )?;
@@ -110,6 +122,26 @@ pub fn retire(conn: &Connection, kind: &str, row_id: &str) -> AppResult<()> {
         "UPDATE sync_items SET state = 'retiring'
           WHERE kind = ?1 AND row_id = ?2 AND state = 'live'",
         params![kind, row_id],
+    )?;
+    Ok(())
+}
+
+/// [`retire`] for the attachment `asset_id` of the space `space_id`.
+pub fn retire_asset(conn: &Connection, space_id: &str, asset_id: &str) -> AppResult<()> {
+    conn.execute(
+        "UPDATE sync_items SET state = 'retiring'
+          WHERE kind = 'asset' AND row_id = ?2 AND space_id = ?1 AND state = 'live'",
+        params![space_id, asset_id],
+    )?;
+    Ok(())
+}
+
+/// [`forget`] for the attachment `asset_id` of the space `space_id`.
+pub fn forget_asset(conn: &Connection, space_id: &str, asset_id: &str) -> AppResult<()> {
+    conn.execute(
+        "DELETE FROM sync_items
+          WHERE kind = 'asset' AND row_id = ?2 AND space_id = ?1 AND state = 'live'",
+        params![space_id, asset_id],
     )?;
     Ok(())
 }
@@ -178,7 +210,7 @@ pub fn forget_account(conn: &Connection) -> AppResult<()> {
                 from_uid = NULL, awaits_space = NULL, awaits_uid = NULL;
          UPDATE collections SET pushed_rev = 0, claim = 'home', waited = 0, from_space = NULL,
                 from_uid = NULL, awaits_space = NULL, awaits_uid = NULL;
-         UPDATE assets SET pushed_rev = 0, claim = 'home';
+         UPDATE assets SET pushed_rev = 0;
          UPDATE signatures SET pushed_rev = 0;",
     )?;
     Ok(())

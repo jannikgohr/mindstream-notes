@@ -413,6 +413,7 @@ pub async fn export_copy_asset<R: Runtime>(
     app: AppHandle<R>,
     token: String,
     path: String,
+    note_id: String,
     asset_id: String,
     mime_type: Option<String>,
 ) -> CommandResult<()> {
@@ -422,7 +423,7 @@ pub async fn export_copy_asset<R: Runtime>(
         let _job = job;
         let asset = app
             .state::<Db>()
-            .with_conn(|conn| crate::assets::load(conn, &asset_id))?;
+            .with_conn(|conn| crate::assets::load_for_note(conn, &note_id, &asset_id))?;
         if mime_type.is_some_and(|mime| mime != asset.summary.mime_type) {
             return Err(AppError::InvalidArg(
                 "Stored file has an unexpected type.".into(),
@@ -435,10 +436,12 @@ pub async fn export_copy_asset<R: Runtime>(
     .await
 }
 
-/// MIME types of stored assets, keyed by id. Missing ids are left out.
+/// MIME types of the attachments the note `note_id` shows, keyed by id.
+/// Missing ids are left out.
 #[tauri::command]
 pub async fn export_asset_types<R: Runtime>(
     app: AppHandle<R>,
+    note_id: String,
     ids: Vec<String>,
 ) -> CommandResult<HashMap<String, String>> {
     if ids.len() > MAX_ASSET_IDS {
@@ -449,7 +452,7 @@ pub async fn export_asset_types<R: Runtime>(
             Ok(ids
                 .into_iter()
                 .filter_map(|id| {
-                    crate::assets::load_summary(conn, &id)
+                    crate::assets::load_summary_for_note(conn, &note_id, &id)
                         .ok()
                         .map(|summary| (id, summary.mime_type))
                 })

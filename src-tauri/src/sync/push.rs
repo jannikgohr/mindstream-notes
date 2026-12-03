@@ -1327,11 +1327,19 @@ fn acknowledge_push(conn: &Connection, receipt: PushReceipt<'_>) -> AppResult<()
     let space = spaces::id(receipt.scope);
     // What the server had under the item, read or not, is gone.
     quarantine::clear(conn, receipt.scope, receipt.uid)?;
-    // Signatures never leave the vault.
+    // Signatures never leave the vault, and an attachment is a row of each
+    // space it is in.
     let row_space: Option<String> = if matches!(receipt.kind, PushedKind::Signature) {
         conn.query_row(
             "SELECT 'vault' FROM signatures WHERE id = ?1",
             params![receipt.id],
+            |r| r.get(0),
+        )
+        .optional()?
+    } else if matches!(receipt.kind, PushedKind::Asset) {
+        conn.query_row(
+            "SELECT space_id FROM assets WHERE space_id = ?1 AND id = ?2",
+            params![space, receipt.id],
             |r| r.get(0),
         )
         .optional()?
@@ -1343,8 +1351,19 @@ fn acknowledge_push(conn: &Connection, receipt: PushReceipt<'_>) -> AppResult<()
         )
         .optional()?
     };
-    let still_its = row_space.as_deref() == Some(space)
-        && sync_items::live_uid(conn, kind, receipt.id)?.as_deref() == receipt.previous_uid;
+    let live_uid: Option<String> = if matches!(receipt.kind, PushedKind::Asset) {
+        conn.query_row(
+            "SELECT uid FROM sync_items
+              WHERE kind = 'asset' AND row_id = ?1 AND space_id = ?2 AND state = 'live'",
+            params![receipt.id, space],
+            |r| r.get(0),
+        )
+        .optional()?
+    } else {
+        sync_items::live_uid(conn, kind, receipt.id)?
+    };
+    let still_its =
+        row_space.as_deref() == Some(space) && live_uid.as_deref() == receipt.previous_uid;
     // A row that went or moved on while this went up keeps nothing of it,
     // and the item is deleted again.
     if !still_its {
@@ -1365,6 +1384,13 @@ fn acknowledge_push(conn: &Connection, receipt: PushReceipt<'_>) -> AppResult<()
             ", claim = 'home'",
             ", tags_state = CASE WHEN rev = ?2 THEN ?3 ELSE tags_state END",
         ),
+        PushedKind::Asset => {
+            conn.execute(
+                "UPDATE assets SET pushed_rev = MAX(pushed_rev, ?2) WHERE id = ?1 AND space_id = ?3",
+                params![receipt.id, receipt.rev, space],
+            )?;
+            return Ok(());
+        }
         _ => (", claim = 'home'", ""),
     };
     let sql =

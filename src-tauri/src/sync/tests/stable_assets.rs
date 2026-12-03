@@ -288,7 +288,6 @@ fn a_vault_attachment_named_in_a_shared_note_stays_in_the_vault() {
     })
     .unwrap();
 
-    db.with_conn(bring_attachments_along).unwrap();
     db.with_conn(|c| {
         mindstream_storage_core::sharing::rehome_note_subtree(c, "m", Some("F")).map_err(Into::into)
     })

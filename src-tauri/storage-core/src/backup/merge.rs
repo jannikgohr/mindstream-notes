@@ -248,10 +248,15 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
         if owner_present.is_none() {
             continue;
         }
+        // The attachment goes where its owner is, which is where the notes
+        // that show it find it.
         let exists: Option<i64> = tx
-            .query_row("SELECT 1 FROM assets WHERE id = ?1", params![id], |r| {
-                r.get(0)
-            })
+            .query_row(
+                "SELECT 1 FROM assets a JOIN notes n ON n.space_id = a.space_id
+                  WHERE n.id = ?2 AND a.id = ?1",
+                params![id, owning_note_id],
+                |r| r.get(0),
+            )
             .optional()?;
         if exists.is_some() {
             restore_asset_refs(&tx, backup, id)?;
@@ -260,8 +265,9 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
         crate::sharing::ensure_note_writable(&tx, owning_note_id)?;
         tx.execute(
             "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size,
-                                created, modified, content_hash)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                                created, modified, content_hash, space_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
+                     (SELECT space_id FROM notes WHERE id = ?2))",
             params![
                 id,
                 owning_note_id,

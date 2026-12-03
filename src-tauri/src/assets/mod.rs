@@ -40,16 +40,6 @@ pub fn register_body_refs(conn: &Connection, note_id: &str, body: &str) -> AppRe
     mindstream_storage_core::assets::register_body_refs(conn, note_id, body).map_err(Into::into)
 }
 
-pub fn normalize_asset_ids_for_note(
-    conn: &Connection,
-    note_id: &str,
-    body: &str,
-    state: Option<&[u8]>,
-) -> AppResult<(String, Option<Vec<u8>>)> {
-    mindstream_storage_core::assets::normalize_asset_ids_for_note(conn, note_id, body, state)
-        .map_err(Into::into)
-}
-
 pub fn release_note_assets(conn: &Connection, note_id: &str) -> AppResult<usize> {
     mindstream_storage_core::assets::release_note_assets(conn, note_id).map_err(Into::into)
 }
@@ -58,12 +48,27 @@ pub fn import_pdf_note_inner(conn: &Connection, input: ImportPdfNote) -> AppResu
     mindstream_storage_core::assets::import_pdf_note_inner(conn, input).map_err(Into::into)
 }
 
-pub fn load(conn: &Connection, id: &str) -> AppResult<Asset> {
-    mindstream_storage_core::assets::load(conn, id).map_err(Into::into)
+pub fn load_for_note(conn: &Connection, note_id: &str, id: &str) -> AppResult<Asset> {
+    mindstream_storage_core::assets::load_for_note(conn, note_id, id).map_err(Into::into)
 }
 
-pub fn load_summary(conn: &Connection, id: &str) -> AppResult<AssetSummary> {
-    mindstream_storage_core::assets::load_summary(conn, id).map_err(Into::into)
+/// The attachment `id` of the one space that has it, for a test.
+#[cfg(test)]
+pub fn load_only_for_tests(conn: &Connection, id: &str) -> AppResult<Asset> {
+    let space: String = conn.query_row(
+        "SELECT space_id FROM assets WHERE id = ?1",
+        params![id],
+        |r| r.get(0),
+    )?;
+    mindstream_storage_core::assets::load(conn, &space, id).map_err(Into::into)
+}
+
+pub fn load_summary_for_note(
+    conn: &Connection,
+    note_id: &str,
+    id: &str,
+) -> AppResult<AssetSummary> {
+    mindstream_storage_core::assets::load_summary_for_note(conn, note_id, id).map_err(Into::into)
 }
 
 pub fn asset_reference_counts(
@@ -100,8 +105,13 @@ pub fn upload_drawing_asset(db: tauri::State<'_, Db>, input: UploadAsset) -> Com
 }
 
 #[tauri::command]
-pub fn fetch_drawing_asset(db: tauri::State<'_, Db>, id: String) -> CommandResult<Asset> {
-    db.with_conn(|c| load(c, &id)).map_err(Into::into)
+pub fn fetch_drawing_asset(
+    db: tauri::State<'_, Db>,
+    note_id: String,
+    id: String,
+) -> CommandResult<Asset> {
+    db.with_conn(|c| load_for_note(c, &note_id, &id))
+        .map_err(Into::into)
 }
 
 #[tauri::command]

@@ -211,9 +211,6 @@ impl Vault {
                     }
                     _ => {
                         let payload: AssetPayload = rmp_serde::from_slice(payload).unwrap();
-                        assert!(db
-                            .with_conn(|c| may_write_asset(c, &payload.id, None))
-                            .unwrap());
                         apply_asset_payload(db, &payload, uid, &etag, None).unwrap();
                     }
                 }

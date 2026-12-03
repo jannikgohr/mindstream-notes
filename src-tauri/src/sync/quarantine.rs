@@ -551,7 +551,8 @@ pub fn list(conn: &Connection) -> AppResult<Vec<QuarantinedItem>> {
                 COALESCE(
                     (SELECT n.id FROM sync_items t JOIN notes n ON n.id = t.row_id
                       WHERE t.space_id = q.space_id AND t.uid = q.uid AND t.kind = 'note'),
-                    (SELECT a.owning_note_id FROM sync_items t JOIN assets a ON a.id = t.row_id
+                    (SELECT a.owning_note_id FROM sync_items t JOIN assets a
+                                                   ON a.id = t.row_id AND a.space_id = t.space_id
                       WHERE t.space_id = q.space_id AND t.uid = q.uid AND t.kind = 'asset'),
                     (SELECT n.id FROM notes n
                       WHERE n.claim != 'home' AND n.awaits_uid = q.uid

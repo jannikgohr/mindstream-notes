@@ -1038,7 +1038,7 @@ fn merge_preserves_assets_with_a_deleted_creator_and_skips_unreferenced_blobs() 
                 0
             );
             assert_eq!(
-                crate::assets::load(c, "asset_BACKUP")?.bytes,
+                crate::assets::load_only_for_tests(c, "asset_BACKUP")?.bytes,
                 vec![0x89, 0x50]
             );
             Ok(())
@@ -1068,7 +1068,7 @@ fn merge_restores_every_referrer_of_a_deduplicated_asset() {
             assert_eq!(report.assets_added, 0);
             crate::notes::purge(c, "note_BACKUP")?;
             assert_eq!(
-                crate::assets::load(c, "asset_BACKUP")?.bytes,
+                crate::assets::load_only_for_tests(c, "asset_BACKUP")?.bytes,
                 vec![0x89, 0x50]
             );
             Ok(())

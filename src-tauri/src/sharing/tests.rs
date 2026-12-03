@@ -210,20 +210,33 @@ fn insert_rehome_note(conn: &rusqlite::Connection, id: &str, folder: Option<&str
     .unwrap();
 }
 
+/// The attachment `id` of `space`: its owner, whether it needs pushing,
+/// and its bytes.
 fn asset_row(
     conn: &rusqlite::Connection,
+    space: &str,
     id: &str,
-) -> (Option<String>, Option<String>, i64, Vec<u8>) {
+) -> Option<(Option<String>, i64, Vec<u8>)> {
     conn.query_row(
-        "SELECT owning_note_id, NULLIF(space_id, 'vault'), (rev > pushed_rev), bytes FROM assets WHERE id = ?1",
+        "SELECT owning_note_id, (rev > pushed_rev), bytes FROM assets WHERE space_id = ?1 AND id = ?2",
+        params![space, id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )
+    .optional()
+    .unwrap()
+}
+
+fn note_content(conn: &rusqlite::Connection, id: &str) -> (String, Option<Vec<u8>>) {
+    conn.query_row(
+        "SELECT body, yrs_state FROM notes WHERE id = ?1",
         params![id],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )
     .unwrap()
 }
 
 #[test]
-fn moving_asset_owner_across_scope_keeps_both_notes_assets_accessible() {
+fn a_note_moved_away_from_a_note_it_shares_an_attachment_with_keeps_the_id() {
     let db = crate::db::open_memory_for_tests();
     db.with_conn(|c| {
         mindstream_storage_core::spaces::add_shared(c, "scope_x")?;
@@ -239,36 +252,28 @@ fn moving_asset_owner_across_scope_keeps_both_notes_assets_accessible() {
             "UPDATE notes SET body = 'asset:mindstream/' || ?1 WHERE id IN ('owner', 'staying')",
             params![asset.id],
         )?;
+        let before = note_content(conn, "owner");
 
         rehome_note_subtree(conn, "owner", Some("scope_x"))?;
 
-        let original = asset_row(conn, &asset.id);
+        let original = asset_row(conn, "vault", &asset.id).unwrap();
         assert_eq!(original.0.as_deref(), Some("staying"));
-        assert_eq!(original.1, None);
-        assert_eq!(original.2, 1, "re-anchored assets must be pushed again");
-        assert_eq!(original.3, b"shared");
-
-        let moved_id: String = conn.query_row(
-            "SELECT asset_id FROM asset_refs WHERE note_id = 'owner'",
-            [],
-            |row| row.get(0),
-        )?;
-        assert_ne!(moved_id, asset.id);
-        let moved = asset_row(conn, &moved_id);
+        assert_eq!(original.1, 1, "re-anchored assets must be pushed again");
+        assert_eq!(original.2, b"shared");
+        let moved = asset_row(conn, "scope_x", &asset.id).unwrap();
         assert_eq!(moved.0.as_deref(), Some("owner"));
-        assert_eq!(moved.1.as_deref(), Some("scope_x"));
-        assert_eq!(moved.3, b"shared");
-
-        let staying_body: String =
-            conn.query_row("SELECT body FROM notes WHERE id = 'staying'", [], |row| {
-                row.get(0)
-            })?;
-        let moved_body: String =
-            conn.query_row("SELECT body FROM notes WHERE id = 'owner'", [], |row| {
-                row.get(0)
-            })?;
-        assert!(staying_body.contains(&asset.id));
-        assert!(moved_body.contains(&moved_id));
+        assert_eq!(moved.2, b"shared");
+        assert_eq!(
+            note_content(conn, "owner"),
+            before,
+            "nothing in the note changes"
+        );
+        for note in ["owner", "staying"] {
+            assert_eq!(
+                crate::assets::load_for_note(conn, note, &asset.id)?.bytes,
+                b"shared"
+            );
+        }
         Ok::<(), AppError>(())
     })
     .unwrap();
@@ -287,28 +292,17 @@ fn moving_non_owner_across_scope_leaves_original_blob_unchanged() {
         insert_rehome_note(conn, "moving", None);
         let asset = crate::assets::store_deduped(conn, "owner", "image/png", b"shared")?;
         crate::assets::add_ref(conn, &asset.id, "moving")?;
-        conn.execute(
-            "UPDATE notes SET body = 'asset:mindstream/' || ?1 WHERE id IN ('owner', 'moving')",
-            params![asset.id],
-        )?;
+        conn.execute("UPDATE assets SET pushed_rev = rev", [])?;
 
         rehome_note_subtree(conn, "moving", Some("scope_x"))?;
 
-        let original = asset_row(conn, &asset.id);
+        let original = asset_row(conn, "vault", &asset.id).unwrap();
         assert_eq!(original.0.as_deref(), Some("owner"));
-        assert_eq!(original.1, None);
+        assert_eq!(original.1, 0, "the original asset is left as it was");
         assert_eq!(
-            original.2, 1,
-            "the original asset remains independently syncable"
+            asset_row(conn, "scope_x", &asset.id).unwrap().0.as_deref(),
+            Some("moving")
         );
-        assert_eq!(original.3, b"shared");
-        let moved_id: String = conn.query_row(
-            "SELECT asset_id FROM asset_refs WHERE note_id = 'moving'",
-            [],
-            |row| row.get(0),
-        )?;
-        assert_ne!(moved_id, asset.id);
-        assert_eq!(asset_row(conn, &moved_id).1.as_deref(), Some("scope_x"));
         Ok::<(), AppError>(())
     })
     .unwrap();
@@ -344,27 +338,26 @@ fn moving_entire_folder_keeps_asset_id_and_unrelated_blobs() {
 
         rehome_folder_subtree(conn, "moving_folder", Some("scope_x"))?;
 
-        for note_id in ["first", "second"] {
-            let referenced: String = conn.query_row(
-                "SELECT asset_id FROM asset_refs WHERE note_id = ?1",
-                params![note_id],
-                |row| row.get(0),
-            )?;
-            assert_eq!(
-                referenced, original.id,
-                "a wholly moving reference set keeps its id"
-            );
-        }
-        assert_eq!(asset_row(conn, &original.id).1.as_deref(), Some("scope_x"));
-        assert_eq!(asset_row(conn, &duplicate.id).3, b"shared");
-        assert_eq!(asset_row(conn, &unrelated.id).3, b"other");
+        assert!(
+            asset_row(conn, "vault", &original.id).is_none(),
+            "nothing left behind"
+        );
+        assert_eq!(
+            asset_row(conn, "scope_x", &original.id).unwrap().2,
+            b"shared"
+        );
+        assert_eq!(
+            asset_row(conn, "scope_x", &duplicate.id).unwrap().2,
+            b"shared"
+        );
+        assert_eq!(asset_row(conn, "vault", &unrelated.id).unwrap().2, b"other");
         Ok::<(), AppError>(())
     })
     .unwrap();
 }
 
 #[test]
-fn scope_split_preserves_history_and_normalizes_late_saves_after_creator_purge() {
+fn a_note_moved_there_and_back_keeps_its_history_and_shows_its_attachment() {
     let db = crate::db::open_memory_for_tests();
     db.with_conn(|c| {
         mindstream_storage_core::spaces::add_shared(c, "scope_x")?;
@@ -383,36 +376,29 @@ fn scope_split_preserves_history_and_normalizes_late_saves_after_creator_purge()
             "UPDATE notes SET body = ?1, yrs_state = ?2 WHERE id IN ('creator', 'moving')",
             params![body, state],
         )?;
+        let history = |conn: &rusqlite::Connection| -> Vec<u8> {
+            conn.query_row(
+                "SELECT body FROM note_versions WHERE note_id = 'moving'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        let snapshot = history(conn);
+
         rehome_note_subtree(conn, "moving", Some("scope_x"))?;
-        let moved_id: String = conn.query_row(
-            "SELECT asset_id FROM asset_refs WHERE note_id = 'moving'",
-            [],
-            |r| r.get(0),
-        )?;
-        assert_ne!(moved_id, original.id);
-        let history: Vec<u8> = conn.query_row(
-            "SELECT body FROM note_versions WHERE note_id = 'moving'",
-            [],
-            |r| r.get(0),
-        )?;
-        assert_eq!(
-            crate::history::decompress_snapshot(&history)?,
-            body.replace(&original.id, &moved_id)
-        );
         crate::assets::release_note_assets(conn, "creator")?;
         conn.execute("DELETE FROM notes WHERE id = 'creator'", [])?;
-        assert!(crate::assets::load(conn, &original.id).is_err());
-        let (normalized_body, normalized_state) =
-            crate::assets::normalize_asset_ids_for_note(conn, "moving", &body, Some(&state))?;
-        assert_eq!(normalized_body, body.replace(&original.id, &moved_id));
-        assert_eq!(
-            crate::sync::yrs_doc::to_markdown(&normalized_state.unwrap()),
-            normalized_body
-        );
+        assert!(asset_row(conn, "vault", &original.id).is_none());
         rehome_note_subtree(conn, "moving", None)?;
-        let (again, _) = crate::assets::normalize_asset_ids_for_note(conn, "moving", &body, None)?;
-        assert_eq!(again, normalized_body);
-        assert_eq!(asset_row(conn, &moved_id).1, None);
+
+        assert_eq!(history(conn), snapshot);
+        assert_eq!(note_content(conn, "moving"), (body, Some(state)));
+        assert_eq!(
+            crate::assets::load_for_note(conn, "moving", &original.id)?.bytes,
+            b"shared"
+        );
+        assert!(asset_row(conn, "scope_x", &original.id).is_none());
         Ok::<(), AppError>(())
     })
     .unwrap();

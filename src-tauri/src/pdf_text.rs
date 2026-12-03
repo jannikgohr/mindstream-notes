@@ -1,7 +1,7 @@
 //! Native adapters for the shared PDF text cache.
 use crate::db::Db;
 use crate::error::{AppResult, CommandResult};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection};
 pub fn store_text(c: &Connection, id: &str, text: &str) -> AppResult<()> {
     mindstream_storage_core::pdf_text::store_text(c, id, text).map_err(Into::into)
 }
@@ -24,16 +24,22 @@ pub(crate) fn store_ink_text(
 #[tauri::command]
 pub fn pdf_page_text(
     db: tauri::State<'_, Db>,
+    note_id: String,
     asset_id: String,
     page_index: u32,
     text: Option<String>,
 ) -> CommandResult<Option<String>> {
     db.with_conn(|c| {
-        if let Some(text) = &text {
-            c.execute("INSERT OR REPLACE INTO pdf_page_text(asset_id, page_index, text) VALUES (?1, ?2, ?3)", params![asset_id, page_index, text])?;
-        }
-        Ok(c.query_row("SELECT text FROM pdf_page_text WHERE asset_id = ?1 AND page_index = ?2 AND extraction_version = 1", params![asset_id, page_index], |r| r.get(0)).optional()?)
-    }).map_err(Into::into)
+        mindstream_storage_core::pdf_text::page_text(
+            c,
+            &note_id,
+            &asset_id,
+            page_index,
+            text.as_deref(),
+        )
+        .map_err(Into::into)
+    })
+    .map_err(Into::into)
 }
 
 #[tauri::command]

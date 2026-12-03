@@ -134,7 +134,9 @@ fn binary_commands_round_trip_desktop_and_android_payloads_without_echoing_uploa
         let reply = call(
             &view,
             "fetch_asset_bytes",
-            InvokeBody::Json(json!({"id": response["id"], "mimeType": "image/jpeg"})),
+            InvokeBody::Json(
+                json!({"noteId": note.summary.id, "id": response["id"], "mimeType": "image/jpeg"}),
+            ),
         )
         .unwrap();
         assert!(matches!(&reply, InvokeResponseBody::Raw(_)));
@@ -142,20 +144,20 @@ fn binary_commands_round_trip_desktop_and_android_payloads_without_echoing_uploa
         let unchecked = call(
             &view,
             "fetch_asset_bytes",
-            InvokeBody::Json(json!({"id": response["id"]})),
+            InvokeBody::Json(json!({"noteId": note.summary.id, "id": response["id"]})),
         )
         .unwrap();
         assert_eq!(unchecked.deserialize::<Vec<u8>>().unwrap().len(), 5);
         assert!(call(
             &view,
             "fetch_asset_bytes",
-            InvokeBody::Json(json!({"id": response["id"], "mimeType": "application/pdf"}))
+            InvokeBody::Json(json!({"noteId": note.summary.id, "id": response["id"], "mimeType": "application/pdf"}))
         )
         .is_err());
         assert!(call(
             &view,
             "fetch_asset_bytes",
-            InvokeBody::Json(json!({"id": "missing"}))
+            InvokeBody::Json(json!({"noteId": note.summary.id, "id": "missing"}))
         )
         .is_err());
     }
@@ -279,7 +281,8 @@ fn text_cache_commands_persist_empty_pages_separately_and_reject_old_extraction_
     let note = imported(&view, false);
     let asset: Value = serde_json::from_str(&note.body).unwrap();
     let read = |index, text: Option<&str>| {
-        let mut body = json!({"assetId": asset["pdfAssetId"], "pageIndex": index});
+        let mut body =
+            json!({"noteId": note.summary.id, "assetId": asset["pdfAssetId"], "pageIndex": index});
         if let Some(text) = text {
             body["text"] = json!(text);
         }

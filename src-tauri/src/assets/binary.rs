@@ -63,7 +63,7 @@ pub async fn upload_asset_bytes<R: tauri::Runtime>(
                     &metadata.mime_type,
                     &bytes,
                 )?;
-                super::load_summary(conn, &stored.id)
+                super::load_summary_for_note(conn, &metadata.owning_note_id, &stored.id)
             })
             .map_err(Into::into)
     })
@@ -100,13 +100,14 @@ pub async fn import_pdf_note_bytes<R: tauri::Runtime>(
 #[tauri::command]
 pub async fn fetch_asset_bytes<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
+    note_id: String,
     id: String,
     mime_type: Option<String>,
 ) -> CommandResult<Response> {
     tauri::async_runtime::spawn_blocking(move || -> CommandResult<Response> {
         app.state::<Db>()
             .with_conn(|conn| {
-                let asset = super::load(conn, &id)?;
+                let asset = super::load_for_note(conn, &note_id, &id)?;
                 if mime_type.is_some_and(|mime| mime != asset.summary.mime_type) {
                     return Err(AppError::InvalidArg(
                         "Stored file has an unexpected type.".into(),
@@ -164,7 +165,7 @@ mod tests {
             )?;
             let stored =
                 super::super::store_deduped(conn, &note.summary.id, "application/pdf", &[1, 2, 3])?;
-            let summary = super::super::load_summary(conn, &stored.id)?;
+            let summary = super::super::load_summary_for_note(conn, &note.summary.id, &stored.id)?;
             assert_eq!(summary.size, 3);
             assert!(serde_json::to_value(summary)
                 .unwrap()

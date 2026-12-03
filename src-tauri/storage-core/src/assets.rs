@@ -29,6 +29,17 @@
 //!   - **freeform / ink** references remain additive. Reconciliation never
 //!     frees their assets based only on the note body, preserving undo/history.
 //!
+//! # Spaces
+//!
+//! An attachment is keyed by its space and its id, and its id never changes.
+//! A note finds an attachment in its own space only ([`load_for_note`]). A
+//! note moved to another space takes a copy of every attachment it shows
+//! there, under the same id ([`crate::sharing::rehome_assets_for_notes`]), so
+//! nothing in the note, its editor state or its history is rewritten. The
+//! same id in two spaces is two rows and two server items, each encrypted for
+//! its own space. A note that names an id its space does not have shows
+//! nothing: what one space holds never reaches another except by a move.
+//!
 //! # Deduplication
 //!
 //! Uploads are content-addressed on `content_hash` (sha256). Re-uploading
@@ -119,15 +130,11 @@ pub fn import_ink_pdf_note_inner(conn: &Connection, input: ImportInkPdfNote) -> 
         },
     )?;
     if input.bytes.is_empty() {
-        let asset = load_summary(&tx, &input.asset_id)?;
-        let scope = crate::spaces::scope(tx.query_row(
-            "SELECT space_id FROM assets WHERE id = ?1",
-            params![input.asset_id],
-            |row| row.get(0),
-        )?);
-        if !matches!(asset.mime_type.as_str(), "application/pdf" | "image/jpeg")
-            || scope != crate::sharing::note_scope(&tx, &note.summary.id)?
-        {
+        let asset =
+            load_summary_for_note(&tx, &note.summary.id, &input.asset_id).map_err(|_| {
+                AppError::InvalidArg("PDF source must be in the same share scope".into())
+            })?;
+        if !matches!(asset.mime_type.as_str(), "application/pdf" | "image/jpeg") {
             return Err(AppError::InvalidArg(
                 "PDF source must be in the same share scope".into(),
             ));
@@ -225,7 +232,7 @@ pub fn store_deduped(
 
 pub fn upload(conn: &Connection, input: UploadAsset) -> AppResult<Asset> {
     let stored = store_deduped(conn, &input.owning_note_id, &input.mime_type, &input.bytes)?;
-    load(conn, &stored.id)
+    load_for_note(conn, &input.owning_note_id, &stored.id)
 }
 
 /// Insert an asset under a caller-chosen id, skipping dedup.
@@ -235,8 +242,9 @@ pub fn upload(conn: &Connection, input: UploadAsset) -> AppResult<Asset> {
 /// different (deduped) id would leave the body pointing at nothing. Callers
 /// that can accept any id should use [`store_deduped`] instead.
 pub fn upload_with_id(conn: &Connection, id: String, input: UploadAsset) -> AppResult<Asset> {
+    let note_id = input.owning_note_id.clone();
     store_with_id(conn, &id, input)?;
-    load(conn, &id)
+    load_for_note(conn, &note_id, &id)
 }
 
 pub fn store_with_id(conn: &Connection, id: &str, input: UploadAsset) -> AppResult<()> {
@@ -322,8 +330,8 @@ pub fn add_ref(conn: &Connection, asset_id: &str, note_id: &str) -> AppResult<()
 /// assets are actually deleted, so an over-broad ref set costs nothing but a
 /// row.
 ///
-/// Ids referencing assets that don't exist (a body pasted in from another
-/// vault) are skipped rather than failing the save.
+/// Ids the note's space has no attachment for (a body pasted in from another
+/// vault or another space) are skipped rather than failing the save.
 pub fn register_body_refs(conn: &Connection, note_id: &str, body: &str) -> AppResult<()> {
     let mut counts = HashMap::new();
     count_asset_refs(body, &mut counts);
@@ -343,48 +351,21 @@ pub fn register_body_refs(conn: &Connection, note_id: &str, body: &str) -> AppRe
         conn.execute("UPDATE notes SET pdf_text = NULL, pdf_text_signature = NULL WHERE id = ?1 AND note_kind = 'ink' AND COALESCE(pdf_text_signature, '') != ?2", params![note_id, signature])?;
     }
     for asset_id in counts.keys() {
-        let exists: bool = conn
-            .query_row(
-                "SELECT 1 FROM assets WHERE id = ?1",
-                params![asset_id],
-                |_| Ok(true),
-            )
-            .optional()?
-            .unwrap_or(false);
-        if exists {
+        if note_space_has(conn, note_id, asset_id)? {
             add_ref(conn, asset_id, note_id)?;
         }
     }
     Ok(())
 }
 
-/// Rewrite stale asset ids from another scope to the matching blob in this
-/// note's current scope. An editor can stay open while its note moves across a
-/// share boundary, then save the pre-move Yjs document. Scope moves record
-/// per-note redirects so that late save resolves to the blob's current id.
-pub fn normalize_asset_ids_for_note(
-    conn: &Connection,
-    note_id: &str,
-    body: &str,
-    state: Option<&[u8]>,
-) -> AppResult<(String, Option<Vec<u8>>)> {
-    let aliases: Vec<(String, String)> = {
-        let mut remaps = conn
-            .prepare("SELECT old_asset_id, new_asset_id FROM asset_id_remaps WHERE note_id = ?1")?;
-        let rows = remaps.query_map(params![note_id], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-        })?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()?
-    };
-    let mut body = body.to_string();
-    let mut state = state.map(ToOwned::to_owned);
-    for (old_id, new_id) in aliases {
-        body = body.replace(&old_id, &new_id);
-        if let Some(bytes) = state.as_mut() {
-            *bytes = crate::yrs_doc::replace_asset_id(bytes, &old_id, &new_id);
-        }
-    }
-    Ok((body, state))
+/// Whether the space of the note `note_id` has the attachment `asset_id`.
+fn note_space_has(conn: &Connection, note_id: &str, asset_id: &str) -> AppResult<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM assets a JOIN notes n ON n.space_id = a.space_id
+                        WHERE n.id = ?1 AND a.id = ?2)",
+        params![note_id, asset_id],
+        |r| r.get(0),
+    )?)
 }
 
 /// Drop `note_id`'s claim on every asset and delete the ones nothing else
@@ -398,13 +379,16 @@ pub fn release_note_assets(conn: &Connection, note_id: &str) -> AppResult<usize>
     // Candidates: anything this note referenced, plus anything it created.
     // The second half matters for freeform / ink notes, whose references live
     // in `yrs_state` where only the upload-time ref row records them.
+    let Some(space) = note_space(conn, note_id)? else {
+        return Ok(0);
+    };
     let candidates: Vec<String> = {
         let mut stmt = conn.prepare(
             "SELECT asset_id FROM asset_refs WHERE note_id = ?1
              UNION
-             SELECT id FROM assets WHERE owning_note_id = ?1",
+             SELECT id FROM assets WHERE owning_note_id = ?1 AND space_id = ?2",
         )?;
-        let rows = stmt.query_map(params![note_id], |r| r.get::<_, String>(0))?;
+        let rows = stmt.query_map(params![note_id, space], |r| r.get::<_, String>(0))?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
     if candidates.is_empty() {
@@ -420,8 +404,9 @@ pub fn release_note_assets(conn: &Connection, note_id: &str) -> AppResult<usize>
     for asset_id in candidates {
         let survivor: Option<String> = conn
             .query_row(
-                "SELECT note_id FROM asset_refs WHERE asset_id = ?1 LIMIT 1",
-                params![asset_id],
+                "SELECT r.note_id FROM asset_refs r JOIN notes n ON n.id = r.note_id
+                  WHERE r.asset_id = ?1 AND n.space_id = ?2 LIMIT 1",
+                params![asset_id, space],
                 |r| r.get(0),
             )
             .optional()?;
@@ -433,11 +418,11 @@ pub fn release_note_assets(conn: &Connection, note_id: &str) -> AppResult<usize>
                 conn.execute(
                     "UPDATE assets
                      SET owning_note_id = ?1, modified = ?4
-                     WHERE id = ?2 AND owning_note_id = ?3",
-                    params![other_note, asset_id, note_id, now],
+                     WHERE space_id = ?5 AND id = ?2 AND owning_note_id = ?3",
+                    params![other_note, asset_id, note_id, now, space],
                 )?;
             }
-            None => removed += delete_asset(conn, &asset_id)?,
+            None => removed += delete_asset(conn, &space, &asset_id)?,
         }
     }
     Ok(removed)
@@ -494,11 +479,26 @@ pub fn live_note_referencing_asset(
     Ok(None)
 }
 
-/// Delete one asset row, queueing a server-side delete first if it had been
-/// pushed. Returns 1 if a row went away.
-pub fn delete_asset(conn: &Connection, asset_id: &str) -> AppResult<usize> {
-    crate::sync_items::retire(conn, "asset", asset_id)?;
-    Ok(conn.execute("DELETE FROM assets WHERE id = ?1", params![asset_id])?)
+/// Delete the attachment `asset_id` of the space `space_id`, queueing a
+/// server-side delete first if it had been pushed. Returns 1 if a row went
+/// away.
+pub fn delete_asset(conn: &Connection, space_id: &str, asset_id: &str) -> AppResult<usize> {
+    crate::sync_items::retire_asset(conn, space_id, asset_id)?;
+    Ok(conn.execute(
+        "DELETE FROM assets WHERE space_id = ?1 AND id = ?2",
+        params![space_id, asset_id],
+    )?)
+}
+
+/// The space of the note `note_id`, if there is such a note.
+pub fn note_space(conn: &Connection, note_id: &str) -> AppResult<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT space_id FROM notes WHERE id = ?1",
+            params![note_id],
+            |r| r.get(0),
+        )
+        .optional()?)
 }
 
 pub fn import_pdf_note_inner(conn: &Connection, input: ImportPdfNote) -> AppResult<Note> {
@@ -531,17 +531,26 @@ pub fn import_pdf_note_inner(conn: &Connection, input: ImportPdfNote) -> AppResu
     Ok(note)
 }
 
-pub fn load(conn: &Connection, id: &str) -> AppResult<Asset> {
+/// The attachment `id` as the note `note_id` shows it: from the note's own
+/// space.
+pub fn load_for_note(conn: &Connection, note_id: &str, id: &str) -> AppResult<Asset> {
+    let space = note_space(conn, note_id)?
+        .ok_or_else(|| AppError::NotFound(format!("asset {id} of note {note_id}")))?;
+    load(conn, &space, id)
+}
+
+pub fn load(conn: &Connection, space_id: &str, id: &str) -> AppResult<Asset> {
     let mut stmt = conn.prepare(
         "SELECT id, owning_note_id, mime_type, bytes, size,
                 created, modified,
                 EXISTS(SELECT 1 FROM sync_items s
-                        WHERE s.kind = 'asset' AND s.row_id = assets.id AND s.state = 'live')
+                        WHERE s.kind = 'asset' AND s.row_id = assets.id
+                          AND s.space_id = assets.space_id AND s.state = 'live')
                     AS pushed
-         FROM assets WHERE id = ?1",
+         FROM assets WHERE space_id = ?1 AND id = ?2",
     )?;
     let row_data = stmt
-        .query_row(params![id], |row| {
+        .query_row(params![space_id, id], |row| {
             let summary = row_to_summary(row)?;
             let bytes: Vec<u8> = row.get("bytes")?;
             Ok((summary, bytes))
@@ -554,14 +563,21 @@ pub fn load(conn: &Connection, id: &str) -> AppResult<Asset> {
     }
 }
 
-pub fn load_summary(conn: &Connection, id: &str) -> AppResult<AssetSummary> {
+/// [`load_for_note`] without the bytes.
+pub fn load_summary_for_note(
+    conn: &Connection,
+    note_id: &str,
+    id: &str,
+) -> AppResult<AssetSummary> {
     conn.query_row(
-        "SELECT id, owning_note_id, mime_type, size, created, modified,
+        "SELECT a.id, a.owning_note_id, a.mime_type, a.size, a.created, a.modified,
                 EXISTS(SELECT 1 FROM sync_items s
-                        WHERE s.kind = 'asset' AND s.row_id = assets.id AND s.state = 'live')
+                        WHERE s.kind = 'asset' AND s.row_id = a.id
+                          AND s.space_id = a.space_id AND s.state = 'live')
                     AS pushed
-         FROM assets WHERE id = ?1",
-        params![id],
+         FROM assets a JOIN notes n ON n.space_id = a.space_id
+         WHERE n.id = ?1 AND a.id = ?2",
+        params![note_id, id],
         row_to_summary,
     )
     .optional()?
@@ -663,8 +679,11 @@ pub fn purge_unreferenced_markdown_assets(conn: &Connection, note_id: &str) -> A
     delete_if_unreferenced(conn, rebuilt.released)
 }
 
+/// An attachment: its space and its id.
+type Key = (String, String);
+
 struct Rebuilt {
-    released: Vec<String>,
+    released: Vec<Key>,
     /// The note links an asset this device doesn't hold yet, so it has no row
     /// for it until a rebuild after the asset arrives.
     waits_for_asset: bool,
@@ -687,6 +706,12 @@ fn rebuild_markdown_refs(conn: &Connection, note_id: &str) -> AppResult<Rebuilt>
             waits_for_asset: false,
         });
     }
+    let Some(space) = note_space(conn, note_id)? else {
+        return Ok(Rebuilt {
+            released: Vec::new(),
+            waits_for_asset: false,
+        });
+    };
 
     // Assets this note referenced before the rebuild. Anything that drops off
     // the list is a deletion candidate, but only once no OTHER note claims it
@@ -704,18 +729,9 @@ fn rebuild_markdown_refs(conn: &Connection, note_id: &str) -> AppResult<Rebuilt>
     )?;
     let mut waits_for_asset = false;
     for asset_id in refs.keys() {
-        // INSERT OR IGNORE tolerates ids that point at assets which no longer
-        // exist (a body pasted in from another vault); the FK would otherwise
-        // fail the whole sweep over one dead link.
-        let exists: bool = conn
-            .query_row(
-                "SELECT 1 FROM assets WHERE id = ?1",
-                params![asset_id],
-                |_| Ok(true),
-            )
-            .optional()?
-            .unwrap_or(false);
-        if exists {
+        // An id the note's space has no attachment for (one pasted in from
+        // another vault or space) gets no row.
+        if asset_exists(conn, &space, asset_id)? {
             add_ref(conn, asset_id, note_id)?;
         } else {
             waits_for_asset = true;
@@ -724,17 +740,18 @@ fn rebuild_markdown_refs(conn: &Connection, note_id: &str) -> AppResult<Rebuilt>
 
     // Candidates: rows this note just released, plus rows it created that
     // never had a body reference at all.
-    let mut candidates: Vec<String> = previous
+    let mut candidates: Vec<Key> = previous
         .into_iter()
         .filter(|id| !refs.contains_key(id))
+        .map(|id| (space.clone(), id))
         .collect();
     {
-        let mut stmt = conn.prepare("SELECT id FROM assets WHERE owning_note_id = ?1")?;
-        let rows = stmt.query_map(params![note_id], |r| r.get::<_, String>(0))?;
+        let mut stmt = conn.prepare("SELECT space_id, id FROM assets WHERE owning_note_id = ?1")?;
+        let rows = stmt.query_map(params![note_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
         for row in rows {
-            let id = row?;
-            if !refs.contains_key(&id) && !candidates.contains(&id) {
-                candidates.push(id);
+            let key: Key = row?;
+            if (key.0 != space || !refs.contains_key(&key.1)) && !candidates.contains(&key) {
+                candidates.push(key);
             }
         }
     }
@@ -744,22 +761,14 @@ fn rebuild_markdown_refs(conn: &Connection, note_id: &str) -> AppResult<Rebuilt>
     })
 }
 
-/// Delete each candidate that no `asset_refs` row claims any more.
-fn delete_if_unreferenced(conn: &Connection, candidates: Vec<String>) -> AppResult<usize> {
+/// Delete each candidate that no note of its space claims any more.
+fn delete_if_unreferenced(conn: &Connection, candidates: Vec<Key>) -> AppResult<usize> {
     let mut removed = 0usize;
-    for asset_id in candidates {
-        let still_referenced: bool = conn
-            .query_row(
-                "SELECT 1 FROM asset_refs WHERE asset_id = ?1 LIMIT 1",
-                params![asset_id],
-                |_| Ok(true),
-            )
-            .optional()?
-            .unwrap_or(false);
-        if still_referenced {
+    for (space, asset_id) in candidates {
+        if is_referenced(conn, &space, &asset_id)? {
             continue;
         }
-        removed += delete_asset(conn, &asset_id)?;
+        removed += delete_asset(conn, &space, &asset_id)?;
     }
     Ok(removed)
 }
@@ -793,15 +802,21 @@ fn sweep_queued(conn: &Connection) -> AppResult<usize> {
     for note_id in query_ids(conn, "SELECT note_id FROM asset_sweep_notes")? {
         candidates.extend(sweep.rebuild(conn, note_id)?);
     }
-    candidates.extend(query_ids(conn, "SELECT asset_id FROM asset_sweep_assets")?);
+    candidates.extend(query_keys(
+        conn,
+        "SELECT a.space_id, a.id FROM assets a
+          WHERE a.id IN (SELECT asset_id FROM asset_sweep_assets)",
+    )?);
     // Assets orphaned by a path that never ran release_note_assets, notably
     // a folder delete, where SQLite cascades the notes away and the FK just
     // nulls `owning_note_id`.
-    candidates.extend(query_ids(
+    candidates.extend(query_keys(
         conn,
-        "SELECT a.id FROM assets a
-         WHERE a.owning_note_id IS NULL
-           AND NOT EXISTS (SELECT 1 FROM asset_refs r WHERE r.asset_id = a.id)",
+        &format!(
+            "SELECT a.space_id, a.id FROM assets a
+              WHERE a.owning_note_id IS NULL AND NOT {}",
+            REFERENCED_SQL
+        ),
     )?);
     let removed = sweep.delete_unclaimed(conn, candidates)?;
 
@@ -823,7 +838,7 @@ struct Sweep {
 }
 
 impl Sweep {
-    fn rebuild(&mut self, conn: &Connection, note_id: String) -> AppResult<Vec<String>> {
+    fn rebuild(&mut self, conn: &Connection, note_id: String) -> AppResult<Vec<Key>> {
         let rebuilt = rebuild_markdown_refs(conn, &note_id)?;
         if rebuilt.waits_for_asset {
             self.waiting.push(note_id.clone());
@@ -836,25 +851,28 @@ impl Sweep {
     /// rebuilt, and one can show an asset without a row for it. So before
     /// freeing, every other markdown note that links an unclaimed id is
     /// rebuilt, one pass over the vault per round, and the check repeats.
-    fn delete_unclaimed(&mut self, conn: &Connection, candidates: Vec<String>) -> AppResult<usize> {
+    fn delete_unclaimed(&mut self, conn: &Connection, candidates: Vec<Key>) -> AppResult<usize> {
         let mut removed = 0usize;
-        let mut candidates: HashSet<String> = candidates.into_iter().collect();
+        let mut candidates: HashSet<Key> = candidates.into_iter().collect();
         while !candidates.is_empty() {
             let mut unclaimed = HashSet::new();
-            for asset_id in candidates.drain() {
-                if asset_exists(conn, &asset_id)? && !is_referenced(conn, &asset_id)? {
-                    unclaimed.insert(asset_id);
+            for (space, asset_id) in candidates.drain() {
+                if asset_exists(conn, &space, &asset_id)?
+                    && !is_referenced(conn, &space, &asset_id)?
+                {
+                    unclaimed.insert((space, asset_id));
                 }
             }
             if unclaimed.is_empty() {
                 break;
             }
-            for note_id in self.unrebuilt_notes_linking(conn, &unclaimed)? {
+            let ids = unclaimed.iter().map(|(_, id)| id.clone()).collect();
+            for note_id in self.unrebuilt_notes_linking(conn, &ids)? {
                 candidates.extend(self.rebuild(conn, note_id)?);
             }
-            for asset_id in unclaimed {
-                if !is_referenced(conn, &asset_id)? {
-                    removed += delete_asset(conn, &asset_id)?;
+            for (space, asset_id) in unclaimed {
+                if !is_referenced(conn, &space, &asset_id)? {
+                    removed += delete_asset(conn, &space, &asset_id)?;
                 }
             }
         }
@@ -913,18 +931,24 @@ fn links_any(bytes: &[u8], ids: &HashSet<String>, longest_id: usize) -> bool {
     false
 }
 
-fn asset_exists(conn: &Connection, asset_id: &str) -> AppResult<bool> {
+fn asset_exists(conn: &Connection, space_id: &str, asset_id: &str) -> AppResult<bool> {
     Ok(conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM assets WHERE id = ?1)",
-        params![asset_id],
+        "SELECT EXISTS(SELECT 1 FROM assets WHERE space_id = ?1 AND id = ?2)",
+        params![space_id, asset_id],
         |r| r.get(0),
     )?)
 }
 
-fn is_referenced(conn: &Connection, asset_id: &str) -> AppResult<bool> {
+/// Whether a note of the space of the attachment `a` names it in
+/// `asset_refs`.
+pub const REFERENCED_SQL: &str =
+    "EXISTS(SELECT 1 FROM asset_refs r JOIN notes n ON n.id = r.note_id
+                WHERE r.asset_id = a.id AND n.space_id = a.space_id)";
+
+fn is_referenced(conn: &Connection, space_id: &str, asset_id: &str) -> AppResult<bool> {
     Ok(conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM asset_refs WHERE asset_id = ?1)",
-        params![asset_id],
+        &format!("SELECT {REFERENCED_SQL} FROM (SELECT ?1 AS space_id, ?2 AS id) a"),
+        params![space_id, asset_id],
         |r| r.get(0),
     )?)
 }
@@ -932,6 +956,12 @@ fn is_referenced(conn: &Connection, asset_id: &str) -> AppResult<bool> {
 fn query_ids(conn: &Connection, sql: &str) -> AppResult<Vec<String>> {
     let mut stmt = conn.prepare(sql)?;
     let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+fn query_keys(conn: &Connection, sql: &str) -> AppResult<Vec<Key>> {
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 

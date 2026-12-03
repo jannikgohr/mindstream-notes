@@ -530,6 +530,24 @@ fn apply_at(
         };
 
         let exists = existing.is_some();
+        // A note that comes into this space from another brings what it
+        // shows along, as a move here would. Not into a folder this account
+        // can only read: whoever moved it there put its attachments up.
+        if changes_space {
+            let read_only: bool = tx.query_row(
+                &format!("SELECT {}", spaces::read_only_sql("?1")),
+                params![spaces::id(scope)],
+                |r| r.get(0),
+            )?;
+            if !read_only {
+                mindstream_storage_core::sharing::rehome_assets_for_notes(
+                    &tx,
+                    std::slice::from_ref(&payload.id),
+                    scope,
+                    true,
+                )?;
+            }
+        }
         if exists {
             tx.execute(
                 "UPDATE notes

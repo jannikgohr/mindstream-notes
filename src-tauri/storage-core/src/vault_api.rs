@@ -1,6 +1,6 @@
 //! Typed operations used by the browser worker. All writes use the same
 //! repositories as native commands, including CRDT and attachment bookkeeping.
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -81,6 +81,7 @@ pub enum VaultRequest {
         input: assets::UploadAsset,
     },
     FetchDrawingAsset {
+        note_id: String,
         id: String,
     },
     ImportPdfNote {
@@ -133,6 +134,7 @@ pub enum VaultRequest {
         expected_signature: Option<String>,
     },
     PdfPageText {
+        note_id: String,
         asset_id: String,
         page_index: u32,
         text: Option<String>,
@@ -305,7 +307,7 @@ pub fn dispatch(conn: &mut Connection, request: VaultRequest) -> AppResult<Value
         RestoreMany { items } => result(tree_batch::restore_many_items(conn, items)?),
         PurgeMany { items } => result(tree_batch::purge_many_items(conn, items)?),
         UploadDrawingAsset { input } => result(assets::upload(conn, input)?),
-        FetchDrawingAsset { id } => result(assets::load(conn, &id)?),
+        FetchDrawingAsset { note_id, id } => result(assets::load_for_note(conn, &note_id, &id)?),
         ImportPdfNote { input } => result(assets::import_pdf_note_inner(conn, input)?),
         ImportInkPdfNote { input } => result(assets::import_ink_pdf_note_inner(conn, input)?),
         SweepUnreferencedMarkdownAssets {} => {
@@ -485,15 +487,17 @@ pub fn dispatch(conn: &mut Connection, request: VaultRequest) -> AppResult<Value
             result(())
         }
         PdfPageText {
+            note_id,
             asset_id,
             page_index,
             text,
-        } => {
-            if let Some(text) = text {
-                conn.execute("INSERT OR REPLACE INTO pdf_page_text(asset_id, page_index, text) VALUES (?1, ?2, ?3)", params![asset_id, page_index, text])?;
-            }
-            result(conn.query_row("SELECT text FROM pdf_page_text WHERE asset_id = ?1 AND page_index = ?2 AND extraction_version = 1", params![asset_id, page_index], |r|r.get::<_,String>(0)).optional()?)
-        }
+        } => result(crate::pdf_text::page_text(
+            conn,
+            &note_id,
+            &asset_id,
+            page_index,
+            text.as_deref(),
+        )?),
         DrawingSaveInkState { note_id, yrs_state } => {
             // Same write path as the native `drawing_save_ink_state` command, which maps a
             // missing note to NotFound.

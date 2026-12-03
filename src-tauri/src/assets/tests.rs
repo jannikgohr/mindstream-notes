@@ -59,7 +59,9 @@ fn upload_then_fetch_round_trip() {
     assert!(!asset.summary.pushed);
     assert_eq!(asset.bytes, bytes);
 
-    let loaded = db.with_conn(|c| load(c, &asset.summary.id)).unwrap();
+    let loaded = db
+        .with_conn(|c| load_only_for_tests(c, &asset.summary.id))
+        .unwrap();
     assert_eq!(loaded.bytes, bytes);
 }
 
@@ -105,14 +107,15 @@ fn purging_owning_note_frees_its_unshared_assets() {
 
     db.with_conn(|c| crate::notes::purge(c, &note_id)).unwrap();
 
-    let res = db.with_conn(|c| load(c, &asset.summary.id));
+    let res = db.with_conn(|c| load_only_for_tests(c, &asset.summary.id));
     assert!(res.is_err(), "asset should be gone after owning note purge");
 }
 
 #[test]
 fn fetch_unknown_id_is_not_found() {
     let db = open_memory_for_tests();
-    let res = db.with_conn(|c| load(c, "asset_nope"));
+    let note = make_note(&db);
+    let res = db.with_conn(|c| load_for_note(c, &note, "asset_nope"));
     match res {
         Err(AppError::NotFound(_)) => {}
         other => panic!("expected NotFound, got {other:?}"),
@@ -142,7 +145,7 @@ fn import_pdf_creates_pdf_note_with_separate_asset() {
     let pointer: serde_json::Value = serde_json::from_str(&note.body).unwrap();
     let asset_id = pointer["pdfAssetId"].as_str().unwrap();
 
-    let asset = db.with_conn(|c| load(c, asset_id)).unwrap();
+    let asset = db.with_conn(|c| load_only_for_tests(c, asset_id)).unwrap();
     assert_eq!(asset.summary.owning_note_id, Some(note.summary.id));
     assert_eq!(asset.summary.mime_type, "application/pdf");
     assert_eq!(asset.bytes, pdf_bytes);
@@ -217,7 +220,9 @@ fn purge_unreferenced_markdown_assets_is_noop_for_non_markdown_notes() {
         .unwrap();
 
     assert_eq!(removed, 0);
-    assert!(db.with_conn(|c| load(c, &asset.summary.id)).is_ok());
+    assert!(db
+        .with_conn(|c| load_only_for_tests(c, &asset.summary.id))
+        .is_ok());
 }
 
 #[test]
@@ -272,7 +277,7 @@ fn markdown_update_keeps_unreferenced_asset_for_editor_undo() {
     })
     .unwrap();
 
-    let res = db.with_conn(|c| load(c, &asset.summary.id));
+    let res = db.with_conn(|c| load_only_for_tests(c, &asset.summary.id));
     assert!(
         res.is_ok(),
         "normal saves must not delete an asset still reachable from editor undo"
@@ -319,7 +324,7 @@ fn startup_sweep_deletes_unreferenced_asset_without_history_ref() {
         .unwrap();
 
     assert_eq!(removed, 1);
-    let res = db.with_conn(|c| load(c, &asset.summary.id));
+    let res = db.with_conn(|c| load_only_for_tests(c, &asset.summary.id));
     assert!(
         res.is_err(),
         "startup sweep deletes assets with no live/history refs"
@@ -370,7 +375,7 @@ fn startup_sweep_is_noop_when_asset_still_referenced() {
         removed, 0,
         "a still-referenced asset must survive the sweep"
     );
-    let res = db.with_conn(|c| load(c, &asset.summary.id));
+    let res = db.with_conn(|c| load_only_for_tests(c, &asset.summary.id));
     assert!(res.is_ok(), "referenced asset must not be deleted");
 
     // A pull stores the sending device's `modified`, which can predate the
@@ -484,7 +489,7 @@ fn startup_sweep_aggregates_across_multiple_markdown_notes() {
     assert_eq!(removed, 2, "sweep should sum removals across all notes");
     for id in assets {
         assert!(
-            db.with_conn(|c| load(c, &id)).is_err(),
+            db.with_conn(|c| load_only_for_tests(c, &id)).is_err(),
             "each note's orphaned asset should be gone"
         );
     }
@@ -532,7 +537,8 @@ fn markdown_cleanup_keeps_history_referenced_asset_until_history_pruned() {
     db.with_conn(sweep_unreferenced_markdown_assets_inner)
         .unwrap();
     assert!(
-        db.with_conn(|c| load(c, &asset.summary.id)).is_ok(),
+        db.with_conn(|c| load_only_for_tests(c, &asset.summary.id))
+            .is_ok(),
         "history snapshot keeps the asset alive"
     );
 
@@ -550,7 +556,7 @@ fn markdown_cleanup_keeps_history_referenced_asset_until_history_pruned() {
     db.with_conn(sweep_unreferenced_markdown_assets_inner)
         .unwrap();
 
-    let res = db.with_conn(|c| load(c, &asset.summary.id));
+    let res = db.with_conn(|c| load_only_for_tests(c, &asset.summary.id));
     assert!(
         res.is_err(),
         "asset is deleted once the last history reference is pruned"
@@ -720,7 +726,7 @@ fn an_asset_referenced_by_two_notes_survives_purging_one() {
     db.with_conn(|c| crate::notes::purge(c, &first)).unwrap();
 
     assert!(
-        db.with_conn(|c| load(c, &asset_id)).is_ok(),
+        db.with_conn(|c| load_only_for_tests(c, &asset_id)).is_ok(),
         "the surviving note still references this asset"
     );
     // And a sweep must not finish the job either — the second note's body
@@ -728,7 +734,7 @@ fn an_asset_referenced_by_two_notes_survives_purging_one() {
     db.with_conn(sweep_unreferenced_markdown_assets_inner)
         .unwrap();
     assert!(
-        db.with_conn(|c| load(c, &asset_id)).is_ok(),
+        db.with_conn(|c| load_only_for_tests(c, &asset_id)).is_ok(),
         "a referenced asset must survive the reconciliation sweep"
     );
 }
@@ -745,11 +751,11 @@ fn purging_the_last_referencing_note_frees_the_asset() {
     db.with_conn(|c| add_ref(c, &asset_id, &second)).unwrap();
 
     db.with_conn(|c| crate::notes::purge(c, &first)).unwrap();
-    assert!(db.with_conn(|c| load(c, &asset_id)).is_ok());
+    assert!(db.with_conn(|c| load_only_for_tests(c, &asset_id)).is_ok());
 
     db.with_conn(|c| crate::notes::purge(c, &second)).unwrap();
     assert!(
-        db.with_conn(|c| load(c, &asset_id)).is_err(),
+        db.with_conn(|c| load_only_for_tests(c, &asset_id)).is_err(),
         "nothing references it any more, so the bytes go"
     );
 }
@@ -944,7 +950,7 @@ fn the_sweep_never_frees_a_freeform_notes_asset() {
 
     assert_eq!(removed, 0);
     assert!(
-        db.with_conn(|c| load(c, &asset_id)).is_ok(),
+        db.with_conn(|c| load_only_for_tests(c, &asset_id)).is_ok(),
         "a drawing's asset is not referenced from any body and must survive"
     );
 }
@@ -995,7 +1001,7 @@ fn the_sweep_collects_assets_orphaned_by_a_folder_delete() {
         .with_conn(sweep_unreferenced_markdown_assets_inner)
         .unwrap();
     assert_eq!(removed, 1);
-    assert!(db.with_conn(|c| load(c, &asset_id)).is_err());
+    assert!(db.with_conn(|c| load_only_for_tests(c, &asset_id)).is_err());
 }
 
 #[test]
@@ -1034,7 +1040,7 @@ fn the_sweep_frees_an_image_whose_last_reference_went_with_a_folder() {
     .unwrap();
     db.with_conn(sweep_unreferenced_markdown_assets_inner)
         .unwrap();
-    assert!(db.with_conn(|c| load(c, &asset_id)).is_ok());
+    assert!(db.with_conn(|c| load_only_for_tests(c, &asset_id)).is_ok());
 
     db.with_conn(|c| crate::collections::delete(c, &folder))
         .unwrap();
@@ -1043,11 +1049,11 @@ fn the_sweep_frees_an_image_whose_last_reference_went_with_a_folder() {
         .with_conn(sweep_unreferenced_markdown_assets_inner)
         .unwrap();
     assert_eq!(removed, 1);
-    assert!(db.with_conn(|c| load(c, &asset_id)).is_err());
+    assert!(db.with_conn(|c| load_only_for_tests(c, &asset_id)).is_err());
 }
 
 #[test]
-fn stale_save_after_scope_move_uses_remap_after_original_blob_is_purged() {
+fn a_save_after_a_scope_move_keeps_the_id_after_the_original_blob_is_purged() {
     let db = open_memory_for_tests();
     db.with_conn(|c| {
         mindstream_storage_core::spaces::add_shared(c, "scope_x")?;
@@ -1091,20 +1097,10 @@ fn stale_save_after_scope_move_uses_remap_after_original_blob_is_purged() {
     })
     .unwrap();
 
-    let new_id: String = db
-        .with_conn(|c| {
-            Ok(c.query_row(
-                "SELECT new_asset_id FROM asset_id_remaps
-                  WHERE note_id = ?1 AND old_asset_id = ?2",
-                params![moving, old_id],
-                |row| row.get(0),
-            )?)
-        })
-        .unwrap();
-    assert_ne!(new_id, old_id);
-
     db.with_conn(|c| crate::notes::purge(c, &staying)).unwrap();
-    assert!(db.with_conn(|c| load(c, &old_id)).is_err());
+    assert!(db
+        .with_conn(|c| load_for_note(c, &staying, &old_id))
+        .is_err());
 
     db.with_conn_mut(|c| {
         update_note(
@@ -1125,12 +1121,12 @@ fn stale_save_after_scope_move_uses_remap_after_original_blob_is_purged() {
     .unwrap();
 
     let saved = db.with_conn(|c| crate::notes::load(c, &moving)).unwrap();
-    assert!(saved.body.contains(&new_id));
-    assert!(!saved.body.contains(&old_id));
-    let saved_markdown = crate::sync::yrs_doc::to_markdown(&saved.yrs_state);
-    assert!(saved_markdown.contains(&new_id));
-    assert!(!saved_markdown.contains(&old_id));
-    assert!(db.with_conn(|c| load(c, &new_id)).is_ok());
+    assert_eq!(saved.body, stale_body);
+    assert_eq!(
+        crate::sync::yrs_doc::to_markdown(&saved.yrs_state),
+        stale_body
+    );
+    assert!(db.with_conn(|c| load_for_note(c, &moving, &old_id)).is_ok());
 }
 
 // ---------- stale rendered body ----------
@@ -1197,7 +1193,7 @@ fn the_sweep_keeps_an_image_only_the_crdt_still_shows() {
         .unwrap();
 
     assert_eq!(removed, 0, "the editor still draws this image");
-    assert!(db.with_conn(|c| load(c, &asset_id)).is_ok());
+    assert!(db.with_conn(|c| load_only_for_tests(c, &asset_id)).is_ok());
     let tombstones: i64 = db
         .with_conn(|c| {
             Ok(c.query_row(
@@ -1245,7 +1241,7 @@ fn the_sweep_keeps_an_image_a_note_shows_without_a_reference_row() {
         .unwrap();
 
     assert_eq!(removed, 0, "the editor still draws this image");
-    assert!(db.with_conn(|c| load(c, &asset_id)).is_ok());
+    assert!(db.with_conn(|c| load_only_for_tests(c, &asset_id)).is_ok());
 }
 
 #[test]
@@ -1276,5 +1272,5 @@ fn the_sweep_frees_an_image_the_crdt_deleted() {
         .unwrap();
 
     assert_eq!(removed, 1, "a deleted image block is not a live reference");
-    assert!(db.with_conn(|c| load(c, &asset_id)).is_err());
+    assert!(db.with_conn(|c| load_only_for_tests(c, &asset_id)).is_err());
 }

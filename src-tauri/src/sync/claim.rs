@@ -276,6 +276,7 @@ fn wait_for(conn: &Connection, table: &str, id: &str, from: &Link, to: &Link) ->
             conn,
             &[id.to_string()],
             target.as_deref(),
+            false,
         )?;
     }
     follow_seen(conn, &to.space, &to.uid)
@@ -836,12 +837,13 @@ fn follow_seen(conn: &Connection, space: &str, uid: &str) -> AppResult<()> {
 }
 
 fn delete_asset(conn: &Connection, etebase_uid: &str, scope: Option<&str>) -> AppResult<()> {
-    let Some(id) = sync_items::row_of(conn, "asset", spaces::id(scope), etebase_uid)? else {
+    let space = spaces::id(scope);
+    let Some(id) = sync_items::row_of(conn, "asset", space, etebase_uid)? else {
         return Ok(());
     };
     let unsent: bool = conn.query_row(
-        "SELECT rev > pushed_rev FROM assets WHERE id = ?1",
-        params![id],
+        "SELECT rev > pushed_rev FROM assets WHERE space_id = ?1 AND id = ?2",
+        params![space, id],
         |r| r.get(0),
     )?;
     let drawn_by = crate::assets::live_note_referencing_asset(conn, &id, scope)?;
@@ -852,15 +854,15 @@ fn delete_asset(conn: &Connection, etebase_uid: &str, scope: Option<&str>) -> Ap
         // never uploaded. Or it is still here and no longer shows the asset:
         // once it is deleted, other devices skip an asset that names it.
         conn.execute(
-            "UPDATE assets SET owning_note_id = ?2 WHERE id = ?1",
-            params![id, note_id],
+            "UPDATE assets SET owning_note_id = ?3 WHERE space_id = ?1 AND id = ?2",
+            params![space, id, note_id],
         )?;
     }
     if unsent || drawn_by.is_some() {
-        sync_items::forget(conn, "asset", &id)?;
+        sync_items::forget_asset(conn, space, &id)?;
         conn.execute(
-            "UPDATE assets SET claim = 'let_go', rev = rev + 1 WHERE id = ?1",
-            params![id],
+            "UPDATE assets SET rev = rev + 1 WHERE space_id = ?1 AND id = ?2",
+            params![space, id],
         )?;
         if !unsent {
             log::warn!(
@@ -869,7 +871,10 @@ fn delete_asset(conn: &Connection, etebase_uid: &str, scope: Option<&str>) -> Ap
         }
         return Ok(());
     }
-    conn.execute("DELETE FROM assets WHERE id = ?1", params![id])?;
+    conn.execute(
+        "DELETE FROM assets WHERE space_id = ?1 AND id = ?2",
+        params![space, id],
+    )?;
     Ok(())
 }
 
@@ -1111,27 +1116,6 @@ pub(super) fn arrived(
     Ok(())
 }
 
-/// Whether an asset pulled from `scope` may write the row `id`: there is
-/// none, it is in that space, or its own space let it go.
-pub(super) fn may_write_asset(conn: &Connection, id: &str, scope: Option<&str>) -> AppResult<bool> {
-    let home: Option<(Option<String>, Option<String>, String)> = conn
-        .query_row(
-            &format!(
-                "SELECT space_id, {}, claim FROM assets WHERE id = ?1",
-                live_uid_sql("asset", "assets.id")
-            ),
-            params![id],
-            |r| Ok((spaces::scope(r.get(0)?), r.get(1)?, r.get(2)?)),
-        )
-        .optional()?;
-    Ok(match home {
-        None => true,
-        Some((home, ..)) if home.as_deref() == scope => true,
-        Some((_, None, claim)) => claim == "let_go",
-        Some(_) => false,
-    })
-}
-
 // ---------- after the pulls ----------
 
 /// Rows that wait count one more sync. One that has waited long enough
@@ -1304,14 +1288,15 @@ pub(super) fn follow_parent_space(conn: &mut Connection) -> AppResult<()> {
     for (id, scope) in notes {
         mindstream_storage_core::moves::carried_row(&tx, "notes", &id, 1)?;
         sync_items::retire(&tx, "note", &id)?;
-        tx.execute(
-            "UPDATE notes SET space_id = ?2, rev = rev + 1 WHERE id = ?1",
-            params![id, spaces::id(scope.as_deref())],
-        )?;
         mindstream_storage_core::sharing::rehome_assets_for_notes(
             &tx,
             std::slice::from_ref(&id),
             scope.as_deref(),
+            true,
+        )?;
+        tx.execute(
+            "UPDATE notes SET space_id = ?2, rev = rev + 1 WHERE id = ?1",
+            params![id, spaces::id(scope.as_deref())],
         )?;
         mindstream_storage_core::sharing::take_back_left_items(&tx, "notes", "note")?;
         log::info!("[sync] note {id} follows the folder it is in to its space");
@@ -1341,41 +1326,11 @@ pub(super) fn follow_parent_space(conn: &mut Connection) -> AppResult<()> {
     Ok(())
 }
 
-/// An attachment belongs in the space its note is in. One that has an
-/// item elsewhere once every space has been pulled was not known to the
-/// device that moved the note: added on another device before that one
-/// heard of the move. Nothing else will move it, so this device does, as a
-/// move here would. Not into a folder this account can only read.
-pub(super) fn bring_attachments_along(conn: &Connection) -> AppResult<()> {
-    // By what the note shows as well as by who owns it: a note that was
-    // deleted and made again by the item of its new space is no owner any
-    // more, and an image that another note has too has that one for owner.
-    let notes: Vec<(String, Option<String>)> = {
-        let mut stmt = conn.prepare(&format!(
-            "SELECT DISTINCT n.id, n.space_id FROM notes n
-               JOIN assets a ON a.owning_note_id = n.id
-                             OR a.id IN (SELECT asset_id FROM asset_refs WHERE note_id = n.id)
-              WHERE n.claim = 'home' AND a.claim = 'home'
-                AND a.space_id != n.space_id
-                AND NOT {}",
-            read_only_scope("n")
-        ))?;
-        let rows = stmt.query_map([], |r| Ok((r.get(0)?, spaces::scope(r.get(1)?))))?;
-        rows.collect::<rusqlite::Result<_>>()?
-    };
-    for (id, scope) in notes {
-        mindstream_storage_core::sharing::rehome_assets_for_notes(conn, &[id], scope.as_deref())?;
-    }
-    Ok(())
-}
-
 /// Keep what this device holds of the note `id`, which was moved where this
 /// device cannot follow, as a conflict copy where the note was. The copy's
-/// id comes from the note's id and text, and so do its attachments' ids, so
-/// every device that holds the same leftover makes the same copy. An
-/// attachment keeps its id for the other notes that show it, and goes
-/// otherwise: under the old id it would stand in the way of the one the note
-/// has wherever it was moved to. Returns the copy's id.
+/// id comes from the note's id and text, so every device that holds the same
+/// leftover makes the same copy. It shows the note's attachments under their
+/// ids, as the note did. Returns the copy's id.
 ///
 /// An editor open on the note carries on in the copy: the sync reports both
 /// ids (`SyncCompletedEvent::notes_replaced`).
@@ -1479,66 +1434,50 @@ fn copy_contents(tx: &Connection, id: &str, new: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// The attachments of the note `id`, for its copy `new`, under ids derived
-/// from the copy's, which the copy then shows.
+/// The attachments of the note `id`, for its copy `new` in the same space,
+/// which shows them under the same ids. One that went ahead to where the
+/// note was moved and is gone from here comes back from there.
 fn copy_attachments(tx: &Connection, id: &str, new: &str) -> AppResult<()> {
     let now = mindstream_storage_core::time::now_ms();
-    // Attachments of a note that waited went ahead to where it was moved.
-    // The copy takes them too, into its own space, and leaves them there.
-    let attached: Vec<(String, bool)> = {
+    let space: String = tx.query_row(
+        "SELECT space_id FROM notes WHERE id = ?1",
+        params![new],
+        |r| r.get(0),
+    )?;
+    let attached: Vec<String> = {
         let mut stmt = tx.prepare(
-            "SELECT a.id, a.space_id = n.space_id FROM assets a
-               JOIN notes n ON n.id = ?1
-              WHERE a.owning_note_id = ?1
-                 OR a.id IN (SELECT asset_id FROM asset_refs WHERE note_id = ?1)",
+            "SELECT asset_id FROM asset_refs WHERE note_id = ?1
+             UNION SELECT id FROM assets WHERE owning_note_id = ?1",
         )?;
-        let rows = stmt.query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let rows = stmt.query_map(params![id], |r| r.get(0))?;
         rows.collect::<rusqlite::Result<_>>()?
     };
-    for (asset, here) in attached {
-        let own = mindstream_storage_core::notes::copy_asset_id(new, &asset);
+    for asset in attached {
         tx.execute(
             "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created,
                                 modified, space_id, content_hash)
-             SELECT ?2, ?3, mime_type, bytes, size, created, ?4,
-                    (SELECT space_id FROM notes WHERE id = ?3), content_hash
-               FROM assets WHERE id = ?1
-             ON CONFLICT (id) DO NOTHING",
-            params![asset, own, new, now],
+             SELECT id, ?3, mime_type, bytes, size, created, ?4, ?2, content_hash
+               FROM assets WHERE id = ?1 AND owning_note_id = ?5
+              ORDER BY space_id LIMIT 1
+             ON CONFLICT (space_id, id) DO NOTHING",
+            params![asset, space, new, now, id],
         )?;
-        mindstream_storage_core::sharing::rewrite_note_asset_id(tx, new, &asset, &own)?;
-        // A save from an editor that still shows the old attachment.
-        mindstream_storage_core::sharing::record_asset_remap(tx, new, &asset, &own)?;
-        mindstream_storage_core::assets::add_ref(tx, &own, new)?;
-        tx.execute(
-            "DELETE FROM asset_refs WHERE asset_id = ?1 AND note_id = ?2",
-            params![asset, id],
+        let here: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM assets WHERE space_id = ?1 AND id = ?2)",
+            params![space, asset],
+            |r| r.get(0),
         )?;
         if !here {
             continue;
         }
-        let shown_by: Option<String> = tx
-            .query_row(
-                "SELECT note_id FROM asset_refs WHERE asset_id = ?1 LIMIT 1",
-                params![asset],
-                |r| r.get(0),
-            )
-            .optional()?;
-        match shown_by {
-            Some(other) => {
-                tx.execute(
-                    &format!(
-                        "UPDATE assets SET owning_note_id = ?2, {UNCHANGED}
-                          WHERE id = ?1 AND owning_note_id = ?3"
-                    ),
-                    params![asset, other, id],
-                )?;
-            }
-            None => {
-                sync_items::retire(tx, "asset", &asset)?;
-                tx.execute("DELETE FROM assets WHERE id = ?1", params![asset])?;
-            }
-        }
+        // Its item names a note of its space: the copy, once the note goes.
+        tx.execute(
+            "UPDATE assets SET owning_note_id = ?3
+              WHERE space_id = ?1 AND id = ?2
+                AND (owning_note_id IS NULL OR owning_note_id = ?4)",
+            params![space, asset, new, id],
+        )?;
+        mindstream_storage_core::assets::add_ref(tx, &asset, new)?;
     }
     Ok(())
 }
