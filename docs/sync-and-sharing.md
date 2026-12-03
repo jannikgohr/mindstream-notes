@@ -81,6 +81,17 @@ When two devices change the same note, edits to its content merge. Renames,
 moves and deletes, and version history, follow the rules in
 [known limitations](known-limitations.md#sync-and-sharing).
 
+Now and then the server holds an item this app cannot read: one written by a
+broken app, say, or damaged on the server. Sync sets it aside and syncs
+everything else. The file tree marks it with a warning sign, on the item
+itself or, while the item is out of sight, on the nearest folder you can see.
+A notification lists every such item. **Recover from history** finds the
+newest version on the server that the app can read, shows its name and date,
+and on your word puts it back for every device. It is there for anyone who can
+edit where the item is. What your device already had of the item stays as it
+was, and an edit you make to it syncs as usual and replaces the unreadable
+version.
+
 A server can set storage limits for an account. Changes that would go past a
 limit stay on the device, a notification names the limit, and the app sends
 them once there is room.

@@ -16,8 +16,8 @@ opens one and either replaces the vault with it or merges the missing items in.
   them out.
 
 Some things never leave the device. That covers account sessions, the keys in
-the system keystore, window positions and the list of
-vaults. Approvals you gave third-party plugins to run stay behind as well.
+the system keystore, window positions, the list of vaults and the list of
+items sync could not read. Approvals you gave third-party plugins to run stay behind as well.
 Downloaded plugin artifacts and dictionaries are caches, and the app downloads
 them again on the new device.
 

@@ -81,6 +81,25 @@ The note then takes the other device's version. This device's edits go into a
 new note next to it, with "(conflict, …)", this device's name and the date
 after its title. Compare the two and delete the one you don't need.
 
+### An item sync cannot read is set aside — _by design_
+
+When the server holds an item this app cannot read, sync skips it, marks it in
+the file tree and says so in a notification, see
+[How sync works](sync-and-sharing.md#how-sync-works). Some of what follows
+from that:
+
+- An item your device never had has no row of its own. In a shared folder the
+  mark sits on the shared folder. In your own notes only the notification
+  lists it.
+- The app reads such an item again only when it changes on the server. One
+  that a newer version of the app could read stays set aside until it
+  changes, or until the device signs in again and syncs everything from the
+  start.
+- If no version on the server can be read, nothing can be recovered from
+  there. Your device keeps what it had.
+- A backup leaves the list behind. After a restore, the app syncs the folders
+  that had such items from the start and finds them again.
+
 ### Notes added by setup can't be shared — _by design_
 
 Setup can add a few welcome notes. They can't go into a shared folder: moving
