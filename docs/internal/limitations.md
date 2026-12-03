@@ -383,10 +383,12 @@ the same text see the same ids throughout.
   into a folder this account can only read: whoever moved it there put them
   up.
 - **Two devices that copy the same attachment** into a space, as both do when
-  they follow one move, each put up an item for it. A pull that finds a
-  second item for a row keeps the smaller uid and deletes the other
-  (`apply_asset_payload`), so every device ends with the same one. Until then
-  the server holds both.
+  they follow one move, put it up under the same item: its first item in a
+  space has a uid named after its id (`push::first_uploads`), so the server
+  takes the first and the other device gets it from the next pull. An
+  attachment that has two items anyway (put up before it was named) keeps the
+  smaller uid on every device, and the other is deleted
+  (`apply_asset_payload`).
 - **A revision of a note this device already moved** brings what it shows
   from the space it came from (`bring_shown_assets`). An image that revision
   added whose bytes arrive after it is skipped here, as before: its note is

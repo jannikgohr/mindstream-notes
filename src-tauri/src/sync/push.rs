@@ -95,12 +95,16 @@ fn fetch_existing(
     Ok(found)
 }
 
-/// 0.5.x only, goes with the 0.4 import: the rows of `kind` among `rows`
-/// that the import brought over and that go up for the first time get a uid
-/// every device that imported them derives the same (`named`). A row whose
-/// item another device put up since this sync's pull is left out: the next
-/// pull brings that item. Two devices whose first syncs overlap so make one
+/// The rows of `kind` among `rows` that go up for the first time and that
+/// another device may put up too get a uid every such device derives the
+/// same (`named`). A row whose item another device put up since this sync's
+/// pull is left out: the next pull brings that item. Two devices so make one
 /// item of each row instead of two.
+///
+/// Those rows are every attachment, in every space: its id names one row of
+/// a space, and every device that follows a move copies it into the new
+/// space. In 0.5.x, also the rows the 0.4 import brought over, whose first
+/// syncs on two devices can overlap.
 fn first_uploads<R>(
     db: &Db,
     im: &ItemManager,
@@ -109,7 +113,8 @@ fn first_uploads<R>(
     rows: Vec<R>,
     row: impl Fn(&R) -> (&str, Option<&str>),
 ) -> AppResult<(Vec<R>, HashMap<String, String>)> {
-    if scope.is_some() {
+    let every = kind == "asset";
+    if scope.is_some() && !every {
         return Ok((rows, HashMap::new()));
     }
     let listed = {
@@ -119,11 +124,15 @@ fn first_uploads<R>(
             .filter(|(_, uid)| uid.is_none())
             .map(|(id, _)| id)
             .collect();
-        db.with_conn(|c| {
-            Ok(mindstream_storage_core::old_vault::first_uploads(
-                c, kind, &new,
-            )?)
-        })?
+        if every {
+            new.into_iter().map(str::to_string).collect()
+        } else {
+            db.with_conn(|c| {
+                Ok(mindstream_storage_core::old_vault::first_uploads(
+                    c, kind, &new,
+                )?)
+            })?
+        }
     };
     if listed.is_empty() {
         return Ok((rows, HashMap::new()));
