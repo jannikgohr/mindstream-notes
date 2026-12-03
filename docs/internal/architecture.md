@@ -240,13 +240,15 @@ A shared folder ([`sharing/`](../../src-tauri/src/sharing),
 [`sync/scopes.rs`](../../src-tauri/src/sync/scopes.rs)) is one collection of
 type `mindstream.shared`. Its folders, notes and attachments are items in it,
 told apart by type exactly as in the vault, and its content is a small manifest
-naming the root folder and who shared it. So sharing is one invitation and one
-membership, with no state in which someone holds part of a folder.
+naming the root folder. The server says who owns it. So sharing is one
+invitation and one membership, with no state in which someone holds part of a
+folder.
 
 Locally each space is a row of `spaces`: the vault, and one per shared folder
 with the collection's uid as its id. It holds the space's pull cursor and what
-this account is in a shared folder (role, owner, shared by me). Every synced
-row names its space in `space_id`, which cannot be NULL, and nothing cascades
+this account is in a shared folder (role, owner, shared by me), all from what
+the server lists for the collection. Every synced row names its space in
+`space_id`, which cannot be NULL, and nothing cascades
 from a space: leaving a folder, stopping a share or losing one says what
 becomes of its rows before the space goes. The top folder of a shared folder
 has `anchor` set. The `account` table records which account the database

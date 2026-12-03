@@ -60,7 +60,6 @@ fn a_space_raised_past_this_app_pauses_alone() {
     // A shared folder this account owns, with its root on this device.
     let manifest = ShareManifest {
         root_folder_id: "root".into(),
-        owner_username: Some(username.clone()),
     };
     let space = cm
         .create(

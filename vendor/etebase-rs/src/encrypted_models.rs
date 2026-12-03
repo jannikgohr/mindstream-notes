@@ -342,6 +342,9 @@ pub(crate) struct EncryptedCollection {
     stoken: Option<String>,
     // Only a Mindstream server sends it, and only for a collection it holds.
     format: Option<u32>,
+    // The owner's username, set by a Mindstream server from the account that
+    // created the collection.
+    owner: Option<String>,
 }
 
 impl EncryptedCollection {
@@ -372,6 +375,7 @@ impl EncryptedCollection {
 
             stoken: None,
             format: None,
+            owner: None,
         })
     }
 
@@ -401,6 +405,7 @@ impl EncryptedCollection {
                     stoken: ret.stoken,
                     collection_type: None,
                     format: None,
+                    owner: None,
                 }
             }
         })
@@ -491,6 +496,10 @@ impl EncryptedCollection {
 
     pub fn format(&self) -> Option<u32> {
         self.format
+    }
+
+    pub fn owner(&self) -> Option<&str> {
+        self.owner.as_deref()
     }
 
     pub fn access_level(&self) -> CollectionAccessLevel {

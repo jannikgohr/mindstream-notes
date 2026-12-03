@@ -122,6 +122,9 @@ pub struct Collection {
     pub stoken: String,
     /// See [`crate::format`].
     pub format: i32,
+    /// The username of the account that created the collection. Clients
+    /// trust this and nothing a member wrote to tell who owns a share.
+    pub owner: String,
 }
 
 #[derive(Deserialize, Debug)]

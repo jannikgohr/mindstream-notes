@@ -93,8 +93,10 @@ the folder's collection. The collection is found by that uid in one fetch,
 so there is no list of manifests to search and nothing a second collection
 could claim.
 
-The collection's own content is a small manifest: which folder is the root and
-who shared it. The folder's name is the collection's name.
+The collection's own content is a small manifest naming the root folder. The
+folder's name is the collection's name. Who owns the folder is not in either:
+every collection the server lists carries `owner`, the username of the account
+that created it.
 
 One stream of mixed items cannot be applied in the order it arrives. The
 server sends items in the order they last changed, so a folder renamed last
@@ -335,6 +337,12 @@ Sharing a folder is one invitation, one membership and one accept.
   the shared root only if that folder arrived through the share. Otherwise a
   manifest naming someone's own folder would mark it as shared with them,
   and on a read-only share lock them out of it.
+- **The server names the owner.** Any admin can rewrite the manifest, so a
+  name in it proves nothing. The app takes the owner from the collection's
+  `owner`, and treats a folder as its own only when that is the signed-in
+  account and the server lists it as admin. That decides who is offered Stop
+  Sharing instead of Leave, who purges the trash, and whose full storage a
+  sync notice names.
 - **Inviting someone else moves nothing.** Sharing a folder moves its rows
   into the folder's collection once. What is added later inherits the scope
   as it is added, so a second invitation has nothing to move.

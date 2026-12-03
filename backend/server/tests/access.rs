@@ -815,3 +815,55 @@ async fn guessing_names_runs_out() {
     assert_eq!(invite("nobody-has-that-name").await, 404);
     assert_eq!(invite(&target.name).await, 429);
 }
+
+/// The owner a collection names is the account that created it, as the
+/// server knows it from the session. A name in the request, or a member who
+/// may change the collection, does not move it.
+#[tokio::test]
+async fn a_collection_names_its_owner_from_the_session() {
+    use common::raw::{Device, ADMIN};
+
+    #[derive(serde::Deserialize)]
+    struct Uid {
+        uid: String,
+    }
+    #[derive(serde::Deserialize)]
+    struct Listed {
+        item: Uid,
+        owner: String,
+    }
+    #[derive(serde::Deserialize)]
+    struct List {
+        data: Vec<Listed>,
+    }
+
+    let owner = Device::signup(common::server(), "owner").await;
+    let guest = Device::signup(common::server(), "guest").await;
+    let collection = owner.create_collection_claiming(&guest.name).await;
+    owner.share(&collection, &guest, ADMIN).await;
+
+    for device in [&owner, &guest] {
+        let (status, fetched) = device
+            .call_bytes::<()>(
+                reqwest::Method::GET,
+                &format!("/collection/{collection}/"),
+                None,
+            )
+            .await;
+        assert_eq!(status, 200);
+        let fetched: Listed = rmp_serde::from_slice(&fetched).unwrap();
+        assert_eq!(fetched.owner, owner.name);
+
+        let (status, listed) = device
+            .call_bytes::<()>(reqwest::Method::GET, "/collection/", None)
+            .await;
+        assert_eq!(status, 200);
+        let listed: List = rmp_serde::from_slice(&listed).unwrap();
+        let entry = listed
+            .data
+            .iter()
+            .find(|entry| entry.item.uid == collection)
+            .expect("the collection is listed");
+        assert_eq!(entry.owner, owner.name);
+    }
+}

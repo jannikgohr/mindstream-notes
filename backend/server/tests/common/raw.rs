@@ -137,6 +137,18 @@ impl Device {
         path: &str,
         body: Option<&B>,
     ) -> (u16, Value) {
+        let (status, raw) = self.call_bytes(method, path, body).await;
+        (status, rmp_serde::from_slice(&raw).unwrap_or(Value::Null))
+    }
+
+    /// [`Self::call`] with the body as it came, for answers holding binary
+    /// fields, which a JSON value cannot.
+    pub async fn call_bytes<B: Serialize>(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<&B>,
+    ) -> (u16, Vec<u8>) {
         let mut request = self
             .http
             .request(method, format!("{}/api/v1{path}", self.url))
@@ -146,9 +158,7 @@ impl Device {
         }
         let response = request.send().await.expect("request");
         let status = response.status().as_u16();
-        let raw = response.bytes().await.unwrap();
-        let value = rmp_serde::from_slice(&raw).unwrap_or(Value::Null);
-        (status, value)
+        (status, response.bytes().await.unwrap().to_vec())
     }
 
     async fn post<B: Serialize>(&self, path: &str, body: &B) -> (u16, Value) {
@@ -190,6 +200,29 @@ impl Device {
         };
         let (status, body) = self.post("/collection/", &body).await;
         (collection, status, body)
+    }
+
+    /// Make a collection whose create body also names `owner` as its owner,
+    /// which the server must not take.
+    pub async fn create_collection_claiming(&self, owner: &str) -> String {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Create<'a> {
+            item: WireItem,
+            collection_key: serde_bytes::ByteBuf,
+            collection_type: serde_bytes::ByteBuf,
+            owner: &'a str,
+        }
+        let collection = uid();
+        let body = Create {
+            item: item(&collection),
+            collection_key: bytes(b"key"),
+            collection_type: bytes(b"type"),
+            owner,
+        };
+        let (status, _) = self.post("/collection/", &body).await;
+        assert_eq!(status, 201, "create collection");
+        collection
     }
 
     /// Push one new item and return its uid.

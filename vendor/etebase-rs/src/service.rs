@@ -1571,6 +1571,14 @@ impl Collection {
         self.col.format()
     }
 
+    /// The username of the collection's owner, as a Mindstream server knows
+    /// it from the account that created the collection. Nothing a member
+    /// writes changes it. `None` for a collection that was not fetched from a
+    /// Mindstream server, such as one just created here.
+    pub fn owner(&self) -> Option<&str> {
+        self.col.owner()
+    }
+
     /// Return the collection as an [`Item`]
     pub fn item(&self) -> Result<Item> {
         let encrypted_item = self.col.item();
