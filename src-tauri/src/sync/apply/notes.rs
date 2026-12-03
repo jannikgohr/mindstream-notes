@@ -524,7 +524,10 @@ fn apply_at(
         // the note again. That save leaves the states equal, and
         // `local_renders_more` keeps it through the next pull.
         // A local body cannot stand next to a state it was not merged with.
-        let body = if keep_local_meta && mergeable && (local_adds_content || local_renders_more) {
+        // A copy the import made keeps its rendering of what it adds too,
+        // though it takes the shared folder's name and place.
+        let local_body = keep_local_meta || (reshared && preserve_local_edits);
+        let body = if local_body && mergeable && (local_adds_content || local_renders_more) {
             existing
                 .as_ref()
                 .map(|local| local.body.clone())

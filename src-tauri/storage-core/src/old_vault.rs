@@ -624,6 +624,17 @@ pub fn reshared(conn: &Connection, table: &str, id: &str, space: &str) -> AppRes
     )?)
 }
 
+/// SQL that is true while the import still lists rows for the shared folder
+/// whose space id is the column `space`, so that nothing is carried into it
+/// before [`settle_share`] has run for it.
+pub fn share_pending_sql(conn: &Connection, space: &str) -> AppResult<String> {
+    Ok(if shared_table(conn)? {
+        format!("EXISTS (SELECT 1 FROM old_vault_shared WHERE space = {space})")
+    } else {
+        "0".to_string()
+    })
+}
+
 /// Once `space` holds the folder it took, what is still in the vault inside
 /// it moves to the top of the vault and stays the user's own: rows made in
 /// the copy since the import, and rows the owner no longer has. Nothing more

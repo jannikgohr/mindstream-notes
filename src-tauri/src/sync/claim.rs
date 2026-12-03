@@ -1277,13 +1277,16 @@ pub(super) fn forget_moves_seen(conn: &Connection) -> AppResult<()> {
 /// being trashed beats the carry. It goes to the top of its own space
 /// instead.
 pub(super) fn follow_parent_space(conn: &mut Connection) -> AppResult<()> {
+    // 0.5.x only: a copy the 0.4 import made waits for its shared folder.
+    let reshare_pending =
+        mindstream_storage_core::old_vault::share_pending_sql(conn, "p.space_id")?;
     let elsewhere = |t: &str| {
         format!(
             "SELECT {t}.id, p.space_id FROM {t}
                JOIN collections p ON p.id = {t}.parent_collection_id
               WHERE {t}.claim = 'home' AND p.claim = 'home' AND {t}.trashed_at IS NULL
                 AND {t}.space_id != p.space_id
-                AND NOT {}",
+                AND NOT {} AND NOT {reshare_pending}",
             read_only_scope("p")
         )
     };

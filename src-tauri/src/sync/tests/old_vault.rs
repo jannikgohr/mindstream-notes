@@ -867,3 +867,68 @@ fn a_member_that_never_synced_takes_the_shared_folder_too() {
     }
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// A pull of the shared folder that stops after the folder itself was taken
+/// leaves the copy's notes in the vault under it. The carry that sends rows
+/// to their folder's space must not take them before the shared folder's
+/// pull has settled which of them it has.
+#[test]
+fn an_unfinished_pull_of_the_shared_folder_carries_nothing_into_it() {
+    let dir = member_vault();
+    let (db, vault) = member(&dir);
+    db.with_conn(|c| {
+        spaces::share_for_tests(c, "space", Some("read_write"), Some("owner"), false)?;
+        Ok(old_vault::share_met(c, "space", "folder")?)
+    })
+    .unwrap();
+    let items = owner_items(&vault, &["folder"], "");
+    assert_eq!(pull_shared(&db, "space", &items, true), ["folder"]);
+    db.with_conn_mut(follow_parent_space).unwrap();
+    let in_vault = rows(
+        &db,
+        "SELECT id, space_id FROM notes WHERE id IN ('added', 'plain') ORDER BY id",
+    );
+    assert_eq!(
+        in_vault,
+        [
+            ("added".to_string(), Some("vault".to_string())),
+            ("plain".to_string(), Some("vault".to_string()))
+        ]
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A member who wrote into an imported editor document since the owner last
+/// saw it keeps that text, in the document and in the note's text, when the
+/// shared folder takes the note.
+#[test]
+fn a_member_s_addition_to_an_editor_document_stays_in_its_text() {
+    let dir = member_vault();
+    let (db, vault) = member(&dir);
+    let base = yrs_doc::editor_state_for_tests(BASE);
+    let mine = format!("{BASE}\n\nMINE");
+    edit(
+        &db,
+        "edited",
+        Some(yrs_doc::append_editor_block_for_tests(
+            &base, 503, "MINE", None,
+        )),
+        &mine,
+    );
+    db.with_conn(|c| {
+        spaces::share_for_tests(c, "space", Some("read_write"), Some("owner"), false)?;
+        Ok(old_vault::share_met(c, "space", "folder")?)
+    })
+    .unwrap();
+    let items = owner_items(&vault, &["folder", "edited"], "");
+    assert_eq!(
+        pull_shared(&db, "space", &items, true),
+        ["edited", "folder"]
+    );
+    let note = db
+        .with_conn(|c| Ok(mindstream_storage_core::notes::load(c, "edited")?))
+        .unwrap();
+    assert!(yrs_doc::live_strings(&note.yrs_state).contains("MINE"));
+    assert_eq!(note.body, mine);
+    std::fs::remove_dir_all(&dir).ok();
+}
