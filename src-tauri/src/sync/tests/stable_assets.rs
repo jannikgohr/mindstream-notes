@@ -345,3 +345,40 @@ fn an_attachment_moved_out_and_back_takes_back_the_item_a_pull_kept() {
         ]
     );
 }
+
+/// A drawing names its files by bare id. An edit to one that came from where
+/// it was brings them along too.
+#[test]
+fn a_revision_of_a_drawing_brings_the_files_it_draws() {
+    use yrs::{Map, Transact};
+    let db = device(&yrs_doc::init_with_markdown(&body()));
+    let doc = yrs::Doc::new();
+    {
+        let files = doc.get_or_insert_map("excalidraw:files");
+        let mut txn = doc.transact_mut();
+        files.insert(
+            &mut txn,
+            "file_1",
+            yrs::Any::from(std::collections::HashMap::from([(
+                "assetId".to_string(),
+                yrs::Any::from(X),
+            )])),
+        );
+    }
+    let state =
+        yrs::ReadTxn::encode_state_as_update_v1(&doc.transact(), &yrs::StateVector::default());
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO notes (id, title, body, yrs_state, note_kind, created, modified,
+                                space_id, parent_collection_id)
+             VALUES ('d', 'd', '', ?1, 'freeform', 1, 1, 'F', 'F')",
+            params![state],
+        )?;
+        mindstream_storage_core::sharing::bring_shown_assets(c, "d", "vault").map_err(Into::into)
+    })
+    .unwrap();
+    let drawn = db
+        .with_conn(|c| crate::assets::load_for_note(c, "d", X))
+        .unwrap();
+    assert_eq!(drawn.bytes, PNG);
+}

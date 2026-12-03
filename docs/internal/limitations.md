@@ -387,6 +387,11 @@ the same text see the same ids throughout.
   second item for a row keeps the smaller uid and deletes the other
   (`apply_asset_payload`), so every device ends with the same one. Until then
   the server holds both.
+- **A revision of a note this device already moved** brings what it shows
+  from the space it came from (`bring_shown_assets`). An image that revision
+  added whose bytes arrive after it is skipped here, as before: its note is
+  no longer in that space. It shows once the device that added it learns of
+  the move and puts it up in the note's new space — _known limitation_.
 - Dedup by content hash stays inside one space (`find_asset_in_scope`), and
   `pdf_page_text` is per space too.
 

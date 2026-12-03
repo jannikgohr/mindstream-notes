@@ -317,7 +317,11 @@ pub fn bring_shown_assets(conn: &Connection, note_id: &str, from: &str) -> AppRe
     crate::assets::count_asset_refs(&body, &mut shown);
     if let Some(state) = state.filter(|s| !s.is_empty()) {
         crate::assets::count_asset_refs(&crate::yrs_doc::live_strings(&state), &mut shown);
-        for id in crate::yrs_doc::ink_asset_ids(&state) {
+        let drawn = crate::yrs_doc::drawing_asset_ids(&state);
+        for id in crate::yrs_doc::ink_asset_ids(&state)
+            .into_iter()
+            .chain(drawn)
+        {
             shown.insert(id, 1);
         }
     }

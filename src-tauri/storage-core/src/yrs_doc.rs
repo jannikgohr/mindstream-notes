@@ -48,6 +48,26 @@ pub fn ink_asset_ids(state: &[u8]) -> Vec<String> {
     ids
 }
 
+/// The attachments a drawing's files name, by their bare `assetId`.
+pub fn drawing_asset_ids(state: &[u8]) -> Vec<String> {
+    let doc = load(state);
+    let files = doc.get_or_insert_map("excalidraw:files");
+    let txn = doc.transact();
+    let mut ids: Vec<String> = files
+        .iter(&txn)
+        .filter_map(|(_, value)| match value {
+            Out::Any(Any::Map(file)) => match file.get("assetId") {
+                Some(Any::String(id)) => Some(id.to_string()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
 pub fn ink_background_signature(state: &[u8]) -> String {
     let doc = load(state);
     let pages = doc.get_or_insert_map("ink:pages");
