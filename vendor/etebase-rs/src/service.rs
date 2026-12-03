@@ -942,6 +942,35 @@ impl ItemManager {
         )
     }
 
+    /// The uid [`create_with_uid`](Self::create_with_uid) gives the item
+    /// named `name`. Every device with this collection derives the same one;
+    /// the server cannot.
+    pub fn named_uid(&self, name: &str) -> Result<String> {
+        self.collection_crypto_manager.named_uid(name)
+    }
+
+    /// Create a new [`Item`] with the uid `uid`, as [`named_uid`](Self::named_uid)
+    /// gives it. Two devices that create the same one race for it, and the
+    /// server refuses the later as a conflict instead of keeping two items.
+    pub fn create_with_uid<T: MsgPackSerilization>(
+        &self,
+        uid: &str,
+        meta: &T,
+        content: &[u8],
+    ) -> Result<Item> {
+        let meta = meta.to_msgpack()?;
+        let encrypted_item = EncryptedItem::new_with_uid(
+            &self.collection_crypto_manager,
+            uid.to_string(),
+            &meta,
+            content,
+        )?;
+        Item::new(
+            encrypted_item.crypto_manager(&self.collection_crypto_manager)?,
+            encrypted_item,
+        )
+    }
+
     /// Fetch a single [`Item`] from the server using its UID
     ///
     /// See [`fetch_multi`](Self::fetch_multi) for fetching multiple items
@@ -1706,6 +1735,11 @@ impl Item {
     /// The etag of the item
     pub fn etag(&self) -> &str {
         self.item.etag()
+    }
+
+    /// Whether the server has never had this item.
+    pub fn is_new(&self) -> bool {
+        self.item.is_new()
     }
 }
 

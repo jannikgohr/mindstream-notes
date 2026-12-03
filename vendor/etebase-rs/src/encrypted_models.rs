@@ -68,6 +68,15 @@ impl CollectionCryptoManager {
 
         Ok(Self(CryptoManager::new(key, context, version)?))
     }
+
+    /// An item uid that every holder of this collection's key derives the
+    /// same from `name`, and nobody without it can.
+    pub fn named_uid(&self, name: &str) -> Result<StringBase64> {
+        let mac = self
+            .0
+            .calculate_mac(format!("mindstream-item:{name}").as_bytes())?;
+        to_base64(&mac[..24])
+    }
 }
 
 pub(crate) struct ItemCryptoManager(CryptoManager);
@@ -909,7 +918,15 @@ impl EncryptedItem {
         meta: &[u8],
         content: &[u8],
     ) -> Result<Self> {
-        let uid = gen_uid_base64();
+        Self::new_with_uid(parent_crypto_manager, gen_uid_base64(), meta, content)
+    }
+
+    pub fn new_with_uid(
+        parent_crypto_manager: &CollectionCryptoManager,
+        uid: StringBase64,
+        meta: &[u8],
+        content: &[u8],
+    ) -> Result<Self> {
         let version = CURRENT_VERSION;
         let crypto_manager =
             Self::crypto_manager_static(parent_crypto_manager, &uid, version, None)?;
@@ -1057,6 +1074,10 @@ impl EncryptedItem {
         &self.content.uid
     }
 
+    pub(crate) fn is_new(&self) -> bool {
+        self.etag.borrow().is_none()
+    }
+
     pub(crate) fn last_etag(&self) -> Option<String> {
         self.etag.borrow().to_owned()
     }
@@ -1116,5 +1137,23 @@ impl EncryptedItem {
 
     pub(crate) fn test_chunk_uids(&self) -> Vec<String> {
         self.content.chunks.iter().map(|x| x.0.clone()).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_named_uid_is_the_same_for_every_holder_of_the_key_and_only_for_them() {
+        crate::init().unwrap();
+        let here = CollectionCryptoManager::new(&[7; 32], CURRENT_VERSION).unwrap();
+        let there = CollectionCryptoManager::new(&[7; 32], CURRENT_VERSION).unwrap();
+        let other = CollectionCryptoManager::new(&[8; 32], CURRENT_VERSION).unwrap();
+        let uid = here.named_uid("note:n1").unwrap();
+        assert_eq!(uid, there.named_uid("note:n1").unwrap());
+        assert_eq!(uid.len(), gen_uid_base64().len());
+        assert_ne!(uid, here.named_uid("note:n2").unwrap());
+        assert_ne!(uid, other.named_uid("note:n1").unwrap());
     }
 }

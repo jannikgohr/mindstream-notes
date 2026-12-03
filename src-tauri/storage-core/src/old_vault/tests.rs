@@ -445,6 +445,30 @@ fn a_0_4_vault_comes_over_with_its_ids_and_nothing_of_its_sync_state() {
         0
     );
 
+    // Every row it brought over goes up first under a uid any device that
+    // imported it derives the same, until it meets a server item.
+    for (kind, table) in [
+        ("note", "notes"),
+        ("folder", "collections"),
+        ("asset", "assets"),
+        ("signature", "signatures"),
+    ] {
+        assert_eq!(
+            count(
+                &new,
+                &format!("SELECT COUNT(*) FROM old_vault_rows WHERE kind = '{kind}'")
+            ),
+            count(&new, &format!("SELECT COUNT(*) FROM {table}")),
+            "{kind}"
+        );
+    }
+    assert_eq!(
+        first_uploads(&new, "note", &["n_v2", "elsewhere"]).unwrap(),
+        HashSet::from(["n_v2".to_string()])
+    );
+    crate::sync_items::set_live(&new, "note", "n_v2", crate::spaces::VAULT, "u1", "e1").unwrap();
+    assert!(first_uploads(&new, "note", &["n_v2"]).unwrap().is_empty());
+
     // The next start finds nothing to do.
     assert_eq!(run(&mut new, |_| panic!("opened again")).unwrap(), None);
 }

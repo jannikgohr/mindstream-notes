@@ -114,19 +114,11 @@ Keep it. The old one belonged to the old server.
 ### Several devices
 
 Notes, folders and attachments keep their ids through the import, so two
-devices that synced before meet on the new server without duplicates. Changes
-a device had not synced before the update come along with it.
+devices that synced before meet on the new server without duplicates, even
+when they sync for the first time at the same moment. Changes a device had not
+synced before the update come along with it.
 
-Bring the devices to the new server one at a time:
-
-1. On the first device, create the account and wait until its first sync is
-   done.
-2. On the next device, sign in to that account and wait until its first sync
-   is done. Repeat for each device.
-
-If two devices sync for the first time at the same moment, the server can end
-up with every note twice. You still see each note once, but the server holds
-twice the data, and an edit made on one device can get lost.
+Create the account on one device, then sign in to it on the others.
 
 A note that had only ever been saved as plain text, never opened in the editor,
 comes over as its text alone. If the devices hold different text for it when
@@ -157,8 +149,8 @@ updated. Once it is, each person creates their account again.
 Keep the gap short. Tell everyone the day, update the server, and have them
 update their apps right after. Then:
 
-1. Each person creates their account on the 0.5 server, then brings their
-   other devices over one at a time, as in [Several devices](#several-devices).
+1. Each person creates their account on the 0.5 server, then signs in on
+   their other devices, as in [Several devices](#several-devices).
 2. Owners share their folders again.
 3. Members delete their own copy of each folder for good before they accept, as
    [Shared folders](#shared-folders) describes.

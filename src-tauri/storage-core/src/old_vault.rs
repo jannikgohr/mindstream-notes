@@ -234,13 +234,27 @@ fn import(conn: &mut Connection, old: &Connection, source: &str) -> AppResult<Ou
     }
     break_cycles(&mut folders);
 
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS old_vault_rows (
+             kind   TEXT NOT NULL,
+             row_id TEXT NOT NULL,
+             PRIMARY KEY (kind, row_id)
+         ) STRICT;",
+    )?;
+    let list = |kind: &str, id: &str| -> rusqlite::Result<usize> {
+        tx.execute(
+            "INSERT OR IGNORE INTO old_vault_rows (kind, row_id) VALUES (?1, ?2)",
+            [kind, id],
+        )
+    };
+
     let mut shared_folders = Vec::new();
     let mut folder_count = 0;
     for folder in &folders {
         if folder.shared {
             shared_folders.push(folder.name.clone());
         }
-        folder_count += tx.execute(
+        let inserted = tx.execute(
             "INSERT INTO collections (id, parent_collection_id, name, position, created,
                                       modified, trashed_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
@@ -255,6 +269,10 @@ fn import(conn: &mut Connection, old: &Connection, source: &str) -> AppResult<Ou
                 folder.trashed_at
             ],
         )?;
+        if inserted > 0 {
+            list("folder", &folder.id)?;
+        }
+        folder_count += inserted;
     }
 
     let notes = crate::import::writer::index_search_after(&tx, || {
@@ -321,6 +339,7 @@ fn import(conn: &mut Connection, old: &Connection, source: &str) -> AppResult<Ou
                 continue;
             }
             count += 1;
+            list("note", &id)?;
             if body_only {
                 mark_body_only(&tx, &id, None)?;
             }
@@ -349,8 +368,9 @@ fn import(conn: &mut Connection, old: &Connection, source: &str) -> AppResult<Ou
             // 0.4 left the hash empty on rows its backfill had not reached.
             let hash = crate::asset_hash::content_hash(&bytes);
             let created = time(r.get(5)?).unwrap_or(now);
-            attachments += insert.execute(params![
-                r.get::<_, String>(0)?,
+            let id: String = r.get(0)?;
+            let inserted = insert.execute(params![
+                id,
                 r.get::<_, Option<String>>(1)?,
                 r.get::<_, String>(2)?,
                 bytes,
@@ -359,6 +379,10 @@ fn import(conn: &mut Connection, old: &Connection, source: &str) -> AppResult<Ou
                 created,
                 time(r.get(6)?).unwrap_or(created),
             ])?;
+            if inserted > 0 {
+                list("asset", &id)?;
+            }
+            attachments += inserted;
         }
     }
     {
@@ -408,12 +432,16 @@ fn import(conn: &mut Connection, old: &Connection, source: &str) -> AppResult<Ou
         )?;
         while let Some(r) = rows.next()? {
             let created = time(r.get(2)?).unwrap_or(now);
-            insert.execute(params![
-                r.get::<_, String>(0)?,
+            let id: String = r.get(0)?;
+            let inserted = insert.execute(params![
+                id,
                 r.get::<_, String>(1)?,
                 created,
                 time(r.get(3)?).unwrap_or(created),
             ])?;
+            if inserted > 0 {
+                list("signature", &id)?;
+            }
         }
     }
 
@@ -429,6 +457,44 @@ fn import(conn: &mut Connection, old: &Connection, source: &str) -> AppResult<Ou
         attachments,
         shared_folders,
     })
+}
+
+/// Of the rows `ids` of `kind` (`note`, `folder`, `asset`, `signature`),
+/// the ones this import brought over that have not met a server item yet.
+/// Their first upload goes under a uid every device that imported them
+/// derives the same, so two devices that import one vault and sync at once
+/// make one item of each, not two.
+pub fn first_uploads(conn: &Connection, kind: &str, ids: &[&str]) -> AppResult<HashSet<String>> {
+    if ids.is_empty() || !table_exists(conn, "old_vault_rows")? {
+        return Ok(HashSet::new());
+    }
+    let mut stmt = conn.prepare("SELECT 1 FROM old_vault_rows WHERE kind = ?1 AND row_id = ?2")?;
+    let mut listed = HashSet::new();
+    for id in ids {
+        if stmt.exists([kind, id])? {
+            listed.insert(id.to_string());
+        }
+    }
+    Ok(listed)
+}
+
+/// The row `row_id` of `kind` met a server item: it goes up as any row.
+pub fn met_server(conn: &Connection, kind: &str, row_id: &str) -> AppResult<()> {
+    if table_exists(conn, "old_vault_rows")? {
+        conn.execute(
+            "DELETE FROM old_vault_rows WHERE kind = ?1 AND row_id = ?2",
+            [kind, row_id],
+        )?;
+    }
+    Ok(())
+}
+
+fn table_exists(conn: &Connection, name: &str) -> AppResult<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?1)",
+        [name],
+        |r| r.get(0),
+    )?)
 }
 
 /// List `note_id` for [`first_meeting`]. The import lists its body-only
