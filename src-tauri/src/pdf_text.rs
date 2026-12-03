@@ -1,7 +1,7 @@
 //! Native adapters for the shared PDF text cache.
 use crate::db::Db;
 use crate::error::{AppResult, CommandResult};
-use rusqlite::{params, Connection};
+use rusqlite::Connection;
 pub fn store_text(c: &Connection, id: &str, text: &str) -> AppResult<()> {
     mindstream_storage_core::pdf_text::store_text(c, id, text).map_err(Into::into)
 }
@@ -75,6 +75,7 @@ mod tests {
     use super::*;
     use crate::db::open_memory_for_tests;
     use crate::notes::{create, CreateNote};
+    use rusqlite::params;
 
     fn make_pdf_note(db: &Db) -> String {
         db.with_conn(|c| {

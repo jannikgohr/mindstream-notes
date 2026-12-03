@@ -548,15 +548,13 @@ fn apply_at(
         // A note that comes into this space from another brings what it
         // shows along, as a move here would. Not into a folder this account
         // can only read: whoever moved it there put its attachments up.
-        if changes_space {
-            if writable {
-                mindstream_storage_core::sharing::rehome_assets_for_notes(
-                    &tx,
-                    std::slice::from_ref(&payload.id),
-                    scope,
-                    true,
-                )?;
-            }
+        if changes_space && writable {
+            mindstream_storage_core::sharing::rehome_assets_for_notes(
+                &tx,
+                std::slice::from_ref(&payload.id),
+                scope,
+                true,
+            )?;
         }
         if exists {
             tx.execute(

@@ -558,7 +558,7 @@ pub fn update(conn: &mut Connection, input: UpdateNote) -> AppResult<Note> {
                 } else {
                     old_state
                 };
-                Some(yrs_doc::apply_local_edit(&base_state, &old_body, &new_body))
+                Some(yrs_doc::apply_local_edit(&base_state, &old_body, new_body))
             };
             tx.execute(
                 "UPDATE notes SET body = ?1, yrs_state = ?2, modified = ?3 WHERE id = ?4",
@@ -570,7 +570,7 @@ pub fn update(conn: &mut Connection, input: UpdateNote) -> AppResult<Note> {
         // reconciliation sweep, because the authoritative check also has to
         // read the note's history snapshots and that is far too expensive to
         // do on a save. See assets::register_body_refs.
-        crate::assets::register_body_refs(&tx, &input.id, &new_body)?;
+        crate::assets::register_body_refs(&tx, &input.id, new_body)?;
     } else if let Some(supplied_state) = &input.yrs_state {
         // Editor supplies a fresh yrs_state but no body — used by
         // note kinds whose document content lives entirely in the
