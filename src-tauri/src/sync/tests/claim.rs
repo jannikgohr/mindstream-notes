@@ -509,6 +509,7 @@ fn replaced(db: &Db) -> Vec<(String, String)> {
 fn for_good(row: &str) -> Fate {
     Fate {
         moved_to: None,
+        came_from: None,
         order: Some(key(20)),
         row: Some(row.into()),
     }
