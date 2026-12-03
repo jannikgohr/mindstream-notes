@@ -43,8 +43,10 @@ pub(in crate::sync) fn claim_note(
     scope: Option<&str>,
     preserve_local_edits: bool,
 ) -> AppResult<Pulled<Option<String>>> {
-    let claim = db.with_conn(|c| {
-        may_write(
+    // Decided and written under one lock: a move made here in between would
+    // be written over by a decision that no longer holds.
+    let claimed = db.with_conn_mut(|c| {
+        let claim = may_write(
             c,
             "notes",
             &payload.id,
@@ -54,24 +56,35 @@ pub(in crate::sync) fn claim_note(
             &payload.order,
             payload.modified,
             etag,
-        )
-    })?;
-    match claim {
-        Claim::Refuse => return Ok(Pulled::Refused),
-        Claim::Retired => {
-            absorb_retired_note(db, payload, uid, etag, scope)?;
-            return Ok(Pulled::Done(None));
+        )?;
+        match claim {
+            Claim::Refuse => Ok(None),
+            Claim::Retired => Ok(Some(None)),
+            Claim::Write | Claim::Take => {
+                let home = Home {
+                    uid: Some(uid),
+                    etag: Some(etag),
+                    scope,
+                };
+                let written = apply_at(c, payload, home, preserve_local_edits)?;
+                arrived(c, "notes", &payload.id, payload.came_from.as_ref())?;
+                Ok(Some(Some(written)))
+            }
         }
-        Claim::Write | Claim::Take => {}
+    })?;
+    match claimed {
+        None => Ok(Pulled::Refused),
+        Some(None) => {
+            absorb_retired_note(db, payload, uid, etag, scope)?;
+            Ok(Pulled::Done(None))
+        }
+        Some(Some(written)) => Ok(Pulled::Done(written)),
     }
-    let written = apply_note_payload(db, payload, uid, etag, scope, preserve_local_edits)?;
-    db.with_conn(|c| arrived(c, "notes", &payload.id, payload.came_from.as_ref()))?;
-    Ok(Pulled::Done(written))
 }
 
-/// Apply a decoded note payload to local SQLite. Split out from `apply_note`
-/// so the local-vs-remote metadata logic can be unit-tested without
-/// constructing an etebase `Item`.
+/// Apply a decoded note payload without asking `may_write`, for tests of
+/// the local-vs-remote metadata rules.
+#[cfg(test)]
 pub(in crate::sync) fn apply_note_payload(
     db: &Db,
     payload: &NotePayload,

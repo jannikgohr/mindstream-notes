@@ -18,9 +18,12 @@ pub(in crate::sync) fn claim_folder(
     scope: Option<&str>,
     preserve_local_edits: bool,
 ) -> AppResult<Pulled<Option<FolderPayload>>> {
-    let claim = db.with_conn(|c| {
-        may_write(
-            c,
+    // Decided and written in one transaction: a move made here in between
+    // would be written over by a decision that no longer holds.
+    db.with_conn_mut(|c| {
+        let tx = c.transaction()?;
+        let claim = may_write(
+            &tx,
             "collections",
             &payload.id,
             uid,
@@ -29,35 +32,36 @@ pub(in crate::sync) fn claim_folder(
             &payload.order,
             payload.modified,
             etag,
-        )
-    })?;
-    match claim {
-        Claim::Refuse => return Ok(Pulled::Refused),
-        // The move that left it stands. A folder has nothing to merge.
-        Claim::Retired => {
-            db.with_conn(|c| {
-                c.execute(
+        )?;
+        let pulled = match claim {
+            Claim::Refuse => Pulled::Refused,
+            // The move that left it stands. A folder has nothing to merge.
+            Claim::Retired => {
+                tx.execute(
                     "UPDATE sync_items SET etag = ?3
                       WHERE kind = 'folder' AND uid = ?1 AND space_id = ?2
                         AND row_id = ?4 AND state = 'retiring'",
                     params![uid, spaces::id(scope), etag, payload.id],
                 )?;
-                Ok(())
-            })?;
-            return Ok(Pulled::Done(None));
-        }
-        Claim::Write | Claim::Take => {}
-    }
-    let id = payload.id.clone();
-    let came_from = payload.came_from.clone();
-    let applied = apply_folder_payload(db, payload, uid, etag, scope, preserve_local_edits)?;
-    db.with_conn(|c| arrived(c, "collections", &id, came_from.as_ref()))?;
-    Ok(Pulled::Done(applied))
+                Pulled::Done(None)
+            }
+            Claim::Write | Claim::Take => {
+                let id = payload.id.clone();
+                let came_from = payload.came_from.clone();
+                let applied =
+                    apply_folder_at(&tx, payload, uid, etag, scope, preserve_local_edits)?;
+                arrived(&tx, "collections", &id, came_from.as_ref())?;
+                Pulled::Done(applied)
+            }
+        };
+        tx.commit()?;
+        Ok(pulled)
+    })
 }
 
-/// Apply a decoded folder payload to local SQLite. Split out from
-/// `apply_folder` so the local-vs-remote metadata logic can be unit-tested
-/// without constructing an etebase `Item`.
+/// Apply a decoded folder payload without asking `may_write`, for tests of
+/// the local-vs-remote metadata rules.
+#[cfg(test)]
 pub(in crate::sync) fn apply_folder_payload(
     db: &Db,
     payload: FolderPayload,

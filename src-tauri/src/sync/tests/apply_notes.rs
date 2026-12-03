@@ -891,3 +891,52 @@ fn a_pulled_signature_does_not_take_back_a_queued_delete() {
     })
     .unwrap();
 }
+
+#[test]
+fn a_move_while_a_pull_claims_the_note_stands() {
+    let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        mindstream_storage_core::spaces::share_for_tests(
+            c,
+            "share",
+            Some("admin"),
+            Some("me"),
+            true,
+        )?;
+        c.execute(
+            "INSERT INTO collections (id, name, created, modified, pushed_rev, space_id, anchor)
+             VALUES ('top', 'Shared', 1, 1, 1, 'share', 1)",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let first = remote_note("n", None, None);
+    apply_note_payload(&db, &first, "uid_n", "etag_1", None, true).unwrap();
+    // The claim is decided, then the user moves the note into the shared
+    // folder before the pulled edit is written.
+    crate::db::cut_in::after(1, |c| {
+        mindstream_storage_core::tree_batch::move_many_items(
+            c,
+            vec![mindstream_storage_core::tree_batch::TreeItemRef::Note { id: "n".into() }],
+            Some("top".into()),
+        )
+        .unwrap();
+    });
+    let mut edit = remote_note("n", None, None);
+    edit.title = "Edited Elsewhere".into();
+    claim_note(&db, &edit, "uid_n", "etag_2", None, true).unwrap();
+
+    let (space, queued): (String, i64) = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT space_id, (SELECT COUNT(*) FROM sync_items
+                                    WHERE uid = 'uid_n' AND state = 'retiring')
+                   FROM notes WHERE id = 'n'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        })
+        .unwrap();
+    assert_eq!((space.as_str(), queued), ("share", 1), "the move was lost");
+}
