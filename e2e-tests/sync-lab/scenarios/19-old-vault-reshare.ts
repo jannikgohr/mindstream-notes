@@ -10,6 +10,9 @@
 //   S: in the member's copy only, never synced to the owner. Added: written
 //   into the member's copy after the import. Both stay the member's own, at
 //   the top of the vault.
+//   T: the same on both sides, moved out of the member's copy before the
+//   share. It stays where the member put it, and the member does not get the
+//   owner's T, while S and Added still stay private.
 // m2 imports the same copy as m1 and first syncs after the member accepted.
 // Remove after 0.5.x with the old vault import.
 import { mkdtempSync, readFileSync } from 'node:fs';
@@ -18,7 +21,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import * as Y from 'yjs';
 import { repoRoot } from '../../app/helpers/preflight.js';
-import { accept, createNote, share } from '../helpers/data.js';
+import { accept, createNote, moveNote, share } from '../helpers/data.js';
 import { scenario } from '../helpers/scenario.js';
 import { steps } from '../helpers/sync.js';
 
@@ -91,6 +94,7 @@ function oldVault(side: 'owner' | 'member') {
   );
   const plain: Array<[string, string, string, string]> = [
     ['p', 'folder_shared', 'P-SAME', older],
+    ['t', 'folder_shared', 'T-SAME', older],
     ['q', 'folder_shared', mine ? 'Q-OWNER' : 'Q-MEMBER', mine ? newer : older],
     ['r', 'folder_read', mine ? 'R-OWNER' : 'R-MEMBER', mine ? newer : older]
   ];
@@ -122,6 +126,7 @@ await scenario(
   },
   async ({ d: { o1, m1, m2 }, accounts }) => {
     await createNote(m1, 'SL Added', 'folder_shared', 'markdown', 'ADDED');
+    await moveNote(m1, 'note_old_t', null);
     await steps([o1, m1, o1, m1]);
     await share(o1, 'folder_shared', accounts.member.username, 'read_write');
     await share(o1, 'folder_read', accounts.member.username, 'read_only');
@@ -133,6 +138,20 @@ await scenario(
       notes: [
         { title: 'SL E', id: 'note_old_e', at: shared, marks: ['SEED-E'] },
         { title: 'SL P', id: 'note_old_p', at: shared, marks: ['P-SAME'] },
+        {
+          title: 'SL T',
+          id: 'note_old_t',
+          at: shared,
+          seen: ['o1'],
+          marks: ['T-SAME']
+        },
+        {
+          title: 'SL T',
+          id: 'note_old_t',
+          at: '/',
+          seen: members,
+          marks: ['T-SAME']
+        },
         {
           title: 'SL Q',
           id: 'note_old_q',

@@ -655,11 +655,13 @@ an older one is refused with the file left as it was. What the import leaves:
   in the item above (`Meeting::Import`), editor documents merge, and anything
   else that cannot merge leaves the member's version as a copy
   (`keep_import_copy`, beside the note). A read-only member's different
-  version goes to the top of their vault instead. Once a pull of the space
-  holds nothing back, what is still in the vault inside the folder (rows
-  written since the import, rows the owner no longer has) moves to the top of
-  the vault, and the folder's rows are no longer listed
-  (`old_vault::settle_share`). On the owner's devices the list is dropped and
+  version goes to the top of their vault instead. Once a sync has pulled the
+  space and retried what it held back, what is still in the vault inside the
+  folder (rows written since the import, rows the owner no longer has) moves
+  to the top of the vault, and the folder's rows are no longer listed
+  (`old_vault::settle_share`). This runs before rows follow their folder's
+  space (`follow_parent_space`), which would otherwise carry them into the
+  share. On the owner's devices the list is dropped and
   the share's own moves carry the rows.
   Why a folder other than the one shared again cannot use this: the list holds
   only rows this device's own import brought from a folder shared under 0.4,

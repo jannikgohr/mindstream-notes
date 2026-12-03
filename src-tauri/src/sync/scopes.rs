@@ -52,7 +52,7 @@ pub(super) struct OpenScope {
 }
 
 impl OpenScope {
-    fn scope(&self) -> &str {
+    pub(super) fn scope(&self) -> &str {
         self.collection.uid()
     }
 
@@ -317,9 +317,7 @@ fn pull_one_scope(
         scope: Some(scope),
         preserve_local_edits: open.writable(),
     };
-    let waiting = pull_space(db, &open.im, &space, delta)?;
-    let settled = waiting.is_none();
-    held.extend(waiting);
+    held.extend(pull_space(db, &open.im, &space, delta)?);
 
     // The pull brings the root folder like any other, with a name and a
     // place and nothing that says it is shared. That it is, by whom and
@@ -333,9 +331,6 @@ fn pull_one_scope(
         open.access,
         self_username,
     )?;
-    if settled {
-        db.with_conn(|c| Ok(mindstream_storage_core::old_vault::settle_share(c, scope)?))?;
-    }
     Ok(open)
 }
 
