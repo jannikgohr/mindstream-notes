@@ -18,4 +18,5 @@ mod protocol_check;
 mod push;
 mod quarantine;
 mod space_format;
+mod stable_assets;
 mod stale_body;
