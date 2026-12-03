@@ -103,6 +103,15 @@ from that:
 - A backup leaves the list behind. After a restore, the app syncs the folders
   that had such items from the start and finds them again.
 
+### An attachment shows only in its own folder — _by design_
+
+A note moved into or out of a shared folder takes its images and files with
+it. When another note still shows one of them, each place keeps its own copy,
+so a shared image is stored once in your vault and once in the shared folder.
+A link to an attachment copied by hand from a note in another shared folder,
+or from your vault into a shared folder, shows nothing: nothing of yours
+reaches a shared folder unless you move it there.
+
 ### Each device has its own welcome notes — _by design_
 
 Setup can add a few welcome notes. They are ordinary notes, so you can edit,

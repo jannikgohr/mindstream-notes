@@ -152,9 +152,12 @@ Every time column holds integer milliseconds since the Unix epoch, and so does
 every time in a sync payload. Commands hand times to the frontend as RFC 3339
 strings, converted in the row mappers (`storage-core/src/time.rs`).
 
-- **Assets.** An asset is kept while any note references it (the `asset_refs`
-  table, not the note that created it) and is stored by content hash, so
-  identical bytes within one share scope are stored once.
+- **Assets.** An asset is keyed by its space and an id that never changes,
+  and a note finds it in its own space. It is kept while a note of its space
+  references it (the `asset_refs` table, not the note that created it) and is
+  stored by content hash, so identical bytes within one space are stored once.
+  A move copies it into the new space under the same id; see
+  [limitations](limitations.md).
 - **Note history.** Point-in-time DEFLATE-compressed snapshots of a note's
   markdown in `note_versions`. Deliberately **local and never synced**: each
   device keeps its own timeline. A _restore_ is applied by the editor as a

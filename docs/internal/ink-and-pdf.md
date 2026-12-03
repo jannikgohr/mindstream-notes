@@ -37,8 +37,7 @@ parse the PDF again. Annotations and form values are baked into the image;
 handwriting added afterwards stays editable.
 
 Background assets are referenced from Yjs state, not from the note body, so the
-asset collector, scope remapping and history rewriting all walk the page records
-as well. Conversion creates the note and registers its assets in one SQLite
+asset collector and a move to another space walk the page records as well. Conversion creates the note and registers its assets in one SQLite
 transaction.
 
 ## Search

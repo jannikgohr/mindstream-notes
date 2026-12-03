@@ -319,9 +319,9 @@ whoever moved it refuse, one id in two spaces. So the edit is kept as a
 conflict copy where the note was (`claim::keep_as_copy`), titled
 `<title> (conflict, <date of the edit>)`, at the top of its space if its
 folder left. The copy's id is derived from the note's id and body
-(`notes::copy_id`) and its attachments' from the copy's id and theirs, so two
-devices holding the same leftover make the same copy, and a device that sees
-it later finds it. Each device still uploads its own item for it, which one
+(`notes::copy_id`), so two devices holding the same leftover make the same
+copy, and a device that sees it later finds it. Its attachments keep their
+ids, in the copy's space. Each device still uploads its own item for it, which one
 row takes in turn — _known limitation_, as for import copies. Links to the
 old id do not follow, and read as unknown here (see below).
 
@@ -340,8 +340,8 @@ which comes first.
   the old id goes to the copy (`notes/replaced-ids.ts`, in memory), every
   editor is saved, and then the desktop tab, a note window and the phone's
   editor move to the copy with a notice (`sync/replaced-notes.ts`). The copy
-  holds the note's Yjs state, so the save merges into it, and its attachments
-  record remaps for the old asset ids. The browser build has no sync yet.
+  holds the note's Yjs state, so the save merges into it. The browser build
+  has no sync yet.
 - **Notes never sent stay.** A folder carried into a folder this account can
   only read leaves behind the notes in it that never went up. Nobody else
   has their ids, so they keep them, at the top of their own space
@@ -353,6 +353,42 @@ which comes first.
   over gets its parent from the incoming item, even with unpushed changes.
   Its old parent belongs to the space it left. A name changed here is still
   kept.
+
+### An attachment's id never changes; each space holds its own copy — _by design_
+
+Notes name an attachment by id inside their text, their Yjs state and their
+history, so the id stays for good, as a note's does. `assets` is keyed by
+(space, id): the same id can be a row of the vault and of a shared folder,
+each its own server item encrypted for its space. Nothing in a note is ever
+rewritten, so an open editor, a collaboration room and two devices editing
+the same text see the same ids throughout.
+
+- **A note finds an attachment in its own space.** The webview fetches
+  `mindstream://localhost/<note id>/<asset id>` (`serve_asset_bytes`), and
+  every command that reads one takes the note (`assets::load_for_note`). An
+  id the note's space does not have shows nothing, and gets no `asset_refs`
+  row. Only a move copies anything across spaces. Before this, a member of a
+  shared folder who knew the id of one of your vault attachments could write
+  it into a shared note: the pull added the reference, and on unreleased
+  0.5 `bring_attachments_along` then copied the vault blob into the share. In
+  0.4 the same reference copied it when you moved that note into another
+  shared folder.
+- **A move takes its attachments along** (`sharing::rehome_assets_for_notes`),
+  before the notes change space. One the target has already stays as it is.
+  One that no note staying behind shows moves, or goes if the target had it;
+  otherwise it is copied under the same id. A note that waits for its new
+  space's item (`claim`) copies its attachments ahead and keeps its own until
+  the item takes it over, which then lets them go. A note taken over by an
+  item of another space brings its attachments along the same way, but not
+  into a folder this account can only read: whoever moved it there put them
+  up.
+- **Two devices that copy the same attachment** into a space, as both do when
+  they follow one move, each put up an item for it. A pull that finds a
+  second item for a row keeps the smaller uid and deletes the other
+  (`apply_asset_payload`), so every device ends with the same one. Until then
+  the server holds both.
+- Dedup by content hash stays inside one space (`find_asset_in_scope`), and
+  `pdf_page_text` is per space too.
 
 ### Losing a shared folder keeps unpushed work — _by design_
 

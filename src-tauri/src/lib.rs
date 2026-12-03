@@ -1312,6 +1312,24 @@ mod asset_scheme_tests {
         }
     }
 
+    /// The path `mapAssetUrlToWebview` in `src/lib/assets/bridge.ts` builds.
+    #[test]
+    fn an_asset_path_names_the_note_and_the_attachment() {
+        assert_eq!(
+            super::asset_path("/note_1/asset_2"),
+            ("note_1".to_string(), "asset_2".to_string())
+        );
+        assert_eq!(
+            super::asset_path("/note%20a/asset_b%2Fc"),
+            ("note a".to_string(), "asset_b/c".to_string())
+        );
+        assert_eq!(
+            super::asset_path("/asset_2").0,
+            "",
+            "no note, nothing found"
+        );
+    }
+
     #[test]
     fn sends_no_cors_header_when_there_is_no_origin() {
         assert_eq!(super::asset_allowed_origin(None), None);
