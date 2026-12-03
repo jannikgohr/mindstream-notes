@@ -39,7 +39,9 @@ vi.mock('$lib/api', () => ({ isTauri, isAppImageInstall }));
 vi.mock('$lib/components/confirm-dialog.svelte', () => ({ alert, confirm }));
 vi.mock('$lib/settings/i18n.svelte', () => ({ tUi: (k: string) => k }));
 
+import pkg from '../../../package.json';
 import {
+  breakingUpdate,
   checkForAvailableUpdate,
   checkForUpdatesInteractively,
   installAvailableUpdate,
@@ -47,12 +49,16 @@ import {
 } from './index';
 
 const fakeUpdate = (
-  downloadAndInstall = vi.fn().mockResolvedValue(undefined)
+  downloadAndInstall = vi.fn().mockResolvedValue(undefined),
+  rawJson: Record<string, unknown> = {}
 ) =>
   ({
     version: '2.0.0',
-    downloadAndInstall
+    downloadAndInstall,
+    rawJson
   }) as unknown as AvailableUpdate['update'];
+
+const NOTES = 'https://example.com/upgrade';
 
 beforeEach(() => {
   check.mockReset();
@@ -76,6 +82,61 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('breakingUpdate', () => {
+  const manifest = (lastBreaking: unknown) => ({
+    last_breaking: lastBreaking,
+    upgrade_notes: NOTES
+  });
+
+  it.each([
+    ['0.4.0', '0.5.0'],
+    ['0.9.0', '0.10.0'],
+    ['0.5.0', '0.6.0'],
+    ['1.9.9', '2.0.0']
+  ])('warns from %s, below %s', (current, lastBreaking) => {
+    expect(breakingUpdate(current, manifest(lastBreaking))).toEqual({
+      upgradeNotes: NOTES
+    });
+  });
+
+  it.each([
+    ['0.5.0', '0.5.0'],
+    ['0.5.1', '0.5.0'],
+    ['0.10.0', '0.9.0']
+  ])('does not warn from %s, at or above %s', (current, lastBreaking) => {
+    expect(breakingUpdate(current, manifest(lastBreaking))).toBeUndefined();
+  });
+
+  it('does not warn without the field or without a manifest', () => {
+    expect(breakingUpdate('0.4.0', { upgrade_notes: NOTES })).toBeUndefined();
+    expect(breakingUpdate('0.4.0', undefined)).toBeUndefined();
+  });
+
+  it.each([5, null, '', '0.5', 'v0.5.0', '0.5.0-beta', ['0.5.0'], { v: 1 }])(
+    'does not warn when last_breaking is %j',
+    (lastBreaking) => {
+      expect(breakingUpdate('0.4.0', manifest(lastBreaking))).toBeUndefined();
+    }
+  );
+
+  it('warns without a link when the notes are not an https link', () => {
+    for (const notes of [
+      undefined,
+      7,
+      'http://example.com/a',
+      'https://',
+      'https://example.com:invalid/notes',
+      'javascript:x'
+    ])
+      expect(
+        breakingUpdate('0.4.0', {
+          last_breaking: '0.5.0',
+          upgrade_notes: notes
+        })
+      ).toEqual({ upgradeNotes: null });
+  });
+});
+
 describe('checkForAvailableUpdate', () => {
   it('uses the root offer and avoids the worker updater plugin', async () => {
     checkCoordinatedUpdate.mockResolvedValue({
@@ -90,6 +151,23 @@ describe('checkForAvailableUpdate', () => {
     });
     expect(checkCoordinatedUpdate).toHaveBeenCalledWith(true);
     expect(check).not.toHaveBeenCalled();
+  });
+
+  it('reads last_breaking from the root offer', async () => {
+    // 0.6.1 itself breaks nothing, but 0.6.0 did.
+    checkCoordinatedUpdate.mockResolvedValue({
+      supervised: true,
+      available: {
+        id: 'offer',
+        version: '0.6.1',
+        currentVersion: '0.5.0',
+        lastBreaking: '0.6.0',
+        upgradeNotes: NOTES
+      }
+    });
+    expect((await checkForAvailableUpdate())?.breaking).toEqual({
+      upgradeNotes: NOTES
+    });
   });
 
   it('does not fall back to a worker plugin after a coordinator failure', async () => {
@@ -135,6 +213,22 @@ describe('checkForAvailableUpdate', () => {
     check.mockResolvedValue(null);
     expect(await checkForAvailableUpdate({ alertOnCurrent: true })).toBeNull();
     expect(alert).toHaveBeenCalledOnce();
+  });
+
+  it('reads last_breaking from the plugin manifest', async () => {
+    check.mockResolvedValue(
+      fakeUpdate(undefined, {
+        last_breaking: '999.0.0',
+        upgrade_notes: NOTES
+      })
+    );
+    expect((await checkForAvailableUpdate())?.breaking).toEqual({
+      upgradeNotes: NOTES
+    });
+    check.mockResolvedValue(
+      fakeUpdate(undefined, { last_breaking: pkg.version })
+    );
+    expect((await checkForAvailableUpdate())?.breaking).toBeUndefined();
   });
 
   it('returns the available update with versions', async () => {
@@ -190,6 +284,40 @@ describe('installAvailableUpdate', () => {
     currentVersion: '1.0.0'
   });
 
+  it('shows the warning and the upgrade notes for a breaking update', async () => {
+    await installAvailableUpdate({
+      ...available(),
+      breaking: { upgradeNotes: NOTES }
+    });
+    expect(confirm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        warning: 'updater.available.breaking',
+        link: { label: 'updater.available.upgradeNotes', href: NOTES },
+        confirmLabel: 'updater.install',
+        cancelLabel: 'updater.later'
+      })
+    );
+  });
+
+  it('warns without a link when there are no upgrade notes', async () => {
+    await installAvailableUpdate({
+      ...available(),
+      breaking: { upgradeNotes: null }
+    });
+    expect(confirm.mock.calls[0][0]).toMatchObject({
+      warning: 'updater.available.breaking',
+      link: undefined
+    });
+  });
+
+  it('asks as before when the update breaks nothing', async () => {
+    await installAvailableUpdate(available());
+    expect(confirm.mock.calls[0][0]).toMatchObject({
+      warning: undefined,
+      link: undefined
+    });
+  });
+
   it('does nothing when the user declines the install', async () => {
     confirm.mockResolvedValue(false);
     const dl = vi.fn();
@@ -238,6 +366,16 @@ describe('installAvailableUpdate', () => {
 });
 
 describe('checkForUpdatesInteractively', () => {
+  it('warns about a breaking update', async () => {
+    check.mockResolvedValue(
+      fakeUpdate(undefined, { last_breaking: '999.0.0', upgrade_notes: NOTES })
+    );
+    await checkForUpdatesInteractively();
+    expect(confirm.mock.calls[0][0]).toMatchObject({
+      warning: 'updater.available.breaking'
+    });
+  });
+
   it('installs when an update is available', async () => {
     check.mockResolvedValue(fakeUpdate());
     confirm.mockResolvedValue(false); // decline install → no relaunch

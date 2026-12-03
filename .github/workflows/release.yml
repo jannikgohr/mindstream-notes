@@ -4,7 +4,9 @@
 #   - Desktop bundles for Windows (.msi + .exe), Linux (.deb + .AppImage),
 #     and macOS (universal .dmg + .app), all signed with the Tauri updater
 #     key so the in-app "Check for updates" flow accepts them.
-#   - latest.json (updater manifest), auto-uploaded by tauri-action.
+#   - latest.json (updater manifest), assembled by publish-updater-manifest
+#     from the bundles' signatures and compatibility.json. The checklist and
+#     what counts as a breaking release: docs/internal/releasing.md.
 #   - Android .aab (Play Store) + universal .apk (sideload), signed with
 #     the upload keystore.
 #
@@ -42,8 +44,12 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       release_id: ${{ steps.create.outputs.result }}
+      compatibility: ${{ steps.compatibility.outputs.json }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The compatibility check reads the previous release's tag.
+          fetch-depth: 0
 
       - name: Resolve version
         id: version
@@ -55,6 +61,17 @@ jobs:
             v=$(node -p "require('./package.json').version")
             echo "tag=v$v" >> "$GITHUB_OUTPUT"
           fi
+
+      # Before anything is built: the updater manifest needs last_breaking,
+      # see docs/internal/releasing.md.
+      - name: Check compatibility.json
+        id: compatibility
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          json=$(scripts/release-compatibility.sh "$TAG")
+          echo "json=$json" >> "$GITHUB_OUTPUT"
 
       - name: Create draft release
         id: create
@@ -277,6 +294,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.tag.outputs.tag }}
           REPO: ${{ github.repository }}
+          COMPATIBILITY: ${{ needs.create-release.outputs.compatibility }}
         run: |
           set -euo pipefail
 
@@ -382,7 +400,9 @@ jobs:
             --arg pub_date "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" \
             --arg notes "Mindstream Notes $TAG — see release page for changelog." \
             --argjson platforms "$PLATFORMS" \
-            '{version: $version, notes: $notes, pub_date: $pub_date, platforms: $platforms}' \
+            --argjson compatibility "$COMPATIBILITY" \
+            '{version: $version, notes: $notes, pub_date: $pub_date, platforms: $platforms}
+              + ($compatibility | if (.last_breaking | type) == "string" then . else error("no last_breaking from create-release") end)' \
             > latest.json
 
           echo "--- latest.json ---"

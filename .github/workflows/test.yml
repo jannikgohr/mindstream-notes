@@ -103,6 +103,7 @@ jobs:
             server:
               - 'backend/server/**'
               - 'vendor/etebase-rs/**'
+              - 'compatibility.json'
               - '.github/workflows/test.yml'
             # The surfaces the two-client suites actually exercise. This is a
             # heuristic, not a proof: the Yjs/editor code they also depend on

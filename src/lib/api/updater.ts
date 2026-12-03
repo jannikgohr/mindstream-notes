@@ -5,6 +5,7 @@ import {
   assertString,
   assertVoid,
   invokeOrFallback,
+  optionalString,
   TauriCommandName
 } from './core';
 
@@ -12,6 +13,8 @@ export interface CoordinatedUpdate {
   id: string;
   version: string;
   currentVersion: string;
+  lastBreaking: string | null;
+  upgradeNotes: string | null;
 }
 
 export interface UpdateCheckReply {
@@ -40,7 +43,9 @@ export function checkCoordinatedUpdate(
           currentVersion: assertString(
             available.currentVersion,
             'current version'
-          )
+          ),
+          lastBreaking: optionalString(available.lastBreaking, 'last breaking'),
+          upgradeNotes: optionalString(available.upgradeNotes, 'upgrade notes')
         }
       };
     }

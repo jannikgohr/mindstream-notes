@@ -26,7 +26,13 @@ describe('coordinated updates', () => {
 
   it('parses the coordinator reply with and without an available update', async () => {
     (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
-    const available = { id: 'u1', version: '2.0.0', currentVersion: '1.0.0' };
+    const available = {
+      id: 'u1',
+      version: '2.0.0',
+      currentVersion: '1.0.0',
+      lastBreaking: '2.0.0',
+      upgradeNotes: null
+    };
     invoke.mockResolvedValueOnce({ supervised: true, available });
     await expect(checkCoordinatedUpdate(true)).resolves.toEqual({
       supervised: true,

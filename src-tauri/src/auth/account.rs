@@ -37,7 +37,7 @@ pub(crate) const REASON_SERVER_TOO_NEW: &str = "server_protocol_too_new";
 const SERVER_INFO_TIMEOUT: Duration = Duration::from_secs(8);
 /// Compatibility is determined by the protocol, independently of release versions.
 /// See PROTOCOL_LEVEL in backend/server/src/lib.rs.
-const SUPPORTED_PROTOCOL: u32 = 2;
+pub(crate) const SUPPORTED_PROTOCOL: u32 = 2;
 /// Side of the QR code in pixels, before the page scales it.
 const QR_SIZE: u32 = 220;
 

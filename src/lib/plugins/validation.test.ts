@@ -1,9 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import {
-  compareVersions,
-  PluginValidationError,
-  validateManifest
-} from './validation';
+import { PluginValidationError, validateManifest } from './validation';
+import { compareVersions } from '$lib/version';
 import type { PluginManifest } from './types';
 import typstManifest from '../../../plugins/typst/manifest.json';
 import languagetoolManifest from '../../../plugins/languagetool/manifest.json';

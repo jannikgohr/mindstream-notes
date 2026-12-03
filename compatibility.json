@@ -1,0 +1,8 @@
+{
+  "last_breaking": "0.5.0",
+  "upgrade_notes": "https://github.com/jannikgohr/mindstream-notes/blob/v0.5.0/docs/moving-to-0.5.md",
+  "markers": {
+    "protocol_level": 2,
+    "database_application_id": 1297305154
+  }
+}

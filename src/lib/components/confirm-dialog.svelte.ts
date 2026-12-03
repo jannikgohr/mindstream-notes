@@ -15,6 +15,10 @@
 export interface ConfirmOptions {
   title: string;
   message?: string;
+  /** Shown below the message in the warning colour. */
+  warning?: string;
+  /** Opened in the system browser, below the message. */
+  link?: { label: string; href: string };
   confirmLabel?: string;
   cancelLabel?: string;
   /** Renders the confirm button with the destructive (red) variant. */
