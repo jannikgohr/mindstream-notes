@@ -323,7 +323,7 @@ folder left. The copy's id is derived from the note's id and body
 devices holding the same leftover make the same copy, and a device that sees
 it later finds it. Each device still uploads its own item for it, which one
 row takes in turn — _known limitation_, as for import copies. Links to the
-old id do not follow.
+old id do not follow, and read as unknown here (see below).
 
 Which of the two happened is read from the deleted item's metadata: a move
 names where the row went (`ItemMeta::moved_to`), a delete for good does not.
@@ -403,6 +403,26 @@ which comes first.
   trashed notes along, and the share dialog says how many.
 - **One trash view shows everything** — _known limitation_. Owned and
   shared-with-me items are mixed. TODO: separate trash views for the two.
+
+### A link tells a deleted note from one it cannot see — _by design_
+
+A note link names its note by id, and links may cross spaces, so a link can
+name a note this account has no access to. Each device keeps the ids of notes
+deleted for good (`deleted_notes`): its own deletes, and every delete for good
+a pull sees. A delete for good carries the note's id in its metadata, and the
+server keeps the deleted item, so a device that joins a space later learns
+them on its first pull. No wire change was needed. The editor marks a link
+as in the trash, deleted, or unknown (`noteLinkTarget`).
+
+- **Unknown is two cases.** A note in a space this device does not have, and
+  a note deleted in such a space, look the same. The tooltip is worded to be
+  true of both.
+- **The records belong to their space.** Leaving a shared folder drops its
+  records, and links into it read as unknown. A note row with the id again,
+  kept by an unsent edit or brought back by a backup, wins over its record.
+- **They are kept without a limit.** A record is one short row per note
+  deleted for good. Dropping old ones would turn a link that reads as deleted
+  into one that reads as unknown, for no saving that matters.
 
 ### A save names the revision it was made from — _by design_
 

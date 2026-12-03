@@ -156,6 +156,13 @@ added by hand. Two devices that attach the same file while offline each keep
 their copy after they sync, because merging them would mean rewriting the notes
 that point at them.
 
+### A link to a note you can't see looks like one to a missing note
+
+A link to a note that is in the trash, deleted, or not available to you gets
+an icon in front of it. Mindstream can't tell a note someone keeps in a folder
+you don't share from a note that was deleted there, so both show a question
+mark and read "This note isn't available to you."
+
 ### Title links pick the most recently edited note
 
 A bare `[[Title]]` link typed into a note is followed by title. If several notes
