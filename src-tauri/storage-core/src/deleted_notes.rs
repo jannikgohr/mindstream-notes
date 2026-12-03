@@ -180,4 +180,12 @@ mod tests {
         crate::spaces::remove_shared(&conn, "shared-col").unwrap();
         assert_eq!(all(&conn), vec!["mine".to_string()]);
     }
+
+    #[test]
+    fn another_account_starts_without_the_last_ones_records() {
+        let conn = open();
+        record(&conn, "mine", crate::spaces::VAULT, 5).unwrap();
+        crate::sync_items::forget_account(&conn).unwrap();
+        assert!(all(&conn).is_empty());
+    }
 }

@@ -162,13 +162,15 @@ pub fn retiring_for_tests(
 }
 
 /// Forget what this device knew of the account it synced with: every item,
-/// the vault's collection, every cursor and every move in progress. Every
-/// row goes up as new to whichever account comes next.
+/// the vault's collection, every cursor, every move in progress and every
+/// note it saw deleted. Every row goes up as new to whichever account comes
+/// next.
 pub fn forget_account(conn: &Connection) -> AppResult<()> {
     conn.execute_batch(
         "DELETE FROM sync_items;
          DELETE FROM moves_seen;
          DELETE FROM quarantine;
+         DELETE FROM deleted_notes;
          UPDATE spaces SET stoken = NULL, holds = 0,
                 collection_uid = CASE WHEN kind = 'vault' THEN NULL ELSE collection_uid END;
          UPDATE account SET stoken = NULL;

@@ -448,6 +448,9 @@ a link as in the trash, deleted, or unknown (`noteLinkTarget`).
   pull from the start lists every deleted item again and rebuilds the
   record. A backup holds the table; after a restore the next pull goes on
   from the backup's cursor and adds what was deleted since.
+  Another account signing in on this device starts without the last
+  account's records, as does a backup restored into another account
+  (`sync_items::forget_account`).
 - **The server does not limit how many items a member creates and deletes.**
   Only the owner's storage plan bounds it. That is a server question for all
   items, outside this record.
