@@ -7,7 +7,12 @@
 import { tooltip } from '$lib/actions/tooltip';
 import { pushToast } from '$lib/components/toast.svelte';
 import { tUi } from '$lib/settings/i18n.svelte';
+import {
+  deletedNotesAnswered,
+  isDeletedNote
+} from '$lib/stores/deleted-notes.svelte';
 import { requestOpenNote } from '$lib/stores/open-note-intent.svelte';
+import { tree } from '$lib/stores/tree.svelte';
 import {
   noteLinkTarget,
   type NoteLinkTarget
@@ -60,6 +65,12 @@ export function noteLinkTargetIcon(
  * false for a note that is there, which the caller opens its own way.
  */
 export function followMissingNoteLink(noteId: string): boolean {
+  // A click can come before the lookup has answered for a note that is not
+  // here. It acts on the answer.
+  if (tree.ready && !tree.notesById[noteId] && isDeletedNote(noteId) === null) {
+    void deletedNotesAnswered().then(() => followMissingNoteLink(noteId));
+    return true;
+  }
   const target = noteLinkTarget(noteId);
   if (target === 'note') return false;
   if (target === 'trashed') {

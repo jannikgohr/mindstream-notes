@@ -49,11 +49,13 @@ async function ask(): Promise<void> {
     console.warn('[links] deleted notes lookup failed', err);
   }
   pending = null;
-  // A tree that reloaded meanwhile asks again.
-  if (answeredFor !== tree) return;
-  for (const id of ids) asked.add(id);
-  for (const id of found) deleted.add(id);
-  deletedNotes.version++;
+  // A tree that reloaded meanwhile asks again, for what it queued since.
+  if (answeredFor === tree) {
+    for (const id of ids) asked.add(id);
+    for (const id of found) deleted.add(id);
+    deletedNotes.version++;
+  }
+  if (queued.size) pending = Promise.resolve().then(ask);
 }
 
 /** The answer to the ids asked about so far. */

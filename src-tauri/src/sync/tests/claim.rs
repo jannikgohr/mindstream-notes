@@ -1525,3 +1525,10 @@ fn a_note_that_comes_back_is_no_longer_recorded_as_deleted() {
     note(&db, "n", Some("G"), Some("uid_n2"), false, key(600));
     assert!(deleted_notes(&db).is_empty());
 }
+
+#[test]
+fn a_delete_for_good_from_time_zero_is_recorded_without_failing_the_pull() {
+    let db = device();
+    deleted(&db, "uid_n", Some("G"), &deleted_for_good("n", 0));
+    assert_eq!(deleted_notes(&db), vec![("n".into(), "G".into())]);
+}

@@ -53,10 +53,10 @@
   const selected = $derived(
     value ? options.find((option) => option.id === value) : undefined
   );
-  // Why a linked note is not among the ones to pick. The board itself is
-  // left out of them too, and says nothing.
+  // Why the linked note cannot be opened as it is. The picker leaves out
+  // only notes trashed themselves, so this asks the note, not the picker.
   const missing = $derived.by(() => {
-    if (!value || selected) return null;
+    if (!value) return null;
     const target = noteLinkTarget(value);
     return target === 'note' ? null : target;
   });

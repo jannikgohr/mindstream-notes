@@ -474,7 +474,8 @@ fn record_note_fate(conn: &Connection, scope: Option<&str>, fate: &Fate) -> AppR
         |r| r.get(0),
     )?;
     if !here {
-        deleted_notes::record(conn, row, space, order.moved_at)?;
+        // A pulled order can be clamped to 0, which the record refuses.
+        deleted_notes::record(conn, row, space, order.moved_at.max(1))?;
     }
     Ok(())
 }

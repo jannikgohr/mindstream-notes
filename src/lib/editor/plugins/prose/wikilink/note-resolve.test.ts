@@ -13,6 +13,8 @@ const { tree } = await import('$lib/stores/tree.svelte');
 const { deletedNotesAnswered } =
   await import('$lib/stores/deleted-notes.svelte');
 const { noteLinkTarget } = await import('./note-resolve');
+const { followMissingNoteLink } = await import('../../note-link-target');
+const { toasts } = await import('$lib/components/toast.svelte');
 
 function note(id: string, extra: Partial<NoteSummary> = {}): NoteSummary {
   return {
@@ -82,5 +84,32 @@ describe('noteLinkTarget', () => {
   it('reads every link as a note until the tree has loaded', () => {
     tree.ready = false;
     expect(noteLinkTarget('never-seen')).toBe('note');
+  });
+
+  it('asks again for links a reloaded tree queued while a lookup was out', async () => {
+    let release = () => {};
+    lookup.mockImplementationOnce(
+      () => new Promise<string[]>((resolve) => (release = () => resolve([])))
+    );
+    noteLinkTarget('gone');
+    await Promise.resolve();
+    tree.notesById = { ...tree.notesById };
+    expect(noteLinkTarget('gone')).toBe('note');
+    const first = deletedNotesAnswered();
+    release();
+    await first;
+    await deletedNotesAnswered();
+    expect(noteLinkTarget('gone')).toBe('deleted');
+  });
+
+  it('acts on a click once the lookup has answered', async () => {
+    toasts.items.length = 0;
+    expect(followMissingNoteLink('gone')).toBe(true);
+    expect(toasts.items).toHaveLength(0);
+    await deletedNotesAnswered();
+    await Promise.resolve();
+    expect(toasts.items.map((t) => t.message)).toEqual([
+      'This note was deleted for good.'
+    ]);
   });
 });
