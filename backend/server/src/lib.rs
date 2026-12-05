@@ -10,6 +10,7 @@ pub mod admin;
 mod admin_api;
 mod auth;
 mod blob;
+mod blob_dir;
 mod chunks;
 mod collections;
 pub mod config;
@@ -103,6 +104,8 @@ pub enum StartError {
     /// Written by a server of the generation it holds, which is newer.
     NewerData(i32),
     Blobs(std::io::Error),
+    /// The blob directory belongs to another database.
+    OtherBlobs(String),
     SecretKey(std::io::Error),
 }
 
@@ -119,7 +122,7 @@ impl std::fmt::Display for StartError {
                  To start over, point the server at an empty database and an empty blob \
                  directory. Keep the old pair to go back.\n\
                  See {}",
-                generation::docs_link()
+                generation::docs_link("data-generations")
             ),
             StartError::NewerData(found) => write!(
                 f,
@@ -128,9 +131,10 @@ impl std::fmt::Display for StartError {
                  it. Nothing was changed.\n\
                  Update the server to use that data.\n\
                  See {}",
-                generation::docs_link()
+                generation::docs_link("data-generations")
             ),
             StartError::Blobs(err) => write!(f, "blob directory: {err}"),
+            StartError::OtherBlobs(refusal) => f.write_str(refusal),
             StartError::SecretKey(err) => write!(f, "secret key: {err}"),
         }
     }
@@ -159,11 +163,11 @@ impl AppState {
             .connect(&config.database_url)
             .await
             .map_err(StartError::Database)?;
-        generation::prepare(&pool).await?;
-        let keys = Keys::load(&pool).await.map_err(StartError::Database)?;
         let blobs = BlobStore::open(&config.blob_dir)
             .await
             .map_err(StartError::Blobs)?;
+        generation::prepare(&pool, &blobs, &config.database_name()).await?;
+        let keys = Keys::load(&pool).await.map_err(StartError::Database)?;
         let vault = vault::Vault::load(config.secret_key.as_deref(), &config.secret_key_file())
             .await
             .map_err(StartError::SecretKey)?;

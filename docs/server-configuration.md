@@ -223,6 +223,10 @@ Chunks larger than `MINDSTREAM_INLINE_CHUNK_BYTES` are files under
 files and the directories it touched have been synced, so what the server
 acknowledged survives a power cut.
 
+The blob directory also holds `database.id`, which ties it to its database: the
+server refuses to start on a blob directory and a database that do not belong
+together. See [Blob directory](server-administration.md#blob-directory).
+
 `MINDSTREAM_SECRET_KEY_FILE` defaults to `secret.key` in the blob directory.
 Under compose both live in the `blobs` volume, mounted at `/data`. What to back
 up is in [Backups](server-administration.md#backups).

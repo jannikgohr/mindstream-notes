@@ -45,6 +45,7 @@ pub struct Range {
 #[derive(Clone, Debug)]
 pub struct BlobStore {
     store: Arc<dyn ObjectStore>,
+    root: PathBuf,
 }
 
 fn failed(err: impl std::error::Error + Send + Sync + 'static) -> io::Error {
@@ -67,7 +68,23 @@ impl BlobStore {
             .with_automatic_cleanup(true);
         Ok(Self {
             store: Arc::new(local),
+            root,
         })
+    }
+
+    /// The directory the blobs are kept in.
+    pub fn root(&self) -> &std::path::Path {
+        &self.root
+    }
+
+    /// Whether the store holds a single blob.
+    pub async fn holds_any(&self) -> io::Result<bool> {
+        let mut blobs = self
+            .store
+            .list(None)
+            .map_err(failed)
+            .try_filter(|blob| std::future::ready(Self::is_blob_key(blob.location.as_ref())));
+        Ok(blobs.try_next().await?.is_some())
     }
 
     /// A fresh key under the collection. The uid was checked to be URL-safe

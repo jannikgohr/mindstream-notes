@@ -173,8 +173,9 @@ they are `server_postgres` and `server_blobs`.
 
 - `postgres` holds the accounts, the encrypted items, and the chunks up to
   `MINDSTREAM_INLINE_CHUNK_BYTES`.
-- `blobs` holds chunks larger than `MINDSTREAM_INLINE_CHUNK_BYTES`, and the
-  authenticator secret key unless you gave one as `MINDSTREAM_SECRET_KEY`.
+- `blobs` holds chunks larger than `MINDSTREAM_INLINE_CHUNK_BYTES`, the
+  authenticator secret key unless you gave one as `MINDSTREAM_SECRET_KEY`, and
+  the id that ties it to the database (see [Blob directory](#blob-directory)).
 
 Take both at the same moment, for example with the server stopped
 (`docker compose stop server`, then `docker compose start server`). Keep a copy
@@ -193,7 +194,11 @@ Changes that need you to act before an upgrade are listed here, newest first.
 [data generation](#data-generations). It refuses to start on the old database,
 changes nothing in it, and prints a message that links to this page. Nothing
 migrates the old data: the new server starts on an empty database and an empty
-blob directory, and the old ones stay as they were if you keep them.
+blob directory, and the old ones stay as they were if you keep them. Give it a
+new one of each. On an empty database it refuses a blob directory that still
+holds the old blobs, see [Blob directory](#blob-directory). With compose, remove
+both volumes as [Data generations](#data-generations) shows, not only
+`server_postgres`.
 
 Nothing on the server carries over. Accounts, shared folders, invite links and
 signup codes are gone, and each account holds one vault. The notes come from
@@ -259,6 +264,37 @@ Apps follow the same line. Apps before 0.5.0 speak protocol 1, which
 `/api/v1/mindstream/info/` reports as `protocol`. This server speaks protocol
 2, and neither side talks to the other. Update the app on every device that
 connects to it.
+
+## Blob directory
+
+A blob directory belongs to one database. The server deletes blobs that no row
+in its database uses, so on the wrong database it would delete them all. On the
+first start, the server writes an id into `database.id` in the blob directory
+and the same id into the database, and every start compares the two.
+
+The server and its commands refuse to start with a message that names the blob
+directory and the database, and change nothing, when:
+
+- the database is new and the directory holds blobs. This is a 0.4 server's
+  directory, or one whose database was removed or replaced, for example by
+  removing only the `server_postgres` volume.
+- the directory's `database.id` is not the database's id, or the database is
+  new and the directory already has a `database.id`, even with no blobs in it.
+  Another server may still use that directory, even an empty one. Remove
+  `database.id` only if no server uses the directory any more, for example
+  when a first start stopped before it finished. Otherwise use a new directory.
+- the database has an id, and the directory holds blobs but no `database.id`.
+  The message says which id to write into the file if the directory does
+  belong to that database, for example when it was restored without the file.
+
+There are two ways forward. Point `MINDSTREAM_BLOB_DIR` at an empty directory
+to start without that data, or point the server at the database the directory
+was used with, restored from a backup if need be. An empty directory without
+`database.id` gets the database's id.
+
+The secret key in the directory is not checked. A new database with an old key
+starts and uses that key, which does no harm: nothing in a new database was
+sealed with another one.
 
 ## Threat model notes
 

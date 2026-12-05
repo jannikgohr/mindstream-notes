@@ -266,6 +266,24 @@ impl Config {
         }
     }
 
+    /// The database as a refusal names it, without the credentials the URL
+    /// may carry.
+    pub fn database_name(&self) -> String {
+        match self
+            .database_url
+            .parse::<sqlx::postgres::PgConnectOptions>()
+        {
+            Ok(options) => format!(
+                "\"{}\" on {}:{}",
+                // Postgres falls back to the user's name.
+                options.get_database().unwrap_or(options.get_username()),
+                options.get_host(),
+                options.get_port()
+            ),
+            Err(_) => "MINDSTREAM_DATABASE_URL names".into(),
+        }
+    }
+
     pub fn secret_key_file(&self) -> PathBuf {
         self.secret_key_file
             .clone()
