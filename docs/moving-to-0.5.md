@@ -153,15 +153,15 @@ device after the import but before that device first syncs.
 
 Everyone who uses a sync server has to move to 0.5 with it. The order is up to
 you. Either way, sync stops for each person until both their app and the server
-run 0.5, and nobody loses notes in between: they stay on the device and sync
-once both sides are updated.
+run 0.5. Notes stay on the device in between and sync once both sides are
+updated, as long as nobody signs in from a 0.4 device, as described below.
 
 Server first. A device that still runs 0.4 loses its sign-in. Until the
 account exists on the 0.5 server, signing in again fails as if the password
 were wrong, and the sign-up form in 0.4 says the server uses a newer protocol.
-Once the account exists, a 0.4 device can sign in, but its sync fails with an
-error and none of its notes reach the server. Don't sign in from a 0.4 device.
-Update it first. The app imports its notes, and the person creates their
+Once the account exists, a 0.4 device can sign in. None of its notes reach the
+server, and it may remove its copies of folders that were shared with it.
+Don't sign in from a 0.4 device. Update it first. The app imports its notes, and the person creates their
 account again or signs in to it.
 
 Apps first. Each 0.5 app imports its notes and then says the server has to be
@@ -256,7 +256,8 @@ you update.
 - The server, not the person who shared it, says who owns a shared folder. A
   member can no longer appear as its owner.
 - A link to a note that is in the trash, deleted for good, or not available to
-  you shows an icon that says which it is. A note in the trash opens read-only.
+  you shows an icon, and its tooltip says what the app knows about the note. A
+  note in the trash opens read-only.
   See
   [Known limitations](known-limitations.md#a-link-to-a-note-you-cant-see-looks-like-one-to-a-missing-note).
 - A note with content this version doesn't know, written by a later version,
