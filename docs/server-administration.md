@@ -208,13 +208,13 @@ once its user has created their account again. With `MINDSTREAM_SIGNUP` at
 it runs, before they sign up.
 
 Apps and server must both run 0.5 to sync. A 0.4 app loses its sign-in on the
-new server. Signing in again fails as if the password were wrong, and signing
-up tells it to update. A 0.5 app on the old server stops syncing and says the
-server needs updating. Either way nobody's
-notes are lost while they wait, so you can update the server before or after
-the apps. [Moving to 0.5](moving-to-0.5.md#updating-a-household-or-team) tells
-your users what to do in each case, and in which order to bring their devices
-over.
+new server. Until the account exists there again, signing in from 0.4 fails
+as if the password were wrong. After that, a 0.4 app can sign in, but its sync
+fails and sends no notes. A 0.5 app on the old server stops syncing and
+says the server needs updating. Either way nobody's notes are lost while they
+wait, so you can update the server before or after the apps.
+[Moving to 0.5](moving-to-0.5.md#updating-a-household-or-team) tells your users
+what to do in each case, and in which order to bring their devices over.
 
 To go back, stop the new server and run the old version on the old database and
 blob directory. Apps have to be back on 0.4 to use it.
