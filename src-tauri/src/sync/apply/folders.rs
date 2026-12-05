@@ -291,6 +291,17 @@ fn apply_folder_at(
             }
         }
         sync_items::set_live(c, "folder", &payload.id, space, uid, etag)?;
+        // Marked here, not only once the share's pull is over: a top folder
+        // left unmarked would be carried into the space of its parent.
+        if scope.is_some() && root == Some(payload.id.as_str()) {
+            c.execute(
+                "UPDATE collections SET anchor = 1
+                  WHERE id = ?1 AND space_id = ?2
+                    AND NOT EXISTS(SELECT 1 FROM collections a
+                                    WHERE a.space_id = ?2 AND a.anchor = 1)",
+                params![payload.id, space],
+            )?;
+        }
         // A copy the 0.4 import made is not carried: what the shared folder
         // has comes by its own items, and the rest stays in the vault
         // (`old_vault::settle_share`).
@@ -465,8 +476,14 @@ pub(in crate::sync) fn refile(db: &Db, unfiled: &[Unfiled]) -> AppResult<()> {
             let space: Option<String> = tx
                 .query_row(
                     &format!(
-                        "SELECT space_id FROM {} WHERE id = ?1 AND parent_collection_id IS NULL",
-                        row.table
+                        "SELECT space_id FROM {} WHERE id = ?1 AND parent_collection_id IS NULL
+                            AND rev = pushed_rev {}",
+                        row.table,
+                        if row.table == "collections" {
+                            "AND anchor = 0"
+                        } else {
+                            ""
+                        }
                     ),
                     params![row.id],
                     |r| r.get(0),
@@ -483,7 +500,7 @@ pub(in crate::sync) fn refile(db: &Db, unfiled: &[Unfiled]) -> AppResult<()> {
             tx.execute(
                 &format!(
                     "UPDATE {} SET parent_collection_id = ?1, {UNCHANGED}
-                      WHERE id = ?2 AND parent_collection_id IS NULL",
+                      WHERE id = ?2 AND parent_collection_id IS NULL AND rev = pushed_rev",
                     row.table
                 ),
                 params![row.parent, row.id],

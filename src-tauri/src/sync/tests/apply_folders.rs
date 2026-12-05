@@ -524,3 +524,42 @@ fn a_delete_while_a_pull_applies_the_folder_stays_queued() {
         .unwrap();
     assert_eq!((rows, state.as_str()), (0, "retiring"));
 }
+
+/// The top folder of a share names a folder of the recipient's vault. It is
+/// marked as the top when it is applied, so nothing carries it into the
+/// vault before the share's pull is over.
+#[test]
+fn a_shared_top_folder_is_marked_as_it_lands() {
+    let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        mindstream_storage_core::spaces::add_shared(c, "scope")?;
+        c.execute(
+            "INSERT INTO collections (id, name, position, created, modified, pushed_rev)
+             VALUES ('mine', 'Mine', 0, 1, 1, 1)",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    claim_folder_in(
+        &db,
+        remote_folder("top", Some("mine"), "Top"),
+        "u-top",
+        "e",
+        Some("scope"),
+        Some("top"),
+        true,
+    )
+    .unwrap();
+    db.with_conn_mut(follow_parent_space).unwrap();
+    let (space, anchor): (String, bool) = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT space_id, anchor FROM collections WHERE id = 'top'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        })
+        .unwrap();
+    assert_eq!((space.as_str(), anchor), ("scope", true));
+}
