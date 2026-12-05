@@ -8,9 +8,11 @@ the draft. From that moment every installed app is offered the update.
 
 ## Checklist
 
-1. Set the version in `package.json`, `src-tauri/tauri.conf.json` and
-   `src-tauri/Cargo.toml`, and let `src-tauri/Cargo.lock` follow. Commit it as
-   `chore(version): release X.Y.Z`.
+1. Set the version in `package.json`, `src-tauri/tauri.conf.json`,
+   `src-tauri/Cargo.toml` and `backend/server/Cargo.toml`, and let both
+   `Cargo.lock` files follow (`cargo update --workspace` in `src-tauri` and in
+   `backend/server`). Commit it as `chore(version): release X.Y.Z`. The server reports its version at
+   `/api/v1/mindstream/info/`, and apps show it when the protocols differ.
 2. Decide whether the release is breaking, as described below. If it is, update
    `compatibility.json` in the same pull request as the change that breaks. If
    it is not, leave the file alone.
