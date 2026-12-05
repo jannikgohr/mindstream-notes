@@ -243,7 +243,7 @@ async fn oversized_chunk_upload_is_refused_up_front() {
         .unwrap();
     let head = format!(
         "PUT /api/v1/collection/{collection}/item/{}/chunk/{}/ HTTP/1.1\r\nHost: test\r\n\
-         Authorization: Token {}\r\nContent-Length: {}\r\n\r\n",
+         Mindstream-Protocol: 2\r\nAuthorization: Token {}\r\nContent-Length: {}\r\n\r\n",
         new_uid(),
         new_uid(),
         device.token,
@@ -1194,7 +1194,7 @@ async fn park_on_a_page(device: &Device, address: &str, collection: &str) -> (u1
     let mut stream = socket.connect(authority.parse().unwrap()).await.unwrap();
     let head = format!(
         "GET /api/v1/collection/{collection}/item/?limit=1000 HTTP/1.1\r\nHost: test\r\n\
-         Authorization: Token {}\r\nX-Forwarded-For: {address}\r\n\r\n",
+         Mindstream-Protocol: 2\r\nAuthorization: Token {}\r\nX-Forwarded-For: {address}\r\n\r\n",
         device.token
     );
     stream.write_all(head.as_bytes()).await.unwrap();

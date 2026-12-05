@@ -259,6 +259,7 @@ async fn raising_the_format_closes_the_rooms() {
             owner.url
         ))
         .header("authorization", format!("Token {}", owner.token))
+        .header("mindstream-protocol", "2")
         .header("mindstream-format", "2")
         .send()
         .await

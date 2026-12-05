@@ -205,6 +205,12 @@ async fn sign(url: &str, name: &str, key: &SigningKey, action: &str, extra: &Ext
     .unwrap()
 }
 
+/// A signed body for `action`, answering a challenge fetched by an app that
+/// names its protocol level, for sending some other way.
+pub async fn signed_body(url: &str, name: &str, key: &SigningKey, action: &str) -> Vec<u8> {
+    sign(url, name, key, action, &Extra::none()).await
+}
+
 /// A request from nobody at all.
 pub async fn post<B: Serialize>(url: &str, path: &str, body: &B) -> Reply {
     let body = Some(rmp_serde::to_vec_named(body).unwrap());

@@ -238,6 +238,10 @@ async fn test_reset_route_never_serves_past_loopback() {
     assert!(err.to_string().contains("refusing to start"), "{err}");
 }
 
+/// The header the app names its protocol level in, for requests written by
+/// hand.
+const PROTOCOL: &str = "Mindstream-Protocol: 2\r\n";
+
 /// Post a body of `size` bytes nobody can decode, and return the status. The
 /// server may answer before it has read all of it and close the connection,
 /// so sending may fail where reading the answer does not.
@@ -246,7 +250,7 @@ async fn post_junk(url: &str, path: &str, headers: &str, size: usize) -> u16 {
         .await
         .unwrap();
     let head = format!(
-        "POST /api/v1{path} HTTP/1.1\r\nHost: test\r\nConnection: close\r\n{headers}\
+        "POST /api/v1{path} HTTP/1.1\r\nHost: test\r\nConnection: close\r\n{PROTOCOL}{headers}\
          Content-Length: {size}\r\n\r\n"
     );
     let _ = stream.write_all(head.as_bytes()).await;
@@ -289,7 +293,7 @@ async fn sending_slowly_does_not_use_up_the_time_a_sign_in_takes() {
     let body = rmp_serde::to_vec_named(&serde_json::json!({ "username": "nobody" })).unwrap();
     let head = format!(
         "POST /api/v1/authentication/login_challenge/ HTTP/1.1\r\nHost: test\r\n\
-         Connection: close\r\nContent-Length: {}\r\n\r\n",
+         Connection: close\r\n{PROTOCOL}Content-Length: {}\r\n\r\n",
         body.len()
     );
     stream.write_all(head.as_bytes()).await.unwrap();
@@ -331,7 +335,7 @@ async fn bodies_are_held_to_the_room_the_server_has() {
         .await
         .unwrap();
     let head = format!(
-        "POST /api/v1/collection/ HTTP/1.1\r\nHost: test\r\n{first}Content-Length: {}\r\n\r\n",
+        "POST /api/v1/collection/ HTTP/1.1\r\nHost: test\r\n{PROTOCOL}{first}Content-Length: {}\r\n\r\n",
         2 * MIB
     );
     parked.write_all(head.as_bytes()).await.unwrap();
@@ -371,7 +375,7 @@ async fn saying_a_body_will_be_large_takes_no_room() {
             .await
             .unwrap();
         let head = format!(
-            "POST /api/v1/collection/ HTTP/1.1\r\nHost: test\r\n{token}\
+            "POST /api/v1/collection/ HTTP/1.1\r\nHost: test\r\n{PROTOCOL}{token}\
              Content-Length: {}\r\n\r\n",
             50 * MIB
         );
