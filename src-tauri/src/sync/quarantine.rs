@@ -1046,6 +1046,71 @@ pub async fn e2e_write_later(
     .await
 }
 
+/// Write a new note or folder item `id`, named `name`, into the shared space
+/// `space` as a member of it could, filed under `parent` whatever space that
+/// folder is in. Returns its uid. For the sync lab.
+#[cfg(feature = "e2e-data-dir")]
+#[tauri::command]
+pub async fn e2e_write_filed(
+    app: tauri::AppHandle,
+    space: String,
+    kind: String,
+    id: String,
+    name: String,
+    parent: Option<String>,
+) -> CommandResult<String> {
+    with_account(app, "e2e", move |db, account| {
+        let im = space_items(db, account, Some(&space))?;
+        let now = mindstream_storage_core::time::now_ms();
+        let (item_type, content) = match kind.as_str() {
+            "note" => (
+                ITEM_TYPE_NOTE,
+                rmp_serde::to_vec_named(&NotePayload {
+                    id,
+                    parent_folder_id: parent,
+                    title: name,
+                    position: 0,
+                    created: now,
+                    modified: now,
+                    tags_state: mindstream_storage_core::tags_crdt::init(&[]),
+                    trashed_at: None,
+                    yrs_state: Vec::new(),
+                    body: String::new(),
+                    crypto_key: Vec::new(),
+                    favourite: false,
+                    note_kind: "markdown".into(),
+                    order: Default::default(),
+                    came_from: None,
+                }),
+            ),
+            _ => (
+                ITEM_TYPE_FOLDER,
+                rmp_serde::to_vec_named(&FolderPayload {
+                    id,
+                    parent_folder_id: parent,
+                    name,
+                    position: 0,
+                    created: now,
+                    modified: now,
+                    trashed_at: None,
+                    order: Default::default(),
+                    came_from: None,
+                }),
+            ),
+        };
+        let content = content.map_err(|e| AppError::InvalidArg(e.to_string()))?;
+        let mut meta = ItemMetadata::new();
+        meta.set_item_type(Some(item_type));
+        let item = im
+            .create(&meta, &content)
+            .map_err(|e| AppError::InvalidArg(e.to_string()))?;
+        im.batch([&item].into_iter(), None)
+            .map_err(|e| AppError::from_server("write item", e))?;
+        Ok(item.uid().to_string())
+    })
+    .await
+}
+
 /// The `colour` the server's item of the row `row_id` of `kind` has in its
 /// content and in its metadata, for the sync lab.
 #[cfg(feature = "e2e-data-dir")]

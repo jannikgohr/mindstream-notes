@@ -891,6 +891,8 @@ pub fn run() {
                 sync::quarantine::e2e_write_later,
                 #[cfg(feature = "e2e-data-dir")]
                 sync::quarantine::e2e_later_colour,
+                #[cfg(feature = "e2e-data-dir")]
+                sync::quarantine::e2e_write_filed,
                 // One-shot recovery for items the pre-fix etebase encoder
                 // bug left corrupt on the server. Invoke from dev tools.
                 sync::repair::audit_corrupt_remote_items,
