@@ -37,8 +37,8 @@ use crate::sharing::{
 use super::format::{self, FormatHold, Standing};
 use super::{
     drain_retiring_absorbing, pull_space, push_assets, push_folders, push_notes, room_keys,
-    save_cursor, scopes_to_fetch, scopes_with_local_work, Changes, Held, LimitReached, Sources,
-    SpacePull, SyncDelta,
+    save_cursor, scopes_to_fetch, scopes_with_local_work, Changes, Held, LimitReached, ShareTop,
+    Sources, SpacePull, SyncDelta,
 };
 
 /// A shared folder this sync has pulled, and may have to push to.
@@ -319,7 +319,10 @@ fn pull_one_scope(
     let space = SpacePull {
         scope: Some(scope),
         preserve_local_edits: open.writable(),
-        root: Some(&manifest.root_folder_id),
+        root: Some(ShareTop {
+            id: &manifest.root_folder_id,
+            owned: owned_by(open.collection.owner(), open.access, self_username),
+        }),
     };
     held.extend(pull_space(db, &open.im, &space, delta)?);
 
@@ -538,6 +541,19 @@ fn discard_read_only_scope_edits(db: &Db, scope: &str) -> AppResult<ReadOnlyScop
 /// collection. The folder is this account's own when that is the signed-in
 /// account and the server lists it as admin, which covers the owner's other
 /// devices too. Nothing a member writes, the manifest included, decides it.
+/// Whether a share is this account's own: the server names it the owner and
+/// lists it as admin.
+fn owned_by(
+    owner: Option<&str>,
+    access_level: CollectionAccessLevel,
+    self_username: Option<&str>,
+) -> bool {
+    access_level == CollectionAccessLevel::Admin
+        && owner
+            .zip(self_username)
+            .is_some_and(|(owner, me)| owner.eq_ignore_ascii_case(me))
+}
+
 fn project_shared_root(
     db: &Db,
     scope: &str,
@@ -547,10 +563,7 @@ fn project_shared_root(
     self_username: Option<&str>,
 ) -> AppResult<()> {
     let role_db = share_access_level_to_db(ShareAccessLevel::from(access_level));
-    let by_me = access_level == CollectionAccessLevel::Admin
-        && owner
-            .zip(self_username)
-            .is_some_and(|(owner, me)| owner.eq_ignore_ascii_case(me));
+    let by_me = owned_by(owner, access_level, self_username);
     db.with_conn(|conn| {
         conn.execute(
             "UPDATE spaces SET owner = ?2, role = ?3, shared_by_me = ?4 WHERE id = ?1",

@@ -43,7 +43,7 @@ pub(super) struct SpacePull<'a> {
     pub(super) preserve_local_edits: bool,
     /// The share's top folder, the one row of it whose folder may be in
     /// another space. `None` for the vault.
-    pub(super) root: Option<&'a str>,
+    pub(super) root: Option<ShareTop<'a>>,
 }
 
 /// What an item is, read from the type in its metadata.
@@ -121,7 +121,7 @@ pub(super) fn by_kind<T>(items: impl IntoIterator<Item = (Option<ItemKind>, T)>)
 pub(super) struct Held {
     scope: Option<String>,
     preserve_local_edits: bool,
-    root: Option<String>,
+    root: Option<(String, bool)>,
     /// The cursor the pull reached.
     stoken: Option<String>,
     items: Vec<(ItemKind, Item)>,
@@ -176,7 +176,10 @@ pub(super) fn settle_held(db: &Db, held: Vec<Held>, delta: &mut SyncDelta) -> Ap
         let pull = SpacePull {
             scope: space.scope.as_deref(),
             preserve_local_edits: space.preserve_local_edits,
-            root: space.root.as_deref(),
+            root: space
+                .root
+                .as_ref()
+                .map(|(id, owned)| ShareTop { id, owned: *owned }),
         };
         let mut applier = Applier {
             db,
@@ -193,7 +196,7 @@ pub(super) fn settle_held(db: &Db, held: Vec<Held>, delta: &mut SyncDelta) -> Ap
             applier.after(kind)?;
         }
         if let (Some(scope), Some(root)) = (pull.scope, pull.root) {
-            db.with_conn(|c| super::scopes::mark_top(c, scope, root))?;
+            db.with_conn(|c| super::scopes::mark_top(c, scope, root.id))?;
         }
         let refused = std::mem::take(&mut applier.refused);
         // The next sync pulls this space from the start, see `pull_space`.
@@ -335,7 +338,7 @@ fn pull_space_once(
         return Ok(Pass::Done(Some(Held {
             scope: space.scope.map(str::to_string),
             preserve_local_edits: space.preserve_local_edits,
-            root: space.root.map(str::to_string),
+            root: space.root.map(|top| (top.id.to_string(), top.owned)),
             stoken: new_stoken,
             items: refused,
         })));

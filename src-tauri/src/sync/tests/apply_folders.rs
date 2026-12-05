@@ -527,7 +527,8 @@ fn a_delete_while_a_pull_applies_the_folder_stays_queued() {
 
 /// The top folder of a share names a folder of the recipient's vault. It is
 /// marked as the top when it is applied, so nothing carries it into the
-/// vault before the share's pull is over.
+/// vault before the share's pull is over, and only the owner's devices keep
+/// it in a folder outside the share.
 #[test]
 fn a_shared_top_folder_is_marked_as_it_lands() {
     let db = open_memory_for_tests();
@@ -541,25 +542,29 @@ fn a_shared_top_folder_is_marked_as_it_lands() {
         Ok(())
     })
     .unwrap();
-    claim_folder_in(
-        &db,
-        remote_folder("top", Some("mine"), "Top"),
-        "u-top",
-        "e",
-        Some("scope"),
-        Some("top"),
-        true,
-    )
-    .unwrap();
-    db.with_conn_mut(follow_parent_space).unwrap();
-    let (space, anchor): (String, bool) = db
-        .with_conn(|c| {
+    let place = || -> (String, bool, Option<String>) {
+        db.with_conn(|c| {
             Ok(c.query_row(
-                "SELECT space_id, anchor FROM collections WHERE id = 'top'",
+                "SELECT space_id, anchor, parent_collection_id FROM collections WHERE id = 'top'",
                 [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )?)
         })
+        .unwrap()
+    };
+    for owned in [false, true] {
+        claim_folder_in(
+            &db,
+            remote_folder("top", Some("mine"), "Top"),
+            "u-top",
+            "e",
+            Some("scope"),
+            Some(ShareTop { id: "top", owned }),
+            true,
+        )
         .unwrap();
-    assert_eq!((space.as_str(), anchor), ("scope", true));
+        db.with_conn_mut(follow_parent_space).unwrap();
+        let parent = owned.then(|| "mine".to_string());
+        assert_eq!(place(), ("scope".into(), true, parent), "owned: {owned}");
+    }
 }

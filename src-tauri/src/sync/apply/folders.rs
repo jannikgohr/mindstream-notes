@@ -21,6 +21,14 @@ pub(in crate::sync) fn claim_folder(
     claim_folder_in(db, payload, uid, etag, scope, None, preserve_local_edits)
 }
 
+/// The top folder of the share a pull brings, from its manifest, and
+/// whether the share is this account's own (`scopes::owned_by`).
+#[derive(Debug, Clone, Copy)]
+pub(in crate::sync) struct ShareTop<'a> {
+    pub(in crate::sync) id: &'a str,
+    pub(in crate::sync) owned: bool,
+}
+
 /// [`claim_folder`] for a pull that knows the top folder `root` of the
 /// share it pulls, before that folder is marked as its top.
 pub(in crate::sync) fn claim_folder_in(
@@ -29,7 +37,7 @@ pub(in crate::sync) fn claim_folder_in(
     uid: &str,
     etag: &str,
     scope: Option<&str>,
-    root: Option<&str>,
+    root: Option<ShareTop<'_>>,
     preserve_local_edits: bool,
 ) -> AppResult<Pulled<Option<FolderPayload>>> {
     // Decided and written in one transaction: a move made here in between
@@ -140,17 +148,23 @@ fn apply_folder_at(
     uid: &str,
     etag: &str,
     scope: Option<&str>,
-    root: Option<&str>,
+    root: Option<ShareTop<'_>>,
     preserve_local_edits: bool,
     reshared: bool,
 ) -> AppResult<Option<FolderPayload>> {
     let space = spaces::id(scope);
-    let top_of_share = root == Some(payload.id.as_str())
-        || c.query_row(
-            "SELECT EXISTS(SELECT 1 FROM collections WHERE id = ?1 AND space_id = ?2 AND anchor = 1)",
+    // Only the owner's devices keep a top folder in a folder outside the
+    // share (`scopes::mark_top`).
+    let top_of_share = match root {
+        Some(top) if top.id == payload.id => top.owned,
+        _ => c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM collections c JOIN spaces s ON s.id = c.space_id
+                            WHERE c.id = ?1 AND c.space_id = ?2 AND c.anchor = 1
+                              AND s.shared_by_me = 1)",
             params![payload.id, space],
             |r| r.get(0),
-        )?;
+        )?,
+    };
     let now = mindstream_storage_core::time::now_ms();
     // The pulled revision's, whichever side's metadata stays.
     let unknown = unknown_column(&payload.unknown)?;
@@ -293,7 +307,7 @@ fn apply_folder_at(
         sync_items::set_live(c, "folder", &payload.id, space, uid, etag)?;
         // Marked here, not only once the share's pull is over: a top folder
         // left unmarked would be carried into the space of its parent.
-        if scope.is_some() && root == Some(payload.id.as_str()) {
+        if scope.is_some() && root.is_some_and(|top| top.id == payload.id) {
             c.execute(
                 "UPDATE collections SET anchor = 1
                   WHERE id = ?1 AND space_id = ?2
