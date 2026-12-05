@@ -506,6 +506,19 @@ fn apply_at(
             }
             _ => true,
         };
+        // A row this device sent whose CRDT still holds more than the
+        // server's: another device's push wrote over the edit. It goes up
+        // again. Its own push coming back holds nothing more, so this ends.
+        // Not a plugin document: it is edited as its body, and its state
+        // keeps what a merge hid from that body.
+        let lost_on_server = preserve_local_edits
+            && local_adds_content
+            && existing.as_ref().is_some_and(|local| {
+                !local.unsent
+                    && !local.yrs_state.is_empty()
+                    && mergeable
+                    && !crate::notes::is_valid_plugin_note_kind(&local.note_kind)
+            });
         // Both sides hold the same CRDT but different renderings of it. One
         // of them is the stale body a device pushed after merging edits it
         // could not render, the other an editor's later save of that state.
@@ -540,7 +553,7 @@ fn apply_at(
         // A local body cannot stand next to a state it was not merged with.
         // A copy the import made keeps its rendering of what it adds too,
         // though it takes the shared folder's name and place.
-        let local_body = keep_local_meta || (reshared && preserve_local_edits);
+        let local_body = keep_local_meta || (reshared && preserve_local_edits) || lost_on_server;
         let body = if local_body && mergeable && (local_adds_content || local_renders_more) {
             existing
                 .as_ref()
@@ -632,6 +645,7 @@ fn apply_at(
         let brings_content = preserve_local_edits && changes_space && local_adds_content;
         let final_unsent = keep_local_meta
             || brings_content
+            || lost_on_server
             || (preserve_local_edits && tags_need_push)
             || unsent_after;
 

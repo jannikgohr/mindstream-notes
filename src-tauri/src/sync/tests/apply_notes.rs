@@ -575,35 +575,54 @@ fn apply_note_keeps_strokes_drawn_while_the_first_push_was_out() {
     );
 }
 
+/// When the desktop's edit had gone up and the phone's push wrote over it,
+/// the phone's stands and nothing is sent again: every device that pulled
+/// the desktop's edit would copy it out.
 #[test]
 fn apply_note_copies_a_plugin_document_both_devices_edited() {
-    let desktop = open_memory_for_tests();
-    let id = create_note_of_kind(&desktop, "plugin.acme.board.doc");
-    save_body(&desktop, &id, "base");
-    let base = push_overtaken_by_an_edit(&desktop, &id);
-    desktop
-        .with_conn(|c| {
-            c.execute(
-                "UPDATE notes SET pushed_rev = rev WHERE id = ?1",
-                params![id],
-            )?;
-            Ok(())
-        })
-        .unwrap();
-    let phone = open_memory_for_tests();
-    apply_note_payload(&phone, &base, "uid_x", "etag_1", None, true).unwrap();
-    save_body(&phone, &id, "base\nfrom phone");
-    let from_phone = push_overtaken_by_an_edit(&phone, &id);
-    save_body(&desktop, &id, "base\nfrom desktop");
+    for sent in [false, true] {
+        let desktop = open_memory_for_tests();
+        let id = create_note_of_kind(&desktop, "plugin.acme.board.doc");
+        save_body(&desktop, &id, "base");
+        let base = push_overtaken_by_an_edit(&desktop, &id);
+        let mark_sent = |db: &Db| {
+            db.with_conn(|c| {
+                c.execute(
+                    "UPDATE notes SET pushed_rev = rev WHERE id = ?1",
+                    params![id],
+                )?;
+                Ok(())
+            })
+            .unwrap()
+        };
+        mark_sent(&desktop);
+        let phone = open_memory_for_tests();
+        apply_note_payload(&phone, &base, "uid_x", "etag_1", None, true).unwrap();
+        save_body(&phone, &id, "base\nfrom phone");
+        let from_phone = push_overtaken_by_an_edit(&phone, &id);
+        save_body(&desktop, &id, "base\nfrom desktop");
+        if sent {
+            mark_sent(&desktop);
+        }
 
-    apply_note_payload(&desktop, &from_phone, "uid_x", "etag_2", None, true).unwrap();
+        apply_note_payload(&desktop, &from_phone, "uid_x", "etag_2", None, true).unwrap();
 
-    // The editor shows only the body, so a merged state would hide one side.
-    let ids = note_ids(&desktop);
-    let mut bodies: Vec<String> = ids.iter().map(|id| body_state(&desktop, id).0).collect();
-    bodies.sort();
-    assert_eq!(bodies, ["base\nfrom desktop", "base\nfrom phone"]);
-    assert_eq!(body_state(&desktop, &id).0, "base\nfrom phone");
+        assert_eq!(body_state(&desktop, &id).0, "base\nfrom phone");
+        let ids = note_ids(&desktop);
+        if sent {
+            assert_eq!(ids, std::slice::from_ref(&id));
+            assert_eq!(home_of(&desktop, &id).3, 0);
+            // A full pull brings the same revision again.
+            apply_note_payload(&desktop, &from_phone, "uid_x", "etag_2", None, true).unwrap();
+            assert_eq!(home_of(&desktop, &id).3, 0);
+            continue;
+        }
+        // The editor shows only the body, so a merged state would hide one
+        // side.
+        let mut bodies: Vec<String> = ids.iter().map(|id| body_state(&desktop, id).0).collect();
+        bodies.sort();
+        assert_eq!(bodies, ["base\nfrom desktop", "base\nfrom phone"]);
+    }
 }
 
 /// A synced Markdown note in the vault, as the editor saved it.
@@ -956,4 +975,64 @@ fn a_move_while_a_pull_claims_the_note_stands() {
         })
         .unwrap();
     assert_eq!((space.as_str(), queued), ("share", 1), "the move was lost");
+}
+
+/// This device's edit went up, and another device's push wrote over it
+/// without merging it. A pull of what the server has now finds the edit
+/// here only, and sends it again.
+#[test]
+fn a_pull_sends_back_an_edit_the_server_lost() {
+    let base = yrs_doc::editor_state_for_tests("Draft");
+    let mine = yrs_doc::append_editor_block_for_tests(&base, 501, "Mine", None);
+    let theirs = yrs_doc::append_editor_block_for_tests(&base, 502, "Theirs", None);
+    let unsent = |db: &Db| home_of(db, "note_x").3 == 1;
+    let pull = |db: &Db, state: &[u8], body: &str, etag: &str| {
+        let mut payload = remote_note("note_x", None, None);
+        payload.yrs_state = state.to_vec();
+        payload.body = body.into();
+        apply_note_payload(db, &payload, "uid_x", etag, None, true).unwrap();
+    };
+
+    let sent = |db: &Db, body: &str| {
+        db.with_conn(|c| {
+            c.execute(
+                &format!("UPDATE notes SET body = ?1, {SYNCED}"),
+                params![body],
+            )?;
+            Ok(())
+        })
+        .unwrap()
+    };
+
+    // The server went back to the state before the edit.
+    let db = open_memory_for_tests();
+    insert_synced_note(&db, &mine);
+    sent(&db, "Draft\n\nMine");
+    pull(&db, &base, "Draft", "etag_2");
+    assert!(unsent(&db));
+    assert_eq!(
+        body_state(&db, "note_x"),
+        ("Draft\n\nMine".into(), mine.clone())
+    );
+
+    // The server holds another device's edit instead.
+    let db = open_memory_for_tests();
+    insert_synced_note(&db, &mine);
+    sent(&db, "Draft\n\nMine");
+    pull(&db, &theirs, "Draft\n\nTheirs", "etag_2");
+    assert!(unsent(&db));
+    let merged = body_state(&db, "note_x").1;
+    let text = yrs_doc::live_strings(&merged);
+    assert!(text.contains("Mine") && text.contains("Theirs"), "{text}");
+
+    // Once that is up, its own push coming back sends nothing again.
+    sent(&db, "Draft\n\nMine\n\nTheirs");
+    pull(&db, &merged, "Draft\n\nMine\n\nTheirs", "etag_3");
+    assert!(!unsent(&db));
+
+    // Nor does a device that holds less than the server.
+    let db = open_memory_for_tests();
+    insert_synced_note(&db, &base);
+    pull(&db, &merged, "Draft\n\nMine\n\nTheirs", "etag_3");
+    assert!(!unsent(&db));
 }
