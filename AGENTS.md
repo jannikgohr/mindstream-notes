@@ -16,6 +16,9 @@ server. Users skip releases, so the warning only works if nobody skips the file:
   `last_breaking` to the version that ships it, point `upgrade_notes` at notes
   for that release, and update `markers`, in the same pull request.
 - An appended migration or a raised `SPACE_FORMAT` is not a break.
+- A new node, mark or attribute in the Markdown editor is not a break either:
+  from 0.5.0 on, an app opens a note with content its schema lacks read-only
+  (see `src/lib/editor/unknown-content.ts`). Keep that guard working.
 - Releases that break nothing leave the file as it is. Never move
   `last_breaking` to a release that breaks nothing, and never delete the file.
 

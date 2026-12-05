@@ -138,6 +138,9 @@ export interface CrepeSetupOptions {
   assetBridge: AssetBridge;
 }
 
+/** The node Crepe's Latex feature adds to the schema, absent when math is off. */
+export const MATH_NODE = 'math_inline';
+
 /**
  * Build and return a Crepe instance with our standard plugin stack
  * applied. Caller is responsible for awaiting `crepe.create()` and for
