@@ -524,3 +524,53 @@ fn a_delete_while_a_pull_applies_the_folder_stays_queued() {
         .unwrap();
     assert_eq!((rows, state.as_str()), (0, "retiring"));
 }
+
+/// The top folder of a share names a folder of the recipient's vault. It is
+/// marked as the top when it is applied, so nothing carries it into the
+/// vault before the share's pull is over, and only the owner's devices keep
+/// it in a folder outside the share.
+#[test]
+fn a_shared_top_folder_is_marked_as_it_lands() {
+    let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        mindstream_storage_core::spaces::add_shared(c, "scope")?;
+        c.execute(
+            "INSERT INTO collections (id, name, position, created, modified, pushed_rev)
+             VALUES ('mine', 'Mine', 0, 1, 1, 1)",
+            [],
+        )?;
+        // Moved out of the share here, and not sent yet.
+        c.execute(
+            "INSERT INTO sync_items (space_id, uid, kind, state, row_id, etag)
+             VALUES ('scope', 'u-mine', 'folder', 'retiring', 'mine', 'e')",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let place = || -> (String, bool, Option<String>) {
+        db.with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT space_id, anchor, parent_collection_id FROM collections WHERE id = 'top'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?)
+        })
+        .unwrap()
+    };
+    for owned in [false, true] {
+        claim_folder_in(
+            &db,
+            remote_folder("top", Some("mine"), "Top"),
+            "u-top",
+            "e",
+            Some("scope"),
+            Some(ShareTop { id: "top", owned }),
+            true,
+        )
+        .unwrap();
+        db.with_conn_mut(follow_parent_space).unwrap();
+        let parent = owned.then(|| "mine".to_string());
+        assert_eq!(place(), ("scope".into(), true, parent), "owned: {owned}");
+    }
+}

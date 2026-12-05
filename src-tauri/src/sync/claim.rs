@@ -1324,10 +1324,16 @@ pub(super) fn forget_moves_seen(conn: &Connection) -> AppResult<()> {
 }
 
 /// A row belongs in the space its folder is in. Once every space has been
-/// pulled, one that is not there was put into the folder on one device
-/// while another moved or shared the folder without knowing: its own move
-/// beat the folder's carry, or the other device never saw it in the folder
-/// at all. It goes where its folder is, as a carry by that folder.
+/// pulled, one that is not there was in the folder before the folder moved
+/// to another space, by a move made here or one pulled as a linked move,
+/// and the device that moved it did not know of the row or the row's own
+/// move beat the folder's carry. It goes where its folder is, as a carry by
+/// that folder.
+///
+/// A pull never puts a row into a folder of another space
+/// (`resolve_parent_id`), so what is found here is always a folder that
+/// moved away from its rows, never a pulled item asking to be taken
+/// somewhere else.
 ///
 /// Not the top of a share, whose space is its own. Not a row that waits,
 /// nor into a folder this account can only read. Not a row in the trash:
@@ -1407,7 +1413,34 @@ pub(super) fn follow_parent_space(conn: &mut Connection) -> AppResult<()> {
             [],
         )?;
     }
+    file_at_top(&tx)?;
     tx.commit()?;
+    Ok(())
+}
+
+/// A row of a share whose item named a folder this device does not have
+/// there is at the top of the share, as on every other device. Its item
+/// keeps what its author wrote: nothing goes up for it, so no device writes
+/// over another's placement.
+pub(super) fn file_at_top(conn: &Connection) -> AppResult<()> {
+    for t in ["notes", "collections"] {
+        let anchor = if t == "collections" {
+            "AND anchor = 0"
+        } else {
+            ""
+        };
+        conn.execute(
+            &format!(
+                "UPDATE {t} SET {UNCHANGED}, parent_collection_id =
+                        (SELECT r.id FROM collections r
+                          WHERE r.space_id = {t}.space_id AND r.anchor = 1)
+                  WHERE parent_collection_id IS NULL AND claim = 'home' {anchor}
+                    AND EXISTS(SELECT 1 FROM collections r
+                                WHERE r.space_id = {t}.space_id AND r.anchor = 1)"
+            ),
+            [],
+        )?;
+    }
     Ok(())
 }
 

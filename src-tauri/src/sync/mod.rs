@@ -506,6 +506,9 @@ pub struct SyncDelta {
     /// The key of each note this sync pulled or pushed, to be sealed and
     /// kept once it is over. See [`room_keys`].
     pub room_keys: room_keys::Learned,
+    /// Pulled rows whose folder was not in their space when they came, see
+    /// [`refile`].
+    pub(crate) unfiled: Vec<Unfiled>,
 }
 
 /// The vault's collection, when this sync visits the vault: the server
@@ -575,6 +578,7 @@ fn run(
     let vault = SpacePull {
         scope: None,
         preserve_local_edits: true,
+        root: None,
     };
     let mut held: Vec<Held> = Vec::new();
     if let Some(vault_im) = &vault_im {
@@ -609,6 +613,7 @@ fn run(
     // Every space has been pulled now, so the delete that says where a row
     // went has been seen, if it was there to see.
     settle_held(db, held, &mut delta)?;
+    refile(db, &delta.unfiled)?;
     quarantine::arrive_where_awaited(db)?;
     // 0.5.x only: before the carry below takes what the shared folder never
     // had out of the user's vault.

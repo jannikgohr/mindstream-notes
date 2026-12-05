@@ -24,7 +24,8 @@ use std::collections::HashSet;
 
 use etebase::managers::{CollectionManager, ItemManager};
 use etebase::{Account, Collection, CollectionAccessLevel};
-use rusqlite::{params, OptionalExtension};
+use mindstream_storage_core::sync_items::UNCHANGED;
+use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::db::Db;
 use crate::error::{AppError, AppResult};
@@ -36,8 +37,8 @@ use crate::sharing::{
 use super::format::{self, FormatHold, Standing};
 use super::{
     drain_retiring_absorbing, pull_space, push_assets, push_folders, push_notes, room_keys,
-    save_cursor, scopes_to_fetch, scopes_with_local_work, Changes, Held, LimitReached, Sources,
-    SpacePull, SyncDelta,
+    save_cursor, scopes_to_fetch, scopes_with_local_work, Changes, Held, LimitReached, ShareTop,
+    Sources, SpacePull, SyncDelta,
 };
 
 /// A shared folder this sync has pulled, and may have to push to.
@@ -222,7 +223,9 @@ pub(crate) fn pull_shared_folder(
             "the shared folder has changes that could not be applied yet; sync again".into(),
         ));
     }
-    Ok(())
+    // What the caller takes along is the top folder's subtree.
+    super::refile(db, &delta.unfiled)?;
+    db.with_conn(super::claim::file_at_top)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -316,6 +319,10 @@ fn pull_one_scope(
     let space = SpacePull {
         scope: Some(scope),
         preserve_local_edits: open.writable(),
+        root: Some(ShareTop {
+            id: &manifest.root_folder_id,
+            owned: owned_by(open.collection.owner(), open.access, self_username),
+        }),
     };
     held.extend(pull_space(db, &open.im, &space, delta)?);
 
@@ -526,6 +533,19 @@ fn discard_read_only_scope_edits(db: &Db, scope: &str) -> AppResult<ReadOnlyScop
     })
 }
 
+/// Whether a share is this account's own: the server names it the owner and
+/// lists it as admin.
+fn owned_by(
+    owner: Option<&str>,
+    access_level: CollectionAccessLevel,
+    self_username: Option<&str>,
+) -> bool {
+    access_level == CollectionAccessLevel::Admin
+        && owner
+            .zip(self_username)
+            .is_some_and(|(owner, me)| owner.eq_ignore_ascii_case(me))
+}
+
 /// Write what the server says about the share onto its space, and mark the
 /// local root folder as its top, so the folder shows as shared. The
 /// frontend files a folder under "shared with me" by its role and share.
@@ -543,21 +563,40 @@ fn project_shared_root(
     self_username: Option<&str>,
 ) -> AppResult<()> {
     let role_db = share_access_level_to_db(ShareAccessLevel::from(access_level));
-    let by_me = access_level == CollectionAccessLevel::Admin
-        && owner
-            .zip(self_username)
-            .is_some_and(|(owner, me)| owner.eq_ignore_ascii_case(me));
+    let by_me = owned_by(owner, access_level, self_username);
     db.with_conn(|conn| {
         conn.execute(
             "UPDATE spaces SET owner = ?2, role = ?3, shared_by_me = ?4 WHERE id = ?1",
             params![scope, owner, role_db, by_me],
         )?;
-        conn.execute(
-            "UPDATE collections SET anchor = 1 WHERE id = ?1 AND space_id = ?2",
-            params![root_folder_id, scope],
-        )?;
-        Ok(())
+        mark_top(conn, scope, root_folder_id)
     })
+}
+
+/// Mark the folder `root` as the top of the share `scope`, if it arrived
+/// through the share. Also for a top folder the pull held back
+/// (`settle_held`), which comes after the share's projection.
+pub(super) fn mark_top(conn: &Connection, scope: &str, root: &str) -> AppResult<()> {
+    conn.execute(
+        "UPDATE collections SET anchor = 1 WHERE id = ?1 AND space_id = ?2",
+        params![root, scope],
+    )?;
+    // Where the top folder sits outside the share is its owner's to say.
+    // Any member may write the item, and a folder of another space named
+    // there would hold the share, and go with it when deleted. Inside its
+    // own share it would sit in a folder of its own subtree.
+    conn.execute(
+        &format!(
+            "UPDATE collections SET parent_collection_id = NULL, {UNCHANGED}
+              WHERE id = ?1 AND space_id = ?2 AND anchor = 1
+                AND EXISTS(SELECT 1 FROM collections p
+                            WHERE p.id = collections.parent_collection_id
+                              AND (p.space_id = ?2
+                                   OR NOT (SELECT shared_by_me FROM spaces WHERE id = ?2)))"
+        ),
+        params![root, scope],
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]
