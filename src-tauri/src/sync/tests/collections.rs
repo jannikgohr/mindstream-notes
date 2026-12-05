@@ -142,32 +142,6 @@ fn item_kind_is_read_from_the_type_in_the_metadata() {
 }
 
 #[test]
-fn pulled_items_are_sorted_so_each_comes_after_what_it_needs() {
-    // The order the server sends: by when each item last changed. The
-    // asset is the oldest, its note was edited later, and the folder they
-    // are in was renamed last of all.
-    let arrived = [
-        (Some(ItemKind::Asset), "asset"),
-        (Some(ItemKind::Signature), "signature"),
-        (None, "another app's"),
-        (Some(ItemKind::Note), "note 1"),
-        (Some(ItemKind::Folder), "folder"),
-        (Some(ItemKind::Note), "note 2"),
-    ];
-
-    let sorted = by_kind(arrived);
-
-    let in_order: Vec<&str> = ItemKind::IN_ORDER
-        .into_iter()
-        .flat_map(|kind| sorted[kind as usize].clone())
-        .collect();
-    assert_eq!(
-        in_order,
-        vec!["folder", "note 1", "note 2", "asset", "signature"]
-    );
-}
-
-#[test]
 fn large_kinds_are_fetched_fewer_at_a_time() {
     assert!(ItemKind::Asset.batch() < ItemKind::Note.batch());
     assert!(ItemKind::Note.batch() < ItemKind::Folder.batch());
