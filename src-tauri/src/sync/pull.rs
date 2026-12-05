@@ -192,6 +192,9 @@ pub(super) fn settle_held(db: &Db, held: Vec<Held>, delta: &mut SyncDelta) -> Ap
             }
             applier.after(kind)?;
         }
+        if let (Some(scope), Some(root)) = (pull.scope, pull.root) {
+            db.with_conn(|c| super::scopes::mark_top(c, scope, root))?;
+        }
         let refused = std::mem::take(&mut applier.refused);
         // The next sync pulls this space from the start, see `pull_space`.
         // A hold keeps the account's cursor back so that it visits it.
@@ -657,6 +660,15 @@ impl Applier<'_> {
             Body::Folder(payload) => {
                 match claim_folder_in(db, payload, uid, etag, scope, self.space.root, preserve)? {
                     Pulled::Done(payload) => {
+                        if let Some(payload) = &payload {
+                            let unfiled = Unfiled::of(
+                                db,
+                                "collections",
+                                &payload.id,
+                                &payload.parent_folder_id,
+                            )?;
+                            self.delta.unfiled.extend(unfiled);
+                        }
                         self.folders.extend(payload);
                         report.folders_pulled += 1;
                     }
@@ -665,6 +677,8 @@ impl Applier<'_> {
             }
             Body::Note(payload) => match claim_note(db, &payload, uid, etag, scope, preserve)? {
                 Pulled::Done(written) => {
+                    let unfiled = Unfiled::of(db, "notes", &payload.id, &payload.parent_folder_id)?;
+                    self.delta.unfiled.extend(unfiled);
                     if let Some(id) = written {
                         self.delta
                             .room_keys

@@ -1412,11 +1412,24 @@ pub(super) fn follow_parent_space(conn: &mut Connection) -> AppResult<()> {
             ),
             [],
         )?;
-        // A row of a share whose item named a folder this device does not
-        // have there is at the top of the share, as on every other device.
-        // Its item keeps what its author wrote: nothing goes up for it, so
-        // no device writes over another's placement.
-        tx.execute(
+    }
+    file_at_top(&tx)?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// A row of a share whose item named a folder this device does not have
+/// there is at the top of the share, as on every other device. Its item
+/// keeps what its author wrote: nothing goes up for it, so no device writes
+/// over another's placement.
+pub(super) fn file_at_top(conn: &Connection) -> AppResult<()> {
+    for t in ["notes", "collections"] {
+        let anchor = if t == "collections" {
+            "AND anchor = 0"
+        } else {
+            ""
+        };
+        conn.execute(
             &format!(
                 "UPDATE {t} SET {UNCHANGED}, parent_collection_id =
                         (SELECT r.id FROM collections r
@@ -1428,7 +1441,6 @@ pub(super) fn follow_parent_space(conn: &mut Connection) -> AppResult<()> {
             [],
         )?;
     }
-    tx.commit()?;
     Ok(())
 }
 

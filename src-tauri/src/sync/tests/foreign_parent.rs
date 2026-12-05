@@ -251,3 +251,42 @@ fn a_note_put_into_a_folder_another_device_shares_follows_it() {
         "{live:?}"
     );
 }
+
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_note_another_device_never_saw_stays_in_its_folder_when_sharing_stops() {
+    let (account, username) = signup("foreign-parent-stop");
+    let first = open_memory_for_tests();
+    let share = shared_space(&first, &account, &username, "s-root");
+    sync(&first, &account, &username).unwrap();
+    let second = open_memory_for_tests();
+    sync(&second, &account, &username).unwrap();
+    sync(&second, &account, &username).unwrap();
+
+    // The first device files a note into the shared folder and stops
+    // sharing it before the second hears of the note.
+    new_note(&first, "unseen");
+    move_note(&first, "unseen", Some("s-root"));
+    sync(&first, &account, &username).unwrap();
+    first
+        .with_conn(|c| {
+            c.execute("UPDATE collections SET anchor = 0 WHERE id = 's-root'", [])?;
+            crate::sharing::rehome_folder_subtree(c, "s-root", None)
+        })
+        .unwrap();
+    let cm = account.collection_manager().unwrap();
+    let mut collection = cm.fetch(&share, None).unwrap();
+    collection.delete().unwrap();
+    cm.upload(&collection, None).unwrap();
+    sync(&first, &account, &username).unwrap();
+
+    sync(&second, &account, &username).unwrap();
+    sync(&second, &account, &username).unwrap();
+    for (name, db) in [("first", &first), ("second", &second)] {
+        assert_eq!(
+            place(db, "notes", "unseen"),
+            Some(("vault".into(), Some("s-root".into()))),
+            "{name}"
+        );
+    }
+}

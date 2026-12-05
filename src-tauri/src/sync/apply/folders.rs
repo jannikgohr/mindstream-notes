@@ -393,7 +393,7 @@ pub(in crate::sync) fn resolve_parent_id(
             "SELECT space_id,
                     EXISTS(SELECT 1 FROM sync_items
                             WHERE kind = 'folder' AND row_id = ?1 AND space_id = ?2
-                              AND state = 'retiring' AND held = 0)
+                              AND state = 'retiring' AND held = 0 AND deleted_at IS NULL)
                FROM collections WHERE id = ?1",
             params![p, space],
             |r| Ok((r.get(0)?, r.get(1)?)),
@@ -410,6 +410,88 @@ pub(in crate::sync) fn resolve_parent_id(
             Ok(None)
         }
     }
+}
+
+/// A pulled row that was left without a folder because the one its item
+/// names was not in its space yet.
+#[derive(Debug)]
+pub(crate) struct Unfiled {
+    table: &'static str,
+    id: String,
+    parent: String,
+}
+
+impl Unfiled {
+    /// The row `id` of `table` just pulled, if its item named `parent` and
+    /// the row has no folder and nothing to send.
+    pub(in crate::sync) fn of(
+        db: &Db,
+        table: &'static str,
+        id: &str,
+        parent: &Option<String>,
+    ) -> AppResult<Option<Unfiled>> {
+        let Some(parent) = parent else {
+            return Ok(None);
+        };
+        let unfiled: bool = db.with_conn(|c| {
+            Ok(c.query_row(
+                &format!(
+                    "SELECT EXISTS(SELECT 1 FROM {table}
+                      WHERE id = ?1 AND parent_collection_id IS NULL AND rev = pushed_rev)"
+                ),
+                params![id],
+                |r| r.get(0),
+            )?)
+        })?;
+        Ok(unfiled.then(|| Unfiled {
+            table,
+            id: id.to_string(),
+            parent: parent.clone(),
+        }))
+    }
+}
+
+/// Once every space has been pulled and what was held back has settled, a
+/// row that came before its folder reached its space goes into it: a folder
+/// a pull moved here from another space, as Stop Sharing moves the folders
+/// of a share into the vault. The rule is still [`resolve_parent_id`]'s.
+pub(in crate::sync) fn refile(db: &Db, unfiled: &[Unfiled]) -> AppResult<()> {
+    if unfiled.is_empty() {
+        return Ok(());
+    }
+    db.with_conn_mut(|c| {
+        let tx = c.transaction()?;
+        for row in unfiled {
+            let space: Option<String> = tx
+                .query_row(
+                    &format!(
+                        "SELECT space_id FROM {} WHERE id = ?1 AND parent_collection_id IS NULL",
+                        row.table
+                    ),
+                    params![row.id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let Some(space) = space else {
+                continue;
+            };
+            if resolve_parent_id(&tx, Some(&row.parent), &space, false)?.is_none()
+                || row.parent == row.id
+            {
+                continue;
+            }
+            tx.execute(
+                &format!(
+                    "UPDATE {} SET parent_collection_id = ?1, {UNCHANGED}
+                      WHERE id = ?2 AND parent_collection_id IS NULL",
+                    row.table
+                ),
+                params![row.parent, row.id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    })
 }
 
 /// After all folders in this pull have been applied, walk the buffered

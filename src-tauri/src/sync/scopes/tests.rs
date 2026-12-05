@@ -233,6 +233,31 @@ fn project_shared_root_marks_recipient_root_as_shared() {
     )
     .unwrap();
     assert_eq!(place().0.as_deref(), Some("mine"));
+
+    // Never inside its own share, where it would sit in its own subtree.
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO collections (id, name, position, created, modified, pushed_rev, space_id)
+             VALUES ('inner', 'Inner', 0, 1, 1, 1, 'scope_1')",
+            [],
+        )?;
+        c.execute(
+            "UPDATE collections SET parent_collection_id = 'inner' WHERE id = 'folder_root'",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    project_shared_root(
+        &db,
+        "scope_1",
+        "folder_root",
+        Some("alice"),
+        CollectionAccessLevel::Admin,
+        Some("alice"),
+    )
+    .unwrap();
+    assert_eq!(place().0, None);
 }
 
 /// The manifest is written by whoever shares the folder, so the folder it
