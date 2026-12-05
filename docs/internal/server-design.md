@@ -240,12 +240,11 @@ changes an older app cannot read. Format 1 is the first.
   stand. A conflict copy is a new note and starts without any. A row moved
   to another space takes them along, as does an attachment copied there
   under its id, and a backup restore or merge keeps them with the row. A
-  note's push first merges a revision written since the app's pull, so its
-  unknown keys stand as on a retry. Two gaps remain. A folder, attachment or
-  signature revision written between an app's pull and its push loses its
-  unknown payload keys to that push, as a folder loses a move. An attachment
-  copied to another space keeps its payload's unknown keys and not its
-  metadata's, so a field about an attachment goes in its payload.
+  push first takes in a revision written since the app's pull, a note's by
+  merging it and any other kind's by applying it as the pull does, so its
+  unknown keys stand as on a retry. One gap remains. An attachment copied to
+  another space keeps its payload's unknown keys and not its metadata's, so a
+  field about an attachment goes in its payload.
 - **An added field needs no raise** when it is optional, an app that lacks
   it behaves correctly without it, and it can stay as it was while an older
   app edits the item: a folder's colour can, a count of what the folder

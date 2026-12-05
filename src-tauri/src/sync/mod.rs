@@ -655,14 +655,7 @@ fn run(
     scopes::push_scopes(db, &cm, &shared.open, &mut delta, seal, &sources);
 
     if let Some(vault_im) = vault_push {
-        if let Err(err) = push_vault(
-            db,
-            vault_im,
-            &mut delta.report,
-            &sources,
-            &mut delta.room_keys,
-            seal,
-        ) {
+        if let Err(err) = push_vault(db, vault_im, &mut delta, &sources, seal) {
             // A full vault is not a sync that failed. Everything was
             // pulled, the shared folders were pushed, and what could not go
             // up waits where it is. The user is told which limit it was.
@@ -697,16 +690,16 @@ fn run(
 fn push_vault(
     db: &Db,
     im: &ItemManager,
-    report: &mut SyncReport,
+    delta: &mut SyncDelta,
     sources: &Sources,
-    room_keys: &mut room_keys::Learned,
     seal: Option<&room_keys::Seal>,
 ) -> AppResult<()> {
+    let report = &mut delta.report;
     // Folders first, so that no device ever pulls a note whose folder the
     // server has not been told about.
     push_folders(db, im, report, None, sources)?;
-    push_notes(db, im, report, None, sources, room_keys, seal)?;
-    push_assets(db, im, report, None)?;
+    push_notes(db, im, report, None, sources, &mut delta.room_keys, seal)?;
+    push_assets(db, im, report, None, &mut delta.assets_pulled_ids)?;
     push_signatures(db, im, report)
 }
 

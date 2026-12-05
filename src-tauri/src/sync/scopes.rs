@@ -416,7 +416,13 @@ fn push_one_scope(
         &mut delta.room_keys,
         seal,
     )?;
-    push_assets(db, &open.im, &mut delta.report, Some(scope))?;
+    push_assets(
+        db,
+        &open.im,
+        &mut delta.report,
+        Some(scope),
+        &mut delta.assets_pulled_ids,
+    )?;
 
     // An invitation shows the collection's name, so it follows the root
     // folder's. Only an admin may change it.

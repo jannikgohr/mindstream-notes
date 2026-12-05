@@ -734,3 +734,199 @@ fn a_push_keeps_a_revision_put_up_after_the_pull() {
     assert!(plain.yrs_state.is_empty());
     assert_eq!(plain.body, "PLAIN HERE");
 }
+
+/// The uid of the item the row `id` of `kind` is.
+fn live_uid(db: &Db, kind: &str, id: &str) -> String {
+    db.with_conn(|c| Ok(mindstream_storage_core::sync_items::live(c, kind, id)?))
+        .unwrap()
+        .unwrap()
+        .0
+}
+
+/// Put `uid` up again as a later version of the app writes it, with a
+/// field this one does not know, and with `change` made to its payload.
+fn rewrite_as_later_version(im: &ItemManager, uid: &str, change: impl Fn(&[u8]) -> Vec<u8>) {
+    let mut item = im.fetch(uid, None).unwrap();
+    let content = from_a_later_version(&change(&item.content().unwrap()), "blue");
+    item.set_content(&content).unwrap();
+    im.batch([&item].into_iter(), None).unwrap();
+}
+
+/// Another device moved a folder after this device's pull, and a later
+/// version wrote it. This device's rename goes up onto that revision as a
+/// pull of it would have left the row: the later move stands, and so do the
+/// fields this version does not know.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_folder_push_keeps_a_move_put_up_after_the_pull() {
+    use super::quarantine::{signup, sync, vault_items};
+    use mindstream_storage_core::collections::{update, UpdateCollection};
+    let (account, username) = signup("unseen-folder");
+    let here = open_memory_for_tests();
+    here.with_conn(|c| {
+        c.execute_batch(
+            "INSERT INTO collections (id, name, created, modified) VALUES ('a', 'A', 1, 1);
+             INSERT INTO collections (id, name, created, modified) VALUES ('b', 'B', 1, 1);
+             INSERT INTO collections (id, parent_collection_id, name, created, modified)
+                 VALUES ('f', 'a', 'F', 1, 1);
+             INSERT INTO collections (id, parent_collection_id, name, created, modified)
+                 VALUES ('g', 'a', 'G', 1, 1);",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    sync(&here, &account, &username).unwrap();
+    let there = open_memory_for_tests();
+    sync(&there, &account, &username).unwrap();
+    let change = |db: &Db, id: &str, name: Option<&str>, parent: Option<&str>| {
+        db.with_conn(|c| {
+            update(
+                c,
+                UpdateCollection {
+                    id: id.into(),
+                    name: name.map(str::to_string),
+                    parent_collection_id: parent.map(|p| Some(p.to_string())),
+                    position: None,
+                },
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    };
+
+    // This device renames the folders. Before it pushes, the other moves
+    // them, one into a folder it makes, and a later version writes the
+    // first.
+    change(&here, "f", Some("F here"), None);
+    change(&here, "g", Some("G here"), None);
+    change(&there, "f", None, Some("b"));
+    there
+        .with_conn(|c| {
+            c.execute(
+                "INSERT INTO collections (id, name, created, modified) VALUES ('c', 'C', 1, 1)",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    change(&there, "g", None, Some("c"));
+    sync(&there, &account, &username).unwrap();
+    let im = vault_items(&here, &account);
+    let uid = live_uid(&here, "folder", "f");
+    rewrite_as_later_version(&im, &uid, |content| content.to_vec());
+
+    let mut report = SyncReport::default();
+    push_folders(&here, &im, &mut report, None, &Sources::default()).unwrap();
+    assert_eq!(report.folders_pushed, 1);
+    let pushed = im.fetch(&uid, None).unwrap().content().unwrap();
+    assert_eq!(field(&pushed, "colour"), Some("blue".into()));
+    let pushed: FolderPayload = rmp_serde::from_slice(&pushed).unwrap();
+    assert_eq!(
+        (pushed.name.as_str(), pushed.parent_folder_id.as_deref()),
+        ("F here", Some("b"))
+    );
+    let parent: Option<String> = here
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT parent_collection_id FROM collections WHERE id = 'f'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(parent.as_deref(), Some("b"));
+
+    // The folder it moved the other into is not here yet. That one waits
+    // for the next pull, which brings both.
+    let g = live_uid(&here, "folder", "g");
+    let on_server = |uid: &str| -> FolderPayload {
+        rmp_serde::from_slice(&im.fetch(uid, None).unwrap().content().unwrap()).unwrap()
+    };
+    assert_eq!(on_server(&g).parent_folder_id.as_deref(), Some("c"));
+    sync(&here, &account, &username).unwrap();
+    let g = on_server(&g);
+    assert_eq!(
+        (g.name.as_str(), g.parent_folder_id.as_deref()),
+        ("G here", Some("c"))
+    );
+}
+
+/// An attachment and a signature changed here and, after this device's
+/// pull, by a later version on another device. A pull of that revision
+/// takes it whole, so the push leaves it standing.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn an_attachment_or_signature_push_keeps_a_revision_put_up_after_the_pull() {
+    use super::quarantine::{new_note, signup, sync, vault_items};
+    let (account, username) = signup("unseen-asset");
+    let here = open_memory_for_tests();
+    new_note(&here, "n");
+    here.with_conn(|c| {
+        c.execute(
+            "INSERT INTO assets (id, owning_note_id, mime_type, bytes, size, created, modified,
+                                 content_hash)
+             VALUES ('a', 'n', 'image/png', x'00', 1, 1, 1, ?1)",
+            params![crate::assets::content_hash(&[0])],
+        )?;
+        c.execute(
+            "INSERT INTO signatures (id, data, created, modified)
+             VALUES ('s', '{}', 1, 1), ('t', '{}', 1, 1)",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    sync(&here, &account, &username).unwrap();
+
+    here.with_conn(|c| {
+        c.execute_batch(
+            "UPDATE assets SET modified = 3;
+             UPDATE signatures SET data = '{\"here\":1}', modified = 3;",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let im = vault_items(&here, &account);
+    let uids = [
+        live_uid(&here, "asset", "a"),
+        live_uid(&here, "signature", "s"),
+    ];
+    rewrite_as_later_version(&im, &uids[0], |content| {
+        with_field(content, "modified", 1_800_000_000_000_i64.into())
+    });
+    rewrite_as_later_version(&im, &uids[1], |content| {
+        with_field(content, "data", "{\"there\":1}".into())
+    });
+    // The other device deleted the second signature.
+    let deleted = live_uid(&here, "signature", "t");
+    let mut item = im.fetch(&deleted, None).unwrap();
+    item.delete().unwrap();
+    im.batch([&item].into_iter(), None).unwrap();
+
+    let mut report = SyncReport::default();
+    let mut pulled = Vec::new();
+    push_assets(&here, &im, &mut report, None, &mut pulled).unwrap();
+    push_signatures(&here, &im, &mut report).unwrap();
+    assert_eq!((report.assets_pushed, report.signatures_pushed), (0, 0));
+    assert_eq!(pulled, ["a"]);
+    for uid in &uids {
+        let content = im.fetch(uid, None).unwrap().content().unwrap();
+        assert_eq!(field(&content, "colour"), Some("blue".into()), "{uid}");
+    }
+    assert!(im.fetch(&deleted, None).unwrap().is_deleted());
+    let (modified, data, unsent): (i64, String, bool) = here
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT a.modified, s.data,
+                        a.rev > a.pushed_rev OR s.rev > s.pushed_rev
+                   FROM assets a, signatures s WHERE s.id = 's'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(
+        (modified, data.as_str(), unsent),
+        (1_800_000_000_000, "{\"there\":1}", false)
+    );
+}
