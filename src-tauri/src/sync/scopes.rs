@@ -52,7 +52,7 @@ pub(super) struct OpenScope {
 }
 
 impl OpenScope {
-    fn scope(&self) -> &str {
+    pub(super) fn scope(&self) -> &str {
         self.collection.uid()
     }
 
@@ -289,7 +289,15 @@ fn pull_one_scope(
         waits_for_owner,
     };
     let scope = open.scope();
-    db.with_conn(|c| Ok(mindstream_storage_core::spaces::add_shared(c, scope)?))?;
+    db.with_conn(|c| {
+        mindstream_storage_core::spaces::add_shared(c, scope)?;
+        // 0.5.x only: a folder the 0.4 import brought from a share.
+        Ok(mindstream_storage_core::old_vault::share_met(
+            c,
+            scope,
+            &manifest.root_folder_id,
+        )?)
+    })?;
 
     // In a folder that is read-only here, an unsent row is a bug or what is
     // left of one. Drop those edits, rewind the cursor, and let the pull

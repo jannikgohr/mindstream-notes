@@ -608,6 +608,16 @@ fn run(
     // went has been seen, if it was there to see.
     settle_held(db, held, &mut delta)?;
     quarantine::arrive_where_awaited(db)?;
+    // 0.5.x only: before the carry below takes what the shared folder never
+    // had out of the user's vault.
+    for open in &shared.open {
+        db.with_conn(|c| {
+            Ok(mindstream_storage_core::old_vault::settle_share(
+                c,
+                open.scope(),
+            )?)
+        })?;
+    }
     db.with_conn_mut(drop_emptied_folders)?;
     db.with_conn_mut(follow_parent_space)?;
     db.with_conn_mut(finish_waiting)?;

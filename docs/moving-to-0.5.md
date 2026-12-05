@@ -76,24 +76,38 @@ database, so the update leaves them as they were.
 
 Sharing does not carry over. A folder you shared, and a folder someone shared
 with you, both come over as plain folders in your vault, with everything in
-them. The screen after the import lists them. They are private copies now.
-Your changes no longer reach the other people, and theirs no longer reach you.
+them. The screen after the import lists them. Until the folder is shared again,
+your copy is private: your changes don't reach the other people, and theirs
+don't reach you.
 
 To work on a folder together again, its owner shares it again once everyone has
 an account on the 0.5 server. Everyone has a new account key then, so if you
 compared key digits with someone before, compare them again.
 
-If you were a member of the folder, delete your copy before you accept the
-invitation. Your copy and the owner's folder hold the same notes under the same
-ids, and while your copy exists, the app leaves those notes out of the shared
-folder without saying so. To delete it:
+If you were a member of the folder, accept the invitation. You don't need to
+delete your copy first: at your next sync it becomes the shared folder, and its
+notes keep their ids, so links to them keep working. Each of your devices does
+this at its own next sync.
 
-1. Make a backup under **Settings → Data & Backup**, and copy out anything you
-   changed in the folder that the owner doesn't have.
-2. Move your copy of the folder to the trash, then choose **Delete
-   permanently** on it in the trash. Leaving it in the trash is not enough.
-3. Accept the invitation. The folder appears under **Shared**. Add your changes
-   back there.
+- A note that is the same in your copy and in the owner's folder is simply
+  shared again.
+- A note that had been opened in the editor before the update takes the
+  changes from both sides.
+- If your version of a note differs and the two can't be combined, both are
+  kept. The note keeps one version, and the other becomes a copy titled
+  `<title> (conflict, <date>)`. For a note only ever saved as plain text, the
+  version changed last stays in the note. In a folder you can edit, the copy is
+  shared next to the note. In a folder you can only read, the note shows the
+  owner's version and your copy goes to the top of your vault.
+- Notes in your copy that the owner's folder doesn't have, such as notes you
+  added after the update, stay yours and move to the top of your vault. Move
+  them into the shared folder if you want to share them.
+- A note or folder you moved out of your copy stays where you put it. You
+  don't see the owner's version of it in the shared folder, nor what the owner
+  keeps in such a folder.
+
+The folder's name and place come from the owner. If you renamed your copy, it
+takes the owner's name again.
 
 ## Sync after the update
 
@@ -152,8 +166,8 @@ update their apps right after. Then:
 1. Each person creates their account on the 0.5 server, then signs in on
    their other devices, as in [Several devices](#several-devices).
 2. Owners share their folders again.
-3. Members delete their own copy of each folder for good before they accept, as
-   [Shared folders](#shared-folders) describes.
+3. Members accept the invitations. Each member's copy of a folder becomes the
+   shared folder, as [Shared folders](#shared-folders) describes.
 
 For the server side, see
 [Server administration](server-administration.md#upgrading).

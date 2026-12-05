@@ -641,6 +641,36 @@ an older one is refused with the file left as it was. What the import leaves:
   `1:kind:id` and so on; a push that loses the race inside its own request is
   refused (`taken_first`), and that kind's push runs again, which then finds
   those items. Rows made after the import get random uids as before.
+- A folder shared under 0.4 comes over as a private copy on the owner's device
+  and on each member's, under the same ids. The import lists the rows of each
+  such copy in a local `old_vault_shared` table, with the folder they came
+  from. When a shared folder's manifest names that folder as its top, and no
+  other shared folder named it first (`old_vault::share_met`), its items take
+  those rows from the vault (`Claim::Reshared` in `claim::may_write`, decided
+  by `old_vault::reshared`) as long as each row is still in the vault and
+  still inside that folder. Without this a member's device refuses them, as it
+  refuses any item naming a row of another space. A taken row's vault item is
+  queued for deletion, its attachments go with it, and the folder's name and
+  place come from the owner. Notes meet as two versions: a body-only note as
+  in the item above (`Meeting::Import`), editor documents merge, and anything
+  else that cannot merge leaves the member's version as a copy
+  (`keep_import_copy`, beside the note). A read-only member's different
+  version goes to the top of their vault instead. Once a sync has pulled the
+  space and retried what it held back, what is still in the vault inside the
+  folder (rows written since the import, rows the owner no longer has) moves
+  to the top of the vault, and the folder's rows are no longer listed
+  (`old_vault::settle_share`). This runs before rows follow their folder's
+  space (`follow_parent_space`), which would otherwise carry them into the
+  share. On the owner's devices the list is dropped and
+  the share's own moves carry the rows.
+  Why a folder other than the one shared again cannot use this: the list holds
+  only rows this device's own import brought from a folder shared under 0.4,
+  the claim holds only while the row is in that folder, and only for the first
+  shared folder the account accepted that names it. Anyone able to name the
+  folder was in it under 0.4 and held its notes then; what they could gain is
+  the member's later edits to those notes. Rows made since the import are
+  never taken. Not covered: a row moved out of the folder before the share is
+  refused like any other, so the member never sees the owner's version of it.
 - A note's tags without an old `tags_state` come over as `note_tags` only, and
   the first pull takes the remote list wholesale.
 - A failed import is tried again at every start until it succeeds, so a
@@ -654,8 +684,12 @@ with `keep_import_copy` in `src/sync/apply/notes.rs`, `first_uploads` and
 `src-tauri/src/old_vault.rs` and its two commands, the staged-database step in
 both `set_aside_obsolete` functions, `OldVaultImport.svelte` with
 `api/old-vault.ts`, the browser `oldVaultPending`/`importOldVault` requests, the
-`oldVault.*` strings, `src/sync/tests/old_vault.rs`, the sync-lab scenario
-`16-old-vault.ts` with the `databases` option of its helpers, and
+`oldVault.*` strings, `Claim::Reshared` with `take_reshared` and its arms in
+`src/sync/apply/notes.rs` and `src/sync/apply/folders.rs`, the `share_met`
+call in `src/sync/scopes.rs`, the `settle_share` loop in `src/sync/mod.rs`,
+the `share_pending_sql` check in `follow_parent_space`,
+`src/sync/tests/old_vault.rs`, the sync-lab scenarios `16-old-vault.ts` and
+`20-old-vault-reshare.ts` with the `databases` option of their helpers, and
 `docs/moving-to-0.5.md` with its links.
 
 A vault written by a newer version is refused with a message to update the

@@ -522,6 +522,10 @@ fn deleted_item(
     }
     if let Some(id) = home {
         matched = true;
+        // What is not of this space has no say in whether the folder goes.
+        if table == "collections" {
+            keep_other_spaces(conn, &id)?;
+        }
         let unsent = holds_unsent(conn, table, &id)?;
         let own = mindstream_storage_core::moves::key_of(conn, table, &id)?.unwrap_or_default();
         match &fate.moved_to {
@@ -566,6 +570,28 @@ fn deleted_item(
         }
     }
     Ok(matched)
+}
+
+/// Rows of another space somewhere in the folder `id`, about to be deleted,
+/// go to the top of their own space instead of going with it. A member's
+/// copy from the 0.4 import waits in a shared folder that way for a sync.
+fn keep_other_spaces(conn: &Connection, id: &str) -> AppResult<()> {
+    for table in ["notes", "collections"] {
+        conn.execute(
+            &format!(
+                "WITH RECURSIVE subtree(id) AS (
+                     SELECT ?1
+                     UNION
+                     SELECT c.id FROM collections c JOIN subtree s ON c.parent_collection_id = s.id
+                 )
+                 UPDATE {table} SET parent_collection_id = NULL, rev = rev + 1
+                  WHERE parent_collection_id IN (SELECT id FROM subtree)
+                    AND space_id != (SELECT space_id FROM collections WHERE id = ?1)"
+            ),
+            params![id],
+        )?;
+    }
+    Ok(())
 }
 
 /// The item `uid` of `scope` is gone, and this device has a delete queued
@@ -902,8 +928,40 @@ fn drop_retiring(conn: &Connection, scope: Option<&str>, uid: &str) -> AppResult
 
 // ---------- pulled items ----------
 
+/// Take the row `id` of `table` for the shared folder `scope` after
+/// [`Claim::Reshared`], retiring its vault item. Not when the item puts it in
+/// a folder of another space, such as one the member moved out of the copy:
+/// the row would join a folder of the vault, and the item stays unapplied. A
+/// folder this shared folder is about to take as well does not count: folders
+/// come in any order.
+pub(super) fn take_reshared(
+    conn: &Connection,
+    table: &str,
+    id: &str,
+    parent: Option<&str>,
+    scope: Option<&str>,
+) -> AppResult<bool> {
+    let elsewhere: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM collections WHERE id = ?1 AND space_id != ?2)",
+        params![parent, spaces::id(scope)],
+        |r| r.get(0),
+    )?;
+    let coming = match (elsewhere, parent, scope) {
+        (true, Some(parent), Some(space)) => {
+            mindstream_storage_core::old_vault::reshared(conn, "collections", parent, space)?
+        }
+        _ => false,
+    };
+    if elsewhere && !coming {
+        log::info!("[sync] {table} {id}: its folder is in another space here; refused");
+        return Ok(false);
+    }
+    sync_items::retire(conn, kind_of(table), id)?;
+    Ok(true)
+}
+
 /// What a pulled note or folder item may do with the row it names.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Claim {
     /// Write it, or make it.
     Write,
@@ -915,6 +973,10 @@ pub(super) enum Claim {
     Retired,
     /// Not now, see [`Pulled::Refused`].
     Refuse,
+    /// Take a vault row the 0.4 import brought from a folder that was
+    /// shared then and is shared again in this space, see
+    /// `old_vault::reshared`. Its vault item goes. Remove after 0.5.x.
+    Reshared,
 }
 
 /// What the item `uid` of `scope`, which says it is the row `id` and came
@@ -930,6 +992,8 @@ pub(super) enum Claim {
 ///   cannot see, and takes it over too.
 /// * The item is one a move of this device starts from, see
 ///   [`pending_source`].
+/// * The row came from the 0.4 import, from a folder that this space shares
+///   again: take it, see [`Claim::Reshared`].
 /// * Anything else: no.
 ///
 /// `table` is a crate-internal literal.
@@ -986,6 +1050,11 @@ pub(super) fn may_write(
     if let Some(from) = came_from {
         if quarantine::source_set_aside(conn, from, row.scope.as_deref(), row.uid.as_deref())? {
             return Ok(Claim::Write);
+        }
+    }
+    if let (None, Some(space)) = (row.scope.as_deref(), scope) {
+        if mindstream_storage_core::old_vault::reshared(conn, table, id, space)? {
+            return Ok(Claim::Reshared);
         }
     }
     log::info!(
@@ -1265,13 +1334,16 @@ pub(super) fn forget_moves_seen(conn: &Connection) -> AppResult<()> {
 /// being trashed beats the carry. It goes to the top of its own space
 /// instead.
 pub(super) fn follow_parent_space(conn: &mut Connection) -> AppResult<()> {
+    // 0.5.x only: a copy the 0.4 import made waits for its shared folder.
+    let reshare_pending =
+        mindstream_storage_core::old_vault::share_pending_sql(conn, "p.space_id")?;
     let elsewhere = |t: &str| {
         format!(
             "SELECT {t}.id, p.space_id FROM {t}
                JOIN collections p ON p.id = {t}.parent_collection_id
               WHERE {t}.claim = 'home' AND p.claim = 'home' AND {t}.trashed_at IS NULL
                 AND {t}.space_id != p.space_id
-                AND NOT {}",
+                AND NOT {} AND NOT {reshare_pending}",
             read_only_scope("p")
         )
     };

@@ -537,3 +537,543 @@ fn an_edit_to_a_copy_made_here_survives_the_copy_from_the_server() {
         std::fs::remove_dir_all(&dir).ok();
     }
 }
+
+/// A member's device under 0.4: `folder` was shared with it, `plain` sat in
+/// it, and a note of the member's own, `private`, sat outside it.
+fn member_vault() -> std::path::PathBuf {
+    let dir = old_vault_with_plain("Plain, as the member had it", "2026-01-01T00:00:00Z");
+    rusqlite::Connection::open(dir.join("old.db"))
+        .unwrap()
+        .execute_batch(
+            "UPDATE collections SET share_id = 'old-share', shared_role = 'read_write',
+                    shared_owner = 'owner' WHERE id = 'folder';
+             UPDATE notes SET parent_collection_id = 'folder' WHERE id = 'plain';",
+        )
+        .unwrap();
+    dir
+}
+
+/// The member's device after its first sync: imported, every row in its vault,
+/// and a note it wrote into the copy since.
+fn member(dir: &std::path::Path) -> (Db, Vault) {
+    let db = device(dir);
+    db.with_conn(|c| {
+        c.execute_batch(
+            "INSERT INTO notes (id, parent_collection_id, title, body, created, modified)
+             VALUES ('added', 'folder', 'Added', 'Written in the copy', 1, 1),
+                    ('private', NULL, 'Private', 'Not shared', 1, 1);",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let mut vault = Vault::default();
+    vault.push(&db);
+    (db, vault)
+}
+
+/// Shared folder items: uid, kind, row and payload.
+type Items = Vec<(String, &'static str, String, Vec<u8>)>;
+
+/// The owner's shared folder: the member's `rows` as `vault` has them, with
+/// `plain` as `body`, each item coming from the owner's own vault.
+fn owner_items(vault: &Vault, rows: &[&str], body: &str) -> Items {
+    let from = |uid: &str| {
+        Some(Link {
+            space: "owner-vault".into(),
+            uid: format!("owner-{uid}"),
+        })
+    };
+    vault
+        .items
+        .iter()
+        .filter(|item| rows.contains(&item.2.as_str()))
+        .map(|(uid, kind, row, payload, _)| {
+            let payload = match *kind {
+                "folder" => {
+                    let mut p: FolderPayload = rmp_serde::from_slice(payload).unwrap();
+                    p.came_from = from(uid);
+                    rmp_serde::to_vec_named(&p).unwrap()
+                }
+                "note" => {
+                    let mut p: NotePayload = rmp_serde::from_slice(payload).unwrap();
+                    p.came_from = from(uid);
+                    if row == "plain" {
+                        p.body = body.into();
+                        p.modified = 1_800_000_000_000;
+                    }
+                    rmp_serde::to_vec_named(&p).unwrap()
+                }
+                _ => payload.clone(),
+            };
+            (format!("shared-{uid}"), *kind, row.clone(), payload)
+        })
+        .collect()
+}
+
+/// Pull `items` from the shared folder `space`. Returns the rows whose item
+/// was applied.
+fn pull_shared(db: &Db, space: &str, items: &Items, writable: bool) -> Vec<String> {
+    let mut done = Vec::new();
+    for kind in ["folder", "note", "asset"] {
+        for (uid, _, row, payload) in items.iter().filter(|item| item.1 == kind) {
+            let etag = format!("{uid}-1");
+            let applied = match kind {
+                "folder" => {
+                    let payload: FolderPayload = rmp_serde::from_slice(payload).unwrap();
+                    claim_folder(db, payload, uid, &etag, Some(space), writable)
+                        .unwrap()
+                        .done()
+                }
+                "note" => {
+                    let payload: NotePayload = rmp_serde::from_slice(payload).unwrap();
+                    claim_note(db, &payload, uid, &etag, Some(space), writable)
+                        .unwrap()
+                        .done()
+                }
+                _ => {
+                    let payload: AssetPayload = rmp_serde::from_slice(payload).unwrap();
+                    matches!(
+                        apply_asset_payload(db, &payload, uid, &etag, Some(space)).unwrap(),
+                        ApplyAssetOutcome::Applied(_)
+                    )
+                }
+            };
+            if applied {
+                done.push(row.clone());
+            }
+        }
+    }
+    done.sort();
+    done
+}
+
+/// Where a row is: id, space, parent, live item and the items being deleted.
+type Place = (
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
+/// Where each row is.
+fn places(db: &Db) -> Vec<Place> {
+    db.with_conn(|c| {
+        Ok(c.prepare(
+            "SELECT id, space_id, parent_collection_id,
+                    (SELECT uid FROM sync_items WHERE row_id = r.id AND state = 'live'),
+                    (SELECT group_concat(uid) FROM sync_items
+                      WHERE row_id = r.id AND state = 'retiring')
+               FROM (SELECT id, space_id, parent_collection_id FROM notes
+                     UNION ALL SELECT id, space_id, parent_collection_id FROM collections
+                     UNION ALL SELECT id, space_id, owning_note_id FROM assets) r
+              WHERE id NOT LIKE 'note_%' ORDER BY id",
+        )?
+        .query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?)
+    })
+    .unwrap()
+}
+
+/// The conflict copies: body, space and folder.
+fn copies(db: &Db) -> Vec<(String, String, Option<String>)> {
+    db.with_conn(|c| {
+        Ok(c.prepare(
+            "SELECT body, space_id, parent_collection_id FROM notes WHERE id LIKE 'note_%'",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?)
+    })
+    .unwrap()
+}
+
+/// A member's copy of a folder shared under 0.4 becomes the folder its owner
+/// shares again, under the same ids. The member's vault items for it go, a
+/// text of the member's that differs stays as a copy beside the note, and
+/// what the member wrote into the copy since the import stays theirs.
+#[test]
+fn a_member_s_copy_of_a_folder_shared_again_becomes_the_shared_folder() {
+    let dir = member_vault();
+    let (db, vault) = member(&dir);
+    db.with_conn(|c| {
+        spaces::share_for_tests(c, "space", Some("read_write"), Some("owner"), false)?;
+        Ok(old_vault::share_met(c, "space", "folder")?)
+    })
+    .unwrap();
+    let items = owner_items(
+        &vault,
+        &["folder", "edited", "plain", "asset_1"],
+        "Plain, as the owner has it",
+    );
+    assert_eq!(
+        pull_shared(&db, "space", &items, true),
+        ["asset_1", "edited", "folder", "plain"]
+    );
+    db.with_conn(|c| Ok(old_vault::settle_share(c, "space")?))
+        .unwrap();
+
+    let item = |row: &str| vault.items.iter().find(|i| i.2 == row).unwrap().0.clone();
+    let shared = |row: &str, parent: Option<&str>| {
+        (
+            row.to_string(),
+            "space".to_string(),
+            parent.map(str::to_string),
+            Some(format!("shared-{}", item(row))),
+            Some(item(row)),
+        )
+    };
+    assert_eq!(
+        places(&db),
+        [
+            (
+                "added".to_string(),
+                "vault".to_string(),
+                None,
+                Some(item("added")),
+                None
+            ),
+            shared("asset_1", Some("plain")),
+            shared("edited", Some("folder")),
+            shared("folder", None),
+            shared("plain", Some("folder")),
+            (
+                "private".to_string(),
+                "vault".to_string(),
+                None,
+                Some(item("private")),
+                None
+            ),
+        ]
+    );
+    let plain = db
+        .with_conn(|c| Ok(mindstream_storage_core::notes::load(c, "plain")?))
+        .unwrap();
+    assert_eq!(plain.body, "Plain, as the owner has it");
+    assert_eq!(
+        copies(&db),
+        [(
+            "Plain, as the member had it".to_string(),
+            "space".to_string(),
+            Some("folder".to_string())
+        )]
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A member who may only read takes the owner's version, and a text of
+/// their own that differs stays theirs, at the top of the vault.
+#[test]
+fn a_read_only_member_keeps_a_different_text_in_the_vault() {
+    let dir = member_vault();
+    let (db, vault) = member(&dir);
+    db.with_conn(|c| {
+        spaces::share_for_tests(c, "space", Some("read_only"), Some("owner"), false)?;
+        Ok(old_vault::share_met(c, "space", "folder")?)
+    })
+    .unwrap();
+    let items = owner_items(
+        &vault,
+        &["folder", "edited", "plain"],
+        "Plain, as the owner has it",
+    );
+    assert_eq!(
+        pull_shared(&db, "space", &items, false),
+        ["edited", "folder", "plain"]
+    );
+    assert_eq!(
+        copies(&db),
+        [(
+            "Plain, as the member had it".to_string(),
+            "vault".to_string(),
+            None
+        )]
+    );
+    let plain = db
+        .with_conn(|c| Ok(mindstream_storage_core::notes::load(c, "plain")?))
+        .unwrap();
+    assert_eq!(plain.body, "Plain, as the owner has it");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Only the first shared folder that names the imported folder as its top
+/// may take vault rows, and only rows still inside that folder. A second
+/// shared folder naming the same top gets nothing, and neither does a row
+/// outside the folder.
+#[test]
+fn only_the_folder_shared_again_takes_vault_rows() {
+    let dir = member_vault();
+    let (db, vault) = member(&dir);
+    let items = owner_items(&vault, &["folder", "edited", "plain", "private"], "Plain");
+
+    // Before any shared folder named it, nothing is taken.
+    db.with_conn(|c| {
+        spaces::share_for_tests(c, "first", Some("read_write"), Some("owner"), false)?;
+        spaces::share_for_tests(c, "second", Some("read_write"), Some("other"), false)?;
+        Ok(())
+    })
+    .unwrap();
+    assert!(pull_shared(&db, "first", &items, true).is_empty());
+
+    // The first to name it has it; the second does not.
+    db.with_conn(|c| {
+        old_vault::share_met(c, "first", "folder")?;
+        Ok(old_vault::share_met(c, "second", "folder")?)
+    })
+    .unwrap();
+    // A row moved out of the folder since the import is the member's own.
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE notes SET parent_collection_id = NULL WHERE id = 'edited'",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    assert!(pull_shared(&db, "second", &items, true).is_empty());
+    assert_eq!(pull_shared(&db, "first", &items, true), ["folder", "plain"]);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A device that accepts before its own first sync has nothing in the vault
+/// yet. The shared folder takes its copy all the same, notes included,
+/// whether the member may write or only read.
+#[test]
+fn a_member_that_never_synced_takes_the_shared_folder_too() {
+    let dir = member_vault();
+    let (_, vault) = member(&dir);
+    let items = owner_items(
+        &vault,
+        &["folder", "edited", "plain"],
+        "Plain, as the member had it",
+    );
+    for writable in [true, false] {
+        let db = device(&dir);
+        db.with_conn(|c| {
+            let role = if writable { "read_write" } else { "read_only" };
+            spaces::share_for_tests(c, "space", Some(role), Some("owner"), false)?;
+            Ok(old_vault::share_met(c, "space", "folder")?)
+        })
+        .unwrap();
+        assert_eq!(
+            pull_shared(&db, "space", &items, writable),
+            ["edited", "folder", "plain"],
+            "writable: {writable}"
+        );
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A pull of the shared folder that stops after the folder itself was taken
+/// leaves the copy's notes in the vault under it. The carry that sends rows
+/// to their folder's space must not take them before the shared folder's
+/// pull has settled which of them it has, and losing the shared folder then
+/// must not delete them with it.
+#[test]
+fn an_unfinished_pull_of_the_shared_folder_carries_nothing_into_it() {
+    let dir = member_vault();
+    let (db, vault) = member(&dir);
+    db.with_conn(|c| {
+        spaces::share_for_tests(c, "space", Some("read_write"), Some("owner"), false)?;
+        Ok(old_vault::share_met(c, "space", "folder")?)
+    })
+    .unwrap();
+    let items = owner_items(&vault, &["folder"], "");
+    assert_eq!(pull_shared(&db, "space", &items, true), ["folder"]);
+    db.with_conn_mut(follow_parent_space).unwrap();
+    let in_vault = rows(
+        &db,
+        "SELECT id, space_id FROM notes WHERE id IN ('added', 'plain') ORDER BY id",
+    );
+    let expected = [
+        ("added".to_string(), Some("vault".to_string())),
+        ("plain".to_string(), Some("vault".to_string())),
+    ];
+    assert_eq!(in_vault, expected);
+
+    // Taken away before the next sync: the vault's rows stay.
+    crate::sharing::purge_local_scope(&db, "space").unwrap();
+    let kept = rows(
+        &db,
+        "SELECT id, space_id FROM notes WHERE id IN ('added', 'plain') ORDER BY id",
+    );
+    assert_eq!(kept, expected);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A member who wrote into an imported editor document since the owner last
+/// saw it keeps that text, in the document and in the note's text, when the
+/// shared folder takes the note.
+#[test]
+fn a_member_s_addition_to_an_editor_document_stays_in_its_text() {
+    let dir = member_vault();
+    let (db, vault) = member(&dir);
+    let base = yrs_doc::editor_state_for_tests(BASE);
+    let mine = format!("{BASE}\n\nMINE");
+    edit(
+        &db,
+        "edited",
+        Some(yrs_doc::append_editor_block_for_tests(
+            &base, 503, "MINE", None,
+        )),
+        &mine,
+    );
+    db.with_conn(|c| {
+        spaces::share_for_tests(c, "space", Some("read_write"), Some("owner"), false)?;
+        Ok(old_vault::share_met(c, "space", "folder")?)
+    })
+    .unwrap();
+    let items = owner_items(&vault, &["folder", "edited"], "");
+    assert_eq!(
+        pull_shared(&db, "space", &items, true),
+        ["edited", "folder"]
+    );
+    let note = db
+        .with_conn(|c| Ok(mindstream_storage_core::notes::load(c, "edited")?))
+        .unwrap();
+    assert!(yrs_doc::live_strings(&note.yrs_state).contains("MINE"));
+    assert_eq!(note.body, mine);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// An item of the shared folder that sits in a folder the member's vault
+/// holds outside the copy, such as one the member moved out, stays the
+/// owner's: the member's row is not attached to a folder of the vault.
+#[test]
+fn an_item_in_a_folder_the_member_moved_out_is_not_taken() {
+    let dir = member_vault();
+    let (db, vault) = member(&dir);
+    db.with_conn(|c| {
+        c.execute_batch(
+            "INSERT INTO collections (id, name, created, modified)
+             VALUES ('moved_out', 'Moved out', 1, 1);",
+        )?;
+        spaces::share_for_tests(c, "space", Some("read_write"), Some("owner"), false)?;
+        Ok(old_vault::share_met(c, "space", "folder")?)
+    })
+    .unwrap();
+    let mut items = owner_items(&vault, &["folder", "plain"], "Plain");
+    for item in items.iter_mut().filter(|item| item.2 == "plain") {
+        let mut payload: NotePayload = rmp_serde::from_slice(&item.3).unwrap();
+        payload.parent_folder_id = Some("moved_out".into());
+        item.3 = rmp_serde::to_vec_named(&payload).unwrap();
+    }
+    assert_eq!(pull_shared(&db, "space", &items, true), ["folder"]);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The owner deletes the shared folder's top while the member's own note
+/// still waits in it, as after a pull that stopped: the note stays.
+#[test]
+fn a_shared_folder_deleted_over_a_member_s_note_keeps_the_note() {
+    let dir = member_vault();
+    let (db, vault) = member(&dir);
+    db.with_conn(|c| {
+        spaces::share_for_tests(c, "space", Some("read_write"), Some("owner"), false)?;
+        Ok(old_vault::share_met(c, "space", "folder")?)
+    })
+    .unwrap();
+    let items = owner_items(&vault, &["folder"], "");
+    assert_eq!(pull_shared(&db, "space", &items, true), ["folder"]);
+    db.with_conn(|c| {
+        c.execute("UPDATE notes SET rev = rev + 1 WHERE id = 'added'", [])?;
+        apply_remote_delete(
+            c,
+            "collections",
+            &items[0].0,
+            Some("space"),
+            &Fate::for_good(),
+        )
+    })
+    .unwrap();
+    assert!(rows(&db, "SELECT id, NULL FROM collections WHERE id = 'folder'").is_empty());
+    let kept = rows(
+        &db,
+        "SELECT id, parent_collection_id FROM notes WHERE id IN ('added', 'plain') ORDER BY id",
+    );
+    assert_eq!(
+        kept,
+        [("added".to_string(), None), ("plain".to_string(), None)]
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Folders of the shared folder come in any order. One that comes before the
+/// folder it is in is taken all the same.
+#[test]
+fn a_folder_that_comes_before_its_parent_is_taken() {
+    let dir = member_vault();
+    rusqlite::Connection::open(dir.join("old.db"))
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO collections (id, parent_collection_id, name, created, modified)
+             VALUES ('a', 'folder', 'A', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+                    ('b', 'a', 'B', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');",
+        )
+        .unwrap();
+    let db = open_memory_for_tests();
+    db.with_conn(|c| Ok(old_vault::mark_pending(c, "old.db")?))
+        .unwrap();
+    crate::old_vault::import(&db, &dir).unwrap().unwrap();
+    let mut vault = Vault::default();
+    vault.push(&db);
+    db.with_conn(|c| {
+        spaces::share_for_tests(c, "space", Some("read_write"), Some("owner"), false)?;
+        Ok(old_vault::share_met(c, "space", "folder")?)
+    })
+    .unwrap();
+    let mut items = owner_items(&vault, &["folder", "a", "b"], "");
+    items.sort_by_key(|item| std::cmp::Reverse(item.2.clone()));
+    assert_eq!(
+        pull_shared(&db, "space", &items, true),
+        ["a", "b", "folder"]
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// An attachment of a note the shared folder takes moves with it, under its
+/// id. A copy stays in the vault only while a private note shows it too.
+#[test]
+fn an_attachment_follows_its_note_into_the_shared_folder() {
+    const BODY: &str = "Plain ![x](asset:mindstream/asset_1)";
+    for private_shows_it in [false, true] {
+        let dir = old_vault_with_plain(BODY, "2026-01-01T00:00:00Z");
+        rusqlite::Connection::open(dir.join("old.db"))
+            .unwrap()
+            .execute_batch(
+                "UPDATE collections SET share_id = 'old-share', shared_role = 'read_write',
+                        shared_owner = 'owner' WHERE id = 'folder';
+                 UPDATE notes SET parent_collection_id = 'folder' WHERE id = 'plain';",
+            )
+            .unwrap();
+        let (db, vault) = member(&dir);
+        if private_shows_it {
+            edit(&db, "private", None, "Mine ![x](asset:mindstream/asset_1)");
+        }
+        db.with_conn(|c| {
+            spaces::share_for_tests(c, "space", Some("read_write"), Some("owner"), false)?;
+            Ok(old_vault::share_met(c, "space", "folder")?)
+        })
+        .unwrap();
+        let items = owner_items(&vault, &["folder", "plain", "asset_1"], BODY);
+        assert_eq!(
+            pull_shared(&db, "space", &items, true),
+            ["asset_1", "folder", "plain"]
+        );
+        let assets = rows(
+            &db,
+            "SELECT space_id, owning_note_id FROM assets WHERE id = 'asset_1' ORDER BY space_id",
+        );
+        let mut want = vec![("space".to_string(), Some("plain".to_string()))];
+        if private_shows_it {
+            want.push(("vault".to_string(), Some("private".to_string())));
+        }
+        assert_eq!(assets, want, "private_shows_it: {private_shows_it}");
+        let plain = db
+            .with_conn(|c| Ok(mindstream_storage_core::notes::load(c, "plain")?))
+            .unwrap();
+        assert_eq!(plain.body, BODY);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}
