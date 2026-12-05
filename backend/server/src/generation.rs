@@ -7,7 +7,8 @@
 
 use sqlx::PgPool;
 
-use crate::StartError;
+use crate::blob::BlobStore;
+use crate::{blob_dir, StartError};
 
 /// 1 is everything before 0.5.0, which never recorded a generation.
 pub const DATA_GENERATION: i32 = 2;
@@ -16,18 +17,26 @@ pub const DATA_GENERATION: i32 = 2;
 /// the refusal links to the docs as they were in this release's tag.
 pub const DATA_GENERATION_RELEASE: &str = "v0.5.0";
 
-pub(crate) fn docs_link() -> String {
+/// A section of the server administration docs as they were in this
+/// release's tag.
+pub(crate) fn docs_link(section: &str) -> String {
     format!(
-        "https://github.com/jannikgohr/mindstream-notes/blob/{DATA_GENERATION_RELEASE}/docs/server-administration.md#data-generations"
+        "https://github.com/jannikgohr/mindstream-notes/blob/{DATA_GENERATION_RELEASE}/docs/server-administration.md#{section}"
     )
 }
 
 /// Bring an empty database up to this release, or the schema of one at this
-/// release's generation up to date. Refuses anything else and changes nothing.
+/// release's generation up to date, and check that `blobs` belongs to it.
+/// Refuses anything else and changes nothing in the database.
 ///
 /// Everything runs in one transaction, so a first start that fails partway
-/// leaves the database as empty as it found it.
-pub async fn prepare(pool: &PgPool) -> Result<(), StartError> {
+/// leaves the database as empty as it found it. `database` names it in a
+/// refusal.
+pub(crate) async fn prepare(
+    pool: &PgPool,
+    blobs: &BlobStore,
+    database: &str,
+) -> Result<(), StartError> {
     let mut tx = pool.begin().await.map_err(StartError::Database)?;
     // Two servers starting on one empty database would both see it empty.
     sqlx::query("SELECT pg_advisory_xact_lock(hashtext('mindstream data generation'))")
@@ -71,5 +80,6 @@ pub async fn prepare(pool: &PgPool) -> Result<(), StartError> {
             .await
             .map_err(StartError::Database)?;
     }
+    blob_dir::check(&mut tx, blobs, database).await?;
     tx.commit().await.map_err(StartError::Database)
 }

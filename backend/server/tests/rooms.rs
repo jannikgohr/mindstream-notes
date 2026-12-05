@@ -466,7 +466,10 @@ async fn disabling_an_account_from_the_command_line_closes_its_sockets() {
     // The admin command runs in another process. Here it is another
     // connection to the same database, which is all the server can see of
     // it either way.
-    let blob_dir = std::env::temp_dir().join("mindstream-server-test-admin");
+    let blob_dir = std::env::temp_dir().join(format!(
+        "mindstream-server-test-admin-{}",
+        std::process::id()
+    ));
     let other = AppState::connect(Config::for_tests(common::database_url(), blob_dir))
         .await
         .unwrap();
