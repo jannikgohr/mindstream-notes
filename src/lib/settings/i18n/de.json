@@ -338,7 +338,7 @@
     "notifications.sync.offline.title": "Sync-Server nicht erreichbar",
     "notifications.sync.offline.message": "Die Synchronisierung pausiert — {server} antwortet nicht. Prüfe deine Verbindung oder dein VPN und tippe zum erneuten Versuch.",
     "notifications.sync.signedOut.title": "Auf diesem Gerät abgemeldet",
-    "notifications.sync.signedOut.message": "{server} hat die Sitzung dieses Geräts beendet. Deine Notizen sind noch da. Melde dich erneut an, um weiter zu synchronisieren.",
+    "notifications.sync.signedOut.message": "{server} hat die Sitzung dieses Geräts beendet. Deine Notizen sind noch da. Melde dich erneut an, um weiter zu synchronisieren. Hat der Server dein Konto nicht mehr, etwa nach einem großen Update, erstelle das Konto neu.",
     "notifications.sync.limit.storageFull.title": "Dein Speicher ist voll",
     "notifications.sync.limit.storageFull.message": "Neue Änderungen bleiben auf diesem Gerät, bis auf dem Server wieder Platz ist. Lösche, was du nicht mehr brauchst, oder besorge dir mehr Speicher.",
     "notifications.sync.limit.storageFull.theirTitle": "Der Speicher von {owner} ist voll",
