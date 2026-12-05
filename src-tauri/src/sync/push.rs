@@ -1089,7 +1089,7 @@ pub(super) fn refetch_and_remerge(
             // Server has nothing newer than what we're pushing, but our
             // etag was stale. Inherit the new etag and retry.
             let bytes = item.content()?;
-            let meta = item.meta_raw()?;
+            let meta = meta_over(item, &server)?;
             *item = server;
             item.set_meta_raw(&meta)?;
             item.set_content(&bytes)?;
@@ -1100,7 +1100,7 @@ pub(super) fn refetch_and_remerge(
         // under this one like a deleted one does.
         let Ok(server_bytes) = server.content() else {
             let bytes = item.content()?;
-            let meta = item.meta_raw()?;
+            let meta = meta_over(item, &server)?;
             *item = server;
             item.set_meta_raw(&meta)?;
             item.set_content(&bytes)?;
@@ -1151,7 +1151,10 @@ fn meta_over(item: &Item, server: &Item) -> Result<Vec<u8>, EtebaseError> {
     let Ok(mut meta) = rmp_serde::from_slice::<ItemMeta>(&raw) else {
         return Ok(raw);
     };
-    meta.unknown = ItemMeta::of(server).unknown;
+    let server = server.meta_raw().ok();
+    if let Some(server) = server.and_then(|raw| rmp_serde::from_slice::<ItemMeta>(&raw).ok()) {
+        meta.unknown = server.unknown;
+    }
     rmp_serde::to_vec_named(&meta)
         .map_err(|e| EtebaseError::Generic(format!("re-encode item meta: {e}")))
 }
