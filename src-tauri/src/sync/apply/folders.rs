@@ -50,20 +50,29 @@ pub(in crate::sync) fn claim_folder(
         let pulled = match claim {
             Claim::Refuse => Pulled::Refused,
             // The move that left it stands. A folder has nothing to merge
-            // but the fields this version does not know.
+            // but the fields this version does not know, which go with a
+            // move and not with a delete for good.
             Claim::Retired => {
-                let seen = tx.execute(
+                tx.execute(
+                    "UPDATE collections SET unknown_fields = ?3
+                      WHERE id = ?2
+                        AND EXISTS(SELECT 1 FROM sync_items
+                                    WHERE kind = 'folder' AND uid = ?1 AND space_id = ?4
+                                      AND row_id = ?2 AND state = 'retiring'
+                                      AND deleted_at IS NULL)",
+                    params![
+                        uid,
+                        payload.id,
+                        unknown_column(&payload.unknown)?,
+                        spaces::id(scope)
+                    ],
+                )?;
+                tx.execute(
                     "UPDATE sync_items SET etag = ?3
                       WHERE kind = 'folder' AND uid = ?1 AND space_id = ?2
                         AND row_id = ?4 AND state = 'retiring'",
                     params![uid, spaces::id(scope), etag, payload.id],
                 )?;
-                if seen > 0 {
-                    tx.execute(
-                        "UPDATE collections SET unknown_fields = ?2 WHERE id = ?1",
-                        params![payload.id, unknown_column(&payload.unknown)?],
-                    )?;
-                }
                 Pulled::Done(None)
             }
             Claim::Write | Claim::Take | Claim::Reshared => {

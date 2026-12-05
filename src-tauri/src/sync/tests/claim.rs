@@ -1053,23 +1053,39 @@ fn a_restored_folder_is_no_deferred_copy() {
         sync_items::live_for_tests(c, "collections", "r", "uid_r", "etag");
         mindstream_storage_core::collections::delete(c, "r")?;
         c.execute(
-            "INSERT INTO collections (id, name, created, modified) VALUES ('r', 'R', 1, 1)",
-            [],
+            "INSERT INTO collections (id, name, created, modified, unknown_fields)
+             VALUES ('r', 'R', 1, 1, ?1)",
+            params![rmp_serde::to_vec_named(&Unknown::from([(
+                "colour".to_string(),
+                rmpv::Value::from("teal")
+            )]))
+            .unwrap()],
         )?;
         Ok(())
     })
     .unwrap();
     db.with_conn_mut(drop_emptied_folders).unwrap();
-    let left: i64 = db
+    // A revision of the old item that comes now gives the folder nothing.
+    claim_folder(
+        &db,
+        remote_folder("r", None, "R"),
+        "uid_r",
+        "etag_new",
+        None,
+        true,
+    )
+    .unwrap();
+    let (left, kept): (i64, Option<Vec<u8>>) = db
         .with_conn(|c| {
-            Ok(
-                c.query_row("SELECT count(*) FROM collections WHERE id = 'r'", [], |r| {
-                    r.get(0)
-                })?,
-            )
+            Ok(c.query_row(
+                "SELECT count(*), max(unknown_fields) FROM collections WHERE id = 'r'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
         })
         .unwrap();
     assert_eq!(left, 1);
+    assert_eq!(unknown_from_column(kept).len(), 1);
 }
 
 #[test]
