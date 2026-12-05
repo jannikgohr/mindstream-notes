@@ -8,6 +8,8 @@
 
 use super::*;
 
+use super::quarantine::Body;
+
 use std::collections::HashSet;
 
 use etebase::PrefetchOption;
@@ -229,6 +231,147 @@ fn take_existing(existing: &mut HashMap<String, Item>, what: &str, uid: &str) ->
     existing.remove(uid).ok_or_else(|| {
         AppError::InvalidArg(format!("fetch {what} {uid}: the server does not have it"))
     })
+}
+
+/// What a push found of revisions another device put up after this sync's
+/// pull, see [`pull_unseen`].
+struct Unseen {
+    /// Some were applied, and the push starts again from the rows left.
+    applied: bool,
+    /// Items whose rows wait for the next pull, which can apply what the
+    /// push cannot: a delete, or a folder's move into a folder this device
+    /// does not have yet.
+    waiting: HashSet<String>,
+}
+
+impl Unseen {
+    fn keep<R>(&self, rows: Vec<R>, uid: impl Fn(&R) -> Option<&str>) -> Vec<R> {
+        rows.into_iter()
+            .filter(|row| uid(row).is_none_or(|uid| !self.waiting.contains(uid)))
+            .collect()
+    }
+}
+
+/// Apply the revisions among `existing` that this device never merged, as
+/// the pull would have: another device put them up after this sync's pull,
+/// and a push built on them would write over them.
+///
+/// A revision the pull would not apply either (it does not read, or names a
+/// row this space may not write) is left for the push to go over.
+fn pull_unseen(
+    db: &Db,
+    im: &ItemManager,
+    kind: ItemKind,
+    scope: Option<&str>,
+    existing: &HashMap<String, Item>,
+    report: &mut SyncReport,
+    mut assets_pulled: Option<&mut Vec<String>>,
+) -> AppResult<Unseen> {
+    let space = spaces::id(scope);
+    let mut found = Unseen {
+        applied: false,
+        waiting: HashSet::new(),
+    };
+    // The row each item is, by uid.
+    let unseen: HashMap<&str, String> = db.with_conn(|c| {
+        let mut unseen = HashMap::new();
+        for item in existing.values() {
+            let seen: Option<(String, String)> = c
+                .query_row(
+                    "SELECT etag, row_id FROM sync_items
+                      WHERE space_id = ?1 AND uid = ?2 AND state = 'live'",
+                    params![space, item.uid()],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            if let Some((_, row)) = seen.filter(|(seen, _)| seen != item.etag()) {
+                unseen.insert(item.uid(), row);
+            }
+        }
+        Ok(unseen)
+    })?;
+    // The next pull deletes the row or sets the item aside. A delete that
+    // does not read is set aside, and the push goes over it as before.
+    let deleted = |item: &Item| quarantine::kind_of(item).is_ok_and(|(of, _)| of == kind);
+    let mut wanted = Vec::new();
+    for uid in unseen.keys() {
+        let item = &existing[*uid];
+        if !item.is_deleted() {
+            wanted.push(*uid);
+        } else if deleted(item) {
+            found.waiting.insert(uid.to_string());
+        }
+    }
+    if wanted.is_empty() {
+        return Ok(found);
+    }
+    let mut folders = Vec::new();
+    for item in fetch_existing(im, &wanted, Existing::Content)?.values() {
+        let Ok((of, _, body)) = quarantine::read(item) else {
+            continue;
+        };
+        if of != kind {
+            continue;
+        }
+        let (uid, etag) = (item.uid(), item.etag());
+        match body {
+            Body::Deleted => {
+                found.waiting.insert(uid.to_string());
+            }
+            Body::Folder(payload) => {
+                // A move into a folder this device does not have yet: the
+                // next pull brings both. Only for the row it is, which that
+                // pull is sure to write. A parent this device has goes by the
+                // pull's own rule, here as there.
+                let missing = |parent: &str| {
+                    db.with_conn(|c| {
+                        let here = c
+                            .query_row(
+                                "SELECT 1 FROM collections WHERE id = ?1",
+                                params![parent],
+                                |_| Ok(()),
+                            )
+                            .optional()?;
+                        Ok(here.is_none())
+                    })
+                };
+                if payload.id == unseen[uid]
+                    && match payload.parent_folder_id.as_deref() {
+                        Some(parent) => missing(parent)?,
+                        None => false,
+                    }
+                {
+                    found.waiting.insert(uid.to_string());
+                    continue;
+                }
+                if let Pulled::Done(payload) = claim_folder(db, payload, uid, etag, scope, true)? {
+                    folders.extend(payload);
+                    report.folders_pulled += 1;
+                    found.applied = true;
+                }
+            }
+            Body::Asset(payload) => {
+                if let ApplyAssetOutcome::Applied(id) =
+                    apply_asset_payload(db, &payload, uid, etag, scope)?
+                {
+                    report.assets_pulled += 1;
+                    if let Some(pulled) = assets_pulled.as_deref_mut() {
+                        pulled.push(id);
+                    }
+                    found.applied = true;
+                }
+            }
+            Body::Signature(payload) => {
+                if db.with_conn_mut(|c| apply_signature_payload(c, &payload, uid, etag))? {
+                    report.signatures_pulled += 1;
+                    found.applied = true;
+                }
+            }
+            Body::Missing | Body::Note(_) => {}
+        }
+    }
+    repair_folder_parents(db, &folders)?;
+    Ok(found)
 }
 
 // ---------- moves ----------
@@ -569,6 +712,16 @@ pub(super) fn push_folders(
     let (rows, named) = first_uploads(db, im, "folder", scope, rows, |row| {
         (row.id.as_str(), row.etebase_uid.as_deref())
     })?;
+    let mut existing = fetch_existing(
+        im,
+        &uids_on_server(rows.iter().map(|row| &row.etebase_uid)),
+        Existing::Revision,
+    )?;
+    let unseen = pull_unseen(db, im, ItemKind::Folder, scope, &existing, report, None)?;
+    if unseen.applied {
+        return push_folders(db, im, report, scope, sources);
+    }
+    let rows = unseen.keep(rows, |row| row.etebase_uid.as_deref());
     if rows.is_empty() {
         return drain_retiring(db, im, "folder", scope);
     }
@@ -580,12 +733,6 @@ pub(super) fn push_folders(
         .map(|(index, row)| (index, row.id.as_str()))
         .collect();
     let (mut origins, skip) = origins(db, sources, "collections", &new)?;
-
-    let mut existing = fetch_existing(
-        im,
-        &uids_on_server(rows.iter().map(|row| &row.etebase_uid)),
-        Existing::Revision,
-    )?;
 
     let mut prepared: Vec<(usize, Item)> = Vec::with_capacity(rows.len());
     for (index, row) in rows.iter().enumerate() {
@@ -888,6 +1035,7 @@ pub(super) fn push_assets(
     im: &ItemManager,
     report: &mut SyncReport,
     scope: Option<&str>,
+    pulled: &mut Vec<String>,
 ) -> AppResult<()> {
     let rows = load_unpushed_assets(db, scope)?;
     let (rows, named) = first_uploads(db, im, "asset", scope, rows, |row| {
@@ -904,6 +1052,22 @@ pub(super) fn push_assets(
         &uids_on_server(rows.iter().map(|row| &row.etebase_uid)),
         Existing::Revision,
     )?;
+    let unseen = pull_unseen(
+        db,
+        im,
+        ItemKind::Asset,
+        scope,
+        &existing,
+        report,
+        Some(&mut *pulled),
+    )?;
+    if unseen.applied {
+        return push_assets(db, im, report, scope, pulled);
+    }
+    let rows = unseen.keep(rows, |row| row.etebase_uid.as_deref());
+    if rows.is_empty() {
+        return drain_retiring(db, im, "asset", scope);
+    }
 
     let mut prepared: Vec<(Item, String)> = Vec::with_capacity(rows.len());
     for row in &rows {
@@ -940,7 +1104,7 @@ pub(super) fn push_assets(
     {
         if taken_first(&err) {
             log::info!("[sync] {err}; pushing the assets again");
-            return push_assets(db, im, report, scope);
+            return push_assets(db, im, report, scope, pulled);
         }
         return Err(err);
     }
@@ -989,6 +1153,14 @@ pub(super) fn push_signatures(db: &Db, im: &ItemManager, report: &mut SyncReport
         &uids_on_server(rows.iter().map(|row| &row.etebase_uid)),
         Existing::Revision,
     )?;
+    let unseen = pull_unseen(db, im, ItemKind::Signature, None, &existing, report, None)?;
+    if unseen.applied {
+        return push_signatures(db, im, report);
+    }
+    let rows = unseen.keep(rows, |row| row.etebase_uid.as_deref());
+    if rows.is_empty() {
+        return drain_retiring(db, im, "signature", None);
+    }
 
     let mut prepared: Vec<(Item, String)> = Vec::with_capacity(rows.len());
     for row in &rows {

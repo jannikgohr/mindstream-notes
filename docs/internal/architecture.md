@@ -219,13 +219,18 @@ edits on the Y.Text.
   ([`sync/pull.rs`](../../src-tauri/src/sync/pull.rs)), so a note's folder is in
   place before the note. It then pushes the rows that changed (below) via
   `ItemManager::transaction`, folders first. On a `Conflict` it refetches
-  the item, merges the remote CRDT state into the local one (or takes remote
-  non-CRDT fields for metadata-only rows), and retries — optimistic concurrency
-  with the CRDT doing the actual conflict-free merge. The transaction builds on
-  the revision the push fetched, so it cannot see one another device put up
-  between this sync's pull and that fetch. A note whose fetched revision is not
-  the one this device last merged (the `etag` of its `live` item) gets the
-  same merge before it goes up.
+  the item, merges the remote CRDT state into the local one (other kinds keep
+  their local fields and take the remote's unknown keys), and retries —
+  optimistic concurrency with the CRDT doing the actual conflict-free merge.
+  The transaction builds on the revision the push fetched, so it cannot see
+  one another device put up between this sync's pull and that fetch. Where the
+  fetched revision is not the one this device last merged (the `etag` of its
+  `live` item), a note gets the same merge before it goes up, and a folder,
+  attachment or signature is applied as the pull applies it
+  (`push::pull_unseen`), after which that kind's push starts over. A folder so
+  keeps another device's later move, and an attachment or signature takes the
+  other device's revision as a pull would. A delete, or a move into a folder
+  this device does not have yet, keeps its row back for the next pull.
 - **Sync bookkeeping — `sync_items` and `rev`.** What this device knows of the
   server's items is one `sync_items` row per item of a space: `live` for the
   local row it is, `retiring` for a delete still to send. A row needs pushing
