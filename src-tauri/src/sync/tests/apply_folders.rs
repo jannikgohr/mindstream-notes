@@ -539,6 +539,12 @@ fn a_shared_top_folder_is_marked_as_it_lands() {
              VALUES ('mine', 'Mine', 0, 1, 1, 1)",
             [],
         )?;
+        // Moved out of the share here, and not sent yet.
+        c.execute(
+            "INSERT INTO sync_items (space_id, uid, kind, state, row_id, etag)
+             VALUES ('scope', 'u-mine', 'folder', 'retiring', 'mine', 'e')",
+            [],
+        )?;
         Ok(())
     })
     .unwrap();

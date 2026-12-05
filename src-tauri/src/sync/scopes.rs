@@ -533,14 +533,6 @@ fn discard_read_only_scope_edits(db: &Db, scope: &str) -> AppResult<ReadOnlyScop
     })
 }
 
-/// Write what the server says about the share onto its space, and mark the
-/// local root folder as its top, so the folder shows as shared. The
-/// frontend files a folder under "shared with me" by its role and share.
-///
-/// The owner is the server's: the username of the account that created the
-/// collection. The folder is this account's own when that is the signed-in
-/// account and the server lists it as admin, which covers the owner's other
-/// devices too. Nothing a member writes, the manifest included, decides it.
 /// Whether a share is this account's own: the server names it the owner and
 /// lists it as admin.
 fn owned_by(
@@ -554,6 +546,14 @@ fn owned_by(
             .is_some_and(|(owner, me)| owner.eq_ignore_ascii_case(me))
 }
 
+/// Write what the server says about the share onto its space, and mark the
+/// local root folder as its top, so the folder shows as shared. The
+/// frontend files a folder under "shared with me" by its role and share.
+///
+/// The owner is the server's: the username of the account that created the
+/// collection. The folder is this account's own when that is the signed-in
+/// account and the server lists it as admin, which covers the owner's other
+/// devices too. Nothing a member writes, the manifest included, decides it.
 fn project_shared_root(
     db: &Db,
     scope: &str,

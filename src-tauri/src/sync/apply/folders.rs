@@ -153,17 +153,19 @@ fn apply_folder_at(
     reshared: bool,
 ) -> AppResult<Option<FolderPayload>> {
     let space = spaces::id(scope);
-    // Only the owner's devices keep a top folder in a folder outside the
-    // share (`scopes::mark_top`).
-    let top_of_share = match root {
-        Some(top) if top.id == payload.id => top.owned,
-        _ => c.query_row(
-            "SELECT EXISTS(SELECT 1 FROM collections c JOIN spaces s ON s.id = c.space_id
-                            WHERE c.id = ?1 AND c.space_id = ?2 AND c.anchor = 1
-                              AND s.shared_by_me = 1)",
-            params![payload.id, space],
-            |r| r.get(0),
-        )?,
+    // Whether the folder is the top of its share, and if so whether the
+    // share is this account's own. Only the owner's devices keep a top
+    // folder in a folder outside the share (`scopes::mark_top`).
+    let top_owned: Option<bool> = match root {
+        Some(top) if top.id == payload.id => Some(top.owned),
+        _ => c
+            .query_row(
+                "SELECT s.shared_by_me FROM collections c JOIN spaces s ON s.id = c.space_id
+                  WHERE c.id = ?1 AND c.space_id = ?2 AND c.anchor = 1",
+                params![payload.id, space],
+                |r| r.get(0),
+            )
+            .optional()?,
     };
     let now = mindstream_storage_core::time::now_ms();
     // The pulled revision's, whichever side's metadata stays.
@@ -217,8 +219,15 @@ fn apply_folder_at(
     'write: {
         // A subfolder can arrive before its parent in the same pull:
         // `repair_folder_parents` links it once the parent is there.
-        let resolved_parent =
-            resolve_parent_id(c, payload.parent_folder_id.as_deref(), space, top_of_share)?;
+        let resolved_parent = match top_owned {
+            Some(false) => None,
+            owned => resolve_parent_id(
+                c,
+                payload.parent_folder_id.as_deref(),
+                space,
+                owned.is_some(),
+            )?,
+        };
         match existing {
             Some(_) if keep_local_meta => {
                 // Keep the local metadata; only (re)stamp the server identity
@@ -542,7 +551,7 @@ pub(in crate::sync) fn repair_folder_parents(db: &Db, applied: &[FolderPayload])
             let space: Option<String> = tx
                 .query_row(
                     "SELECT space_id FROM collections
-                      WHERE id = ?1 AND parent_collection_id IS NULL",
+                      WHERE id = ?1 AND parent_collection_id IS NULL AND anchor = 0",
                     params![p.id],
                     |r| r.get(0),
                 )
