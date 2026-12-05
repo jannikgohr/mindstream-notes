@@ -234,7 +234,11 @@ edits on the Y.Text.
   during a push stays ahead of it. The trap: a write that records sync
   (applying a pulled item, acknowledging a push, a repair other devices make
   too) sets `rev` or `pushed_rev` itself (`sync_items::SYNCED`, `UNCHANGED`),
-  or the trigger counts it as an edit and the pull is pushed back. A sign-out
+  or the trigger counts it as an edit and the pull is pushed back. One pull
+  does mark a sent note for a push: when its CRDT holds what the pulled
+  revision lacks, another device's push wrote over the edit, and the edit
+  goes up again. Not a plugin document, which is edited as its body: the
+  server's body stands there. A sign-out
   keeps `sync_items`, and another account signing in drops it
   (`sync::changes::sign_in`). `moves_seen` stays apart: it holds deletes other
   devices made, not items this device has.
