@@ -5,7 +5,7 @@
 
 mod common;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use mindstream_server::{AppState, Config, StartError, DATA_GENERATION};
 use sqlx::migrate::Migrator;
@@ -40,14 +40,50 @@ async fn drop_schema(schema: &str, pool: PgPool) {
 }
 
 async fn start(schema: &str) -> Result<AppState, StartError> {
+    start_with(schema, &blob_dir(schema)).await
+}
+
+fn blob_dir(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("mindstream-upgrade-blobs-{name}"))
+}
+
+async fn start_with(schema: &str, blob_dir: &Path) -> Result<AppState, StartError> {
     let config = Config::for_tests(
         format!(
             "{}?options=-c%20search_path%3D{schema}",
             common::database_url()
         ),
-        std::env::temp_dir().join(format!("mindstream-upgrade-blobs-{schema}")),
+        blob_dir.to_owned(),
     );
     AppState::connect(config).await
+}
+
+/// Put a blob into `dir` where the server would have, written long enough
+/// ago that the sweep for unused blobs takes it for its own.
+fn old_blob(dir: &Path) -> PathBuf {
+    blob_written(dir, std::time::Duration::from_secs(7 * 24 * 3600))
+}
+
+fn blob_written(dir: &Path, ago: std::time::Duration) -> PathBuf {
+    let blob = dir.join("Ab/AbCdEf/AAAAAAAAAAAAAAAAAAAAAA");
+    std::fs::create_dir_all(blob.parent().unwrap()).unwrap();
+    std::fs::write(&blob, b"attachment bytes").unwrap();
+    let long_ago = std::time::SystemTime::now() - ago;
+    std::fs::File::options()
+        .write(true)
+        .open(&blob)
+        .unwrap()
+        .set_modified(long_ago)
+        .unwrap();
+    blob
+}
+
+async fn table_count(schema: &str, pool: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM pg_tables WHERE schemaname = $1")
+        .bind(schema)
+        .fetch_one(pool)
+        .await
+        .unwrap()
 }
 
 async fn recorded_generation(pool: &PgPool) -> i32 {
@@ -244,4 +280,153 @@ async fn a_first_start_that_fails_late_leaves_the_database_empty() {
     assert_eq!(recorded_generation(&pool).await, DATA_GENERATION);
 
     drop_schema(&schema, pool).await;
+}
+
+/// The blob directory of a server whose database is gone, here an old
+/// release's: a fresh database must not take its blobs for unused ones.
+#[tokio::test]
+async fn a_fresh_database_refuses_a_blob_directory_that_holds_blobs() {
+    let (schema, pool) = empty_schema().await;
+    let dir = blob_dir(&schema);
+    let blob = old_blob(&dir);
+    let old_key = "A".repeat(43);
+    std::fs::write(dir.join("secret.key"), &old_key).unwrap();
+
+    for _ in 0..2 {
+        let refused = start_with(&schema, &dir)
+            .await
+            .err()
+            .expect("the blobs of other data are refused");
+        let message = refused.to_string();
+        assert!(message.contains(&dir.display().to_string()), "{message}");
+        assert!(message.contains("empty blob directory"), "{message}");
+        assert!(blob.exists());
+        assert_eq!(table_count(&schema, &pool).await, 0);
+    }
+    assert_eq!(
+        std::fs::read_to_string(dir.join("secret.key")).unwrap(),
+        old_key
+    );
+
+    drop_schema(&schema, pool).await;
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A blob directory belongs to the database it was first used with, and is
+/// refused with any other, either way round.
+#[tokio::test]
+async fn a_blob_directory_and_a_database_of_different_pairs_are_refused() {
+    let (first, first_pool) = empty_schema().await;
+    let (second, second_pool) = empty_schema().await;
+    let (first_dir, second_dir) = (blob_dir(&first), blob_dir(&second));
+    start_with(&first, &first_dir).await.expect("first pair");
+    start_with(&second, &second_dir).await.expect("second pair");
+    let blob = old_blob(&first_dir);
+
+    for (schema, dir) in [(&second, &first_dir), (&first, &second_dir)] {
+        let refused = start_with(schema, dir)
+            .await
+            .err()
+            .expect("a directory of another database is refused");
+        let message = refused.to_string();
+        assert!(message.contains(&dir.display().to_string()), "{message}");
+    }
+    assert!(blob.exists());
+    start_with(&first, &first_dir)
+        .await
+        .expect("first pair again");
+
+    drop_schema(&first, first_pool).await;
+    drop_schema(&second, second_pool).await;
+    std::fs::remove_dir_all(first_dir).unwrap();
+    std::fs::remove_dir_all(second_dir).unwrap();
+}
+
+/// A directory that lost its marker is refused while it holds blobs, and
+/// the refusal says how to give it back.
+#[tokio::test]
+async fn a_directory_with_blobs_but_no_marker_is_refused_until_it_gets_one() {
+    let (schema, pool) = empty_schema().await;
+    let dir = blob_dir(&schema);
+    start_with(&schema, &dir).await.expect("a fresh start");
+    let id: String = sqlx::query_scalar("SELECT id FROM blob_directory")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    std::fs::remove_file(dir.join("database.id")).unwrap();
+    let blob = old_blob(&dir);
+
+    let refused = start_with(&schema, &dir)
+        .await
+        .err()
+        .expect("blobs without a marker are refused");
+    assert!(refused.to_string().contains(&id), "{refused}");
+    assert!(blob.exists());
+
+    std::fs::write(dir.join("database.id"), &id).unwrap();
+    start_with(&schema, &dir).await.expect("the marker is back");
+
+    drop_schema(&schema, pool).await;
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A database that holds accounts but no id is from before the check, and
+/// is paired with the blob directory it has been using.
+#[tokio::test]
+async fn a_database_from_before_the_check_keeps_its_blob_directory() {
+    let (schema, pool) = empty_schema().await;
+    let dir = blob_dir(&schema);
+    start_with(&schema, &dir).await.expect("a fresh start");
+    sqlx::query("DELETE FROM blob_directory")
+        .execute(&pool)
+        .await
+        .unwrap();
+    std::fs::remove_file(dir.join("database.id")).unwrap();
+    sqlx::query(
+        r"INSERT INTO accounts (username, username_key, email, version, salt, login_pubkey,
+                                pubkey, encrypted_content)
+          VALUES ('owner', 'owner', 'owner@test.local', 1, '\x00', '\x00', '\x00', '\x00')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    // Written just now, so the sweep that follows the start leaves it.
+    let blob = blob_written(&dir, std::time::Duration::ZERO);
+
+    start_with(&schema, &dir).await.expect("paired as it was");
+    let id: String = sqlx::query_scalar("SELECT id FROM blob_directory")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dir.join("database.id"))
+            .unwrap()
+            .trim(),
+        id
+    );
+    assert!(blob.exists());
+
+    drop_schema(&schema, pool).await;
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A new database does not take over the directory of another one, even an
+/// empty one: the other would sweep what the new one writes there.
+#[tokio::test]
+async fn a_fresh_database_refuses_the_empty_directory_of_another() {
+    let (first, first_pool) = empty_schema().await;
+    let (second, second_pool) = empty_schema().await;
+    let dir = blob_dir(&first);
+    start_with(&first, &dir).await.expect("first pair");
+
+    let refused = start_with(&second, &dir)
+        .await
+        .err()
+        .expect("the directory of another database is refused");
+    assert!(refused.to_string().contains("database.id"), "{refused}");
+    assert_eq!(table_count(&second, &second_pool).await, 0);
+
+    drop_schema(&first, first_pool).await;
+    drop_schema(&second, second_pool).await;
+    std::fs::remove_dir_all(dir).unwrap();
 }
