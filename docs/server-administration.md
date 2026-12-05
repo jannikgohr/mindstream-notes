@@ -208,8 +208,7 @@ once its user has created their account again. With `MINDSTREAM_SIGNUP` at
 it runs, before they sign up.
 
 Apps and server must both run 0.5 to sync. The new server refuses a 0.4 app
-on every request, signing in and creating an account included, and the app
-says to update it. It stays signed in, and its notes stay on the device. A 0.5
+when it signs in, creates an account or syncs, and the app says to update it. It stays signed in, and its notes stay on the device. A 0.5
 app on the old server stops syncing and says the server needs updating. Either way the notes
 on each device wait there, so you can update the server before or after the
 apps.
