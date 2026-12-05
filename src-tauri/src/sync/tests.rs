@@ -37,3 +37,17 @@ pub(super) fn build_without(item_types: &[&str]) {
     UNKNOWN
         .with(|unknown| *unknown.borrow_mut() = item_types.iter().map(|t| t.to_string()).collect());
 }
+
+thread_local! {
+    /// How many items this thread's pulls received with their content.
+    static CONTENT_PULLED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+pub(super) fn content_pulled(items: usize) {
+    CONTENT_PULLED.with(|n| n.set(n.get() + items));
+}
+
+/// How many items came with their content since the last call.
+pub(super) fn take_content_pulled() -> usize {
+    CONTENT_PULLED.with(|n| n.replace(0))
+}

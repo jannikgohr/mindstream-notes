@@ -432,6 +432,8 @@ impl Applier<'_> {
         let sorted = by_kind(kinds);
         for kind in ItemKind::IN_ORDER {
             for item in &sorted[kind as usize] {
+                #[cfg(test)]
+                tests::content_pulled(usize::from(!item.is_deleted()));
                 if held_back(item) {
                     // The one item of a page that no page has room for.
                     self.apply(kind, &whole(im, item)?)?;
@@ -479,7 +481,10 @@ impl Applier<'_> {
                 if quarantine::kind_of(item).ok().map(|(of, _)| of) != Some(kind) {
                     continue;
                 }
-                match Arrived::at(place, held_back(item)) {
+                let arrived = Arrived::at(place, held_back(item));
+                #[cfg(test)]
+                tests::content_pulled(usize::from(arrived != Arrived::Later));
+                match arrived {
                     Arrived::Whole => self.apply(kind, item)?,
                     Arrived::TooLarge => self.apply(kind, &whole(im, item)?)?,
                     Arrived::Later => again.push(item.uid().to_string()),

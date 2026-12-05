@@ -733,6 +733,29 @@ fn a_push_keeps_a_revision_put_up_after_the_pull() {
     let plain: NotePayload = rmp_serde::from_slice(&plain.content().unwrap()).unwrap();
     assert!(plain.yrs_state.is_empty());
     assert_eq!(plain.body, "PLAIN HERE");
+
+    // The row did not take the other edit in when it went up. The next
+    // pull brings it, though this device put that revision up itself.
+    let seal = room_keys::Seal::from_session_secret(&[7; 32]).unwrap();
+    db.with_conn(|c| room_keys::store(c, &seal, "n", &[1; 32]))
+        .unwrap();
+    let vault = SpacePull {
+        scope: None,
+        preserve_local_edits: true,
+        root: None,
+    };
+    pull::pull_space(&db, &im, &vault, &mut SyncDelta::default()).unwrap();
+    let state: Vec<u8> = db
+        .with_conn(|c| {
+            Ok(
+                c.query_row("SELECT yrs_state FROM notes WHERE id = 'n'", [], |r| {
+                    r.get(0)
+                })?,
+            )
+        })
+        .unwrap();
+    let text = yrs_doc::live_strings(&state);
+    assert!(text.contains("HERE") && text.contains("THERE"), "{text}");
 }
 
 /// The uid of the item the row `id` of `kind` is.
@@ -928,5 +951,135 @@ fn an_attachment_or_signature_push_keeps_a_revision_put_up_after_the_pull() {
     assert_eq!(
         (modified, data.as_str(), unsent),
         (1_800_000_000_000, "{\"there\":1}", false)
+    );
+}
+
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_pull_downloads_nothing_this_device_already_holds() {
+    use super::quarantine::{new_note, server_url, signup};
+    let (account, username) = signup("own-push");
+    let seal = room_keys::Seal::from_session_secret(&[9; 32]).unwrap();
+    // As `run_session` does, room keys included.
+    let sync = |db: &Db, account: &Account, username: &str| -> Result<(), String> {
+        let mut delta =
+            run(db, account, &server_url(), Some(username), Some(&seal)).map_err(|e| match e {
+                RunError::Unreachable(detail) => detail,
+                RunError::Failed(err) => err.to_string(),
+            })?;
+        room_keys::keep(db, Some(&seal), std::mem::take(&mut delta.room_keys)).unwrap();
+        Ok(())
+    };
+    let first = open_memory_for_tests();
+    // More than one page of changes, and one that fits a page.
+    for count in [60, 2] {
+        for i in 0..count {
+            new_note(&first, &format!("n{count}-{i}"));
+        }
+        first
+            .with_conn(|c| {
+                c.execute(
+                    "INSERT INTO assets (id, owning_note_id, mime_type, bytes, size, created,
+                         modified, content_hash, pushed_rev)
+                     VALUES (?1, ?2, 'image/png', x'0102', 2, 1, 1, 'h', 0)",
+                    params![format!("pic{count}"), format!("n{count}-0")],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        sync(&first, &account, &username).unwrap();
+        tests::take_content_pulled();
+        sync(&first, &account, &username).unwrap();
+        assert_eq!(
+            tests::take_content_pulled(),
+            0,
+            "the pull after a push of {count} notes downloaded what it sent"
+        );
+    }
+
+    // A note whose room key is gone, as after signing out and in again,
+    // comes again for its key.
+    new_note(&first, "keyless");
+    sync(&first, &account, &username).unwrap();
+    first
+        .with_conn(|c| {
+            c.execute("DELETE FROM room_keys WHERE note_id = 'keyless'", [])?;
+            Ok(())
+        })
+        .unwrap();
+    tests::take_content_pulled();
+    sync(&first, &account, &username).unwrap();
+    assert_eq!(tests::take_content_pulled(), 1);
+    let kept: bool = first
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM room_keys WHERE note_id = 'keyless')",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert!(kept);
+
+    // What another device changes still comes, and only that.
+    let second = open_memory_for_tests();
+    sync(&second, &account, &username).unwrap();
+    second
+        .with_conn(|c| {
+            c.execute("UPDATE notes SET title = 'edited' WHERE id = 'n2-1'", [])?;
+            Ok(())
+        })
+        .unwrap();
+    sync(&second, &account, &username).unwrap();
+    tests::take_content_pulled();
+    sync(&first, &account, &username).unwrap();
+    assert_eq!(tests::take_content_pulled(), 1);
+    let title: String = first
+        .with_conn(|c| {
+            Ok(
+                c.query_row("SELECT title FROM notes WHERE id = 'n2-1'", [], |r| {
+                    r.get(0)
+                })?,
+            )
+        })
+        .unwrap();
+    assert_eq!(title, "edited");
+
+    // A note put into a folder that another device then deletes, not
+    // knowing the note: the delete takes the row here, and the pull
+    // brings the note back.
+    new_note(&first, "in-f");
+    first
+        .with_conn(|c| {
+            c.execute(
+                "INSERT INTO collections (id, name, position, created, modified, pushed_rev)
+                 VALUES ('f', 'F', 0, 1, 1, 0)",
+                [],
+            )?;
+            c.execute(
+                "UPDATE notes SET parent_collection_id = 'f' WHERE id = 'in-f'",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    sync(&first, &account, &username).unwrap();
+    let im = super::quarantine::vault_items(&first, &account);
+    let mut folder = im.fetch(&live_uid(&first, "folder", "f"), None).unwrap();
+    folder.delete().unwrap();
+    im.batch([&folder].into_iter(), None).unwrap();
+    sync(&first, &account, &username).unwrap();
+    let notes: i64 = first
+        .with_conn(|c| {
+            Ok(
+                c.query_row("SELECT COUNT(*) FROM notes WHERE id = 'in-f'", [], |r| {
+                    r.get(0)
+                })?,
+            )
+        })
+        .unwrap();
+    assert_eq!(
+        notes, 1,
+        "the note went with a folder it was never in on the server's side"
     );
 }
