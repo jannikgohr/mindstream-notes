@@ -188,8 +188,14 @@ for (const together of [false, true]) {
               )
               .map((r) => r.id)
           );
+        // a3 has pulled nothing yet, so this step brings every item there
+        // is: one per row it does not have, if no row has two.
+        const [early] = a3.query<{ items: number }>(
+          'SELECT count(*) AS items FROM sync_items'
+        );
+        if (early.items)
+          problems.push(`a3 synced before its step: ${early.items} items`);
         const here = ids(a3);
-        // The rows a3 does not have yet, each of which is one item.
         const want = [...ids(a1)].filter((id) => !here.has(id)).length;
         const pulled = await step(a3);
         const items =

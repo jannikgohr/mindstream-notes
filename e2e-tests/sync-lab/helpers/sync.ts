@@ -15,8 +15,8 @@ export async function online<T>(d: Device, fn: () => Promise<T>): Promise<T> {
 
 /** Sign in, turn the sync timer off and go offline. */
 export async function signIn(d: Device, account: Account) {
-  await online(d, async () => {
-    await d.invoke('etebase_login', {
+  await online(d, () =>
+    d.invoke('etebase_login', {
       args: {
         server_type: 'self-hosted',
         server_url: d.serverUrl,
@@ -24,17 +24,20 @@ export async function signIn(d: Device, account: Account) {
         password: account.password,
         code: null
       }
-    });
-    await d.client.refresh();
-    await waitForClientReady(d.client, `after sign-in:${d.name}`);
-    const session = await d.invoke<{ username: string } | null>(
-      'etebase_session'
-    );
-    if (session?.username !== account.username) {
-      throw new Error(`${d.name}: signed in as ${session?.username}`);
-    }
-    await d.invoke('set_sync_schedule', { enabled: false, intervalSecs: 0 });
-  });
+    })
+  );
+  // Offline before the reload: the window turns the sync timer on for a
+  // session, and a sync it starts before the timer goes off again must find
+  // no server, or the device syncs before its first step.
+  await d.client.refresh();
+  await waitForClientReady(d.client, `after sign-in:${d.name}`);
+  const session = await d.invoke<{ username: string } | null>(
+    'etebase_session'
+  );
+  if (session?.username !== account.username) {
+    throw new Error(`${d.name}: signed in as ${session?.username}`);
+  }
+  await d.invoke('set_sync_schedule', { enabled: false, intervalSecs: 0 });
   d.account = account;
 }
 
