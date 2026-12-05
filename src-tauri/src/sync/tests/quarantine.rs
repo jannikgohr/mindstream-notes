@@ -83,8 +83,27 @@ fn each_step_that_fails_is_named() {
         }),
         Some((None, Unreadable::Meta))
     );
+    // An item of a kind a later version added reads well enough: the pull
+    // passes it over (`later_kinds`), whatever else its metadata holds.
+    let later = fake(Ok(meta_of("ms-md-something-new")), Ok(note.clone()));
     assert_eq!(
-        why(&fake(Ok(meta_of("ms-md-something-new")), Ok(note.clone()))),
+        later_kinds::later_type(&later).as_deref(),
+        Some("ms-md-something-new")
+    );
+    let raw = rmp_serde::to_vec_named(&std::collections::BTreeMap::from([
+        ("type", "ms-md-something-new"),
+        ("order", "soon"),
+    ]))
+    .unwrap();
+    assert!(later_kinds::later_type(&fake(Ok(raw), Ok(note.clone()))).is_some());
+    assert!(
+        later_kinds::later_type(&fake(Ok(meta_of(ITEM_TYPE_NOTE)), Ok(note.clone()))).is_none()
+    );
+    // Metadata that names no type at all does not read.
+    let untyped = rmp_serde::to_vec_named(&ItemMeta::default()).unwrap();
+    assert!(later_kinds::later_type(&fake(Ok(untyped.clone()), Ok(note.clone()))).is_none());
+    assert_eq!(
+        why(&fake(Ok(untyped), Ok(note.clone()))),
         Some((None, Unreadable::Kind))
     );
     assert_eq!(
@@ -322,7 +341,7 @@ fn server_url() -> String {
     std::env::var("MINDSTREAM_TEST_SERVER_URL").unwrap_or_else(|_| "http://127.0.0.1:13735".into())
 }
 
-fn sync(db: &Db, account: &Account, username: &str) -> Result<SyncDelta, String> {
+pub(super) fn sync(db: &Db, account: &Account, username: &str) -> Result<SyncDelta, String> {
     match run(db, account, &server_url(), Some(username), None) {
         Ok(delta) => Ok(delta),
         Err(RunError::Unreachable(detail)) => panic!("server unreachable: {detail}"),
@@ -330,7 +349,7 @@ fn sync(db: &Db, account: &Account, username: &str) -> Result<SyncDelta, String>
     }
 }
 
-fn new_note(db: &Db, id: &str) {
+pub(super) fn new_note(db: &Db, id: &str) {
     db.with_conn(|conn| {
         conn.execute(
             "INSERT INTO notes (id, title, body, position, created, modified, pushed_rev)
@@ -364,7 +383,7 @@ fn note_title(db: &Db, id: &str) -> Option<String> {
     .unwrap()
 }
 
-fn signup(name: &str) -> (Account, String) {
+pub(super) fn signup(name: &str) -> (Account, String) {
     let username = format!("{name}-{}", uuid::Uuid::new_v4());
     let account = Account::signup_key(
         etebase::Client::new("quarantine-test", &server_url()).unwrap(),
@@ -375,7 +394,7 @@ fn signup(name: &str) -> (Account, String) {
     (account, username)
 }
 
-fn vault_items(db: &Db, account: &Account) -> ItemManager {
+pub(super) fn vault_items(db: &Db, account: &Account) -> ItemManager {
     let vault = db
         .with_conn(|c| Ok(spaces::vault_collection(c)?))
         .unwrap()
@@ -457,7 +476,8 @@ fn every_kind_of_unreadable_item_is_set_aside() {
     let second = open_memory_for_tests();
     let delta = sync(&second, &account, &username).expect("an unreadable item stopped the pull");
     assert!(has_note(&second, "good"));
-    assert_eq!(delta.report.set_aside, 3);
+    // The item of a kind a later version added is not one of them.
+    assert_eq!(delta.report.set_aside, 2);
     let mut reasons: Vec<(String, String)> = entries(&second)
         .into_iter()
         .map(|(_, uid, reason, _)| (uid, reason))
@@ -466,7 +486,6 @@ fn every_kind_of_unreadable_item_is_set_aside() {
     let mut expected = vec![
         (keyless.uid().to_string(), "key".to_string()),
         (no_meta.uid().to_string(), "meta".to_string()),
-        (unknown.uid().to_string(), "kind".to_string()),
     ];
     expected.sort();
     assert_eq!(reasons, expected);
@@ -477,12 +496,146 @@ fn every_kind_of_unreadable_item_is_set_aside() {
     im.batch([&later].into_iter(), None).unwrap();
     let delta = sync(&second, &account, &username).unwrap();
     assert_eq!(delta.report.set_aside, 1);
-    assert_eq!(entries(&second).len(), 4);
+    assert_eq!(entries(&second).len(), 3);
+    assert!(entries(&second)
+        .iter()
+        .all(|(_, uid, ..)| uid != unknown.uid()));
 
     // Nothing of a key that does not open can be put back.
     assert!(q::find_for_tests(&second, &account, None, keyless.uid())
         .unwrap()
         .is_none());
+}
+
+fn passed_over(db: &Db) -> Option<String> {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT passed_over FROM spaces WHERE id = 'vault'",
+            [],
+            |r| r.get(0),
+        )?)
+    })
+    .unwrap()
+}
+
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn items_of_a_kind_this_build_does_not_know_wait_quietly_for_one_that_does() {
+    let (account, username) = signup("later-kind");
+    let first = open_memory_for_tests();
+    for id in ["kept", "edited", "gone"] {
+        new_note(&first, id);
+    }
+    sync(&first, &account, &username).unwrap();
+    let live = |id: &str| {
+        first
+            .with_conn(|c| Ok(mindstream_storage_core::sync_items::live(c, "note", id)?))
+            .unwrap()
+            .unwrap()
+    };
+    let (kept_uid, kept_etag) = live("kept");
+
+    // A build that does not know notes yet passes them over without a word
+    // and sends nothing for them.
+    let second = open_memory_for_tests();
+    super::build_without(&[ITEM_TYPE_NOTE]);
+    let delta = sync(&second, &account, &username).unwrap();
+    assert_eq!(delta.report.set_aside, 0);
+    assert!(entries(&second).is_empty());
+    assert!(!has_note(&second, "kept"));
+    assert_eq!(passed_over(&second).as_deref(), Some(r#"["ms-md-note"]"#));
+
+    // An edit and a delete for good pass the same way.
+    first
+        .with_conn(|c| {
+            c.execute(
+                "UPDATE notes SET title = 'edited later' WHERE id = 'edited'",
+                [],
+            )?;
+            mindstream_storage_core::notes::purge(c, "gone")?;
+            Ok(())
+        })
+        .unwrap();
+    sync(&first, &account, &username).unwrap();
+    let delta = sync(&second, &account, &username).unwrap();
+    assert_eq!(delta.report.set_aside, 0);
+    assert!(entries(&second).is_empty());
+    let item = vault_items(&first, &account)
+        .fetch(&kept_uid, None)
+        .unwrap();
+    assert_eq!(
+        item.etag(),
+        kept_etag,
+        "the build pushed over an item it does not know"
+    );
+
+    // A build that knows notes finds them, as they are now.
+    super::build_without(&[]);
+    sync(&second, &account, &username).unwrap();
+    assert!(has_note(&second, "kept"));
+    assert_eq!(
+        note_title(&second, "edited").as_deref(),
+        Some("edited later")
+    );
+    assert!(!has_note(&second, "gone"));
+    assert_eq!(passed_over(&second), None);
+    assert!(entries(&second).is_empty());
+}
+
+#[test]
+fn a_build_that_knows_a_passed_over_kind_pulls_that_space_from_the_start() {
+    let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO account (id, server_url, username, stoken) VALUES (1, 'u', 'n', 'acc')",
+            [],
+        )?;
+        c.execute(
+            "UPDATE spaces SET stoken = 'vault-cursor' WHERE id = 'vault'",
+            [],
+        )?;
+        spaces::for_tests(c, Some("share"));
+        c.execute(
+            "UPDATE spaces SET stoken = 'share-cursor' WHERE id = 'share'",
+            [],
+        )?;
+        later_kinds::pass_over(c, None, "ms-md-template")?;
+        later_kinds::pass_over(c, None, "ms-md-template")?;
+        later_kinds::pass_over(c, Some("share"), "ms-md-later")?;
+        Ok(())
+    })
+    .unwrap();
+    let state = || -> Vec<(String, Option<String>, Option<String>)> {
+        db.with_conn(|c| {
+            let mut stmt = c.prepare("SELECT id, stoken, passed_over FROM spaces ORDER BY id")?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+        .unwrap()
+    };
+    let before = state();
+    assert_eq!(before[1].2.as_deref(), Some(r#"["ms-md-template"]"#));
+
+    // Neither type is known: nothing moves.
+    assert_eq!(db.with_conn(later_kinds::known_now).unwrap(), 0);
+    assert_eq!(state(), before);
+    assert_eq!(load_account_cursor(&db).unwrap().as_deref(), Some("acc"));
+
+    // A build that knows one of the vault's.
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE spaces SET passed_over = '[\"ms-md-template\",\"ms-md-note\"]' WHERE id = 'vault'",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(db.with_conn(later_kinds::known_now).unwrap(), 1);
+    assert_eq!(
+        state(),
+        [before[0].clone(), ("vault".to_string(), None, None),]
+    );
+    assert_eq!(load_account_cursor(&db).unwrap(), None);
 }
 
 #[test]

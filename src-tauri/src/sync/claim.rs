@@ -1540,8 +1540,9 @@ fn copy_attachments(tx: &Connection, id: &str, new: &str) -> AppResult<()> {
     for asset in attached {
         tx.execute(
             "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created,
-                                modified, space_id, content_hash)
-             SELECT id, ?3, mime_type, bytes, size, created, ?4, ?2, content_hash
+                                modified, space_id, content_hash, unknown_fields)
+             SELECT id, ?3, mime_type, bytes, size, created, ?4, ?2, content_hash,
+                    unknown_fields
                FROM assets WHERE id = ?1 AND owning_note_id = ?5
               ORDER BY space_id LIMIT 1
              ON CONFLICT (space_id, id) DO NOTHING",

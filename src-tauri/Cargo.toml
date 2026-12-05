@@ -88,6 +88,9 @@ hkdf = "0.12"
 chacha20poly1305 = "0.10"
 similar = "3"
 rmp-serde = "1"
+# Holds the fields of a pulled item that a newer app version added, so a
+# push from this one sends them back (sync::payloads::Unknown).
+rmpv = { version = "1", features = ["with-serde"] }
 serde_bytes = "0.11"
 sha2 = "0.10"
 tokio = { version = "1.52.3", features = ["time", "sync", "macros"] }

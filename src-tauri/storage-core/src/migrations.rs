@@ -49,8 +49,9 @@ const MIGRATIONS: &[Migration] = &[Migration {
         -- `stoken` is the space's pull cursor and `holds` counts the syncs it
         -- has held back for items it could not apply yet (`sync::pull`).
         -- `role`, `owner` and `shared_by_me` say what this account is in a
-        -- shared folder. A space goes only once its rows have: nothing
-        -- cascades from here.
+        -- shared folder. `passed_over` is a JSON list of the item types its
+        -- pulls met and this version does not know (`sync::later_kinds`).
+        -- A space goes only once its rows have: nothing cascades from here.
         CREATE TABLE spaces (
             id             TEXT PRIMARY KEY,
             kind           TEXT NOT NULL CHECK (kind IN ('vault', 'shared')),
@@ -60,6 +61,7 @@ const MIGRATIONS: &[Migration] = &[Migration {
             role           TEXT CHECK (role IN ('read_only', 'read_write', 'admin')),
             owner          TEXT,
             shared_by_me   INTEGER NOT NULL DEFAULT 0 CHECK (shared_by_me IN (0, 1)),
+            passed_over    TEXT,
             CHECK ((kind = 'vault') = (id = 'vault')),
             CHECK (kind = 'vault' OR collection_uid = id),
             CHECK (kind = 'shared' OR (role IS NULL AND owner IS NULL AND shared_by_me = 0))
@@ -101,6 +103,7 @@ const MIGRATIONS: &[Migration] = &[Migration {
             carried_at           INTEGER NOT NULL DEFAULT 0 CHECK (carried_at >= 0),
             space_id             TEXT NOT NULL DEFAULT 'vault' REFERENCES spaces(id),
             anchor               INTEGER NOT NULL DEFAULT 0 CHECK (anchor IN (0, 1)),
+            unknown_fields       BLOB,
             CHECK (anchor = 0 OR space_id != 'vault')
         ) STRICT;
         CREATE INDEX idx_collections_parent ON collections(parent_collection_id);
@@ -149,7 +152,8 @@ const MIGRATIONS: &[Migration] = &[Migration {
             carried_at           INTEGER NOT NULL DEFAULT 0 CHECK (carried_at >= 0),
             space_id             TEXT NOT NULL DEFAULT 'vault' REFERENCES spaces(id),
             change_seq           INTEGER NOT NULL DEFAULT 0,
-            changed_at           INTEGER NOT NULL DEFAULT 0 CHECK (changed_at >= 0)
+            changed_at           INTEGER NOT NULL DEFAULT 0 CHECK (changed_at >= 0),
+            unknown_fields       BLOB
         ) STRICT;
         CREATE INDEX idx_notes_trashed ON notes(trashed_at);
         CREATE INDEX idx_notes_unpushed ON notes(space_id) WHERE rev > pushed_rev;
@@ -281,6 +285,7 @@ const MIGRATIONS: &[Migration] = &[Migration {
             rev            INTEGER NOT NULL DEFAULT 1 CHECK (rev > 0),
             pushed_rev     INTEGER NOT NULL DEFAULT 0 CHECK (pushed_rev >= 0 AND pushed_rev <= rev),
             space_id       TEXT NOT NULL DEFAULT 'vault' REFERENCES spaces(id),
+            unknown_fields BLOB,
             PRIMARY KEY (space_id, id)
         ) STRICT;
         CREATE INDEX idx_assets_owning_note ON assets(owning_note_id);
@@ -358,7 +363,8 @@ const MIGRATIONS: &[Migration] = &[Migration {
             created      INTEGER NOT NULL CHECK (created > 0),
             modified     INTEGER NOT NULL CHECK (modified > 0),
             rev          INTEGER NOT NULL DEFAULT 1 CHECK (rev > 0),
-            pushed_rev   INTEGER NOT NULL DEFAULT 0 CHECK (pushed_rev >= 0 AND pushed_rev <= rev)
+            pushed_rev   INTEGER NOT NULL DEFAULT 0 CHECK (pushed_rev >= 0 AND pushed_rev <= rev),
+            unknown_fields BLOB
         ) STRICT;
         CREATE INDEX idx_signatures_unpushed ON signatures(id) WHERE rev > pushed_rev;
 
@@ -416,6 +422,10 @@ const MIGRATIONS: &[Migration] = &[Migration {
             DELETE FROM sync_items WHERE kind = 'signature' AND row_id = old.id AND state = 'live';
         END;
 
+        -- `unknown_fields` on notes, collections, assets and signatures holds
+        -- the fields of the last pulled payload that this version does not
+        -- know (a msgpack map, NULL for none). Only a pull writes it, and a
+        -- push sends it back unchanged, so it counts toward no `rev`.
         -- `rev` counts a row's changes that other devices should get, and
         -- `pushed_rev` is the one the server last took from here or this
         -- device last took from the server: a row needs pushing while

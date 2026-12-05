@@ -239,7 +239,8 @@ failures are the reasons stored:
 - `meta`: the metadata does not verify, decrypt or decode as `ItemMeta`. A
   move's `order` of the wrong shape lands here too, rather than reading as a
   delete for good.
-- `kind`: the metadata names no item type this app knows.
+- `kind`: the metadata names no item type at all. One that names a type this
+  app does not know is not set aside, see below.
 - `content`: the content does not verify or decrypt.
 - `payload`: the content decrypts and does not decode as its kind's payload.
 
@@ -302,6 +303,25 @@ own `encryption_key` is derived and cannot fail.
 - **Backups** leave `quarantine` out and clear the cursor of each space that
   had entries, and the account cursor, so a restored vault pulls those spaces
   from the start (`backup::leave_device_secrets_out`).
+
+### An item of a kind this app does not know is passed over — _by design_
+
+An item whose metadata names a type this app does not know comes from a
+later version that added a kind of item. The pull passes it over without a
+word, its deletes too: no `quarantine` entry, no notice, and it never pushes
+or deletes such an item (`sync::later_kinds`, called from `Applier::kind` in
+`pull.rs`). Only the type has to read; the rest of that metadata is the
+later version's to define. #206 set such an item aside like one that does
+not read, which would have put a warning on every device of an older version
+for as long as the item existed. That was reversed before 0.5.0 for forward
+compatibility: every kind of item a later version adds relies on older apps
+passing it over.
+
+The space records the types it passed over (`spaces.passed_over`). A version
+that knows one of them pulls that space from the start at its first sync
+(`later_kinds::known_now`), which brings the items an unchanged cursor would
+never list again. A pull from the start clears the record first and writes
+again what it still passes over.
 
 ### A note's id never changes; an edit to a note moved out of reach is kept as a copy — _by design_
 

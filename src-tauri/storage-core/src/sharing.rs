@@ -278,8 +278,9 @@ pub fn rehome_assets_for_notes(
         if !in_target {
             conn.execute(
                 "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created,
-                                    modified, space_id, content_hash)
-                 SELECT id, ?3, mime_type, bytes, size, created, ?4, ?5, content_hash
+                                    modified, space_id, content_hash, unknown_fields)
+                 SELECT id, ?3, mime_type, bytes, size, created, ?4, ?5, content_hash,
+                        unknown_fields
                    FROM assets WHERE space_id = ?1 AND id = ?2",
                 params![space, id, mover, now, target],
             )?;
@@ -329,9 +330,9 @@ pub fn bring_shown_assets(conn: &Connection, note_id: &str, from: &str) -> AppRe
     for id in shown.keys() {
         let copied = conn.execute(
             "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created,
-                                modified, space_id, content_hash)
+                                modified, space_id, content_hash, unknown_fields)
              SELECT a.id, ?2, a.mime_type, a.bytes, a.size, a.created, ?4, n.space_id,
-                    a.content_hash
+                    a.content_hash, a.unknown_fields
                FROM assets a JOIN notes n ON n.id = ?2
               WHERE a.space_id = ?3 AND a.id = ?1 AND n.space_id != ?3
              ON CONFLICT (space_id, id) DO NOTHING",

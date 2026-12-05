@@ -8,6 +8,30 @@
 
 use super::*;
 use mindstream_storage_core::moves::MoveKey;
+use std::collections::BTreeMap;
+
+/// The fields of a pulled payload or item metadata that this version does
+/// not know, as they came. A newer version adds optional fields; whatever
+/// this one writes back carries them unchanged, so an edit here does not
+/// strip them for everyone (`docs/internal/server-design.md`).
+pub(super) type Unknown = BTreeMap<String, rmpv::Value>;
+
+/// [`Unknown`] as a row keeps it: NULL when there is none.
+pub(super) fn unknown_column(unknown: &Unknown) -> AppResult<Option<Vec<u8>>> {
+    if unknown.is_empty() {
+        return Ok(None);
+    }
+    rmp_serde::to_vec_named(unknown)
+        .map(Some)
+        .map_err(|e| AppError::InvalidArg(format!("encode unknown fields: {e}")))
+}
+
+/// What a row's `unknown_fields` column holds. A value this version wrote
+/// always reads; anything else counts as none.
+pub(super) fn unknown_from_column(raw: Option<Vec<u8>>) -> Unknown {
+    raw.and_then(|raw| rmp_serde::from_slice(&raw).ok())
+        .unwrap_or_default()
+}
 
 /// A time a pulled item carries, if it can stand in a row. The rows' CHECKs
 /// take only positive times.
@@ -49,6 +73,8 @@ pub(super) struct NotePayload {
     pub(super) note_kind: String,
     pub(super) order: MoveKey,
     pub(super) came_from: Option<Link>,
+    #[serde(flatten)]
+    pub(super) unknown: Unknown,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -63,6 +89,8 @@ pub(super) struct FolderPayload {
     pub(super) trashed_at: Option<i64>,
     pub(super) order: MoveKey,
     pub(super) came_from: Option<Link>,
+    #[serde(flatten)]
+    pub(super) unknown: Unknown,
 }
 
 /// Wire format for a drawing-asset Etebase Item.
@@ -91,6 +119,8 @@ pub(super) struct AssetPayload {
     pub(super) size: i64,
     pub(super) created: i64,
     pub(super) modified: i64,
+    #[serde(flatten)]
+    pub(super) unknown: Unknown,
 }
 
 /// What ends up in `Item::content` for a signature. `data` is the opaque
@@ -103,7 +133,29 @@ pub(super) struct SignaturePayload {
     pub(super) data: String,
     pub(super) created: i64,
     pub(super) modified: i64,
+    #[serde(flatten)]
+    pub(super) unknown: Unknown,
 }
+
+/// A payload that keeps the fields this version does not know.
+pub(super) trait CarriesUnknown {
+    fn unknown(&mut self) -> &mut Unknown;
+    fn into_unknown(self) -> Unknown;
+}
+
+macro_rules! carries_unknown {
+    ($($payload:ty),*) => {$(
+        impl CarriesUnknown for $payload {
+            fn unknown(&mut self) -> &mut Unknown {
+                &mut self.unknown
+            }
+            fn into_unknown(self) -> Unknown {
+                self.unknown
+            }
+        }
+    )*};
+}
+carries_unknown!(FolderPayload, AssetPayload, SignaturePayload);
 
 impl NotePayload {
     /// A note as another device sent it, its move order bounded, see
@@ -159,6 +211,8 @@ pub(super) struct ItemMeta {
     pub(super) row: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) came_from: Option<Link>,
+    #[serde(flatten)]
+    pub(super) unknown: Unknown,
 }
 
 impl ItemMeta {
@@ -167,6 +221,25 @@ impl ItemMeta {
             .ok()
             .and_then(|raw| rmp_serde::from_slice(&raw).ok())
             .unwrap_or_default()
+    }
+
+    /// The metadata a revision goes up with: what this device says of the
+    /// item, and the fields it does not know as `over` had them. `over` is
+    /// the revision it replaces, or the item a move leaves.
+    pub(super) fn revision(
+        item_type: &str,
+        name: &str,
+        came_from: Option<Link>,
+        over: Option<&Item>,
+    ) -> ItemMeta {
+        ItemMeta {
+            item_type: Some(item_type.to_string()),
+            name: Some(name.to_string()),
+            mtime: Some(now_unix_ms()),
+            came_from,
+            unknown: over.map(|item| Self::of(item).unknown).unwrap_or_default(),
+            ..ItemMeta::default()
+        }
     }
 
     /// The metadata a delete of `item` goes up with: what it had, under the

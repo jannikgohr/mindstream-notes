@@ -1053,23 +1053,35 @@ fn a_restored_folder_is_no_deferred_copy() {
         sync_items::live_for_tests(c, "collections", "r", "uid_r", "etag");
         mindstream_storage_core::collections::delete(c, "r")?;
         c.execute(
-            "INSERT INTO collections (id, name, created, modified) VALUES ('r', 'R', 1, 1)",
-            [],
+            "INSERT INTO collections (id, name, created, modified, unknown_fields)
+             VALUES ('r', 'R', 1, 1, ?1)",
+            params![rmp_serde::to_vec_named(&Unknown::from([(
+                "colour".to_string(),
+                rmpv::Value::from("teal")
+            )]))
+            .unwrap()],
         )?;
         Ok(())
     })
     .unwrap();
     db.with_conn_mut(drop_emptied_folders).unwrap();
-    let left: i64 = db
+    // A revision of the old item that comes now gives the folder nothing.
+    let stale = FolderPayload {
+        modified: 1,
+        ..remote_folder("r", None, "R")
+    };
+    claim_folder(&db, stale, "uid_r", "etag_new", None, true).unwrap();
+    let (left, kept): (i64, Option<Vec<u8>>) = db
         .with_conn(|c| {
-            Ok(
-                c.query_row("SELECT count(*) FROM collections WHERE id = 'r'", [], |r| {
-                    r.get(0)
-                })?,
-            )
+            Ok(c.query_row(
+                "SELECT count(*), max(unknown_fields) FROM collections WHERE id = 'r'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
         })
         .unwrap();
     assert_eq!(left, 1);
+    assert_eq!(unknown_from_column(kept).len(), 1);
 }
 
 #[test]
@@ -1564,4 +1576,40 @@ fn a_delete_for_good_from_time_zero_is_recorded_without_failing_the_pull() {
     let db = device();
     deleted(&db, "uid_n", Some("G"), &deleted_for_good("n", 0));
     assert_eq!(deleted_notes(&db), vec![("n".into(), "G".into())]);
+}
+
+/// A folder this device moved, edited where it was by a later version: the
+/// move stands, and the fields that version added go with the folder.
+#[test]
+fn a_moved_folder_takes_the_fields_of_an_edit_its_move_stands_over() {
+    let db = device();
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO collections (id, name, created, modified, pushed_rev)
+             VALUES ('v', 'V', 1, 1, 1)",
+            [],
+        )?;
+        mindstream_storage_core::sync_items::live_for_tests(c, "collections", "v", "uid_v", "etag");
+        mindstream_storage_core::sharing::rehome_folder_subtree(c, "v", Some("F"))?;
+        Ok(())
+    })
+    .unwrap();
+    let unknown = Unknown::from([("colour".to_string(), rmpv::Value::from("teal"))]);
+    let edited = FolderPayload {
+        unknown: unknown.clone(),
+        ..remote_folder("v", None, "renamed there")
+    };
+    claim_folder(&db, edited, "uid_v", "etag_new", None, true).unwrap();
+
+    let (space, name, stored): (String, String, Option<Vec<u8>>) = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT space_id, name, unknown_fields FROM collections WHERE id = 'v'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?)
+        })
+        .unwrap();
+    assert_eq!((space.as_str(), name.as_str()), ("F", "V"));
+    assert_eq!(unknown_from_column(stored), unknown);
 }

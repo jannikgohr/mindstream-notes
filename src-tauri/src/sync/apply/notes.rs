@@ -645,6 +645,9 @@ fn apply_at(
         };
 
         let exists = existing.is_some();
+        // The pulled revision's, whichever side's metadata stays. A
+        // conflict copy is a note of its own and starts without any.
+        let unknown = unknown_column(&payload.unknown)?;
         // A note that comes into this space from another brings what it
         // shows along, as a move here would. Not into a folder this account
         // can only read: whoever moved it there put its attachments up.
@@ -665,7 +668,8 @@ fn apply_at(
                      pushed_rev = CASE WHEN ?9 THEN pushed_rev ELSE rev + 1 END,
                      favourite = ?10, note_kind = ?11,
                      tags_state = ?12, space_id = ?13,
-                     moved_at = ?15, carry_gen = ?16, carry_depth = ?17, carried_at = ?18
+                     moved_at = ?15, carry_gen = ?16, carry_depth = ?17, carried_at = ?18,
+                     unknown_fields = ?19
                  WHERE id = ?14",
                 params![
                     final_parent,
@@ -686,6 +690,7 @@ fn apply_at(
                     order.carry_gen,
                     order.carry_depth,
                     order.carried_at,
+                    unknown,
                 ],
             )?;
         } else {
@@ -694,10 +699,11 @@ fn apply_at(
                                     created, modified, trashed_at, yrs_state,
                                     rev, pushed_rev,
                                     favourite, note_kind, tags_state, space_id,
-                                    moved_at, carry_gen, carry_depth, carried_at)
+                                    moved_at, carry_gen, carry_depth, carried_at,
+                                    unknown_fields)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1,
                          CASE WHEN ?10 THEN 0 ELSE 1 END, ?11, ?12, ?13, ?14,
-                         ?15, ?16, ?17, ?18)",
+                         ?15, ?16, ?17, ?18, ?19)",
                 params![
                     payload.id,
                     final_parent,
@@ -717,6 +723,7 @@ fn apply_at(
                     order.carry_gen,
                     order.carry_depth,
                     order.carried_at,
+                    unknown,
                 ],
             )?;
         }

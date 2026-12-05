@@ -348,3 +348,276 @@ fn a_delete_for_good_says_where_the_item_came_from() {
     assert_eq!(meta.came_from, came_from);
     assert_eq!(meta.row.as_deref(), Some("n"));
 }
+
+/// `known`, a msgpack map, as a later version of the app writes it: with
+/// fields this version has never heard of.
+fn from_a_later_version(known: &[u8], colour: &str) -> Vec<u8> {
+    let rmpv::Value::Map(mut map) = rmpv::decode::read_value(&mut &known[..]).unwrap() else {
+        panic!("not a map");
+    };
+    map.retain(|(key, _)| !matches!(key.as_str(), Some("colour" | "icon")));
+    map.push(("colour".into(), colour.into()));
+    map.push((
+        "icon".into(),
+        rmpv::Value::Map(vec![("glyph".into(), rmpv::Value::Binary(vec![1, 2]))]),
+    ));
+    let mut out = Vec::new();
+    rmpv::encode::write_value(&mut out, &rmpv::Value::Map(map)).unwrap();
+    out
+}
+
+/// The field `key` of the msgpack map `raw`.
+fn field(raw: &[u8], key: &str) -> Option<rmpv::Value> {
+    let rmpv::Value::Map(map) = rmpv::decode::read_value(&mut &raw[..]).unwrap() else {
+        panic!("not a map");
+    };
+    map.into_iter()
+        .find(|(k, _)| k.as_str() == Some(key))
+        .map(|(_, v)| v)
+}
+
+/// The msgpack map `raw` with `key` set to `value`.
+fn with_field(raw: &[u8], key: &str, value: rmpv::Value) -> Vec<u8> {
+    let rmpv::Value::Map(mut map) = rmpv::decode::read_value(&mut &raw[..]).unwrap() else {
+        panic!("not a map");
+    };
+    match map.iter_mut().find(|(k, _)| k.as_str() == Some(key)) {
+        Some((_, v)) => *v = value,
+        None => map.push((key.into(), value)),
+    }
+    let mut out = Vec::new();
+    rmpv::encode::write_value(&mut out, &rmpv::Value::Map(map)).unwrap();
+    out
+}
+
+fn round_trip<T: Serialize + serde::de::DeserializeOwned>(known: &T) {
+    let later = from_a_later_version(&rmp_serde::to_vec_named(known).unwrap(), "teal");
+    let read: T = rmp_serde::from_slice(&later).unwrap();
+    assert_eq!(
+        rmp_serde::to_vec_named(&read).unwrap(),
+        later,
+        "{}",
+        std::any::type_name::<T>()
+    );
+}
+
+#[test]
+fn fields_a_later_version_adds_go_back_out_as_they_came() {
+    let mut note = remote_note("n", Some("p"), Some("2026-05-03T12:00:00Z"));
+    note.crypto_key = vec![1, 2, 3];
+    note.yrs_state = vec![9; 4];
+    note.came_from = Some(Link {
+        space: "s".into(),
+        uid: "u".into(),
+    });
+    round_trip(&note);
+    round_trip(&super::fixtures::remote_folder("f", None, "F"));
+    round_trip(&AssetPayload {
+        id: "a".into(),
+        owning_note_id: "n".into(),
+        mime_type: "image/png".into(),
+        bytes: vec![1, 2],
+        size: 2,
+        created: 1,
+        modified: 2,
+        unknown: Default::default(),
+    });
+    round_trip(&SignaturePayload {
+        id: "s".into(),
+        data: "{}".into(),
+        created: 1,
+        modified: 2,
+        unknown: Default::default(),
+    });
+    round_trip(&ItemMeta {
+        item_type: Some(ITEM_TYPE_NOTE.into()),
+        mtime: Some(7),
+        came_from: note.came_from.clone(),
+        ..Default::default()
+    });
+}
+
+#[test]
+fn a_pulled_row_keeps_what_it_does_not_know_through_an_edit() {
+    let db = open_memory_for_tests();
+    let unknown = Unknown::from([("colour".to_string(), rmpv::Value::from("teal"))]);
+    let mut folder = super::fixtures::remote_folder("f", None, "F");
+    folder.unknown = unknown.clone();
+    apply_folder_payload(&db, folder, "uid_f", "e1", None, true).unwrap();
+    let mut note = remote_note("n", Some("f"), None);
+    note.unknown = unknown.clone();
+    apply_note_payload(&db, &note, "uid_n", "e1", None, true).unwrap();
+    let asset = AssetPayload {
+        id: "a".into(),
+        owning_note_id: "n".into(),
+        mime_type: "image/png".into(),
+        bytes: vec![1, 2],
+        size: 2,
+        created: 1,
+        modified: 2,
+        unknown: unknown.clone(),
+    };
+    apply_asset_payload(&db, &asset, "uid_a", "e1", None).unwrap();
+    let signature = SignaturePayload {
+        id: "s".into(),
+        data: "{}".into(),
+        created: 1,
+        modified: 2,
+        unknown: unknown.clone(),
+    };
+    db.with_conn_mut(|c| apply_signature_payload(c, &signature, "uid_s", "e1"))
+        .unwrap();
+
+    db.with_conn(|c| {
+        c.execute_batch(
+            "UPDATE collections SET name = 'F2';
+             UPDATE notes SET title = 'N2';
+             UPDATE assets SET modified = 3;
+             UPDATE signatures SET data = '{\"x\":1}';",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+
+    let folders = load_unpushed_folders(&db, None).unwrap();
+    assert_eq!(
+        (folders[0].name.as_str(), &folders[0].unknown),
+        ("F2", &unknown)
+    );
+    let notes = load_unpushed_notes(&db, None).unwrap();
+    assert_eq!(
+        (notes[0].title.as_str(), &notes[0].unknown),
+        ("N2", &unknown)
+    );
+    let assets = load_unpushed_assets(&db, None).unwrap();
+    assert_eq!((assets[0].modified, &assets[0].unknown), (3, &unknown));
+    let signatures = load_unpushed_signatures(&db).unwrap();
+    assert_eq!(&signatures[0].unknown, &unknown);
+}
+
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn fields_a_later_version_adds_survive_a_pull_an_edit_and_a_push() {
+    use super::quarantine::{new_note, signup, sync, vault_items};
+    let (account, username) = signup("later-fields");
+    let first = open_memory_for_tests();
+    new_note(&first, "n");
+    first
+        .with_conn(|c| {
+            c.execute_batch(
+                "INSERT INTO collections (id, name, created, modified) VALUES ('f', 'F', 1, 1);
+                 INSERT INTO signatures (id, data, created, modified) VALUES ('s', '{}', 1, 1);",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    sync(&first, &account, &username).unwrap();
+    let im = vault_items(&first, &account);
+    let uid = |kind: &str, id: &str| {
+        first
+            .with_conn(|c| Ok(mindstream_storage_core::sync_items::live(c, kind, id)?))
+            .unwrap()
+            .unwrap()
+            .0
+    };
+    let uids = [uid("note", "n"), uid("folder", "f"), uid("signature", "s")];
+
+    // A later version writes every item with fields this one does not know,
+    // in its content and in its metadata.
+    let later = |colour: &str| {
+        let items: Vec<Item> = uids
+            .iter()
+            .map(|uid| {
+                let mut item = im.fetch(uid, None).unwrap();
+                let content = from_a_later_version(&item.content().unwrap(), colour);
+                let meta = from_a_later_version(&item.meta_raw().unwrap(), colour);
+                item.set_content(&content).unwrap();
+                item.set_meta_raw(&meta).unwrap();
+                item
+            })
+            .collect();
+        im.batch(items.iter(), None).unwrap();
+    };
+    later("teal");
+
+    // This version pulls them, changes each and sends it back.
+    let second = open_memory_for_tests();
+    sync(&second, &account, &username).unwrap();
+    let edit = |title: &str| {
+        second
+            .with_conn(|c| {
+                c.execute("UPDATE notes SET title = ?1", params![title])?;
+                c.execute("UPDATE collections SET name = ?1", params![title])?;
+                c.execute(
+                    "UPDATE signatures SET data = ?1",
+                    params![format!("{{\"t\":\"{title}\"}}")],
+                )?;
+                Ok(())
+            })
+            .unwrap()
+    };
+    edit("edited");
+    sync(&second, &account, &username).unwrap();
+    let on_server = |uid: &str| {
+        let item = im.fetch(uid, None).unwrap();
+        (item.content().unwrap(), item.meta_raw().unwrap())
+    };
+    for uid in &uids {
+        let (content, meta) = on_server(uid);
+        for raw in [&content, &meta] {
+            assert_eq!(field(raw, "colour"), Some("teal".into()), "{uid}");
+            assert!(field(raw, "icon").is_some(), "{uid}");
+        }
+    }
+    let (note, meta) = on_server(&uids[0]);
+    assert_eq!(field(&note, "title"), Some("edited".into()));
+    assert_eq!(field(&meta, "name"), Some("edited".into()));
+
+    // Both change them again. The pull merges the later version's fields
+    // into the edited rows, and the push keeps both.
+    later("red");
+    edit("again");
+    sync(&second, &account, &username).unwrap();
+    for uid in &uids {
+        let (content, meta) = on_server(uid);
+        assert_eq!(field(&content, "colour"), Some("red".into()), "{uid}");
+        assert_eq!(field(&meta, "colour"), Some("red".into()), "{uid}");
+    }
+    let (folder, _) = on_server(&uids[1]);
+    assert_eq!(field(&folder, "name"), Some("again".into()));
+
+    // A push that meets a revision it has not seen is merged onto it: this
+    // version's edit, the later version's fields.
+    let mut stale: Vec<Item> = uids
+        .iter()
+        .map(|uid| {
+            let mut item = im.fetch(uid, None).unwrap();
+            let content = with_field(&item.content().unwrap(), "position", 9.into());
+            item.set_content(&content).unwrap();
+            item
+        })
+        .collect();
+    later("blue");
+    let mut conflicts = 0;
+    transact_or_resolve(&im, &mut stale, &mut conflicts).unwrap();
+    assert_eq!(conflicts, 1);
+    for uid in &uids {
+        let (content, meta) = on_server(uid);
+        assert_eq!(field(&content, "colour"), Some("blue".into()), "{uid}");
+        assert_eq!(field(&meta, "colour"), Some("blue".into()), "{uid}");
+    }
+    let (folder, _) = on_server(&uids[1]);
+    assert_eq!(field(&folder, "position"), Some(9.into()));
+
+    // A delete keeps them too.
+    second
+        .with_conn(|c| Ok(mindstream_storage_core::notes::purge(c, "n")?))
+        .unwrap();
+    sync(&second, &account, &username).unwrap();
+    let gone = im.fetch(&uids[0], None).unwrap();
+    assert!(gone.is_deleted());
+    assert_eq!(
+        field(&gone.meta_raw().unwrap(), "colour"),
+        Some("blue".into())
+    );
+}

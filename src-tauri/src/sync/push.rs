@@ -436,14 +436,26 @@ fn source_gone(conn: &Connection, scope: Option<&str>) -> AppResult<bool> {
     )?)
 }
 
-/// Put the payload's `came_from` in the item's metadata too, which a
-/// deletion keeps and its content does not.
-fn came_from_on(item: &mut Item, came_from: Option<Link>) -> AppResult<()> {
-    ItemMeta {
-        came_from,
-        ..ItemMeta::of(item)
-    }
-    .set_on(item)
+/// Put a new revision's metadata on `item`, which becomes `bytes`.
+fn put_revision(item: &mut Item, meta: &ItemMeta, bytes: &[u8], what: &str) -> AppResult<()> {
+    meta.set_on(item)?;
+    item.set_content(bytes)
+        .map_err(|e| AppError::InvalidArg(format!("set_content {what}: {e}")))
+}
+
+/// Create the item a row goes up as for the first time.
+fn create_revision(
+    im: &ItemManager,
+    named: &HashMap<String, String>,
+    id: &str,
+    meta: &ItemMeta,
+    bytes: &[u8],
+    what: &str,
+) -> AppResult<Item> {
+    let mut item = create_item(im, named, id, &ItemMetadata::new(), bytes)
+        .map_err(|e| AppError::InvalidArg(format!("create {what} item: {e}")))?;
+    meta.set_on(&mut item)?;
+    Ok(item)
 }
 
 /// The new item `created` for a row whose move starts at `origin`: the
@@ -594,27 +606,25 @@ pub(super) fn push_folders(
             trashed_at: row.trashed_at,
             order: row.order,
             came_from: came_from.clone(),
+            unknown: row.unknown.clone(),
         };
         let bytes = rmp_serde::to_vec_named(&payload)
             .map_err(|e| AppError::InvalidArg(format!("encode folder: {e}")))?;
-        let mut meta = ItemMetadata::new();
-        meta.set_item_type(Some(ITEM_TYPE_FOLDER))
-            .set_name(Some(row.name.clone()))
-            .set_mtime(Some(now_unix_ms()));
-        let mut item = if let Some(uid) = &row.etebase_uid {
+        let item = if let Some(uid) = &row.etebase_uid {
             let mut existing = take_existing(&mut existing, "folder", uid)?;
-            existing
-                .set_meta(&meta)
-                .map_err(|e| AppError::InvalidArg(format!("set_meta folder: {e}")))?;
-            existing
-                .set_content(&bytes)
-                .map_err(|e| AppError::InvalidArg(format!("set_content folder: {e}")))?;
+            let meta = ItemMeta::revision(ITEM_TYPE_FOLDER, &row.name, came_from, Some(&existing));
+            put_revision(&mut existing, &meta, &bytes, "folder")?;
             existing
         } else {
-            create_item(im, &named, &row.id, &meta, &bytes)
-                .map_err(|e| AppError::InvalidArg(format!("create folder item: {e}")))?
+            let left = origins.get(&index).and_then(|o| o.source.as_ref());
+            let meta = ItemMeta::revision(
+                ITEM_TYPE_FOLDER,
+                &row.name,
+                came_from,
+                left.map(|(_, item)| item),
+            );
+            create_revision(im, &named, &row.id, &meta, &bytes, "folder")?
         };
-        came_from_on(&mut item, came_from)?;
         if let Some(origin) = origins.get_mut(&index) {
             deletion_for(origin, &item, &target_space, row.order, &row.id)?;
         }
@@ -773,26 +783,24 @@ pub(super) fn push_notes(
             note_kind: row.note_kind.clone(),
             order: row.order,
             came_from: came_from.clone(),
+            unknown: row.unknown.clone(),
         };
         let bytes = rmp_serde::to_vec_named(&payload)
             .map_err(|e| AppError::InvalidArg(format!("encode note: {e}")))?;
-        let mut meta = ItemMetadata::new();
-        meta.set_item_type(Some(ITEM_TYPE_NOTE))
-            .set_name(Some(row.title.clone()))
-            .set_mtime(Some(now_unix_ms()));
-        let mut item = if let Some(mut existing) = existing_item {
-            existing
-                .set_meta(&meta)
-                .map_err(|e| AppError::InvalidArg(format!("set_meta note: {e}")))?;
-            existing
-                .set_content(&bytes)
-                .map_err(|e| AppError::InvalidArg(format!("set_content note: {e}")))?;
+        let item = if let Some(mut existing) = existing_item {
+            let meta = ItemMeta::revision(ITEM_TYPE_NOTE, &row.title, came_from, Some(&existing));
+            put_revision(&mut existing, &meta, &bytes, "note")?;
             existing
         } else {
-            create_item(im, &named, &row.id, &meta, &bytes)
-                .map_err(|e| AppError::InvalidArg(format!("create note item: {e}")))?
+            let left = origins.get(&index).and_then(|o| o.source.as_ref());
+            let meta = ItemMeta::revision(
+                ITEM_TYPE_NOTE,
+                &row.title,
+                came_from,
+                left.map(|(_, item)| item),
+            );
+            create_revision(im, &named, &row.id, &meta, &bytes, "note")?
         };
-        came_from_on(&mut item, came_from)?;
         if let Some(origin) = origins.get_mut(&index) {
             deletion_for(origin, &item, &target_space, row.order, &row.id)?;
         }
@@ -886,28 +894,21 @@ pub(super) fn push_assets(
             size: row.size,
             created: row.created,
             modified: row.modified,
+            unknown: row.unknown.clone(),
         };
         let bytes = rmp_serde::to_vec_named(&payload)
             .map_err(|e| AppError::InvalidArg(format!("encode asset: {e}")))?;
-        let mut meta = ItemMetadata::new();
-        meta.set_item_type(Some(ITEM_TYPE_ASSET))
-            // Asset items don't have a human-facing name; use the id
-            // (matches the URL drawing records can carry) so the
-            // server-side metadata is at least debuggable.
-            .set_name(Some(row.id.clone()))
-            .set_mtime(Some(now_unix_ms()));
+        // Asset items don't have a human-facing name; use the id (matches
+        // the URL drawing records can carry) so the server-side metadata is
+        // at least debuggable.
         let item = if let Some(uid) = &row.etebase_uid {
             let mut existing = take_existing(&mut existing, "asset", uid)?;
-            existing
-                .set_meta(&meta)
-                .map_err(|e| AppError::InvalidArg(format!("set_meta asset: {e}")))?;
-            existing
-                .set_content(&bytes)
-                .map_err(|e| AppError::InvalidArg(format!("set_content asset: {e}")))?;
+            let meta = ItemMeta::revision(ITEM_TYPE_ASSET, &row.id, None, Some(&existing));
+            put_revision(&mut existing, &meta, &bytes, "asset")?;
             existing
         } else {
-            create_item(im, &named, &row.id, &meta, &bytes)
-                .map_err(|e| AppError::InvalidArg(format!("create asset item: {e}")))?
+            let meta = ItemMeta::revision(ITEM_TYPE_ASSET, &row.id, None, None);
+            create_revision(im, &named, &row.id, &meta, &bytes, "asset")?
         };
         prepared.push((item, row.id.clone()));
     }
@@ -975,25 +976,18 @@ pub(super) fn push_signatures(db: &Db, im: &ItemManager, report: &mut SyncReport
             data: row.data.clone(),
             created: row.created,
             modified: row.modified,
+            unknown: row.unknown.clone(),
         };
         let bytes = rmp_serde::to_vec_named(&payload)
             .map_err(|e| AppError::InvalidArg(format!("encode signature: {e}")))?;
-        let mut meta = ItemMetadata::new();
-        meta.set_item_type(Some(ITEM_TYPE_SIGNATURE))
-            .set_name(Some(row.id.clone()))
-            .set_mtime(Some(now_unix_ms()));
         let item = if let Some(uid) = &row.etebase_uid {
             let mut existing = take_existing(&mut existing, "signature", uid)?;
-            existing
-                .set_meta(&meta)
-                .map_err(|e| AppError::InvalidArg(format!("set_meta signature: {e}")))?;
-            existing
-                .set_content(&bytes)
-                .map_err(|e| AppError::InvalidArg(format!("set_content signature: {e}")))?;
+            let meta = ItemMeta::revision(ITEM_TYPE_SIGNATURE, &row.id, None, Some(&existing));
+            put_revision(&mut existing, &meta, &bytes, "signature")?;
             existing
         } else {
-            create_item(im, &named, &row.id, &meta, &bytes)
-                .map_err(|e| AppError::InvalidArg(format!("create signature item: {e}")))?
+            let meta = ItemMeta::revision(ITEM_TYPE_SIGNATURE, &row.id, None, None);
+            create_revision(im, &named, &row.id, &meta, &bytes, "signature")?
         };
         prepared.push((item, row.id.clone()));
     }
@@ -1095,7 +1089,7 @@ pub(super) fn refetch_and_remerge(
             // Server has nothing newer than what we're pushing, but our
             // etag was stale. Inherit the new etag and retry.
             let bytes = item.content()?;
-            let meta = item.meta_raw()?;
+            let meta = meta_over(item, &server)?;
             *item = server;
             item.set_meta_raw(&meta)?;
             item.set_content(&bytes)?;
@@ -1106,7 +1100,7 @@ pub(super) fn refetch_and_remerge(
         // under this one like a deleted one does.
         let Ok(server_bytes) = server.content() else {
             let bytes = item.content()?;
-            let meta = item.meta_raw()?;
+            let meta = meta_over(item, &server)?;
             *item = server;
             item.set_meta_raw(&meta)?;
             item.set_content(&bytes)?;
@@ -1120,23 +1114,60 @@ pub(super) fn refetch_and_remerge(
                     yrs_doc::merge_remote(&local_payload.yrs_state, &server_payload.yrs_state);
                 local_payload.tags_state =
                     tags_crdt::merge(&local_payload.tags_state, &server_payload.tags_state);
+                local_payload.unknown = server_payload.unknown;
                 let merged = rmp_serde::to_vec_named(&local_payload)
                     .map_err(|e| EtebaseError::Generic(format!("re-encode merged note: {e}")))?;
-                let local_meta = item.meta_raw()?;
+                let local_meta = meta_over(item, &server)?;
                 *item = server;
                 item.set_meta_raw(&local_meta)?;
                 item.set_content(&merged)?;
                 continue;
             }
         }
-        // Folder (or unknown): take the local payload, ride the server etag.
+        // Anything else: take the local payload, ride the server etag.
         let local_bytes = item.content()?;
-        let local_meta = item.meta_raw()?;
+        let local_bytes = match ItemKind::from_item_type(ItemMeta::of(item).item_type.as_deref()) {
+            Some(ItemKind::Folder) => unknown_over::<FolderPayload>(&local_bytes, &server_bytes),
+            Some(ItemKind::Asset) => unknown_over::<AssetPayload>(&local_bytes, &server_bytes),
+            Some(ItemKind::Signature) => {
+                unknown_over::<SignaturePayload>(&local_bytes, &server_bytes)
+            }
+            _ => None,
+        }
+        .unwrap_or(local_bytes);
+        let local_meta = meta_over(item, &server)?;
         *item = server;
         item.set_meta_raw(&local_meta)?;
         item.set_content(&local_bytes)?;
     }
     Ok(())
+}
+
+/// The local metadata of `item`, with the fields this version does not know
+/// taken from the server's revision: of two revisions that both carry them,
+/// the other side's stand.
+fn meta_over(item: &Item, server: &Item) -> Result<Vec<u8>, EtebaseError> {
+    let raw = item.meta_raw()?;
+    let Ok(mut meta) = rmp_serde::from_slice::<ItemMeta>(&raw) else {
+        return Ok(raw);
+    };
+    let server = server.meta_raw().ok();
+    if let Some(server) = server.and_then(|raw| rmp_serde::from_slice::<ItemMeta>(&raw).ok()) {
+        meta.unknown = server.unknown;
+    }
+    rmp_serde::to_vec_named(&meta)
+        .map_err(|e| EtebaseError::Generic(format!("re-encode item meta: {e}")))
+}
+
+/// [`meta_over`] for a payload. `None` when either side does not decode.
+fn unknown_over<T>(local: &[u8], server: &[u8]) -> Option<Vec<u8>>
+where
+    T: Serialize + serde::de::DeserializeOwned + payloads::CarriesUnknown,
+{
+    let mut payload: T = rmp_serde::from_slice(local).ok()?;
+    let server: T = rmp_serde::from_slice(server).ok()?;
+    *payload.unknown() = server.into_unknown();
+    rmp_serde::to_vec_named(&payload).ok()
 }
 
 /// Drain queued deletes for `kind` against the collection `im` is bound to.

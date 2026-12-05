@@ -26,7 +26,8 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
 
     // ---- Folders first (children depend on parents existing). ----
     let mut stmt = backup.prepare(
-        "SELECT id, parent_collection_id, name, position, created, modified, trashed_at
+        "SELECT id, parent_collection_id, name, position, created, modified, trashed_at,
+                unknown_fields
          FROM collections",
     )?;
     let folder_rows = stmt
@@ -39,6 +40,7 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
                 r.get::<_, i64>(4)?,
                 r.get::<_, i64>(5)?,
                 r.get::<_, Option<i64>>(6)?,
+                r.get::<_, Option<Vec<u8>>>(7)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -52,7 +54,7 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
     // for orphan-to-root.
     let mut added_folder_ids = std::collections::HashSet::new();
     let mut folders_added = 0u32;
-    for (id, _parent, name, position, created, modified, trashed_at) in &folder_rows {
+    for (id, _parent, name, position, created, modified, trashed_at, unknown) in &folder_rows {
         let exists: Option<i64> = tx
             .query_row(
                 "SELECT 1 FROM collections WHERE id = ?1",
@@ -65,9 +67,9 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
         }
         tx.execute(
             "INSERT INTO collections(id, parent_collection_id, name, position, created, modified,
-                                     trashed_at)
-             VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6)",
-            params![id, name, position, created, modified, trashed_at],
+                                     trashed_at, unknown_fields)
+             VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![id, name, position, created, modified, trashed_at, unknown],
         )?;
         added_folder_ids.insert(id.clone());
         folders_added += 1;
@@ -101,7 +103,7 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
     // ---- Notes ----
     let mut stmt = backup.prepare(
         "SELECT id, parent_collection_id, title, body, position, created, modified,
-                trashed_at, favourite, yrs_state, note_kind, tags_state
+                trashed_at, favourite, yrs_state, note_kind, tags_state, unknown_fields
          FROM notes",
     )?;
     let note_rows = stmt
@@ -119,6 +121,7 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
                 r.get::<_, Option<Vec<u8>>>(9)?,
                 r.get::<_, String>(10)?,
                 r.get::<_, Option<Vec<u8>>>(11)?,
+                r.get::<_, Option<Vec<u8>>>(12)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -139,6 +142,7 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
         yrs_state,
         note_kind,
         tags_state,
+        unknown,
     ) in &note_rows
     {
         let exists: Option<i64> = tx
@@ -173,8 +177,8 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
         tx.execute(
             "INSERT INTO notes(id, parent_collection_id, title, body, position,
                                 created, modified, note_kind, trashed_at,
-                                favourite, yrs_state, tags_state)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                                favourite, yrs_state, tags_state, unknown_fields)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 id,
                 resolved_parent,
@@ -188,6 +192,7 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
                 favourite,
                 yrs_state,
                 tags_state,
+                unknown,
             ],
         )?;
         notes_added += 1;
@@ -209,7 +214,7 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
     let mut stmt = backup.prepare(
         "SELECT a.id, COALESCE(a.owning_note_id,
                     (SELECT r.note_id FROM asset_refs r WHERE r.asset_id = a.id ORDER BY r.note_id LIMIT 1)),
-                a.mime_type, a.bytes, a.size, a.created, a.modified
+                a.mime_type, a.bytes, a.size, a.created, a.modified, a.unknown_fields
          FROM assets a",
     )?;
     let asset_rows = stmt
@@ -222,13 +227,14 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
                 r.get::<_, i64>(4)?,
                 r.get::<_, i64>(5)?,
                 r.get::<_, i64>(6)?,
+                r.get::<_, Option<Vec<u8>>>(7)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     drop(stmt);
 
     let mut assets_added = 0u32;
-    for (id, owning_note_id, mime, bytes, size, created, modified) in &asset_rows {
+    for (id, owning_note_id, mime, bytes, size, created, modified, unknown) in &asset_rows {
         let Some(owning_note_id) = owning_note_id else {
             // A purged creator can leave an unreferenced blob pending the
             // next sweep. It must not prevent the rest of a backup merging.
@@ -265,9 +271,9 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
         crate::sharing::ensure_note_writable(&tx, owning_note_id)?;
         tx.execute(
             "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size,
-                                created, modified, content_hash, space_id)
+                                created, modified, content_hash, space_id, unknown_fields)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
-                     (SELECT space_id FROM notes WHERE id = ?2))",
+                     (SELECT space_id FROM notes WHERE id = ?2), ?9)",
             params![
                 id,
                 owning_note_id,
@@ -277,6 +283,7 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
                 created,
                 modified,
                 content_hash(bytes),
+                unknown,
             ],
         )?;
         // Lifetime is driven by asset_refs, not by owning_note_id — without a
@@ -288,7 +295,8 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
     }
 
     // ---- Signatures (user-global; no owning note to gate on) ----
-    let mut stmt = backup.prepare("SELECT id, data, created, modified FROM signatures")?;
+    let mut stmt =
+        backup.prepare("SELECT id, data, created, modified, unknown_fields FROM signatures")?;
     let signature_rows = stmt
         .query_map([], |r| {
             Ok((
@@ -296,12 +304,13 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
                 r.get::<_, String>(1)?,
                 r.get::<_, i64>(2)?,
                 r.get::<_, i64>(3)?,
+                r.get::<_, Option<Vec<u8>>>(4)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     drop(stmt);
 
-    for (id, data, created, modified) in &signature_rows {
+    for (id, data, created, modified, unknown) in &signature_rows {
         let exists: Option<i64> = tx
             .query_row("SELECT 1 FROM signatures WHERE id = ?1", params![id], |r| {
                 r.get(0)
@@ -314,9 +323,9 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
         // account. Not surfaced in MergeReport — the import preview/report
         // only counts notes/folders/assets, so that contract stays put.
         tx.execute(
-            "INSERT INTO signatures(id, data, created, modified)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![id, data, created, modified],
+            "INSERT INTO signatures(id, data, created, modified, unknown_fields)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![id, data, created, modified, unknown],
         )?;
     }
 
