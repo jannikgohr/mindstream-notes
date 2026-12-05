@@ -734,6 +734,22 @@ pub(super) fn push_notes(
         .collect();
     let fetched = fetch_existing(im, &missing, Existing::Content)?;
     existing.extend(fetched);
+    // The transaction only fails on a revision put up after these fetches.
+    // One put up between this sync's pull and here would be written over, so
+    // the push takes it in first, as it does on a failed transaction.
+    let unseen: HashSet<String> = db.with_conn(|conn| {
+        let mut unseen = HashSet::new();
+        for row in &rows {
+            let Some(item) = row.etebase_uid.as_ref().and_then(|uid| existing.get(uid)) else {
+                continue;
+            };
+            let seen = sync_items::live(conn, "note", &row.id)?.map(|(_, etag)| etag);
+            if !item.is_deleted() && seen.is_some_and(|seen| seen != item.etag()) {
+                unseen.insert(item.uid().to_string());
+            }
+        }
+        Ok(unseen)
+    })?;
 
     let mut prepared: Vec<(usize, Item)> = Vec::with_capacity(rows.len());
     // The key each note goes up with: carried over, or made here for a note
@@ -787,7 +803,7 @@ pub(super) fn push_notes(
         };
         let bytes = rmp_serde::to_vec_named(&payload)
             .map_err(|e| AppError::InvalidArg(format!("encode note: {e}")))?;
-        let item = if let Some(mut existing) = existing_item {
+        let mut item = if let Some(mut existing) = existing_item {
             let meta = ItemMeta::revision(ITEM_TYPE_NOTE, &row.title, came_from, Some(&existing));
             put_revision(&mut existing, &meta, &bytes, "note")?;
             existing
@@ -803,6 +819,11 @@ pub(super) fn push_notes(
         };
         if let Some(origin) = origins.get_mut(&index) {
             deletion_for(origin, &item, &target_space, row.order, &row.id)?;
+        }
+        if unseen.contains(item.uid()) {
+            refetch_and_remerge(im, std::slice::from_mut(&mut item))
+                .map_err(|e| server_error("merge a newer note revision", e))?;
+            report.conflicts_resolved += 1;
         }
         prepared.push((index, item));
         keys.insert(index, key_for_payload);
@@ -1110,8 +1131,12 @@ pub(super) fn refetch_and_remerge(
         if let Ok(server_payload) = rmp_serde::from_slice::<NotePayload>(&server_bytes) {
             let local_bytes = item.content()?;
             if let Ok(mut local_payload) = rmp_serde::from_slice::<NotePayload>(&local_bytes) {
-                local_payload.yrs_state =
-                    yrs_doc::merge_remote(&local_payload.yrs_state, &server_payload.yrs_state);
+                // A Markdown note saved only as its body has no state, and
+                // must not get an empty one.
+                if !local_payload.yrs_state.is_empty() || !server_payload.yrs_state.is_empty() {
+                    local_payload.yrs_state =
+                        yrs_doc::merge_remote(&local_payload.yrs_state, &server_payload.yrs_state);
+                }
                 local_payload.tags_state =
                     tags_crdt::merge(&local_payload.tags_state, &server_payload.tags_state);
                 local_payload.unknown = server_payload.unknown;

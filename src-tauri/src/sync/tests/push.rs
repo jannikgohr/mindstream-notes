@@ -621,3 +621,116 @@ fn fields_a_later_version_adds_survive_a_pull_an_edit_and_a_push() {
         Some("blue".into())
     );
 }
+
+/// Another device put a revision up after this device's pull. This push
+/// builds on that revision, which it never merged, and must not drop it.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_push_keeps_a_revision_put_up_after_the_pull() {
+    let url = std::env::var("MINDSTREAM_TEST_SERVER_URL")
+        .unwrap_or_else(|_| "http://127.0.0.1:13735".into());
+    let account = Account::signup_key(
+        etebase::Client::new_with_format("unseen-test", &url, format::SPACE_FORMAT).unwrap(),
+        &etebase::User::new(
+            &format!("unseen-{}", uuid::Uuid::new_v4()),
+            "test@example.com",
+        ),
+        &randombytes(32),
+    )
+    .unwrap();
+    let cm = account.collection_manager().unwrap();
+    let collection = cm
+        .create(COLLECTION_TYPE_VAULT, &ItemMetadata::new(), b"")
+        .unwrap();
+    cm.upload(&collection, None).unwrap();
+    let im = cm.item_manager(&collection).unwrap();
+    let mut meta = ItemMetadata::new();
+    meta.set_item_type(Some(ITEM_TYPE_NOTE));
+
+    let base = yrs_doc::editor_state_for_tests("BASE");
+    let mut payload = remote_note("n", None, None);
+    payload.crypto_key = vec![1; 32];
+    payload.yrs_state = base.clone();
+    payload.body = "BASE".into();
+    let mut item = im
+        .create(&meta, &rmp_serde::to_vec_named(&payload).unwrap())
+        .unwrap();
+    let mut plain_payload = remote_note("plain", None, None);
+    plain_payload.crypto_key = vec![1; 32];
+    plain_payload.body = "PLAIN".into();
+    let mut plain = im
+        .create(&meta, &rmp_serde::to_vec_named(&plain_payload).unwrap())
+        .unwrap();
+    im.batch([&item, &plain].into_iter(), None).unwrap();
+
+    // This device pulled those revisions, then edited the notes.
+    let db = open_memory_for_tests();
+    let here = yrs_doc::append_editor_block_for_tests(&base, 501, "HERE", None);
+    db.with_conn(|conn| {
+        conn.execute(
+            "INSERT INTO notes (id, title, body, position, created, modified, yrs_state, pushed_rev)
+             VALUES ('n', 'N', 'BASE\n\nHERE', 0, 1, 1, ?1, 0)",
+            params![here],
+        )?;
+        mindstream_storage_core::sync_items::live_for_tests(
+            conn,
+            "notes",
+            "n",
+            item.uid(),
+            item.etag(),
+        );
+        conn.execute(
+            "INSERT INTO notes (id, title, body, position, created, modified, pushed_rev)
+             VALUES ('plain', 'P', 'PLAIN HERE', 0, 1, 1, 0)",
+            [],
+        )?;
+        mindstream_storage_core::sync_items::live_for_tests(
+            conn,
+            "notes",
+            "plain",
+            plain.uid(),
+            plain.etag(),
+        );
+        Ok(())
+    })
+    .unwrap();
+
+    // Another device puts its edits up before this device pushes.
+    payload.yrs_state = yrs_doc::append_editor_block_for_tests(&base, 502, "THERE", None);
+    payload.body = "BASE\n\nTHERE".into();
+    // A later version wrote it, with a field this one does not know.
+    item.set_content(&from_a_later_version(
+        &rmp_serde::to_vec_named(&payload).unwrap(),
+        "blue",
+    ))
+    .unwrap();
+    plain_payload.body = "PLAIN THERE".into();
+    plain
+        .set_content(&rmp_serde::to_vec_named(&plain_payload).unwrap())
+        .unwrap();
+    im.batch([&item, &plain].into_iter(), None).unwrap();
+
+    let mut report = SyncReport::default();
+    push_notes(
+        &db,
+        &im,
+        &mut report,
+        None,
+        &Sources::default(),
+        &mut room_keys::Learned::default(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(report.notes_pushed, 2);
+    let pushed = im.fetch(item.uid(), None).unwrap().content().unwrap();
+    assert_eq!(field(&pushed, "colour"), Some("blue".into()));
+    let pushed: NotePayload = rmp_serde::from_slice(&pushed).unwrap();
+    let text = yrs_doc::live_strings(&pushed.yrs_state);
+    assert!(text.contains("HERE") && text.contains("THERE"), "{text}");
+
+    // A note saved only as its body still has no editor state.
+    let plain = im.fetch(plain.uid(), None).unwrap();
+    let plain: NotePayload = rmp_serde::from_slice(&plain.content().unwrap()).unwrap();
+    assert!(plain.yrs_state.is_empty());
+    assert_eq!(plain.body, "PLAIN HERE");
+}
