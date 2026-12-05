@@ -352,7 +352,12 @@ fn apply_at(
                         params![
                             payload.id,
                             spaces::id(scope),
-                            resolve_parent_id(&tx, payload.parent_folder_id.as_deref())?
+                            resolve_parent_id(
+                                &tx,
+                                payload.parent_folder_id.as_deref(),
+                                spaces::id(scope),
+                                false
+                            )?
                         ],
                     )?;
                 }
@@ -364,7 +369,12 @@ fn apply_at(
             }
             if differ {
                 let parent = if reshared {
-                    resolve_parent_id(&tx, payload.parent_folder_id.as_deref())?
+                    resolve_parent_id(
+                        &tx,
+                        payload.parent_folder_id.as_deref(),
+                        spaces::id(scope),
+                        false,
+                    )?
                 } else {
                     local.parent_collection_id.clone()
                 };

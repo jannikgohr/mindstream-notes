@@ -135,13 +135,22 @@ pub(in crate::sync) fn apply_folder_payload(
     // between reading the row and writing over it.
     db.with_conn_mut(|c| {
         let tx = c.transaction()?;
-        let applied =
-            apply_folder_at(&tx, payload, uid, etag, scope, None, preserve_local_edits, false)?;
+        let applied = apply_folder_at(
+            &tx,
+            payload,
+            uid,
+            etag,
+            scope,
+            None,
+            preserve_local_edits,
+            false,
+        )?;
         tx.commit()?;
         Ok(applied)
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_folder_at(
     c: &Connection,
     payload: FolderPayload,
