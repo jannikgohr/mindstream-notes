@@ -458,7 +458,7 @@ fn note_as_it_is(conn: &Connection, id: &str, parent: Option<String>) -> AppResu
     Ok(conn.query_row(
         &format!(
             "SELECT title, position, created, modified, tags_state, trashed_at, yrs_state, body,
-                    favourite, note_kind, from_space, from_uid, {KEY_COLUMNS}
+                    favourite, note_kind, from_space, from_uid, {KEY_COLUMNS}, unknown_fields
                FROM notes WHERE id = ?1"
         ),
         params![id],
@@ -479,6 +479,7 @@ fn note_as_it_is(conn: &Connection, id: &str, parent: Option<String>) -> AppResu
                 note_kind: r.get(9)?,
                 came_from: row_link(r, 10)?,
                 order: read_key(r, 12)?,
+                unknown: unknown_from_column(r.get(16)?),
             })
         },
     )?)
@@ -493,7 +494,7 @@ fn folder_as_it_is(
     Ok(conn.query_row(
         &format!(
             "SELECT name, position, created, modified, trashed_at, from_space, from_uid,
-                    {KEY_COLUMNS}
+                    {KEY_COLUMNS}, unknown_fields
                FROM collections WHERE id = ?1"
         ),
         params![id],
@@ -508,6 +509,7 @@ fn folder_as_it_is(
                 trashed_at: r.get(4)?,
                 came_from: row_link(r, 5)?,
                 order: read_key(r, 7)?,
+                unknown: unknown_from_column(r.get(11)?),
             })
         },
     )?)
@@ -921,6 +923,147 @@ pub async fn e2e_write_unreadable(
         im.batch([&item].into_iter(), None)
             .map_err(|e| AppError::from_server("write item", e))?;
         Ok(item.uid().to_string())
+    })
+    .await
+}
+
+/// The live item of the row `row_id` of `kind`, and its space.
+#[cfg(feature = "e2e-data-dir")]
+fn live_item(
+    db: &Db,
+    account: &Account,
+    kind: &str,
+    row_id: &str,
+) -> AppResult<(ItemManager, Item)> {
+    let (uid, space): (String, String) = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT uid, space_id FROM sync_items
+                  WHERE kind = ?1 AND row_id = ?2 AND state = 'live'",
+                params![kind, row_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
+        })?
+        .ok_or_else(|| AppError::NotFound(format!("item of {kind} {row_id}")))?;
+    let im = space_items(db, account, spaces::scope(space).as_deref())?;
+    let item = im
+        .fetch(&uid, None)
+        .map_err(|e| AppError::from_server("fetch item", e))?;
+    Ok((im, item))
+}
+
+/// The msgpack map `raw` with its `colour` set, as a later version that
+/// knows that field writes it.
+#[cfg(feature = "e2e-data-dir")]
+fn with_colour(raw: &[u8], colour: &str) -> AppResult<Vec<u8>> {
+    let Ok(rmpv::Value::Map(mut map)) = rmpv::decode::read_value(&mut &raw[..]) else {
+        return Err(AppError::InvalidArg("not a msgpack map".into()));
+    };
+    map.retain(|(key, _)| key.as_str() != Some("colour"));
+    map.push(("colour".into(), colour.into()));
+    let mut out = Vec::new();
+    rmpv::encode::write_value(&mut out, &rmpv::Value::Map(map))
+        .map_err(|e| AppError::InvalidArg(e.to_string()))?;
+    Ok(out)
+}
+
+#[cfg(feature = "e2e-data-dir")]
+fn colour_of(raw: &[u8]) -> Option<String> {
+    let rmpv::Value::Map(map) = rmpv::decode::read_value(&mut &raw[..]).ok()? else {
+        return None;
+    };
+    map.into_iter()
+        .find(|(key, _)| key.as_str() == Some("colour"))
+        .and_then(|(_, value)| value.as_str().map(str::to_string))
+}
+
+/// Write as a later version of the app would, for the sync lab: a field
+/// `colour` this version does not know in the content and metadata of the
+/// row `row_id` of `kind`, or a new item of `item_type` in `space` (its uid
+/// is returned), or the delete of the item `delete` there.
+#[cfg(feature = "e2e-data-dir")]
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn e2e_write_later(
+    app: tauri::AppHandle,
+    space: Option<String>,
+    kind: Option<String>,
+    row_id: Option<String>,
+    colour: Option<String>,
+    item_type: Option<String>,
+    delete: Option<String>,
+) -> CommandResult<String> {
+    with_account(app, "e2e", move |db, account| {
+        let (im, item) = match (kind, row_id, item_type, delete) {
+            (Some(kind), Some(row_id), ..) => {
+                let colour = colour.unwrap_or_else(|| "teal".into());
+                let (im, mut item) = live_item(db, account, &kind, &row_id)?;
+                let content = item
+                    .content()
+                    .map_err(|e| AppError::InvalidArg(e.to_string()))?;
+                let meta = item
+                    .meta_raw()
+                    .map_err(|e| AppError::InvalidArg(e.to_string()))?;
+                let (content, meta) = (
+                    with_colour(&content, &colour)?,
+                    with_colour(&meta, &colour)?,
+                );
+                item.set_content(&content)
+                    .and_then(|_| item.set_meta_raw(&meta))
+                    .map_err(|e| AppError::InvalidArg(e.to_string()))?;
+                (im, item)
+            }
+            (_, _, Some(item_type), _) => {
+                let im = space_items(db, account, space.as_deref())?;
+                let mut meta = ItemMetadata::new();
+                meta.set_item_type(Some(item_type));
+                let content = rmp_serde::to_vec_named(&std::collections::BTreeMap::from([(
+                    "id",
+                    "from-a-later-version",
+                )]))
+                .map_err(|e| AppError::InvalidArg(e.to_string()))?;
+                let item = im
+                    .create(&meta, &content)
+                    .map_err(|e| AppError::InvalidArg(e.to_string()))?;
+                (im, item)
+            }
+            (_, _, _, Some(uid)) => {
+                let im = space_items(db, account, space.as_deref())?;
+                let mut item = im
+                    .fetch(&uid, None)
+                    .map_err(|e| AppError::from_server("fetch item", e))?;
+                item.delete()
+                    .map_err(|e| AppError::InvalidArg(e.to_string()))?;
+                (im, item)
+            }
+            _ => return Err(AppError::InvalidArg("nothing to write".into())),
+        };
+        im.batch([&item].into_iter(), None)
+            .map_err(|e| AppError::from_server("write item", e))?;
+        Ok(item.uid().to_string())
+    })
+    .await
+}
+
+/// The `colour` the server's item of the row `row_id` of `kind` has in its
+/// content and in its metadata, for the sync lab.
+#[cfg(feature = "e2e-data-dir")]
+#[tauri::command]
+pub async fn e2e_later_colour(
+    app: tauri::AppHandle,
+    kind: String,
+    row_id: String,
+) -> CommandResult<(Option<String>, Option<String>)> {
+    with_account(app, "e2e", move |db, account| {
+        let (_, item) = live_item(db, account, &kind, &row_id)?;
+        let content = item
+            .content()
+            .map_err(|e| AppError::InvalidArg(e.to_string()))?;
+        let meta = item
+            .meta_raw()
+            .map_err(|e| AppError::InvalidArg(e.to_string()))?;
+        Ok((colour_of(&content), colour_of(&meta)))
     })
     .await
 }

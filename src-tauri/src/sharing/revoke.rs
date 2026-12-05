@@ -340,8 +340,9 @@ pub(crate) fn keep_unpushed_notes(
         // folder's own rows go with the folder.
         conn.execute(
             "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified,
-                                space_id, content_hash)
-             SELECT id, ?2, mime_type, bytes, size, created, modified, 'vault', content_hash
+                                space_id, content_hash, unknown_fields)
+             SELECT id, ?2, mime_type, bytes, size, created, modified, 'vault', content_hash,
+                    unknown_fields
                FROM assets
               WHERE space_id = ?3
                 AND (owning_note_id = ?1

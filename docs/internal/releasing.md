@@ -58,6 +58,10 @@ These are not breaking:
   [the Markdown editor](markdown-editor.md#content-the-editor-doesnt-know).
   Apps older than 0.5.0 delete such content on open, and the deletion syncs:
   reaching them safely would take a raised `SPACE_FORMAT`.
+- An optional field in a sync payload or an item's metadata, or a new item
+  type, within the rules under [Formats](server-design.md#formats). From 0.5.0
+  on, an app keeps the fields it does not know and writes them back unchanged,
+  and passes items of a type it does not know over without a warning.
 
 For a breaking release, edit `compatibility.json`:
 

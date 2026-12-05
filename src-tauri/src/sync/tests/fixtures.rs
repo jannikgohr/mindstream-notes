@@ -24,6 +24,7 @@ pub(super) fn remote_note(id: &str, parent: Option<&str>, trashed_at: Option<&st
         note_kind: "markdown".into(),
         order: Default::default(),
         came_from: None,
+        unknown: Default::default(),
     }
 }
 
@@ -38,5 +39,6 @@ pub(super) fn remote_folder(id: &str, parent: Option<&str>, name: &str) -> Folde
         trashed_at: None,
         order: Default::default(),
         came_from: None,
+        unknown: Default::default(),
     }
 }

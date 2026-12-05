@@ -12,6 +12,7 @@ fn remote_asset(id: &str, owner: &str, bytes: &[u8]) -> AssetPayload {
         size: bytes.len() as i64,
         created: at("2026-05-01T12:00:00Z"),
         modified: at("2026-05-02T12:00:00Z"),
+        unknown: Default::default(),
     }
 }
 

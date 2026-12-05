@@ -63,6 +63,10 @@ impl ItemKind {
     ];
 
     pub(super) fn from_item_type(item_type: Option<&str>) -> Option<Self> {
+        #[cfg(test)]
+        if item_type.is_some_and(tests::unknown_to_this_build) {
+            return None;
+        }
         match item_type? {
             ITEM_TYPE_FOLDER => Some(ItemKind::Folder),
             ITEM_TYPE_NOTE => Some(ItemKind::Note),
@@ -290,7 +294,10 @@ fn pull_space_once(
         // What an earlier pull set aside is found again if it is still
         // there.
         None => {
-            db.with_conn(|c| quarantine::clear_space(c, space.scope))?;
+            db.with_conn(|c| {
+                quarantine::clear_space(c, space.scope)?;
+                later_kinds::forget(c, space.scope)
+            })?;
             applier.pull_in_batches(im, None)?
         }
         Some(since) => {
@@ -530,8 +537,15 @@ impl Applier<'_> {
     }
 
     /// The kind of an item, from its metadata. One whose metadata does not
-    /// read is set aside here.
+    /// read is set aside here, and one of a kind this version does not know
+    /// is passed over (`later_kinds`).
     fn kind(&mut self, item: &Item) -> AppResult<Option<ItemKind>> {
+        if let Some(item_type) = later_kinds::later_type(item) {
+            let scope = self.space.scope;
+            self.db
+                .with_conn(|c| later_kinds::pass_over(c, scope, &item_type))?;
+            return Ok(None);
+        }
         match quarantine::kind_of(item) {
             Ok((kind, _)) => Ok(Some(kind)),
             Err(why) => {

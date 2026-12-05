@@ -887,6 +887,10 @@ pub fn run() {
                 sync::quarantine::quarantine_restore,
                 #[cfg(feature = "e2e-data-dir")]
                 sync::quarantine::e2e_write_unreadable,
+                #[cfg(feature = "e2e-data-dir")]
+                sync::quarantine::e2e_write_later,
+                #[cfg(feature = "e2e-data-dir")]
+                sync::quarantine::e2e_later_colour,
                 // One-shot recovery for items the pre-fix etebase encoder
                 // bug left corrupt on the server. Invoke from dev tools.
                 sync::repair::audit_corrupt_remote_items,

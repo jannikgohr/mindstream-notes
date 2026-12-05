@@ -19,6 +19,10 @@ server. Users skip releases, so the warning only works if nobody skips the file:
 - A new node, mark or attribute in the Markdown editor is not a break either:
   from 0.5.0 on, an app opens a note with content its schema lacks read-only
   (see `src/lib/editor/unknown-content.ts`). Keep that guard working.
+- Nor is an optional field on a payload or item metadata, or a new item type,
+  when it meets the rules in `docs/internal/server-design.md#formats`: from
+  0.5.0 on, an app carries fields it does not know back unchanged and passes
+  items of a type it does not know over.
 - Releases that break nothing leave the file as it is. Never move
   `last_breaking` to a release that breaks nothing, and never delete the file.
 

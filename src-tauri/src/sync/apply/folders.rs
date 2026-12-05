@@ -113,6 +113,8 @@ fn apply_folder_at(
 ) -> AppResult<Option<FolderPayload>> {
     let space = spaces::id(scope);
     let now = mindstream_storage_core::time::now_ms();
+    // The pulled revision's, whichever side's metadata stays.
+    let unknown = unknown_column(&payload.unknown)?;
 
     // Folder metadata (parent / name / position / trash) is last-write-wins, not a
     // CRDT. When the local row has unpushed edits, a pull must NOT
@@ -180,7 +182,8 @@ fn apply_folder_at(
                          parent_collection_id =
                              CASE WHEN ?3 OR ?10 THEN ?4 ELSE parent_collection_id END,
                          trashed_at = CASE WHEN ?3 THEN ?5 ELSE trashed_at END,
-                         moved_at = ?6, carry_gen = ?7, carry_depth = ?8, carried_at = ?9
+                         moved_at = ?6, carry_gen = ?7, carry_depth = ?8, carried_at = ?9,
+                         unknown_fields = ?11
                      WHERE id = ?2",
                     params![
                         space,
@@ -193,6 +196,7 @@ fn apply_folder_at(
                         order.carry_depth,
                         order.carried_at,
                         moved_later,
+                        unknown,
                     ],
                 )?;
             }
@@ -204,7 +208,7 @@ fn apply_folder_at(
                              created = ?4, modified = ?5, {SYNCED}, space_id = ?6,
                              anchor = CASE WHEN ?13 THEN 0 ELSE anchor END,
                              trashed_at = ?8, moved_at = ?9, carry_gen = ?10,
-                             carry_depth = ?11, carried_at = ?12
+                             carry_depth = ?11, carried_at = ?12, unknown_fields = ?14
                          WHERE id = ?7"
                     ),
                     params![
@@ -221,6 +225,7 @@ fn apply_folder_at(
                         order.carry_depth,
                         order.carried_at,
                         changes_space,
+                        unknown,
                     ],
                 )?;
             }
@@ -229,8 +234,8 @@ fn apply_folder_at(
                     "INSERT INTO collections (id, parent_collection_id, name, position,
                                                created, modified, rev, pushed_rev,
                                                space_id, trashed_at, moved_at, carry_gen,
-                                               carry_depth, carried_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, 1, ?7, ?8, ?9, ?10, ?11, ?12)",
+                                               carry_depth, carried_at, unknown_fields)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, 1, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
                     params![
                         payload.id,
                         resolved_parent,
@@ -244,6 +249,7 @@ fn apply_folder_at(
                         order.carry_gen,
                         order.carry_depth,
                         order.carried_at,
+                        unknown,
                     ],
                 )?;
             }

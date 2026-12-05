@@ -214,6 +214,7 @@ fn asset_item(owner: &str) -> AssetPayload {
         size: PNG.len() as i64,
         created: 1,
         modified: 1,
+        unknown: Default::default(),
     }
 }
 

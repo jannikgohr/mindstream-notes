@@ -23,6 +23,7 @@ pub(super) struct UnpushedFolder {
     pub(super) order: MoveKey,
     /// The item this row's item came from, see `claim::arrived`.
     pub(super) came_from: Option<Link>,
+    pub(super) unknown: Unknown,
 }
 
 #[derive(Clone, Copy)]
@@ -68,6 +69,7 @@ pub(super) struct UnpushedNote {
     pub(super) order: MoveKey,
     /// The item this row's item came from, see `claim::arrived`.
     pub(super) came_from: Option<Link>,
+    pub(super) unknown: Unknown,
 }
 
 fn stored_link(space: Option<String>, uid: Option<String>) -> Option<Link> {
@@ -106,7 +108,7 @@ pub(super) fn load_unpushed_folders(
         // scope's rows.
         let mut stmt = c.prepare(&format!(
             "SELECT id, parent_collection_id, name, position, created, modified, {},
-                    trashed_at, {KEY_COLUMNS}, from_space, from_uid, rev
+                    trashed_at, {KEY_COLUMNS}, from_space, from_uid, rev, unknown_fields
              FROM collections WHERE rev > pushed_rev
                AND NOT {}
                AND space_id = ?1",
@@ -126,6 +128,7 @@ pub(super) fn load_unpushed_folders(
                 trashed_at: r.get(7)?,
                 order: read_key(r, 8)?,
                 came_from: stored_link(r.get(12)?, r.get(13)?),
+                unknown: unknown_from_column(r.get(15)?),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -137,7 +140,7 @@ pub(super) fn load_unpushed_notes(db: &Db, scope: Option<&str>) -> AppResult<Vec
         let mut stmt = c.prepare(&format!(
             "SELECT id, parent_collection_id, title, position, created, modified,
                     trashed_at, yrs_state, {}, body, favourite, note_kind,
-                    tags_state, {KEY_COLUMNS}, from_space, from_uid, rev
+                    tags_state, {KEY_COLUMNS}, from_space, from_uid, rev, unknown_fields
              FROM notes WHERE rev > pushed_rev AND claim = 'home'
                AND NOT {}
                AND space_id = ?1",
@@ -163,6 +166,7 @@ pub(super) fn load_unpushed_notes(db: &Db, scope: Option<&str>) -> AppResult<Vec
                 tags_state: r.get::<_, Option<Vec<u8>>>(12)?.unwrap_or_default(),
                 order: read_key(r, 13)?,
                 came_from: stored_link(r.get(17)?, r.get(18)?),
+                unknown: unknown_from_column(r.get(20)?),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -213,6 +217,7 @@ pub(super) struct UnpushedAsset {
     pub(super) modified: i64,
     pub(super) etebase_uid: Option<String>,
     pub(super) rev: i64,
+    pub(super) unknown: Unknown,
 }
 
 pub(super) fn load_unpushed_assets(db: &Db, scope: Option<&str>) -> AppResult<Vec<UnpushedAsset>> {
@@ -223,7 +228,7 @@ pub(super) fn load_unpushed_assets(db: &Db, scope: Option<&str>) -> AppResult<Ve
         // retires its item when it goes.
         let mut stmt = c.prepare(&format!(
             "SELECT id, owning_note_id, mime_type, bytes, size,
-                    created, modified, {}, rev
+                    created, modified, {}, rev, unknown_fields
              FROM assets WHERE rev > pushed_rev
                AND owning_note_id IS NOT NULL
                AND NOT EXISTS(SELECT 1 FROM notes n
@@ -245,6 +250,7 @@ pub(super) fn load_unpushed_assets(db: &Db, scope: Option<&str>) -> AppResult<Ve
                 modified: r.get(6)?,
                 etebase_uid: r.get(7)?,
                 rev: r.get(8)?,
+                unknown: unknown_from_column(r.get(9)?),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -258,12 +264,13 @@ pub(super) struct UnpushedSignature {
     pub(super) modified: i64,
     pub(super) etebase_uid: Option<String>,
     pub(super) rev: i64,
+    pub(super) unknown: Unknown,
 }
 
 pub(super) fn load_unpushed_signatures(db: &Db) -> AppResult<Vec<UnpushedSignature>> {
     db.with_conn(|c| {
         let mut stmt = c.prepare(&format!(
-            "SELECT id, data, created, modified, {}, rev
+            "SELECT id, data, created, modified, {}, rev, unknown_fields
              FROM signatures WHERE rev > pushed_rev",
             live_uid_sql("signature", "signatures.id")
         ))?;
@@ -275,6 +282,7 @@ pub(super) fn load_unpushed_signatures(db: &Db) -> AppResult<Vec<UnpushedSignatu
                 modified: r.get(3)?,
                 etebase_uid: r.get(4)?,
                 rev: r.get(5)?,
+                unknown: unknown_from_column(r.get(6)?),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)

@@ -131,7 +131,8 @@ pub(in crate::sync) fn apply_asset_payload(
                 &format!(
                     "UPDATE assets
                      SET owning_note_id = ?1, mime_type = ?2, bytes = ?3,
-                         size = ?4, modified = ?5, {SYNCED}, content_hash = ?7
+                         size = ?4, modified = ?5, {SYNCED}, content_hash = ?7,
+                         unknown_fields = ?9
                      WHERE space_id = ?6 AND id = ?8"
                 ),
                 params![
@@ -143,14 +144,15 @@ pub(in crate::sync) fn apply_asset_payload(
                     space,
                     content_hash,
                     payload.id,
+                    unknown_column(&payload.unknown)?,
                 ],
             )?;
         } else {
             tx.execute(
                 "INSERT INTO assets(id, owning_note_id, mime_type, bytes,
                                     size, created, modified, rev, pushed_rev,
-                                    space_id, content_hash)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, 1, ?8, ?9)",
+                                    space_id, content_hash, unknown_fields)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, 1, ?8, ?9, ?10)",
                 params![
                     payload.id,
                     payload.owning_note_id,
@@ -161,6 +163,7 @@ pub(in crate::sync) fn apply_asset_payload(
                     modified,
                     space,
                     content_hash,
+                    unknown_column(&payload.unknown)?,
                 ],
             )?;
         }

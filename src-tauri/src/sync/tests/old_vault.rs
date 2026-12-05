@@ -130,6 +130,7 @@ impl Vault {
                 trashed_at: row.trashed_at,
                 order: row.order,
                 came_from: row.came_from.clone(),
+                unknown: Default::default(),
             };
             let (uid, etag) = self.put(
                 row.etebase_uid.clone(),
@@ -156,6 +157,7 @@ impl Vault {
                 note_kind: row.note_kind.clone(),
                 order: row.order,
                 came_from: row.came_from.clone(),
+                unknown: Default::default(),
             };
             let (uid, etag) = self.put(
                 row.etebase_uid.clone(),
@@ -174,6 +176,7 @@ impl Vault {
                 size: row.size,
                 created: row.created,
                 modified: row.modified,
+                unknown: Default::default(),
             };
             let (uid, etag) = self.put(
                 row.etebase_uid.clone(),

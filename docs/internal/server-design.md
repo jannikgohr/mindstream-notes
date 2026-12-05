@@ -221,8 +221,28 @@ is a write.
 
 Each collection has one integer format, the shape of the items in it, in the
 `format` column and in every collection the server lists. It rises only for
-changes an older app cannot read; an added optional field does not raise it.
-Format 1 is the first.
+changes an older app cannot read. Format 1 is the first.
+
+- **An older app keeps what it does not know.** Every payload and every
+  item's metadata is a msgpack map. The app keeps the keys it does not know
+  (`sync::payloads::Unknown`): a pull stores them with the row in
+  `unknown_fields`, and every revision the app writes of that item carries
+  them back unchanged, next to its own edits. A delete keeps the metadata it
+  had. Where two revisions meet, in a pull into a row with unsent changes or
+  in a push retried on a newer revision, the server's side's unknown keys
+  stand. A conflict copy is a new note and starts without any. A row moved
+  to another space takes them along, as does an attachment copied there
+  under its id, and a backup restore or merge keeps them with the row.
+- **An added field needs no raise** when it is optional, an app that lacks
+  it behaves correctly without it, and it can stay as it was while an older
+  app edits the item: a folder's colour can, a count of what the folder
+  holds cannot. Note content that has to follow edits belongs in the note's
+  Yjs document, as plugin data does (`plugin:<id>`). A new item type needs no
+  raise either: an older app passes its items over without a word and pulls
+  the space from the start once it learns the type (`sync::later_kinds`).
+- **A raise is needed** to change what an existing key means or holds, make
+  a new key required, change the encoding, or rely on an older app to update
+  a field when it changes the item.
 
 - **A write names its format.** The client library sends the format it reads
   and writes in a `Mindstream-Format` header. An item write that names a lower

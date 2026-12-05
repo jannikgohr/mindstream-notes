@@ -275,6 +275,7 @@ fn apply_note_read_only_pull_discards_local_crdt_edits() {
         note_kind: "markdown".into(),
         order: Default::default(),
         came_from: None,
+        unknown: Default::default(),
     };
 
     apply_note_payload(&db, &remote, "uid_ro", "etag_new", Some("scope_1"), false).unwrap();
@@ -892,6 +893,7 @@ fn a_pulled_signature_does_not_take_back_a_queued_delete() {
         data: "{}".into(),
         created: 1,
         modified: 1,
+        unknown: Default::default(),
     };
     db.with_conn_mut(|c| {
         apply_signature_payload(c, &payload, "uid_s", "e2")?;

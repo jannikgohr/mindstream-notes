@@ -29,6 +29,7 @@ pub mod collab_room;
 mod collections;
 pub mod feed;
 pub(crate) mod format;
+mod later_kinds;
 pub mod limits;
 mod local_rows;
 mod payloads;
@@ -535,6 +536,7 @@ fn run(
         .collection_manager()
         .map_err(|e| AppError::InvalidArg(format!("collection_manager: {e}")))?;
 
+    db.with_conn(later_kinds::known_now)?;
     // One request says which spaces changed since the last sync. A space
     // that did not, and that this device has nothing to send to, is not
     // visited. When that is every space, the sync ends here.
