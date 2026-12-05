@@ -122,6 +122,13 @@ that record without the item's chunks, which is where this fork of the client
 library departs from upstream: there the chunks stay on the tombstone and a
 server has to hold their content for as long as the tombstone lives.
 
+That record stays for good, with its uid and its last revision's metadata.
+The app depends on it in three places: a row's first item has a name taken
+from its id, and a deleted one tells the next device to take the next name;
+the metadata of a delete says where a linked move went and in what order;
+and it carries the `came_from` of the revision it replaced. A purge of old
+deletions, if one is ever added, has to leave these alone.
+
 Content goes with the last revision that used it, from the database or the
 blob store, and stops counting against the owner in the same transaction.
 Chunks are shared between revisions, so a chunk is only removed once nothing
@@ -445,6 +452,21 @@ go by when the folder the row left was deleted since.
 
 A lineage id made by the server was rejected for the same reason: a server
 working with a member could put a private note into a shared folder by it.
+
+The same holds for what an item names besides itself. A note or folder names
+the folder it is in, and a pulled one is put in that folder only when it is
+in the item's own space. A folder of another space counts as none, and the
+row sits at the top of its space on every device, with its item left as its
+author wrote it. Otherwise a member could file rows into a folder of
+someone's vault, and the app, which carries a row into the space of its
+folder, would take them out of the share and into the vault. A row changes
+space only by a linked move, or when its folder moves away from it: by a move
+on this device, which still takes what arrives for the folder until it is
+sent, or by a linked move pulled here. The top folder of a share keeps a
+parent outside it on the owner's devices only. An attachment names the note
+that owns it (`AssetPayload.owning_note_id`), and 0.5.0 skips one whose owner
+is not a note of its own space. The field is required: an app that stops
+needing it still has to write a live owner, or raise the format.
 
 Two things make the rule safe to enforce:
 

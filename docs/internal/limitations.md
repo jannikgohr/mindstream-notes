@@ -195,9 +195,22 @@ a note it names gets nothing.
   - A move of the row wins over a folder that carried it without knowing. A
     carry made knowing of another wins over it. Of two made apart the one by
     the nearer folder wins, then the later.
-  - A row ends up in the space its folder is in. One left behind in a folder
-    that moved follows it, as a carry (`follow_parent_space`). A trashed one
-    goes to the top of its own space instead.
+  - A row ends up in the space its folder is in, when it was in the folder
+    before the folder moved: by a move made on this device, or one pulled
+    as a linked move. It follows as a carry (`follow_parent_space`). A
+    trashed one goes to the top of its own space instead.
+  - A pulled item names a folder of its own space only
+    (`resolve_parent_id`). One that names a folder of another space sits at
+    the top of its own space, on every device, and its item stays as its
+    author wrote it: no device sends a correction. Otherwise a member of a
+    shared folder who knows the id of a folder in someone's vault could file
+    notes and folders into that vault, and they would leave the share for
+    everyone. Two exceptions. The top folder of a share keeps a parent in
+    another space on the owner's devices only. And a folder this device
+    moved out of the row's space and has not sent yet takes what arrives for
+    it there, as the move would have had the row been here: a member's note
+    filed into a folder in the few seconds while its owner takes it out of
+    the share goes along — _known limitation_.
   - A delete for good is a move that ends nowhere. It wins over a carry that
     did not know of it, and the copy that carry made is deleted too, by the
     device that deleted it. A note changed after the delete, by the two
@@ -370,9 +383,9 @@ which comes first.
   only read first drops what is unsent there
   (`discard_read_only_scope_edits`).
 - **Placement follows the space.** A note or folder that another space takes
-  over gets its parent from the incoming item, even with unpushed changes.
-  Its old parent belongs to the space it left. A name changed here is still
-  kept.
+  over gets its parent from the incoming item, even with unpushed changes,
+  when that folder is in the same space. Its old parent belongs to the space
+  it left. A name changed here is still kept.
 
 ### An attachment's id never changes; each space holds its own copy — _by design_
 
