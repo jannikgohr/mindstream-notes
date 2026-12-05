@@ -500,7 +500,7 @@
     "notifications.sync.offline.title": "Can't reach your sync server",
     "notifications.sync.offline.message": "Sync is paused — {server} isn't responding. Check your connection or VPN, then tap to retry.",
     "notifications.sync.signedOut.title": "Signed out on this device",
-    "notifications.sync.signedOut.message": "{server} ended this device's session. Your notes are still here. Sign in again to keep syncing.",
+    "notifications.sync.signedOut.message": "{server} ended this device's session. Your notes are still here. Sign in again to keep syncing. If the server no longer has your account, for example after a major update, create the account again.",
     "notifications.sync.limit.storageFull.title": "Your storage is full",
     "notifications.sync.limit.storageFull.message": "New changes stay on this device until there is room on the server. Delete what you no longer need, or get more storage.",
     "notifications.sync.limit.storageFull.theirTitle": "{owner}'s storage is full",

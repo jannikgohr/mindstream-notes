@@ -106,8 +106,9 @@ this at its own next sync.
   don't see the owner's version of it in the shared folder, nor what the owner
   keeps in such a folder.
 
-The folder's name and place come from the owner. If you renamed your copy, it
-takes the owner's name again.
+The folder takes the owner's name, so if you renamed your copy, it gets the
+owner's name again. It moves to **Shared**, like any folder shared with you,
+wherever your copy was in your vault.
 
 ## Sync after the update
 
@@ -120,9 +121,10 @@ Nothing is sent to the old server, and your changes wait on the device.
 
 Once the server runs 0.5, your old account is gone from it. At its next sync
 the app finds its session refused, signs out and says so in a notification.
-Your notes stay on the device. Create the account again. The same username and
-password work if nobody took the name first. If the server only lets people in
-with a signup code, ask its administrator for one. You get a new recovery key.
+Your notes stay on the device. Signing in fails until the account exists on
+the new server, so create the account again. The same username and password
+work if nobody took the name first. If the server only lets people in with a
+signup code, ask its administrator for one. You get a new recovery key.
 Keep it. The old one belonged to the old server.
 
 ### Several devices
@@ -131,6 +133,10 @@ Notes, folders and attachments keep their ids through the import, so two
 devices that synced before meet on the new server without duplicates, even
 when they sync for the first time at the same moment. Changes a device had not
 synced before the update come along with it.
+
+A deletion does not come along. If you deleted a note or folder for good on one
+device, and another device still had it when it updated, that device uploads it
+to the new server and it comes back on every device. Delete it again.
 
 Create the account on one device, then sign in to it on the others.
 
@@ -147,15 +153,16 @@ device after the import but before that device first syncs.
 
 Everyone who uses a sync server has to move to 0.5 with it. The order is up to
 you. Either way, sync stops for each person until both their app and the server
-run 0.5, and nobody loses notes in between: they stay on the device and sync
-once both sides are updated.
+run 0.5. Notes stay on the device in between and sync once both sides are
+updated, as long as nobody signs in from a 0.4 device, as described below.
 
-Server first. A device that still runs 0.4 loses its sign-in. Signing in again
-fails as if the password were wrong, because the account no longer exists, and
-creating it again says the server uses a newer protocol and asks to update the
-app. Each person
-then updates, the app imports their notes, and they create their account
-again.
+Server first. A device that still runs 0.4 loses its sign-in. Until the
+account exists on the 0.5 server, signing in again fails as if the password
+were wrong, and the sign-up form in 0.4 says the server uses a newer protocol.
+Once the account exists, a 0.4 device can sign in. None of its notes reach the
+server, and it may remove its copies of folders that were shared with it.
+Don't sign in from a 0.4 device. Update it first. The app imports its notes, and the person creates their
+account again or signs in to it.
 
 Apps first. Each 0.5 app imports its notes and then says the server has to be
 updated. Once it is, each person creates their account again.
@@ -248,3 +255,21 @@ you update.
   [Known limitations](known-limitations.md#a-deleted-note-comes-back-if-another-device-edited-it-offline--by-design).
 - The server, not the person who shared it, says who owns a shared folder. A
   member can no longer appear as its owner.
+- A link to a note that is in the trash, deleted for good, or not available to
+  you shows an icon, and its tooltip says what the app knows about the note. A
+  note in the trash opens read-only.
+  See
+  [Known limitations](known-limitations.md#a-link-to-a-note-you-cant-see-looks-like-one-to-a-missing-note).
+- A note with content this version doesn't know, written by a later version,
+  opens read-only with a banner that asks you to update. The app no longer
+  deletes that content when you open the note.
+- With KaTeX math turned off in the editor settings, a note with inline
+  formulas opens read-only and asks you to turn math on. In 0.4, opening such a
+  note dropped the formulas, and the next edit saved and synced the loss.
+- Each shared folder keeps its own copy of an attachment. When you move a note
+  into or out of a shared folder and another note still shows one of its
+  images, your vault and the shared folder each hold a copy, and both count
+  toward storage on the server. A link to an attachment copied by hand from a
+  note in another shared folder, or between your vault and a shared folder,
+  shows nothing unless the note's side already holds a copy. See
+  [Known limitations](known-limitations.md#an-attachment-shows-only-in-its-own-folder--by-design).
