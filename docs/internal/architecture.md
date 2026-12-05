@@ -221,7 +221,11 @@ edits on the Y.Text.
   `ItemManager::transaction`, folders first. On a `Conflict` it refetches
   the item, merges the remote CRDT state into the local one (or takes remote
   non-CRDT fields for metadata-only rows), and retries — optimistic concurrency
-  with the CRDT doing the actual conflict-free merge.
+  with the CRDT doing the actual conflict-free merge. The transaction builds on
+  the revision the push fetched, so it cannot see one another device put up
+  between this sync's pull and that fetch. A note whose fetched revision is not
+  the one this device last merged (the `etag` of its `live` item) gets the
+  same merge before it goes up.
 - **Sync bookkeeping — `sync_items` and `rev`.** What this device knows of the
   server's items is one `sync_items` row per item of a space: `live` for the
   local row it is, `retiring` for a delete still to send. A row needs pushing
