@@ -337,7 +337,7 @@ fn a_row_waiting_for_an_item_that_did_not_read_goes_there() {
     assert_eq!(entries(&db).len(), 1);
 }
 
-fn server_url() -> String {
+pub(super) fn server_url() -> String {
     std::env::var("MINDSTREAM_TEST_SERVER_URL").unwrap_or_else(|_| "http://127.0.0.1:13735".into())
 }
 
@@ -980,7 +980,7 @@ fn what_a_note_that_did_not_read_held_comes_when_it_reads_again() {
 }
 
 /// A shared folder of `account`, with its top folder `root` on `db`.
-fn shared_space(db: &Db, account: &Account, username: &str, root: &str) -> String {
+pub(super) fn shared_space(db: &Db, account: &Account, username: &str, root: &str) -> String {
     use crate::sharing::{ShareManifest, COLLECTION_TYPE_SHARED};
     let manifest = ShareManifest {
         root_folder_id: root.into(),
@@ -1008,7 +1008,7 @@ fn shared_space(db: &Db, account: &Account, username: &str, root: &str) -> Strin
     scope
 }
 
-fn space_of(db: &Db, id: &str) -> Option<String> {
+pub(super) fn space_of(db: &Db, id: &str) -> Option<String> {
     db.with_conn(|c| {
         Ok(c.query_row(
             "SELECT space_id FROM notes WHERE id = ?1",
@@ -1020,7 +1020,7 @@ fn space_of(db: &Db, id: &str) -> Option<String> {
     .unwrap()
 }
 
-fn move_note(db: &Db, id: &str, folder: Option<&str>) {
+pub(super) fn move_note(db: &Db, id: &str, folder: Option<&str>) {
     db.with_conn_mut(|c| {
         crate::tree_batch::move_many_items(
             c,
@@ -1032,7 +1032,7 @@ fn move_note(db: &Db, id: &str, folder: Option<&str>) {
 }
 
 /// The live items the server has for the note `id`, as (space, uid).
-fn live_items_of(account: &Account, spaces: &[&str], id: &str) -> Vec<(String, String)> {
+pub(super) fn live_items_of(account: &Account, spaces: &[&str], id: &str) -> Vec<(String, String)> {
     let cm = account.collection_manager().unwrap();
     let mut found = Vec::new();
     for space in spaces {
