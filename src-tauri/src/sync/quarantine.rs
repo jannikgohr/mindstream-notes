@@ -1081,6 +1081,7 @@ pub async fn e2e_write_filed(
                     note_kind: "markdown".into(),
                     order: Default::default(),
                     came_from: None,
+                    unknown: Default::default(),
                 }),
             ),
             _ => (
@@ -1095,6 +1096,7 @@ pub async fn e2e_write_filed(
                     trashed_at: None,
                     order: Default::default(),
                     came_from: None,
+                    unknown: Default::default(),
                 }),
             ),
         };

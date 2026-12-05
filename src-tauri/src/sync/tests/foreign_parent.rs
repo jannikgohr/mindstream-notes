@@ -140,6 +140,7 @@ fn a_shared_row_that_names_a_vault_folder_stays_in_the_share() {
         size: 3,
         created: 1,
         modified: 1,
+        unknown: Default::default(),
     };
     put(
         &account,
