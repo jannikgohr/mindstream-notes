@@ -165,18 +165,36 @@ fn project_shared_root_marks_recipient_root_as_shared() {
     // A folder pulled from the scope carries only placement metadata; the
     // projection stamps the manifest's share membership so it lands in
     // "shared with me" rather than Home.
+    // Any member may write the root's item, so a folder of the recipient's
+    // own that it names as its parent is not followed.
     let db = open_memory_for_tests();
     db.with_conn(|c| {
         mindstream_storage_core::spaces::add_shared(c, "scope_1")?;
         c.execute(
+            "INSERT INTO collections (id, name, position, created, modified, pushed_rev)
+             VALUES ('mine', 'Mine', 0, 1, 1, 1)",
+            [],
+        )?;
+        c.execute(
             "INSERT INTO collections (id, parent_collection_id, name, position, created, modified,
                  pushed_rev, space_id)
-             VALUES ('folder_root', NULL, 'Shared', 0, 1, 1, 1, 'scope_1')",
+             VALUES ('folder_root', 'mine', 'Shared', 0, 1, 1, 1, 'scope_1')",
             [],
         )?;
         Ok(())
     })
     .unwrap();
+    let place = || -> (Option<String>, bool) {
+        db.with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT parent_collection_id, rev > pushed_rev FROM collections
+                  WHERE id = 'folder_root'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        })
+        .unwrap()
+    };
 
     // Syncing account ("bob") is not the scope owner ("alice") → recipient.
     project_shared_root(
@@ -194,6 +212,27 @@ fn project_shared_root_marks_recipient_root_as_shared() {
     assert_eq!(role.as_deref(), Some("read_only"));
     assert_eq!(share_id.as_deref(), Some("scope_1"));
     assert!(!by_me);
+    assert_eq!(place(), (None, false));
+
+    // The owner's own devices keep it where the owner filed it.
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE collections SET parent_collection_id = 'mine' WHERE id = 'folder_root'",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    project_shared_root(
+        &db,
+        "scope_1",
+        "folder_root",
+        Some("alice"),
+        CollectionAccessLevel::Admin,
+        Some("alice"),
+    )
+    .unwrap();
+    assert_eq!(place().0.as_deref(), Some("mine"));
 }
 
 /// The manifest is written by whoever shares the folder, so the folder it

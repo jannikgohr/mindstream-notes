@@ -325,6 +325,8 @@ fn apply_at(
                     parent_collection_id: resolve_parent_id(
                         &tx,
                         payload.parent_folder_id.as_deref(),
+                        spaces::id(scope),
+                        false,
                     )?,
                     trashed_at: payload.trashed_at.and_then(wire_time),
                     title: payload.title.clone(),
@@ -450,7 +452,12 @@ fn apply_at(
             .as_ref()
             .is_some_and(|local| payload.order.is_later_than(&local.order));
         let remote_parent = if changes_space || !keep_local_meta || moved_later {
-            resolve_parent_id(&tx, payload.parent_folder_id.as_deref())?
+            resolve_parent_id(
+                &tx,
+                payload.parent_folder_id.as_deref(),
+                spaces::id(scope),
+                false,
+            )?
         } else {
             None
         };

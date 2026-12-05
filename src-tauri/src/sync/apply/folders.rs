@@ -18,6 +18,20 @@ pub(in crate::sync) fn claim_folder(
     scope: Option<&str>,
     preserve_local_edits: bool,
 ) -> AppResult<Pulled<Option<FolderPayload>>> {
+    claim_folder_in(db, payload, uid, etag, scope, None, preserve_local_edits)
+}
+
+/// [`claim_folder`] for a pull that knows the top folder `root` of the
+/// share it pulls, before that folder is marked as its top.
+pub(in crate::sync) fn claim_folder_in(
+    db: &Db,
+    payload: FolderPayload,
+    uid: &str,
+    etag: &str,
+    scope: Option<&str>,
+    root: Option<&str>,
+    preserve_local_edits: bool,
+) -> AppResult<Pulled<Option<FolderPayload>>> {
     // Decided and written in one transaction: a move made here in between
     // would be written over by a decision that no longer holds.
     db.with_conn_mut(|c| {
@@ -85,6 +99,7 @@ pub(in crate::sync) fn claim_folder(
                     uid,
                     etag,
                     scope,
+                    root,
                     preserve_local_edits,
                     reshared,
                 )?;
@@ -112,7 +127,8 @@ pub(in crate::sync) fn apply_folder_payload(
     // between reading the row and writing over it.
     db.with_conn_mut(|c| {
         let tx = c.transaction()?;
-        let applied = apply_folder_at(&tx, payload, uid, etag, scope, preserve_local_edits, false)?;
+        let applied =
+            apply_folder_at(&tx, payload, uid, etag, scope, None, preserve_local_edits, false)?;
         tx.commit()?;
         Ok(applied)
     })
@@ -124,10 +140,17 @@ fn apply_folder_at(
     uid: &str,
     etag: &str,
     scope: Option<&str>,
+    root: Option<&str>,
     preserve_local_edits: bool,
     reshared: bool,
 ) -> AppResult<Option<FolderPayload>> {
     let space = spaces::id(scope);
+    let top_of_share = root == Some(payload.id.as_str())
+        || c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM collections WHERE id = ?1 AND space_id = ?2 AND anchor = 1)",
+            params![payload.id, space],
+            |r| r.get(0),
+        )?;
     let now = mindstream_storage_core::time::now_ms();
     // The pulled revision's, whichever side's metadata stays.
     let unknown = unknown_column(&payload.unknown)?;
@@ -178,13 +201,10 @@ fn apply_folder_at(
     };
 
     'write: {
-        // Defensive: if the payload's parent folder isn't in collections
-        // yet (subfolder arrived before its parent in this pull, or the
-        // server orphaned it), store NULL for now. `repair_folder_parents`
-        // re-links us once the parent lands later in the same pull.
-        // Without this, the INSERT would hit a FOREIGN KEY violation and
-        // abort the entire sync.
-        let resolved_parent = resolve_parent_id(c, payload.parent_folder_id.as_deref())?;
+        // A subfolder can arrive before its parent in the same pull:
+        // `repair_folder_parents` links it once the parent is there.
+        let resolved_parent =
+            resolve_parent_id(c, payload.parent_folder_id.as_deref(), space, top_of_share)?;
         match existing {
             Some(_) if keep_local_meta => {
                 // Keep the local metadata; only (re)stamp the server identity
@@ -346,32 +366,49 @@ fn apply_folder_at(
     }
 }
 
-/// Returns the parent id unchanged if a collection with that id exists
-/// locally, or `None` if it's missing — used by `apply_folder`/`apply_note`
-/// during pull so a dangling `parent_folder_id` on the server doesn't
-/// abort the sync with `FOREIGN KEY constraint failed`. The original
-/// payload value is preserved by the pull so the repair pass can
-/// reattach folders once the parent arrives.
+/// The folder a pulled row of the space `space` goes into: `parent`, when
+/// this device has that folder in the same space. A parent that is not
+/// there yet, or not at all, is `None`, and so is one in another space: a
+/// pulled item says what is in its own space and nothing else, or a member
+/// of a share could file rows into a folder of the vault and have
+/// `follow_parent_space` take them there. Such a row stays in its space,
+/// at the top of it.
+///
+/// Two exceptions. The top folder of a share (`top_of_share`) sits in a
+/// folder of another space, where its owner filed it. And a folder this
+/// device moved out of `space` and has not sent yet still takes what
+/// arrives for it there: the move carries it along, as it would have had
+/// the row been here when the move was made.
 pub(in crate::sync) fn resolve_parent_id(
     conn: &Connection,
     parent: Option<&str>,
+    space: &str,
+    top_of_share: bool,
 ) -> rusqlite::Result<Option<String>> {
     let Some(p) = parent else {
         return Ok(None);
     };
-    let exists: bool = conn
+    let found: Option<(String, bool)> = conn
         .query_row(
-            "SELECT 1 FROM collections WHERE id = ?1",
-            params![p],
-            |_| Ok(true),
+            "SELECT space_id,
+                    EXISTS(SELECT 1 FROM sync_items
+                            WHERE kind = 'folder' AND row_id = ?1 AND space_id = ?2
+                              AND state = 'retiring' AND held = 0)
+               FROM collections WHERE id = ?1",
+            params![p, space],
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
-        .optional()?
-        .unwrap_or(false);
-    if exists {
-        Ok(Some(p.to_string()))
-    } else {
-        log::warn!("[sync] parent collection {p} not present locally; orphaning to root");
-        Ok(None)
+        .optional()?;
+    match found {
+        Some((at, leaving)) if at == space || top_of_share || leaving => Ok(Some(p.to_string())),
+        Some((at, _)) => {
+            log::warn!("[sync] parent collection {p} is in {at}, not in {space}; not following it");
+            Ok(None)
+        }
+        None => {
+            log::warn!("[sync] parent collection {p} not present locally; orphaning to root");
+            Ok(None)
+        }
     }
 }
 
@@ -389,15 +426,26 @@ pub(in crate::sync) fn repair_folder_parents(db: &Db, applied: &[FolderPayload])
     db.with_conn_mut(|c| {
         let tx = c.transaction()?;
         for p in applied {
-            let Some(parent) = &p.parent_folder_id else {
+            let space: Option<String> = tx
+                .query_row(
+                    "SELECT space_id FROM collections
+                      WHERE id = ?1 AND parent_collection_id IS NULL",
+                    params![p.id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let Some(space) = space else {
+                continue;
+            };
+            let Some(parent) =
+                resolve_parent_id(&tx, p.parent_folder_id.as_deref(), &space, false)?
+            else {
                 continue;
             };
             tx.execute(
                 &format!(
                     "UPDATE collections SET parent_collection_id = ?1, {UNCHANGED}
-                     WHERE id = ?2
-                   AND parent_collection_id IS NULL
-                   AND EXISTS (SELECT 1 FROM collections WHERE id = ?1)"
+                     WHERE id = ?2 AND parent_collection_id IS NULL"
                 ),
                 params![parent, p.id],
             )?;

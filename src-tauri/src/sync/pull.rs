@@ -41,6 +41,9 @@ pub(super) struct SpacePull<'a> {
     /// False for a share this account can only read. Its local rows give way
     /// to the remote ones, whatever state they are in.
     pub(super) preserve_local_edits: bool,
+    /// The share's top folder, the one row of it whose folder may be in
+    /// another space. `None` for the vault.
+    pub(super) root: Option<&'a str>,
 }
 
 /// What an item is, read from the type in its metadata.
@@ -118,6 +121,7 @@ pub(super) fn by_kind<T>(items: impl IntoIterator<Item = (Option<ItemKind>, T)>)
 pub(super) struct Held {
     scope: Option<String>,
     preserve_local_edits: bool,
+    root: Option<String>,
     /// The cursor the pull reached.
     stoken: Option<String>,
     items: Vec<(ItemKind, Item)>,
@@ -172,6 +176,7 @@ pub(super) fn settle_held(db: &Db, held: Vec<Held>, delta: &mut SyncDelta) -> Ap
         let pull = SpacePull {
             scope: space.scope.as_deref(),
             preserve_local_edits: space.preserve_local_edits,
+            root: space.root.as_deref(),
         };
         let mut applier = Applier {
             db,
@@ -327,6 +332,7 @@ fn pull_space_once(
         return Ok(Pass::Done(Some(Held {
             scope: space.scope.map(str::to_string),
             preserve_local_edits: space.preserve_local_edits,
+            root: space.root.map(str::to_string),
             stoken: new_stoken,
             items: refused,
         })));
@@ -648,13 +654,15 @@ impl Applier<'_> {
                 ItemKind::Note => report.notes_pulled += 1,
                 ItemKind::Asset | ItemKind::Signature => {}
             },
-            Body::Folder(payload) => match claim_folder(db, payload, uid, etag, scope, preserve)? {
-                Pulled::Done(payload) => {
-                    self.folders.extend(payload);
-                    report.folders_pulled += 1;
+            Body::Folder(payload) => {
+                match claim_folder_in(db, payload, uid, etag, scope, self.space.root, preserve)? {
+                    Pulled::Done(payload) => {
+                        self.folders.extend(payload);
+                        report.folders_pulled += 1;
+                    }
+                    Pulled::Refused => refuse(),
                 }
-                Pulled::Refused => refuse(),
-            },
+            }
             Body::Note(payload) => match claim_note(db, &payload, uid, etag, scope, preserve)? {
                 Pulled::Done(written) => {
                     if let Some(id) = written {

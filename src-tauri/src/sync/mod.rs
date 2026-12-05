@@ -575,6 +575,7 @@ fn run(
     let vault = SpacePull {
         scope: None,
         preserve_local_edits: true,
+        root: None,
     };
     let mut held: Vec<Held> = Vec::new();
     if let Some(vault_im) = &vault_im {

@@ -24,6 +24,7 @@ use std::collections::HashSet;
 
 use etebase::managers::{CollectionManager, ItemManager};
 use etebase::{Account, Collection, CollectionAccessLevel};
+use mindstream_storage_core::sync_items::UNCHANGED;
 use rusqlite::{params, OptionalExtension};
 
 use crate::db::Db;
@@ -316,6 +317,7 @@ fn pull_one_scope(
     let space = SpacePull {
         scope: Some(scope),
         preserve_local_edits: open.writable(),
+        root: Some(&manifest.root_folder_id),
     };
     held.extend(pull_space(db, &open.im, &space, delta)?);
 
@@ -556,6 +558,21 @@ fn project_shared_root(
             "UPDATE collections SET anchor = 1 WHERE id = ?1 AND space_id = ?2",
             params![root_folder_id, scope],
         )?;
+        // Where the top folder sits outside the share is its owner's to
+        // say. Any member may write the item, and a folder of another space
+        // named there would hold the share, and go with it when deleted.
+        if !by_me {
+            conn.execute(
+                &format!(
+                    "UPDATE collections SET parent_collection_id = NULL, {UNCHANGED}
+                      WHERE id = ?1 AND space_id = ?2
+                        AND EXISTS(SELECT 1 FROM collections p
+                                    WHERE p.id = collections.parent_collection_id
+                                      AND p.space_id != ?2)"
+                ),
+                params![root_folder_id, scope],
+            )?;
+        }
         Ok(())
     })
 }
