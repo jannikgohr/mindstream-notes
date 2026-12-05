@@ -57,9 +57,16 @@ Running and configuring it is in [self-hosting](../self-hosting.md),
   sync, repair and share action, because a session outlives an update of
   either side and a protocol 1 server checks nothing. The client library names
   its own in a `Mindstream-Protocol` header on every request, and the server
-  answers one on another level with 426 and `client_protocol_too_old` or
-  `client_protocol_too_new`. A request without the header passes, so curl, a
-  web view's room socket and health checks keep working.
+  answers one on another level with 426 and the app's own words for it:
+  `server_protocol_too_new` (update the app) or `server_protocol_too_old`
+  (update the server). Apps before 0.5 name no level, and every route answers
+  them the same 426 `server_protocol_too_new`, which 0.4.0 shows as "update
+  the app" when it signs in or signs up. Signed in to a 0.5 server, 0.4.0 can
+  remove its copies of shared folders, so it is stopped before it has a
+  session. Only `/mindstream/info/` and the room and feed sockets take a
+  request without the header: an app reads the level from the first, and a
+  web view cannot set headers on a socket. The room takes a ticket and the
+  feed a session, which only the other routes hand out.
 - **A format per space, held by the server.** See [Formats](#formats).
 
 ## Data layout

@@ -23,7 +23,7 @@ pub use links::{InviteLink, LinkInfo, LinkOptions, LinkPreview};
 
 /// The level of the Mindstream protocol this library speaks. It names it on
 /// every request, and a server on another level refuses with
-/// [`refusal::CLIENT_PROTOCOL_TOO_OLD`] or [`refusal::CLIENT_PROTOCOL_TOO_NEW`].
+/// [`refusal::SERVER_PROTOCOL_TOO_NEW`] or [`refusal::SERVER_PROTOCOL_TOO_OLD`].
 pub const PROTOCOL_LEVEL: u32 = 2;
 pub(crate) const PROTOCOL_HEADER: &str = "mindstream-protocol";
 /// Names the format of the spaces the client reads and writes, see

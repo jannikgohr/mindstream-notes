@@ -19,8 +19,26 @@
 
 import { randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import * as Etebase from 'etebase';
+
+// The server refuses a request that names no protocol level, as 0.4.0's did.
+// In Node the SDK sends through `require('node-fetch')`, looked up at call
+// time, so swapping that module's export adds the header the app sends.
+const sdkRequire = createRequire(
+  createRequire(import.meta.url).resolve('etebase')
+);
+const nodeFetchPath = sdkRequire.resolve('node-fetch');
+const sdkFetch = sdkRequire('node-fetch');
+sdkRequire.cache[nodeFetchPath]!.exports = (
+  url: string,
+  options: { headers?: Record<string, string> } = {}
+) =>
+  sdkFetch(url, {
+    ...options,
+    headers: { ...options.headers, 'mindstream-protocol': '2' }
+  });
 
 /** Credentials the app logs in with — never a live session, just the inputs. */
 export interface TestAccount {
