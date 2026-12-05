@@ -1066,15 +1066,11 @@ fn a_restored_folder_is_no_deferred_copy() {
     .unwrap();
     db.with_conn_mut(drop_emptied_folders).unwrap();
     // A revision of the old item that comes now gives the folder nothing.
-    claim_folder(
-        &db,
-        remote_folder("r", None, "R"),
-        "uid_r",
-        "etag_new",
-        None,
-        true,
-    )
-    .unwrap();
+    let stale = FolderPayload {
+        modified: 1,
+        ..remote_folder("r", None, "R")
+    };
+    claim_folder(&db, stale, "uid_r", "etag_new", None, true).unwrap();
     let (left, kept): (i64, Option<Vec<u8>>) = db
         .with_conn(|c| {
             Ok(c.query_row(
