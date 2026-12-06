@@ -98,7 +98,7 @@ fn set_aside_obsolete(path: &Path) -> AppResult<()> {
     Ok(())
 }
 
-fn sidecar(file: &Path, suffix: &str) -> std::path::PathBuf {
+pub(crate) fn sidecar(file: &Path, suffix: &str) -> std::path::PathBuf {
     let mut name = file.as_os_str().to_os_string();
     name.push(suffix);
     std::path::PathBuf::from(name)

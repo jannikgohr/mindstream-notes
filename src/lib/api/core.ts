@@ -253,6 +253,8 @@ export enum TauriCommandName {
   GetGlobalShortcutStatus = 'get_global_shortcut_status',
   ImportOldVault = 'import_old_vault',
   OldVaultPending = 'old_vault_pending',
+  OldVaultResults = 'old_vault_results',
+  DismissOldVaultResults = 'dismiss_old_vault_results',
   QuarantineFindReadable = 'quarantine_find_readable',
   QuarantineList = 'quarantine_list',
   QuarantineRestore = 'quarantine_restore',

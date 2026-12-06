@@ -21,18 +21,25 @@ folders.
 
 ## What happens on the first start
 
-1. The app moves the old database aside, unchanged, and starts a new one in its
-   place.
-2. A screen says that your notes are being brought over. You can't leave it
-   until the import is done. A large vault with many attachments can take a
-   while. If the app is closed in the middle, nothing is half done: the next
-   start does the whole import again.
-3. When it is done, the screen says how many notes, folders and attachments
-   came over, names the folders that were shared, and shows where the old data
-   is kept.
+1. The app moves the old database of each vault on the device aside,
+   unchanged, and starts a new one in its place.
+2. On the desktop, it brings the notes of every vault over before it opens a
+   window, so the window can take a while to appear when a vault is large or
+   has many attachments. If the app is closed in the middle, nothing is half
+   done: the next start does that vault's import again.
+3. The first window then lists each vault: how many notes, folders and
+   attachments came over, the folders that were shared, and where the old data
+   is kept. The list shows until you close it with **Continue**.
 
-The import happens once. Later starts open the new vault as usual. Each vault
-on a device is imported the first time you open it.
+The import happens once per vault. Later starts open the new vaults as usual.
+
+A vault the first start could not import, for example because another
+program had it open, is imported the first time you open it. So is a vault
+restored from a 0.4 backup later. A screen then says that your notes are being
+brought over, and you can't leave it until the import is done. Android and
+the browser have one vault and always show this screen.
+
+A failed import is tried again at the next start. The list says so.
 
 ## Where the old data is
 
@@ -201,7 +208,8 @@ not as the vault they came from.
 ## Going back to 0.4
 
 0.4 can't open the database 0.5 made, and you shouldn't start 0.4.0 on it. On
-the desktop, the old database is still there:
+the desktop, the old database is still there. The first start imported every
+vault, so do steps 3 and 4 in the data folder of each vault you take back:
 
 1. Make a backup in 0.5 and export anything you wrote or changed since the
    update. It does not go back with you, and 0.4 can't read the backup, but it

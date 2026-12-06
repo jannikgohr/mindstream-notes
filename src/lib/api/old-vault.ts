@@ -51,6 +51,34 @@ export async function importOldVault(): Promise<OldVaultOutcome | null> {
   return value === null ? null : parseOutcome(value);
 }
 
+export interface VaultOutcome {
+  /** Null for the vault whose window shows it. */
+  vault: string | null;
+  outcome: OldVaultOutcome;
+}
+
+/**
+ * What the app imported at start for every vault on the device. They stay
+ * until dismissed. Only the desktop app has several vaults.
+ */
+export async function oldVaultResults(): Promise<VaultOutcome[]> {
+  if (!isTauri()) return [];
+  const value = await invokeTauri<unknown>(TauriCommandName.OldVaultResults);
+  if (!Array.isArray(value)) throw new Error('old vault results');
+  return value.map((item: unknown) => {
+    const record = assertRecord(item, 'old vault result');
+    return {
+      vault: assertString(record.vault, 'vault'),
+      outcome: parseOutcome(record.outcome)
+    };
+  });
+}
+
+export async function dismissOldVaultResults(): Promise<void> {
+  if (isTauri())
+    await invokeTauri<unknown>(TauriCommandName.DismissOldVaultResults);
+}
+
 export function parseOutcome(value: unknown): OldVaultOutcome {
   const record = assertRecord(value, 'old vault import');
   const source = assertString(record.source, 'source');

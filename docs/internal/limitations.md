@@ -628,9 +628,16 @@ any note.
 
 A vault written before the schema baseline is moved aside as
 `mindstream-obsolete-<time>-<uuid>.db`, and the fresh database that replaces it
-imports it on the first start behind a screen that reports the result
-(`storage-core/src/old_vault.rs`, user docs in
-[Moving to 0.5](../moving-to-0.5.md)). Only schemas 35 (v0.4.0) to 41 are read;
+imports it (`storage-core/src/old_vault.rs`, user docs in
+[Moving to 0.5](../moving-to-0.5.md)). On the desktop the coordinator imports
+every vault in the index before it launches the first worker
+(`old_vault::import_all`), and keeps the results in `old-vault-imports.json` in
+the app root until a window shows them and the user dismisses them. It runs there, not in the first
+worker, because a worker holding another vault's lock would make the
+update-session restore fail to open that vault. It skips a vault another
+process holds or one with a staged restore. Such a vault, and every vault on
+Android, in the browser and in direct (unsupervised) mode, imports on its own
+first open behind a screen. Only schemas 35 (v0.4.0) to 41 are read;
 an older one is refused with the file left as it was. What the import leaves:
 
 - Version history, sync state, share memberships, plugins, plugin settings, the
@@ -714,7 +721,8 @@ an older one is refused with the file left as it was. What the import leaves:
 with `keep_import_copy` in `src/sync/apply/notes.rs`, `first_uploads` and
 `create_item` in `src/sync/push.rs` with the `is_new` check in
 `refetch_and_remerge`, the `met_server` call in `set_live`,
-`src-tauri/src/old_vault.rs` and its two commands, the staged-database step in
+`src-tauri/src/old_vault.rs` with its folder and four commands, the
+`import_all` call in `begin_host_startup`, `backup::restore_staged`, the staged-database step in
 both `set_aside_obsolete` functions, `OldVaultImport.svelte` with
 `api/old-vault.ts`, the browser `oldVaultPending`/`importOldVault` requests, the
 `oldVault.*` strings, `Claim::Reshared` with `take_reshared` and its arms in

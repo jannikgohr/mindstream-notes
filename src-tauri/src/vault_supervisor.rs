@@ -1294,6 +1294,7 @@ fn begin_host_startup(
     operation_id: Option<Uuid>,
 ) -> AppResult<()> {
     let root = crate::paths::app_data_root(app)?;
+    crate::old_vault::import_all(&root);
     // Seed/recover device settings before a second worker can win the first
     // migration race. The startup-selected vault is the sole legacy source.
     app.manage(

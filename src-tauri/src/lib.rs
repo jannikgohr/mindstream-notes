@@ -846,6 +846,8 @@ pub fn run() {
                 auth::account::account_end_other_sessions,
                 old_vault::import_old_vault,
                 old_vault::old_vault_pending,
+                old_vault::old_vault_results,
+                old_vault::dismiss_old_vault_results,
                 // Sync
                 sync::sync_now,
                 sync::collab_room::note_room_info,
