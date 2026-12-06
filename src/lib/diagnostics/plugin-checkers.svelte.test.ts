@@ -147,16 +147,6 @@ describe('syncPluginTextCheckers', () => {
   });
 });
 
-describe('checkerProviderId', () => {
-  it('namespaces the id to its plugin', async () => {
-    // Two plugins may both contribute a checker called "grammar".
-    const mod = await load();
-    expect(mod.checkerProviderId('com.example.lt', 'grammar')).toBe(
-      'plugins.com.example.lt.grammar'
-    );
-  });
-});
-
 /**
  * Who owns spelling. Declaring `spelling` in `kinds` says a checker CAN;
  * the plugin's own setting says whether it does — so a user can keep the

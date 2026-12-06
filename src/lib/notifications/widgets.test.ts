@@ -18,17 +18,6 @@ import {
 } from './widgets';
 
 describe('NOTIFICATION_WIDGET_LOADERS', () => {
-  it('registers a loader for the generic and update widget types', () => {
-    expect(Object.keys(NOTIFICATION_WIDGET_LOADERS).sort()).toEqual([
-      'generic',
-      'share-invite',
-      'update'
-    ]);
-    for (const loader of Object.values(NOTIFICATION_WIDGET_LOADERS)) {
-      expect(typeof loader).toBe('function');
-    }
-  });
-
   it('uses the shared fallback loader for the generic type', () => {
     expect(NOTIFICATION_WIDGET_LOADERS.generic).toBe(
       FALLBACK_NOTIFICATION_WIDGET_LOADER

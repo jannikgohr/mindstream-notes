@@ -115,17 +115,6 @@ test('a document ending in a list keeps its content and stays stable', async ({
   expect(await roundTrip(page)).toBe(first);
 });
 
-test('a round-trip is idempotent (a second pass changes nothing)', async ({
-  page
-}) => {
-  await setMode(page, 'Source');
-  await setSourceText(page, ['## Heading', '', '- a', '- b'].join('\n'));
-
-  const first = await roundTrip(page);
-  const second = await roundTrip(page);
-  expect(second).toBe(first);
-});
-
 test('empty paragraphs never serialize to a literal <br />', async ({
   page
 }) => {

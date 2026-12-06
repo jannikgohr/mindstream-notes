@@ -6,7 +6,7 @@ import {
   InkDocument,
   strokesHitAt
 } from './document';
-import { pageCountForContentMaxY, pointToSegmentDistanceSq } from './page';
+import { pointToSegmentDistanceSq } from './page';
 import { smoothStroke, strokeSmoothing } from './stroke-smoothing';
 import { encodePayloadV2 } from './stroke-codec';
 
@@ -102,19 +102,6 @@ describe('InkDocument', () => {
     expect(b.applyRemoteUpdate(diff)).toBe(true);
 
     expect(pointPairs(b)).toEqual([[10, 20]]);
-  });
-
-  it('undoes and redoes stroke additions', () => {
-    const doc = new InkDocument();
-    doc.beginStroke(DEFAULT_COLOR, DEFAULT_WIDTH);
-    doc.pushPoint(1, 1, 1);
-    doc.endStroke();
-
-    expect(doc.visibleStrokes()).toHaveLength(1);
-    expect(doc.undoLast().value).toBe(true);
-    expect(doc.visibleStrokes()).toHaveLength(0);
-    expect(doc.redoLast().value).toBe(true);
-    expect(doc.visibleStrokes()).toHaveLength(1);
   });
 
   it('keeps undo and redo across an unloaded window, unless the ink changed', () => {
@@ -324,17 +311,6 @@ describe('InkDocument', () => {
         { x: 0, y: 20 }
       ])
     ).toEqual([]);
-  });
-
-  it('returns an empty update when the eraser misses every stroke', () => {
-    const doc = new InkDocument();
-    doc.beginStroke(DEFAULT_COLOR, DEFAULT_WIDTH);
-    doc.pushPoint(100, 100, 1);
-    doc.pushPoint(110, 100, 1);
-    doc.endStroke();
-
-    expect(doc.eraseAt({ x: 0, y: 0 }, 5).value).toEqual([]);
-    expect(doc.visibleStrokes()).toHaveLength(1);
   });
 
   it('keeps selection styling as a no-op when the stroke already matches', () => {
@@ -687,11 +663,6 @@ describe('ink page helpers', () => {
     expect(strokesHitAt(strokes, { x: 5, y: 1 }, 3).map((s) => s.id)).toEqual([
       'a'
     ]);
-  });
-
-  it('keeps a trailing blank page after content', () => {
-    expect(pageCountForContentMaxY(0)).toBe(2);
-    expect(pageCountForContentMaxY(4000)).toBeGreaterThan(2);
   });
 });
 

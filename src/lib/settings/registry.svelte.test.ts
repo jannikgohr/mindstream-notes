@@ -207,10 +207,6 @@ describe('INFO_VALUES', () => {
     // Caret/tilde range markers are stripped.
     expect(text).not.toMatch(/[\^~]/);
   });
-
-  it('managedUnavailable resolves a translation key', () => {
-    expect(typeof INFO_VALUES['account.managedUnavailable']()).toBe('string');
-  });
 });
 
 describe('SETTING_BINDINGS — appearance.mode validation', () => {

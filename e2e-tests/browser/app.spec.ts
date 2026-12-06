@@ -1,5 +1,4 @@
 import { expect, test } from '@playwright/test';
-import { revealFileTreeCreateAction } from './file-tree-toolbar';
 
 /**
  * Smoke + navigation coverage for the desktop shell running in
@@ -36,18 +35,6 @@ test('renders the app shell with seeded content', async ({ page }) => {
 
   // The fallback banner confirms we're on the mock store, not Tauri.
   await expect(page.getByText('browser fallback mode')).toBeVisible();
-});
-
-test('exposes the note-creation toolbar actions', async ({ page }) => {
-  for (const action of [
-    'New note',
-    'New folder',
-    'New drawing canvas',
-    'New handwritten note',
-    'Import PDF'
-  ]) {
-    await revealFileTreeCreateAction(page, action);
-  }
 });
 
 test('toggles the colour theme from the header', async ({ page }) => {

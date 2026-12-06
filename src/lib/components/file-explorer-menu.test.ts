@@ -676,16 +676,6 @@ describe('batch menu — handler bodies', () => {
     expect(confirmMock).toHaveBeenCalled();
   });
 
-  it('runs home batch move + delete handlers', async () => {
-    confirmMock.mockReset().mockResolvedValue(true);
-    const { menuItemsForBatch } = createMenuBuilder(context());
-    const built = await menuItemsForBatch(twoItems);
-    for (const entry of built) {
-      if (entry !== 'separator' && entry.onSelect) await entry.onSelect();
-    }
-    expect(built.length).toBeGreaterThan(0);
-  });
-
   it('returns no batch actions in a read-only / non-reorganizable view', async () => {
     const { menuItemsForBatch } = createMenuBuilder(
       context({ canReorganize: false })

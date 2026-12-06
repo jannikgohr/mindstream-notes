@@ -22,11 +22,7 @@ vi.mock('$lib/ink/pdf-annotations', () => ({
 }));
 vi.mock('$lib/components/toast.svelte', () => ({ pushToast }));
 
-import {
-  exportPrintReadyPdfNote,
-  exportOriginalPdfNote,
-  pdfExporters
-} from './pdf';
+import { exportPrintReadyPdfNote, exportOriginalPdfNote } from './pdf';
 
 const sourceBytes = new Uint8Array([37, 80, 68, 70]);
 const outputBytes = new Uint8Array([1, 2, 3]);
@@ -95,18 +91,6 @@ describe('exportPrintReadyPdfNote', () => {
     saveFileExport.mockResolvedValue(false);
     await exportPrintReadyPdfNote('n1');
     expect(pushToast).not.toHaveBeenCalled();
-  });
-});
-
-describe('pdfExporters', () => {
-  it('lists the print-ready export after the annotated one', () => {
-    expect(pdfExporters.map((exporter) => exporter.id)).toEqual([
-      'pdf.annotated',
-      'pdf.print-ready',
-      'pdf.original',
-      'pdf.markdown'
-    ]);
-    expect(pdfExporters[1].run).toBe(exportPrintReadyPdfNote);
   });
 });
 

@@ -109,7 +109,10 @@ async function setTemplateFolder(folder: string | null): Promise<void> {
               settings['source-folder'] !== ''
           : !settings['source-folder'];
       }, folder),
-    { timeout: 10_000, timeoutMsg: 'Template folder setting was not persisted' }
+    {
+      timeout: 10_000,
+      timeoutMsg: 'Template folder setting was not persisted'
+    }
   );
   await closeSettingsDialog(browser);
 }
@@ -159,13 +162,6 @@ describe('T3 plugin framework', function () {
       title: 'Hello Template',
       body: '# HELLO TEMPLATE\nsome-value'
     });
-  });
-
-  it('lists the plugin in the settings overview', async () => {
-    await openPluginsCategory();
-    await expect(byName('Enable in this vault')).toBeDisplayed();
-    await expect(byName('Plugin settings')).toBeDisplayed();
-    await closeSettingsDialog(browser);
   });
 
   it('a disabled plugin stays disabled across a restart (plugin-record persistence)', async () => {

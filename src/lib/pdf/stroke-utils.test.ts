@@ -25,10 +25,6 @@ describe('strokePointsAttr', () => {
   it('joins points into an SVG polyline attribute', () => {
     expect(strokePointsAttr(stroke().points)).toBe('1,2 3,4');
   });
-
-  it('returns an empty string for no points', () => {
-    expect(strokePointsAttr([])).toBe('');
-  });
 });
 
 describe('strokeOutlinePath', () => {

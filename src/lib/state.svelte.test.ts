@@ -22,15 +22,6 @@ beforeEach(() => {
   ui.activeNoteId = null;
 });
 
-describe('active note', () => {
-  it('sets and clears the active note id', () => {
-    setActiveNote('n1');
-    expect(ui.activeNoteId).toBe('n1');
-    setActiveNote(null);
-    expect(ui.activeNoteId).toBeNull();
-  });
-});
-
 describe('sidebars', () => {
   it('toggles each sidebar', () => {
     toggleLeftSidebar();

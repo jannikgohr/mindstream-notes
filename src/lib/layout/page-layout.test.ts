@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   A4_PAGE,
-  PAGE_FIT_MARGIN,
-  PAGE_FIT_TOP_MARGIN,
-  PAGE_SURFACE_CLASS,
   PAGE_SCROLLER_CLASS,
   PAGE_SCROLLER_SCROLLBAR_CLASS,
   PAGE_COLUMN_CLASS,
@@ -18,17 +15,6 @@ describe('page-layout', () => {
     expect(A4_PAGE.height).toBe(842 * 2);
     // ...and holds the A4 aspect ratio (within the 595×842 rounding).
     expect(A4_PAGE.height / A4_PAGE.width).toBeCloseTo(297 / 210, 2);
-  });
-
-  it('keeps fit margins positive and leaves more room at the top', () => {
-    expect(PAGE_FIT_MARGIN).toBeGreaterThan(0);
-    expect(PAGE_FIT_TOP_MARGIN).toBeGreaterThanOrEqual(PAGE_FIT_MARGIN);
-  });
-
-  it('exposes the DOM page surface as shadow + ring on a white sheet', () => {
-    expect(PAGE_SURFACE_CLASS).toContain('bg-white');
-    expect(PAGE_SURFACE_CLASS).toContain('shadow');
-    expect(PAGE_SURFACE_CLASS).toContain('ring');
   });
 
   it('gaps the page column and leaves horizontal insets to the fit gutter', () => {

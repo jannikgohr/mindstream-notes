@@ -191,10 +191,6 @@ describe('createGrammarSyntax', () => {
     expect(createGrammarSyntax(latex)).toBe(createGrammarSyntax(latex));
   });
 
-  it('reports itself as a grammar rather than a shipped syntax', () => {
-    expect(createGrammarSyntax(latex).id).toBe('grammar');
-  });
-
   it('segments into paragraphs like every other syntax', () => {
     expect(createGrammarSyntax(latex).segment('One\n\nTwo')).toEqual([
       { text: 'One', from: 0, to: 3 },

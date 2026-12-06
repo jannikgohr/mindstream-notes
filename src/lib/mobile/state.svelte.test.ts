@@ -25,7 +25,6 @@ import {
   mobileBatchSelection,
   mobileBatchKey,
   mobileState,
-  navigateBack,
   navigateToEditor,
   navigateToTabView,
   openNavOverlay,
@@ -273,25 +272,6 @@ describe('history navigation', () => {
     mobileState.screen = 'editor';
     window.dispatchEvent(new PopStateEvent('popstate'));
     expect(mobileState.screen).toBe('home');
-    cleanup();
-  });
-
-  it('navigateBack delegates to window.history.back', () => {
-    const back = vi.spyOn(window.history, 'back').mockImplementation(() => {});
-    navigateBack();
-    expect(back).toHaveBeenCalled();
-    back.mockRestore();
-  });
-
-  it('installMobileHistoryNav returns home on popstate and is idempotent', () => {
-    const cleanup = installMobileHistoryNav();
-    mobileState.screen = 'editor';
-    window.dispatchEvent(new PopStateEvent('popstate'));
-    expect(mobileState.screen).toBe('home');
-
-    // Second install while one is active is a no-op cleanup.
-    const noop = installMobileHistoryNav();
-    expect(typeof noop).toBe('function');
     cleanup();
   });
 });

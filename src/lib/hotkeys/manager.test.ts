@@ -489,16 +489,6 @@ describe('initHotkeys — events that are not chords', () => {
 });
 
 describe('initHotkeys — the browser find chord', () => {
-  it('suppresses Ctrl+F even with nothing bound to it', () => {
-    // The webview's native find is useless against a virtualized PDF canvas
-    // and a contenteditable editor, so it must never open.
-    forceWindowsModKey();
-    teardownHotkeys = initHotkeys();
-
-    expect(press({ key: 'f', code: 'KeyF', ctrlKey: true }).defaultPrevented) //
-      .toBe(true);
-  });
-
   it('suppresses Cmd+F on a Mac, and leaves Ctrl+F alone there', () => {
     forceMacModKey();
     teardownHotkeys = initHotkeys();

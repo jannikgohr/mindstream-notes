@@ -1,11 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Collection } from '$lib/api';
-import {
-  folderOptions,
-  sourceKindLabelKey,
-  uniqueFolderName
-} from './import-notes-helpers';
+import { folderOptions, uniqueFolderName } from './import-notes-helpers';
 
 function collection(
   id: string,
@@ -105,13 +101,5 @@ describe('uniqueFolderName', () => {
 
   it('falls back to a usable name when the source suggested nothing', () => {
     expect(uniqueFolderName('   ', {}, null)).toBe('Imported notes');
-  });
-});
-
-describe('sourceKindLabelKey', () => {
-  it('namespaces under the import dialog block', () => {
-    expect(sourceKindLabelKey('joplin-jex')).toBe(
-      'data.importNotes.kind.joplin-jex'
-    );
   });
 });

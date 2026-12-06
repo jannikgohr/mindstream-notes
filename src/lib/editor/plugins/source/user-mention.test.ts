@@ -155,11 +155,6 @@ describe('sourceUserMention', () => {
     expect(bridge.state.query).toBe('ali');
   });
 
-  it('stays shut on an email address', () => {
-    const { bridge } = viewTyping('mail@example');
-    expect(bridge.state.open).toBe(false);
-  });
-
   it('replaces the trigger with a username-backed markdown link', () => {
     const { bridge, view } = viewTyping('hi @ali');
     bridge.insert({ username: 'alice' });

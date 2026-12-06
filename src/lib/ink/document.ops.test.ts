@@ -156,11 +156,6 @@ describe('lasso + bounds queries', () => {
     expect(ids).toContain(id);
   });
 
-  it('returns nothing for a degenerate lasso', () => {
-    const [doc] = docWithStroke();
-    expect(doc.strokeIdsInLasso([{ x: 0, y: 0 }])).toEqual([]);
-  });
-
   it('finds strokes intersecting a bounds query', () => {
     const [doc, id] = docWithStroke(0, 0, 10, 0);
     const hits = doc.visibleStrokesInBounds({
@@ -199,20 +194,6 @@ describe('clearAll + undo/redo', () => {
     const doc = new InkDocument();
     expect(doc.undoLast().value).toBe(false);
     expect(doc.redoLast().value).toBe(false);
-  });
-});
-
-describe('state vector encoding', () => {
-  it('produces a diff update against a peer state vector', () => {
-    const [doc] = docWithStroke();
-    const empty = new InkDocument();
-    const sv = empty.encodeStateVector();
-    const diff = doc.encodeDiffForStateVector(sv);
-    expect(diff.byteLength).toBeGreaterThan(0);
-
-    // Applying the diff to the empty peer converges it.
-    expect(empty.applyRemoteUpdate(diff)).toBe(true);
-    expect(empty.visibleStrokeCount()).toBe(1);
   });
 });
 

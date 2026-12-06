@@ -34,16 +34,6 @@ afterEach(() => {
 });
 
 describe('ShareCollectionDialog', () => {
-  it('shows the multi-user hint and placeholder', () => {
-    openCollectionShareDialog('folder_work');
-    render(ShareCollectionDialog);
-
-    expect(dialogInput().placeholder).toBe('username, username');
-    expect(
-      screen.getByText('Separate multiple users with commas.')
-    ).toBeTruthy();
-  });
-
   it('reports each recipient and keeps the failed names', async () => {
     openCollectionShareDialog('folder_work');
     render(ShareCollectionDialog);

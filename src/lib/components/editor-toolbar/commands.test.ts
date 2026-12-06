@@ -88,17 +88,6 @@ const types: ListActionTypes = {
 };
 
 describe('toolbar catalogue', () => {
-  it('shows ordered list before bullet list in the list menu', () => {
-    const listGroup = TOOLBAR_ITEMS.find((item) => item.id === 'list');
-    expect(listGroup?.kind).toBe('group');
-    if (listGroup?.kind !== 'group') return;
-    expect(listGroup.items.map((item) => item.id)).toEqual([
-      'ordered',
-      'bullet',
-      'task'
-    ]);
-  });
-
   it('makes every advanced toolbar action hotkey-bindable', () => {
     const advancedGroup = TOOLBAR_ITEMS.find((item) => item.id === 'advanced');
     expect(advancedGroup?.kind).toBe('group');

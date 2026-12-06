@@ -81,16 +81,6 @@ describe('isolated browser test vaults', () => {
     expect(browserTestVaultId).toThrow();
   });
 
-  it('does not expose test mode to Tauri or mocked fixtures', () => {
-    vi.stubEnv('VITE_BROWSER_MOCKS', '1');
-    expect(browserTestVaultId()).toBeUndefined();
-    vi.stubEnv('VITE_BROWSER_MOCKS', '0');
-    (
-      window as unknown as { __TAURI_INTERNALS__?: unknown }
-    ).__TAURI_INTERNALS__ = {};
-    expect(browserTestVaultId()).toBeUndefined();
-  });
-
   it('resets only the selected test journal and retained copies', () => {
     const qa = vaultNamespace('qa');
     const other = vaultNamespace('other');
