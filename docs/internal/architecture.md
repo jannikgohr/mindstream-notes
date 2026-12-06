@@ -144,7 +144,9 @@ The schema is one baseline at `user_version` 1, marked with a fixed
 moves a `mindstream.db` without that id to `mindstream-obsolete-<time>-<uuid>.db`
 next to it and starts a fresh database, since nothing can upgrade a file from
 before the baseline. Until 0.5.x is over, the fresh database is made first and
-names the old file, and the first window imports it behind a screen
+names the old file. The desktop coordinator imports every vault's file before
+it opens a window; a vault it could not reach imports on its first open behind
+a screen
 (`storage-core/src/old_vault.rs`, see [Moving to 0.5](../moving-to-0.5.md)). A database with a higher `user_version` than the app knows
 is refused with a message to update the app, and stays where it is.
 

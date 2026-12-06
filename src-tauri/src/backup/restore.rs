@@ -170,6 +170,11 @@ pub(super) fn sweep_abandoned_staging(vault: &Path) {
     }
 }
 
+/// Whether the next open of this vault swaps in a staged restore.
+pub fn restore_staged(vault: &Path) -> bool {
+    vault.join(SENTINEL_FILE).exists()
+}
+
 /// Run at startup *before* `Db::open`. If a previous session staged a
 /// restore, preserve the old DB and install the replacement. An unresolved
 /// restore stops boot so Db::open cannot create or migrate an ambiguous DB.
