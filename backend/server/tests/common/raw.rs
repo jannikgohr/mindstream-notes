@@ -130,6 +130,17 @@ impl Device {
         }
     }
 
+    /// The same session in an app that names no protocol level, as 0.4.0
+    /// does: it sends neither of the headers the app sends now.
+    pub fn without_protocol(&self) -> Self {
+        Self {
+            url: self.url.clone(),
+            name: self.name.clone(),
+            token: self.token.clone(),
+            http: reqwest::Client::new(),
+        }
+    }
+
     /// Send a request and return its status and decoded body.
     pub async fn call<B: Serialize>(
         &self,

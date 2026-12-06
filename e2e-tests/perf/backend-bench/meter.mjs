@@ -36,6 +36,7 @@ async function meteredFetch(url, options = {}) {
   const started = performance.now();
   const response = await realFetch(url, {
     ...options,
+    headers: { ...options.headers, 'mindstream-protocol': '2' },
     agent: agents[new URL(url).protocol]
   });
   // The request isn't over until the body is read, and the SDK always reads

@@ -44,6 +44,9 @@ export default defineConfig({
     ]
   ],
   expect: { timeout: 10_000 },
+  // The app names its protocol level on every request, and the server
+  // refuses a request that does not.
+  use: { extraHTTPHeaders: { 'mindstream-protocol': '2' } },
   // No browser/`webServer`: every spec here uses the `request` fixture or
   // raw Node sockets against the live stack.
   projects: [{ name: 'backend' }]

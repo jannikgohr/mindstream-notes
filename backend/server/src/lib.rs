@@ -280,9 +280,7 @@ pub fn router(state: AppState) -> Router {
     // keep it immutable.
     #[cfg_attr(not(debug_assertions), allow(unused_mut))]
     let mut api = Router::new()
-        .route("/mindstream/info/", get(info))
         .route("/mindstream/usage/", get(limits::usage))
-        .route("/mindstream/feed/", get(feed::feed_socket))
         .route("/mindstream/security/", get(security::status))
         .route("/mindstream/totp/enroll/", post(security::enroll_totp))
         .route("/mindstream/totp/confirm/", post(security::confirm_totp))
@@ -301,7 +299,6 @@ pub fn router(state: AppState) -> Router {
             "/mindstream/sessions/{session}/",
             delete(security::revoke_session),
         )
-        .route("/room/", get(rooms::room_socket))
         .route(
             "/collection/{collection}/item/{item}/room-ticket/",
             post(rooms::room_ticket),
@@ -415,7 +412,14 @@ pub fn router(state: AppState) -> Router {
     if state.config.test_reset {
         api = api.route("/test/authentication/reset/", post(test_reset::reset));
     }
-    let api = api.layer(middleware::from_fn(format::check_protocol));
+    let open = Router::new()
+        .route("/mindstream/info/", get(info))
+        .route("/mindstream/feed/", get(feed::feed_socket))
+        .route("/room/", get(rooms::room_socket))
+        .layer(middleware::from_fn(format::check_protocol));
+    let api = api
+        .layer(middleware::from_fn(format::require_protocol))
+        .merge(open);
 
     let mut admin = Router::new();
     if state.config.admin_token().is_some() {

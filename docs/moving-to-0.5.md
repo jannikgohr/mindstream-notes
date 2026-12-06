@@ -154,14 +154,13 @@ device after the import but before that device first syncs.
 Everyone who uses a sync server has to move to 0.5 with it. The order is up to
 you. Either way, sync stops for each person until both their app and the server
 run 0.5. Notes stay on the device in between and sync once both sides are
-updated, as long as nobody signs in from a 0.4 device, as described below.
+updated.
 
-Server first. A device that still runs 0.4 loses its sign-in. Until the
-account exists on the 0.5 server, signing in again fails as if the password
-were wrong, and the sign-up form in 0.4 says the server uses a newer protocol.
-Once the account exists, a 0.4 device can sign in. None of its notes reach the
-server, and it may remove its copies of folders that were shared with it.
-Don't sign in from a 0.4 device. Update it first. The app imports its notes, and the person creates their
+Server first. A device that still runs 0.4 stops syncing. It stays signed in
+and keeps its notes and folders, shared ones included. **Sync now** shows an
+error that ends in "Update the app to connect." Signing in or creating an
+account from 0.4 fails with "This server uses a newer protocol. Update the app
+to connect." Update the app. It imports its notes, and the person creates their
 account again or signs in to it.
 
 Apps first. Each 0.5 app imports its notes and then says the server has to be

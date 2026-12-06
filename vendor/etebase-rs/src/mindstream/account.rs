@@ -38,9 +38,9 @@ pub mod refusal {
     /// Too many attempts from this address.
     pub const THROTTLED: &str = "throttled";
     /// The server is on a newer protocol level than this library.
-    pub const CLIENT_PROTOCOL_TOO_OLD: &str = "client_protocol_too_old";
+    pub const SERVER_PROTOCOL_TOO_NEW: &str = "server_protocol_too_new";
     /// The server is on an older protocol level than this library.
-    pub const CLIENT_PROTOCOL_TOO_NEW: &str = "client_protocol_too_new";
+    pub const SERVER_PROTOCOL_TOO_OLD: &str = "server_protocol_too_old";
     /// The collection is at a newer format than the client declares. The
     /// client may not write to it.
     pub const FORMAT_TOO_OLD: &str = "format_too_old";
