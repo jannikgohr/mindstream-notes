@@ -77,7 +77,9 @@ const sources = {
   'src-tauri/src/sync/pull.rs': 'fn pull() {}',
   'src-tauri/src/file_lock.rs': '#[cfg(all(test, not(windows)))]\nmod tests {}',
   'src-tauri/src/tray.rs': 'if cfg!(target_os = "macos") {}',
-  'src-tauri/scripts/tauri.mjs': "if (process.platform === 'win32') {}"
+  'src-tauri/scripts/tauri.mjs': "if (process.platform === 'win32') {}",
+  'src-tauri/src/main.rs':
+    '#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]'
 };
 const systems = (files, extra = {}) =>
   desktopSystems({
@@ -99,6 +101,8 @@ test('PRs touching platform code or build config run on every system', () => {
     'src-tauri/src/file_lock.rs',
     'src-tauri/src/tray.rs',
     'src-tauri/scripts/tauri.mjs',
+    'src-tauri/src/main.rs',
+    'plugin-sdk/typescript/package.json',
     'src-tauri/src/drawing/platform/windows.rs',
     'src-tauri/Cargo.lock',
     'pnpm-lock.yaml',

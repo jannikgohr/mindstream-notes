@@ -15,13 +15,13 @@ const ALL_SYSTEMS = ['ubuntu-latest', 'windows-latest', 'macos-latest'];
 const PLATFORM_PATHS = [
   /(^|[/_.-])(windows|macos|darwin|win32)([/_.-]|$)/i,
   /(^|\/)Cargo\.(toml|lock)$/,
-  /^(package\.json|pnpm-lock\.yaml)$/,
+  /(^|\/)(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml)$/,
   /^\.github\/workflows\/test\.yml$/,
   /^src-tauri\/(build\.rs|tauri[^/]*\.json)$/,
   /^src-tauri\/plugin-runtime\//
 ];
 const PLATFORM_CODE =
-  /\bcfg(?:_attr)?!?\([^)]*\b(?:target_os|target_family|windows|unix)\b|process\.platform|\bos\.platform\(/;
+  /\bcfg(?:_attr)?!?\([^)]*\b(?:target_os|target_family|windows|unix)\b|\bwindows_subsystem\b|process\.platform|\bos\.platform\(/;
 
 /**
  * The desktop systems the js, rust and plugin-runtime jobs run on.
