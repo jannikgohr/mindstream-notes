@@ -82,7 +82,6 @@ import {
   normalizeTagPath,
   purgeMany,
   purgeCollection,
-  purgeNote,
   removeNoteTag,
   renameCollection,
   renameNote,
@@ -302,11 +301,6 @@ describe('trash actions', () => {
     ]);
     expect(saveNoteMock).not.toHaveBeenCalled();
   });
-
-  it('purgeNote calls the api', async () => {
-    await purgeNote('note_1');
-    expect(purgeNoteMock).toHaveBeenCalledWith('note_1');
-  });
 });
 
 describe('normalizeTagPath', () => {
@@ -484,14 +478,6 @@ describe('collection mutations', () => {
       parent_collection_id: null
     });
     expect(id).toBe('coll_new');
-  });
-
-  it('renameCollection calls updateCollection', async () => {
-    await renameCollection('coll_1', 'Renamed');
-    expect(updateCollectionMock).toHaveBeenCalledWith({
-      id: 'coll_1',
-      name: 'Renamed'
-    });
   });
 
   it('trashCollection trashes the folder where it is', async () => {

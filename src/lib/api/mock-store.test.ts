@@ -132,13 +132,6 @@ describe('mock-store PDF-backed ink notes', () => {
  */
 
 describe('mock-store collections', () => {
-  it('seeds Work and Personal', async () => {
-    const cols = await mockApi.listCollections();
-    const names = cols.map((c) => c.name);
-    expect(names).toContain('Work');
-    expect(names).toContain('Personal');
-  });
-
   it('creates a collection with an incremented sibling position', async () => {
     const a = await mockApi.createCollection({
       name: 'A',

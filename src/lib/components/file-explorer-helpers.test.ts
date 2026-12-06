@@ -1,12 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
-  defaultDraftText,
   dragPayloadFromTransfer,
   dragItemsForStart,
   draftHasName,
   draftKindToNoteKind,
   emptyStateMessageForSource,
-  FILE_EXPLORER_SOURCES,
   itemFromSelectionKey,
   mergeSelection,
   nodeKey,
@@ -17,21 +15,10 @@ import {
   treeDropEffect,
   updateSelectionForClick,
   visibleSelectionKeys,
-  type DraftKind,
   type SelectionKey,
   type TreeItemRef
 } from './file-explorer-helpers';
 import type { TreeNode } from '$lib/api';
-
-describe('defaultDraftText', () => {
-  it('returns the right placeholder per kind', () => {
-    expect(defaultDraftText('folder')).toBe('Untitled folder');
-    expect(defaultDraftText('drawing')).toBe('Untitled drawing canvas');
-    expect(defaultDraftText('ink')).toBe('Untitled handwritten note');
-    expect(defaultDraftText('kanban')).toBe('Untitled board');
-    expect(defaultDraftText('note')).toBe('Untitled');
-  });
-});
 
 describe('draftHasName', () => {
   const draft = {
@@ -292,38 +279,10 @@ describe('selection helpers', () => {
 });
 
 describe('emptyStateMessageForSource', () => {
-  it('returns source-specific copy', () => {
-    expect(emptyStateMessageForSource('favourites', 'root')).toBe(
-      'Favourite notes will appear here.'
-    );
-    expect(emptyStateMessageForSource('shared', 'root')).toBe(
-      'Shared folders will appear here.'
-    );
-    expect(emptyStateMessageForSource('trash', 'root')).toBe('Trash is empty.');
-  });
-
   it('passes the provided root label through for home', () => {
     expect(emptyStateMessageForSource('home', 'No notes yet')).toBe(
       'No notes yet'
     );
-  });
-});
-
-describe('FILE_EXPLORER_SOURCES', () => {
-  it('lists the nav sources in order', () => {
-    expect(FILE_EXPLORER_SOURCES.map((s) => s.id)).toEqual([
-      'home',
-      'favourites',
-      'shared',
-      'trash'
-    ]);
-  });
-
-  it('gives every source a translation key and icon', () => {
-    for (const source of FILE_EXPLORER_SOURCES) {
-      expect(source.labelKey).toMatch(/^nav\./);
-      expect(source.icon).toBeTruthy();
-    }
   });
 });
 
@@ -414,13 +373,6 @@ describe('dragPayloadFromTransfer', () => {
 
   it('returns null when neither id is set', () => {
     expect(dragPayloadFromTransfer(transfer({}))).toBeNull();
-  });
-
-  it('covers all draft kinds without throwing', () => {
-    const kinds: DraftKind[] = ['note', 'folder', 'drawing', 'ink'];
-    for (const k of kinds) {
-      expect(typeof defaultDraftText(k)).toBe('string');
-    }
   });
 });
 

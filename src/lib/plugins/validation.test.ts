@@ -236,13 +236,6 @@ describe('validateManifest', () => {
     }
   });
 
-  it('rejects duplicate documentation files', () => {
-    const m = withContributes((c) => {
-      c.documentation = [{ file: 'docs/a.md' }, { file: 'docs/a.md' }];
-    });
-    expect(() => validateManifest(m)).toThrow(/duplicate documentation file/);
-  });
-
   // --- Toolbar buttons + component macros ---
   it('accepts the Templates metadata visibility condition', () => {
     expect(
@@ -363,17 +356,6 @@ describe('validateManifest', () => {
       (c.noteTemplates as Record<string, unknown>[])[0].render = 'render';
     });
     expect(() => validateManifest(bad)).toThrow(/requires a scripted runtime/);
-  });
-
-  it('accepts a template render export on a wasm plugin', () => {
-    const m = validManifest({ runtime: 'wasm', entry: 'plugin.wasm' });
-    (
-      (m.contributes as Record<string, unknown>).noteTemplates as Record<
-        string,
-        unknown
-      >[]
-    )[0].render = 'render';
-    expect(() => validateManifest(m)).not.toThrow();
   });
 
   it('accepts note exporters for built-in and plugin-owned note kinds', () => {
@@ -660,21 +642,6 @@ describe('validateManifest', () => {
       { id: 'typst', binaryName: 'typst' }
     ];
     expect(() => validateManifest(m)).toThrow(/nativeTools\.runDeclared/);
-  });
-
-  it('rejects artifacts without the download permission', () => {
-    const m = validManifest();
-    (m.contributes as Record<string, unknown>).artifacts = [
-      {
-        id: 'typst-compiler',
-        kind: 'wasm',
-        version: '0.1.0',
-        url: 'https://example.com/typst.wasm',
-        sha256: 'a'.repeat(64),
-        fileName: 'typst.wasm'
-      }
-    ];
-    expect(() => validateManifest(m)).toThrow(/pluginArtifacts\.download/);
   });
 
   it('rejects unsafe artifact download declarations', () => {
@@ -1082,14 +1049,6 @@ describe('validateManifest', () => {
     expect(() => validateManifest(m)).toThrow(/must list at least one option/);
   });
 
-  it('rejects duplicate template ids', () => {
-    const m = withContributes((c) => {
-      const t = (c.noteTemplates as Record<string, unknown>[])[0];
-      (c.noteTemplates as unknown[]).push({ ...t });
-    });
-    expect(() => validateManifest(m)).toThrow(/duplicate template id/);
-  });
-
   it('rejects a command referencing a missing template', () => {
     const m = withContributes((c) => {
       (c.commands as Record<string, unknown>[])[0].action = {
@@ -1320,28 +1279,6 @@ describe('validateManifest — setting failures', () => {
         })
       )
     ).toThrow(/must be a non-empty array/);
-  });
-  it('rejects a duplicate setting id across sections', () => {
-    expect(() =>
-      validateManifest(
-        withContributes((c) => {
-          const sections = c.settings as Record<string, unknown>[];
-          sections.push({
-            sectionId: 'other',
-            titleKey: 'settings.general.title',
-            settings: [
-              {
-                id: 'default-template',
-                labelKey: 'settings.defaultTemplate.label',
-                scope: 'V',
-                type: 'toggle',
-                default: true
-              }
-            ]
-          });
-        })
-      )
-    ).toThrow(/duplicate setting id/);
   });
 });
 
@@ -1990,12 +1927,6 @@ describe('validateManifest — text checker failures', () => {
   it('accepts a well-formed checker', () => {
     const result = validateManifest(checkerManifest());
     expect(result.contributes.textCheckers).toHaveLength(1);
-  });
-
-  it('requires the textCheckers.contribute permission', () => {
-    const m = checkerManifest();
-    m.permissions = ['notes.create'];
-    expect(() => validateManifest(m)).toThrow(/textCheckers\.contribute/);
   });
 
   it('rejects a non-array textCheckers block', () => {

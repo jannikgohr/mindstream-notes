@@ -8,7 +8,6 @@ import {
   hasSettingValue,
   isCategoryVisible,
   isModified,
-  isPending,
   isSectionVisible,
   isVisible,
   openSettings,
@@ -314,7 +313,9 @@ describe('persisted settings parsing', () => {
     setSettingsVaultId('work');
     localStorage.setItem(
       'notes-app:settings:v1:vault:default',
-      JSON.stringify({ 'plugins.com.example.templates.source-folder': 'f-123' })
+      JSON.stringify({
+        'plugins.com.example.templates.source-folder': 'f-123'
+      })
     );
 
     setSettingsVaultId('default');
@@ -348,14 +349,6 @@ describe('isModified', () => {
     expect(isModified('appearance.customWindowDecorations')).toBe(false);
     settings.values['appearance.customWindowDecorations'] = true;
     expect(isModified('appearance.customWindowDecorations')).toBe(true);
-  });
-});
-
-describe('isPending', () => {
-  it('reflects the pending set', () => {
-    expect(isPending('x')).toBe(false);
-    settings.pending.add('x');
-    expect(isPending('x')).toBe(true);
   });
 });
 

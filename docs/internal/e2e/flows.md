@@ -691,7 +691,7 @@ surfaced on Android but is covered by Rust tests on `unknown_words`.
 | `single/close-save.e2e.ts`       | the last edit is saved when the main window closes at once, and a popout saves before returning its note  |
 | `single/drawing-embeds.e2e.ts`   | https embeds in a drawing load under the packaged app's CSP                                               |
 | `single/journal.e2e.ts`          | the Journal calendar creates today's note from a template, once per day, and falls back when disabled     |
-| `single/plugins.e2e.ts`          | discovery, a bundled Rust component over IPC, the settings overview, disabled state across a restart      |
+| `single/plugins.e2e.ts`          | discovery, a bundled Rust component over IPC, disabled state across a restart                             |
 | `single/plugin-lifecycle.e2e.ts` | a signed Wasm plugin's approval, storage, disable and remove, without blocking frames or another plugin   |
 | `single/import-notes.e2e.ts`     | an Obsidian vault import with links, assets and counts, across a restart                                  |
 | `multi/collab-confirm.e2e.ts`    | restore asks for confirmation with a peer present (markdown/PDF), not when solo, and not for ink/freeform |

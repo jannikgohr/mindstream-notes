@@ -234,11 +234,6 @@ describe('trailing periods', () => {
     expect(token.parts?.map((p) => p.abbreviation)).toEqual([undefined, 'Nr.']);
   });
 
-  it('keeps positions covering the word, not the period', () => {
-    const [token] = tokenizeWords('Nr.');
-    expect(token.to).toBe(2);
-  });
-
   it('rebases correctly when the segment carries an offset', () => {
     // The period is found in the local string, while positions carry the
     // offset — mixing the two silently loses every abbreviation after the

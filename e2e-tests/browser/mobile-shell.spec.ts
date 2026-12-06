@@ -2,10 +2,10 @@ import { expect, test } from '@playwright/test';
 import { setTemplateFolder } from './template-sources';
 
 /**
- * The mobile shell's chrome, which follows the desktop's: the vault tile
- * opens the vault sheet, the create bar shows the default kind and pinned
- * kinds and its sortable menu changes both, and the note details sheet reads
- * once.
+ * The mobile shell's chrome, which follows the desktop's: the create bar
+ * shows the default kind and pinned kinds and its sortable menu changes both,
+ * and the note details sheet reads once. native-only-controls.spec.ts covers
+ * the vault sheet.
  *
  * The mobile shell is chosen from navigator.userAgent (see lib/platform.ts).
  */
@@ -18,14 +18,6 @@ test.use({
   userAgent: ANDROID_UA,
   viewport: { width: 412, height: 915 },
   hasTouch: true
-});
-
-test('the vault tile opens the vault sheet', async ({ page }) => {
-  await page.goto('/');
-  await page.getByRole('button', { name: 'Switch vault' }).click();
-  const sheet = page.getByRole('dialog', { name: 'Vaults' });
-  await expect(sheet).toBeVisible();
-  await expect(sheet.getByText('Default', { exact: true })).toBeVisible();
 });
 
 test('the create menu pins quick buttons and sorts the default to the top', async ({

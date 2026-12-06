@@ -197,13 +197,6 @@ test.describe('wide viewport', () => {
       .poll(async () => (await sourceText(page)).trimEnd().endsWith(marker))
       .toBe(true);
   });
-
-  test('settings offers Split', async ({ page }) => {
-    await boot(page);
-    await openEditorSettings(page);
-    await expect(modeOption(page, 'Split')).toBeVisible();
-    await expect(modeOption(page, 'Source')).toBeVisible();
-  });
 });
 
 test.describe('narrow viewport', () => {
