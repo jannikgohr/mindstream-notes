@@ -247,9 +247,12 @@ jobs:
             xauth \
             dbus
 
+      # Linux keeps the instrumented build too. A key of its own lets that
+      # cache save: rust-cache never saves over an exact key match.
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          key: ${{ runner.os == 'Linux' && 'llvm-cov' || '' }}
       - uses: taiki-e/install-action@cargo-llvm-cov
         if: runner.os == 'Linux'
 
