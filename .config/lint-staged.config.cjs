@@ -4,6 +4,6 @@ module.exports = {
   ],
   // Theme guardrail — see docs/internal/theming.md. Runs on the staged files only, so
   // a commit that reintroduces a raw palette utility or colour literal fails
-  // here rather than at pre-push.
+  // here rather than in CI.
   'src/**/*.{svelte,css,ts}': ['node src-tauri/scripts/lint-theme.mjs']
 };

@@ -13,9 +13,9 @@ name = "mindstream_notes_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 # The plugin runtime is its own crate so it builds without Tauri (see its
-# Cargo.toml). Listing it in default-members keeps `cargo test` here, which CI
-# and the pre-push hook run, covering both. The storage core is also a
-# default member so its migrated tests run with the native regression suite.
+# Cargo.toml). Listing it in default-members makes a plain `cargo test` here
+# cover both. The storage core is also a default member so its migrated tests
+# run with the native regression suite.
 [workspace]
 members = [".", "plugin-runtime", "plugin-fixtures", "storage-core", "browser-wasm", "ink"]
 exclude = ["vendor/sqlite-wasm-vfs"]

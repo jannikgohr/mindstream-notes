@@ -57,13 +57,12 @@ The commit body has no line-length limit, so wrap it however reads best.
 ## What the hooks do
 
 `pnpm install` sets up husky, so these run on their own. If one fails it blocks
-the commit or push; fix the underlying issue rather than skipping the hook.
+the commit; fix the underlying issue rather than skipping the hook.
 
 | Hook           | What it runs                                                                                                                     |
 | -------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | **pre-commit** | `lint-staged` (prettier `--check` on staged web/docs files, and the theme lint on staged `src/` files), then `format:rust:check` |
 | **commit-msg** | `commitlint` (the rules above)                                                                                                   |
-| **pre-push**   | `pnpm check` and `pnpm test`                                                                                                     |
 
 One thing to know about the pre-commit step: prettier runs in check mode, not
 write mode, so it complains about unformatted files instead of fixing them for
@@ -78,11 +77,8 @@ pnpm format:rust
 
 ## Tests and coverage
 
-The pre-push hook runs `pnpm check` and `pnpm test`, so a type error or a
-failing frontend unit test stops the push for you. The build, `cargo test` and
-the server's tests are left to CI; [`.husky/pre-push`](.husky/pre-push) says
-why. While you're working it's usually quicker to run just the piece you care
-about:
+No hook runs the tests. CI runs them on pull requests and on pushes to `main`,
+so run the pieces your change touches before you push:
 
 ```sh
 pnpm check          # svelte-check (types + Svelte diagnostics)
@@ -102,8 +98,7 @@ through the v8 provider and Rust through `cargo-llvm-cov`. Integration surfaces
 number and covered by the e2e suites instead. The sync server is measured
 differently: its integration tests run the server inside the test process, so
 they count, and its floor sits a little under the measured number and goes up as
-tests land. The pre-push hook doesn't measure coverage, but CI does, and you can
-check it yourself:
+tests land. CI measures coverage, and you can check it yourself:
 
 ```sh
 pnpm test:coverage          # frontend, enforces 80%
