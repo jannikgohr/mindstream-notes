@@ -354,7 +354,7 @@ jobs:
 
       - name: Summarize native fixture builds
         if: always()
-        run: node scripts/summarize-fixture-builds.mjs src-tauri/target/debug/build
+        run: node scripts/summarize-fixture-builds.mjs src-tauri/target/debug/build src-tauri/target/llvm-cov-target/debug/build
 
       - name: Note skipped Codecov upload
         if: ${{ runner.os == 'Linux' && env.CODECOV_TOKEN == '' }}

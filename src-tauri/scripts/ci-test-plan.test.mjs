@@ -78,6 +78,7 @@ const sources = {
   'src-tauri/src/file_lock.rs': '#[cfg(all(test, not(windows)))]\nmod tests {}',
   'src-tauri/src/tray.rs': 'if cfg!(target_os = "macos") {}',
   'src-tauri/scripts/tauri.mjs': "if (process.platform === 'win32') {}",
+  'vite.config.ts': "target: process.env.TAURI_ENV_PLATFORM === 'windows'",
   'src-tauri/src/main.rs':
     '#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]'
 };
@@ -102,6 +103,7 @@ test('PRs touching platform code or build config run on every system', () => {
     'src-tauri/src/tray.rs',
     'src-tauri/scripts/tauri.mjs',
     'src-tauri/src/main.rs',
+    'vite.config.ts',
     'plugin-sdk/typescript/package.json',
     'src-tauri/src/drawing/platform/windows.rs',
     'src-tauri/Cargo.lock',

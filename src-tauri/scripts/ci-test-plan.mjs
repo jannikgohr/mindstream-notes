@@ -21,7 +21,7 @@ const PLATFORM_PATHS = [
   /^src-tauri\/plugin-runtime\//
 ];
 const PLATFORM_CODE =
-  /\bcfg(?:_attr)?!?\([^)]*\b(?:target_os|target_family|windows|unix)\b|\bwindows_subsystem\b|process\.platform|\bos\.platform\(/;
+  /\bcfg(?:_attr)?!?\([^)]*\b(?:target_os|target_family|windows|unix)\b|\bwindows_subsystem\b|process\.platform|TAURI_ENV_PLATFORM|\bos\.platform\(/;
 
 /**
  * The desktop systems the js, rust and plugin-runtime jobs run on.
