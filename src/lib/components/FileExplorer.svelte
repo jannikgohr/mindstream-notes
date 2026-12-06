@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, untrack } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { createMenuBuilder } from './file-explorer-menu';
   import {
     convertPdfNote,
@@ -11,10 +11,13 @@
   } from './file-tree-actions';
   import {
     ChevronRight,
+    ChevronsDownUp,
+    ChevronsUpDown,
     Feather,
     FileText,
     Folder,
     FolderOpen,
+    LocateFixed,
     PencilRuler,
     Share2,
     Trash2,
@@ -106,6 +109,8 @@
     draftHasName,
     emptyStateMessageForSource,
     dragItemsForStart,
+    folderIds,
+    foldersAboveNote,
     itemFromSelectionKey,
     nodeKey,
     selectedItemsFromKeys,
@@ -869,24 +874,89 @@
     await moveManyTo(items, targetFolderId).catch(toastRefusal);
   }
 
-  function setFolderOpen(id: string, open: boolean) {
+  function setFoldersOpen(ids: string[], open: boolean) {
     if (!filtering) {
-      expanded[id] = open;
+      for (const id of ids) expanded[id] = open;
       return;
     }
-    const ids =
+    const closed =
       closedWhileFiltering.key === filterKey
         ? { ...closedWhileFiltering.ids }
         : {};
-    if (open) delete ids[id];
-    else ids[id] = true;
-    closedWhileFiltering = { key: filterKey, ids };
+    for (const id of ids) {
+      if (open) delete closed[id];
+      else closed[id] = true;
+    }
+    closedWhileFiltering = { key: filterKey, ids: closed };
+  }
+  function setFolderOpen(id: string, open: boolean) {
+    setFoldersOpen([id], open);
   }
   function openFolder(id: string) {
     setFolderOpen(id, true);
   }
   function toggleFolder(id: string) {
     setFolderOpen(id, !openFolders[id]);
+  }
+
+  // A folder inside a closed one is out of sight, so only the top level
+  // decides whether the next press collapses or expands.
+  const hasFolders = $derived(sourceNodes.some((n) => n.kind === 'folder'));
+  const anyFolderOpen = $derived(
+    sourceNodes.some((n) => n.kind === 'folder' && openFolders[n.id])
+  );
+  function toggleAllFolders() {
+    // Delete would otherwise act on selected rows the collapse hid.
+    if (anyFolderOpen) clearFileTreeInteractionState();
+    setFoldersOpen(folderIds(sourceNodes), !anyFolderOpen);
+  }
+
+  const HEADER_BUTTON_CLASS =
+    'inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50';
+
+  async function locateActiveNote() {
+    const id = ui.activeNoteId;
+    if (!id) return;
+    const viewNodes = (view: DesktopNoteSource) =>
+      view === source
+        ? sourceNodes
+        : filterNodesByTags(
+            nodesForDesktopSource(
+              view,
+              sortedTree,
+              tree.notesById,
+              tree.collectionsById,
+              trashView.scope
+            ),
+            tree.notesById,
+            tagFilter.tags
+          );
+    const views: DesktopNoteSource[] = [source, 'home', 'shared'];
+    const view = views.find((v) => foldersAboveNote(viewNodes(v), id));
+    if (!view) {
+      pushToast(tUi('fileTree.locate.missing'));
+      return;
+    }
+    if (view !== source) {
+      if (!onSourceChange) return;
+      onSourceChange(view);
+      await tick();
+    }
+    setFoldersOpen(foldersAboveNote(sourceNodes, id) ?? [], true);
+    const key = selectionKeyForItem({ kind: 'note', id });
+    selectedKeys = [key];
+    selectionAnchor = key;
+    activeKey = key;
+    await tick();
+    const row = treeEl?.querySelector(`[data-note-id="${CSS.escape(id)}"]`);
+    row?.scrollIntoView({ block: 'nearest' });
+    row?.animate(
+      [
+        { boxShadow: '0 0 0 2px var(--accent-brand)' },
+        { boxShadow: '0 0 0 2px transparent' }
+      ],
+      { duration: 1200, easing: 'ease-out' }
+    );
   }
   function emptyStateMessage(): string {
     if (filtering) return tUi('tagFilter.noMatches');
@@ -1080,6 +1150,34 @@
         >
       {/if}
       <div class="flex shrink-0 items-center gap-0.5">
+        <button
+          type="button"
+          class={HEADER_BUTTON_CLASS}
+          disabled={!ui.activeNoteId}
+          onclick={() => void locateActiveNote()}
+          use:tooltip={tUi('fileTree.locate')}
+          aria-label={tUi('fileTree.locate')}
+        >
+          <LocateFixed class="size-3.5" />
+        </button>
+        <button
+          type="button"
+          class={HEADER_BUTTON_CLASS}
+          disabled={!hasFolders}
+          onclick={toggleAllFolders}
+          use:tooltip={tUi(
+            anyFolderOpen ? 'fileTree.collapseAll' : 'fileTree.expandAll'
+          )}
+          aria-label={tUi(
+            anyFolderOpen ? 'fileTree.collapseAll' : 'fileTree.expandAll'
+          )}
+        >
+          {#if anyFolderOpen}
+            <ChevronsDownUp class="size-3.5" />
+          {:else}
+            <ChevronsUpDown class="size-3.5" />
+          {/if}
+        </button>
         <TagFilterControl />
         <SortControl
           strategy={ui.sortStrategy}
@@ -1397,6 +1495,7 @@
       class="file-tree-note-row group flex w-full items-center gap-0.5 rounded-md pr-1 hover:bg-accent hover:text-accent-foreground"
       class:bg-accent={isSelected}
       class:active-note={ui.activeNoteId === node.id}
+      data-note-id={node.id}
       class:opacity-60={drag?.kind === 'note' && drag.id === node.id}
       ondragstart={(e) => onNoteDragStart(e, node.id)}
       ondragend={onDragEnd}
