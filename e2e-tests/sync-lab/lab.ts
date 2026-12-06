@@ -19,6 +19,7 @@ import { remote } from 'webdriverio';
 import { signupAccount, type TestAccount } from '../app/helpers/accounts.js';
 import { waitForClientReady } from '../app/helpers/harness.js';
 import { appBinary, tauriDriverPath } from '../app/helpers/preflight.js';
+import { startTestKeyring } from '../app/helpers/test-keyring.js';
 import { webviewEnvironment } from '../app/helpers/worker-isolation.js';
 
 export const APP = process.env.SYNC_LAB_APP ?? appBinary;
@@ -148,6 +149,7 @@ export async function startDevice(
   runDir: string,
   database?: string
 ): Promise<Device> {
+  await startTestKeyring();
   const port = PORT_BASE + 10 * slot;
   const profileDir = join(runDir, name);
   mkdirSync(join(profileDir, 'dict'), { recursive: true });
@@ -271,6 +273,6 @@ export async function stopAll() {
 
 // A scenario that throws or is interrupted must not leave apps running.
 process.on('exit', () => started.forEach(({ driver }) => killGroup(driver)));
-for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
   process.on(signal, () => process.exit(130));
 }
