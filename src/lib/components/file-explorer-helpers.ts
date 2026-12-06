@@ -330,3 +330,25 @@ export function dragPayloadFromTransfer(
   if (folderId) return { kind: 'folder', id: folderId };
   return null;
 }
+
+/** The folders above note `id`, outermost first, or null when it is not in `nodes`. */
+export function foldersAboveNote(
+  nodes: TreeNode[],
+  id: string
+): string[] | null {
+  for (const node of nodes) {
+    if (node.kind === 'note') {
+      if (node.id === id) return [];
+      continue;
+    }
+    const below = foldersAboveNote(node.children, id);
+    if (below) return [node.id, ...below];
+  }
+  return null;
+}
+
+export function folderIds(nodes: TreeNode[]): string[] {
+  return nodes.flatMap((node) =>
+    node.kind === 'folder' ? [node.id, ...folderIds(node.children)] : []
+  );
+}

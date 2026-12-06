@@ -5,6 +5,8 @@ import {
   draftHasName,
   draftKindToNoteKind,
   emptyStateMessageForSource,
+  folderIds,
+  foldersAboveNote,
   itemFromSelectionKey,
   mergeSelection,
   nodeKey,
@@ -127,6 +129,13 @@ describe('selection helpers', () => {
       'n:b1',
       'n:root'
     ]);
+  });
+
+  it('finds the folders above a note', () => {
+    expect(foldersAboveNote(treeNodes, 'b1')).toEqual(['a', 'b']);
+    expect(foldersAboveNote(treeNodes, 'root')).toEqual([]);
+    expect(foldersAboveNote(treeNodes, 'missing')).toBeNull();
+    expect(folderIds(treeNodes)).toEqual(['a', 'b']);
   });
 
   it('computes ranges in either direction', () => {
