@@ -133,6 +133,7 @@ export const CONTRIBUTION_POINTS = {
   documentation: null,
   commands: null,
   sourceLanguages: null,
+  markdownExtensions: null,
   noteKinds: null,
   noteTemplates: null,
   noteExporters: null,
@@ -272,6 +273,22 @@ export const PLUGIN_SOURCE_LANGUAGE_HOST_PROVIDERS = ['typst'] as const;
 
 export type PluginSourceLanguageHostProvider =
   (typeof PLUGIN_SOURCE_LANGUAGE_HOST_PROVIDERS)[number];
+
+export const PLUGIN_MARKDOWN_EXTENSION_HOST_PROVIDERS = ['callouts'] as const;
+
+export type PluginMarkdownExtensionHostProvider =
+  (typeof PLUGIN_MARKDOWN_EXTENSION_HOST_PROVIDERS)[number];
+
+/**
+ * Markdown editor syntax a plugin switches on. Like source languages, the code
+ * is the app's: a plugin can only pick one of the providers listed above.
+ */
+export interface PluginMarkdownExtensionContribution {
+  provider: {
+    type: 'host';
+    id: PluginMarkdownExtensionHostProvider;
+  };
+}
 
 /**
  * A source-editor language mode a plugin can opt a note kind into.
@@ -882,6 +899,7 @@ export interface PluginContributions {
   nativeTools?: PluginNativeToolContribution[];
   nativeServices?: PluginNativeServiceContribution[];
   sourceLanguages?: PluginSourceLanguageContribution[];
+  markdownExtensions?: PluginMarkdownExtensionContribution[];
   noteExporters?: PluginNoteExporterContribution[];
   noteTemplates?: PluginNoteTemplateContribution[];
   noteKinds?: PluginNoteKindContribution[];

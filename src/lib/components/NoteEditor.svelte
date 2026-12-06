@@ -52,6 +52,7 @@
     clearNoteViewMode
   } from '$lib/stores/note-view-mode.svelte';
   import { getSettingValue, settings } from '$lib/settings/store.svelte';
+  import { markdownExtensionEnabled } from '$lib/plugins/registry.svelte';
   import {
     checkSegments,
     spellcheckEnabled,
@@ -99,6 +100,7 @@
     createWikilinkBridge,
     createMarkdownSearchBridge,
     createUserMentionBridge,
+    refreshCallouts,
     refreshMentionDecorations,
     refreshWikilinkDecorations,
     type MentionUser
@@ -181,6 +183,7 @@
   const mermaidEnabled = $derived(
     (getSettingValue('editor.mermaid') as boolean | undefined) ?? true
   );
+  const calloutsEnabled = $derived(markdownExtensionEnabled('callouts'));
   // Spellcheck squiggles.
   //
   // The plugin is registered unconditionally on both surfaces and asks
@@ -525,6 +528,17 @@
     };
   });
 
+  // Plugin discovery can finish after a restored note has opened.
+  $effect(() => {
+    void calloutsEnabled;
+    if (!crepe) return;
+    try {
+      crepe.editor.action((ctx) => refreshCallouts(ctx.get(editorViewCtx)));
+    } catch {
+      // Editor not fully materialised yet; it asks when it is.
+    }
+  });
+
   // A linked note can go to the trash, come back, or be deleted for good
   // while this note is open. The tree is replaced whole when that happens,
   // and whether a missing note was deleted is answered after the links ask.
@@ -615,6 +629,7 @@
         mathEnabled,
         autoPairEnabled,
         mermaidEnabled,
+        calloutsEnabled: () => calloutsEnabled,
         wikilinksEnabled,
         wikilinkOpenOnClick: () => wikilinkOpenOnClick,
         wikilinkBridge,

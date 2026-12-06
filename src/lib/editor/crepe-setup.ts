@@ -35,6 +35,8 @@ import { Plugin } from '@milkdown/kit/prose/state';
 import {
   addMermaidMenuItem,
   autoPair,
+  calloutBlockquoteHandler,
+  callouts,
   diagnosticsPlugin,
   emptyTaskListItems,
   installBlockHandleGuard,
@@ -90,6 +92,12 @@ export interface CrepeSetupOptions {
   onDiagnosticMenu?: ProseDiagnosticsOptions['onRequestMenu'];
   /** Closes it again when the document changes underneath. */
   onDiagnosticMenuDismiss?: ProseDiagnosticsOptions['onDismissMenu'];
+  /**
+   * Draw `> [!type]` blockquotes as callouts. Switched on by a plugin that
+   * contributes the `callouts` Markdown extension. A predicate, because that
+   * plugin can register after the note opens; see `refreshCallouts`.
+   */
+  calloutsEnabled?: () => boolean;
   /** When false, the auto-pair plugin isn't even registered. */
   autoPairEnabled: boolean;
   /**
@@ -282,7 +290,13 @@ export function buildCrepe(opts: CrepeSetupOptions): Crepe {
       // Empty task items ("- [ ]") lose their checkbox under the stock gfm
       // handler; see `taskListItemHandler`. `handlers` is applied after the
       // extensions', so this override wins.
-      handlers: { ...prev.handlers, listItem: taskListItemHandler },
+      // `blockquote` keeps a callout's `[!type]` unescaped whether or not the
+      // Callouts plugin draws it; see `calloutBlockquoteHandler`.
+      handlers: {
+        ...prev.handlers,
+        listItem: taskListItemHandler,
+        blockquote: calloutBlockquoteHandler
+      },
       // `join` decides how many blank lines go between two siblings (a return
       // of n emits n blank lines; `undefined` = no opinion, use the default 1).
       join: [
@@ -382,6 +396,7 @@ export function buildCrepe(opts: CrepeSetupOptions): Crepe {
     }
   }
   if (opts.autoPairEnabled) crepe.editor.use(autoPair);
+  if (opts.calloutsEnabled) crepe.editor.use(callouts(opts.calloutsEnabled));
 
   // Diagnostics last: it only decorates and never handles input, so it
   // cannot shadow the plugins above. Registered unconditionally — see

@@ -49,6 +49,11 @@ export { parseUserHref, userHref } from './user-mention-href';
 /* --- WYSIWYG (Milkdown / ProseMirror) ------------------------------------- */
 
 export { autoPair } from './prose/auto-pair';
+export {
+  calloutBlockquoteHandler,
+  callouts,
+  refreshCallouts
+} from './prose/callouts';
 export { isEmptyParagraph, preserveBlankLines } from './prose/blank-lines';
 export { installBlockHandleGuard } from './prose/block-handle-guard';
 export {

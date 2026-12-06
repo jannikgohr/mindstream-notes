@@ -599,6 +599,20 @@ describe('validateManifest', () => {
     expect(validateManifest(m).contributes.sourceLanguages).toHaveLength(1);
   });
 
+  it('accepts the callouts Markdown extension and refuses unknown ones', () => {
+    const callouts = withContributes((c) => {
+      c.markdownExtensions = [{ provider: { type: 'host', id: 'callouts' } }];
+    });
+    expect(validateManifest(callouts).contributes.markdownExtensions).toEqual([
+      { provider: { type: 'host', id: 'callouts' } }
+    ]);
+
+    const unknown = withContributes((c) => {
+      c.markdownExtensions = [{ provider: { type: 'host', id: 'footnotes' } }];
+    });
+    expect(() => validateManifest(unknown)).toThrow(/host Markdown extension/);
+  });
+
   it('rejects unsafe source language contributions', () => {
     const badProvider = withContributes((c) => {
       c.sourceLanguages = [

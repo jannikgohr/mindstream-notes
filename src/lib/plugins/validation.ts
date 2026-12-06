@@ -29,6 +29,7 @@ import {
   PLUGIN_EDITOR_TOOLBAR_ITEMS,
   PLUGIN_NOTE_EXPORT_FORMATS,
   PLUGIN_PREVIEW_MIME_TYPES,
+  PLUGIN_MARKDOWN_EXTENSION_HOST_PROVIDERS,
   PLUGIN_SOURCE_LANGUAGE_HOST_PROVIDERS,
   PLUGIN_TOOLBAR_LOCATIONS,
   PLUGIN_VIEW_MODE_PREVIEW_ICONS,
@@ -150,6 +151,9 @@ const VARIABLE_TYPES = new Set<PluginTemplateVariable['type']>([
 const ARTIFACT_KINDS = new Set<PluginArtifactKind>(PLUGIN_ARTIFACT_KINDS);
 const SOURCE_LANGUAGE_HOST_PROVIDERS = new Set<string>(
   PLUGIN_SOURCE_LANGUAGE_HOST_PROVIDERS
+);
+const MARKDOWN_EXTENSION_HOST_PROVIDERS = new Set<string>(
+  PLUGIN_MARKDOWN_EXTENSION_HOST_PROVIDERS
 );
 const NOTE_EXPORT_FORMATS = new Set<PluginNoteExportFormat>(
   PLUGIN_NOTE_EXPORT_FORMATS
@@ -1916,6 +1920,30 @@ export function validateManifest(input: unknown): PluginManifest {
   for (const [i, language] of sourceLanguages.entries()) {
     validateSourceLanguage(pluginId, language, `sourceLanguages[${i}]`);
     claimId(seenSourceLanguageIds, language.id, 'source language id');
+  }
+
+  // ---- Markdown editor extensions --------------------------------------
+  const markdownExtensions = contributionList(
+    contributes.markdownExtensions,
+    'markdownExtensions'
+  );
+  const seenMarkdownProviders = new Set<string>();
+  for (const [i, extension] of markdownExtensions.entries()) {
+    const path = `markdownExtensions[${i}]`;
+    const provider = extension?.provider;
+    if (!provider || typeof provider !== 'object' || provider.type !== 'host') {
+      throw new PluginValidationError(
+        pluginId,
+        `${path}.provider must be { "type": "host", "id": … }`
+      );
+    }
+    if (!MARKDOWN_EXTENSION_HOST_PROVIDERS.has(provider.id)) {
+      throw new PluginValidationError(
+        pluginId,
+        `${path}.provider.id ("${String(provider.id)}") is not a supported host Markdown extension`
+      );
+    }
+    claimId(seenMarkdownProviders, provider.id, 'Markdown extension');
   }
 
   // ---- Text checkers ---------------------------------------------------

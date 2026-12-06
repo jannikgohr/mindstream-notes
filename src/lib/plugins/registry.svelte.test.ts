@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   allPlugins,
+  markdownExtensionEnabled,
   pluginById,
   pluginCommands,
   pluginLoadError,
@@ -201,6 +202,18 @@ describe('note kinds', () => {
     setPluginEnabled('com.example.kinds', false);
     expect(pluginNoteKinds()).toHaveLength(0);
     expect(pluginNoteKind('plugin.com.example.kinds.document')).toBeUndefined();
+  });
+});
+
+describe('Markdown extensions', () => {
+  it('turns callouts on only while the contributing plugin is enabled', async () => {
+    const { default: callouts } =
+      await import('../../../plugins/callouts/manifest.json');
+    expect(markdownExtensionEnabled('callouts')).toBe(false);
+    registerPlugin(callouts);
+    expect(markdownExtensionEnabled('callouts')).toBe(true);
+    setPluginEnabled('com.mindstream.callouts', false);
+    expect(markdownExtensionEnabled('callouts')).toBe(false);
   });
 });
 

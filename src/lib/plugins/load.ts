@@ -23,7 +23,10 @@ import { isTauri } from '$lib/api/core';
 import { pluginsDiscover, type DiscoveredPluginView } from '$lib/api/plugins';
 import { readAppStorage, writeAppStorage } from '$lib/storage/app-storage';
 import { isRecord } from '$lib/validation';
-import { bundledWasmManifests } from './browser-runtime';
+import {
+  bundledDeclarativeManifests,
+  bundledWasmManifests
+} from './browser-runtime';
 import {
   allPlugins,
   unregisterPlugin,
@@ -130,7 +133,10 @@ function applyDiscovered(view: DiscoveredPluginView): void {
  */
 export async function loadPlugins(): Promise<void> {
   if (!isTauri()) {
-    for (const manifest of bundledWasmManifests()) {
+    for (const manifest of [
+      ...bundledWasmManifests(),
+      ...bundledDeclarativeManifests()
+    ]) {
       try {
         registerPlugin(manifest, { enabled: browserPluginEnabled(manifest) });
       } catch (err) {
