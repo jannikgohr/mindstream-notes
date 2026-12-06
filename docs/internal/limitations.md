@@ -70,6 +70,18 @@ that the content changed.
 Implication: do not promise a global "this note was restored on {date} by
 {user}" audit trail. There isn't one, by design.
 
+Each version records its `origin`, `local` or `remote`. A pull records what it
+changed as a `remote` version (`history::before_pull`/`after_pull`), but only
+when the note had nothing saved since its last version; otherwise the editor's
+next capture takes the change along as `local`. The same happens when a pull
+keeps a Markdown note's local body over a merged state (both sides edited, the
+local side unpushed): nothing renders the merge until an editor saves the
+note again, so the pull records nothing and the merge lands in the next
+`local` version. Editors mark a capture
+`remote` only when every change since the last one came from a peer or a
+sync merge. Drawing canvases take live peer edits through Excalidraw's own
+scene, which reaches the Yjs doc as a local write, so those count as `local`.
+
 ### The "Undo restore" affordance is local and ephemeral — _by design_
 
 After a restore, the one-click Undo is held in the per-note bridge store

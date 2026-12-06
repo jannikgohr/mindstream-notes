@@ -28,6 +28,12 @@ export enum VersionActionEnum {
 
 export type VersionAction = `${VersionActionEnum}`;
 
+/**
+ * Where a version's change came from: this device, or another one through
+ * sync. A version that holds both counts as `local`.
+ */
+export type VersionOrigin = 'local' | 'remote';
+
 export interface VersionSummary {
   id: string;
   note_id: string;
@@ -50,6 +56,7 @@ export interface VersionSummary {
   tokens_removed: number;
   /** Uncompressed snapshot byte length. */
   size: number;
+  origin: VersionOrigin;
 }
 
 export interface Version extends VersionSummary {
@@ -67,7 +74,8 @@ export function captureNoteVersion(
   noteKind: NoteKind,
   action: VersionAction,
   snapshot: string,
-  refVersionId: string | null = null
+  refVersionId: string | null = null,
+  origin: VersionOrigin = 'local'
 ): Promise<VersionSummary | null> {
   assertNonEmptyString(noteId, 'captureNoteVersion.noteId');
   assertNoteKind(noteKind, 'captureNoteVersion.noteKind');
@@ -75,14 +83,15 @@ export function captureNoteVersion(
   assertString(snapshot, 'captureNoteVersion.snapshot');
   return invokeOrFallback<VersionSummary | null>(
     TauriCommandName.CaptureNoteVersion,
-    { noteId, noteKind, action, refVersionId, markdown: snapshot },
+    { noteId, noteKind, action, origin, refVersionId, markdown: snapshot },
     () =>
       mockApi.captureNoteVersion(
         noteId,
         noteKind,
         action,
         snapshot,
-        refVersionId
+        refVersionId,
+        origin
       ),
     parseOptionalVersionSummary
   );
@@ -96,14 +105,16 @@ export function captureNoteVersion(
 export function captureCurrentNoteVersion(
   noteId: string,
   action: VersionAction,
-  refVersionId: string | null = null
+  refVersionId: string | null = null,
+  origin: VersionOrigin = 'local'
 ): Promise<VersionSummary | null> {
   assertNonEmptyString(noteId, 'captureCurrentNoteVersion.noteId');
   assertVersionAction(action, 'captureCurrentNoteVersion.action');
   return invokeOrFallback<VersionSummary | null>(
     TauriCommandName.CaptureCurrentNoteVersion,
-    { noteId, action, refVersionId },
-    () => mockApi.captureCurrentNoteVersion(noteId, action, refVersionId),
+    { noteId, action, origin, refVersionId },
+    () =>
+      mockApi.captureCurrentNoteVersion(noteId, action, refVersionId, origin),
     parseOptionalVersionSummary
   );
 }
@@ -176,6 +187,13 @@ function parseVersionAction(value: unknown): VersionAction {
   return value;
 }
 
+function parseVersionOrigin(value: unknown): VersionOrigin {
+  if (value !== 'local' && value !== 'remote') {
+    throw new Error('VersionSummary.origin is not a known version origin');
+  }
+  return value;
+}
+
 function parseNoteKind(value: unknown): NoteKind {
   assertNoteKind(value, 'VersionSummary.note_kind');
   return value;
@@ -205,7 +223,8 @@ function parseVersionSummary(value: unknown): VersionSummary {
       raw.tokens_removed,
       'VersionSummary.tokens_removed'
     ),
-    size: assertNumber(raw.size, 'VersionSummary.size')
+    size: assertNumber(raw.size, 'VersionSummary.size'),
+    origin: parseVersionOrigin(raw.origin)
   };
 }
 

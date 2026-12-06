@@ -28,6 +28,13 @@ the version list, the restore entry and its **Undo** button stay on the device
 you restored on. Another device only sees that the note changed, so there is no
 shared record of who restored what, or when.
 
+### A version with your edits and synced ones counts as yours — _by design_
+
+Each version in History says **This device** or **From sync**. A version holds
+every change since the one before it, so when you edit a note while changes
+from another device or a collaborator arrive, the version holds both and says
+**This device**. **From sync** means none of its changes were made here.
+
 ### Undo after a restore is temporary — _by design_
 
 After a restore, **Undo** takes the note back to how it was. The button only

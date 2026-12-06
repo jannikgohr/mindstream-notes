@@ -253,6 +253,8 @@
     "history.previewUnavailable": "Für diesen Notiztyp ist noch keine visuelle Vorschau verfügbar. Du kannst diese Version trotzdem wiederherstellen.",
     "history.action.created": "Notiz erstellt",
     "history.action.edited": "Bearbeitet",
+    "history.origin.local": "Dieses Gerät",
+    "history.origin.remote": "Über Sync",
     "history.action.reverted": "Auf Version vom {date} zurückgesetzt",
     "history.action.revertedGeneric": "Frühere Version wiederhergestellt",
     "history.magnitude": "+{added} / −{removed} Wörter",

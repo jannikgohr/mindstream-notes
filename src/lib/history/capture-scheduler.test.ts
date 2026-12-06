@@ -11,18 +11,32 @@ const captureNoteVersion =
       snapshot: string
     ) => Promise<boolean>
   >();
+/** The origin each capture was made with, in order. */
+const origins: string[] = [];
 const bumpNoteHistory = vi.fn<(noteId: string) => void>();
 const getSettingValue = vi.fn<(key: string) => unknown>();
 
 vi.mock('$lib/api/history', () => ({
-  captureCurrentNoteVersion: (noteId: string, action: string) =>
-    captureCurrentNoteVersion(noteId, action),
+  captureCurrentNoteVersion: (
+    noteId: string,
+    action: string,
+    _ref: string | null,
+    origin: string
+  ) => {
+    origins.push(origin);
+    return captureCurrentNoteVersion(noteId, action);
+  },
   captureNoteVersion: (
     noteId: string,
     noteKind: string,
     action: string,
-    snapshot: string
-  ) => captureNoteVersion(noteId, noteKind, action, snapshot)
+    snapshot: string,
+    _ref: string | null,
+    origin: string
+  ) => {
+    origins.push(origin);
+    return captureNoteVersion(noteId, noteKind, action, snapshot);
+  }
 }));
 vi.mock('$lib/stores/note-history-bridge.svelte', () => ({
   bumpNoteHistory: (noteId: string) => bumpNoteHistory(noteId)
@@ -51,6 +65,7 @@ beforeEach(() => {
   captureCurrentNoteVersion.mockReset().mockResolvedValue(true);
   captureNoteVersion.mockReset().mockResolvedValue(true);
   bumpNoteHistory.mockReset();
+  origins.length = 0;
   getSettingValue.mockReset().mockReturnValue(undefined);
 });
 
@@ -187,6 +202,34 @@ describe('capture', () => {
 
     await history.capture('edited');
     expect(captureCurrentNoteVersion).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('origin', () => {
+  it('marks a capture of peer or sync changes alone as remote', async () => {
+    const history = make({});
+    history.schedule('remote');
+    await history.capture('edited');
+    expect(origins).toEqual(['remote']);
+  });
+
+  it('counts a capture as local once an edit here is among its changes', async () => {
+    const history = make({});
+    history.schedule('remote');
+    history.schedule();
+    history.schedule('remote');
+    await history.capture('edited');
+    history.schedule('remote');
+    await history.capture('edited');
+    expect(origins).toEqual(['local', 'remote']);
+  });
+
+  it('keeps explicit actions and baselines local', async () => {
+    const history = make({});
+    history.schedule('remote');
+    await history.capture('reverted');
+    await history.baseline();
+    expect(origins).toEqual(['local', 'local']);
   });
 });
 

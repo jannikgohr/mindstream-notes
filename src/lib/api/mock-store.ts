@@ -22,7 +22,12 @@ import type { Asset, UploadAssetInput } from './assets';
 import type { ImportPdfNoteInput, ImportInkPdfNoteInput } from './assets';
 import type { SearchHit } from './search';
 import type { SaveSignatureInput, SignatureRecord } from './signatures';
-import type { Version, VersionAction, VersionSummary } from './history';
+import type {
+  Version,
+  VersionAction,
+  VersionOrigin,
+  VersionSummary
+} from './history';
 import { mockSearchNotes } from './search-matcher';
 import type { DemoNote } from './onboarding';
 import { serializeYjsSnapshot } from '$lib/history/snapshot';
@@ -570,7 +575,8 @@ export const mockApi = {
     noteKind: NoteKind,
     action: VersionAction,
     markdown: string,
-    refVersionId: string | null
+    refVersionId: string | null,
+    origin: VersionOrigin = 'local'
   ): Promise<VersionSummary | null> {
     const forNote = noteVersions
       .filter((v) => v.note_id === noteId)
@@ -610,6 +616,7 @@ export const mockApi = {
       tokens_added: tok.added,
       tokens_removed: tok.removed,
       size: markdown.length,
+      origin,
       body: markdown,
       _seq: versionSeq++
     };
@@ -631,7 +638,8 @@ export const mockApi = {
   async captureCurrentNoteVersion(
     noteId: string,
     action: VersionAction,
-    refVersionId: string | null
+    refVersionId: string | null,
+    origin: VersionOrigin = 'local'
   ): Promise<VersionSummary | null> {
     const note = notes.get(noteId);
     if (!note) throw new Error(`note ${noteId} not found`);
@@ -644,7 +652,8 @@ export const mockApi = {
       note.note_kind,
       action,
       snapshot,
-      refVersionId
+      refVersionId,
+      origin
     );
   },
   async listNoteVersions(noteId: string): Promise<VersionSummary[]> {

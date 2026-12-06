@@ -242,7 +242,8 @@ const MIGRATIONS: &[Migration] = &[Migration {
         -- because it is applied as an ordinary edit. `body` is the
         -- DEFLATE-compressed markdown and `size` its uncompressed length.
         -- `ref_created` copies the restore target's time, so that the label
-        -- still renders once the target has aged out.
+        -- still renders once the target has aged out. `origin` says whether
+        -- the change was made here or arrived through sync.
         CREATE TABLE note_versions (
             id             TEXT PRIMARY KEY,
             note_id        TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
@@ -258,7 +259,9 @@ const MIGRATIONS: &[Migration] = &[Migration {
             tokens_added   INTEGER NOT NULL DEFAULT 0,
             tokens_removed INTEGER NOT NULL DEFAULT 0,
             body           BLOB NOT NULL,
-            size           INTEGER NOT NULL
+            size           INTEGER NOT NULL,
+            origin         TEXT NOT NULL DEFAULT 'local'
+                           CHECK (origin IN ('local', 'remote'))
         ) STRICT;
         CREATE INDEX idx_note_versions_note ON note_versions(note_id, created DESC);
 

@@ -268,7 +268,11 @@
   let awareness: Awareness | null = null;
   let annotationsMap: Y.Map<PdfAnnotation> | null = null;
   let formValuesMap: Y.Map<PdfFormValue> | null = null;
-  let yDocUpdateHandler: (() => void) | null = null;
+  let yDocUpdateHandler:
+    | ((update: Uint8Array, origin: unknown) => void)
+    | null = null;
+  /** Origin of a pulled state merged into the open doc. */
+  const PULLED_ORIGIN = Symbol('mindstream:pdf-pulled');
   let formValuesObserver:
     | ((event: Y.YMapEvent<PdfFormValue>, transaction: Y.Transaction) => void)
     | null = null;
@@ -1597,9 +1601,14 @@
       annotationsMap = localYDoc.getMap<PdfAnnotation>(PDF_ANNOTATIONS_MAP);
       formValuesMap = localYDoc.getMap<PdfFormValue>(PDF_FORM_VALUES_MAP);
       syncAnnotationsFromYDoc();
-      yDocUpdateHandler = () => {
+      yDocUpdateHandler = (_update: Uint8Array, origin: unknown) => {
         syncAnnotationsFromYDoc();
-        if (!restoringHistorySnapshot) historyCapture.schedule();
+        if (!restoringHistorySnapshot)
+          historyCapture.schedule(
+            origin === PULLED_ORIGIN || origin instanceof CollabProvider
+              ? 'remote'
+              : 'local'
+          );
         scheduleSave();
       };
       localYDoc.on('update', yDocUpdateHandler);
@@ -1716,7 +1725,7 @@
         try {
           const fresh = await loadNote(noteId);
           if (yDoc && fresh.yrs_state.length > 0) {
-            Y.applyUpdate(yDoc, new Uint8Array(fresh.yrs_state));
+            Y.applyUpdate(yDoc, new Uint8Array(fresh.yrs_state), PULLED_ORIGIN);
             storedRevision = { id: fresh.id, revision: fresh.revision };
           }
         } catch (err) {

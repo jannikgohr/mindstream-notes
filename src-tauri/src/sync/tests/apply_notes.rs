@@ -1036,3 +1036,100 @@ fn a_pull_sends_back_an_edit_the_server_lost() {
     pull(&db, &merged, "Draft\n\nMine\n\nTheirs", "etag_3");
     assert!(!unsent(&db));
 }
+
+fn history_of(db: &Db) -> Vec<(VersionAction, VersionOrigin)> {
+    db.with_conn(|c| crate::history::list(c, "note_x"))
+        .unwrap()
+        .into_iter()
+        .map(|v| (v.action, v.origin))
+        .collect()
+}
+
+fn pull_with_history(db: &Db, state: &[u8], body: &str, etag: &str) {
+    let mut payload = remote_note("note_x", None, None);
+    payload.yrs_state = state.to_vec();
+    payload.body = body.into();
+    claim_pulled_note(db, &payload, "uid_x", etag, None, true).unwrap();
+}
+
+use crate::history::{VersionAction, VersionOrigin};
+
+#[test]
+fn a_pull_keeps_what_it_changed_in_history_as_remote() {
+    let base = yrs_doc::editor_state_for_tests("Draft");
+    let theirs = yrs_doc::append_editor_block_for_tests(&base, 502, "Theirs", None);
+    let db = open_memory_for_tests();
+
+    pull_with_history(&db, &base, "Draft", "etag_1");
+    pull_with_history(&db, &base, "Draft", "etag_2");
+    pull_with_history(&db, &theirs, "Draft\n\nTheirs", "etag_3");
+
+    assert_eq!(
+        history_of(&db),
+        [
+            (VersionAction::Edited, VersionOrigin::Remote),
+            (VersionAction::Created, VersionOrigin::Remote),
+        ]
+    );
+}
+
+/// An edit saved here since the last version shares the next version with
+/// what the pull brings, and that version is this device's to take.
+#[test]
+fn a_pull_over_an_edit_made_here_leaves_the_version_to_this_device() {
+    let base = yrs_doc::editor_state_for_tests("Draft");
+    let mine = yrs_doc::append_editor_block_for_tests(&base, 501, "Mine", None);
+    let theirs = yrs_doc::append_editor_block_for_tests(&base, 502, "Theirs", None);
+    let db = open_memory_for_tests();
+    pull_with_history(&db, &base, "Draft", "etag_1");
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE notes SET body = 'Draft\n\nMine', yrs_state = ?1 WHERE id = 'note_x'",
+            params![mine],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+
+    pull_with_history(&db, &theirs, "Draft\n\nTheirs", "etag_2");
+    assert_eq!(
+        history_of(&db),
+        [(VersionAction::Created, VersionOrigin::Remote)]
+    );
+}
+
+#[test]
+fn a_note_without_history_starts_it_here_before_a_pull_changes_it() {
+    let base = yrs_doc::editor_state_for_tests("Draft");
+    let theirs = yrs_doc::append_editor_block_for_tests(&base, 502, "Theirs", None);
+    let db = open_memory_for_tests();
+    insert_synced_note(&db, &base);
+
+    pull_with_history(&db, &theirs, "Draft\n\nTheirs", "etag_2");
+    assert_eq!(
+        history_of(&db),
+        [
+            (VersionAction::Edited, VersionOrigin::Remote),
+            (VersionAction::Created, VersionOrigin::Local),
+        ]
+    );
+}
+
+/// A plugin document's editor restores the source text it captured, so a
+/// pulled version holds that text too.
+#[test]
+fn a_pulled_plugin_document_keeps_its_source_in_history() {
+    let db = open_memory_for_tests();
+    let mut payload = remote_note("note_x", None, None);
+    payload.note_kind = "plugin.com.mindstream.typst.document".into();
+    payload.body = "= Plan".into();
+    claim_pulled_note(&db, &payload, "uid_x", "etag_1", None, true).unwrap();
+
+    let version = db
+        .with_conn(|c| {
+            let id = crate::history::list(c, "note_x")?[0].id.clone();
+            crate::history::load(c, &id)
+        })
+        .unwrap();
+    assert_eq!(version.body, "= Plan");
+}

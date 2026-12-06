@@ -54,6 +54,8 @@ pub struct VersionSummary {
     pub tokens_removed: i64,
     /// Uncompressed markdown byte length.
     pub size: i64,
+    /// Whether the change came from this device or arrived through sync.
+    pub origin: VersionOrigin,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -107,6 +109,43 @@ impl rusqlite::types::FromSql for VersionAction {
             "reverted" => Ok(Self::Reverted),
             value => Err(rusqlite::types::FromSqlError::Other(Box::new(
                 AppError::InvalidArg(format!("unknown version action {value}")),
+            ))),
+        }
+    }
+}
+
+/// Where a version's change came from. A version whose window holds edits
+/// from both counts as `Local`: this device took part in it.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum VersionOrigin {
+    #[default]
+    Local,
+    Remote,
+}
+
+impl VersionOrigin {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Local => "local",
+            Self::Remote => "remote",
+        }
+    }
+}
+
+impl rusqlite::types::ToSql for VersionOrigin {
+    fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
+        Ok(rusqlite::types::ToSqlOutput::from(self.as_str()))
+    }
+}
+
+impl rusqlite::types::FromSql for VersionOrigin {
+    fn column_result(value: rusqlite::types::ValueRef<'_>) -> rusqlite::types::FromSqlResult<Self> {
+        match value.as_str()? {
+            "local" => Ok(Self::Local),
+            "remote" => Ok(Self::Remote),
+            value => Err(rusqlite::types::FromSqlError::Other(Box::new(
+                AppError::InvalidArg(format!("unknown version origin {value}")),
             ))),
         }
     }
@@ -202,6 +241,7 @@ pub fn row_to_summary(r: &Row<'_>) -> rusqlite::Result<VersionSummary> {
         tokens_added: r.get("tokens_added")?,
         tokens_removed: r.get("tokens_removed")?,
         size: r.get("size")?,
+        origin: r.get("origin")?,
     })
 }
 
@@ -233,6 +273,7 @@ pub struct PreparedVersion {
     tokens_removed: i64,
     compressed: Vec<u8>,
     size: i64,
+    origin: VersionOrigin,
 }
 
 /// Decide whether `markdown` creates a new version and, if so, pre-compute and
@@ -244,6 +285,7 @@ pub fn prepare_version(
     note_id: &str,
     note_kind: NoteKind,
     action: VersionAction,
+    origin: VersionOrigin,
     ref_version_id: Option<&str>,
     markdown: &str,
 ) -> AppResult<Option<PreparedVersion>> {
@@ -289,6 +331,7 @@ pub fn prepare_version(
         tokens_removed,
         compressed: compress(markdown)?,
         size: markdown.len() as i64,
+        origin,
     }))
 }
 
@@ -321,8 +364,8 @@ pub fn insert_prepared(conn: &Connection, prepared: PreparedVersion) -> AppResul
         "INSERT INTO note_versions
             (id, note_id, created, note_kind, action, label, ref_version_id,
              ref_created, words_added, words_removed, tokens_added,
-             tokens_removed, body, size)
-         VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+             tokens_removed, body, size, origin)
+         VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         params![
             prepared.id,
             prepared.note_id,
@@ -337,6 +380,7 @@ pub fn insert_prepared(conn: &Connection, prepared: PreparedVersion) -> AppResul
             prepared.tokens_removed,
             prepared.compressed,
             prepared.size,
+            prepared.origin,
         ],
     )?;
 
@@ -356,6 +400,7 @@ pub fn insert_prepared(conn: &Connection, prepared: PreparedVersion) -> AppResul
         tokens_added: prepared.tokens_added,
         tokens_removed: prepared.tokens_removed,
         size: prepared.size,
+        origin: prepared.origin,
     })
 }
 
@@ -378,6 +423,31 @@ where
     N: Into<NoteKind>,
     A: Into<VersionAction>,
 {
+    capture_from(
+        conn,
+        note_id,
+        note_kind,
+        action,
+        VersionOrigin::Local,
+        ref_version_id,
+        markdown,
+    )
+}
+
+/// [`capture`] with the change's origin named.
+pub fn capture_from<N, A>(
+    conn: &Connection,
+    note_id: &str,
+    note_kind: N,
+    action: A,
+    origin: VersionOrigin,
+    ref_version_id: Option<&str>,
+    markdown: &str,
+) -> AppResult<Option<VersionSummary>>
+where
+    N: Into<NoteKind>,
+    A: Into<VersionAction>,
+{
     let note_kind = note_kind.into();
     let action = action.into();
     let prev_md = latest_version_blob(conn, note_id)?
@@ -389,6 +459,7 @@ where
         note_id,
         note_kind,
         action,
+        origin,
         ref_version_id,
         markdown,
     )?
@@ -416,7 +487,7 @@ pub fn list(conn: &Connection, note_id: &str) -> AppResult<Vec<VersionSummary>> 
     let mut stmt = conn.prepare(
         "SELECT id, note_id, created, note_kind, action, label, ref_version_id,
                 ref_created, words_added, words_removed, tokens_added,
-                tokens_removed, size
+                tokens_removed, size, origin
          FROM note_versions WHERE note_id = ?1
          ORDER BY created DESC, rowid DESC",
     )?;
@@ -430,7 +501,7 @@ pub fn load(conn: &Connection, version_id: &str) -> AppResult<Version> {
         .query_row(
             "SELECT id, note_id, created, note_kind, action, label, ref_version_id,
                     ref_created, words_added, words_removed, tokens_added,
-                    tokens_removed, size, body
+                    tokens_removed, size, origin, body
              FROM note_versions WHERE id = ?1",
             params![version_id],
             |r| Ok((row_to_summary(r)?, r.get::<_, Vec<u8>>("body")?)),

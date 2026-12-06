@@ -1,6 +1,6 @@
 //! Native history capture keeps compression outside the connection lock.
 use crate::db::Db;
-use crate::error::{AppResult, CommandError, CommandResult};
+use crate::error::{AppError, AppResult, CommandError, CommandResult};
 use crate::notes::NoteKind;
 pub use mindstream_storage_core::history::*;
 use rusqlite::Connection;
@@ -37,6 +37,7 @@ pub fn prepare_version(
     note_id: &str,
     note_kind: NoteKind,
     action: VersionAction,
+    origin: VersionOrigin,
     ref_version_id: Option<&str>,
     markdown: &str,
 ) -> AppResult<Option<PreparedVersion>> {
@@ -45,6 +46,7 @@ pub fn prepare_version(
         note_id,
         note_kind,
         action,
+        origin,
         ref_version_id,
         markdown,
     )
@@ -95,21 +97,99 @@ fn capture_off_lock(
     note_id: &str,
     note_kind: NoteKind,
     action: VersionAction,
+    origin: VersionOrigin,
     ref_version_id: Option<&str>,
     markdown: &str,
 ) -> AppResult<Option<VersionSummary>> {
-    let prev_md = db
-        .with_conn(|c| latest_version_blob(c, note_id))?
-        .as_deref()
-        .map(decompress_snapshot)
-        .transpose()?;
+    let prev_md = latest_snapshot(db, note_id)?;
     let Some(prepared) = prepare_version(
         prev_md,
         note_id,
         note_kind,
         action,
+        origin,
         ref_version_id,
         markdown,
+    )?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(db.with_conn(|c| insert_prepared(c, prepared))?))
+}
+
+fn latest_snapshot(db: &Db, note_id: &str) -> AppResult<Option<String>> {
+    db.with_conn(|c| latest_version_blob(c, note_id))?
+        .as_deref()
+        .map(decompress_snapshot)
+        .transpose()
+}
+
+fn saved_snapshot(db: &Db, note_id: &str) -> AppResult<Option<(NoteKind, String)>> {
+    let raw = match db.with_conn(|c| read_note_raw(c, note_id)) {
+        Ok(raw) => raw,
+        Err(AppError::NotFound(_)) => return Ok(None),
+        Err(err) => return Err(err),
+    };
+    let (note_kind, body, yrs_state) = raw;
+    // A plugin document's editor captures and restores its source text.
+    let snapshot = match note_kind {
+        NoteKind::Plugin(_) => body,
+        _ => build_snapshot(note_kind.clone(), body, yrs_state)?,
+    };
+    Ok(Some((note_kind, snapshot)))
+}
+
+/// A note's history as a pull found it, taken before the pull applies.
+pub enum BeforePull {
+    /// Nothing here yet, or nothing changed since its last version: what
+    /// the pull brings is the remote side's alone.
+    Clean(Option<String>),
+    /// Saved here since its last version. The next capture holds both
+    /// sides and counts as this device's.
+    Edited,
+}
+
+/// Look at a note before a pull writes it. A note that exists without
+/// history gets its current state as its first version, so the pulled
+/// change shows as one of its own.
+pub fn before_pull(db: &Db, note_id: &str) -> AppResult<BeforePull> {
+    let Some((note_kind, saved)) = saved_snapshot(db, note_id)? else {
+        return Ok(BeforePull::Clean(None));
+    };
+    match latest_snapshot(db, note_id)? {
+        Some(latest) if latest == saved => Ok(BeforePull::Clean(Some(latest))),
+        Some(_) => Ok(BeforePull::Edited),
+        None => {
+            capture_off_lock(
+                db,
+                note_id,
+                note_kind,
+                VersionAction::Edited,
+                VersionOrigin::Local,
+                None,
+                &saved,
+            )?;
+            Ok(BeforePull::Clean(Some(saved)))
+        }
+    }
+}
+
+/// Record what a pull changed in a note as a remote version.
+pub fn after_pull(db: &Db, note_id: &str, before: BeforePull) -> AppResult<Option<VersionSummary>> {
+    let BeforePull::Clean(prev) = before else {
+        return Ok(None);
+    };
+    let Some((note_kind, saved)) = saved_snapshot(db, note_id)? else {
+        return Ok(None);
+    };
+    let Some(prepared) = prepare_version(
+        prev,
+        note_id,
+        note_kind,
+        VersionAction::Edited,
+        VersionOrigin::Remote,
+        None,
+        &saved,
     )?
     else {
         return Ok(None);
@@ -124,6 +204,7 @@ pub async fn capture_note_version(
     note_id: String,
     note_kind: NoteKind,
     action: VersionAction,
+    origin: Option<VersionOrigin>,
     ref_version_id: Option<String>,
     markdown: String,
 ) -> CommandResult<Option<VersionSummary>> {
@@ -136,6 +217,7 @@ pub async fn capture_note_version(
             &note_id,
             note_kind,
             action,
+            origin.unwrap_or_default(),
             ref_version_id.as_deref(),
             &markdown,
         )
@@ -150,6 +232,7 @@ pub async fn capture_current_note_version(
     app: AppHandle,
     note_id: String,
     action: VersionAction,
+    origin: Option<VersionOrigin>,
     ref_version_id: Option<String>,
 ) -> CommandResult<Option<VersionSummary>> {
     let job = app.state::<crate::vault_jobs::Saves>().enter()?;
@@ -165,6 +248,7 @@ pub async fn capture_current_note_version(
             &note_id,
             note_kind,
             action,
+            origin.unwrap_or_default(),
             ref_version_id.as_deref(),
             &snapshot,
         )
@@ -219,9 +303,6 @@ pub async fn prune_note_versions(
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-use crate::error::AppError;
 
 #[cfg(test)]
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
