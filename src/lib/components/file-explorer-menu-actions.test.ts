@@ -102,6 +102,7 @@ function context(overrides: Partial<MenuBuildContext> = {}): MenuBuildContext {
     canReorganize: true,
     emptyTrashPending: false,
     trashItemCount: 0,
+    trashScope: 'vault',
     isSharedAnchor: () => false,
     sharedItemEditable: () => true,
     startDraft: vi.fn(),

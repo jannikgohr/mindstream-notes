@@ -477,8 +477,10 @@ the same text see the same ids throughout.
   stay marked until the owner's devices purge them. Delete Permanently on one
   row still works for anyone who can write to it. Sharing a folder takes its
   trashed notes along, and the share dialog says how many.
-- **One trash view shows everything** — _known limitation_. Owned and
-  shared-with-me items are mixed. TODO: separate trash views for the two.
+- **The trash has two tabs.** My vault holds the vault's rows and those in
+  folders this account shares; Shared holds rows in folders others share with
+  it and has no Empty Trash. A row goes by its nearest shared folder, as the
+  purge does.
 
 ### A link tells a deleted note from one it cannot see — _by design_
 

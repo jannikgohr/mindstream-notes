@@ -26,6 +26,16 @@ export function setDesktopNoteSource(source: DesktopNoteSource) {
   desktopNoteSource.active = source;
 }
 
+/** Which half of the trash shows: this account's own items, or those in
+ *  folders shared with it, which emptying the trash leaves alone. */
+export type TrashScope = 'vault' | 'shared';
+
+export const trashView = $state<{ scope: TrashScope }>({ scope: 'vault' });
+
+export function setTrashScope(scope: TrashScope) {
+  trashView.scope = scope;
+}
+
 export function childrenOf(
   folderId: string | null,
   roots: TreeNode[]
@@ -291,11 +301,12 @@ export function nodesForDesktopSource(
   source: DesktopNoteSource,
   sortedTree: TreeNode[],
   notesById: Record<string, NoteSummary>,
-  collectionsById: Record<string, Collection>
+  collectionsById: Record<string, Collection>,
+  trashScope: TrashScope = 'vault'
 ): TreeNode[] {
   switch (source) {
     case 'trash':
-      return trashTree(sortedTree, notesById, collectionsById);
+      return trashTree(sortedTree, notesById, collectionsById, trashScope);
     case 'favourites':
       return Object.values(notesById)
         .filter(
@@ -394,6 +405,30 @@ export function trashedNotesIn(
   return count;
 }
 
+/** Whether `item` belongs to a folder someone else shares with this
+ *  account: its nearest shared folder, itself included, is not one this
+ *  account shares. Mirrors the space a row is purged by (`trash.rs`). */
+function inForeignShare(
+  item: TreeItemRef,
+  notesById: Record<string, NoteSummary>,
+  collectionsById: Record<string, Collection>
+): boolean {
+  let current =
+    item.kind === 'note'
+      ? (notesById[item.id]?.parent_collection_id ?? null)
+      : item.id;
+  const seen = new Set<string>();
+  while (current && !seen.has(current)) {
+    seen.add(current);
+    const collection = collectionsById[current];
+    if (!collection) return false;
+    if (collectionIsSharedWithMe(collection)) return true;
+    if (collection.share_id) return false;
+    current = collection.parent_collection_id;
+  }
+  return false;
+}
+
 /** The trash roots "Empty trash" deletes: not those in a folder shared with
  *  this account, which only the folder's owner purges, nor a folder holding
  *  one. */
@@ -415,30 +450,37 @@ export function purgeableTrash(
     });
   return roots.filter(
     (node) =>
-      itemSharedRootId(
+      !inForeignShare(
         { kind: node.kind, id: node.id },
         notesById,
         collectionsById
-      ) === null && !holdsShare(node)
+      ) && !holdsShare(node)
   );
 }
 
-// TODO: separate trash views for what this account owns and what is shared
-// with it. This one shows everything trashed that the account can see.
-/** Every trashed note and folder that no trashed folder above holds, a
- *  trashed folder with everything in it. */
+/** Every trashed note and folder of `scope` that no trashed folder above
+ *  holds, a trashed folder with everything in it. */
 function trashTree(
   sortedTree: TreeNode[],
   notesById: Record<string, NoteSummary>,
-  collectionsById: Record<string, Collection>
+  collectionsById: Record<string, Collection>,
+  scope: TrashScope
 ): TreeNode[] {
   const out: TreeNode[] = [];
+  const add = (node: TreeNode) => {
+    const shared = inForeignShare(
+      { kind: node.kind, id: node.id },
+      notesById,
+      collectionsById
+    );
+    if (shared === (scope === 'shared')) out.push(node);
+  };
   const walk = (nodes: TreeNode[]) => {
     for (const node of nodes) {
       if (node.kind === 'note') {
-        if (notesById[node.id]?.trashed) out.push(node);
+        if (notesById[node.id]?.trashed) add(node);
       } else if (collectionsById[node.id]?.trashed) {
-        out.push(node);
+        add(node);
       } else {
         walk(node.children);
       }
