@@ -53,12 +53,9 @@ import { openJoinLinkDialog } from './join-link-dialog.svelte';
 import type {
   DraftKind,
   MenuTarget,
-  Rename,
-  SelectionKey,
   TreeItemRef
 } from './file-explorer-helpers';
 import type { DesktopNoteSource } from '$lib/stores/note-source.svelte';
-import type { TreeNode } from '$lib/api';
 import { noteKindIcon } from './note-kind-icon';
 import {
   Download,
@@ -79,24 +76,36 @@ import {
  *
  * Values are getters over the component's `$state`; the functions are the
  * explorer's own actions, so choosing an entry runs the same code path the
- * toolbar and keyboard shortcuts do.
+ * toolbar and keyboard shortcuts do. The mobile note list builds its menus
+ * here too: it leaves out the create and open commands, which it offers
+ * elsewhere, and passes `startMove` for its folder picker.
  */
-export interface MenuBuildContext {
+export interface MenuBuildContext extends Partial<CreateCommands> {
   readonly source: DesktopNoteSource;
-  readonly sourceNodes: TreeNode[];
-  readonly expanded: Record<string, boolean>;
-  readonly selectedKeys: SelectionKey[];
-  readonly selectedKeySet: Set<SelectionKey>;
-  readonly selectedCount: number;
-  readonly selectionAnchor: SelectionKey | null;
-  readonly activeKey: SelectionKey | null;
   readonly canCreate: boolean;
   readonly canReorganize: boolean;
   readonly emptyTrashPending: boolean;
   readonly trashItemCount: number;
-  readonly rename: Rename | null;
   isSharedAnchor(folderId: string): boolean;
   sharedItemEditable(item: TreeItemRef): boolean;
+  convertPdfNote(id: string): Promise<void>;
+  startRename(kind: 'note' | 'folder', id: string, current: string): void;
+  /** Pick a destination for the item. Without it, menus offer "Move to root". */
+  startMove?(item: TreeItemRef): void;
+  startEmptyTrash(): Promise<void>;
+  leaveShared(id: string): Promise<void>;
+  stopSharing(id: string): Promise<void>;
+  runNoteExporter(
+    ...args: Parameters<RunNoteExporter>
+  ): ReturnType<RunNoteExporter>;
+  /** Opening a note — the explorer's own props, forwarded. */
+  readonly onOpenNote?: (id: string) => void;
+  readonly onOpenNoteRight?: (id: string) => void;
+  readonly onOpenNoteBelow?: (id: string) => void;
+  readonly onOpenInNewWindow?: (id: string) => void;
+}
+
+interface CreateCommands {
   startDraft(kind: DraftKind, parentId: string | null): void;
   /** Start a name-first inline draft that creates a note from a plugin template. */
   startPluginTemplateDraft(
@@ -105,19 +114,23 @@ export interface MenuBuildContext {
     parentId: string | null
   ): void;
   startPdfImport(parentId: string | null): void;
-  convertPdfNote(id: string): Promise<void>;
-  startRename(kind: 'note' | 'folder', id: string, current: string): void;
-  startEmptyTrash(): Promise<void>;
-  leaveShared(id: string): Promise<void>;
-  stopSharing(id: string): Promise<void>;
-  runNoteExporter(
-    ...args: Parameters<RunNoteExporter>
-  ): ReturnType<RunNoteExporter>;
-  /** Opening a note — the explorer's own props, forwarded. */
-  readonly onOpenNote: (id: string) => void;
-  readonly onOpenNoteRight?: (id: string) => void;
-  readonly onOpenNoteBelow?: (id: string) => void;
-  readonly onOpenInNewWindow?: (id: string) => void;
+}
+
+/** Drop leading, trailing and doubled separators. */
+export function tidySeparators(
+  items: (MenuItem | 'separator')[]
+): (MenuItem | 'separator')[] {
+  const out: (MenuItem | 'separator')[] = [];
+  for (const item of items) {
+    if (
+      item === 'separator' &&
+      (out.length === 0 || out.at(-1) === 'separator')
+    )
+      continue;
+    out.push(item);
+  }
+  if (out.at(-1) === 'separator') out.pop();
+  return out;
 }
 
 type RunNoteExporter = (
@@ -141,7 +154,7 @@ type RunNoteExporter = (
  * menus, inheriting their write / shared read-only gating.
  */
 async function pluginCreateMenuItems(
-  ctx: MenuBuildContext,
+  create: CreateCommands,
   parentId: string | null
 ): Promise<MenuItem[]> {
   // Plugin note kinds (e.g. a Typst document) open a name-first inline draft
@@ -160,7 +173,11 @@ async function pluginCreateMenuItems(
           }
         : undefined,
       onSelect: () =>
-        ctx.startPluginTemplateDraft(entry.pluginId, entry.templateId, parentId)
+        create.startPluginTemplateDraft(
+          entry.pluginId,
+          entry.templateId,
+          parentId
+        )
     };
   });
 
@@ -187,6 +204,49 @@ async function pluginCreateMenuItems(
 }
 
 export function createMenuBuilder(ctx: MenuBuildContext) {
+  function createCommands(): CreateCommands | null {
+    const { startDraft, startPluginTemplateDraft, startPdfImport } = ctx;
+    return startDraft && startPluginTemplateDraft && startPdfImport
+      ? { startDraft, startPluginTemplateDraft, startPdfImport }
+      : null;
+  }
+
+  function moveItem(item: TreeItemRef): MenuItem {
+    const startMove = ctx.startMove;
+    if (startMove) {
+      return {
+        label: tUi('fileTree.menu.moveTo'),
+        icon: FolderInput,
+        onSelect: () => startMove(item)
+      };
+    }
+    return {
+      label: tUi('fileTree.menu.moveToRoot'),
+      icon: FolderInput,
+      onSelect: () =>
+        void (item.kind === 'note'
+          ? moveNoteTo(item.id, null)
+          : moveCollectionTo(item.id, null))
+    };
+  }
+
+  function openNoteItems(id: string): MenuItem[] {
+    const entries: [
+      Parameters<typeof tUi>[0],
+      ((id: string) => void) | undefined
+    ][] = [
+      ['fileTree.menu.open', ctx.onOpenNote],
+      ['fileTree.menu.openRight', ctx.onOpenNoteRight],
+      ['fileTree.menu.openBelow', ctx.onOpenNoteBelow],
+      ['fileTree.menu.openNewWindow', ctx.onOpenInNewWindow]
+    ];
+    return entries.flatMap(([key, open]) =>
+      open
+        ? [{ label: tUi(key), icon: ExternalLink, onSelect: () => open(id) }]
+        : []
+    );
+  }
+
   /**
    * Owner-side sharing actions, grouped into their own submenu and shown only
    * when signed in (sharing is Tauri + Etebase only). Returns `[]` when signed
@@ -293,6 +353,7 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
   }
 
   function builtInNoteCreateMenuItems(
+    create: CreateCommands,
     parentId: string | null,
     kanbanLabelKey: 'nav.create.kanban' | 'nav.create.kanbanInFolder'
   ): MenuItem[] {
@@ -300,14 +361,14 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
       {
         label: tUi('fileTree.newNote'),
         icon: noteKindIcon('markdown'),
-        onSelect: () => ctx.startDraft('note', parentId)
+        onSelect: () => create.startDraft('note', parentId)
       },
       ...(noteTypeEnabled('freeform')
         ? [
             {
               label: tUi('fileTree.newDrawing'),
               icon: noteKindIcon('freeform'),
-              onSelect: () => ctx.startDraft('drawing', parentId)
+              onSelect: () => create.startDraft('drawing', parentId)
             }
           ]
         : []),
@@ -316,7 +377,7 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
             {
               label: tUi('fileTree.newInk'),
               icon: noteKindIcon('ink'),
-              onSelect: () => ctx.startDraft('ink', parentId)
+              onSelect: () => create.startDraft('ink', parentId)
             }
           ]
         : []),
@@ -325,7 +386,7 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
             {
               label: tUi('fileTree.importPdf'),
               icon: noteKindIcon('pdf'),
-              onSelect: () => ctx.startPdfImport(parentId)
+              onSelect: () => create.startPdfImport(parentId)
             }
           ]
         : []),
@@ -334,7 +395,7 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
             {
               label: tUi(kanbanLabelKey),
               icon: noteKindIcon('kanban'),
-              onSelect: () => ctx.startDraft('kanban', parentId)
+              onSelect: () => create.startDraft('kanban', parentId)
             }
           ]
         : [])
@@ -347,9 +408,11 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
   async function folderCreateMenuItems(
     id: string
   ): Promise<(MenuItem | 'separator')[]> {
-    const pluginItems = await pluginCreateMenuItems(ctx, id);
+    const create = createCommands();
+    if (!create) return [];
+    const pluginItems = await pluginCreateMenuItems(create, id);
     return [
-      ...builtInNoteCreateMenuItems(id, 'nav.create.kanbanInFolder'),
+      ...builtInNoteCreateMenuItems(create, id, 'nav.create.kanbanInFolder'),
       ...(pluginItems.length > 0
         ? (['separator', ...pluginItems, 'separator'] as (
             | MenuItem
@@ -359,12 +422,18 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
       {
         label: tUi('fileTree.newFolder'),
         icon: FolderPlus,
-        onSelect: () => ctx.startDraft('folder', id)
+        onSelect: () => create.startDraft('folder', id)
       }
     ];
   }
 
   async function menuItemsForTarget(
+    target: MenuTarget
+  ): Promise<(MenuItem | 'separator')[]> {
+    return tidySeparators(await targetMenuItems(target));
+  }
+
+  async function targetMenuItems(
     target: MenuTarget
   ): Promise<(MenuItem | 'separator')[]> {
     if (target.kind === 'note') {
@@ -376,15 +445,20 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
         ctx.source === 'trash' ||
         (note && noteIsUnderTrash(note, tree.collectionsById))
       ) {
-        const open: MenuItem = {
-          label: tUi('fileTree.menu.open'),
-          icon: ExternalLink,
-          onSelect: () => ctx.onOpenNote(id)
-        };
+        const onOpenNote = ctx.onOpenNote;
+        const open: MenuItem[] = onOpenNote
+          ? [
+              {
+                label: tUi('fileTree.menu.open'),
+                icon: ExternalLink,
+                onSelect: () => onOpenNote(id)
+              }
+            ]
+          : [];
         if (!trashItemWritable(target, tree.notesById, tree.collectionsById))
-          return [open];
+          return open;
         return [
-          open,
+          ...open,
           'separator',
           {
             label: tUi('fileTree.menu.restore'),
@@ -413,37 +487,7 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
         ];
       }
 
-      const items: (MenuItem | 'separator')[] = [
-        {
-          label: tUi('fileTree.menu.open'),
-          icon: ExternalLink,
-          onSelect: () => ctx.onOpenNote(id)
-        }
-      ];
-      const openRight = ctx.onOpenNoteRight;
-      if (openRight) {
-        items.push({
-          label: tUi('fileTree.menu.openRight'),
-          icon: ExternalLink,
-          onSelect: () => openRight(id)
-        });
-      }
-      const openBelow = ctx.onOpenNoteBelow;
-      if (openBelow) {
-        items.push({
-          label: tUi('fileTree.menu.openBelow'),
-          icon: ExternalLink,
-          onSelect: () => openBelow(id)
-        });
-      }
-      const openInNewWindow = ctx.onOpenInNewWindow;
-      if (openInNewWindow) {
-        items.push({
-          label: tUi('fileTree.menu.openNewWindow'),
-          icon: ExternalLink,
-          onSelect: () => openInNewWindow(id)
-        });
-      }
+      const items: (MenuItem | 'separator')[] = openNoteItems(id);
       const exporters = note
         ? (await import('$lib/note-exporters')).exportersForNote(note)
         : [];
@@ -524,11 +568,7 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
               note?.title ?? tUi('fileTree.fallback.noteTitle')
             )
         },
-        {
-          label: tUi('fileTree.menu.moveToRoot'),
-          icon: FolderInput,
-          onSelect: () => void moveNoteTo(id, null)
-        },
+        moveItem({ kind: 'note', id }),
         'separator',
         {
           label: tUi('fileTree.menu.delete'),
@@ -663,11 +703,7 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
               folder?.name ?? tUi('fileTree.fallback.folderName')
             )
         },
-        {
-          label: tUi('fileTree.menu.moveToRoot'),
-          icon: FolderInput,
-          onSelect: () => void moveCollectionTo(id, null)
-        },
+        moveItem({ kind: 'folder', id }),
         ...sharingMenuGroup(id, folder),
         'separator',
         {
@@ -708,9 +744,11 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
 
     if (!ctx.canCreate) return ctx.source === 'shared' ? joinItems : [];
 
-    const pluginItems = await pluginCreateMenuItems(ctx, null);
+    const create = createCommands();
+    if (!create) return joinItems;
+    const pluginItems = await pluginCreateMenuItems(create, null);
     return [
-      ...builtInNoteCreateMenuItems(null, 'nav.create.kanban'),
+      ...builtInNoteCreateMenuItems(create, null, 'nav.create.kanban'),
       ...(pluginItems.length > 0
         ? (['separator', ...pluginItems, 'separator'] as (
             | MenuItem
@@ -720,7 +758,7 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
       {
         label: tUi('fileTree.newFolder'),
         icon: FolderPlus,
-        onSelect: () => ctx.startDraft('folder', null)
+        onSelect: () => create.startDraft('folder', null)
       },
       ...(joinItems.length > 0
         ? (['separator', ...joinItems] as (MenuItem | 'separator')[])

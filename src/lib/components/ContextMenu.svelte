@@ -35,10 +35,21 @@
     /** App-wide menus sit above editors; editor-local menus stay below
      * top-level app popovers and dialogs. */
     layer?: 'app' | 'editor' | 'overlay';
+    /** `above` treats `y` as the menu's bottom edge, for triggers near the
+     * bottom of the screen. */
+    placement?: 'below' | 'above';
     onClose: () => void;
   }
 
-  let { x, y, items, ignoreEl, layer = 'app', onClose }: Props = $props();
+  let {
+    x,
+    y,
+    items,
+    ignoreEl,
+    layer = 'app',
+    placement = 'below',
+    onClose
+  }: Props = $props();
   let menuEl: HTMLDivElement | null = $state(null);
   let activeSubmenu = $state<number | null>(null);
   let submenuEl: HTMLDivElement | null = $state(null);
@@ -98,7 +109,7 @@
   }
 
   function aimingAtSubmenu(): boolean {
-    if (!submenuEl || pointerTrail.length < 2) return false;
+    if (submenuInline || !submenuEl || pointerTrail.length < 2) return false;
     return isAimingAtSubmenu(
       pointerTrail[0],
       pointerTrail[pointerTrail.length - 1],
@@ -159,26 +170,44 @@
     activeSubmenu = next;
   }
 
-  // Keep the menu inside the viewport.
+  // Keep the menu inside the viewport. Labels can make it wider than its
+  // minimum, so position it by its rendered size once it has one.
   const viewportInset = 8;
+  const minMenuWidth = 200;
+  const submenuWidth = minMenuWidth + 4;
+  let menuHeight = $state(0);
+  let menuWidth = $state(0);
+  $effect(() => {
+    void items;
+    void activeSubmenu;
+    menuHeight = menuEl?.offsetHeight ?? 0;
+    menuWidth = menuEl?.offsetWidth ?? 0;
+  });
+  let width = $derived(Math.max(menuWidth, minMenuWidth));
   let safeX = $derived.by(() => {
     if (typeof window === 'undefined') return x;
     return Math.max(
       viewportInset,
-      Math.min(x, window.innerWidth - 200 - viewportInset)
+      Math.min(x, window.innerWidth - width - viewportInset)
     );
   });
   let safeY = $derived.by(() => {
     if (typeof window === 'undefined') return y;
+    const height = menuHeight || items.length * 32;
+    const top = placement === 'above' ? y - height : y;
     return Math.max(
       viewportInset,
-      Math.min(y, window.innerHeight - items.length * 32 - viewportInset)
+      Math.min(top, window.innerHeight - height - viewportInset)
     );
   });
-  let submenuOpensLeft = $derived.by(() => {
-    if (typeof window === 'undefined') return false;
-    return safeX > window.innerWidth - 440;
-  });
+  let roomRight = $derived(
+    typeof window === 'undefined' ? Infinity : window.innerWidth - safeX - width
+  );
+  let submenuOpensLeft = $derived(roomRight < 240 && safeX >= submenuWidth);
+  // On a phone there is no room beside the menu, so a submenu expands in place.
+  let submenuInline = $derived(
+    roomRight < submenuWidth && safeX < submenuWidth
+  );
 
   function invoke(item: MenuItem) {
     if (item.disabled) return;
@@ -260,9 +289,11 @@
           <div
             bind:this={submenuEl}
             role="menu"
-            class="absolute -top-1 {layerClass} min-w-[200px] rounded-md border border-border bg-popover py-1 text-sm text-popover-foreground shadow-lg {submenuOpensLeft
-              ? 'right-full mr-1'
-              : 'left-full ml-1'}"
+            class={submenuInline
+              ? 'pl-6'
+              : `absolute -top-1 ${layerClass} min-w-[200px] rounded-md border border-border bg-popover py-1 text-sm text-popover-foreground shadow-lg ${
+                  submenuOpensLeft ? 'right-full mr-1' : 'left-full ml-1'
+                }`}
           >
             {#each item.children as child, childIndex (child.id ?? child.label ?? childIndex)}
               {@const ChildIcon = showIcons ? (child.icon ?? null) : null}

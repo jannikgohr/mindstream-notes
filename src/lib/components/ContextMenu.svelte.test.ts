@@ -85,6 +85,75 @@ describe('ContextMenu submenu', () => {
     expect(menus[1]?.className).toContain('-top-1');
   });
 
+  it('expands the submenu in place when neither side has room', async () => {
+    const width = window.innerWidth;
+    window.innerWidth = 360;
+    try {
+      render(ContextMenu, {
+        props: { x: 150, y: 10, items: parentItems, onClose: vi.fn() }
+      });
+
+      menuButton('Sharing')!.click();
+      await Promise.resolve();
+
+      const menus = document.querySelectorAll<HTMLElement>('[role="menu"]');
+      expect(menus[1]?.className).not.toContain('absolute');
+      expect(menuButton('Share folder…')).toBeDefined();
+    } finally {
+      window.innerWidth = width;
+    }
+  });
+
+  it('opens the submenu to the right when the left side has no room', async () => {
+    const width = window.innerWidth;
+    window.innerWidth = 430;
+    try {
+      render(ContextMenu, {
+        props: { x: 8, y: 10, items: parentItems, onClose: vi.fn() }
+      });
+
+      menuButton('Sharing')!.click();
+      await Promise.resolve();
+
+      const menus = document.querySelectorAll<HTMLElement>('[role="menu"]');
+      expect(menus[1]?.className).toContain('left-full');
+    } finally {
+      window.innerWidth = width;
+    }
+  });
+
+  it('expands in place when a wide menu leaves no room on the right', async () => {
+    const width = window.innerWidth;
+    const offsetWidth = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      'offsetWidth'
+    );
+    window.innerWidth = 412;
+    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
+      configurable: true,
+      get: () => 230
+    });
+    try {
+      render(ContextMenu, {
+        props: { x: 8, y: 10, items: parentItems, onClose: vi.fn() }
+      });
+
+      menuButton('Sharing')!.click();
+      await Promise.resolve();
+
+      const menus = document.querySelectorAll<HTMLElement>('[role="menu"]');
+      expect(menus[1]?.className).not.toContain('absolute');
+    } finally {
+      window.innerWidth = width;
+      if (offsetWidth)
+        Object.defineProperty(
+          HTMLElement.prototype,
+          'offsetWidth',
+          offsetWidth
+        );
+    }
+  });
+
   it('keeps the submenu open when a preceding focus/hover already opened it', async () => {
     // Reproduces the flake: focus (or pointerenter) opens the submenu, then the
     // click must NOT toggle it shut. A click that reaches a parent always leaves

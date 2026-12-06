@@ -98,18 +98,10 @@ import { authSession } from '$lib/api/auth.svelte';
 function context(overrides: Partial<MenuBuildContext> = {}): MenuBuildContext {
   return {
     source: 'home',
-    sourceNodes: [],
-    expanded: {},
-    selectedKeys: [],
-    selectedKeySet: new Set(),
-    selectedCount: 0,
-    selectionAnchor: null,
-    activeKey: null,
     canCreate: true,
     canReorganize: true,
     emptyTrashPending: false,
     trashItemCount: 0,
-    rename: null,
     isSharedAnchor: () => false,
     sharedItemEditable: () => true,
     startDraft: vi.fn(),
@@ -294,6 +286,26 @@ describe('note actions (home)', () => {
 });
 
 describe('note actions (trash)', () => {
+  it('offers only the plain Open beside the trash actions', async () => {
+    tree.notesById = { n1: note() };
+    const ctx = context({
+      source: 'trash',
+      onOpenNoteRight: vi.fn(),
+      onOpenNoteBelow: vi.fn(),
+      onOpenInNewWindow: vi.fn()
+    });
+    const items = await createMenuBuilder(ctx).menuItemsForTarget({
+      kind: 'note',
+      id: 'n1'
+    });
+
+    expect(items.filter((e) => e !== 'separator').map((e) => e.label)).toEqual([
+      'Open',
+      'Restore',
+      'Delete permanently'
+    ]);
+  });
+
   it('restores and permanently deletes (with confirm)', async () => {
     tree.notesById = { n1: note() };
     const ctx = context({ source: 'trash' });
@@ -359,6 +371,28 @@ describe('folder actions (home)', () => {
     expect(h.openCollectionShareDialog).toHaveBeenCalledWith('f1', 'invite');
     expect(h.openCollectionShareDialog).toHaveBeenCalledWith('f1', 'access');
     expect(ctx.stopSharing).toHaveBeenCalledWith('f1');
+  });
+
+  it('without create and open commands, moves through startMove', async () => {
+    tree.collectionsById = { f1: folder() };
+    const startMove = vi.fn();
+    const ctx = context({
+      startDraft: undefined,
+      startPluginTemplateDraft: undefined,
+      startPdfImport: undefined,
+      onOpenNote: undefined,
+      startMove
+    });
+    const items = await createMenuBuilder(ctx).menuItemsForTarget({
+      kind: 'folder',
+      id: 'f1'
+    });
+
+    expect(items[0]).not.toBe('separator');
+    expect(() => find(items, 'New note')).toThrow();
+    expect(() => find(items, 'Move to root')).toThrow();
+    find(items, 'Move to…').onSelect!();
+    expect(startMove).toHaveBeenCalledWith({ kind: 'folder', id: 'f1' });
   });
 });
 

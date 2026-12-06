@@ -103,7 +103,8 @@ test.describe('mobile note list', () => {
     const items = menu.getByRole('menuitem');
     await expect(items).toHaveText([
       'Auswählen',
-      'Umbenennen',
+      'Exportieren',
+      'Umbenennen…',
       'Verschieben nach…',
       'Löschen'
     ]);
