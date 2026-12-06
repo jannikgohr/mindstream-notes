@@ -21,6 +21,7 @@ vi.mock('$lib/stores/tree.svelte', () => ({ tree: state, createNoteIn }));
 vi.mock('$lib/stores/open-note-intent.svelte', () => ({ requestOpenNote }));
 vi.mock('$lib/templates/user-templates', () => ({
   renderUserTemplateBody,
+  templateTags: (id: string) => (id === 'tpl' ? ['daily'] : ['unexpected']),
   TEMPLATES_PLUGIN_ID: 'templates'
 }));
 vi.mock('./registry.svelte', () => ({
@@ -109,7 +110,7 @@ describe('openOrCreateNote', () => {
       '2026-11-23',
       'kanban',
       'rendered',
-      []
+      ['daily']
     );
   });
 

@@ -11,6 +11,7 @@ import { requestOpenNote } from '$lib/stores/open-note-intent.svelte';
 import { createNoteIn, tree } from '$lib/stores/tree.svelte';
 import {
   renderUserTemplateBody,
+  templateTags,
   TEMPLATES_PLUGIN_ID
 } from '$lib/templates/user-templates';
 import { pluginById } from './registry.svelte';
@@ -52,7 +53,7 @@ export async function openOrCreateNote(
 }
 
 // A named note such as today's journal entry, not one made for the filtered
-// view, so it doesn't take the tag filter.
+// view, so it doesn't take the tag filter. It does take its template's tags.
 async function createNote({
   title,
   parentId,
@@ -74,7 +75,13 @@ async function createNote({
     templateAnchor(template.date),
     title
   );
-  return createNoteIn(parentId, title, source.note_kind as NoteKind, body, []);
+  return createNoteIn(
+    parentId,
+    title,
+    source.note_kind as NoteKind,
+    body,
+    templateTags(source.id)
+  );
 }
 
 /** `YYYY-MM-DD` at the current time of day, so `{{time}}` still reads as now. */

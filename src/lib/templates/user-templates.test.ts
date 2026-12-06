@@ -7,7 +7,8 @@ const {
   createNoteIn,
   requestOpenNote,
   settings,
-  pluginsRunScript
+  pluginsRunScript,
+  filterTags
 } = vi.hoisted(() => ({
   state: {
     notesById: {} as Record<string, unknown>,
@@ -17,7 +18,8 @@ const {
   createNoteIn: vi.fn(),
   requestOpenNote: vi.fn(),
   settings: new Map<string, unknown>(),
-  pluginsRunScript: vi.fn()
+  pluginsRunScript: vi.fn(),
+  filterTags: { value: [] as string[] }
 }));
 
 vi.mock('$lib/api/notes', () => ({
@@ -32,6 +34,9 @@ vi.mock('$lib/settings/i18n.svelte', () => ({
   tUi: (key: string) => key
 }));
 vi.mock('$lib/stores/tree.svelte', () => ({ tree: state, createNoteIn }));
+vi.mock('$lib/stores/tag-filter.svelte', () => ({
+  tagsForNewNote: () => filterTags.value
+}));
 vi.mock('$lib/stores/open-note-intent.svelte', () => ({ requestOpenNote }));
 vi.mock('$lib/settings/store.svelte', () => ({
   getSettingValue: (id: string) => settings.get(id)
@@ -94,6 +99,7 @@ beforeEach(() => {
   createNoteIn.mockReset().mockResolvedValue('new-note');
   requestOpenNote.mockReset();
   pluginsRunScript.mockReset();
+  filterTags.value = [];
 });
 
 describe('userTemplateEntries', () => {
@@ -222,7 +228,8 @@ describe('createNoteFromUserTemplate', () => {
       'col-1',
       'Daily 2026-07-26',
       'markdown',
-      '# Daily 2026-07-26\n\n2026-07-26'
+      '# Daily 2026-07-26\n\n2026-07-26',
+      []
     );
     expect(requestOpenNote).toHaveBeenCalledWith('new-note');
   });
@@ -243,7 +250,8 @@ describe('createNoteFromUserTemplate', () => {
       'col-1',
       'Report',
       'plugin.com.mindstream.typst.document',
-      '= Report'
+      '= Report',
+      []
     );
   });
 
@@ -254,7 +262,25 @@ describe('createNoteFromUserTemplate', () => {
 
     await createNoteFromUserTemplate('ghost', null);
 
-    expect(createNoteIn).toHaveBeenCalledWith(null, 'T', 'markdown', 'b');
+    expect(createNoteIn).toHaveBeenCalledWith(null, 'T', 'markdown', 'b', []);
+  });
+
+  it('gives the note the template tags except the template marker', async () => {
+    settings.set(TAG_KEY, 'template');
+    filterTags.value = ['work', 'template'];
+    state.notesById = {
+      src: note('src', { tags: ['template', 'meeting', 'work'] })
+    };
+    loadNote.mockResolvedValue({ body: 'b' });
+    pluginsRunScript.mockResolvedValue({ title: 'T', body: 'b' });
+
+    await createNoteFromUserTemplate('src', null);
+
+    expect(createNoteIn).toHaveBeenCalledWith(null, 'T', 'markdown', 'b', [
+      'work',
+      'meeting',
+      'work'
+    ]);
   });
 
   it('respects the open-on-create toggle when creating', async () => {

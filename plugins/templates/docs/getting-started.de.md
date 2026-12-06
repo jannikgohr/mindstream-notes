@@ -30,7 +30,8 @@ eine Notiz hinzu.
 Öffne **Neu aus Vorlage** (die Schaltfläche in der Dateibaum-Leiste oder das
 mobile Erstellen-Menü) und wähle eine aus. Aus Titel und Inhalt der Quellnotiz
 wird eine neue Notiz **derselben Art** erstellt – wähle ein Typst-Dokument und
-du erhältst ein Typst-Dokument.
+du erhältst ein Typst-Dokument. Sie erhält auch die Tags der Vorlage, außer dem
+Vorlagen-Tag.
 
 ## Entfernen
 

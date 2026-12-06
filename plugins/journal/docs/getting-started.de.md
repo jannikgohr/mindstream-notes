@@ -27,7 +27,8 @@ aus der Befehlspalette und lässt sich auf ein Tastenkürzel legen.
   zählen daher nicht mehr.
 - **Vorlage**: Eine Notiz, die in jede neue Tagesnotiz kopiert wird. Ihre
   Platzhalter füllt das Vorlagen-Plugin, und Datumsplatzhalter wie `{{date}}`
-  verwenden den Tag der Tagesnotiz.
+  verwenden den Tag der Tagesnotiz. Die Tagesnotiz erhält die Tags der Vorlage,
+  außer dem Vorlagen-Tag des Vorlagen-Plugins.
 
 ## Entfernen
 

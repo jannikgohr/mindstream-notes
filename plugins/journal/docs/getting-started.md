@@ -25,7 +25,8 @@ and can be given a shortcut.
   count.
 - **Template**: a note to copy into each new daily note. Its placeholders are
   filled by the Templates plugin, and date placeholders such as `{{date}}` use
-  the daily note's day.
+  the daily note's day. The daily note gets the template's tags, except the
+  Templates plugin's template tag.
 
 ## Removing it
 

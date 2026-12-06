@@ -122,8 +122,9 @@ Turns your own notes into templates; it brings none of its own. In its settings,
 pick a **Template folder**, whose notes become templates, a **Template tag**,
 whose notes do too, or both. **New from template** in the file tree's toolbar,
 or in the create menu on mobile, then makes a note from one, of the same kind as
-the template. The plugin's documentation lists the placeholders, such as
-`{{date}}`, that are filled in when you do.
+the template and with its tags, except the template tag. The plugin's
+documentation lists the placeholders, such as `{{date}}`, that are filled in
+when you do.
 
 It can read the titles, tags and folders of your notes, and create notes.
 
