@@ -43,9 +43,8 @@ const h = vi.hoisted(() => ({
   noteIsUnderShared: vi.fn(() => false),
   sharedFolderIsEditable: vi.fn(() => true),
   collectionUserCanManageSharing: vi.fn(() => true),
-  collectionScopeIsReadOnly: vi.fn(() => false),
   collectionIsSharedByMe: vi.fn(() => true),
-  itemSharedRootId: vi.fn(() => 'root')
+  sharedBatchIsEditable: vi.fn(() => true)
 }));
 
 vi.mock('$lib/notes/note-types', () => ({
@@ -88,9 +87,8 @@ vi.mock('$lib/stores/note-source.svelte', async (orig) => ({
   noteIsUnderShared: h.noteIsUnderShared,
   sharedFolderIsEditable: h.sharedFolderIsEditable,
   collectionUserCanManageSharing: h.collectionUserCanManageSharing,
-  collectionScopeIsReadOnly: h.collectionScopeIsReadOnly,
   collectionIsSharedByMe: h.collectionIsSharedByMe,
-  itemSharedRootId: h.itemSharedRootId
+  sharedBatchIsEditable: h.sharedBatchIsEditable
 }));
 
 import { createMenuBuilder, type MenuBuildContext } from './file-explorer-menu';

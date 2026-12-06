@@ -50,6 +50,7 @@
   import {
     nodesForDesktopSource,
     purgeableTrash,
+    sharedBatchIsEditable,
     trashItemWritable
   } from '$lib/stores/note-source.svelte';
   import {
@@ -186,14 +187,21 @@
   );
   const batchMode = $derived(mobileBatchSelection.active);
   const hasBatchSelection = $derived(mobileBatchSelection.items.length > 0);
-  // Read-only shared items in the trash can't be restored or deleted.
-  const batchActionable = $derived(
-    hasBatchSelection &&
-      (mobileState.view !== 'trash' ||
-        mobileBatchSelection.items.every((item) =>
-          trashItemWritable(item, tree.notesById, tree.collectionsById)
-        ))
-  );
+  // Read-only shared items in the trash can't be restored or deleted, and a
+  // Shared batch needs one editable scope, as on desktop.
+  const batchActionable = $derived.by(() => {
+    if (!hasBatchSelection) return false;
+    const items = mobileBatchSelection.items;
+    if (mobileState.view === 'trash') {
+      return items.every((item) =>
+        trashItemWritable(item, tree.notesById, tree.collectionsById)
+      );
+    }
+    if (mobileState.view === 'shared') {
+      return sharedBatchIsEditable(items, tree.notesById, tree.collectionsById);
+    }
+    return true;
+  });
   const allVisibleSelected = $derived(
     visibleItems.length > 0 &&
       visibleItems.every((item) => isMobileBatchSelected(item))
@@ -781,19 +789,22 @@
   <div
     class="mobile-batch-actions fixed inset-x-0 z-40 flex items-center gap-2 border-y border-border bg-card shadow-2xl"
   >
-    <button
-      type="button"
-      class="inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-md border border-border bg-background px-3 text-sm font-semibold hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
-      onclick={startBatchMove}
-      disabled={!batchActionable}
-    >
-      <FolderInput class="size-4" />
-      {tUi(
-        mobileState.view === 'trash'
-          ? 'mobile.menu.restore'
-          : 'mobile.menu.moveTo'
-      )}
-    </button>
+    <!-- Shared: the sheet's targets lie outside the share, so a move there pulls items out of it. -->
+    {#if mobileState.view !== 'shared'}
+      <button
+        type="button"
+        class="inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-md border border-border bg-background px-3 text-sm font-semibold hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
+        onclick={startBatchMove}
+        disabled={!batchActionable}
+      >
+        <FolderInput class="size-4" />
+        {tUi(
+          mobileState.view === 'trash'
+            ? 'mobile.menu.restore'
+            : 'mobile.menu.moveTo'
+        )}
+      </button>
+    {/if}
     <button
       type="button"
       class="inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-md bg-destructive px-3 text-sm font-semibold text-destructive-foreground hover:bg-destructive/90 disabled:cursor-not-allowed disabled:opacity-50"

@@ -1,4 +1,4 @@
-import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { svelte, vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 import { defineConfig } from 'vitest/config';
 import path from 'node:path';
 import { pluginComponents } from './scripts/browser/plugin-components.mjs';
@@ -12,7 +12,16 @@ import { pluginComponents } from './scripts/browser/plugin-components.mjs';
 export default defineConfig({
   // @ts-expect-error - vitest resolves its own vite, so the svelte plugin's
   // Plugin type comes from a different copy than the one defineConfig expects.
-  plugins: [svelte({ hot: false }), pluginComponents()],
+  plugins: [
+    svelte({
+      hot: false,
+      // The style preprocessor needs the project's Vite, not vitest's, and
+      // throws on any component with a <style> block. An array replaces
+      // svelte.config.js's preprocess instead of merging into it.
+      preprocess: [vitePreprocess({ style: false })]
+    }),
+    pluginComponents()
+  ],
   resolve: {
     alias: {
       $lib: path.resolve('./src/lib'),
