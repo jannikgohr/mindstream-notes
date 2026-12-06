@@ -3,7 +3,8 @@ import type { NoteKind, TreeNode } from '$lib/api';
 import type { IconComponent } from '$lib/settings/icons';
 import {
   collectionIsUnder,
-  type DesktopNoteSource
+  type DesktopNoteSource,
+  type TrashScope
 } from '$lib/stores/note-source.svelte';
 import { tUi } from '$lib/settings/i18n.svelte';
 
@@ -288,7 +289,8 @@ function parseTreeItemRefs(value: unknown): TreeItemRef[] | null {
 
 export function emptyStateMessageForSource(
   source: DesktopNoteSource,
-  emptyRootLabel: string
+  emptyRootLabel: string,
+  trashScope: TrashScope = 'vault'
 ): string {
   switch (source) {
     case 'favourites':
@@ -296,7 +298,11 @@ export function emptyStateMessageForSource(
     case 'shared':
       return tUi('fileTree.empty.shared');
     case 'trash':
-      return tUi('fileTree.empty.trash');
+      return tUi(
+        trashScope === 'shared'
+          ? 'fileTree.empty.trashShared'
+          : 'fileTree.empty.trash'
+      );
     default:
       return emptyRootLabel;
   }

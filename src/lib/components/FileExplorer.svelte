@@ -92,8 +92,10 @@
     purgeableTrash,
     sharedFolderIsEditable,
     sharedMoveIsLegal,
+    trashView,
     type DesktopNoteSource
   } from '$lib/stores/note-source.svelte';
+  import TrashScopeTabs from './TrashScopeTabs.svelte';
   import { pushToast } from './toast.svelte';
   import { toastRefusal } from '$lib/account/refusal';
   import {
@@ -204,7 +206,8 @@
       source,
       sortedTree,
       tree.notesById,
-      tree.collectionsById
+      tree.collectionsById,
+      trashView.scope
     )
   );
   const sourceNodes = $derived(
@@ -357,6 +360,12 @@
   $effect(() => {
     if (filterKey === selectedFilterKey) return;
     selectedFilterKey = filterKey;
+    clearFileTreeInteractionState();
+  });
+  let selectedTrashScope = untrack(() => trashView.scope);
+  $effect(() => {
+    if (trashView.scope === selectedTrashScope) return;
+    selectedTrashScope = trashView.scope;
     clearFileTreeInteractionState();
   });
 
@@ -577,6 +586,9 @@
     },
     get trashItemCount() {
       return trashItemCount;
+    },
+    get trashScope() {
+      return trashView.scope;
     },
     isSharedAnchor,
     sharedItemEditable,
@@ -878,7 +890,11 @@
   }
   function emptyStateMessage(): string {
     if (filtering) return tUi('tagFilter.noMatches');
-    return emptyStateMessageForSource(source, tUi('fileTree.emptyRoot'));
+    return emptyStateMessageForSource(
+      source,
+      tUi('fileTree.emptyRoot'),
+      trashView.scope
+    );
   }
 
   function onTreePointerDown(e: PointerEvent) {
@@ -955,7 +971,7 @@
         onCreate={runCreateToolbarAction}
         notesOnly={source === 'favourites'}
       />
-    {:else if source === 'trash'}
+    {:else if source === 'trash' && trashView.scope === 'vault'}
       <Button
         variant="ghost"
         size="sm"
@@ -1048,17 +1064,21 @@
     <PluginSidebarView ref={pluginView} {source} />
   {:else}
     <div class="flex h-11 shrink-0 items-center justify-between gap-2 px-4">
-      <span
-        class="min-w-0 truncate text-[10px] font-medium uppercase tracking-wider text-muted-foreground"
-        >{source === 'home'
-          ? tUi('fileTree.notes')
-          : tUi(
-              // A plugin view whose plugin was just disabled has no entry;
-              // the effect above is about to switch to Home.
-              FILE_EXPLORER_SOURCES.find((item) => item.id === source)
-                ?.labelKey ?? 'fileTree.notes'
-            )}</span
-      >
+      {#if source === 'trash'}
+        <TrashScopeTabs class="-ml-2 text-xs" />
+      {:else}
+        <span
+          class="min-w-0 truncate text-[10px] font-medium uppercase tracking-wider text-muted-foreground"
+          >{source === 'home'
+            ? tUi('fileTree.notes')
+            : tUi(
+                // A plugin view whose plugin was just disabled has no entry;
+                // the effect above is about to switch to Home.
+                FILE_EXPLORER_SOURCES.find((item) => item.id === source)
+                  ?.labelKey ?? 'fileTree.notes'
+              )}</span
+        >
+      {/if}
       <div class="flex shrink-0 items-center gap-0.5">
         <TagFilterControl />
         <SortControl

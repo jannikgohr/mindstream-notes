@@ -46,7 +46,8 @@ import {
   noteIsUnderTrash,
   sharedBatchIsEditable,
   sharedFolderIsEditable,
-  trashItemWritable
+  trashItemWritable,
+  type TrashScope
 } from '$lib/stores/note-source.svelte';
 import { openCollectionShareDialog } from './share-dialog.svelte';
 import { openJoinLinkDialog } from './join-link-dialog.svelte';
@@ -86,6 +87,7 @@ export interface MenuBuildContext extends Partial<CreateCommands> {
   readonly canReorganize: boolean;
   readonly emptyTrashPending: boolean;
   readonly trashItemCount: number;
+  readonly trashScope: TrashScope;
   isSharedAnchor(folderId: string): boolean;
   sharedItemEditable(item: TreeItemRef): boolean;
   convertPdfNote(id: string): Promise<void>;
@@ -717,6 +719,7 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
     }
 
     if (ctx.source === 'trash') {
+      if (ctx.trashScope === 'shared') return [];
       return [
         {
           label: tUiFormat('fileTree.menu.emptyTrash', {

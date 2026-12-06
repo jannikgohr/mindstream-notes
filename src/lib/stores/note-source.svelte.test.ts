@@ -433,6 +433,40 @@ describe('nodesForDesktopSource', () => {
       out[0].kind === 'folder' && out[0].children.map((n) => n.id)
     ).toEqual(['held']);
   });
+
+  it('trash splits own rows from rows in folders shared with this account', () => {
+    const cols = byId([
+      collection('theirs', null, { shared_role: 'read_write' }),
+      collection('binnedShared', 'theirs', { trashed: true }),
+      collection('mine', null, { share_id: 's', shared_by_me: true }),
+      collection('nestedMine', 'theirs', { share_id: 'n', shared_by_me: true })
+    ]);
+    const tree = [
+      folderNode('theirs', [
+        folderNode('binnedShared', [], 'theirs'),
+        folderNode(
+          'nestedMine',
+          [noteNode('nestedOwned', 'nestedMine')],
+          'theirs'
+        ),
+        noteNode('member', 'theirs')
+      ]),
+      folderNode('mine', [noteNode('owned', 'mine')]),
+      noteNode('vault')
+    ];
+    const notesById = {
+      member: note('member', 'theirs', { trashed: true }),
+      owned: note('owned', 'mine', { trashed: true }),
+      nestedOwned: note('nestedOwned', 'nestedMine', { trashed: true }),
+      vault: note('vault', null, { trashed: true })
+    };
+    const ids = (scope: 'vault' | 'shared') =>
+      nodesForDesktopSource('trash', tree, notesById, cols, scope).map(
+        (n) => n.id
+      );
+    expect(ids('vault')).toEqual(['nestedOwned', 'owned', 'vault']);
+    expect(ids('shared')).toEqual(['binnedShared', 'member']);
+  });
 });
 
 describe('trashedNotesIn', () => {

@@ -47,6 +47,7 @@ function context(overrides: Partial<MenuBuildContext> = {}): MenuBuildContext {
     canReorganize: true,
     emptyTrashPending: false,
     trashItemCount: 0,
+    trashScope: 'vault',
     isSharedAnchor: () => false,
     sharedItemEditable: () => true,
     startDraft: () => {},
@@ -634,6 +635,14 @@ describe('folder menu', () => {
 
     expect(labels(items)).toEqual(['Empty trash (0)']);
     expect(item(items, 'Empty trash (0)')?.disabled).toBe(true);
+  });
+
+  it('offers no empty-trash in the shared half of the trash', async () => {
+    const { menuItemsForTarget } = createMenuBuilder(
+      context({ source: 'trash', trashScope: 'shared', trashItemCount: 2 })
+    );
+
+    expect(await menuItemsForTarget({ kind: 'root' })).toEqual([]);
   });
 });
 

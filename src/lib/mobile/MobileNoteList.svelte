@@ -47,8 +47,10 @@
     purgeableTrash,
     sharedBatchIsEditable,
     trashItemWritable,
+    trashView,
     type DesktopNoteSource
   } from '$lib/stores/note-source.svelte';
+  import TrashScopeTabs from '$lib/components/TrashScopeTabs.svelte';
   import {
     clearTagFilter,
     filterNodesByTags,
@@ -139,7 +141,8 @@
         'trash',
         sortedTree,
         tree.notesById,
-        tree.collectionsById
+        tree.collectionsById,
+        trashView.scope
       );
     }
 
@@ -315,9 +318,10 @@
       case 'favourite':
         return tUi('mobile.empty.favourite');
       case 'trash':
+        if (mobileState.currentFolderId) return tUi('mobile.empty.trashFolder');
         return tUi(
-          mobileState.currentFolderId
-            ? 'mobile.empty.trashFolder'
+          trashView.scope === 'shared'
+            ? 'fileTree.empty.trashShared'
             : 'mobile.empty.trash'
         );
       default:
@@ -372,6 +376,9 @@
     },
     get trashItemCount() {
       return trashRootItemCount;
+    },
+    get trashScope() {
+      return trashView.scope;
     },
     isSharedAnchor,
     sharedItemEditable,
@@ -618,7 +625,13 @@
       </div>
     {/if}
 
-    {#if !batchMode && showTrashRootActions && !trashRootEmpty}
+    {#if !batchMode && showTrashRootActions}
+      <TrashScopeTabs
+        class="mb-3 text-sm [&>button]:min-h-11 [&>button]:px-3"
+      />
+    {/if}
+
+    {#if !batchMode && showTrashRootActions && trashView.scope === 'vault' && !trashRootEmpty}
       <div class="mb-3 flex justify-start">
         <button
           type="button"
