@@ -875,13 +875,14 @@ it('both builtin packages pass SDK preflight with unchanged contribution IDs', a
   }
 }, 60_000);
 
-it('every shipped plugin uses v2 and LanguageTool stays declarative', async () => {
+it('every shipped plugin uses v2 and the declarative ones stay declarative', async () => {
   const shippedRoot = join(root, 'plugins');
   const directories = (await readdir(shippedRoot, { withFileTypes: true }))
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name)
     .sort();
   expect(directories).toEqual([
+    'callouts',
     'graph',
     'handwriting',
     'journal',
@@ -896,7 +897,7 @@ it('every shipped plugin uses v2 and LanguageTool stays declarative', async () =
     );
     expect(manifest.manifestVersion).toBe(2);
     expect(manifest.runtime).toBe(
-      name === 'languagetool' ? 'manifest-only' : 'wasm'
+      name === 'languagetool' || name === 'callouts' ? 'manifest-only' : 'wasm'
     );
     if (name === 'languagetool') {
       expect(manifest.entry).toBeUndefined();

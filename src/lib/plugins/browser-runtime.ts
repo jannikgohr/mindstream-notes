@@ -29,6 +29,7 @@ interface BundledManifest {
   id?: unknown;
   runtime?: unknown;
   entry?: unknown;
+  permissions?: unknown;
   limits?: { timeoutMs?: unknown };
 }
 
@@ -67,6 +68,21 @@ const bundled = Object.entries(manifests).flatMap(([path, manifest]) => {
     ? [{ id: manifest.id, manifest, load: components[entry] }]
     : [];
 });
+
+/**
+ * Bundled manifest-only plugins that ask for no permission, such as Callouts.
+ * They only switch on code the page already has, so the browser loads them.
+ */
+const declarative = Object.values(manifests).filter(
+  (manifest) =>
+    manifest.runtime === 'manifest-only' &&
+    Array.isArray(manifest.permissions) &&
+    manifest.permissions.length === 0
+);
+
+export function bundledDeclarativeManifests(): unknown[] {
+  return declarative;
+}
 
 /** Raw manifests of the bundled plugins the browser can run. */
 export function bundledWasmManifests(): unknown[] {

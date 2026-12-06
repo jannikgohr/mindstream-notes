@@ -4,9 +4,10 @@ Graph, Handwriting recognition, Journal, Templates and Typst are compiled Rust
 components. Installable packages are in
 the repository's `plugins/` directory, which the app embeds. This workspace
 contains their source and lockfile; it does not embed a JavaScript engine.
-All six shipped plugins use manifest version 2. LanguageTool remains
-manifest-only, using host-owned text-checker/native-service contributions.
-There is no executable LanguageTool guest to port.
+All seven shipped plugins use manifest version 2. LanguageTool and Callouts
+are manifest-only: LanguageTool uses host-owned text-checker/native-service
+contributions and Callouts the host's `callouts` Markdown extension. Neither
+has an executable guest to port.
 
 Build from the repository root with Node >=22.11 and Rustup installed:
 

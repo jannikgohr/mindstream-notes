@@ -73,6 +73,7 @@ SPDX-License-Identifier = "Apache-2.0"
 # Plugin and tray icons, taken from Lucide.
 [[annotations]]
 path = [
+  "plugins/callouts/icons/info.svg",
   "plugins/languagetool/icons/spell-check.svg",
   "plugins/graph/icons/*.svg",
   "plugins/journal/icons/*.svg",

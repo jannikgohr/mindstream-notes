@@ -146,6 +146,7 @@
     "fflate": "^0.8.3",
     "image-js": "^1.6.2",
     "mdast-util-gfm-task-list-item": "^2.0.0",
+    "mdast-util-to-markdown": "^2.1.2",
     "mermaid": "^11.15.0",
     "mode-watcher": "^0.5.1",
     "pdf-lib": "^1.17.1",

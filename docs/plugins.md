@@ -1,8 +1,8 @@
 # Plugins
 
 Plugins add features to Mindstream Notes: new kinds of note, export formats,
-toolbar buttons, sidebar views, and spelling and grammar checkers. Five come
-with the app, and you can install others from a folder. To write your own, see
+toolbar buttons, sidebar views, Markdown syntax, and spelling and grammar
+checkers. Seven come with the app, and you can install others from a folder. To write your own, see
 [Writing plugins](plugin-development.md).
 
 ## Core and third-party plugins
@@ -67,8 +67,15 @@ folder shared with you read-only show the data without the button.
 
 ## The plugins that come with the app
 
-The browser version has Graph, Handwriting recognition, Journal, Templates and
-Typst. LanguageTool and plugins you install need the app.
+The browser version has Callouts, Graph, Handwriting recognition, Journal,
+Templates and Typst. LanguageTool and plugins you install need the app.
+
+### Callouts
+
+On by default. Shows blockquotes that start with a type in brackets, such as
+`> [!note]` or GitHub's `> [!WARNING]`, as coloured boxes in the Markdown editor.
+The note still holds a plain blockquote, so turning the plugin off changes
+nothing in your notes. Its documentation lists the types and their colours.
 
 ### Graph
 

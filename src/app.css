@@ -1765,6 +1765,59 @@ body.dv-tab-dragging .freeform-canvas-host * {
 }
 
 /* -------------------------------------------------------------------------
+ * Callouts
+ *
+ * Drawn by `$lib/editor/plugins/prose/callouts` when a plugin switches the
+ * `callouts` Markdown extension on. The note keeps a plain blockquote; these
+ * classes come from decorations, so they never reach the saved Markdown.
+ * ------------------------------------------------------------------------- */
+
+.milkdown .ProseMirror blockquote.callout {
+  --callout-color: var(--info);
+  padding: 8px 12px 8px 16px;
+  border-radius: 6px;
+  background: color-mix(in oklch, var(--callout-color) 10%, transparent);
+}
+.milkdown .ProseMirror blockquote.callout::before {
+  top: 0;
+  bottom: 0;
+  border-radius: 6px 0 0 6px;
+  background: var(--callout-color);
+}
+.milkdown .ProseMirror blockquote.callout[data-callout-tone='accent'] {
+  --callout-color: var(--accent-brand);
+}
+.milkdown .ProseMirror blockquote.callout[data-callout-tone='success'] {
+  --callout-color: var(--success);
+}
+.milkdown .ProseMirror blockquote.callout[data-callout-tone='warning'] {
+  --callout-color: var(--warning);
+}
+.milkdown .ProseMirror blockquote.callout[data-callout-tone='destructive'] {
+  --callout-color: var(--destructive);
+}
+.milkdown .ProseMirror blockquote.callout[data-callout-tone='neutral'] {
+  --callout-color: var(--muted-foreground);
+}
+.callout-marker {
+  color: var(--muted-foreground);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.8em;
+}
+.callout-title {
+  color: var(--callout-color);
+  font-weight: 600;
+}
+.callout-default-title {
+  margin-left: 0.4em;
+}
+.callout-title-break {
+  display: block;
+  height: 0;
+  overflow: hidden;
+}
+
+/* -------------------------------------------------------------------------
  * Wikilinks
  *
  * The `$lib/editor/plugins/wikilink` plugin decorates app note links

@@ -34,6 +34,7 @@ import type {
   PluginNoteKindContribution,
   PluginNoteTemplateContribution,
   PluginSettingsContribution,
+  PluginMarkdownExtensionHostProvider,
   PluginSourceLanguageContribution,
   PluginSidebarViewContribution,
   PluginTabViewContribution,
@@ -229,6 +230,15 @@ function contributionsOf<K extends PluginContributionPoint>(
     }
   }
   return out;
+}
+
+/** Whether an enabled plugin switches on this host Markdown extension. */
+export function markdownExtensionEnabled(
+  id: PluginMarkdownExtensionHostProvider
+): boolean {
+  return contributionsOf('markdownExtensions').some(
+    ({ entry }) => entry.provider.id === id
+  );
 }
 
 /** Flattened templates contributed by all enabled plugins. */

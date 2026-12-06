@@ -1,0 +1,31 @@
+{
+  "manifestVersion": 2,
+  "id": "com.mindstream.callouts",
+  "name": "Callouts",
+  "version": "0.1.0",
+  "author": "Mindstream",
+  "runtime": "manifest-only",
+  "descriptionKey": "plugin.description",
+  "icon": "icons/info.svg",
+  "permissions": [],
+  "contributes": {
+    "documentation": [
+      {
+        "file": "docs/getting-started.md"
+      }
+    ],
+    "markdownExtensions": [
+      {
+        "provider": { "type": "host", "id": "callouts" }
+      }
+    ],
+    "i18n": {
+      "en": {
+        "plugin.description": "Show > [!note] blockquotes as coloured callouts in Markdown notes."
+      },
+      "de": {
+        "plugin.description": "Zeigt > [!note]-Zitate in Markdown-Notizen als farbige Hinweisboxen."
+      }
+    }
+  }
+}

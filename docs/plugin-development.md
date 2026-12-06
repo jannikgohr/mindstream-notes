@@ -95,6 +95,12 @@ asymmetric:
 - **`sourceLanguages`** — source-editor language modes backed by host-owned
   CodeMirror providers. A note kind references one with `sourceLanguage`. A
   language opts into spellchecking with `diagnostics` (see below).
+- **`markdownExtensions`** — Markdown editor syntax the app ships and a
+  plugin switches on, as `{ "provider": { "type": "host", "id": "<id>" } }`.
+  The only provider is `callouts`, which draws `> [!type]` blockquotes as
+  callouts; the bundled Callouts plugin contributes it. Like source languages,
+  this selects code the app already has and cannot add any. An unknown `id`
+  refuses the manifest. Open notes follow the plugin being turned on or off.
 - **`textCheckers`** — spelling, grammar and style services added to the
   diagnostics pipeline. The plugin declares the wire format; the host makes the
   request (see below). Requires `textCheckers.contribute`.
