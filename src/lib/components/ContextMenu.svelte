@@ -170,21 +170,25 @@
     activeSubmenu = next;
   }
 
-  // Keep the menu inside the viewport.
+  // Keep the menu inside the viewport. Labels can make it wider than its
+  // minimum, so position it by its rendered size once it has one.
   const viewportInset = 8;
-  const menuWidth = 200;
-  const submenuWidth = menuWidth + 4;
+  const minMenuWidth = 200;
+  const submenuWidth = minMenuWidth + 4;
   let menuHeight = $state(0);
+  let menuWidth = $state(0);
   $effect(() => {
     void items;
     void activeSubmenu;
     menuHeight = menuEl?.offsetHeight ?? 0;
+    menuWidth = menuEl?.offsetWidth ?? 0;
   });
+  let width = $derived(Math.max(menuWidth, minMenuWidth));
   let safeX = $derived.by(() => {
     if (typeof window === 'undefined') return x;
     return Math.max(
       viewportInset,
-      Math.min(x, window.innerWidth - menuWidth - viewportInset)
+      Math.min(x, window.innerWidth - width - viewportInset)
     );
   });
   let safeY = $derived.by(() => {
@@ -196,18 +200,14 @@
       Math.min(top, window.innerHeight - height - viewportInset)
     );
   });
-  let submenuOpensLeft = $derived.by(() => {
-    if (typeof window === 'undefined') return false;
-    return safeX > window.innerWidth - 440 && safeX >= submenuWidth;
-  });
+  let roomRight = $derived(
+    typeof window === 'undefined' ? Infinity : window.innerWidth - safeX - width
+  );
+  let submenuOpensLeft = $derived(roomRight < 240 && safeX >= submenuWidth);
   // On a phone there is no room beside the menu, so a submenu expands in place.
-  let submenuInline = $derived.by(() => {
-    if (typeof window === 'undefined') return false;
-    return (
-      safeX < submenuWidth &&
-      window.innerWidth - safeX - menuWidth < submenuWidth
-    );
-  });
+  let submenuInline = $derived(
+    roomRight < submenuWidth && safeX < submenuWidth
+  );
 
   function invoke(item: MenuItem) {
     if (item.disabled) return;

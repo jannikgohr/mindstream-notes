@@ -122,6 +122,38 @@ describe('ContextMenu submenu', () => {
     }
   });
 
+  it('expands in place when a wide menu leaves no room on the right', async () => {
+    const width = window.innerWidth;
+    const offsetWidth = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      'offsetWidth'
+    );
+    window.innerWidth = 412;
+    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
+      configurable: true,
+      get: () => 230
+    });
+    try {
+      render(ContextMenu, {
+        props: { x: 8, y: 10, items: parentItems, onClose: vi.fn() }
+      });
+
+      menuButton('Sharing')!.click();
+      await Promise.resolve();
+
+      const menus = document.querySelectorAll<HTMLElement>('[role="menu"]');
+      expect(menus[1]?.className).not.toContain('absolute');
+    } finally {
+      window.innerWidth = width;
+      if (offsetWidth)
+        Object.defineProperty(
+          HTMLElement.prototype,
+          'offsetWidth',
+          offsetWidth
+        );
+    }
+  });
+
   it('keeps the submenu open when a preceding focus/hover already opened it', async () => {
     // Reproduces the flake: focus (or pointerenter) opens the submenu, then the
     // click must NOT toggle it shut. A click that reaches a parent always leaves
