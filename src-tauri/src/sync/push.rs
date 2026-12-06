@@ -778,6 +778,7 @@ pub(super) fn push_folders(
         prepared.push((index, item));
     }
 
+    let conflicts = report.conflicts_resolved;
     let sent = match send(db, im, prepared, &origins, &mut report.conflicts_resolved) {
         Err(err) if taken_first(&err) => {
             log::info!("[sync] {err}; pushing the folders again");
@@ -801,6 +802,7 @@ pub(super) fn push_folders(
                     uid: item.uid(),
                     etag: item.etag(),
                     tags_state: &[],
+                    merged: report.conflicts_resolved != conflicts,
                 },
             )?;
             if row.etebase_uid.is_none() {
@@ -976,6 +978,7 @@ pub(super) fn push_notes(
         keys.insert(index, key_for_payload);
     }
 
+    let conflicts = report.conflicts_resolved;
     let sent = match send(db, im, prepared, &origins, &mut report.conflicts_resolved) {
         Err(err) if taken_first(&err) => {
             log::info!("[sync] {err}; pushing the notes again");
@@ -1007,6 +1010,7 @@ pub(super) fn push_notes(
                     uid: item.uid(),
                     etag: item.etag(),
                     tags_state: &row.tags_state,
+                    merged: unseen.contains(item.uid()) || report.conflicts_resolved != conflicts,
                 },
             )?;
             if row.etebase_uid.is_none() {
@@ -1099,6 +1103,7 @@ pub(super) fn push_assets(
     }
 
     let mut items: Vec<Item> = prepared.into_iter().map(|(i, _)| i).collect();
+    let conflicts = report.conflicts_resolved;
     if let Err(err) = transact_or_resolve(im, &mut items, &mut report.conflicts_resolved)
         .map_err(|e| server_error("transaction assets", e))
     {
@@ -1124,6 +1129,7 @@ pub(super) fn push_assets(
                     uid: item.uid(),
                     etag: item.etag(),
                     tags_state: &[],
+                    merged: report.conflicts_resolved != conflicts,
                 },
             )?;
         }
@@ -1186,6 +1192,7 @@ pub(super) fn push_signatures(db: &Db, im: &ItemManager, report: &mut SyncReport
     }
 
     let mut items: Vec<Item> = prepared.into_iter().map(|(i, _)| i).collect();
+    let conflicts = report.conflicts_resolved;
     if let Err(err) = transact_or_resolve(im, &mut items, &mut report.conflicts_resolved)
         .map_err(|e| server_error("transaction signatures", e))
     {
@@ -1211,6 +1218,7 @@ pub(super) fn push_signatures(db: &Db, im: &ItemManager, report: &mut SyncReport
                     uid: item.uid(),
                     etag: item.etag(),
                     tags_state: &[],
+                    merged: report.conflicts_resolved != conflicts,
                 },
             )?;
         }
@@ -1552,6 +1560,9 @@ struct PushReceipt<'a> {
     uid: &'a str,
     etag: &'a str,
     tags_state: &'a [u8],
+    /// The revision that went up merged in one from the server that the
+    /// row has not taken in. The next pull fetches it to bring that in.
+    merged: bool,
 }
 
 fn acknowledge_push(conn: &Connection, receipt: PushReceipt<'_>) -> AppResult<()> {
@@ -1613,6 +1624,9 @@ fn acknowledge_push(conn: &Connection, receipt: PushReceipt<'_>) -> AppResult<()
         return Ok(());
     }
     sync_items::set_live(conn, kind, receipt.id, space, receipt.uid, receipt.etag)?;
+    if !receipt.merged {
+        pull::own_push(&wire_space(conn, receipt.scope)?, receipt.uid, receipt.etag);
+    }
     // A row that has an item again is nobody's to claim. The tags state the
     // push made goes in only if nothing changed since.
     let (home, tags) = match receipt.kind {
@@ -1669,6 +1683,7 @@ mod receipt_tests {
             uid,
             etag,
             tags_state: &row.tags_state,
+            merged: false,
         }
     }
 
@@ -1790,6 +1805,7 @@ mod receipt_tests {
                         uid,
                         etag: "etag",
                         tags_state: &[],
+                        merged: false,
                     },
                 )?;
             }

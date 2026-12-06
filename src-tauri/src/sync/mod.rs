@@ -579,6 +579,7 @@ fn run(
         scope: None,
         preserve_local_edits: true,
         root: None,
+        seal,
     };
     let mut held: Vec<Held> = Vec::new();
     if let Some(vault_im) = &vault_im {
@@ -597,6 +598,7 @@ fn run(
         &mut delta,
         self_username,
         &mut held,
+        seal,
     );
     let shared = match pulled {
         Ok(shared) => shared,

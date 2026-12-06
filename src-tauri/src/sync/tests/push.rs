@@ -711,13 +711,14 @@ fn a_push_keeps_a_revision_put_up_after_the_pull() {
     im.batch([&item, &plain].into_iter(), None).unwrap();
 
     let mut report = SyncReport::default();
+    let mut learned = room_keys::Learned::default();
     push_notes(
         &db,
         &im,
         &mut report,
         None,
         &Sources::default(),
-        &mut room_keys::Learned::default(),
+        &mut learned,
         None,
     )
     .unwrap();
@@ -733,6 +734,29 @@ fn a_push_keeps_a_revision_put_up_after_the_pull() {
     let plain: NotePayload = rmp_serde::from_slice(&plain.content().unwrap()).unwrap();
     assert!(plain.yrs_state.is_empty());
     assert_eq!(plain.body, "PLAIN HERE");
+
+    // The row did not take the other edit in when it went up. The next
+    // pull brings it, though this device put that revision up itself.
+    let seal = room_keys::Seal::from_session_secret(&[7; 32]).unwrap();
+    room_keys::keep(&db, Some(&seal), learned).unwrap();
+    let vault = SpacePull {
+        scope: None,
+        preserve_local_edits: true,
+        root: None,
+        seal: Some(&seal),
+    };
+    pull::pull_space(&db, &im, &vault, &mut SyncDelta::default()).unwrap();
+    let state: Vec<u8> = db
+        .with_conn(|c| {
+            Ok(
+                c.query_row("SELECT yrs_state FROM notes WHERE id = 'n'", [], |r| {
+                    r.get(0)
+                })?,
+            )
+        })
+        .unwrap();
+    let text = yrs_doc::live_strings(&state);
+    assert!(text.contains("HERE") && text.contains("THERE"), "{text}");
 }
 
 /// The uid of the item the row `id` of `kind` is.
@@ -929,4 +953,247 @@ fn an_attachment_or_signature_push_keeps_a_revision_put_up_after_the_pull() {
         (modified, data.as_str(), unsent),
         (1_800_000_000_000, "{\"there\":1}", false)
     );
+}
+
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_pull_downloads_nothing_this_device_already_holds() {
+    use super::quarantine::{new_note, server_url, signup};
+    let (account, username) = signup("own-push");
+    let seal = room_keys::Seal::from_session_secret(&[9; 32]).unwrap();
+    // As `run_session` does, room keys included.
+    let sync = |db: &Db, account: &Account, username: &str| -> Result<(), String> {
+        let mut delta =
+            run(db, account, &server_url(), Some(username), Some(&seal)).map_err(|e| match e {
+                RunError::Unreachable(detail) => detail,
+                RunError::Failed(err) => err.to_string(),
+            })?;
+        room_keys::keep(db, Some(&seal), std::mem::take(&mut delta.room_keys)).unwrap();
+        Ok(())
+    };
+    let first = open_memory_for_tests();
+    // More than one page of changes, and one that fits a page.
+    for count in [520, 2] {
+        for i in 0..count {
+            new_note(&first, &format!("n{count}-{i}"));
+        }
+        first
+            .with_conn(|c| {
+                c.execute(
+                    "INSERT INTO assets (id, owning_note_id, mime_type, bytes, size, created,
+                         modified, content_hash, pushed_rev)
+                     VALUES (?1, ?2, 'image/png', x'0102', 2, 1, 1, 'h', 0)",
+                    params![format!("pic{count}"), format!("n{count}-0")],
+                )?;
+                c.execute(
+                    "INSERT INTO collections (id, name, position, created, modified, pushed_rev)
+                     VALUES (?1, ?1, 0, 1, 1, 0)",
+                    params![format!("f{count}")],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        sync(&first, &account, &username).unwrap();
+        tests::take_content_pulled();
+        sync(&first, &account, &username).unwrap();
+        assert_eq!(
+            tests::take_content_pulled(),
+            0,
+            "the pull after a push of {count} notes downloaded what it sent"
+        );
+    }
+
+    // A note whose room key is gone, as after signing out and in again,
+    // comes again for its key.
+    new_note(&first, "keyless");
+    sync(&first, &account, &username).unwrap();
+    first
+        .with_conn(|c| {
+            c.execute("DELETE FROM room_keys WHERE note_id = 'keyless'", [])?;
+            Ok(())
+        })
+        .unwrap();
+    tests::take_content_pulled();
+    sync(&first, &account, &username).unwrap();
+    assert_eq!(tests::take_content_pulled(), 1);
+    let kept: bool = first
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM room_keys WHERE note_id = 'keyless')",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert!(kept);
+
+    // What another device changes still comes, and only that.
+    let second = open_memory_for_tests();
+    sync(&second, &account, &username).unwrap();
+    second
+        .with_conn(|c| {
+            c.execute("UPDATE notes SET title = 'edited' WHERE id = 'n2-1'", [])?;
+            Ok(())
+        })
+        .unwrap();
+    sync(&second, &account, &username).unwrap();
+    tests::take_content_pulled();
+    sync(&first, &account, &username).unwrap();
+    assert_eq!(tests::take_content_pulled(), 1);
+    let title: String = first
+        .with_conn(|c| {
+            Ok(
+                c.query_row("SELECT title FROM notes WHERE id = 'n2-1'", [], |r| {
+                    r.get(0)
+                })?,
+            )
+        })
+        .unwrap();
+    assert_eq!(title, "edited");
+
+    // A note put into a folder that another device then deletes, not
+    // knowing the note: the delete takes the row here, and the pull
+    // brings the note back.
+    new_note(&first, "in-f");
+    first
+        .with_conn(|c| {
+            c.execute(
+                "INSERT INTO collections (id, name, position, created, modified, pushed_rev)
+                 VALUES ('f', 'F', 0, 1, 1, 0)",
+                [],
+            )?;
+            c.execute(
+                "INSERT INTO collections (id, parent_collection_id, name, position, created,
+                     modified, pushed_rev)
+                 VALUES ('sub', 'f', 'Sub', 0, 1, 1, 0)",
+                [],
+            )?;
+            c.execute(
+                "UPDATE notes SET parent_collection_id = 'f' WHERE id = 'in-f'",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    sync(&first, &account, &username).unwrap();
+    let im = super::quarantine::vault_items(&first, &account);
+    let mut folder = im.fetch(&live_uid(&first, "folder", "f"), None).unwrap();
+    folder.delete().unwrap();
+    im.batch([&folder].into_iter(), None).unwrap();
+    sync(&first, &account, &username).unwrap();
+    let kept: (i64, i64) = first
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT (SELECT COUNT(*) FROM notes WHERE id = 'in-f'),
+                        (SELECT COUNT(*) FROM collections WHERE id = 'sub')",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(
+        kept,
+        (1, 1),
+        "a note or folder went with a folder it was never in on the server's side"
+    );
+}
+
+/// Another device deleted a note and, before it, the note's attachment. The
+/// note goes first here too, or the attachment's delete finds a note that
+/// still shows it and keeps it to send again.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_pull_deletes_a_note_before_its_attachments() {
+    use super::quarantine::{new_note, signup, sync, vault_items};
+    let (account, username) = signup("delete-order");
+    let db = open_memory_for_tests();
+    new_note(&db, "pictured");
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE notes SET body = '![](asset:mindstream/pic)' WHERE id = 'pictured'",
+            [],
+        )?;
+        c.execute(
+            "INSERT INTO assets (id, owning_note_id, mime_type, bytes, size, created, modified,
+                 content_hash, pushed_rev)
+             VALUES ('pic', 'pictured', 'image/png', x'0102', 2, 1, 1, 'h', 0)",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    sync(&db, &account, &username).unwrap();
+    sync(&db, &account, &username).unwrap();
+
+    let im = vault_items(&db, &account);
+    for (kind, id) in [("asset", "pic"), ("note", "pictured")] {
+        let mut item = im.fetch(&live_uid(&db, kind, id), None).unwrap();
+        item.delete().unwrap();
+        im.batch([&item].into_iter(), None).unwrap();
+    }
+    sync(&db, &account, &username).unwrap();
+    let left: i64 = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT (SELECT COUNT(*) FROM notes WHERE id = 'pictured')
+                      + (SELECT COUNT(*) FROM assets WHERE id = 'pic')",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(left, 0);
+}
+
+/// Another device moved a subfolder out of a folder and then deleted the
+/// folder. The move is applied first here too, or the delete takes the
+/// subfolder's notes along, and nothing brings them back.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_pull_moves_a_subfolder_out_before_its_old_parent_goes() {
+    use super::quarantine::{new_note, signup, sync, vault_items};
+    let (account, username) = signup("move-then-delete");
+    let db = open_memory_for_tests();
+    new_note(&db, "kept");
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO collections (id, parent_collection_id, name, position, created,
+                 modified, pushed_rev)
+             VALUES ('p', NULL, 'P', 0, 1, 1, 0), ('s', 'p', 'S', 0, 1, 1, 0)",
+            [],
+        )?;
+        c.execute(
+            "UPDATE notes SET parent_collection_id = 's' WHERE id = 'kept'",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    sync(&db, &account, &username).unwrap();
+    sync(&db, &account, &username).unwrap();
+
+    let im = vault_items(&db, &account);
+    let mut sub = im.fetch(&live_uid(&db, "folder", "s"), None).unwrap();
+    let mut payload: FolderPayload = rmp_serde::from_slice(&sub.content().unwrap()).unwrap();
+    payload.parent_folder_id = None;
+    payload.modified = 2;
+    sub.set_content(&rmp_serde::to_vec_named(&payload).unwrap())
+        .unwrap();
+    im.batch([&sub].into_iter(), None).unwrap();
+    let mut parent = im.fetch(&live_uid(&db, "folder", "p"), None).unwrap();
+    parent.delete().unwrap();
+    im.batch([&parent].into_iter(), None).unwrap();
+
+    sync(&db, &account, &username).unwrap();
+    let kept: (Option<String>, i64) = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT (SELECT parent_collection_id FROM collections WHERE id = 's'),
+                        (SELECT COUNT(*) FROM notes WHERE id = 'kept' AND parent_collection_id = 's')",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(kept, (None, 1));
 }

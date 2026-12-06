@@ -6,14 +6,15 @@
 //! note needs its folder first and an asset needs its note, and a folder
 //! renamed last week arrives after the notes it has held for a year.
 //!
-//! So nothing is applied in the order it arrives:
+//! So nothing is applied in the order it arrives. What changed is listed
+//! without content first, which is cheap, and the content is then fetched
+//! kind by kind in batches. Memory stays at one batch, each item is
+//! downloaded once, and by the time a note is applied every folder of the
+//! space already has been.
 //!
-//! * A change that fits one page is applied from that page, kind by kind.
-//!   This is every sync but the first, near enough.
-//! * Anything larger is listed without content first, which is cheap, and
-//!   the content is then fetched kind by kind in batches. Memory stays at one
-//!   batch, each item is downloaded once, and by the time a note is applied
-//!   every folder of the space already has been.
+//! The cursor does not move past a push, so the next pull lists what the
+//! device pushed again: after a first upload, all of it. A revision this
+//! process pushed itself is not fetched again, see [`own_push`].
 //!
 //! The server holds what one answer carries to a size. Past it, items come
 //! back as the uids of their chunks. Those are asked for again, and an item
@@ -26,6 +27,9 @@
 
 use super::*;
 
+use std::collections::BTreeSet;
+use std::sync::Mutex;
+
 use etebase::PrefetchOption;
 
 use super::quarantine::{self, Body};
@@ -33,6 +37,20 @@ use super::quarantine::{self, Body};
 /// How many items a listing without content asks for at a time. The server
 /// caps what it will send.
 const HEADER_PAGE: usize = 500;
+
+/// Revisions this process put up itself, as `(collection, uid, etag)`, that the
+/// next pull has not met yet. Only these are not fetched again. A pulled
+/// revision always is: the pull writes it again on purpose, to repair a row
+/// it wrote before what the row depends on had arrived.
+static OWN_PUSHES: Mutex<BTreeSet<(String, String, String)>> = Mutex::new(BTreeSet::new());
+
+/// The row that went up as `etag` of `uid` is that revision as it stands,
+/// with nothing merged in that it has not taken.
+pub(super) fn own_push(collection: &str, uid: &str, etag: &str) {
+    if let Ok(mut pushed) = OWN_PUSHES.lock() {
+        pushed.insert((collection.to_string(), uid.to_string(), etag.to_string()));
+    }
+}
 
 /// One space as a pull sees it: the vault, or one shared folder.
 pub(super) struct SpacePull<'a> {
@@ -44,6 +62,8 @@ pub(super) struct SpacePull<'a> {
     /// The share's top folder, the one row of it whose folder may be in
     /// another space. `None` for the vault.
     pub(super) root: Option<ShareTop<'a>>,
+    /// Opens the room keys kept here. Without it, every note is fetched.
+    pub(super) seal: Option<&'a room_keys::Seal>,
 }
 
 /// What an item is, read from the type in its metadata.
@@ -101,18 +121,6 @@ impl ItemKind {
             ItemKind::Signature => 20,
         }
     }
-}
-
-/// Sort a listing into what can be applied, kind by kind. Items of no known
-/// kind were set aside on the way (`quarantine`).
-pub(super) fn by_kind<T>(items: impl IntoIterator<Item = (Option<ItemKind>, T)>) -> [Vec<T>; 4] {
-    let mut sorted: [Vec<T>; 4] = Default::default();
-    for (kind, item) in items {
-        if let Some(kind) = kind {
-            sorted[kind as usize].push(item);
-        }
-    }
-    sorted
 }
 
 /// A space whose pull brought items it could not apply yet, because the
@@ -180,6 +188,7 @@ pub(super) fn settle_held(db: &Db, held: Vec<Held>, delta: &mut SyncDelta) -> Ap
                 .root
                 .as_ref()
                 .map(|(id, owned)| ShareTop { id, owned: *owned }),
+            seal: None,
         };
         let mut applier = Applier {
             db,
@@ -299,36 +308,15 @@ fn pull_space_once(
         reads_again: false,
     };
 
-    let new_stoken = match stoken.as_deref() {
-        // Nothing pulled yet, so everything is coming. Go by batches from
-        // the start rather than download a first page only to drop it.
-        // What an earlier pull set aside is found again if it is still
-        // there.
-        None => {
-            db.with_conn(|c| {
-                quarantine::clear_space(c, space.scope)?;
-                later_kinds::forget(c, space.scope)
-            })?;
-            applier.pull_in_batches(im, None)?
-        }
-        Some(since) => {
-            let opts = FetchOptions::new().stoken(Some(since));
-            let page = im.list(Some(&opts)).map_err(|e| {
-                AppError::InvalidArg(format!("list {}: {e}", spaces::id(space.scope)))
-            })?;
-            if page.done() {
-                applier.set_aside_unreadable(page.unreadable())?;
-                applier.apply_page(im, page.data())?;
-                page.stoken().map(str::to_string).or_else(|| stoken.clone())
-            } else {
-                // More changed than one page holds, after a long time
-                // offline for one. The page in hand cannot be applied on its
-                // own, since what its items depend on may be on a later one.
-                drop(page);
-                applier.pull_in_batches(im, Some(since))?
-            }
-        }
-    };
+    // Nothing pulled yet: what an earlier pull set aside is found again if
+    // it is still there.
+    if stoken.is_none() {
+        db.with_conn(|c| {
+            quarantine::clear_space(c, space.scope)?;
+            later_kinds::forget(c, space.scope)
+        })?;
+    }
+    let new_stoken = applier.pull_in_batches(im, stoken.as_deref())?;
 
     if applier.reads_again && stoken.is_some() {
         return Ok(Pass::FromStart);
@@ -408,6 +396,14 @@ pub(super) fn whole(im: &ItemManager, item: &Item) -> AppResult<Item> {
     Ok(whole)
 }
 
+/// An item as a listing without content names it.
+enum Listed {
+    /// Its content is fetched, unless this device has the revision.
+    Changed(String, String),
+    /// A delete needs no content.
+    Deleted(Item),
+}
+
 /// Applies pulled items to the local store and keeps count.
 struct Applier<'a> {
     db: &'a Db,
@@ -423,27 +419,6 @@ struct Applier<'a> {
 }
 
 impl Applier<'_> {
-    /// Apply one page that holds a whole change, kind by kind.
-    fn apply_page(&mut self, im: &ItemManager, items: &[Item]) -> AppResult<()> {
-        let mut kinds = Vec::with_capacity(items.len());
-        for item in items {
-            kinds.push((self.kind(item)?, item));
-        }
-        let sorted = by_kind(kinds);
-        for kind in ItemKind::IN_ORDER {
-            for item in &sorted[kind as usize] {
-                if held_back(item) {
-                    // The one item of a page that no page has room for.
-                    self.apply(kind, &whole(im, item)?)?;
-                } else {
-                    self.apply(kind, item)?;
-                }
-            }
-            self.after(kind)?;
-        }
-        Ok(())
-    }
-
     /// Fetch these items of one kind with their content and apply them.
     ///
     /// The server answers with content for as many as fit its size limit,
@@ -479,7 +454,10 @@ impl Applier<'_> {
                 if quarantine::kind_of(item).ok().map(|(of, _)| of) != Some(kind) {
                     continue;
                 }
-                match Arrived::at(place, held_back(item)) {
+                let arrived = Arrived::at(place, held_back(item));
+                #[cfg(test)]
+                tests::content_pulled(usize::from(arrived != Arrived::Later));
+                match arrived {
                     Arrived::Whole => self.apply(kind, item)?,
                     Arrived::TooLarge => self.apply(kind, &whole(im, item)?)?,
                     Arrived::Later => again.push(item.uid().to_string()),
@@ -501,7 +479,7 @@ impl Applier<'_> {
     ) -> AppResult<Option<String>> {
         let what = spaces::id(self.space.scope);
         let mut cursor = since.map(str::to_string);
-        let mut wanted: [Vec<String>; 4] = Default::default();
+        let mut listed: [Vec<Listed>; 4] = Default::default();
         loop {
             let opts = FetchOptions::new()
                 .stoken(cursor.as_deref())
@@ -515,12 +493,11 @@ impl Applier<'_> {
                 let Some(kind) = self.kind(item)? else {
                     continue;
                 };
-                if item.is_deleted() {
-                    // A deletion needs no content, and waits for nothing.
-                    self.apply(kind, item)?;
+                listed[kind as usize].push(if item.is_deleted() {
+                    Listed::Deleted(item.clone())
                 } else {
-                    wanted[kind as usize].push(item.uid().to_string());
-                }
+                    Listed::Changed(item.uid().to_string(), item.etag().to_string())
+                });
             }
             cursor = page.stoken().map(str::to_string).or(cursor);
             if page.done() {
@@ -528,13 +505,103 @@ impl Applier<'_> {
             }
         }
 
+        let collection = self.db.with_conn(|c| wire_space(c, self.space.scope))?;
         for kind in ItemKind::IN_ORDER {
-            for batch in wanted[kind as usize].chunks(kind.batch()) {
-                self.apply_fetched(im, kind, batch)?;
+            // In the order listed, after every kind before it. A delete
+            // waits for what came before it: a subfolder moved out of a
+            // folder before the folder's delete is out by then, and a note's
+            // delete comes before its attachment's, which asks whether a
+            // note still shows it.
+            let mut uids = Vec::new();
+            let mut skipped = Vec::new();
+            for entry in std::mem::take(&mut listed[kind as usize]) {
+                match entry {
+                    // Asked only now: what was applied before may have taken
+                    // a row off the revision it had, a folder's delete its
+                    // notes.
+                    Listed::Changed(uid, etag) => {
+                        if self.holds(&collection, kind, &uid, &etag)? {
+                            skipped.push((uid, etag));
+                        } else {
+                            uids.push(uid);
+                        }
+                    }
+                    Listed::Deleted(item) => {
+                        self.fetch_and_apply(im, kind, &mut uids)?;
+                        self.apply(kind, &item)?;
+                    }
+                }
             }
+            // A later delete may have taken the row of one skipped: a
+            // subfolder put into a folder another device deleted unseen.
+            for (uid, etag) in skipped {
+                if self.live_row(&uid, &etag)?.is_none() {
+                    uids.push(uid);
+                }
+            }
+            self.fetch_and_apply(im, kind, &mut uids)?;
             self.after(kind)?;
         }
+        // What is left was written over or deleted since: it does not come.
+        if let Ok(mut pushed) = OWN_PUSHES.lock() {
+            pushed.retain(|(of, _, _)| *of != collection);
+        }
         Ok(cursor)
+    }
+
+    /// Whether `etag` of `uid` is a revision this process pushed and the
+    /// row still has, so that applying it would change nothing.
+    ///
+    /// Not in a read-only share: its repair rewinds the cursor so that the
+    /// pull writes rows back at the revision they already have. Nor for a
+    /// note whose key for this revision is not kept here: a sync that
+    /// failed before keeping it, or a sign-out, leaves the pull to bring it.
+    fn holds(&self, collection: &str, kind: ItemKind, uid: &str, etag: &str) -> AppResult<bool> {
+        let key = (collection.to_string(), uid.to_string(), etag.to_string());
+        let pushed = OWN_PUSHES
+            .lock()
+            .is_ok_and(|mut pushed| pushed.remove(&key));
+        if !pushed || !self.space.preserve_local_edits {
+            return Ok(false);
+        }
+        Ok(match (self.live_row(uid, etag)?, kind) {
+            (None, _) => false,
+            (Some(note), ItemKind::Note) => match self.space.seal {
+                Some(seal) => self
+                    .db
+                    .with_conn(|c| room_keys::load_revision(c, seal, &note, uid, etag))?
+                    .is_some(),
+                None => false,
+            },
+            (Some(_), _) => true,
+        })
+    }
+
+    /// The row `etag` of `uid` is live for in this space, if any.
+    fn live_row(&self, uid: &str, etag: &str) -> AppResult<Option<String>> {
+        let space = spaces::id(self.space.scope);
+        self.db.with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT row_id FROM sync_items
+                  WHERE space_id = ?1 AND uid = ?2 AND etag = ?3 AND state = 'live'",
+                params![space, uid, etag],
+                |r| r.get(0),
+            )
+            .optional()?)
+        })
+    }
+
+    fn fetch_and_apply(
+        &mut self,
+        im: &ItemManager,
+        kind: ItemKind,
+        uids: &mut Vec<String>,
+    ) -> AppResult<()> {
+        for batch in uids.chunks(kind.batch()) {
+            self.apply_fetched(im, kind, batch)?;
+        }
+        uids.clear();
+        Ok(())
     }
 
     /// What has to happen once every item of a kind has been applied.

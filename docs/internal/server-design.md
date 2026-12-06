@@ -108,15 +108,20 @@ that created it.
 One stream of mixed items cannot be applied in the order it arrives. The
 server sends items in the order they last changed, so a folder renamed last
 week comes after the notes it has held for a year, and an attachment comes
-before the note it belongs to if the note was edited since. The pull handles
-this in one of two ways:
+before the note it belongs to if the note was edited since. So the pull lists
+what changed without content first, then fetches the content kind by kind in
+batches: folders, notes, attachments, signatures. Each item is downloaded
+once, memory stays at one batch, and every folder is in place before the
+first note is applied.
 
-- A change that fits one page is applied from that page, folders first, then
-  notes, attachments and signatures. Nearly every sync is this.
-- Anything larger, a first sync above all, is listed without content first.
-  The content is then fetched kind by kind in batches. Each item is
-  downloaded once, memory stays at one batch, and every folder is in place
-  before the first note is applied.
+The cursor does not move past a push, because another device's revision can
+sit between the two, so the next pull lists the device's own push again. A
+revision the running app pushed itself, merged with nothing, and still has
+as live (a note also with its key for that revision kept) is not fetched
+again. Pulled revisions always are: the pull writes
+them again on purpose, to repair rows written before what they depend on had
+arrived. The record is in memory, so after a restart the first pull fetches
+them once more (see `sync/pull.rs`).
 
 ### What is kept
 

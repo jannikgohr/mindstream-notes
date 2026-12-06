@@ -90,6 +90,7 @@ pub(super) struct PulledScopes {
 /// - A list of what changed. The changed folders are pulled, and so are the
 ///   ones this device has something to send to: a pull goes before every
 ///   push. The server names the folders the account lost.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn pull_scopes(
     db: &Db,
     account: &Account,
@@ -98,6 +99,7 @@ pub(super) fn pull_scopes(
     delta: &mut SyncDelta,
     self_username: Option<&str>,
     held: &mut Vec<Held>,
+    seal: Option<&room_keys::Seal>,
 ) -> AppResult<PulledScopes> {
     let mut pulled = PulledScopes {
         open: Vec::new(),
@@ -121,6 +123,7 @@ pub(super) fn pull_scopes(
             self_username,
             held,
             &mut pulled,
+            seal,
         );
     }
 
@@ -165,6 +168,7 @@ pub(super) fn pull_scopes(
                 self_username,
                 held,
                 &mut pulled,
+                seal,
             ),
             // Gone without the list saying so. Left for the next full list
             // to remove, which does not act on one answer alone.
@@ -215,6 +219,7 @@ pub(crate) fn pull_shared_folder(
         &mut delta,
         self_username,
         &mut held,
+        None,
     )?;
     // An item that could not be applied is content not pulled. Its cursor
     // has not moved, so the next sync brings it again and settles it.
@@ -238,6 +243,7 @@ fn visit_scope(
     self_username: Option<&str>,
     held: &mut Vec<Held>,
     pulled: &mut PulledScopes,
+    seal: Option<&room_keys::Seal>,
 ) {
     let uid = collection.uid().to_string();
     let standing = match format::settle(db, account, &collection, Some(&uid)) {
@@ -262,7 +268,7 @@ fn visit_scope(
         return;
     }
     let waits = standing == Standing::WaitingForOwner;
-    match pull_one_scope(db, cm, collection, waits, delta, self_username, held) {
+    match pull_one_scope(db, cm, collection, waits, delta, self_username, held, seal) {
         Ok(scope) => pulled.open.push(scope),
         Err(e) => {
             log::warn!("[sync] shared folder {uid} pull failed: {e}");
@@ -271,6 +277,7 @@ fn visit_scope(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn pull_one_scope(
     db: &Db,
     cm: &CollectionManager,
@@ -279,6 +286,7 @@ fn pull_one_scope(
     delta: &mut SyncDelta,
     self_username: Option<&str>,
     held: &mut Vec<Held>,
+    seal: Option<&room_keys::Seal>,
 ) -> AppResult<OpenScope> {
     let manifest = decode_manifest(&collection)?;
     let im = cm
@@ -323,6 +331,7 @@ fn pull_one_scope(
             id: &manifest.root_folder_id,
             owned: owned_by(open.collection.owner(), open.access, self_username),
         }),
+        seal,
     };
     held.extend(pull_space(db, &open.im, &space, delta)?);
 
