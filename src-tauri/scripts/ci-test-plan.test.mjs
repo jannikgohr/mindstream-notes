@@ -17,7 +17,12 @@ test('ordinary PRs only run the single-client suite', () => {
 
 test('collaboration changes run each suite once', () => {
   const plan = testPlan({ ...pr, collab: true });
-  assert.deepEqual(plan.suites, ['single', 'multi', 'multi-a2']);
+  assert.deepEqual(plan.suites, [
+    'single',
+    'multi',
+    'multi-sharing',
+    'multi-a2'
+  ]);
 });
 
 test('docs-only changes skip E2E on PRs and main', () => {
@@ -36,7 +41,7 @@ test('manual and labeled runs override draft and docs gates', () => {
     const plan = testPlan({ ...pr, draft: true, code: false, ...override });
     assert.equal(plan.code, true);
     assert.equal(plan.e2e, true);
-    assert.equal(plan.suites.length, 3);
+    assert.equal(plan.suites.length, 4);
   }
 });
 
@@ -54,5 +59,5 @@ test('unrelated labels do not rerun checks even with an existing override label'
 test('main code pushes run every suite', () => {
   const plan = testPlan({ ...pr, event: 'push' });
   assert.equal(plan.e2e, true);
-  assert.equal(plan.suites.length, 3);
+  assert.equal(plan.suites.length, 4);
 });

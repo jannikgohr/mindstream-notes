@@ -867,9 +867,18 @@ jobs:
           # carries `e2e-data-dir` before trusting it.
           MINDSTREAM_E2E_SKIP_BUILD: '1'
         run: |
+          # The two-client suite runs as two jobs: the sharing specs alone
+          # take as long as all the others together.
           case "$APP_SUITE" in
             single) export TEST_COMMAND=test:e2e:app ;;
-            multi) export TEST_COMMAND=test:e2e:app:multi ;;
+            multi)
+              export TEST_COMMAND=test:e2e:app:multi
+              export MINDSTREAM_E2E_MULTI_SHARD=rest
+              ;;
+            multi-sharing)
+              export TEST_COMMAND=test:e2e:app:multi
+              export MINDSTREAM_E2E_MULTI_SHARD=sharing
+              ;;
             multi-a2) export TEST_COMMAND=test:e2e:app:multi:a2 ;;
           esac
           dbus-run-session -- bash -eu -c '
