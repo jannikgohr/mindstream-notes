@@ -32,6 +32,7 @@
     setRestoreUndo
   } from '$lib/stores/note-history-bridge.svelte';
   import { tooltip } from '$lib/actions/tooltip';
+  import { listen, TauriEventName } from '$lib/api/events';
 
   interface Props {
     noteId: string;
@@ -134,6 +135,22 @@
     void noteKind;
     void noteHistoryEpoch(noteId);
     void refresh();
+  });
+
+  // A pull records what it changed as a version of its own.
+  $effect(() => {
+    let stopped = false;
+    let unlisten: (() => void) | undefined;
+    void listen(TauriEventName.SyncCompleted, (payload) => {
+      if (payload.notes_pulled_ids.includes(noteId)) void refresh();
+    }).then((stop) => {
+      if (stopped) stop();
+      else unlisten = stop;
+    });
+    return () => {
+      stopped = true;
+      unlisten?.();
+    };
   });
 
   async function currentSnapshot(): Promise<string> {
@@ -315,6 +332,12 @@
     return tUi('history.action.edited');
   }
 
+  function originLabel(v: VersionSummary): string {
+    return tUi(
+      v.origin === 'remote' ? 'history.origin.remote' : 'history.origin.local'
+    );
+  }
+
   // Tiered magnitude: real words → visible non-whitespace "tokens" (formatting,
   // punctuation, …) → a label for word-neutral, whitespace-only edits. A fresh
   // empty note ('created' with nothing) just shows its action, no magnitude.
@@ -397,7 +420,7 @@
         {tUi('history.back')}
       </button>
       <span class="min-w-0 flex-1 truncate text-right text-[11px] tabular-nums">
-        {formatNoteDateTime(d.summary.created)}
+        {formatNoteDateTime(d.summary.created)} · {originLabel(d.summary)}
       </span>
     </div>
 
@@ -447,7 +470,7 @@
               <!-- Date and change size get a line each, so the size never
                    breaks mid-phrase in a narrow panel. -->
               <span class="block truncate text-xs text-muted-foreground">
-                {formatNoteDateTime(v.created)}
+                {formatNoteDateTime(v.created)} · {originLabel(v)}
               </span>
               {#if magnitude(v)}
                 <span

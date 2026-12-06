@@ -106,6 +106,29 @@ pub(in crate::sync) fn claim_note(
     }
 }
 
+/// [`claim_note`] for an item a pull brought, keeping in the note's history
+/// what it changed.
+pub(in crate::sync) fn claim_pulled_note(
+    db: &Db,
+    payload: &NotePayload,
+    uid: &str,
+    etag: &str,
+    scope: Option<&str>,
+    preserve_local_edits: bool,
+) -> AppResult<Pulled<Option<String>>> {
+    // History is a side record: failing to keep one never stops the pull.
+    let before = crate::history::before_pull(db, &payload.id)
+        .inspect_err(|e| log::warn!("[sync] history before pull of {}: {e}", payload.id))
+        .ok();
+    let pulled = claim_note(db, payload, uid, etag, scope, preserve_local_edits)?;
+    if let (Pulled::Done(Some(_)), Some(before)) = (&pulled, before) {
+        if let Err(e) = crate::history::after_pull(db, &payload.id, before) {
+            log::warn!("[sync] history after pull of {}: {e}", payload.id);
+        }
+    }
+    Ok(pulled)
+}
+
 /// Apply a decoded note payload without asking `may_write`, for tests of
 /// the local-vs-remote metadata rules.
 #[cfg(test)]

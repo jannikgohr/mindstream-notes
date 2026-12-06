@@ -35,7 +35,8 @@ const version: VersionSummary = {
   words_removed: 0,
   tokens_added: 0,
   tokens_removed: 0,
-  size: 0
+  size: 0,
+  origin: 'local'
 };
 
 afterEach(cleanup);
@@ -53,5 +54,16 @@ describe('NoteHistorySection on mobile', () => {
 
     expect(await screen.findByText('+1 added')).toBeTruthy();
     expect(screen.getByText('−1 removed')).toBeTruthy();
+  });
+
+  it('says which versions arrived through sync', async () => {
+    api.listNoteVersions.mockResolvedValue([
+      { ...version, id: 'v2', origin: 'remote' },
+      version
+    ]);
+    render(NoteHistorySection, { noteId: 'n1', noteKind: 'markdown' });
+
+    expect(await screen.findByText(/· From sync$/)).toBeTruthy();
+    expect(screen.getByText(/· This device$/)).toBeTruthy();
   });
 });

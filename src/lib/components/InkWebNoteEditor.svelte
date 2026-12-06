@@ -2547,6 +2547,7 @@
         const applied = doc?.applyRemoteUpdate(update) ?? false;
         if (applied) {
           refreshFromDoc();
+          if (!restoringHistorySnapshot) historyCapture.schedule('remote');
           queueSaveUpdates([update]);
         }
         return applied;

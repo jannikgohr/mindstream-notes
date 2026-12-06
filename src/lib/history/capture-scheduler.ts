@@ -11,7 +11,8 @@ import { getSettingValue } from '$lib/settings/store.svelte';
 import {
   captureCurrentNoteVersion,
   captureNoteVersion,
-  type VersionAction
+  type VersionAction,
+  type VersionOrigin
 } from '$lib/api/history';
 import type { NoteKind } from '$lib/api';
 import { bumpNoteHistory } from '$lib/stores/note-history-bridge.svelte';
@@ -77,6 +78,8 @@ export function historyIdleMs(): number {
 export function createHistoryCapture(options: HistoryCaptureOptions) {
   let timer: ReturnType<typeof setTimeout> | null = null;
   let dirty = false;
+  /** An edit made here is among those since the last capture. */
+  let localEdit = false;
 
   function clearTimer() {
     if (timer) {
@@ -85,10 +88,15 @@ export function createHistoryCapture(options: HistoryCaptureOptions) {
     }
   }
 
-  /** Mark the note edited and arm the idle capture. */
-  function schedule() {
+  /**
+   * Mark the note edited and arm the idle capture. `remote` is a change a
+   * peer or a sync brought; the capture counts as this device's when any
+   * change since the last one was made here.
+   */
+  function schedule(origin: VersionOrigin = 'local') {
     if (options.isTrashed()) return;
     dirty = true;
+    if (origin === 'local') localEdit = true;
     if (options.mode === 'deadline') {
       if (timer) return;
     } else {
@@ -108,7 +116,10 @@ export function createHistoryCapture(options: HistoryCaptureOptions) {
   async function capture(action: VersionAction, force = false) {
     if (!options.isReady()) return;
     if (action === 'edited' && !dirty && !force) return;
+    const origin: VersionOrigin =
+      action === 'edited' && dirty && !localEdit ? 'remote' : 'local';
     dirty = false;
+    localEdit = false;
     try {
       const noteId = options.noteId();
       // Body-backed editors hand us the snapshot text directly; everyone else
@@ -119,9 +130,11 @@ export function createHistoryCapture(options: HistoryCaptureOptions) {
               noteId,
               options.noteKind(),
               action,
-              options.snapshot()
+              options.snapshot(),
+              null,
+              origin
             )
-          : await captureCurrentNoteVersion(noteId, action);
+          : await captureCurrentNoteVersion(noteId, action, null, origin);
       if (created) bumpNoteHistory(noteId);
     } catch (err) {
       console.debug(`[${options.label}] history capture failed`, err);

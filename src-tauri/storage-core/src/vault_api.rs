@@ -95,12 +95,16 @@ pub enum VaultRequest {
         note_id: String,
         note_kind: notes::NoteKind,
         action: history::VersionAction,
+        #[serde(default)]
+        origin: history::VersionOrigin,
         ref_version_id: Option<String>,
         markdown: String,
     },
     CaptureCurrentNoteVersion {
         note_id: String,
         action: history::VersionAction,
+        #[serde(default)]
+        origin: history::VersionOrigin,
         ref_version_id: Option<String>,
     },
     ListNoteVersions {
@@ -317,27 +321,31 @@ pub fn dispatch(conn: &mut Connection, request: VaultRequest) -> AppResult<Value
             note_id,
             note_kind,
             action,
+            origin,
             ref_version_id,
             markdown,
-        } => result(history::capture(
+        } => result(history::capture_from(
             conn,
             &note_id,
             note_kind,
             action,
+            origin,
             ref_version_id.as_deref(),
             &markdown,
         )?),
         CaptureCurrentNoteVersion {
             note_id,
             action,
+            origin,
             ref_version_id,
         } => {
             let (kind, snapshot) = history::current_note_snapshot(conn, &note_id)?;
-            result(history::capture(
+            result(history::capture_from(
                 conn,
                 &note_id,
                 kind,
                 action,
+                origin,
                 ref_version_id.as_deref(),
                 &snapshot,
             )?)

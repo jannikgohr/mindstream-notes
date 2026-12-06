@@ -35,7 +35,8 @@ const SUMMARY = {
   words_removed: 1,
   tokens_added: 10,
   tokens_removed: 2,
-  size: 42
+  size: 42,
+  origin: 'remote'
 };
 
 describe('note history API (browser fallback)', () => {
@@ -126,6 +127,7 @@ describe('note history — Tauri parse path', () => {
     const versions = await listNoteVersions('n1');
     expect(versions[0].id).toBe('v1');
     expect(versions[0].action).toBe('edited');
+    expect(versions[0].origin).toBe('remote');
     invoke.mockResolvedValueOnce({});
     await expect(listNoteVersions('n1')).rejects.toThrow(/must be an array/);
   });

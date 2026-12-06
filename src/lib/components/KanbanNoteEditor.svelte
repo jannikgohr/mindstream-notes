@@ -1318,16 +1318,18 @@
 
       // Every mutation — local reconcile writes, collab-applied peer ops, or a
       // sync merge — lands as a `Y.Doc` 'update'. One hook drives the debounced
-      // save; sync-merge updates skip it (already persisted). History, though,
-      // tracks only what *this* editor changed: peer/provider traffic must not
-      // arm (or keep pushing back) the idle snapshot.
+      // save; sync-merge updates skip it (already persisted, and the pull
+      // recorded it in history). Peer ops count as remote history edits;
+      // render writes and other provider traffic count as none.
       localYDoc.on('update', (_update: Uint8Array, origin: unknown) => {
         if (!saveReady) return;
         if (origin === REMOTE_SYNC_ORIGIN) return;
         if (origin === KANBAN_RENDER_ORIGIN) return;
         scheduleSave();
-        if (!capturingHistory && isLocalEditOrigin(origin))
-          historyCapture.schedule();
+        if (capturingHistory) return;
+        if (isLocalEditOrigin(origin)) historyCapture.schedule();
+        else if (origin instanceof CollabProvider)
+          historyCapture.schedule('remote');
       });
       saveReady = true;
 

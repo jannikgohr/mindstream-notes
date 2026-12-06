@@ -32,6 +32,7 @@
     onSessionChange,
     captureNoteVersion,
     type VersionAction,
+    type VersionOrigin,
     type VersionSummary
   } from '$lib/api';
   import { markNoteSaved, tree } from '$lib/stores/tree.svelte';
@@ -405,6 +406,8 @@
   let historyTimer: ReturnType<typeof setTimeout> | null = null;
   /** Edits have landed since the last capture (so teardown should flush one). */
   let historyDirty = false;
+  /** One of those edits was made here, not brought by a peer or a sync. */
+  let historyLocalEdit = false;
   /** Non-whitespace char count of the last captured snapshot (threshold base). */
   let lastSnapshotTokens = 0;
   /** Throttle for the (serializing) token-threshold check. */
@@ -844,7 +847,10 @@
         const peerUpdate = provider !== null && origin === provider;
         if (origin !== REMOTE_SYNC_ORIGIN && (changed || peerUpdate))
           scheduleSave();
-        if (changed || peerUpdate) scheduleHistoryCapture();
+        if (changed || peerUpdate)
+          scheduleHistoryCapture(
+            peerUpdate || origin === REMOTE_SYNC_ORIGIN ? 'remote' : 'local'
+          );
         // Mirror the doc into the source editor when it's visible — but
         // ORIGIN-GATED. While the user is editing the source pane, we must not
         // push our OWN edit's normalized round-trip back over their text
@@ -952,8 +958,13 @@
       // Snapshot a baseline on open so a note that's never edited still starts
       // its timeline (the backend promotes the first version to 'created' and
       // dedups, so reopening unchanged content is a no-op). This does NOT mark
-      // the session dirty — it's the loaded state, not a user edit.
-      void captureHistoryVersion('edited');
+      // the session dirty — it's the loaded state, not a user edit. The
+      // stored body is taken when there is one and no recovered typing went
+      // over it: the editor's own rendering of it can differ in whitespace,
+      // which would read as an edit made here.
+      if (note.body && !unknownContent && typed === null)
+        void captureHistoryMarkdown('edited', note.body);
+      else void captureHistoryVersion('edited');
     } catch (err) {
       loadError = toErrorMessage(err);
       loading = false;
@@ -1062,6 +1073,7 @@
         historyTimer = null;
       }
       historyDirty = false;
+      historyLocalEdit = false;
     });
   }
 
@@ -1493,8 +1505,10 @@
   async function captureMarkdownRestoreCheckpoint() {
     withHistoryAutoCaptureSuppressed(() => sourceEditor?.flush());
     const body = getMarkdown ? getMarkdown() : '';
+    // Started first: it reads whether a peer or a sync made the pending edits.
+    const capture = captureHistoryMarkdown('edited', body);
     clearPendingHistoryCapture(body);
-    const checkpoint = await captureHistoryMarkdown('edited', body);
+    const checkpoint = await capture;
     return { body, checkpointId: checkpoint?.id ?? null };
   }
 
@@ -1656,6 +1670,7 @@
       historyTimer = null;
     }
     historyDirty = false;
+    historyLocalEdit = false;
     const baseline = markdown ?? (getMarkdown ? getMarkdown() : '');
     lastSnapshotTokens = nonWhitespaceCount(baseline);
     lastTokenCheck = Date.now();
@@ -1678,10 +1693,11 @@
    * The (serializing) token check is throttled so fast typing doesn't re-render
    * markdown on every keystroke.
    */
-  function scheduleHistoryCapture() {
+  function scheduleHistoryCapture(origin: VersionOrigin) {
     if (isReadOnly) return;
     if (suppressHistoryAutoCapture) return;
     historyDirty = true;
+    if (origin === 'local') historyLocalEdit = true;
 
     const now = Date.now();
     if (getMarkdown && now - lastTokenCheck >= 750) {
@@ -1708,14 +1724,19 @@
     action: VersionAction
   ): Promise<VersionSummary | null> {
     if (!getMarkdown || unknownContent) return null;
-    return captureHistoryMarkdown(action, getMarkdown());
+    return captureHistoryMarkdown(action, savedMarkdown(getMarkdown()));
   }
 
   async function captureHistoryMarkdown(
     action: VersionAction,
     markdown: string
   ): Promise<VersionSummary | null> {
+    const origin: VersionOrigin =
+      action === 'edited' && historyDirty && !historyLocalEdit
+        ? 'remote'
+        : 'local';
     historyDirty = false;
+    historyLocalEdit = false;
     // Reset the token-threshold baseline to the snapshot we're taking (even on
     // a no-op dedup the content is now the baseline, so we don't re-fire).
     lastSnapshotTokens = nonWhitespaceCount(markdown);
@@ -1724,7 +1745,9 @@
         noteId,
         'markdown',
         action,
-        markdown
+        markdown,
+        null,
+        origin
       );
       // Only nudge the sidebar when a version was actually written (a no-op
       // dedup returns null and shouldn't trigger a re-list).
@@ -1757,12 +1780,15 @@
     savingState = saveScheduler.pending ? 'pending' : 'idle';
   }
 
+  /** The text a save stores. History captures it too, so a pull can tell
+   *  whether the note changed here since its last version. */
+  function savedMarkdown(markdown: string) {
+    return trimTrailingOnSave ? markdown.replace(/[ \t]+$/gm, '') : markdown;
+  }
+
   function currentNoteSaveInput() {
     if (isReadOnly || !getMarkdown) return null;
-    const rawMarkdown = getMarkdown();
-    const markdown = trimTrailingOnSave
-      ? rawMarkdown.replace(/[ \t]+$/gm, '')
-      : rawMarkdown;
+    const markdown = savedMarkdown(getMarkdown());
     return {
       id: noteId,
       body: markdown,

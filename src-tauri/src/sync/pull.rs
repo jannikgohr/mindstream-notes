@@ -745,20 +745,23 @@ impl Applier<'_> {
                     Pulled::Refused => refuse(),
                 }
             }
-            Body::Note(payload) => match claim_note(db, &payload, uid, etag, scope, preserve)? {
-                Pulled::Done(written) => {
-                    let unfiled = Unfiled::of(db, "notes", &payload.id, &payload.parent_folder_id)?;
-                    self.delta.unfiled.extend(unfiled);
-                    if let Some(id) = written {
-                        self.delta
-                            .room_keys
-                            .note(&id, &payload.crypto_key, uid, etag);
-                        self.delta.notes_pulled_ids.push(id);
+            Body::Note(payload) => {
+                match claim_pulled_note(db, &payload, uid, etag, scope, preserve)? {
+                    Pulled::Done(written) => {
+                        let unfiled =
+                            Unfiled::of(db, "notes", &payload.id, &payload.parent_folder_id)?;
+                        self.delta.unfiled.extend(unfiled);
+                        if let Some(id) = written {
+                            self.delta
+                                .room_keys
+                                .note(&id, &payload.crypto_key, uid, etag);
+                            self.delta.notes_pulled_ids.push(id);
+                        }
+                        report.notes_pulled += 1;
                     }
-                    report.notes_pulled += 1;
+                    Pulled::Refused => refuse(),
                 }
-                Pulled::Refused => refuse(),
-            },
+            }
             Body::Asset(payload) => {
                 match apply_asset_payload(db, &payload, uid, etag, scope)? {
                     ApplyAssetOutcome::Applied(id) => {

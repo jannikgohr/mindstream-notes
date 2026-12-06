@@ -151,7 +151,11 @@
    */
   let editorListener: EditorListener | null = $state(null);
 
-  let yDocUpdateHandler: (() => void) | null = null;
+  let yDocUpdateHandler:
+    | ((update: Uint8Array, origin: unknown) => void)
+    | null = null;
+  /** Origin of a pulled state merged into the open doc. */
+  const PULLED_ORIGIN = Symbol('mindstream:freeform-pulled');
   /** Gate yDoc updates from triggering saves until hydration is done. */
   let saveReady = false;
 
@@ -313,13 +317,15 @@
       // The local-write bridge in excalidraw-yjs.ts translates Excalidraw
       // onChange callbacks into the Y.Doc, so editor-driven changes flow
       // through the same path.
-      yDocUpdateHandler = () => {
+      yDocUpdateHandler = (_update: Uint8Array, origin: unknown) => {
         if (!saveReady) return;
         scheduleSave();
         // Skip mount-time normalization churn — only genuine edits (preceded
         // by a canvas interaction) belong in history.
         if (!capturingHistorySnapshot && canvasInteracted)
-          historyCapture.schedule();
+          historyCapture.schedule(
+            origin === PULLED_ORIGIN ? 'remote' : 'local'
+          );
       };
       localYDoc.on('update', yDocUpdateHandler);
       saveReady = true;
@@ -341,7 +347,7 @@
         () => noteId,
         (fresh) => {
           if (yDoc && fresh.yrs_state.length > 0) {
-            Y.applyUpdate(yDoc, new Uint8Array(fresh.yrs_state));
+            Y.applyUpdate(yDoc, new Uint8Array(fresh.yrs_state), PULLED_ORIGIN);
             storedRevision = { id: fresh.id, revision: fresh.revision };
           }
         }

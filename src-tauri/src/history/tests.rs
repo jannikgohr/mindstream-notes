@@ -236,6 +236,7 @@ fn capture_off_lock_matches_the_locked_path() {
         &note,
         NoteKind::Markdown,
         VersionAction::from("edited"),
+        VersionOrigin::Local,
         None,
         "hello world",
     )
@@ -250,6 +251,7 @@ fn capture_off_lock_matches_the_locked_path() {
         &note,
         NoteKind::Markdown,
         VersionAction::from("edited"),
+        VersionOrigin::Local,
         None,
         "hello world",
     )
@@ -273,6 +275,7 @@ fn the_saved_note_is_captured_with_the_snapshot_built_off_the_lock() {
         &note,
         kind,
         VersionAction::from("edited"),
+        VersionOrigin::Local,
         None,
         &snapshot,
     )
