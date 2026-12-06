@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { testPlan } from './ci-test-plan.mjs';
+import { desktopSystems, testPlan } from './ci-test-plan.mjs';
 
 const pr = { event: 'pull_request', code: true, draft: false, labels: [] };
 
@@ -60,4 +60,66 @@ test('main code pushes run every suite', () => {
   const plan = testPlan({ ...pr, event: 'push' });
   assert.equal(plan.e2e, true);
   assert.equal(plan.suites.length, 4);
+});
+
+test('the all-systems label reruns the checks', () => {
+  const plan = testPlan({
+    ...pr,
+    action: 'labeled',
+    label: 'ci:all-os',
+    labels: ['ci:all-os']
+  });
+  assert.equal(plan.code, true);
+  assert.deepEqual(plan.suites, ['single']);
+});
+
+const sources = {
+  'src-tauri/src/sync/pull.rs': 'fn pull() {}',
+  'src-tauri/src/file_lock.rs': '#[cfg(all(test, not(windows)))]\nmod tests {}',
+  'src-tauri/src/tray.rs': 'if cfg!(target_os = "macos") {}',
+  'src-tauri/scripts/tauri.mjs': "if (process.platform === 'win32') {}",
+  'vite.config.ts': "target: process.env.TAURI_ENV_PLATFORM === 'windows'",
+  'src-tauri/src/main.rs':
+    '#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]'
+};
+const systems = (files, extra = {}) =>
+  desktopSystems({
+    event: 'pull_request',
+    files,
+    read: (file) => sources[file] ?? null,
+    ...extra
+  });
+
+test('PRs without platform code run on Linux only', () => {
+  assert.deepEqual(
+    systems(['src-tauri/src/sync/pull.rs', 'src-tauri/src/removed.rs']),
+    ['ubuntu-latest']
+  );
+});
+
+test('PRs touching platform code or build config run on every system', () => {
+  for (const file of [
+    'src-tauri/src/file_lock.rs',
+    'src-tauri/src/tray.rs',
+    'src-tauri/scripts/tauri.mjs',
+    'src-tauri/src/main.rs',
+    'vite.config.ts',
+    'plugin-sdk/typescript/package.json',
+    'src-tauri/src/drawing/platform/windows.rs',
+    'src-tauri/Cargo.lock',
+    'pnpm-lock.yaml',
+    'src-tauri/plugin-runtime/src/engine.rs'
+  ]) {
+    assert.equal(systems(['src-tauri/src/sync/pull.rs', file]).length, 3, file);
+  }
+});
+
+test('main, manual runs and the all-systems label run every system', () => {
+  for (const extra of [
+    { event: 'push' },
+    { event: 'workflow_dispatch' },
+    { labels: ['ci:all-os'] }
+  ]) {
+    assert.equal(systems([], extra).length, 3);
+  }
 });

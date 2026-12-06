@@ -33,16 +33,19 @@ the packaged Linux app, which runs on WebKitGTK; it does not stand in for it.
 
 `.github/workflows/test.yml` runs on pushes to `main` and on PRs:
 
-| Job             | Tier  | Runs on                 | Needs                                          |
-| --------------- | ----- | ----------------------- | ---------------------------------------------- |
-| `js`            | T1    | Linux + Windows + macOS | Node only                                      |
-| `rust`          | T1    | Linux + Windows + macOS | Rust                                           |
-| `coverage`      | T1    | Linux                   | Node + Rust                                    |
-| `e2e`           | T2    | Linux                   | Node only                                      |
-| `app-e2e-build` | T3/T4 | Linux                   | Rust + Tauri system dependencies               |
-| `app-e2e`       | T3/T4 | Linux + Xvfb            | packaged build + native driver; backend for T4 |
+| Job             | Tier  | Runs on                       | Needs                                          |
+| --------------- | ----- | ----------------------------- | ---------------------------------------------- |
+| `js`            | T1    | Linux, + Windows/macOS if due | Node only                                      |
+| `rust`          | T1    | Linux, + Windows/macOS if due | Rust                                           |
+| `e2e`           | T2    | Linux                         | Node only                                      |
+| `app-e2e-build` | T3/T4 | Linux                         | Rust + Tauri system dependencies               |
+| `app-e2e`       | T3/T4 | Linux + Xvfb                  | packaged build + native driver; backend for T4 |
 
-Code changes run T1 on all three desktop systems. Ready code PRs also run T2
+Code changes run T1 on Linux, where its tests also measure coverage. Windows
+and macOS join for pushes to `main`, manual runs, the `ci:all-os` label, and PRs
+that change platform code: a changed file that names a system in a `cfg`,
+`process.platform` or its file name, or a change to dependencies, build
+configuration or the plugin runtime. Ready code PRs also run T2
 and T3; draft PRs skip both. T4 runs for collaboration changes, pushes to
 `main` and overrides. The `ci:app-e2e` label or a manual workflow run enables
 every suite, drafts and docs-only changes included. Other labels don't rerun

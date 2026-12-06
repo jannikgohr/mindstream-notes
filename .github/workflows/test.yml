@@ -4,15 +4,11 @@
 #                (pnpm lint:theme), `eslint .` and the i18n bundle-parity
 #                check, Linux — fails on formatting drift, a theme
 #                violation, a lint error, or a translation gap.
-#   - js       : svelte-check + vitest + vite build, on all three desktop OSes.
-#   - rust     : `cargo test` for the desktop target on all three desktop OSes,
-#                plus `cargo fmt --check` and `cargo clippy -D warnings` once
-#                on Linux.
-#   - coverage : single-OS (Linux) run that measures vitest (v8) and cargo
-#                (llvm-cov) line coverage and publishes both to Codecov so the
-#                score / badge / PR comment stay current. Kept separate from the
-#                matrix jobs because coverage instrumentation is slower and only
-#                needs to run once.
+#   - js       : svelte-check + vitest + vite build. On Linux vitest runs
+#                under v8 coverage and uploads it to Codecov.
+#   - rust     : `cargo test` for the desktop target. On Linux the tests run
+#                under llvm-cov and upload to Codecov, after `cargo fmt
+#                --check` and `cargo clippy -D warnings`.
 #   - server   : the sync server's own crate, on Linux against a Postgres
 #                service. Its tests run once, under llvm-cov, and that report
 #                goes to Codecov as the `server` flag.
@@ -27,6 +23,11 @@
 #
 # Docs-only changes normally run formatting only. Draft code changes run the
 # code checks but defer E2E until ready. Manual runs and ci:app-e2e override both.
+#
+# js, rust and plugin-runtime run on Windows and macOS too for pushes to main,
+# manual runs, the ci:all-os label, and PRs that change platform code (see
+# desktopSystems in ci-test-plan.mjs). Other PRs run them on Linux alone: most
+# changes act the same everywhere, and macOS runners are often unavailable.
 #
 # Android isn't tested here — its build matrix lives in release.yml because
 # it needs the NDK (~1.5 GB) and a signing keystore.
@@ -51,7 +52,7 @@ on:
 # Cancel superseded runs on the same branch — saves minutes on rapid pushes.
 concurrency:
   # Unrelated label events must not cancel an active code/test run.
-  group: test-${{ github.ref }}-${{ github.event.action == 'labeled' && github.event.label.name != 'ci:app-e2e' && 'ignored-label' || 'checks' }}
+  group: test-${{ github.ref }}-${{ github.event.action == 'labeled' && !contains(fromJSON('["ci:app-e2e","ci:all-os"]'), github.event.label.name) && 'ignored-label' || 'checks' }}
   cancel-in-progress: true
 
 jobs:
@@ -74,6 +75,7 @@ jobs:
       code: ${{ steps.decide.outputs.code }}
       e2e: ${{ steps.decide.outputs.e2e }}
       suites: ${{ steps.decide.outputs.list }}
+      os: ${{ steps.decide.outputs.os }}
       # The filter step is skipped on a manual run, which runs everything.
       server: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.server == 'true' }}
     steps:
@@ -85,6 +87,8 @@ jobs:
         id: filter
         if: github.event_name != 'workflow_dispatch'
         with:
+          # The plan reads the changed code files for platform code.
+          list-files: json
           # Two traps live in this one pattern. The filters are OR-ed, so
           # `!**/*.md` plus `!docs/**` would match every non-docs Markdown
           # file and defeat the whole thing — it has to be a single negated
@@ -131,6 +135,7 @@ jobs:
           DRAFT: ${{ github.event.pull_request.draft }}
           CODE: ${{ steps.filter.outputs.code }}
           COLLAB: ${{ steps.filter.outputs.collab }}
+          FILES: ${{ steps.filter.outputs.code_files }}
           # Through the environment, not string-interpolated into the script:
           # a label is user-supplied text.
           LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
@@ -145,7 +150,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(needs.changes.outputs.os) }}
+    env:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
     steps:
       - uses: actions/checkout@v4
 
@@ -164,10 +171,31 @@ jobs:
       - run: pnpm --filter @mindstream/plugin-sdk typecheck
       - run: npm run test:plugin-author
       - run: pnpm plugins:examples
-      - run: pnpm test
+      # Linux runs the suite once, under coverage, which also fails on the
+      # thresholds in vitest.config.ts.
+      - if: runner.os != 'Linux'
+        run: pnpm test
+      - if: runner.os == 'Linux'
+        run: pnpm test:coverage
       - run: pnpm build
         env:
           NODE_OPTIONS: --max-old-space-size=4096
+
+      - name: Note skipped Codecov upload
+        if: ${{ runner.os == 'Linux' && env.CODECOV_TOKEN == '' }}
+        run: echo "::notice::Skipping Codecov upload because CODECOV_TOKEN is not configured."
+
+      # `disable_search: true` stops codecov-action from picking up every
+      # lcov.info in the workspace and mixing the flags.
+      - name: Upload frontend coverage
+        if: ${{ !cancelled() && runner.os == 'Linux' && env.CODECOV_TOKEN != '' }}
+        uses: codecov/codecov-action@v5
+        with:
+          files: ./.output/coverage/frontend/lcov.info
+          disable_search: true
+          flags: frontend
+          fail_ci_if_error: false
+          token: ${{ env.CODECOV_TOKEN }}
 
   rust:
     name: Cargo test (${{ matrix.os }})
@@ -178,7 +206,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(needs.changes.outputs.os) }}
+    env:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
     steps:
       - uses: actions/checkout@v4
 
@@ -186,13 +216,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         id: fixture_toolchain
         with:
-          components: clippy, rustfmt
+          components: ${{ runner.os == 'Linux' && 'clippy, rustfmt, llvm-tools-preview' || 'clippy, rustfmt' }}
           targets: wasm32-unknown-unknown
 
       # Tauri 2's desktop bundle pulls webkit2gtk-4.1 + libsoup-3.0; the
       # secret-service keyring backend uses the `vendored` feature so we
       # don't need libdbus headers, but the other GUI deps are still
-      # required even for `cargo test` because tauri-build runs.
+      # required even for `cargo test` because tauri-build runs. The coverage
+      # run tests the native tray menu under xvfb and a session bus.
       - name: Install Linux system deps
         if: runner.os == 'Linux'
         timeout-minutes: 20
@@ -211,11 +242,19 @@ jobs:
             libsoup-3.0-dev \
             libgtk-3-dev \
             librsvg2-dev \
-            libayatana-appindicator3-dev
+            libayatana-appindicator3-dev \
+            xvfb \
+            xauth \
+            dbus
 
+      # Linux keeps the instrumented build too. A key of its own lets that
+      # cache save: rust-cache never saves over an exact key match.
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          key: ${{ runner.os == 'Linux' && 'llvm-cov' || '' }}
+      - uses: taiki-e/install-action@cargo-llvm-cov
+        if: runner.os == 'Linux'
 
       - uses: pnpm/action-setup@v4
         with:
@@ -242,9 +281,7 @@ jobs:
 
       # Formatting and lints run only on Linux: both are platform-agnostic,
       # and repeating them on three runners just triples the failure noise
-      # for one underlying problem. `cargo test` stays on all three because
-      # the platform-specific code (keyring, paths, drawing) is what it's
-      # there to catch.
+      # for one underlying problem.
       - name: cargo fmt
         if: runner.os == 'Linux'
         working-directory: src-tauri
@@ -288,12 +325,23 @@ jobs:
           name: plugin-interpreter-windows-diagnostic
           path: plugin-interpreter-*
 
+      # Debug Pulley calls use the production deadline. Concurrent compiler
+      # fixtures can starve them on small runners. Keep functional tests
+      # serial; release probes measure the unchanged budget independently.
       - name: cargo test
+        if: runner.os != 'Linux'
         working-directory: src-tauri
-        # Debug Pulley calls use the production deadline. Concurrent compiler
-        # fixtures can starve them on small runners. Keep functional tests
-        # serial; release probes measure the unchanged budget independently.
         run: cargo test --locked --workspace --timings -- --test-threads=1
+
+      # Linux runs the default members' tests once, under coverage, which
+      # fails below the floor in the script. The remaining members run plain.
+      - name: Rust coverage
+        if: runner.os == 'Linux'
+        run: node src-tauri/scripts/rust-coverage.mjs --lcov --output-path ../.output/coverage/rust/lcov.info
+      - name: cargo test (members outside coverage)
+        if: runner.os == 'Linux'
+        working-directory: src-tauri
+        run: cargo test --locked --workspace --exclude mindstream-notes --exclude mindstream-plugin-runtime --exclude mindstream-storage-core --exclude mindstream-ink -- --test-threads=1
 
       - name: Retain native test build timings
         if: always()
@@ -302,14 +350,28 @@ jobs:
           name: native-test-timings-${{ runner.os }}
           path: |
             src-tauri/target/cargo-timings/
-            src-tauri/target/debug/build/mindstream-notes-*/out/build-timings.json
-            src-tauri/target/debug/build/mindstream-plugin-fixtures-*/out/fixture-build-timings.json
+            src-tauri/target/**/build/mindstream-notes-*/out/build-timings.json
+            src-tauri/target/**/build/mindstream-plugin-fixtures-*/out/fixture-build-timings.json
           if-no-files-found: ignore
           retention-days: 7
 
       - name: Summarize native fixture builds
         if: always()
-        run: node scripts/summarize-fixture-builds.mjs src-tauri/target/debug/build
+        run: node scripts/summarize-fixture-builds.mjs src-tauri/target/debug/build src-tauri/target/llvm-cov-target/debug/build
+
+      - name: Note skipped Codecov upload
+        if: ${{ runner.os == 'Linux' && env.CODECOV_TOKEN == '' }}
+        run: echo "::notice::Skipping Codecov upload because CODECOV_TOKEN is not configured."
+
+      - name: Upload desktop coverage
+        if: ${{ !cancelled() && runner.os == 'Linux' && env.CODECOV_TOKEN != '' }}
+        uses: codecov/codecov-action@v5
+        with:
+          files: ./.output/coverage/rust/lcov.info
+          disable_search: true
+          flags: desktop
+          fail_ci_if_error: false
+          token: ${{ env.CODECOV_TOKEN }}
 
   bundled-plugins:
     name: Shipped Rust plugins
@@ -366,7 +428,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(needs.changes.outputs.os) }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -499,117 +561,6 @@ jobs:
           fail_ci_if_error: false
           token: ${{ env.CODECOV_TOKEN }}
 
-  # Coverage thresholds fail CI; reports upload even when tests fail.
-  coverage:
-    name: Coverage (Linux)
-    runs-on: ubuntu-latest
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    timeout-minutes: 30
-    env:
-      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Linux system deps
-        timeout-minutes: 20
-        run: |
-          sudo apt-get \
-            -o Acquire::Retries=2 \
-            -o Acquire::http::Timeout=15 \
-            -o Acquire::https::Timeout=15 \
-            update
-          sudo apt-get \
-            -o Acquire::Retries=2 \
-            -o Acquire::http::Timeout=15 \
-            -o Acquire::https::Timeout=15 \
-            install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev \
-            libsoup-3.0-dev \
-            libgtk-3-dev \
-            librsvg2-dev \
-            libayatana-appindicator3-dev \
-            xvfb \
-            xauth \
-            dbus
-
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
-      - uses: actions/setup-node@v4
-        id: fixture_node
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - uses: dtolnay/rust-toolchain@stable
-        id: fixture_toolchain
-        with:
-          components: llvm-tools-preview
-          targets: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-      - uses: taiki-e/install-action@cargo-llvm-cov
-
-      - run: pnpm install --frozen-lockfile
-      # Rust validates its own guest artifacts. The TypeScript component
-      # cache separately verifies source/recipe hashes and output digests.
-      # Full fixture jobs share entries. Exact source keys avoid retaining
-      # stale Cargo artifacts across fixture revisions.
-      - name: Cache guest fixture builds
-        uses: actions/cache@v4
-        with:
-          path: |
-            plugin-sdk/conformance/rust/target/fixtures
-            plugin-sdk/prototypes/templates-rust/target/fixtures
-            .output/plugin-fixture-cache
-          key: fixtures-v2-full-${{ runner.os }}-${{ runner.arch }}-${{ steps.fixture_toolchain.outputs.cachekey }}-${{ steps.fixture_node.outputs.node-version }}-${{ hashFiles('pnpm-lock.yaml', 'tsconfig.json', 'plugin-sdk/typescript/tsconfig.json', 'plugin-sdk/**/Cargo.lock', 'plugin-sdk/fixtures.mjs', 'plugin-sdk/fixture-cache.mjs', 'plugin-sdk/wit/**', 'plugin-sdk/typescript/lib/**', 'plugin-sdk/typescript/src/**', 'plugin-sdk/typescript/package.json', 'plugin-sdk/conformance/rust/Cargo.toml', 'plugin-sdk/conformance/rust/src/**', 'plugin-sdk/conformance/typescript/main.ts', 'plugin-sdk/prototypes/templates-rust/Cargo.toml', 'plugin-sdk/prototypes/templates-rust/src/**', 'plugin-sdk/examples/templates-typescript/*.ts', 'plugin-sdk/examples/typst-typescript/*.ts') }}
-
-      - name: JS coverage
-        run: pnpm test:coverage
-
-      - name: Rust coverage
-        if: ${{ !cancelled() }}
-        run: node src-tauri/scripts/rust-coverage.mjs --lcov --output-path ../.output/coverage/rust/lcov.info
-
-      - name: Retain coverage fixture build timings
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: fixture-build-timings-coverage
-          path: src-tauri/target/**/build/mindstream-plugin-fixtures-*/out/fixture-build-timings.json
-          if-no-files-found: ignore
-          retention-days: 7
-
-      - name: Note skipped Codecov upload
-        if: ${{ env.CODECOV_TOKEN == '' }}
-        run: echo "::notice::Skipping Codecov upload because CODECOV_TOKEN is not configured."
-
-      # `disable_search: true` stops codecov-action from auto-discovering every
-      # lcov.info in the workspace — without it each flag uploads BOTH the
-      # frontend and desktop reports, cross-contaminating the flags. We name the
-      # single report explicitly via `files:` instead.
-      - name: Upload frontend coverage
-        if: ${{ !cancelled() && env.CODECOV_TOKEN != '' }}
-        uses: codecov/codecov-action@v5
-        with:
-          files: ./.output/coverage/frontend/lcov.info
-          disable_search: true
-          flags: frontend
-          fail_ci_if_error: false
-          token: ${{ env.CODECOV_TOKEN }}
-
-      - name: Upload desktop coverage
-        if: ${{ !cancelled() && env.CODECOV_TOKEN != '' }}
-        uses: codecov/codecov-action@v5
-        with:
-          files: ./.output/coverage/rust/lcov.info
-          disable_search: true
-          flags: desktop
-          fail_ci_if_error: false
-          token: ${{ env.CODECOV_TOKEN }}
-
   # End-to-end: Playwright builds the SvelteKit SPA and drives it through
   # `vite preview` in browser-fallback mode (no Tauri, no Rust — the
   # in-memory mock store backs every API call). Linux-only; the suite is
@@ -655,7 +606,7 @@ jobs:
   # formatting drift — including broken/unformatted Markdown docs — in CI rather
   # than relying on the hook alone. Linux-only; formatting is platform-agnostic.
   format:
-    if: github.event.action != 'labeled' || github.event.label.name == 'ci:app-e2e'
+    if: github.event.action != 'labeled' || contains(fromJSON('["ci:app-e2e","ci:all-os"]'), github.event.label.name)
     name: Prettier + ESLint (web + docs)
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -723,6 +674,15 @@ jobs:
       NODE_OPTIONS: --max-old-space-size=4096
     steps:
       - uses: actions/checkout@v4
+      # Build-time only: the suite jobs install the runtime half themselves.
+      # The suites wait on this job, so the install overlaps the setup steps
+      # below and is waited for just before the build.
+      - name: Start installing desktop build dependencies
+        run: |
+          scripts/ci-background.sh start apt bash -ec '
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libsoup-3.0-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev
+          '
       - uses: pnpm/action-setup@v4
         with:
           version: 10
@@ -736,12 +696,6 @@ jobs:
         id: fixture_toolchain
         with:
           targets: wasm32-unknown-unknown
-
-      # Build-time only: the suite jobs install the runtime half themselves.
-      - name: Install desktop build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libsoup-3.0-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev
 
       # Separate compiler recipes must not restore the production-profile
       # cache. rust-cache ignores `key` when `shared-key` is set, so put the
@@ -767,6 +721,8 @@ jobs:
             .output/plugin-fixture-cache
           key: fixtures-v2-conformance-${{ runner.os }}-${{ runner.arch }}-${{ steps.fixture_toolchain.outputs.cachekey }}-${{ steps.fixture_node.outputs.node-version }}-${{ hashFiles('pnpm-lock.yaml', 'tsconfig.json', 'plugin-sdk/typescript/tsconfig.json', 'plugin-sdk/**/Cargo.lock', 'plugin-sdk/fixtures.mjs', 'plugin-sdk/fixture-cache.mjs', 'plugin-sdk/wit/**', 'plugin-sdk/typescript/lib/**', 'plugin-sdk/typescript/src/**', 'plugin-sdk/typescript/package.json', 'plugin-sdk/conformance/rust/Cargo.toml', 'plugin-sdk/conformance/rust/src/**', 'plugin-sdk/conformance/typescript/main.ts', 'plugin-sdk/prototypes/templates-rust/Cargo.toml', 'plugin-sdk/prototypes/templates-rust/src/**', 'plugin-sdk/examples/templates-typescript/*.ts', 'plugin-sdk/examples/typst-typescript/*.ts') }}
       - run: cargo install tauri-driver --locked
+      - name: Wait for desktop build dependencies
+        run: scripts/ci-background.sh wait apt
       # The suites' own build path (helpers/preflight.ts), not a second recipe
       # that could drift from it.
       - run: pnpm test:e2e:app:build
@@ -820,6 +776,26 @@ jobs:
       MINDSTREAM_E2E_PLUGIN_COMPONENT: .output/plugin-fixtures/conformance-rust.wasm
     steps:
       - uses: actions/checkout@v4
+
+      # The server image compiles from source for about two minutes, and the
+      # system packages take one. Both run behind the setup steps below and
+      # are waited for just before the suite.
+      #
+      # Nothing here compiles: `app-e2e-build` did that and handed over the
+      # binary, tauri-driver and the lifecycle plugin, so this job needs no
+      # Rust toolchain and no cargo cache. The package list still names the
+      # -dev variants, which is the proven one — the runtime-only names
+      # differ on noble (libgtk-3-0 is libgtk-3-0t64 there) and the download
+      # they would save is not worth getting that wrong.
+      - name: Start disposable collaboration backend
+        if: matrix.suite != 'single'
+        run: scripts/ci-background.sh start backend node backend/scripts/test-stack.mjs up
+      - name: Start installing desktop test dependencies
+        run: |
+          scripts/ci-background.sh start apt bash -ec '
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libsoup-3.0-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev webkit2gtk-driver xvfb xauth scrot dbus-x11 gnome-keyring
+          '
       - uses: pnpm/action-setup@v4
         with:
           version: 10
@@ -827,17 +803,6 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-
-      # Nothing here compiles: `app-e2e-build` did that and handed over the
-      # binary, tauri-driver and the lifecycle plugin, so this job needs no
-      # Rust toolchain and no cargo cache. The package list still names the
-      # -dev variants, which is the proven one — the runtime-only names
-      # differ on noble (libgtk-3-0 is libgtk-3-0t64 there) and the download
-      # they would save is not worth getting that wrong.
-      - name: Install desktop test dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libsoup-3.0-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev webkit2gtk-driver xvfb xauth scrot dbus-x11 gnome-keyring
       - run: pnpm install --frozen-lockfile
       - uses: actions/download-artifact@v4
         with:
@@ -856,9 +821,11 @@ jobs:
           chmod +x src-tauri/target/release/mindstream-notes-e2e "$HOME/.cargo/bin/tauri-driver"
           rmdir .output/app-e2e-bin
 
-      - name: Start disposable collaboration backend
+      - name: Wait for desktop test dependencies
+        run: scripts/ci-background.sh wait apt
+      - name: Wait for disposable collaboration backend
         if: matrix.suite != 'single'
-        run: pnpm backend:test:up
+        run: scripts/ci-background.sh wait backend
       - name: Run packaged app suite
         env:
           APP_SUITE: ${{ matrix.suite }}
@@ -912,7 +879,7 @@ jobs:
     name: CI
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    if: always() && (github.event.action != 'labeled' || github.event.label.name == 'ci:app-e2e')
+    if: always() && (github.event.action != 'labeled' || contains(fromJSON('["ci:app-e2e","ci:all-os"]'), github.event.label.name))
     needs:
       [
         changes,
@@ -921,7 +888,6 @@ jobs:
         bundled-plugins,
         plugin-runtime,
         server,
-        coverage,
         e2e,
         format,
         app-e2e-build,
