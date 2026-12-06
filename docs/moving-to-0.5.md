@@ -92,15 +92,17 @@ this at its own next sync.
 - A note that is the same in your copy and in the owner's folder is simply
   shared again.
 - In a folder you can edit, a note that had been opened in the editor before
-  the update takes the changes from both sides.
+  the update, in your copy and in the owner's, takes the changes from both
+  sides.
 - In a folder you can edit, if your version of a note differs and the two
   can't be combined, both are kept. The note keeps one version, and the other
   becomes a copy titled `<title> (conflict, <date>)`, shared next to the note.
   For a note only ever saved as plain text, the version changed last stays in
   the note.
 - In a folder you can only read, the note always shows the owner's version. If
-  your version differs, even for a note opened in the editor, it becomes a copy
-  titled `<title> (conflict, <date>)` at the top of your vault.
+  your copy holds text the owner's version doesn't have, even in a note opened
+  in the editor, your version becomes a copy titled `<title> (conflict, <date>)`
+  at the top of your vault.
 - Notes in your copy that the owner's folder doesn't have, such as notes you
   added after the update, stay yours and move to the top of your vault. Move
   them into the shared folder if you want to share them.
@@ -160,8 +162,8 @@ updated.
 
 Server first. A device that still runs 0.4 stops syncing. It stays signed in
 and keeps its notes and folders, shared ones included. Automatic sync fails
-without a word, so the app looks as if it still syncs. Only **Sync now** shows
-an error, one that ends in "Update the app to connect." Signing in or creating
+without a word, so the app looks as if it still syncs. **Sync now** shows an
+error that ends in "Update the app to connect." Signing in or creating
 an account from 0.4 fails with "This server uses a newer protocol. Update the
 app to connect." Update the app. It imports its notes, and the person creates their
 account again or signs in to it.
