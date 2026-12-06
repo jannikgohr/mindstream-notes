@@ -98,18 +98,10 @@ import { authSession } from '$lib/api/auth.svelte';
 function context(overrides: Partial<MenuBuildContext> = {}): MenuBuildContext {
   return {
     source: 'home',
-    sourceNodes: [],
-    expanded: {},
-    selectedKeys: [],
-    selectedKeySet: new Set(),
-    selectedCount: 0,
-    selectionAnchor: null,
-    activeKey: null,
     canCreate: true,
     canReorganize: true,
     emptyTrashPending: false,
     trashItemCount: 0,
-    rename: null,
     isSharedAnchor: () => false,
     sharedItemEditable: () => true,
     startDraft: vi.fn(),
@@ -359,6 +351,28 @@ describe('folder actions (home)', () => {
     expect(h.openCollectionShareDialog).toHaveBeenCalledWith('f1', 'invite');
     expect(h.openCollectionShareDialog).toHaveBeenCalledWith('f1', 'access');
     expect(ctx.stopSharing).toHaveBeenCalledWith('f1');
+  });
+
+  it('without create and open commands, moves through startMove', async () => {
+    tree.collectionsById = { f1: folder() };
+    const startMove = vi.fn();
+    const ctx = context({
+      startDraft: undefined,
+      startPluginTemplateDraft: undefined,
+      startPdfImport: undefined,
+      onOpenNote: undefined,
+      startMove
+    });
+    const items = await createMenuBuilder(ctx).menuItemsForTarget({
+      kind: 'folder',
+      id: 'f1'
+    });
+
+    expect(items[0]).not.toBe('separator');
+    expect(() => find(items, 'New note')).toThrow();
+    expect(() => find(items, 'Move to root')).toThrow();
+    find(items, 'Move to…').onSelect!();
+    expect(startMove).toHaveBeenCalledWith({ kind: 'folder', id: 'f1' });
   });
 });
 

@@ -1,7 +1,14 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
-  import { SvelteSet } from 'svelte/reactivity';
   import { createMenuBuilder } from './file-explorer-menu';
+  import {
+    convertPdfNote,
+    isSharedAnchor,
+    leaveShared,
+    runNoteExporter,
+    sharedItemEditable,
+    stopSharing
+  } from './file-tree-actions';
   import {
     ChevronRight,
     Feather,
@@ -32,7 +39,7 @@
   import ContextMenu from './ContextMenu.svelte';
   import type { MenuItem } from './context-menu-types';
   import { menuItemForShortcut } from './context-menu-shortcuts';
-  import { alert, confirm } from './confirm-dialog.svelte';
+  import { confirm } from './confirm-dialog.svelte';
   import SortControl from './SortControl.svelte';
   import TagFilterControl from './TagFilterControl.svelte';
   import VaultSwitcher from './VaultSwitcher.svelte';
@@ -69,12 +76,10 @@
     createNoteIn,
     emptyTrash,
     importPdfIn,
-    leaveSharedCollection,
     moveManyTo,
     renameCollection,
     renameNote,
-    setNoteFavourite,
-    stopSharingCollection
+    setNoteFavourite
   } from '$lib/stores/tree.svelte';
   import { trashWithUndo } from './trash-with-undo';
   import { setSortDirection, setSortStrategy, ui } from '$lib/state.svelte';
@@ -82,9 +87,6 @@
   import type { TreeNode } from '$lib/api';
   import {
     collectionIsSharedByMe,
-    collectionIsSharedRoot,
-    collectionScopeIsReadOnly,
-    itemSharedRootId,
     nodesForDesktopSource,
     noteIsUnderTrash,
     purgeableTrash,
@@ -92,9 +94,8 @@
     sharedMoveIsLegal,
     type DesktopNoteSource
   } from '$lib/stores/note-source.svelte';
-  import { pushToast, dismissToast, updateToast } from './toast.svelte';
+  import { pushToast } from './toast.svelte';
   import { toastRefusal } from '$lib/account/refusal';
-  import { flushPendingEditorSaves } from '$lib/editor/suspend-flush';
   import {
     FILE_EXPLORER_SOURCES,
     defaultDraftText,
@@ -118,7 +119,6 @@
     type SelectionKey,
     type TreeItemRef
   } from './file-explorer-helpers';
-  import { toErrorMessage } from '$lib/api/errors';
   import { droppedPdfFiles, isFileDrag, PDF_ACCEPT } from '$lib/file-drop';
   import { importDroppedPdfs } from '$lib/file-drop-import';
   import {
@@ -272,21 +272,8 @@
   );
 
   // ---------- Per-scope edit capabilities (Shared view) ----------
-  // In Home everything is editable as before. In the Shared view an item is only
-  // editable when it lives inside a shared root the user received at read_write /
-  // admin (see collectionScopeIsReadOnly); read-only scopes stay locked. The
-  // shared *root anchor* itself can't be renamed/deleted/moved by a recipient —
-  // only its contents — so structural ops exclude it (collectionIsSharedRoot).
-  function sharedItemEditable(item: TreeItemRef): boolean {
-    const root = itemSharedRootId(item, tree.notesById, tree.collectionsById);
-    return !!root && !collectionScopeIsReadOnly(root, tree.collectionsById);
-  }
-  function isSharedAnchor(folderId: string): boolean {
-    const folder = tree.collectionsById[folderId];
-    return folder
-      ? collectionIsSharedRoot(folder, tree.collectionsById)
-      : false;
-  }
+  // In Home everything is editable. The Shared view's rules live in
+  // sharedItemEditable and isSharedAnchor.
   /** Can this note/folder be renamed / deleted in the current source? */
   function itemEditable(item: TreeItemRef): boolean {
     if (source === 'home') return true;
@@ -549,63 +536,6 @@
     else startDraft(action, null);
   }
 
-  const runningExports = new SvelteSet<string>();
-
-  async function runNoteExporter(
-    id: string,
-    label: string,
-    run: () => Promise<void>
-  ) {
-    const key = `${id}:${label}`;
-    if (runningExports.has(key)) return;
-    runningExports.add(key);
-    const toast = pushToast(tUiFormat('fileTree.exporting', { label }), {
-      variant: 'progress',
-      durationMs: 0
-    });
-    try {
-      await flushPendingEditorSaves();
-      await run();
-    } catch (err) {
-      dismissToast(toast);
-      console.error('[FileExplorer] note export failed', id, err);
-      await alert({
-        title: tUiFormat('fileTree.exportFailed', { label }),
-        message: toErrorMessage(err)
-      });
-    } finally {
-      dismissToast(toast);
-      runningExports.delete(key);
-    }
-  }
-
-  const convertingPdfs = new SvelteSet<string>();
-  async function convertPdfNote(id: string) {
-    if (convertingPdfs.has(id)) return;
-    convertingPdfs.add(id);
-    const toast = pushToast(tUi('ink.pdf.converting'), {
-      variant: 'progress',
-      durationMs: 0
-    });
-    try {
-      await flushPendingEditorSaves();
-      const { convertPdfToInk } = await import('$lib/ink/pdf-import');
-      onOpenNote(
-        await convertPdfToInk(id, (page, total) => {
-          updateToast(
-            toast,
-            tUiFormat('ink.pages.rasterizing', { page, total })
-          );
-        })
-      );
-    } catch (error) {
-      pushToast(toErrorMessage(error), { variant: 'error' });
-    } finally {
-      convertingPdfs.delete(id);
-      dismissToast(toast);
-    }
-  }
-
   async function startEmptyTrash() {
     if (emptyTrashPending || trashItemCount === 0) return;
     if (
@@ -632,72 +562,9 @@
     }
   }
 
-  async function leaveShared(id: string) {
-    const name =
-      tree.collectionsById[id]?.name ?? tUi('sharing.dialog.folderFallback');
-    if (
-      !(await confirm({
-        title: tUi('sharing.leave.title'),
-        message: tUi('sharing.leave.message').replace('{name}', name),
-        confirmLabel: tUi('sharing.leave.confirm'),
-        destructive: true
-      }))
-    ) {
-      return;
-    }
-    try {
-      await leaveSharedCollection(id);
-    } catch (err) {
-      console.error('[FileExplorer] leave shared folder failed', id, err);
-      pushToast(tUi('sharing.leave.failed'), { variant: 'error' });
-    }
-  }
-
-  async function stopSharing(id: string) {
-    const name =
-      tree.collectionsById[id]?.name ?? tUi('sharing.dialog.folderFallback');
-    if (
-      !(await confirm({
-        title: tUi('sharing.stop.title'),
-        message: tUi('sharing.stop.message').replace('{name}', name),
-        confirmLabel: tUi('sharing.stop.confirm'),
-        destructive: true
-      }))
-    ) {
-      return;
-    }
-    try {
-      await stopSharingCollection(id);
-    } catch (err) {
-      console.error('[FileExplorer] stop sharing failed', id, err);
-      pushToast(tUi('sharing.stop.failed'), { variant: 'error' });
-    }
-  }
-
   const menuBuilder = createMenuBuilder({
     get source() {
       return source;
-    },
-    get sourceNodes() {
-      return sourceNodes;
-    },
-    get expanded() {
-      return expanded;
-    },
-    get selectedKeys() {
-      return selectedKeys;
-    },
-    get selectedKeySet() {
-      return selectedKeySet;
-    },
-    get selectedCount() {
-      return selectedCount;
-    },
-    get selectionAnchor() {
-      return selectionAnchor;
-    },
-    get activeKey() {
-      return activeKey;
     },
     get canCreate() {
       return canCreate;
@@ -711,15 +578,12 @@
     get trashItemCount() {
       return trashItemCount;
     },
-    get rename() {
-      return rename;
-    },
     isSharedAnchor,
     sharedItemEditable,
     startDraft,
     startPluginTemplateDraft,
     startPdfImport,
-    convertPdfNote,
+    convertPdfNote: (id) => convertPdfNote(id, onOpenNote),
     startRename,
     startEmptyTrash,
     leaveShared,

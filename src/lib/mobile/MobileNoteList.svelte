@@ -7,9 +7,10 @@
    * a 2-column grid. Folder taps drill in; note taps bubble up via
    * `onOpenNote` so the parent can route to the editor screen.
    *
-   * Each row carries a "…" trigger that opens a ContextMenu with the
-   * standard rename / move / delete trio (delete becomes permanent purge
-   * inside the trash bucket so users can empty things manually).
+   * Each row carries a "…" trigger that opens the desktop file tree's
+   * context menu (file-explorer-menu.ts), minus its create and open entries
+   * and with "Move to…" opening the folder picker. Selecting one item adds
+   * the same menu to the selection bar.
    *
    * Shared folders use the same source filter as desktop so accepted
    * collection shares appear in the mobile Shared bucket too.
@@ -21,8 +22,6 @@
     FolderInput,
     Loader2,
     MoreVertical,
-    Pencil,
-    RotateCcw,
     Trash2,
     X
   } from '@lucide/svelte';
@@ -35,13 +34,9 @@
     moveManyTo,
     moveNoteTo,
     purgeMany as purgeManyItems,
-    purgeCollection,
-    purgeNote,
     renameCollection,
     renameNote,
     restoreMany as restoreManyItems,
-    restoreCollection,
-    restoreNote,
     tree
   } from '$lib/stores/tree.svelte';
   import { trashWithUndo } from '$lib/components/trash-with-undo';
@@ -51,7 +46,8 @@
     nodesForDesktopSource,
     purgeableTrash,
     sharedBatchIsEditable,
-    trashItemWritable
+    trashItemWritable,
+    type DesktopNoteSource
   } from '$lib/stores/note-source.svelte';
   import {
     clearTagFilter,
@@ -60,6 +56,18 @@
   } from '$lib/stores/tag-filter.svelte';
   import ContextMenu from '$lib/components/ContextMenu.svelte';
   import type { MenuItem } from '$lib/components/context-menu-types';
+  import {
+    createMenuBuilder,
+    tidySeparators
+  } from '$lib/components/file-explorer-menu';
+  import {
+    convertPdfNote,
+    isSharedAnchor,
+    leaveShared,
+    runNoteExporter,
+    sharedItemEditable,
+    stopSharing
+  } from '$lib/components/file-tree-actions';
   import { alert, confirm } from '$lib/components/confirm-dialog.svelte';
   import MoveToSheet, { type MoveTarget } from './MoveToSheet.svelte';
   import NameInputSheet from './NameInputSheet.svelte';
@@ -75,7 +83,8 @@
     setMobileBatchSelection,
     toggleFavourite,
     toggleMobileBatchItem,
-    type MobileBatchItem
+    type MobileBatchItem,
+    type MobileView
   } from './state.svelte';
   import { tooltip } from '$lib/actions/tooltip';
 
@@ -316,7 +325,11 @@
   let menuOpen = $state(false);
   let menuX = $state(0);
   let menuY = $state(0);
-  let menuTarget = $state<NodeRef | null>(null);
+  let menuPlacement = $state<'below' | 'above'>('below');
+  let menuItems = $state<(MenuItem | 'separator')[]>([]);
+  // Building a menu is async (exporters load lazily); a newer open or a close
+  // wins over a build still in flight.
+  let menuToken = 0;
   // Trigger element that opened the menu — passed to ContextMenu as
   // `ignoreEl` so pointerdown on the same button doesn't close-then-
   // reopen, and consulted here to make a re-tap collapse the menu.
@@ -326,28 +339,115 @@
   let renameTarget = $state<NodeRef | null>(null);
   let emptyTrashPending = $state(false);
 
-  function openContextMenu(e: MouseEvent, target: NodeRef) {
+  const MENU_SOURCE: Record<MobileView, DesktopNoteSource> = {
+    home: 'home',
+    shared: 'shared',
+    favourite: 'favourites',
+    trash: 'trash'
+  };
+
+  const menuBuilder = createMenuBuilder({
+    get source() {
+      return MENU_SOURCE[mobileState.view];
+    },
+    get canCreate() {
+      return mobileState.view === 'home';
+    },
+    get canReorganize() {
+      return mobileState.view === 'home';
+    },
+    get emptyTrashPending() {
+      return emptyTrashPending;
+    },
+    get trashItemCount() {
+      return trashRootItemCount;
+    },
+    isSharedAnchor,
+    sharedItemEditable,
+    convertPdfNote: (id) => convertPdfNote(id, onOpenNote),
+    startRename: (kind, id) => (renameTarget = { kind, id }),
+    startMove,
+    startEmptyTrash,
+    leaveShared,
+    stopSharing,
+    runNoteExporter
+  });
+
+  async function itemMenu(
+    t: NodeRef,
+    withSelect: boolean
+  ): Promise<(MenuItem | 'separator')[]> {
+    // Keyboard shortcuts mean nothing on a phone.
+    const items = (await menuBuilder.menuItemsForTarget(t)).map((item) =>
+      item === 'separator' ? item : { ...item, shortcut: undefined }
+    );
+    if (!withSelect) return items;
+    // The select icon mirrors the row checkbox: it shows the state the tap
+    // leads to.
+    const selected = isMobileBatchSelected(t);
+    return tidySeparators([
+      {
+        label: tUi(selected ? 'mobile.menu.unselect' : 'mobile.menu.select'),
+        icon: selected ? Circle : CircleCheck,
+        onSelect: () => toggleMobileBatchItem(t)
+      },
+      'separator',
+      ...items
+    ]);
+  }
+
+  async function openContextMenu(
+    e: MouseEvent,
+    target: NodeRef,
+    fromSelectionBar = false
+  ) {
     e.stopPropagation();
     const trigger = e.currentTarget as HTMLElement;
     if (menuOpen && menuTriggerEl === trigger) {
       closeMenu();
       return;
     }
+    const token = ++menuToken;
+    const items = await itemMenu(target, !fromSelectionBar);
+    if (token !== menuToken || items.length === 0) return;
     const r = trigger.getBoundingClientRect();
-    // Anchor the menu under the trigger button, right-aligned-ish via
-    // ContextMenu's own clamping logic.
+    // Right-align the menu with the trigger; ContextMenu clamps it to the
+    // viewport. The selection bar sits at the bottom, so its menu opens up.
     menuX = r.right - 200;
-    menuY = r.bottom + 4;
-    menuTarget = target;
+    menuY = fromSelectionBar ? r.top - 4 : r.bottom + 4;
+    menuPlacement = fromSelectionBar ? 'above' : 'below';
+    menuItems = items;
     menuTriggerEl = trigger;
     menuOpen = true;
   }
 
   function closeMenu() {
+    menuToken += 1;
     menuOpen = false;
-    menuTarget = null;
+    menuItems = [];
     menuTriggerEl = null;
   }
+
+  // The selection bar offers the item menu for a single selection. It skips
+  // the trash, where the bar's own Restore and Delete are all there is.
+  const singleSelection = $derived(
+    mobileBatchSelection.items.length === 1 && mobileState.view !== 'trash'
+      ? mobileBatchSelection.items[0]
+      : null
+  );
+  let singleSelectionHasMenu = $state(false);
+  $effect(() => {
+    const item = singleSelection;
+    singleSelectionHasMenu = false;
+    if (!item) return;
+    let current = true;
+    void itemMenu(item, false).then((items) => {
+      if (current) singleSelectionHasMenu = items.length > 0;
+    });
+    return () => {
+      current = false;
+    };
+  });
 
   function nameFor(t: NodeRef): string {
     return t.kind === 'note'
@@ -359,10 +459,6 @@
     return t.kind === 'note'
       ? (tree.notesById[t.id]?.parent_collection_id ?? null)
       : (tree.collectionsById[t.id]?.parent_collection_id ?? null);
-  }
-
-  function startRename(t: NodeRef) {
-    renameTarget = t;
   }
 
   async function commitRename(name: string) {
@@ -415,31 +511,6 @@
     }
   }
 
-  function startTrash(t: NodeRef) {
-    void trashWithUndo([t]);
-  }
-
-  async function startPurge(t: NodeRef) {
-    const label = nameFor(t);
-    if (
-      !(await confirm({
-        title: tUi('fileTree.confirm.purge.title'),
-        message: tUiFormat(
-          t.kind === 'folder'
-            ? 'fileTree.confirm.purge.folder'
-            : 'fileTree.confirm.purge.note',
-          { name: label }
-        ),
-        confirmLabel: tUi('fileTree.menu.delete'),
-        destructive: true
-      }))
-    ) {
-      return;
-    }
-    if (t.kind === 'note') void purgeNote(t.id);
-    else void purgeCollection(t.id);
-  }
-
   async function startBatchDelete() {
     const items = [...mobileBatchSelection.items];
     const count = items.length;
@@ -489,77 +560,10 @@
       emptyTrashPending = false;
     }
   }
-
-  function startRestore(t: NodeRef) {
-    if (t.kind === 'note') void restoreNote(t.id);
-    else void restoreCollection(t.id);
-  }
-
-  function menuItems(): (MenuItem | 'separator')[] {
-    const t = menuTarget;
-    if (!t) return [];
-    // Every item names its icon. ContextMenu can guess one from the label
-    // text, but that guess has no match for "Select" and stops working the
-    // moment a label is translated into wording it doesn't know.
-    //
-    // The select icon mirrors the row checkbox: it shows the state the tap
-    // leads to.
-    const selected = isMobileBatchSelected(t);
-    const selectItem: MenuItem = {
-      label: tUi(selected ? 'mobile.menu.unselect' : 'mobile.menu.select'),
-      icon: selected ? Circle : CircleCheck,
-      onSelect: () => toggleMobileBatchItem(t)
-    };
-    // Inside the trash bucket the only meaningful actions are
-    // restoring the item or purging it; rename / move-to don't apply
-    // until something is rescued back out of the trash.
-    if (mobileState.view === 'trash') {
-      if (!trashItemWritable(t, tree.notesById, tree.collectionsById))
-        return [selectItem];
-      return [
-        selectItem,
-        'separator',
-        {
-          label: tUi('mobile.menu.restore'),
-          icon: RotateCcw,
-          onSelect: () => startRestore(t)
-        },
-        'separator',
-        {
-          label: tUi('mobile.menu.deletePermanently'),
-          icon: Trash2,
-          destructive: true,
-          onSelect: () => void startPurge(t)
-        }
-      ];
-    }
-    return [
-      selectItem,
-      'separator',
-      {
-        label: tUi('mobile.menu.rename'),
-        icon: Pencil,
-        onSelect: () => startRename(t)
-      },
-      {
-        label: tUi('mobile.menu.moveTo'),
-        icon: FolderInput,
-        onSelect: () => startMove(t)
-      },
-      'separator',
-      {
-        label: tUi('mobile.menu.delete'),
-        icon: Trash2,
-        destructive: true,
-        onSelect: () => startTrash(t)
-      }
-    ];
-  }
 </script>
 
 <div
   class:fab-space={reserveFabSpace}
-  class:batch-space={batchMode}
   class="mobile-note-list flex-1 overflow-y-auto px-3 pt-3"
 >
   {#if tree.error}
@@ -702,7 +706,7 @@
                   type="button"
                   class="grid size-10 place-items-center rounded-full text-muted-foreground hover:text-foreground"
                   onclick={(e) =>
-                    openContextMenu(e, { kind: node.kind, id: node.id })}
+                    void openContextMenu(e, { kind: node.kind, id: node.id })}
                   aria-label={tUi('fileTree.toolbar.more')}
                   use:tooltip={tUi('fileTree.toolbar.more')}
                 >
@@ -771,7 +775,7 @@
                 type="button"
                 class="grid size-11 shrink-0 place-items-center rounded-full text-muted-foreground hover:text-foreground"
                 onclick={(e) =>
-                  openContextMenu(e, { kind: node.kind, id: node.id })}
+                  void openContextMenu(e, { kind: node.kind, id: node.id })}
                 aria-label={tUi('fileTree.toolbar.more')}
                 use:tooltip={tUi('fileTree.toolbar.more')}
               >
@@ -787,7 +791,7 @@
 
 {#if batchMode}
   <div
-    class="mobile-batch-actions fixed inset-x-0 z-40 flex items-center gap-2 border-y border-border bg-card shadow-2xl"
+    class="flex shrink-0 items-center gap-2 border-t border-border bg-card p-3"
   >
     <!-- Shared: the sheet's targets lie outside the share, so a move there pulls items out of it. -->
     {#if mobileState.view !== 'shared'}
@@ -814,6 +818,18 @@
       <Trash2 class="size-4" />
       {tUi('mobile.menu.delete')}
     </button>
+    {#if singleSelection && singleSelectionHasMenu}
+      {@const item = singleSelection}
+      <button
+        type="button"
+        class="grid size-11 shrink-0 place-items-center rounded-md border border-border bg-background hover:bg-accent"
+        onclick={(e) => void openContextMenu(e, item, true)}
+        aria-label={tUi('fileTree.toolbar.more')}
+        use:tooltip={tUi('fileTree.toolbar.more')}
+      >
+        <MoreVertical class="size-4" />
+      </button>
+    {/if}
   </div>
 {/if}
 
@@ -845,7 +861,8 @@
   <ContextMenu
     x={menuX}
     y={menuY}
-    items={menuItems()}
+    items={menuItems}
+    placement={menuPlacement}
     ignoreEl={menuTriggerEl}
     onClose={closeMenu}
   />
@@ -890,17 +907,6 @@
      */
     padding-bottom: 4.75rem;
     scroll-padding-bottom: 4.75rem;
-  }
-
-  .mobile-note-list.batch-space {
-    padding-bottom: 9.5rem;
-    scroll-padding-bottom: 9.5rem;
-  }
-
-  .mobile-batch-actions {
-    bottom: calc(env(safe-area-inset-bottom) + 3.25rem);
-    padding: 0.75rem calc(0.75rem + env(safe-area-inset-right)) 0.75rem
-      calc(0.75rem + env(safe-area-inset-left));
   }
 
   .mobile-select-checkbox {

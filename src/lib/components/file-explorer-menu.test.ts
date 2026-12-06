@@ -43,18 +43,10 @@ vi.mock('$lib/stores/tree.svelte', async (orig) => ({
 function context(overrides: Partial<MenuBuildContext> = {}): MenuBuildContext {
   return {
     source: 'home',
-    sourceNodes: [],
-    expanded: {},
-    selectedKeys: [],
-    selectedKeySet: new Set(),
-    selectedCount: 0,
-    selectionAnchor: null,
-    activeKey: null,
     canCreate: true,
     canReorganize: true,
     emptyTrashPending: false,
     trashItemCount: 0,
-    rename: null,
     isSharedAnchor: () => false,
     sharedItemEditable: () => true,
     startDraft: () => {},

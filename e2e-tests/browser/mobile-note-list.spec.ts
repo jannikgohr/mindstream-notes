@@ -71,12 +71,53 @@ async function box(locator: Locator) {
 test('every row action has an icon', async ({ page }) => {
   const menu = await openRowMenu(page);
   const items = menu.getByRole('menuitem');
-  await expect(items).toHaveText(['Select', 'Rename', 'Move to…', 'Delete']);
+  await expect(items).toHaveText([
+    'Select',
+    'Export',
+    'Rename…',
+    'Move to…',
+    'Delete'
+  ]);
   // "Select" used to be the one item without an icon: icons were guessed
   // from the label text and nothing matched it.
   for (const item of await items.all()) {
-    await expect(item.locator('svg')).toHaveCount(1);
+    // The label's icon, apart from any submenu arrow.
+    await expect(item.locator(':scope > span:first-child svg')).toHaveCount(1);
   }
+});
+
+test('the export submenu opens in place on a phone', async ({ page }) => {
+  const menu = await openRowMenu(page);
+  await menu.getByRole('menuitem', { name: 'Export' }).click();
+  const markdown = menu.getByRole('menuitem', { name: 'Markdown' });
+  await expect(markdown).toBeVisible();
+  const rect = await box(markdown);
+  expect(rect.x).toBeGreaterThanOrEqual(0);
+  expect(rect.x + rect.width).toBeLessThanOrEqual(VIEWPORT.width);
+});
+
+test('the selection bar sits above the bottom nav and offers the row menu', async ({
+  page
+}) => {
+  const menu = await openRowMenu(page);
+  await menu.getByRole('menuitem', { name: 'Select' }).click();
+
+  const del = page.getByRole('button', { name: 'Delete', exact: true });
+  const barBottom = await box(del);
+  const nav = await box(bottomNav(page));
+  expect(barBottom.y + barBottom.height).toBeLessThanOrEqual(nav.y);
+
+  await page.getByRole('button', { name: 'More actions' }).click();
+  const barMenu = page.getByRole('menu');
+  await expect(barMenu.getByRole('menuitem')).toHaveText([
+    'Export',
+    'Rename…',
+    'Move to…',
+    'Delete'
+  ]);
+  // It opens upward, clear of the button that opened it.
+  const menuBox = await box(barMenu);
+  expect(menuBox.y + menuBox.height).toBeLessThanOrEqual(barBottom.y);
 });
 
 test('the rename sheet rides on the keyboard and the list behind it stays put', async ({
