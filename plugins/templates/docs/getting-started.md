@@ -28,7 +28,7 @@ least one template note outside the trash. Configure sources in
 Open **New from template** (the file-tree toolbar button, or the mobile create
 menu) and pick one. A new note is created from the source note's title and body,
 and it keeps the **same kind** as the template — pick a Typst document and you
-get a Typst document.
+get a Typst document. It also gets the template's tags, except the template tag.
 
 ## Removing it
 

@@ -16,7 +16,8 @@
  *
  * Because they are folder/tag pickers, both auto-clear when their target is
  * deleted (settings/pickers.svelte.ts). Creating a note from a user template
- * copies the source note's body (and title) with `{{…}}` placeholders
+ * copies the source note's tags (minus the template tag) and its body and
+ * title with `{{…}}` placeholders
  * (`{{date}}`, `{{uuid}}`, `{{date+7d:YYYY-MM-DD}}`, …) interpolated by the
  * **Templates plugin's component** (`renderTemplate`) — the plugin owns the macro
  * engine; the app only performs the note write. The web build runs the same
@@ -27,6 +28,7 @@ import { loadNote } from '$lib/api/notes';
 import type { NoteKind } from '$lib/api';
 import { runPluginScript } from '$lib/plugins/run-script';
 import { createNoteIn, tree } from '$lib/stores/tree.svelte';
+import { tagsForNewNote } from '$lib/stores/tag-filter.svelte';
 import { requestOpenNote } from '$lib/stores/open-note-intent.svelte';
 import { getSettingValue } from '$lib/settings/store.svelte';
 import { i18n, tUi } from '$lib/settings/i18n.svelte';
@@ -110,6 +112,20 @@ export function hasUserTemplates(): boolean {
 }
 
 /**
+ * The tags a note made from `templateNoteId` gets: `inherited` plus the
+ * template's own tags, minus the configured template tag, so the new note
+ * doesn't become a template.
+ */
+export function templateTags(
+  templateNoteId: string,
+  inherited: readonly string[] = []
+): string[] {
+  const marker = trimmedSetting(SOURCE_TAG_KEY);
+  const tags = tree.notesById[templateNoteId]?.tags ?? [];
+  return [...inherited, ...tags].filter((tag) => tag !== marker);
+}
+
+/**
  * Render a user template note's title + body into their final form, without
  * creating anything. The `{{…}}` interpolation is done by the **Templates
  * plugin's component** (`renderTemplate` export) — the plugin owns the macro engine;
@@ -179,7 +195,13 @@ export async function createNoteFromNote(
   const { title, body } = await renderUserTemplate(sourceNoteId, now);
   const noteKind = (tree.notesById[sourceNoteId]?.note_kind ??
     'markdown') as NoteKind;
-  const id = await createNoteIn(parentId, title, noteKind, body);
+  const id = await createNoteIn(
+    parentId,
+    title,
+    noteKind,
+    body,
+    templateTags(sourceNoteId, tagsForNewNote())
+  );
   if (opts.open ?? true) requestOpenNote(id);
   return id;
 }
