@@ -42,10 +42,9 @@ import {
   collectionIsSharedByMe,
   collectionUserCanManageSharing,
   collectionIsUnderTrash,
-  collectionScopeIsReadOnly,
-  itemSharedRootId,
   noteIsUnderShared,
   noteIsUnderTrash,
+  sharedBatchIsEditable,
   sharedFolderIsEditable,
   trashItemWritable
 } from '$lib/stores/note-source.svelte';
@@ -274,15 +273,9 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
     // one editable shared scope. Move-within-scope stays drag-only ("Move to
     // root" would pull items out of the share), so just Delete here.
     if (ctx.source === 'shared') {
-      const roots = items.map((item) =>
-        itemSharedRootId(item, tree.notesById, tree.collectionsById)
-      );
-      const root = roots[0];
-      const uniformEditable =
-        !!root &&
-        roots.every((r) => r === root) &&
-        !collectionScopeIsReadOnly(root, tree.collectionsById);
-      if (!uniformEditable) return [];
+      if (!sharedBatchIsEditable(items, tree.notesById, tree.collectionsById)) {
+        return [];
+      }
       return [deleteBatchItem];
     }
 

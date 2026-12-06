@@ -174,6 +174,28 @@ export function sharedFolderIsEditable(
 }
 
 /**
+ * Whether a Shared-view batch may be deleted: every item lives in the same
+ * editable shared-with-me scope, and none is that scope's root folder, which
+ * stays structurally read-only (it can only be left).
+ */
+export function sharedBatchIsEditable(
+  items: TreeItemRef[],
+  notesById: Record<string, NoteSummary>,
+  collectionsById: Record<string, Collection>
+): boolean {
+  const roots = items.map((item) =>
+    itemSharedRootId(item, notesById, collectionsById)
+  );
+  const root = roots[0];
+  return (
+    !!root &&
+    roots.every((r) => r === root) &&
+    !items.some((item) => item.kind === 'folder' && item.id === root) &&
+    !collectionScopeIsReadOnly(root, collectionsById)
+  );
+}
+
+/**
  * Whether a batch of items may be moved onto `targetFolderId` inside the Shared
  * view. All-or-nothing (the caller blocks the whole drop otherwise):
  *  - the target must be an editable shared folder (not the shared-view root, not
