@@ -29,12 +29,13 @@ The config you invoke decides the tier: `wdio.conf.ts` is T3, the multiremote
 configs are T4, `e2e-tests/backend` is the probe tier. Every requirement is a
 pre-flight check that fails the run rather than a flag that skips it:
 
-| Requirement                            | Checked in                          | On failure                                    |
-| -------------------------------------- | ----------------------------------- | --------------------------------------------- |
-| `tauri-driver` installed               | `helpers/preflight.ts` (onPrepare)  | names the `cargo install` to run              |
-| Backend stack answering (T4)           | same, before the build              | names `pnpm backend:test:up`                  |
-| Binary built `--features e2e-data-dir` | same, after build / on reuse        | tells you to drop `MINDSTREAM_E2E_SKIP_BUILD` |
-| Backend stack (probe tier)             | `e2e-tests/backend/global-setup.ts` | names `pnpm backend:test:up`                  |
+| Requirement                                            | Checked in                          | On failure                                    |
+| ------------------------------------------------------ | ----------------------------------- | --------------------------------------------- |
+| `tauri-driver` installed                               | `helpers/preflight.ts` (onPrepare)  | names the `cargo install` to run              |
+| Backend stack answering (T4)                           | same, before the build              | names `pnpm backend:test:up`                  |
+| `dbus-daemon`, `gnome-keyring-daemon`, `gdbus` (Linux) | same, before the build              | says which keyring step failed                |
+| Binary built `--features e2e-data-dir`                 | same, after build / on reuse        | tells you to drop `MINDSTREAM_E2E_SKIP_BUILD` |
+| Backend stack (probe tier)                             | `e2e-tests/backend/global-setup.ts` | names `pnpm backend:test:up`                  |
 
 Behaviour switches:
 
@@ -77,6 +78,13 @@ build by hand:
   does (`spellcheck::DICTIONARY_DIR_ENV`). `wdio.conf.ts` makes one per session
   and exports it to the spec, which is what `helpers/harness.ts::dictionaryDir`
   returns.
+- **A keyring per run (Linux).** Preflight and the sync lab start a
+  private session bus with its own `gnome-keyring-daemon` under
+  `/tmp/mindstream-keyring-*` (`helpers/test-keyring.ts`) and delete it when
+  the run exits. Test sign-ins never touch the login keyring, so no shell
+  needs `DBUS_SESSION_BUS_ADDRESS`, and entries can't pile up across runs. It
+  also starts the app fast: on the VM's login session bus the app sat ~25 s
+  before its first log line; on the private bus it takes under 0.1 s.
 - **The WebView store can't be isolated from config.** The WebView keeps
   localStorage and its cache under `<local data dir>/<identifier>`. The
   window's `dataDirectory` key looks like the fix and isn't:

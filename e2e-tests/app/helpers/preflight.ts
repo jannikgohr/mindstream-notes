@@ -33,6 +33,7 @@ import { fileURLToPath } from 'node:url';
 import { SevereServiceError } from 'webdriverio';
 import { assertBackendReady } from './backend.js';
 import { e2eRustBuildEnv, rustProfileVariables } from './build-profile.js';
+import { startTestKeyring } from './test-keyring.js';
 
 /**
  * Fail the whole run, not just this hook.
@@ -426,6 +427,9 @@ export async function preflight({
       fail(err instanceof Error ? err.message : String(err))
     );
   }
+  await startTestKeyring().catch((err: unknown) =>
+    fail(err instanceof Error ? err.message : String(err))
+  );
 
   if (process.env.MINDSTREAM_E2E_SKIP_BUILD === '1') {
     assertAppBinaryReady();
