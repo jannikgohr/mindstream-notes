@@ -104,6 +104,24 @@ describe('ContextMenu submenu', () => {
     }
   });
 
+  it('opens the submenu to the right when the left side has no room', async () => {
+    const width = window.innerWidth;
+    window.innerWidth = 430;
+    try {
+      render(ContextMenu, {
+        props: { x: 8, y: 10, items: parentItems, onClose: vi.fn() }
+      });
+
+      menuButton('Sharing')!.click();
+      await Promise.resolve();
+
+      const menus = document.querySelectorAll<HTMLElement>('[role="menu"]');
+      expect(menus[1]?.className).toContain('left-full');
+    } finally {
+      window.innerWidth = width;
+    }
+  });
+
   it('keeps the submenu open when a preceding focus/hover already opened it', async () => {
     // Reproduces the flake: focus (or pointerenter) opens the submenu, then the
     // click must NOT toggle it shut. A click that reaches a parent always leaves

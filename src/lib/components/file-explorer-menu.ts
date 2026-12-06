@@ -445,7 +445,16 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
         ctx.source === 'trash' ||
         (note && noteIsUnderTrash(note, tree.collectionsById))
       ) {
-        const open = openNoteItems(id);
+        const onOpenNote = ctx.onOpenNote;
+        const open: MenuItem[] = onOpenNote
+          ? [
+              {
+                label: tUi('fileTree.menu.open'),
+                icon: ExternalLink,
+                onSelect: () => onOpenNote(id)
+              }
+            ]
+          : [];
         if (!trashItemWritable(target, tree.notesById, tree.collectionsById))
           return open;
         return [

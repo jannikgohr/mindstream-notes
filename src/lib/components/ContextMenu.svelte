@@ -198,7 +198,7 @@
   });
   let submenuOpensLeft = $derived.by(() => {
     if (typeof window === 'undefined') return false;
-    return safeX > window.innerWidth - 440;
+    return safeX > window.innerWidth - 440 && safeX >= submenuWidth;
   });
   // On a phone there is no room beside the menu, so a submenu expands in place.
   let submenuInline = $derived.by(() => {

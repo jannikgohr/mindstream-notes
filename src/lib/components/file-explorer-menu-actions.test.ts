@@ -286,6 +286,26 @@ describe('note actions (home)', () => {
 });
 
 describe('note actions (trash)', () => {
+  it('offers only the plain Open beside the trash actions', async () => {
+    tree.notesById = { n1: note() };
+    const ctx = context({
+      source: 'trash',
+      onOpenNoteRight: vi.fn(),
+      onOpenNoteBelow: vi.fn(),
+      onOpenInNewWindow: vi.fn()
+    });
+    const items = await createMenuBuilder(ctx).menuItemsForTarget({
+      kind: 'note',
+      id: 'n1'
+    });
+
+    expect(items.filter((e) => e !== 'separator').map((e) => e.label)).toEqual([
+      'Open',
+      'Restore',
+      'Delete permanently'
+    ]);
+  });
+
   it('restores and permanently deletes (with confirm)', async () => {
     tree.notesById = { n1: note() };
     const ctx = context({ source: 'trash' });

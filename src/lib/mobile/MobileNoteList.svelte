@@ -194,6 +194,17 @@
   const visibleItems = $derived<MobileBatchItem[]>(
     visible.map((node) => ({ kind: node.kind, id: node.id }))
   );
+  // An item that leaves the list (deleted, moved away) leaves the selection.
+  $effect(() => {
+    const shown = new Set(
+      visibleItems.map((item) => `${item.kind}:${item.id}`)
+    );
+    const kept = mobileBatchSelection.items.filter((item) =>
+      shown.has(`${item.kind}:${item.id}`)
+    );
+    if (kept.length !== mobileBatchSelection.items.length)
+      setMobileBatchSelection(kept);
+  });
   const batchMode = $derived(mobileBatchSelection.active);
   const hasBatchSelection = $derived(mobileBatchSelection.items.length > 0);
   // Read-only shared items in the trash can't be restored or deleted, and a

@@ -118,6 +118,13 @@ test('the selection bar sits above the bottom nav and offers the row menu', asyn
   // It opens upward, clear of the button that opened it.
   const menuBox = await box(barMenu);
   expect(menuBox.y + menuBox.height).toBeLessThanOrEqual(barBottom.y);
+
+  // A deleted item leaves the selection with its row.
+  await barMenu.getByRole('menuitem', { name: 'Delete' }).click();
+  await expect(page.getByText('0 selected', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'More actions' })).toHaveCount(
+    0
+  );
 });
 
 test('the rename sheet rides on the keyboard and the list behind it stays put', async ({
