@@ -293,8 +293,9 @@ A shared folder is one collection of type `mindstream.shared`: its folders,
 notes and attachments are items in it, and its own content is a small
 manifest. The `src-tauri/src/sharing` module doc has the model.
 
-Unless noted, the specs are in `multi/sharing.e2e.ts`. The same spec also
-checks that a shared drawing loads only trusted embeds, for owner and guest.
+Unless noted, the specs are in `multi/sharing.e2e.ts`, and those for 4.11,
+4.12, 4.15 and 4.16 in `multi/sharing-access.e2e.ts`. The first spec also checks
+that a shared drawing loads only trusted embeds, for owner and guest.
 
 ### 4.1 Outgoing share creation (P1)
 

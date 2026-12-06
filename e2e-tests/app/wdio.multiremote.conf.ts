@@ -41,9 +41,23 @@ const clients: Record<'browserA' | 'browserB', ClientProc> = {
   browserB: { port: 4446, nativePort: 4447, profileId: 'e2e-b' }
 };
 
+// CI runs the sharing specs in a job of their own, so the rest of the suite
+// does not queue behind them. Unset, as locally, runs every spec.
+const shard = process.env.MINDSTREAM_E2E_MULTI_SHARD || undefined;
+if (shard !== undefined && shard !== 'sharing' && shard !== 'rest') {
+  throw new Error(
+    `MINDSTREAM_E2E_MULTI_SHARD must be "sharing" or "rest", not "${shard}"`
+  );
+}
+const sharingSpecs = join(here, 'specs', 'multi', 'sharing*.e2e.ts');
+
 export const config: WebdriverIO.Config = {
   runner: 'local',
-  specs: [join(here, 'specs', 'multi', '**', '*.e2e.ts')],
+  specs:
+    shard === 'sharing'
+      ? [sharingSpecs]
+      : [join(here, 'specs', 'multi', '**', '*.e2e.ts')],
+  exclude: shard === 'rest' ? [sharingSpecs] : [],
   // CI opts into two workers, each driving two apps. Local runs stay serial
   // unless explicitly enabled, since native startup is sensitive to host load.
   maxInstances: multiWorkers(),

@@ -19,7 +19,7 @@ export function testPlan({
   const e2e = runCode && (event !== 'pull_request' || !draft || force);
   const suites = ['single'];
   if (force || event === 'push' || collab) {
-    suites.push('multi', 'multi-a2');
+    suites.push('multi', 'multi-sharing', 'multi-a2');
   }
   return { code: runCode, e2e, suites };
 }

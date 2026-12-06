@@ -24,6 +24,8 @@ function specFiles(directory: string): string[] {
 }
 
 test('every app spec is discovered by exactly one WDIO suite', async () => {
+  // A shard narrows the two-client suite to part of its specs.
+  delete process.env.MINDSTREAM_E2E_MULTI_SHARD;
   const all = specFiles(join(appRoot, 'specs'));
   const counts = new Map(all.map((file) => [file, 0]));
   for (const config of [

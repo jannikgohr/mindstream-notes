@@ -46,6 +46,7 @@ Behaviour switches:
 | `MINDSTREAM_E2E_PRODUCTION_PROFILE=1` | Build with the shipped release profile instead of the faster e2e one (no LTO, 16 codegen units, opt-level 2). |
 | `MINDSTREAM_E2E_REUSE_ACCOUNTS=1`     | Reuse the cached `.t4-accounts.json` instead of fresh signups. Rejected with two workers.                     |
 | `MINDSTREAM_E2E_MULTI_WORKERS`        | `1` or `2` spec workers for the two-client suite. Local default 1; CI uses 2.                                 |
+| `MINDSTREAM_E2E_MULTI_SHARD`          | `sharing` runs only `multi/sharing*.e2e.ts`, `rest` everything else. CI runs both as separate jobs.           |
 | `MINDSTREAM_E2E_EDGE_LIMITS=1`        | Opt into the rate-limit specs; they drain the shared auth bucket.                                             |
 | `MINDSTREAM_E2E_DIALOG_HOOK=1`        | Enable specs waiting on the native-dialog seam (`single/backup.e2e.ts`).                                      |
 | `MINDSTREAM_E2E_SERVER_CONTAINER`     | Container the admin-command specs `docker exec` into; default `mindstream-test-server`.                       |
