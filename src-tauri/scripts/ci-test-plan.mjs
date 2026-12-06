@@ -1,6 +1,56 @@
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+/** Labels that rerun the checks when added. Any other label is ignored. */
+export const RERUN_LABELS = ['ci:app-e2e', 'ci:all-os'];
+
+const LINUX = ['ubuntu-latest'];
+const ALL_SYSTEMS = ['ubuntu-latest', 'windows-latest', 'macos-latest'];
+
+// Changes that can act differently per system without naming one: dependency
+// and build configuration, the plugin runtime, whose interpreter budgets are
+// measured per system, and files named for a system, which a `#[cfg] mod` in
+// their parent may compile on that system alone.
+const PLATFORM_PATHS = [
+  /(^|[/_.-])(windows|macos|darwin|win32)([/_.-]|$)/i,
+  /(^|\/)Cargo\.(toml|lock)$/,
+  /^(package\.json|pnpm-lock\.yaml)$/,
+  /^\.github\/workflows\/test\.yml$/,
+  /^src-tauri\/(build\.rs|tauri[^/]*\.json)$/,
+  /^src-tauri\/plugin-runtime\//
+];
+const PLATFORM_CODE =
+  /\bcfg(?:_attr)?!?\([^)]*\b(?:target_os|target_family|windows|unix)\b|process\.platform|\bos\.platform\(/;
+
+/**
+ * The desktop systems the js, rust and plugin-runtime jobs run on.
+ *
+ * Pull requests run on Linux unless a changed file is platform code, judged by
+ * what the file says rather than a list of paths, so new platform code is
+ * picked up without anyone remembering to list it. Pushes to main, manual runs
+ * and the `ci:all-os` label run all three.
+ */
+export function desktopSystems({ event, labels = [], files = [], read }) {
+  if (event !== 'pull_request' || labels.includes('ci:all-os')) {
+    return ALL_SYSTEMS;
+  }
+  const platform = files.some(
+    (file) =>
+      PLATFORM_PATHS.some((path) => path.test(file)) ||
+      PLATFORM_CODE.test(read(file) ?? '')
+  );
+  return platform ? ALL_SYSTEMS : LINUX;
+}
+
+function readChanged(file) {
+  try {
+    return readFileSync(file, 'utf8');
+  } catch {
+    // Deleted in this change.
+    return null;
+  }
+}
 
 /** Select checks without starting browsers or building the app. */
 export function testPlan({
@@ -13,7 +63,9 @@ export function testPlan({
   collab
 }) {
   const ignoredLabel =
-    event === 'pull_request' && action === 'labeled' && label !== 'ci:app-e2e';
+    event === 'pull_request' &&
+    action === 'labeled' &&
+    !RERUN_LABELS.includes(label);
   const force = event === 'workflow_dispatch' || labels.includes('ci:app-e2e');
   const runCode = !ignoredLabel && (force || code);
   const e2e = runCode && (event !== 'pull_request' || !draft || force);
@@ -29,11 +81,12 @@ if (
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
   const env = process.env;
+  const labels = JSON.parse(env.LABELS || 'null') ?? [];
   const plan = testPlan({
     event: env.EVENT,
     action: env.ACTION,
     label: env.LABEL,
-    labels: JSON.parse(env.LABELS || 'null') ?? [],
+    labels,
     draft: env.DRAFT === 'true',
     code: env.CODE === 'true',
     collab: env.COLLAB === 'true'
@@ -42,4 +95,11 @@ if (
     env.GITHUB_OUTPUT,
     `code=${plan.code}\ne2e=${plan.e2e}\nlist=${JSON.stringify(plan.suites)}\n`
   );
+  const systems = desktopSystems({
+    event: env.EVENT,
+    labels,
+    files: JSON.parse(env.FILES || 'null') ?? [],
+    read: readChanged
+  });
+  appendFileSync(env.GITHUB_OUTPUT, `os=${JSON.stringify(systems)}\n`);
 }
