@@ -69,13 +69,26 @@
     }
     return out;
   });
+
+  let chip: HTMLDivElement | undefined = $state();
+  const pathKey = $derived(segments.map((s) => s.id).join('/'));
+
+  // A path too long even with ancestors squeezed scrolls; keep the current
+  // folder in view rather than the root. Keyed on the path, so a tree reload
+  // does not yank a chip the user scrolled.
+  $effect(() => {
+    void pathKey;
+    if (chip) chip.scrollLeft = chip.scrollWidth;
+  });
 </script>
 
 <!-- The path sits in one chip whose edge lines up with the rows' hover
-     background below, so the list and its location read as one column. The
-     chip scrolls sideways when the path is long. -->
+     background below, so the list and its location read as one column. Only
+     ancestors shrink, so the current folder stays whole; once they are at
+     their minimum the chip scrolls, kept at its end. -->
 <nav class="flex min-w-0 flex-1" aria-label={tUi('breadcrumb.label')}>
   <div
+    bind:this={chip}
     class="scrollbar-none inline-flex h-11 min-w-0 max-w-full items-center gap-0.5 overflow-x-auto rounded-full border border-border bg-surface-3 pl-3 pr-3.5 text-sm text-muted-foreground shadow-raised"
   >
     {#each segments as seg, i (i)}
@@ -91,7 +104,7 @@
            is never clipped. -->
       {#if isLast}
         <span
-          class="flex min-w-0 shrink-0 items-center gap-1.5 h-11 rounded-full font-medium text-foreground {isRoot
+          class="flex min-w-0 max-w-full shrink-0 items-center gap-1.5 h-11 rounded-full font-medium text-foreground {isRoot
             ? 'pr-0.5'
             : 'px-1'}"
           aria-current="page"
@@ -104,9 +117,9 @@
       {:else}
         <button
           type="button"
-          class="flex min-w-0 shrink-0 items-center gap-1.5 h-11 rounded-full hover:text-foreground {isRoot
-            ? 'pr-0.5'
-            : 'px-1'}"
+          class="flex items-center gap-1.5 h-11 rounded-full hover:text-foreground {isRoot
+            ? 'min-w-5.5 pr-0.5'
+            : 'min-w-10 px-1'}"
           onclick={() => setCurrentFolder(seg.id)}
         >
           {#if isRoot}
