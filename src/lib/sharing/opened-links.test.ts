@@ -2,7 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const takePendingInviteLink = vi.fn();
 const listen = vi.fn();
-const tauri = vi.hoisted(() => ({ on: true, label: 'main' }));
+const tauri = vi.hoisted(() => ({
+  on: true,
+  label: 'main',
+  probed: () => {}
+}));
 
 vi.mock('$lib/api/sharing', () => ({
   takePendingInviteLink: () => takePendingInviteLink()
@@ -13,7 +17,10 @@ vi.mock('$lib/api/events', () => ({
   listen: (name: string, handler: () => void) => listen(name, handler)
 }));
 vi.mock('@tauri-apps/api/webviewWindow', () => ({
-  getCurrentWebviewWindow: () => ({ label: tauri.label })
+  getCurrentWebviewWindow: () => {
+    tauri.probed();
+    return { label: tauri.label };
+  }
 }));
 
 import {
@@ -28,8 +35,20 @@ import {
 
 const LINK = `https://notes.example.com/join/uid1#${'A'.repeat(43)}`;
 
-/** Let the bridge's window probe and what follows it run. */
+/** Let callbacks of promises that have already settled run. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+/**
+ * Install the bridge and wait until it has asked which window it is in. The
+ * probe goes through a dynamic import, which can take more than a timer tick.
+ */
+async function installed() {
+  const probed = new Promise<void>((resolve) => (tauri.probed = resolve));
+  const stop = installOpenedInviteLinkBridge();
+  await probed;
+  await settle();
+  return stop;
+}
 
 beforeEach(() => {
   tauri.on = true;
@@ -96,8 +115,7 @@ describe('showing a link that was opened outside the app', () => {
 describe('listening for links', () => {
   it('shows the link the app was started with and then listens', async () => {
     takePendingInviteLink.mockResolvedValueOnce(LINK);
-    const stop = installOpenedInviteLinkBridge();
-    await settle();
+    const stop = await installed();
 
     expect(joinLinkDialog.link).toBe(LINK);
     expect(listen).toHaveBeenCalledWith(
@@ -108,8 +126,7 @@ describe('listening for links', () => {
   });
 
   it('fetches the link when it is told that one arrived', async () => {
-    const stop = installOpenedInviteLinkBridge();
-    await settle();
+    const stop = await installed();
     expect(joinLinkDialog.open).toBe(false);
 
     takePendingInviteLink.mockResolvedValueOnce(LINK);
@@ -127,8 +144,7 @@ describe('listening for links', () => {
     // main window is the one that is brought to the front.
     tauri.label = 'note_abc';
     takePendingInviteLink.mockResolvedValue(LINK);
-    const stop = installOpenedInviteLinkBridge();
-    await settle();
+    const stop = await installed();
 
     expect(listen).not.toHaveBeenCalled();
     expect(takePendingInviteLink).not.toHaveBeenCalled();
@@ -149,8 +165,7 @@ describe('listening for links', () => {
   it('stops listening when it is torn down', async () => {
     const unlisten = vi.fn();
     listen.mockResolvedValue(unlisten);
-    const stop = installOpenedInviteLinkBridge();
-    await settle();
+    const stop = await installed();
 
     stop();
     await settle();
