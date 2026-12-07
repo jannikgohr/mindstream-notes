@@ -8,17 +8,21 @@
  */
 
 import { expect } from '@wdio/globals';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  answerNextPicker,
+  chip,
+  openDataSettings,
+  resultText
+} from '../../helpers/data-settings.js';
+import {
   byName,
   clickLastButtonText,
-  clickName,
   closeSettings,
   closeSettingsIfOpen,
   restartApp,
-  textInPage,
   treeItem,
   waitForShell
 } from '../../helpers/harness.js';
@@ -34,6 +38,12 @@ interface Collection {
   id: string;
   name: string;
   parent_collection_id: string | null;
+  trashed: boolean;
+}
+
+interface ImportPreview {
+  token: string;
+  backup_counts: { notes: number; folders: number };
 }
 
 interface BackupReport {
@@ -50,21 +60,13 @@ function nextBackupPath(): string {
   return join(backupDir, `backup-${backups}.zip`);
 }
 
-function answerNextPicker(path: string | null): Promise<void> {
-  return invokeTauri(browser, 'e2e_answer_next_picker', { path });
-}
-
 function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   return invokeTauri<T>(browser, command, args);
 }
 
 const allNotes = () =>
   call<NoteSummary[]>('list_notes', { includeTrashed: true });
-// The trash is a collection row, but no backup or merge counts it.
-const allFolders = async () =>
-  (await call<Collection[]>('list_collections')).filter(
-    (folder) => folder.id !== 'trash'
-  );
+const allFolders = () => call<Collection[]>('list_collections');
 
 function createFolder(name: string, parent: string | null = null) {
   return call<Collection>('create_collection', {
@@ -86,24 +88,6 @@ async function backUpTo(path: string): Promise<BackupReport> {
   return report;
 }
 
-async function openDataSettings(): Promise<void> {
-  await clickName('Open settings');
-  await clickName('Data & Backup');
-}
-
-/** The text of the result dialog titled `title`, once it shows. */
-async function resultText(title: string): Promise<string> {
-  const dialog = $(
-    `//*[@role="alertdialog"][.//*[normalize-space(text())="${title}"]]`
-  );
-  await dialog.waitForDisplayed({ timeout: 60_000 });
-  return textInPage(dialog);
-}
-
-function chip(count: number, one: string, other: string, status: string) {
-  return `${count} ${count === 1 ? one : other} ${status}`;
-}
-
 function idsOf(rows: Array<{ id: string }>): Set<string> {
   return new Set(rows.map((row) => row.id));
 }
@@ -119,7 +103,7 @@ describe('T3 backup export / import', function () {
     await closeSettingsIfOpen();
   });
 
-  it('cancelling either picker writes and stages nothing', async () => {
+  it('a cancelled picker makes backup and import return nothing', async () => {
     await answerNextPicker(null);
     expect(await call('backup_now')).toBeNull();
     await answerNextPicker(null);
@@ -140,14 +124,17 @@ describe('T3 backup export / import', function () {
     await clickLastButtonText(browser, 'Back up now');
     const text = await resultText('Backup saved');
 
-    expect(text).toContain(chip(notes, 'Note', 'Notes', 'Backed up'));
-    expect(text).toContain(chip(folders, 'Folder', 'Folders', 'Backed up'));
+    expect(text).toMatch(chip(notes, 'Note', 'Notes', 'Backed up'));
+    expect(text).toMatch(chip(folders, 'Folder', 'Folders', 'Backed up'));
     expect(text).toContain(zip);
-    expect(readFileSync(zip).subarray(0, 4).toString('latin1')).toBe(
-      'PK\x03\x04'
-    );
     await clickLastButtonText(browser, 'Close');
     await closeSettings();
+
+    // The app's own import reads the archive back.
+    await answerNextPicker(zip);
+    const preview = await call<ImportPreview>('import_begin');
+    expect(preview.backup_counts).toMatchObject({ notes, folders });
+    await call('import_cleanup', { token: preview.token });
   });
 
   it('merges a backup, adding only ids the vault lacks (1.4)', async () => {
@@ -163,8 +150,7 @@ describe('T3 backup export / import', function () {
     const backupFolders = idsOf(await allFolders());
 
     // An id the vault still has keeps its local copy, edits and all. The
-    // purged folder and note come back. The trashed folder's parent is the
-    // trash, which merge never restores into, so it lands at root.
+    // purged folders and note come back, the trashed one still in the trash.
     await call('save_note', {
       input: { id: edited.id, title: `Merge edited ${run} (local)` }
     });
@@ -190,11 +176,11 @@ describe('T3 backup export / import', function () {
     await clickLastButtonText(browser, 'Merge missing items');
     const text = await resultText('Merge complete');
 
-    expect(text).toContain(chip(notesAdded.length, 'Note', 'Notes', 'Added'));
-    expect(text).toContain(
+    expect(text).toMatch(chip(notesAdded.length, 'Note', 'Notes', 'Added'));
+    expect(text).toMatch(
       chip(foldersAdded.length, 'Folder', 'Folders', 'Added')
     );
-    expect(text).toContain(chip(0, 'At root', 'At root', 'Folder missing'));
+    expect(text).toMatch(chip(0, 'At root', 'At root', 'Folder missing'));
     await clickLastButtonText(browser, 'Close');
     await closeSettings();
 
@@ -208,11 +194,11 @@ describe('T3 backup export / import', function () {
     expect(byId.get(edited.id)?.title).toBe(`Merge edited ${run} (local)`);
     expect(byId.get(child.id)?.parent_collection_id).toBe(kept.id);
     expect(byId.has(local.id)).toBe(true);
-    expect(
-      folders.find((folder) => folder.id === trashed.id)?.parent_collection_id
-    ).toBeNull();
+    expect(folders.find((folder) => folder.id === trashed.id)?.trashed).toBe(
+      true
+    );
     await expect(treeItem(`Merge folder ${run}`)).toBeDisplayed();
-    await expect(treeItem(`Merge trashed ${run}`)).toBeDisplayed();
+    await expect(treeItem(`Merge trashed ${run}`)).not.toBeDisplayed();
   });
 
   // Last: it replaces the whole vault the other tests wrote into.
@@ -229,6 +215,7 @@ describe('T3 backup export / import', function () {
       items: [{ kind: 'folder', id: folder.id }]
     });
     const extra = await createNote(`Restore extra ${run}`);
+    const altered = idsOf(await allNotes());
 
     await openDataSettings();
     await answerNextPicker(zip);
@@ -240,16 +227,18 @@ describe('T3 backup export / import', function () {
     await byName('Replace everything?').waitForDisplayed({ timeout: 30_000 });
     await clickLastButtonText(browser, 'Replace vault');
     const text = await resultText('Restart to finish restore');
-    expect(text).toContain(
+    expect(text).toMatch(
       chip(report.counts.notes, 'Note', 'Notes', 'Will restore')
     );
-    expect(text).toContain(
+    expect(text).toMatch(
       chip(report.counts.folders, 'Folder', 'Folders', 'Will restore')
     );
     // "Restart now" relaunches through plugin-process, which would start an
     // app WebDriver isn't attached to. The harness restart is the real one.
     await clickLastButtonText(browser, 'Later');
     await closeSettings();
+    // Nothing is swapped until the next start applies the pending restore.
+    expect(idsOf(await allNotes())).toEqual(altered);
 
     await restartApp();
     await waitForShell();

@@ -92,14 +92,15 @@ build by hand:
   never copies it. The harness isolates the store through the XDG and WebView2
   variables above instead.
 - **Native dialogs.** WebDriver can't click native pickers. Notes import has
-  the feature-gated path overrides above. Back up now, backup import and the
-  shared save dialog (`pick_save_path`, used by `export_finish`) instead read
-  an answer the spec queues with the `e2e_answer_next_picker` command
-  (`src-tauri/src/e2e_picker.rs`): a path, or `null` to cancel. One answer
-  serves one picker. With nothing queued the real dialog opens and the spec
-  hangs, so queue before every click. The command and its queue exist only in
-  `e2e-data-dir` builds. The Export vault folder picker, the recovery-key save
-  and the plugin folder picker have no answer yet.
+  the feature-gated path overrides above. Back up now, backup import, the
+  Export vault folder picker and the shared save dialog (`pick_save_path`,
+  used by `export_finish`) instead read an answer the spec queues with the
+  `e2e_answer_next_picker` command (`src-tauri/src/e2e_picker.rs`, helper
+  `answerNextPicker` in `helpers/data-settings.ts`): a path, or `null` to
+  cancel. One answer serves one picker. With nothing queued the real dialog
+  opens and the spec hangs, so queue before every click. The command and its
+  queue exist only in `e2e-data-dir` builds. The recovery-key save and the
+  plugin folder picker have no answer yet.
 - **macOS native shell.** Menu bar, Dock and window-decoration flows need a
   real macOS runner; Linux `xvfb` proves IPC but not App-menu semantics,
   traffic lights or Dock reopen.

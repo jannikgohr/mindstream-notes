@@ -67,13 +67,13 @@ The core workflows. If one of these breaks, the app is broken.
 ### 1.4 Import / merge a backup (P2)
 
 - **Steps:** import a zip → choose _Merge_ → assert only rows whose ids don't
-  already exist are added, orphaned parents are rerouted to root, and the
+  already exist are added, trashed rows come back still trashed, and the
   merge-result dialog counts match.
 - **Proves:** the in-process `merge_into` path wired through the real IPC and
   dialog (the SQL merge itself is unit-tested).
-- **Covered:** `single/backup.e2e.ts`. An app-made backup can't hold a note
-  whose folder is missing, because foreign keys hold, so the reroute it can
-  reach is a folder whose parent was the trash. The orphaned-note count is
+- **Covered:** `single/backup.e2e.ts`. An app-made backup can't hold a row
+  whose parent is missing, because foreign keys hold, so the reroute to root
+  is unreachable here and the dialog shows 0. It is
   `merge_reroutes_orphan_note_parents_to_root` in `src-tauri/src/backup/tests.rs`.
 
 ### 1.5 Trash → restore → purge a note (P1)
@@ -704,6 +704,7 @@ surfaced on Android but is covered by Rust tests on `unknown_words`.
 | `single/plugins.e2e.ts`          | discovery, a bundled Rust component over IPC, disabled state across a restart                             |
 | `single/plugin-lifecycle.e2e.ts` | a signed Wasm plugin's approval, storage, disable and remove, without blocking frames or another plugin   |
 | `single/import-notes.e2e.ts`     | an Obsidian vault import with links, assets and counts, across a restart                                  |
+| `single/exports.e2e.ts`          | a note exported to Markdown from the tree menu, and Export vault writing a Markdown folder with counts    |
 | `multi/collab-confirm.e2e.ts`    | restore asks for confirmation with a peer present (markdown/PDF), not when solo, and not for ink/freeform |
 | `multi/sync-history.e2e.ts`      | history stays per device: B converges on A's restore without a "reverted" entry of its own                |
 
