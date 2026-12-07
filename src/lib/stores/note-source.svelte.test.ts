@@ -15,7 +15,6 @@ import {
   nodesForDesktopSource,
   purgeableTrash,
   sharedFolderIsEditable,
-  sharedMoveIsLegal,
   sharedRootIdFor,
   trashedNotesIn,
   trashItemWritable
@@ -616,74 +615,6 @@ describe('sharedFolderIsEditable', () => {
   it('is false for personal folders and null', () => {
     expect(sharedFolderIsEditable('personal', cols)).toBe(false);
     expect(sharedFolderIsEditable(null, cols)).toBe(false);
-  });
-});
-
-describe('sharedMoveIsLegal', () => {
-  // Two independent shared scopes plus a read-only one, each with a subfolder.
-  const cols = byId([
-    collection('a', null, { shared_role: 'read_write' }),
-    collection('aSub', 'a'),
-    collection('aDeep', 'aSub'),
-    collection('b', null, { shared_role: 'admin' }),
-    collection('bSub', 'b'),
-    collection('ro', null, { shared_role: 'read_only' }),
-    collection('roSub', 'ro'),
-    collection('personal')
-  ]);
-  const notesById = {
-    aNote: note('aNote', 'a'),
-    aSubNote: note('aSubNote', 'aSub'),
-    bNote: note('bNote', 'b')
-  };
-  const move = (items: TreeItemRef[], target: string | null) =>
-    sharedMoveIsLegal(items, target, notesById, cols);
-
-  it('allows an intra-scope move into an editable folder', () => {
-    expect(move([{ kind: 'note', id: 'aNote' }], 'aSub')).toBe(true);
-    expect(
-      move(
-        [
-          { kind: 'note', id: 'aNote' },
-          { kind: 'folder', id: 'aSub' }
-        ],
-        'a'
-      )
-    ).toBe(true);
-  });
-
-  it('rejects a cross-scope move', () => {
-    expect(move([{ kind: 'note', id: 'aNote' }], 'bSub')).toBe(false);
-    expect(move([{ kind: 'folder', id: 'aSub' }], 'b')).toBe(false);
-  });
-
-  it('rejects any move into a read-only scope', () => {
-    expect(move([{ kind: 'note', id: 'aNote' }], 'roSub')).toBe(false);
-  });
-
-  it('rejects a drop onto the shared-view root (target null)', () => {
-    expect(move([{ kind: 'note', id: 'aNote' }], null)).toBe(false);
-  });
-
-  it('rejects dropping a folder onto itself or a descendant', () => {
-    expect(move([{ kind: 'folder', id: 'aSub' }], 'aSub')).toBe(false);
-    expect(move([{ kind: 'folder', id: 'aSub' }], 'aDeep')).toBe(false);
-  });
-
-  it('blocks the whole batch when one item is in another scope', () => {
-    expect(
-      move(
-        [
-          { kind: 'note', id: 'aNote' },
-          { kind: 'note', id: 'bNote' }
-        ],
-        'aSub'
-      )
-    ).toBe(false);
-  });
-
-  it('rejects an empty selection', () => {
-    expect(move([], 'aSub')).toBe(false);
   });
 });
 

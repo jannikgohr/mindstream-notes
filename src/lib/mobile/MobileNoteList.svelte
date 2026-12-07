@@ -50,6 +50,7 @@
     trashView,
     type DesktopNoteSource
   } from '$lib/stores/note-source.svelte';
+  import { itemsMoveRefusal } from '$lib/stores/move-rules';
   import TrashScopeTabs from '$lib/components/TrashScopeTabs.svelte';
   import {
     clearTagFilter,
@@ -225,6 +226,16 @@
     }
     return true;
   });
+  // Trash restores here instead, which the store checks.
+  const batchMovable = $derived(
+    batchActionable &&
+      (mobileState.view === 'trash' ||
+        itemsMoveRefusal(
+          mobileBatchSelection.items,
+          tree.notesById,
+          tree.collectionsById
+        ) === null)
+  );
   const allVisibleSelected = $derived(
     visibleItems.length > 0 &&
       visibleItems.every((item) => isMobileBatchSelected(item))
@@ -823,7 +834,7 @@
         type="button"
         class="inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-md border border-border bg-background px-3 text-sm font-semibold hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
         onclick={startBatchMove}
-        disabled={!batchActionable}
+        disabled={!batchMovable}
       >
         <FolderInput class="size-4" />
         {tUi(

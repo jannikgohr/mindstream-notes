@@ -119,10 +119,13 @@ pub fn get(conn: &Connection, id: &str) -> AppResult<Collection> {
 }
 
 pub fn update(conn: &Connection, input: UpdateCollection) -> AppResult<Collection> {
-    crate::sharing::ensure_subtree_writable(conn, &input.id)?;
     if let Some(parent) = &input.parent_collection_id {
-        crate::sharing::ensure_parent_writable(conn, parent.as_deref())?;
+        let folder = [crate::tree_batch::TreeItemRef::Folder {
+            id: input.id.clone(),
+        }];
+        crate::move_rules::ensure_move_allowed(conn, &folder, parent.as_deref())?;
     }
+    crate::sharing::ensure_subtree_writable(conn, &input.id)?;
     let now = crate::time::now_ms();
     if let Some(name) = &input.name {
         conn.execute(
@@ -131,20 +134,6 @@ pub fn update(conn: &Connection, input: UpdateCollection) -> AppResult<Collectio
         )?;
     }
     if let Some(parent) = &input.parent_collection_id {
-        // parent: Option<Option<String>> — outer Some means "change", inner Option is the new value.
-        if let Some(parent_id) = parent {
-            // Refuse self-parent or descendant cycles.
-            if parent_id == &input.id {
-                return Err(AppError::InvalidArg(
-                    "cannot move a collection into itself".into(),
-                ));
-            }
-            if is_descendant(conn, &input.id, parent_id)? {
-                return Err(AppError::InvalidArg(
-                    "cannot move a collection into one of its descendants".into(),
-                ));
-            }
-        }
         let was_in = crate::moves::folder_of(conn, "collections", &input.id)?;
         conn.execute(
             "UPDATE collections SET parent_collection_id = ?1, modified = ?2 WHERE id = ?3",
@@ -226,30 +215,6 @@ pub fn delete(conn: &Connection, id: &str) -> AppResult<()> {
         return Err(AppError::NotFound(format!("collection {id}")));
     }
     Ok(())
-}
-
-/// Walks the parent chain of `candidate` to see if `ancestor` appears in it.
-/// Used to reject moves that would create a cycle.
-pub fn is_descendant(conn: &Connection, ancestor: &str, candidate: &str) -> AppResult<bool> {
-    let mut current = candidate.to_string();
-    loop {
-        let next: Option<Option<String>> = conn
-            .query_row(
-                "SELECT parent_collection_id FROM collections WHERE id = ?1",
-                params![current],
-                |r| r.get(0),
-            )
-            .optional()?;
-        match next {
-            Some(Some(parent)) => {
-                if parent == ancestor {
-                    return Ok(true);
-                }
-                current = parent;
-            }
-            _ => return Ok(false),
-        }
-    }
 }
 
 pub fn next_position(conn: &Connection, parent: Option<&str>) -> AppResult<i64> {

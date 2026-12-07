@@ -8,10 +8,10 @@
    * so all rows align. Tapping the body of any folder picks it as the
    * destination — the chevron is the only opt-in for expand/collapse.
    *
-   * Disabled rules:
-   *   - target.currentParent (already there → no-op move)
-   *   - When moving a folder: the folder itself + all its descendants
-   *     (a folder can't become its own ancestor).
+   * It lists the folders of the place the items are in: Home, or the one
+   * folder shared with you that holds them. A folder there that can't take
+   * them (see $lib/stores/move-rules) is disabled with the reason, as is the
+   * folder they are in now.
    */
   import {
     ChevronRight,
@@ -21,8 +21,13 @@
     X
   } from '@lucide/svelte';
   import { Button } from '$lib/components/ui/button';
-  import type { Collection } from '$lib/api';
+  import type { Collection, TreeItemRef } from '$lib/api';
   import { tree } from '$lib/stores/tree.svelte';
+  import {
+    itemSharedRootId,
+    sharedRootIdFor
+  } from '$lib/stores/note-source.svelte';
+  import { moveRefusal, moveRefusalMessage } from '$lib/stores/move-rules';
   import type { MobileBatchItem } from './state.svelte';
   import { tooltip } from '$lib/actions/tooltip';
 
@@ -52,41 +57,15 @@
     children: FolderNode[];
   }
 
-  /**
-   * Set of folder ids that are descendants of `rootId` (inclusive). Used
-   * to forbid moving a folder into itself or any of its children.
-   */
-  function descendants(rootId: string): Set<string> {
-    const out = new Set<string>([rootId]);
-    let added = true;
-    while (added) {
-      added = false;
-      for (const c of Object.values(tree.collectionsById)) {
-        if (
-          c.parent_collection_id &&
-          out.has(c.parent_collection_id) &&
-          !out.has(c.id)
-        ) {
-          out.add(c.id);
-          added = true;
-        }
-      }
-    }
-    return out;
-  }
-
-  const forbidden = $derived.by<Set<string>>(() => {
-    if (target.kind === 'folder') return descendants(target.id);
-    if (target.kind === 'batch') {
-      const out = new Set<string>();
-      for (const item of target.items) {
-        if (item.kind !== 'folder') continue;
-        for (const id of descendants(item.id)) out.add(id);
-      }
-      return out;
-    }
-    return new Set();
-  });
+  const items = $derived<TreeItemRef[]>(
+    target.kind === 'batch'
+      ? target.items
+      : [{ kind: target.kind, id: target.id }]
+  );
+  /** The shared-with-me folder the items are in, null for Home. */
+  const place = $derived(
+    itemSharedRootId(items[0], tree.notesById, tree.collectionsById)
+  );
 
   /**
    * Build the folder hierarchy as a `FolderNode` tree, sorted by name
@@ -97,6 +76,7 @@
     const byParent = new Map<string | null, Collection[]>();
     for (const c of Object.values(tree.collectionsById)) {
       if (c.trashed) continue;
+      if (sharedRootIdFor(c.id, tree.collectionsById) !== place) continue;
       const list = byParent.get(c.parent_collection_id) ?? [];
       list.push(c);
       byParent.set(c.parent_collection_id, list);
@@ -144,10 +124,13 @@
     // like a section header instead of a destination.
     if (id !== null && target.currentParent === id)
       return tUi('mobile.moveTo.alreadyHere');
-    if (id !== null && forbidden.has(id)) {
-      return tUi('mobile.moveTo.intoItself');
-    }
-    return null;
+    const refusal = moveRefusal(
+      items,
+      id,
+      tree.notesById,
+      tree.collectionsById
+    );
+    return refusal && moveRefusalMessage(refusal);
   }
 
   function pick(destination: string | null) {
@@ -189,14 +172,16 @@
     role="tree"
     aria-label={tUi('mobile.moveTo.folders')}
   >
-    {@render row({
-      id: null,
-      name: tUi('metadata.folder.root'),
-      depth: 0,
-      hasChildren: forest.length > 0,
-      isRoot: true,
-      open: true
-    })}
+    {#if place === null}
+      {@render row({
+        id: null,
+        name: tUi('metadata.folder.root'),
+        depth: 0,
+        hasChildren: forest.length > 0,
+        isRoot: true,
+        open: true
+      })}
+    {/if}
 
     {#each forest as node (node.id)}
       {@render folderTree(node, 1)}

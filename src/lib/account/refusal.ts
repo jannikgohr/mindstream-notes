@@ -12,6 +12,7 @@ import { CommandErrorCode } from '$lib/api/core';
 import { isCommandError, toErrorMessage } from '$lib/api/errors';
 import { pushToast } from '$lib/components/toast.svelte';
 import { tUi } from '$lib/settings/i18n.svelte';
+import { MOVE_REFUSAL_KEYS } from '$lib/stores/move-rules';
 
 /** Reasons with a translated sentence. The key is the reason itself, the
  *  value the `ui` entry that holds the sentence. */
@@ -52,7 +53,9 @@ const SENTENCES: Record<string, string> = {
   member_limit: 'account.refusal.memberLimit',
   storage_full: 'account.refusal.storageFull',
   item_too_large: 'account.refusal.itemTooLarge',
-  plan_lapsed: 'account.refusal.planLapsed'
+  plan_lapsed: 'account.refusal.planLapsed',
+  // A move the store turns down, see move_rules.rs.
+  ...MOVE_REFUSAL_KEYS
 };
 
 const WRONG_SIGN_IN = 'account.refusal.wrongSignIn';
