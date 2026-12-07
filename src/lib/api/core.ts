@@ -221,6 +221,7 @@ export enum TauriCommandName {
   RevokeShareLink = 'revoke_share_link',
   RenameProfile = 'rename_profile',
   RestartApp = 'restart_app',
+  OpenExternalUrl = 'open_external_url',
   RestoreMany = 'restore_many',
   RestoreNote = 'restore_note',
   SaveNote = 'save_note',

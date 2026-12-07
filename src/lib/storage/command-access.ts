@@ -34,6 +34,7 @@ const COMMAND_ACCESS: Record<`${TauriCommandName}`, CommandAccess> = {
   dismiss_old_vault_results: 'exempt',
   open_profile_window: 'exempt',
   restart_app: 'exempt',
+  open_external_url: 'exempt',
   install_coordinated_update: 'exempt',
 
   // Window, OS and runtime state that is not stored.

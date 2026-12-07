@@ -1,4 +1,4 @@
-import { isTauri } from './core';
+import { invokeTauri, isTauri, TauriCommandName } from './core';
 
 /**
  * Open a link from note content in the system browser. Only navigational
@@ -8,7 +8,9 @@ import { isTauri } from './core';
 export async function openExternalUrl(url: string): Promise<void> {
   if (!/^(https?:|mailto:)/i.test(url)) return;
   try {
-    if (isTauri()) {
+    if (isTauri() && /android/i.test(navigator.userAgent)) {
+      await invokeTauri(TauriCommandName.OpenExternalUrl, { url });
+    } else if (isTauri()) {
       const { open } = await import('@tauri-apps/plugin-shell');
       await open(url);
     } else if (typeof window !== 'undefined') {
