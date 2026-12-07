@@ -31,6 +31,7 @@
     SquareKanban
   } from '@lucide/svelte';
   import { noteTypeEnabled } from '$lib/notes/note-types';
+  import type { DraftKind } from '$lib/components/file-explorer-helpers';
   import {
     CORE_FILE_TREE_ACTION_IDS,
     loadFileTreeToolbarPreferences,
@@ -57,14 +58,19 @@
   import MobileTabView from './MobileTabView.svelte';
   import LazyMobileSettingsDialog from './LazyMobileSettingsDialog.svelte';
   import NameInputSheet from './NameInputSheet.svelte';
+  import MobileSharedActions from './MobileSharedActions.svelte';
+  import { ensureTreeLoaded, loadTree, tree } from '$lib/stores/tree.svelte';
   import {
-    createCollectionIn,
-    createNoteIn,
-    ensureTreeLoaded,
-    importPdfIn,
-    loadTree,
-    tree
-  } from '$lib/stores/tree.svelte';
+    cancelCreate,
+    commitCreate,
+    createTargetFor,
+    importPickedPdf,
+    mobileCreate,
+    promptLabels,
+    registerPdfPicker,
+    startCreate,
+    startPdfImport
+  } from './create.svelte';
   import { subscribeOpenNoteRequest } from '$lib/stores/open-note-intent.svelte';
   import { takeOnboardingNote } from '$lib/onboarding/store.svelte';
   import { startPdfSearchIndexing } from '$lib/pdf/search-index-backfill';
@@ -134,82 +140,39 @@
     navigateToEditor(id);
   }
 
-  // Notes/folders created in 'trash', 'shared', or 'favourite' don't have
-  // a sensible parent — fall back to the root of the home view.
+  const createTarget = $derived(
+    createTargetFor(
+      mobileState.view,
+      mobileState.currentFolderId,
+      tree.collectionsById
+    )
+  );
+  // Folders can't be favourited, so Favourites offers note types only, like
+  // the desktop toolbar there.
+  const notesOnly = $derived(mobileState.view === 'favourite');
+
   function targetParent(): string | null {
-    if (mobileState.view !== 'home') return null;
-    return mobileState.currentFolderId;
+    return createTarget?.parentId ?? null;
   }
 
-  // Tracks which create flow has its NameInputSheet open. null = no
-  // sheet showing; commit lives in commitCreate().
-  // 'drawing' creates a drawing canvas via createNoteIn(..., 'freeform').
-  // 'ink' creates a handwritten note via createNoteIn(..., 'ink').
-  let createPrompt = $state<
-    'note' | 'drawing' | 'ink' | 'kanban' | 'folder' | null
-  >(null);
+  function create(kind: DraftKind) {
+    startCreate(kind, targetParent(), { favourite: createTarget?.favourite });
+  }
+
   let pdfInput = $state<HTMLInputElement | null>(null);
-
-  function createNote() {
-    createPrompt = 'note';
-  }
-
-  function createDrawing() {
-    createPrompt = 'drawing';
-  }
-
-  function createInk() {
-    createPrompt = 'ink';
-  }
-
-  function createKanban() {
-    createPrompt = 'kanban';
-  }
-
-  function createFolder() {
-    createPrompt = 'folder';
-  }
+  $effect(() => {
+    if (pdfInput) return registerPdfPicker(pdfInput);
+  });
 
   function importPdf() {
-    if (pdfInput) pdfInput.value = '';
-    pdfInput?.click();
+    startPdfImport(targetParent(), { favourite: createTarget?.favourite });
   }
 
   async function onPdfPicked(e: Event) {
     const input = e.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
     input.value = '';
-    if (!file) return;
-    const id = await importPdfIn(targetParent(), file);
-    openNote(id);
-  }
-
-  async function commitCreate(name: string) {
-    const kind = createPrompt;
-    createPrompt = null;
-    if (!kind) return;
-    const parent = targetParent();
-    if (
-      kind === 'note' ||
-      kind === 'drawing' ||
-      kind === 'ink' ||
-      kind === 'kanban'
-    ) {
-      const id = await createNoteIn(
-        parent,
-        name,
-        kind === 'drawing'
-          ? 'freeform'
-          : kind === 'ink'
-            ? 'ink'
-            : kind === 'kanban'
-              ? 'kanban'
-              : 'markdown'
-      );
-      openNote(id);
-    } else {
-      await createCollectionIn(parent, name);
-    }
+    if (file) await importPickedPdf(file);
   }
 
   // Mobile keeps its own layout, using the same action IDs as desktop.
@@ -218,23 +181,25 @@
   // only. Labels go through tUi() inside $derived so a language switch
   // refreshes them without a remount.
   const pluginCreateActions = $derived<FabAction[]>(
-    visiblePluginToolbarButtons('file-tree').map(({ pluginId, button }) => ({
-      id: `plugin:${pluginId}:${button.id}`,
-      label: resolvePluginString(pluginId, button.labelKey ?? button.id),
-      icon: FileText as unknown as IconComponent,
-      pluginIcon: button.icon ? { pluginId, file: button.icon } : undefined,
-      onSelect: (anchor) => {
-        const rect = anchor.getBoundingClientRect();
-        void runPluginButton(
-          pluginId,
-          button,
-          { x: rect.left, y: rect.top },
-          {
-            defaultParentId: targetParent()
-          }
-        );
-      }
-    }))
+    (notesOnly ? [] : visiblePluginToolbarButtons('file-tree')).map(
+      ({ pluginId, button }) => ({
+        id: `plugin:${pluginId}:${button.id}`,
+        label: resolvePluginString(pluginId, button.labelKey ?? button.id),
+        icon: FileText as unknown as IconComponent,
+        pluginIcon: button.icon ? { pluginId, file: button.icon } : undefined,
+        onSelect: (anchor) => {
+          const rect = anchor.getBoundingClientRect();
+          void runPluginButton(
+            pluginId,
+            button,
+            { x: rect.left, y: rect.top },
+            {
+              defaultParentId: targetParent()
+            }
+          );
+        }
+      })
+    )
   );
   const availableCreateIds = $derived([
     ...CORE_FILE_TREE_ACTION_IDS,
@@ -259,20 +224,22 @@
       id: 'note',
       label: tUi('fab.newNote'),
       icon: FilePlus2 as unknown as IconComponent,
-      onSelect: createNote
+      onSelect: () => create('note')
     },
-    folder: {
-      id: 'folder',
-      label: tUi('fab.newFolder'),
-      icon: FolderPlus as unknown as IconComponent,
-      onSelect: createFolder
-    },
+    folder: notesOnly
+      ? null
+      : {
+          id: 'folder',
+          label: tUi('fab.newFolder'),
+          icon: FolderPlus as unknown as IconComponent,
+          onSelect: () => create('folder')
+        },
     drawing: noteTypeEnabled('freeform')
       ? {
           id: 'drawing',
           label: tUi('fab.newDrawing'),
           icon: PencilRuler as unknown as IconComponent,
-          onSelect: createDrawing
+          onSelect: () => create('drawing')
         }
       : null,
     ink: noteTypeEnabled('ink')
@@ -280,7 +247,7 @@
           id: 'ink',
           label: tUi('fab.newInk'),
           icon: Feather as unknown as IconComponent,
-          onSelect: createInk
+          onSelect: () => create('ink')
         }
       : null,
     kanban: noteTypeEnabled('kanban')
@@ -288,7 +255,7 @@
           id: 'kanban',
           label: tUi('fab.newKanban'),
           icon: SquareKanban as unknown as IconComponent,
-          onSelect: createKanban
+          onSelect: () => create('kanban')
         }
       : null,
     pdf: noteTypeEnabled('pdf')
@@ -317,7 +284,7 @@
   // Templates (premade + user) create + open directly (auto-titled), so they
   // skip the name sheet the built-in kinds use.
   const templateActions = $derived<FabAction[]>(
-    templateMenuEntries().map((entry) => ({
+    (notesOnly ? [] : templateMenuEntries()).map((entry) => ({
       id:
         entry.kind === 'plugin'
           ? `plugin-template:${entry.pluginId}:${entry.templateId}`
@@ -357,13 +324,14 @@
     );
   }
 
-  // Hide create affordances when the active bucket isn't a place where
-  // creating notes makes sense (favourites is a virtual filter, trash
-  // is read-only, shared has no model yet).
-  const fabVisible = $derived(
-    mobileState.view === 'home' &&
-      mobileState.screen === 'home' &&
-      !mobileBatchSelection.active
+  const createBarVisible = $derived(
+    mobileState.screen === 'home' && !mobileBatchSelection.active
+  );
+  const fabVisible = $derived(createBarVisible && createTarget !== null);
+  const sharedActionsVisible = $derived(
+    createBarVisible &&
+      mobileState.view === 'shared' &&
+      mobileState.currentFolderId === null
   );
 
   const showHome = $derived(mobileState.screen === 'home');
@@ -380,7 +348,10 @@
         <MobileBreadcrumb />
         <MobileToolbar />
       </div>
-      <MobileNoteList onOpenNote={openNote} reserveFabSpace={fabVisible} />
+      <MobileNoteList
+        onOpenNote={openNote}
+        reserveFabSpace={fabVisible || sharedActionsVisible}
+      />
       {#if fabVisible}
         <MobileFab
           actions={createActions}
@@ -389,6 +360,8 @@
           onMove={moveCreate}
           onTogglePin={togglePinnedCreate}
         />
+      {:else if sharedActionsVisible}
+        <MobileSharedActions />
       {/if}
     </div>
 
@@ -406,45 +379,15 @@
   {/if}
 </div>
 
-{#if createPrompt === 'note'}
+{#if mobileCreate.prompt}
+  {@const labels = promptLabels(mobileCreate.prompt)}
   <NameInputSheet
-    title={tUi('fab.newNote')}
-    placeholder={tUi('fab.placeholder.noteTitle')}
+    title={labels.title}
+    placeholder={labels.placeholder}
+    initialValue={mobileCreate.prompt.initialValue}
     submitLabel={tUi('fab.submit.create')}
     onSubmit={(n) => void commitCreate(n)}
-    onClose={() => (createPrompt = null)}
-  />
-{:else if createPrompt === 'drawing'}
-  <NameInputSheet
-    title={tUi('fab.newDrawing')}
-    placeholder={tUi('fab.placeholder.drawingTitle')}
-    submitLabel={tUi('fab.submit.create')}
-    onSubmit={(n) => void commitCreate(n)}
-    onClose={() => (createPrompt = null)}
-  />
-{:else if createPrompt === 'ink'}
-  <NameInputSheet
-    title={tUi('fab.newInk')}
-    placeholder={tUi('fab.placeholder.inkTitle')}
-    submitLabel={tUi('fab.submit.create')}
-    onSubmit={(n) => void commitCreate(n)}
-    onClose={() => (createPrompt = null)}
-  />
-{:else if createPrompt === 'kanban'}
-  <NameInputSheet
-    title={tUi('fab.newKanban')}
-    placeholder={tUi('fab.placeholder.kanbanTitle')}
-    submitLabel={tUi('fab.submit.create')}
-    onSubmit={(n) => void commitCreate(n)}
-    onClose={() => (createPrompt = null)}
-  />
-{:else if createPrompt === 'folder'}
-  <NameInputSheet
-    title={tUi('fab.newFolder')}
-    placeholder={tUi('fab.placeholder.folderName')}
-    submitLabel={tUi('fab.submit.create')}
-    onSubmit={(n) => void commitCreate(n)}
-    onClose={() => (createPrompt = null)}
+    onClose={cancelCreate}
   />
 {/if}
 

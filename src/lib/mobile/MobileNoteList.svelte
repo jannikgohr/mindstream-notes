@@ -8,9 +8,9 @@
    * `onOpenNote` so the parent can route to the editor screen.
    *
    * Each row carries a "…" trigger that opens the desktop file tree's
-   * context menu (file-explorer-menu.ts), minus its create and open entries
-   * and with "Move to…" opening the folder picker. Selecting one item adds
-   * the same menu to the selection bar.
+   * context menu (file-explorer-menu.ts), minus its open entries, with a
+   * folder's create entries in one "New" submenu and "Move to…" opening the
+   * folder picker. Selecting one item adds the same menu to the selection bar.
    *
    * Shared folders use the same source filter as desktop so accepted
    * collection shares appear in the mobile Shared bucket too.
@@ -61,7 +61,8 @@
   import type { MenuItem } from '$lib/components/context-menu-types';
   import {
     createMenuBuilder,
-    tidySeparators
+    tidySeparators,
+    type MenuBuildContext
   } from '$lib/components/file-explorer-menu';
   import {
     convertPdfNote,
@@ -90,6 +91,11 @@
     type MobileView
   } from './state.svelte';
   import { tooltip } from '$lib/actions/tooltip';
+  import {
+    startCreate,
+    startPdfImport,
+    startTemplateCreate
+  } from './create.svelte';
 
   interface Props {
     onOpenNote: (id: string) => void;
@@ -372,42 +378,58 @@
     trash: 'trash'
   };
 
-  const menuBuilder = createMenuBuilder({
-    get source() {
-      return MENU_SOURCE[mobileState.view];
-    },
-    get canCreate() {
-      return mobileState.view === 'home';
-    },
-    get canReorganize() {
-      return mobileState.view === 'home';
-    },
-    get emptyTrashPending() {
-      return emptyTrashPending;
-    },
-    get trashItemCount() {
-      return trashRootItemCount;
-    },
-    get trashScope() {
-      return trashView.scope;
-    },
-    isSharedAnchor,
-    sharedItemEditable,
-    convertPdfNote: (id) => convertPdfNote(id, onOpenNote),
-    startRename: (kind, id) => (renameTarget = { kind, id }),
-    startMove,
-    startEmptyTrash,
-    leaveShared,
-    stopSharing,
-    runNoteExporter
-  });
+  function menuContext(extra: Partial<MenuBuildContext>): MenuBuildContext {
+    return {
+      get source() {
+        return MENU_SOURCE[mobileState.view];
+      },
+      get canCreate() {
+        return mobileState.view === 'home';
+      },
+      get canReorganize() {
+        return mobileState.view === 'home';
+      },
+      get emptyTrashPending() {
+        return emptyTrashPending;
+      },
+      get trashItemCount() {
+        return trashRootItemCount;
+      },
+      get trashScope() {
+        return trashView.scope;
+      },
+      isSharedAnchor,
+      sharedItemEditable,
+      convertPdfNote: (id) => convertPdfNote(id, onOpenNote),
+      startRename: (kind, id) => (renameTarget = { kind, id }),
+      startMove,
+      startEmptyTrash,
+      leaveShared,
+      stopSharing,
+      runNoteExporter,
+      ...extra
+    };
+  }
+
+  const menuBuilder = createMenuBuilder(
+    menuContext({
+      groupCreateEntries: true,
+      startDraft: startCreate,
+      startPluginTemplateDraft: startTemplateCreate,
+      startPdfImport: (parentId) => startPdfImport(parentId)
+    })
+  );
+  // Create entries never decide whether a menu is empty, and leaving them out
+  // keeps plugin scripts from running on every selection change.
+  const menuCheckBuilder = createMenuBuilder(menuContext({}));
 
   async function itemMenu(
     t: NodeRef,
-    withSelect: boolean
+    withSelect: boolean,
+    builder = menuBuilder
   ): Promise<(MenuItem | 'separator')[]> {
     // Keyboard shortcuts mean nothing on a phone.
-    const items = (await menuBuilder.menuItemsForTarget(t)).map((item) =>
+    const items = (await builder.menuItemsForTarget(t)).map((item) =>
       item === 'separator' ? item : { ...item, shortcut: undefined }
     );
     if (!withSelect) return items;
@@ -438,7 +460,9 @@
     }
     const token = ++menuToken;
     const items = await itemMenu(target, !fromSelectionBar);
-    if (token !== menuToken || items.length === 0) return;
+    // A tab or folder change while the menu was built removes its row.
+    if (token !== menuToken || !trigger.isConnected || items.length === 0)
+      return;
     const r = trigger.getBoundingClientRect();
     // Right-align the menu with the trigger; ContextMenu clamps it to the
     // viewport. The selection bar sits at the bottom, so its menu opens up.
@@ -470,7 +494,7 @@
     singleSelectionHasMenu = false;
     if (!item) return;
     let current = true;
-    void itemMenu(item, false).then((items) => {
+    void itemMenu(item, false, menuCheckBuilder).then((items) => {
       if (current) singleSelectionHasMenu = items.length > 0;
     });
     return () => {

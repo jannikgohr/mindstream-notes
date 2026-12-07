@@ -106,6 +106,45 @@ function folder(overrides: Partial<Collection> = {}): Collection {
   };
 }
 
+/** A plugin whose file-tree button answers with an openMenu effect. */
+function registerTemplatesPlugin() {
+  tree.notesById = { n1: note({ note_kind: 'kanban' }) };
+  registerPlugin({
+    manifestVersion: 2,
+    id: 'com.example.templates',
+    name: 'Templates',
+    version: '1.0.0',
+    runtime: 'wasm',
+    entry: 'plugin.wasm',
+    permissions: ['notes.create'],
+    contributes: {
+      toolbar: [
+        {
+          id: 'new-from-template',
+          location: 'file-tree',
+          labelKey: 'toolbar.newFromTemplate',
+          icon: 'icons/templates.svg',
+          action: { type: 'script', export: 'newFromTemplate' }
+        }
+      ],
+      i18n: {
+        en: {
+          'toolbar.newFromTemplate': 'New from template'
+        }
+      }
+    }
+  });
+  pluginApi.runScript.mockResolvedValue({
+    effect: 'openMenu',
+    items: [
+      {
+        label: 'Daily note',
+        run: { effect: 'createNoteFromNote', sourceNoteId: 'n1' }
+      }
+    ]
+  });
+}
+
 beforeEach(() => {
   tree.notesById = {};
   tree.collectionsById = {};
@@ -168,41 +207,7 @@ describe('root menu', () => {
   });
 
   it('renders plugin file-tree openMenu effects as hover submenus', async () => {
-    tree.notesById = { n1: note({ note_kind: 'kanban' }) };
-    registerPlugin({
-      manifestVersion: 2,
-      id: 'com.example.templates',
-      name: 'Templates',
-      version: '1.0.0',
-      runtime: 'wasm',
-      entry: 'plugin.wasm',
-      permissions: ['notes.create'],
-      contributes: {
-        toolbar: [
-          {
-            id: 'new-from-template',
-            location: 'file-tree',
-            labelKey: 'toolbar.newFromTemplate',
-            icon: 'icons/templates.svg',
-            action: { type: 'script', export: 'newFromTemplate' }
-          }
-        ],
-        i18n: {
-          en: {
-            'toolbar.newFromTemplate': 'New from template'
-          }
-        }
-      }
-    });
-    pluginApi.runScript.mockResolvedValue({
-      effect: 'openMenu',
-      items: [
-        {
-          label: 'Daily note',
-          run: { effect: 'createNoteFromNote', sourceNoteId: 'n1' }
-        }
-      ]
-    });
+    registerTemplatesPlugin();
 
     const { menuItemsForTarget } = createMenuBuilder(context());
     const items = await menuItemsForTarget({ kind: 'root' });
@@ -343,6 +348,36 @@ describe('folder create submenu', () => {
       ['kanban', 'folder-1'],
       ['folder', 'folder-1']
     ]);
+  });
+  it('groups the entries under New, keeping a plugin submenu beside it', async () => {
+    tree.collectionsById = { f1: folder() };
+    registerTemplatesPlugin();
+    const drafts: Array<[string, string | null]> = [];
+    const { menuItemsForTarget } = createMenuBuilder(
+      context({
+        groupCreateEntries: true,
+        startDraft: (kind, parentId) => drafts.push([kind, parentId])
+      })
+    );
+
+    const items = await menuItemsForTarget({ kind: 'folder', id: 'f1' });
+    expect(labels(items).slice(0, 3)).toEqual([
+      'New',
+      'New from template',
+      '---'
+    ]);
+    const group = item(items, 'New')!;
+    expect(group.children?.map((child) => child.label)).toEqual([
+      'New note',
+      'New drawing canvas',
+      'New handwritten note',
+      'Import PDF',
+      'New Kanban board',
+      'New folder'
+    ]);
+    group.children?.at(-1)?.onSelect?.();
+    expect(drafts).toEqual([['folder', 'f1']]);
+    expect(item(items, 'New from template')?.children).toHaveLength(1);
   });
 });
 
