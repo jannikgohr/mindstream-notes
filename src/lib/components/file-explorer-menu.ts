@@ -67,6 +67,7 @@ import {
   FolderPlus,
   Link,
   Pencil,
+  Plus,
   RotateCcw,
   Share2,
   Trash2,
@@ -90,6 +91,8 @@ export interface MenuBuildContext extends Partial<CreateCommands> {
   readonly emptyTrashPending: boolean;
   readonly trashItemCount: number;
   readonly trashScope: TrashScope;
+  /** Put a folder's create entries in one "New" submenu, for short menus. */
+  readonly groupCreateEntries?: boolean;
   isSharedAnchor(folderId: string): boolean;
   sharedItemEditable(item: TreeItemRef): boolean;
   convertPdfNote(id: string): Promise<void>;
@@ -445,6 +448,27 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
     ];
   }
 
+  /**
+   * A folder menu's create section: flat, or one "New" submenu when grouped.
+   * ContextMenu nests one level only, so entries with their own submenu (a
+   * plugin's openMenu effect) stay beside the group.
+   */
+  async function folderCreateSection(
+    id: string
+  ): Promise<(MenuItem | 'separator')[]> {
+    const items = await folderCreateMenuItems(id);
+    if (!ctx.groupCreateEntries) return items;
+    const entries = items.filter((item) => item !== 'separator');
+    const leaves = entries.filter((item) => !item.children?.length);
+    const nested = entries.filter((item) => item.children?.length);
+    return [
+      ...(leaves.length > 0
+        ? [{ label: tUi('fileTree.menu.new'), icon: Plus, children: leaves }]
+        : []),
+      ...nested
+    ];
+  }
+
   async function menuItemsForTarget(
     target: MenuTarget
   ): Promise<(MenuItem | 'separator')[]> {
@@ -651,7 +675,7 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
             ? collectionUserCanManageSharing(folder)
             : false;
           const items: (MenuItem | 'separator')[] = editable
-            ? [...(await folderCreateMenuItems(id)), 'separator']
+            ? [...(await folderCreateSection(id)), 'separator']
             : [];
           if (canManageShare) {
             items.push({
@@ -682,7 +706,7 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
         }
         if (!editable) return [];
         return [
-          ...(await folderCreateMenuItems(id)),
+          ...(await folderCreateSection(id)),
           'separator',
           {
             label: tUi('fileTree.menu.renameFolder'),
@@ -708,7 +732,7 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
       if (!ctx.canCreate) return [];
 
       return [
-        ...(await folderCreateMenuItems(id)),
+        ...(await folderCreateSection(id)),
         'separator',
         {
           label: tUi('fileTree.menu.renameFolder'),

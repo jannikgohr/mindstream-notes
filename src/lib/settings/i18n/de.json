@@ -1297,6 +1297,7 @@
     "mobile.menu.moveTo": "Verschieben nach…",
     "mobile.menu.delete": "Löschen",
     "mobile.menu.restore": "Wiederherstellen",
+    "fileTree.menu.new": "Neu",
     "fileTree.menu.open": "Öffnen",
     "fileTree.menu.openRight": "Rechts öffnen",
     "fileTree.menu.openBelow": "Unten öffnen",
