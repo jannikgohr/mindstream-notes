@@ -748,13 +748,13 @@
     }
   }
 
-  /** Home takes any tree drag; Shared only its own, to explain a refusal. */
+  /** Home and Shared take any tree drag; the move rules decide the drop. */
   function acceptsTreeDrag(): boolean {
-    return canReorganize || (source === 'shared' && drag !== null);
+    return source === 'home' || source === 'shared';
   }
   function canDropOn(targetFolderId: string | null): boolean {
     // A drag from another window carries no readable payload until the drop.
-    if (!drag) return canReorganize;
+    if (!drag) return true;
     const items = draggedItems();
     const effect = treeDropEffect(
       items,
