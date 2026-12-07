@@ -16,6 +16,12 @@ sich an der Datei nichts: Callouts erscheinen wieder als einfache Zitate.
 
 Der Typ bestimmt die Farbe. Ohne Titel wird der Typ angezeigt.
 
+Bekannte Typen bekommen außerdem ein Symbol. Solange der Cursor nicht in der
+ersten Zeile des Callouts steht, ersetzt das Symbol `[!typ]`. Setzt du den
+Cursor oder eine Auswahl in diese Zeile oder klickst du auf das Symbol,
+erscheint die Markierung wieder und lässt sich bearbeiten. Unbekannte Typen
+behalten ihre Markierung und bekommen kein Symbol.
+
 | Farbe  | Typen                                                                      |
 | ------ | -------------------------------------------------------------------------- |
 | Blau   | `note`, `info`, `todo`, `abstract`, `summary`, `tldr` und unbekannte Typen |
