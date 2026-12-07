@@ -1,4 +1,5 @@
-//! Native history capture keeps compression outside the connection lock.
+//! Native history capture keeps compression outside the connection lock,
+//! except for a pulled note's version, which shares the note's commit.
 use crate::db::Db;
 use crate::error::{AppError, AppResult, CommandError, CommandResult};
 use crate::notes::NoteKind;
@@ -125,18 +126,28 @@ fn latest_snapshot(db: &Db, note_id: &str) -> AppResult<Option<String>> {
 }
 
 fn saved_snapshot(db: &Db, note_id: &str) -> AppResult<Option<(NoteKind, String)>> {
-    let raw = match db.with_conn(|c| read_note_raw(c, note_id)) {
-        Ok(raw) => raw,
-        Err(AppError::NotFound(_)) => return Ok(None),
-        Err(err) => return Err(err),
-    };
-    let (note_kind, body, yrs_state) = raw;
+    db.with_conn(|c| saved_raw(c, note_id))?
+        .map(snapshot_of)
+        .transpose()
+}
+
+type RawNote = (NoteKind, String, Option<Vec<u8>>);
+
+fn saved_raw(conn: &Connection, note_id: &str) -> AppResult<Option<RawNote>> {
+    match read_note_raw(conn, note_id) {
+        Ok(raw) => Ok(Some(raw)),
+        Err(AppError::NotFound(_)) => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
+fn snapshot_of((note_kind, body, yrs_state): RawNote) -> AppResult<(NoteKind, String)> {
     // A plugin document's editor captures and restores its source text.
     let snapshot = match note_kind {
         NoteKind::Plugin(_) => body,
         _ => build_snapshot(note_kind.clone(), body, yrs_state)?,
     };
-    Ok(Some((note_kind, snapshot)))
+    Ok((note_kind, snapshot))
 }
 
 /// A note's history as a pull found it, taken before the pull applies.
@@ -174,12 +185,18 @@ pub fn before_pull(db: &Db, note_id: &str) -> AppResult<BeforePull> {
     }
 }
 
-/// Record what a pull changed in a note as a remote version.
-pub fn after_pull(db: &Db, note_id: &str, before: BeforePull) -> AppResult<Option<VersionSummary>> {
+/// Record what a pull changed in a note as a remote version. Runs in the
+/// pull's transaction, under the lock: a commit of its own would wait on
+/// the disk once more for every pulled note.
+pub fn after_pull(
+    conn: &Connection,
+    note_id: &str,
+    before: BeforePull,
+) -> AppResult<Option<VersionSummary>> {
     let BeforePull::Clean(prev) = before else {
         return Ok(None);
     };
-    let Some((note_kind, saved)) = saved_snapshot(db, note_id)? else {
+    let Some((note_kind, saved)) = saved_raw(conn, note_id)?.map(snapshot_of).transpose()? else {
         return Ok(None);
     };
     let Some(prepared) = prepare_version(
@@ -194,7 +211,7 @@ pub fn after_pull(db: &Db, note_id: &str, before: BeforePull) -> AppResult<Optio
     else {
         return Ok(None);
     };
-    Ok(Some(db.with_conn(|c| insert_prepared(c, prepared))?))
+    Ok(Some(insert_prepared(conn, prepared)?))
 }
 // ---------- Tauri commands ----------
 
