@@ -245,7 +245,11 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
     const share = itemSharedRootId(item, notesById, collectionsById);
     if (share) {
       const children = shareTargets(item, share).map(
-        ({ id, label }): MenuItem => ({ label, onSelect: () => move(id) })
+        ({ id, label }): MenuItem => ({
+          id: `move-to:${id}`,
+          label,
+          onSelect: () => move(id)
+        })
       );
       if (children.length === 0) return [];
       return [

@@ -624,6 +624,29 @@ describe('note menu', () => {
     expect(moveNoteTo).toHaveBeenCalledWith('n1', 'sub');
   });
 
+  it('keys same-named share targets apart', async () => {
+    tree.notesById = {
+      n1: note({ parent_collection_id: 'shared-root' })
+    };
+    seedShares();
+    tree.collectionsById.twin = folder({
+      id: 'twin',
+      name: 'Sub',
+      parent_collection_id: 'shared-root'
+    });
+    const { menuItemsForTarget } = createMenuBuilder(
+      context({ source: 'shared' })
+    );
+
+    const items = await menuItemsForTarget({ kind: 'note', id: 'n1' });
+    // ContextMenu keys submenu entries by `id ?? label`.
+    const keys = item(items, 'Move to')?.children?.map(
+      (child) => child.id ?? child.label
+    );
+
+    expect(new Set(keys).size).toBe(keys?.length);
+  });
+
   it('opens the folder picker for a favourite in an editable share', async () => {
     tree.notesById = {
       n1: note({ parent_collection_id: 'sub', favourite: true })
