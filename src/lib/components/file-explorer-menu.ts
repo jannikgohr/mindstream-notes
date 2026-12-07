@@ -10,6 +10,7 @@
  */
 
 import type { MenuItem } from './context-menu-types';
+import type { Collection } from '$lib/api';
 import { noteTypeEnabled } from '$lib/notes/note-types';
 import {
   pluginTemplateEntries,
@@ -44,6 +45,7 @@ import {
   collectionIsSharedByMe,
   collectionUserCanManageSharing,
   collectionIsUnderTrash,
+  itemSharedRootId,
   noteIsUnderShared,
   noteIsUnderTrash,
   sharedBatchIsEditable,
@@ -218,13 +220,14 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
       : null;
   }
 
-  /** Move to… with the folder picker, or Move to root without one. Left
-   *  out where the item can't move there (see $lib/stores/move-rules). */
+  /** Move to… with the folder picker. Without one, Move to root, or for
+   *  an item in a folder shared with you a submenu of that share's folders.
+   *  Left out where the item can't move (see $lib/stores/move-rules). */
   function moveItems(item: TreeItemRef): MenuItem[] {
     const startMove = ctx.startMove;
     const { notesById, collectionsById } = tree;
+    if (itemsMoveRefusal([item], notesById, collectionsById)) return [];
     if (startMove) {
-      if (itemsMoveRefusal([item], notesById, collectionsById)) return [];
       return [
         {
           label: tUi('fileTree.menu.moveTo'),
@@ -233,19 +236,71 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
         }
       ];
     }
+    const move = (target: string | null) =>
+      void (
+        item.kind === 'note'
+          ? moveNoteTo(item.id, target)
+          : moveCollectionTo(item.id, target)
+      ).catch(toastRefusal);
+    const share = itemSharedRootId(item, notesById, collectionsById);
+    if (share) {
+      const children = shareTargets(item, share).map(
+        ({ id, label }): MenuItem => ({
+          id: `move-to:${id}`,
+          label,
+          onSelect: () => move(id)
+        })
+      );
+      if (children.length === 0) return [];
+      return [
+        {
+          label: tUi('fileTree.menu.moveToFolder'),
+          icon: FolderInput,
+          children
+        }
+      ];
+    }
     if (moveRefusal([item], null, notesById, collectionsById)) return [];
     return [
       {
         label: tUi('fileTree.menu.moveToRoot'),
         icon: FolderInput,
-        onSelect: () =>
-          void (
-            item.kind === 'note'
-              ? moveNoteTo(item.id, null)
-              : moveCollectionTo(item.id, null)
-          ).catch(toastRefusal)
+        onSelect: () => move(null)
       }
     ];
+  }
+
+  /** The folders of `share` that can take `item`, labelled with their path
+   *  and in tree order, leaving out the one it is in now. */
+  function shareTargets(
+    item: TreeItemRef,
+    share: string
+  ): { id: string; label: string }[] {
+    const { notesById, collectionsById } = tree;
+    const current =
+      item.kind === 'note'
+        ? notesById[item.id]?.parent_collection_id
+        : collectionsById[item.id]?.parent_collection_id;
+    const folders = Object.values(collectionsById).filter((c) => !c.trashed);
+    const out: { id: string; label: string }[] = [];
+    function walk(folder: Collection, path: string) {
+      const label = path ? `${path} / ${folder.name}` : folder.name;
+      if (
+        folder.id !== current &&
+        !moveRefusal([item], folder.id, notesById, collectionsById)
+      ) {
+        out.push({ id: folder.id, label });
+      }
+      folders
+        .filter((c) => c.parent_collection_id === folder.id)
+        .sort((a, b) =>
+          a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
+        )
+        .forEach((child) => walk(child, label));
+    }
+    const root = collectionsById[share];
+    if (root && !root.trashed) walk(root, '');
+    return out;
   }
 
   function openNoteItems(id: string): MenuItem[] {
@@ -567,11 +622,9 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
         ctx.source === 'shared' ||
         (note && noteIsUnderShared(note, tree.collectionsById))
       ) {
-        // Inside an editable shared scope, recipients can rename + delete the
-        // note (routed into the scope on the next push). "Move to root" is
-        // omitted — it would pull the note out of the share; reorganizing
-        // stays drag-only within the scope. Read-only scopes keep the
-        // open-only menu built above.
+        // Inside an editable shared scope, recipients can rename, move within
+        // the share and delete the note. Read-only scopes keep the open-only
+        // menu built above.
         if (note && ctx.sharedItemEditable({ kind: 'note', id })) {
           items.push(
             'separator',
@@ -586,6 +639,7 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
                   note?.title ?? tUi('fileTree.fallback.noteTitle')
                 )
             },
+            ...moveItems({ kind: 'note', id }),
             {
               label: tUi('fileTree.menu.delete'),
               icon: Trash2,
@@ -663,7 +717,7 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
       }
 
       // Shared view: an editable scope lets recipients create inside the folder
-      // and (for non-anchor sub-folders) rename/delete it. The shared root anchor
+      // and (for non-anchor sub-folders) rename/move/delete it. The shared root anchor
       // itself is structurally read-only — create-inside only, no rename/delete/
       // move/share — but always offers "Leave shared folder" (works at any access
       // level, so a view-only root that would otherwise have no menu still can be
@@ -719,6 +773,7 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
                 folder?.name ?? tUi('fileTree.fallback.folderName')
               )
           },
+          ...moveItems({ kind: 'folder', id }),
           {
             label: tUi('fileTree.menu.delete'),
             icon: Trash2,

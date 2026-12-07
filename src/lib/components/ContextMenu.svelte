@@ -209,6 +209,23 @@
     roomRight < submenuWidth && safeX < submenuWidth
   );
 
+  // A submenu with no room below its row moves up, and one taller than the
+  // window scrolls.
+  const submenuMaxHeight = `calc(100vh - ${2 * viewportInset}px)`;
+  let submenuShift = $state(0);
+  $effect(() => {
+    const el = submenuEl;
+    const row = el?.parentElement;
+    if (!el || !row || submenuInline) {
+      submenuShift = 0;
+      return;
+    }
+    const top = row.getBoundingClientRect().top + el.offsetTop;
+    const overflow =
+      top + el.offsetHeight - (window.innerHeight - viewportInset);
+    submenuShift = Math.max(0, Math.min(overflow, top - viewportInset));
+  });
+
   function invoke(item: MenuItem) {
     if (item.disabled) return;
     if (item.children?.length) return;
@@ -291,9 +308,12 @@
             role="menu"
             class={submenuInline
               ? 'pl-6'
-              : `absolute -top-1 ${layerClass} min-w-[200px] rounded-md border border-border bg-popover py-1 text-sm text-popover-foreground shadow-lg ${
+              : `absolute -top-1 ${layerClass} min-w-[200px] overflow-y-auto rounded-md border border-border bg-popover py-1 text-sm text-popover-foreground shadow-lg ${
                   submenuOpensLeft ? 'right-full mr-1' : 'left-full ml-1'
                 }`}
+            style={submenuInline
+              ? undefined
+              : `max-height: ${submenuMaxHeight}; transform: translateY(-${submenuShift}px);`}
           >
             {#each item.children as child, childIndex (child.id ?? child.label ?? childIndex)}
               {@const ChildIcon = showIcons ? (child.icon ?? null) : null}

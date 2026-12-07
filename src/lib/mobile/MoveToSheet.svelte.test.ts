@@ -45,4 +45,20 @@ describe('MoveToSheet', () => {
     expect(target('Projects')?.disabled).toBe(false);
     expect(target('Theirs')).toBeNull();
   });
+
+  it('shows why a folder is disabled under its name', () => {
+    seed([
+      folder('club', null, { name: 'Book club' }),
+      folder('sub', 'club', { name: 'Book sub' })
+    ]);
+    show({ kind: 'folder', id: 'club', currentParent: null });
+    const row = target('Book club');
+    expect(row?.disabled).toBe(true);
+    const reason = 'Cannot move a folder into itself or one of its children.';
+    expect(screen.getByText(reason)).toBeTruthy();
+    const describedBy = row?.getAttribute('aria-describedby') ?? '';
+    expect(document.getElementById(describedBy)?.textContent?.trim()).toBe(
+      reason
+    );
+  });
 });

@@ -1307,6 +1307,7 @@
     "fileTree.menu.renameFolder": "Rename folder…",
     "fileTree.menu.moveToRoot": "Move to root",
     "fileTree.menu.moveTo": "Move to…",
+    "fileTree.menu.moveToFolder": "Move to",
     "fileTree.menu.delete": "Delete",
     "fileTree.menu.restore": "Restore",
     "fileTree.menu.deletePermanently": "Delete permanently",
