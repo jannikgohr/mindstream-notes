@@ -28,7 +28,7 @@
 </script>
 
 <div
-  class="flex min-w-0 flex-1 items-center gap-0.5 {className}"
+  class="flex min-w-0 items-center gap-0.5 {className}"
   role="group"
   aria-label={tUi('trash.scope.label')}
 >
@@ -36,7 +36,7 @@
     <button
       type="button"
       aria-pressed={trashView.scope === scope.id}
-      class="min-w-0 truncate whitespace-nowrap rounded-md px-1.5 py-1 font-medium transition-colors {trashView.scope ===
+      class="min-w-0 flex-1 truncate whitespace-nowrap rounded-md px-1.5 py-1 font-medium transition-colors {trashView.scope ===
       scope.id
         ? 'bg-accent-brand/10 text-accent-brand'
         : 'text-muted-foreground hover:bg-accent hover:text-foreground'}"
