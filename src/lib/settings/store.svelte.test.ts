@@ -452,7 +452,6 @@ describe('native-only entries', () => {
     'general.trayIcon',
     'appearance.customWindowDecorations',
     'hotkeys.globalShortcuts',
-    'about.tauriVersion',
     'about.scanForUpdates',
     'about.checkUpdates'
   ])('keeps %s out of a browser', (id) => {

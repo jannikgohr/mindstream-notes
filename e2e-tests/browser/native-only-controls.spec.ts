@@ -64,7 +64,7 @@ test.describe('desktop shell', () => {
       {
         category: /^About/,
         stays: 'App version',
-        hidden: ['Component versions', 'Scan for updates', 'Check for updates']
+        hidden: ['Scan for updates', 'Check for updates']
       }
     ];
     for (const { category, stays, hidden } of pages) {

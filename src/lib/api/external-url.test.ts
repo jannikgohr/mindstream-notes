@@ -8,12 +8,17 @@ import {
   type MockInstance
 } from 'vitest';
 
-const { isTauri, open } = vi.hoisted(() => ({
+const { isTauri, invokeTauri, open } = vi.hoisted(() => ({
   isTauri: vi.fn<() => boolean>(),
+  invokeTauri: vi.fn(),
   open: vi.fn<(url: string) => Promise<void>>()
 }));
 
-vi.mock('./core', () => ({ isTauri }));
+vi.mock('./core', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./core')>()),
+  isTauri,
+  invokeTauri
+}));
 vi.mock('@tauri-apps/plugin-shell', () => ({ open }));
 
 import { openExternalUrl } from './external-url';
@@ -45,6 +50,20 @@ describe('openExternalUrl', () => {
     await openExternalUrl('file:///etc/passwd');
     expect(open).not.toHaveBeenCalled();
     expect(windowOpen).not.toHaveBeenCalled();
+  });
+
+  it('opens links through an Android intent on Android', async () => {
+    const agent = vi
+      .spyOn(navigator, 'userAgent', 'get')
+      .mockReturnValue(
+        'Mozilla/5.0 (Linux; Android 15; wv) AppleWebKit/537.36'
+      );
+    await openExternalUrl('https://example.com/a');
+    expect(invokeTauri).toHaveBeenCalledWith('open_external_url', {
+      url: 'https://example.com/a'
+    });
+    expect(open).not.toHaveBeenCalled();
+    agent.mockRestore();
   });
 
   it('opens a new tab outside the desktop app', async () => {

@@ -34,6 +34,7 @@ const COMMAND_ACCESS: Record<`${TauriCommandName}`, CommandAccess> = {
   dismiss_old_vault_results: 'exempt',
   open_profile_window: 'exempt',
   restart_app: 'exempt',
+  open_external_url: 'exempt',
   install_coordinated_update: 'exempt',
 
   // Window, OS and runtime state that is not stored.
@@ -106,7 +107,8 @@ const COMMAND_ACCESS: Record<`${TauriCommandName}`, CommandAccess> = {
   // Reads the cached text; with a `text` argument it stores it instead, see
   // `commandWrites`.
   pdf_page_text: 'read',
-  is_appimage_install: 'read',
+  install_source: 'read',
+  latest_release: 'read',
   text_checker_check: 'read',
   text_checker_test_connection: 'read',
   list_collection_members: 'read',

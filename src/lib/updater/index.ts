@@ -1,6 +1,11 @@
 import { check } from '@tauri-apps/plugin-updater';
-import { getPlatform } from '$lib/platform';
-import { isAppImageInstall, isTauri } from '$lib/api';
+import {
+  installSource,
+  isTauri,
+  latestRelease,
+  type InstallSource
+} from '$lib/api';
+import { openExternalUrl } from '$lib/api/external-url';
 import { alert, confirm } from '$lib/components/confirm-dialog.svelte';
 import { tUi } from '$lib/settings/i18n.svelte';
 import {
@@ -30,6 +35,8 @@ export interface AvailableUpdate {
   currentVersion: string;
   coordinated?: boolean;
   coordinatedId?: string;
+  /** Set when the app can't install the update itself. */
+  manual?: ManualSource;
   /** Set when older versions cannot read the data this update writes. */
   breaking?: { upgradeNotes: string | null };
 }
@@ -71,80 +78,145 @@ interface CheckOptions {
   alertOnUnsupported?: boolean;
 }
 
+const RELEASES_URL =
+  'https://github.com/jannikgohr/mindstream-notes/releases/latest';
+const PLAY_URL =
+  'https://play.google.com/store/apps/details?id=com.jannikgohr.mindstream_notes';
+
+/** Installs the updater plugin can replace in place. */
+const SELF_UPDATING = ['appimage', 'msi', 'nsis', 'macos'] as const;
+type SelfUpdating = (typeof SELF_UPDATING)[number];
+type ManualSource = Exclude<InstallSource, SelfUpdating | 'google-play'>;
+
+function selfUpdating(source: InstallSource): source is SelfUpdating {
+  return (SELF_UPDATING as readonly string[]).includes(source);
+}
+
+async function alertUpToDate(): Promise<void> {
+  await alert({
+    title: tUi('updater.upToDate.title'),
+    message: tUi('updater.upToDate.message').replace('{version}', pkg.version),
+    confirmLabel: tUi('updater.dismiss')
+  });
+}
+
+async function checkFailed(err: unknown, options: CheckOptions): Promise<null> {
+  console.error('[updater] check failed', err);
+  if (options.alertOnError)
+    await alert({
+      title: tUi('updater.checkFailed.title'),
+      message: tUi('updater.checkFailed.message'),
+      confirmLabel: tUi('updater.dismiss')
+    });
+  return null;
+}
+
+function breakingNotice({ breaking }: AvailableUpdate) {
+  return {
+    warning: breaking && tUi('updater.available.breaking'),
+    link: breaking?.upgradeNotes
+      ? {
+          label: tUi('updater.available.upgradeNotes'),
+          href: breaking.upgradeNotes
+        }
+      : undefined
+  };
+}
+
+async function checkManually(
+  source: ManualSource,
+  options: CheckOptions
+): Promise<AvailableUpdate | null> {
+  let release;
+  try {
+    release = await latestRelease();
+  } catch (err) {
+    return checkFailed(err, options);
+  }
+  if (
+    !SEMVER_RE.test(release.version) ||
+    compareVersions(release.version, pkg.version) <= 0
+  ) {
+    if (options.alertOnCurrent) await alertUpToDate();
+    return null;
+  }
+  return {
+    manual: source,
+    version: release.version,
+    currentVersion: pkg.version,
+    breaking: breakingUpdate(pkg.version, {
+      last_breaking: release.lastBreaking,
+      upgrade_notes: release.upgradeNotes
+    }),
+    update: {
+      version: release.version,
+      downloadAndInstall: async () => {
+        throw new Error(`a ${source} install can't update itself`);
+      }
+    }
+  };
+}
+
 export async function checkForAvailableUpdate(
   options: CheckOptions = {}
 ): Promise<AvailableUpdate | null> {
   if (!isTauri()) return null;
 
-  if (getPlatform() === 'linux' && !(await isAppImageInstall())) {
+  let source: InstallSource;
+  try {
+    source = await installSource();
+  } catch (err) {
+    console.error('[updater] install source unknown', err);
+    source = 'unknown';
+  }
+
+  // Google Play installs its own updates and may roll a release out later
+  // than GitHub publishes it, so we don't compare versions here.
+  if (source === 'google-play') {
     if (options.alertOnUnsupported) {
-      await alert({
-        title: tUi('updater.unsupportedLinux.title'),
-        message: tUi('updater.unsupportedLinux.message'),
-        confirmLabel: tUi('updater.dismiss')
+      const open = await confirm({
+        title: tUi('updater.googlePlay.title'),
+        message: tUi('updater.googlePlay.message'),
+        confirmLabel: tUi('updater.googlePlay.open'),
+        cancelLabel: tUi('updater.dismiss')
       });
+      if (open) await openExternalUrl(PLAY_URL);
     }
     return null;
   }
+  if (!selfUpdating(source)) return checkManually(source, options);
 
   let update: Update | null;
   try {
-    if (getPlatform() !== 'android' && getPlatform() !== 'ios') {
-      const reply = await checkCoordinatedUpdate(options.force ?? false);
-      if (reply.supervised) {
-        if (!reply.available) {
-          if (options.alertOnCurrent)
-            await alert({
-              title: tUi('updater.upToDate.title'),
-              message: tUi('updater.upToDate.message').replace(
-                '{version}',
-                pkg.version
-              ),
-              confirmLabel: tUi('updater.dismiss')
-            });
-          return null;
-        }
-        const offer = reply.available;
-        return {
-          coordinated: true,
-          coordinatedId: offer.id,
-          version: offer.version,
-          currentVersion: offer.currentVersion,
-          breaking: breakingUpdate(offer.currentVersion, {
-            last_breaking: offer.lastBreaking,
-            upgrade_notes: offer.upgradeNotes
-          }),
-          update: {
-            version: offer.version,
-            downloadAndInstall: async () => installCoordinatedUpdate(offer.id)
-          }
-        };
+    const reply = await checkCoordinatedUpdate(options.force ?? false);
+    if (reply.supervised) {
+      if (!reply.available) {
+        if (options.alertOnCurrent) await alertUpToDate();
+        return null;
       }
+      const offer = reply.available;
+      return {
+        coordinated: true,
+        coordinatedId: offer.id,
+        version: offer.version,
+        currentVersion: offer.currentVersion,
+        breaking: breakingUpdate(offer.currentVersion, {
+          last_breaking: offer.lastBreaking,
+          upgrade_notes: offer.upgradeNotes
+        }),
+        update: {
+          version: offer.version,
+          downloadAndInstall: async () => installCoordinatedUpdate(offer.id)
+        }
+      };
     }
     update = await check();
   } catch (err) {
-    console.error('[updater] check failed', err);
-    if (options.alertOnError) {
-      await alert({
-        title: tUi('updater.checkFailed.title'),
-        message: tUi('updater.checkFailed.message'),
-        confirmLabel: tUi('updater.dismiss')
-      });
-    }
-    return null;
+    return checkFailed(err, options);
   }
 
   if (!update) {
-    if (options.alertOnCurrent) {
-      await alert({
-        title: tUi('updater.upToDate.title'),
-        message: tUi('updater.upToDate.message').replace(
-          '{version}',
-          pkg.version
-        ),
-        confirmLabel: tUi('updater.dismiss')
-      });
-    }
+    if (options.alertOnCurrent) await alertUpToDate();
     return null;
   }
 
@@ -160,21 +232,35 @@ export async function checkForAvailableUpdate(
   };
 }
 
+async function offerManualUpdate(
+  available: AvailableUpdate,
+  source: ManualSource
+): Promise<void> {
+  const open = await confirm({
+    title: tUi('updater.available.title'),
+    message: [
+      tUi('updater.manual.message')
+        .replace('{from}', available.currentVersion)
+        .replace('{to}', available.version),
+      tUi(`updater.manual.${source}`)
+    ].join(' '),
+    ...breakingNotice(available),
+    confirmLabel: tUi('updater.manual.open'),
+    cancelLabel: tUi('updater.later')
+  });
+  if (open) await openExternalUrl(RELEASES_URL);
+}
+
 export async function installAvailableUpdate(
   available: AvailableUpdate
 ): Promise<void> {
+  if (available.manual) return offerManualUpdate(available, available.manual);
   const installNow = await confirm({
     title: tUi('updater.available.title'),
     message: tUi('updater.available.message')
       .replace('{from}', available.currentVersion)
       .replace('{to}', available.version),
-    warning: available.breaking && tUi('updater.available.breaking'),
-    link: available.breaking?.upgradeNotes
-      ? {
-          label: tUi('updater.available.upgradeNotes'),
-          href: available.breaking.upgradeNotes
-        }
-      : undefined,
+    ...breakingNotice(available),
     confirmLabel: tUi('updater.install'),
     cancelLabel: tUi('updater.later')
   });

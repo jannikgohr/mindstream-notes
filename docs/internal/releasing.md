@@ -4,7 +4,10 @@
 pushed `v*.*.*` tag, or by hand from the Actions tab. It builds every platform
 into a draft GitHub release and writes `latest.json`, the manifest the in-app
 updater reads from the latest published release. Try the bundles, then publish
-the draft. From that moment every installed app is offered the update.
+the draft. From that moment AppImage, Windows and macOS apps offer to install
+the update, and .deb, .rpm and sideloaded Android apps send users to the
+release page. Apps installed from Google Play get it only from the Play
+listing.
 
 ## Checklist
 

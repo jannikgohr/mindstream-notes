@@ -742,12 +742,6 @@
               "type": "info"
             },
             {
-              "id": "about.tauriVersion",
-              "nativeOnly": true,
-              "scope": "D",
-              "type": "info"
-            },
-            {
               "id": "about.scanForUpdates",
               "nativeOnly": true,
               "scope": "D",

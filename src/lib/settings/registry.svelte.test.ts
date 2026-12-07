@@ -199,14 +199,6 @@ describe('INFO_VALUES', () => {
   it('appVersion returns the package version', () => {
     expect(INFO_VALUES['about.appVersion']()).toMatch(/^\d+\.\d+\.\d+/);
   });
-
-  it('tauriVersion lists cleaned dependency versions', () => {
-    const text = INFO_VALUES['about.tauriVersion']();
-    expect(text).toContain('Tauri ');
-    expect(text).toContain('Svelte ');
-    // Caret/tilde range markers are stripped.
-    expect(text).not.toMatch(/[\^~]/);
-  });
 });
 
 describe('SETTING_BINDINGS — appearance.mode validation', () => {

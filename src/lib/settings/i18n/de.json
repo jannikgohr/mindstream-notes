@@ -924,8 +924,15 @@
     "updater.progress.title": "Mindstream Notes wird aktualisiert",
     "updater.progress.downloading": "Update wird heruntergeladen…",
     "updater.progress.installing": "Wird installiert…",
-    "updater.unsupportedLinux.title": "In-App-Update nicht verfügbar",
-    "updater.unsupportedLinux.message": "Mindstream Notes wurde aus einem Systempaket (rpm / deb) installiert und kann nur über deine Distribution aktualisiert werden. Lade die neueste Version unter https://github.com/jannikgohr/mindstream-notes/releases/latest herunter und installiere sie neu, oder nutze die AppImage-Variante für In-App-Updates.",
+    "updater.googlePlay.title": "Updates kommen über Google Play",
+    "updater.googlePlay.message": "Du hast Mindstream Notes über Google Play installiert. Google Play installiert neue Versionen für dich. Um jetzt zu aktualisieren, öffne die App in Google Play.",
+    "updater.googlePlay.open": "Google Play öffnen",
+    "updater.manual.message": "Version {to} ist verfügbar (du hast {from}).",
+    "updater.manual.deb": "Diese Kopie wurde aus einem .deb-Paket installiert und kann sich nicht selbst aktualisieren. Lade das neue .deb von der Release-Seite herunter und installiere es auf dem gleichen Weg.",
+    "updater.manual.rpm": "Diese Kopie wurde aus einem .rpm-Paket installiert und kann sich nicht selbst aktualisieren. Lade das neue .rpm von der Release-Seite herunter und installiere es auf dem gleichen Weg.",
+    "updater.manual.sideload": "Diese Kopie wurde aus einer APK-Datei installiert und kann sich nicht selbst aktualisieren. Lade die neue APK von der Release-Seite herunter und öffne sie zum Installieren.",
+    "updater.manual.unknown": "Mindstream Notes kann nicht erkennen, wie diese Kopie installiert wurde, und kann sich daher nicht selbst aktualisieren. Aktualisiere sie auf dem Weg, auf dem du sie installiert hast, oder lade die neue Version von der Release-Seite herunter.",
+    "updater.manual.open": "Release-Seite öffnen",
     "data.openFolder.failed.title": "Datenordner konnte nicht geöffnet werden",
     "data.openFolder.failed.message": "{error}",
     "data.emptyTrash.confirm.title": "Papierkorb leeren",
@@ -1927,9 +1934,6 @@
     },
     "about.appVersion": {
       "label": "App-Version"
-    },
-    "about.tauriVersion": {
-      "label": "Komponenten-Versionen"
     },
     "about.scanForUpdates": {
       "label": "Nach Updates suchen",
