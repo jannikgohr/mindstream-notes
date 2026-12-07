@@ -3,7 +3,7 @@ import { createMenuBuilder, type MenuBuildContext } from './file-explorer-menu';
 import type { MenuItem } from './context-menu-types';
 import { authSession } from '$lib/api/auth.svelte';
 import type { Collection, NoteSummary } from '$lib/api';
-import { tree } from '$lib/stores/tree.svelte';
+import { moveCollectionTo, moveNoteTo, tree } from '$lib/stores/tree.svelte';
 import { closeJoinLinkDialog, joinLinkDialog } from './join-link-dialog.svelte';
 import {
   registerPlugin,
@@ -35,6 +35,8 @@ vi.mock('./confirm-dialog.svelte', () => ({ confirm: confirmMock }));
 vi.mock('$lib/stores/tree.svelte', async (orig) => ({
   ...(await orig<typeof import('$lib/stores/tree.svelte')>()),
   moveManyTo: vi.fn(() => Promise.resolve()),
+  moveNoteTo: vi.fn(() => Promise.resolve()),
+  moveCollectionTo: vi.fn(() => Promise.resolve()),
   purgeMany: vi.fn(() => Promise.resolve()),
   restoreMany: vi.fn(() => Promise.resolve()),
   trashMany: vi.fn(() => Promise.resolve())
@@ -550,7 +552,8 @@ describe('note menu', () => {
     const { menuItemsForTarget } = createMenuBuilder(
       context({
         source: 'shared',
-        sharedItemEditable: () => false
+        sharedItemEditable: () => false,
+        startMove: () => {}
       })
     );
 
@@ -559,17 +562,40 @@ describe('note menu', () => {
     ).toEqual(['Open', '---', 'Export']);
   });
 
-  it('allows rename and delete for editable shared notes without moving them to root', async () => {
-    tree.notesById = {
-      n1: note({ parent_collection_id: 'shared-root' })
-    };
+  function seedShares() {
     tree.collectionsById = {
       'shared-root': folder({
         id: 'shared-root',
+        name: 'Book club',
         share_id: 'scope-a',
+        shared_role: 'read_write'
+      }),
+      sub: folder({
+        id: 'sub',
+        name: 'Sub',
+        parent_collection_id: 'shared-root'
+      }),
+      deep: folder({ id: 'deep', name: 'Deep', parent_collection_id: 'sub' }),
+      other: folder({
+        id: 'other',
+        name: 'Other',
+        parent_collection_id: 'shared-root'
+      }),
+      home: folder({ id: 'home', name: 'Home folder' }),
+      theirs: folder({
+        id: 'theirs',
+        name: 'Theirs',
+        share_id: 'scope-b',
         shared_role: 'read_write'
       })
     };
+  }
+
+  it('moves an editable shared note within its share, never to root', async () => {
+    tree.notesById = {
+      n1: note({ parent_collection_id: 'shared-root' })
+    };
+    seedShares();
     const { menuItemsForTarget } = createMenuBuilder(
       context({
         source: 'shared',
@@ -577,9 +603,45 @@ describe('note menu', () => {
       })
     );
 
-    expect(
-      labels(await menuItemsForTarget({ kind: 'note', id: 'n1' }))
-    ).toEqual(['Open', '---', 'Export', '---', 'Rename…', 'Delete']);
+    const items = await menuItemsForTarget({ kind: 'note', id: 'n1' });
+
+    expect(labels(items)).toEqual([
+      'Open',
+      '---',
+      'Export',
+      '---',
+      'Rename…',
+      'Move to',
+      'Delete'
+    ]);
+    const moveTo = item(items, 'Move to');
+    expect(moveTo?.children?.map((child) => child.label)).toEqual([
+      'Book club / Other',
+      'Book club / Sub',
+      'Book club / Sub / Deep'
+    ]);
+    moveTo?.children?.[1].onSelect?.();
+    expect(moveNoteTo).toHaveBeenCalledWith('n1', 'sub');
+  });
+
+  it('opens the folder picker for a favourite in an editable share', async () => {
+    tree.notesById = {
+      n1: note({ parent_collection_id: 'sub', favourite: true })
+    };
+    seedShares();
+    const picked: unknown[] = [];
+    const { menuItemsForTarget } = createMenuBuilder(
+      context({
+        source: 'favourites',
+        startMove: (target) => picked.push(target)
+      })
+    );
+
+    const items = await menuItemsForTarget({ kind: 'note', id: 'n1' });
+
+    expect(labels(items)).not.toContain('Move to root');
+    item(items, 'Move to…')?.onSelect?.();
+    expect(picked).toEqual([{ kind: 'note', id: 'n1' }]);
   });
 });
 
@@ -625,6 +687,47 @@ describe('folder menu', () => {
     expect(labels(items)).toContain('Leave shared folder…');
     expect(labels(items)).not.toContain('Rename folder…');
     expect(labels(items)).not.toContain('Delete');
+  });
+
+  it('moves an editable shared sub-folder within its share', async () => {
+    tree.collectionsById = {
+      root: folder({
+        id: 'root',
+        name: 'Book club',
+        share_id: 'scope-a',
+        shared_role: 'read_write'
+      }),
+      sub: folder({ id: 'sub', name: 'Sub', parent_collection_id: 'root' }),
+      deep: folder({ id: 'deep', name: 'Deep', parent_collection_id: 'sub' }),
+      other: folder({
+        id: 'other',
+        name: 'Other',
+        parent_collection_id: 'root'
+      }),
+      home: folder({ id: 'home', name: 'Home folder' })
+    };
+    const { menuItemsForTarget } = createMenuBuilder(
+      context({ source: 'shared' })
+    );
+
+    const items = await menuItemsForTarget({ kind: 'folder', id: 'sub' });
+    const moveTo = item(items, 'Move to');
+
+    expect(moveTo?.children?.map((child) => child.label)).toEqual([
+      'Book club / Other'
+    ]);
+    moveTo?.children?.[0].onSelect?.();
+    expect(moveCollectionTo).toHaveBeenCalledWith('sub', 'other');
+
+    const picked: unknown[] = [];
+    const mobile = createMenuBuilder(
+      context({ source: 'shared', startMove: (target) => picked.push(target) })
+    );
+    item(
+      await mobile.menuItemsForTarget({ kind: 'folder', id: 'sub' }),
+      'Move to…'
+    )?.onSelect?.();
+    expect(picked).toEqual([{ kind: 'folder', id: 'sub' }]);
   });
 
   it('hides read-only shared sub-folders', async () => {

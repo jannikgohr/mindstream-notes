@@ -1307,6 +1307,7 @@
     "fileTree.menu.renameFolder": "Ordner umbenennen…",
     "fileTree.menu.moveToRoot": "In den Stamm verschieben",
     "fileTree.menu.moveTo": "Verschieben nach…",
+    "fileTree.menu.moveToFolder": "Verschieben nach",
     "fileTree.menu.delete": "Löschen",
     "fileTree.menu.restore": "Wiederherstellen",
     "fileTree.menu.deletePermanently": "Endgültig löschen",

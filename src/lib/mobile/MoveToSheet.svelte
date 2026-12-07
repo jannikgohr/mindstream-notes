@@ -11,7 +11,8 @@
    * It lists the folders of the place the items are in: Home, or the one
    * folder shared with you that holds them. A folder there that can't take
    * them (see $lib/stores/move-rules) is disabled with the reason, as is the
-   * folder they are in now.
+   * folder they are in now. A phone can't hover, so the reason shows
+   * under the folder's name.
    */
   import {
     ChevronRight,
@@ -50,6 +51,7 @@
     onClose: () => void;
   }
   let { target, onPick, onClose }: Props = $props();
+  const uid = $props.id();
 
   interface FolderNode {
     id: string;
@@ -216,6 +218,9 @@
 })}
   {@const reason = disabledReason(args.id)}
   {@const isDisabled = reason !== null}
+  {@const reasonId = `${uid}-${args.id ?? 'root'}-reason`}
+  {@const dim = isDisabled ? 'opacity-50' : ''}
+  {@const iconClass = `mt-0.5 size-4 shrink-0 text-muted-foreground ${dim}`}
   <div
     class="flex w-full items-stretch"
     style="padding-left: calc({args.depth} * 1rem);"
@@ -250,23 +255,35 @@
 
     <button
       type="button"
-      class="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-2 text-left text-sm hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
+      class="flex min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-2 text-left text-sm hover:bg-accent disabled:cursor-not-allowed"
       disabled={isDisabled}
-      title={reason ??
-        (args.isRoot
+      aria-label={args.name}
+      aria-describedby={reason ? reasonId : undefined}
+      title={isDisabled
+        ? undefined
+        : args.isRoot
           ? tUi('fileTree.menu.moveToRoot')
-          : tUiFormat('mobile.moveTo.target', { name: args.name }))}
+          : tUiFormat('mobile.moveTo.target', { name: args.name })}
       onclick={() => pick(args.id)}
     >
       {#if args.isRoot}
-        <FolderRoot class="size-4 shrink-0 text-muted-foreground" />
+        <FolderRoot class={iconClass} />
       {:else if args.open && args.hasChildren}
-        <FolderOpen class="size-4 shrink-0 text-muted-foreground" />
+        <FolderOpen class={iconClass} />
       {:else}
-        <FolderClosed class="size-4 shrink-0 text-muted-foreground" />
+        <FolderClosed class={iconClass} />
       {/if}
-      <span class="truncate {args.isRoot ? 'font-semibold' : 'font-medium'}">
-        {args.name}
+      <span class="flex min-w-0 flex-col">
+        <span
+          class="truncate {args.isRoot ? 'font-semibold' : 'font-medium'} {dim}"
+        >
+          {args.name}
+        </span>
+        {#if reason}
+          <span id={reasonId} class="text-xs text-muted-foreground">
+            {reason}
+          </span>
+        {/if}
       </span>
     </button>
   </div>
