@@ -1804,6 +1804,24 @@ body.dv-tab-dragging .freeform-canvas-host * {
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 0.8em;
 }
+.callout-marker-hidden {
+  display: none;
+}
+.callout-icon {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  margin-right: 0.3em;
+  vertical-align: -0.125em;
+  color: var(--callout-color);
+  cursor: text;
+  user-select: none;
+}
+.callout-icon svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
 .callout-title {
   color: var(--callout-color);
   font-weight: 600;

@@ -4,6 +4,9 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { editorViewCtx } from '@milkdown/kit/core';
+import { closeHistory, undo } from '@milkdown/kit/prose/history';
+import { TextSelection } from '@milkdown/kit/prose/state';
+import type { EditorView } from '@milkdown/kit/prose/view';
 import { replaceAll } from '@milkdown/kit/utils';
 import { toMarkdown } from 'mdast-util-to-markdown';
 import { buildCrepe } from '$lib/editor/crepe-setup';
@@ -49,8 +52,35 @@ async function editor(enabled: boolean | (() => boolean), markdown: string) {
   await crepe.create();
   open.push(crepe);
   crepe.editor.action(replaceAll(markdown));
-  return { crepe, host };
+  const view = crepe.editor.action((ctx) => ctx.get(editorViewCtx));
+  return { crepe, host, view };
 }
+
+/** Put the selection on the `n`th match of `text`, or select up to `to`. */
+function select(view: EditorView, text: string, to?: string) {
+  const at = (needle: string) => {
+    let found = -1;
+    view.state.doc.descendants((node, pos) => {
+      const i = node.isText ? (node.text ?? '').indexOf(needle) : -1;
+      if (found < 0 && i >= 0) found = pos + i;
+      return found < 0;
+    });
+    if (found < 0) throw new Error(`no ${needle}`);
+    return found;
+  };
+  const anchor = at(text);
+  const head = to === undefined ? anchor : at(to);
+  view.dispatch(
+    view.state.tr.setSelection(
+      TextSelection.create(view.state.doc, anchor, head)
+    )
+  );
+}
+
+const hidden = (host: HTMLElement) =>
+  [...host.querySelectorAll('.callout-marker')].map((el) =>
+    el.classList.contains('callout-marker-hidden')
+  );
 
 const NOTE = '> [!note] Read this\n> body\n';
 
@@ -150,8 +180,126 @@ describe('callouts', () => {
     expect(host.querySelector('.callout')).not.toBeNull();
   });
 
+  it('shows an icon in place of the marker while the cursor is elsewhere', async () => {
+    const { host, view } = await editor(true, `para\n\n${NOTE}`);
+    select(view, 'para');
+    const icon = host.querySelector('blockquote .callout-icon') as HTMLElement;
+    expect(icon.dataset.icon).toBe('pencil');
+    expect(icon.querySelector('svg')).not.toBeNull();
+    expect(hidden(host)).toEqual([true]);
+  });
+
+  it('shows the marker again while the cursor or selection touches the header', async () => {
+    const { host, view } = await editor(true, `para\n\n${NOTE}`);
+    select(view, 'Read');
+    expect(hidden(host)).toEqual([false]);
+    expect(host.querySelector('.callout-icon')).not.toBeNull();
+    select(view, 'body');
+    expect(hidden(host)).toEqual([true]);
+    select(view, 'ara', 'ody');
+    expect(hidden(host)).toEqual([false]);
+  });
+
+  it('puts the cursor on the type when the icon is pressed', async () => {
+    const { host, view } = await editor(true, `para\n\n${NOTE}`);
+    select(view, 'para');
+    const icon = host.querySelector('.callout-icon')!;
+    icon.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    const { from, to } = view.state.selection;
+    expect(view.state.doc.textBetween(from - 6, to + 1)).toBe('[!note]');
+    expect(from).toBe(to);
+    expect(hidden(host)).toEqual([false]);
+  });
+
+  it('leaves shift and right presses on the icon to the editor', async () => {
+    const { host, view } = await editor(true, `para\n\n${NOTE}`);
+    select(view, 'para');
+    const before = view.state.selection;
+    const icon = host.querySelector('.callout-icon')!;
+    for (const init of [{ shiftKey: true }, { button: 2 }]) {
+      const event = new MouseEvent('mousedown', {
+        bubbles: true,
+        cancelable: true,
+        ...init
+      });
+      icon.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(false);
+      expect(view.state.selection.eq(before)).toBe(true);
+    }
+  });
+
+  it('gives every common type and alias its icon, and unknown types none', async () => {
+    const icons: Record<string, string> = {
+      note: 'pencil',
+      abstract: 'clipboard-list',
+      summary: 'clipboard-list',
+      TLDR: 'clipboard-list',
+      info: 'info',
+      todo: 'circle-check',
+      tip: 'flame',
+      hint: 'flame',
+      important: 'flame',
+      success: 'check',
+      check: 'check',
+      done: 'check',
+      question: 'circle-question-mark',
+      help: 'circle-question-mark',
+      faq: 'circle-question-mark',
+      warning: 'triangle-alert',
+      caution: 'triangle-alert',
+      attention: 'triangle-alert',
+      failure: 'x',
+      fail: 'x',
+      missing: 'x',
+      danger: 'zap',
+      error: 'zap',
+      bug: 'bug',
+      example: 'list',
+      quote: 'quote',
+      cite: 'quote'
+    };
+    const types = [...Object.keys(icons), 'custom'];
+    const { host } = await editor(
+      true,
+      `para\n\n${types.map((t) => `> [!${t}]+ x\n`).join('\n')}`
+    );
+    const quotes = [...host.querySelectorAll('blockquote')];
+    expect(
+      quotes.map(
+        (q) => (q.querySelector('.callout-icon') as HTMLElement)?.dataset.icon
+      )
+    ).toEqual([...Object.values(icons), undefined]);
+    expect(hidden(host)).toEqual([...types.map((t) => t !== 'custom')]);
+  });
+
+  it('undoes an edit to the header without losing the marker', async () => {
+    const { crepe, host, view } = await editor(true, `para\n\n${NOTE}`);
+    select(view, 'Read');
+    view.dispatch(closeHistory(view.state.tr).insertText('Do '));
+    select(view, 'body');
+    expect(hidden(host)).toEqual([true]);
+    undo(view.state, view.dispatch);
+    expect(crepe.getMarkdown()).toBe(`para\n\n${NOTE}\n`);
+    // Undo puts the cursor back in the header, where the edit was.
+    expect(hidden(host)).toEqual([false]);
+    select(view, 'body');
+    expect(hidden(host)).toEqual([true]);
+  });
+
   it('leaves blockquotes plain when the plugin is off', async () => {
     const { host } = await editor(false, NOTE);
     expect(host.querySelector('.callout')).toBeNull();
+    expect(host.querySelector('.callout-icon')).toBeNull();
+  });
+
+  it('drops icons and hidden markers as soon as the plugin turns off', async () => {
+    let on = true;
+    const { crepe, host, view } = await editor(() => on, `para\n\n${NOTE}`);
+    select(view, 'para');
+    expect(hidden(host)).toEqual([true]);
+    on = false;
+    crepe.editor.action((ctx) => refreshCallouts(ctx.get(editorViewCtx)));
+    expect(host.querySelector('.callout-icon, .callout-marker')).toBeNull();
+    expect(host.querySelector('blockquote')?.textContent).toContain('[!note]');
   });
 });

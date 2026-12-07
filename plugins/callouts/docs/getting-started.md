@@ -16,6 +16,11 @@ you turn the plugin off: callouts show as plain quotes again.
 
 The type picks the colour. Leave the title out and the type is shown instead.
 
+Known types also get an icon. While the cursor is outside the callout's first
+line, the icon takes the place of `[!type]`. Move the cursor or a selection
+into that line, or click the icon, and the marker shows again so you can edit
+it. Unknown types keep their marker and get no icon.
+
 | Colour | Types                                                                    |
 | ------ | ------------------------------------------------------------------------ |
 | Blue   | `note`, `info`, `todo`, `abstract`, `summary`, `tldr`, and unknown types |

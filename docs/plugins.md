@@ -74,7 +74,8 @@ Templates and Typst. LanguageTool and plugins you install need the app.
 
 On by default. Shows blockquotes that start with a type in brackets, such as
 `> [!note]` or GitHub's `> [!WARNING]`, as coloured boxes in the Markdown editor.
-The note still holds a plain blockquote, so turning the plugin off changes
+Known types show an icon in place of the marker until the cursor enters the
+callout's first line. The note still holds a plain blockquote, so turning the plugin off changes
 nothing in your notes. Its documentation lists the types and their colours.
 
 ### Graph
