@@ -16,6 +16,14 @@ import {
   waitForSaved,
   waitForShell
 } from '../../helpers/harness.js';
+import {
+  CALLOUTS_SOURCE,
+  importAndOpenCallouts,
+  quotes,
+  savedBody,
+  typeAtEnd,
+  waitForQuotes
+} from '../../helpers/callouts.js';
 
 async function createRootNote(title: string): Promise<void> {
   await clickName('New note');
@@ -61,6 +69,26 @@ describe('T3 markdown editor round-trip', function () {
     await clickName(title);
     await expect($('.ProseMirror')).toHaveText(
       expect.stringContaining(heading)
+    );
+  });
+
+  it('keeps imported Obsidian callouts through an edit', async () => {
+    const id = await importAndOpenCallouts();
+    await waitForQuotes(['note', 'tip', 'warning'], 'no callouts rendered');
+    expect(await quotes()).toEqual([
+      { callout: 'note', title: 'Title here' },
+      { callout: 'tip', title: 'Folded tip' },
+      { callout: 'warning', title: 'Warning' }
+    ]);
+
+    await typeAtEnd(' EDIT-ONE');
+    const saved = await savedBody(id, 'EDIT-ONE');
+    // Only the edited line changes: no marker is escaped to `\[!note]`.
+    expect(saved.trimEnd()).toBe(
+      CALLOUTS_SOURCE.trimEnd().replace(
+        'Plain paragraph.',
+        'Plain paragraph. EDIT-ONE'
+      )
     );
   });
 });

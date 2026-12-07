@@ -29,7 +29,8 @@ The core workflows. If one of these breaks, the app is broken.
   content survives.
 - **Proves:** the editor↔CRDT↔DB round-trip and that body/markdown
   serialisation is lossless.
-- **Covered:** `single/editor-roundtrip.e2e.ts` (across reopen and restart);
+- **Covered:** `single/editor-roundtrip.e2e.ts` (across reopen and restart,
+  and an imported Obsidian note's callouts kept through an edit);
   `browser/editor-roundtrip.spec.ts` for the UI half.
 
 ### 1.2 Back up the vault to disk (P1)
@@ -695,18 +696,18 @@ surfaced on Android but is covered by Rust tests on `unknown_words`.
 
 ## Specs outside the numbered flows
 
-| Spec                             | Proves                                                                                                    |
-| -------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `single/history.e2e.ts`          | capture, restore, Undo, editor-undo isolation and history across a restart, for markdown                  |
-| `single/close-save.e2e.ts`       | the last edit is saved when the main window closes at once, and a popout saves before returning its note  |
-| `single/drawing-embeds.e2e.ts`   | https embeds in a drawing load under the packaged app's CSP                                               |
-| `single/journal.e2e.ts`          | the Journal calendar creates today's note from a template, once per day, and falls back when disabled     |
-| `single/plugins.e2e.ts`          | discovery, a bundled Rust component over IPC, disabled state across a restart                             |
-| `single/plugin-lifecycle.e2e.ts` | a signed Wasm plugin's approval, storage, disable and remove, without blocking frames or another plugin   |
-| `single/import-notes.e2e.ts`     | an Obsidian vault import with links, assets and counts, across a restart                                  |
-| `single/exports.e2e.ts`          | a note exported to Markdown from the tree menu, and Export vault writing a Markdown folder with counts    |
-| `multi/collab-confirm.e2e.ts`    | restore asks for confirmation with a peer present (markdown/PDF), not when solo, and not for ink/freeform |
-| `multi/sync-history.e2e.ts`      | history stays per device: B converges on A's restore without a "reverted" entry of its own                |
+| Spec                             | Proves                                                                                                                                                                                           |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `single/history.e2e.ts`          | capture, restore, Undo, editor-undo isolation and history across a restart, for markdown                                                                                                         |
+| `single/close-save.e2e.ts`       | the last edit is saved when the main window closes at once, and a popout saves before returning its note                                                                                         |
+| `single/drawing-embeds.e2e.ts`   | https embeds in a drawing load under the packaged app's CSP                                                                                                                                      |
+| `single/journal.e2e.ts`          | the Journal calendar creates today's note from a template, once per day, and falls back when disabled; notes made from a template get its tags without the template tag, also under a tag filter |
+| `single/plugins.e2e.ts`          | discovery, a bundled Rust component over IPC, disabled state across a restart                                                                                                                    |
+| `single/plugin-lifecycle.e2e.ts` | a signed Wasm plugin's approval, storage, disable and remove, without blocking frames or another plugin; Callouts switched off and on under an open note, and after a restart                    |
+| `single/import-notes.e2e.ts`     | an Obsidian vault import with links, assets and counts, across a restart                                                                                                                         |
+| `single/exports.e2e.ts`          | a note exported to Markdown from the tree menu, and Export vault writing a Markdown folder with counts                                                                                           |
+| `multi/collab-confirm.e2e.ts`    | restore asks for confirmation with a peer present (markdown/PDF), not when solo, and not for ink/freeform                                                                                        |
+| `multi/sync-history.e2e.ts`      | history stays per device: B converges on A's restore without a "reverted" entry of its own                                                                                                       |
 
 History for drawing, handwriting and PDF notes is not covered in the packaged
 app; the harness can't yet seed those note kinds. Ink and freeform report no
