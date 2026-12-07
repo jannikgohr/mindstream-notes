@@ -9,7 +9,20 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
-import { waitForShell } from '../../helpers/harness.js';
+import {
+  CALLOUTS_SOURCE,
+  importAndOpenCallouts,
+  savedBody,
+  typeAtEnd,
+  waitForQuotes
+} from '../../helpers/callouts.js';
+import {
+  clickName,
+  closeSettingsDialog,
+  restartApp,
+  setPluginEnabledByName,
+  waitForShell
+} from '../../helpers/harness.js';
 import { repoRoot } from '../../helpers/preflight.js';
 
 const id = 'com.example.wasm-lifecycle';
@@ -234,5 +247,45 @@ describe('signed Wasm plugin lifecycle in the packaged app', function () {
     await assert.rejects(
       invoke('plugins_run_script', { id, export: 'echo', input: {} })
     );
+  });
+});
+
+describe('a markdown plugin toggled with its note open', function () {
+  async function setCallouts(enabled: boolean): Promise<void> {
+    await clickName('Open settings');
+    await clickName('Plugins');
+    await setPluginEnabledByName('Callouts', enabled);
+    await closeSettingsDialog(browser);
+  }
+
+  it('drops and restores callouts live, and after a restart', async () => {
+    await waitForShell();
+    const id = await importAndOpenCallouts();
+    const callouts = ['note', 'tip', 'warning'];
+    await waitForQuotes(callouts, 'no callouts rendered');
+
+    await setCallouts(false);
+    await waitForQuotes(
+      [null, null, null],
+      'the open note kept its callouts with the plugin off'
+    );
+    // Without the plugin the markers are plain text, and saving must not
+    // escape them.
+    await typeAtEnd(' EDIT-TWO');
+    const saved = await savedBody(id, 'EDIT-TWO');
+    assert.equal(
+      saved.trimEnd(),
+      CALLOUTS_SOURCE.trimEnd().replace(
+        'Plain paragraph.',
+        'Plain paragraph. EDIT-TWO'
+      )
+    );
+
+    await setCallouts(true);
+    await waitForQuotes(callouts, 'the callouts did not come back live');
+
+    await restartApp();
+    await waitForShell();
+    await waitForQuotes(callouts, 'the restored note shows no callouts');
   });
 });

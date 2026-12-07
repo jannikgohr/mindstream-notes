@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
-import { boot, createRootNote, treeItem } from './editor-helpers';
+import { openDetailsPanel } from './details-panel';
+import { boot, createRootNote, fileTree, treeItem } from './editor-helpers';
 
 /**
  * CI-safe tree lifecycle coverage for browser-fallback mode. These tests
@@ -148,4 +149,115 @@ test('empties trash after confirmation', async ({ page }) => {
   await expect(treeItem(page, first)).toHaveCount(0);
   await expect(treeItem(page, second)).toHaveCount(0);
   await expect(page.getByText('Trash is empty.')).toBeVisible();
+});
+
+const navButton = (page: Page, name: string) =>
+  page
+    .getByRole('navigation', { name: 'Primary' })
+    .getByRole('button', { name, exact: true });
+
+/** The row around a note's button; it carries the selection highlight. */
+const noteRow = (page: Page, title: string) =>
+  fileTree(page)
+    .locator('[data-note-id]')
+    .filter({ has: treeItem(page, title) });
+
+const SELECTED = /(^|\s)bg-accent(\s|$)/;
+
+async function expandAllFolders(page: Page) {
+  const expand = page.getByRole('button', {
+    name: 'Expand all folders',
+    exact: true
+  });
+  if (await expand.isVisible()) await expand.click();
+  await expect(
+    page.getByRole('button', { name: 'Collapse all folders', exact: true })
+  ).toBeVisible();
+}
+
+test('locates the open note from Favourites in Home', async ({ page }) => {
+  await expandAllFolders(page);
+  await treeItem(page, 'Sprint planning').click();
+  await page
+    .getByRole('button', { name: 'Collapse all folders', exact: true })
+    .click();
+  await expect(treeItem(page, 'Sprint planning')).toHaveCount(0);
+
+  await navButton(page, 'Favourites').click();
+  await page
+    .getByRole('button', { name: 'Locate the open note', exact: true })
+    .click();
+
+  await expect(navButton(page, 'Home')).toHaveAttribute('aria-current', 'page');
+  await expect(treeItem(page, 'Sprint planning')).toBeInViewport();
+  await expect(noteRow(page, 'Sprint planning')).toHaveClass(SELECTED);
+});
+
+test('says so when a tag filter hides the open note', async ({ page }) => {
+  await expandAllFolders(page);
+  await treeItem(page, 'Sprint planning').click();
+  await openDetailsPanel(page);
+  await page.getByRole('button', { name: 'Add', exact: true }).click();
+  const tagInput = page
+    .getByRole('dialog', { name: 'Add' })
+    .getByPlaceholder('Search or create tag…');
+  await tagInput.fill('locate-side');
+  await tagInput.press('Enter');
+  await expect(
+    page.getByRole('button', { name: 'Remove tag locate-side' })
+  ).toBeVisible();
+
+  await treeItem(page, 'Welcome').click();
+  await page
+    .getByRole('button', { name: 'Filter by tag', exact: true })
+    .click();
+  await page
+    .getByRole('dialog', { name: 'Filter by tag' })
+    .getByRole('button', { name: 'locate-side', exact: true })
+    .click();
+  await page.keyboard.press('Escape');
+  await expect(treeItem(page, 'Welcome')).toHaveCount(0);
+
+  await page
+    .getByRole('button', { name: 'Locate the open note', exact: true })
+    .click();
+  await expect(
+    page
+      .getByRole('status')
+      .filter({ hasText: "The open note isn't in the file tree." })
+  ).toBeVisible();
+});
+
+test('Delete after Collapse all leaves the rows it hid alone', async ({
+  page
+}) => {
+  const first = `Delete control A ${Date.now()}`;
+  const second = `Delete control B ${Date.now()}`;
+  await createRootNote(page, first);
+  await createRootNote(page, second);
+  await expandAllFolders(page);
+
+  // Two rows inside folders, selected, then hidden by Collapse all.
+  await treeItem(page, 'Sprint planning').click({
+    modifiers: ['ControlOrMeta']
+  });
+  await treeItem(page, 'Ideas').click({ modifiers: ['ControlOrMeta'] });
+  await expect(noteRow(page, 'Sprint planning')).toHaveClass(SELECTED);
+  await expect(noteRow(page, 'Ideas')).toHaveClass(SELECTED);
+  await page
+    .getByRole('button', { name: 'Collapse all folders', exact: true })
+    .click();
+  await page.keyboard.press('Delete');
+
+  // Control: the same Delete on two visible selected rows trashes them.
+  await treeItem(page, first).click({ modifiers: ['ControlOrMeta'] });
+  await treeItem(page, second).click({ modifiers: ['ControlOrMeta'] });
+  await page.keyboard.press('Delete');
+  await expect(treeItem(page, first)).toHaveCount(0);
+  await expect(treeItem(page, second)).toHaveCount(0);
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+
+  await expandAllFolders(page);
+  await expect(treeItem(page, 'Sprint planning')).toBeVisible();
+  await expect(treeItem(page, 'Ideas')).toBeVisible();
 });

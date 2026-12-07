@@ -11,14 +11,15 @@ import {
 import { audit, type Expected } from './expect.js';
 import { log, say, setLogFile } from './log.js';
 import { describe } from './read.js';
-import { signIn, steps } from './sync.js';
+import { signIn, step, steps } from './sync.js';
 
 export interface Spec {
   /** Device name → account tag, in launch order. `null` starts signed out. */
   devices: Record<string, string | null>;
   /** Accounts with no device of their own, such as a member who never syncs. */
   accounts?: string[];
-  /** After the audit, sign a new device into this account and audit it too. */
+  /** After the audit, sign a new device into this account and audit it too.
+   *  Its first sync's time and the database it leaves are logged. */
   fresh?: string;
   /** Device name → a database from 0.4 it starts on. */
   databases?: Record<string, string>;
@@ -98,7 +99,22 @@ export async function scenario(
       const fresh = await startDevice('fresh', 3, runDir);
       devices = [fresh];
       await signIn(fresh, accounts[spec.fresh]);
-      await steps([fresh], 3);
+      const syncStarted = Date.now();
+      await step(fresh);
+      const firstSync = {
+        ms: Date.now() - syncStarted,
+        versions: fresh.query<{ n: number }>(
+          'SELECT count(*) AS n FROM note_versions'
+        )[0].n,
+        bytes: fresh.query<{ n: number }>(
+          'SELECT page_count * page_size AS n FROM pragma_page_count(), pragma_page_size()'
+        )[0].n
+      };
+      log('first sync', firstSync);
+      say(
+        `first sync took ${firstSync.ms} ms: ${firstSync.versions} note_versions rows, database ${(firstSync.bytes / 1048576).toFixed(2)} MB`
+      );
+      await steps([fresh], 2);
       problems.push(
         ...(await audit([fresh], forFresh(expected, spec.devices, spec.fresh)))
       );

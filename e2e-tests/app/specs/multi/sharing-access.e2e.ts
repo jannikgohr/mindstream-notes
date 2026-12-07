@@ -477,4 +477,86 @@ describe('T4 sharing a folder: links, keys and access', function () {
       'does_not_exist'
     );
   });
+
+  // --- Move to root only where a note can leave its share (#247) ---
+  it('offers Move to root to the owner, not to a member', async () => {
+    const folderName = `Root Move ${RUN_ID}`;
+    const folder = await createCollectionFixture(browserA, folderName, null);
+    const noteTitle = `Root move note ${RUN_ID}`;
+    const note = await createNoteFixture(browserA, noteTitle, '', folder.id);
+    await invokeTauri(browserA, 'invite_collection', {
+      input: {
+        collection_id: folder.id,
+        username: accounts.recipient.username,
+        access_level: 'read_write'
+      }
+    });
+    await syncClient(browserA);
+    let invite: IncomingShareFixture | undefined;
+    await browserB.waitUntil(
+      async () => {
+        invite = (
+          await invokeTauri<IncomingShareFixture[]>(
+            browserB,
+            'list_incoming_shares'
+          )
+        ).find((share) => share.name === folderName);
+        return invite !== undefined;
+      },
+      { timeout: 60_000, timeoutMsg: 'the invitation did not reach B' }
+    );
+    await invokeTauri(browserB, 'accept_share', {
+      invitationId: invite?.invitation_id
+    });
+    await selectTreeSource(browserB, 'Shared');
+    await browserB.waitUntil(
+      async () => {
+        await syncClient(browserB);
+        return B.isDisplayed(folderName, 1_000);
+      },
+      { timeout: 180_000, timeoutMsg: 'the shared folder did not reach B' }
+    );
+
+    const rowMenu = async (
+      client: WebdriverIO.Browser,
+      helpers: ClientHelpers
+    ) => {
+      await helpers.clickElement(helpers.treeItem(noteTitle), {
+        button: 'right'
+      });
+      let items: string[] = [];
+      await client.waitUntil(async () => {
+        items = await client.execute(() =>
+          Array.from(document.querySelectorAll('[role="menuitem"]')).map(
+            (item) => item.textContent?.trim() ?? ''
+          )
+        );
+        return items.length > 0;
+      });
+      await client.keys('Escape');
+      await client.$('[role="menuitem"]').waitForExist({ reverse: true });
+      return items;
+    };
+    const offersMoveToRoot = (items: string[]) =>
+      items.some((item) => item.startsWith('Move to root'));
+
+    await B.openFolder(folderName);
+    expect(offersMoveToRoot(await rowMenu(browserB, B))).toBe(false);
+    await browserB.execute((id: string) => {
+      document
+        .querySelector<HTMLButtonElement>(
+          `[data-note-id="${id}"] button[aria-label="Add to favourites"]`
+        )
+        ?.click();
+    }, note.id);
+    await B.clickElement(
+      browserB.$('nav[aria-label="Primary"] button[aria-label="Favourites"]')
+    );
+    expect(offersMoveToRoot(await rowMenu(browserB, B))).toBe(false);
+    await selectTreeSource(browserB, 'Home');
+
+    await selectTreeSource(browserA, 'Home');
+    await A.openFolder(folderName);
+    expect(offersMoveToRoot(await rowMenu(browserA, A))).toBe(true);
+  });
 });
