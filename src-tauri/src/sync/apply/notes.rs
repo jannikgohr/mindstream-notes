@@ -43,9 +43,25 @@ pub(in crate::sync) fn claim_note(
     scope: Option<&str>,
     preserve_local_edits: bool,
 ) -> AppResult<Pulled<Option<String>>> {
+    claim_note_then(db, payload, uid, etag, scope, preserve_local_edits, |_| ())
+}
+
+/// [`claim_note`], with `then` run on the written note in the same commit.
+fn claim_note_then(
+    db: &Db,
+    payload: &NotePayload,
+    uid: &str,
+    etag: &str,
+    scope: Option<&str>,
+    preserve_local_edits: bool,
+    then: impl FnOnce(&Connection),
+) -> AppResult<Pulled<Option<String>>> {
     // Decided and written under one lock: a move made here in between would
-    // be written over by a decision that no longer holds.
+    // be written over by a decision that no longer holds. One commit, as a
+    // first sync makes one per note and each waits on the disk.
     let claimed = db.with_conn_mut(|c| {
+        let tx = c.transaction()?;
+        let c = &tx;
         let claim = may_write(
             c,
             "notes",
@@ -71,9 +87,9 @@ pub(in crate::sync) fn claim_note(
             }
             claim => claim,
         };
-        match claim {
-            Claim::Refuse => Ok(None),
-            Claim::Retired => Ok(Some(None)),
+        let claimed = match claim {
+            Claim::Refuse => None,
+            Claim::Retired => Some(None),
             Claim::Write | Claim::Take | Claim::Reshared => {
                 let reshared = claim == Claim::Reshared;
                 if reshared {
@@ -92,9 +108,14 @@ pub(in crate::sync) fn claim_note(
                 };
                 let written = apply_at(c, payload, home, preserve_local_edits)?;
                 arrived(c, "notes", &payload.id, payload.came_from.as_ref())?;
-                Ok(Some(Some(written)))
+                if written.is_some() {
+                    then(c);
+                }
+                Some(Some(written))
             }
-        }
+        };
+        tx.commit()?;
+        Ok(claimed)
     })?;
     match claimed {
         None => Ok(Pulled::Refused),
@@ -120,13 +141,12 @@ pub(in crate::sync) fn claim_pulled_note(
     let before = crate::history::before_pull(db, &payload.id)
         .inspect_err(|e| log::warn!("[sync] history before pull of {}: {e}", payload.id))
         .ok();
-    let pulled = claim_note(db, payload, uid, etag, scope, preserve_local_edits)?;
-    if let (Pulled::Done(Some(_)), Some(before)) = (&pulled, before) {
-        if let Err(e) = crate::history::after_pull(db, &payload.id, before) {
+    claim_note_then(db, payload, uid, etag, scope, preserve_local_edits, |c| {
+        let Some(before) = before else { return };
+        if let Err(e) = crate::history::after_pull(c, &payload.id, before) {
             log::warn!("[sync] history after pull of {}: {e}", payload.id);
         }
-    }
-    Ok(pulled)
+    })
 }
 
 /// Apply a decoded note payload without asking `may_write`, for tests of
@@ -146,7 +166,12 @@ pub(in crate::sync) fn apply_note_payload(
         scope,
         reshared: false,
     };
-    db.with_conn_mut(|c| apply_at(c, payload, home, preserve_local_edits))
+    db.with_conn_mut(|c| {
+        let tx = c.transaction()?;
+        let written = apply_at(&tx, payload, home, preserve_local_edits)?;
+        tx.commit()?;
+        Ok(written)
+    })
 }
 
 /// The item and space a note's row belongs to once a payload is applied.
@@ -241,7 +266,9 @@ pub(in crate::sync) fn absorb_unseen_note(
             scope: row_scope.as_deref(),
             reshared: false,
         };
-        apply_at(c, payload, home, true)?;
+        let tx = c.transaction()?;
+        apply_at(&tx, payload, home, true)?;
+        tx.commit()?;
         // What it shows from where it was comes along, as with the move.
         if let Some(left) = left {
             mindstream_storage_core::sharing::bring_shown_assets(c, &payload.id, &left)?;
@@ -251,7 +278,7 @@ pub(in crate::sync) fn absorb_unseen_note(
 }
 
 fn apply_at(
-    c: &mut Connection,
+    tx: &Connection,
     payload: &NotePayload,
     home: Home,
     preserve_local_edits: bool,
@@ -265,8 +292,6 @@ fn apply_at(
     // The pull's own say: the stored role catches up only after it.
     let writable = preserve_local_edits;
     {
-        let tx = c.transaction()?;
-
         // Existing local row, if any. We need yrs_state and note_kind to merge
         // the body, plus the LWW metadata to preserve when the row is unsent.
         let existing: Option<LocalNoteState> = tx
@@ -299,7 +324,7 @@ fn apply_at(
             )
             .optional()?;
         let local_tags = if existing.is_some() {
-            load_tags_for_note(&tx, &payload.id)?
+            load_tags_for_note(tx, &payload.id)?
         } else {
             Vec::new()
         };
@@ -323,7 +348,7 @@ fn apply_at(
                 Some(Meeting::Import)
             }
             Some(_) if preserve_local_edits => {
-                mindstream_storage_core::old_vault::first_meeting(&tx, &payload.id)?
+                mindstream_storage_core::old_vault::first_meeting(tx, &payload.id)?
             }
             _ => None,
         };
@@ -346,7 +371,7 @@ fn apply_at(
                     created: wire_time(payload.created).unwrap_or(local.created),
                     modified: wire_time(payload.modified).unwrap_or(local.modified),
                     parent_collection_id: resolve_parent_id(
-                        &tx,
+                        tx,
                         payload.parent_folder_id.as_deref(),
                         spaces::id(scope),
                         false,
@@ -363,7 +388,7 @@ fn apply_at(
                 };
                 let tags = tags_crdt::tags(&payload.tags_state);
                 let parent = remote.parent_collection_id.clone();
-                keep_import_copy(&tx, &payload.id, &remote, &tags, scope, parent.as_deref())?;
+                keep_import_copy(tx, &payload.id, &remote, &tags, scope, parent.as_deref())?;
             }
             if local_wins {
                 // The row stays as it is and goes up over the item, where
@@ -376,7 +401,7 @@ fn apply_at(
                             payload.id,
                             spaces::id(scope),
                             resolve_parent_id(
-                                &tx,
+                                tx,
                                 payload.parent_folder_id.as_deref(),
                                 spaces::id(scope),
                                 false
@@ -385,15 +410,14 @@ fn apply_at(
                     )?;
                 }
                 if let (Some(uid), Some(etag)) = (uid, etag) {
-                    sync_items::set_live(&tx, "note", &payload.id, spaces::id(scope), uid, etag)?;
+                    sync_items::set_live(tx, "note", &payload.id, spaces::id(scope), uid, etag)?;
                 }
-                tx.commit()?;
                 return Ok(Some(payload.id.clone()));
             }
             if differ {
                 let parent = if reshared {
                     resolve_parent_id(
-                        &tx,
+                        tx,
                         payload.parent_folder_id.as_deref(),
                         spaces::id(scope),
                         false,
@@ -402,7 +426,7 @@ fn apply_at(
                     local.parent_collection_id.clone()
                 };
                 keep_import_copy(
-                    &tx,
+                    tx,
                     &payload.id,
                     local,
                     &local_tags,
@@ -423,7 +447,7 @@ fn apply_at(
                 !yrs_doc::contains_state(&payload.yrs_state, &local.yrs_state)
             };
             if differs {
-                keep_import_copy(&tx, &payload.id, local, &local_tags, None, None)?;
+                keep_import_copy(tx, &payload.id, local, &local_tags, None, None)?;
             }
         }
         // Where the import's two versions met, the row takes the remote one.
@@ -486,7 +510,7 @@ fn apply_at(
             .is_some_and(|local| payload.order.is_later_than(&local.order));
         let remote_parent = if changes_space || !keep_local_meta || moved_later {
             resolve_parent_id(
-                &tx,
+                tx,
                 payload.parent_folder_id.as_deref(),
                 spaces::id(scope),
                 false,
@@ -502,7 +526,7 @@ fn apply_at(
             };
             if reshared {
                 keep_import_copy(
-                    &tx,
+                    tx,
                     &payload.id,
                     local,
                     &local_tags,
@@ -510,7 +534,7 @@ fn apply_at(
                     parent.as_deref(),
                 )?;
             } else {
-                keep_conflict_copy(&tx, local, parent.as_deref(), &local_tags, scope)?;
+                keep_conflict_copy(tx, local, parent.as_deref(), &local_tags, scope)?;
             }
         }
         let (merged_state, unsent_after) = match &existing {
@@ -707,7 +731,7 @@ fn apply_at(
         // can only read: whoever moved it there put its attachments up.
         if changes_space && writable {
             mindstream_storage_core::sharing::rehome_assets_for_notes(
-                &tx,
+                tx,
                 std::slice::from_ref(&payload.id),
                 scope,
                 true,
@@ -783,7 +807,7 @@ fn apply_at(
         }
 
         if let (Some(uid), Some(etag)) = (uid, etag) {
-            sync_items::set_live(&tx, "note", &payload.id, spaces::id(scope), uid, etag)?;
+            sync_items::set_live(tx, "note", &payload.id, spaces::id(scope), uid, etag)?;
         }
 
         // Refresh the query-friendly projection from the CRDT-visible tags.
@@ -801,9 +825,7 @@ fn apply_at(
         // arrived first, register this note's markdown/PDF references as soon
         // as its final body is available. Missing assets are skipped here and
         // reconciled by apply_asset_payload when their bytes arrive later.
-        crate::assets::register_body_refs(&tx, &payload.id, &body)?;
-
-        tx.commit()?;
+        crate::assets::register_body_refs(tx, &payload.id, &body)?;
         Ok(Some(payload.id.clone()))
     }
 }
