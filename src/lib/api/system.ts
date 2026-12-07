@@ -1,35 +1,59 @@
 /**
- * Tiny system-introspection bridge. Mirror of src-tauri/src/system.rs.
- *
- * Currently one call: `isAppImageInstall()`. The updater action uses it
- * to skip the in-app update flow on Linux installs the Tauri updater
- * can't apply (rpm / deb), pointing the user to a manual download
- * instead of starting a download that hangs in the install phase.
+ * System introspection. Mirror of src-tauri/src/system.rs.
  */
 
 import {
-  assertBoolean,
+  assertRecord,
+  assertString,
   assertVoid,
   isTauri,
+  optionalString,
   TauriCommandName,
   invokeTauri
 } from './core';
 
+const INSTALL_SOURCES = [
+  'appimage',
+  'deb',
+  'rpm',
+  'msi',
+  'nsis',
+  'macos',
+  'google-play',
+  'sideload',
+  'unknown'
+] as const;
+
+export type InstallSource = (typeof INSTALL_SOURCES)[number];
+
+/** How this copy was installed: the package format, or the Android store. */
+export async function installSource(): Promise<InstallSource> {
+  const value = await invokeTauri<unknown>(TauriCommandName.InstallSource);
+  if (!INSTALL_SOURCES.includes(value as InstallSource))
+    throw new Error(`unknown install source ${String(value)}`);
+  return value as InstallSource;
+}
+
+export interface LatestRelease {
+  version: string;
+  lastBreaking: string | null;
+  upgradeNotes: string | null;
+}
+
 /**
- * True when the running binary was launched as an AppImage (i.e. the
- * `APPIMAGE` env var is set, which AppImage's AppRun wrapper exports).
- *
- * Returns false outside Tauri (browser dev) and on non-Linux platforms;
- * callers shouldn't rely on it as a substitute for `getPlatform() ===
- * 'linux'`. The only meaningful use is "we're on Linux — can the
- * updater plugin actually apply an update here?"
+ * The newest release in the updater manifest, fetched without the updater
+ * plugin, for installs the plugin can't update.
  */
-export async function isAppImageInstall(): Promise<boolean> {
-  if (!isTauri()) return false;
-  return assertBoolean(
-    await invokeTauri<unknown>(TauriCommandName.IsAppimageInstall),
-    'is_appimage_install response'
+export async function latestRelease(): Promise<LatestRelease> {
+  const reply = assertRecord(
+    await invokeTauri<unknown>(TauriCommandName.LatestRelease),
+    'latest release'
   );
+  return {
+    version: assertString(reply.version, 'release version'),
+    lastBreaking: optionalString(reply.lastBreaking, 'last breaking'),
+    upgradeNotes: optionalString(reply.upgradeNotes, 'upgrade notes')
+  };
 }
 
 /**

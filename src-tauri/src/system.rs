@@ -1,28 +1,192 @@
-//! Tiny system-introspection commands. Currently just one — `is_appimage_install`
-//! — gates the JS-side updater UI from offering an in-app update on Linux
-//! installs the Tauri updater plugin can't actually apply (rpm / deb).
+//! How this copy was installed, and the newest release for copies the
+//! updater plugin can't replace.
 //!
-//! Background: Tauri 2's `tauri-plugin-updater` Linux backend only knows how
-//! to replace an AppImage in place (it overwrites `$APPIMAGE` after
-//! verifying the minisign signature). When the user installed via rpm/deb,
-//! `$APPIMAGE` is unset, the running binary lives under `/usr/bin/...`, and
-//! the plugin currently has no graceful path for that — `downloadAndInstall()`
-//! never resolves and the progress dialog hangs in the install phase.
-//!
-//! Rather than wrestle with that on the JS side with timeouts and partial
-//! cleanups, we check up front whether we're an AppImage and short-circuit
-//! the updater action otherwise.
+//! The updater plugin replaces an AppImage, a Windows installer or a macOS
+//! app. Our release manifest only lists those, so a .deb or .rpm install
+//! would download the AppImage and fail to install it. Android has no
+//! updater plugin at all.
+
+use std::time::Duration;
+
+use serde::Serialize;
+use tauri::AppHandle;
+
+use crate::error::CommandResult;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum InstallSource {
+    Appimage,
+    Deb,
+    Rpm,
+    Msi,
+    Nsis,
+    Macos,
+    GooglePlay,
+    Sideload,
+    Unknown,
+}
 
 #[tauri::command]
-pub fn is_appimage_install() -> crate::error::CommandResult<bool> {
-    // AppImageLauncher / AppImage's own AppRun wrapper sets two env vars on
-    // launch: `APPIMAGE` (the path to the .AppImage file itself) and
-    // `APPDIR` (the temp mountpoint). Either one alone is enough proof —
-    // `APPIMAGE` is the canonical one consumed by Tauri's updater backend.
-    //
-    // Non-Linux callers shouldn't be invoking this (the JS gate is
-    // Linux-only), but if they do, the env check returns false everywhere
-    // except an actual AppImage launch, which is the correct conservative
-    // default.
-    Ok(std::env::var_os("APPIMAGE").is_some())
+pub fn install_source() -> CommandResult<InstallSource> {
+    Ok(detect())
+}
+
+#[cfg(not(target_os = "android"))]
+fn detect() -> InstallSource {
+    use tauri::utils::config::BundleType;
+
+    if std::env::var_os("APPIMAGE").is_some() {
+        return InstallSource::Appimage;
+    }
+    // The bundler stamps the format into each binary it packages. A build
+    // run straight from cargo has no stamp.
+    match tauri::utils::platform::bundle_type() {
+        Some(BundleType::AppImage) => InstallSource::Appimage,
+        Some(BundleType::Deb) => InstallSource::Deb,
+        Some(BundleType::Rpm) => InstallSource::Rpm,
+        Some(BundleType::Msi) => InstallSource::Msi,
+        Some(BundleType::Nsis) => InstallSource::Nsis,
+        Some(BundleType::App | BundleType::Dmg) => InstallSource::Macos,
+        None => InstallSource::Unknown,
+    }
+}
+
+#[cfg(target_os = "android")]
+fn detect() -> InstallSource {
+    match android::installer_package() {
+        Ok(Some(installer)) if installer == "com.android.vending" => InstallSource::GooglePlay,
+        Ok(_) => InstallSource::Sideload,
+        Err(error) => {
+            log::warn!("[system] installer lookup failed: {error}");
+            InstallSource::Unknown
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+mod android {
+    use jni::objects::{JObject, JString, JValue};
+    use jni::JavaVM;
+
+    /// `PackageManager.getInstallerPackageName`, deprecated in API 30 but
+    /// still answered, and the only form our minimum API 24 has.
+    pub fn installer_package() -> Result<Option<String>, String> {
+        let ctx = ndk_context::android_context();
+        if ctx.vm().is_null() || ctx.context().is_null() {
+            return Err("ndk_context is not initialised".into());
+        }
+        let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }
+            .map_err(|e| format!("JavaVM::from_raw: {e}"))?;
+        let mut env = vm
+            .attach_current_thread()
+            .map_err(|e| format!("attach_current_thread: {e}"))?;
+        let context = unsafe { JObject::from_raw(ctx.context().cast()) };
+
+        let result = (|| {
+            let manager = env
+                .call_method(
+                    &context,
+                    "getPackageManager",
+                    "()Landroid/content/pm/PackageManager;",
+                    &[],
+                )?
+                .l()?;
+            let name = env
+                .call_method(&context, "getPackageName", "()Ljava/lang/String;", &[])?
+                .l()?;
+            let installer = env
+                .call_method(
+                    &manager,
+                    "getInstallerPackageName",
+                    "(Ljava/lang/String;)Ljava/lang/String;",
+                    &[JValue::Object(&name)],
+                )?
+                .l()?;
+            if installer.is_null() {
+                return Ok(None);
+            }
+            let installer: String = env.get_string(&JString::from(installer))?.into();
+            Ok(Some(installer))
+        })();
+        result.map_err(|error: jni::errors::Error| {
+            let _ = env.exception_clear();
+            error.to_string()
+        })
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LatestRelease {
+    pub version: String,
+    pub last_breaking: Option<String>,
+    pub upgrade_notes: Option<String>,
+}
+
+/// Read the updater manifest named in `plugins.updater.endpoints`.
+#[tauri::command]
+pub async fn latest_release(app: AppHandle) -> CommandResult<LatestRelease> {
+    let endpoint = app
+        .config()
+        .plugins
+        .0
+        .get("updater")
+        .and_then(|updater| updater.get("endpoints"))
+        .and_then(|endpoints| endpoints.get(0))
+        .and_then(serde_json::Value::as_str)
+        .ok_or("no updater endpoint configured")?
+        .to_owned();
+    let manifest: serde_json::Value = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|e| e.to_string())?
+        .get(endpoint)
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|e| e.to_string())?
+        .json()
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(parse_manifest(&manifest).ok_or("the release manifest has no version")?)
+}
+
+fn parse_manifest(manifest: &serde_json::Value) -> Option<LatestRelease> {
+    let text = |key: &str| {
+        manifest
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+    };
+    Some(LatestRelease {
+        // The release workflow writes the tag, `v1.2.3`.
+        version: text("version")?.trim_start_matches('v').to_owned(),
+        last_breaking: text("last_breaking"),
+        upgrade_notes: text("upgrade_notes"),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manifest_version_drops_the_tag_prefix() {
+        let manifest = serde_json::json!({
+            "version": "v0.5.0",
+            "last_breaking": "0.5.0",
+            "upgrade_notes": "https://example.com/notes",
+            "platforms": {}
+        });
+        assert_eq!(
+            parse_manifest(&manifest),
+            Some(LatestRelease {
+                version: "0.5.0".into(),
+                last_breaking: Some("0.5.0".into()),
+                upgrade_notes: Some("https://example.com/notes".into()),
+            })
+        );
+        assert_eq!(parse_manifest(&serde_json::json!({ "notes": "x" })), None);
+    }
 }

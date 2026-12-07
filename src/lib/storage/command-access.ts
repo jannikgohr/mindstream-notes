@@ -106,7 +106,8 @@ const COMMAND_ACCESS: Record<`${TauriCommandName}`, CommandAccess> = {
   // Reads the cached text; with a `text` argument it stores it instead, see
   // `commandWrites`.
   pdf_page_text: 'read',
-  is_appimage_install: 'read',
+  install_source: 'read',
+  latest_release: 'read',
   text_checker_check: 'read',
   text_checker_test_connection: 'read',
   list_collection_members: 'read',

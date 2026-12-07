@@ -3,8 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const {
   check,
   isTauri,
-  isAppImageInstall,
-  getPlatform,
+  installSource,
+  latestRelease,
+  openExternalUrl,
   alert,
   confirm,
   relaunch,
@@ -15,8 +16,9 @@ const {
 } = vi.hoisted(() => ({
   check: vi.fn(),
   isTauri: vi.fn(),
-  isAppImageInstall: vi.fn(),
-  getPlatform: vi.fn(),
+  installSource: vi.fn(),
+  latestRelease: vi.fn(),
+  openExternalUrl: vi.fn(),
   alert: vi.fn(),
   confirm: vi.fn(),
   relaunch: vi.fn(),
@@ -34,8 +36,8 @@ vi.mock('$lib/api/updater', async (importOriginal) => ({
 }));
 vi.mock('@tauri-apps/api/event', () => ({ listen }));
 vi.mock('@tauri-apps/plugin-process', () => ({ relaunch }));
-vi.mock('$lib/platform', () => ({ getPlatform }));
-vi.mock('$lib/api', () => ({ isTauri, isAppImageInstall }));
+vi.mock('$lib/api', () => ({ isTauri, installSource, latestRelease }));
+vi.mock('$lib/api/external-url', () => ({ openExternalUrl }));
 vi.mock('$lib/components/confirm-dialog.svelte', () => ({ alert, confirm }));
 vi.mock('$lib/settings/i18n.svelte', () => ({ tUi: (k: string) => k }));
 
@@ -63,8 +65,9 @@ const NOTES = 'https://example.com/upgrade';
 beforeEach(() => {
   check.mockReset();
   isTauri.mockReset().mockReturnValue(true);
-  isAppImageInstall.mockReset().mockResolvedValue(true);
-  getPlatform.mockReset().mockReturnValue('windows');
+  installSource.mockReset().mockResolvedValue('nsis');
+  latestRelease.mockReset();
+  openExternalUrl.mockReset().mockResolvedValue(undefined);
   alert.mockReset().mockResolvedValue(undefined);
   confirm.mockReset().mockResolvedValue(false);
   relaunch.mockReset().mockResolvedValue(undefined);
@@ -190,13 +193,59 @@ describe('checkForAvailableUpdate', () => {
     expect(check).not.toHaveBeenCalled();
   });
 
-  it('skips non-AppImage Linux installs and can alert', async () => {
-    getPlatform.mockReturnValue('linux');
-    isAppImageInstall.mockResolvedValue(false);
+  it.each(['deb', 'rpm', 'sideload', 'unknown'])(
+    'offers a %s install the release without the updater plugin',
+    async (source) => {
+      installSource.mockResolvedValue(source);
+      latestRelease.mockResolvedValue({
+        version: '999.0.0',
+        lastBreaking: '999.0.0',
+        upgradeNotes: NOTES
+      });
+      expect(await checkForAvailableUpdate()).toMatchObject({
+        manual: source,
+        version: '999.0.0',
+        currentVersion: pkg.version,
+        breaking: { upgradeNotes: NOTES }
+      });
+      expect(check).not.toHaveBeenCalled();
+      expect(checkCoordinatedUpdate).not.toHaveBeenCalled();
+    }
+  );
+
+  it('tells a manual install it is up to date', async () => {
+    installSource.mockResolvedValue('deb');
+    latestRelease.mockResolvedValue({
+      version: pkg.version,
+      lastBreaking: null,
+      upgradeNotes: null
+    });
+    expect(await checkForAvailableUpdate({ alertOnCurrent: true })).toBeNull();
+    expect(alert).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'updater.upToDate.title' })
+    );
+  });
+
+  it('treats a failed install-source lookup as unknown', async () => {
+    installSource.mockRejectedValue(new Error('no command'));
+    latestRelease.mockResolvedValue({
+      version: '999.0.0',
+      lastBreaking: null,
+      upgradeNotes: null
+    });
+    expect((await checkForAvailableUpdate())?.manual).toBe('unknown');
+  });
+
+  it('sends a Google Play install to the store without a version check', async () => {
+    installSource.mockResolvedValue('google-play');
+    confirm.mockResolvedValue(true);
     expect(
       await checkForAvailableUpdate({ alertOnUnsupported: true })
     ).toBeNull();
-    expect(alert).toHaveBeenCalledOnce();
+    expect(latestRelease).not.toHaveBeenCalled();
+    expect(openExternalUrl).toHaveBeenCalledWith(
+      expect.stringContaining('play.google.com')
+    );
   });
 
   it('returns null and can alert when the check throws', async () => {
@@ -350,6 +399,20 @@ describe('installAvailableUpdate', () => {
     confirm.mockResolvedValueOnce(true).mockResolvedValueOnce(true);
     await installAvailableUpdate(available());
     expect(relaunch).toHaveBeenCalledOnce();
+  });
+
+  it('points a manual install to the release page instead of installing', async () => {
+    confirm.mockResolvedValue(true);
+    const dl = vi.fn();
+    await installAvailableUpdate({ ...available(dl), manual: 'deb' });
+    expect(confirm.mock.calls[0][0]).toMatchObject({
+      message: 'updater.manual.message updater.manual.deb',
+      confirmLabel: 'updater.manual.open'
+    });
+    expect(openExternalUrl).toHaveBeenCalledWith(
+      expect.stringContaining('/releases/latest')
+    );
+    expect(dl).not.toHaveBeenCalled();
   });
 
   it('alerts and bails when the install throws', async () => {

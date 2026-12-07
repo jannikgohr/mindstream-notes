@@ -247,31 +247,9 @@ export const SETTING_ACTIONS: Record<string, () => void | Promise<void>> = {
   }
 };
 
-/**
- * Strip the semver range marker from a `^x.y.z` / `~x.y.z` style spec so
- * we display a clean version string in the UI. Falls back to `'unknown'`
- * if the dependency isn't listed (e.g. a stripped-down build).
- */
-function depVersion(name: string): string {
-  const deps = (pkg as { dependencies?: Record<string, string> }).dependencies;
-  const devDeps = (pkg as { devDependencies?: Record<string, string> })
-    .devDependencies;
-  const raw = deps?.[name] ?? devDeps?.[name];
-  if (!raw) return 'unknown';
-  return raw.replace(/^[\^~>=<\s]+/, '');
-}
-
 /** Read-only display values for type='info' settings. */
 export const INFO_VALUES: Record<string, () => string> = {
   'about.appVersion': () => pkg.version,
-  'about.tauriVersion': () =>
-    [
-      `Tauri ${depVersion('@tauri-apps/api')}`,
-      `SvelteKit ${depVersion('@sveltejs/kit')}`,
-      `Svelte ${depVersion('svelte')}`,
-      `Milkdown Crepe ${depVersion('@milkdown/crepe')}`,
-      `dockview ${depVersion('dockview')}`
-    ].join(' · '),
   // Body of the "Managed mode" notice in the account section. Lives
   // here (rather than as a hardcoded string in the schema) so the
   // text routes through tUi and stays translatable.

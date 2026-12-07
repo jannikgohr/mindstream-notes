@@ -926,7 +926,8 @@ pub fn run() {
                 export_session::export_finish,
                 export_session::export_abort,
                 // System introspection
-                system::is_appimage_install,
+                system::install_source,
+                system::latest_release,
                 // Hotkey display state mirrored from the JS hotkey store
                 hotkeys::get_hotkey_display,
                 hotkeys::set_hotkey_displays,
