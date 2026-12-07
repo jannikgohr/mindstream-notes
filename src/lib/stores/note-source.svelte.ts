@@ -205,43 +205,6 @@ export function sharedBatchIsEditable(
   );
 }
 
-/**
- * Whether a batch of items may be moved onto `targetFolderId` inside the Shared
- * view. All-or-nothing (the caller blocks the whole drop otherwise):
- *  - the target must be an editable shared folder (not the shared-view root, not
- *    a read-only scope);
- *  - the target must not be one of the dragged folders nor a descendant of one
- *    (would orphan the subtree — mirrors the Home self/descendant guard);
- *  - every item must live in the *same* shared root as the target (intra-scope
- *    only — cross-scope moves are a destructive delete-from-owner + create and
- *    are rejected here).
- */
-export function sharedMoveIsLegal(
-  items: TreeItemRef[],
-  targetFolderId: string | null,
-  notesById: Record<string, NoteSummary>,
-  collectionsById: Record<string, Collection>
-): boolean {
-  if (items.length === 0) return false;
-  if (targetFolderId === null) return false;
-  const destRoot = sharedRootIdFor(targetFolderId, collectionsById);
-  if (!destRoot || collectionScopeIsReadOnly(destRoot, collectionsById)) {
-    return false;
-  }
-  for (const item of items) {
-    if (item.kind === 'folder') {
-      if (item.id === targetFolderId) return false;
-      if (collectionIsUnder(targetFolderId, item.id, collectionsById)) {
-        return false;
-      }
-    }
-    if (itemSharedRootId(item, notesById, collectionsById) !== destRoot) {
-      return false;
-    }
-  }
-  return true;
-}
-
 export function noteIsUnderShared(
   note: NoteSummary,
   collectionsById: Record<string, Collection>

@@ -1,0 +1,167 @@
+{
+  "folders": [
+    { "id": "home", "parent": null },
+    { "id": "home_sub", "parent": "home" },
+    { "id": "home_holder", "parent": null },
+    { "id": "nested_mine", "parent": "home_holder", "share": "mine" },
+    { "id": "mine", "parent": null, "share": "mine" },
+    { "id": "mine_sub", "parent": "mine" },
+    { "id": "theirs", "parent": null, "share": "read_write" },
+    { "id": "theirs_sub", "parent": "theirs" },
+    { "id": "theirs2", "parent": null, "share": "read_write" },
+    { "id": "theirs2_sub", "parent": "theirs2" },
+    { "id": "ro", "parent": null, "share": "read_only" },
+    { "id": "ro_sub", "parent": "ro" }
+  ],
+  "notes": [
+    { "id": "n_home", "parent": null },
+    { "id": "n_mine", "parent": "mine_sub" },
+    { "id": "n_theirs", "parent": "theirs_sub" },
+    { "id": "n_ro", "parent": "ro_sub" }
+  ],
+  "cases": [
+    {
+      "name": "a note within the vault",
+      "items": [["note", "n_home"]],
+      "target": "home_sub",
+      "ui": null,
+      "storage": null
+    },
+    {
+      "name": "a folder into its own subfolder",
+      "items": [["folder", "home"]],
+      "target": "home_sub",
+      "ui": "move_into_itself",
+      "storage": "move_into_itself"
+    },
+    {
+      "name": "a folder into itself",
+      "items": [["folder", "theirs_sub"]],
+      "target": "theirs_sub",
+      "ui": "move_into_itself",
+      "storage": "move_into_itself"
+    },
+    {
+      "name": "my shared folder into a vault folder",
+      "items": [["folder", "mine"]],
+      "target": "home_sub",
+      "ui": null,
+      "storage": null
+    },
+    {
+      "name": "my shared folder into a folder shared with me",
+      "items": [["folder", "mine"]],
+      "target": "theirs_sub",
+      "ui": "move_nested_share",
+      "storage": "move_nested_share"
+    },
+    {
+      "name": "a vault folder holding my shared folder into a folder shared with me",
+      "items": [["folder", "home_holder"]],
+      "target": "theirs_sub",
+      "ui": "move_nested_share",
+      "storage": "move_nested_share"
+    },
+    {
+      "name": "a vault folder holding my shared folder into my other shared folder",
+      "items": [["folder", "home_holder"]],
+      "target": "mine_sub",
+      "ui": null,
+      "storage": null
+    },
+    {
+      "name": "the top of a folder shared with me into the vault",
+      "items": [["folder", "theirs"]],
+      "target": "home",
+      "ui": "move_share_top",
+      "storage": "move_share_top"
+    },
+    {
+      "name": "the top of a folder shared with me into another one",
+      "items": [["folder", "theirs"]],
+      "target": "theirs2_sub",
+      "ui": "move_share_top",
+      "storage": "move_share_top"
+    },
+    {
+      "name": "a note within a folder shared with me",
+      "items": [["note", "n_theirs"]],
+      "target": "theirs",
+      "ui": null,
+      "storage": null
+    },
+    {
+      "name": "a note out of a folder shared with me",
+      "items": [["note", "n_theirs"]],
+      "target": "home",
+      "ui": "move_other_share",
+      "storage": null
+    },
+    {
+      "name": "a subfolder of a folder shared with me to the vault root",
+      "items": [["folder", "theirs_sub"]],
+      "target": null,
+      "ui": "move_other_share",
+      "storage": null
+    },
+    {
+      "name": "a vault note into a folder shared with me",
+      "items": [["note", "n_home"]],
+      "target": "theirs_sub",
+      "ui": "move_other_share",
+      "storage": null
+    },
+    {
+      "name": "a note between two folders shared with me",
+      "items": [["note", "n_theirs"]],
+      "target": "theirs2_sub",
+      "ui": "move_other_share",
+      "storage": null
+    },
+    {
+      "name": "a mixed batch from the vault and a folder shared with me",
+      "items": [
+        ["note", "n_home"],
+        ["note", "n_theirs"]
+      ],
+      "target": "home_sub",
+      "ui": "move_other_share",
+      "storage": null
+    },
+    {
+      "name": "a note within a read-only folder",
+      "items": [["note", "n_ro"]],
+      "target": "ro",
+      "ui": "move_read_only",
+      "storage": "move_read_only"
+    },
+    {
+      "name": "a vault note into a read-only folder",
+      "items": [["note", "n_home"]],
+      "target": "ro_sub",
+      "ui": "move_read_only",
+      "storage": "move_read_only"
+    },
+    {
+      "name": "a note out of my shared folder",
+      "items": [["note", "n_mine"]],
+      "target": "home",
+      "ui": null,
+      "storage": null
+    },
+    {
+      "name": "a vault note into my shared folder",
+      "items": [["note", "n_home"]],
+      "target": "mine_sub",
+      "ui": null,
+      "storage": null
+    },
+    {
+      "name": "a subfolder of my shared folder to the vault root",
+      "items": [["folder", "mine_sub"]],
+      "target": null,
+      "ui": null,
+      "storage": null
+    }
+  ]
+}

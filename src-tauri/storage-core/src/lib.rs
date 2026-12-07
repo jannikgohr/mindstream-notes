@@ -11,6 +11,7 @@ pub mod handwriting;
 pub mod history;
 pub mod import;
 pub mod migrations;
+pub mod move_rules;
 pub mod moves;
 pub mod note_events;
 pub mod note_links;

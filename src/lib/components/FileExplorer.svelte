@@ -94,13 +94,13 @@
     noteIsUnderTrash,
     purgeableTrash,
     sharedFolderIsEditable,
-    sharedMoveIsLegal,
     trashView,
     type DesktopNoteSource
   } from '$lib/stores/note-source.svelte';
   import TrashScopeTabs from './TrashScopeTabs.svelte';
   import { pushToast } from './toast.svelte';
   import { toastRefusal } from '$lib/account/refusal';
+  import { moveRefusal, moveRefusalMessage } from '$lib/stores/move-rules';
   import {
     FILE_EXPLORER_SOURCES,
     defaultDraftText,
@@ -763,12 +763,13 @@
       tree.collectionsById
     );
     if (effect !== 'move') return false;
-    if (source !== 'shared') return canReorganize;
-    return sharedMoveIsLegal(
-      items,
-      targetFolderId,
-      tree.notesById,
-      tree.collectionsById
+    return (
+      moveRefusal(
+        items,
+        targetFolderId,
+        tree.notesById,
+        tree.collectionsById
+      ) === null
     );
   }
   // Files dragged in from the OS. The tree only declares itself a drop zone
@@ -856,21 +857,18 @@
       tree.collectionsById
     );
     if (effect === 'unchanged') return;
-    // Shared view: reject anything that isn't an intra-scope move into an
-    // editable folder, and tell the user why instead of silently no-oping.
-    if (
-      source === 'shared' &&
-      !sharedMoveIsLegal(
-        items,
-        targetFolderId,
-        tree.notesById,
-        tree.collectionsById
-      )
-    ) {
-      pushToast(tUi('fileTree.move.blockedShared'), { variant: 'error' });
+    // Drag over already refuses these. A drag from another window has no
+    // payload until the drop, so it is checked here.
+    const refusal = moveRefusal(
+      items,
+      targetFolderId,
+      tree.notesById,
+      tree.collectionsById
+    );
+    if (refusal) {
+      pushToast(moveRefusalMessage(refusal), { variant: 'error' });
       return;
     }
-    if (effect === 'into-itself') return;
     await moveManyTo(items, targetFolderId).catch(toastRefusal);
   }
 

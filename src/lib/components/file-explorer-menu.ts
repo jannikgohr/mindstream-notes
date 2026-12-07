@@ -36,6 +36,8 @@ import {
   restoreNote
 } from '$lib/stores/tree.svelte';
 import { trashWithUndo } from './trash-with-undo';
+import { toastRefusal } from '$lib/account/refusal';
+import { itemsMoveRefusal, moveRefusal } from '$lib/stores/move-rules';
 import { authSession } from '$lib/api/auth.svelte';
 import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
 import {
@@ -213,23 +215,34 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
       : null;
   }
 
-  function moveItem(item: TreeItemRef): MenuItem {
+  /** Move to… with the folder picker, or Move to root without one. Left
+   *  out where the item can't move there (see $lib/stores/move-rules). */
+  function moveItems(item: TreeItemRef): MenuItem[] {
     const startMove = ctx.startMove;
+    const { notesById, collectionsById } = tree;
     if (startMove) {
-      return {
-        label: tUi('fileTree.menu.moveTo'),
-        icon: FolderInput,
-        onSelect: () => startMove(item)
-      };
+      if (itemsMoveRefusal([item], notesById, collectionsById)) return [];
+      return [
+        {
+          label: tUi('fileTree.menu.moveTo'),
+          icon: FolderInput,
+          onSelect: () => startMove(item)
+        }
+      ];
     }
-    return {
-      label: tUi('fileTree.menu.moveToRoot'),
-      icon: FolderInput,
-      onSelect: () =>
-        void (item.kind === 'note'
-          ? moveNoteTo(item.id, null)
-          : moveCollectionTo(item.id, null))
-    };
+    if (moveRefusal([item], null, notesById, collectionsById)) return [];
+    return [
+      {
+        label: tUi('fileTree.menu.moveToRoot'),
+        icon: FolderInput,
+        onSelect: () =>
+          void (
+            item.kind === 'note'
+              ? moveNoteTo(item.id, null)
+              : moveCollectionTo(item.id, null)
+          ).catch(toastRefusal)
+      }
+    ];
   }
 
   function openNoteItems(id: string): MenuItem[] {
@@ -342,12 +355,15 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
     }
 
     if (!ctx.canReorganize) return [];
+    if (moveRefusal(items, null, tree.notesById, tree.collectionsById)) {
+      return [deleteBatchItem];
+    }
 
     return [
       {
         label: tUiFormat('fileTree.menu.batch.moveToRoot', count),
         icon: FolderInput,
-        onSelect: () => void moveManyTo(items, null)
+        onSelect: () => void moveManyTo(items, null).catch(toastRefusal)
       },
       'separator',
       deleteBatchItem
@@ -570,7 +586,7 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
               note?.title ?? tUi('fileTree.fallback.noteTitle')
             )
         },
-        moveItem({ kind: 'note', id }),
+        ...moveItems({ kind: 'note', id }),
         'separator',
         {
           label: tUi('fileTree.menu.delete'),
@@ -705,7 +721,7 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
               folder?.name ?? tUi('fileTree.fallback.folderName')
             )
         },
-        moveItem({ kind: 'folder', id }),
+        ...moveItems({ kind: 'folder', id }),
         ...sharingMenuGroup(id, folder),
         'separator',
         {

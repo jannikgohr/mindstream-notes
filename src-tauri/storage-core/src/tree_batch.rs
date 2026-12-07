@@ -29,19 +29,8 @@ pub fn move_many_items(
 ) -> AppResult<BatchCounts> {
     let tx = conn.transaction()?;
     let items = normalize_items(&tx, items)?;
-    for item in &items {
-        match item {
-            TreeItemRef::Note { id } => crate::sharing::ensure_note_writable(&tx, id)?,
-            TreeItemRef::Folder { id } => crate::sharing::ensure_subtree_writable(&tx, id)?,
-        }
-    }
     validate_target(&tx, target_collection_id.as_deref())?;
-    crate::sharing::ensure_parent_writable(&tx, target_collection_id.as_deref())?;
-    for item in &items {
-        if let TreeItemRef::Folder { id } = item {
-            validate_folder_move(&tx, id, target_collection_id.as_deref())?;
-        }
-    }
+    crate::move_rules::ensure_move_allowed(&tx, &items, target_collection_id.as_deref())?;
 
     let now = crate::time::now_ms();
     let mut counts = BatchCounts {
@@ -298,27 +287,6 @@ pub fn validate_target(conn: &Connection, target_collection_id: Option<&str>) ->
     } else {
         Err(AppError::NotFound(format!("collection {target_id}")))
     }
-}
-
-pub fn validate_folder_move(
-    conn: &Connection,
-    folder_id: &str,
-    target_collection_id: Option<&str>,
-) -> AppResult<()> {
-    let Some(target_id) = target_collection_id else {
-        return Ok(());
-    };
-    if target_id == folder_id {
-        return Err(AppError::InvalidArg(
-            "cannot move a collection into itself".into(),
-        ));
-    }
-    if collection_is_under(conn, target_id, folder_id)? {
-        return Err(AppError::InvalidArg(
-            "cannot move a collection into one of its descendants".into(),
-        ));
-    }
-    Ok(())
 }
 
 pub fn move_note(

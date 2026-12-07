@@ -473,10 +473,13 @@ pub fn create_as(
 }
 
 pub fn update(conn: &mut Connection, input: UpdateNote) -> AppResult<Note> {
-    crate::sharing::ensure_note_writable(conn, &input.id)?;
     if let Some(parent) = &input.parent_collection_id {
-        crate::sharing::ensure_parent_writable(conn, parent.as_deref())?;
+        let note = [crate::tree_batch::TreeItemRef::Note {
+            id: input.id.clone(),
+        }];
+        crate::move_rules::ensure_move_allowed(conn, &note, parent.as_deref())?;
     }
+    crate::sharing::ensure_note_writable(conn, &input.id)?;
     let now = crate::time::now_ms();
     let tx = conn.transaction()?;
 
