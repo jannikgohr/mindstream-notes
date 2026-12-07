@@ -20,6 +20,9 @@ pub(crate) async fn pick_save_path<R: Runtime>(
     app: &AppHandle<R>,
     dialog: SaveDialog<'_>,
 ) -> AppResult<Option<FilePath>> {
+    if let Some(answer) = crate::e2e_picker::take() {
+        return Ok(answer);
+    }
     let (tx, rx) = oneshot::channel();
     let extensions: Vec<&str> = dialog.extensions.iter().map(String::as_str).collect();
     app.dialog()

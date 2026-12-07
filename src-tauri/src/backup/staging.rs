@@ -35,15 +35,21 @@ pub async fn import_begin(app: AppHandle) -> CommandResult<Option<ImportPreview>
 }
 
 pub(super) async fn import_begin_inner(app: AppHandle) -> AppResult<Option<ImportPreview>> {
-    let (tx, rx) = oneshot::channel();
-    app.dialog()
-        .file()
-        .set_title("Import Mindstream Notes backup")
-        .add_filter("Mindstream backup", &["zip"])
-        .pick_file(move |path| {
-            let _ = tx.send(path);
-        });
-    let Some(file_path) = rx.await.map_err(|e| AppError::InvalidArg(e.to_string()))? else {
+    let picked = match crate::e2e_picker::take() {
+        Some(answer) => answer,
+        None => {
+            let (tx, rx) = oneshot::channel();
+            app.dialog()
+                .file()
+                .set_title("Import Mindstream Notes backup")
+                .add_filter("Mindstream backup", &["zip"])
+                .pick_file(move |path| {
+                    let _ = tx.send(path);
+                });
+            rx.await.map_err(|e| AppError::InvalidArg(e.to_string()))?
+        }
+    };
+    let Some(file_path) = picked else {
         return Ok(None);
     };
     #[cfg(not(target_os = "android"))]

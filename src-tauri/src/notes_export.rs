@@ -31,14 +31,20 @@ pub async fn notes_export_pick_dir(app: AppHandle) -> CommandResult<Option<Strin
 
 #[cfg(desktop)]
 async fn pick_dir_inner(app: AppHandle) -> AppResult<Option<String>> {
-    let (tx, rx) = oneshot::channel();
-    app.dialog()
-        .file()
-        .set_title("Export notes — pick a destination folder")
-        .pick_folder(move |path| {
-            let _ = tx.send(path);
-        });
-    let Some(file_path) = rx.await.map_err(|e| AppError::InvalidArg(e.to_string()))? else {
+    let picked = match crate::e2e_picker::take() {
+        Some(answer) => answer,
+        None => {
+            let (tx, rx) = oneshot::channel();
+            app.dialog()
+                .file()
+                .set_title("Export notes — pick a destination folder")
+                .pick_folder(move |path| {
+                    let _ = tx.send(path);
+                });
+            rx.await.map_err(|e| AppError::InvalidArg(e.to_string()))?
+        }
+    };
+    let Some(file_path) = picked else {
         return Ok(None);
     };
     let path = file_path

@@ -31,19 +31,24 @@ pub(super) async fn backup_now_inner(app: AppHandle) -> AppResult<Option<BackupR
     let _ = fs::create_dir_all(&default_dir);
     let suggested = suggested_filename();
 
-    let (tx, rx) = oneshot::channel();
-    app.dialog()
-        .file()
-        .set_title("Save Mindstream Notes backup")
-        .add_filter("Mindstream backup", &["zip"])
-        .set_file_name(&suggested)
-        .set_directory(&default_dir)
-        .set_can_create_directories(true)
-        .save_file(move |path| {
-            let _ = tx.send(path);
-        });
-
-    let Some(file_path) = rx.await.map_err(|e| AppError::InvalidArg(e.to_string()))? else {
+    let picked = match crate::e2e_picker::take() {
+        Some(answer) => answer,
+        None => {
+            let (tx, rx) = oneshot::channel();
+            app.dialog()
+                .file()
+                .set_title("Save Mindstream Notes backup")
+                .add_filter("Mindstream backup", &["zip"])
+                .set_file_name(&suggested)
+                .set_directory(&default_dir)
+                .set_can_create_directories(true)
+                .save_file(move |path| {
+                    let _ = tx.send(path);
+                });
+            rx.await.map_err(|e| AppError::InvalidArg(e.to_string()))?
+        }
+    };
+    let Some(file_path) = picked else {
         return Ok(None);
     };
     #[cfg(not(target_os = "android"))]

@@ -45,6 +45,7 @@ pub mod desktop_settings;
 #[cfg(desktop)]
 mod device_notifications;
 pub mod drawing;
+mod e2e_picker;
 pub mod environment;
 pub mod error;
 pub mod export_session;
@@ -884,6 +885,8 @@ pub fn run() {
                 worker_shutdown::take_undo_history,
                 #[cfg(feature = "e2e-data-dir")]
                 deep_links::e2e_open_address,
+                #[cfg(feature = "e2e-data-dir")]
+                e2e_picker::e2e_answer_next_picker,
                 #[cfg(feature = "e2e-data-dir")]
                 sharing::e2e_create_standalone_collection_invite,
                 #[cfg(feature = "e2e-data-dir")]

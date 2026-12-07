@@ -17,42 +17,14 @@
  * `e2e-data-dir` cargo feature). A relaunch against the *same* dir is how the
  * restart assertions work; a *fresh* dir per spec keeps runs from leaking.
  *
- * NOTE: this harness is a scaffold. The profile-dir + restart seam is wired to
- * the documented env override, but two things still need a real environment to
- * finish and validate (tracked in docs/internal/e2e/harness.md):
- *   - per-spec profile-dir injection requires respawning tauri-driver with new
- *     env (see `freshProfileDir` / wdio.conf `beforeSession`);
- *   - native file dialogs need a Rust-side test hook — `requireDialogHook`
- *     skips the specs that depend on it until that lands.
+ * NOTE: per-spec profile-dir injection requires respawning tauri-driver with
+ * new env (see `freshProfileDir` / wdio.conf `beforeSession`).
  */
 
 import { mkdtempSync } from 'node:fs';
 import { installPageDiagnostics } from './failure-capture.js';
 import { freemem, tmpdir, totalmem } from 'node:os';
 import { join } from 'node:path';
-
-/** A Mocha test context (`this`) — enough to call `.skip()`. */
-export interface Skippable {
-  skip(): void;
-}
-
-/**
- * Native-dialog test hook (export/import/PDF pickers). Not yet implemented on
- * the Rust side — see docs/internal/e2e/harness.md. Flip on via env once a hook exists so
- * the backup/PDF specs stop self-skipping.
- *
- * This is the app tier's one remaining flag, and unlike the removed
- * `MINDSTREAM_E2E_APP` / `MINDSTREAM_E2E_BACKEND` it does not describe whether
- * your environment is set up — those are now pre-flight checks that fail the
- * run (helpers/preflight.ts). This one marks specs whose production-side hook
- * does not exist yet, which no amount of environment setup can satisfy.
- */
-export const DIALOG_HOOK = process.env.MINDSTREAM_E2E_DIALOG_HOOK === '1';
-
-/** Skip suites that drive a native file dialog until the Rust hook lands. */
-export function requireDialogHook(ctx: Skippable): void {
-  if (!DIALOG_HOOK) ctx.skip();
-}
 
 /**
  * Allocate a throwaway profile directory for an isolated run. The value must be
