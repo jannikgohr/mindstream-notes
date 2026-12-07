@@ -160,7 +160,7 @@ const navButton = (page: Page, name: string) =>
 const noteRow = (page: Page, title: string) =>
   fileTree(page)
     .locator('[data-note-id]')
-    .filter({ has: treeItem(page, title) });
+    .filter({ has: page.getByRole('button', { name: title, exact: true }) });
 
 const SELECTED = /(^|\s)bg-accent(\s|$)/;
 
@@ -211,10 +211,7 @@ test('says so when a tag filter hides the open note', async ({ page }) => {
   await page
     .getByRole('button', { name: 'Filter by tag', exact: true })
     .click();
-  await page
-    .getByRole('dialog', { name: 'Filter by tag' })
-    .getByRole('button', { name: 'locate-side', exact: true })
-    .click();
+  await page.getByRole('button', { name: 'locate-side', exact: true }).click();
   await page.keyboard.press('Escape');
   await expect(treeItem(page, 'Welcome')).toHaveCount(0);
 

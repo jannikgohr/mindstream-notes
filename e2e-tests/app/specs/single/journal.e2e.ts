@@ -118,8 +118,12 @@ describe('Journal plugin', () => {
     await clickElement($('button[aria-label="Today"]'));
 
     const { key, weekday } = await today();
+    // The note is created first and tagged in a second write.
     await browser.waitUntil(
-      async () => (await dailyNotes(folderId)).some((n) => n.title === key),
+      async () =>
+        (await dailyNotes(folderId)).some(
+          (n) => n.title === key && n.tags.length > 0
+        ),
       { timeout: 15_000, timeoutMsg: 'today’s daily note was not created' }
     );
     const [note] = (await dailyNotes(folderId)).filter((n) => n.title === key);
@@ -127,42 +131,6 @@ describe('Journal plugin', () => {
     expect(full.body).toContain(`# ${key}`);
     expect(full.body).toContain(`It is ${weekday}.`);
     expect(note.tags).toEqual(['meeting']);
-  });
-
-  it('gives a note made from the template its tags minus the marker', async () => {
-    const notes = () =>
-      invoke<Summary[]>('list_notes', { includeTrashed: false });
-    const fromTemplate = async () => {
-      const before = new Set((await notes()).map((n) => n.id));
-      await clickName('New from template');
-      await clickElement(
-        $('//*[@role="menuitem" and normalize-space(.)="Daily template"]')
-      );
-      let made: Summary | undefined;
-      await browser.waitUntil(
-        async () => {
-          made = (await notes()).find((n) => !before.has(n.id));
-          return !!made;
-        },
-        { timeoutMsg: 'New from template made no note' }
-      );
-      return made!;
-    };
-
-    await clickElement($('nav button[aria-label="Home"]'));
-    expect((await fromTemplate()).tags).toEqual(['meeting']);
-
-    // A tag filter adds its tags to new notes, but never the marker.
-    await clickName('Filter by tag');
-    await clickElement(
-      $('//button[@aria-pressed and normalize-space(.)="template"]')
-    );
-    await clickName('Filtering by 1 tag');
-    expect((await fromTemplate()).tags).toEqual(['meeting']);
-
-    await clickName('Filtering by 1 tag');
-    await clickElement($('//button[normalize-space(.)="Clear filter"]'));
-    await clickName('Filter by tag');
   });
 
   it('steps to the next and previous month', async () => {
@@ -234,5 +202,41 @@ describe('Journal plugin', () => {
     await setPluginEnabledByName('Journal', true);
     await closeSettingsDialog(browser);
     await journal.waitForExist();
+  });
+
+  it('gives a note made from the template its tags minus the marker', async () => {
+    const notes = () =>
+      invoke<Summary[]>('list_notes', { includeTrashed: false });
+    const fromTemplate = async () => {
+      const before = new Set((await notes()).map((n) => n.id));
+      await clickName('New from template');
+      await clickElement(
+        $('//*[@role="menuitem" and normalize-space(.)="Daily template"]')
+      );
+      let made: Summary | undefined;
+      await browser.waitUntil(
+        async () => {
+          made = (await notes()).find((n) => !before.has(n.id));
+          return !!made?.tags.length;
+        },
+        { timeoutMsg: 'New from template made no tagged note' }
+      );
+      return made!;
+    };
+
+    await clickElement($('nav button[aria-label="Home"]'));
+    expect((await fromTemplate()).tags).toEqual(['meeting']);
+
+    // A tag filter adds its tags to new notes, but never the marker.
+    await clickName('Filter by tag');
+    await clickElement(
+      $('//button[@aria-pressed and normalize-space(.)="template"]')
+    );
+    await clickName('Filtering by 1 tag');
+    expect((await fromTemplate()).tags).toEqual(['meeting']);
+
+    await clickName('Filtering by 1 tag');
+    await clickElement($('//button[normalize-space(.)="Clear filter"]'));
+    await clickName('Filter by tag');
   });
 });

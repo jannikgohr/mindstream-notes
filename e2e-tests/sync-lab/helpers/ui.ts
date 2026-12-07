@@ -43,6 +43,8 @@ export async function click(d: Device, selector: string) {
 export async function reload(d: Device) {
   await d.client.refresh();
   await waitForClientReady(d.client, `reload:${d.name}`);
+  // The window turns the sync timer back on; see signIn.
+  await d.invoke('set_sync_schedule', { enabled: false, intervalSecs: 0 });
 }
 
 export const nav = (d: Device, label: 'Home' | 'Trash') =>

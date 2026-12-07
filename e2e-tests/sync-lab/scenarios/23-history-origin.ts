@@ -152,7 +152,14 @@ await scenario(
     await newest('open note, edits on both', open, 'local');
 
     await openNote(a2, pdf);
-    await listsMore('opened PDF', 0);
+    // The panel keeps the last note's versions until the PDF's load.
+    await a2.client.waitUntil(
+      async () => (await historyOrigins(a2)).length === history(a2, pdf).length,
+      {
+        timeout: 20_000,
+        timeoutMsg: "the panel never showed the PDF's history"
+      }
+    );
     shown = (await historyOrigins(a2)).length;
     await annotate(a1, pdf, 'A1-PDF');
     await step(a1);
