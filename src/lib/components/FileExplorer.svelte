@@ -1131,10 +1131,11 @@
   {#if pluginView}
     <PluginSidebarView ref={pluginView} {source} />
   {:else}
+    {#if source === 'trash'}
+      <TrashScopeTabs class="shrink-0 px-2 pt-2 text-xs" />
+    {/if}
     <div class="flex h-11 shrink-0 items-center justify-between gap-2 px-4">
-      {#if source === 'trash'}
-        <TrashScopeTabs class="-ml-2 text-xs" />
-      {:else}
+      {#if source !== 'trash'}
         <span
           class="min-w-0 truncate text-[10px] font-medium uppercase tracking-wider text-muted-foreground"
           >{source === 'home'
@@ -1147,7 +1148,7 @@
               )}</span
         >
       {/if}
-      <div class="flex shrink-0 items-center gap-0.5">
+      <div class="ml-auto flex shrink-0 items-center gap-0.5">
         <button
           type="button"
           class={HEADER_BUTTON_CLASS}

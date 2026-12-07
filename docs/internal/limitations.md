@@ -489,7 +489,7 @@ the same text see the same ids throughout.
   stay marked until the owner's devices purge them. Delete Permanently on one
   row still works for anyone who can write to it. Sharing a folder takes its
   trashed notes along, and the share dialog says how many.
-- **The trash has two tabs.** My vault holds the vault's rows and those in
+- **The trash has two tabs.** Mine holds the vault's rows and those in
   folders this account shares; Shared holds rows in folders others share with
   it and has no Empty Trash. A row goes by its nearest shared folder, as the
   purge does.
