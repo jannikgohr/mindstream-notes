@@ -71,7 +71,7 @@ jobs:
       - run: cargo install wasm-bindgen-cli --version 0.2.126 --locked
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium firefox webkit
-        timeout-minutes: 10
+        timeout-minutes: 15
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml -p mindstream-storage-core
       # vitest reads tsconfig.json, which extends a file this generates.
       - run: pnpm exec svelte-kit sync
@@ -132,7 +132,7 @@ jobs:
       - run: cargo install wasm-bindgen-cli --version 0.2.126 --locked
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium firefox
-        timeout-minutes: 10
+        timeout-minutes: 15
       - run: pnpm test:browser-sync
       - uses: actions/upload-artifact@v4
         if: failure()

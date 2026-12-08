@@ -230,7 +230,7 @@ jobs:
       # run tests the native tray menu under xvfb and a session bus.
       - name: Install Linux system deps
         if: runner.os == 'Linux'
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: |
           scripts/ci-apt-install.sh --no-install-recommends \
             libwebkit2gtk-4.1-dev \
@@ -674,7 +674,7 @@ jobs:
     runs-on: ubuntu-24.04
     needs: changes
     if: needs.changes.outputs.e2e == 'true'
-    timeout-minutes: 25
+    timeout-minutes: 30
     env:
       NODE_OPTIONS: --max-old-space-size=4096
     steps:
@@ -684,7 +684,7 @@ jobs:
       # below and is waited for just before the build.
       - name: Start installing desktop build dependencies
         run: |
-          scripts/ci-background.sh start apt 10m scripts/ci-apt-install.sh --no-install-recommends \
+          scripts/ci-background.sh start apt 15m scripts/ci-apt-install.sh --no-install-recommends \
             libwebkit2gtk-4.1-dev libsoup-3.0-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev
       - uses: pnpm/action-setup@v4
         with:
@@ -725,7 +725,7 @@ jobs:
           key: fixtures-v2-conformance-${{ runner.os }}-${{ runner.arch }}-${{ steps.fixture_toolchain.outputs.cachekey }}-${{ steps.fixture_node.outputs.node-version }}-${{ hashFiles('pnpm-lock.yaml', 'tsconfig.json', 'plugin-sdk/typescript/tsconfig.json', 'plugin-sdk/**/Cargo.lock', 'plugin-sdk/fixtures.mjs', 'plugin-sdk/fixture-cache.mjs', 'plugin-sdk/wit/**', 'plugin-sdk/typescript/lib/**', 'plugin-sdk/typescript/src/**', 'plugin-sdk/typescript/package.json', 'plugin-sdk/conformance/rust/Cargo.toml', 'plugin-sdk/conformance/rust/src/**', 'plugin-sdk/conformance/typescript/main.ts', 'plugin-sdk/prototypes/templates-rust/Cargo.toml', 'plugin-sdk/prototypes/templates-rust/src/**', 'plugin-sdk/examples/templates-typescript/*.ts', 'plugin-sdk/examples/typst-typescript/*.ts') }}
       - run: cargo install tauri-driver --locked
       - name: Wait for desktop build dependencies
-        timeout-minutes: 12
+        timeout-minutes: 17
         run: scripts/ci-background.sh wait apt
       # The suites' own build path (helpers/preflight.ts), not a second recipe
       # that could drift from it.
@@ -767,7 +767,7 @@ jobs:
     runs-on: ubuntu-24.04
     needs: [changes, app-e2e-build]
     if: needs.changes.outputs.e2e == 'true'
-    timeout-minutes: 30
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -796,7 +796,7 @@ jobs:
         run: scripts/ci-background.sh start backend 10m node backend/scripts/test-stack.mjs up
       - name: Start installing desktop test dependencies
         run: |
-          scripts/ci-background.sh start apt 10m scripts/ci-apt-install.sh --no-install-recommends \
+          scripts/ci-background.sh start apt 15m scripts/ci-apt-install.sh --no-install-recommends \
             libwebkit2gtk-4.1-dev libsoup-3.0-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev \
             webkit2gtk-driver xvfb xauth scrot dbus-x11 gnome-keyring
       - uses: pnpm/action-setup@v4
@@ -825,7 +825,7 @@ jobs:
           rmdir .output/app-e2e-bin
 
       - name: Wait for desktop test dependencies
-        timeout-minutes: 12
+        timeout-minutes: 17
         run: scripts/ci-background.sh wait apt
       - name: Wait for disposable collaboration backend
         if: matrix.suite != 'single'
