@@ -216,8 +216,17 @@ describe('openOrCreateNote', () => {
 
   it('looks up and creates one marked note at a time', async () => {
     let made: string | null = null;
+    let finish = () => {};
+    let creating = () => {};
+    const created = new Promise<void>((resolve) => (creating = resolve));
     noteDataLookup.mockImplementation(async () => made);
-    createNoteIn.mockImplementation(async () => (made = 'new-note'));
+    createNoteIn.mockImplementation(
+      () =>
+        new Promise<string>((resolve) => {
+          finish = () => resolve((made = 'new-note'));
+          creating();
+        })
+    );
     const ask = () =>
       openOrCreateNote({
         pluginId: 'p',
@@ -228,12 +237,37 @@ describe('openOrCreateNote', () => {
       });
 
     const first = ask();
+    await created;
+    // Asked again while the first is still creating it: it waits for that
+    // one instead of looking up on its own.
     const second = ask();
+    finish();
     expect(await Promise.all([first, second])).toEqual([
       'new-note',
       'new-note'
     ]);
+    expect(noteDataLookup).toHaveBeenCalledTimes(1);
     expect(await ask()).toBe('new-note');
     expect(createNoteIn).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a marked note in a folder shared with this account', async () => {
+    state.collectionsById = {
+      theirs: {
+        id: 'theirs',
+        parent_collection_id: null,
+        shared_role: 'read_write'
+      }
+    };
+    await expect(
+      openOrCreateNote({
+        pluginId: 'p',
+        title: 'Day',
+        parentId: 'theirs',
+        data: { day: 'd' },
+        match: 'day'
+      })
+    ).rejects.toThrow(/shared with you/);
+    expect(createNoteIn).not.toHaveBeenCalled();
   });
 });

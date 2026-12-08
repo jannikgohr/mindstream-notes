@@ -8,7 +8,10 @@
 
 import type { CreateNoteInput, NoteKind } from '$lib/api';
 import { noteDataLookup } from '$lib/api/plugin-note-data';
-import { noteIsUnderTrash } from '$lib/stores/note-source.svelte';
+import {
+  collectionIsSharedOrUnderShared,
+  noteIsUnderTrash
+} from '$lib/stores/note-source.svelte';
 import { requestOpenNote } from '$lib/stores/open-note-intent.svelte';
 import { createNoteIn, tree } from '$lib/stores/tree.svelte';
 import {
@@ -46,13 +49,14 @@ function pluginData(
   request: OpenOrCreateRequest
 ): CreateNoteInput['plugin_data'] {
   if (!request.data || !request.pluginId) return undefined;
-  const entries: Record<string, string> = {};
-  for (const [key, value] of Object.entries(request.data)) {
-    const json = JSON.stringify(value);
-    if (json === undefined)
-      throw new Error(`the data for '${key}' is not JSON`);
-    entries[key] = json;
-  }
+  const entries = Object.fromEntries(
+    Object.entries(request.data).map(([key, value]) => {
+      const json = JSON.stringify(value);
+      if (json === undefined)
+        throw new Error(`the data for '${key}' is not JSON`);
+      return [key, json];
+    })
+  );
   return { plugin_id: request.pluginId, entries };
 }
 
@@ -62,7 +66,19 @@ export async function openOrCreateNote(
 ): Promise<string> {
   const data = pluginData(request);
   const { title, parentId, match } = request;
-  const marker = match !== undefined && data ? data.entries[match] : undefined;
+  const marker =
+    match !== undefined && data && Object.hasOwn(data.entries, match)
+      ? data.entries[match]
+      : undefined;
+  // A lookup leaves out folders shared with this account, so a note made
+  // there would never be found again, and every request would make another.
+  if (
+    marker !== undefined &&
+    collectionIsSharedOrUnderShared(parentId, tree.collectionsById)
+  )
+    throw new Error(
+      'A note found by its data cannot be created in a folder shared with you'
+    );
   // The lookup runs under the lock too: a call that starts while another
   // creates the note waits for it rather than finding nothing.
   const find = async () =>
