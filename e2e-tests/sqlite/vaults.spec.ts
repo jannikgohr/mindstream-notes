@@ -161,13 +161,24 @@ test('two tabs own two vaults at once, and each keeps its own notes', async ({
   await expect(note(other, 'Home list')).toBeVisible();
   await expect(note(other, 'Work plan')).toHaveCount(0);
 
-  // A vault another tab owns can't be taken over or deleted from here.
+  // A rename in one tab reaches the tab that owns the vault.
   const fromOther = await vaultMenu(other);
-  await expect(fromOther.row('Work')).toContainText('Open');
+  await fromOther
+    .row('Work')
+    .getByRole('button', { name: 'Rename vault' })
+    .click();
+  const field = other.locator('.vault-switcher:visible input');
+  await field.fill('Office');
+  await field.press('Enter');
+  await expect(page).toHaveTitle('Office – Mindstream Notes');
+  await expect(currentVault(page)).toContainText('Office');
+
+  // A vault another tab owns can't be taken over or deleted from here.
+  await expect(fromOther.row('Office')).toContainText('Open');
   await expect(
-    fromOther.row('Work').getByRole('button', { name: 'Delete vault' })
+    fromOther.row('Office').getByRole('button', { name: 'Delete vault' })
   ).toHaveCount(0);
-  await fromOther.row('Work').getByRole('button').first().click();
+  await fromOther.row('Office').getByRole('button').first().click();
   await expect(other.getByText(/is open in another tab/)).toBeVisible();
 });
 

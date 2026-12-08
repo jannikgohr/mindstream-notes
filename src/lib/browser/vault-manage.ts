@@ -131,6 +131,15 @@ export async function openBrowserVault(
     throw new Error(tUi('vault.open.otherTab').replace('{name}', vault.name));
   const url = browserVaultUrl(id);
   if (inThisTab) {
+    // As when the app closes a vault window: editors, layout and settings
+    // first, rather than whatever the unload gets to.
+    const [{ flushBeforeAppClose }, { flushSettingsWrites }] =
+      await Promise.all([
+        import('$lib/editor/suspend-flush'),
+        import('$lib/settings/store.svelte')
+      ]);
+    await flushBeforeAppClose();
+    await flushSettingsWrites();
     location.assign(url);
     return;
   }
@@ -195,6 +204,11 @@ export async function deleteBrowserVault(id: string): Promise<void> {
         });
         await removeDirectory(names.directory);
         forgetVaultState(id);
+        try {
+          (await import('$lib/api/onboarding')).releaseBrowserOnboarding(id);
+        } catch (error) {
+          console.warn('[vaults] setup record left as it was', error);
+        }
       }
     );
   });

@@ -47,6 +47,9 @@ const vault = (id: string, name = id) => ({ id, name, created_at: '' });
 async function load(search = '') {
   vi.resetModules();
   window.history.replaceState(null, '', `/${search}`);
+  // Deleting is a write, so the app runs it only once this tab's vault is open.
+  const access = await import('$lib/storage/vault-access.svelte');
+  access.resetVaultAccessForTests('ready');
   const vaults = await import('./vaults');
   return {
     vaults,
@@ -199,6 +202,16 @@ describe('managing vaults', () => {
     };
     for (const [key, value] of Object.entries({ ...kept, ...forgotten }))
       localStorage.setItem(key, value);
+    // Setup was left running in the vault being deleted.
+    const setup = {
+      version: 1,
+      id: '00000000-0000-4000-8000-000000000000',
+      status: 'inProgress',
+      step: 'account',
+      vaultId: 'work',
+      freshInstall: false
+    };
+    localStorage.setItem('mindstream:onboarding:v1', JSON.stringify(setup));
 
     await manage.deleteBrowserVault('work');
 
@@ -207,6 +220,10 @@ describe('managing vaults', () => {
       expect(localStorage.getItem(key)).not.toBeNull();
     for (const key of Object.keys(forgotten))
       expect(localStorage.getItem(key)).toBeNull();
+    // Another vault can start setup again.
+    expect(
+      JSON.parse(localStorage.getItem('mindstream:onboarding:v1')!)
+    ).toEqual({ ...setup, vaultId: null });
     // New tabs open this tab's vault instead of the deleted one.
     expect(JSON.parse(localStorage.getItem(INDEX_KEY)!)).toEqual({
       last: 'default',

@@ -13,7 +13,7 @@ import {
   type Profile,
   type ProfilesView
 } from '$lib/api/profiles';
-import { browserVaultsEnabled } from '$lib/browser/vaults';
+import { browserVaultsEnabled, INDEX_KEY } from '$lib/browser/vaults';
 import { setSettingsVaultId } from '$lib/settings/store.svelte';
 import { invokeOrFallback, TauriCommandName, assertVoid } from '$lib/api/core';
 
@@ -71,6 +71,12 @@ function load(): Promise<void> {
     });
   return loadPromise;
 }
+
+// Another tab can create, rename or delete a vault.
+if (browserVaultsEnabled())
+  window.addEventListener('storage', (event) => {
+    if (event.key === INDEX_KEY && profilesState.loaded) void loadProfiles();
+  });
 
 /** Read the vault index from the backend. Safe to call repeatedly. */
 export async function loadProfiles(): Promise<void> {

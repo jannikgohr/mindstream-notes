@@ -136,21 +136,26 @@ the app uses. `src/lib/browser/vaults.ts` holds the list in localStorage
   the parameter into its URL, so a reload or bookmark keeps it. Without one,
   or with a vault that is not listed, it opens the vault a tab last opened or
   focused. A tab never opens an unlisted vault, which would create it again.
-  Switching loads the page on the other vault; the native app's new window is
-  a new tab. Two tabs can own two vaults at once, and the menu marks a vault
+  Switching saves editors, layout and settings, then loads the page on the
+  other vault; the native app's new window is a new tab. Two tabs can own two vaults at once, and the menu marks a vault
   another tab owns as open there. A page cannot bring another tab forward, so
   opening such a vault is refused with a message.
 - **Per-vault state follows the app.** Vault settings, the tab layout, sort
   order, open sidebars and plugin switches belong to the vault. Device
   settings, sidebar widths, theme presets and onboarding are shared by the
-  origin. Tabs take in device settings and widths another tab saves, because
-  each saves its whole copy.
+  origin. Tabs take in device settings, widths and vault list changes another
+  tab saves, because each saves its whole copy. Until the first vault saves
+  its own settings bucket it reads them from the device key, so another
+  vault's first save copies them out first. A setting with no definition left,
+  such as a disabled plugin's, stays in the vault bucket it was saved to.
+  With more than one vault the tab title starts with the vault's name.
 - **Deleting** asks first, refuses the tab's own vault and the last one, and
   takes the list's Web Lock and then the vault's lock without waiting, so a
   vault another tab owns cannot be deleted. It drops the list entry, then
   removes the directory, the recovery journal and every localStorage key
   ending in `:vault:<id>` (`forgetVaultState`). Name anything else kept per
-  vault, such as its sign-in, that way or forget it there. Opening a vault
+  vault, such as its sign-in, that way or forget it there. Setup left running
+  in the deleted vault is released, so another vault can start it. Opening a vault
   checks the list under
   the same lock, so a vault deleted meanwhile is not recreated. A tab closed
   partway through a deletion leaves unused files behind.

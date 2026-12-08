@@ -86,6 +86,12 @@ function browserOwned(id: string): OnboardingProgress {
     throw new Error('Onboarding session changed; reopen setup');
   return progress;
 }
+/** Setup left running in a deleted vault would block it in every other. */
+export function releaseBrowserOnboarding(vaultId: string): void {
+  const progress = browserProgress();
+  if (progress.status === 'inProgress' && progress.vaultId === vaultId)
+    saveBrowser({ ...progress, vaultId: null });
+}
 export function getOnboarding(): Promise<OnboardingProgress> {
   return invokeOrFallback(
     TauriCommandName.GetOnboarding,

@@ -16,7 +16,7 @@ import { browserTestVaultId } from './testing';
  * Settings and layout already used this ID for it. */
 export const FIRST_VAULT_ID = 'default';
 export const VAULT_URL_PARAM = 'vault';
-const INDEX_KEY = 'mindstream:browser-vaults:v1';
+export const INDEX_KEY = 'mindstream:browser-vaults:v1';
 export const INDEX_LOCK = 'mindstream:browser-vaults:index';
 
 export interface BrowserVaultIndex {

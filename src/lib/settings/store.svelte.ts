@@ -747,6 +747,25 @@ function persist() {
   }, 150);
 }
 
+/**
+ * Until the first vault saves its own bucket it reads its vault settings from
+ * the device key (see `loadRaw`), which another vault's save would rewrite
+ * without them.
+ */
+function keepFirstVaultSettings() {
+  if (
+    activeSettingsVaultId === DEFAULT_VAULT_ID ||
+    readAppStorage(vaultStorageKey(DEFAULT_VAULT_ID)) !== null
+  )
+    return;
+  const legacy = readStorage(DEVICE_STORAGE_KEY);
+  if (!legacy) return;
+  const own = Object.fromEntries(
+    Object.entries(legacy).filter(([id]) => settingDef(id)?.scope !== 'D')
+  );
+  writeAppStorage(vaultStorageKey(DEFAULT_VAULT_ID), JSON.stringify(own));
+}
+
 function persistNow() {
   // Preserve migration inputs. Native documents own persistence; a browser
   // snapshot from another window must never become a whole-document save.
@@ -761,11 +780,16 @@ function persistNow() {
     // we'd just be shadowing it with a stale snapshot.
     const device: Record<string, unknown> = {};
     const vault: Record<string, unknown> = {};
+    const saved = readStorage(vaultStorageKey(activeSettingsVaultId)) ?? {};
     for (const [id, value] of Object.entries(settings.values)) {
       if (id in SETTING_BINDINGS) continue;
-      if (scopeForId(id) === 'V') vault[id] = value;
+      // A setting whose definition is gone, such as a disabled plugin's,
+      // stays in the vault it was saved to.
+      if (scopeForId(id) === 'V' || (!settingDef(id) && id in saved))
+        vault[id] = value;
       else device[id] = value;
     }
+    keepFirstVaultSettings();
     archiveBrowserAppearance(activeSettingsVaultId);
     writeAppStorage(DEVICE_STORAGE_KEY, JSON.stringify(device));
     writeAppStorage(
