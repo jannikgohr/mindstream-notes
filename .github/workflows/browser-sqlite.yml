@@ -67,7 +67,7 @@ jobs:
           workspaces: src-tauri
           shared-key: browser-sqlite
       - run: scripts/ci-apt-install.sh clang lld
-        timeout-minutes: 5
+        timeout-minutes: 15
       - run: cargo install wasm-bindgen-cli --version 0.2.126 --locked
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium firefox webkit
@@ -128,7 +128,7 @@ jobs:
             backend/server
           shared-key: browser-sync
       - run: scripts/ci-apt-install.sh clang lld
-        timeout-minutes: 5
+        timeout-minutes: 15
       - run: cargo install wasm-bindgen-cli --version 0.2.126 --locked
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium firefox
