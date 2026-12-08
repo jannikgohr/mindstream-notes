@@ -12,6 +12,7 @@ import {
   type HostCall,
   type HostEffects
 } from './browser-host';
+import { loadPluginFiles, savePluginFiles } from './browser-storage';
 
 type HostImports = ReturnType<typeof browserHostImports>;
 
@@ -116,7 +117,11 @@ async function invoke(
   if (!plugin)
     throw new Error('scripted plugins are only available in the app');
   const component = await plugin.load();
-  const imports = browserHostImports(call, effects);
+  const files =
+    call.dataDirectory === undefined
+      ? undefined
+      : await loadPluginFiles(call.dataDirectory, call.pluginId);
+  const imports = browserHostImports(call, effects, files);
   const missing = component.componentImports.filter(
     (name) => !(name in imports)
   );
@@ -125,11 +130,18 @@ async function invoke(
       `plugin "${call.pluginId}" imports ${missing.join(', ')}, which the browser does not provide`
     );
   post({ id, started: true });
-  const instance = await component.instantiate(
-    component.getCoreModule,
-    imports
-  );
-  return instance.invoke(exportName, input);
+  try {
+    const instance = await component.instantiate(
+      component.getCoreModule,
+      imports
+    );
+    return instance.invoke(exportName, input);
+  } finally {
+    // Kept whether or not the call succeeds, as the app's writes are. An
+    // overrun terminates the Worker before this, and loses them.
+    if (files)
+      await savePluginFiles(call.dataDirectory!, call.pluginId, files.changes);
+  }
 }
 
 let queue = Promise.resolve();

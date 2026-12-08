@@ -495,7 +495,9 @@ limit count as export errors in the result, and the archive stays valid.
 snapshot through `storage-core/src/backup.rs`, so device secrets and plugin
 state stay behind on either. The browser also drops its save receipts. It
 writes manifest format 1, because format 2 requires the portable resources the
-app adds, and a reader uses that rule to spot incomplete backups. The snapshot
+app adds, and a reader uses that rule to spot incomplete backups. Plugin data
+is one of those resources, so a browser backup has none, as it has no plugin
+settings. The snapshot
 is read into Wasm memory whole, so a vault above 1 GiB is refused with a clear
 error. **Export vault** still works for those.
 
@@ -554,8 +556,7 @@ an asset glob over the plugin folder. Each component is its own lazy chunk.
 frontmatter writer, permission checks and refusal messages follow
 `src-tauri/plugin-runtime`, and `browser-host.test.ts` mirrors the Rust tests.
 Keep the two in step. The clock parses RFC 3339 by hand, because `Date` accepts
-`24:00` and rolls 30 February over to March where chrono refuses both. There
-is no plugin data directory, so storage calls refuse with `unavailable`. No
+`24:00` and rolls 30 February over to March where chrono refuses both. No
 native tool exists, so Typst falls back to source only, its editor does not ask
 for a `typst` binary, and the exports that need one are hidden. `batch` is not
 implemented, and a component that imports it fails with a message naming it.
@@ -569,10 +570,26 @@ download nor the call ahead of it counts.
 Calls queued behind an overrun are cancelled with it. Wasm memory is defined
 inside the component, so the page cannot cap it as Wasmtime does. That is
 acceptable only for components the app ships. A third-party plugin would also
-need install and storage before it could run here.
+need install before it could run here.
 
 Everything a call sends crosses `postMessage`, so the note snapshot and grant
 list must be plain arrays. A Svelte state proxy fails the structured clone.
+
+Plugin storage (`browser-storage.ts`) keeps a plugin's files where the app
+does, in `plugin-data/<plugin id>` inside the vault's OPFS directory, so
+deleting a vault or resetting a test vault removes them with it. That is why
+it uses OPFS and not IndexedDB, and OPFS is a real file tree, so directories,
+listing and recursive deletes need no model of their own. Host imports are
+synchronous and OPFS is not. Before a call of a plugin granted
+`pluginStorage.read` or `.write`, the Worker reads the plugin's directory into
+memory, the call works on that copy, and its writes and deletes go back in
+order after it returns, failed or not, before the reply. One tab owns a vault,
+so nothing else writes there meanwhile. Paths, the 4 MiB file limit, listing
+order and refusals follow `host.rs`; a directory lists with size 0, and OPFS
+has no symlinks to refuse. Two differences from the app: a call that overruns
+its deadline loses all its writes, where the app keeps those made before it,
+and every call reads every file, which suits state files but not a large
+store. Backups leave plugin data out (see **Back up now** above).
 `vite.config.ts` builds Workers as ES modules with the component plugin,
 because the plugin Worker imports components lazily.
 

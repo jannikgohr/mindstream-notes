@@ -6,9 +6,12 @@
  * transpiled by jco (`scripts/browser/plugin-components.mjs`), against these
  * imports. They answer as the Rust host does: `clock` follows `dates.rs`,
  * `markdown` follows `markdown.rs`, and permissions, refusals and their
- * messages follow `host.rs`. A browser has no plugin data directory and no
- * native tools, so storage and tool calls refuse as they do on mobile.
+ * messages follow `host.rs`. Storage works on a copy of the plugin's files
+ * (`browser-storage.ts`). A browser has no native tools, so tool calls refuse
+ * as they do on mobile.
  */
+
+import { MAX_STORAGE_FILE_BYTES, type PluginFiles } from './browser-storage';
 
 /** `types.note-meta`, as jco lifts and lowers it. */
 export interface HostNote {
@@ -80,6 +83,11 @@ export interface HostCall {
   activeRecognizer?: boolean;
   /** The snapshot behind `note-data.*`, for a call about one note. */
   noteData?: HostNoteDataSubject;
+  /**
+   * The OPFS directory of the vault, whose `plugin-data/<plugin id>` holds the
+   * plugin's files. Absent where there is none, and storage is unavailable.
+   */
+  dataDirectory?: string;
 }
 
 /** `jobs.job` as the host stores it once the call returns. */
@@ -570,7 +578,8 @@ function refuseWrite(tag: string, val?: string): never {
 /** The import object for one call, keyed the way jco's bindings look it up. */
 export function browserHostImports(
   call: HostCall,
-  effects: HostEffects = { jobs: [], texts: [] }
+  effects: HostEffects = { jobs: [], texts: [] },
+  files?: PluginFiles
 ): Record<string, Record<string, unknown>> {
   const granted = new Set(call.granted);
   const inkNote = (note: string) => {
@@ -636,9 +645,10 @@ export function browserHostImports(
     data.entries = entries;
     (effects.noteData ??= []).push({ noteId: note, key, value });
   };
-  const noStorage = (permission: string): never => {
+  const storage = (permission: string) => {
     need(permission);
-    refuse('unavailable', NO_DATA_DIRECTORY);
+    if (!files) refuse('unavailable', NO_DATA_DIRECTORY);
+    return files;
   };
   return {
     'mindstream:plugin/types': {},
@@ -684,10 +694,18 @@ export function browserHostImports(
       }
     },
     'mindstream:plugin/storage': {
-      read: () => noStorage('pluginStorage.read'),
-      list: () => noStorage('pluginStorage.read'),
-      write: () => noStorage('pluginStorage.write'),
-      delete: () => noStorage('pluginStorage.write')
+      read: (path: string) => storage('pluginStorage.read').read(path),
+      list: (path: string) => storage('pluginStorage.read').list(path),
+      write(path: string, contents: string) {
+        need('pluginStorage.write');
+        if (utf8Length(contents) > MAX_STORAGE_FILE_BYTES)
+          refuse(
+            'invalid',
+            `storage.write: '${path}' exceeds ${MAX_STORAGE_FILE_BYTES} bytes`
+          );
+        storage('pluginStorage.write').write(path, contents);
+      },
+      delete: (path: string) => storage('pluginStorage.write').delete(path)
     },
     'mindstream:plugin/jobs': {
       queue(job: {
