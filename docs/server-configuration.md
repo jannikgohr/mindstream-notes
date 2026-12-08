@@ -54,6 +54,8 @@ and every variable works.
 | `MINDSTREAM_MAX_RESPONSE_BYTES_IN_FLIGHT`             | 536870912         | yes                      | Bytes of responses held in memory at once. See [response size](#response-size)                                                         |
 | `MINDSTREAM_MAX_RESPONSE_BYTES_IN_FLIGHT_PER_ADDRESS` | 134217728         | yes                      | The same for one address                                                                                                               |
 | `MINDSTREAM_INLINE_CHUNK_BYTES`                       | 20480             | _not yet_                | Chunks up to this size stay in the database                                                                                            |
+| `MINDSTREAM_WEB_APP`                                  | true              | yes                      | Serve the browser app at `/`. `false` serves none. See [browser app](#browser-app)                                                     |
+| `MINDSTREAM_WEB_DIR`                                  | unset             | fixed by the image       | The browser app's files. Unset serves no app                                                                                           |
 | `MINDSTREAM_TEST_RESET`                               | false             | yes                      | Development only. Release builds leave out the route it turns on. See [server development](internal/server-development.md#conformance) |
 
 [signup]: server-administration.md#signing-up
@@ -168,9 +170,10 @@ takes 64 KiB at most, whatever these say.
 
 The server speaks plain HTTP/1.1 on loopback; TLS, HTTP/2 and public headers are
 the reverse proxy's job. Pass the original `Host` through (or set
-`MINDSTREAM_PUBLIC_HOSTS`), forward `X-Forwarded-For`, and route `/api/`,
-`/join/` and `/healthz`. Live editing and the change feed use WebSockets under `/api/`,
-so the proxy has to pass upgrades there. Keep `/admin/` off the public internet.
+`MINDSTREAM_PUBLIC_HOSTS`), forward `X-Forwarded-For`, and route everything but
+`/admin/`, which stays off the public internet. Live editing and the change feed
+use WebSockets under `/api/`, so the proxy has to pass upgrades there. A proxy
+that routes only `/api/`, `/join/` and `/healthz` serves no browser app.
 
 A proxy that caps request bodies has to allow `MINDSTREAM_MAX_BODY_BYTES`
 (75 MiB by default), or large attachments fail to upload. nginx's own cap is
@@ -192,7 +195,7 @@ server {
     # MINDSTREAM_MAX_BODY_BYTES
     client_max_body_size 75m;
 
-    location /api/ {
+    location / {
         proxy_pass http://127.0.0.1:3735;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
@@ -200,13 +203,8 @@ server {
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
     }
-    location /join/ {
-        proxy_pass http://127.0.0.1:3735;
-        proxy_set_header Host $host;
-    }
-    location = /healthz {
-        proxy_pass http://127.0.0.1:3735;
-        proxy_set_header Host $host;
+    location /admin/ {
+        return 404;
     }
 }
 server {
@@ -215,6 +213,36 @@ server {
     return 301 https://$host$request_uri;
 }
 ```
+
+## Browser app
+
+The container image carries the browser app, built from the same checkout as
+the server, and the server serves it at `/`. Opening the server's address in a
+browser opens Mindstream Notes there. The app keeps its notes in that browser,
+and cannot sign in or sync yet.
+
+Browsers give the app the storage it needs only in a secure context: over HTTPS,
+or on `localhost`. At a plain-HTTP address such as `http://192.168.1.50:3735` it
+does not run, though the installed app syncs there as before.
+
+`MINDSTREAM_WEB_APP=false` serves no app, for a server whose users only use the
+installed app, or whose app is hosted somewhere else. Each server's app talks
+only to the server at its own address, which is why the server answers no
+cross-origin requests.
+
+The app never takes the server's own paths. Anything under `/api/`, `/admin/`
+and `/join/`, and `/healthz`, is the server's, and a path there that the server
+does not know answers 404. Every other path is a file of the app, or the app's
+page when no file has that name and the name has no extension. Files whose names
+carry a hash of their content, under `/_app/immutable/`, may be cached for a
+year. Everything else, the page included, is checked with the server on every
+load, so an upgrade reaches browsers on their next reload. The app's responses
+carry a Content-Security-Policy close to the installed app's own, which lets
+the page run scripts from this server only.
+
+Running the binary directly, point `MINDSTREAM_WEB_DIR` at the output of
+`pnpm build:browser` (`.output/build`) from the same checkout. The server
+refuses to start when that directory has no `index.html`.
 
 ## What is on disk
 

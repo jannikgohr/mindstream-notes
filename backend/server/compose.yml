@@ -8,7 +8,8 @@
 # machine's loopback address only. A TLS-terminating reverse proxy on this
 # machine is the way in from elsewhere.
 #
-# This is the whole backend: accounts, storage, sharing and live rooms.
+# This is the whole backend: accounts, storage, sharing and live rooms, and
+# the browser app at the same address.
 
 services:
   server:
@@ -62,6 +63,8 @@ services:
       # Where the page behind an invite link sends people without the app.
       # Empty keeps the default, the project's releases page.
       MINDSTREAM_APP_URL: ${MINDSTREAM_APP_URL:-}
+      # Serve the browser app at this server's address. false serves no app.
+      MINDSTREAM_WEB_APP: ${MINDSTREAM_WEB_APP:-true}
     volumes:
       # Attachment chunks, and the secret key unless one is given above.
       # Losing this volume loses every attachment and every authenticator.

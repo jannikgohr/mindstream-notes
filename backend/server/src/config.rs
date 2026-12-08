@@ -208,6 +208,22 @@ pub struct Config {
     #[arg(long, env = "MINDSTREAM_DATABASE_CONNECTIONS", default_value_t = 16)]
     pub database_connections: u32,
 
+    /// Serve the browser app from `MINDSTREAM_WEB_DIR` at every path the
+    /// server's own routes leave free. `false` serves no app, for a server
+    /// whose app is hosted elsewhere or not at all.
+    #[arg(
+        long,
+        env = "MINDSTREAM_WEB_APP",
+        default_value_t = true,
+        action = clap::ArgAction::Set
+    )]
+    pub web_app: bool,
+
+    /// The browser app's build, the output of `pnpm build:browser`. The
+    /// container image sets it to the build it carries. Unset serves no app.
+    #[arg(long, env = "MINDSTREAM_WEB_DIR")]
+    pub web_dir: Option<PathBuf>,
+
     /// Serve the route that wipes and recreates an account. For the client
     /// library's integration tests only; never enable it on a real server.
     /// Release builds do not contain the route at all, and even a debug
@@ -266,6 +282,14 @@ impl Config {
         }
     }
 
+    /// Where the browser app to serve is, when one is to be served. An empty
+    /// directory setting counts as none.
+    pub fn web_dir(&self) -> Option<&std::path::Path> {
+        self.web_dir
+            .as_deref()
+            .filter(|dir| self.web_app && !dir.as_os_str().is_empty())
+    }
+
     /// The database as a refusal names it, without the credentials the URL
     /// may carry.
     pub fn database_name(&self) -> String {
@@ -322,6 +346,8 @@ impl Config {
             session_idle_days: 90,
             inline_chunk_bytes: 20 * 1024,
             database_connections: 4,
+            web_app: true,
+            web_dir: None,
             test_reset: true,
         }
     }

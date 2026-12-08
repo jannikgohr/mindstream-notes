@@ -11,6 +11,10 @@
 services:
   server:
     container_name: mindstream-test-server
+    # The suites drive the installed app, not the browser one, so the test
+    # server skips the minutes the browser app takes to build.
+    build:
+      target: server-only
     environment:
       # The suites sign up their own accounts on every run.
       MINDSTREAM_SIGNUP: open

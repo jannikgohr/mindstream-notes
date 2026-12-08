@@ -1,9 +1,15 @@
-# Mindstream server.
+# Mindstream server, with the browser app it hosts.
 #
 # Built from the repository root, because the manifest names the client
-# library in vendor/ that the tests use:
+# library in vendor/ that the tests use, and the app is built from the same
+# checkout as the server:
 #
 #   docker build -t mindstream-server -f backend/server/Dockerfile .
+#
+# The `server-only` target leaves the app out, for test stacks that do not
+# need it and should not wait for it:
+#
+#   docker build --target server-only -f backend/server/Dockerfile .
 #
 # What reaches the build is listed in Dockerfile.dockerignore next to this
 # file.
@@ -18,9 +24,27 @@ COPY backend/server/migrations ./migrations
 COPY backend/server/src ./src
 RUN cargo build --release --locked --bin mindstream-server
 
+# `pnpm build:browser`, as docs/internal/browser-support.md describes it.
+# On trixie: the SQLite shim needs a newer clang than bookworm's 14.
+FROM rust:1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS web
+COPY --from=node:22-trixie-slim@sha256:f0960f8dc047f358e3fb428f36ccba21732194fa5f0cac849f401e63e62fb9e6 /usr/local/bin/node /usr/local/bin/node
+COPY --from=node:22-trixie-slim@sha256:f0960f8dc047f358e3fb428f36ccba21732194fa5f0cac849f401e63e62fb9e6 /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends clang lld llvm \
+ && rm -rf /var/lib/apt/lists/* \
+ && ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+ && npm install -g pnpm@10.34.7 \
+ && rustup target add wasm32-unknown-unknown \
+ && cargo install wasm-bindgen-cli --version 0.2.126 --locked
+WORKDIR /src
+COPY . .
+# No git hooks to install, and the bundler needs more than Node's default heap.
+ENV HUSKY=0 NODE_OPTIONS=--max-old-space-size=6144
+RUN pnpm install --frozen-lockfile && pnpm build:browser
+
 # Pinned by digest so a rebuild builds what was reviewed. Refresh the pins
 # when the base images move, and rebuild for their security updates.
-FROM debian:bookworm-slim@sha256:7c7b2c966bc9ee8cedfeef67e0e279108992c77681fa595db4a9d65c06ccc587
+FROM debian:bookworm-slim@sha256:7c7b2c966bc9ee8cedfeef67e0e279108992c77681fa595db4a9d65c06ccc587 AS server-only
 RUN useradd --system --uid 10001 --no-create-home mindstream \
  && mkdir -p /data/blobs \
  && chown -R mindstream /data
@@ -37,3 +61,8 @@ EXPOSE 3735
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD ["mindstream-server", "healthcheck"]
 ENTRYPOINT ["mindstream-server"]
+
+# The default target: the server and the app it serves, from one checkout.
+FROM server-only
+COPY --from=web /src/.output/build /usr/share/mindstream-server/web
+ENV MINDSTREAM_WEB_DIR=/usr/share/mindstream-server/web

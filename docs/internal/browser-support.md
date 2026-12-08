@@ -51,6 +51,27 @@ deploy job is rejected. The default build path is `/mindstream-notes`; override
 `BROWSER_BASE_PATH` for another repository name or an empty path on a custom
 domain, and set it the same way for `pnpm test:demo`.
 
+## Hosted by the server
+
+The sync server serves `pnpm build:browser` at its own origin. Its Docker image
+builds the app in a stage of its own from the same checkout and copies
+`.output/build` to the directory `MINDSTREAM_WEB_DIR` names, so an image always
+carries the app of its own commit. The files are not embedded in the binary,
+which keeps `cargo build` and the server's CI free of the Wasm and Node
+toolchains. The `server-only` target leaves the app out; the end-to-end test
+stack builds that one.
+
+`backend/server/src/web.rs` serves the files. Paths under the server's own
+namespaces (`/api`, `/admin`, `/join`, `/healthz`) never fall through to the
+app, because axum hands an unmatched path under a nested router to the outer
+fallback. Only `/_app/immutable/` is cached as immutable; everything else is
+`no-cache`, which a service worker at the root will need too. The server reads
+every HTML file at startup and allows its inline scripts by hash in a
+Content-Security-Policy modelled on the Tauri one. Excalidraw also lists
+`esm.sh` as a font source; the policy blocks it, as Tauri's does, and the local
+copies under `/excalidraw/` load. To check the hosted app by hand, run the
+server with `MINDSTREAM_WEB_DIR=.output/build` and open it on `localhost`.
+
 ## Testing modes
 
 | Command             | Storage                                           | Default URL              |
@@ -349,8 +370,9 @@ browser.
    and sync entry points to async transport. Keep the Etebase ciphertext,
    MessagePack payloads, signatures, room keys, and Yjs update formats
    compatible. Add native-to-browser encrypted sync conformance tests before
-   enabling browser sign-in. Each server hosts the web app on its own origin,
-   so the server needs no CORS support.
+   enabling browser sign-in. The app talks only to the server that hosts it
+   (see [Hosted by the server](#hosted-by-the-server)), so the server needs no
+   CORS support.
 4. Add offline app loading, update handling, storage recovery, and
    desktop/mobile release validation. Local persistence does not
    establish encrypted sync or a releasable browser app.

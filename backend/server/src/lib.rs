@@ -38,6 +38,7 @@ mod test_reset;
 mod testing;
 pub mod totp;
 mod vault;
+mod web;
 mod wire;
 
 use std::ops::Deref;
@@ -79,6 +80,8 @@ pub struct Inner {
     /// but looser: people mistype passwords more often than codes.
     pub(crate) password_limiter: security::CodeLimiter,
     pub(crate) hub: hub::Hub,
+    /// The browser app, when this server serves one.
+    pub(crate) web: Option<web::WebApp>,
     pub(crate) config: Config,
 }
 
@@ -107,6 +110,7 @@ pub enum StartError {
     /// The blob directory belongs to another database.
     OtherBlobs(String),
     SecretKey(std::io::Error),
+    WebApp(std::io::Error),
 }
 
 impl std::fmt::Display for StartError {
@@ -136,6 +140,7 @@ impl std::fmt::Display for StartError {
             StartError::Blobs(err) => write!(f, "blob directory: {err}"),
             StartError::OtherBlobs(refusal) => f.write_str(refusal),
             StartError::SecretKey(err) => write!(f, "secret key: {err}"),
+            StartError::WebApp(err) => write!(f, "web app: {err}"),
         }
     }
 }
@@ -158,6 +163,10 @@ impl AppState {
     /// Connect to the database, bring its schema up to date and load the
     /// server's secret.
     pub async fn connect(config: Config) -> Result<Self, StartError> {
+        let web = match config.web_dir() {
+            Some(dir) => Some(web::WebApp::load(dir).await.map_err(StartError::WebApp)?),
+            None => None,
+        };
         let pool = PgPoolOptions::new()
             .max_connections(config.database_connections)
             .connect(&config.database_url)
@@ -221,6 +230,7 @@ impl AppState {
             code_limiter: security::CodeLimiter::default(),
             password_limiter: security::CodeLimiter::new(10, std::time::Duration::from_secs(600)),
             hub: hub::Hub::default(),
+            web,
             config,
         }));
         events::listen(state.clone());
@@ -440,6 +450,7 @@ pub fn router(state: AppState) -> Router {
         .route("/join/{uid}", get(join::page))
         .nest("/api/v1", api)
         .nest("/admin/v1", admin)
+        .fallback(web::serve)
         .layer(DefaultBodyLimit::max(state.config.max_body_bytes))
         .layer(middleware::from_fn_with_state(
             state.clone(),
@@ -501,6 +512,9 @@ pub async fn serve(
                 state.config.listen
             ),
         ));
+    }
+    if let Some(web) = &state.web {
+        tracing::info!("serving the web app from {}", web.dir().display());
     }
     let listener = edge::CappedListener::new(
         listener,
