@@ -146,9 +146,7 @@ export default ts.config(
     languageOptions: {
       parser: ts.parser,
       parserOptions: {
-        // Kit's tsconfig leaves the service worker out: it runs with the
-        // webworker library, which its own reference comments load.
-        projectService: { allowDefaultProject: ['src/service-worker.ts'] },
+        projectService: true,
         extraFileExtensions: ['.svelte'],
         tsconfigRootDir: import.meta.dirname
       }
@@ -156,6 +154,18 @@ export default ts.config(
     rules: {
       '@typescript-eslint/no-floating-promises': 'error',
       '@typescript-eslint/await-thenable': 'error'
+    }
+  },
+
+  // Kit's tsconfig leaves the service worker out, since it runs with the
+  // webworker library, but only once `svelte-kit sync` has written that file.
+  // Lint it without type information so both cases agree.
+  {
+    files: ['src/service-worker.ts'],
+    languageOptions: { parserOptions: { projectService: false } },
+    rules: {
+      '@typescript-eslint/no-floating-promises': 'off',
+      '@typescript-eslint/await-thenable': 'off'
     }
   },
 
