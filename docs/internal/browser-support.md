@@ -430,6 +430,10 @@ This follows the upstream [VFS constraints](https://docs.rs/crate/sqlite-wasm-rs
 and [OPFS access-handle pool design](https://sqlite.org/wasm/doc/trunk/persistence.md#vfs-opfs-sahpool).
 The pool needs a secure context and a dedicated worker. It does not require
 COOP/COEP headers. There is no in-memory fallback after an OPFS failure.
+A browser without a secure context, OPFS or Web Locks, or whose OPFS refuses
+to open (some private windows), gets the worker's `unsupported` error, and the
+app shows one page saying so with the download link instead of a window where
+nothing works.
 
 The app uses `.mindstream-browser-vault/notes.sqlite3` in the origin's private
 filesystem, and `.mindstream-browser-vault-<id>/notes.sqlite3` for each further

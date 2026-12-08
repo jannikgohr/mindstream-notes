@@ -5,7 +5,7 @@
    * same web app.
    */
   import { tUi } from '$lib/settings/i18n.svelte';
-  import { DEMO_LINKS, isBrowserDemo } from './demo';
+  import { APP_LINKS, isBrowserDemo } from './demo';
 
   let { class: className = '' }: { class?: string } = $props();
 </script>
@@ -18,13 +18,13 @@
     <p class="flex flex-wrap gap-x-4 gap-y-1">
       <a
         class="font-medium text-accent-brand underline-offset-2 hover:underline"
-        href={DEMO_LINKS.download}
+        href={APP_LINKS.download}
         target="_blank"
         rel="noreferrer">{tUi('browser.demo.download')}</a
       >
       <a
         class="font-medium text-accent-brand underline-offset-2 hover:underline"
-        href={DEMO_LINKS.selfHosting}
+        href={APP_LINKS.selfHosting}
         target="_blank"
         rel="noreferrer">{tUi('browser.demo.selfHost')}</a
       >

@@ -426,3 +426,25 @@ test('a second tab cannot reset the demo under the tab that has it open', async 
     await page.evaluate((key) => localStorage.getItem(key), VAULT_SETTINGS)
   ).toBe(before);
 });
+
+test('a browser that cannot store notes gets one message and the download link', async ({
+  page
+}) => {
+  await page.goto('./');
+  test.skip(
+    await page.evaluate(
+      () => typeof navigator.storage?.getDirectory === 'function'
+    ),
+    'Only a browser without OPFS, such as Linux WebKit, shows this'
+  );
+  await expect(
+    page.getByRole('heading', { name: "This browser can't store notes" })
+  ).toBeVisible({ timeout: 30_000 });
+  await expect(
+    page.getByRole('link', { name: 'Download the app' })
+  ).toHaveAttribute(
+    'href',
+    'https://github.com/jannikgohr/mindstream-notes#install'
+  );
+  await expect(page.getByRole('group', { name: 'File tree' })).toHaveCount(0);
+});

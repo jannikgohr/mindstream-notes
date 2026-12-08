@@ -102,7 +102,9 @@ async function openListedVault(connection: BrowserStorageClient) {
       ...target,
       ...(target.testId ? { language: i18n.language } : {})
     });
-  if (!browserVaultsEnabled()) return open();
+  // Without Web Locks the worker refuses as `unsupported`, which the app
+  // shows as such.
+  if (!browserVaultsEnabled() || !navigator.locks) return open();
   await navigator.locks.request(INDEX_LOCK, async () => {
     if (!browserTabVaultListed())
       throw {

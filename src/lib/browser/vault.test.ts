@@ -262,6 +262,30 @@ describe('vault connection recovery', () => {
     expect(FakeWorker.instances).toHaveLength(2);
   });
 
+  it('lets the worker refuse a browser without Web Locks', async () => {
+    // The web app's own vaults, which take a lock on the vault list first.
+    vi.stubEnv('MODE', 'development');
+    vi.stubEnv('VITE_BROWSER_MOCKS', '0');
+    vi.stubEnv('VITE_BROWSER_TEST_VAULT', '');
+    vi.stubEnv('VITE_BROWSER_DEMO', '0');
+    vi.stubGlobal('navigator', { ...navigator, locks: undefined });
+    FakeWorker.plans = [
+      {
+        open: {
+          error: {
+            code: 'unsupported',
+            message: 'This browser needs a secure context, OPFS, and Web Locks.'
+          }
+        }
+      }
+    ];
+    const { invokeBrowser } = await loadVault();
+    expect(await outcome(invokeBrowser('list_notes', {}))).toMatchObject({
+      ok: false,
+      error: { code: 'unsupported' }
+    });
+  });
+
   it('reloads once the tab that owns the vault lets it go', async () => {
     let free!: () => void;
     const request = vi.fn(

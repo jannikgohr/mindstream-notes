@@ -42,6 +42,8 @@ class TreeState {
   collectionsById = $state<Record<string, Collection>>({});
   loading = $state(false);
   error = $state<string | null>(null);
+  /** The browser lacks the storage the web app needs, so nothing can load. */
+  unsupported = $state(false);
   /** Has loadTree() ever resolved? Used by Layout to gate the dock setup. */
   ready = $state(false);
 }
@@ -93,10 +95,16 @@ async function doLoadTree(): Promise<void> {
     tree.tree = result.tree;
     tree.notesById = result.notesById;
     tree.collectionsById = result.collectionsById;
+    tree.unsupported = false;
     // The vault answered with its notes: this window owns it and may write.
     markVaultReady();
   } catch (err) {
     tree.error = toErrorMessage(err);
+    tree.unsupported =
+      typeof err === 'object' &&
+      err !== null &&
+      'code' in err &&
+      err.code === 'unsupported';
     // Includes a browser tab refused the database lock. Writes stay closed
     // until a load succeeds.
     markVaultUnavailable(tree.error);

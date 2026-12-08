@@ -89,7 +89,12 @@ async function open(reset = false) {
   if (
     !worker.isSecureContext ||
     !worker.navigator.storage?.getDirectory ||
-    !worker.navigator.locks
+    !worker.navigator.locks ||
+    // Some private windows have the API and refuse to use it.
+    !(await worker.navigator.storage.getDirectory().then(
+      () => true,
+      () => false
+    ))
   ) {
     throw {
       code: 'unsupported',
