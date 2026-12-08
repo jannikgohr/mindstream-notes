@@ -64,8 +64,8 @@ daily note for 8 December 2026 `2026-12-08`, and `dddd, D MMMM YYYY` names it
 | `[…]`  | the text inside, as it is       | `[Week]` |
 
 Month and weekday names follow the app's language: German or English. A
-daily note is named at noon of its day, so the time tokens always give 12:00
-and are of little use here.
+daily note is named at about noon of its day, so the time tokens are of
+little use here.
 
 Each `/` starts a folder inside the daily notes folder, or the vault root
 without one, and the last part names the note. `YYYY/MM-MMM/YYYY-MM-DD` files
