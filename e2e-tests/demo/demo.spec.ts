@@ -39,6 +39,14 @@ test('demo notes persist through reload and reset restores the samples', async (
       exact: true
     });
   await expect(welcome).toBeVisible({ timeout: 30_000 });
+  // The demo is not an app to install or keep offline.
+  await expect(page.locator('link[rel="manifest"]')).toHaveCount(0);
+  expect((await page.request.get('service-worker.js')).status()).toBe(404);
+  expect(
+    await page.evaluate(
+      async () => (await navigator.serviceWorker.getRegistrations()).length
+    )
+  ).toBe(0);
   await welcome.click();
   const editor = page.locator('.ProseMirror').first();
   await expect(editor).toContainText('Welcome to Mindstream Notes');

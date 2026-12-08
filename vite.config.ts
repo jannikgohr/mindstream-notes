@@ -98,7 +98,7 @@ export default defineConfig({
     silenceUpstreamWarnings(),
     excalidrawFonts(),
     pluginComponents(),
-    precacheFiles(),
+    process.env.VITE_BROWSER_DEMO !== '1' && precacheFiles(),
     tailwindcss(),
     sveltekit(),
     // React JSX transform — scoped to .tsx files so it doesn't touch

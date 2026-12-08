@@ -36,6 +36,17 @@ site and Wasm module. The demo has editable samples, a storage notice, a downloa
 link, and a reset action that asks before deleting the demo's notes and attachments.
 Reset keeps preferences and saved layout, as in QA mode.
 
+The demo has no service worker and its pages link no manifest, so a browser
+neither caches it for offline use nor offers to install it. A visitor comes for a few minutes, and
+the service worker's precache would triple a first visit (about 10 MB gzipped
+instead of 3 MB) and leave 26 MB behind. An installed demo that Reset or the
+browser can wipe would be a trap. Kit builds no service worker in `demo` mode
+(`svelte.config.js`), and `src/hooks.server.ts` drops the manifest link from the
+prerendered pages. No release has deployed a service worker to Pages. If a
+later demo ships one and then drops it again, it needs a `service-worker.js`
+that unregisters itself, because the old one answers pages from its cache
+first.
+
 The demo uses the reserved isolated vault identifier `pages-demo`. Its notes and
 recovery data are separate from the normal browser vault and the default QA vault.
 Use `pnpm test:demo` after building to test the production files under the Pages
@@ -78,8 +89,8 @@ server with `MINDSTREAM_WEB_DIR=.output/build` and open it on `localhost`.
 
 A production browser build registers `src/service-worker.ts` from
 `src/lib/browser/app-update.ts`, scoped to the base path, so it works at the
-server's root and under the Pages subpath alike. The app and `pnpm dev` never
-register it. To try it, run `pnpm build:browser && pnpm preview`: after the
+server's root and under a subpath alike. The app, `pnpm dev` and the Pages demo
+never register it. To try it, run `pnpm build:browser && pnpm preview`: after the
 first visit the service worker answers, Ctrl+Shift+R skips it for one load,
 and DevTools → Application → Service workers removes it.
 
@@ -174,9 +185,10 @@ builds itself, the way the server does, so a test can deploy the second build
 or stop the server. It checks the manifest and installability, a start with
 the server stopped, and a tab on the first build that keeps loading its old
 files after the deploy, then reloads only once hidden and its last edit saved.
-`pnpm test:demo` checks an offline start under the Pages subpath. Both run in
-Chromium and Firefox. Linux WebKit has no OPFS, so the app can't open a vault
-there. The other suites block the service worker, which would only cache.
+A third build under a subpath checks the worker's scope and an offline start
+there. It runs in Chromium and Firefox; Linux WebKit has no OPFS, so the app
+can't open a vault there. `pnpm test:demo` checks that the demo has neither a
+service worker nor a manifest. The other suites block the service worker, which would only cache.
 
 ## Sign-in, sync and sharing
 

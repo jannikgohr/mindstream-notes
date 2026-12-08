@@ -17,9 +17,7 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   use: {
     baseURL: url,
-    trace: 'retain-on-failure',
-    // pwa.spec.ts covers the service worker; elsewhere it would only cache.
-    serviceWorkers: 'block'
+    trace: 'retain-on-failure'
   },
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },

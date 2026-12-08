@@ -23,9 +23,8 @@ const env = {
   VITE_BROWSER_TEST_VAULT: testId,
   VITE_BROWSER_DEMO: mode === 'demo' ? '1' : '0',
   BROWSER_BASE_PATH:
-    mode === 'demo'
-      ? (process.env.BROWSER_BASE_PATH ?? '/mindstream-notes')
-      : ''
+    process.env.BROWSER_BASE_PATH ??
+    (mode === 'demo' ? '/mindstream-notes' : '')
 };
 let child;
 let stopping;

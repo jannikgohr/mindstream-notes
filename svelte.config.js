@@ -6,6 +6,10 @@ import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 // so the first load picks the id and the environment carries it to the rest.
 process.env.VITE_APP_BUILD ??= Date.now().toString();
 
+// The Pages demo ships no service worker and no manifest: see
+// docs/internal/browser-support.md#github-pages-demo.
+const demo = process.env.VITE_BROWSER_DEMO === '1';
+
 /**
  * SvelteKit configured as a single-page app (SPA) for Tauri.
  * adapter-static with a fallback page makes the whole app client-rendered;
@@ -18,6 +22,8 @@ const config = {
   kit: {
     paths: { base: process.env.BROWSER_BASE_PATH ?? '', relative: false },
     version: { name: process.env.VITE_APP_BUILD },
+    // Kit bundles no service worker when this file does not exist.
+    files: demo ? { serviceWorker: 'src/no-service-worker' } : {},
     // src/lib/browser/app-update.ts registers it, only in a browser build.
     serviceWorker: {
       register: false,
