@@ -16,8 +16,10 @@ day-to-day tasks are in [Server administration](server-administration.md).
 
 ## 1. Install the server
 
-Clone the complete repository; the Docker build uses files outside
-`backend/server`:
+The server runs from the published image
+[`jannikgohr/mindstream-server`](https://hub.docker.com/r/jannikgohr/mindstream-server),
+for amd64 and arm64. Its Compose file and settings are in the repository, so
+clone it:
 
 ```sh
 git clone https://github.com/jannikgohr/mindstream-notes.git
@@ -45,10 +47,13 @@ These lines show the values to edit; **keep the other settings** from
 `.env.example`. Choose an access method below before sharing the server with
 other devices.
 
-Start the stack:
+`MINDSTREAM_IMAGE` in `.env` names the image. `latest` is the newest release;
+a version such as `0.5.1` stays on that release until you change it.
+
+Start the stack. The first start pulls the image:
 
 ```sh
-docker compose up -d --build
+docker compose up -d
 docker compose ps
 curl -f http://127.0.0.1:3735/healthz
 ```
@@ -64,6 +69,23 @@ The server log (`docker compose logs server`) starts with a warning that
 always does. It reminds you to narrow `MINDSTREAM_TRUSTED_PROXIES` once you know
 where your proxy connects from; see
 [Trusted proxies](server-configuration.md#trusted-proxies).
+
+### Building the image yourself
+
+To run a server built from your checkout instead, empty `MINDSTREAM_IMAGE` in
+`.env` and add `--build`:
+
+```dotenv
+MINDSTREAM_IMAGE=
+```
+
+```sh
+docker compose up -d --build
+```
+
+The build takes several minutes, and the browser app's bundler alone may use
+6 GB of memory. Repeat `docker compose up -d --build` after each `git pull` to
+upgrade.
 
 ## 2. Choose how devices connect
 
@@ -244,10 +266,13 @@ To upgrade, first make and verify a backup, then:
 cd ~/mindstream-notes
 git pull --ff-only
 cd backend/server
-docker compose up -d --build
+docker compose pull
+docker compose up -d
 ```
 
 The example `~/mindstream-notes` assumes you cloned into your home directory.
+With a version in `MINDSTREAM_IMAGE`, change it to the new one before
+`docker compose pull`.
 Review the [upgrade notes](server-administration.md#upgrading) before upgrading.
 A server that cannot use the data it finds says so and exits without changing
 it; see [Data generations](server-administration.md#data-generations).

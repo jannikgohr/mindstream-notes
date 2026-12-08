@@ -68,6 +68,7 @@ own settings:
 | Variable               | Default                                  | Meaning                                                                                   |
 | ---------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------- |
 | `POSTGRES_PASSWORD`    | required                                 | The database password. Compose builds `MINDSTREAM_DATABASE_URL` from it                   |
+| `MINDSTREAM_IMAGE`     | `mindstream-server:local`                | The server image. Without it, `docker compose up -d --build` builds one from the checkout |
 | `MINDSTREAM_PORT`      | 3735                                     | The port on the host the server is published on                                           |
 | `MINDSTREAM_BIND`      | 127.0.0.1                                | The host address that port is published on. See [trusted proxies](#trusted-proxies)       |
 | `MINDSTREAM_CPU_LIMIT` | 0.0                                      | CPU cap in cores. 0.0 leaves it uncapped. Docker refuses a cap above the host's CPU count |

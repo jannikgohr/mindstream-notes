@@ -2,7 +2,10 @@
 #
 #   cd backend/server
 #   cp .env.example .env    # then set POSTGRES_PASSWORD in it
-#   docker compose up -d --build
+#   docker compose up -d
+#
+# That pulls the image MINDSTREAM_IMAGE names, or builds this checkout when
+# .env names none.
 #
 # Plain HTTP on port 3735 of the `server` service, published on this
 # machine's loopback address only. A TLS-terminating reverse proxy on this
@@ -13,6 +16,9 @@
 
 services:
   server:
+    # The published image when MINDSTREAM_IMAGE names it in .env. Otherwise
+    # `docker compose up -d --build` builds this checkout.
+    image: ${MINDSTREAM_IMAGE:-mindstream-server:local}
     build:
       context: ../..
       dockerfile: backend/server/Dockerfile
