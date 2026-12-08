@@ -14,7 +14,7 @@ const CHECK_EVERY_MS = 60 * 60_000;
 const CHECK_ON_RETURN_AFTER_MS = 10 * 60_000;
 const UNATTENDED_MS = 30 * 60_000;
 // Editors buffer a moment before the journal sees an edit: the drawing bridge
-// writes at most every 180 ms, and a hidden tab's timers run late.
+// writes scene edits at most every 180 ms, and a hidden tab's timers run late.
 const HIDDEN_FOR_MS = 10_000;
 const RETRY_MS = 5_000;
 const ANSWER_WITHIN_MS = 5_000;

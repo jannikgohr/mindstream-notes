@@ -467,7 +467,7 @@ export function bindExcalidrawToLocalYDoc({
     pending = null;
     lastFlush = Date.now();
     // Upload anything new first; refsFor skips files still in flight, and
-    // onRefsChanged schedules another flush once they land.
+    // onRefsChanged flushes again the moment they land.
     fileStore.ensureUploaded(files);
     writeSceneToYDoc(
       yDoc,

@@ -126,7 +126,8 @@ reload, but a reload under someone's hands still loses their place, an open
 menu or text in a dialog. The browser's default, waiting until every tab has
 closed, would leave a tab that stays open for weeks on an old version. The
 ten seconds cover editors that buffer before the journal sees an edit: the
-drawing bridge writes at most every 180 ms, and a hidden tab runs timers late.
+drawing bridge writes scene edits at most every 180 ms, and a hidden tab runs
+timers late. An image upload that lands is written at once.
 
 ### Two versions at once
 

@@ -7,7 +7,11 @@ import {
 } from './recovery';
 import type { BrowserCommand, BrowserRequest } from './commands';
 import { isBrowserDemo } from './demo';
-import { askToPersistAfterWrite } from './storage-persistence.svelte';
+import {
+  askIfCarriedOverReload,
+  askToPersistAfterReload,
+  askToPersistAfterWrite
+} from './storage-persistence.svelte';
 import { browserTestVaultId } from './testing';
 import { vaultNamespace } from './namespace';
 import {
@@ -172,6 +176,7 @@ async function openVault(): Promise<BrowserStorageClient> {
   }
   client = connection;
   rememberLastVault();
+  askIfCarriedOverReload();
   // The vault lock goes with the worker, and another tab may take it at
   // once. Writes from this window wait from now on, not from its next call.
   const opened = connection;
@@ -253,7 +258,7 @@ export async function restoreBrowserBackup(
     { token, sameAccount },
     BACKUP_TIMEOUT_MS
   );
-  askToPersistAfterWrite();
+  askToPersistAfterReload();
   return restored;
 }
 

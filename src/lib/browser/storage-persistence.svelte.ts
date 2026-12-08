@@ -41,6 +41,7 @@ export async function requestStoragePersistence(): Promise<void> {
 }
 
 let asked = false;
+const AFTER_RELOAD = 'mindstream:storage-persistence:ask-after-reload';
 
 /** Asks once per page load, when the first write gives the vault something to
  * lose. The demo doesn't ask: its notes are samples it can reset. */
@@ -48,4 +49,24 @@ export function askToPersistAfterWrite(): void {
   if (asked || isBrowserDemo()) return;
   asked = true;
   void requestStoragePersistence();
+}
+
+/** A restore reloads the page at once, which can cancel Firefox's prompt.
+ * The page the reload opens asks instead, once its vault is open. */
+export function askToPersistAfterReload(): void {
+  try {
+    sessionStorage.setItem(AFTER_RELOAD, '1');
+  } catch {
+    /* The next write asks. */
+  }
+}
+
+export function askIfCarriedOverReload(): void {
+  try {
+    if (sessionStorage.getItem(AFTER_RELOAD) === null) return;
+    sessionStorage.removeItem(AFTER_RELOAD);
+  } catch {
+    return;
+  }
+  askToPersistAfterWrite();
 }
