@@ -219,6 +219,17 @@ schedule, the change feed and the events. The app's `src/sync` and
 `src/sharing` hold those parts and the commands. The caller also checks the
 server's protocol level before a sync (`RunError::from_server_check`).
 
+Natively a sync blocks, and the app runs it on a blocking thread. In the
+browser every call that reaches the server is async over `fetch`.
+`maybe_async` turns the one source into both, here and in the client
+library, so a function that reaches the server is written `async` and its
+`.await`s disappear outside wasm32. Two traps follow. A call left without
+`.await` still compiles natively, and on wasm it is a future that never
+runs, so CI lints the wasm32 build too. A closure cannot await, so code that
+reaches the server stays out of closures: pages are walked with
+`sharing::Pages`, and a push that starts over calls itself through
+`again!`, which boxes the future on wasm.
+
 - **Vault sync — [`sync/mod.rs`](../../src-tauri/sync-core/src/sync/mod.rs).** One Etebase
   collection, `mindstream.vault`, backs the local store. What an item is sits in
   its metadata: a folder (placement metadata), a note (a msgpack `NotePayload`

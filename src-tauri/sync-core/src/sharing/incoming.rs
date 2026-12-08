@@ -43,32 +43,39 @@ fn sender_key(
 /// Every invitation waiting for this account, with what could be read of it.
 /// One that cannot be opened is left out: without its content there is
 /// neither a type to recognise it by nor a key to accept it with.
-fn incoming_previews(
+#[maybe_async::maybe_async]
+async fn incoming_previews(
     manager: &CollectionInvitationManager,
 ) -> AppResult<Vec<(SignedInvitation, InvitationPreview)>> {
-    Ok(all_pages("incoming invitations", |options| {
-        manager.list_incoming(Some(options))
-    })?
-    .into_iter()
-    .filter_map(|invitation| match manager.preview(&invitation) {
-        Ok(preview) => Some((invitation, preview)),
-        Err(e) => {
-            log::warn!(
-                "[sharing] invitation {} cannot be read: {e}",
-                invitation.uid()
-            );
-            None
-        }
-    })
-    .collect())
+    let mut pages = Pages::default();
+    let mut incoming = Vec::new();
+    while let Some(cursor) = pages.cursor() {
+        let page = manager.list_incoming(Some(&page_options(&cursor))).await;
+        pages.read("incoming invitations", page, &mut incoming)?;
+    }
+    Ok(incoming
+        .into_iter()
+        .filter_map(|invitation| match manager.preview(&invitation) {
+            Ok(preview) => Some((invitation, preview)),
+            Err(e) => {
+                log::warn!(
+                    "[sharing] invitation {} cannot be read: {e}",
+                    invitation.uid()
+                );
+                None
+            }
+        })
+        .collect())
 }
 
 /// The invitation to a shared folder with this id, if it is still waiting.
-fn find_incoming_share(
+#[maybe_async::maybe_async]
+async fn find_incoming_share(
     manager: &CollectionInvitationManager,
     invitation_id: &str,
 ) -> AppResult<Option<SignedInvitation>> {
-    Ok(incoming_previews(manager)?
+    Ok(incoming_previews(manager)
+        .await?
         .into_iter()
         .find(|(invitation, preview)| {
             invitation.uid() == invitation_id && incoming_share(preview).is_some()
@@ -77,7 +84,8 @@ fn find_incoming_share(
 }
 
 /// The invitations to shared folders that wait for an answer.
-pub fn list_incoming_shares(session: &Session) -> AppResult<Vec<IncomingShare>> {
+#[maybe_async::maybe_async]
+pub async fn list_incoming_shares(session: &Session<'_>) -> AppResult<Vec<IncomingShare>> {
     let Session {
         db,
         account,
@@ -88,7 +96,7 @@ pub fn list_incoming_shares(session: &Session) -> AppResult<Vec<IncomingShare>> 
         .invitation_manager()
         .map_err(|e| AppError::InvalidArg(format!("invitation_manager: {e}")))?;
     let mut shares = Vec::new();
-    for (invitation, preview) in incoming_previews(&manager)? {
+    for (invitation, preview) in incoming_previews(&manager).await? {
         let Some(mut share) = incoming_share(&preview) else {
             continue;
         };
@@ -105,8 +113,9 @@ pub fn list_incoming_shares(session: &Session) -> AppResult<Vec<IncomingShare>> 
 /// An invitation is as good as the key it came from. One from a key that is
 /// not the one remembered for its sender is refused unless
 /// `trust_changed_key` says the user has seen that and wants to go on.
-pub fn accept_share(
-    session: &Session,
+#[maybe_async::maybe_async]
+pub async fn accept_share(
+    session: &Session<'_>,
     invitation_id: &str,
     trust_changed_key: bool,
 ) -> AppResult<()> {
@@ -119,7 +128,8 @@ pub fn accept_share(
     let manager = account
         .invitation_manager()
         .map_err(|e| AppError::InvalidArg(format!("invitation_manager: {e}")))?;
-    let invitation = find_incoming_share(&manager, invitation_id)?
+    let invitation = find_incoming_share(&manager, invitation_id)
+        .await?
         .ok_or_else(|| AppError::NotFound(format!("invitation {invitation_id}")))?;
 
     let sender = invitation.sender_username().map(str::to_string);
@@ -135,6 +145,7 @@ pub fn accept_share(
 
     manager
         .accept(&invitation)
+        .await
         .map_err(|e| crate::error::from_server("accept invitation", e))?;
 
     // Accepting is relying on the key, so this is when it is kept.
@@ -147,14 +158,16 @@ pub fn accept_share(
 /// Turn an invitation to a shared folder down. One that is already gone,
 /// because the sender withdrew it or another device answered, is as turned
 /// down as it can be.
-pub fn decline_share(session: &Session, invitation_id: &str) -> AppResult<()> {
+#[maybe_async::maybe_async]
+pub async fn decline_share(session: &Session<'_>, invitation_id: &str) -> AppResult<()> {
     let manager = session
         .account
         .invitation_manager()
         .map_err(|e| AppError::InvalidArg(format!("invitation_manager: {e}")))?;
-    if let Some(invitation) = find_incoming_share(&manager, invitation_id)? {
+    if let Some(invitation) = find_incoming_share(&manager, invitation_id).await? {
         manager
             .reject(&invitation)
+            .await
             .map_err(|e| AppError::InvalidArg(format!("decline invitation: {e}")))?;
     }
     Ok(())

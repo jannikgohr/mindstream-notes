@@ -33,5 +33,14 @@ url = "2.5"
 # Asks a server for its protocol level before anything else, see `server`.
 reqwest = { version = "0.12", default-features = false }
 
+# Natively a sync blocks, as the app runs it on a blocking thread. In a
+# browser every call that reaches the server is async: `maybe_async` makes the
+# one source both, like the client library.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+maybe-async = { version = "0.2.10", features = ["is_sync"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+maybe-async = "0.2.10"
+
 [dev-dependencies]
 mindstream-storage-core = { path = "../storage-core", features = ["test-support"] }

@@ -35,7 +35,8 @@ fn share_metadata(db: &Db, collection_id: &str) -> AppResult<Option<ShareMetadat
 /// and the other members are unaffected, and the user can be invited again.
 /// No sync may run meanwhile: it must not write into the folder's space
 /// while it goes.
-pub fn leave_shared_collection(session: &Session, collection_id: &str) -> AppResult<()> {
+#[maybe_async::maybe_async]
+pub async fn leave_shared_collection(session: &Session<'_>, collection_id: &str) -> AppResult<()> {
     let Session { db, account, .. } = *session;
 
     let Some((scope, share_id, shared_role, shared_by_me)) = share_metadata(db, collection_id)?
@@ -63,7 +64,7 @@ pub fn leave_shared_collection(session: &Session, collection_id: &str) -> AppRes
         .collection_manager()
         .map_err(|e| AppError::InvalidArg(format!("collection_manager: {e}")))?;
     if let Some(uid) = scope.as_deref().or(share_id.as_deref()) {
-        leave_best_effort(&cm, uid);
+        leave_best_effort(&cm, uid).await;
     }
 
     if let Some(scope) = scope.as_deref() {
@@ -77,8 +78,9 @@ pub fn leave_shared_collection(session: &Session, collection_id: &str) -> AppRes
 }
 
 /// Give up membership of one collection. Failing is logged and no more.
-fn leave_best_effort(cm: &CollectionManager, uid: &str) {
-    let collection = match open_space(cm, uid) {
+#[maybe_async::maybe_async]
+async fn leave_best_effort(cm: &CollectionManager, uid: &str) {
+    let collection = match open_space(cm, uid).await {
         Ok(Some(collection)) => collection,
         Ok(None) => return,
         Err(e) => {
@@ -88,7 +90,7 @@ fn leave_best_effort(cm: &CollectionManager, uid: &str) {
     };
     match cm.member_manager(&collection) {
         Ok(members) => {
-            if let Err(e) = members.leave() {
+            if let Err(e) = members.leave().await {
                 log::warn!("[sharing] leave shared folder {uid}: {e}");
             }
         }
@@ -476,7 +478,8 @@ pub(crate) fn purge_lost_shares(db: &Db, lost: &[String]) -> AppResult<()> {
 /// So the caller syncs first, runs this with no other sync between, and
 /// syncs again after, so that the vault copies go up and the owner's other
 /// devices find them.
-pub fn stop_sharing_synced(session: &Session, collection_id: &str) -> AppResult<()> {
+#[maybe_async::maybe_async]
+pub async fn stop_sharing_synced(session: &Session<'_>, collection_id: &str) -> AppResult<()> {
     let Session {
         db,
         account,
@@ -498,7 +501,7 @@ pub fn stop_sharing_synced(session: &Session, collection_id: &str) -> AppResult<
     // A sync does not fail for one shared folder it could not pull, so
     // this folder is pulled once more, and this time it has to work.
     if let Some(scope) = scope.as_deref() {
-        crate::sync::scopes::pull_shared_folder(db, &cm, scope, Some(username))?;
+        crate::sync::scopes::pull_shared_folder(db, &cm, scope, Some(username)).await?;
     }
 
     // Locally first, so the owner has their content whatever the server
@@ -508,9 +511,9 @@ pub fn stop_sharing_synced(session: &Session, collection_id: &str) -> AppResult<
     // Then the collection. A failure leaves the others with access until
     // it is retried, and is not allowed to undo the local step.
     if let Some(uid) = scope.as_deref().or(share_id.as_deref()) {
-        match open_space(&cm, uid) {
+        match open_space(&cm, uid).await {
             Ok(Some(collection)) => {
-                if delete_best_effort(&cm, collection) {
+                if delete_best_effort(&cm, collection).await {
                     db.with_conn(|conn| forget_deleted_scope(conn, uid))?;
                 }
             }
@@ -524,12 +527,13 @@ pub fn stop_sharing_synced(session: &Session, collection_id: &str) -> AppResult<
 
 /// Delete a shared collection. Failing is logged and no more. Returns
 /// whether it is gone.
-fn delete_best_effort(cm: &CollectionManager, mut collection: Collection) -> bool {
+#[maybe_async::maybe_async]
+async fn delete_best_effort(cm: &CollectionManager, mut collection: Collection) -> bool {
     if let Err(e) = collection.delete() {
         log::warn!("[sharing] mark {} deleted: {e}", collection.uid());
         return false;
     }
-    match cm.upload(&collection, None) {
+    match cm.upload(&collection, None).await {
         Ok(()) => true,
         Err(e) => {
             log::warn!("[sharing] upload delete of {}: {e}", collection.uid());

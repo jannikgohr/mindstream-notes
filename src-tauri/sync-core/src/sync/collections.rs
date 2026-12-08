@@ -8,17 +8,20 @@ use super::*;
 
 /// What [`ensure_vault`] asks of the server: the collection manager, or a
 /// stand-in in tests.
+#[maybe_async::maybe_async(AFIT)]
+#[allow(async_fn_in_trait)]
 pub trait VaultServer {
     type Collection: Clone;
     fn uid(collection: &Self::Collection) -> &str;
     fn usable(collection: &Self::Collection) -> bool;
-    fn fetch(&self, uid: &str) -> AppResult<Self::Collection>;
-    fn list(&self) -> AppResult<Vec<Self::Collection>>;
+    async fn fetch(&self, uid: &str) -> AppResult<Self::Collection>;
+    async fn list(&self) -> AppResult<Vec<Self::Collection>>;
     /// Make the vault. `None` when the server has one for the account
     /// already.
-    fn create(&self) -> AppResult<Option<Self::Collection>>;
+    async fn create(&self) -> AppResult<Option<Self::Collection>>;
 }
 
+#[maybe_async::maybe_async(AFIT)]
 impl VaultServer for CollectionManager {
     type Collection = Collection;
 
@@ -30,25 +33,30 @@ impl VaultServer for CollectionManager {
         usable_vault_collection(&VaultCollectionCandidate::from(collection))
     }
 
-    fn fetch(&self, uid: &str) -> AppResult<Collection> {
+    #[maybe_async::maybe_async]
+    async fn fetch(&self, uid: &str) -> AppResult<Collection> {
         CollectionManager::fetch(self, uid, None)
+            .await
             .map_err(|e| AppError::InvalidArg(format!("fetch {COLLECTION_TYPE_VAULT}: {e}")))
     }
 
-    fn list(&self) -> AppResult<Vec<Collection>> {
+    #[maybe_async::maybe_async]
+    async fn list(&self) -> AppResult<Vec<Collection>> {
         Ok(CollectionManager::list(self, COLLECTION_TYPE_VAULT, None)
+            .await
             .map_err(|e| AppError::InvalidArg(format!("list {COLLECTION_TYPE_VAULT}: {e}")))?
             .data()
             .to_vec())
     }
 
-    fn create(&self) -> AppResult<Option<Collection>> {
+    #[maybe_async::maybe_async]
+    async fn create(&self) -> AppResult<Option<Collection>> {
         let mut meta = ItemMetadata::new();
         meta.set_name(Some("Mindstream Notes"))
             .set_mtime(Some(now_unix_ms()));
         let col = CollectionManager::create(self, COLLECTION_TYPE_VAULT, &meta, &[])
             .map_err(|e| AppError::InvalidArg(format!("create {COLLECTION_TYPE_VAULT}: {e}")))?;
-        match self.upload_vault(&col) {
+        match self.upload_vault(&col).await {
             Ok(()) => Ok(Some(col)),
             Err(EtebaseError::Conflict(detail)) => {
                 log::info!("[sync] the server has a vault for this account already ({detail})");
@@ -61,24 +69,29 @@ impl VaultServer for CollectionManager {
     }
 }
 
+/// A vault the server has that this device can use.
+#[maybe_async::maybe_async]
+async fn usable_vault<S: VaultServer>(server: &S) -> AppResult<Option<S::Collection>> {
+    Ok(server.list().await?.into_iter().find(|col| S::usable(col)))
+}
+
 /// The account's vault collection: the one this device uses, or else the
 /// one the server has, or else a new one.
 ///
 /// A cached vault that the opening list of the sync has, or that fetches, is
 /// used as it is. `listed` is what that list returned for the vault's type.
-pub fn ensure_vault<S: VaultServer>(
+#[maybe_async::maybe_async]
+pub async fn ensure_vault<S: VaultServer>(
     db: &Db,
     server: &S,
     listed: &[S::Collection],
 ) -> AppResult<S::Collection> {
     let cached = db.with_conn(mindstream_storage_core::spaces::vault_collection)?;
     if let Some(uid) = &cached {
-        let known = listed
-            .iter()
-            .find(|col| S::uid(col) == uid.as_str())
-            .cloned()
-            .map(Ok)
-            .unwrap_or_else(|| server.fetch(uid));
+        let known = match listed.iter().find(|col| S::uid(col) == uid.as_str()) {
+            Some(col) => Ok(col.clone()),
+            None => server.fetch(uid).await,
+        };
         match known {
             Ok(col) if S::usable(&col) => return Ok(col),
             Ok(_) => log::warn!("[sync] the vault collection {uid} cannot be used any more"),
@@ -86,15 +99,12 @@ pub fn ensure_vault<S: VaultServer>(
         }
     }
 
-    let existing = |server: &S| -> AppResult<Option<S::Collection>> {
-        Ok(server.list()?.into_iter().find(|col| S::usable(col)))
-    };
-    let vault = match existing(server)? {
+    let vault = match usable_vault(server).await? {
         Some(vault) => vault,
-        None => match server.create()? {
+        None => match server.create().await? {
             Some(vault) => vault,
             // Another device of the account made the vault since the list.
-            None => existing(server)?.ok_or_else(|| {
+            None => usable_vault(server).await?.ok_or_else(|| {
                 AppError::InvalidArg(
                     "the server refused a vault for this account and lists none".into(),
                 )

@@ -40,7 +40,8 @@ enum Existing {
 ///
 /// An item the server does not have is left out. The caller decides what
 /// that means.
-fn fetch_existing(
+#[maybe_async::maybe_async]
+async fn fetch_existing(
     im: &ItemManager,
     uids: &[&str],
     need: Existing,
@@ -61,7 +62,9 @@ fn fetch_existing(
                 Existing::Revision => Some(FetchOptions::new().prefetch(&without_content)),
                 Existing::Content => None,
             };
-            let fetched = match im.fetch_multi(wanted.iter().map(String::as_str), options.as_ref())
+            let fetched = match im
+                .fetch_multi(wanted.iter().map(String::as_str), options.as_ref())
+                .await
             {
                 Ok(fetched) => fetched,
                 Err(e) => match in_two_turns(&e, &wanted) {
@@ -80,7 +83,7 @@ fn fetch_existing(
                     Existing::Revision => item.clone(),
                     Existing::Content => match Arrived::at(place, held_back(item)) {
                         Arrived::Whole => item.clone(),
-                        Arrived::TooLarge => whole(im, item)?,
+                        Arrived::TooLarge => whole(im, item).await?,
                         Arrived::Later => {
                             again.push(item.uid().to_string());
                             continue;
@@ -107,7 +110,8 @@ fn fetch_existing(
 /// a space, and every device that follows a move copies it into the new
 /// space. In 0.5.x, also the rows the 0.4 import brought over, whose first
 /// syncs on two devices can overlap.
-fn first_uploads<R>(
+#[maybe_async::maybe_async]
+async fn first_uploads<R>(
     db: &Db,
     im: &ItemManager,
     kind: &str,
@@ -157,7 +161,7 @@ fn first_uploads<R>(
         }
         let there = {
             let uids: Vec<&str> = uids.iter().map(String::as_str).collect();
-            fetch_existing(im, &uids, Existing::Revision)?
+            fetch_existing(im, &uids, Existing::Revision).await?
         };
         let mut next = Vec::new();
         for ((id, generation), uid) in open.into_iter().zip(uids) {
@@ -254,7 +258,8 @@ impl Unseen {
 ///
 /// A revision the pull would not apply either (it does not read, or names a
 /// row this space may not write) is left for the push to go over.
-fn pull_unseen(
+#[maybe_async::maybe_async]
+async fn pull_unseen(
     db: &Db,
     im: &ItemManager,
     kind: ItemKind,
@@ -302,7 +307,10 @@ fn pull_unseen(
         return Ok(found);
     }
     let mut folders = Vec::new();
-    for item in fetch_existing(im, &wanted, Existing::Content)?.values() {
+    for item in fetch_existing(im, &wanted, Existing::Content)
+        .await?
+        .values()
+    {
         let Ok((of, _, body)) = quarantine::read(item) else {
             continue;
         };
@@ -413,9 +421,10 @@ struct Origin {
 /// A space that is gone, or an item it no longer has, leaves nothing to
 /// delete. The new item still says where it came from: a device that moved
 /// the row from there too can tell the two moves apart by it.
-fn origins(
+#[maybe_async::maybe_async]
+async fn origins(
     db: &Db,
-    sources: &Sources,
+    sources: &Sources<'_>,
     table: &str,
     rows: &[(usize, &str)],
 ) -> AppResult<(HashMap<usize, Origin>, HashSet<usize>)> {
@@ -490,7 +499,7 @@ fn origins(
             continue;
         };
         let uids: Vec<&str> = entries.iter().map(|(_, _, uid, _)| uid.as_str()).collect();
-        let mut existing = fetch_existing(im, &uids, Existing::Revision)?;
+        let mut existing = fetch_existing(im, &uids, Existing::Revision).await?;
         for (index, _, uid, seen) in entries {
             match existing.remove(&uid) {
                 None => {
@@ -626,7 +635,8 @@ fn deletion_for(
 /// Send `items`, with the deletes the moves among them finish. Returns the
 /// indexes of the rows that went up. On a conflict the moves wait for the
 /// next sync, whose pull sees what changed, and the rest goes up.
-fn send(
+#[maybe_async::maybe_async]
+async fn send(
     db: &Db,
     im: &ItemManager,
     mut items: Vec<(usize, Item)>,
@@ -649,7 +659,10 @@ fn send(
             .iter()
             .map(|(space, list)| (space.as_str(), list.clone()))
             .collect();
-        match im.move_items(items.iter().map(|(_, item)| item), &sources) {
+        match im
+            .move_items(items.iter().map(|(_, item)| item), &sources)
+            .await
+        {
             Ok(()) => return Ok(items),
             Err(EtebaseError::Conflict(msg)) => {
                 log::warn!("[sync] a move met a change on the server; it waits a sync: {msg}");
@@ -664,7 +677,9 @@ fn send(
         }
     }
     let mut plain: Vec<Item> = items.iter().map(|(_, item)| item.clone()).collect();
-    transact_or_resolve(im, &mut plain, conflicts).map_err(|e| server_error("transaction", e))?;
+    transact_or_resolve(im, &mut plain, conflicts)
+        .await
+        .map_err(|e| server_error("transaction", e))?;
     Ok(items
         .into_iter()
         .zip(plain)
@@ -697,29 +712,32 @@ fn moved_up(conn: &Connection, table: &str, id: &str, came_from: Option<&Link>) 
     Ok(())
 }
 
-pub(super) fn push_folders(
+#[maybe_async::maybe_async]
+pub(super) async fn push_folders(
     db: &Db,
     im: &ItemManager,
     report: &mut SyncReport,
     scope: Option<&str>,
-    sources: &Sources,
+    sources: &Sources<'_>,
 ) -> AppResult<()> {
     let rows = load_unpushed_folders(db, scope)?;
     let (rows, named) = first_uploads(db, im, "folder", scope, rows, |row| {
         (row.id.as_str(), row.etebase_uid.as_deref())
-    })?;
+    })
+    .await?;
     let mut existing = fetch_existing(
         im,
         &uids_on_server(rows.iter().map(|row| &row.etebase_uid)),
         Existing::Revision,
-    )?;
-    let unseen = pull_unseen(db, im, ItemKind::Folder, scope, &existing, report, None)?;
+    )
+    .await?;
+    let unseen = pull_unseen(db, im, ItemKind::Folder, scope, &existing, report, None).await?;
     if unseen.applied {
-        return push_folders(db, im, report, scope, sources);
+        return again!(push_folders(db, im, report, scope, sources));
     }
     let rows = unseen.keep(rows, |row| row.etebase_uid.as_deref());
     if rows.is_empty() {
-        return drain_retiring(db, im, "folder", scope);
+        return drain_retiring(db, im, "folder", scope).await;
     }
     let target_space = db.with_conn(|c| wire_space(c, scope))?;
     let new: Vec<(usize, &str)> = rows
@@ -728,7 +746,7 @@ pub(super) fn push_folders(
         .filter(|(_, row)| row.etebase_uid.is_none())
         .map(|(index, row)| (index, row.id.as_str()))
         .collect();
-    let (mut origins, skip) = origins(db, sources, "collections", &new)?;
+    let (mut origins, skip) = origins(db, sources, "collections", &new).await?;
 
     let mut prepared: Vec<(usize, Item)> = Vec::with_capacity(rows.len());
     for (index, row) in rows.iter().enumerate() {
@@ -775,10 +793,10 @@ pub(super) fn push_folders(
     }
 
     let conflicts = report.conflicts_resolved;
-    let sent = match send(db, im, prepared, &origins, &mut report.conflicts_resolved) {
+    let sent = match send(db, im, prepared, &origins, &mut report.conflicts_resolved).await {
         Err(err) if taken_first(&err) => {
             log::info!("[sync] {err}; pushing the folders again");
-            return push_folders(db, im, report, scope, sources);
+            return again!(push_folders(db, im, report, scope, sources));
         }
         sent => sent?,
     };
@@ -811,24 +829,26 @@ pub(super) fn push_folders(
     })?;
     report.folders_pushed += pushed;
 
-    drain_retiring(db, im, "folder", scope)
+    drain_retiring(db, im, "folder", scope).await
 }
 
-pub(super) fn push_notes(
+#[maybe_async::maybe_async]
+pub(super) async fn push_notes(
     db: &Db,
     im: &ItemManager,
     report: &mut SyncReport,
     scope: Option<&str>,
-    sources: &Sources,
+    sources: &Sources<'_>,
     room_keys: &mut room_keys::Learned,
     seal: Option<&room_keys::Seal>,
 ) -> AppResult<()> {
     let rows = load_unpushed_notes(db, scope)?;
     let (rows, named) = first_uploads(db, im, "note", scope, rows, |row| {
         (row.id.as_str(), row.etebase_uid.as_deref())
-    })?;
+    })
+    .await?;
     if rows.is_empty() {
-        return drain_retiring(db, im, "note", scope);
+        return drain_retiring(db, im, "note", scope).await;
     }
     let target_space = db.with_conn(|c| wire_space(c, scope))?;
     let new: Vec<(usize, &str)> = rows
@@ -837,7 +857,7 @@ pub(super) fn push_notes(
         .filter(|(_, row)| row.etebase_uid.is_none())
         .map(|(index, row)| (index, row.id.as_str()))
         .collect();
-    let (mut origins, skip) = origins(db, sources, "notes", &new)?;
+    let (mut origins, skip) = origins(db, sources, "notes", &new).await?;
 
     // The revision is enough when the key learned from that exact revision
     // is still here. Prefer this sync's pull, then the sealed cache. A miss
@@ -847,7 +867,8 @@ pub(super) fn push_notes(
         im,
         &uids_on_server(rows.iter().map(|row| &row.etebase_uid)),
         Existing::Revision,
-    )?;
+    )
+    .await?;
     let mut cached = db.with_conn(|conn| {
         let mut cached = HashMap::new();
         for row in &rows {
@@ -877,7 +898,7 @@ pub(super) fn push_notes(
         .filter(|item| !item.is_deleted() && !cached.contains_key(item.uid()))
         .map(Item::uid)
         .collect();
-    let fetched = fetch_existing(im, &missing, Existing::Content)?;
+    let fetched = fetch_existing(im, &missing, Existing::Content).await?;
     existing.extend(fetched);
     // The transaction only fails on a revision put up after these fetches.
     // One put up between this sync's pull and here would be written over, so
@@ -967,6 +988,7 @@ pub(super) fn push_notes(
         }
         if unseen.contains(item.uid()) {
             refetch_and_remerge(im, std::slice::from_mut(&mut item))
+                .await
                 .map_err(|e| server_error("merge a newer note revision", e))?;
             report.conflicts_resolved += 1;
         }
@@ -975,10 +997,10 @@ pub(super) fn push_notes(
     }
 
     let conflicts = report.conflicts_resolved;
-    let sent = match send(db, im, prepared, &origins, &mut report.conflicts_resolved) {
+    let sent = match send(db, im, prepared, &origins, &mut report.conflicts_resolved).await {
         Err(err) if taken_first(&err) => {
             log::info!("[sync] {err}; pushing the notes again");
-            return push_notes(db, im, report, scope, sources, room_keys, seal);
+            return again!(push_notes(db, im, report, scope, sources, room_keys, seal));
         }
         sent => sent?,
     };
@@ -1019,7 +1041,7 @@ pub(super) fn push_notes(
     })?;
     report.notes_pushed += pushed;
 
-    drain_retiring(db, im, "note", scope)
+    drain_retiring(db, im, "note", scope).await
 }
 
 /// Upload the asset rows that changed to the assets Etebase collection.
@@ -1030,7 +1052,8 @@ pub(super) fn push_notes(
 ///
 /// Drains the assets' queued deletes at the end: an asset is retired when
 /// nothing shows it any more.
-pub(super) fn push_assets(
+#[maybe_async::maybe_async]
+pub(super) async fn push_assets(
     db: &Db,
     im: &ItemManager,
     report: &mut SyncReport,
@@ -1040,9 +1063,10 @@ pub(super) fn push_assets(
     let rows = load_unpushed_assets(db, scope)?;
     let (rows, named) = first_uploads(db, im, "asset", scope, rows, |row| {
         (row.id.as_str(), row.etebase_uid.as_deref())
-    })?;
+    })
+    .await?;
     if rows.is_empty() {
-        return drain_retiring(db, im, "asset", scope);
+        return drain_retiring(db, im, "asset", scope).await;
     }
 
     // The revision alone: an attachment's old bytes are of no use to the
@@ -1051,7 +1075,8 @@ pub(super) fn push_assets(
         im,
         &uids_on_server(rows.iter().map(|row| &row.etebase_uid)),
         Existing::Revision,
-    )?;
+    )
+    .await?;
     let unseen = pull_unseen(
         db,
         im,
@@ -1060,13 +1085,14 @@ pub(super) fn push_assets(
         &existing,
         report,
         Some(&mut *pulled),
-    )?;
+    )
+    .await?;
     if unseen.applied {
-        return push_assets(db, im, report, scope, pulled);
+        return again!(push_assets(db, im, report, scope, pulled));
     }
     let rows = unseen.keep(rows, |row| row.etebase_uid.as_deref());
     if rows.is_empty() {
-        return drain_retiring(db, im, "asset", scope);
+        return drain_retiring(db, im, "asset", scope).await;
     }
 
     let mut prepared: Vec<(Item, String)> = Vec::with_capacity(rows.len());
@@ -1101,11 +1127,12 @@ pub(super) fn push_assets(
     let mut items: Vec<Item> = prepared.into_iter().map(|(i, _)| i).collect();
     let conflicts = report.conflicts_resolved;
     if let Err(err) = transact_or_resolve(im, &mut items, &mut report.conflicts_resolved)
+        .await
         .map_err(|e| server_error("transaction assets", e))
     {
         if taken_first(&err) {
             log::info!("[sync] {err}; pushing the assets again");
-            return push_assets(db, im, report, scope, pulled);
+            return again!(push_assets(db, im, report, scope, pulled));
         }
         return Err(err);
     }
@@ -1134,34 +1161,41 @@ pub(super) fn push_assets(
     })?;
     report.assets_pushed += pushed;
 
-    drain_retiring(db, im, "asset", scope)
+    drain_retiring(db, im, "asset", scope).await
 }
 
 /// Push changed signatures as per-signature items, then drain the queued
 /// signature deletes. Mirrors `push_assets` — the geometry blob is small but
 /// the lifecycle (create vs fetch+set_content, etag round-trip, conflict
 /// resolution) is identical.
-pub(super) fn push_signatures(db: &Db, im: &ItemManager, report: &mut SyncReport) -> AppResult<()> {
+#[maybe_async::maybe_async]
+pub(super) async fn push_signatures(
+    db: &Db,
+    im: &ItemManager,
+    report: &mut SyncReport,
+) -> AppResult<()> {
     let rows = load_unpushed_signatures(db)?;
     let (rows, named) = first_uploads(db, im, "signature", None, rows, |row| {
         (row.id.as_str(), row.etebase_uid.as_deref())
-    })?;
+    })
+    .await?;
     if rows.is_empty() {
-        return drain_retiring(db, im, "signature", None);
+        return drain_retiring(db, im, "signature", None).await;
     }
 
     let mut existing = fetch_existing(
         im,
         &uids_on_server(rows.iter().map(|row| &row.etebase_uid)),
         Existing::Revision,
-    )?;
-    let unseen = pull_unseen(db, im, ItemKind::Signature, None, &existing, report, None)?;
+    )
+    .await?;
+    let unseen = pull_unseen(db, im, ItemKind::Signature, None, &existing, report, None).await?;
     if unseen.applied {
-        return push_signatures(db, im, report);
+        return again!(push_signatures(db, im, report));
     }
     let rows = unseen.keep(rows, |row| row.etebase_uid.as_deref());
     if rows.is_empty() {
-        return drain_retiring(db, im, "signature", None);
+        return drain_retiring(db, im, "signature", None).await;
     }
 
     let mut prepared: Vec<(Item, String)> = Vec::with_capacity(rows.len());
@@ -1190,11 +1224,12 @@ pub(super) fn push_signatures(db: &Db, im: &ItemManager, report: &mut SyncReport
     let mut items: Vec<Item> = prepared.into_iter().map(|(i, _)| i).collect();
     let conflicts = report.conflicts_resolved;
     if let Err(err) = transact_or_resolve(im, &mut items, &mut report.conflicts_resolved)
+        .await
         .map_err(|e| server_error("transaction signatures", e))
     {
         if taken_first(&err) {
             log::info!("[sync] {err}; pushing the signatures again");
-            return push_signatures(db, im, report);
+            return again!(push_signatures(db, im, report));
         }
         return Err(err);
     }
@@ -1223,13 +1258,14 @@ pub(super) fn push_signatures(db: &Db, im: &ItemManager, report: &mut SyncReport
     })?;
     report.signatures_pushed += pushed;
 
-    drain_retiring(db, im, "signature", None)
+    drain_retiring(db, im, "signature", None).await
 }
 
 /// Try a transaction; on `Error::Conflict`, refetch the colliding items,
 /// CRDT-merge any note bodies, and retry. Bounded retry count so a
 /// pathological case doesn't loop forever.
-pub(super) fn transact_or_resolve(
+#[maybe_async::maybe_async]
+pub(super) async fn transact_or_resolve(
     im: &ItemManager,
     items: &mut [Item],
     conflicts: &mut usize,
@@ -1237,7 +1273,7 @@ pub(super) fn transact_or_resolve(
     const MAX_ATTEMPTS: usize = 5;
     for attempt in 0..MAX_ATTEMPTS {
         let result = im.transaction(items.iter(), None);
-        match result {
+        match result.await {
             Ok(()) => return Ok(()),
             Err(EtebaseError::Conflict(msg)) => {
                 log::warn!(
@@ -1245,7 +1281,7 @@ pub(super) fn transact_or_resolve(
                     attempt + 1
                 );
                 *conflicts += 1;
-                refetch_and_remerge(im, items)?;
+                refetch_and_remerge(im, items).await?;
             }
             Err(e) => return Err(e),
         }
@@ -1255,7 +1291,8 @@ pub(super) fn transact_or_resolve(
     ))
 }
 
-pub(super) fn refetch_and_remerge(
+#[maybe_async::maybe_async]
+pub(super) async fn refetch_and_remerge(
     im: &ItemManager,
     items: &mut [Item],
 ) -> Result<(), EtebaseError> {
@@ -1270,7 +1307,7 @@ pub(super) fn refetch_and_remerge(
             // another device created first. Merging into it here would skip
             // what a pull does when two devices first meet on a row; the
             // next pull does it.
-            match im.fetch(item.uid(), None) {
+            match im.fetch(item.uid(), None).await {
                 Ok(_) => {
                     return Err(EtebaseError::Conflict(format!(
                         "{TAKEN_FIRST}: item {} was put up by another device first",
@@ -1281,7 +1318,7 @@ pub(super) fn refetch_and_remerge(
                 Err(e) => return Err(e),
             }
         }
-        let server = im.fetch(item.uid(), None)?;
+        let server = im.fetch(item.uid(), None).await?;
         if server.is_deleted() || server.is_missing_content() {
             // Server has nothing newer than what we're pushing, but our
             // etag was stale. Inherit the new etag and retry.
@@ -1374,13 +1411,14 @@ where
 /// Drain queued deletes for `kind` against the collection `im` is bound to.
 /// `scope` selects which items belong here: `None` = the vault's
 /// collection, `Some(id)` = that shared folder's collection.
-pub(super) fn drain_retiring(
+#[maybe_async::maybe_async]
+pub(super) async fn drain_retiring(
     db: &Db,
     im: &ItemManager,
     kind: &str,
     scope: Option<&str>,
 ) -> AppResult<()> {
-    drain_retiring_absorbing(db, im, kind, scope, None)
+    drain_retiring_absorbing(db, im, kind, scope, None).await
 }
 
 /// A queued delete whose item the server has in a revision this device
@@ -1394,7 +1432,8 @@ fn unseen(seen: Option<&str>, item: &Item) -> bool {
 /// has a revision it never merged, that content is taken into the moved row
 /// first. `absorbed` gets those notes' ids so open editors hear of them.
 /// Without it such a delete waits for a sync that can tell them.
-pub(super) fn drain_retiring_absorbing(
+#[maybe_async::maybe_async]
+pub(super) async fn drain_retiring_absorbing(
     db: &Db,
     im: &ItemManager,
     kind: &str,
@@ -1428,7 +1467,7 @@ pub(super) fn drain_retiring_absorbing(
 
     // Deleting an item takes its revision and none of its content.
     let named: Vec<&str> = queued.iter().map(|(uid, ..)| uid.as_str()).collect();
-    let mut existing = fetch_existing(im, &named, Existing::Revision)?;
+    let mut existing = fetch_existing(im, &named, Existing::Revision).await?;
 
     let changed: Vec<&str> = queued
         .iter()
@@ -1444,7 +1483,7 @@ pub(super) fn drain_retiring_absorbing(
     if !changed.is_empty() {
         match absorbed {
             Some(absorbed) => {
-                for (uid, item) in fetch_existing(im, &changed, Existing::Content)? {
+                for (uid, item) in fetch_existing(im, &changed, Existing::Content).await? {
                     let payload = item
                         .content()
                         .ok()
@@ -1514,6 +1553,7 @@ pub(super) fn drain_retiring_absorbing(
 
     if !items.is_empty() {
         im.transaction(items.iter(), None)
+            .await
             .map_err(|e| AppError::InvalidArg(format!("transaction delete {kind}s: {e}")))?;
     }
 

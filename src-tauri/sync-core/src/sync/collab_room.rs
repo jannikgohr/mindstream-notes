@@ -77,12 +77,13 @@ pub fn valid_room_uid(uid: &str) -> bool {
 /// A fresh ticket for a room the editor already knows, for reconnecting.
 /// `None` means the server will not let this account in, and trying again
 /// will not change that. An error is worth retrying.
-pub fn room_ticket(
+#[maybe_async::maybe_async]
+pub async fn room_ticket(
     account: &Account,
     collection: &str,
     item: &str,
 ) -> Result<Option<String>, String> {
-    match account.mindstream().room_ticket(collection, item) {
+    match account.mindstream().room_ticket(collection, item).await {
         Ok(ticket) => Ok(Some(ticket.ticket().to_string())),
         Err(e) if room_entry_refused(&e) => Ok(None),
         Err(e) => Err(format!("room ticket: {e}")),
@@ -93,7 +94,8 @@ pub fn room_ticket(
 /// where there is no room to be had: the collection or the note is gone or
 /// cannot be fetched, or the note is from before live sessions and has no
 /// key.
-fn fetch_note_key(
+#[maybe_async::maybe_async]
+async fn fetch_note_key(
     account: &Account,
     col_uid: &str,
     note_uid: &str,
@@ -101,7 +103,7 @@ fn fetch_note_key(
     let cm = account
         .collection_manager()
         .map_err(|e| format!("collection_manager: {e}"))?;
-    let col = match cm.fetch(col_uid, None) {
+    let col = match cm.fetch(col_uid, None).await {
         Ok(c) if !c.is_deleted() => c,
         Ok(_) => return Ok(None),
         Err(e) => {
@@ -112,7 +114,7 @@ fn fetch_note_key(
     let im = cm
         .item_manager(&col)
         .map_err(|e| format!("item_manager: {e}"))?;
-    let item = match im.fetch(note_uid, None) {
+    let item = match im.fetch(note_uid, None).await {
         Ok(it) => it,
         Err(e) => {
             log::warn!("[room_info] fetch note item {note_uid} failed: {e}");
@@ -163,7 +165,8 @@ pub fn room_of(db: &Db, id: &str) -> AppResult<Option<(String, String)>> {
 
 /// What the editor needs to join the room of the note `note_id`, which is
 /// the item `note_uid` of the collection `col_uid`, see [`room_of`].
-pub fn room_info(
+#[maybe_async::maybe_async]
+pub async fn room_info(
     db: &Db,
     account: &Account,
     seal: Option<&room_keys::Seal>,
@@ -183,7 +186,7 @@ pub fn room_info(
     let note_key = match kept {
         Some(key) => key,
         None => {
-            let Some(key) = fetch_note_key(account, &col_uid, &note_uid)? else {
+            let Some(key) = fetch_note_key(account, &col_uid, &note_uid).await? else {
                 return Ok(None);
             };
             if let Some(seal) = seal {
@@ -199,7 +202,7 @@ pub fn room_info(
     // A member who may only read gets a ticket like anyone else. The server
     // lets them watch and drops what they send.
     let rooms = account.mindstream();
-    let ticket = match rooms.room_ticket(&col_uid, &note_uid) {
+    let ticket = match rooms.room_ticket(&col_uid, &note_uid).await {
         Ok(ticket) => ticket,
         Err(e) if room_entry_refused(&e) => return Ok(None),
         Err(e) => {
