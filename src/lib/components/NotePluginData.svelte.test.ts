@@ -58,12 +58,16 @@ it.each([
       } as TauriEvents['sync-completed'])
   ]
 ])('lists data %s while the details are open', async (_, arrive) => {
-  noteDataCarried.mockResolvedValue([]);
+  let loaded = () => {};
+  const firstLoad = new Promise<void>((resolve) => (loaded = resolve));
+  noteDataCarried
+    .mockResolvedValue([{ pluginId: 'com.example.p', keys: 1, bytes: 9 }])
+    .mockImplementationOnce(async () => {
+      loaded();
+      return [];
+    });
   render(NotePluginData, { noteId: 'a', modified: '1', readOnly: false });
-  await vi.waitFor(() => expect(noteDataCarried).toHaveBeenCalledWith('a'));
-  noteDataCarried.mockResolvedValue([
-    { pluginId: 'com.example.p', keys: 1, bytes: 9 }
-  ]);
+  await firstLoad;
   await arrive();
   expect(
     await screen.findByRole('button', {
