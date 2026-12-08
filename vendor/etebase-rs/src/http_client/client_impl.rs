@@ -2,21 +2,17 @@ use serde::Deserialize;
 
 use crate::error::{Error, Result};
 
-/// A trait for implementing a custom [network client](crate::Client)
-pub trait ClientImplementation {
-    /// Makes a GET request
-    fn get(&self, url: &str, auth_token: Option<&str>) -> Response;
-    /// Makes a POST request
-    fn post(&self, url: &str, auth_token: Option<&str>, body: Vec<u8>) -> Response;
-    /// Makes a PUT request
-    fn put(&self, url: &str, auth_token: Option<&str>, body: Vec<u8>) -> Response;
-    /// Makes a PATCH request
-    fn patch(&self, url: &str, auth_token: Option<&str>, body: Vec<u8>) -> Response;
-    /// Makes a DELETE request
-    fn delete(&self, url: &str, auth_token: Option<&str>) -> Response;
+impl From<reqwest::Error> for Error {
+    fn from(err: reqwest::Error) -> Error {
+        if err.is_builder() || err.is_timeout() || err.is_redirect() {
+            Error::Generic(err.to_string())
+        } else {
+            Error::Connection(err.to_string())
+        }
+    }
 }
 
-/// An network response as returned from [network clients](ClientImplementation)
+/// A network response as returned from the HTTP client
 #[derive(Clone)]
 pub struct Response {
     bytes: Vec<u8>,
@@ -48,25 +44,6 @@ impl Response {
             status: 0,
             err: Some(err),
         }
-    }
-
-    /// Reset the response object to a valid state as if it was created with [`new`](Self::new)
-    ///
-    /// # Arguments:
-    /// * `bytes` - the raw resposne body
-    /// * `status` - the response status code
-    pub fn reset_ok(&mut self, bytes: Vec<u8>, status: u16) {
-        self.bytes = bytes;
-        self.status = status;
-        self.err = None;
-    }
-
-    /// Reset the response object to an state as if it was created with [`new_err`](Self::new_err)
-    ///
-    /// # Arguments:
-    /// * `err` - the associated [`Error`]
-    pub fn reset_err(&mut self, err: Error) {
-        self.err = Some(err);
     }
 
     /// Get the response body as bytes
@@ -136,12 +113,6 @@ impl Response {
                 content.detail.unwrap_or("null")
             )),
         })
-    }
-
-    #[deprecated(since = "0.5.1", note = "please use `into_result` instead")]
-    #[allow(clippy::wrong_self_convention)]
-    pub fn as_result(self) -> Result<Self> {
-        self.into_result()
     }
 
     /// Converts the object to a [`Result`]

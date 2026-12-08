@@ -4,21 +4,11 @@ use reqwest::{
     redirect::Policy,
 };
 
-use crate::error::{Error, Result};
+use crate::error::Result;
 
-use super::client_impl::{ClientImplementation, Response};
+use super::client_impl::Response;
 
 static APP_USER_AGENT: &str = concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION"),);
-
-impl From<reqwest::Error> for Error {
-    fn from(err: reqwest::Error) -> Error {
-        if err.is_builder() || err.is_timeout() || err.is_redirect() {
-            Error::Generic(err.to_string())
-        } else {
-            Error::Connection(err.to_string())
-        }
-    }
-}
 
 pub(super) struct Client {
     req_client: ReqwestClient,
@@ -114,36 +104,36 @@ impl Client {
     }
 }
 
-impl ClientImplementation for Client {
-    fn get(&self, url: &str, auth_token: Option<&str>) -> Response {
+impl Client {
+    pub fn get(&self, url: &str, auth_token: Option<&str>) -> Response {
         match self.get_inner(url, auth_token) {
             Ok(resp) => resp,
             Err(err) => Response::new_err(err),
         }
     }
 
-    fn post(&self, url: &str, auth_token: Option<&str>, body: Vec<u8>) -> Response {
+    pub fn post(&self, url: &str, auth_token: Option<&str>, body: Vec<u8>) -> Response {
         match self.post_inner(url, auth_token, body) {
             Ok(resp) => resp,
             Err(err) => Response::new_err(err),
         }
     }
 
-    fn put(&self, url: &str, auth_token: Option<&str>, body: Vec<u8>) -> Response {
+    pub fn put(&self, url: &str, auth_token: Option<&str>, body: Vec<u8>) -> Response {
         match self.put_inner(url, auth_token, body) {
             Ok(resp) => resp,
             Err(err) => Response::new_err(err),
         }
     }
 
-    fn patch(&self, url: &str, auth_token: Option<&str>, body: Vec<u8>) -> Response {
+    pub fn patch(&self, url: &str, auth_token: Option<&str>, body: Vec<u8>) -> Response {
         match self.patch_inner(url, auth_token, body) {
             Ok(resp) => resp,
             Err(err) => Response::new_err(err),
         }
     }
 
-    fn delete(&self, url: &str, auth_token: Option<&str>) -> Response {
+    pub fn delete(&self, url: &str, auth_token: Option<&str>) -> Response {
         match self.delete_inner(url, auth_token) {
             Ok(resp) => resp,
             Err(err) => Response::new_err(err),

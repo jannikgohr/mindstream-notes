@@ -8,6 +8,7 @@
 //! [`Error::Refused`], with the reason as a code a program can act on. The
 //! codes are listed in [`refusal`].
 
+use maybe_async::maybe_async;
 use std::convert::TryInto;
 use std::fmt;
 use std::sync::Arc;
@@ -138,7 +139,8 @@ fn host(client: &Client) -> &str {
 
 /// Ask the server for something to sign. The answer also carries the salt
 /// the account's password is stretched with.
-fn challenge_for(client: &Client, username: &str) -> Result<LoginChallange> {
+#[maybe_async]
+async fn challenge_for(client: &Client, username: &str) -> Result<LoginChallange> {
     #[derive(Serialize)]
     struct Body<'a> {
         username: &'a str,
@@ -146,7 +148,7 @@ fn challenge_for(client: &Client, username: &str) -> Result<LoginChallange> {
 
     let body = rmp_serde::to_vec_named(&Body { username })?;
     let url = api_url(client, "authentication/login_challenge/")?;
-    let res = client.post(&url, body)?;
+    let res = client.post(&url, body).await?;
     checked(&res)?;
     Ok(rmp_serde::from_slice(res.bytes())?)
 }
@@ -438,8 +440,9 @@ impl Recovery {
     /// stays readable. Every device is signed out, the one doing this gets a
     /// session, and the recovery key just used is replaced by the one
     /// returned. Show it to the user: the old one no longer works.
-    pub fn complete(self, new_password: &str) -> Result<(Account, RecoveryKey)> {
-        let challenge = challenge_for(&self.client, &self.username)?;
+    #[maybe_async]
+    pub async fn complete(self, new_password: &str) -> Result<(Account, RecoveryKey)> {
+        let challenge = challenge_for(&self.client, &self.username).await?;
 
         let main_key = derive_key(&salt_of(&challenge)?, new_password)?;
         let main_crypto_manager = MainCryptoManager::new(&main_key, self.version)?;
@@ -465,7 +468,7 @@ impl Recovery {
             },
         )?;
         let url = api_url(&self.client, "authentication/recover/complete/")?;
-        let res = self.client.post(&url, body)?;
+        let res = self.client.post(&url, body).await?;
         checked(&res)?;
         let session: LoginResponse = rmp_serde::from_slice(res.bytes())?;
 
@@ -592,7 +595,8 @@ impl Account {
     /// [`refusal::CODE_REQUIRED`], and only once the password has checked
     /// out, so the answer does not tell a stranger which accounts have a
     /// second factor.
-    pub fn login_with_code(
+    #[maybe_async]
+    pub async fn login_with_code(
         client: Client,
         username: &str,
         password: &str,
@@ -600,7 +604,7 @@ impl Account {
     ) -> Result<Self> {
         crate::init()?;
 
-        let challenge = challenge_for(&client, username)?;
+        let challenge = challenge_for(&client, username).await?;
         let version = challenge.version;
 
         let main_key = derive_key(&salt_of(&challenge)?, password)?;
@@ -619,7 +623,7 @@ impl Account {
             },
         )?;
         let url = api_url(&client, "authentication/login/")?;
-        let res = client.post(&url, body)?;
+        let res = client.post(&url, body).await?;
         checked(&res)?;
         let session: LoginResponse = rmp_serde::from_slice(res.bytes())?;
 
@@ -631,7 +635,8 @@ impl Account {
     /// The key is made here and goes up with the signup, so an account never
     /// exists without one. Show it to the user. It cannot be shown again,
     /// only replaced.
-    pub fn signup_with(
+    #[maybe_async]
+    pub async fn signup_with(
         client: Client,
         user: &User,
         password: &str,
@@ -699,7 +704,7 @@ impl Account {
             link,
         })?;
         let url = api_url(&client, "authentication/signup/")?;
-        let res = client.post(&url, body)?;
+        let res = client.post(&url, body).await?;
         checked(&res)?;
         let session: LoginResponse = rmp_serde::from_slice(res.bytes())?;
 
@@ -713,7 +718,8 @@ impl Account {
     /// has one, and fetches the copy of the account's keys that the recovery
     /// key opens. Nothing changes until [`Recovery::complete`], which has to
     /// follow within ten minutes.
-    pub fn recover(
+    #[maybe_async]
+    pub async fn recover(
         client: Client,
         username: &str,
         key: &RecoveryKey,
@@ -728,7 +734,7 @@ impl Account {
 
         crate::init()?;
 
-        let challenge = challenge_for(&client, username)?;
+        let challenge = challenge_for(&client, username).await?;
         let version = challenge.version;
 
         let body = signed(
@@ -743,7 +749,7 @@ impl Account {
             },
         )?;
         let url = api_url(&client, "authentication/recover/")?;
-        let res = client.post(&url, body)?;
+        let res = client.post(&url, body).await?;
         checked(&res)?;
         let opened: Opened = rmp_serde::from_slice(res.bytes())?;
 
@@ -766,12 +772,13 @@ impl Account {
     ///
     /// The old password is not asked for: a signed-in device is the way back
     /// for someone who has forgotten it.
-    pub fn change_password_with_code(
+    #[maybe_async]
+    pub async fn change_password_with_code(
         &mut self,
         new_password: &str,
         code: Option<&str>,
     ) -> Result<()> {
-        let challenge = challenge_for(&self.client, &self.user.username)?;
+        let challenge = challenge_for(&self.client, &self.user.username).await?;
 
         let account_keys = account_keys(self)?;
         let old_login_crypto_manager =
@@ -796,7 +803,7 @@ impl Account {
             },
         )?;
         let url = api_url(&self.client, "authentication/change_password/")?;
-        let res = self.client.post(&url, body)?;
+        let res = self.client.post(&url, body).await?;
         checked(&res)?;
 
         self.main_key = main_key;
@@ -824,21 +831,27 @@ impl AccountSecurity<'_> {
         &self.account.client
     }
 
-    fn get(&self, path: &str) -> Result<Response> {
-        let res = self.client().get(&api_url(self.client(), path)?)?;
+    #[maybe_async]
+    async fn get(&self, path: &str) -> Result<Response> {
+        let res = self.client().get(&api_url(self.client(), path)?).await?;
         checked(&res)?;
         Ok(res)
     }
 
-    fn post(&self, path: &str, body: Vec<u8>) -> Result<Response> {
-        let res = self.client().post(&api_url(self.client(), path)?, body)?;
+    #[maybe_async]
+    async fn post(&self, path: &str, body: Vec<u8>) -> Result<Response> {
+        let res = self
+            .client()
+            .post(&api_url(self.client(), path)?, body)
+            .await?;
         checked(&res)?;
         Ok(res)
     }
 
     /// What the account has set up
-    pub fn status(&self) -> Result<SecurityStatus> {
-        let res = self.get("mindstream/security/")?;
+    #[maybe_async]
+    pub async fn status(&self) -> Result<SecurityStatus> {
+        let res = self.get("mindstream/security/").await?;
         Ok(rmp_serde::from_slice(res.bytes())?)
     }
 
@@ -846,84 +859,104 @@ impl AccountSecurity<'_> {
     ///
     /// Replacing asks for a `code` from the old one, unless this device
     /// signed in with it. See [`SecurityStatus::session_verified`].
-    pub fn begin_authenticator(
+    #[maybe_async]
+    pub async fn begin_authenticator(
         &self,
         password: &str,
         code: Option<&str>,
     ) -> Result<AuthenticatorSetup> {
-        let body = self.proving(password, "enrollTotp", code, None)?;
-        let res = self.post("mindstream/totp/enroll/", body)?;
+        let body = self.proving(password, "enrollTotp", code, None).await?;
+        let res = self.post("mindstream/totp/enroll/", body).await?;
         Ok(rmp_serde::from_slice(res.bytes())?)
     }
 
     /// Finish setting up an authenticator with a code from it. From here on
     /// the account needs one to sign in, and every other device is signed
     /// out. Returns the backup codes, which are shown once.
-    pub fn confirm_authenticator(&self, code: &str) -> Result<Vec<String>> {
+    #[maybe_async]
+    pub async fn confirm_authenticator(&self, code: &str) -> Result<Vec<String>> {
         #[derive(Serialize)]
         struct Body<'a> {
             code: &'a str,
         }
 
         let body = rmp_serde::to_vec_named(&Body { code })?;
-        let res = self.post("mindstream/totp/confirm/", body)?;
+        let res = self.post("mindstream/totp/confirm/", body).await?;
         Ok(rmp_serde::from_slice::<BackupCodes>(res.bytes())?.backup_codes)
     }
 
     /// Turn the second factor off
-    pub fn remove_authenticator(&self, password: &str, code: &str) -> Result<()> {
-        let body = self.proving(password, "disableTotp", Some(code), None)?;
-        self.post("mindstream/totp/disable/", body)?;
+    #[maybe_async]
+    pub async fn remove_authenticator(&self, password: &str, code: &str) -> Result<()> {
+        let body = self
+            .proving(password, "disableTotp", Some(code), None)
+            .await?;
+        self.post("mindstream/totp/disable/", body).await?;
         Ok(())
     }
 
     /// Replace the backup codes. The old ones stop working.
-    pub fn new_backup_codes(&self, password: &str, code: &str) -> Result<Vec<String>> {
-        let body = self.proving(password, "newBackupCodes", Some(code), None)?;
-        let res = self.post("mindstream/backup-codes/", body)?;
+    #[maybe_async]
+    pub async fn new_backup_codes(&self, password: &str, code: &str) -> Result<Vec<String>> {
+        let body = self
+            .proving(password, "newBackupCodes", Some(code), None)
+            .await?;
+        let res = self.post("mindstream/backup-codes/", body).await?;
         Ok(rmp_serde::from_slice::<BackupCodes>(res.bytes())?.backup_codes)
     }
 
     /// Give the account a recovery key, replacing the one it has. Show the
     /// result to the user: the old key no longer works.
-    pub fn new_recovery_key(&self, password: &str, code: Option<&str>) -> Result<RecoveryKey> {
+    #[maybe_async]
+    pub async fn new_recovery_key(
+        &self,
+        password: &str,
+        code: Option<&str>,
+    ) -> Result<RecoveryKey> {
         let key = RecoveryKey::generate();
         let sealed = key.sealed(self.account.version, &account_keys(self.account)?)?;
-        let body = self.proving(password, "setRecovery", code, Some(&sealed))?;
+        let body = self
+            .proving(password, "setRecovery", code, Some(&sealed))
+            .await?;
 
         let url = api_url(self.client(), "mindstream/recovery/")?;
-        let res = self.client().put(&url, body)?;
+        let res = self.client().put(&url, body).await?;
         checked(&res)?;
         Ok(key)
     }
 
     /// The devices signed in to the account, most recently used first
-    pub fn sessions(&self) -> Result<Vec<DeviceSession>> {
+    #[maybe_async]
+    pub async fn sessions(&self) -> Result<Vec<DeviceSession>> {
         #[derive(Deserialize)]
         struct Sessions {
             sessions: Vec<DeviceSession>,
         }
 
-        let res = self.get("mindstream/sessions/")?;
+        let res = self.get("mindstream/sessions/").await?;
         Ok(rmp_serde::from_slice::<Sessions>(res.bytes())?.sessions)
     }
 
     /// Sign one device out
-    pub fn end_session(&self, id: i64) -> Result<()> {
+    #[maybe_async]
+    pub async fn end_session(&self, id: i64) -> Result<()> {
         let url = api_url(self.client(), &format!("mindstream/sessions/{}/", id))?;
-        let res = self.client().delete(&url)?;
+        let res = self.client().delete(&url).await?;
         checked(&res)
     }
 
     /// Sign every device out except this one
-    pub fn end_other_sessions(&self) -> Result<()> {
-        self.post("mindstream/sessions/revoke-others/", vec![])?;
+    #[maybe_async]
+    pub async fn end_other_sessions(&self) -> Result<()> {
+        self.post("mindstream/sessions/revoke-others/", vec![])
+            .await?;
         Ok(())
     }
 
     /// A signed body made with the key `password` stands for. One request
     /// for a challenge gets the salt that key is derived with as well.
-    fn proving(
+    #[maybe_async]
+    async fn proving(
         &self,
         password: &str,
         action: &str,
@@ -931,7 +964,7 @@ impl AccountSecurity<'_> {
         recovery: Option<&(Vec<u8>, Vec<u8>)>,
     ) -> Result<Vec<u8>> {
         let account = self.account;
-        let challenge = challenge_for(self.client(), &account.user.username)?;
+        let challenge = challenge_for(self.client(), &account.user.username).await?;
 
         let typed_key = derive_key(&salt_of(&challenge)?, password)?;
         let signer = MainCryptoManager::new(&typed_key, account.version)?.login_crypto_manager()?;

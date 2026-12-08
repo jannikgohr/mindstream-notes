@@ -1,3 +1,4 @@
+use maybe_async::maybe_async;
 use std::sync::Arc;
 
 use url::Url;
@@ -7,28 +8,28 @@ use crate::{error::Error, online_managers::Authenticator};
 use super::error::Result;
 
 mod client_impl;
-#[cfg(feature = "networking")]
+#[cfg(target_arch = "wasm32")]
+mod fetch_client;
+#[cfg(not(target_arch = "wasm32"))]
 mod reqwest_client;
 
-pub use client_impl::{ClientImplementation, Response};
+pub use client_impl::Response;
 
-#[cfg(feature = "networking")]
+#[cfg(target_arch = "wasm32")]
+use fetch_client::Client as ReqwestImpl;
+#[cfg(not(target_arch = "wasm32"))]
 use reqwest_client::Client as ReqwestImpl;
 
 /// The network client to use to interact with the Etebase server
 ///
-/// This is in charge of actually connecting to the server and making network requests.
-/// If the `"networking"` crate feature is enabled, it uses an internal HTTP client based on
-/// the `reqwest` crate. If the feature is not enabled, an external HTTP(S) client implementation
-/// implementing the [`ClientImplementation`] trait needs to be supplied.
+/// This is in charge of actually connecting to the server and making network requests,
+/// through the `reqwest` crate: its blocking client natively, and `fetch` in a browser, where
+/// every request is async.
 #[derive(Clone)]
 pub struct Client {
     auth_token: Option<String>,
     pub(crate) api_base: Url,
-    #[cfg(feature = "networking")]
     imp: Arc<ReqwestImpl>,
-    #[cfg(not(feature = "networking"))]
-    imp: Arc<Box<dyn ClientImplementation>>,
 }
 
 impl Client {
@@ -61,7 +62,6 @@ impl Client {
     /// // For an application called "FancyClient"
     /// let my_client = Client::new("FancyClient", "https://myhost.example");
     /// ```
-    #[cfg(feature = "networking")]
     pub fn new(client_name: &str, server_url: &str) -> Result<Self> {
         Self::new_with_format(client_name, server_url, 1)
     }
@@ -69,41 +69,8 @@ impl Client {
     /// Like [`new`](Self::new), for a client that reads and writes spaces of
     /// `space_format` on a Mindstream server. See
     /// [`Collection::format`](crate::Collection::format).
-    #[cfg(feature = "networking")]
     pub fn new_with_format(client_name: &str, server_url: &str, space_format: u32) -> Result<Self> {
         let imp = ReqwestImpl::new(client_name, space_format)?;
-        Ok(Self {
-            api_base: Self::normalize_url(server_url)?,
-            auth_token: None,
-            imp: Arc::new(imp),
-        })
-    }
-
-    /// Creates a new client object for the server located at `server_url` using a user-supplied
-    /// HTTP(S) client implementation.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use etebase::{Client, http_custom_client::ClientImplementation};
-    /// # use etebase::http_custom_client::Response;
-    /// # struct ExternalClient;
-    ///
-    /// // For some `ExternalClient` provided by the HTTP client implementation of choice:
-    /// impl ClientImplementation for ExternalClient {
-    ///     // ...
-    /// #   fn get(&self, _: &str, _: Option<&str>) -> Response { unimplemented!() }
-    /// #   fn post(&self, _: &str, _: Option<&str>, _: Vec<u8>) -> Response { unimplemented!() }
-    /// #   fn put(&self, _: &str, _: Option<&str>, _: Vec<u8>) -> Response { unimplemented!() }
-    /// #   fn patch(&self, _: &str, _: Option<&str>, _: Vec<u8>) -> Response { unimplemented!() }
-    /// #   fn delete(&self, _: &str, _: Option<&str>) -> Response { unimplemented!() }
-    /// }
-    ///
-    /// let external_client = Box::new(ExternalClient);
-    /// let my_client = Client::new_with_impl("https://myhost.example", external_client);
-    /// ```
-    #[cfg(not(feature = "networking"))]
-    pub fn new_with_impl(server_url: &str, imp: Box<dyn ClientImplementation>) -> Result<Self> {
         Ok(Self {
             api_base: Self::normalize_url(server_url)?,
             auth_token: None,
@@ -124,8 +91,9 @@ impl Client {
     /// let valid_client = Client::new("ExampleClient", "https://api.etebase.com/").unwrap();
     /// assert!(valid_client.is_server_valid().unwrap());
     /// ```
-    pub fn is_server_valid(&self) -> Result<bool> {
-        Authenticator::new(self).is_etebase_server()
+    #[maybe_async]
+    pub async fn is_server_valid(&self) -> Result<bool> {
+        Authenticator::new(self).is_etebase_server().await
     }
 
     pub(crate) fn set_token(&mut self, token: Option<&str>) {
@@ -169,31 +137,43 @@ impl Client {
         &self.api_base
     }
 
-    pub(crate) fn get(&self, url: &str) -> Result<Response> {
-        self.imp.get(url, self.auth_token.as_deref()).into_result()
+    #[maybe_async]
+    pub(crate) async fn get(&self, url: &str) -> Result<Response> {
+        self.imp
+            .get(url, self.auth_token.as_deref())
+            .await
+            .into_result()
     }
 
-    pub(crate) fn post(&self, url: &str, body: Vec<u8>) -> Result<Response> {
+    #[maybe_async]
+    pub(crate) async fn post(&self, url: &str, body: Vec<u8>) -> Result<Response> {
         self.imp
             .post(url, self.auth_token.as_deref(), body)
+            .await
             .into_result()
     }
 
-    pub(crate) fn put(&self, url: &str, body: Vec<u8>) -> Result<Response> {
+    #[maybe_async]
+    pub(crate) async fn put(&self, url: &str, body: Vec<u8>) -> Result<Response> {
         self.imp
             .put(url, self.auth_token.as_deref(), body)
+            .await
             .into_result()
     }
 
-    pub(crate) fn patch(&self, url: &str, body: Vec<u8>) -> Result<Response> {
+    #[maybe_async]
+    pub(crate) async fn patch(&self, url: &str, body: Vec<u8>) -> Result<Response> {
         self.imp
             .patch(url, self.auth_token.as_deref(), body)
+            .await
             .into_result()
     }
 
-    pub(crate) fn delete(&self, url: &str) -> Result<Response> {
+    #[maybe_async]
+    pub(crate) async fn delete(&self, url: &str) -> Result<Response> {
         self.imp
             .delete(url, self.auth_token.as_deref())
+            .await
             .into_result()
     }
 }

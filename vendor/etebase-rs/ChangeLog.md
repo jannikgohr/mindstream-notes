@@ -10,6 +10,8 @@
 * Mindstream: `ItemManager::named_uid()` derives an item uid from a name and the collection key, `ItemManager::create_with_uid()` creates an item under it, and `Item::is_new()` says whether the server has never had an item
 
 ### Changes
+* Builds for `wasm32-unknown-unknown`. There every call that reaches the server is `async` and goes through the browser's `fetch`; everywhere else it stays blocking. `maybe_async` makes the one source both. `fs_cache` is left out of wasm builds
+* A custom HTTP client can no longer be plugged in: `Client::new_with_impl()` and the `http_custom_client` module are gone, and `networking` is always on
 * `ItemManager::list()`, `fetch_multi()`, `fetch_updates()` and `item_revisions()` no longer fail when one item's key does not open with the collection's. That item is left out of the data and named in the response's `unreadable()`
 * `Item::set_content()` on a deleted item makes it live again
 * Every request names the Mindstream protocol level (`mindstream::PROTOCOL_LEVEL`, 2) and the client's format in the `Mindstream-Protocol` and `Mindstream-Format` headers. `Client::new()` names format 1.

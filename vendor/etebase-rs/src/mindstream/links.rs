@@ -13,6 +13,7 @@
 //! nothing, which matters because addresses pass through logs, previews
 //! and browser histories.
 
+use maybe_async::maybe_async;
 use std::convert::TryInto;
 use std::fmt;
 
@@ -142,8 +143,9 @@ impl InviteLink {
     ///
     /// # Arguments:
     /// * `client` - a client for the link's server
-    pub fn open(&self, client: &Client) -> Result<LinkPreview> {
-        let opened = self.fetch(client)?;
+    #[maybe_async]
+    pub async fn open(&self, client: &Client) -> Result<LinkPreview> {
+        let opened = self.fetch(client).await?;
         let content = opened.content(&self.secret)?;
         Ok(LinkPreview {
             collection_uid: opened.collection,
@@ -157,7 +159,8 @@ impl InviteLink {
         })
     }
 
-    fn fetch(&self, client: &Client) -> Result<Opened> {
+    #[maybe_async]
+    async fn fetch(&self, client: &Client) -> Result<Opened> {
         #[derive(Serialize)]
         struct Body<'a> {
             signature: &'a Bytes,
@@ -168,7 +171,7 @@ impl InviteLink {
             signature: Bytes::new(&signature),
         })?;
         let url = link_url(client, &format!("{}/open/", self.uid))?;
-        let res = client.post(&url, body)?;
+        let res = client.post(&url, body).await?;
         checked(&res)?;
         Ok(rmp_serde::from_slice(res.bytes())?)
     }
@@ -188,7 +191,8 @@ impl InviteLink {
 
     /// Join the collection the link leads to, as the account whose keys
     /// these are.
-    pub(crate) fn claim(
+    #[maybe_async]
+    pub(crate) async fn claim(
         &self,
         client: &Client,
         account_crypto_manager: &AccountCryptoManager,
@@ -205,7 +209,7 @@ impl InviteLink {
         // The collection key, opened with the link's secret and wrapped
         // again under the account's own, exactly as accepting an invitation
         // does.
-        let content = self.fetch(client)?.content(&self.secret)?;
+        let content = self.fetch(client).await?.content(&self.secret)?;
         let collection_type =
             account_crypto_manager.collection_type_to_uid(&content.collection_type)?;
         let encryption_key = account_crypto_manager
@@ -219,7 +223,7 @@ impl InviteLink {
             encryption_key: Bytes::new(&encryption_key),
         })?;
         let url = link_url(client, &format!("{}/claim/", self.uid))?;
-        let res = client.post(&url, body)?;
+        let res = client.post(&url, body).await?;
         checked(&res)
     }
 }
@@ -418,7 +422,8 @@ impl Opened {
 
 /// Make a link out of an invitation that was sealed to `secret`'s key, and
 /// store it on the server.
-pub(crate) fn create(
+#[maybe_async]
+pub(crate) async fn create(
     client: &Client,
     secret: LinkSecret,
     sealed: &SignedInvitation,
@@ -455,7 +460,7 @@ pub(crate) fn create(
         expires_in: options.expires_in,
         allow_signup: options.allow_signup,
     })?;
-    let res = client.post(&link_url(client, "")?, body)?;
+    let res = client.post(&link_url(client, "")?, body).await?;
     checked(&res)?;
     Ok(InviteLink {
         server: client.server_url().clone(),
@@ -477,7 +482,8 @@ pub(crate) fn new_secret() -> Result<(LinkSecret, [u8; PUBLIC_KEY_SIZE])> {
 
 /// The links into a collection that have not expired. One that is used up
 /// stays listed until it expires, so that its maker can see it was used.
-pub(crate) fn list(client: &Client, collection_uid: &str) -> Result<Vec<LinkInfo>> {
+#[maybe_async]
+pub(crate) async fn list(client: &Client, collection_uid: &str) -> Result<Vec<LinkInfo>> {
     #[derive(Deserialize)]
     struct Links {
         links: Vec<LinkInfo>,
@@ -486,17 +492,20 @@ pub(crate) fn list(client: &Client, collection_uid: &str) -> Result<Vec<LinkInfo
     let mut url = Url::parse(&link_url(client, "")?)?;
     url.query_pairs_mut()
         .append_pair("collection", collection_uid);
-    let res = client.get(url.as_str())?;
+    let res = client.get(url.as_str()).await?;
     checked(&res)?;
     Ok(rmp_serde::from_slice::<Links>(res.bytes())?.links)
 }
 
 /// Remove a link, so that it lets nobody else in.
-pub(crate) fn revoke(client: &Client, uid: &str) -> Result<()> {
+#[maybe_async]
+pub(crate) async fn revoke(client: &Client, uid: &str) -> Result<()> {
     if !valid_uid(uid) {
         return Err(Error::ProgrammingError("not a link uid"));
     }
-    let res = client.delete(&link_url(client, &format!("{}/", uid))?)?;
+    let res = client
+        .delete(&link_url(client, &format!("{}/", uid))?)
+        .await?;
     checked(&res)
 }
 

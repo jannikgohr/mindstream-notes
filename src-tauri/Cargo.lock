@@ -1805,6 +1805,9 @@ dependencies = [
  "chacha20",
  "chacha20poly1305",
  "dryoc",
+ "getrandom 0.2.17",
+ "getrandom 0.3.4",
+ "maybe-async",
  "remove_dir_all",
  "reqwest 0.12.28",
  "rmp-serde",
@@ -3444,6 +3447,17 @@ dependencies = [
  "markup5ever",
  "tendril",
  "xml5ever",
+]
+
+[[package]]
+name = "maybe-async"
+version = "0.2.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "746873a384ad60adc5db74471dfaba74bd278afbdcfd81db93fafcdfc8b5ca0c"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.117",
 ]
 
 [[package]]

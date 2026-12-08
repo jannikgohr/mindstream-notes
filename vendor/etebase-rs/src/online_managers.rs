@@ -3,6 +3,7 @@
 
 extern crate rmp_serde;
 
+use maybe_async::maybe_async;
 use std::sync::Arc;
 use url::Url;
 
@@ -18,7 +19,8 @@ use super::http_client::Client;
 use crate::utils::{StrBase64, StringBase64};
 
 /// Resets/reinitializes a given user account. Only used for integration tests, not part of public API.
-pub fn test_reset(
+#[maybe_async]
+pub async fn test_reset(
     client: &Client,
     user: &User,
     salt: &[u8],
@@ -36,7 +38,7 @@ pub fn test_reset(
     let body = rmp_serde::to_vec_named(&body_struct)?;
     let url = client.api_base.join("api/v1/test/authentication/reset/")?;
 
-    let res = client.post(url.as_str(), body)?;
+    let res = client.post(url.as_str(), body).await?;
 
     res.error_for_status()?;
 
@@ -322,9 +324,10 @@ impl<'a> Authenticator<'a> {
         }
     }
 
-    pub fn is_etebase_server(&self) -> Result<bool> {
+    #[maybe_async]
+    pub async fn is_etebase_server(&self) -> Result<bool> {
         let url = self.api_base.join("is_etebase/")?;
-        let res = self.client.get(url.as_str())?;
+        let res = self.client.get(url.as_str()).await?;
         if res.status() == 404 {
             return Ok(false);
         }
@@ -333,7 +336,8 @@ impl<'a> Authenticator<'a> {
         Ok(true)
     }
 
-    pub fn get_login_challenge(&self, username: &str) -> Result<LoginChallange> {
+    #[maybe_async]
+    pub async fn get_login_challenge(&self, username: &str) -> Result<LoginChallange> {
         #[derive(Serialize)]
         struct Body<'a> {
             username: &'a str,
@@ -343,7 +347,7 @@ impl<'a> Authenticator<'a> {
         let body = rmp_serde::to_vec_named(&body_struct)?;
 
         let url = self.api_base.join("login_challenge/")?;
-        let res = self.client.post(url.as_str(), body)?;
+        let res = self.client.post(url.as_str(), body).await?;
         res.error_for_status()?;
         let res = res.bytes();
 
@@ -352,7 +356,8 @@ impl<'a> Authenticator<'a> {
         Ok(ret)
     }
 
-    pub fn signup(
+    #[maybe_async]
+    pub async fn signup(
         &self,
         user: &User,
         salt: &[u8],
@@ -370,7 +375,7 @@ impl<'a> Authenticator<'a> {
         let body = rmp_serde::to_vec_named(&body_struct)?;
 
         let url = self.api_base.join("signup/")?;
-        let res = self.client.post(url.as_str(), body)?;
+        let res = self.client.post(url.as_str(), body).await?;
         res.error_for_status()?;
         let res = res.bytes();
 
@@ -379,7 +384,8 @@ impl<'a> Authenticator<'a> {
         Ok(ret)
     }
 
-    pub fn login(&self, response: &[u8], signature: &[u8]) -> Result<LoginResponse> {
+    #[maybe_async]
+    pub async fn login(&self, response: &[u8], signature: &[u8]) -> Result<LoginResponse> {
         let body_struct = LoginBody {
             response,
             signature,
@@ -387,7 +393,7 @@ impl<'a> Authenticator<'a> {
         let body = rmp_serde::to_vec_named(&body_struct)?;
 
         let url = self.api_base.join("login/")?;
-        let res = self.client.post(url.as_str(), body)?;
+        let res = self.client.post(url.as_str(), body).await?;
         res.error_for_status()?;
         let res = res.bytes();
 
@@ -396,15 +402,17 @@ impl<'a> Authenticator<'a> {
         Ok(ret)
     }
 
-    pub fn logout(&self) -> Result<()> {
+    #[maybe_async]
+    pub async fn logout(&self) -> Result<()> {
         let url = self.api_base.join("logout/")?;
-        let res = self.client.post(url.as_str(), vec![])?;
+        let res = self.client.post(url.as_str(), vec![]).await?;
         res.error_for_status()?;
 
         Ok(())
     }
 
-    pub fn change_password(&self, response: &[u8], signature: &[u8]) -> Result<()> {
+    #[maybe_async]
+    pub async fn change_password(&self, response: &[u8], signature: &[u8]) -> Result<()> {
         let body_struct = LoginBody {
             response,
             signature,
@@ -412,20 +420,21 @@ impl<'a> Authenticator<'a> {
         let body = rmp_serde::to_vec_named(&body_struct)?;
 
         let url = self.api_base.join("change_password/")?;
-        let res = self.client.post(url.as_str(), body)?;
+        let res = self.client.post(url.as_str(), body).await?;
         res.error_for_status()?;
 
         Ok(())
     }
 
-    pub fn fetch_dashboard_url(&self) -> Result<String> {
+    #[maybe_async]
+    pub async fn fetch_dashboard_url(&self) -> Result<String> {
         #[derive(Deserialize)]
         struct Ret {
             pub url: String,
         }
 
         let url = self.api_base.join("dashboard_url/")?;
-        let res = self.client.post(url.as_str(), vec![])?;
+        let res = self.client.post(url.as_str(), vec![]).await?;
         res.error_for_status()?;
         let res = res.bytes();
 
@@ -497,7 +506,7 @@ impl<'a> FetchOptions<'a> {
     }
 }
 
-pub fn apply_fetch_options(url: Url, options: Option<&FetchOptions>) -> Url {
+pub fn apply_fetch_options(url: Url, options: Option<&FetchOptions<'_>>) -> Url {
     let options = match options {
         Some(options) => options,
         None => return url,
@@ -543,13 +552,14 @@ impl CollectionManagerOnline {
         }
     }
 
-    pub fn fetch(
+    #[maybe_async]
+    pub async fn fetch(
         &self,
         col_uid: &str,
-        options: Option<&FetchOptions>,
+        options: Option<&FetchOptions<'_>>,
     ) -> Result<EncryptedCollection> {
         let url = apply_fetch_options(self.api_base.join(&format!("{}/", col_uid))?, options);
-        let res = self.client.get(url.as_str())?;
+        let res = self.client.get(url.as_str()).await?;
         res.error_for_status()?;
         let res = res.bytes();
 
@@ -559,10 +569,11 @@ impl CollectionManagerOnline {
         Ok(serialized)
     }
 
-    pub fn list_multi<I>(
+    #[maybe_async]
+    pub async fn list_multi<I>(
         &self,
         collection_types: I,
-        options: Option<&FetchOptions>,
+        options: Option<&FetchOptions<'_>>,
     ) -> Result<CollectionListResponse<EncryptedCollection>>
     where
         I: IntoIterator<Item = Vec<u8>>,
@@ -580,7 +591,7 @@ impl CollectionManagerOnline {
         let body_struct = Body { collection_types };
         let body = rmp_serde::to_vec_named(&body_struct)?;
 
-        let res = self.client.post(url.as_str(), body)?;
+        let res = self.client.post(url.as_str(), body).await?;
         res.error_for_status()?;
         let res = res.bytes();
 
@@ -590,20 +601,22 @@ impl CollectionManagerOnline {
         Ok(serialized)
     }
 
-    pub fn create(
+    #[maybe_async]
+    pub async fn create(
         &self,
         collection: &EncryptedCollection,
-        options: Option<&FetchOptions>,
+        options: Option<&FetchOptions<'_>>,
     ) -> Result<()> {
-        self.create_as(collection, options, false)
+        self.create_as(collection, options, false).await
     }
 
     /// `vault` marks the collection as the account's vault, of which a
     /// Mindstream server keeps one.
-    pub fn create_as(
+    #[maybe_async]
+    pub async fn create_as(
         &self,
         collection: &EncryptedCollection,
-        options: Option<&FetchOptions>,
+        options: Option<&FetchOptions<'_>>,
         vault: bool,
     ) -> Result<()> {
         #[derive(Serialize)]
@@ -616,7 +629,7 @@ impl CollectionManagerOnline {
         let url = apply_fetch_options(self.api_base.clone(), options);
         let body = rmp_serde::to_vec_named(&Body { collection, vault })?;
 
-        let res = self.client.post(url.as_str(), body)?;
+        let res = self.client.post(url.as_str(), body).await?;
         res.error_for_status()?;
 
         collection.mark_saved();
@@ -666,9 +679,14 @@ impl ItemManagerOnline {
         }
     }
 
-    pub fn fetch(&self, item_uid: &str, options: Option<&FetchOptions>) -> Result<EncryptedItem> {
+    #[maybe_async]
+    pub async fn fetch(
+        &self,
+        item_uid: &str,
+        options: Option<&FetchOptions<'_>>,
+    ) -> Result<EncryptedItem> {
         let url = apply_fetch_options(self.api_base.join(&format!("{}/", item_uid))?, options);
-        let res = self.client.get(url.as_str())?;
+        let res = self.client.get(url.as_str()).await?;
         res.error_for_status()?;
         let res = res.bytes();
 
@@ -678,9 +696,13 @@ impl ItemManagerOnline {
         Ok(serialized)
     }
 
-    pub fn list(&self, options: Option<&FetchOptions>) -> Result<ItemListResponse<EncryptedItem>> {
+    #[maybe_async]
+    pub async fn list(
+        &self,
+        options: Option<&FetchOptions<'_>>,
+    ) -> Result<ItemListResponse<EncryptedItem>> {
         let url = apply_fetch_options(self.api_base.clone(), options);
-        let res = self.client.get(url.as_str())?;
+        let res = self.client.get(url.as_str()).await?;
         res.error_for_status()?;
         let res = res.bytes();
 
@@ -690,16 +712,17 @@ impl ItemManagerOnline {
         Ok(serialized)
     }
 
-    pub fn item_revisions(
+    #[maybe_async]
+    pub async fn item_revisions(
         &self,
         item: &EncryptedItem,
-        options: Option<&FetchOptions>,
+        options: Option<&FetchOptions<'_>>,
     ) -> Result<IteratorListResponse<EncryptedItem>> {
         let url = apply_fetch_options(
             self.api_base.join(&format!("{}/revision/", item.uid()))?,
             options,
         );
-        let res = self.client.get(url.as_str())?;
+        let res = self.client.get(url.as_str()).await?;
         res.error_for_status()?;
         let res = res.bytes();
 
@@ -719,10 +742,11 @@ impl ItemManagerOnline {
         })
     }
 
-    pub fn fetch_updates<'a, I>(
+    #[maybe_async]
+    pub async fn fetch_updates<'a, I>(
         &self,
         items: I,
-        options: Option<&FetchOptions>,
+        options: Option<&FetchOptions<'_>>,
     ) -> Result<ItemListResponse<EncryptedItem>>
     where
         I: Iterator<Item = &'a EncryptedItem>,
@@ -737,7 +761,7 @@ impl ItemManagerOnline {
 
         let body = rmp_serde::to_vec_named(&items)?;
         let url = apply_fetch_options(self.api_base.join("fetch_updates/")?, options);
-        let res = self.client.post(url.as_str(), body)?;
+        let res = self.client.post(url.as_str(), body).await?;
         res.error_for_status()?;
         let res = res.bytes();
 
@@ -747,10 +771,11 @@ impl ItemManagerOnline {
         Ok(serialized)
     }
 
-    pub fn fetch_multi<'a, I>(
+    #[maybe_async]
+    pub async fn fetch_multi<'a, I>(
         &self,
         items: I,
-        options: Option<&FetchOptions>,
+        options: Option<&FetchOptions<'_>>,
     ) -> Result<ItemListResponse<EncryptedItem>>
     where
         I: Iterator<Item = &'a StrBase64>,
@@ -761,7 +786,7 @@ impl ItemManagerOnline {
 
         let body = rmp_serde::to_vec_named(&items)?;
         let url = apply_fetch_options(self.api_base.join("fetch_updates/")?, options);
-        let res = self.client.post(url.as_str(), body)?;
+        let res = self.client.post(url.as_str(), body).await?;
         res.error_for_status()?;
         let res = res.bytes();
 
@@ -771,7 +796,13 @@ impl ItemManagerOnline {
         Ok(serialized)
     }
 
-    pub fn batch<'a, I, J>(&self, items: I, deps: J, options: Option<&FetchOptions>) -> Result<()>
+    #[maybe_async]
+    pub async fn batch<'a, I, J>(
+        &self,
+        items: I,
+        deps: J,
+        options: Option<&FetchOptions<'_>>,
+    ) -> Result<()>
     where
         I: Iterator<Item = &'a EncryptedItem>,
         J: Iterator<Item = &'a EncryptedItem>,
@@ -792,7 +823,7 @@ impl ItemManagerOnline {
         };
         let body = rmp_serde::to_vec_named(&body_struct)?;
 
-        let res = self.client.post(url.as_str(), body)?;
+        let res = self.client.post(url.as_str(), body).await?;
         res.error_for_status()?;
 
         for item in items {
@@ -802,11 +833,12 @@ impl ItemManagerOnline {
         Ok(())
     }
 
-    pub fn transaction<'a, I, J>(
+    #[maybe_async]
+    pub async fn transaction<'a, I, J>(
         &self,
         items: I,
         deps: J,
-        options: Option<&FetchOptions>,
+        options: Option<&FetchOptions<'_>>,
     ) -> Result<()>
     where
         I: Iterator<Item = &'a EncryptedItem>,
@@ -828,7 +860,7 @@ impl ItemManagerOnline {
         };
         let body = rmp_serde::to_vec_named(&body_struct)?;
 
-        let res = self.client.post(url.as_str(), body)?;
+        let res = self.client.post(url.as_str(), body).await?;
         res.error_for_status()?;
 
         for item in items {
@@ -838,7 +870,8 @@ impl ItemManagerOnline {
         Ok(())
     }
 
-    pub fn move_items<'a, I>(
+    #[maybe_async]
+    pub async fn move_items<'a, I>(
         &self,
         items: I,
         sources: Vec<(&'a str, Vec<&'a EncryptedItem>)>,
@@ -858,7 +891,7 @@ impl ItemManagerOnline {
             sources,
         })?;
 
-        let res = self.client.post(url.as_str(), body)?;
+        let res = self.client.post(url.as_str(), body).await?;
         res.error_for_status()?;
 
         for item in items {
@@ -867,11 +900,12 @@ impl ItemManagerOnline {
         Ok(())
     }
 
-    pub(crate) fn chunk_upload(
+    #[maybe_async]
+    pub(crate) async fn chunk_upload(
         &self,
         item: &EncryptedItem,
         chunk: &ChunkArrayItem,
-        options: Option<&FetchOptions>,
+        options: Option<&FetchOptions<'_>>,
     ) -> Result<()> {
         let chunk_uid = &chunk.0;
         let chunk_content = match &chunk.1 {
@@ -885,24 +919,28 @@ impl ItemManagerOnline {
             options,
         );
         // FIXME: We are copying the vec here, we shouldn't! Fix the client.
-        let res = self.client.put(url.as_str(), chunk_content.to_vec())?;
+        let res = self
+            .client
+            .put(url.as_str(), chunk_content.to_vec())
+            .await?;
         res.error_for_status()?;
 
         Ok(())
     }
 
-    pub(crate) fn chunk_download(
+    #[maybe_async]
+    pub(crate) async fn chunk_download(
         &self,
         item_uid: &str,
         chunk_uid: &str,
-        options: Option<&FetchOptions>,
+        options: Option<&FetchOptions<'_>>,
     ) -> Result<Vec<u8>> {
         let url = apply_fetch_options(
             self.api_base
                 .join(&format!("{}/chunk/{}/download/", item_uid, chunk_uid))?,
             options,
         );
-        let res = self.client.get(url.as_str())?;
+        let res = self.client.get(url.as_str()).await?;
         res.error_for_status()?;
 
         Ok(res.bytes().to_vec())
@@ -944,12 +982,13 @@ impl CollectionInvitationManagerOnline {
         }
     }
 
-    pub fn list_incoming(
+    #[maybe_async]
+    pub async fn list_incoming(
         &self,
-        options: Option<&FetchOptions>,
+        options: Option<&FetchOptions<'_>>,
     ) -> Result<IteratorListResponse<SignedInvitation>> {
         let url = apply_fetch_options(self.api_base.join("incoming/")?, options);
-        let res = self.client.get(url.as_str())?;
+        let res = self.client.get(url.as_str()).await?;
         res.error_for_status()?;
         let res = res.bytes();
 
@@ -958,12 +997,13 @@ impl CollectionInvitationManagerOnline {
         Ok(serialized)
     }
 
-    pub fn list_outgoing(
+    #[maybe_async]
+    pub async fn list_outgoing(
         &self,
-        options: Option<&FetchOptions>,
+        options: Option<&FetchOptions<'_>>,
     ) -> Result<IteratorListResponse<SignedInvitation>> {
         let url = apply_fetch_options(self.api_base.join("outgoing/")?, options);
-        let res = self.client.get(url.as_str())?;
+        let res = self.client.get(url.as_str()).await?;
         res.error_for_status()?;
         let res = res.bytes();
 
@@ -972,7 +1012,8 @@ impl CollectionInvitationManagerOnline {
         Ok(serialized)
     }
 
-    pub fn accept(
+    #[maybe_async]
+    pub async fn accept(
         &self,
         invitation: &SignedInvitation,
         collection_type: &[u8],
@@ -997,31 +1038,33 @@ impl CollectionInvitationManagerOnline {
         };
         let body = rmp_serde::to_vec_named(&body_struct)?;
 
-        let res = self.client.post(url.as_str(), body)?;
+        let res = self.client.post(url.as_str(), body).await?;
         res.error_for_status()?;
 
         Ok(())
     }
 
-    pub fn reject(&self, invitation: &SignedInvitation) -> Result<()> {
+    #[maybe_async]
+    pub async fn reject(&self, invitation: &SignedInvitation) -> Result<()> {
         let url = self
             .api_base
             .join(&format!("incoming/{}/", invitation.uid()))?;
 
-        let res = self.client.delete(url.as_str())?;
+        let res = self.client.delete(url.as_str()).await?;
         res.error_for_status()?;
 
         Ok(())
     }
 
-    pub fn fetch_user_profile(&self, username: &str) -> Result<UserProfile> {
+    #[maybe_async]
+    pub async fn fetch_user_profile(&self, username: &str) -> Result<UserProfile> {
         let mut url = self.api_base.join("outgoing/fetch_user_profile/")?;
         {
             let mut query = url.query_pairs_mut();
             query.append_pair("username", username);
         }
 
-        let res = self.client.get(url.as_str())?;
+        let res = self.client.get(url.as_str()).await?;
         res.error_for_status()?;
         let res = res.bytes();
 
@@ -1030,23 +1073,25 @@ impl CollectionInvitationManagerOnline {
         Ok(serialized)
     }
 
-    pub fn invite(&self, invitation: &SignedInvitation) -> Result<()> {
+    #[maybe_async]
+    pub async fn invite(&self, invitation: &SignedInvitation) -> Result<()> {
         let url = self.api_base.join("outgoing/")?;
 
         let body = rmp_serde::to_vec_named(&invitation)?;
 
-        let res = self.client.post(url.as_str(), body)?;
+        let res = self.client.post(url.as_str(), body).await?;
         res.error_for_status()?;
 
         Ok(())
     }
 
-    pub fn disinvite(&self, invitation: &SignedInvitation) -> Result<()> {
+    #[maybe_async]
+    pub async fn disinvite(&self, invitation: &SignedInvitation) -> Result<()> {
         let url = self
             .api_base
             .join(&format!("outgoing/{}/", invitation.uid()))?;
 
-        let res = self.client.delete(url.as_str())?;
+        let res = self.client.delete(url.as_str()).await?;
         res.error_for_status()?;
 
         Ok(())
@@ -1069,12 +1114,13 @@ impl CollectionMemberManagerOnline {
         }
     }
 
-    pub fn list(
+    #[maybe_async]
+    pub async fn list(
         &self,
-        options: Option<&FetchOptions>,
+        options: Option<&FetchOptions<'_>>,
     ) -> Result<IteratorListResponse<CollectionMember>> {
         let url = apply_fetch_options(self.api_base.clone(), options);
-        let res = self.client.get(url.as_str())?;
+        let res = self.client.get(url.as_str()).await?;
         res.error_for_status()?;
         let res = res.bytes();
 
@@ -1083,25 +1129,28 @@ impl CollectionMemberManagerOnline {
         Ok(serialized)
     }
 
-    pub fn remove(&self, username: &str) -> Result<()> {
+    #[maybe_async]
+    pub async fn remove(&self, username: &str) -> Result<()> {
         let url = self.api_base.join(&format!("{}/", username))?;
 
-        let res = self.client.delete(url.as_str())?;
+        let res = self.client.delete(url.as_str()).await?;
         res.error_for_status()?;
 
         Ok(())
     }
 
-    pub fn leave(&self) -> Result<()> {
+    #[maybe_async]
+    pub async fn leave(&self) -> Result<()> {
         let url = self.api_base.join("leave/")?;
 
-        let res = self.client.post(url.as_str(), vec![])?;
+        let res = self.client.post(url.as_str(), vec![]).await?;
         res.error_for_status()?;
 
         Ok(())
     }
 
-    pub fn modify_access_level(
+    #[maybe_async]
+    pub async fn modify_access_level(
         &self,
         username: &str,
         access_level: CollectionAccessLevel,
@@ -1117,7 +1166,7 @@ impl CollectionMemberManagerOnline {
         let body_struct = Body { access_level };
         let body = rmp_serde::to_vec_named(&body_struct)?;
 
-        let res = self.client.patch(url.as_str(), body)?;
+        let res = self.client.patch(url.as_str(), body).await?;
         res.error_for_status()?;
 
         Ok(())
