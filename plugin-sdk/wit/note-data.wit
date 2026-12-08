@@ -1,10 +1,11 @@
 package mindstream:plugin@0.1.0;
 
-/// The calling plugin's own data on the note a call is about: the note of a
-/// note event, or the note a job names. Other notes are refused as
-/// `invalid`, and no plugin can reach another plugin's data or the note's
-/// content through these calls. Reading needs `noteData.read`; setting and
-/// deleting need `noteData.write`.
+/// The calling plugin's own data on notes. `get`, `keys`, `set` and
+/// `delete` reach only the note a call is about: the note of a note event,
+/// or the note a job names. Other notes are refused as `invalid`. `find`
+/// searches every note. No plugin can reach another plugin's data or a
+/// note's content through these calls. Reading and finding need
+/// `noteData.read`; setting and deleting need `noteData.write`.
 ///
 /// The data lives with the note, so it syncs and merges with it, also into
 /// shared folders, and stays when the plugin is disabled or removed. Every

@@ -547,9 +547,10 @@ export const invoke = definePlugin({
 Rust plugins import the `note-data` interface from the WIT world, where values
 cross as JSON text.
 
-- Calls reach only the note the call is about: the note of a note event, or
-  the note a job names. Any other note is refused as `invalid`. A plugin sees
-  only its own keys, never another plugin's data or the note's content.
+- `get`, `keys`, `set` and `delete` reach only the note the call is about:
+  the note of a note event, or the note a job names. Any other note is
+  refused as `invalid`. A plugin sees only its own keys, never another
+  plugin's data or the note's content.
 - `get` and `keys` see the call's own writes. Writes are stored when the
   export returns without an error, and dropped if it fails. The cap is checked
   again then: if another call's writes left no room meanwhile, this call's
