@@ -232,7 +232,13 @@ export async function stageBrowserBackup(archive: Blob): Promise<unknown> {
 export async function mergeBrowserBackup(token: string): Promise<unknown> {
   await requireVaultAccess('merging a backup');
   const connection = await connect();
-  return connection.request('importMerge', { token }, BACKUP_TIMEOUT_MS);
+  const merged = await connection.request(
+    'importMerge',
+    { token },
+    BACKUP_TIMEOUT_MS
+  );
+  askToPersistAfterWrite();
+  return merged;
 }
 
 /** Replaces the vault and closes it, so the page must reload afterwards. */
@@ -257,11 +263,13 @@ export async function browserOldVaultPending(): Promise<boolean> {
 export async function importOldBrowserVault(): Promise<unknown> {
   const connection = await connect();
   try {
-    return await connection.request(
+    const imported = await connection.request(
       'importOldVault',
       undefined,
       BACKUP_TIMEOUT_MS
     );
+    askToPersistAfterWrite();
+    return imported;
   } finally {
     // Also after a failed import: the notes made until the next attempt have
     // drafts too. One for a note still to import is kept as an archived copy.
@@ -306,11 +314,13 @@ export async function importBrowserNotes(
     connection = await connect();
     if (attempt.cancelled) throw { code: 'closed' };
     connection.onProgress = onProgress;
-    return await connection.request(
+    const imported = await connection.request(
       'notesImport',
       { source, options },
       NOTES_IMPORT_TIMEOUT_MS
     );
+    askToPersistAfterWrite();
+    return imported;
   } finally {
     notesImportAttempts.delete(attempt);
     if (connection?.onProgress === onProgress)

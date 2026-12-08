@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { readFileSync } from 'node:fs';
+import { cpSync, readFileSync, rmSync } from 'node:fs';
 import { builds } from './build';
 import {
   bootControlled,
@@ -60,9 +60,9 @@ test('a new version waits for a safe moment, then takes over without losing an e
   try {
     await bootControlled(page, site.url);
     expect(await controllerVersion(page)).toBe(buildId(builds.a));
-    const workers: string[] = JSON.parse(
+    const { workers }: { workers: string[] } = JSON.parse(
       readFileSync(
-        `${builds.a}/_app/immutable/workers/files.${buildId(builds.a)}.json`,
+        `${builds.a}/_app/immutable/precache.${buildId(builds.a)}.json`,
         'utf8'
       )
     );
@@ -121,5 +121,50 @@ test('a new version waits for a safe moment, then takes over without losing an e
     );
   } finally {
     await site.stop();
+  }
+});
+
+test('an install that overlaps a deploy fails instead of caching two builds', async ({
+  page
+}) => {
+  // A deploy that copies hashed files first and pages last, caught midway.
+  const midway = `${builds.b}-midway-${test.info().parallelIndex}`;
+  rmSync(midway, { recursive: true, force: true });
+  cpSync(builds.b, midway, { recursive: true });
+  for (const html of ['index.html', 'vault-picker/index.html'])
+    cpSync(`${builds.a}/${html}`, `${midway}/${html}`);
+  const site = await server();
+  try {
+    await bootControlled(page, site.url);
+    const update = () =>
+      page.evaluate(async () => {
+        const registration = (await navigator.serviceWorker.getRegistration())!;
+        const found = new Promise<ServiceWorker>((resolve) =>
+          registration.addEventListener(
+            'updatefound',
+            () => resolve(registration.installing!),
+            { once: true }
+          )
+        );
+        await registration.update().catch(() => {});
+        const worker = await found;
+        return new Promise<string>((resolve) => {
+          const settled = () => {
+            if (['activated', 'redundant'].includes(worker.state))
+              resolve(worker.state);
+          };
+          worker.addEventListener('statechange', settled);
+          settled();
+        });
+      });
+    site.deploy(midway);
+    expect(await update()).toBe('redundant');
+    expect(await controllerVersion(page)).toBe(buildId(builds.a));
+    site.deploy(builds.b);
+    expect(await update()).toBe('activated');
+    expect(await controllerVersion(page)).toBe(buildId(builds.b));
+  } finally {
+    await site.stop();
+    rmSync(midway, { recursive: true, force: true });
   }
 });

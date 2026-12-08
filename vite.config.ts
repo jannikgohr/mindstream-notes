@@ -5,7 +5,7 @@ import { defineConfig, type Plugin } from 'vite';
 import { fileURLToPath } from 'node:url';
 import { excalidrawFonts } from './src-tauri/scripts/excalidraw-fonts.mjs';
 import { pluginComponents } from './scripts/browser/plugin-components.mjs';
-import { workerFiles } from './scripts/browser/worker-files.mjs';
+import { precacheFiles } from './scripts/browser/precache-files.mjs';
 
 function isIgnorableWarning(message: string, filePath = ''): boolean {
   return (
@@ -92,7 +92,7 @@ export default defineConfig({
     silenceUpstreamWarnings(),
     excalidrawFonts(),
     pluginComponents(),
-    workerFiles(),
+    precacheFiles(),
     tailwindcss(),
     sveltekit(),
     // React JSX transform — scoped to .tsx files so it doesn't touch

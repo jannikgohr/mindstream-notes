@@ -13,12 +13,16 @@ import { browserStorageIdle } from './vault';
 const CHECK_EVERY_MS = 60 * 60_000;
 const CHECK_ON_RETURN_AFTER_MS = 10 * 60_000;
 const UNATTENDED_MS = 30 * 60_000;
+// Editors buffer a moment before the journal sees an edit: the drawing bridge
+// writes at most every 180 ms, and a hidden tab's timers run late.
+const HIDDEN_FOR_MS = 10_000;
 const RETRY_MS = 5_000;
 const ANSWER_WITHIN_MS = 5_000;
 const RELOADED_FOR = 'mindstream:app-update:reloaded-for';
 
 let lastCheck = 0;
 let lastInput = Date.now();
+let hiddenAt = document.hidden ? Date.now() : undefined;
 let waiting: ReturnType<typeof setInterval> | undefined;
 
 /** Starts in a production browser build, never in the app or `pnpm dev`. */
@@ -42,6 +46,7 @@ async function register(): Promise<void> {
   };
   setInterval(check, CHECK_EVERY_MS);
   document.addEventListener('visibilitychange', () => {
+    hiddenAt = document.hidden ? Date.now() : undefined;
     if (
       document.visibilityState === 'visible' &&
       Date.now() - lastCheck > CHECK_ON_RETURN_AFTER_MS
@@ -91,7 +96,6 @@ async function compareVersions(): Promise<void> {
     location.reload();
   };
   waiting = setInterval(apply, RETRY_MS);
-  document.addEventListener('visibilitychange', apply);
   apply();
 }
 
@@ -110,7 +114,7 @@ function safeToReload(): boolean {
   )
     return false;
   return (
-    document.visibilityState === 'hidden' ||
+    (hiddenAt !== undefined && Date.now() - hiddenAt > HIDDEN_FOR_MS) ||
     Date.now() - lastInput > UNATTENDED_MS
   );
 }

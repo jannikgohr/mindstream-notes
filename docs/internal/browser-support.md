@@ -89,13 +89,19 @@ On install it caches everything a start or a later feature loads, about
 28 MB: Kit's list of built files, the static files with the storage Wasm, the
 prerendered pages, and the Web Worker bundles. Kit's list leaves the workers
 out, the storage worker and the plugin components among them, so
-`scripts/browser/worker-files.mjs` writes their names to
-`_app/immutable/workers/files.<build>.json`. KaTeX's WOFF and TTF copies stay
-out, since every browser that runs the app takes WOFF2. Excalidraw's 14 MB of
+`scripts/browser/precache-files.mjs` writes their names to
+`_app/immutable/precache.<build>.json`. KaTeX's WOFF and TTF copies stay out,
+since every browser that runs the app takes WOFF2. Excalidraw's 14 MB of
 fonts, mostly CJK subsets, are cached when first used. If one file fails, the
 install fails and the browser tries again at its next check, so a version is
 cached whole or not at all. Non-hashed files are fetched past the HTTP cache,
 because GitHub Pages lets browsers keep them for ten minutes.
+
+A deploy can land while an install runs, and the files that keep their names
+would then come from the next build. The same list holds digests of the files
+in `static/`, the storage Wasm included, and the install checks them and that
+each page names only chunks of its own build. A mismatch fails the install,
+and the next check installs the newer version.
 
 It answers only the app's prerendered pages and the files it knows. The API,
 `/join`, any other path and WebSockets go to the network untouched. Pages come
@@ -109,7 +115,7 @@ comes back after ten minutes away. The new worker installs in the background
 and takes control at once. A tab then loads the new version on its next load,
 or reloads itself when two things hold:
 
-- it is hidden, or nobody has used it for 30 minutes;
+- it has been hidden for ten seconds, or nobody has used it for 30 minutes;
 - nothing is pending: no draft in the recovery journal (an editor's content
   before its save), no storage request in flight, no import, no open dialog,
   and no focus in a text field outside the editors.
@@ -118,7 +124,9 @@ When the journal is unavailable, unsaved edits are invisible to that check,
 so the tab waits for its next load. The journal would replay edits after any
 reload, but a reload under someone's hands still loses their place, an open
 menu or text in a dialog. The browser's default, waiting until every tab has
-closed, would leave a tab that stays open for weeks on an old version.
+closed, would leave a tab that stays open for weeks on an old version. The
+ten seconds cover editors that buffer before the journal sees an edit: the
+drawing bridge writes at most every 180 ms, and a hidden tab runs timers late.
 
 ### Two versions at once
 
@@ -147,7 +155,8 @@ The icons come from `src-tauri/icons`, see its README.
 
 A browser may clear a site's data, the vault included, when the device runs
 low on space, unless the site's storage is persistent. After the first write
-in each page load the app calls `navigator.storage.persist()`. Chrome and
+in each page load, an import or a merged backup included, the app calls
+`navigator.storage.persist()`. Chrome and
 Edge decide without asking, from engagement and whether the app is installed
 or bookmarked. Firefox asks the user, and Safari decides itself. The demo does
 not ask, because its notes are samples it can reset. Settings → Data →
