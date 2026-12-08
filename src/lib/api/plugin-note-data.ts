@@ -108,6 +108,24 @@ export function noteDataIndex(pluginId: string): Promise<IndexedNoteData[]> {
   );
 }
 
+/**
+ * The plugin's oldest note outside the trash whose value under `key` is
+ * `json`, or null. Leaves out folders other accounts shared.
+ */
+export function noteDataLookup(
+  pluginId: string,
+  key: string,
+  json: string
+): Promise<string | null> {
+  return invokeOrFallback(
+    TauriCommandName.NoteDataLookup,
+    { pluginId, key, json },
+    () => null,
+    (value) =>
+      value === null ? null : assertString(value, 'note_data_lookup response')
+  );
+}
+
 /** `[key, value]` pairs, where a null value deletes the key. */
 export function noteDataWrite(
   pluginId: string,

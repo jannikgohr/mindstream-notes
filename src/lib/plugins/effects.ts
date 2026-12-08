@@ -72,6 +72,14 @@ function requireCreate(pluginId: string): void {
   }
 }
 
+function requireWriteData(pluginId: string): void {
+  if (!pluginHasPermission(pluginId, 'noteData.write')) {
+    throw new Error(
+      `Plugin "${pluginId}" is not permitted to store data on notes (missing noteData.write)`
+    );
+  }
+}
+
 function requireRead(pluginId: string): void {
   if (!pluginHasPermission(pluginId, 'notes.read')) {
     throw new Error(
@@ -148,21 +156,42 @@ export function parsePluginEffect(value: unknown): PluginEffect | null {
       return { effect: 'openTabView', viewId: e.viewId };
     case 'openOrCreateNote': {
       if (typeof e.title !== 'string' || e.title.trim() === '') return null;
+      const data = e.data as unknown;
+      if (
+        data !== undefined &&
+        (data === null || typeof data !== 'object' || Array.isArray(data))
+      )
+        return null;
+      const match = e.match as unknown;
+      if (
+        match !== undefined &&
+        (typeof match !== 'string' ||
+          !data ||
+          !Object.hasOwn(data as object, match))
+      )
+        return null;
       const raw = e.template as Record<string, unknown> | null | undefined;
-      if (raw !== undefined && raw !== null) {
-        if (typeof raw !== 'object' || typeof raw.sourceNoteId !== 'string')
-          return null;
-        return {
-          effect: 'openOrCreateNote',
-          title: e.title,
-          parentId,
-          template: {
-            sourceNoteId: raw.sourceNoteId,
-            ...(typeof raw.date === 'string' ? { date: raw.date } : {})
-          }
-        };
-      }
-      return { effect: 'openOrCreateNote', title: e.title, parentId };
+      if (
+        raw !== undefined &&
+        raw !== null &&
+        (typeof raw !== 'object' || typeof raw.sourceNoteId !== 'string')
+      )
+        return null;
+      return {
+        effect: 'openOrCreateNote',
+        title: e.title,
+        parentId,
+        ...(raw
+          ? {
+              template: {
+                sourceNoteId: raw.sourceNoteId as string,
+                ...(typeof raw.date === 'string' ? { date: raw.date } : {})
+              }
+            }
+          : {}),
+        ...(data ? { data: data as Record<string, unknown> } : {}),
+        ...(typeof match === 'string' ? { match } : {})
+      };
     }
     case 'openMenu': {
       if (!Array.isArray(e.items)) return null;
@@ -303,10 +332,14 @@ export async function runPluginEffect(
       return;
     case 'openOrCreateNote':
       requireCreate(pluginId);
+      if (effect.data) requireWriteData(pluginId);
       await openOrCreateNote({
+        pluginId,
         title: effect.title,
         parentId: parentId(effect),
-        template: effect.template
+        template: effect.template,
+        data: effect.data,
+        match: effect.match
       });
       return;
     case 'openMenu': {

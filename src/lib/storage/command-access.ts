@@ -225,6 +225,7 @@ const COMMAND_ACCESS: Record<`${TauriCommandName}`, CommandAccess> = {
   ink_subject: 'read',
   note_data_carried: 'read',
   note_data_index: 'write',
+  note_data_lookup: 'write',
   note_data_remove: 'write',
   note_data_subject: 'read',
   note_data_write: 'write',

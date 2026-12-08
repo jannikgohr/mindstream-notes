@@ -5,7 +5,8 @@ const {
   createNoteIn,
   requestOpenNote,
   renderUserTemplateBody,
-  templatesEnabled
+  templatesEnabled,
+  noteDataLookup
 } = vi.hoisted(() => ({
   state: {
     notesById: {} as Record<string, unknown>,
@@ -14,8 +15,10 @@ const {
   createNoteIn: vi.fn(),
   requestOpenNote: vi.fn(),
   renderUserTemplateBody: vi.fn(),
-  templatesEnabled: { value: true }
+  templatesEnabled: { value: true },
+  noteDataLookup: vi.fn()
 }));
+vi.mock('$lib/api/plugin-note-data', () => ({ noteDataLookup }));
 
 vi.mock('$lib/stores/tree.svelte', () => ({ tree: state, createNoteIn }));
 vi.mock('$lib/stores/open-note-intent.svelte', () => ({ requestOpenNote }));
@@ -53,6 +56,7 @@ beforeEach(() => {
   requestOpenNote.mockReset();
   renderUserTemplateBody.mockReset();
   templatesEnabled.value = true;
+  noteDataLookup.mockReset().mockResolvedValue(null);
 });
 
 describe('openOrCreateNote', () => {
@@ -82,7 +86,8 @@ describe('openOrCreateNote', () => {
       'Day',
       'markdown',
       undefined,
-      []
+      [],
+      undefined
     );
     expect(requestOpenNote).toHaveBeenCalledWith('new-note');
   });
@@ -110,7 +115,8 @@ describe('openOrCreateNote', () => {
       '2026-11-23',
       'kanban',
       'rendered',
-      ['daily']
+      ['daily'],
+      undefined
     );
   });
 
@@ -127,7 +133,8 @@ describe('openOrCreateNote', () => {
       'Day',
       'markdown',
       undefined,
-      []
+      [],
+      undefined
     );
   });
 
@@ -147,7 +154,8 @@ describe('openOrCreateNote', () => {
       'Day',
       'markdown',
       undefined,
-      []
+      [],
+      undefined
     );
   });
 
@@ -158,6 +166,74 @@ describe('openOrCreateNote', () => {
     ]);
 
     expect(ids).toEqual(['new-note', 'new-note']);
+    expect(createNoteIn).toHaveBeenCalledTimes(1);
+  });
+
+  it('finds a marked note by its data, not by title', async () => {
+    state.notesById = { titled: note('titled', 'Day', 'journal') };
+    noteDataLookup.mockResolvedValue('marked');
+
+    const id = await openOrCreateNote({
+      pluginId: 'journal-plugin',
+      title: 'Day',
+      parentId: 'journal',
+      data: { day: '2026-12-08' },
+      match: 'day'
+    });
+
+    expect(id).toBe('marked');
+    expect(noteDataLookup).toHaveBeenCalledWith(
+      'journal-plugin',
+      'day',
+      '"2026-12-08"'
+    );
+    expect(createNoteIn).not.toHaveBeenCalled();
+  });
+
+  it('creates the note with its data when no note is marked', async () => {
+    state.notesById = { titled: note('titled', 'Day', 'journal') };
+
+    await openOrCreateNote({
+      pluginId: 'journal-plugin',
+      title: 'Day',
+      parentId: 'journal',
+      data: { day: '2026-12-08', n: 1 },
+      match: 'day'
+    });
+
+    expect(createNoteIn).toHaveBeenCalledWith(
+      'journal',
+      'Day',
+      'markdown',
+      undefined,
+      [],
+      {
+        plugin_id: 'journal-plugin',
+        entries: { day: '"2026-12-08"', n: '1' }
+      }
+    );
+  });
+
+  it('looks up and creates one marked note at a time', async () => {
+    let made: string | null = null;
+    noteDataLookup.mockImplementation(async () => made);
+    createNoteIn.mockImplementation(async () => (made = 'new-note'));
+    const ask = () =>
+      openOrCreateNote({
+        pluginId: 'p',
+        title: 'Day',
+        parentId: null,
+        data: { day: 'd' },
+        match: 'day'
+      });
+
+    const first = ask();
+    const second = ask();
+    expect(await Promise.all([first, second])).toEqual([
+      'new-note',
+      'new-note'
+    ]);
+    expect(await ask()).toBe('new-note');
     expect(createNoteIn).toHaveBeenCalledTimes(1);
   });
 });

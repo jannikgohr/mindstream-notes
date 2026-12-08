@@ -129,6 +129,7 @@ export enum TauriCommandName {
   InkSubject = 'ink_subject',
   NoteDataCarried = 'note_data_carried',
   NoteDataIndex = 'note_data_index',
+  NoteDataLookup = 'note_data_lookup',
   NoteDataRemove = 'note_data_remove',
   NoteDataSubject = 'note_data_subject',
   NoteDataWrite = 'note_data_write',

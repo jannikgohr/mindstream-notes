@@ -1133,7 +1133,7 @@
     "plugins.permission.ink.read": "Handschriftliche Seiten der Notizen lesen, über die es informiert wird",
     "plugins.permission.ink.writeRecognizedText": "Erkannten Text in Handschriftnotizen speichern",
     "plugins.permission.noteData.read": "Eigene Daten an Notizen lesen und durchsuchen",
-    "plugins.permission.noteData.write": "Eigene Daten an Notizen speichern, über die es informiert wird. Die Daten werden mit der Notiz synchronisiert",
+    "plugins.permission.noteData.write": "Eigene Daten an Notizen speichern, über die es informiert wird oder die es anlegt. Die Daten werden mit der Notiz synchronisiert",
     "plugins.permission.network.settingOrigin": "Daten an die Server-URL senden, die du in seinen Einstellungen einträgst",
     "plugins.permission.pluginArtifacts.download": "Verifizierte Plugin-Artefakte herunterladen",
     "plugins.permission.pluginStorage.read": "Isolierte Plugin-Daten lesen",

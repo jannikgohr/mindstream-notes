@@ -258,6 +258,11 @@ pub enum VaultRequest {
     NoteDataIndex {
         plugin_id: String,
     },
+    NoteDataLookup {
+        plugin_id: String,
+        key: String,
+        json: String,
+    },
     NoteDataRemove {
         note_id: String,
         plugin_id: String,
@@ -482,6 +487,11 @@ pub fn dispatch(conn: &mut Connection, request: VaultRequest) -> AppResult<Value
         } => result(plugin_data::write(conn, &plugin_id, &note_id, &writes)?),
         NoteDataCarried { note_id } => result(plugin_data::carried(conn, &note_id)?),
         NoteDataIndex { plugin_id } => result(plugin_data::index(conn, &plugin_id)?),
+        NoteDataLookup {
+            plugin_id,
+            key,
+            json,
+        } => result(plugin_data::lookup(conn, &plugin_id, &key, &json)?),
         NoteDataRemove { note_id, plugin_id } => {
             result(plugin_data::remove(conn, &note_id, &plugin_id)?)
         }

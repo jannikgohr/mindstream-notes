@@ -523,3 +523,48 @@ fn the_index_a_plugin_finds_by_leaves_out_the_trash_and_others_shares() {
         ]
     );
 }
+
+#[test]
+fn a_lookup_finds_the_oldest_marked_note_outside_the_trash() {
+    let mut conn = vault();
+    let marked = |conn: &mut Connection, created: i64| {
+        let id = note(conn);
+        write(conn, P, &id, &[set("day", "\"2026-12-08\"")]).unwrap();
+        conn.execute(
+            "UPDATE notes SET created = ?2 WHERE id = ?1",
+            params![id, created],
+        )
+        .unwrap();
+        id
+    };
+    let find = |conn: &Connection, json: &str| lookup(conn, P, "day", json).unwrap();
+    assert_eq!(find(&conn, "\"2026-12-08\""), None);
+
+    let newer = marked(&mut conn, 300);
+    let older = marked(&mut conn, 200);
+    let oldest = marked(&mut conn, 100);
+    assert_eq!(find(&conn, "\"2026-12-08\"").as_ref(), Some(&oldest));
+    conn.execute(
+        "UPDATE notes SET trashed_at = 1 WHERE id = ?1",
+        params![oldest],
+    )
+    .unwrap();
+    assert_eq!(find(&conn, "\"2026-12-08\"").as_ref(), Some(&older));
+    crate::spaces::share_for_tests(&conn, "theirs", Some("read_write"), Some("ada"), false)
+        .unwrap();
+    conn.execute(
+        "UPDATE notes SET space_id = 'theirs' WHERE id = ?1",
+        params![older],
+    )
+    .unwrap();
+    assert_eq!(find(&conn, "\"2026-12-08\"").as_ref(), Some(&newer));
+
+    assert_eq!(find(&conn, "\"2026-12-09\""), None);
+    assert_eq!(lookup(&conn, Q, "day", "\"2026-12-08\"").unwrap(), None);
+    for bad in ["{}", "true", "nope"] {
+        assert!(matches!(
+            lookup(&conn, P, "day", bad),
+            Err(AppError::InvalidArg(_))
+        ));
+    }
+}

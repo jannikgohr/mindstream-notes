@@ -177,6 +177,10 @@ export interface BrowserCommands {
   >;
   note_data_carried: Operation<{ noteId: string }, CarriedNoteData[]>;
   note_data_index: Operation<{ pluginId: string }, IndexedNoteData[]>;
+  note_data_lookup: Operation<
+    { pluginId: string; key: string; json: string },
+    string | null
+  >;
   note_data_remove: Operation<{ noteId: string; pluginId: string }, void>;
   ink_recognizer_disabled: Operation<
     { pluginId: string; others: string[] },
@@ -260,6 +264,7 @@ const commands = {
   note_data_write: true,
   note_data_carried: true,
   note_data_index: true,
+  note_data_lookup: true,
   note_data_remove: true
 } satisfies Record<BrowserCommand, true>;
 export function isBrowserCommand(command: unknown): command is BrowserCommand {

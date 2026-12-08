@@ -657,6 +657,13 @@ export type PluginEffect =
         /** Local `YYYY-MM-DD` the template's date placeholders count from. */
         date?: string;
       };
+      /** The plugin's data, written with a new note (`noteData.write`). */
+      data?: Record<string, unknown>;
+      /**
+       * A key of `data`: find the note by the plugin's value under it,
+       * instead of by title and folder.
+       */
+      match?: string;
     };
 
 /** One item in an `openMenu` effect: a label plus the effect to run on select. */
