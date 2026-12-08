@@ -106,15 +106,18 @@ export function browserTabVaultId(): string {
   return tabVault;
 }
 
-/** False once another tab deleted this tab's vault. */
-export function browserTabVaultListed(): boolean {
-  const id = browserTabVaultId();
+export function browserVaultListed(id: string): boolean {
   try {
     return readVaultIndex().vaults.some((vault) => vault.id === id);
   } catch {
-    // A damaged list sent this tab to the first vault, which stays usable.
+    // A damaged list sends tabs to the first vault, which stays usable.
     return id === FIRST_VAULT_ID;
   }
+}
+
+/** False once another tab deleted this tab's vault. */
+export function browserTabVaultListed(): boolean {
+  return browserVaultListed(browserTabVaultId());
 }
 
 /** Where this tab's storage lives. */

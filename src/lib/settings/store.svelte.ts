@@ -35,7 +35,7 @@ import {
 } from '$lib/storage/vault-access.svelte';
 import { createPersistenceDrain } from '$lib/persistence/drain';
 import { UI_PREFERENCE_IDS } from '$lib/preferences';
-import { browserTabVaultId } from '$lib/browser/vaults';
+import { browserTabVaultId, browserVaultListed } from '$lib/browser/vaults';
 import {
   FILE_TREE_TOOLBAR_STORAGE_KEY,
   hasExistingAppData
@@ -755,13 +755,17 @@ function persist() {
 function keepFirstVaultSettings() {
   if (
     activeSettingsVaultId === DEFAULT_VAULT_ID ||
-    readAppStorage(vaultStorageKey(DEFAULT_VAULT_ID)) !== null
+    readAppStorage(vaultStorageKey(DEFAULT_VAULT_ID)) !== null ||
+    !browserVaultListed(DEFAULT_VAULT_ID)
   )
     return;
   const legacy = readStorage(DEVICE_STORAGE_KEY);
   if (!legacy) return;
+  // Plugin settings may have no definition here, as when the plugin is off.
   const own = Object.fromEntries(
-    Object.entries(legacy).filter(([id]) => settingDef(id)?.scope !== 'D')
+    Object.entries(legacy).filter(
+      ([id]) => scopeForId(id) === 'V' || id.startsWith('plugins.')
+    )
   );
   writeAppStorage(vaultStorageKey(DEFAULT_VAULT_ID), JSON.stringify(own));
 }

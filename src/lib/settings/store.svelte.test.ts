@@ -277,13 +277,20 @@ describe('setSettingValue / resetSettingValue', () => {
     localStorage.removeItem('notes-app:settings:v1:vault:default');
     localStorage.setItem(
       'notes-app:settings:v1',
-      JSON.stringify({ 'account.serverType': 'self-hosted' })
+      JSON.stringify({
+        'account.serverType': 'self-hosted',
+        'hotkey.newNote': 'Ctrl+M'
+      })
     );
     await setSettingValue('appearance.reduceMotion', 'on');
+    // A shortcut is the device's, so a later change reaches every vault.
+    settings.values['hotkey.newNote'] = 'Ctrl+J';
+    await setSettingValue('appearance.reduceMotion', 'off');
 
     setSettingsVaultId('default');
     expect(getSettingValue('account.serverType')).toBe('self-hosted');
-    expect(getSettingValue('appearance.reduceMotion')).toBe('on');
+    expect(getSettingValue('appearance.reduceMotion')).toBe('off');
+    expect(settings.values['hotkey.newNote']).toBe('Ctrl+J');
   });
 
   it("keeps a disabled plugin's settings in its own vault", async () => {

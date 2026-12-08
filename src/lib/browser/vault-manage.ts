@@ -202,13 +202,13 @@ export async function deleteBrowserVault(id: string): Promise<void> {
           last: index.last === id ? browserTabVaultId() : index.last,
           vaults: index.vaults.filter((entry) => entry.id !== id)
         });
-        await removeDirectory(names.directory);
-        forgetVaultState(id);
         try {
           (await import('$lib/api/onboarding')).releaseBrowserOnboarding(id);
         } catch (error) {
           console.warn('[vaults] setup record left as it was', error);
         }
+        await removeDirectory(names.directory);
+        forgetVaultState(id);
       }
     );
   });
