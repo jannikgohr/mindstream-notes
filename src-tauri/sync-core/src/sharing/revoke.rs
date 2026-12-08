@@ -305,9 +305,9 @@ pub(crate) fn keep_unpushed_notes(
             conn.execute(
                 "INSERT INTO notes (id, parent_collection_id, title, body, position, created,
                                     modified, trashed_at, yrs_state,
-                                    favourite, note_kind, tags_state)
+                                    note_kind, tags_state)
                  SELECT ?2, NULL, title || ' (unsynced, from ' || ?3 || ')', body, position,
-                        created, modified, trashed_at, yrs_state, favourite,
+                        created, modified, trashed_at, yrs_state,
                         note_kind, tags_state
                    FROM notes WHERE id = ?1",
                 params![old, kept, folder],
@@ -316,6 +316,7 @@ pub(crate) fn keep_unpushed_notes(
                 "INSERT INTO note_tags(note_id, tag) SELECT ?2, tag FROM note_tags WHERE note_id = ?1",
                 params![old, kept],
             )?;
+            mindstream_storage_core::favourites::carry(conn, old, &kept)?;
         } else {
             conn.execute(
                 "UPDATE notes

@@ -108,8 +108,9 @@ async fn fetch_existing(
 ///
 /// Those rows are every attachment, in every space: its id names one row of
 /// a space, and every device that follows a move copies it into the new
-/// space. In 0.5.x, also the rows the 0.4 import brought over, whose first
-/// syncs on two devices can overlap.
+/// space. Every favourite: two devices can mark the same note. In 0.5.x,
+/// also the rows the 0.4 import brought over, whose first syncs on two
+/// devices can overlap.
 #[maybe_async::maybe_async]
 async fn first_uploads<R>(
     db: &Db,
@@ -119,7 +120,7 @@ async fn first_uploads<R>(
     rows: Vec<R>,
     row: impl Fn(&R) -> (&str, Option<&str>),
 ) -> AppResult<(Vec<R>, HashMap<String, String>)> {
-    let every = kind == "asset";
+    let every = kind == "asset" || kind == "favourite";
     if scope.is_some() && !every {
         return Ok((rows, HashMap::new()));
     }
@@ -368,6 +369,12 @@ async fn pull_unseen(
             Body::Signature(payload) => {
                 if db.with_conn_mut(|c| apply_signature_payload(c, &payload, uid, etag))? {
                     report.signatures_pulled += 1;
+                    found.applied = true;
+                }
+            }
+            Body::Favourite(payload) => {
+                if db.with_conn_mut(|c| apply_favourite_payload(c, &payload, uid, etag))? {
+                    report.favourites_pulled += 1;
                     found.applied = true;
                 }
             }
@@ -962,7 +969,6 @@ pub(super) async fn push_notes(
             yrs_state: row.yrs_state.clone(),
             body: row.body.clone(),
             crypto_key: key_for_payload.clone(),
-            favourite: row.favourite,
             note_kind: row.note_kind.clone(),
             order: row.order,
             came_from: came_from.clone(),
@@ -1262,6 +1268,102 @@ pub(super) async fn push_signatures(
     drain_retiring(db, im, "signature", None).await
 }
 
+/// Push new favourites as items of the vault, then drain the queued
+/// deletes of unmarked ones. A favourite never changes once up: unmarking
+/// deletes it, and marking again makes a new one.
+#[maybe_async::maybe_async]
+pub(super) async fn push_favourites(
+    db: &Db,
+    im: &ItemManager,
+    report: &mut SyncReport,
+) -> AppResult<()> {
+    // Also queued since the early delete phase: a note marked again names
+    // its next item only once the old one is deleted.
+    drain_retiring(db, im, "favourite", None).await?;
+    let rows = load_unpushed_favourites(db)?;
+    let (rows, named) = first_uploads(db, im, "favourite", None, rows, |row| {
+        (row.id.as_str(), row.etebase_uid.as_deref())
+    })
+    .await?;
+    if rows.is_empty() {
+        return drain_retiring(db, im, "favourite", None).await;
+    }
+
+    let mut existing = fetch_existing(
+        im,
+        &uids_on_server(rows.iter().map(|row| &row.etebase_uid)),
+        Existing::Revision,
+    )
+    .await?;
+    let unseen = pull_unseen(db, im, ItemKind::Favourite, None, &existing, report, None).await?;
+    if unseen.applied {
+        return again!(push_favourites(db, im, report));
+    }
+    let rows = unseen.keep(rows, |row| row.etebase_uid.as_deref());
+    if rows.is_empty() {
+        return drain_retiring(db, im, "favourite", None).await;
+    }
+
+    let mut items: Vec<Item> = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let payload = FavouritePayload {
+            id: row.id.clone(),
+            created: row.created,
+            unknown: row.unknown.clone(),
+        };
+        let bytes = rmp_serde::to_vec_named(&payload)
+            .map_err(|e| AppError::InvalidArg(format!("encode favourite: {e}")))?;
+        let item = if let Some(uid) = &row.etebase_uid {
+            let mut existing = take_existing(&mut existing, "favourite", uid)?;
+            let meta = ItemMeta::revision(ITEM_TYPE_FAVOURITE, &row.id, None, Some(&existing));
+            put_revision(&mut existing, &meta, &bytes, "favourite")?;
+            existing
+        } else {
+            let meta = ItemMeta::revision(ITEM_TYPE_FAVOURITE, &row.id, None, None);
+            create_revision(im, &named, &row.id, &meta, &bytes, "favourite")?
+        };
+        items.push(item);
+    }
+
+    let conflicts = report.conflicts_resolved;
+    if let Err(err) = transact_or_resolve(im, &mut items, &mut report.conflicts_resolved)
+        .await
+        .map_err(|e| server_error("transaction favourites", e))
+    {
+        if taken_first(&err) {
+            log::info!("[sync] {err}; pushing the favourites again");
+            return again!(push_favourites(db, im, report));
+        }
+        return Err(err);
+    }
+
+    let pushed = items.len();
+    db.with_conn_mut(|c| {
+        let tx = c.transaction()?;
+        for (item, row) in items.iter().zip(&rows) {
+            acknowledge_push(
+                &tx,
+                PushReceipt {
+                    kind: PushedKind::Favourite,
+                    id: &row.id,
+                    rev: row.rev,
+                    previous_uid: row.etebase_uid.as_deref(),
+                    scope: None,
+                    uid: item.uid(),
+                    etag: item.etag(),
+                    tags_state: &[],
+                    merged: report.conflicts_resolved != conflicts,
+                },
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    })?;
+    report.favourites_pushed += pushed;
+
+    drain_retiring(db, im, "favourite", None).await
+}
+
 /// Try a transaction; on `Error::Conflict`, refetch the colliding items,
 /// CRDT-merge any note bodies, and retry. Bounded retry count so a
 /// pathological case doesn't loop forever.
@@ -1374,6 +1476,9 @@ pub(super) async fn refetch_and_remerge(
             Some(ItemKind::Asset) => unknown_over::<AssetPayload>(&local_bytes, &server_bytes),
             Some(ItemKind::Signature) => {
                 unknown_over::<SignaturePayload>(&local_bytes, &server_bytes)
+            }
+            Some(ItemKind::Favourite) => {
+                unknown_over::<FavouritePayload>(&local_bytes, &server_bytes)
             }
             _ => None,
         }
@@ -1578,6 +1683,7 @@ fn item_type_of(kind: &str) -> &'static str {
         "note" => ITEM_TYPE_NOTE,
         "folder" => ITEM_TYPE_FOLDER,
         "asset" => ITEM_TYPE_ASSET,
+        "favourite" => ITEM_TYPE_FAVOURITE,
         _ => ITEM_TYPE_SIGNATURE,
     }
 }
@@ -1588,6 +1694,7 @@ enum PushedKind {
     Note,
     Asset,
     Signature,
+    Favourite,
 }
 
 struct PushReceipt<'a> {
@@ -1612,34 +1719,36 @@ fn acknowledge_push(conn: &Connection, receipt: PushReceipt<'_>) -> AppResult<()
         PushedKind::Note => ("notes", "note"),
         PushedKind::Asset => ("assets", "asset"),
         PushedKind::Signature => ("signatures", "signature"),
+        PushedKind::Favourite => ("favourites", "favourite"),
     };
     let space = spaces::id(receipt.scope);
     // What the server had under the item, read or not, is gone.
     quarantine::clear(conn, receipt.scope, receipt.uid)?;
-    // Signatures never leave the vault, and an attachment is a row of each
-    // space it is in.
-    let row_space: Option<String> = if matches!(receipt.kind, PushedKind::Signature) {
-        conn.query_row(
-            "SELECT 'vault' FROM signatures WHERE id = ?1",
-            params![receipt.id],
-            |r| r.get(0),
-        )
-        .optional()?
-    } else if matches!(receipt.kind, PushedKind::Asset) {
-        conn.query_row(
-            "SELECT space_id FROM assets WHERE space_id = ?1 AND id = ?2",
-            params![space, receipt.id],
-            |r| r.get(0),
-        )
-        .optional()?
-    } else {
-        conn.query_row(
-            &format!("SELECT space_id FROM {table} WHERE id = ?1"),
-            params![receipt.id],
-            |r| r.get(0),
-        )
-        .optional()?
-    };
+    // Signatures and favourites never leave the vault, and an attachment is
+    // a row of each space it is in.
+    let row_space: Option<String> =
+        if matches!(receipt.kind, PushedKind::Signature | PushedKind::Favourite) {
+            conn.query_row(
+                &format!("SELECT 'vault' FROM {table} WHERE id = ?1"),
+                params![receipt.id],
+                |r| r.get(0),
+            )
+            .optional()?
+        } else if matches!(receipt.kind, PushedKind::Asset) {
+            conn.query_row(
+                "SELECT space_id FROM assets WHERE space_id = ?1 AND id = ?2",
+                params![space, receipt.id],
+                |r| r.get(0),
+            )
+            .optional()?
+        } else {
+            conn.query_row(
+                &format!("SELECT space_id FROM {table} WHERE id = ?1"),
+                params![receipt.id],
+                |r| r.get(0),
+            )
+            .optional()?
+        };
     let live_uid: Option<String> = if matches!(receipt.kind, PushedKind::Asset) {
         conn.query_row(
             "SELECT uid FROM sync_items
@@ -1671,7 +1780,7 @@ fn acknowledge_push(conn: &Connection, receipt: PushReceipt<'_>) -> AppResult<()
     // A row that has an item again is nobody's to claim. The tags state the
     // push made goes in only if nothing changed since.
     let (home, tags) = match receipt.kind {
-        PushedKind::Signature => ("", ""),
+        PushedKind::Signature | PushedKind::Favourite => ("", ""),
         PushedKind::Note => (
             ", claim = 'home'",
             ", tags_state = CASE WHEN rev = ?2 THEN ?3 ELSE tags_state END",

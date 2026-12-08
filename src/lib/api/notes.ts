@@ -190,7 +190,6 @@ export interface UpdateNoteInput {
    * without one.
    */
   yrs_state?: number[];
-  favourite?: boolean;
   /**
    * The `Note.revision` this edit was made from. If the note has changed
    * since, a state is merged with the stored one and a body alone is
@@ -328,6 +327,23 @@ export function purgeNote(id: string): Promise<void> {
 }
 
 /**
+ * Mark a note as one of this account's favourites, or unmark it. A favourite
+ * is the account's own, so a note in a read-only share can be marked too.
+ */
+export function setNoteFavourite(
+  id: string,
+  favourite: boolean
+): Promise<void> {
+  assertNonEmptyString(id, 'setNoteFavourite.id');
+  return invokeOrFallback<void>(
+    TauriCommandName.SetNoteFavourite,
+    { id, favourite },
+    () => mockApi.setNoteFavourite(id, favourite),
+    (value) => assertVoid(value, 'set_note_favourite response')
+  );
+}
+
+/**
  * Back-compat: the old callsites passed { id, title, body }. Map it onto
  * the new UpdateNoteInput shape so existing code continues to compile.
  */
@@ -396,9 +412,6 @@ function assertUpdateNoteInput(input: UpdateNoteInput): void {
   }
   if (input.yrs_state !== undefined && !Array.isArray(input.yrs_state)) {
     throw new Error('UpdateNoteInput.yrs_state must be an array');
-  }
-  if (input.favourite !== undefined && typeof input.favourite !== 'boolean') {
-    throw new Error('UpdateNoteInput.favourite must be a boolean');
   }
 }
 

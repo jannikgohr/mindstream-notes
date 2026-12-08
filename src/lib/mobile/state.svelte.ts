@@ -7,10 +7,9 @@
  * bottom-nav tab is active).
  *
  * Display mode is a user-local UI choice (no need to sync across
- * devices) so it rides localStorage. The favourite bit, by contrast,
- * lives on each note in SQLite + the v2 NotePayload so it survives
- * reinstalls and crosses devices — this module just funnels reads
- * and writes through the tree store.
+ * devices) so it rides localStorage. Favourites are the account's and
+ * sync with it; this module funnels reads and writes through the tree
+ * store.
  */
 
 import { pushState } from '$app/navigation';
@@ -131,12 +130,7 @@ export function isFavourite(noteId: string): boolean {
   return tree.notesById[noteId]?.favourite === true;
 }
 
-/**
- * Flip the favourite bit and persist via the tree store (which calls
- * save_note in Rust). Optimistic — the local tree.notesById entry is
- * patched immediately so the star fills before the round-trip
- * completes.
- */
+/** Flip the favourite through the tree store. */
 export function toggleFavourite(noteId: string) {
   const current = isFavourite(noteId);
   void setNoteFavourite(noteId, !current);

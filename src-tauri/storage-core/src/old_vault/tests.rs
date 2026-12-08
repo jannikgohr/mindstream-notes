@@ -496,7 +496,6 @@ fn a_0_4_editor_document_takes_an_edit_without_doubling() {
             position: None,
             tags: None,
             yrs_state: Some(edited),
-            favourite: None,
             base_revision: None,
         },
     )

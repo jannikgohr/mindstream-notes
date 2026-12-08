@@ -261,7 +261,6 @@ fn markdown_update_keeps_unreferenced_asset_for_editor_undo() {
                 position: None,
                 tags: None,
                 yrs_state: None,
-                favourite: None,
                 base_revision: None,
             },
         )
@@ -278,7 +277,6 @@ fn markdown_update_keeps_unreferenced_asset_for_editor_undo() {
                 position: None,
                 tags: None,
                 yrs_state: None,
-                favourite: None,
                 base_revision: None,
             },
         )
@@ -320,7 +318,6 @@ fn startup_sweep_deletes_unreferenced_asset_without_history_ref() {
                 position: None,
                 tags: None,
                 yrs_state: None,
-                favourite: None,
                 base_revision: None,
             },
         )
@@ -368,7 +365,6 @@ fn startup_sweep_is_noop_when_asset_still_referenced() {
                 position: None,
                 tags: None,
                 yrs_state: None,
-                favourite: None,
                 base_revision: None,
             },
         )
@@ -434,7 +430,6 @@ fn a_sweep_only_revisits_notes_changed_since_the_last_one() {
                 position: None,
                 tags: None,
                 yrs_state: None,
-                favourite: None,
                 base_revision: None,
             },
         )
@@ -481,7 +476,6 @@ fn startup_sweep_aggregates_across_multiple_markdown_notes() {
                     position: None,
                     tags: None,
                     yrs_state: None,
-                    favourite: None,
                     base_revision: None,
                 },
             )
@@ -536,7 +530,6 @@ fn markdown_cleanup_keeps_history_referenced_asset_until_history_pruned() {
                 position: None,
                 tags: None,
                 yrs_state: None,
-                favourite: None,
                 base_revision: None,
             },
         )
@@ -583,7 +576,6 @@ fn set_body(db: &Db, note_id: &str, body: &str) {
                 position: None,
                 tags: None,
                 yrs_state: None,
-                favourite: None,
                 base_revision: None,
             },
         )
@@ -723,7 +715,6 @@ fn an_asset_referenced_by_two_notes_survives_purging_one() {
                     position: None,
                     tags: None,
                     yrs_state: None,
-                    favourite: None,
                     base_revision: None,
                 },
             )
@@ -1102,7 +1093,6 @@ fn a_save_after_a_scope_move_keeps_the_id_after_the_original_blob_is_purged() {
                 position: None,
                 tags: None,
                 yrs_state: Some(stale_state.clone()),
-                favourite: None,
                 base_revision: None,
             },
         )
@@ -1125,7 +1115,6 @@ fn a_save_after_a_scope_move_keeps_the_id_after_the_original_blob_is_purged() {
                 position: None,
                 tags: None,
                 yrs_state: Some(stale_state.clone()),
-                favourite: None,
                 base_revision: None,
             },
         )

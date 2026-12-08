@@ -436,7 +436,6 @@ fn update(id: &str) -> UpdateNote {
         position: None,
         tags: None,
         yrs_state: None,
-        favourite: None,
         base_revision: None,
     }
 }

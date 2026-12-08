@@ -21,7 +21,6 @@ pub(super) fn remote_note(id: &str, parent: Option<&str>, trashed_at: Option<&st
         yrs_state: vec![],
         body: String::new(),
         crypto_key: vec![],
-        favourite: false,
         note_kind: "markdown".into(),
         order: Default::default(),
         came_from: None,

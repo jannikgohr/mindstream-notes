@@ -132,7 +132,6 @@ const MIGRATIONS: &[Migration] = &[Migration {
             created              INTEGER NOT NULL CHECK (created > 0),
             modified             INTEGER NOT NULL CHECK (modified > 0),
             trashed_at           INTEGER CHECK (trashed_at > 0),
-            favourite            INTEGER NOT NULL DEFAULT 0 CHECK (favourite IN (0, 1)),
             note_kind            TEXT NOT NULL DEFAULT 'markdown',
             yrs_state            BLOB,
             tags_state           BLOB,
@@ -160,14 +159,13 @@ const MIGRATIONS: &[Migration] = &[Migration {
         ) STRICT;
         CREATE INDEX idx_notes_trashed ON notes(trashed_at);
         CREATE INDEX idx_notes_unpushed ON notes(space_id) WHERE rev > pushed_rev;
-        CREATE INDEX idx_notes_favourite ON notes(favourite) WHERE favourite = 1;
         CREATE INDEX idx_notes_space ON notes(space_id);
         CREATE INDEX idx_notes_change_seq ON notes(change_seq, note_kind);
         -- Every column a note summary reads, in listing order. Without it,
         -- listing the tree walks each note's body and CRDT state.
         CREATE INDEX idx_notes_summary ON notes(
             parent_collection_id, position, title, id, created, modified,
-            trashed_at, favourite, note_kind
+            trashed_at, note_kind
         );
 
         CREATE TABLE note_tags (
@@ -403,6 +401,20 @@ const MIGRATIONS: &[Migration] = &[Migration {
         ) STRICT;
         CREATE INDEX idx_signatures_unpushed ON signatures(id) WHERE rev > pushed_rev;
 
+        -- The notes this account marked as favourites. A favourite is the
+        -- account's own: it syncs as an item of the vault, never of a shared
+        -- folder, so each member of a folder keeps their own. The note may be
+        -- in any space, or not on this device yet. `id` is the note's.
+        -- Unmarking deletes the row.
+        CREATE TABLE favourites (
+            id             TEXT PRIMARY KEY,
+            created        INTEGER NOT NULL CHECK (created > 0),
+            rev            INTEGER NOT NULL DEFAULT 1 CHECK (rev > 0),
+            pushed_rev     INTEGER NOT NULL DEFAULT 0 CHECK (pushed_rev >= 0 AND pushed_rev <= rev),
+            unknown_fields BLOB
+        ) STRICT;
+        CREATE INDEX idx_favourites_unpushed ON favourites(id) WHERE rev > pushed_rev;
+
         -- What this device knows of the server's items, one row per item of
         -- a space. A `live` item is the row `row_id` of its kind at `etag`,
         -- the revision last merged here; a row has at most one, in its own
@@ -423,7 +435,7 @@ const MIGRATIONS: &[Migration] = &[Migration {
         CREATE TABLE sync_items (
             space_id   TEXT NOT NULL REFERENCES spaces(id),
             uid        TEXT NOT NULL,
-            kind       TEXT NOT NULL CHECK (kind IN ('note', 'folder', 'asset', 'signature')),
+            kind       TEXT NOT NULL CHECK (kind IN ('note', 'folder', 'asset', 'signature', 'favourite')),
             state      TEXT NOT NULL CHECK (state IN ('live', 'retiring')),
             row_id     TEXT,
             etag       TEXT,
@@ -456,10 +468,13 @@ const MIGRATIONS: &[Migration] = &[Migration {
         CREATE TRIGGER signatures_item_gone AFTER DELETE ON signatures BEGIN
             DELETE FROM sync_items WHERE kind = 'signature' AND row_id = old.id AND state = 'live';
         END;
+        CREATE TRIGGER favourites_item_gone AFTER DELETE ON favourites BEGIN
+            DELETE FROM sync_items WHERE kind = 'favourite' AND row_id = old.id AND state = 'live';
+        END;
 
-        -- `unknown_fields` on notes, collections, assets and signatures holds
-        -- the fields of the last pulled payload that this version does not
-        -- know (a msgpack map, NULL for none). Only a pull writes it, and a
+        -- `unknown_fields` on every synced table holds the fields of the
+        -- last pulled payload that this version does not know (a msgpack
+        -- map, NULL for none). Only a pull writes it, and a
         -- push sends it back unchanged, so it counts toward no `rev`.
         -- `rev` counts a row's changes that other devices should get, and
         -- `pushed_rev` is the one the server last took from here or this
@@ -475,7 +490,7 @@ const MIGRATIONS: &[Migration] = &[Migration {
               OR new.title IS NOT old.title OR new.body IS NOT old.body
               OR new.position IS NOT old.position OR new.created IS NOT old.created
               OR new.modified IS NOT old.modified OR new.trashed_at IS NOT old.trashed_at
-              OR new.favourite IS NOT old.favourite OR new.note_kind IS NOT old.note_kind
+              OR new.note_kind IS NOT old.note_kind
               OR new.yrs_state IS NOT old.yrs_state OR new.tags_state IS NOT old.tags_state
               OR new.plugin_data_state IS NOT old.plugin_data_state
               OR new.space_id IS NOT old.space_id OR new.moved_at IS NOT old.moved_at
@@ -568,7 +583,7 @@ const MIGRATIONS: &[Migration] = &[Migration {
             etag     TEXT NOT NULL,
             reason   TEXT NOT NULL
                      CHECK (reason IN ('key', 'meta', 'kind', 'content', 'payload')),
-            kind     TEXT CHECK (kind IN ('note', 'folder', 'asset', 'signature')),
+            kind     TEXT CHECK (kind IN ('note', 'folder', 'asset', 'signature', 'favourite')),
             deleted  INTEGER NOT NULL CHECK (deleted IN (0, 1)),
             seen_at  INTEGER NOT NULL CHECK (seen_at > 0),
             PRIMARY KEY (space_id, uid)

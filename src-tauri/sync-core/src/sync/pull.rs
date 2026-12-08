@@ -73,16 +73,19 @@ pub enum ItemKind {
     Note,
     Asset,
     Signature,
+    Favourite,
 }
 
 impl ItemKind {
     /// The order items can be applied in: a note's folder before the note,
-    /// an asset's note before the asset. Signatures depend on nothing.
-    pub(super) const IN_ORDER: [ItemKind; 4] = [
+    /// an asset's note before the asset. Signatures and favourites depend
+    /// on nothing.
+    pub(super) const IN_ORDER: [ItemKind; 5] = [
         ItemKind::Folder,
         ItemKind::Note,
         ItemKind::Asset,
         ItemKind::Signature,
+        ItemKind::Favourite,
     ];
 
     pub fn from_item_type(item_type: Option<&str>) -> Option<Self> {
@@ -95,6 +98,7 @@ impl ItemKind {
             ITEM_TYPE_NOTE => Some(ItemKind::Note),
             ITEM_TYPE_ASSET => Some(ItemKind::Asset),
             ITEM_TYPE_SIGNATURE => Some(ItemKind::Signature),
+            ITEM_TYPE_FAVOURITE => Some(ItemKind::Favourite),
             _ => None,
         }
     }
@@ -107,6 +111,7 @@ impl ItemKind {
             ItemKind::Note => KIND_NOTES,
             ItemKind::Asset => KIND_ASSETS,
             ItemKind::Signature => KIND_SIGNATURES,
+            ItemKind::Favourite => KIND_FAVOURITES,
         }
     }
 
@@ -119,6 +124,7 @@ impl ItemKind {
             ItemKind::Note => 50,
             ItemKind::Asset => 5,
             ItemKind::Signature => 20,
+            ItemKind::Favourite => 200,
         }
     }
 }
@@ -488,7 +494,7 @@ impl Applier<'_> {
     ) -> AppResult<Option<String>> {
         let what = spaces::id(self.space.scope);
         let mut cursor = since.map(str::to_string);
-        let mut listed: [Vec<Listed>; 4] = Default::default();
+        let mut listed: [Vec<Listed>; ItemKind::IN_ORDER.len()] = Default::default();
         loop {
             let opts = FetchOptions::new()
                 .stoken(cursor.as_deref())
@@ -699,8 +705,9 @@ impl Applier<'_> {
 
     fn apply(&mut self, kind: ItemKind, item: &Item) -> AppResult<()> {
         let scope = self.space.scope;
-        // Signatures are the account's own. A shared folder has none.
-        if kind == ItemKind::Signature && scope.is_some() {
+        // Signatures and favourites are the account's own. A shared folder
+        // has none.
+        if matches!(kind, ItemKind::Signature | ItemKind::Favourite) && scope.is_some() {
             return Ok(());
         }
         let (kind, meta, body) = match quarantine::read(item) {
@@ -730,13 +737,14 @@ impl Applier<'_> {
                     db.with_conn(|c| apply_remote_delete(c, "assets", uid, scope, &fate))?
                 }
                 ItemKind::Signature => db.with_conn(|c| delete_signature(c, uid))?,
+                ItemKind::Favourite => db.with_conn(|c| delete_favourite(c, uid))?,
             }
         }
         match body {
             Body::Deleted | Body::Missing => match kind {
                 ItemKind::Folder => report.folders_pulled += 1,
                 ItemKind::Note => report.notes_pulled += 1,
-                ItemKind::Asset | ItemKind::Signature => {}
+                ItemKind::Asset | ItemKind::Signature | ItemKind::Favourite => {}
             },
             Body::Folder(payload) => {
                 match claim_folder_in(db, payload, uid, etag, scope, self.space.root, preserve)? {
@@ -792,6 +800,11 @@ impl Applier<'_> {
             Body::Signature(payload) => {
                 if db.with_conn_mut(|c| apply_signature_payload(c, &payload, uid, etag))? {
                     report.signatures_pulled += 1;
+                }
+            }
+            Body::Favourite(payload) => {
+                if db.with_conn_mut(|c| apply_favourite_payload(c, &payload, uid, etag))? {
+                    report.favourites_pulled += 1;
                 }
             }
         }

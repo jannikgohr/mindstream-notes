@@ -3,7 +3,7 @@
 //!
 //! The body is a Yjs document, so remote and local state are merged
 //! rather than chosen between. Everything around it (title, placement,
-//! trash, favourite, tags) is last-write-wins, except while the local
+//! trash, tags) is last-write-wins, except while the local
 //! row has changes to push: then unpushed local edits win so a pull can't clobber
 //! them before push gets a chance to send them.
 
@@ -14,7 +14,7 @@ use mindstream_storage_core::old_vault::Meeting;
 /// Local note fields read before applying a pulled item: yrs_state and
 /// note_kind drive the CRDT body merge, and the rest is the last-write-wins metadata we
 /// must preserve when the row has changes to push so a pull can't clobber an
-/// unpushed trash / move / rename / favourite change.
+/// unpushed trash / move / rename change.
 pub(in crate::sync) struct LocalNoteState {
     pub(super) yrs_state: Vec<u8>,
     /// The row has changes to push.
@@ -26,7 +26,6 @@ pub(in crate::sync) struct LocalNoteState {
     pub(super) title: String,
     pub(super) body: String,
     pub(super) position: i64,
-    pub(super) favourite: i64,
     pub(super) note_kind: String,
     pub(super) tags_state: Vec<u8>,
     pub(super) plugin_data_state: Vec<u8>,
@@ -300,7 +299,7 @@ fn apply_at(
                 &format!(
                     "SELECT yrs_state, rev > pushed_rev, created, modified,
                             parent_collection_id, trashed_at, title, body, position,
-                            favourite, note_kind, tags_state, space_id, {KEY_COLUMNS},
+                            note_kind, tags_state, space_id, {KEY_COLUMNS},
                             plugin_data_state
                      FROM notes WHERE id = ?1"
                 ),
@@ -316,12 +315,11 @@ fn apply_at(
                         title: r.get(6)?,
                         body: r.get(7)?,
                         position: r.get(8)?,
-                        favourite: r.get(9)?,
-                        note_kind: r.get(10)?,
-                        tags_state: r.get::<_, Option<Vec<u8>>>(11)?.unwrap_or_default(),
-                        scope: spaces::scope(r.get(12)?),
-                        order: read_key(r, 13)?,
-                        plugin_data_state: r.get::<_, Option<Vec<u8>>>(17)?.unwrap_or_default(),
+                        note_kind: r.get(9)?,
+                        tags_state: r.get::<_, Option<Vec<u8>>>(10)?.unwrap_or_default(),
+                        scope: spaces::scope(r.get(11)?),
+                        order: read_key(r, 12)?,
+                        plugin_data_state: r.get::<_, Option<Vec<u8>>>(16)?.unwrap_or_default(),
                     })
                 },
             )
@@ -383,7 +381,6 @@ fn apply_at(
                     title: payload.title.clone(),
                     body: payload.body.clone(),
                     position: payload.position,
-                    favourite: payload.favourite as i64,
                     note_kind: payload.note_kind.clone(),
                     tags_state: payload.tags_state.clone(),
                     plugin_data_state: payload.plugin_data_state.clone(),
@@ -496,8 +493,7 @@ fn apply_at(
         let changes_space = existing
             .as_ref()
             .is_some_and(|local| local.scope.as_deref() != scope);
-        // Metadata (parent / trashed_at / title / position / favourite /
-        // note_kind) is last-write-wins, not a CRDT. When the local row has
+        // Metadata (parent / trashed_at / title / position / note_kind) is last-write-wins, not a CRDT. When the local row has
         // unpushed changes, a pull must NOT overwrite that metadata
         // with the remote's older copy — otherwise a note trashed (or moved /
         // renamed) locally but not yet pushed silently reverts on the next
@@ -682,11 +678,6 @@ fn apply_at(
             // trashed.
             payload.trashed_at.map(|at| wire_time(at).unwrap_or(now))
         };
-        let final_favourite = if keep_local_meta {
-            existing.as_ref().map_or(0, |l| l.favourite)
-        } else {
-            payload.favourite as i64
-        };
         let final_note_kind = if keep_local_meta {
             existing
                 .as_ref()
@@ -761,11 +752,10 @@ fn apply_at(
                      created = ?5, modified = ?6, trashed_at = ?7, yrs_state = ?8,
                      rev = rev + 1,
                      pushed_rev = CASE WHEN ?9 THEN pushed_rev ELSE rev + 1 END,
-                     favourite = ?10, note_kind = ?11,
-                     tags_state = ?12, space_id = ?13,
-                     moved_at = ?15, carry_gen = ?16, carry_depth = ?17, carried_at = ?18,
-                     unknown_fields = ?19, plugin_data_state = ?20
-                 WHERE id = ?14",
+                     note_kind = ?10, tags_state = ?11, space_id = ?12,
+                     moved_at = ?14, carry_gen = ?15, carry_depth = ?16, carried_at = ?17,
+                     unknown_fields = ?18, plugin_data_state = ?19
+                 WHERE id = ?13",
                 params![
                     final_parent,
                     final_title,
@@ -776,7 +766,6 @@ fn apply_at(
                     final_trashed_at,
                     merged_state,
                     final_unsent,
-                    final_favourite,
                     final_note_kind,
                     final_tags_state,
                     spaces::id(scope),
@@ -794,12 +783,12 @@ fn apply_at(
                 "INSERT INTO notes (id, parent_collection_id, title, body, position,
                                     created, modified, trashed_at, yrs_state,
                                     rev, pushed_rev,
-                                    favourite, note_kind, tags_state, space_id,
+                                    note_kind, tags_state, space_id,
                                     moved_at, carry_gen, carry_depth, carried_at,
                                     unknown_fields, plugin_data_state)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1,
-                         CASE WHEN ?10 THEN 0 ELSE 1 END, ?11, ?12, ?13, ?14,
-                         ?15, ?16, ?17, ?18, ?19, ?20)",
+                         CASE WHEN ?10 THEN 0 ELSE 1 END, ?11, ?12, ?13,
+                         ?14, ?15, ?16, ?17, ?18, ?19)",
                 params![
                     payload.id,
                     final_parent,
@@ -811,7 +800,6 @@ fn apply_at(
                     final_trashed_at,
                     merged_state,
                     final_unsent,
-                    final_favourite,
                     final_note_kind,
                     final_tags_state,
                     spaces::id(scope),
@@ -911,8 +899,8 @@ fn insert_copy(
     let inserted = tx.execute(
         "INSERT INTO notes (id, parent_collection_id, title, body, position, created,
                             modified, trashed_at, yrs_state,
-                            favourite, note_kind, space_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                            note_kind, space_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
          ON CONFLICT (id) DO NOTHING",
         params![
             id,
@@ -924,7 +912,6 @@ fn insert_copy(
             modified,
             local.trashed_at,
             state,
-            local.favourite,
             local.note_kind,
             spaces::id(scope),
         ],

@@ -695,6 +695,7 @@ pub fn run() {
                 notes::trash_note,
                 notes::restore_note,
                 notes::purge_note,
+                notes::set_note_favourite,
                 tree_batch::move_many,
                 tree_batch::trash_many,
                 tree_batch::restore_many,

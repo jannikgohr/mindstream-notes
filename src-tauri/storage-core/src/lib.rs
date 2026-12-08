@@ -8,6 +8,7 @@ pub mod db;
 pub mod deleted_notes;
 pub mod demo_notes;
 pub mod error;
+pub mod favourites;
 pub mod handwriting;
 pub mod history;
 pub mod import;

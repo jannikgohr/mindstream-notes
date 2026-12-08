@@ -38,7 +38,13 @@ fn discard_read_only_scope_edits_removes_local_rows_and_rewinds_stokens() {
              VALUES ('remote_folder', NULL, 'Local rename', 0, 1, 1, 0, 'scope_1')",
             [],
         )?;
-        mindstream_storage_core::sync_items::live_for_tests(c, "collections", "remote_folder", "uid_folder", "etag");
+        mindstream_storage_core::sync_items::live_for_tests(
+            c,
+            "collections",
+            "remote_folder",
+            "uid_folder",
+            "etag",
+        );
         c.execute(
             "INSERT INTO collections (id, parent_collection_id, name, position, created, modified,
                  pushed_rev, space_id)
@@ -47,21 +53,27 @@ fn discard_read_only_scope_edits_removes_local_rows_and_rewinds_stokens() {
         )?;
         c.execute(
             "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified,
-                 trashed_at, yrs_state, pushed_rev, favourite, note_kind, tags_state,
+                 trashed_at, yrs_state, pushed_rev, note_kind, tags_state,
                  space_id)
-             VALUES ('remote_note', NULL, 'Local title', 'local body', 0, 1, 1, NULL, x'0102', 0, 1,
+             VALUES ('remote_note', NULL, 'Local title', 'local body', 0, 1, 1, NULL, x'0102', 0,
                      'markdown', x'0304', 'scope_1')",
             [],
         )?;
-        mindstream_storage_core::sync_items::live_for_tests(c, "notes", "remote_note", "uid_note", "etag_note");
+        mindstream_storage_core::sync_items::live_for_tests(
+            c,
+            "notes",
+            "remote_note",
+            "uid_note",
+            "etag_note",
+        );
         c.execute(
             "INSERT INTO note_tags(note_id, tag) VALUES ('remote_note', 'local')",
             [],
         )?;
         c.execute(
             "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified,
-                 pushed_rev, favourite, note_kind, space_id)
-             VALUES ('local_note', NULL, 'Bad local note', '', 1, 1, 1, 0, 0, 'markdown', 'scope_1')",
+                 pushed_rev, note_kind, space_id)
+             VALUES ('local_note', NULL, 'Bad local note', '', 1, 1, 1, 0, 'markdown', 'scope_1')",
             [],
         )?;
         c.execute(
@@ -71,7 +83,13 @@ fn discard_read_only_scope_edits_removes_local_rows_and_rewinds_stokens() {
                      'hash_' || 'remote_asset')",
             [],
         )?;
-        mindstream_storage_core::sync_items::live_for_tests(c, "assets", "remote_asset", "uid_asset", "etag");
+        mindstream_storage_core::sync_items::live_for_tests(
+            c,
+            "assets",
+            "remote_asset",
+            "uid_asset",
+            "etag",
+        );
         c.execute(
             "INSERT INTO assets (id, owning_note_id, mime_type, bytes, size, created, modified,
                  pushed_rev, space_id, content_hash)

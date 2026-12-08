@@ -73,7 +73,6 @@ pub(super) struct NotePayload {
     pub(super) body: String,
     #[serde(with = "serde_bytes")]
     pub(super) crypto_key: Vec<u8>,
-    pub(super) favourite: bool,
     pub(super) note_kind: String,
     pub(super) order: MoveKey,
     pub(super) came_from: Option<Link>,
@@ -141,6 +140,18 @@ pub(super) struct SignaturePayload {
     pub(super) unknown: Unknown,
 }
 
+/// What ends up in `Item::content` for a favourite: the id of the note the
+/// account marked. A favourite lives in the vault whatever space the note is
+/// in, so the members of a shared folder each keep their own. Unmarking
+/// deletes the item.
+#[derive(Debug, Serialize, Deserialize)]
+pub(super) struct FavouritePayload {
+    pub(super) id: String,
+    pub(super) created: i64,
+    #[serde(flatten)]
+    pub(super) unknown: Unknown,
+}
+
 /// A payload that keeps the fields this version does not know.
 pub(super) trait CarriesUnknown {
     fn unknown(&mut self) -> &mut Unknown;
@@ -159,7 +170,12 @@ macro_rules! carries_unknown {
         }
     )*};
 }
-carries_unknown!(FolderPayload, AssetPayload, SignaturePayload);
+carries_unknown!(
+    FolderPayload,
+    AssetPayload,
+    SignaturePayload,
+    FavouritePayload
+);
 
 impl NotePayload {
     /// A note as another device sent it, its move order bounded, see

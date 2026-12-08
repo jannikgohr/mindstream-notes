@@ -11,6 +11,7 @@ mod changes;
 mod claim;
 mod collab_room;
 mod collections;
+mod favourites;
 mod fixtures;
 mod foreign_parent;
 mod old_vault;

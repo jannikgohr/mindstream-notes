@@ -235,6 +235,7 @@ export enum TauriCommandName {
   SetDesktopLanguage = 'set_desktop_language',
   SetDesktopThemeMode = 'set_desktop_theme_mode',
   SetHotkeyDisplays = 'set_hotkey_displays',
+  SetNoteFavourite = 'set_note_favourite',
   SetPdfText = 'set_pdf_text',
   SetStartInTray = 'set_start_in_tray',
   SetStartOnLogin = 'set_start_on_login',

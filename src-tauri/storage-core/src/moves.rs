@@ -227,7 +227,8 @@ pub fn carried_row(conn: &Connection, table: &str, id: &str, depth: i64) -> AppR
 /// queued for deletion, and so is any item a move of it left behind and
 /// not yet deleted, each as a delete for good with the time of this one.
 /// A row that never had an item has nothing to queue: no other device has
-/// it. A note is recorded as deleted either way (`deleted_notes`).
+/// it. A note is recorded as deleted either way (`deleted_notes`), and
+/// stops being a favourite.
 pub fn deleted(conn: &Connection, table: &str, id: &str) -> AppResult<()> {
     let Some(key) = key_of(conn, table, id)? else {
         return Ok(());
@@ -246,6 +247,7 @@ pub fn deleted(conn: &Connection, table: &str, id: &str) -> AppResult<()> {
             |r| r.get(0),
         )?;
         crate::deleted_notes::record(conn, id, &space, deleted_at)?;
+        crate::favourites::set(conn, id, false)?;
     }
     Ok(())
 }

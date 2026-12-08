@@ -253,8 +253,8 @@ fn rehome_detaches_then_scope_pull_reclaims_with_local_edits() {
         )?;
         c.execute(
             "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified,
-                 trashed_at, yrs_state, pushed_rev, favourite, note_kind)
-             VALUES ('note_n', 'folder_f', 'A offline title', '', 0, 1, 1, NULL, NULL, 0, 0, 'markdown')",
+                 trashed_at, yrs_state, pushed_rev, note_kind)
+             VALUES ('note_n', 'folder_f', 'A offline title', '', 0, 1, 1, NULL, NULL, 0, 'markdown')",
             [],
         )?;
         mindstream_storage_core::sync_items::live_for_tests(c, "notes", "note_n", "uid_vault", "etag_old");

@@ -273,24 +273,17 @@ export async function setNoteBody(
 }
 
 /**
- * Persist the favourite bit and patch the in-memory summary so any
- * mobile star-icon toggle reflects immediately without waiting on a
- * tree refetch. Backed by the SQLite `notes.favourite` column and
- * carried across devices via the v2 NotePayload (see sync/mod.rs).
+ * Mark or unmark a favourite and patch the in-memory summary, so a star
+ * toggle shows at once without a tree refetch. Favourites are the account's
+ * own and sync through its vault, never through a shared folder.
  */
 export async function setNoteFavourite(
   id: string,
   favourite: boolean
 ): Promise<void> {
-  await api.saveNote({ id, favourite });
+  await api.setNoteFavourite(id, favourite);
   const existing = tree.notesById[id];
-  if (existing) {
-    tree.notesById[id] = {
-      ...existing,
-      favourite,
-      modified: new Date().toISOString()
-    };
-  }
+  if (existing) tree.notesById[id] = { ...existing, favourite };
   if (inFlight) await loadTree();
 }
 

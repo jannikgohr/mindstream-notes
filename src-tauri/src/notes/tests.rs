@@ -75,7 +75,6 @@ fn save_updates_body_and_modified_changes() {
                 position: None,
                 tags: None,
                 yrs_state: None,
-                favourite: None,
                 base_revision: None,
             },
         )
@@ -114,7 +113,6 @@ fn move_note_into_collection_then_back_to_root() {
                 tags: None,
                 parent_collection_id: Some(Some(coll.id.clone())),
                 yrs_state: None,
-                favourite: None,
                 base_revision: None,
             },
         )
@@ -138,7 +136,6 @@ fn move_note_into_collection_then_back_to_root() {
                 tags: None,
                 parent_collection_id: Some(None),
                 yrs_state: None,
-                favourite: None,
                 base_revision: None,
             },
         )
@@ -203,7 +200,6 @@ fn list_attaches_tags_per_note_without_a_query_each() {
                     parent_collection_id: None,
                     tags: Some(tags.clone()),
                     yrs_state: None,
-                    favourite: None,
                     base_revision: None,
                 },
             )
@@ -246,7 +242,6 @@ fn save_with_tags_persists_them() {
                 parent_collection_id: None,
                 tags: Some(vec!["work".into(), "urgent".into()]),
                 yrs_state: None,
-                favourite: None,
                 base_revision: None,
             },
         )
@@ -472,7 +467,6 @@ fn body_edit_re_marks_dirty_and_updates_yrs_state() {
                 position: None,
                 tags: None,
                 yrs_state: None,
-                favourite: None,
                 base_revision: None,
             },
         )
@@ -673,7 +667,6 @@ fn move_note(db: &Db, id: &str, parent: Option<&str>) {
                 position: None,
                 tags: None,
                 yrs_state: None,
-                favourite: None,
                 base_revision: None,
             },
         )
@@ -845,7 +838,6 @@ fn save(
                 position: None,
                 tags: None,
                 yrs_state: state,
-                favourite: None,
                 base_revision,
             },
         )
@@ -890,7 +882,6 @@ fn a_body_saved_from_an_older_revision_is_refused_and_not_written() {
                 position: None,
                 tags: None,
                 yrs_state: None,
-                favourite: None,
                 base_revision: Some(latest),
             },
         )

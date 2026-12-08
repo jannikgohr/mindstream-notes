@@ -74,9 +74,15 @@ Running and configuring it is in [self-hosting](../self-hosting.md),
 
 Each space is one collection. The vault is a collection of type
 `mindstream.vault` and each shared folder one of type `mindstream.shared`.
-Folders, notes, attachments and signatures are item types inside it. A note
-belongs to exactly one space. Moving it into or out of a shared folder deletes
-it from one collection and creates it in the other.
+Folders, notes, attachments, signatures and favourites are item types inside
+it. A note belongs to exactly one space. Moving it into or out of a shared
+folder deletes it from one collection and creates it in the other.
+
+Signatures and favourites belong to the account and live only in the vault. A
+favourite names a note by id, whatever space the note is in, so each member of
+a shared folder keeps their own and may mark a note they can only view. A
+note deleted for good, by anyone, ends the favourite: the device that sees the
+delete deletes the favourite's item too.
 
 An account has one vault. The server cannot read a collection's type, so the
 client says it is making the vault (`vault` in the create body,
@@ -111,9 +117,9 @@ server sends items in the order they last changed, so a folder renamed last
 week comes after the notes it has held for a year, and an attachment comes
 before the note it belongs to if the note was edited since. So the pull lists
 what changed without content first, then fetches the content kind by kind in
-batches: folders, notes, attachments, signatures. Each item is downloaded
-once, memory stays at one batch, and every folder is in place before the
-first note is applied.
+batches: folders, notes, attachments, signatures, favourites. Each item is
+downloaded once, memory stays at one batch, and every folder is in place before
+the first note is applied.
 
 The cursor does not move past a push, because another device's revision can
 sit between the two, so the next pull lists the device's own push again. A
