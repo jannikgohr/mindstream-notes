@@ -13,6 +13,8 @@
  */
 
 import { isTauri } from '$lib/api/core';
+import { browserStorageEnabled } from '$lib/browser/commands';
+import { browserRecoveryNamespace } from '$lib/browser/vaults';
 import { pluginsRunScript } from '$lib/api/plugins';
 import { getSettingValue } from '$lib/settings/store.svelte';
 import { tree } from '$lib/stores/tree.svelte';
@@ -225,6 +227,13 @@ export async function runBrowserExport(
   const activeRecognizer =
     granted.includes('ink.writeRecognizedText') &&
     (await inkActiveRecognizer()) === pluginId;
+  // Only a plugin that may use storage pays for reading its files.
+  const dataDirectory =
+    browserStorageEnabled() &&
+    (granted.includes('pluginStorage.read') ||
+      granted.includes('pluginStorage.write'))
+      ? browserRecoveryNamespace().directory
+      : undefined;
   return runBundledPluginWithEffects(exportName, merged, {
     pluginId,
     granted,
@@ -234,6 +243,7 @@ export async function runBrowserExport(
     ),
     ink,
     activeRecognizer,
-    noteData
+    noteData,
+    dataDirectory
   });
 }

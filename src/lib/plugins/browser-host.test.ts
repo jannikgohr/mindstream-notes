@@ -11,6 +11,7 @@ import {
   type HostCall,
   type HostEffects
 } from './browser-host';
+import { MAX_STORAGE_FILE_BYTES, PluginFiles } from './browser-storage';
 
 // Cases mirror `src-tauri/plugin-runtime/src/dates.rs`, `markdown.rs` and
 // `host.rs`.
@@ -251,14 +252,18 @@ describe('browserHostImports', () => {
     created: 'c',
     modified: 'm'
   };
-  const imports = (call: Partial<HostCall> = {}) =>
-    browserHostImports({
-      pluginId: 'p',
-      granted: [],
-      notes: [],
-      nativeTools: [],
-      ...call
-    }) as unknown as Record<
+  const imports = (call: Partial<HostCall> = {}, files?: PluginFiles) =>
+    browserHostImports(
+      {
+        pluginId: 'p',
+        granted: [],
+        notes: [],
+        nativeTools: [],
+        ...call
+      },
+      undefined,
+      files
+    ) as unknown as Record<
       string,
       Record<string, (...args: never[]) => unknown>
     >;
@@ -285,17 +290,55 @@ describe('browserHostImports', () => {
     });
   });
 
-  it('has no plugin data directory', () => {
+  // Mirrors `storage_without_a_data_dir_fails_loudly` and the storage cases
+  // of `missing_permissions_are_denied_per_capability` in host.rs.
+  it('needs a grant and a data directory for storage', () => {
     expect(
       refusal(() => imports()['mindstream:plugin/storage'].read())
     ).toEqual({ tag: 'denied', val: 'pluginStorage.read' });
-    expect(
-      refusal(() =>
-        imports({ granted: ['pluginStorage.write'] })[
-          'mindstream:plugin/storage'
-        ].write()
-      )
-    ).toEqual({ tag: 'unavailable', val: 'this plugin has no data directory' });
+    const reader = imports(
+      { granted: ['pluginStorage.read'] },
+      new PluginFiles()
+    )['mindstream:plugin/storage'] as Record<
+      string,
+      (...args: string[]) => unknown
+    >;
+    expect(refusal(() => reader.write('a', 'b'))).toEqual({
+      tag: 'denied',
+      val: 'pluginStorage.write'
+    });
+    expect(refusal(() => reader.delete('a'))).toEqual({
+      tag: 'denied',
+      val: 'pluginStorage.write'
+    });
+    const writer = imports(
+      { granted: ['pluginStorage.write'] },
+      new PluginFiles()
+    )['mindstream:plugin/storage'] as Record<
+      string,
+      (...args: string[]) => unknown
+    >;
+    expect(refusal(() => writer.read('a'))).toEqual({
+      tag: 'denied',
+      val: 'pluginStorage.read'
+    });
+    expect(refusal(() => writer.list(''))).toEqual({
+      tag: 'denied',
+      val: 'pluginStorage.read'
+    });
+    for (const call of ['read', 'list', 'write', 'delete'])
+      expect(
+        refusal(() =>
+          (
+            imports({ granted: ['pluginStorage.read', 'pluginStorage.write'] })[
+              'mindstream:plugin/storage'
+            ] as Record<string, (...args: string[]) => unknown>
+          )[call]('x', 'y')
+        )
+      ).toEqual({
+        tag: 'unavailable',
+        val: 'this plugin has no data directory'
+      });
   });
 
   it('finds no native tool, declared or not', () => {
@@ -542,5 +585,139 @@ describe('note data imports', () => {
       ).toMatchObject({ tag: 'unavailable' });
       expect(blocked.noteData ?? []).toEqual([]);
     }
+  });
+});
+
+// Mirrors `storage_round_trips_lists_and_deletes` and
+// `storage_refuses_escapes_and_oversized_files` in host.rs, and the path
+// tests in paths.rs. OPFS has no symlinks, so the symlink cases have none.
+describe('storage imports', () => {
+  type Storage = {
+    read(path: string): string | undefined;
+    list(path: string): { name: string; isDir: boolean; sizeBytes: bigint }[];
+    write(path: string, contents: string): void;
+    delete(path: string): void;
+  };
+  const storage = (files = new PluginFiles()) => ({
+    files,
+    host: browserHostImports(
+      {
+        pluginId: 'p',
+        granted: ['pluginStorage.read', 'pluginStorage.write'],
+        notes: [],
+        nativeTools: []
+      },
+      undefined,
+      files
+    )['mindstream:plugin/storage'] as unknown as Storage
+  });
+
+  it('round-trips, lists and deletes', () => {
+    const { host, files } = storage();
+    expect(host.read('state.json')).toBeUndefined();
+    host.write('b.txt', 'second');
+    host.write('a.txt', 'first');
+    host.write('dir/nested.txt', 'deep');
+    expect(host.read('a.txt')).toBe('first');
+    expect(host.read('dir')).toBeUndefined();
+    expect(host.list('').map((e) => [e.name, e.isDir])).toEqual([
+      ['a.txt', false],
+      ['b.txt', false],
+      ['dir', true]
+    ]);
+    expect(host.list('dir')[0].sizeBytes).toBe(4n);
+    expect(host.list('missing')).toEqual([]);
+    expect(host.list('a.txt')).toEqual([]);
+
+    host.delete('a.txt');
+    host.delete('dir');
+    host.delete('never-was');
+    expect(host.read('a.txt')).toBeUndefined();
+    expect(host.list('').map((e) => e.name)).toEqual(['b.txt']);
+    expect(files.changes).toEqual([
+      { kind: 'write', path: ['b.txt'], text: 'second' },
+      { kind: 'write', path: ['a.txt'], text: 'first' },
+      { kind: 'write', path: ['dir', 'nested.txt'], text: 'deep' },
+      { kind: 'delete', path: ['a.txt'] },
+      { kind: 'delete', path: ['dir'] }
+    ]);
+  });
+
+  it('keeps a directory when its last file goes, and counts bytes', () => {
+    const { host } = storage();
+    host.write('dir/ü.txt'.replace('ü', 'u'), 'ü');
+    expect(host.list('dir')[0].sizeBytes).toBe(2n);
+    host.delete('dir/u.txt');
+    expect(host.list('')).toEqual([
+      { name: 'dir', isDir: true, sizeBytes: 0n }
+    ]);
+  });
+
+  it('refuses escapes and oversized files', () => {
+    const { host, files } = storage();
+    for (const path of ['../escape.txt', '/etc/passwd', 'a/../../b.txt'])
+      expect(refusal(() => host.write(path, 'x'))).toEqual({
+        tag: 'invalid',
+        val: `unsafe plugin storage path '${path}'`
+      });
+    expect(
+      refusal(() =>
+        host.write('big.txt', 'x'.repeat(MAX_STORAGE_FILE_BYTES + 1))
+      )
+    ).toEqual({
+      tag: 'invalid',
+      val: `storage.write: 'big.txt' exceeds ${MAX_STORAGE_FILE_BYTES} bytes`
+    });
+    expect(files.changes).toEqual([]);
+  });
+
+  it('refuses to read a file larger than a write allows', () => {
+    const files = new PluginFiles(
+      new Map([['big.txt', { text: '', bytes: MAX_STORAGE_FILE_BYTES + 1 }]])
+    );
+    expect(refusal(() => storage(files).host.read('big.txt'))).toEqual({
+      tag: 'invalid',
+      val: `storage.read: 'big.txt' is larger than ${MAX_STORAGE_FILE_BYTES} bytes`
+    });
+  });
+
+  it('splits paths as Rust reads them', () => {
+    const { host } = storage();
+    host.write('a//b/', 'x');
+    host.write('c/./d', 'y');
+    expect(host.read('a/b')).toBe('x');
+    expect(host.read('c/d')).toBe('y');
+    expect(host.list('a/').map((e) => e.name)).toEqual(['b']);
+    expect(refusal(() => host.write('', 'x'))).toEqual({
+      tag: 'invalid',
+      val: 'plugin storage path is empty'
+    });
+    for (const bad of ['./a', 'a\\b', '.', 'cache/../escape'])
+      expect(refusal(() => host.read(bad))).toEqual({
+        tag: 'invalid',
+        val: `unsafe plugin storage path '${bad}'`
+      });
+    for (const [path, segment] of [
+      ['a b', 'a b'],
+      ['dir/ü', 'ü']
+    ])
+      expect(refusal(() => host.write(path, 'x'))).toEqual({
+        tag: 'invalid',
+        val: `unsafe plugin storage path segment '${segment}'`
+      });
+  });
+
+  it('fails where the app would get an I/O error', () => {
+    const { host } = storage();
+    host.write('file', 'x');
+    host.write('dir/inner', 'y');
+    expect(refusal(() => host.write('file/inner', 'z'))).toMatchObject({
+      tag: 'failed'
+    });
+    expect(refusal(() => host.write('dir', 'z'))).toMatchObject({
+      tag: 'failed'
+    });
+    expect(host.read('file/inner')).toBeUndefined();
+    host.delete('file/inner');
   });
 });
