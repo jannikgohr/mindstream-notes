@@ -1133,7 +1133,7 @@
     "plugins.permission.ink.read": "Read the handwritten pages of notes it is told about",
     "plugins.permission.ink.writeRecognizedText": "Store recognized text in handwritten notes",
     "plugins.permission.noteData.read": "Read and search its own data on notes",
-    "plugins.permission.noteData.write": "Store its own data on notes it is told about. The data syncs with the note",
+    "plugins.permission.noteData.write": "Store its own data on notes it is told about or creates. The data syncs with the note",
     "plugins.permission.network.settingOrigin": "Send data to the server URL you enter in its settings",
     "plugins.permission.pluginArtifacts.download": "Download verified plugin artifacts",
     "plugins.permission.pluginStorage.read": "Read its isolated plugin data",

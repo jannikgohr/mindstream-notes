@@ -586,6 +586,18 @@ pub fn note_data_carried(
     Ok(db.with_conn(|c| Ok(plugin_data::carried(c, &note_id)?))?)
 }
 
+/// The note `openOrCreateNote` with `match` opens: the plugin's oldest note
+/// outside the trash whose value under `key` is `json`.
+#[tauri::command]
+pub fn note_data_lookup(
+    db: tauri::State<'_, Db>,
+    plugin_id: String,
+    key: String,
+    json: String,
+) -> CommandResult<Option<String>> {
+    Ok(db.with_conn(|c| Ok(plugin_data::lookup(c, &plugin_id, &key, &json)?))?)
+}
+
 /// Deletes one plugin's data from the note, as a synced edit.
 #[tauri::command]
 pub fn note_data_remove(

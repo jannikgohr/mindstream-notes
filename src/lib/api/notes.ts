@@ -168,6 +168,8 @@ export interface CreateNoteInput {
   /** Defaults to 'markdown' server-side when omitted. */
   note_kind?: NoteKind;
   tags?: string[];
+  /** One plugin's data, key to JSON text, written with the note. */
+  plugin_data?: { plugin_id: string; entries: Record<string, string> };
 }
 
 export interface UpdateNoteInput {

@@ -1,12 +1,17 @@
 /**
  * The host half of the `openOrCreateNote` effect. A plugin answers from a
  * snapshot taken when its call started, so it cannot tell whether a note it
- * asked for a moment ago exists yet. The host looks in its live tree instead,
- * and runs one creation at a time per folder and title.
+ * asked for a moment ago exists yet. The host looks in its live tree, or for
+ * a `match`, in the live plugin data, and runs one lookup and creation at a
+ * time per note asked for.
  */
 
-import type { NoteKind } from '$lib/api';
-import { noteIsUnderTrash } from '$lib/stores/note-source.svelte';
+import type { CreateNoteInput, NoteKind } from '$lib/api';
+import { noteDataLookup } from '$lib/api/plugin-note-data';
+import {
+  collectionIsSharedOrUnderShared,
+  noteIsUnderTrash
+} from '$lib/stores/note-source.svelte';
 import { requestOpenNote } from '$lib/stores/open-note-intent.svelte';
 import { createNoteIn, tree } from '$lib/stores/tree.svelte';
 import {
@@ -17,9 +22,15 @@ import {
 import { pluginById } from './registry.svelte';
 
 export interface OpenOrCreateRequest {
+  /** The plugin asking, whose data `data` and `match` are. */
+  pluginId?: string;
   title: string;
   parentId: string | null;
   template?: { sourceNoteId: string; date?: string };
+  /** The plugin's data, written with a new note. */
+  data?: Record<string, unknown>;
+  /** A key of `data` to find the note by, instead of title and folder. */
+  match?: string;
 }
 
 const creating = new Map<string, Promise<string>>();
@@ -33,32 +44,72 @@ function findNote(parentId: string | null, title: string): string | undefined {
   )?.id;
 }
 
+/** `data` as the plugin's entries: key to JSON text. */
+function pluginData(
+  request: OpenOrCreateRequest
+): CreateNoteInput['plugin_data'] {
+  if (!request.data || !request.pluginId) return undefined;
+  const entries = Object.fromEntries(
+    Object.entries(request.data).map(([key, value]) => {
+      const json = JSON.stringify(value);
+      if (json === undefined)
+        throw new Error(`the data for '${key}' is not JSON`);
+      return [key, json];
+    })
+  );
+  return { plugin_id: request.pluginId, entries };
+}
+
 /** Open the note, creating it first when it doesn't exist. Returns its id. */
 export async function openOrCreateNote(
   request: OpenOrCreateRequest
 ): Promise<string> {
-  const { title, parentId } = request;
-  let id = findNote(parentId, title);
-  if (!id) {
-    const key = JSON.stringify([parentId, title]);
-    let pending = creating.get(key);
-    if (!pending) {
-      pending = createNote(request).finally(() => creating.delete(key));
-      creating.set(key, pending);
-    }
-    id = await pending;
+  const data = pluginData(request);
+  const { title, parentId, match } = request;
+  const marker =
+    match !== undefined && data && Object.hasOwn(data.entries, match)
+      ? data.entries[match]
+      : undefined;
+  // The lookup runs under the lock too: a call that starts while another
+  // creates the note waits for it rather than finding nothing.
+  const find = async () =>
+    marker !== undefined
+      ? ((await noteDataLookup(data!.plugin_id, match!, marker)) ?? undefined)
+      : findNote(parentId, title);
+  const key =
+    marker !== undefined
+      ? JSON.stringify([data!.plugin_id, match, marker])
+      : JSON.stringify([parentId, title]);
+  const findOrCreate = async () => {
+    const found = await find();
+    if (found) return found;
+    // A lookup leaves out folders shared with this account, so a note made
+    // there would never be found again, and every request would make another.
+    if (
+      marker !== undefined &&
+      collectionIsSharedOrUnderShared(parentId, tree.collectionsById)
+    )
+      throw new Error(
+        'A note found by its data cannot be created in a folder shared with you'
+      );
+    return createNote(request, data);
+  };
+  let pending = creating.get(key);
+  if (!pending) {
+    pending = findOrCreate().finally(() => creating.delete(key));
+    creating.set(key, pending);
   }
+  const id = await pending;
   requestOpenNote(id);
   return id;
 }
 
 // A named note such as today's journal entry, not one made for the filtered
 // view, so it doesn't take the tag filter. It does take its template's tags.
-async function createNote({
-  title,
-  parentId,
-  template
-}: OpenOrCreateRequest): Promise<string> {
+async function createNote(
+  { title, parentId, template }: OpenOrCreateRequest,
+  data: CreateNoteInput['plugin_data']
+): Promise<string> {
   const source = template ? tree.notesById[template.sourceNoteId] : undefined;
   // Templates renders the template; with it disabled the note starts blank.
   const renders = pluginById(TEMPLATES_PLUGIN_ID)?.enabled === true;
@@ -68,7 +119,7 @@ async function createNote({
     !renders ||
     noteIsUnderTrash(source, tree.collectionsById)
   ) {
-    return createNoteIn(parentId, title, 'markdown', undefined, []);
+    return createNoteIn(parentId, title, 'markdown', undefined, [], data);
   }
   const body = await renderUserTemplateBody(
     source.id,
@@ -80,7 +131,8 @@ async function createNote({
     title,
     source.note_kind as NoteKind,
     body,
-    templateTags(source.id)
+    templateTags(source.id),
+    data
   );
 }
 

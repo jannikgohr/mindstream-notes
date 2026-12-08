@@ -256,6 +256,42 @@ pub fn remove(conn: &mut Connection, note_id: &str, plugin_id: &str) -> AppResul
     Ok(())
 }
 
+/// Notes `n` in the vault or in a folder this account shared: leaves out
+/// folders other accounts shared with it.
+const OWN_SPACE: &str = "(n.space_id = 'vault'
+     OR n.space_id IN (SELECT id FROM spaces WHERE shared_by_me = 1))";
+
+/// The note outside the trash whose value under `key` is `json`, for
+/// `openOrCreateNote` with `match`. Of several, the one created first, then
+/// the lowest id. Searches what [`index`] does.
+pub fn lookup(
+    conn: &Connection,
+    plugin_id: &str,
+    key: &str,
+    json: &str,
+) -> AppResult<Option<String>> {
+    let Some(value) = indexed(json) else {
+        return Err(AppError::InvalidArg(format!(
+            "a value to match must be a JSON number or a string of at most \
+             {MAX_INDEXED_STRING_BYTES} bytes"
+        )));
+    };
+    settle(conn)?;
+    Ok(conn
+        .query_row(
+            &format!(
+                "SELECT d.note_id FROM note_plugin_data d
+                   JOIN active_notes n ON n.id = d.note_id
+                  WHERE d.plugin_id = ?1 AND d.key = ?2 AND d.value = ?3 AND {OWN_SPACE}
+                  ORDER BY n.created, n.id
+                  LIMIT 1"
+            ),
+            params![plugin_id, key, value],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
 /// One indexed value of a plugin's data, for `note-data.find`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -272,14 +308,12 @@ pub struct Indexed {
 /// is that account's.
 pub fn index(conn: &Connection, plugin_id: &str) -> AppResult<Vec<Indexed>> {
     settle(conn)?;
-    let mut stmt = conn.prepare_cached(
+    let mut stmt = conn.prepare_cached(&format!(
         "SELECT d.note_id, d.key, d.value FROM note_plugin_data d
            JOIN active_notes n ON n.id = d.note_id
-          WHERE d.plugin_id = ?1
-            AND (n.space_id = 'vault'
-                 OR n.space_id IN (SELECT id FROM spaces WHERE shared_by_me = 1))
-          ORDER BY d.key, d.value, d.note_id",
-    )?;
+          WHERE d.plugin_id = ?1 AND {OWN_SPACE}
+          ORDER BY d.key, d.value, d.note_id"
+    ))?;
     let rows = stmt.query_map(params![plugin_id], |row| {
         let json = match row.get::<_, Value>(2)? {
             Value::Integer(i) => i.to_string(),

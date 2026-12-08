@@ -90,6 +90,10 @@ export type Effect =
       title: string;
       parentId?: string | null;
       template?: { sourceNoteId: string; date?: string };
+      /** The plugin's data, written with a new note. Needs `noteData.write`. */
+      data?: Record<string, unknown>;
+      /** A key of `data` to find the note by, instead of title and folder. */
+      match?: string;
     };
 
 /** One entry of an `openMenu` effect. */

@@ -169,6 +169,29 @@ describe('parsePluginEffect', () => {
         template: { date: '2026-11-23' }
       })
     ).toBeNull();
+    expect(
+      parsePluginEffect({
+        effect: 'openOrCreateNote',
+        title: 'T',
+        data: { day: '2026-11-23' },
+        match: 'day'
+      })
+    ).toEqual({
+      effect: 'openOrCreateNote',
+      title: 'T',
+      parentId: null,
+      data: { day: '2026-11-23' },
+      match: 'day'
+    });
+    for (const bad of [
+      { data: ['x'] },
+      { data: null },
+      { match: 'day' },
+      { data: { day: 'd' }, match: 'other' }
+    ])
+      expect(
+        parsePluginEffect({ effect: 'openOrCreateNote', title: 'T', ...bad })
+      ).toBeNull();
   });
 
   it('parses insertMarkdown and rejects it without a string', () => {
@@ -248,8 +271,17 @@ describe('runPluginEffect', () => {
       'Day',
       'markdown',
       undefined,
-      []
+      [],
+      undefined
     );
+
+    await expect(
+      runPluginEffect('p1', {
+        effect: 'openOrCreateNote',
+        title: 'Day',
+        data: { day: '2026-12-08' }
+      })
+    ).rejects.toThrow(/noteData\.write/);
   });
 
   it('opens only a tab view the plugin itself contributes', async () => {

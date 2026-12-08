@@ -13,6 +13,7 @@
 import * as api from '$lib/api';
 import type {
   Collection,
+  CreateNoteInput,
   NoteKind,
   NoteSummary,
   TreeItemRef,
@@ -127,14 +128,16 @@ export async function createNoteIn(
   title?: string,
   noteKind?: NoteKind,
   body?: string,
-  tags: readonly string[] = tagsForNewNote()
+  tags: readonly string[] = tagsForNewNote(),
+  pluginData?: CreateNoteInput['plugin_data']
 ): Promise<string> {
   const note = await api.createNote({
     parent_collection_id: parentId,
     title,
     note_kind: noteKind,
     body,
-    tags: normalizeTags([...tags])
+    tags: normalizeTags([...tags]),
+    ...(pluginData ? { plugin_data: pluginData } : {})
   });
   await applyNoteSummary(note);
   // Live collab keys live on the etebase server — the per-note crypto_key
