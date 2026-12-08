@@ -1666,6 +1666,7 @@ mod receipt_tests {
                 body: None,
                 parent_collection_id: None,
                 note_kind: None,
+                tags: Vec::new(),
             },
         )
         .unwrap()

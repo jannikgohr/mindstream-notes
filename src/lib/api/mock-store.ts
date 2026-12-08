@@ -352,7 +352,7 @@ export const mockApi = {
       position: maxPosition(siblings) + 1,
       created: t,
       modified: t,
-      tags: [],
+      tags: [...(input.tags ?? [])],
       trashed: false,
       favourite: false,
       pushed: false,
@@ -483,7 +483,8 @@ export const mockApi = {
     const note = await this.createNote({
       title: input.title,
       parent_collection_id: input.parent_collection_id,
-      note_kind: 'pdf'
+      note_kind: 'pdf',
+      tags: input.tags
     });
     const asset = await this.uploadDrawingAsset({
       owning_note_id: note.id,

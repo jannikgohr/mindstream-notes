@@ -20,6 +20,7 @@ fn note(conn: &Connection, kind: NoteKind, state: Option<&[u8]>) -> String {
             body: Some("hello".into()),
             parent_collection_id: None,
             note_kind: Some(kind),
+            tags: Vec::new(),
         },
     )
     .unwrap();

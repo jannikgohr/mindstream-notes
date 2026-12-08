@@ -11,6 +11,7 @@ fn make_note(db: &Db) -> String {
                 body: None,
                 parent_collection_id: None,
                 note_kind: Some("freeform".into()),
+                tags: Vec::new(),
             },
         )
     })
@@ -28,6 +29,7 @@ fn make_markdown_note(db: &Db) -> String {
                 body: Some(String::new()),
                 parent_collection_id: None,
                 note_kind: Some("markdown".into()),
+                tags: Vec::new(),
             },
         )
     })
@@ -134,6 +136,7 @@ fn import_pdf_creates_pdf_note_with_separate_asset() {
                     title: Some("Paper".into()),
                     parent_collection_id: None,
                     bytes: pdf_bytes.clone(),
+                    tags: vec!["reading".into()],
                 },
             )
         })
@@ -141,6 +144,7 @@ fn import_pdf_creates_pdf_note_with_separate_asset() {
 
     assert_eq!(note.summary.title, "Paper");
     assert_eq!(note.summary.note_kind, "pdf");
+    assert_eq!(note.summary.tags, ["reading"]);
     assert!(note.yrs_state.is_empty());
     let pointer: serde_json::Value = serde_json::from_str(&note.body).unwrap();
     let asset_id = pointer["pdfAssetId"].as_str().unwrap();
@@ -162,6 +166,7 @@ fn import_pdf_rejects_empty_bytes() {
                 title: Some("Empty".into()),
                 parent_collection_id: None,
                 bytes: vec![],
+                tags: Vec::new(),
             },
         )
     });
@@ -184,6 +189,7 @@ fn asset_reference_counts_reads_pdf_asset_id_from_json_body() {
                     title: Some("Paper".into()),
                     parent_collection_id: None,
                     bytes: b"%PDF-1.7\n%mindstream-test\n".to_vec(),
+                    tags: Vec::new(),
                 },
             )
         })
@@ -983,6 +989,7 @@ fn the_sweep_collects_assets_orphaned_by_a_folder_delete() {
                     body: None,
                     parent_collection_id: Some(folder.clone()),
                     note_kind: Some("freeform".into()),
+                    tags: Vec::new(),
                 },
             )
         })
@@ -1034,6 +1041,7 @@ fn the_sweep_frees_an_image_whose_last_reference_went_with_a_folder() {
                 body: Some(format!("![](asset:mindstream/{asset_id})")),
                 parent_collection_id: Some(folder.clone()),
                 note_kind: Some("markdown".into()),
+                tags: Vec::new(),
             },
         )
     })

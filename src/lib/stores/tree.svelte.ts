@@ -121,13 +121,13 @@ export async function createNoteIn(
   body?: string,
   tags: readonly string[] = tagsForNewNote()
 ): Promise<string> {
-  const created = await api.createNote({
+  const note = await api.createNote({
     parent_collection_id: parentId,
     title,
     note_kind: noteKind,
-    body
+    body,
+    tags: normalizeTags([...tags])
   });
-  const note = await withTags(created, tags);
   await applyNoteSummary(note);
   // Live collab keys live on the etebase server — the per-note crypto_key
   // doesn't exist locally until the first push, and the room id is the
@@ -162,12 +162,12 @@ export async function importPdfIn(
   const title =
     file.name.replace(/\.pdf$/i, '').trim() ||
     tUi('fileTree.fallback.pdfTitle');
-  const imported = await api.importPdfNoteBytes({
+  const note = await api.importPdfNoteBytes({
     parent_collection_id: parentId,
     title,
-    bytes: raw
+    bytes: raw,
+    tags: normalizeTags([...tags])
   });
-  const note = await withTags(imported, tags);
   await applyNoteSummary(note);
   // Index the PDF's text for cross-note search. Derived/local-only, so it
   // runs off the import path and failures are non-fatal (the background
@@ -554,16 +554,6 @@ function renameNode(nodes: TreeNode[], id: string, name: string): TreeNode[] {
     }
   }
   return nodes;
-}
-
-// Tagged before the note reaches the tree, so it never blinks out of a
-// filtered view, and before the first sync, which pushes it tagged.
-async function withTags(
-  note: api.Note,
-  tags: readonly string[]
-): Promise<api.Note> {
-  if (tags.length === 0) return note;
-  return api.saveNote({ id: note.id, tags: normalizeTags([...tags]) });
 }
 
 /** Apply the command result without fetching every note and tag in the vault. */

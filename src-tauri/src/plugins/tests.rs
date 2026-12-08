@@ -630,6 +630,7 @@ fn a_plugin_keeps_data_on_a_note_until_it_is_removed_on_purpose() {
                     body: Some("hello".into()),
                     parent_collection_id: None,
                     note_kind: None,
+                    tags: Vec::new(),
                 },
             )?;
             c.execute(
@@ -1164,6 +1165,7 @@ fn note_snapshot_builds_folder_paths_and_metadata() {
                     body: Some("hi".into()),
                     parent_collection_id: Some(inner.clone()),
                     note_kind: Some("markdown".into()),
+                    tags: Vec::new(),
                 },
             )?
             .summary

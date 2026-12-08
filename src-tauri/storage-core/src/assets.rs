@@ -100,6 +100,8 @@ pub struct ImportPdfNote {
     pub title: Option<String>,
     pub parent_collection_id: Option<String>,
     pub bytes: Vec<u8>,
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -127,6 +129,7 @@ pub fn import_ink_pdf_note_inner(conn: &Connection, input: ImportInkPdfNote) -> 
             body: Some(String::new()),
             parent_collection_id: input.parent_collection_id,
             note_kind: Some(NoteKind::Ink),
+            tags: Vec::new(),
         },
     )?;
     if input.bytes.is_empty() {
@@ -515,6 +518,7 @@ pub fn import_pdf_note_inner(conn: &Connection, input: ImportPdfNote) -> AppResu
             body: Some(body),
             parent_collection_id: input.parent_collection_id,
             note_kind: Some(NoteKind::Pdf),
+            tags: input.tags,
         },
     )?;
 

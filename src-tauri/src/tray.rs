@@ -565,6 +565,7 @@ fn create_note_and_emit(
                 body: body.map(str::to_string),
                 parent_collection_id: None,
                 note_kind: Some(note_kind),
+                tags: Vec::new(),
             },
         )
     });

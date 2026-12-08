@@ -23,6 +23,7 @@ fn ink_note(conn: &Connection, state: &[u8]) -> String {
             body: Some(String::new()),
             parent_collection_id: None,
             note_kind: Some(NoteKind::Ink),
+            tags: Vec::new(),
         },
     )
     .unwrap();

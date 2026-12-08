@@ -214,6 +214,7 @@ fn create_note(conn: &rusqlite::Connection, (title, body, kind): Template) -> Ap
             body: body.map(str::to_string),
             parent_collection_id: None,
             note_kind: Some(kind),
+            tags: Vec::new(),
         },
     )?;
     Ok(note.summary.id)

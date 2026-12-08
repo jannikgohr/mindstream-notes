@@ -86,6 +86,7 @@ mod tests {
                     body: Some(r#"{"pdfAssetId":"asset_x"}"#.into()),
                     parent_collection_id: None,
                     note_kind: Some("pdf".into()),
+                    tags: Vec::new(),
                 },
             )
         })
@@ -174,6 +175,7 @@ mod tests {
                         body: Some("body".into()),
                         parent_collection_id: None,
                         note_kind: None,
+                        tags: Vec::new(),
                     },
                 )
             })

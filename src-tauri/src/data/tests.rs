@@ -28,6 +28,7 @@ fn make_note(db: &Db, parent: Option<String>) -> String {
                 body: Some("".into()),
                 parent_collection_id: parent,
                 note_kind: None,
+                tags: Vec::new(),
             },
         )
     })

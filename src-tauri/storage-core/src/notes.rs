@@ -196,6 +196,9 @@ pub struct CreateNote {
     /// as drawings, ink notes, and imported PDFs.
     #[serde(default)]
     pub note_kind: Option<NoteKind>,
+    /// Written with the note, so it never exists untagged.
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -440,6 +443,12 @@ pub fn create_as(
     input: CreateNote,
     yrs_state: Option<Vec<u8>>,
 ) -> AppResult<Note> {
+    if !input.tags.is_empty() && conn.is_autocommit() {
+        let tx = conn.unchecked_transaction()?;
+        let note = create_as(&tx, id, input, yrs_state)?;
+        tx.commit()?;
+        return Ok(note);
+    }
     crate::sharing::ensure_parent_writable(conn, input.parent_collection_id.as_deref())?;
     let now = crate::time::now_ms();
     let position = next_position(conn, input.parent_collection_id.as_deref())?;
@@ -453,10 +462,15 @@ pub fn create_as(
         Some(parent) => crate::sharing::collection_scope(conn, parent)?,
         None => None,
     };
+    let tags_state = (!input.tags.is_empty()).then(|| tags_crdt::init(&input.tags));
+    let tags = tags_state
+        .as_deref()
+        .map(tags_crdt::tags)
+        .unwrap_or_default();
     conn.execute(
         "INSERT INTO notes(id, parent_collection_id, title, body, position,
-                            created, modified, note_kind, space_id, yrs_state)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, ?9)",
+                            created, modified, note_kind, space_id, yrs_state, tags_state)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, ?9, ?10)",
         params![
             id,
             input.parent_collection_id,
@@ -467,8 +481,14 @@ pub fn create_as(
             note_kind,
             crate::spaces::id(scope.as_deref()),
             yrs_state,
+            tags_state,
         ],
     )?;
+    let mut stmt = conn.prepare("INSERT INTO note_tags(note_id, tag) VALUES (?1, ?2)")?;
+    for tag in &tags {
+        stmt.execute(params![id, tag])?;
+    }
+    drop(stmt);
     load(conn, &id)
 }
 
@@ -752,5 +772,37 @@ mod list_tests {
              CORRELATED SCALAR SUBQUERY 1\n\
              SEARCH s USING COVERING INDEX idx_sync_items_live (kind=? AND row_id=?)"
         );
+    }
+}
+
+#[cfg(test)]
+mod create_tests {
+    use super::*;
+
+    #[test]
+    fn a_note_is_created_with_its_tags_in_one_write() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::migrations::run(&mut conn).unwrap();
+        let note = create(
+            &conn,
+            CreateNote {
+                title: Some("Standup".into()),
+                body: None,
+                parent_collection_id: None,
+                note_kind: None,
+                tags: vec!["work".into(), " meeting ".into(), "work".into()],
+            },
+        )
+        .unwrap();
+        assert_eq!(note.summary.tags, ["meeting", "work"]);
+        let (rev, tags_state): (i64, Vec<u8>) = conn
+            .query_row(
+                "SELECT rev, tags_state FROM notes WHERE id = ?1",
+                params![note.summary.id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(rev, 1, "the note is pushed as one revision, already tagged");
+        assert_eq!(tags_crdt::tags(&tags_state), ["meeting", "work"]);
     }
 }

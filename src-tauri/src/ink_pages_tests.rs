@@ -51,6 +51,7 @@ fn create_ink(conn: &rusqlite::Connection) -> String {
             body: None,
             parent_collection_id: None,
             note_kind: Some(notes::NoteKind::Ink),
+            tags: Vec::new(),
         },
     )
     .unwrap()
@@ -360,6 +361,7 @@ fn ink_conversion_reuses_pdf_blob_and_retains_it_after_source_purge() {
                 title: Some("Original PDF".into()),
                 parent_collection_id: None,
                 bytes: vec![37, 80, 68, 70],
+                tags: Vec::new(),
             },
         )?;
         let body: serde_json::Value = serde_json::from_str(&source.body).unwrap();

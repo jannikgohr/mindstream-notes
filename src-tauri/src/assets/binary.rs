@@ -44,6 +44,8 @@ struct UploadMetadata {
 struct PdfMetadata {
     title: Option<String>,
     parent_collection_id: Option<String>,
+    #[serde(default)]
+    tags: Vec<String>,
 }
 
 #[tauri::command]
@@ -88,6 +90,7 @@ pub async fn import_pdf_note_bytes<R: tauri::Runtime>(
                         title: metadata.title,
                         parent_collection_id: metadata.parent_collection_id,
                         bytes,
+                        tags: metadata.tags,
                     },
                 )
             })
@@ -161,6 +164,7 @@ mod tests {
                     body: None,
                     parent_collection_id: None,
                     note_kind: Some(crate::notes::NoteKind::Ink),
+                    tags: Vec::new(),
                 },
             )?;
             let stored =

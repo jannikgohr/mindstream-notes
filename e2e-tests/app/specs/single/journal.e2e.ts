@@ -118,16 +118,9 @@ describe('Journal plugin', () => {
     await clickElement($('button[aria-label="Today"]'));
 
     const { key, weekday } = await today();
-    // The note is created first and tagged in a second write.
     await browser.waitUntil(
-      async () =>
-        (await dailyNotes(folderId)).some(
-          (n) => n.title === key && n.tags.length > 0
-        ),
-      {
-        timeout: 15_000,
-        timeoutMsg: 'today’s daily note never appeared with tags'
-      }
+      async () => (await dailyNotes(folderId)).some((n) => n.title === key),
+      { timeout: 15_000, timeoutMsg: 'today’s daily note was not created' }
     );
     const [note] = (await dailyNotes(folderId)).filter((n) => n.title === key);
     const full = await invoke<{ body: string }>('load_note', { id: note.id });
@@ -220,9 +213,9 @@ describe('Journal plugin', () => {
       await browser.waitUntil(
         async () => {
           made = (await notes()).find((n) => !before.has(n.id));
-          return !!made?.tags.length;
+          return !!made;
         },
-        { timeoutMsg: 'New from template made no tagged note' }
+        { timeoutMsg: 'New from template made no note' }
       );
       return made!;
     };
