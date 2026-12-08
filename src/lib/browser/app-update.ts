@@ -28,6 +28,9 @@ let waiting: ReturnType<typeof setInterval> | undefined;
 /** Starts in a production browser build, never in the app or `pnpm dev`. */
 export function startAppUpdates(): void {
   if (dev || isTauri() || !('serviceWorker' in navigator)) return;
+  document.addEventListener('visibilitychange', () => {
+    hiddenAt = document.hidden ? Date.now() : undefined;
+  });
   void register().catch((error) =>
     console.warn('[app-update] service worker unavailable', error)
   );
@@ -46,7 +49,6 @@ async function register(): Promise<void> {
   };
   setInterval(check, CHECK_EVERY_MS);
   document.addEventListener('visibilitychange', () => {
-    hiddenAt = document.hidden ? Date.now() : undefined;
     if (
       document.visibilityState === 'visible' &&
       Date.now() - lastCheck > CHECK_ON_RETURN_AFTER_MS

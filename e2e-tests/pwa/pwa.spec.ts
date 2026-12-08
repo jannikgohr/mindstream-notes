@@ -1,4 +1,5 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
+import { clickFileTreeCreateAction } from '../browser/file-tree-toolbar';
 import { cpSync, readFileSync, rmSync } from 'node:fs';
 import { builds } from './build';
 import {
@@ -53,9 +54,52 @@ test('the app installs and opens offline with the notes it saved', async ({
   await expect(settings.getByTestId('browser-storage')).toBeVisible();
 });
 
-test('a new version waits for a safe moment, then takes over without losing an edit', async ({
+/** Keeps note saves from reaching the storage worker until released. */
+function holdSaves() {
+  const held: [Worker, unknown][] = [];
+  const send = Worker.prototype.postMessage;
+  const page = window as unknown as {
+    holding?: boolean;
+    releaseSaves(): void;
+  };
+  Worker.prototype.postMessage = function (
+    this: Worker,
+    message: { method?: string; args?: { command?: string } }
+  ) {
+    if (
+      page.holding &&
+      message?.method === 'invoke' &&
+      message.args?.command === 'save_note'
+    )
+      held.push([this, message]);
+    // eslint-disable-next-line prefer-rest-params
+    else send.apply(this, arguments as never);
+  } as typeof Worker.prototype.postMessage;
+  page.releaseSaves = () => {
+    page.holding = false;
+    for (const [worker, message] of held.splice(0)) send.call(worker, message);
+  };
+}
+
+async function createVault(page: Page, name: string): Promise<void> {
+  await page
+    .getByRole('button', { name: 'Switch vault', exact: true })
+    .first()
+    .click();
+  await page.getByText('Create vault', { exact: true }).click();
+  await page.getByPlaceholder('Vault name').fill(name);
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await expect(
+    page.getByRole('button', { name: 'Switch vault', exact: true }).first()
+  ).toContainText(name, { timeout: 30_000 });
+}
+
+test('a new version waits until the tab is hidden and its edits are saved', async ({
   page
 }) => {
+  // Time runs as usual; the test only skips the waits it has to prove.
+  await page.clock.install();
+  await page.addInitScript(holdSaves);
   const site = await server();
   try {
     await bootControlled(page, site.url);
@@ -67,12 +111,26 @@ test('a new version waits for a safe moment, then takes over without losing an e
       )
     );
     const oldWorker = `/${workers.find((file) => file.includes('sqlite.worker'))}`;
-    await welcome(page).click();
+    // A vault other than the first keeps its journal under its own keys.
+    await createVault(page, 'Work');
+    await clickFileTreeCreateAction(page, 'New note');
+    const title = page
+      .getByRole('textbox', { name: 'New note', exact: true })
+      .or(page.getByRole('textbox', { name: 'Note title', exact: true }))
+      .first();
+    await title.fill('Update draft');
+    await title.press('Enter');
+    const item = page
+      .getByRole('group', { name: 'File tree' })
+      .getByRole('button', { name: 'Update draft', exact: true });
+    await item.click();
     const editor = page.locator('.ProseMirror').first();
     await editor.fill('Typed on the old version');
     await page.evaluate(() => {
       (window as unknown as { oldPage: boolean }).oldPage = true;
     });
+    const oldPage = () =>
+      page.evaluate(() => (window as { oldPage?: boolean }).oldPage);
 
     site.deploy(builds.b);
     const waiting = page.waitForEvent('console', (message) =>
@@ -103,19 +161,33 @@ test('a new version waits for a safe moment, then takes over without losing an e
     expect(
       await page.evaluate(async (url) => (await fetch(url)).status, oldWorker)
     ).toBe(200);
-    expect(
-      await page.evaluate(() => (window as { oldPage?: boolean }).oldPage)
-    ).toBe(true);
+    expect(await oldPage()).toBe(true);
 
-    // Switching away right after typing: the reload waits for the save.
+    // Switching away with a save still on its way: the tab waits for it.
+    await page.evaluate(() => {
+      (window as unknown as { holding: boolean }).holding = true;
+    });
     await editor.fill('Typed just before switching away');
-    const reloaded = page.waitForEvent('load');
     await hide(page);
+    await page.clock.fastForward(20_000);
+    // The updater marks the session synchronously before it reloads.
+    expect(
+      await page.evaluate(() =>
+        sessionStorage.getItem('mindstream:app-update:reloaded-for')
+      )
+    ).toBeNull();
+    expect(await oldPage()).toBe(true);
+
+    const reloaded = page.waitForEvent('load');
+    await page.evaluate(() =>
+      (window as unknown as { releaseSaves(): void }).releaseSaves()
+    );
+    await page.clock.fastForward(20_000);
     await reloaded;
     await expect(page.locator(`link[href="${entry(builds.b)}"]`)).toHaveCount(
       1
     );
-    await welcome(page).click();
+    await item.click();
     await expect(page.locator('.ProseMirror').first()).toHaveText(
       'Typed just before switching away'
     );

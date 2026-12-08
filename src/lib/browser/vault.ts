@@ -248,11 +248,13 @@ export async function restoreBrowserBackup(
 ): Promise<boolean> {
   await requireVaultAccess('restoring a backup');
   const connection = await connect();
-  return connection.request(
+  const restored = await connection.request(
     'importRestore',
     { token, sameAccount },
     BACKUP_TIMEOUT_MS
   );
+  askToPersistAfterWrite();
+  return restored;
 }
 
 export async function browserOldVaultPending(): Promise<boolean> {

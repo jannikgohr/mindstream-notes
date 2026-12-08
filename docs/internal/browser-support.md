@@ -155,7 +155,8 @@ The icons come from `src-tauri/icons`, see its README.
 
 A browser may clear a site's data, the vault included, when the device runs
 low on space, unless the site's storage is persistent. After the first write
-in each page load, an import or a merged backup included, the app calls
+in each page load, an import or a restored or merged backup included, the app
+calls
 `navigator.storage.persist()`. Chrome and
 Edge decide without asking, from engagement and whether the app is installed
 or bookmarked. Firefox asks the user, and Safari decides itself. The demo does

@@ -344,7 +344,8 @@ export function bindExcalidrawToLocalYDoc({
   let applyingRemote = false;
   let destroyed = false;
   // An upload finishing is a reason to write again: the scene didn't change,
-  // but we can now record where the bytes went.
+  // but we can now record where the bytes went. That write skips the
+  // throttle: until it lands, nothing a reload could recover holds it.
   const fileStore = new ExcalidrawFileStore({
     noteId,
     onRefsChanged: () => {
@@ -354,7 +355,7 @@ export function bindExcalidrawToLocalYDoc({
         appState: api.getAppState(),
         files: api.getFiles()
       };
-      scheduleFlush();
+      flush();
     }
   });
   let flushTimer: ReturnType<typeof setTimeout> | null = null;
