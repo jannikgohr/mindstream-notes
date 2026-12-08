@@ -7,6 +7,9 @@
 //! the app where it is installed. Where it is not, or the click does
 //! nothing, the page says how to paste the link in by hand.
 //!
+//! A server that hosts the web app offers that too: the page hands the link
+//! to the app at the server's own root, in the part after the `#`.
+//!
 //! The page is the same for every link and never looks one up. The secret
 //! sits after the `#`, which the browser keeps to itself, so there is
 //! nothing here the server could check, and nothing it should show to
@@ -33,6 +36,7 @@ struct Text {
     title: &'static str,
     heading: &'static str,
     open: &'static str,
+    open_web: &'static str,
     by_hand: &'static str,
     steps: [&'static str; 3],
     link_label: &'static str,
@@ -47,6 +51,7 @@ const ENGLISH: Text = Text {
     title: "Join a shared folder",
     heading: "You have been invited to a shared folder",
     open: "Open in Mindstream Notes",
+    open_web: "Open in the web app",
     by_hand: "If nothing opens, do it by hand:",
     steps: [
         "Open Mindstream Notes.",
@@ -65,6 +70,7 @@ const GERMAN: Text = Text {
     title: "Einem geteilten Ordner beitreten",
     heading: "Du wurdest in einen geteilten Ordner eingeladen",
     open: "In Mindstream Notes öffnen",
+    open_web: "In der Web-App öffnen",
     by_hand: "Falls sich nichts öffnet, geht es auch von Hand:",
     steps: [
         "Öffne Mindstream Notes.",
@@ -121,6 +127,9 @@ p.note{color:#a0a0a8}a{color:#8ab4ff}}";
 /// one percent-encoded parameter. The browser hands it to the operating
 /// system and to nobody else.
 ///
+/// The web app, where the server hosts one, gets the link after the `#` of
+/// its own address, which never reaches the server either.
+///
 /// The clipboard interface is missing on a page served without TLS and may
 /// refuse where it exists. The older command is tried then. If that fails
 /// too the link stays selected, ready to copy by hand, and the button does
@@ -129,6 +138,8 @@ const SCRIPT: &str = "\
 var field=document.getElementById('link');field.value=location.href;\
 var open=document.getElementById('open');\
 open.href=open.dataset.scheme+'://join?link='+encodeURIComponent(location.href);open.hidden=false;\
+var web=document.getElementById('web');\
+if(web){web.href='/#join='+encodeURIComponent(location.href);web.hidden=false;}\
 var button=document.getElementById('copy');button.hidden=false;\
 function done(){button.textContent=button.dataset.copied;}\
 function older(){field.select();if(document.execCommand('copy'))done();}\
@@ -161,7 +172,8 @@ fn escape(text: &str) -> String {
         .replace('"', "&quot;")
 }
 
-fn render(text: &Text, app_url: &str) -> String {
+/// `hosts_app`: this server serves the web app at its root.
+fn render(text: &Text, app_url: &str, hosts_app: bool) -> String {
     let steps: String = text
         .steps
         .iter()
@@ -172,7 +184,7 @@ fn render(text: &Text, app_url: &str) -> String {
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
          <meta name=\"robots\" content=\"noindex\"><title>{title}</title>\
          <style>{STYLE}</style></head><body><main><h1>{heading}</h1>\
-         <a id=\"open\" class=\"open\" data-scheme=\"{APP_SCHEME}\" hidden>{open}</a>\
+         <a id=\"open\" class=\"open\" data-scheme=\"{APP_SCHEME}\" hidden>{open}</a>{web}\
          <p>{by_hand}</p><ol>{steps}</ol>\
          <label for=\"link\">{link_label}</label><input id=\"link\" readonly>\
          <button id=\"copy\" type=\"button\" data-copied=\"{copied}\" hidden>{copy}</button>\
@@ -183,6 +195,14 @@ fn render(text: &Text, app_url: &str) -> String {
         title = escape(text.title),
         heading = escape(text.heading),
         open = escape(text.open),
+        web = if hosts_app {
+            format!(
+                " <a id=\"web\" class=\"open\" hidden>{}</a>",
+                escape(text.open_web)
+            )
+        } else {
+            String::new()
+        },
         by_hand = escape(text.by_hand),
         link_label = escape(text.link_label),
         copied = escape(text.copied),
@@ -197,7 +217,11 @@ pub async fn page(State(state): State<AppState>, headers: HeaderMap) -> Response
     let language = headers
         .get(header::ACCEPT_LANGUAGE)
         .and_then(|value| value.to_str().ok());
-    let body = render(text_for(language), state.config.app_url());
+    let body = render(
+        text_for(language),
+        state.config.app_url(),
+        state.config.web_dir().is_some(),
+    );
     let fixed = |value: &'static str| HeaderValue::from_static(value);
     (
         [
@@ -230,7 +254,11 @@ mod tests {
 
     #[test]
     fn nothing_from_configuration_reaches_the_page_as_markup() {
-        let page = render(&ENGLISH, "https://example.com/\"><script>alert(1)</script>");
+        let page = render(
+            &ENGLISH,
+            "https://example.com/\"><script>alert(1)</script>",
+            true,
+        );
         assert!(!page.contains("<script>alert"));
         assert!(page.contains("&quot;&gt;&lt;script&gt;"));
     }
@@ -239,8 +267,10 @@ mod tests {
     /// in both languages. These are the words in the app's two bundles.
     #[test]
     fn page_names_the_apps_menu_entry_as_the_app_does() {
-        assert!(render(&ENGLISH, "https://example.com").contains("Join shared folder…"));
-        assert!(render(&GERMAN, "https://example.com").contains("Geteiltem Ordner beitreten…"));
+        assert!(render(&ENGLISH, "https://example.com", false).contains("Join shared folder…"));
+        assert!(
+            render(&GERMAN, "https://example.com", false).contains("Geteiltem Ordner beitreten…")
+        );
     }
 
     /// The button that opens the app is there, hidden until the script has
@@ -249,7 +279,7 @@ mod tests {
     /// scheme.
     #[test]
     fn page_offers_the_link_under_the_apps_scheme() {
-        let page = render(&ENGLISH, "https://example.com");
+        let page = render(&ENGLISH, "https://example.com", false);
         assert!(page.contains(
             "<a id=\"open\" class=\"open\" data-scheme=\"mindstream-notes\" hidden>Open in Mindstream Notes</a>"
         ));
@@ -257,6 +287,16 @@ mod tests {
             .contains("open.dataset.scheme+'://join?link='+encodeURIComponent(location.href)"));
         // Without scripts nothing claims to open anything.
         assert!(!page.contains("href=\"mindstream-notes:"));
+    }
+
+    /// Where the server hosts the web app, the page hands it the link after
+    /// the `#`, as the app's address for joining.
+    #[test]
+    fn page_offers_the_web_app_where_the_server_hosts_it() {
+        let hosted = render(&ENGLISH, "https://example.com", true);
+        assert!(hosted.contains("<a id=\"web\" class=\"open\" hidden>Open in the web app</a>"));
+        assert!(SCRIPT.contains("web.href='/#join='+encodeURIComponent(location.href)"));
+        assert!(!render(&ENGLISH, "https://example.com", false).contains("id=\"web\""));
     }
 
     /// The app registers a scheme with the operating system and this page
@@ -277,7 +317,7 @@ mod tests {
         assert!(policy.contains(&hash_source(SCRIPT)));
         assert!(!policy.contains("unsafe"));
         // The hashes cover exactly what the page carries inline.
-        let page = render(&GERMAN, "https://example.com");
+        let page = render(&GERMAN, "https://example.com", false);
         assert!(page.contains(&format!("<style>{STYLE}</style>")));
         assert!(page.contains(&format!("<script>{SCRIPT}</script>")));
     }

@@ -1,4 +1,5 @@
-//! Sign-in and sync, against the server that hosts the page. Everything here reaches the server, so it is async and runs beside
+//! Sign-in, sync, live rooms and sharing, against the server that hosts the
+//! page. Everything here reaches the server, so it is async and runs beside
 //! the worker's queue of storage requests rather than in it: notes can be
 //! opened and saved while a sync waits on the network. Every step takes the
 //! connection for one closure at a time, as the app's sync does.
@@ -15,10 +16,12 @@ use etebase::{Account, InviteLink, RecoveryKey, SignupWith, User};
 use futures_util::lock::Mutex as AsyncMutex;
 use mindstream_storage_core::db::Db;
 use mindstream_storage_core::error::{AppError, AppResult};
-use mindstream_sync_core::session;
-use mindstream_sync_core::sharing;
+use mindstream_sync_core::session::{self, Session};
+use mindstream_sync_core::sharing::{
+    self, CreateShareLinkInput, InviteCollectionInput, RemoveMemberInput, SetMemberAccessInput,
+};
 use mindstream_sync_core::sync::{
-    self, room_keys::Seal, RunError, SyncCompletedEvent, SyncIncompatibleEvent,
+    self, collab_room, room_keys::Seal, RunError, SyncCompletedEvent, SyncIncompatibleEvent,
     SyncUnreachableEvent, TreeWatch,
 };
 use mindstream_sync_core::{device, server};
@@ -36,8 +39,9 @@ const REASON_NOT_A_RECOVERY_KEY: &str = "recovery_key_malformed";
 #[derive(Default)]
 pub(crate) struct Remote {
     signed: RefCell<Option<Rc<Signed>>>,
-    /// Syncs take turns, as the app's scheduler lock makes them, and
-    /// signing in or out waits for the sync that runs.
+    /// Syncs take turns, as the app's scheduler lock makes them. Signing in
+    /// or out, and a share change that moves a folder between spaces, wait
+    /// for the sync that runs.
     turn: AsyncMutex<()>,
     tree: TreeWatch,
 }
@@ -50,6 +54,15 @@ struct Signed {
 }
 
 impl Signed {
+    fn session<'a>(&'a self, db: &'a Db) -> Session<'a> {
+        Session {
+            db,
+            account: &self.account,
+            server_url: &self.server_url,
+            username: &self.username,
+        }
+    }
+
     fn info(&self) -> SessionInfo {
         SessionInfo {
             username: self.username.clone(),
@@ -143,6 +156,61 @@ pub(crate) enum RemoteRequest {
     Session,
     Logout,
     Sync,
+    NoteRoomInfo {
+        id: String,
+    },
+    NoteRoomTicket {
+        collection: String,
+        item: String,
+    },
+    ListIncomingShares,
+    AcceptShare {
+        invitation_id: String,
+        trust_changed_key: Option<bool>,
+    },
+    DeclineShare {
+        invitation_id: String,
+    },
+    LeaveSharedCollection {
+        collection_id: String,
+    },
+    StopSharingSynced {
+        collection_id: String,
+    },
+    ListCollectionMembers {
+        collection_id: String,
+    },
+    SetCollectionMemberAccess {
+        input: SetMemberAccessInput,
+    },
+    RemoveCollectionMember {
+        input: RemoveMemberInput,
+    },
+    GetCollectionShareState {
+        collection_id: String,
+    },
+    InviteCollection {
+        input: InviteCollectionInput,
+    },
+    CreateShareLink {
+        input: CreateShareLinkInput,
+    },
+    ListShareLinks {
+        collection_id: String,
+    },
+    RevokeShareLink {
+        uid: String,
+    },
+    OpenShareLink {
+        link: String,
+    },
+    ClaimShareLink {
+        link: String,
+    },
+    UserKeyInfo {
+        username: String,
+    },
+    OwnKeyFingerprint,
 }
 
 impl Remote {
@@ -358,6 +426,124 @@ async fn run(db: &Db, remote: &Remote, request: RemoteRequest) -> AppResult<JsVa
             Ok(JsValue::NULL)
         }
         R::Sync => json(&sync_once(db, remote).await?),
+        R::NoteRoomInfo { id } => {
+            let (Some(signed), Some((collection, item))) =
+                (remote.signed(), collab_room::room_of(db, &id)?)
+            else {
+                return Ok(JsValue::NULL);
+            };
+            let info = collab_room::room_info(
+                db,
+                &signed.account,
+                signed.seal.as_ref(),
+                &id,
+                collection,
+                item,
+            )
+            .await
+            .map_err(AppError::InvalidArg)?;
+            json(&info)
+        }
+        R::NoteRoomTicket { collection, item } => {
+            if !collab_room::valid_room_uid(&collection) || !collab_room::valid_room_uid(&item) {
+                return Err(AppError::InvalidArg("malformed room".into()));
+            }
+            let Some(signed) = remote.signed() else {
+                return Ok(JsValue::NULL);
+            };
+            json(
+                &collab_room::room_ticket(&signed.account, &collection, &item)
+                    .await
+                    .map_err(AppError::InvalidArg)?,
+            )
+        }
+        R::GetCollectionShareState { collection_id } => {
+            json(&sharing::get_collection_share_state(db, &collection_id)?)
+        }
+        R::OpenShareLink { link } => {
+            let signed = remote.signed();
+            let session = signed.as_ref().map(|signed| signed.session(db));
+            json(&sharing::open_share_link(db, session.as_ref(), &client_name, &link).await?)
+        }
+        R::ClaimShareLink { link } => {
+            let signed = remote.signed();
+            if let Some(signed) = &signed {
+                check_server(&signed.server_url).await?;
+            }
+            let session = signed.as_ref().map(|signed| signed.session(db));
+            sharing::claim_share_link(session.as_ref(), &client_name, &link).await?;
+            Ok(JsValue::NULL)
+        }
+        request => {
+            let signed = remote.require()?;
+            check_server(&signed.server_url).await?;
+            let session = signed.session(db);
+            share(remote, &session, request).await
+        }
+    }
+}
+
+/// A share action, for the signed-in session on a server known to speak
+/// this app's protocol.
+async fn share(
+    remote: &Remote,
+    session: &Session<'_>,
+    request: RemoteRequest,
+) -> AppResult<JsValue> {
+    use RemoteRequest as R;
+    match request {
+        R::ListIncomingShares => json(&sharing::list_incoming_shares(session).await?),
+        R::AcceptShare {
+            invitation_id,
+            trust_changed_key,
+        } => {
+            sharing::accept_share(session, &invitation_id, trust_changed_key.unwrap_or(false))
+                .await?;
+            Ok(JsValue::NULL)
+        }
+        R::DeclineShare { invitation_id } => {
+            sharing::decline_share(session, &invitation_id).await?;
+            Ok(JsValue::NULL)
+        }
+        R::LeaveSharedCollection { collection_id } => {
+            let _turn = remote.turn.lock().await;
+            sharing::leave_shared_collection(session, &collection_id).await?;
+            Ok(JsValue::NULL)
+        }
+        R::StopSharingSynced { collection_id } => {
+            let _turn = remote.turn.lock().await;
+            sharing::stop_sharing_synced(session, &collection_id).await?;
+            Ok(JsValue::NULL)
+        }
+        R::ListCollectionMembers { collection_id } => {
+            json(&sharing::list_collection_members(session, &collection_id).await?)
+        }
+        R::SetCollectionMemberAccess { input } => {
+            sharing::set_collection_member_access(session, input).await?;
+            Ok(JsValue::NULL)
+        }
+        R::RemoveCollectionMember { input } => {
+            sharing::remove_collection_member(session, input).await?;
+            Ok(JsValue::NULL)
+        }
+        R::InviteCollection { input } => {
+            let _turn = remote.turn.lock().await;
+            json(&sharing::invite_collection(session, input).await?)
+        }
+        R::CreateShareLink { input } => {
+            let _turn = remote.turn.lock().await;
+            json(&sharing::create_share_link(session, input).await?)
+        }
+        R::ListShareLinks { collection_id } => {
+            json(&sharing::list_share_links(session, &collection_id).await?)
+        }
+        R::RevokeShareLink { uid } => {
+            sharing::revoke_share_link(session.account, &uid).await?;
+            Ok(JsValue::NULL)
+        }
+        R::UserKeyInfo { username } => json(&sharing::user_key_info(session, &username).await?),
+        R::OwnKeyFingerprint => json(&sharing::own_key_fingerprint(session.account)?),
+        _ => Err(AppError::InvalidArg("not a share request".into())),
     }
 }
 

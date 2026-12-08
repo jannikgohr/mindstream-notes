@@ -13,6 +13,7 @@ vi.mock('$lib/settings/store.svelte', () => ({
 vi.mock('$lib/api/sharing', () => ({ listIncomingShares }));
 
 import {
+  dropShareInviteNotifications,
   notificationState,
   scanForShareInviteNotifications
 } from './store.svelte';
@@ -41,6 +42,20 @@ beforeEach(() => {
 });
 
 describe('scanForShareInviteNotifications', () => {
+  it('drops what a scan from before a sign-out finds', async () => {
+    let answer: (shares: unknown[]) => void = () => {};
+    listIncomingShares.mockReturnValue(
+      new Promise((resolve) => (answer = resolve))
+    );
+    const scan = scanForShareInviteNotifications();
+
+    dropShareInviteNotifications();
+    answer([share()]);
+    await scan;
+
+    expect(notificationState.items).toEqual([]);
+  });
+
   it('posts one notification per invitation, with the folder name', async () => {
     listIncomingShares.mockResolvedValue([
       share(),

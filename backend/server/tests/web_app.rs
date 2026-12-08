@@ -75,6 +75,15 @@ async fn app_is_served_around_the_servers_own_routes() {
     let hash = format!("'sha256-{}'", STANDARD.encode(Sha256::digest(BOOT_SCRIPT)));
     assert!(scripts.contains(&hash), "{scripts}");
     assert!(!scripts.contains("unsafe-inline"), "{scripts}");
+    // Live editing talks to the note's room over a socket.
+    let connect = policy
+        .split(';')
+        .find(|directive| directive.trim().starts_with("connect-src "))
+        .unwrap_or_else(|| panic!("no connect-src in {policy}"));
+    assert!(
+        connect.contains(" ws: ") && connect.contains(" wss:"),
+        "{connect}"
+    );
 
     // Hashed files are kept for good; everything else is checked each load.
     let (status, headers, _) = get(&url, "/_app/immutable/entry/app.abc.js").await;

@@ -148,6 +148,9 @@ export const browserAccount = {
     switch (result.outcome) {
       case 'completed':
         await emit('sync-completed', result.event);
+        // No change feed reaches a browser, so the invitations are looked at
+        // again with every sync.
+        await emit('invitations-changed', null);
         return result.event.report;
       case 'unreachable':
         await emit('sync-unreachable', result.event);

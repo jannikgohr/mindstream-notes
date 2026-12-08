@@ -4,12 +4,13 @@
   import { Bell } from '@jis3r/icons';
   import CuedIcon from '$lib/components/icons/CuedIcon.svelte';
   import { Button } from '$lib/components/ui/button';
-  import { isTauri } from '$lib/api/core';
   import { listen, TauriEventName } from '$lib/api/events';
+  import { authSession, onSessionChange } from '$lib/api/auth.svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
   import { prefersReducedMotion } from '$lib/reduce-motion.svelte';
   import {
     notificationState,
+    dropShareInviteNotifications,
     scanForShareInviteNotifications,
     scanForUpdateNotifications,
     UPDATE_RESCAN_INTERVAL_MS
@@ -92,17 +93,24 @@
     );
     void scanForShareInviteNotifications();
     // The server says when an invitation arrives or goes away, so the list
-    // does not wait for a restart.
-    const unlistenInvitations = isTauri()
-      ? listen(TauriEventName.InvitationsChanged, () => {
-          void scanForShareInviteNotifications();
-        })
-      : null;
+    // does not wait for a restart. A browser hears it after each sync.
+    const unlistenInvitations = listen(
+      TauriEventName.InvitationsChanged,
+      () => {
+        void scanForShareInviteNotifications();
+      }
+    );
+    // The app reloads on signing in or out, a browser does not.
+    const stopSession = onSessionChange(() => {
+      if (authSession.current) void scanForShareInviteNotifications();
+      else dropShareInviteNotifications();
+    });
     document.addEventListener('pointerdown', handleDocumentPointerDown, true);
     document.addEventListener('keydown', handleKeydown);
     return () => {
+      stopSession();
       clearInterval(updateRescan);
-      void unlistenInvitations?.then((unlisten) => unlisten());
+      void unlistenInvitations.then((unlisten) => unlisten());
       document.removeEventListener(
         'pointerdown',
         handleDocumentPointerDown,

@@ -343,6 +343,30 @@ export async function invokeFile<T>(
   return invokeTauri<T>(command, payload);
 }
 
+/** The commands a browser sends to the server that hosts it. Kept here, so
+ *  that a plain browser build does not load the sharing module up front. */
+function isSharingCommand(command: TauriCommandName): boolean {
+  return [
+    TauriCommandName.ListIncomingShares,
+    TauriCommandName.AcceptShare,
+    TauriCommandName.DeclineShare,
+    TauriCommandName.LeaveSharedCollection,
+    TauriCommandName.StopSharingCollection,
+    TauriCommandName.ListCollectionMembers,
+    TauriCommandName.SetCollectionMemberAccess,
+    TauriCommandName.RemoveCollectionMember,
+    TauriCommandName.GetCollectionShareState,
+    TauriCommandName.InviteCollection,
+    TauriCommandName.CreateShareLink,
+    TauriCommandName.ListShareLinks,
+    TauriCommandName.RevokeShareLink,
+    TauriCommandName.OpenShareLink,
+    TauriCommandName.ClaimShareLink,
+    TauriCommandName.UserKeyInfo,
+    TauriCommandName.OwnKeyFingerprint
+  ].includes(command);
+}
+
 export async function invokeOrFallback<T>(
   command: TauriCommandName,
   args: Record<string, unknown> | undefined,
@@ -350,6 +374,10 @@ export async function invokeOrFallback<T>(
   validate: IpcValidator<T>
 ): Promise<T> {
   if (!isTauri()) {
+    if (browserStorageEnabled() && isSharingCommand(command)) {
+      const { invokeSharing } = await import('../browser/sharing');
+      return validate(await invokeSharing(command, args, fallback));
+    }
     if (browserStorageEnabled() && isBrowserCommand(command)) {
       // The browser vault applies the write gate itself, for callers that
       // reach it directly too.

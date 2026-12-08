@@ -1,4 +1,5 @@
 import { assertRequiredString } from '$lib/validation';
+import { takeJoinLink } from '$lib/sharing/address-link';
 import {
   assertBoolean,
   assertRecord,
@@ -496,7 +497,7 @@ export function takePendingInviteLink(): Promise<string | null> {
   return invokeOrFallback<string | null>(
     TauriCommandName.TakePendingInviteLink,
     undefined,
-    async () => null,
+    async () => takeJoinLink(),
     (value) => optionalString(value, 'pending invite link')
   );
 }

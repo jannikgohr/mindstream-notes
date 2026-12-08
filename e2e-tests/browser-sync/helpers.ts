@@ -53,6 +53,18 @@ export class NativeDevice {
   note(title: string, body: string, folder = '', tag?: string) {
     this.run('note', title, body, folder, ...(tag ? [tag] : []));
   }
+  /** Share the folder `folder` with `username`, who may edit it. */
+  share(folder: string, username: string) {
+    this.run('share', folder, username);
+  }
+  /** An invite link to the folder `folder`, which lets people edit it. */
+  link(folder: string): string {
+    return this.run('link', folder).trim();
+  }
+  /** Accept every invitation to a shared folder. */
+  accept() {
+    this.run('accept');
+  }
   sync() {
     return JSON.parse(this.run('sync')) as Record<string, number>;
   }
@@ -160,4 +172,11 @@ export async function syncNow(settings: Locator, report: RegExp) {
 
 export function fileTree(page: Page) {
   return page.getByRole('group', { name: 'File tree' });
+}
+
+export async function showTreeSource(page: Page, label: 'Home' | 'Shared') {
+  await page
+    .getByRole('navigation', { name: 'Primary' })
+    .getByRole('button', { name: label, exact: true })
+    .click();
 }
