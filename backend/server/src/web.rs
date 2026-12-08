@@ -156,7 +156,7 @@ pub async fn serve(State(state): State<AppState>, request: Request) -> Response 
         return StatusCode::NOT_FOUND.into_response();
     }
     let files = ServeDir::new(&web.dir);
-    let result = if is_page(&path) {
+    let result = if is_page(&path) && !path.starts_with(IMMUTABLE_PREFIX) {
         files
             .fallback(ServeFile::new(&web.index))
             .oneshot(request)

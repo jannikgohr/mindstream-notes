@@ -89,10 +89,13 @@ async fn app_is_served_around_the_servers_own_routes() {
         assert_eq!(header(&headers, "cache-control"), "no-cache", "{path}");
     }
 
-    // A missing file is missing, not the page in its place.
-    let (status, _, body) = get(&url, "/_app/immutable/entry/gone.js").await;
-    assert_eq!(status, 404);
-    assert!(!body.contains("the app"));
+    // A missing file is missing, not the page in its place, and nothing
+    // under the hashed files is ever the page.
+    for path in ["/_app/immutable/entry/gone.js", "/_app/immutable/"] {
+        let (status, _, body) = get(&url, path).await;
+        assert_eq!(status, 404, "{path}");
+        assert!(!body.contains("the app"), "{path}");
+    }
 
     // The server's namespaces never fall through to the app.
     for path in [
