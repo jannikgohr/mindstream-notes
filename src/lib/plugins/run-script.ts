@@ -23,7 +23,7 @@ import { getSettingValue } from '$lib/settings/store.svelte';
 import { tree } from '$lib/stores/tree.svelte';
 import { ancestorIsTrash } from '$lib/editor/trash';
 import { inkActiveRecognizer, inkSubject } from '$lib/api/plugin-jobs';
-import { noteDataSubject } from '$lib/api/plugin-note-data';
+import { noteDataIndex, noteDataSubject } from '$lib/api/plugin-note-data';
 import type {
   HostEffects,
   HostInkSubject,
@@ -227,6 +227,9 @@ export async function runBrowserExport(
     (granted.includes('noteData.read') || granted.includes('noteData.write'))
       ? await browserNoteData(pluginId, subject.noteId)
       : undefined;
+  const noteIndex = granted.includes('noteData.read')
+    ? await noteDataIndex(pluginId)
+    : [];
   const activeRecognizer =
     granted.includes('ink.writeRecognizedText') &&
     (await inkActiveRecognizer()) === pluginId;
@@ -254,6 +257,7 @@ export async function runBrowserExport(
     ink,
     activeRecognizer,
     noteData,
+    noteIndex,
     dataDirectory
   });
 }

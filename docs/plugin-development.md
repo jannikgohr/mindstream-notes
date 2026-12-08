@@ -547,9 +547,10 @@ export const invoke = definePlugin({
 Rust plugins import the `note-data` interface from the WIT world, where values
 cross as JSON text.
 
-- Calls reach only the note the call is about: the note of a note event, or
-  the note a job names. Any other note is refused as `invalid`. A plugin sees
-  only its own keys, never another plugin's data or the note's content.
+- `get`, `keys`, `set` and `delete` reach only the note the call is about:
+  the note of a note event, or the note a job names. Any other note is
+  refused as `invalid`. A plugin sees only its own keys, never another
+  plugin's data or the note's content.
 - `get` and `keys` see the call's own writes. Writes are stored when the
   export returns without an error, and dropped if it fails. The cap is checked
   again then: if another call's writes left no room meanwhile, this call's
@@ -567,6 +568,23 @@ cross as JSON text.
 - The data stays when the plugin is disabled or removed. People see which
   plugins keep data on a note under **Plugin data** in the note's details,
   and remove it there.
+
+`noteData.find(key, first, last)` finds the notes outside the trash whose
+value under `key` lies between `first` and `last`, inclusive, from any call
+that holds `noteData.read`. It returns `{ note, value }` pairs ordered by
+value, then note id; `last` defaults to `first`.
+
+```ts
+const december = noteData.find<string>('day', '2026-12-01', '2026-12-31');
+```
+
+- Only numbers and strings of up to 255 bytes can be found. Objects, arrays,
+  booleans, null and longer strings are stored but never found.
+- Numbers order before strings, numbers by value and strings by their UTF-8
+  bytes, so ISO dates such as `2026-12-08` order by date.
+- Notes in a folder another account shared with this one are left out.
+- It answers from the vault as the call started, without the call's own
+  writes.
 
 ## Source editor language modes
 

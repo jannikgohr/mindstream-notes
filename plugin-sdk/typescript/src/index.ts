@@ -349,6 +349,26 @@ export const noteData = {
   /** Remove `key`. Removing what is not there succeeds. */
   delete(note: string, key: string): void {
     hostCall(() => noteDataHost.delete(note, key));
+  },
+
+  /**
+   * The notes outside the trash whose value under `key` lies between
+   * `first` and `last`, inclusive, ordered by value, then note id. Only
+   * numbers and strings of up to 255 bytes can be found; numbers order
+   * before strings. Answers from the vault as the call started.
+   */
+  find<T = unknown>(
+    key: string,
+    first: number | string,
+    last: number | string = first
+  ): { note: string; value: T }[] {
+    const found = hostCall(() =>
+      noteDataHost.find(key, JSON.stringify(first), JSON.stringify(last))
+    );
+    return found.map(({ note, value }) => ({
+      note,
+      value: JSON.parse(value) as T
+    }));
   }
 };
 

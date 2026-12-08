@@ -1,10 +1,11 @@
 package mindstream:plugin@0.1.0;
 
-/// The calling plugin's own data on the note a call is about: the note of a
-/// note event, or the note a job names. Other notes are refused as
-/// `invalid`, and no plugin can reach another plugin's data or the note's
-/// content through these calls. Reading needs `noteData.read`; setting and
-/// deleting need `noteData.write`.
+/// The calling plugin's own data on notes. `get`, `keys`, `set` and
+/// `delete` reach only the note a call is about: the note of a note event,
+/// or the note a job names. Other notes are refused as `invalid`. `find`
+/// searches every note. No plugin can reach another plugin's data or a
+/// note's content through these calls. Reading and finding need
+/// `noteData.read`; setting and deleting need `noteData.write`.
 ///
 /// The data lives with the note, so it syncs and merges with it, also into
 /// shared folders, and stays when the plugin is disabled or removed. Every
@@ -33,4 +34,24 @@ interface note-data {
 
     /// Remove `key`. Removing what is not there succeeds.
     delete: func(note: string, key: string) -> result<_, error>;
+
+    /// A note whose data under the key matched, and that value as JSON.
+    record found {
+        note: string,
+        value: string,
+    }
+
+    /// The notes outside the trash whose value under `key` lies between
+    /// `first` and `last`, both JSON and inclusive, ordered by value, then
+    /// note id. `first == last` finds one value. Reaches any note, not only
+    /// the one a call is about, and needs only `noteData.read`.
+    ///
+    /// Only JSON strings of up to 255 bytes and numbers can be found; an
+    /// object, array, boolean, null or longer string is stored but never
+    /// found, and as `first` or `last` is `invalid`. Numbers order before
+    /// strings, numbers by value and strings by their UTF-8 bytes, so ISO
+    /// dates order by date. Notes in a folder another account shared with
+    /// this one are left out. The answer comes from a snapshot taken when
+    /// the call started, without this call's own writes.
+    find: func(key: string, first: string, last: string) -> result<list<found>, error>;
 }

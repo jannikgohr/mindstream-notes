@@ -162,4 +162,43 @@ describe('the mock host matches the app host', () => {
     expect(refused(() => run('missing'))).toMatchObject({ tag: 'unavailable' });
     expect(refused(() => run('other'))).toMatchObject({ tag: 'invalid' });
   });
+
+  // The same vectors as `note_data_find_orders_numbers_before_strings_by_value`.
+  it('finds note data in a range, numbers before strings', () => {
+    const indexed = (note: string, value: string) => ({
+      note,
+      key: 'k',
+      value
+    });
+    const host = createMockHost({
+      permissions: ['noteData.read'],
+      noteIndex: [
+        indexed('f', '"é"'),
+        indexed('e', '"9"'),
+        indexed('d', '"10"'),
+        indexed('c', '3'),
+        indexed('b', '2.5'),
+        indexed('a', '1')
+      ]
+    });
+    const data = host.imports['mindstream:plugin/note-data@0.1.0'];
+    const notes = (first: string, last: string) =>
+      data.find('k', first, last).map((f: { note: string }) => f.note);
+    expect(notes('1', '2.5')).toEqual(['a', 'b']);
+    expect(notes('0', '""')).toEqual(['a', 'b', 'c']);
+    expect(notes('"1"', '"9"')).toEqual(['d', 'e']);
+    expect(notes('"z"', '"ÿ"')).toEqual(['f']);
+    expect(refused(() => data.find('k', '{}', '1'))).toMatchObject({
+      tag: 'invalid'
+    });
+    expect(
+      refused(() =>
+        createMockHost({}).imports['mindstream:plugin/note-data@0.1.0'].find(
+          'k',
+          '1',
+          '2'
+        )
+      )
+    ).toEqual({ tag: 'denied', val: 'noteData.read' });
+  });
 });

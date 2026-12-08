@@ -91,6 +91,11 @@ export interface HostCall {
   /** The snapshot behind `note-data.*`, for a call about one note. */
   noteData?: HostNoteDataSubject;
   /**
+   * The snapshot behind `note-data.find`, ordered by key, value and note.
+   * Empty unless `noteData.read` was granted.
+   */
+  noteIndex?: { noteId: string; key: string; json: string }[];
+  /**
    * The OPFS directory of the vault, whose `plugin-data/<plugin id>` holds the
    * plugin's files. Absent where there is none, and storage is unavailable.
    */
@@ -123,6 +128,38 @@ const OTHER_NOTE = 'ink calls reach only the note this call is about';
 /** `MAX_NOTE_DATA_BYTES` and `MAX_NOTE_DATA_KEY_BYTES` in host.rs. */
 const MAX_NOTE_DATA_BYTES = 64 * 1024;
 const MAX_NOTE_DATA_KEY_BYTES = 512;
+/** `MAX_FINDABLE_STRING_BYTES` in host.rs. */
+const MAX_FINDABLE_STRING_BYTES = 255;
+
+/** A value `note-data.find` can find, or undefined. */
+function findable(json: string): number | string | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(json);
+  } catch {
+    return undefined;
+  }
+  if (typeof value === 'number') return value;
+  if (
+    typeof value === 'string' &&
+    utf8Length(value) <= MAX_FINDABLE_STRING_BYTES
+  )
+    return value;
+  return undefined;
+}
+
+/** `Findable`'s order in host.rs: numbers first, strings by UTF-8 bytes. */
+function compareFindable(a: number | string, b: number | string): number {
+  if (typeof a === 'number' || typeof b === 'number') {
+    if (typeof a !== typeof b) return typeof a === 'number' ? -1 : 1;
+    return (a as number) - (b as number);
+  }
+  const x = new TextEncoder().encode(a);
+  const y = new TextEncoder().encode(b);
+  for (let i = 0; i < Math.min(x.length, y.length); i++)
+    if (x[i] !== y[i]) return x[i] - y[i];
+  return x.length - y.length;
+}
 const OTHER_NOTE_DATA =
   'note data calls reach only the note this call is about';
 
@@ -822,7 +859,29 @@ export function browserHostImports(
         [...noteData('noteData.read', note).entries.keys()].sort(),
       set: (note: string, key: string, value: string) =>
         writeNoteData(note, key, value),
-      delete: (note: string, key: string) => writeNoteData(note, key, null)
+      delete: (note: string, key: string) => writeNoteData(note, key, null),
+      find(key: string, first: string, last: string) {
+        need('noteData.read');
+        const bound = (json: string, name: string) =>
+          findable(json) ??
+          refuse(
+            'invalid',
+            `note-data.find: ${name} must be a JSON number or a string of at most ${MAX_FINDABLE_STRING_BYTES} bytes`
+          );
+        const low = bound(first, 'first');
+        const high = bound(last, 'last');
+        return (call.noteIndex ?? [])
+          .filter((entry) => {
+            if (entry.key !== key) return false;
+            const value = findable(entry.json);
+            return (
+              value !== undefined &&
+              compareFindable(low, value) <= 0 &&
+              compareFindable(value, high) <= 0
+            );
+          })
+          .map((entry) => ({ note: entry.noteId, value: entry.json }));
+      }
     },
     'mindstream:plugin/native-tools': {
       available(toolId: string) {

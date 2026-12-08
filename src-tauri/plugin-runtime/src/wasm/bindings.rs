@@ -346,4 +346,18 @@ impl note_data::Host for CallState {
     fn delete(&mut self, note: String, key: String) -> Result<(), HostError> {
         self.host.note_data_set(&note, &key, None)
     }
+
+    fn find(
+        &mut self,
+        key: String,
+        first: String,
+        last: String,
+    ) -> Result<Vec<note_data::Found>, HostError> {
+        Ok(self
+            .host
+            .note_data_find(&key, &first, &last)?
+            .into_iter()
+            .map(|(note, value)| note_data::Found { note, value })
+            .collect())
+    }
 }

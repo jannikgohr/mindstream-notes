@@ -55,6 +55,7 @@ fn call(granted: &[&str], export: &str, input: serde_json::Value) -> ScriptCall 
         ink: None,
         active_recognizer: false,
         note_data: None,
+        note_index: Vec::new(),
         verified_entry: None,
         cache_dir: None,
     }

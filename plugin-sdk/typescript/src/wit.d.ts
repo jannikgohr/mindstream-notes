@@ -506,7 +506,29 @@ declare module 'mindstream:plugin/note-data@0.1.0' {
    */
   export { _delete as delete };
   function _delete(note: string, key: string): void;
+  /**
+   * The notes outside the trash whose value under `key` lies between
+   * `first` and `last`, both JSON and inclusive, ordered by value, then
+   * note id. `first == last` finds one value. Reaches any note, not only
+   * the one a call is about, and needs only `noteData.read`.
+   *
+   * Only JSON strings of up to 255 bytes and numbers can be found; an
+   * object, array, boolean, null or longer string is stored but never
+   * found, and as `first` or `last` is `invalid`. Numbers order before
+   * strings, numbers by value and strings by their UTF-8 bytes, so ISO
+   * dates order by date. Notes in a folder another account shared with
+   * this one are left out. The answer comes from a snapshot taken when
+   * the call started, without this call's own writes.
+   */
+  export function find(key: string, first: string, last: string): Array<Found>;
   export type Error = import('mindstream:plugin/types@0.1.0').Error;
+  /**
+   * A note whose data under the key matched, and that value as JSON.
+   */
+  export interface Found {
+    note: string;
+    value: string;
+  }
 }
 
 declare module 'mindstream:plugin/notes@0.1.0' {

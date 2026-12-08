@@ -95,6 +95,7 @@ fn call(
             ink,
             active_recognizer: true,
             note_data: None,
+            note_index: Vec::new(),
             verified_entry: plugin.entry_bytes.clone(),
             cache_dir: None,
         },

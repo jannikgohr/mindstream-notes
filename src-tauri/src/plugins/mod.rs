@@ -900,6 +900,8 @@ pub struct ScriptCall {
     pub active_recognizer: bool,
     /// Snapshot behind `note-data.*`, for a call about one note.
     pub note_data: Option<runtime::host::NoteDataSubject>,
+    /// Snapshot behind `note-data.find`.
+    pub note_index: Vec<runtime::host::IndexedNoteData>,
     /// The plugin's component as read when its checksum was verified
     /// (`DiscoveredPlugin::entry_bytes`). Required for every call, including
     /// embedded plugins; a call without it is refused.
@@ -971,6 +973,7 @@ pub fn run_plugin_script_with_effects(
                 ink: call.ink,
                 active_recognizer: call.active_recognizer,
                 note_data: call.note_data,
+                note_index: call.note_index,
             },
             limits,
             native_allowance: runtime::limits::NATIVE_ALLOWANCE,
@@ -1149,6 +1152,23 @@ pub(crate) fn note_data_subject(
     Ok(runtime::host::NoteDataSubject { note_id, note })
 }
 
+/// The plugin's values `note-data.find` can find.
+pub(crate) fn note_index(
+    conn: &Connection,
+    plugin_id: &str,
+) -> AppResult<Vec<runtime::host::IndexedNoteData>> {
+    Ok(
+        mindstream_storage_core::plugin_data::index(conn, plugin_id)?
+            .into_iter()
+            .map(|i| runtime::host::IndexedNoteData {
+                note_id: i.note_id,
+                key: i.key,
+                json: i.json,
+            })
+            .collect(),
+    )
+}
+
 /// [`run_export`] for a call about one note, returning the effects the
 /// caller applies once it decides the call counted.
 pub(crate) async fn run_export_about(
@@ -1188,6 +1208,14 @@ pub(crate) async fn run_export_about(
             Some(db.with_conn(|c| note_data_subject(c, &id, note_id.clone()))?)
         }
         _ => None,
+    };
+    let note_index = if granted
+        .iter()
+        .any(|p| p == runtime::host::PERM_NOTE_DATA_READ)
+    {
+        db.with_conn(|c| note_index(c, &id))?
+    } else {
+        Vec::new()
     };
     let ink = match subject {
         Some(subject) if granted.iter().any(|p| p == runtime::host::PERM_INK_READ) => {
@@ -1251,6 +1279,7 @@ pub(crate) async fn run_export_about(
                 ink,
                 active_recognizer,
                 note_data,
+                note_index,
                 verified_entry,
                 cache_dir,
             },

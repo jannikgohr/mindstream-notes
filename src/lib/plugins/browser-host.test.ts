@@ -578,6 +578,44 @@ describe('note data imports', () => {
     });
   });
 
+  // Mirrors `note_data_find_orders_numbers_before_strings_by_value` in host.rs.
+  it('find values in a range, numbers before strings', () => {
+    const indexed = (noteId: string, json: string) => ({
+      noteId,
+      key: 'k',
+      json
+    });
+    const call: HostCall = {
+      ...dataCall(['noteData.read']),
+      noteIndex: [
+        indexed('a', '1'),
+        indexed('b', '2.5'),
+        indexed('c', '3'),
+        indexed('d', '"10"'),
+        indexed('e', '"9"'),
+        indexed('f', '"é"')
+      ]
+    };
+    const host = data(call);
+    const notes = (first: string, last: string) =>
+      (host.find('k', first, last) as { note: string }[]).map((f) => f.note);
+    expect(notes('1', '2.5')).toEqual(['a', 'b']);
+    expect(notes('3.0', '3')).toEqual(['c']);
+    expect(notes('0', '""')).toEqual(['a', 'b', 'c']);
+    expect(notes('"1"', '"9"')).toEqual(['d', 'e']);
+    expect(notes('"z"', '"ÿ"')).toEqual(['f']);
+    expect(notes('4', '2')).toEqual([]);
+    expect(host.find('k', '"9"', '"9"')).toEqual([{ note: 'e', value: '"9"' }]);
+    for (const bad of ['{}', '[1]', 'true', 'null', 'nope'])
+      expect(refusal(() => host.find('k', bad, '1'))).toMatchObject({
+        tag: 'invalid'
+      });
+    expect(refusal(() => data(dataCall([])).find('k', '1', '2'))).toEqual({
+      tag: 'denied',
+      val: 'noteData.read'
+    });
+  });
+
   it('refuse what could not be stored and keep the old value', () => {
     const effects: HostEffects = { jobs: [], texts: [] };
     const host = data(dataCall(both), effects);
