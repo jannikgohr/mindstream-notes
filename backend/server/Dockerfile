@@ -1,3 +1,5 @@
+# syntax=docker/dockerfile:1
+# COPY --exclude needs Dockerfile syntax 1.19, newer than some Docker releases ship.
 # Mindstream server, with the browser app it hosts.
 #
 # Built from the repository root, because the manifest names the client
@@ -22,7 +24,11 @@ COPY vendor/etebase-rs /src/vendor/etebase-rs
 COPY backend/server/Cargo.toml backend/server/Cargo.lock ./
 COPY backend/server/migrations ./migrations
 COPY backend/server/src ./src
-RUN cargo build --release --locked --bin mindstream-server
+# The binary alone leaves the stage. Dropping the rest in the same step keeps
+# the layer CI caches small.
+RUN cargo build --release --locked --bin mindstream-server \
+ && mv target/release/mindstream-server /usr/local/bin/ \
+ && rm -rf target /usr/local/cargo/registry
 
 # `pnpm build:browser`, as docs/internal/browser-support.md describes it.
 # On trixie: the SQLite shim needs a newer clang than bookworm's 14.
@@ -37,10 +43,14 @@ RUN apt-get update \
  && rustup target add wasm32-unknown-unknown \
  && cargo install wasm-bindgen-cli --version 0.2.126 --locked
 WORKDIR /src
-COPY . .
+# Without the server's sources, so a change to them reuses this stage.
+COPY --exclude=backend . .
 # No git hooks to install, and the bundler needs more than Node's default heap.
 ENV HUSKY=0 NODE_OPTIONS=--max-old-space-size=6144
-RUN pnpm install --frozen-lockfile && pnpm build:browser
+# As above, only the app leaves the step, out of about 3 GB it writes.
+RUN pnpm install --frozen-lockfile && pnpm build:browser \
+ && mv .output/build /web \
+ && cd / && rm -rf /src /root/.local/share/pnpm /root/.cache /usr/local/cargo/registry
 
 # Pinned by digest so a rebuild builds what was reviewed. Refresh the pins
 # when the base images move, and rebuild for their security updates.
@@ -48,7 +58,7 @@ FROM debian:bookworm-slim@sha256:7c7b2c966bc9ee8cedfeef67e0e279108992c77681fa595
 RUN useradd --system --uid 10001 --no-create-home mindstream \
  && mkdir -p /data/blobs \
  && chown -R mindstream /data
-COPY --from=build /src/backend/server/target/release/mindstream-server /usr/local/bin/mindstream-server
+COPY --from=build /usr/local/bin/mindstream-server /usr/local/bin/mindstream-server
 USER mindstream
 ENV MINDSTREAM_LISTEN=0.0.0.0:3735
 ENV MINDSTREAM_BLOB_DIR=/data/blobs
@@ -64,5 +74,5 @@ ENTRYPOINT ["mindstream-server"]
 
 # The default target: the server and the app it serves, from one checkout.
 FROM server-only
-COPY --from=web /src/.output/build /usr/share/mindstream-server/web
+COPY --from=web /web /usr/share/mindstream-server/web
 ENV MINDSTREAM_WEB_DIR=/usr/share/mindstream-server/web
