@@ -4,6 +4,7 @@
     "browser.demo.label": "Web demo",
     "browser.demo.notice": "Notes stay in this browser. Clearing browser data removes them. Sync and desktop features require the installed app.",
     "browser.demo.download": "Download the app",
+    "browser.demo.selfHost": "Host your own server",
     "browser.demo.reset": "Reset demo",
     "browser.demo.resetting": "Resetting demo…",
     "browser.demo.confirm": "Reset the demo? This deletes all notes and attachments in this demo vault and restores the sample notes.",
@@ -1408,6 +1409,7 @@
     "theme.save": "Save preset",
     "account.serverType.locked": "Sign out to change server type.",
     "account.browserUnavailable": "Sign-in needs a Mindstream server that hosts this page, and this copy of the app has none. Notes are saved locally in this browser. Use the desktop or mobile app, or open the web app your sync server hosts, to sync.",
+    "account.demoUnavailable": "This demo can't sign in or sync. Its notes stay in this browser. For sync, use the desktop or mobile app, or run your own server: it hosts this same web app, with sync.",
     "account.username": "Username",
     "account.email": "Email",
     "account.passwordAgain": "Repeat password",
@@ -1629,6 +1631,7 @@
     "data.browserStorage.temporary": "This browser may delete your notes when the device runs low on space.",
     "data.browserStorage.unknown": "This browser doesn’t say whether it keeps your notes when space runs low.",
     "data.browserStorage.keep": "Ask to keep them",
+    "data.browserStorage.demo": "The demo doesn't ask to keep its notes. To keep what you write here, use Back up now: the desktop and mobile apps can restore that backup.",
     "data.browserStorage.usage": "This site uses {used} MB of the {quota} MB the browser allows it.",
     "fileTree.exporting": "Exporting {label}…"
   },
@@ -1959,7 +1962,8 @@
     },
     "data.browserStorage": {
       "label": "Keep notes on this device",
-      "description": "Browsers may clear a site’s data, notes included, to free up space. They usually keep the data of an installed app."
+      "description": "Browsers may clear a site’s data, notes included, to free up space. They usually keep the data of an installed app.",
+      "descriptionInDemo": "Browsers may clear a site’s data, notes included, to free up space."
     },
     "language.code": {
       "label": "Display language"
@@ -2013,7 +2017,8 @@
     },
     "general.runOnboarding": {
       "label": "Run setup again",
-      "description": "Choose an account, appearance, and editing preferences. Your notes are kept."
+      "description": "Choose an account, appearance, and editing preferences. Your notes are kept.",
+      "descriptionInDemo": "Choose appearance and editing preferences. Your notes are kept."
     },
     "hotkeys.preset": {
       "label": "Shortcut preset"

@@ -198,8 +198,10 @@ The browser signs in to the server that hosts the page, and to no other: the
 server is the page's origin, so the server needs no CORS, and there is no
 address to type. `src/lib/browser/server.ts` asks the origin for
 `/api/v1/mindstream/info/` once. Where nothing answers as a Mindstream server
-(the Pages demo, `pnpm dev` without a backend) the account pages say so and
-sync stays off. To develop against a backend, start one and run
+(`pnpm dev` without a backend) the account pages say so and sync stays off.
+The Pages demo never asks, since no server can host it: it decides from its
+build flag, leaves out the Shared view and setup's account step, and its
+Account & Sync page points to the app and to self-hosting. To develop against a backend, start one and run
 `MINDSTREAM_DEV_SERVER=http://127.0.0.1:<port> pnpm dev`; Vite then proxies
 `/api`, sockets included, to it.
 

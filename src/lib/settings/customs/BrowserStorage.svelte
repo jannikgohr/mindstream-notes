@@ -11,6 +11,7 @@
     storagePersistence
   } from '$lib/browser/storage-persistence.svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
+  import { isBrowserDemo } from '$lib/browser/demo';
 
   let busy = $state(false);
   void refreshStoragePersistence();
@@ -40,7 +41,7 @@
             : 'data.browserStorage.unknown'
       )}
     </span>
-    {#if storagePersistence.state === 'temporary'}
+    {#if storagePersistence.state === 'temporary' && !isBrowserDemo()}
       <Button
         variant="outline"
         size="sm"
@@ -51,6 +52,11 @@
       </Button>
     {/if}
   </div>
+  {#if isBrowserDemo()}
+    <p class="text-xs text-muted-foreground">
+      {tUi('data.browserStorage.demo')}
+    </p>
+  {/if}
   {#if storagePersistence.usage !== undefined && storagePersistence.quota}
     <p class="text-xs text-muted-foreground">
       {tUi('data.browserStorage.usage')

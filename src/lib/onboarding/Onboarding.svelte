@@ -39,6 +39,7 @@
   import { BUILTIN_PRESET_NAMES } from '$lib/settings/theme-presets';
   import { authSession } from '$lib/api/auth.svelte';
   import { isTauri } from '$lib/api/core';
+  import { isBrowserDemo } from '$lib/browser/demo';
   import {
     ONBOARDING_STEPS,
     finishOnboarding,
@@ -73,8 +74,15 @@
     if (!isMobile()) initWindowChrome();
   });
   let content = $state<'welcome' | 'blank' | 'none' | null>(null);
-  const step = $derived(onboarding.progress?.step ?? 'account');
-  const stepIndex = $derived(ONBOARDING_STEPS.indexOf(step));
+  // The demo can't sign in, so it has no account to choose.
+  const steps: readonly OnboardingStep[] = isBrowserDemo()
+    ? ONBOARDING_STEPS.filter((item) => item !== 'account')
+    : ONBOARDING_STEPS;
+  const step = $derived.by(() => {
+    const saved = onboarding.progress?.step ?? steps[0];
+    return steps.includes(saved) ? saved : steps[0];
+  });
+  const stepIndex = $derived(steps.indexOf(step));
   const signedIn = $derived(!!authSession.current);
   const local = $derived(
     !accountReachable || getSettingValue('account.serverType') === 'local-only'
@@ -214,8 +222,11 @@
   <div bind:this={container} class="setup-content">
     <div class="setup-body">
       <nav aria-label={tUi('onboarding.progress')} class="setup-progress">
-        <ol class="steps">
-          {#each ONBOARDING_STEPS as item, index (item)}
+        <ol
+          class="steps"
+          style:--step-columns={steps.map(() => 'auto').join(' 1fr ')}
+        >
+          {#each steps as item, index (item)}
             <li
               aria-current={step === item ? 'step' : undefined}
               class:current={step === item}
@@ -532,7 +543,7 @@
           variant="ghost"
           class="setup-back"
           disabled={busy}
-          onclick={() => navigate(ONBOARDING_STEPS[stepIndex - 1])}
+          onclick={() => navigate(steps[stepIndex - 1])}
           ><ArrowLeft class="mr-2 size-4" />{tUi('onboarding.back')}</Button
         >{/if}
       <span class="setup-saved mr-auto text-xs text-muted-foreground"
@@ -541,10 +552,10 @@
       <div class="setup-actions">
         <Button
           variant="secondary"
-          class={`setup-skip h-auto min-h-11 whitespace-normal text-center ${step !== 'account' ? 'setup-skip-placeholder' : ''}`}
-          disabled={busy || step !== 'account'}
-          aria-hidden={step !== 'account' ? true : undefined}
-          tabindex={step === 'account' ? undefined : -1}
+          class={`setup-skip h-auto min-h-11 whitespace-normal text-center ${stepIndex !== 0 ? 'setup-skip-placeholder' : ''}`}
+          disabled={busy || stepIndex !== 0}
+          aria-hidden={stepIndex !== 0 ? true : undefined}
+          tabindex={stepIndex === 0 ? undefined : -1}
           onclick={() => complete(true)}
           >{tUi(
             onboarding.progress?.freshInstall
@@ -556,9 +567,7 @@
           class="setup-next min-h-11"
           disabled={busy || (step === 'account' && !local && !signedIn)}
           onclick={() =>
-            step === 'start'
-              ? complete()
-              : navigate(ONBOARDING_STEPS[stepIndex + 1])}
+            step === 'start' ? complete() : navigate(steps[stepIndex + 1])}
         >
           {tUi(
             busy
@@ -809,7 +818,7 @@
     }
     .steps {
       display: grid;
-      grid-template-columns: auto 1fr auto 1fr auto 1fr auto;
+      grid-template-columns: var(--step-columns);
       gap: 0.5rem;
     }
     .steps li {

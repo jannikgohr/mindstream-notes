@@ -48,6 +48,7 @@
   } from '$lib/plugins/manage.svelte';
   import { allPlugins, pluginById } from '$lib/plugins/registry.svelte';
   import { resolvePluginStringOptional } from '$lib/plugins/plugin-i18n';
+  import AccountUnavailable from '$lib/browser/AccountUnavailable.svelte';
 
   /** Whether this window can reach a sync server: the app always can, a
    *  browser where a server hosts the page. A session kept while the server
@@ -430,11 +431,7 @@
               </p>
             {/if}
             {#if activeCategory.id === 'account' && !accountReachable}
-              <p
-                class="mt-5 rounded-md border border-border bg-muted/40 p-3 text-sm"
-              >
-                {tUi('account.browserUnavailable')}
-              </p>
+              <AccountUnavailable class="mt-5" />
             {:else if showingPluginOverview}
               <PluginsOverview
                 onOpenSettings={(id) => {

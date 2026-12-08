@@ -53,6 +53,7 @@
   import { resolvePluginStringOptional } from '$lib/plugins/plugin-i18n';
   import { closeNavOverlay, openNavOverlay } from './state.svelte';
   import { tooltip } from '$lib/actions/tooltip';
+  import AccountUnavailable from '$lib/browser/AccountUnavailable.svelte';
 
   /** Whether this window can reach a sync server: the app always can, a
    *  browser where a server hosts the page. A session kept while the server
@@ -289,11 +290,7 @@
 
         <section class="flex-1 overflow-y-auto pb-6">
           {#if activeCategory.id === 'account' && !accountReachable}
-            <p
-              class="mx-4 mt-6 rounded-md border border-border bg-muted/40 p-3 text-sm"
-            >
-              {tUi('account.browserUnavailable')}
-            </p>
+            <AccountUnavailable class="mx-4 mt-6" />
           {:else if isPluginsCategory && !activePluginId}
             <!-- The plugin list; each plugin's gear opens its own page. -->
             <div class="px-4 pt-6">

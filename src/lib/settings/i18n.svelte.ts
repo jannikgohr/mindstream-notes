@@ -1,6 +1,7 @@
 import { isTauri } from '$lib/api/core';
 import { getPlatform } from '$lib/platform';
 import type { I18nBundle, I18nEntry } from './types';
+import { isBrowserDemo } from '$lib/browser/demo';
 
 // Statically import every JSON bundle in i18n/. Adding a translation is
 // "drop a new JSON file in this folder", no other wiring needed.
@@ -85,7 +86,9 @@ export function tDescription(
 ): string | undefined {
   const platform = getPlatform();
   const inBrowser = !isTauri();
+  const demo = isBrowserDemo();
   const pick = (entry: I18nEntry | undefined) =>
+    (demo ? entry?.descriptionInDemo : undefined) ??
     (inBrowser ? entry?.descriptionInBrowser : undefined) ??
     (platform ? entry?.descriptionByPlatform?.[platform] : undefined) ??
     entry?.description;
