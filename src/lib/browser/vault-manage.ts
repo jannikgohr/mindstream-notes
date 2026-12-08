@@ -3,6 +3,7 @@
  * commands land here in a browser (see `$lib/api/profiles`).
  */
 import type { Profile, ProfilesView } from '$lib/api/profiles';
+import { forgetSession } from './credentials';
 import {
   VaultWindowStatus,
   type VaultWindowState
@@ -160,7 +161,7 @@ async function removeDirectory(name: string): Promise<void> {
  * Everything the browser keeps for one vault outside its OPFS directory: its
  * recovery journal and every key ending in `:vault:<id>` (settings, layout,
  * preferences, plugin switches). Name new per-vault keys that way, or forget
- * them here, such as the vault's sign-in.
+ * them here. Its saved sign-in goes before the vault leaves the list.
  */
 function forgetVaultState(id: string): void {
   const { draft, source, archive } = namespaceOf(id);
@@ -196,6 +197,12 @@ export async function deleteBrowserVault(id: string): Promise<void> {
           throw new Error(
             tUi('vault.open.otherTab').replace('{name}', vault.name)
           );
+        // A listed vault signed out is better than a sign-in nothing lists.
+        try {
+          await forgetSession(id);
+        } catch (error) {
+          console.warn('[vaults] saved sign-in left as it was', error);
+        }
         // Out of the list first: a tab closed halfway leaves unused files,
         // never a listed vault without its notes.
         writeVaultIndex({

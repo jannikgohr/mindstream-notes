@@ -21,6 +21,8 @@
    */
   import { Dialog } from 'bits-ui';
   import { isTauri } from '$lib/api/core';
+  import { hostingServer } from '$lib/browser/server';
+  import { authSession } from '$lib/api/auth.svelte';
   import DemoBanner from '$lib/browser/DemoBanner.svelte';
   import { isBrowserDemo } from '$lib/browser/demo';
   import { ArrowLeft, ChevronRight, X } from '@lucide/svelte';
@@ -51,6 +53,14 @@
   import { resolvePluginStringOptional } from '$lib/plugins/plugin-i18n';
   import { closeNavOverlay, openNavOverlay } from './state.svelte';
   import { tooltip } from '$lib/actions/tooltip';
+
+  /** Whether this window can reach a sync server: the app always can, a
+   *  browser where a server hosts the page. A session kept while the server
+   *  is out of reach still gets its account controls. */
+  let hosted = $state(isTauri());
+  if (!isTauri())
+    void hostingServer().then((server) => (hosted = server !== null));
+  const accountReachable = $derived(hosted || authSession.current !== null);
 
   let activeCategoryId = $state<string | null>(null);
   let activePluginId = $state<string | null>(null);
@@ -94,7 +104,7 @@
   /** Sections of the current page: one plugin's, or the category's own. */
   const pageSections = $derived.by(() => {
     if (!activeCategory) return [];
-    if (activeCategory.id === 'account' && !isTauri()) return [];
+    if (activeCategory.id === 'account' && !accountReachable) return [];
     if (isPluginsCategory) {
       return activePluginId ? pluginSettingsSectionsFor(activePluginId) : [];
     }
@@ -278,7 +288,7 @@
         </header>
 
         <section class="flex-1 overflow-y-auto pb-6">
-          {#if activeCategory.id === 'account' && !isTauri()}
+          {#if activeCategory.id === 'account' && !accountReachable}
             <p
               class="mx-4 mt-6 rounded-md border border-border bg-muted/40 p-3 text-sm"
             >

@@ -8,6 +8,7 @@
  */
 
 import { isTauri } from '$lib/api/core';
+import { browserStorageEnabled } from '$lib/browser/commands';
 import { listen, TauriEventName, type NoteReplaced } from '$lib/api/events';
 import { flushPendingEditorSaves } from '$lib/editor/suspend-flush';
 import {
@@ -52,7 +53,7 @@ export async function notesReplaced(replaced: NoteReplaced[]): Promise<void> {
 }
 
 export function installReplacedNotesBridge(): () => void {
-  if (!isTauri()) return () => {};
+  if (!isTauri() && !browserStorageEnabled()) return () => {};
   let events = 0;
   // The sync event that last redirected each old id.
   const redirectedBy = new Map<string, number>();

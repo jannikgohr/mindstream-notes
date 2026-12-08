@@ -43,6 +43,7 @@
             {
               "id": "account.securityPanel",
               "scope": "V",
+              "nativeOnly": true,
               "type": "custom",
               "customId": "account-security",
               "showIf": {

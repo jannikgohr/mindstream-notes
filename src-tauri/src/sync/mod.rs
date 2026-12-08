@@ -50,7 +50,7 @@ fn panic_payload_to_string(payload: Box<dyn Any + Send>) -> String {
     }
 }
 
-static TREE: crate::tree::TreeWatch = crate::tree::TreeWatch::new();
+static TREE: TreeWatch = TreeWatch::new();
 
 /// [`run`], and what follows when it could not finish for a reason that is
 /// not an error to report.
@@ -80,16 +80,8 @@ pub(crate) fn run_session(
     let seal = auth::room_key_seal(app);
     match check_and_run(db, account, &info.server_url, self_username, seal.as_ref()) {
         Ok(mut delta) => {
-            // What the sync saw of the notes' keys is kept for the next
-            // time one of them is opened. Not keeping it costs requests
-            // then and nothing else, so a failure here is only logged.
-            let learned = std::mem::take(&mut delta.room_keys);
-            if let Err(err) = room_keys::keep(db, seal.as_ref(), learned) {
-                log::warn!("[sync] could not keep the room keys of this sync: {err}");
-            }
-            delta.tree_changed = TREE.moved(db);
-            delta.notes_replaced = db
-                .with_conn(|c| Ok(take_replaced(c)?))
+            delta
+                .settle(db, seal.as_ref(), &TREE)
                 .map_err(|e| e.to_string())?;
             Ok(Some(delta))
         }
@@ -245,15 +237,7 @@ pub async fn sync_now(app: AppHandle) -> CommandResult<SyncReport> {
     // emit call is a no-op; if serialization fails (shouldn't, given
     // our derive(Serialize)) we still want the SyncReport to flow back
     // to the caller as their command result, so we just log.
-    let event = SyncCompletedEvent {
-        report: delta.report.clone(),
-        notes_pulled_ids: delta.notes_pulled_ids,
-        assets_pulled_ids: delta.assets_pulled_ids,
-        tree_changed: delta.tree_changed,
-        limits: delta.limits,
-        formats: delta.formats,
-        notes_replaced: delta.notes_replaced,
-    };
+    let event = delta.completed_event();
     let event_name = AppEvent::SyncCompleted.as_str();
     if let Err(err) = app.emit(event_name, &event) {
         log::warn!("[sync] failed to emit {event_name}: {err}");

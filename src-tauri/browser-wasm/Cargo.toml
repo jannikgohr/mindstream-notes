@@ -9,6 +9,13 @@ crate-type = ["cdylib", "rlib"]
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 mindstream-storage-core = { path = "../storage-core", features = ["storage-proof"] }
+mindstream-sync-core = { path = "../sync-core" }
+etebase = { path = "../../vendor/etebase-rs" }
+# The sync and the share changes that move a folder take turns, see `remote`.
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+# The server's protocol check, through fetch.
+reqwest = { version = "0.12", default-features = false }
+log = "0.4"
 rusqlite = "=0.39.0"
 chrono = { version = "0.4", default-features = false }
 js-sys = "0.3"

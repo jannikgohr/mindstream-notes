@@ -4,7 +4,13 @@ on:
   pull_request:
     paths:
       - 'src-tauri/storage-core/**'
+      - 'src-tauri/sync-core/**'
       - 'src-tauri/browser-wasm/**'
+      - 'vendor/etebase-rs/**'
+      - 'backend/server/src/**'
+      - 'backend/server/migrations/**'
+      - 'backend/server/Cargo.*'
+      - 'e2e-tests/browser-sync/**'
       - 'src-tauri/vendor/sqlite-wasm-vfs/**'
       - 'src-tauri/Cargo.*'
       - 'src/lib/browser/**'
@@ -13,6 +19,10 @@ on:
       - 'src/lib/editor/**'
       - 'src/lib/ink/**'
       - 'src/lib/stores/tree.svelte.ts'
+      - 'src/lib/settings/**'
+      - 'src/lib/sharing/**'
+      - 'src/lib/sync/**'
+      - 'src/lib/notifications/**'
       - 'src/routes/+page.svelte'
       - 'src/routes/sqlite-proof/**'
       - 'src/routes/+layout.svelte'
@@ -74,4 +84,54 @@ jobs:
             .output/test-results/sqlite
             .output/test-results/qa
             .output/test-results/pwa
+          retention-days: 7
+
+  # Sign-in, sync, sharing and live editing in the browser, against a real
+  # server that hosts the build, with a native client made from the same
+  # engine on the other side. See docs/internal/browser-support.md.
+  browser-sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: mindstream
+          POSTGRES_PASSWORD: mindstream
+          POSTGRES_DB: mindstream
+        ports:
+          - 15432:5432
+        options: >-
+          --health-cmd "pg_isready -U mindstream -d mindstream"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            src-tauri
+            backend/server
+          shared-key: browser-sync
+      - run: sudo apt-get update && sudo apt-get install -y clang lld
+      - run: cargo install wasm-bindgen-cli --version 0.2.126 --locked
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium firefox
+      - run: pnpm test:browser-sync
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: browser-sync-failures
+          path: .output/test-results/browser-sync
           retention-days: 7

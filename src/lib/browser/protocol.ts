@@ -38,6 +38,14 @@ export interface ImportProgressMessage {
   committed?: ImportReport;
 }
 
+/** A request that reaches the sync server, see `src/lib/browser/remote.ts`. */
+export interface RemoteArgs {
+  command: string;
+  args?: Record<string, unknown>;
+  /** For a sign-in: keep the session on this device past this tab. */
+  remember?: boolean;
+}
+
 export interface StorageMethods {
   open: {
     args: undefined | { scope: 'vault'; testId?: string; vaultId?: string };
@@ -72,6 +80,8 @@ export interface StorageMethods {
   read: { args: undefined; result: string | null };
   write: { args: { body: string }; result: void };
   close: { args: undefined; result: void };
+  /** Runs beside the queue: storage requests go on while it waits. */
+  remote: { args: RemoteArgs; result: unknown };
 }
 
 export type StorageMethod = keyof StorageMethods;
@@ -96,7 +106,8 @@ export const STORAGE_METHOD_SCOPE = {
   verify: 'proof',
   read: 'proof',
   write: 'proof',
-  close: 'both'
+  close: 'both',
+  remote: 'vault'
 } satisfies Record<StorageMethod, StorageScope>;
 export type StorageRequest = {
   [K in StorageMethod]: {
@@ -282,6 +293,20 @@ export function parseRequest(value: unknown): StorageRequest {
             ('testId' in request.args && request.args.testId !== undefined))))
     )
       throw new Error('Invalid storage scope');
+  } else if (request.method === 'remote') {
+    const args = request.args as Partial<RemoteArgs> | null | undefined;
+    if (
+      !args ||
+      typeof args !== 'object' ||
+      typeof args.command !== 'string' ||
+      !/^[a-z_]{1,64}$/.test(args.command) ||
+      (args.args !== undefined &&
+        (!args.args ||
+          typeof args.args !== 'object' ||
+          Array.isArray(args.args))) ||
+      (args.remember !== undefined && typeof args.remember !== 'boolean')
+    )
+      throw new Error('Invalid remote request');
   } else if (request.method === 'write') {
     if (
       !request.args ||
@@ -304,6 +329,7 @@ export function parseResult<K extends StorageMethod>(
   // The API layer validates these with the same parsers it uses for IPC.
   if (
     method === 'invoke' ||
+    method === 'remote' ||
     method === 'importBegin' ||
     method === 'importMerge' ||
     method === 'importOldVault' ||

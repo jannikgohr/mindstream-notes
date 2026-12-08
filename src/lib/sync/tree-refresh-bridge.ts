@@ -16,12 +16,13 @@
  */
 
 import { isTauri } from '$lib/api/core';
+import { browserStorageEnabled } from '$lib/browser/commands';
 import { listen, TauriEventName } from '$lib/api/events';
 import { deferWhileHidden } from '$lib/defer-while-hidden';
 import { applyNoteChange, loadTree } from '$lib/stores/tree.svelte';
 
 export function installSyncTreeRefreshBridge(): () => void {
-  if (!isTauri()) return () => {};
+  if (!isTauri() && !browserStorageEnabled()) return () => {};
   const refresh = deferWhileHidden(() => void loadTree());
   const unlisten = listen(TauriEventName.SyncCompleted, (sync) => {
     if (sync.tree_changed) refresh.request();

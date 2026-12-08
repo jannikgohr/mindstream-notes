@@ -108,7 +108,7 @@ test.describe('mobile demo settings', () => {
       exact: true
     });
     await expect(settings).toContainText(
-      'Accounts and sync are not available in the browser yet.'
+      'Sign-in needs a Mindstream server that hosts this page'
     );
     const banner = settings.getByRole('complementary', { name: 'Web demo' });
     await expect(banner).toBeVisible();

@@ -83,8 +83,9 @@ pnpm tauri-dev    # the desktop app
 ```
 
 The [browser app](docs/internal/browser-support.md) persists local notes through
-the shared Rust core and worker SQLite in OPFS. Browser authentication and sync
-are pending. Use `pnpm build:browser` for a static browser build.
+the shared Rust core and worker SQLite in OPFS. Served by a sync server, it
+signs in and syncs with that server. Use `pnpm build:browser` for a static
+browser build.
 
 [docs/BUILDING.md](docs/BUILDING.md) has the per-OS prerequisites and release
 builds, and [CONTRIBUTING.md](CONTRIBUTING.md) the commit conventions, hooks and

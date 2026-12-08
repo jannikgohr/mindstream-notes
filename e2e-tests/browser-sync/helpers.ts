@@ -1,0 +1,163 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, type Locator, type Page } from '@playwright/test';
+import { nativeClient } from './binaries.mjs';
+
+export const PASSWORD = 'correct horse battery staple';
+
+export function newUsername(role: string): string {
+  return `bs-${role}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+}
+
+interface Dump {
+  folders: { id: string; name: string; parent: string | null }[];
+  notes: {
+    id: string;
+    title: string;
+    body: string;
+    folder: string | null;
+    tags: string[];
+    trashed: boolean;
+  }[];
+}
+
+/** A device running the app's own sync engine natively, on a database of
+ *  its own. */
+export class NativeDevice {
+  private readonly database = join(
+    mkdtempSync(join(tmpdir(), 'mindstream-native-')),
+    'vault.db'
+  );
+
+  constructor(
+    private readonly serverUrl: string,
+    readonly username: string
+  ) {}
+
+  private run(...args: string[]): string {
+    return execFileSync(
+      nativeClient(),
+      [this.serverUrl, this.username, PASSWORD, this.database, ...args],
+      { encoding: 'utf8' }
+    );
+  }
+
+  signup() {
+    this.run('signup');
+  }
+  folder(name: string) {
+    this.run('folder', name);
+  }
+  note(title: string, body: string, folder = '', tag?: string) {
+    this.run('note', title, body, folder, ...(tag ? [tag] : []));
+  }
+  sync() {
+    return JSON.parse(this.run('sync')) as Record<string, number>;
+  }
+  dump(): Dump {
+    return JSON.parse(this.run('dump')) as Dump;
+  }
+}
+
+/** Keep a handle on the app's vault worker, to read what it saved. */
+export async function observeStorage(page: Page) {
+  await page.addInitScript(() => {
+    const NativeWorker = window.Worker;
+    window.Worker = class extends NativeWorker {
+      postMessage(message: unknown, options?: StructuredSerializeOptions) {
+        const raw = message as { method?: string; args?: { scope?: string } };
+        if (raw.method === 'open' && raw.args?.scope === 'vault')
+          (window as unknown as { vaultWorker: Worker }).vaultWorker = this;
+        super.postMessage(message, options);
+      }
+    };
+  });
+}
+
+/** The saved body of the note titled `title`, as the vault holds it. */
+export async function savedBody(page: Page, title: string): Promise<string> {
+  return page.evaluate(async (title) => {
+    const worker = (window as unknown as { vaultWorker: Worker }).vaultWorker;
+    const ask = (command: string, args: unknown) =>
+      new Promise<unknown>((resolve, reject) => {
+        const id = Math.floor(Math.random() * 1_000_000_000) + 10_000;
+        const receive = (event: MessageEvent) => {
+          if (event.data.id !== id) return;
+          worker.removeEventListener('message', receive);
+          if (event.data.ok) resolve(event.data.result);
+          else reject(new Error(JSON.stringify(event.data.error)));
+        };
+        worker.addEventListener('message', receive);
+        worker.postMessage({ id, method: 'invoke', args: { command, args } });
+      });
+    const notes = (await ask('list_notes', {})) as {
+      id: string;
+      title: string;
+    }[];
+    const note = notes.find((candidate) => candidate.title === title);
+    if (!note) return '';
+    return ((await ask('load_note', { id: note.id })) as { body: string }).body;
+  }, title);
+}
+
+export async function openApp(page: Page) {
+  await page.goto('/');
+  await expect(
+    page.getByRole('button', { name: 'Welcome', exact: true })
+  ).toBeVisible({ timeout: 60_000 });
+}
+
+export async function openAccount(page: Page): Promise<Locator> {
+  await page
+    .getByRole('button', { name: 'Open settings', exact: true })
+    .click();
+  const settings = page.getByRole('dialog');
+  await settings
+    .getByRole('button', { name: /^Account/ })
+    .first()
+    .click();
+  return settings;
+}
+
+/** Sign in from the account settings, with syncs started by hand only, so
+ *  that each test decides when one runs. Leaves the settings open. */
+export async function signIn(
+  page: Page,
+  username: string,
+  { remember = true } = {}
+): Promise<Locator> {
+  const settings = await openAccount(page);
+  const frequency = settings.getByRole('button', {
+    name: 'Sync frequency',
+    exact: true
+  });
+  await frequency.click();
+  await page.getByRole('option', { name: 'Manual only' }).click();
+  await expect(frequency).toHaveAttribute('aria-expanded', 'false');
+  await settings.getByText('Self-hosted', { exact: true }).first().click();
+  await expect(settings.getByTestId('account-browser-server')).toHaveText(
+    new URL('/', page.url()).href
+  );
+  await settings.getByLabel('Username').fill(username);
+  await settings.getByLabel('Password', { exact: true }).fill(PASSWORD);
+  const keep = settings.getByTestId('account-remember');
+  await expect(keep).toBeChecked();
+  if (!remember) await keep.uncheck();
+  await settings.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(settings.getByTestId('account-username')).toHaveText(username, {
+    timeout: 60_000
+  });
+  return settings;
+}
+
+/** Sync from the open account settings, and wait for its report. */
+export async function syncNow(settings: Locator, report: RegExp) {
+  await settings.getByRole('button', { name: 'Sync now' }).click();
+  await expect(settings.getByText(report)).toBeVisible({ timeout: 60_000 });
+}
+
+export function fileTree(page: Page) {
+  return page.getByRole('group', { name: 'File tree' });
+}
