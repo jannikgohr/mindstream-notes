@@ -84,8 +84,10 @@ export class BrowserStorageClient {
     if (this.closed)
       throw { code: 'closed', message: 'Storage worker is closed' };
     const id = this.nextId++;
-    const behind = Math.max(0, this.slowUntil - Date.now());
-    const slow = timeoutMs > this.timeoutMs;
+    // A remote request runs beside the queue, so nothing waits behind it.
+    const queued = method !== 'remote';
+    const behind = queued ? Math.max(0, this.slowUntil - Date.now()) : 0;
+    const slow = queued && timeoutMs > this.timeoutMs;
     if (slow) {
       this.slowRequests += 1;
       this.slowUntil = Date.now() + behind + timeoutMs;

@@ -1,6 +1,7 @@
 import { assertRequiredString } from '$lib/validation';
 /**
- * Sync bridge. Mirror of src-tauri/src/sync/mod.rs.
+ * Sync bridge. Mirror of src-tauri/src/sync/mod.rs, and of
+ * `$lib/browser/account` in a browser.
  *
  * One-shot pull/push against the Etebase server. The user must already
  * be signed in (see api/auth.ts); calling this when signed out resolves
@@ -32,7 +33,8 @@ export interface SyncReport {
 
 export async function syncNow(): Promise<SyncReport> {
   if (!isTauri()) {
-    throw new Error('Sync is only available in the desktop app.');
+    const { browserAccount } = await import('../browser/account');
+    return browserAccount.sync();
   }
   return parseSyncReport(await invokeTauri<unknown>(TauriCommandName.SyncNow));
 }
@@ -44,7 +46,11 @@ export interface SyncScheduleInput {
 
 export async function setSyncSchedule(input: SyncScheduleInput): Promise<void> {
   assertSyncScheduleInput(input);
-  if (!isTauri()) return;
+  if (!isTauri()) {
+    const { setBrowserSyncSchedule } = await import('../browser/account');
+    setBrowserSyncSchedule(input);
+    return;
+  }
   const args = {
     enabled: input.enabled,
     intervalSecs: input.intervalSecs

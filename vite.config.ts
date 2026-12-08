@@ -82,6 +82,12 @@ function silenceUpstreamWarnings(): Plugin {
 
 // Tauri expects a fixed port and ignores hidden Vite cache changes.
 const host = process.env.TAURI_DEV_HOST;
+/**
+ * A sync server to stand in for the one that hosts the web app, during
+ * `pnpm dev`. Its API, rooms and change feed answer on Vite's own origin, as
+ * they do where the server serves the app, so the browser needs no CORS.
+ */
+const devServer = process.env.MINDSTREAM_DEV_SERVER;
 const packageJsonPath = fileURLToPath(new URL('package.json', import.meta.url));
 const workspacePackagesPath = fileURLToPath(
   new URL('packages', import.meta.url)
@@ -224,6 +230,7 @@ export default defineConfig({
           port: 1421
         }
       : undefined,
+    proxy: devServer ? { '/api': { target: devServer, ws: true } } : undefined,
     // Don't watch src-tauri to avoid full-reload loops.
     watch: {
       ignored: ['**/src-tauri/**']

@@ -2,6 +2,8 @@
   import { tick } from 'svelte';
   import { Dialog } from 'bits-ui';
   import { isTauri } from '$lib/api/core';
+  import { hostingServer } from '$lib/browser/server';
+  import { authSession } from '$lib/api/auth.svelte';
   import { X, Search, ChevronRight } from '@lucide/svelte';
   import { Settings as SettingsIcon } from '@jis3r/icons';
   import CuedIcon from '$lib/components/icons/CuedIcon.svelte';
@@ -46,6 +48,14 @@
   } from '$lib/plugins/manage.svelte';
   import { allPlugins, pluginById } from '$lib/plugins/registry.svelte';
   import { resolvePluginStringOptional } from '$lib/plugins/plugin-i18n';
+
+  /** Whether this window can reach a sync server: the app always can, a
+   *  browser where a server hosts the page. A session kept while the server
+   *  is out of reach still gets its account controls. */
+  let hosted = $state(isTauri());
+  if (!isTauri())
+    void hostingServer().then((server) => (hosted = server !== null));
+  const accountReachable = $derived(hosted || authSession.current !== null);
 
   // The synthetic "Plugins" category appears whenever any plugin is installed
   // (even one with no settings — it still needs a home in the management
@@ -419,7 +429,7 @@
                 {paneDescription}
               </p>
             {/if}
-            {#if activeCategory.id === 'account' && !isTauri()}
+            {#if activeCategory.id === 'account' && !accountReachable}
               <p
                 class="mt-5 rounded-md border border-border bg-muted/40 p-3 text-sm"
               >

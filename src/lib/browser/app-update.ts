@@ -2,6 +2,7 @@ import { base } from '$app/paths';
 import { dev, version } from '$app/environment';
 import { isTauri } from '$lib/api/core';
 import { importActivity } from '$lib/storage/import-activity.svelte';
+import { sessionHeldByTab } from './tab-session';
 import { browserEditsSettled } from './recovery';
 import { browserStorageIdle } from './vault';
 
@@ -105,6 +106,8 @@ async function compareVersions(): Promise<void> {
 function safeToReload(): boolean {
   if (!browserEditsSettled() || !browserStorageIdle()) return false;
   if (importActivity.running) return false;
+  // A sign-in kept for this tab only would end with the reload.
+  if (sessionHeldByTab()) return false;
   // A dialog or a text field outside the editors holds input nothing journals.
   if (document.querySelector('[role="dialog"], [role="alertdialog"]'))
     return false;

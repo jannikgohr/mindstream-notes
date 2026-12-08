@@ -3505,8 +3505,13 @@ name = "mindstream-browser-wasm"
 version = "0.2.0"
 dependencies = [
  "chrono",
+ "etebase",
+ "futures-util",
  "js-sys",
+ "log",
  "mindstream-storage-core",
+ "mindstream-sync-core",
+ "reqwest 0.12.28",
  "rusqlite",
  "serde",
  "serde-wasm-bindgen",

@@ -3,8 +3,8 @@
 The browser app stores local notes in OPFS SQLite through a dedicated Wasm
 worker. Hard reloads and closing the owning tab retain committed notes,
 folders, attachments, history, and editor CRDT state. The app installs, opens
-offline and updates itself. Authentication and encrypted sync are pending. A
-public
+offline and updates itself. Served by a sync server, it signs in and syncs
+with that server. Sharing and live editing are pending. A public
 [web demo](https://jannikgohr.github.io/mindstream-notes/) runs without an account.
 
 The earlier `/sqlite-proof/` page remains a separate compatibility check. It
@@ -117,8 +117,10 @@ or reloads itself when two things hold:
 
 - it has been hidden for ten seconds, or nobody has used it for 30 minutes;
 - nothing is pending: no draft in the recovery journal (an editor's content
-  before its save), no storage request in flight, no import, no open dialog,
-  and no focus in a text field outside the editors.
+  before its save), no storage request in flight (a sync or another request
+  to the server included), no import, no open dialog, no focus in a text field
+  outside the editors, and no sign-in kept for this tab only, which a reload
+  would end.
 
 When the journal is unavailable, unsaved edits are invisible to that check,
 so the tab waits for its next load. The journal would replay edits after any
@@ -175,6 +177,65 @@ files after the deploy, then reloads only once hidden and its last edit saved.
 `pnpm test:demo` checks an offline start under the Pages subpath. Both run in
 Chromium and Firefox. Linux WebKit has no OPFS, so the app can't open a vault
 there. The other suites block the service worker, which would only cache.
+
+## Sign-in and sync
+
+The browser signs in to the server that hosts the page, and to no other: the
+server is the page's origin, so the server needs no CORS, and there is no
+address to type. `src/lib/browser/server.ts` asks the origin for
+`/api/v1/mindstream/info/` once. Where nothing answers as a Mindstream server
+(the Pages demo, `pnpm dev` without a backend) the account pages say so and
+sync stays off. To develop against a backend, start one and run
+`MINDSTREAM_DEV_SERVER=http://127.0.0.1:<port> pnpm dev`; Vite then proxies
+`/api`, sockets included, to it.
+
+**One engine.** The app's sync, sharing and account rules live in
+`src-tauri/sync-core`, which the storage worker links like the app does. The
+client library and the engine are written `async` and `maybe_async` makes them
+blocking everywhere but wasm32, so the app, its tests and the server's tests
+run the code they always ran. In the browser every request goes through
+`fetch`. The trap: an `.await` left out compiles natively and is a future that
+never runs on wasm, which is why CI lints the wasm32 build of `sync-core`.
+
+**Beside the queue.** The worker runs storage requests one at a time. A request
+for the server (`remote` in `protocol.ts`, `browser-wasm/src/remote.rs` in Rust)
+starts at once instead and settles later, so notes open and save while a sync
+waits on the network. The vault's connection sits in the shared `Db` lock, and
+a sync takes it for one closure at a time, never across a request, as the
+app's does. Syncs take turns behind an async lock, as the app's scheduler lock
+makes them. Closing the vault and restoring a backup wait for remote requests
+to end.
+
+**The saved session.** The app keeps the key to its saved Etebase session in
+the system's keyring. A browser has none. Rust makes the same random secret and
+saves the account under it; the worker seals the secret with an AES-GCM key
+created with `extractable: false` and stores both in IndexedDB
+(`mindstream-sessions`, keyed by vault), see `credentials.ts`. The page never
+sees the secret. **Remember on this device** is checked by default. Unchecked,
+nothing is stored and the session lives in the worker, so it ends with the tab
+and a reload. Sign-out, a session the server ended, and clearing site data
+remove it. The room keys a sync keeps are sealed under a key derived from the
+secret, as in the app.
+
+**Around a sync.** `src/lib/browser/account.ts` takes the place of the app's
+Rust scheduler and events: it runs the schedule while the tab is open, emits
+`sync-completed`, `sync-unreachable`, `sync-incompatible` and `session-ended`
+on the page's event bus, and flushes the editors' pending saves first, so
+**Sync now** sends what is on screen. No change feed reaches a browser (the
+feed takes the session token in a header), so the schedule is the only
+trigger.
+
+**Conformance.** `pnpm test:browser-sync` builds the server, a native client
+made from `sync-core` (`sync-core/examples/native_client.rs`) and the browser
+app, starts the server serving that build, and checks that what one engine
+writes the other reads: notes and folders both ways, and a remembered and a
+tab-only sign-in. It writes to the Postgres `MINDSTREAM_TEST_DATABASE_URL`
+names.
+
+What the browser leaves out for now: sharing, live editing, account security
+(second factor, backup codes, recovery key, password, devices), the quarantine
+of items that do not read, and repair tools. Chromium sends its own `User-Agent`, so a browser shows
+up in the account's device list by that string.
 
 ## Testing modes
 
@@ -538,16 +599,8 @@ that belongs in the browser.
 
 ## Remaining increments
 
-Third-party plugins stay app-only. The app's LanguageTool checks stay out of
-the browser; the LanguageTool browser extension takes their place.
+Third-party plugins stay app-only, and LanguageTool checks stay out of the
+browser.
 
-1. Complete credentials and networking for the steps below.
-2. Port the vendored client's blocking HTTP calls and the app's blocking auth
-   and sync entry points to async transport. Keep the Etebase ciphertext,
-   MessagePack payloads, signatures, room keys, and Yjs update formats
-   compatible. Add native-to-browser encrypted sync conformance tests before
-   enabling browser sign-in. The app talks only to the server that hosts it
-   (see [Hosted by the server](#hosted-by-the-server)), so the server needs no
-   CORS support.
-3. Add storage recovery and desktop/mobile release validation. Local
-   persistence does not establish encrypted sync or a releasable browser app.
+1. Add storage recovery and desktop/mobile release validation. Local
+   persistence does not establish a releasable browser app.

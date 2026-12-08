@@ -1,5 +1,6 @@
 <script lang="ts">
   import { base } from '$app/paths';
+  import { hostingServer } from '$lib/browser/server';
   import { tick, onMount } from 'svelte';
   import SettingSelect from '$lib/settings/SettingSelect.svelte';
   import WindowControls from '$lib/components/WindowControls.svelte';
@@ -56,6 +57,12 @@
   import AppearancePreview from './AppearancePreview.svelte';
   import PracticeEditor from './PracticeEditor.svelte';
 
+  /** Whether this window can reach a sync server: the app always can, a
+   *  browser where a server hosts the page. */
+  let accountReachable = $state(isTauri());
+  if (!isTauri())
+    void hostingServer().then((server) => (accountReachable = server !== null));
+
   let { oncomplete }: { oncomplete: () => void } = $props();
   let busy = $state(false);
   let error = $state('');
@@ -70,7 +77,7 @@
   const stepIndex = $derived(ONBOARDING_STEPS.indexOf(step));
   const signedIn = $derived(!!authSession.current);
   const local = $derived(
-    !isTauri() || getSettingValue('account.serverType') === 'local-only'
+    !accountReachable || getSettingValue('account.serverType') === 'local-only'
   );
   const chosenContent = $derived(
     content ??
@@ -265,7 +272,7 @@
               disabled={busy ||
                 signedIn ||
                 target === 'managed' ||
-                (!isTauri() && target !== 'local-only')}
+                (!accountReachable && target !== 'local-only')}
               onclick={() => write('account.serverType', target)}
             >
               <Icon
@@ -289,12 +296,12 @@
             </button>
           {/each}
         </div>
-        {#if isTauri() && (!local || signedIn)}
+        {#if accountReachable && (!local || signedIn)}
           <div class="mt-5"><SignInForm /></div>
         {/if}
         <p class="mt-5 text-sm text-muted-foreground">
           {tUi(
-            !isTauri()
+            !accountReachable
               ? 'account.browserUnavailable'
               : local
                 ? 'onboarding.account.localHint'

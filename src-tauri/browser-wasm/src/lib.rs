@@ -4,6 +4,7 @@
 mod demo;
 mod picked_files;
 mod receipts;
+mod remote;
 
 use mindstream_storage_core::error::AppError;
 use mindstream_storage_core::import::{self, ImportFiles, ImportSourceKind};
@@ -16,7 +17,11 @@ use rusqlite::Connection;
 use serde::Serialize;
 use sqlite_wasm_vfs::sahpool::{install, OpfsSAHPoolCfg, OpfsSAHPoolUtil};
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 use std::sync::atomic::AtomicBool;
+use std::sync::MutexGuard;
+
+use mindstream_storage_core::db::Db;
 use wasm_bindgen::prelude::*;
 
 #[derive(Serialize)]
@@ -96,6 +101,13 @@ const POOL_CAPACITY: u32 = 8;
 /// the worker, so a larger vault gets a clear refusal instead.
 const MAX_BACKUP_BYTES: i64 = 1 << 30;
 
+/// What this device calls itself to the server: the app, the browser and
+/// the system, as the page reads them.
+#[wasm_bindgen]
+pub fn set_device_name(name: String) {
+    mindstream_sync_core::device::set_name(name);
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct BrowserBackup {
@@ -134,7 +146,9 @@ fn check_vault_id(id: &str) -> Result<(), JsValue> {
 
 #[wasm_bindgen]
 pub struct BrowserDatabase {
-    conn: Option<Connection>,
+    /// Shared with the sync running beside the queue, see `remote`.
+    conn: Option<Rc<Db>>,
+    remote: Rc<remote::Remote>,
     pool: OpfsSAHPoolUtil,
     /// The token of the backup in `STAGED_BACKUP`, if one is waiting.
     staged: Option<String>,
@@ -190,10 +204,10 @@ impl BrowserDatabase {
             }
             None => None,
         };
-        let conn = self.connection()?;
-        receipts::context(conn, write).map_err(error)?;
-        let response = vault_api::dispatch(conn, request);
-        receipts::context(conn, None).map_err(error)?;
+        let mut conn = self.connection()?;
+        receipts::context(&conn, write).map_err(error)?;
+        let response = vault_api::dispatch(&mut conn, request);
+        receipts::context(&conn, None).map_err(error)?;
         let response = response.map_err(command_error)?;
         // One string and JSON.parse: building the value field by field
         // crosses into JS for every key and string, which took a large
@@ -202,14 +216,30 @@ impl BrowserDatabase {
         js_sys::JSON::parse(&text).map_err(|_| error("Could not decode the storage response"))
     }
 
+    /// Start a request that reaches the sync server, see `remote`. The
+    /// promise settles when it is done; storage requests run meanwhile.
+    pub fn remote(&self, request: JsValue) -> Result<js_sys::Promise, JsValue> {
+        let request = serde_wasm_bindgen::from_value::<remote::RemoteRequest>(request)
+            .map_err(|e| command_error(AppError::InvalidArg(e.to_string())))?;
+        let db = self
+            .conn
+            .clone()
+            .ok_or_else(|| error("Database is closed"))?;
+        Ok(wasm_bindgen_futures::future_to_promise(remote::handle(
+            db,
+            self.remote.clone(),
+            request,
+        )))
+    }
+
     pub fn receipt(&mut self, note_id: &str) -> Result<Option<String>, JsValue> {
-        receipts::read(self.connection()?, note_id).map_err(error)
+        receipts::read(&*self.connection()?, note_id).map_err(error)
     }
 
     /// `search_notes`, calling `on_hits` with each batch as it is built.
     pub fn search(&mut self, query: &str, on_hits: &js_sys::Function) -> Result<(), JsValue> {
         mindstream_storage_core::search::search_in_batches(
-            self.connection()?,
+            &*self.connection()?,
             query,
             &|| false,
             &mut |batch| {
@@ -254,20 +284,20 @@ impl BrowserDatabase {
     }
 
     pub fn verify(&mut self) -> Result<JsValue, JsValue> {
-        let report = proof::verify(self.connection()?).map_err(error)?;
+        let report = proof::verify(&mut *self.connection()?).map_err(error)?;
         serde_wasm_bindgen::to_value(&report).map_err(error)
     }
 
     pub fn write(&mut self, body: &str) -> Result<(), JsValue> {
-        proof::write_marker(self.connection()?, body).map_err(error)
+        proof::write_marker(&mut *self.connection()?, body).map_err(error)
     }
 
     pub fn read(&mut self) -> Result<Option<String>, JsValue> {
-        proof::read_marker(self.connection()?).map_err(error)
+        proof::read_marker(&*self.connection()?).map_err(error)
     }
 
     pub fn old_vault_pending(&mut self) -> Result<bool, JsValue> {
-        Ok(old_vault::pending(self.connection()?)
+        Ok(old_vault::pending(&*self.connection()?)
             .map_err(command_error)?
             .is_some())
     }
@@ -276,11 +306,8 @@ impl BrowserDatabase {
     /// `old_vault`; remove after 0.5.x.
     pub fn import_old_vault(&mut self) -> Result<JsValue, JsValue> {
         let pool = &self.pool;
-        let conn = self
-            .conn
-            .as_mut()
-            .ok_or_else(|| error("Database is closed"))?;
-        let outcome = old_vault::run(conn, |name| {
+        let mut conn = self.connection()?;
+        let outcome = old_vault::run(&mut conn, |name| {
             if !pool.exists(name).unwrap_or(false) {
                 return Err(AppError::NotFound(name.to_string()));
             }
@@ -323,7 +350,8 @@ impl BrowserDatabase {
     pub fn import_merge(&mut self, token: &str) -> Result<JsValue, JsValue> {
         self.require_staged(token)?;
         let staged = Connection::open(STAGED_BACKUP).map_err(error)?;
-        let report = backup::merge_into(self.connection()?, &staged).map_err(command_error)?;
+        let report =
+            backup::merge_into(&mut *self.connection()?, &staged).map_err(command_error)?;
         drop(staged);
         self.discard_staged();
         report
@@ -338,9 +366,9 @@ impl BrowserDatabase {
         let mut staged = Connection::open(STAGED_BACKUP).map_err(error)?;
         let backup_identity =
             backup::read_account_identity(&staged, None, None).map_err(command_error)?;
-        let live = self.connection()?;
+        let mut live = self.connection()?;
         let live_identity =
-            backup::read_account_identity(live, None, None).map_err(command_error)?;
+            backup::read_account_identity(&live, None, None).map_err(command_error)?;
         let keep_sync = same_account
             && match (&backup_identity, &live_identity) {
                 (Some(backup), Some(current)) => backup::same_identity(backup, current),
@@ -355,12 +383,13 @@ impl BrowserDatabase {
         // One step copies every page in one transaction on the vault, so a tab
         // that dies here rolls back through the journal to the old data. It
         // also avoids `run_to_completion`, whose sleep panics in Wasm.
-        let copy = Backup::new(&staged, live).map_err(error)?;
+        let copy = Backup::new(&staged, &mut live).map_err(error)?;
         if !matches!(copy.step(-1).map_err(error)?, StepResult::Done) {
             return Err(error("The backup could not replace the vault"));
         }
         drop(copy);
         drop(staged);
+        drop(live);
         self.discard_staged();
         self.close()?;
         Ok(!keep_sync)
@@ -423,7 +452,7 @@ impl BrowserDatabase {
         let files = import::open_files(kind, Box::new(files), name).map_err(command_error)?;
         let mut source = import::build_source(kind, files, name);
         let report = import::run_import_in_one_transaction(
-            self.connection()?,
+            &mut *self.connection()?,
             source.as_mut(),
             &options,
             &AtomicBool::new(false),
@@ -441,10 +470,17 @@ impl BrowserDatabase {
             .map_err(error)
     }
 
+    /// The worker lets every remote call end first, so nothing else holds
+    /// the connection.
     pub fn close(&mut self) -> Result<(), JsValue> {
-        if let Some(conn) = self.conn.take() {
-            if let Err((conn, err)) = conn.close() {
-                self.conn = Some(conn);
+        self.remote.sign_out_locally();
+        if let Some(db) = self.conn.take() {
+            let db = Rc::try_unwrap(db).map_err(|db| {
+                self.conn = Some(db);
+                error("A sync is still running")
+            })?;
+            if let Err((conn, err)) = db.into_inner().close() {
+                self.conn = Some(Rc::new(Db::new(conn)));
                 return Err(error(err));
             }
         }
@@ -525,7 +561,8 @@ impl BrowserDatabase {
                 delete_scratch(&pool, BACKUP_SNAPSHOT);
                 delete_scratch(&pool, STAGED_BACKUP);
                 Ok(Self {
-                    conn: Some(conn),
+                    conn: Some(Rc::new(Db::new(conn))),
+                    remote: Rc::default(),
                     pool,
                     staged: None,
                 })
@@ -558,16 +595,17 @@ impl BrowserDatabase {
 
         let mut staged = Connection::open(STAGED_BACKUP).map_err(error)?;
         let live = self.connection()?;
-        backup::prepare_staged(&mut staged, live).map_err(command_error)?;
-        let identity = backup::read_account_identity(live, None, None).map_err(command_error)?;
+        backup::prepare_staged(&mut staged, &live).map_err(command_error)?;
+        let identity = backup::read_account_identity(&live, None, None).map_err(command_error)?;
         let token = uuid::Uuid::new_v4().to_string();
-        let mut preview = backup::preview_import(token.clone(), manifest, &staged, live, identity)
+        let mut preview = backup::preview_import(token.clone(), manifest, &staged, &live, identity)
             .map_err(command_error)?;
         // A browser restores the database only, so it offers no resource choices.
         preview.portable = false;
         preview.plugin_packages = 0;
         preview.plugin_data_bytes = 0;
         drop(staged);
+        drop(live);
         self.staged = Some(token);
         preview
             .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
@@ -637,10 +675,12 @@ impl BrowserDatabase {
         Ok(report)
     }
 
-    fn connection(&mut self) -> Result<&mut Connection, JsValue> {
-        self.conn
-            .as_mut()
-            .ok_or_else(|| error("Database is closed"))
+    fn connection(&self) -> Result<MutexGuard<'_, Connection>, JsValue> {
+        Ok(self
+            .conn
+            .as_ref()
+            .ok_or_else(|| error("Database is closed"))?
+            .lock())
     }
 }
 

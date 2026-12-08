@@ -36,6 +36,7 @@ import {
   requireVaultAccess
 } from '$lib/storage/vault-access.svelte';
 import { whenNoImportRuns } from '$lib/storage/import-activity.svelte';
+import { sessionHeldByTab } from './tab-session';
 
 // The healthy connection, if any. Set only after a successful open so a failed
 // attempt never leaves a dead client cached.
@@ -199,9 +200,21 @@ function connect(): Promise<BrowserStorageClient> {
   // The worker stopped: whatever this window loaded may be stale, and the
   // lock may now belong to another tab. Writes wait for a fresh load.
   if (client?.isClosed) markVaultLost();
-  opening ??= openVault().finally(() => {
-    opening = undefined;
-  });
+  if (!opening) {
+    const replacing = client?.isClosed && sessionHeldByTab();
+    opening = openVault().finally(() => {
+      opening = undefined;
+    });
+    // The session this tab held ended with the old worker.
+    if (replacing)
+      void opening.then(
+        () =>
+          import('$lib/api/auth.svelte').then((auth) =>
+            auth.refreshAuthSession()
+          ),
+        () => {}
+      );
+  }
   return opening;
 }
 
@@ -401,6 +414,41 @@ export async function invokeBrowser(
   } finally {
     write.finish();
   }
+}
+
+/** Long enough for a first sync of a large vault. */
+const REMOTE_TIMEOUT_MS = 30 * 60_000;
+/** The remote requests that write to the vault. */
+const REMOTE_WRITES = new Set([
+  'sync',
+  'logout',
+  'accept_share',
+  'leave_shared_collection',
+  'stop_sharing_synced',
+  'invite_collection',
+  'create_share_link'
+]);
+
+/**
+ * A request for the server that hosts this page, run by the storage worker
+ * beside its queue. See `src-tauri/browser-wasm/src/remote.rs`.
+ */
+export async function invokeRemote(
+  command: string,
+  args?: Record<string, unknown>,
+  options: { remember?: boolean } = {}
+): Promise<unknown> {
+  if (REMOTE_WRITES.has(command)) await requireVaultAccess(command);
+  const connection = await connect();
+  return connection.request(
+    'remote',
+    {
+      command,
+      ...(args ? { args } : {}),
+      ...(options.remember !== undefined ? { remember: options.remember } : {})
+    },
+    REMOTE_TIMEOUT_MS
+  );
 }
 
 /** Request one test-only reset attempt before the next page opens storage.

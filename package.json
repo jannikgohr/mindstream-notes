@@ -63,7 +63,8 @@
     "build:fixtures": "node scripts/browser/run.mjs fixtures build",
     "build:qa": "node scripts/browser/run.mjs qa build",
     "test:qa": "pnpm build:wasm && node e2e-tests/browser/playwright.cjs test --config e2e-tests/qa/playwright.config.ts",
-    "test:pwa": "pnpm build:wasm && node e2e-tests/browser/playwright.cjs test --config e2e-tests/pwa/playwright.config.ts"
+    "test:pwa": "pnpm build:wasm && node e2e-tests/browser/playwright.cjs test --config e2e-tests/pwa/playwright.config.ts",
+    "test:browser-sync": "node e2e-tests/browser-sync/build.mjs && node e2e-tests/browser/playwright.cjs test --config e2e-tests/browser-sync/playwright.config.ts"
   },
   "devDependencies": {
     "@bytecodealliance/jco-transpile": "^0.20.0",

@@ -15,6 +15,7 @@
 
 import { refreshAuthSession } from '$lib/api/auth.svelte';
 import { isTauri } from '$lib/api/core';
+import { browserStorageEnabled } from '$lib/browser/commands';
 import { listen, TauriEventName } from '$lib/api/events';
 import type { SyncFormatHold, SyncLimitReached } from '$lib/api/events';
 import { syncNow } from '$lib/api/sync';
@@ -288,7 +289,7 @@ export function reportServerIncompatible(reason: string): void {
  * outside Tauri, where there's no Rust sync backend to listen to.
  */
 export function installSyncStatusBridge(): () => void {
-  if (!isTauri()) return () => {};
+  if (!isTauri() && !browserStorageEnabled()) return () => {};
   const unlistenUnreachable = listen(
     TauriEventName.SyncUnreachable,
     (payload) => {

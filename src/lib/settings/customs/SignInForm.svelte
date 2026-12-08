@@ -19,6 +19,9 @@
    *
    * The Rust side stashes the encrypted session on disk and the
    * encryption key in the OS keystore — see src-tauri/src/auth/mod.rs.
+   * In a browser the server is the one that hosts the page, and the
+   * session is kept in the browser if the user asks for it, see
+   * $lib/browser/credentials.
    * We never send the password anywhere, the server included: what goes
    * out is a signature made with a key derived from it. And we never
    * persist it.
@@ -48,6 +51,9 @@
     type ServerType
   } from '$lib/api/auth.svelte';
   import { type SyncReport } from '$lib/api/sync';
+  import { isTauri } from '$lib/api/core';
+  import { browserStorageEnabled } from '$lib/browser/commands';
+  import { hostingServer, type HostingServer } from '$lib/browser/server';
   import { normalizeServerUrl } from '$lib/api/server-urls';
   import SecretReveal from '$lib/account/SecretReveal.svelte';
   import { pendingReveal } from '$lib/account/pending-reveal.svelte';
@@ -77,6 +83,15 @@
   type Mode = 'signin' | 'signup' | 'recover';
 
   const serverUrlId = $props.id();
+  /** The browser app, which signs in to the server that hosts it. Unit tests
+   *  and the UI fixtures keep the app's form. */
+  const inBrowser = !isTauri() && browserStorageEnabled();
+  /** The server that hosts this page, in a browser. Undefined while it is
+   *  being asked, null where there is none. */
+  let hosted = $state<HostingServer | null | undefined>(undefined);
+  /** Browser only: keep the session past this tab. */
+  let remember = $state(true);
+  if (inBrowser) void hostingServer().then((server) => (hosted = server));
 
   let mode = $state<Mode>('signin');
   let username = $state('');
@@ -124,17 +139,31 @@
   );
 
   const serverReady = $derived(
-    serverType === 'managed' ||
-      (serverType === 'self-hosted' &&
-        serverUrlValidation.url.length > 0 &&
-        serverUrlValidation.error === null)
+    inBrowser
+      ? Boolean(hosted)
+      : serverType === 'managed' ||
+          (serverType === 'self-hosted' &&
+            serverUrlValidation.url.length > 0 &&
+            serverUrlValidation.error === null)
   );
 
-  const target = $derived<ServerTarget>({
-    serverType: serverType as ServerType,
-    serverUrl:
-      serverType === 'self-hosted' ? serverUrlValidation.url : undefined
-  });
+  const target = $derived<ServerTarget>(
+    inBrowser
+      ? { serverType: 'self-hosted', serverUrl: hosted?.url, remember }
+      : {
+          serverType: serverType as ServerType,
+          serverUrl:
+            serverType === 'self-hosted' ? serverUrlValidation.url : undefined
+        }
+  );
+  /** The server the form signs in to. */
+  const formServerUrl = $derived(
+    inBrowser
+      ? (hosted?.url ?? '')
+      : serverType === 'managed'
+        ? MANAGED_SERVER_URL
+        : serverUrlValidation.url
+  );
 
   /** What is wrong with the new password, if anything worth saying yet. */
   const passwordProblem = $derived.by(() => {
@@ -168,11 +197,7 @@
     mode === 'signup' ? parseInviteLink(signupCode) : null
   );
   const signupLinkElsewhere = $derived(
-    signupLink !== null &&
-      !sameServer(
-        signupLink.serverUrl,
-        serverType === 'managed' ? MANAGED_SERVER_URL : serverUrlValidation.url
-      )
+    signupLink !== null && !sameServer(signupLink.serverUrl, formServerUrl)
   );
 
   const canSubmit = $derived.by(() => {
@@ -246,6 +271,12 @@
    *  doesn't prove the URL was right, and rewriting on failure would
    *  feel intrusive. */
   async function keepNormalizedUrl() {
+    // The browser has no field: its server is the one that hosts it. The
+    // editors read the address from the setting to open a note's room.
+    if (inBrowser) {
+      if (hosted) await setSettingValue('account.serverUrl', hosted.url);
+      return;
+    }
     const normalizedUrl = serverUrlValidation.url;
     if (
       serverType !== 'self-hosted' ||
@@ -288,10 +319,7 @@
   }
 
   async function signIn() {
-    const connectedTo =
-      serverType === 'self-hosted'
-        ? serverUrlValidation.url
-        : MANAGED_SERVER_URL;
+    const connectedTo = formServerUrl;
     await etebaseLogin({
       ...target,
       username: username.trim(),
@@ -512,6 +540,14 @@
         <p class="text-xs text-destructive">{error}</p>
       {/if}
     </div>
+  {:else if inBrowser && hosted === undefined}
+    <p class="text-xs text-muted-foreground">
+      {tUi('account.browser.checking')}
+    </p>
+  {:else if inBrowser && hosted === null}
+    <p class="text-xs text-muted-foreground" data-testid="account-unavailable">
+      {tUi('account.browserUnavailable')}
+    </p>
   {:else}
     <div>
       <form
@@ -523,7 +559,17 @@
           void submit();
         }}
       >
-        {#if serverType === 'self-hosted'}
+        {#if inBrowser}
+          <div class="grid gap-1">
+            <span class={FIELD_LABEL_CLASS}>{tUi('account.server.label')}</span>
+            <div
+              class="flex h-8 items-center rounded-md border border-input bg-background/40 px-2 font-mono text-xs text-muted-foreground"
+              data-testid="account-browser-server"
+            >
+              {formServerUrl}
+            </div>
+          </div>
+        {:else if serverType === 'self-hosted'}
           <div class="grid gap-1">
             <label class={FIELD_LABEL_CLASS} for={serverUrlId}
               >{tUi('account.serverUrl')}</label
@@ -727,16 +773,19 @@
                   server: serverName(signupLink.serverUrl)
                 })}
               </p>
-              <button
-                type="button"
-                class="justify-self-start text-xs text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-                disabled={busy}
-                onclick={() => void useLinkServer()}
-              >
-                {tUiFormat('account.signupLink.useServer', {
-                  server: serverName(signupLink.serverUrl)
-                })}
-              </button>
+              <!-- A browser talks to the server that hosts it alone. -->
+              {#if !inBrowser}
+                <button
+                  type="button"
+                  class="justify-self-start text-xs text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                  disabled={busy}
+                  onclick={() => void useLinkServer()}
+                >
+                  {tUiFormat('account.signupLink.useServer', {
+                    server: serverName(signupLink.serverUrl)
+                  })}
+                </button>
+              {/if}
             </div>
           {/if}
         {/if}
@@ -761,6 +810,26 @@
           </label>
         {/if}
 
+        {#if inBrowser}
+          <label class="flex items-start gap-2 text-xs">
+            <input
+              type="checkbox"
+              class="mt-0.5"
+              bind:checked={remember}
+              disabled={busy}
+              data-testid="account-remember"
+            />
+            <span class="grid gap-0.5">
+              <span>{tUi('account.remember')}</span>
+              {#if !remember}
+                <span class="text-muted-foreground">
+                  {tUi('account.remember.hint')}
+                </span>
+              {/if}
+            </span>
+          </label>
+        {/if}
+
         <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
           <Button type="submit" size="sm" disabled={!canSubmit}>
             {#if busy}
@@ -774,9 +843,9 @@
             <span class="text-xs text-destructive" data-testid="account-error">
               {error}
             </span>
-          {:else if serverType === 'self-hosted' && serverUrlError}
+          {:else if !inBrowser && serverType === 'self-hosted' && serverUrlError}
             <span class="text-xs text-destructive">{serverUrlError}</span>
-          {:else if serverType === 'self-hosted' && !serverUrlValidation.url}
+          {:else if !inBrowser && serverType === 'self-hosted' && !serverUrlValidation.url}
             <span class="text-xs text-muted-foreground">
               {tUi('account.server.enterFirst')}
             </span>

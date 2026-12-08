@@ -53,6 +53,7 @@ pub mod quarantine;
 pub mod room_keys;
 pub mod scopes;
 pub mod tags_crdt;
+mod tree_watch;
 pub mod yrs_doc;
 
 use std::collections::HashMap;
@@ -81,6 +82,7 @@ use payloads::*;
 pub use pull::ItemKind;
 use pull::*;
 use push::*;
+pub use tree_watch::TreeWatch;
 
 use crate::db::Db;
 use crate::error::{AppError, AppResult};
@@ -299,6 +301,40 @@ pub struct SyncDelta {
     /// Pulled rows whose folder was not in their space when they came, see
     /// [`refile`].
     pub(crate) unfiled: Vec<Unfiled>,
+}
+
+impl SyncDelta {
+    /// What follows a sync that went through: the notes' keys it saw are
+    /// kept for opening their rooms, and what the window has to reload is
+    /// worked out. Not keeping the keys costs requests later and nothing
+    /// else, so a failure there is only logged.
+    pub fn settle(
+        &mut self,
+        db: &Db,
+        seal: Option<&room_keys::Seal>,
+        tree: &TreeWatch,
+    ) -> AppResult<()> {
+        let learned = std::mem::take(&mut self.room_keys);
+        if let Err(err) = room_keys::keep(db, seal, learned) {
+            log::warn!("[sync] could not keep the room keys of this sync: {err}");
+        }
+        self.tree_changed = tree.moved(db);
+        self.notes_replaced = db.with_conn(take_replaced)?;
+        Ok(())
+    }
+
+    /// The `sync-completed` event for this sync.
+    pub fn completed_event(&self) -> SyncCompletedEvent {
+        SyncCompletedEvent {
+            report: self.report.clone(),
+            notes_pulled_ids: self.notes_pulled_ids.clone(),
+            assets_pulled_ids: self.assets_pulled_ids.clone(),
+            tree_changed: self.tree_changed,
+            limits: self.limits.clone(),
+            formats: self.formats.clone(),
+            notes_replaced: self.notes_replaced.clone(),
+        }
+    }
 }
 
 /// The vault's collection, when this sync visits the vault: the server

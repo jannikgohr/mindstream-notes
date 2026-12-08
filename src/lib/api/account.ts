@@ -36,6 +36,8 @@ export interface ServerInfo {
 export interface ServerTarget {
   serverType: ServerType;
   serverUrl?: string;
+  /** Browser only: keep the session past this tab. */
+  remember?: boolean;
 }
 
 export interface SignupInput extends ServerTarget {
@@ -122,7 +124,10 @@ function targetArgs(target: ServerTarget): Record<string, string | null> {
 export async function accountServerInfo(
   target: ServerTarget
 ): Promise<ServerInfo> {
-  requireApp();
+  if (!isTauri()) {
+    const { browserAccount } = await import('../browser/account');
+    return parseServerInfo(await browserAccount.serverInfo());
+  }
   const args = targetArgs(target);
   return parseServerInfo(
     await invokeTauri<unknown>(TauriCommandName.AccountServerInfo, {
@@ -133,10 +138,13 @@ export async function accountServerInfo(
 }
 
 export async function accountSignup(input: SignupInput): Promise<NewAccount> {
-  requireApp();
   assertRequiredString(input.username, 'input.username');
   assertRequiredString(input.password, 'input.password');
   await flushPendingEditorSaves();
+  if (!isTauri()) {
+    const { browserAccount } = await import('../browser/account');
+    return parseNewAccount(await browserAccount.signup(input));
+  }
   return parseNewAccount(
     await invokeTauri<unknown>(TauriCommandName.AccountSignup, {
       args: {
@@ -152,11 +160,14 @@ export async function accountSignup(input: SignupInput): Promise<NewAccount> {
 }
 
 export async function accountRecover(input: RecoverInput): Promise<NewAccount> {
-  requireApp();
   assertRequiredString(input.username, 'input.username');
   assertRequiredString(input.recoveryKey, 'input.recoveryKey');
   assertRequiredString(input.newPassword, 'input.newPassword');
   await flushPendingEditorSaves();
+  if (!isTauri()) {
+    const { browserAccount } = await import('../browser/account');
+    return parseNewAccount(await browserAccount.recover(input));
+  }
   return parseNewAccount(
     await invokeTauri<unknown>(TauriCommandName.AccountRecover, {
       args: {

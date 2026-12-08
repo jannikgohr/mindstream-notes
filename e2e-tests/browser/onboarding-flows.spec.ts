@@ -85,7 +85,7 @@ test('fresh browser installs explain local storage and disable remote accounts',
     page.getByRole('button', { name: /^Your own server/ })
   ).toBeDisabled();
   await expect(
-    page.getByText('Accounts and sync are not available in the browser yet.', {
+    page.getByText('Sign-in needs a Mindstream server that hosts this page', {
       exact: false
     })
   ).toBeVisible();

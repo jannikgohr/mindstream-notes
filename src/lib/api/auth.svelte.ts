@@ -2,10 +2,9 @@ import { assertRequiredString } from '$lib/validation';
 /**
  * Etebase auth bridge. Mirror of src-tauri/src/auth/mod.rs.
  *
- * The browser fallback (used when running outside Tauri, e.g. `pnpm dev`)
- * just reports "not signed in" and rejects login attempts — there's no
- * sensible way to talk to a real Etebase server without the OS keystore
- * to back the saved session.
+ * In a browser the storage worker signs in, to the server that hosts the
+ * page (see `$lib/browser/server`). Where no server hosts it, the browser is
+ * never signed in.
  */
 
 import { flushPendingEditorSaves } from '$lib/editor/suspend-flush';
@@ -34,6 +33,8 @@ export interface LoginInput {
   /** From the authenticator, or a backup code. Sent once the server has
    *  asked for one. */
   code?: string;
+  /** Browser only: keep the session past this tab. */
+  remember?: boolean;
 }
 
 export interface SessionInfo {
@@ -137,7 +138,10 @@ if (typeof window !== 'undefined') {
 export async function etebaseLogin(input: LoginInput): Promise<SessionInfo> {
   assertLoginInput(input);
   if (!isTauri()) {
-    throw new Error('Sign-in is only available in the desktop app.');
+    const { browserAccount } = await import('../browser/account');
+    const session = await browserAccount.login(input);
+    adoptSession(session);
+    return session;
   }
   await flushPendingEditorSaves();
   const session = parseSessionInfo(
@@ -163,11 +167,22 @@ export async function etebaseLogin(input: LoginInput): Promise<SessionInfo> {
 export function adoptSession(session: SessionInfo): void {
   authSession.current = session;
   authSession.initialised = true;
-  window.location.reload();
+  // The browser has no per-account CSP to load, and a session kept for this
+  // tab only lives in the storage worker, which a reload would end.
+  if (isTauri()) window.location.reload();
+  else emitSessionChange();
 }
 
 export async function etebaseLogout(): Promise<void> {
-  if (!isTauri()) return;
+  if (!isTauri()) {
+    const { browserAccount } = await import('../browser/account');
+    await flushPendingEditorSaves();
+    await browserAccount.logout();
+    authSession.current = null;
+    authSession.initialised = true;
+    emitSessionChange();
+    return;
+  }
   await flushPendingEditorSaves();
   assertVoid(
     await invokeTauri<unknown>(TauriCommandName.EtebaseLogout),
@@ -179,7 +194,10 @@ export async function etebaseLogout(): Promise<void> {
 }
 
 export async function etebaseSession(): Promise<SessionInfo | null> {
-  if (!isTauri()) return null;
+  if (!isTauri()) {
+    const { browserAccount } = await import('../browser/account');
+    return parseNullableSessionInfo(await browserAccount.session());
+  }
   return parseNullableSessionInfo(
     await invokeTauri<unknown>(TauriCommandName.EtebaseSession)
   );

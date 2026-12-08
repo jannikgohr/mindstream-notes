@@ -112,7 +112,7 @@ pub(super) fn link_options(input: &CreateShareLinkInput) -> AppResult<LinkOption
 /// server that made it, and the two may be written a little differently:
 /// with or without a trailing slash, a default port, or capitals in the
 /// host.
-pub(super) fn same_server(one: &str, other: &str) -> bool {
+pub fn same_server(one: &str, other: &str) -> bool {
     fn parts(text: &str) -> Option<(String, String, Option<u16>, String)> {
         let url = Url::parse(text.trim()).ok()?;
         Some((

@@ -26,6 +26,11 @@ works in that field too, if the person who made it allowed new accounts.
 The connection belongs to the vault you set it up in. Another vault on the
 same device can use another account, another server, or none.
 
+The web app a server hosts connects to that server, so there is no address to
+enter. Choose **Self-hosted** and sign in. **Remember on this device** keeps
+you signed in in this browser; untick it on a computer you share, and you stay
+signed in until you close the tab.
+
 ## Your recovery key
 
 After you create an account, the app shows your recovery key once. Copy it,
