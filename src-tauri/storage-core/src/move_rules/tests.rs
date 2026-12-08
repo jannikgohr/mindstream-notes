@@ -67,6 +67,7 @@ fn vault() -> Vault {
                 parent_collection_id: parent,
                 note_kind: None,
                 tags: Vec::new(),
+                plugin_data: None,
             },
         )
         .unwrap();

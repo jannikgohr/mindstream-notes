@@ -217,6 +217,7 @@ fn signed_ink_index_commands_reject_stale_text_without_dirtying_the_note() {
                     parent_collection_id: None,
                     note_kind: Some(mindstream_notes_lib::notes::NoteKind::Ink),
                     tags: Vec::new(),
+                    plugin_data: None,
                 },
             )
         })

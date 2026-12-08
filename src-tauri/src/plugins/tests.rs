@@ -614,7 +614,7 @@ fn a_wasm_plugin_on_disk_carries_the_bytes_its_checksum_covers() {
 
 #[test]
 fn a_plugin_keeps_data_on_a_note_until_it_is_removed_on_purpose() {
-    use mindstream_storage_core::{plugin_data, yrs_doc};
+    use mindstream_storage_core::plugin_data;
     let dir = std::env::temp_dir().join(format!("ms-wasm-plugin-{}", uuid::Uuid::new_v4()));
     let granted = ["noteData.read", "noteData.write"];
     write_wasm_plugin(&dir, serde_json::json!(granted));
@@ -631,11 +631,8 @@ fn a_plugin_keeps_data_on_a_note_until_it_is_removed_on_purpose() {
                     parent_collection_id: None,
                     note_kind: None,
                     tags: Vec::new(),
+                    plugin_data: None,
                 },
-            )?;
-            c.execute(
-                "UPDATE notes SET yrs_state = ?2 WHERE id = ?1",
-                params![note.summary.id, yrs_doc::editor_state_for_tests("hello")],
             )?;
             Ok(note.summary.id)
         })
@@ -1166,6 +1163,7 @@ fn note_snapshot_builds_folder_paths_and_metadata() {
                     parent_collection_id: Some(inner.clone()),
                     note_kind: Some("markdown".into()),
                     tags: Vec::new(),
+                    plugin_data: None,
                 },
             )?
             .summary

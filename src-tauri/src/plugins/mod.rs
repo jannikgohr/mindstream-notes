@@ -1143,7 +1143,6 @@ pub(crate) fn note_data_subject(
     let note = mindstream_storage_core::plugin_data::subject(conn, plugin_id, &note_id)?.map(|s| {
         runtime::host::NoteData {
             editable: s.editable,
-            has_document: s.has_document,
             entries: s.entries,
         }
     });

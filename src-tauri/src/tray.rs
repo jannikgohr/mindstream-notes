@@ -566,6 +566,7 @@ fn create_note_and_emit(
                 parent_collection_id: None,
                 note_kind: Some(note_kind),
                 tags: Vec::new(),
+                plugin_data: None,
             },
         )
     });

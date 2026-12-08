@@ -24,6 +24,7 @@ fn ink_note(conn: &Connection, state: &[u8]) -> String {
             parent_collection_id: None,
             note_kind: Some(NoteKind::Ink),
             tags: Vec::new(),
+            plugin_data: None,
         },
     )
     .unwrap();

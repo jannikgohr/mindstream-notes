@@ -530,8 +530,8 @@ the value; use it through a request header's `fromSetting`.
 ## Data on a note (`noteData.read`, `noteData.write`)
 
 A plugin can keep its own data on a note, as key and JSON value pairs. The
-data lives in the note, so it syncs and merges with it like the note's
-content, also into shared folders.
+data lives with the note, so it syncs and merges with it, also into shared
+folders. Every note can hold data, whatever its kind.
 
 ```ts
 import { definePlugin, noteData } from '@mindstream/plugin-sdk';
@@ -556,16 +556,14 @@ cross as JSON text.
   writes to that note are dropped and logged.
 - Keys are 1 to 512 bytes. Keys and values together hold at most 64 KiB per
   plugin per note. A write past that throws `invalid` and changes nothing;
-  nothing is cut short.
+  nothing is cut short. Two devices can together leave more than that on a
+  note; writes that make it smaller still go through.
 - Two devices that write different keys keep both. Two writes to the same
   key keep one of them.
-- A write changes the note, so it raises a `note.changed` event for it,
-  including for the plugin that wrote. Write only when the value changes.
-- A note in the trash, a note in a shared folder this account may only read,
-  and a note that has no document yet are `unavailable` for writes. A Markdown
-  note gets its document when it is first opened in the editor, so an
-  imported note takes no data before that. Reading such a note returns no
-  data.
+- A write is no edit of the note. It raises no `note.changed` event, for
+  the writer or any other plugin, and leaves the note's modified time alone.
+- A note in the trash is `unavailable`, and so are writes to a note in a
+  shared folder this account may only read.
 - The data stays when the plugin is disabled or removed. People see which
   plugins keep data on a note under **Plugin data** in the note's details,
   and remove it there.

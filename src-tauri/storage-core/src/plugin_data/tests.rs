@@ -12,8 +12,8 @@ fn vault() -> Connection {
     conn
 }
 
-fn note(conn: &Connection, kind: NoteKind, state: Option<&[u8]>) -> String {
-    let note = notes::create(
+fn create(conn: &Connection, kind: NoteKind, plugin_data: Option<Initial>) -> AppResult<String> {
+    Ok(notes::create(
         conn,
         CreateNote {
             title: Some("n".into()),
@@ -21,28 +21,21 @@ fn note(conn: &Connection, kind: NoteKind, state: Option<&[u8]>) -> String {
             parent_collection_id: None,
             note_kind: Some(kind),
             tags: Vec::new(),
+            plugin_data,
         },
-    )
-    .unwrap();
-    conn.execute(
-        "UPDATE notes SET yrs_state = ?2, rev = rev + 1, pushed_rev = rev + 1 WHERE id = ?1",
-        params![note.summary.id, state],
-    )
-    .unwrap();
-    note.summary.id
+    )?
+    .summary
+    .id)
 }
 
-fn editor_note(conn: &Connection) -> String {
-    note(
-        conn,
-        NoteKind::Markdown,
-        Some(&yrs_doc::editor_state_for_tests("hello")),
-    )
+/// A Markdown note no editor has opened: it has no editor document.
+fn note(conn: &Connection) -> String {
+    create(conn, NoteKind::Markdown, None).unwrap()
 }
 
 fn stored(conn: &Connection, id: &str) -> Vec<u8> {
     conn.query_row(
-        "SELECT yrs_state FROM notes WHERE id = ?1",
+        "SELECT plugin_data_state FROM notes WHERE id = ?1",
         params![id],
         |row| row.get::<_, Option<Vec<u8>>>(0),
     )
@@ -71,10 +64,36 @@ fn pair(key: &str, json: &str) -> (String, String) {
     (key.into(), json.into())
 }
 
+/// `(modified, change_seq, rev)`.
+fn stamps(conn: &Connection, id: &str) -> (i64, i64, i64) {
+    conn.query_row(
+        "SELECT modified, change_seq, rev FROM notes WHERE id = ?1",
+        params![id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+    .unwrap()
+}
+
+/// The index rows, as `(note, plugin, key, value)`, after settling.
+fn index(conn: &Connection) -> Vec<(String, String, String, Value)> {
+    settle(conn).unwrap();
+    let mut stmt = conn
+        .prepare(
+            "SELECT note_id, plugin_id, key, value FROM note_plugin_data
+             ORDER BY note_id, plugin_id, key",
+        )
+        .unwrap();
+    stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
 #[test]
 fn set_get_delete_and_list_round_trip() {
     let mut conn = vault();
-    let id = editor_note(&conn);
+    let id = note(&conn);
+    let (modified, change_seq, rev) = stamps(&conn, &id);
     let outcome = write(
         &mut conn,
         P,
@@ -87,30 +106,26 @@ fn set_get_delete_and_list_round_trip() {
         entries(&conn, P, &id),
         [pair("progress", "0.5"), pair("tags", r#"["a","b"]"#)]
     );
-    let unsent: i64 = conn
-        .query_row(
-            "SELECT rev > pushed_rev FROM notes WHERE id = ?1",
-            [&id],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(unsent, 1, "the write syncs");
+    assert_eq!(
+        stamps(&conn, &id),
+        (modified, change_seq, rev + 1),
+        "the write syncs, and is no edit of the note"
+    );
 
     write(&mut conn, P, &id, &[del("progress"), set("tags", "[]")]).unwrap();
     assert_eq!(entries(&conn, P, &id), [pair("tags", "[]")]);
     // The last write to a key wins, even when it restores the old value.
     write(&mut conn, P, &id, &[del("tags"), set("tags", "[]")]).unwrap();
     assert_eq!(entries(&conn, P, &id), [pair("tags", "[]")]);
-    assert!(
-        yrs_doc::live_strings(&stored(&conn, &id)).contains("hello"),
-        "the note body is untouched"
-    );
+    let note = notes::load(&conn, &id).unwrap();
+    assert_eq!(note.body, "hello");
+    assert!(note.yrs_state.is_empty(), "no editor document was made");
 }
 
 #[test]
 fn a_plugin_reaches_only_its_own_map() {
     let mut conn = vault();
-    let id = editor_note(&conn);
+    let id = note(&conn);
     write(&mut conn, P, &id, &[set("k", "1")]).unwrap();
     write(&mut conn, Q, &id, &[set("k", "2"), set("q", "true")]).unwrap();
     assert_eq!(entries(&conn, P, &id), [pair("k", "1")]);
@@ -129,7 +144,7 @@ fn a_plugin_reaches_only_its_own_map() {
 #[test]
 fn bad_keys_and_values_are_refused() {
     let mut conn = vault();
-    let id = editor_note(&conn);
+    let id = note(&conn);
     for bad in [
         set("", "1"),
         set(&"k".repeat(MAX_KEY_BYTES + 1), "1"),
@@ -146,7 +161,7 @@ fn bad_keys_and_values_are_refused() {
 #[test]
 fn a_write_past_the_cap_is_refused_and_keeps_the_old_value() {
     let mut conn = vault();
-    let id = editor_note(&conn);
+    let id = note(&conn);
     let fits = format!("\"{}\"", "x".repeat(MAX_BYTES - 1 - 2));
     assert_eq!(fits.len() + 1, MAX_BYTES);
     assert_eq!(
@@ -173,9 +188,37 @@ fn a_write_past_the_cap_is_refused_and_keeps_the_old_value() {
 }
 
 #[test]
+fn data_a_merge_took_past_the_cap_may_still_shrink() {
+    let mut conn = vault();
+    let id = note(&conn);
+    let half = format!("\"{}\"", "x".repeat(MAX_BYTES / 2));
+    // Two devices each wrote half; the merge holds both.
+    let merged =
+        yrs_doc::write_plugin_data(&[], P, &[set("a", &half), set("b", &half), set("c", "1")])
+            .unwrap();
+    conn.execute(
+        "UPDATE notes SET plugin_data_state = ?2 WHERE id = ?1",
+        params![id, merged],
+    )
+    .unwrap();
+    assert_eq!(
+        write(&mut conn, P, &id, &[set("d", "1")]).unwrap(),
+        WriteOutcome::TooLarge
+    );
+    assert_eq!(
+        write(&mut conn, P, &id, &[del("c")]).unwrap(),
+        WriteOutcome::Written
+    );
+    assert_eq!(
+        write(&mut conn, P, &id, &[set("a", "1")]).unwrap(),
+        WriteOutcome::Written
+    );
+}
+
+#[test]
 fn removal_deletes_one_plugins_data_and_nothing_else() {
     let mut conn = vault();
-    let id = editor_note(&conn);
+    let id = note(&conn);
     write(&mut conn, P, &id, &[set("a", "1"), set("b", "2")]).unwrap();
     write(&mut conn, Q, &id, &[set("c", "3")]).unwrap();
     assert_eq!(
@@ -196,13 +239,13 @@ fn removal_deletes_one_plugins_data_and_nothing_else() {
     remove(&mut conn, &id, P).unwrap();
     assert!(entries(&conn, P, &id).is_empty());
     assert_eq!(carried(&conn, &id).unwrap().len(), 1);
-    assert!(yrs_doc::live_strings(&stored(&conn, &id)).contains("hello"));
+    assert_eq!(index(&conn).len(), 1);
 }
 
 #[test]
 fn a_read_only_share_is_refused_and_cannot_be_cleared() {
     let mut conn = vault();
-    let id = editor_note(&conn);
+    let id = note(&conn);
     write(&mut conn, P, &id, &[set("a", "1")]).unwrap();
     crate::spaces::share_for_tests(&conn, "scope", Some("read_only"), Some("ada"), false).unwrap();
     conn.execute(
@@ -220,65 +263,157 @@ fn a_read_only_share_is_refused_and_cannot_be_cleared() {
 }
 
 #[test]
-fn a_note_without_a_document_holds_no_data_and_takes_none() {
+fn every_note_kind_takes_data_and_editor_saves_leave_it() {
     let mut conn = vault();
-    let id = note(&conn, NoteKind::Markdown, None);
-    let snapshot = subject(&conn, P, &id).unwrap().unwrap();
-    assert!(!snapshot.has_document && snapshot.entries.is_empty());
-    assert_eq!(
-        write(&mut conn, P, &id, &[set("a", "1")]).unwrap(),
-        WriteOutcome::NoDocument
-    );
-    assert!(stored(&conn, &id).is_empty(), "no document was made");
-    // So a body-only save, as an import or a template makes, still works.
-    notes::update(
-        &mut conn,
-        UpdateNote {
-            body: Some("edited".into()),
-            ..update(&id)
-        },
-    )
-    .unwrap();
+    for kind in [
+        NoteKind::Markdown,
+        NoteKind::Pdf,
+        NoteKind::Plugin("plugin.com.example.doc.page".into()),
+    ] {
+        let id = create(&conn, kind, None).unwrap();
+        write(&mut conn, P, &id, &[set("a", "1")]).unwrap();
+        // A body-only save, as an import or a template makes, and a save
+        // that replaces the editor state without naming its revision.
+        notes::update(
+            &mut conn,
+            UpdateNote {
+                body: Some("edited".into()),
+                ..update(&id)
+            },
+        )
+        .unwrap();
+        notes::update(
+            &mut conn,
+            UpdateNote {
+                yrs_state: Some(yrs_doc::editor_state_for_tests("other")),
+                ..update(&id)
+            },
+        )
+        .unwrap();
+        assert_eq!(entries(&conn, P, &id), [pair("a", "1")]);
+    }
 }
 
 #[test]
-fn a_plugin_document_keeps_its_data_through_body_saves() {
+fn a_note_is_created_with_data() {
+    let conn = vault();
+    let initial = |entries: &[(&str, &str)]| Initial {
+        plugin_id: P.into(),
+        entries: entries
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+    };
+    let id = create(
+        &conn,
+        NoteKind::Markdown,
+        Some(initial(&[("day", "\"2026-12-08\"")])),
+    )
+    .unwrap();
+    assert_eq!(entries(&conn, P, &id), [pair("day", "\"2026-12-08\"")]);
+    assert_eq!(
+        index(&conn),
+        [(id, P.into(), "day".into(), Value::Text("2026-12-08".into()))]
+    );
+
+    let notes_before: i64 = conn
+        .query_row("SELECT COUNT(*) FROM notes", [], |r| r.get(0))
+        .unwrap();
+    let too_large = format!("\"{}\"", "x".repeat(MAX_BYTES));
+    for bad in [
+        initial(&[("day", "{nope")]),
+        initial(&[("", "1")]),
+        initial(&[("a", &too_large)]),
+    ] {
+        assert!(matches!(
+            create(&conn, NoteKind::Markdown, Some(bad)),
+            Err(AppError::InvalidArg(_))
+        ));
+    }
+    let notes_after: i64 = conn
+        .query_row("SELECT COUNT(*) FROM notes", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(notes_after, notes_before, "a refused note is not created");
+}
+
+#[test]
+fn the_index_holds_short_strings_and_numbers_as_values() {
     let mut conn = vault();
-    let kind = NoteKind::Plugin("plugin.com.example.doc.page".into());
-    let id = note(&conn, kind, None);
-    assert_eq!(
-        write(&mut conn, P, &id, &[set("a", "1")]).unwrap(),
-        WriteOutcome::NoDocument
-    );
-    // Its first save makes the document that mirrors the body.
-    notes::update(
+    let id = note(&conn);
+    let long = format!("\"{}\"", "x".repeat(MAX_INDEXED_STRING_BYTES + 1));
+    let longest = format!("\"{}\"", "x".repeat(MAX_INDEXED_STRING_BYTES));
+    write(
         &mut conn,
-        UpdateNote {
-            body: Some("first".into()),
-            ..update(&id)
-        },
+        P,
+        &id,
+        &[
+            set("day", "\"2026-12-08\""),
+            set("count", "3"),
+            set("big", "18446744073709551615"),
+            set("ratio", "0.5"),
+            set("longest", &longest),
+            set("long", &long),
+            set("object", r#"{"a":1}"#),
+            set("list", "[1]"),
+            set("flag", "true"),
+            set("none", "null"),
+        ],
+    )
+    .unwrap();
+    let rows: Vec<_> = index(&conn)
+        .into_iter()
+        .map(|(_, _, key, value)| (key, value))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("big".into(), Value::Real(18446744073709551615.0)),
+            ("count".into(), Value::Integer(3)),
+            ("day".into(), Value::Text("2026-12-08".into())),
+            (
+                "longest".into(),
+                Value::Text("x".repeat(MAX_INDEXED_STRING_BYTES))
+            ),
+            ("ratio".into(), Value::Real(0.5)),
+        ]
+    );
+}
+
+#[test]
+fn the_index_follows_every_write_path_and_deletes() {
+    let mut conn = vault();
+    let id = note(&conn);
+    write(&mut conn, P, &id, &[set("a", "1"), set("b", "2")]).unwrap();
+    assert_eq!(index(&conn).len(), 2);
+
+    // A write path that never settles, such as a pulled note: the reader
+    // settles first.
+    let other = yrs_doc::write_plugin_data(&[], Q, &[set("c", "\"x\"")]).unwrap();
+    conn.execute(
+        "UPDATE notes SET plugin_data_state = ?2 WHERE id = ?1",
+        params![id, other],
     )
     .unwrap();
     assert_eq!(
-        write(&mut conn, P, &id, &[set("a", "1")]).unwrap(),
-        WriteOutcome::Written
+        index(&conn),
+        [(id.clone(), Q.into(), "c".into(), Value::Text("x".into()))]
     );
-    notes::update(
-        &mut conn,
-        UpdateNote {
-            body: Some("second".into()),
-            ..update(&id)
-        },
-    )
-    .unwrap();
-    assert_eq!(entries(&conn, P, &id), [pair("a", "1")]);
-    assert_eq!(yrs_doc::to_markdown(&stored(&conn, &id)), "second");
+
+    conn.execute("DELETE FROM notes WHERE id = ?1", params![id])
+        .unwrap();
+    assert!(index(&conn).is_empty());
+    let marks: i64 = conn
+        .query_row("SELECT COUNT(*) FROM note_plugin_data_stale", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(marks, 0);
 }
 
 #[test]
 fn a_trashed_note_is_no_subject_but_still_lists_its_data() {
     let mut conn = vault();
-    let id = editor_note(&conn);
+    let id = note(&conn);
     write(&mut conn, P, &id, &[set("a", "1")]).unwrap();
     conn.execute("UPDATE notes SET trashed_at = 1 WHERE id = ?1", params![id])
         .unwrap();
@@ -306,99 +441,12 @@ fn update(id: &str) -> UpdateNote {
     }
 }
 
-fn revision(conn: &Connection, id: &str) -> i64 {
-    notes::load(conn, id).unwrap().revision
-}
-
-#[test]
-fn a_write_while_the_editor_is_open_survives_its_saves() {
-    let mut conn = vault();
-    let id = editor_note(&conn);
-    // The editor opens the note.
-    let mut editor = stored(&conn, &id);
-    let mut base = revision(&conn, &id);
-
-    // The plugin writes while it is open; the editor does not hear of it.
-    write(&mut conn, P, &id, &[set("a", "1")]).unwrap();
-
-    // The editor saves an edit made from what it opened: merged, not replaced.
-    editor = yrs_doc::append_editor_block_for_tests(&editor, 7, "typed", None);
-    let saved = notes::update(
-        &mut conn,
-        UpdateNote {
-            body: Some("hello\n\ntyped".into()),
-            yrs_state: Some(editor.clone()),
-            base_revision: Some(base),
-            ..update(&id)
-        },
-    )
-    .unwrap();
-    assert_eq!(entries(&conn, P, &id), [pair("a", "1")]);
-    assert!(yrs_doc::live_strings(&stored(&conn, &id)).contains("typed"));
-
-    // It takes in what was saved, so its next save carries the data too.
-    editor = yrs_doc::merge_remote(&editor, &saved.yrs_state);
-    base = saved.revision;
-    editor = yrs_doc::append_editor_block_for_tests(&editor, 7, "more", None);
-    notes::update(
-        &mut conn,
-        UpdateNote {
-            body: Some("hello\n\ntyped\n\nmore".into()),
-            yrs_state: Some(editor),
-            base_revision: Some(base),
-            ..update(&id)
-        },
-    )
-    .unwrap();
-    let live = yrs_doc::live_strings(&stored(&conn, &id));
-    assert!(live.contains("typed") && live.contains("more"));
-    assert_eq!(entries(&conn, P, &id), [pair("a", "1")]);
-
-    // A removal while it is open sticks the same way.
-    let editor = stored(&conn, &id);
-    let base = revision(&conn, &id);
-    remove(&mut conn, &id, P).unwrap();
-    notes::update(
-        &mut conn,
-        UpdateNote {
-            body: Some("hello".into()),
-            yrs_state: Some(editor),
-            base_revision: Some(base),
-            ..update(&id)
-        },
-    )
-    .unwrap();
-    assert!(entries(&conn, P, &id).is_empty());
-}
-
-#[test]
-fn a_write_while_closed_is_there_when_the_editor_opens() {
-    let mut conn = vault();
-    let id = editor_note(&conn);
-    write(&mut conn, P, &id, &[set("a", "1")]).unwrap();
-    let opened = stored(&conn, &id);
-    let base = revision(&conn, &id);
-    let edited = yrs_doc::append_editor_block_for_tests(&opened, 7, "typed", None);
-    notes::update(
-        &mut conn,
-        UpdateNote {
-            body: Some("hello\n\ntyped".into()),
-            yrs_state: Some(edited),
-            base_revision: Some(base),
-            ..update(&id)
-        },
-    )
-    .unwrap();
-    assert_eq!(entries(&conn, P, &id), [pair("a", "1")]);
-}
-
 #[test]
 fn two_devices_writing_different_keys_merge() {
-    let base = yrs_doc::editor_state_for_tests("hello");
     let mut laptop = vault();
     let mut phone = vault();
-    let id_laptop = note(&laptop, NoteKind::Markdown, Some(&base));
-    let id_phone = note(&phone, NoteKind::Markdown, Some(&base));
+    let id_laptop = note(&laptop);
+    let id_phone = note(&phone);
     write(
         &mut laptop,
         P,
@@ -425,39 +473,5 @@ fn two_devices_writing_different_keys_merge() {
             ]
         );
         assert_eq!(yrs_doc::plugin_data_owners(&merged), [Q, P]);
-        assert!(yrs_doc::live_strings(&merged).contains("hello"));
     }
-}
-
-#[test]
-fn a_state_only_save_keeps_the_data_when_it_names_its_revision() {
-    let mut conn = vault();
-    let opened = yrs_doc::editor_state_for_tests("annotations");
-    let id = note(&conn, NoteKind::Pdf, Some(&opened));
-    let base = revision(&conn, &id);
-    write(&mut conn, P, &id, &[set("a", "1")]).unwrap();
-    let edited = yrs_doc::append_editor_block_for_tests(&opened, 7, "mark", None);
-    notes::update(
-        &mut conn,
-        UpdateNote {
-            yrs_state: Some(edited.clone()),
-            base_revision: Some(base),
-            ..update(&id)
-        },
-    )
-    .unwrap();
-    assert_eq!(entries(&conn, P, &id), [pair("a", "1")]);
-    assert!(yrs_doc::live_strings(&stored(&conn, &id)).contains("mark"));
-
-    // Without it the save replaces, which is why every editor names it.
-    write(&mut conn, P, &id, &[set("b", "2")]).unwrap();
-    notes::update(
-        &mut conn,
-        UpdateNote {
-            yrs_state: Some(edited),
-            ..update(&id)
-        },
-    )
-    .unwrap();
-    assert!(entries(&conn, P, &id).is_empty());
 }

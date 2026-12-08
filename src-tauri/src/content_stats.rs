@@ -93,6 +93,7 @@ mod tests {
                         parent_collection_id: None,
                         note_kind: Some("markdown".into()),
                         tags: Vec::new(),
+                        plugin_data: None,
                     },
                 )
             })

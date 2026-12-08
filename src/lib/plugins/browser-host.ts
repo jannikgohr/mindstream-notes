@@ -66,7 +66,6 @@ export interface HostNoteDataSubject {
   noteId: string;
   note?: {
     editable: boolean;
-    hasDocument: boolean;
     /** Key to JSON text. */
     entries: Record<string, string>;
   };
@@ -629,24 +628,22 @@ export function browserHostImports(
         refuse('invalid', `${name}: the value is not JSON`);
       }
     } else if (!data.entries.has(key)) return;
-    if (!data.hasDocument)
-      refuse(
-        'unavailable',
-        `${note} has no document yet. A note gets one when it is first opened and saved`
-      );
     if (!data.editable)
       refuse(
         'unavailable',
         `${note} is in a shared folder this account may not edit`
       );
+    const sizeOf = (entries: Map<string, string>) =>
+      [...entries].reduce(
+        (sum, [k, v]) => sum + utf8Length(k) + utf8Length(v),
+        0
+      );
     const entries = new Map(data.entries);
     if (value === null) entries.delete(key);
     else entries.set(key, value);
-    const size = [...entries].reduce(
-      (sum, [k, v]) => sum + utf8Length(k) + utf8Length(v),
-      0
-    );
-    if (size > MAX_NOTE_DATA_BYTES)
+    const size = sizeOf(entries);
+    // Data a merge took past the cap may still shrink.
+    if (size > MAX_NOTE_DATA_BYTES && size > sizeOf(data.entries))
       refuse(
         'invalid',
         `${name}: the plugin's data on this note would be ${size} bytes, more than the ${MAX_NOTE_DATA_BYTES} allowed`

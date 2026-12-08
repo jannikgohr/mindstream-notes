@@ -17,7 +17,6 @@ import {
 export interface NoteDataSubject {
   noteId: string;
   editable: boolean;
-  hasDocument: boolean;
   /** Key to JSON text. */
   entries: Record<string, string>;
 }
@@ -25,7 +24,6 @@ export interface NoteDataSubject {
 export type NoteDataWriteOutcome =
   | 'written'
   | 'gone'
-  | 'no-document'
   | 'read-only'
   | 'too-large';
 

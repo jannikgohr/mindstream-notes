@@ -1703,6 +1703,7 @@ mod receipt_tests {
                 parent_collection_id: None,
                 note_kind: None,
                 tags: Vec::new(),
+                plugin_data: None,
             },
         )
         .unwrap()

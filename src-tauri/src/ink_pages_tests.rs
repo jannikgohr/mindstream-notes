@@ -52,6 +52,7 @@ fn create_ink(conn: &rusqlite::Connection) -> String {
             parent_collection_id: None,
             note_kind: Some(notes::NoteKind::Ink),
             tags: Vec::new(),
+            plugin_data: None,
         },
     )
     .unwrap()

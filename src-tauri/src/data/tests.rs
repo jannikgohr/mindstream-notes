@@ -29,6 +29,7 @@ fn make_note(db: &Db, parent: Option<String>) -> String {
                 parent_collection_id: parent,
                 note_kind: None,
                 tags: Vec::new(),
+                plugin_data: None,
             },
         )
     })

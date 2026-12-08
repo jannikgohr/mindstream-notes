@@ -46,7 +46,6 @@ export interface HostOptions {
   noteData?: {
     noteId: string;
     editable?: boolean;
-    hasDocument?: boolean;
     entries?: Map<string, string>;
   };
   /** What the user granted. Nothing by default. */

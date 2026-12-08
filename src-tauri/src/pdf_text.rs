@@ -87,6 +87,7 @@ mod tests {
                     parent_collection_id: None,
                     note_kind: Some("pdf".into()),
                     tags: Vec::new(),
+                    plugin_data: None,
                 },
             )
         })
@@ -176,6 +177,7 @@ mod tests {
                         parent_collection_id: None,
                         note_kind: None,
                         tags: Vec::new(),
+                        plugin_data: None,
                     },
                 )
             })

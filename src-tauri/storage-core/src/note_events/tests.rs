@@ -18,6 +18,7 @@ fn create(conn: &Connection, kind: NoteKind) -> String {
             parent_collection_id: None,
             note_kind: Some(kind),
             tags: Vec::new(),
+            plugin_data: None,
         },
     )
     .unwrap();

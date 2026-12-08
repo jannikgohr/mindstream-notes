@@ -191,7 +191,6 @@ async function browserNoteData(
     note: snapshot
       ? {
           editable: snapshot.editable,
-          hasDocument: snapshot.hasDocument,
           entries: snapshot.entries
         }
       : undefined
