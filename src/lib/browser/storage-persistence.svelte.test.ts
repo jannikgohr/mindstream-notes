@@ -21,14 +21,19 @@ describe('keeping the vault after a restore', () => {
         estimate: async () => ({})
       }
     });
+    // The stubs resolve at once, so a request settles within one task.
+    const settled = () => new Promise((resolve) => setTimeout(resolve));
     (await freshPage()).askToPersistAfterReload();
+    await settled();
     expect(persist).not.toHaveBeenCalled();
 
     const reloaded = await freshPage();
     reloaded.askIfCarriedOverReload();
-    await vi.waitFor(() => expect(persist).toHaveBeenCalledOnce());
+    await settled();
+    expect(persist).toHaveBeenCalledOnce();
     reloaded.askIfCarriedOverReload();
     (await freshPage()).askIfCarriedOverReload();
+    await settled();
     expect(persist).toHaveBeenCalledOnce();
   });
 });
