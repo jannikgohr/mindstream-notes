@@ -3,7 +3,8 @@
 # on its own, and a dpkg lock held by the image's own updater is waited out
 # for two minutes. A mirror that is slow rather than down still gets through
 # these, so the caller sets the overall limit (timeout-minutes, or the limit
-# given to ci-background.sh).
+# given to ci-background.sh). Callers allow 15 minutes: a green install takes
+# 1-5, but one on a degraded mirror took 14.6 and still finished.
 #
 #   scripts/ci-apt-install.sh [apt-get install options] <package...>
 set -euo pipefail
