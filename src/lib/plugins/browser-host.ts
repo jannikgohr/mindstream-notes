@@ -7,10 +7,12 @@
  * imports. They answer as the Rust host does: `clock` follows `dates.rs`,
  * `markdown` follows `markdown.rs`, and permissions, refusals and their
  * messages follow `host.rs`. Storage works on a copy of the plugin's files
- * (`browser-storage.ts`). A browser has no native tools, so tool calls refuse
- * as they do on mobile.
+ * (`browser-storage.ts`), and `batch` runs commands through these same
+ * imports (`browser-batch.ts`). A browser has no native tools, so tool calls
+ * refuse as they do on mobile.
  */
 
+import { executeBatch, type BatchCommand } from './browser-batch';
 import { MAX_STORAGE_FILE_BYTES, type PluginFiles } from './browser-storage';
 
 /** `types.note-meta`, as jco lifts and lowers it. */
@@ -650,7 +652,7 @@ export function browserHostImports(
     if (!files) refuse('unavailable', NO_DATA_DIRECTORY);
     return files;
   };
-  return {
+  const imports: Record<string, Record<string, unknown>> = {
     'mindstream:plugin/types': {},
     'mindstream:plugin/runtime': {
       log(level: LogLevel, message: string) {
@@ -658,8 +660,10 @@ export function browserHostImports(
       },
       uuid: newUuid,
       randomBytes(len: number) {
+        // A trap here, as in the app, and an execution failure in a batch.
         if (len > MAX_RANDOM_BYTES)
-          throw new Error(
+          refuse(
+            'invalid',
             `random-bytes: at most ${MAX_RANDOM_BYTES} bytes per call`
           );
         return crypto.getRandomValues(new Uint8Array(len));
@@ -829,4 +833,9 @@ export function browserHostImports(
       }
     }
   };
+  imports['mindstream:plugin/batch'] = {
+    execute: (commands: BatchCommand[]) =>
+      executeBatch(imports as never, commands)
+  };
+  return imports;
 }
