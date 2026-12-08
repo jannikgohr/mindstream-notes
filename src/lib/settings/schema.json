@@ -680,6 +680,7 @@
             },
             {
               "id": "language.spellcheck.languages",
+              "nativeOnly": true,
               "scope": "V",
               "type": "multi-select",
               "default": ["en_US"],
@@ -707,6 +708,7 @@
             },
             {
               "id": "language.spellcheck.dictionaries",
+              "nativeOnly": true,
               "scope": "D",
               "type": "custom",
               "customId": "spellcheck-dictionaries",
@@ -717,6 +719,7 @@
             },
             {
               "id": "language.spellcheck.customWords",
+              "nativeOnly": true,
               "scope": "V",
               "type": "custom",
               "customId": "spellcheck-custom-words",

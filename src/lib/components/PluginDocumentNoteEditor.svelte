@@ -56,7 +56,8 @@
     checkSegments,
     spellcheckEnabled,
     subscribeDiagnosticsInvalidated,
-    suggestFor
+    suggestFor,
+    usesBrowserSpellcheck
   } from '$lib/diagnostics/editor-diagnostics.svelte';
   import {
     closeDiagnosticPopover,
@@ -1361,6 +1362,7 @@ parentWindow.postMessage({ type: 'mindstream-plugin-preview-ready' }, '*');
             {autoPairEnabled}
             diagnosticsCheck={checkSegments}
             diagnosticsEnabled={spellcheckEnabled}
+            browserSpellcheck={usesBrowserSpellcheck()}
             {subscribeDiagnosticsInvalidated}
             onDiagnosticMenu={handleDiagnosticMenu}
             onDiagnosticMenuDismiss={closeDiagnosticPopover}

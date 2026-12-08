@@ -69,6 +69,21 @@ describe('lookups', () => {
     );
     agent.mockRestore();
   });
+
+  it('tDescription has browser text only outside the native app', () => {
+    const entry = en.settings['language.spellcheck.enabled'];
+    expect(tDescription('settings', 'language.spellcheck.enabled')).toBe(
+      entry.descriptionInBrowser
+    );
+    vi.stubGlobal('__TAURI_INTERNALS__', {});
+    try {
+      expect(tDescription('settings', 'language.spellcheck.enabled')).toBe(
+        entry.description
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe('tUiFormat', () => {

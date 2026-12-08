@@ -21,6 +21,10 @@
   import { Button } from '$lib/components/ui/button';
   import { formatNoteDateTime } from '$lib/date-time';
   import { tUi } from '$lib/settings/i18n.svelte';
+  import {
+    browserSpellcheckEnabled,
+    usesBrowserSpellcheck
+  } from '$lib/diagnostics/editor-diagnostics.svelte';
   import type { PdfAnnotation } from './types';
 
   interface Props {
@@ -251,6 +255,9 @@
       class="min-h-16 w-full resize-y border-t border-border bg-transparent px-3 py-2 text-xs leading-relaxed outline-none transition-colors placeholder:text-muted-foreground focus:bg-background disabled:cursor-not-allowed disabled:opacity-60"
       value={annotation.body ?? ''}
       placeholder={tUi('pdf.comments.placeholder')}
+      spellcheck={usesBrowserSpellcheck()
+        ? browserSpellcheckEnabled()
+        : undefined}
       disabled={isTrashed}
       oninput={(event) =>
         onUpdate(annotation.id, {

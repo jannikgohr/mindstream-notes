@@ -30,6 +30,7 @@ import {
   invalidateDiagnostics,
   subscribeDiagnosticsInvalidated
 } from './invalidate';
+import { isTauri } from '$lib/api/core';
 import { getSettingValue } from '$lib/settings/store.svelte';
 import { tUi } from '$lib/settings/i18n.svelte';
 
@@ -222,6 +223,24 @@ export function registerProvider(provider: DiagnosticProvider): () => void {
   };
 }
 
+/**
+ * Whether the browser's own spellchecker does the checking.
+ *
+ * True in web builds, which have no backend for the dictionaries. Prose fields
+ * there carry `spellcheck="true"`, and the app's checker stays out of the way,
+ * so a checker extension such as LanguageTool can work on the same fields.
+ * Native builds keep the webview's checker off: it would draw a second set of
+ * squiggles beside the app's. `language.spellcheck.enabled` governs both.
+ */
+export function usesBrowserSpellcheck(): boolean {
+  return !isTauri();
+}
+
+/** The `spellcheck` attribute for a plain prose field such as a title. */
+export function browserSpellcheckEnabled(): boolean {
+  return usesBrowserSpellcheck() && spellcheckEnabled();
+}
+
 export function spellcheckEnabled(): boolean {
   return (
     (getSettingValue('language.spellcheck.enabled') as boolean | undefined) ??
@@ -238,8 +257,9 @@ export function spellcheckLanguages(): string[] {
  * Check a document's segments. Handed to the editor plugins, which own
  * debouncing, cancellation and rendering.
  *
- * Returns nothing when the feature is off or no language is selected, so the
- * surfaces do not need to know why there is nothing to draw.
+ * Returns nothing when the feature is off, the browser does the checking or
+ * no language is selected, so the surfaces do not need to know why there is
+ * nothing to draw.
  */
 export async function checkSegments(
   segments: Segment[],
@@ -247,7 +267,7 @@ export async function checkSegments(
   /** Draw what is known so far, so a fast checker is not held up by a slow one. */
   onPartial?: (diagnostics: Diagnostic[]) => void
 ): Promise<Diagnostic[]> {
-  if (!spellcheckEnabled()) return [];
+  if (usesBrowserSpellcheck() || !spellcheckEnabled()) return [];
   const languages = spellcheckLanguages();
   if (languages.length === 0) return [];
 

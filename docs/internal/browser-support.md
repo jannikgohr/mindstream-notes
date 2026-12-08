@@ -344,6 +344,30 @@ because the plugin Worker imports components lazily.
 The on/off switch is saved in localStorage under
 `notes-app:browser-plugins-enabled:v1`. Typst starts off, as its manifest asks.
 
+## Spelling
+
+The browser checks spelling itself. The Rust dictionaries need the backend, so
+in a web build `usesBrowserSpellcheck()` (`lib/diagnostics/editor-diagnostics.svelte.ts`)
+turns prose fields to `spellcheck="true"` and `checkSegments` returns nothing,
+so the app never draws its own squiggles beside the browser's. Native builds
+keep the webview's checker off. The prose fields are the WYSIWYG and source
+editors, note titles, Kanban card descriptions and PDF comments.
+
+Inside those fields, text that is not prose carries `spellcheck="false"`. In
+the WYSIWYG editor that is inline code and note and user links, matching what
+the app's checker skips. Code blocks are CodeMirror, which turns spellcheck
+off on its own. In the source editor and card descriptions, the ranges the
+diagnostics syntax ignores are marked after each debounced check.
+Fields for names, tags, searches, URLs, credentials and settings stay off.
+
+`language.spellcheck.enabled` still applies in the browser. Languages, the
+dictionaries and the personal dictionary are `nativeOnly`: the browser uses
+its own languages and dictionary. Plugin text checkers do not run in the
+browser. The LanguageTool browser extension attaches to the same fields
+instead. A production build cancels unhandled right-clicks, but lets them
+through in browser text fields, because the browser's menu holds the
+suggestions.
+
 ## Native-only features
 
 The browser hides what only the native app can do: the tray, start on login,
@@ -361,10 +385,10 @@ that belongs in the browser.
 
 ## Remaining increments
 
-Third-party plugins stay app-only, and LanguageTool checks stay out of the
-browser.
+Third-party plugins stay app-only. The app's LanguageTool checks stay out of
+the browser; the LanguageTool browser extension takes their place.
 
-1. Add spellcheck in a worker and separate vaults on one origin.
+1. Add separate vaults on one origin.
 2. Complete credentials and networking for the steps below.
 3. Port the vendored client's blocking HTTP calls and the app's blocking auth
    and sync entry points to async transport. Keep the Etebase ciphertext,

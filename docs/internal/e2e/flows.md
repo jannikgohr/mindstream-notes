@@ -521,7 +521,8 @@ popovers inside the editors (`editor/plugins/**`). Tokenizing, the syntax
 scanners, bus precedence, suggestion ranking and the checker HTTP client are
 unit-tested. Dictionaries loaded by `spellbook`, the `spellcheck_*` commands,
 the personal dictionary in SQLite and decorations over a live document need the
-app.
+app. Web builds hand spelling to the browser instead; see
+[browser support](../browser-support.md#spelling).
 
 ### 5.1 Install a dictionary → a misspelling is flagged (P1)
 
