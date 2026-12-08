@@ -3,6 +3,7 @@
 
 extern crate rmp_serde;
 
+use maybe_async::maybe_async;
 use std::convert::TryInto;
 use std::iter;
 use std::sync::Arc;
@@ -149,13 +150,15 @@ impl Account {
     /// # Arguments:
     /// * `client` - the already setup [`Client`] object
     #[deprecated = "Use `Client::is_server_valid` instead"]
-    pub fn is_etebase_server(client: &Client) -> Result<bool> {
-        client.is_server_valid()
+    #[maybe_async]
+    pub async fn is_etebase_server(client: &Client) -> Result<bool> {
+        client.is_server_valid().await
     }
 
     /// Creates a new user on the server and returns a handle to it. The user is authenticated
     /// using the given `password`.
-    pub fn signup(client: Client, user: &User, password: &str) -> Result<Self> {
+    #[maybe_async]
+    pub async fn signup(client: Client, user: &User, password: &str) -> Result<Self> {
         super::init()?;
 
         // only the first 16 bytes of the salt are used for key generation, but previous
@@ -163,12 +166,13 @@ impl Account {
         let salt = randombytes_array::<32>();
         let main_key = derive_key(&salt[..16].try_into().unwrap(), password)?;
 
-        Self::signup_common(client, user, main_key, &salt)
+        Self::signup_common(client, user, main_key, &salt).await
     }
 
     /// Creates a new user on the server and returns a handle to it. The user is authenticated
     /// using a cryptographically secure random 32-byte `main_key` instead of a password.
-    pub fn signup_key(client: Client, user: &User, main_key: &[u8]) -> Result<Self> {
+    #[maybe_async]
+    pub async fn signup_key(client: Client, user: &User, main_key: &[u8]) -> Result<Self> {
         super::init()?;
 
         let main_key: [u8; 32] = main_key
@@ -179,10 +183,11 @@ impl Account {
         // not actually used for anything; generate it anyway for consistency.
         let salt = randombytes_array::<32>();
 
-        Self::signup_common(client, user, main_key, &salt)
+        Self::signup_common(client, user, main_key, &salt).await
     }
 
-    fn signup_common(
+    #[maybe_async]
+    async fn signup_common(
         mut client: Client,
         user: &User,
         main_key: [u8; SYMMETRIC_KEY_SIZE],
@@ -200,13 +205,15 @@ impl Account {
         let content = [&account_key, identity_crypto_manager.privkey()].concat();
         let encrypted_content = main_crypto_manager.0.encrypt(&content, None)?;
 
-        let login_response = authenticator.signup(
-            user,
-            salt,
-            login_crypto_manager.pubkey(),
-            identity_crypto_manager.pubkey(),
-            &encrypted_content,
-        )?;
+        let login_response = authenticator
+            .signup(
+                user,
+                salt,
+                login_crypto_manager.pubkey(),
+                identity_crypto_manager.pubkey(),
+                &encrypted_content,
+            )
+            .await?;
 
         client.set_token(Some(&login_response.token));
 
@@ -224,16 +231,17 @@ impl Account {
     }
 
     /// Authenticates a user using their `password` and returns an `Account` handle on success.
-    pub fn login(client: Client, username: &str, password: &str) -> Result<Self> {
+    #[maybe_async]
+    pub async fn login(client: Client, username: &str, password: &str) -> Result<Self> {
         super::init()?;
 
         let authenticator = Authenticator::new(&client);
-        let login_challenge = match authenticator.get_login_challenge(username) {
+        let login_challenge = match authenticator.get_login_challenge(username).await {
             Err(Error::Unauthorized(s)) => {
                 // FIXME: fragile, we should have a proper error value or actually use codes
                 if s == "User not properly init" {
                     let user = User::new(username, "init@localhost");
-                    return Self::signup(client, &user, password);
+                    return Self::signup(client, &user, password).await;
                 } else {
                     return Err(Error::Unauthorized(s));
                 }
@@ -253,12 +261,13 @@ impl Account {
             .unwrap();
         let main_key = derive_key(&salt, password)?;
 
-        Self::login_common(client, username, main_key, login_challenge)
+        Self::login_common(client, username, main_key, login_challenge).await
     }
 
     /// Authenticates a user using the same `main_key` as was provided to
     /// [`signup_key`](Self::signup_key) and returns an `Account` handle on success.
-    pub fn login_key(client: Client, username: &str, main_key: &[u8]) -> Result<Self> {
+    #[maybe_async]
+    pub async fn login_key(client: Client, username: &str, main_key: &[u8]) -> Result<Self> {
         super::init()?;
 
         let main_key: [u8; 32] = main_key
@@ -266,12 +275,12 @@ impl Account {
             .map_err(|_| Error::ProgrammingError("Key should be exactly 32 bytes long."))?;
 
         let authenticator = Authenticator::new(&client);
-        let login_challenge = match authenticator.get_login_challenge(username) {
+        let login_challenge = match authenticator.get_login_challenge(username).await {
             Err(Error::Unauthorized(s)) => {
                 // FIXME: fragile, we should have a proper error value or actually use codes
                 if s == "User not properly init" {
                     let user = User::new(username, "init@localhost");
-                    return Self::signup_key(client, &user, &main_key[..]);
+                    return Self::signup_key(client, &user, &main_key[..]).await;
                 } else {
                     return Err(Error::Unauthorized(s));
                 }
@@ -279,10 +288,11 @@ impl Account {
             rest => rest?,
         };
 
-        Self::login_common(client, username, main_key, login_challenge)
+        Self::login_common(client, username, main_key, login_challenge).await
     }
 
-    fn login_common(
+    #[maybe_async]
+    async fn login_common(
         mut client: Client,
         username: &str,
         main_key: [u8; SYMMETRIC_KEY_SIZE],
@@ -308,7 +318,7 @@ impl Account {
 
         let signature = login_crypto_manager.sign_detached(&response)?;
 
-        let login_response = authenticator.login(&response, &signature)?;
+        let login_response = authenticator.login(&response, &signature).await?;
 
         client.set_token(Some(&login_response.token));
 
@@ -338,11 +348,14 @@ impl Account {
     }
 
     /// Fetch a new auth token for the account and update the [`Account`] object with it
-    pub fn fetch_token(&mut self) -> Result<()> {
+    #[maybe_async]
+    pub async fn fetch_token(&mut self) -> Result<()> {
         let mut client = (*self.client).clone();
         client.set_token(None);
         let authenticator = Authenticator::new(&client);
-        let login_challenge = authenticator.get_login_challenge(&self.user.username)?;
+        let login_challenge = authenticator
+            .get_login_challenge(&self.user.username)
+            .await?;
 
         let version = self.version;
 
@@ -364,7 +377,7 @@ impl Account {
 
         let signature = login_crypto_manager.sign_detached(&response)?;
 
-        let login_response = authenticator.login(&response, &signature)?;
+        let login_response = authenticator.login(&response, &signature).await?;
 
         client.set_token(Some(&login_response.token));
         self.client = Arc::new(client);
@@ -385,12 +398,13 @@ impl Account {
 
     /// Change the user's login password. If the account currently uses key-based login, the key is
     /// invalidated and subsequent logins have to use the password.
-    pub fn change_password(&mut self, new_password: &str) -> Result<()> {
+    #[maybe_async]
+    pub async fn change_password(&mut self, new_password: &str) -> Result<()> {
         let authenticator = Authenticator::new(&self.client);
         let version = self.version;
         let username = &self.user.username;
         let main_key = &self.main_key;
-        let login_challenge = authenticator.get_login_challenge(username)?;
+        let login_challenge = authenticator.get_login_challenge(username).await?;
 
         let old_main_crypto_manager = MainCryptoManager::new(main_key, version)?;
         let content = old_main_crypto_manager
@@ -444,7 +458,7 @@ impl Account {
 
         let signature = old_login_crypto_manager.sign_detached(&response)?;
 
-        authenticator.change_password(&response, &signature)?;
+        authenticator.change_password(&response, &signature).await?;
 
         self.main_key = main_key;
         self.user.encrypted_content = encrypted_content;
@@ -452,17 +466,19 @@ impl Account {
     }
 
     /// Fetch the link to the user dashboard of the account
-    pub fn fetch_dashboard_url(&self) -> Result<String> {
+    #[maybe_async]
+    pub async fn fetch_dashboard_url(&self) -> Result<String> {
         let authenticator = Authenticator::new(&self.client);
 
-        authenticator.fetch_dashboard_url()
+        authenticator.fetch_dashboard_url().await
     }
 
     /// Logout the user from the current session and invalidate the authentication token
-    pub fn logout(&self) -> Result<()> {
+    #[maybe_async]
+    pub async fn logout(&self) -> Result<()> {
         let authenticator = Authenticator::new(&self.client);
 
-        authenticator.logout()
+        authenticator.logout().await
     }
 
     /// Serializes the account object to a string for restoring it later using [`restore`](Self::restore).
@@ -577,7 +593,8 @@ impl Account {
     /// * `access_level` - what they may do there: read, or read and write
     /// * `options` - how many people, for how long, and whether the link may
     ///   create an account
-    pub fn create_invite_link(
+    #[maybe_async]
+    pub async fn create_invite_link(
         &self,
         collection: &Collection,
         access_level: CollectionAccessLevel,
@@ -593,16 +610,17 @@ impl Account {
             &pubkey,
             access_level,
         )?;
-        crate::mindstream::links::create(&self.client, secret, &sealed, options)
+        crate::mindstream::links::create(&self.client, secret, &sealed, options).await
     }
 
     /// The invite links into a collection that have not expired, the ones that
     /// are used up among them
-    pub fn invite_links(
+    #[maybe_async]
+    pub async fn invite_links(
         &self,
         collection: &Collection,
     ) -> Result<Vec<crate::mindstream::LinkInfo>> {
-        crate::mindstream::links::list(&self.client, collection.uid())
+        crate::mindstream::links::list(&self.client, collection.uid()).await
     }
 
     /// Remove an invite link, so that it lets nobody else in
@@ -610,17 +628,20 @@ impl Account {
     /// # Arguments:
     /// * `uid` - the link's uid, from [`InviteLink::uid`](crate::InviteLink::uid)
     ///   or [`LinkInfo::uid`](crate::LinkInfo::uid)
-    pub fn revoke_invite_link(&self, uid: &str) -> Result<()> {
-        crate::mindstream::links::revoke(&self.client, uid)
+    #[maybe_async]
+    pub async fn revoke_invite_link(&self, uid: &str) -> Result<()> {
+        crate::mindstream::links::revoke(&self.client, uid).await
     }
 
     /// Join the collection an invite link leads to
-    pub fn claim_invite_link(&self, link: &crate::mindstream::InviteLink) -> Result<()> {
+    #[maybe_async]
+    pub async fn claim_invite_link(&self, link: &crate::mindstream::InviteLink) -> Result<()> {
         link.claim(
             &self.client,
             &self.account_crypto_manager,
             &self.user.username,
         )
+        .await
     }
 
     /// Return a [`CollectionManager`] for creating, fetching and uploading collections
@@ -725,8 +746,16 @@ impl CollectionManager {
     /// # Arguments:
     /// * `col_uid` - the UID of the collection to be fetched
     /// * `options` - parameters to tune or optimize the fetch
-    pub fn fetch(&self, col_uid: &StrBase64, options: Option<&FetchOptions>) -> Result<Collection> {
-        let encrypted_collection = self.collection_manager_online.fetch(col_uid, options)?;
+    #[maybe_async]
+    pub async fn fetch(
+        &self,
+        col_uid: &StrBase64,
+        options: Option<&FetchOptions<'_>>,
+    ) -> Result<Collection> {
+        let encrypted_collection = self
+            .collection_manager_online
+            .fetch(col_uid, options)
+            .await?;
         Collection::new(
             self.account_crypto_manager.clone(),
             encrypted_collection.crypto_manager(&self.account_crypto_manager)?,
@@ -739,12 +768,13 @@ impl CollectionManager {
     /// # Arguments:
     /// * `collection_type` - the type of [`Item`]s stored in the collection
     /// * `options` - parameters to tune or optimize the fetch
-    pub fn list(
+    #[maybe_async]
+    pub async fn list(
         &self,
         collection_type: &str,
-        options: Option<&FetchOptions>,
+        options: Option<&FetchOptions<'_>>,
     ) -> Result<CollectionListResponse<Collection>> {
-        self.list_multi(iter::once(collection_type), options)
+        self.list_multi(iter::once(collection_type), options).await
     }
 
     /// Fetch all [`Collection`]s of the supplied types from the server and return a [`CollectionListResponse`]
@@ -752,10 +782,11 @@ impl CollectionManager {
     /// # Arguments:
     /// * `collection_type` - array of strings denoting the collection types
     /// * `options` - parameters to tune or optimize the fetch
-    pub fn list_multi<I>(
+    #[maybe_async]
+    pub async fn list_multi<I>(
         &self,
         collection_types: I,
-        options: Option<&FetchOptions>,
+        options: Option<&FetchOptions<'_>>,
     ) -> Result<CollectionListResponse<Collection>>
     where
         I: IntoIterator,
@@ -768,7 +799,8 @@ impl CollectionManager {
         });
         let response = self
             .collection_manager_online
-            .list_multi(collection_type_uids, options)?;
+            .list_multi(collection_type_uids, options)
+            .await?;
 
         let data: Result<Vec<Collection>> = response
             .data
@@ -795,13 +827,20 @@ impl CollectionManager {
     /// # Arguments:
     /// * `collection` - the collection object to be uploaded
     /// * `options` - parameters to tune or optimize the upload
-    pub fn upload(&self, collection: &Collection, options: Option<&FetchOptions>) -> Result<()> {
+    #[maybe_async]
+    pub async fn upload(
+        &self,
+        collection: &Collection,
+        options: Option<&FetchOptions<'_>>,
+    ) -> Result<()> {
         let col = &collection.col;
         if col._is_new() {
-            self.collection_manager_online.create(col, options)?;
+            self.collection_manager_online.create(col, options).await?;
         } else {
             let item_manager_online = ItemManagerOnline::new(Arc::clone(&self.client), col);
-            item_manager_online.batch(vec![col.item()].into_iter(), std::iter::empty(), options)?;
+            item_manager_online
+                .batch(vec![col.item()].into_iter(), std::iter::empty(), options)
+                .await?;
         }
 
         Ok(())
@@ -810,9 +849,11 @@ impl CollectionManager {
     /// Upload a new [`Collection`] as the account's vault. A Mindstream
     /// server keeps one vault per account and refuses another with
     /// [`Error::Conflict`].
-    pub fn upload_vault(&self, collection: &Collection) -> Result<()> {
+    #[maybe_async]
+    pub async fn upload_vault(&self, collection: &Collection) -> Result<()> {
         self.collection_manager_online
             .create_as(&collection.col, None, true)
+            .await
     }
 
     /// Upload a [`Collection`] using a transaction
@@ -822,21 +863,20 @@ impl CollectionManager {
     /// # Arguments:
     /// * `collection` - the collection object to be uploaded
     /// * `options` - parameters to tune or optimize the upload
-    pub fn transaction(
+    #[maybe_async]
+    pub async fn transaction(
         &self,
         collection: &Collection,
-        options: Option<&FetchOptions>,
+        options: Option<&FetchOptions<'_>>,
     ) -> Result<()> {
         let col = &collection.col;
         if col._is_new() {
-            self.collection_manager_online.create(col, options)?;
+            self.collection_manager_online.create(col, options).await?;
         } else {
             let item_manager_online = ItemManagerOnline::new(Arc::clone(&self.client), col);
-            item_manager_online.transaction(
-                vec![col.item()].into_iter(),
-                std::iter::empty(),
-                options,
-            )?;
+            item_manager_online
+                .transaction(vec![col.item()].into_iter(), std::iter::empty(), options)
+                .await?;
         }
 
         Ok(())
@@ -984,15 +1024,20 @@ impl ItemManager {
     /// # Arguments:
     /// * `item_uid` - the UID of the collection to be fetched
     /// * `options` - parameters to tune or optimize the fetch
-    pub fn fetch(&self, item_uid: &StrBase64, options: Option<&FetchOptions>) -> Result<Item> {
-        let encrypted_item = self.item_manager_online.fetch(item_uid, options)?;
+    #[maybe_async]
+    pub async fn fetch(
+        &self,
+        item_uid: &StrBase64,
+        options: Option<&FetchOptions<'_>>,
+    ) -> Result<Item> {
+        let encrypted_item = self.item_manager_online.fetch(item_uid, options).await?;
         let mut item = Item::new(
             encrypted_item.crypto_manager(&self.collection_crypto_manager)?,
             encrypted_item,
         )?;
         let wants_content = options.map_or(true, FetchOptions::wants_content);
         if wants_content && !item.is_deleted() && item.is_missing_content() {
-            self.download_content(&mut item)?;
+            self.download_content(&mut item).await?;
         }
         Ok(item)
     }
@@ -1028,8 +1073,9 @@ impl ItemManager {
     ///
     /// # Arguments:
     /// * `options` - parameters to tune or optimize the fetch
-    pub fn list(&self, options: Option<&FetchOptions>) -> Result<ItemListResponse<Item>> {
-        let response = self.item_manager_online.list(options)?;
+    #[maybe_async]
+    pub async fn list(&self, options: Option<&FetchOptions<'_>>) -> Result<ItemListResponse<Item>> {
+        let response = self.item_manager_online.list(options).await?;
         let (data, unreadable) = self.open_items(response.data);
         Ok(ItemListResponse {
             data,
@@ -1044,13 +1090,17 @@ impl ItemManager {
     /// # Arguments:
     /// * `item` - the item for which to fetch the revision history
     /// * `options` - parameters to tune or optimize the fetch
-    pub fn item_revisions(
+    #[maybe_async]
+    pub async fn item_revisions(
         &self,
         item: &Item,
-        options: Option<&FetchOptions>,
+        options: Option<&FetchOptions<'_>>,
     ) -> Result<IteratorListResponse<Item>> {
         let item = &item.item;
-        let response = self.item_manager_online.item_revisions(item, options)?;
+        let response = self
+            .item_manager_online
+            .item_revisions(item, options)
+            .await?;
         let (data, unreadable) = self.open_items(response.data);
         Ok(IteratorListResponse {
             data,
@@ -1065,16 +1115,20 @@ impl ItemManager {
     /// # Arguments:
     /// * `items` - the list of UIDs for the items to be fetched
     /// * `options` - parameters to tune or optimize the fetch
-    pub fn fetch_updates<'a, I>(
+    #[maybe_async]
+    pub async fn fetch_updates<'a, I>(
         &self,
         items: I,
-        options: Option<&FetchOptions>,
+        options: Option<&FetchOptions<'_>>,
     ) -> Result<ItemListResponse<Item>>
     where
         I: Iterator<Item = &'a Item>,
     {
         let items = items.map(|x| &x.item);
-        let response = self.item_manager_online.fetch_updates(items, options)?;
+        let response = self
+            .item_manager_online
+            .fetch_updates(items, options)
+            .await?;
         let (data, unreadable) = self.open_items(response.data);
         Ok(ItemListResponse {
             data,
@@ -1091,15 +1145,16 @@ impl ItemManager {
     /// # Arguments:
     /// * `items` - the list of items to be fetched
     /// * `options` - parameters to tune or optimize the fetch
-    pub fn fetch_multi<'a, I>(
+    #[maybe_async]
+    pub async fn fetch_multi<'a, I>(
         &self,
         items: I,
-        options: Option<&FetchOptions>,
+        options: Option<&FetchOptions<'_>>,
     ) -> Result<ItemListResponse<Item>>
     where
         I: Iterator<Item = &'a StrBase64>,
     {
-        let response = self.item_manager_online.fetch_multi(items, options)?;
+        let response = self.item_manager_online.fetch_multi(items, options).await?;
         let (data, unreadable) = self.open_items(response.data);
         Ok(ItemListResponse {
             data,
@@ -1114,13 +1169,14 @@ impl ItemManager {
     /// # Arguments:
     /// * `items` - the list of items to be uploaded
     /// * `options` - parameters to tune or optimize the upload
-    pub fn batch<'a, I>(&self, items: I, options: Option<&FetchOptions>) -> Result<()>
+    #[maybe_async]
+    pub async fn batch<'a, I>(&self, items: I, options: Option<&FetchOptions<'_>>) -> Result<()>
     where
         I: Iterator<Item = &'a Item>,
     {
         let items = items.map(|x| &x.item);
         let deps = std::iter::empty();
-        self.item_manager_online.batch(items, deps, options)
+        self.item_manager_online.batch(items, deps, options).await
     }
 
     /// Upload the supplied [`Item`]s to the server with a list of items as dependencies
@@ -1131,11 +1187,12 @@ impl ItemManager {
     /// * `items` - the list of items to be uploaded
     /// * `deps` - the list of items to be treated as dependencies
     /// * `options` - parameters to tune or optimize the upload
-    pub fn batch_deps<'a, I, J>(
+    #[maybe_async]
+    pub async fn batch_deps<'a, I, J>(
         &self,
         items: I,
         deps: J,
-        options: Option<&FetchOptions>,
+        options: Option<&FetchOptions<'_>>,
     ) -> Result<()>
     where
         I: Iterator<Item = &'a Item>,
@@ -1143,7 +1200,7 @@ impl ItemManager {
     {
         let items = items.map(|x| &x.item);
         let deps = deps.map(|x| &x.item);
-        self.item_manager_online.batch(items, deps, options)
+        self.item_manager_online.batch(items, deps, options).await
     }
 
     /// Upload an [`Item`] using a transaction
@@ -1153,13 +1210,20 @@ impl ItemManager {
     /// # Arguments:
     /// * `items` - the list of items to be uploaded
     /// * `options` - parameters to tune or optimize the upload
-    pub fn transaction<'a, I>(&self, items: I, options: Option<&FetchOptions>) -> Result<()>
+    #[maybe_async]
+    pub async fn transaction<'a, I>(
+        &self,
+        items: I,
+        options: Option<&FetchOptions<'_>>,
+    ) -> Result<()>
     where
         I: Iterator<Item = &'a Item>,
     {
         let items = items.map(|x| &x.item);
         let deps = std::iter::empty();
-        self.item_manager_online.transaction(items, deps, options)
+        self.item_manager_online
+            .transaction(items, deps, options)
+            .await
     }
 
     /// Create an upload transaction for the supplied [`Item`]s with a list of items as dependencies
@@ -1170,11 +1234,12 @@ impl ItemManager {
     /// * `items` - the list of items to be uploaded
     /// * `deps` - the list of items to be treated as dependencies
     /// * `options` - parameters to tune or optimize the upload
-    pub fn transaction_deps<'a, I, J>(
+    #[maybe_async]
+    pub async fn transaction_deps<'a, I, J>(
         &self,
         items: I,
         deps: J,
-        options: Option<&FetchOptions>,
+        options: Option<&FetchOptions<'_>>,
     ) -> Result<()>
     where
         I: Iterator<Item = &'a Item>,
@@ -1182,7 +1247,9 @@ impl ItemManager {
     {
         let items = items.map(|x| &x.item);
         let deps = deps.map(|x| &x.item);
-        self.item_manager_online.transaction(items, deps, options)
+        self.item_manager_online
+            .transaction(items, deps, options)
+            .await
     }
 
     /// Upload `items` to this collection and, in the same transaction, the
@@ -1194,7 +1261,12 @@ impl ItemManager {
     /// another: the old item is deleted where it was and the new one made
     /// where it goes, with nothing in between for another device to see. The
     /// items in `sources` must be deletions of items the server has.
-    pub fn move_items<'a, I>(&self, items: I, sources: &[(&'a str, Vec<&'a Item>)]) -> Result<()>
+    #[maybe_async]
+    pub async fn move_items<'a, I>(
+        &self,
+        items: I,
+        sources: &[(&'a str, Vec<&'a Item>)],
+    ) -> Result<()>
     where
         I: Iterator<Item = &'a Item>,
     {
@@ -1203,7 +1275,7 @@ impl ItemManager {
             .iter()
             .map(|(collection, items)| (*collection, items.iter().map(|x| &x.item).collect()))
             .collect();
-        self.item_manager_online.move_items(items, sources)
+        self.item_manager_online.move_items(items, sources).await
     }
 
     /// Pre-upload the item's content - use it with large files
@@ -1214,10 +1286,15 @@ impl ItemManager {
     ///
     /// # Arguments:
     /// * `item` - the item to upload
-    pub fn upload_content(&self, item: &Item) -> Result<()> {
+    #[maybe_async]
+    pub async fn upload_content(&self, item: &Item) -> Result<()> {
         let item = &item.item;
         for chunk in item.pending_chunks() {
-            match self.item_manager_online.chunk_upload(item, chunk, None) {
+            match self
+                .item_manager_online
+                .chunk_upload(item, chunk, None)
+                .await
+            {
                 Err(Error::Conflict(_)) => (),
                 Err(err) => return Err(err),
                 _ => (),
@@ -1235,14 +1312,16 @@ impl ItemManager {
     ///
     /// # Arguments:
     /// * `item` - the item to upload
-    pub fn download_content(&self, item: &mut Item) -> Result<()> {
+    #[maybe_async]
+    pub async fn download_content(&self, item: &mut Item) -> Result<()> {
         // FIXME: unnecessary copy
         let item_uid = item.uid().to_owned();
         let item = &mut item.item;
         for chunk in item.missing_chunks() {
             chunk.1 = Some(
                 self.item_manager_online
-                    .chunk_download(&item_uid, &chunk.0, None)?,
+                    .chunk_download(&item_uid, &chunk.0, None)
+                    .await?,
             );
         }
 
@@ -1305,29 +1384,32 @@ impl CollectionInvitationManager {
     ///
     /// # Arguments:
     /// * `options` - the [`FetchOptions`] to fetch with
-    pub fn list_incoming(
+    #[maybe_async]
+    pub async fn list_incoming(
         &self,
-        options: Option<&FetchOptions>,
+        options: Option<&FetchOptions<'_>>,
     ) -> Result<IteratorListResponse<SignedInvitation>> {
-        self.invitation_manager_online.list_incoming(options)
+        self.invitation_manager_online.list_incoming(options).await
     }
 
     /// List the outgoing collection invitations for the account
     ///
     /// # Arguments:
     /// * `options` - the [`FetchOptions`] to fetch with
-    pub fn list_outgoing(
+    #[maybe_async]
+    pub async fn list_outgoing(
         &self,
-        options: Option<&FetchOptions>,
+        options: Option<&FetchOptions<'_>>,
     ) -> Result<IteratorListResponse<SignedInvitation>> {
-        self.invitation_manager_online.list_outgoing(options)
+        self.invitation_manager_online.list_outgoing(options).await
     }
 
     /// Accept an invitation
     ///
     /// # Arguments:
     /// * `invitation` - the invitation to accept
-    pub fn accept(&self, invitation: &SignedInvitation) -> Result<()> {
+    #[maybe_async]
+    pub async fn accept(&self, invitation: &SignedInvitation) -> Result<()> {
         let content = self.decrypt_invitation_content(invitation)?;
         let collection_type_uid = self
             .account_crypto_manager
@@ -1338,6 +1420,7 @@ impl CollectionInvitationManager {
             .encrypt(&content.encryption_key, Some(&collection_type_uid))?;
         self.invitation_manager_online
             .accept(invitation, &collection_type_uid, encryption_key)
+            .await
     }
 
     /// Preview an incoming invitation without accepting it or contacting the server.
@@ -1379,16 +1462,20 @@ impl CollectionInvitationManager {
     ///
     /// # Arguments:
     /// * `invitation` - the invitation to reject
-    pub fn reject(&self, invitation: &SignedInvitation) -> Result<()> {
-        self.invitation_manager_online.reject(invitation)
+    #[maybe_async]
+    pub async fn reject(&self, invitation: &SignedInvitation) -> Result<()> {
+        self.invitation_manager_online.reject(invitation).await
     }
 
     /// Fetch and return a user's profile
     ///
     /// # Arguments:
     /// * `username` - the username of the user to fetch
-    pub fn fetch_user_profile(&self, username: &str) -> Result<UserProfile> {
-        self.invitation_manager_online.fetch_user_profile(username)
+    #[maybe_async]
+    pub async fn fetch_user_profile(&self, username: &str) -> Result<UserProfile> {
+        self.invitation_manager_online
+            .fetch_user_profile(username)
+            .await
     }
 
     /// Invite a user to a collection
@@ -1398,7 +1485,8 @@ impl CollectionInvitationManager {
     /// * `username` - the username of the user to invite
     /// * `pubkey` - the public key of the user to invite
     /// * `access_level` - the level of access to give to user
-    pub fn invite(
+    #[maybe_async]
+    pub async fn invite(
         &self,
         collection: &Collection,
         username: &str,
@@ -1415,15 +1503,16 @@ impl CollectionInvitationManager {
             pubkey,
             access_level,
         )?;
-        self.invitation_manager_online.invite(&invitation)
+        self.invitation_manager_online.invite(&invitation).await
     }
 
     /// Cancel an invitation (disinvite)
     ///
     /// # Arguments:
     /// * `invitation` - the invitation to cancel
-    pub fn disinvite(&self, invitation: &SignedInvitation) -> Result<()> {
-        self.invitation_manager_online.disinvite(invitation)
+    #[maybe_async]
+    pub async fn disinvite(&self, invitation: &SignedInvitation) -> Result<()> {
+        self.invitation_manager_online.disinvite(invitation).await
     }
 
     /// Our identity's public key
@@ -1453,24 +1542,27 @@ impl CollectionMemberManager {
     ///
     /// # Arguments:
     /// * `options` - the [`FetchOptions`] to fetch with
-    pub fn list(
+    #[maybe_async]
+    pub async fn list(
         &self,
-        options: Option<&FetchOptions>,
+        options: Option<&FetchOptions<'_>>,
     ) -> Result<IteratorListResponse<CollectionMember>> {
-        self.member_manager_online.list(options)
+        self.member_manager_online.list(options).await
     }
 
     /// Remove a member from the collection
     ///
     /// # Arguments:
     /// * `username` - the member's username
-    pub fn remove(&self, username: &str) -> Result<()> {
-        self.member_manager_online.remove(username)
+    #[maybe_async]
+    pub async fn remove(&self, username: &str) -> Result<()> {
+        self.member_manager_online.remove(username).await
     }
 
     /// Leave a collection the user is a member of
-    pub fn leave(&self) -> Result<()> {
-        self.member_manager_online.leave()
+    #[maybe_async]
+    pub async fn leave(&self) -> Result<()> {
+        self.member_manager_online.leave().await
     }
 
     /// Modify the access level of a member
@@ -1478,13 +1570,15 @@ impl CollectionMemberManager {
     /// # Arguments:
     /// * `username` - the member's username
     /// * `access_level` - the new [`CollectionAccessLevel`]
-    pub fn modify_access_level(
+    #[maybe_async]
+    pub async fn modify_access_level(
         &self,
         username: &str,
         access_level: CollectionAccessLevel,
     ) -> Result<()> {
         self.member_manager_online
             .modify_access_level(username, access_level)
+            .await
     }
 }
 

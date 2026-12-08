@@ -6,6 +6,9 @@ repository = "https://github.com/etesync/etebase-rs/"
 version = "0.6.1"
 authors = ["Tom Hacohen <tom@stosb.com>"]
 edition = "2018"
+# Built on its own, the 2018 edition's resolver would turn on the native
+# `maybe-async/is_sync` feature for wasm32 too.
+resolver = "2"
 rust-version = "1.63.0"
 license = "BSD-3-Clause"
 readme = "README.md"
@@ -32,10 +35,24 @@ serde = { version = "^1.0.136", features = ["derive"] }
 serde_bytes = "^0.11.5"
 serde_repr = "^0.1.7"
 rmp-serde = "^1.1.0"
-reqwest = { version = "^0.12.0", default-features = false, features = ["blocking", "json", "rustls-tls"], optional = true }
-remove_dir_all = "^1.0.0"
 subtle = "^2.4.1"
+
+# Native code calls the server with blocking requests. In a browser the same
+# functions are async and go through `fetch`: `maybe_async` turns them back
+# into plain functions everywhere but wasm32.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+maybe-async = { version = "0.2.10", features = ["is_sync"] }
+reqwest = { version = "^0.12.0", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+remove_dir_all = "^1.0.0"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+maybe-async = "0.2.10"
+reqwest = { version = "^0.12.0", default-features = false }
+getrandom_02 = { package = "getrandom", version = "0.2", features = ["js"] }
+getrandom_03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
 
 [features]
 default = ["networking"]
-networking = ["reqwest"]
+# Always on now that a custom HTTP client can no longer be plugged in. Kept so
+# that dependents naming it still build.
+networking = []

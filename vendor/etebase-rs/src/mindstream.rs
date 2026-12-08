@@ -3,6 +3,7 @@
 //! Everything here needs a Mindstream server. A stock Etebase server answers
 //! these calls with a not-found error.
 
+use maybe_async::maybe_async;
 use std::sync::Arc;
 
 use serde::Deserialize;
@@ -115,12 +116,13 @@ impl Mindstream {
     /// # Arguments:
     /// * `collection_uid` - the collection the item is in
     /// * `item_uid` - the item whose room to enter
-    pub fn room_ticket(&self, collection_uid: &str, item_uid: &str) -> Result<RoomTicket> {
+    #[maybe_async]
+    pub async fn room_ticket(&self, collection_uid: &str, item_uid: &str) -> Result<RoomTicket> {
         let url = self.client.api_base.join(&format!(
             "api/v1/collection/{}/item/{}/room-ticket/",
             collection_uid, item_uid
         ))?;
-        let res = self.client.post(url.as_str(), vec![])?;
+        let res = self.client.post(url.as_str(), vec![]).await?;
         res.error_for_status()?;
         Ok(rmp_serde::from_slice(res.bytes())?)
     }
@@ -133,12 +135,13 @@ impl Mindstream {
     ///
     /// # Arguments:
     /// * `collection_uid` - the collection to raise
-    pub fn raise_format(&self, collection_uid: &str) -> Result<()> {
+    #[maybe_async]
+    pub async fn raise_format(&self, collection_uid: &str) -> Result<()> {
         let url = self
             .client
             .api_base
             .join(&format!("api/v1/collection/{}/format/", collection_uid))?;
-        let res = self.client.post(url.as_str(), vec![])?;
+        let res = self.client.post(url.as_str(), vec![]).await?;
         res.error_for_status()
     }
 
