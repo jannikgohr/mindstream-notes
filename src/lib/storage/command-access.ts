@@ -21,13 +21,14 @@ export type CommandAccess = 'read' | 'write' | 'exempt';
 
 const COMMAND_ACCESS: Record<`${TauriCommandName}`, CommandAccess> = {
   // Vault and window lifecycle: how a window gets to the point of owning its
-  // vault, or hands it back.
+  // vault, or hands it back. The picker has no vault and creates one to open.
   initialize_ui_settings: 'exempt',
   vault_worker_ready: 'exempt',
   vault_worker_failed: 'exempt',
   vault_window_close_ready: 'exempt',
   vault_window_close_ack: 'exempt',
   open_picker_vault: 'exempt',
+  create_profile: 'exempt',
   old_vault_pending: 'exempt',
   import_old_vault: 'exempt',
   old_vault_results: 'exempt',
@@ -196,7 +197,6 @@ const COMMAND_ACCESS: Record<`${TauriCommandName}`, CommandAccess> = {
   create_collection: 'write',
   create_note: 'write',
   create_share_link: 'write',
-  create_profile: 'write',
   custom_dictionary_add: 'write',
   custom_dictionary_remove: 'write',
   decline_share: 'write',

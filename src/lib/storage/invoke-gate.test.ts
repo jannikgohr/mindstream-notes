@@ -39,6 +39,14 @@ describe('invokeOrFallback', () => {
     await expect(run(TauriCommandName.LoadTree)).resolves.toBe('done');
   });
 
+  it('lets the vault picker, which has no vault, create one', async () => {
+    registerVaultAccessProbe(null);
+    await expect(run(TauriCommandName.CreateProfile)).resolves.toBe('done');
+    await expect(run(TauriCommandName.SaveNote)).rejects.toMatchObject({
+      code: 'vaultNotReady'
+    });
+  });
+
   it('holds a write until a running import ends, and lets reads through', async () => {
     markVaultReady();
     importProgressed({ phase: 'importing', done: 500, total: 1200 });

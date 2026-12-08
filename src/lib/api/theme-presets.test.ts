@@ -113,6 +113,25 @@ describe('theme preset persistence bridge', () => {
     });
     expect(invoke).not.toHaveBeenCalled();
   });
+  it('gives a browser tab the appearance its device settings chose', async () => {
+    localStorage.setItem(
+      'notes-app:settings:v1',
+      JSON.stringify({
+        'appearance.preset': BUILTIN_PRESETS[1].id,
+        'appearance.uiFontSize': 14
+      })
+    );
+    localStorage.setItem('mode-watcher-mode', 'dark');
+    try {
+      await expect(getThemeAppearance()).resolves.toEqual({
+        preset: BUILTIN_PRESETS[1],
+        uiFontSize: 14,
+        mode: 'dark'
+      });
+    } finally {
+      localStorage.clear();
+    }
+  });
   it('rejects a native catalog that repeats a preset ID', async () => {
     (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
     invoke.mockResolvedValue([BUILTIN_PRESETS[0], BUILTIN_PRESETS[0]]);

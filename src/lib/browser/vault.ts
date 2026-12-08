@@ -15,6 +15,7 @@ import {
 import { browserTestVaultId } from './testing';
 import { vaultNamespace } from './namespace';
 import {
+  browserPickerReason,
   browserTabVaultListed,
   browserVaultsEnabled,
   browserVaultTarget,
@@ -151,6 +152,9 @@ async function openVault(): Promise<BrowserStorageClient> {
     }
   }
   if (resetFailure) throw resetFailure;
+  // A tab that shows the vault picker opens no vault, whatever asks for one.
+  if (await browserPickerReason())
+    throw { code: 'refused', message: 'This tab is choosing a vault' };
   if (client?.isClosed) await waitForTerminatedWorker(namespace.lock);
   let connection: BrowserStorageClient | undefined;
   try {

@@ -3,7 +3,13 @@
  * commands land here in a browser (see `$lib/api/profiles`).
  */
 import type { Profile, ProfilesView } from '$lib/api/profiles';
+import { carryJoinLink } from '$lib/sharing/address-link';
 import { forgetSession } from './credentials';
+import {
+  DesktopThemeMode,
+  isDesktopThemeMode
+} from '$lib/api/desktop-settings';
+import type { VaultPickerState } from '$lib/api/vault-picker';
 import {
   VaultWindowStatus,
   type VaultWindowState
@@ -16,6 +22,7 @@ import {
   browserTabVaultId,
   browserVaultUrl,
   FIRST_VAULT_ID,
+  heldLocks,
   readVaultIndex,
   withVaultIndex,
   writeVaultIndex,
@@ -102,11 +109,6 @@ export function setLastBrowserVault(id: string): Promise<void> {
   });
 }
 
-async function heldLocks(): Promise<Set<string>> {
-  const { held = [] } = await navigator.locks.query();
-  return new Set(held.map((lock) => lock.name ?? ''));
-}
-
 /** Which vaults a tab owns, this one included. */
 export async function browserVaultWindowState(): Promise<VaultWindowState> {
   const held = await heldLocks();
@@ -122,14 +124,18 @@ export async function browserVaultWindowState(): Promise<VaultWindowState> {
 }
 
 /** A page can't bring another tab forward, so a vault open in one is refused. */
+async function refuseOpenElsewhere(id: string): Promise<void> {
+  const vault = find(readVaultIndex(), id);
+  if ((await heldLocks()).has(namespaceOf(id).lock))
+    throw new Error(tUi('vault.open.otherTab').replace('{name}', vault.name));
+}
+
 export async function openBrowserVault(
   id: string,
   inThisTab: boolean
 ): Promise<void> {
   if (id === browserTabVaultId()) return;
-  const vault = find(readVaultIndex(), id);
-  if ((await heldLocks()).has(namespaceOf(id).lock))
-    throw new Error(tUi('vault.open.otherTab').replace('{name}', vault.name));
+  await refuseOpenElsewhere(id);
   const url = browserVaultUrl(id);
   if (inThisTab) {
     // As when the app closes a vault window: editors, layout and settings
@@ -145,6 +151,40 @@ export async function openBrowserVault(
     return;
   }
   if (!window.open(url, '_blank')) throw new Error(tUi('vault.open.blocked'));
+}
+
+/** `get_picker_vaults` for a tab: every listed vault can be opened, unless
+ * another tab owns it. */
+export async function browserPickerState(): Promise<VaultPickerState> {
+  const held = await heldLocks();
+  const mode = localStorage.getItem('mode-watcher-mode');
+  return {
+    vaults: readVaultIndex().vaults.map((vault) => ({
+      id: vault.id,
+      name: vault.name,
+      available: true,
+      ...(vault.color === undefined ? {} : { color: vault.color }),
+      ...(held.has(namespaceOf(vault.id).lock) ? { inOtherTab: true } : {})
+    })),
+    languageCode: localStorage.getItem('notes-app:language') ?? 'en',
+    themeMode: isDesktopThemeMode(mode) ? mode : DesktopThemeMode.System
+  };
+}
+
+/** The picker's tab has nothing open, so there is nothing to save first. An
+ * invite link it was opened with goes on to the vault, as native keeps one
+ * while its picker is up. */
+export async function openBrowserPickerVault(id: string): Promise<void> {
+  await refuseOpenElsewhere(id);
+  const url = new URL(browserVaultUrl(id));
+  // The native picker's own route shows the picker in a browser too.
+  url.pathname = url.pathname.replace(/vault-picker\/?$/, '');
+  carryJoinLink(url);
+  const sameDocument =
+    url.pathname === location.pathname && url.search === location.search;
+  location.replace(url);
+  // Only the `#` changed, which loads nothing: this tab's own vault, freed.
+  if (sameDocument) location.reload();
 }
 
 async function removeDirectory(name: string): Promise<void> {

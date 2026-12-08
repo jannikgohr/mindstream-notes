@@ -3,8 +3,17 @@
   import { base } from '$app/paths';
   import { onMount, type Component, type Snippet } from 'svelte';
   import OldVaultImport from '$lib/components/OldVaultImport.svelte';
+  import {
+    browserPickerReason,
+    type BrowserPickerReason
+  } from '$lib/browser/vaults';
   let { children } = $props();
   let picker = $state(false);
+  // A tab that can't open its vault shows the picker in place of the app.
+  let TabPicker = $state<Component<{ reason?: BrowserPickerReason }> | null>(
+    null
+  );
+  let pickerReason = $state<BrowserPickerReason>();
   let AppLayout = $state<Component<{ children: Snippet }> | null>(null);
   let failed = $state(false);
   onMount(() => {
@@ -15,7 +24,20 @@
     void import('$lib/browser/app-update').then((module) =>
       module.startAppUpdates()
     );
-    void import('$lib/components/AppLayout.svelte')
+    void start().catch((error: unknown) => {
+      console.error('[app] vault picker load failed', error);
+      failed = true;
+    });
+  });
+
+  async function start() {
+    const reason = await browserPickerReason();
+    if (reason) {
+      pickerReason = reason;
+      TabPicker = (await import('$lib/components/VaultPicker.svelte')).default;
+      return;
+    }
+    await import('$lib/components/AppLayout.svelte')
       .then((module) => {
         AppLayout = module.default;
       })
@@ -27,11 +49,13 @@
           module.reportWorkerStartupFailure(error)
         );
       });
-  });
+  }
 </script>
 
 {#if picker}
   {@render children()}
+{:else if TabPicker}
+  <TabPicker reason={pickerReason} />
 {:else if AppLayout}
   <OldVaultImport>
     <AppLayout>{@render children()}</AppLayout>

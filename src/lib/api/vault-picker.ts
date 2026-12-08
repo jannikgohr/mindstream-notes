@@ -7,6 +7,9 @@ import {
   TauriCommandName
 } from './core';
 import { DesktopThemeMode, isDesktopThemeMode } from './desktop-settings';
+import { browserVaultsEnabled } from '$lib/browser/vaults';
+
+const manage = () => import('$lib/browser/vault-manage');
 
 export interface PickerVault {
   id: string;
@@ -14,6 +17,8 @@ export interface PickerVault {
   available: boolean;
   /** The tile's named colour from profiles.json (NAMED_COLORS). */
   color?: string;
+  /** A browser tab only: another tab owns the vault. */
+  inOtherTab?: boolean;
 }
 
 export interface VaultPickerState {
@@ -26,11 +31,14 @@ export function getVaultPickerState(): Promise<VaultPickerState> {
   return invokeOrFallback(
     TauriCommandName.GetPickerVaults,
     undefined,
-    () => ({
-      vaults: [],
-      languageCode: 'en',
-      themeMode: DesktopThemeMode.System
-    }),
+    async () =>
+      browserVaultsEnabled()
+        ? (await manage()).browserPickerState()
+        : {
+            vaults: [],
+            languageCode: 'en',
+            themeMode: DesktopThemeMode.System
+          },
     (value) => {
       const state = assertRecord(value, 'vault picker state');
       if (!Array.isArray(state.vaults))
@@ -61,8 +69,10 @@ export function openPickerVault(id: string): Promise<void> {
   return invokeOrFallback(
     TauriCommandName.OpenPickerVault,
     { id },
-    () => {
-      throw new Error('Vault selection requires the desktop runtime');
+    async () => {
+      if (!browserVaultsEnabled())
+        throw new Error('Vault selection requires the desktop runtime');
+      await (await manage()).openBrowserPickerVault(id);
     },
     (value) => assertVoid(value, 'picker opening')
   );

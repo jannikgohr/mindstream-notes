@@ -59,6 +59,16 @@ async function vaultMenu(page: Page) {
   };
 }
 
+function picker(page: Page) {
+  return page.getByRole('heading', { name: 'Choose a vault' });
+}
+
+function tile(page: Page, name: string) {
+  return page
+    .getByRole('button')
+    .filter({ has: page.getByText(name, { exact: true }) });
+}
+
 function currentVault(page: Page) {
   return page
     .getByRole('button', { name: 'Switch vault', exact: true })
@@ -259,8 +269,76 @@ test('vaults can be switched, renamed and deleted, across reloads', async ({
   await expect(note(page, 'Welcome')).toBeVisible();
   expect(await left(scratch)).toEqual({ directory: false, keys: [] });
 
-  // A tab whose URL names the deleted vault opens the vault used last.
+  // A tab whose URL names the deleted vault asks which vault to open, and
+  // can create one there.
   await page.goto(`/?vault=${scratch}`);
-  await expectVault(page, 'Default');
-  await expect.poll(() => vaultParam(page)).toBe('default');
+  await expect(picker(page)).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText(/no longer exists/)).toBeVisible();
+  await expect(tree(page)).toHaveCount(0);
+  await page.getByRole('textbox', { name: 'Vault name' }).fill('Fresh');
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await expectVault(page, 'Fresh');
+  await expect(note(page, 'Welcome')).toHaveCount(0);
+  expect(vaultParam(page)).not.toBe('default');
+  await expect((await vaultMenu(page)).row('Fresh')).toBeVisible();
+});
+
+test('a tab whose vault another tab owns chooses one in the picker', async ({
+  page,
+  context
+}) => {
+  await open(page);
+  await vaultMenu(page);
+  await page.getByText('Create vault', { exact: true }).click();
+  await page.getByPlaceholder('Vault name').fill('Work');
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await expectVault(page, 'Work');
+
+  // A new tab opens the vault used last, which this tab owns.
+  const other = await context.newPage();
+  await other.goto('/');
+  await expect(picker(other)).toBeVisible({ timeout: 20_000 });
+  await expect(other).toHaveTitle('Choose a vault – Mindstream Notes');
+  await expect(
+    other.getByText('“Work” is open in another tab', { exact: false })
+  ).toBeVisible();
+  await expect(tile(other, 'Work')).toContainText('Open in another tab');
+  await expect(tile(other, 'Default')).not.toContainText('Open in another tab');
+  await tile(other, 'Work').click();
+  await expect(other.getByRole('alert')).toContainText(
+    '“Work” is open in another tab. Switch to that tab to use it.'
+  );
+
+  // A reload keeps its own vault rather than seeing itself as another tab.
+  await page.reload();
+  await expectVault(page, 'Work');
+  await expect(picker(page)).toHaveCount(0);
+  // The picker's tab never asked for Work, so it didn't take it meanwhile.
+  await expect(note(page, 'Welcome')).toHaveCount(0);
+  await expect(picker(other)).toBeVisible();
+
+  await tile(other, 'Default').click();
+  await expectVault(other, 'Default');
+  await expect(note(other, 'Welcome')).toBeVisible();
+  expect(vaultParam(other)).toBe('default');
+
+  // Once the owner closes, the picker in a third tab opens Work too, and an
+  // invite link the tab was opened with goes along, as native keeps it.
+  await other.close();
+  const third = await context.newPage();
+  const invite = `${new URL(page.url()).origin}/join/picker-proof#${'a'.repeat(43)}`;
+  await third.goto(
+    `/?vault=${vaultParam(page)}#${new URLSearchParams({ join: invite })}`
+  );
+  await expect(tile(third, 'Work')).toContainText('Open in another tab', {
+    timeout: 20_000
+  });
+  await page.close();
+  await expect(tile(third, 'Work')).not.toContainText('Open in another tab');
+  await expect(third.getByText(/Choose a vault to open/)).toBeVisible();
+  await tile(third, 'Work').click();
+  await expectVault(third, 'Work');
+  const dialog = third.getByRole('dialog', { name: 'Join a shared folder' });
+  await expect(dialog.getByLabel('Invite link')).toHaveValue(invite);
+  await expect(third).not.toHaveURL(/#join=/);
 });

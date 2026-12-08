@@ -111,7 +111,9 @@ Three places enforce it:
 - `invokeTauri` and `invokeOrFallback` in `src/lib/api/core.ts` hold every
   command that `src/lib/storage/command-access.ts` marks as a write. The table
   covers every `TauriCommandName`, so a new command does not compile until it
-  is classified. A command missing at runtime counts as a write.
+  is classified. A command missing at runtime counts as a write. Creating a
+  vault is exempt: the vault picker has no vault to wait for, and the vault
+  list belongs to none.
 - `src/lib/browser/vault.ts` applies the same check before any worker request,
   including backup, restore and import calls that bypass `invokeOrFallback`.
 - `src/lib/storage/app-storage.ts` writes app localStorage keys. Held writes
