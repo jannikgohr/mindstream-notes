@@ -186,7 +186,9 @@ of `.env` too, and of the secret key if you set it there. See
 
 The steps are in the
 [quick start](self-hosting.md#4-operations-and-backups): back up, pull, then
-`docker compose up -d --build`.
+`docker compose up -d --build`. The image builds the
+[browser app](server-configuration.md#browser-app) along with the server, which
+takes several minutes, and the new app reaches a browser when its tab reloads.
 
 Changes that need you to act before an upgrade are listed here, newest first.
 
@@ -300,6 +302,11 @@ sealed with another one.
 ## Threat model notes
 
 What the server deliberately does not defend, so nobody is surprised:
+
+- The server hands the browser app its code on every load. Whoever controls the
+  server or its reverse proxy can change that code, and changed code can read
+  everything the browser app holds. The installed app loads no code from the
+  server. `MINDSTREAM_WEB_APP=false` serves no browser app.
 
 - Signing in does not say whether a username exists, but on a server with open
   signup, taking a name does. Any signed-in account can look up others to address

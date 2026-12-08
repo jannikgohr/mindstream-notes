@@ -1,9 +1,12 @@
 # Self-hosting quick start
 
 Mindstream Notes is a local-first app. This guide deploys its **sync server**
-(accounts, encrypted storage, sharing and live editing), **not** a browser-based
-copy of the app. The supplied Docker Compose stack runs the server and
-PostgreSQL together.
+(accounts, encrypted storage, sharing and live editing). The server also hosts
+the browser app at its own address, so opening that address in a browser opens
+Mindstream Notes. For now the browser app keeps its notes in that browser and
+cannot sign in to the server; the installed app is what syncs. To serve no
+browser app, see [Browser app](server-configuration.md#browser-app). The
+supplied Docker Compose stack runs the server and PostgreSQL together.
 
 You need Git, Docker Engine, and the Docker Compose plugin (`docker compose`).
 Commands below assume a Linux host and a shell.
@@ -102,6 +105,10 @@ http://192.168.1.50:3735/api/v1/mindstream/info/
 Replace `192.168.1.50` with the server's actual LAN IP. In the app, use
 `http://192.168.1.50:3735` as the server URL, including `http://`.
 
+The browser app does not run at this address. Browsers give a page the storage
+it needs only over HTTPS or on `localhost`, so use option B or C for it, or
+open `http://localhost:3735` on the server itself.
+
 The app accepts `http://` only for local addresses:
 
 - `localhost` and names ending in `.localhost`, `.local` or `.lan`
@@ -117,8 +124,8 @@ Use this if you already run a reverse proxy (for example, Caddy, nginx, Traefik,
 or an integrated proxy manager) that handles HTTPS certificates.
 
 Point your domain (for example, `notes.example.com`) at the reverse proxy and
-have it forward `/api/` (with WebSocket upgrades), `/join/` and `/healthz` to
-the server over HTTP/1.1. Keep `/admin/` off the public proxy.
+have it forward everything except `/admin/` to the server over HTTP/1.1, with
+WebSocket upgrades. Everything includes `/`, where the browser app is.
 [Reverse proxy](server-configuration.md#reverse-proxy) lists what else the proxy
 has to pass on, including bodies up to 75 MiB, and has a complete nginx example.
 
@@ -141,7 +148,8 @@ curl -f https://notes.example.com/healthz
 curl https://notes.example.com/api/v1/mindstream/info/
 ```
 
-In the app, use `https://notes.example.com` as the server URL (not `/api/`). If
+Open `https://notes.example.com` in a browser for the browser app. In the
+installed app, use `https://notes.example.com` as the server URL (not `/api/`). If
 sign-in reports `wrong_host`, check the forwarded `Host` header; alternatively
 set `MINDSTREAM_PUBLIC_HOSTS=notes.example.com` in `.env` and recreate the
 server container.
@@ -172,7 +180,8 @@ tailscale serve status
 
 Tailscale prints an HTTPS address like
 `https://your-server.your-tailnet.ts.net`. Use that exact URL in the Mindstream
-app on another device connected to your tailnet. With `--bg`, Serve keeps
+app on another device connected to your tailnet, or open it in a browser there
+for the browser app. With `--bg`, Serve keeps
 running in the background and resumes after a reboot. To stop sharing:
 
 ```sh

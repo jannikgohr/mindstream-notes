@@ -22,6 +22,7 @@ Running and configuring it is in [self-hosting](../self-hosting.md),
 | Server   | One server hosts storage, auth and the live rooms for every note kind.                                     |
 | Server   | Written in Rust, fresh, not ported from the Python reference server.                                       |
 | Server   | Postgres is the only database, for self-hosted and managed alike.                                          |
+| Server   | Each server hosts the browser app at its own origin, built from the same checkout. No CORS.                |
 | Server   | Licensed AGPL. The app stays MIT OR Apache-2.0.                                                            |
 | Data     | One collection per space: one for the vault and one for each shared folder.                                |
 | Data     | A breaking release raises the data generation. A server refuses any other generation and converts nothing. |

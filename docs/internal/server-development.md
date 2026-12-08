@@ -89,8 +89,11 @@ Replace `baseline` with the label of the run to compare against. See
 
 ## Base images
 
-`compose.yml` and the `Dockerfile` pin their base images by digest. Refresh the
-pins when the images get security updates.
+`compose.yml` and the `Dockerfile` pin their base images by digest, the Node
+image the browser app is built with included. Refresh the pins when the images
+get security updates. The `wasm-bindgen-cli` version in the `Dockerfile`
+follows `src-tauri/browser-wasm/Cargo.toml`, whose build refuses any other, and
+pnpm stays on the major version CI uses.
 
 ## Releases
 
