@@ -6,6 +6,11 @@
 # given to ci-background.sh). Callers allow 15 minutes: a green install takes
 # 1-5, but one on a degraded mirror took 14.6 and still finished.
 #
+# With APT_DEB_CACHE set (by .github/actions/apt-install), apt keeps its .debs
+# in that user-owned directory, which first loses every .deb this install
+# would not use or that doesn't match the signed index, so the cache saved
+# from it holds just this package set.
+#
 #   scripts/ci-apt-install.sh [apt-get install options] <package...>
 set -euo pipefail
 
@@ -16,4 +21,29 @@ opts=(
   -o DPkg::Lock::Timeout=120
 )
 sudo apt-get "${opts[@]}" update
+
+if [ -n "${APT_DEB_CACHE:-}" ]; then
+  # Against an empty archive directory, --print-uris lists every .deb the
+  # install needs, not only the ones missing from the cache. apt checks only
+  # the size of a .deb already in its cache, so check the digest here.
+  empty="$(mktemp -d)"
+  mkdir "$empty/partial"
+  expected="$(sudo apt-get "${opts[@]}" -o Dir::Cache::archives="$empty/" -o Acquire::ForceHash=SHA256 \
+    install --print-uris -qq "$@" | awk '{ sub(/^SHA256:/, "", $4); print $4, $2 }')"
+  rm -rf "$empty"
+  mkdir -p "$APT_DEB_CACHE"
+  kept=0
+  for deb in "$APT_DEB_CACHE"/*.deb; do
+    [ -e "$deb" ] || continue
+    if grep -qxF "$(sha256sum < "$deb" | cut -d' ' -f1) ${deb##*/}" <<< "$expected"; then
+      kept=$((kept + 1))
+    else
+      rm -f "$deb"
+    fi
+  done
+  echo "apt cache: $kept of $(grep -c . <<< "$expected" || true) .debs already here"
+  # _apt can't reach a directory under the runner's home, so download as root.
+  opts+=(-o Dir::Cache::archives="$APT_DEB_CACHE/" -o APT::Sandbox::User=root)
+fi
+
 sudo apt-get "${opts[@]}" install -y "$@"

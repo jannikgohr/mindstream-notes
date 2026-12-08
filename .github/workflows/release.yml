@@ -130,15 +130,17 @@ jobs:
 
       - name: Install Linux system deps
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev \
-            libsoup-3.0-dev \
-            libgtk-3-dev \
-            librsvg2-dev \
-            libayatana-appindicator3-dev \
-            libssl-dev \
+        timeout-minutes: 17
+        uses: ./.github/actions/apt-install
+        with:
+          packages: >-
+            --no-install-recommends
+            libwebkit2gtk-4.1-dev
+            libsoup-3.0-dev
+            libgtk-3-dev
+            librsvg2-dev
+            libayatana-appindicator3-dev
+            libssl-dev
             build-essential curl wget file
 
       - uses: Swatinem/rust-cache@v2
