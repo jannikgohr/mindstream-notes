@@ -66,11 +66,16 @@ jobs:
         with:
           workspaces: src-tauri
           shared-key: browser-sqlite
-      - run: scripts/ci-apt-install.sh clang lld
-        timeout-minutes: 15
-      - run: cargo install wasm-bindgen-cli --version 0.2.126 --locked
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright install --with-deps chromium firefox webkit
+      # Playwright's system packages go through the .deb cache with the rest.
+      - id: playwright-deps
+        run: echo "packages=$(scripts/ci-playwright-deps.sh chromium firefox webkit)" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/apt-install
+        timeout-minutes: 17
+        with:
+          packages: clang lld ${{ steps.playwright-deps.outputs.packages }}
+      - run: cargo install wasm-bindgen-cli --version 0.2.126 --locked
+      - run: pnpm exec playwright install chromium firefox webkit
         timeout-minutes: 15
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml -p mindstream-storage-core
       # vitest reads tsconfig.json, which extends a file this generates.
@@ -127,11 +132,16 @@ jobs:
             src-tauri
             backend/server
           shared-key: browser-sync
-      - run: scripts/ci-apt-install.sh clang lld
-        timeout-minutes: 15
-      - run: cargo install wasm-bindgen-cli --version 0.2.126 --locked
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright install --with-deps chromium firefox
+      # Playwright's system packages go through the .deb cache with the rest.
+      - id: playwright-deps
+        run: echo "packages=$(scripts/ci-playwright-deps.sh chromium firefox)" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/apt-install
+        timeout-minutes: 17
+        with:
+          packages: clang lld ${{ steps.playwright-deps.outputs.packages }}
+      - run: cargo install wasm-bindgen-cli --version 0.2.126 --locked
+      - run: pnpm exec playwright install chromium firefox
         timeout-minutes: 15
       - run: pnpm test:browser-sync
       - uses: actions/upload-artifact@v4

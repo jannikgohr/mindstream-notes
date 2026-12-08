@@ -36,11 +36,17 @@ jobs:
         with:
           workspaces: src-tauri
           shared-key: browser-sqlite
-      - run: sudo apt-get update && sudo apt-get install -y clang lld
-      - run: cargo install wasm-bindgen-cli --version 0.2.126 --locked
       - run: pnpm install --frozen-lockfile
+      # Playwright's system packages go through the .deb cache with the rest.
+      - id: playwright-deps
+        run: echo "packages=$(scripts/ci-playwright-deps.sh chromium firefox webkit)" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/apt-install
+        timeout-minutes: 17
+        with:
+          packages: clang lld ${{ steps.playwright-deps.outputs.packages }}
+      - run: cargo install wasm-bindgen-cli --version 0.2.126 --locked
       - run: pnpm build:demo
-      - run: pnpm exec playwright install --with-deps chromium firefox webkit
+      - run: pnpm exec playwright install chromium firefox webkit
       - run: pnpm test:demo
       - uses: actions/upload-pages-artifact@v4
         with:
