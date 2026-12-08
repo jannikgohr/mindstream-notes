@@ -24,6 +24,11 @@ const IMMUTABLE = `${base}/_app/immutable/`;
 // a hash like the chunks, so they are kept across versions.
 const FONTS = 'mindstream-app-fonts';
 const FONT_DIR = `${base}/excalidraw/fonts/`;
+// The Typst compiler is about 37 MB and only Typst documents need it, so it
+// too is cached when first used. Its directory is named after its contents,
+// so a build with a different compiler replaces the cached one.
+const TYPST = 'mindstream-app-typst';
+const TYPST_DIR = `${base}/typst/`;
 
 const pages = new Set(prerendered);
 const assets = new Set([...build, ...files]);
@@ -153,6 +158,26 @@ async function font(request: Request, key: string): Promise<Response> {
   return response;
 }
 
+async function typst(event: FetchEvent, path: string): Promise<Response> {
+  const cache = await caches.open(TYPST);
+  const cached = await cache.match(path);
+  if (cached) return cached;
+  const response = await fetch(event.request);
+  if (response.ok) {
+    const copy = response.clone();
+    const directory = path.slice(0, path.lastIndexOf('/') + 1);
+    event.waitUntil(
+      (async () => {
+        await cache.put(path, copy);
+        for (const key of await cache.keys())
+          if (!new URL(key.url).pathname.startsWith(directory))
+            await cache.delete(key);
+      })()
+    );
+  }
+  return response;
+}
+
 async function respond(
   request: Request,
   key: string,
@@ -183,6 +208,10 @@ sw.addEventListener('fetch', (event) => {
   const page = request.mode === 'navigate' ? pageKey(url.pathname) : undefined;
   if (url.pathname.startsWith(FONT_DIR)) {
     event.respondWith(font(request, url.pathname));
+    return;
+  }
+  if (url.pathname.startsWith(TYPST_DIR)) {
+    event.respondWith(typst(event, url.pathname));
     return;
   }
   if (!page && !assets.has(url.pathname) && !url.pathname.startsWith(IMMUTABLE))

@@ -54,12 +54,13 @@
     rendering = true;
     error = null;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let doc: any = null;
+    let task: any = null;
     try {
       const pdfjs = await loadPdfJs();
       // pdf.js takes ownership of the buffer it's given; hand it a copy so the
       // caller's bytes (and any concurrent re-render) stay valid.
-      doc = await pdfjs.getDocument({ data: data.slice() }).promise;
+      task = pdfjs.getDocument({ data: data.slice() });
+      const doc = await task.promise;
       if (stale(myToken)) return;
 
       const dpr = window.devicePixelRatio || 1;
@@ -95,16 +96,17 @@
         error = err instanceof Error ? err.message : String(err);
       }
     } finally {
-      if (doc && (destroyed || stale(myToken))) doc.destroy();
-      else if (doc) queueDestroy(doc);
+      // pdf.js 6 frees a document through its loading task.
+      if (task && (destroyed || stale(myToken))) task.destroy();
+      else if (task) queueDestroy(task);
       if (!stale(myToken)) rendering = false;
     }
   }
 
   // Keep the document alive long enough to have rendered its pages, then free
   // it — the canvases hold the pixels, we don't need the parsed doc anymore.
-  function queueDestroy(doc: { destroy: () => void }) {
-    setTimeout(() => doc.destroy(), 0);
+  function queueDestroy(task: { destroy: () => void }) {
+    setTimeout(() => task.destroy(), 0);
   }
 
   function stale(myToken: number): boolean {

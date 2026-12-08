@@ -17,7 +17,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 # cover both. The storage and sync cores are default members too, so their
 # migrated tests run with the native regression suite.
 [workspace]
-members = [".", "plugin-runtime", "plugin-fixtures", "storage-core", "sync-core", "browser-wasm", "ink"]
+members = [".", "plugin-runtime", "plugin-fixtures", "storage-core", "sync-core", "browser-wasm", "typst-wasm", "ink"]
 exclude = ["vendor/sqlite-wasm-vfs"]
 default-members = [".", "plugin-runtime", "storage-core", "sync-core", "ink"]
 

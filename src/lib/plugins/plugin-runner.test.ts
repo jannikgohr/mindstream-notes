@@ -5,6 +5,7 @@ import { resetPluginRunner, runBundledPlugin } from './plugin-runner';
 /** A plugin Worker that loads its component and then never answers. */
 class HangingWorker {
   static instances: HangingWorker[] = [];
+  lastId = 0;
   onmessage: ((event: { data: PluginResponse }) => void) | null = null;
   onerror: ((event: { message: string }) => void) | null = null;
   terminated = false;
@@ -14,6 +15,7 @@ class HangingWorker {
   }
 
   postMessage({ id }: PluginRequest) {
+    this.lastId = id;
     queueMicrotask(() => this.onmessage?.({ data: { id, started: true } }));
   }
 
@@ -66,4 +68,30 @@ it('fails the pending calls when the Worker itself fails', async () => {
   const pending = runBundledPlugin('renderDocument', {}, call(TYPST));
   HangingWorker.instances[0].onerror?.({ message: 'blocked' });
   await expect(pending).rejects.toThrow('plugin worker failed: blocked');
+});
+
+it('credits time a native tool runs back, within the ceiling', async () => {
+  const pending = runBundledPlugin('renderDocument', {}, call(TYPST));
+  const failure = expect(pending).rejects.toThrow(
+    'script exceeded its time budget'
+  );
+  await vi.advanceTimersByTimeAsync(0);
+  const worker = HangingWorker.instances[0];
+  const tool = (state: 'start' | 'end') =>
+    worker.onmessage?.({ data: { id: worker.lastId, tool: state } });
+  // 2 s of the plugin's own 5, then 20 s of Typst compiling.
+  await vi.advanceTimersByTimeAsync(2000);
+  tool('start');
+  await vi.advanceTimersByTimeAsync(20_000);
+  tool('end');
+  await vi.advanceTimersByTimeAsync(2999);
+  expect(worker.terminated).toBe(false);
+  // Tool time counts towards the fixed ceiling of 5 s + 30 s, which a
+  // tool that never ends reaches.
+  tool('start');
+  await vi.advanceTimersByTimeAsync(35_000 - 24_999 - 1);
+  expect(worker.terminated).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  await failure;
+  expect(worker.terminated).toBe(true);
 });

@@ -109,7 +109,9 @@ out, the storage worker and the plugin components among them, so
 `scripts/browser/precache-files.mjs` writes their names to
 `_app/immutable/precache.<build>.json`. KaTeX's WOFF and TTF copies stay out,
 since every browser that runs the app takes WOFF2. Excalidraw's 14 MB of
-fonts, mostly CJK subsets, are cached when first used. If one file fails, the
+fonts, mostly CJK subsets, are cached when first used, and so is the Typst
+compiler (see [Plugins](#plugins)), in a cache of its own that keeps only the
+newest compiler. If one file fails, the
 install fails and the browser tries again at its next check, so a version is
 cached whole or not at all. Non-hashed files are fetched past the HTTP cache,
 because GitHub Pages lets browsers keep them for ten minutes.
@@ -556,9 +558,39 @@ an asset glob over the plugin folder. Each component is its own lazy chunk.
 frontmatter writer, permission checks and refusal messages follow
 `src-tauri/plugin-runtime`, and `browser-host.test.ts` mirrors the Rust tests.
 Keep the two in step. The clock parses RFC 3339 by hand, because `Date` accepts
-`24:00` and rolls 30 February over to March where chrono refuses both. No
-native tool exists, so Typst falls back to source only, its editor does not ask
-for a `typst` binary, and the exports that need one are hidden.
+`24:00` and rolls 30 February over to March where chrono refuses both.
+
+The browser runs no programs, but it stands in for one native tool: Typst's
+compiler, built to Wasm from `src-tauri/typst-wasm` (`browser-tools.ts`). The
+Typst plugin calls `native-tools.run("typst", ...)` as in the app, and only
+the `typst compile` arguments it sends are understood. Its editor shows the
+PDF preview and its PDF, PNG and SVG exports are offered. The compiler has
+the fonts Typst ships and nothing else: no system fonts, no other files and
+no `@preview` packages, which fail with a diagnostic. `tinymist` stays
+native-only, so there is no live preview with click-to-source.
+
+The compiler is about 37 MB (16 MB gzipped), far too much to precache for a
+plugin that is off by default. `pnpm build:typst` puts the wasm-bindgen
+output in `.output/typst-wasm`, and `scripts/browser/typst-compiler.mjs` emits
+it under `typst/<content hash>/`, outside Kit's file list. The plugin Worker
+loads it before the first call that may need it, which keeps the download out
+of the call's deadline, and keeps it for later calls. The service worker
+caches it on first use, so Typst renders offline after that. The Pages demo
+has no service worker, so there only the HTTP cache keeps it. If it fails to
+load, offline before first use for instance, the tool is unavailable for that
+call, the plugin answers source only, and the next call tries again. A build
+without the files, which includes `pnpm build`, leaves Typst source only, and
+so does `MINDSTREAM_TYPST_COMPILER=off`, which the browser e2e and browser sync
+suites set so they neither build nor use it. `build:browser`,
+`build:demo` and `build:qa` build it; dev servers use whatever a build left.
+
+As in the app, time spent in the tool is credited back to the call's deadline
+within a ceiling 30 s past it (`NATIVE_ALLOWANCE`): the Worker reports when a
+run starts and ends. A compile cannot be interrupted, so the tool's own
+`timeoutMs` is not applied; a compile that reaches the ceiling terminates the
+Worker and the call fails with the budget error, where the app reports
+`timedOut`. A Rust panic in the compiler gives a failed run, and the next run
+loads a fresh instance.
 
 `batch` (`browser-batch.ts`) runs each command through the same scalar import
 a plugin would call, so permissions, paths and per-operation limits are the

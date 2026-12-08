@@ -132,11 +132,16 @@ It can read the titles, tags and folders of your notes, and create notes.
 ### Typst
 
 Adds Typst documents: Typst source with a preview beside it, exported as PDF,
-PNG or SVG. The preview and those exports need the `typst` program on your
-computer, and the live preview with click-to-source also needs `tinymist`.
-Without them, as on Android or in a browser, a Typst document stays editable
-as source, and exporting the source still works. The plugin's documentation says what to
-install.
+PNG or SVG. In the app, the preview and those exports need the `typst` program
+on your computer, and the live preview with click-to-source also needs
+`tinymist`. Without them, as on Android, a Typst document stays editable as
+source, and exporting the source still works. The plugin's documentation says
+what to install.
+
+The browser version has Typst built in. It downloads it, about 37 MB, the
+first time it renders a Typst document, and keeps it for offline use. It has
+Typst's own fonts but not your computer's, and it cannot use Typst packages or
+other files.
 
 ### LanguageTool
 

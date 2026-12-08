@@ -8,9 +8,10 @@
    * `plugins_native_tool_status`, preview-server services via
    * `plugins_native_service_status` — and reports availability + the resolved
    * path. Native binaries are desktop-only; on mobile the status comes back
-   * unavailable.
+   * unavailable. A browser has no PATH to check, so the section stays out.
    */
   import { CheckCircle2, RefreshCw, Terminal, XCircle } from '@lucide/svelte';
+  import { isTauri } from '$lib/api/core';
   import {
     pluginsNativeServiceStatus,
     pluginsNativeToolStatus
@@ -81,7 +82,7 @@
   }
 </script>
 
-{#if binaries.length > 0}
+{#if binaries.length > 0 && isTauri()}
   <div class="mt-5">
     <h3
       class="border-b border-border pb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground"

@@ -15,7 +15,10 @@
 import { isTauri } from '$lib/api/core';
 import { browserStorageEnabled } from '$lib/browser/commands';
 import { browserRecoveryNamespace } from '$lib/browser/vaults';
-import { pluginsRunScript } from '$lib/api/plugins';
+import {
+  pluginsRunScript,
+  type PluginNativeToolStatus
+} from '$lib/api/plugins';
 import { getSettingValue } from '$lib/settings/store.svelte';
 import { tree } from '$lib/stores/tree.svelte';
 import { ancestorIsTrash } from '$lib/editor/trash';
@@ -28,6 +31,7 @@ import type {
   HostNoteDataSubject
 } from './browser-host';
 import { applyEffects, QUEUE_FULL } from './jobs';
+import { browserProvidesTool } from './browser-tools';
 import { runBundledPluginWithEffects } from './plugin-runner';
 import { pluginById } from './registry.svelte';
 import { pluginSettingId } from './settings-store.svelte';
@@ -234,16 +238,46 @@ export async function runBrowserExport(
       granted.includes('pluginStorage.write'))
       ? browserRecoveryNamespace().directory
       : undefined;
+  const declared = plugin?.manifest.contributes.nativeTools ?? [];
+  const browserTools = granted.includes('nativeTools.runDeclared')
+    ? Object.fromEntries(
+        declared
+          .filter((tool) => browserProvidesTool(tool.binaryName))
+          .map((tool) => [tool.id, tool.binaryName])
+      )
+    : undefined;
   return runBundledPluginWithEffects(exportName, merged, {
     pluginId,
     granted,
     notes: browserNotes(pluginId),
-    nativeTools: (plugin?.manifest.contributes.nativeTools ?? []).map(
-      (tool) => tool.id
-    ),
+    nativeTools: declared.map((tool) => tool.id),
+    browserTools,
     ink,
     activeRecognizer,
     noteData,
     dataDirectory
   });
+}
+
+/**
+ * `plugins_native_tool_status` in a browser: a declared tool is there when
+ * the browser stands in for it (`browser-tools.ts`). Whether it loads is
+ * known only once a call needs it.
+ */
+export function browserNativeToolStatus(
+  pluginId: string,
+  toolId: string
+): PluginNativeToolStatus {
+  const tool = pluginById(pluginId)?.manifest.contributes.nativeTools?.find(
+    (candidate) => candidate.id === toolId
+  );
+  if (!tool)
+    throw new Error(`plugin ${pluginId} declares no native tool ${toolId}`);
+  return {
+    pluginId,
+    toolId,
+    binaryName: tool.binaryName,
+    available: browserProvidesTool(tool.binaryName),
+    path: null
+  };
 }

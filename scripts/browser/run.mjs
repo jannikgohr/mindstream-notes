@@ -76,7 +76,11 @@ const skipWasm = extra.includes('--skip-wasm');
 const built =
   mode === 'fixtures' ||
   skipWasm ||
-  (await run(['scripts/browser/build-wasm.mjs']));
+  ((await run(['scripts/browser/build-wasm.mjs'])) &&
+    // Dev servers use the compiler a build left behind, if any.
+    (action === 'dev' ||
+      process.env.MINDSTREAM_TYPST_COMPILER === 'off' ||
+      (await run(['scripts/browser/build-typst.mjs']))));
 // A failed or interrupted build must not start the server.
 if (built && !stopping) {
   const require = createRequire(import.meta.url);

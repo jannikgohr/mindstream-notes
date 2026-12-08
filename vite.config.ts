@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { excalidrawFonts } from './src-tauri/scripts/excalidraw-fonts.mjs';
 import { pluginComponents } from './scripts/browser/plugin-components.mjs';
 import { precacheFiles } from './scripts/browser/precache-files.mjs';
+import { typstCompiler } from './scripts/browser/typst-compiler.mjs';
 
 function isIgnorableWarning(message: string, filePath = ''): boolean {
   return (
@@ -99,6 +100,7 @@ export default defineConfig({
     excalidrawFonts(),
     pluginComponents(),
     process.env.VITE_BROWSER_DEMO !== '1' && precacheFiles(),
+    typstCompiler(),
     tailwindcss(),
     sveltekit(),
     // React JSX transform — scoped to .tsx files so it doesn't touch

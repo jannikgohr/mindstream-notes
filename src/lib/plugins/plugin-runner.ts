@@ -6,7 +6,9 @@
  * plugin's Worker, the way Wasmtime's epoch deadline stops the guest in the
  * app. Calls queued behind it are cancelled with it, and the next call starts
  * a fresh Worker. The deadline starts when the Worker has the component
- * loaded, so a slow first download does not count against the plugin.
+ * loaded, so a slow first download does not count against the plugin. Time
+ * a native tool runs is credited back, within a fixed ceiling, as
+ * `ExecutionBudget` does in `limits.rs`.
  */
 
 import type { HostCall, HostEffects } from './browser-host';
@@ -16,11 +18,22 @@ import {
   type PluginResponse
 } from './browser-runtime';
 
+/** `NATIVE_ALLOWANCE` in limits.rs: the most tool time a call gets back. */
+const NATIVE_ALLOWANCE_MS = 30_000;
+
 interface Pending {
   resolve(result: { output: string; effects: HostEffects }): void;
   reject(error: Error): void;
   start(): void;
+  /** A native tool started or ended. */
+  tool(running: boolean): void;
   timer?: ReturnType<typeof setTimeout>;
+  ceiling?: ReturnType<typeof setTimeout>;
+}
+
+function stopTimers(entry: Pending): void {
+  clearTimeout(entry.timer);
+  clearTimeout(entry.ceiling);
 }
 
 interface Running {
@@ -44,8 +57,9 @@ function spawn(pluginId: string): Running {
     const entry = running.pending.get(data.id);
     if (!entry) return;
     if ('started' in data) return entry.start();
+    if ('tool' in data) return entry.tool(data.tool === 'start');
     running.pending.delete(data.id);
-    clearTimeout(entry.timer);
+    stopTimers(entry);
     if ('output' in data)
       entry.resolve({ output: data.output, effects: data.effects });
     else entry.reject(new Error(data.error));
@@ -64,7 +78,7 @@ function kill(pluginId: string, reason: string): void {
   workers.delete(pluginId);
   running.worker.terminate();
   for (const entry of running.pending.values()) {
-    clearTimeout(entry.timer);
+    stopTimers(entry);
     entry.reject(new Error(reason));
   }
 }
@@ -92,17 +106,34 @@ export async function runBundledPluginWithEffects(
     input: JSON.stringify(input),
     call
   };
+  const timeout = bundledTimeoutMs(call.pluginId);
   const result = await new Promise<{ output: string; effects: HostEffects }>(
     (resolve, reject) => {
+      const overrun = () => {
+        pending.delete(id);
+        stopTimers(entry);
+        reject(new Error('script exceeded its time budget'));
+        kill(call.pluginId, 'plugin call was cancelled');
+      };
+      // The plugin's own time left, and when it last started counting.
+      let left = timeout;
+      let since = 0;
       const entry: Pending = {
         resolve,
         reject,
         start() {
-          entry.timer = setTimeout(() => {
-            pending.delete(id);
-            reject(new Error('script exceeded its time budget'));
-            kill(call.pluginId, 'plugin call was cancelled');
-          }, bundledTimeoutMs(call.pluginId));
+          since = Date.now();
+          entry.timer = setTimeout(overrun, left);
+          entry.ceiling = setTimeout(overrun, timeout + NATIVE_ALLOWANCE_MS);
+        },
+        tool(running) {
+          clearTimeout(entry.timer);
+          if (running) {
+            left -= Date.now() - since;
+            return;
+          }
+          since = Date.now();
+          entry.timer = setTimeout(overrun, Math.max(0, left));
         }
       };
       pending.set(id, entry);

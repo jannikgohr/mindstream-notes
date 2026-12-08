@@ -334,11 +334,11 @@ export function pluginsNativeToolStatus(
   return invokeOrFallback<PluginNativeToolStatus>(
     TauriCommandName.PluginsNativeToolStatus,
     { id, toolId },
-    () => {
-      throw new Error(
-        'plugins_native_tool_status is unavailable outside Tauri'
-      );
-    },
+    async () =>
+      (await import('$lib/plugins/run-script')).browserNativeToolStatus(
+        id,
+        toolId
+      ),
     parseNativeToolStatus
   );
 }
