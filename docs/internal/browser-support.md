@@ -49,6 +49,8 @@ first.
 
 The demo uses the reserved isolated vault identifier `pages-demo`. Its notes and
 recovery data are separate from the normal browser vault and the default QA vault.
+Its build leaves out `/vault-picker/` and `/sqlite-proof/`, which only the app
+and `pnpm test:sqlite` use.
 Use `pnpm test:demo` after building to test the production files under the Pages
 subpath. To preview manually, run
 `BROWSER_BASE_PATH=/mindstream-notes pnpm preview`.

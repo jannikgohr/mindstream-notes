@@ -1,4 +1,6 @@
 import { test, expect } from '../sqlite/fixtures';
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 // Run the production build under the same subpath as GitHub Pages. No Vite
 // development server or fixture API can hide missing assets or failed saves.
@@ -140,4 +142,13 @@ test.describe('mobile demo settings', () => {
       page.getByRole('dialog', { name: 'Appearance', exact: true })
     ).toBeVisible();
   });
+});
+
+test('the demo leaves the developer pages out', () => {
+  for (const page of ['vault-picker', 'sqlite-proof'])
+    expect(
+      existsSync(
+        fileURLToPath(new URL(`../../.output/build/${page}`, import.meta.url))
+      )
+    ).toBe(false);
 });
