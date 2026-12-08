@@ -180,6 +180,8 @@ export interface Section {
   platforms?: PlatformFilter[];
   /** Same semantics as Setting.nativeOnly — hides the entire section. */
   nativeOnly?: boolean;
+  /** About this browser's own storage, so the native app hides the section. */
+  browserOnly?: boolean;
   /**
    * Render the section collapsed behind a disclosure (for advanced/rarely-
    * touched tuning knobs). Auto-expands while a search query is active so

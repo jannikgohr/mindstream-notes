@@ -157,6 +157,18 @@ export default ts.config(
     }
   },
 
+  // Kit's tsconfig leaves the service worker out, since it runs with the
+  // webworker library, but only once `svelte-kit sync` has written that file.
+  // Lint it without type information so both cases agree.
+  {
+    files: ['src/service-worker.ts'],
+    languageOptions: { parserOptions: { projectService: false } },
+    rules: {
+      '@typescript-eslint/no-floating-promises': 'off',
+      '@typescript-eslint/await-thenable': 'off'
+    }
+  },
+
   // `.svelte.ts` / `.svelte.js` rune modules go through the same parser as
   // components. Without forwarding the TS parser, every type annotation in
   // them is a syntax error.

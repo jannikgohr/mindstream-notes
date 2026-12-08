@@ -1,6 +1,11 @@
 import adapter from '@sveltejs/adapter-static';
 import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 
+// One id per build for the pages, the service worker and the storage worker,
+// which asks for the Wasm of its own build. Kit and Vite each load this file,
+// so the first load picks the id and the environment carries it to the rest.
+process.env.VITE_APP_BUILD ??= Date.now().toString();
+
 /**
  * SvelteKit configured as a single-page app (SPA) for Tauri.
  * adapter-static with a fallback page makes the whole app client-rendered;
@@ -12,6 +17,12 @@ const config = {
   preprocess: vitePreprocess(),
   kit: {
     paths: { base: process.env.BROWSER_BASE_PATH ?? '', relative: false },
+    version: { name: process.env.VITE_APP_BUILD },
+    // src/lib/browser/app-update.ts registers it, only in a browser build.
+    serviceWorker: {
+      register: false,
+      files: (file) => !file.endsWith('.d.ts') && file !== '.nojekyll'
+    },
     adapter: adapter({
       pages: '.output/build',
       assets: '.output/build',

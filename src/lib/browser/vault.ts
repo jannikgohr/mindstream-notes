@@ -7,6 +7,11 @@ import {
 } from './recovery';
 import type { BrowserCommand, BrowserRequest } from './commands';
 import { isBrowserDemo } from './demo';
+import {
+  askIfCarriedOverReload,
+  askToPersistAfterReload,
+  askToPersistAfterWrite
+} from './storage-persistence.svelte';
 import { browserTestVaultId } from './testing';
 import { vaultNamespace } from './namespace';
 import {
@@ -171,6 +176,7 @@ async function openVault(): Promise<BrowserStorageClient> {
   }
   client = connection;
   rememberLastVault();
+  askIfCarriedOverReload();
   // The vault lock goes with the worker, and another tab may take it at
   // once. Writes from this window wait from now on, not from its next call.
   const opened = connection;
@@ -197,6 +203,11 @@ function connect(): Promise<BrowserStorageClient> {
     opening = undefined;
   });
   return opening;
+}
+
+/** No storage request is waiting for the worker, so a reload cuts none short. */
+export function browserStorageIdle(): boolean {
+  return !opening && !client?.busy;
 }
 
 /** A large vault takes minutes to snapshot and compress. A stalled worker is
@@ -226,7 +237,13 @@ export async function stageBrowserBackup(archive: Blob): Promise<unknown> {
 export async function mergeBrowserBackup(token: string): Promise<unknown> {
   await requireVaultAccess('merging a backup');
   const connection = await connect();
-  return connection.request('importMerge', { token }, BACKUP_TIMEOUT_MS);
+  const merged = await connection.request(
+    'importMerge',
+    { token },
+    BACKUP_TIMEOUT_MS
+  );
+  askToPersistAfterWrite();
+  return merged;
 }
 
 /** Replaces the vault and closes it, so the page must reload afterwards. */
@@ -236,11 +253,13 @@ export async function restoreBrowserBackup(
 ): Promise<boolean> {
   await requireVaultAccess('restoring a backup');
   const connection = await connect();
-  return connection.request(
+  const restored = await connection.request(
     'importRestore',
     { token, sameAccount },
     BACKUP_TIMEOUT_MS
   );
+  askToPersistAfterReload();
+  return restored;
 }
 
 export async function browserOldVaultPending(): Promise<boolean> {
@@ -251,11 +270,13 @@ export async function browserOldVaultPending(): Promise<boolean> {
 export async function importOldBrowserVault(): Promise<unknown> {
   const connection = await connect();
   try {
-    return await connection.request(
+    const imported = await connection.request(
       'importOldVault',
       undefined,
       BACKUP_TIMEOUT_MS
     );
+    askToPersistAfterWrite();
+    return imported;
   } finally {
     // Also after a failed import: the notes made until the next attempt have
     // drafts too. One for a note still to import is kept as an archived copy.
@@ -300,11 +321,13 @@ export async function importBrowserNotes(
     connection = await connect();
     if (attempt.cancelled) throw { code: 'closed' };
     connection.onProgress = onProgress;
-    return await connection.request(
+    const imported = await connection.request(
       'notesImport',
       { source, options },
       NOTES_IMPORT_TIMEOUT_MS
     );
+    askToPersistAfterWrite();
+    return imported;
   } finally {
     notesImportAttempts.delete(attempt);
     if (connection?.onProgress === onProgress)
@@ -363,6 +386,7 @@ export async function invokeBrowser(
       ...(write.token ? { recoveryToken: write.token } : {})
     } as BrowserRequest & { recoveryToken?: string });
     rememberBrowserNote(result);
+    if (writes) askToPersistAfterWrite();
     if (command === 'drawing_save_ink_state') {
       // The native-compatible ink command returns void. Read its merged state so
       // a concurrent pending checkpoint can be based on the acknowledged content.

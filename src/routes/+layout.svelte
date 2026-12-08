@@ -11,19 +11,22 @@
     picker = /^\/(vault-picker|sqlite-proof)\/?$/.test(
       window.location.pathname.slice(base.length)
     );
-    if (!picker)
-      void import('$lib/components/AppLayout.svelte')
-        .then((module) => {
-          AppLayout = module.default;
-        })
-        .catch((error) => {
-          console.error('[app] layout load failed', error);
-          failed = true;
-          // A supervised worker is still hidden; let it release its vault.
-          void import('$lib/stores/profiles.svelte').then((module) =>
-            module.reportWorkerStartupFailure(error)
-          );
-        });
+    if (picker) return;
+    void import('$lib/browser/app-update').then((module) =>
+      module.startAppUpdates()
+    );
+    void import('$lib/components/AppLayout.svelte')
+      .then((module) => {
+        AppLayout = module.default;
+      })
+      .catch((error) => {
+        console.error('[app] layout load failed', error);
+        failed = true;
+        // A supervised worker is still hidden; let it release its vault.
+        void import('$lib/stores/profiles.svelte').then((module) =>
+          module.reportWorkerStartupFailure(error)
+        );
+      });
   });
 </script>
 

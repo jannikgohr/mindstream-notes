@@ -213,6 +213,9 @@ export const CUSTOM_COMPONENT_LOADERS: Record<string, CustomComponentLoader> = {
   ),
   'recognized-text': lazyComponent(
     () => import('./customs/RecognizedText.svelte')
+  ),
+  'browser-storage': lazyComponent(
+    () => import('./customs/BrowserStorage.svelte')
   )
 };
 

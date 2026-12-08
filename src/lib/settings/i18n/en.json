@@ -1622,6 +1622,11 @@
     "data.exportVault.chip.typst.one": "Typst document",
     "data.exportVault.chip.typst.other": "Typst documents",
     "data.exportVault.chip.typst.status": "Saved as Typst source",
+    "data.browserStorage.persistent": "This browser keeps your notes until you delete them.",
+    "data.browserStorage.temporary": "This browser may delete your notes when the device runs low on space.",
+    "data.browserStorage.unknown": "This browser doesn’t say whether it keeps your notes when space runs low.",
+    "data.browserStorage.keep": "Ask to keep them",
+    "data.browserStorage.usage": "This site uses {used} MB of the {quota} MB the browser allows it.",
     "fileTree.exporting": "Exporting {label}…"
   },
   "categories": {
@@ -1720,6 +1725,9 @@
     },
     "data.search": {
       "label": "Search"
+    },
+    "data.browser": {
+      "label": "Browser storage"
     },
     "language.locale": {
       "label": "Language"
@@ -1945,6 +1953,10 @@
     "data.importNotes": {
       "label": "Import notes",
       "description": "Bring in an Obsidian vault, a Joplin or Evernote export, or any folder of Markdown files. Links between notes are reconnected as you import."
+    },
+    "data.browserStorage": {
+      "label": "Keep notes on this device",
+      "description": "Browsers may clear a site’s data, notes included, to free up space. They usually keep the data of an installed app."
     },
     "language.code": {
       "label": "Display language"

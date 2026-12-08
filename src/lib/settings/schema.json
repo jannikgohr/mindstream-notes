@@ -604,6 +604,18 @@
           ]
         },
         {
+          "id": "data.browser",
+          "browserOnly": true,
+          "settings": [
+            {
+              "id": "data.browserStorage",
+              "scope": "D",
+              "type": "custom",
+              "customId": "browser-storage"
+            }
+          ]
+        },
+        {
           "id": "data.search",
           "settings": [
             {

@@ -56,7 +56,9 @@ export default defineConfig({
   expect: { timeout: 10_000 },
   use: {
     baseURL: `http://localhost:${PORT}`,
-    trace: 'on-first-retry'
+    trace: 'on-first-retry',
+    // The PWA suite covers the service worker; here it would only cache.
+    serviceWorkers: 'block'
   },
   projects: [
     {

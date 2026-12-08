@@ -820,9 +820,12 @@ export function isPending(id: string): boolean {
   return settings.pending.has(id);
 }
 
-/** False for a native-only entry in a plain browser tab. */
-function matchesApp(entry: { nativeOnly?: boolean }): boolean {
-  return !entry.nativeOnly || isTauri();
+/** False for a native-only entry in a plain browser tab, and the reverse. */
+function matchesApp(entry: {
+  nativeOnly?: boolean;
+  browserOnly?: boolean;
+}): boolean {
+  return entry.nativeOnly ? isTauri() : entry.browserOnly ? !isTauri() : true;
 }
 
 /** Resolve showIf against the live store. Recursive showIf isn't supported. */
