@@ -761,11 +761,14 @@ function keepFirstVaultSettings() {
     return;
   const legacy = readStorage(DEVICE_STORAGE_KEY);
   if (!legacy) return;
-  // Plugin settings may have no definition here, as when the plugin is off.
   const own = Object.fromEntries(
-    Object.entries(legacy).filter(
-      ([id]) => scopeForId(id) === 'V' || id.startsWith('plugins.')
-    )
+    Object.entries(legacy).filter(([id]) => {
+      const def = settingDef(id);
+      // A plugin setting may have no definition here, as when the plugin is off.
+      return def
+        ? def.scope === 'V'
+        : scopeForId(id) === 'V' || id.startsWith('plugins.');
+    })
   );
   writeAppStorage(vaultStorageKey(DEFAULT_VAULT_ID), JSON.stringify(own));
 }
