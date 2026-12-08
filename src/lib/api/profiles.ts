@@ -5,6 +5,9 @@ import {
   TauriCommandName,
   invokeOrFallback
 } from './core';
+import { browserVaultsEnabled } from '$lib/browser/vaults';
+
+const manage = () => import('$lib/browser/vault-manage');
 
 /**
  * A user vault (called a "profile" in the Rust layer). Each vault is a
@@ -27,11 +30,11 @@ export interface ProfilesView {
 }
 
 /**
- * The browser/mock fallback (running `pnpm dev` outside Tauri): a single
- * "Default" vault that is always active, so the switcher renders without a
- * backend.
+ * A browser keeps its vault list in localStorage (`$lib/browser/vaults`). The
+ * UI fixtures, QA and the demo have one "Default" vault that is always active.
  */
-function fallbackView(): ProfilesView {
+async function fallbackView(): Promise<ProfilesView> {
+  if (browserVaultsEnabled()) return (await manage()).listBrowserVaults();
   return {
     active: 'default',
     index_active: 'default',
@@ -52,11 +55,14 @@ export function createProfile(name: string): Promise<Profile> {
   return invokeOrFallback<Profile>(
     TauriCommandName.CreateProfile,
     { name },
-    () => ({
-      id: `local-${Date.now()}`,
-      name: name.trim(),
-      created_at: ''
-    }),
+    async () =>
+      browserVaultsEnabled()
+        ? (await manage()).createBrowserVault(name)
+        : {
+            id: `local-${Date.now()}`,
+            name: name.trim(),
+            created_at: ''
+          },
     parseProfile
   );
 }
@@ -65,7 +71,10 @@ export function switchProfile(id: string): Promise<void> {
   return invokeOrFallback<void>(
     TauriCommandName.SwitchProfile,
     { id },
-    () => undefined,
+    async () => {
+      if (browserVaultsEnabled())
+        await (await manage()).setLastBrowserVault(id);
+    },
     (value) => assertVoid(value, 'switch_profile response')
   );
 }
@@ -78,8 +87,10 @@ export function openProfileWindow(
   return invokeOrFallback<void>(
     TauriCommandName.OpenProfileWindow,
     inThisWindow ? { id, inThisWindow: true } : { id },
-    () => {
-      throw new Error('Concurrent vault windows require the desktop runtime');
+    async () => {
+      if (!browserVaultsEnabled())
+        throw new Error('Concurrent vault windows require the desktop runtime');
+      await (await manage()).openBrowserVault(id, inThisWindow);
     },
     (value) => assertVoid(value, 'open_profile_window response')
   );
@@ -89,11 +100,14 @@ export function renameProfile(id: string, name: string): Promise<Profile> {
   return invokeOrFallback<Profile>(
     TauriCommandName.RenameProfile,
     { id, name },
-    () => ({
-      id,
-      name: name.trim(),
-      created_at: ''
-    }),
+    async () =>
+      browserVaultsEnabled()
+        ? (await manage()).renameBrowserVault(id, name)
+        : {
+            id,
+            name: name.trim(),
+            created_at: ''
+          },
     parseProfile
   );
 }
@@ -102,7 +116,9 @@ export function deleteProfile(id: string): Promise<void> {
   return invokeOrFallback<void>(
     TauriCommandName.DeleteProfile,
     { id },
-    () => undefined,
+    async () => {
+      if (browserVaultsEnabled()) await (await manage()).deleteBrowserVault(id);
+    },
     (value) => assertVoid(value, 'delete_profile response')
   );
 }

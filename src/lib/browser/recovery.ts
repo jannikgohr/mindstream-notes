@@ -1,5 +1,6 @@
 import { browserStorageEnabled } from './commands';
-import { browserRecoveryNamespace, browserTestVaultId } from './testing';
+import { browserTestVaultId } from './testing';
+import { browserRecoveryNamespace } from './vaults';
 import { vaultNamespace } from './namespace';
 import { recoveryStatus } from './recovery-status.svelte';
 import type { BrowserStorageClient } from './client';

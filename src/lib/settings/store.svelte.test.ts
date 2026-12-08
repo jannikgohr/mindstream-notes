@@ -271,6 +271,56 @@ describe('setSettingValue / resetSettingValue', () => {
     expect(getSettingValue('ui.expandedFolders')).toEqual(['coll_default']);
   });
 
+  it("keeps the first vault's settings from before vaults when another vault saves", async () => {
+    // An origin from before vaults keeps them in the device key only.
+    const deviceOption = 'plugins.com.example.templates.open-on-create';
+    registerDynamicSettingResolver((id) =>
+      id === deviceOption
+        ? setting({ id, scope: 'D', default: false })
+        : undefined
+    );
+    setSettingsVaultId('work');
+    localStorage.removeItem('notes-app:settings:v1:vault:default');
+    localStorage.setItem(
+      'notes-app:settings:v1',
+      JSON.stringify({
+        'account.serverType': 'self-hosted',
+        'hotkey.newNote': 'Ctrl+M',
+        [deviceOption]: false
+      })
+    );
+    await setSettingValue('appearance.reduceMotion', 'on');
+    // A shortcut is the device's, so a later change reaches every vault.
+    settings.values['hotkey.newNote'] = 'Ctrl+J';
+    settings.values[deviceOption] = true;
+    await setSettingValue('appearance.reduceMotion', 'off');
+
+    setSettingsVaultId('default');
+    expect(getSettingValue('account.serverType')).toBe('self-hosted');
+    expect(getSettingValue('appearance.reduceMotion')).toBe('off');
+    expect(settings.values['hotkey.newNote']).toBe('Ctrl+J');
+    expect(getSettingValue(deviceOption)).toBe(true);
+  });
+
+  it("keeps a disabled plugin's settings in its own vault", async () => {
+    const id = 'plugins.com.example.templates.source-folder';
+    registerDynamicSettingResolver((candidate) =>
+      candidate === id ? setting({ id, type: 'text', default: '' }) : undefined
+    );
+    setSettingsVaultId('work');
+    await setSettingValue(id, 'f-work');
+    // Saved while the plugin is on, then the plugin is turned off.
+    setSettingsVaultId('default');
+    setSettingsVaultId('work');
+    registerDynamicSettingResolver(null);
+    await setSettingValue('appearance.reduceMotion', 'on');
+
+    setSettingsVaultId('default');
+    expect(hasSettingValue(id)).toBe(false);
+    setSettingsVaultId('work');
+    expect(getSettingValue(id)).toBe('f-work');
+  });
+
   it('keeps device-scoped settings shared across vaults', async () => {
     await setSettingValue('appearance.reduceMotion', 'on');
 

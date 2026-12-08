@@ -14,8 +14,9 @@
    * the nav-stack entry; this component is the controlled sheet. `open`
    * shows it and any dismissal reports back through `onClose`.
    *
-   * In a browser tab the sheet lists the one vault without any rows that
-   * switch, rename or delete, and without the create footer.
+   * A browser tab switches by loading the page on the other vault. QA and
+   * the demo list their one vault without any rows that switch, rename or
+   * delete, and without the create footer.
    */
   import { Dialog } from 'bits-ui';
   import { Check, Pencil, Plus, Trash2, X } from '@lucide/svelte';
@@ -24,9 +25,11 @@
   import { Input } from '$lib/components/ui/input';
   import { confirm, alert } from '$lib/components/confirm-dialog.svelte';
   import { isTauri } from '$lib/api';
+  import { browserVaultsEnabled } from '$lib/browser/vaults';
   import { restartApp } from '$lib/api/system';
   import {
     createProfile,
+    openProfileWindow,
     switchProfile,
     renameProfile,
     deleteProfile
@@ -40,9 +43,9 @@
   let { open = false, onClose }: { open?: boolean; onClose: () => void } =
     $props();
 
-  // The browser fallback cannot create, rename, delete or switch vaults, so
-  // those controls would report success without changing anything.
-  const manageable = isTauri();
+  // The UI fixtures, QA and the demo cannot create, rename, delete or switch
+  // vaults, so those controls would report success without changing anything.
+  const manageable = isTauri() || browserVaultsEnabled();
 
   let busy = $state(false);
   let creating = $state(false);
@@ -90,6 +93,23 @@
   async function confirmAndSwitch(id: string, name: string) {
     if (busy || id === profilesState.active) {
       onClose();
+      return;
+    }
+    if (!isTauri()) {
+      busy = true;
+      try {
+        await openProfileWindow(id, true);
+      } catch (err) {
+        await alert({
+          title: tUi('vault.open.failed.title'),
+          message: tUi('vault.open.failed.message').replace(
+            '{error}',
+            toErrorMessage(err)
+          )
+        });
+      } finally {
+        busy = false;
+      }
       return;
     }
     const confirmed = await confirm({
@@ -210,16 +230,8 @@
     try {
       const profile = await createProfile(name);
       busy = false;
-      if (!isTauri()) {
-        // Browser dev can't restart into the new vault — just refresh
-        // the list and let the user switch when they relaunch.
-        creating = false;
-        newName = '';
-        await loadProfiles();
-      } else {
-        // Switch into the freshly-created vault (re-confirms + reboots).
-        await confirmAndSwitch(profile.id, profile.name);
-      }
+      // Switch into the freshly-created vault (native re-confirms + reboots).
+      await confirmAndSwitch(profile.id, profile.name);
     } catch (err) {
       console.error('[vault] create failed', err);
       busy = false;

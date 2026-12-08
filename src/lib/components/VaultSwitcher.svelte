@@ -11,8 +11,9 @@
    * Direct devices retain their restart flow. Menu observations never grant
    * ownership; the native action rechecks the target.
    *
-   * In a browser tab there is one vault and no way to change it, so the
-   * switcher only shows its name.
+   * A browser tab opens one vault and keeps it; another vault opens in this
+   * tab (a page load) or a new one, and a vault another tab owns shows as
+   * open there. QA and the demo keep one vault and only show its name.
    */
   import { onMount } from 'svelte';
   import {
@@ -30,6 +31,7 @@
   import { Input } from '$lib/components/ui/input';
   import { confirm, alert } from '$lib/components/confirm-dialog.svelte';
   import { isTauri } from '$lib/api';
+  import { browserVaultsEnabled } from '$lib/browser/vaults';
   import {
     createProfile,
     switchProfile,
@@ -63,9 +65,10 @@
 
   const current = $derived(currentProfile());
   const currentName = $derived(current?.name ?? tUi('vault.unknown'));
-  // The browser fallback cannot create, rename, delete or switch vaults, so
-  // those controls would report success without changing anything.
-  const manageable = isTauri();
+  // The UI fixtures, QA and the demo cannot create, rename, delete or switch
+  // vaults, so those controls would report success without changing anything.
+  const browser = !isTauri();
+  const manageable = isTauri() || browserVaultsEnabled();
 
   // Tinted like the app's other status chips. Plain muted text next to the
   // row's icon buttons read as one more action ("Open") rather than a state.
@@ -92,13 +95,27 @@
     return windows.status(id);
   }
 
+  /** What clicking a vault's row does. */
+  function rowLabel(id: string) {
+    if (!browser) return openingLabel(id);
+    if (id === profilesState.active) return undefined;
+    return tUi(
+      windowStatus(id) ? 'vault.windows.otherTab' : 'vault.open.thisTab'
+    );
+  }
+
   function openingLabel(id: string) {
+    if (browser) return tUi('vault.open.newTab');
     return tUi(
       windowStatus(id) === VaultWindowStatus.Ready
         ? 'vault.open.focus'
         : 'vault.open.newWindow'
     );
   }
+
+  const thisWindowLabel = $derived(
+    tUi(browser ? 'vault.open.thisTab' : 'vault.open.thisWindow')
+  );
 
   async function selectProfile(
     id: string,
@@ -115,7 +132,8 @@
       explicit ??
       windows.decision(
         id,
-        getSettingValue('general.vaultOpening'),
+        // A tab switches with a page load and loses nothing, so it doesn't ask.
+        browser ? 'thisWindow' : getSettingValue('general.vaultOpening'),
         event?.ctrlKey || event?.metaKey
       );
     if (mode === 'ask') {
@@ -544,7 +562,7 @@
                 class="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left text-sm"
                 disabled={busy || windows.checking || !windows.view}
                 use:tooltip={windows.view?.supervised
-                  ? openingLabel(profile.id)
+                  ? rowLabel(profile.id)
                   : undefined}
                 onclick={(event) =>
                   selectProfile(profile.id, profile.name, undefined, event)}
@@ -569,7 +587,7 @@
                 {/if}
               </button>
               <div class="flex shrink-0 items-center gap-0.5 pr-1">
-                {#if windows.view?.supervised}
+                {#if windows.view?.supervised && !(browser && status)}
                   <button
                     type="button"
                     class="rounded-sm p-1 text-muted-foreground hover:text-foreground"
@@ -585,8 +603,8 @@
                     <button
                       type="button"
                       class="rounded-sm p-1 text-muted-foreground hover:text-foreground"
-                      use:tooltip={tUi('vault.open.thisWindow')}
-                      aria-label={`${tUi('vault.open.thisWindow')}: ${profile.name}`}
+                      use:tooltip={thisWindowLabel}
+                      aria-label={`${thisWindowLabel}: ${profile.name}`}
                       disabled={busy || windows.checking}
                       onclick={() =>
                         selectProfile(profile.id, profile.name, 'thisWindow')}

@@ -121,8 +121,9 @@ Three places enforce it:
 
 ESLint rejects direct `localStorage` writes and the raw Tauri `invoke` in `src/`.
 The exemptions are listed in `eslint.config.js`: draft recovery, which must keep
-typing safe exactly when the vault is gone, the vault picker window, which has
-no vault, the error reporter and the e2e mock store. Tab-local `sessionStorage`
+typing safe exactly when the vault is gone, the vault picker window and the
+browser's vault list, which belong to no vault, the error reporter and the e2e
+mock store. Tab-local `sessionStorage`
 is not shared and stays direct.
 
 ## Startup and root documents

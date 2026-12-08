@@ -99,8 +99,8 @@ never retries through later storage calls. Close the other owner, then click
 **Reset test data** explicitly to retry.
 
 Reset clears note data and recovery copies for this test vault. It keeps
-settings, onboarding progress, and the saved tab layout. Vaults on the same
-origin share those preferences and layout; tabs for deleted notes are dropped.
+settings, onboarding progress, and the saved tab layout. Test vaults share
+those with the origin's first vault; tabs for deleted notes are dropped.
 The normal development and build commands force normal storage even if the
 shell or `.env.local` contains testing flags. Use the dedicated fixture or QA
 commands to select those modes.
@@ -117,6 +117,50 @@ isolated vault and reset action against real SQLite, including normal and
 other test vaults on the same origin. Its Wasm build runs before Playwright
 starts the server timeout. WebKit uses a temporary profile and
 skips storage cases when OPFS is unavailable.
+
+## Vaults
+
+A browser keeps several vaults per origin, managed from the same vault menu
+the app uses. `src/lib/browser/vaults.ts` holds the list in localStorage
+(`mindstream:browser-vaults:v1`) and decides which vault a tab opens;
+`vault-manage.ts` creates, renames, deletes and opens them.
+
+- **The first vault stays put.** It has the ID `default`, keeps
+  `.mindstream-browser-vault`, its lock and its recovery keys, and its settings,
+  layout, preferences and plugin switches keep their keys from before there
+  could be several. An origin with no list behaves as a list holding only it,
+  so the list is first written when a second vault is created. Other vaults get
+  a UUID and their own directory (`.mindstream-browser-vault-<id>`), lock and
+  recovery keys, and start empty, as new vaults do in the released app.
+- **A tab picks its vault once.** `?vault=<id>` names it, and the page writes
+  the parameter into its URL, so a reload or bookmark keeps it. Without one,
+  or with a vault that is not listed, it opens the vault a tab last opened or
+  focused. A tab never opens an unlisted vault, which would create it again.
+  Switching saves editors, layout and settings, then loads the page on the
+  other vault; the native app's new window is a new tab. Two tabs can own two vaults at once, and the menu marks a vault
+  another tab owns as open there. A page cannot bring another tab forward, so
+  opening such a vault is refused with a message.
+- **Per-vault state follows the app.** Vault settings, the tab layout, sort
+  order, open sidebars and plugin switches belong to the vault. Device
+  settings, sidebar widths, theme presets and onboarding are shared by the
+  origin. Tabs take in device settings, widths and vault list changes another
+  tab saves, because each saves its whole copy. Until the first vault saves
+  its own settings bucket it reads them from the device key, so another
+  vault's first save copies them out first. A setting with no definition left,
+  such as a disabled plugin's, stays in the vault bucket it was saved to.
+  With more than one vault the tab title starts with the vault's name.
+- **Deleting** asks first, refuses the tab's own vault and the last one, and
+  takes the list's Web Lock and then the vault's lock without waiting, so a
+  vault another tab owns cannot be deleted. It drops the list entry, then
+  removes the directory, the recovery journal and every localStorage key
+  ending in `:vault:<id>` (`forgetVaultState`). Name anything else kept per
+  vault, such as its sign-in, that way or forget it there. Setup left running
+  in the deleted vault is released, so another vault can start it. Opening a vault
+  checks the list under
+  the same lock, so a vault deleted meanwhile is not recreated. A tab closed
+  partway through a deletion leaves unused files behind.
+- QA test vaults and the Pages demo keep their one isolated vault and show
+  only its name.
 
 ## Persistence and ownership
 
@@ -180,7 +224,8 @@ The pool needs a secure context and a dedicated worker. It does not require
 COOP/COEP headers. There is no in-memory fallback after an OPFS failure.
 
 The app uses `.mindstream-browser-vault/notes.sqlite3` in the origin's private
-filesystem. The proof uses `.mindstream-sqlite-proof/proof.sqlite3`. Neither can
+filesystem, and `.mindstream-browser-vault-<id>/notes.sqlite3` for each further
+vault. The proof uses `.mindstream-sqlite-proof/proof.sqlite3`. Neither can
 open a native vault. Fresh app databases receive the shared seed once, as
 ordinary notes. Emptying an existing vault does not seed it again.
 
@@ -201,7 +246,9 @@ The native and Wasm builds call the same migration runner and behaviour check,
 and the browser tests run the compiled Rust against real OPFS with no mocked
 SQLite: fresh migration, FTS5, rollback and a CRDT round trip. Playwright covers reload and close persistence
 through the real editor (including edits still inside the save debounce),
-second-tab refusal, ownership transfer and owner-tab termination.
+second-tab refusal, ownership transfer and owner-tab termination, and
+`vaults.spec.ts` covers an origin from before vaults, two tabs owning two vaults,
+and switching, renaming and deleting across reloads.
 
 The production tests pass in Chromium and Firefox. The WebKit project uses a
 separate persistent profile per test because its temporary contexts disable
@@ -341,8 +388,9 @@ list must be plain arrays. A Svelte state proxy fails the structured clone.
 `vite.config.ts` builds Workers as ES modules with the component plugin,
 because the plugin Worker imports components lazily.
 
-The on/off switch is saved in localStorage under
-`notes-app:browser-plugins-enabled:v1`. Typst starts off, as its manifest asks.
+The on/off switch is saved in localStorage per vault, under
+`notes-app:browser-plugins-enabled:v1` for the first vault and with
+`:vault:<id>` appended for the others. Typst starts off, as its manifest asks.
 
 ## Spelling
 
@@ -374,8 +422,8 @@ The browser hides what only the native app can do: the tray, start on login,
 global shortcuts, the custom title bar, the signed updater, the data folder,
 vault window choices, and Android live ink. In-app keyboard shortcuts still
 work. Note popouts are hidden too, because a second tab cannot own the vault.
-The browser shows its vault name without create, rename, delete, or switch
-actions, because it currently supports one vault per origin.
+Vault windows become tabs (see [Vaults](#vaults)), and the vault opening
+setting stays hidden: a tab switches in place, or in a new tab on request.
 
 Mark a setting, section, or category with `"nativeOnly": true` in
 `src/lib/settings/schema.json` to hide it in a browser. Keep `platforms` for
@@ -388,15 +436,14 @@ that belongs in the browser.
 Third-party plugins stay app-only. The app's LanguageTool checks stay out of
 the browser; the LanguageTool browser extension takes their place.
 
-1. Add separate vaults on one origin.
-2. Complete credentials and networking for the steps below.
-3. Port the vendored client's blocking HTTP calls and the app's blocking auth
+1. Complete credentials and networking for the steps below.
+2. Port the vendored client's blocking HTTP calls and the app's blocking auth
    and sync entry points to async transport. Keep the Etebase ciphertext,
    MessagePack payloads, signatures, room keys, and Yjs update formats
    compatible. Add native-to-browser encrypted sync conformance tests before
    enabling browser sign-in. The app talks only to the server that hosts it
    (see [Hosted by the server](#hosted-by-the-server)), so the server needs no
    CORS support.
-4. Add offline app loading, update handling, storage recovery, and
+3. Add offline app loading, update handling, storage recovery, and
    desktop/mobile release validation. Local persistence does not
    establish encrypted sync or a releasable browser app.

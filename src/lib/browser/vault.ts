@@ -10,6 +10,13 @@ import { isBrowserDemo } from './demo';
 import { browserTestVaultId } from './testing';
 import { vaultNamespace } from './namespace';
 import {
+  browserTabVaultListed,
+  browserVaultsEnabled,
+  browserVaultTarget,
+  INDEX_LOCK,
+  rememberBrowserVault
+} from './vaults';
+import {
   storageError,
   type BrowserBackup,
   type ImportProgressMessage,
@@ -76,9 +83,43 @@ function reloadWhenVaultFree(lock: string): void {
   void navigator.locks.request(lock, () => location.reload());
 }
 
+/**
+ * Open while holding the vault list's lock, so a vault another tab deletes
+ * meanwhile is not created again: deletion takes the same lock first.
+ */
+async function openListedVault(connection: BrowserStorageClient) {
+  const target = browserVaultTarget();
+  const open = () => connection.request('open', { scope: 'vault', ...target });
+  if (!browserVaultsEnabled()) return open();
+  await navigator.locks.request(INDEX_LOCK, async () => {
+    if (!browserTabVaultListed())
+      throw {
+        code: 'notFound',
+        message: tUi('browser.vaultDeleted')
+      };
+    await open();
+  });
+}
+
+let watchingFocus = false;
+/** A new tab opens the vault of the tab used last. */
+function rememberLastVault(): void {
+  const remember = () =>
+    rememberBrowserVault().catch((error: unknown) =>
+      console.warn('[vaults] could not remember the last vault', error)
+    );
+  void remember();
+  if (watchingFocus || !browserVaultsEnabled()) return;
+  watchingFocus = true;
+  window.addEventListener('focus', () => {
+    if (client && !client.isClosed) void remember();
+  });
+}
+
 async function openVault(): Promise<BrowserStorageClient> {
   const testId = browserTestVaultId();
-  const resetKey = vaultNamespace(testId).reset;
+  const namespace = vaultNamespace(browserVaultTarget());
+  const resetKey = namespace.reset;
   let reset = false;
   // Read reset intent once, before the first open. Consume it before spawning
   // the worker: a crash or refusal must never leave an automatic future wipe.
@@ -99,8 +140,7 @@ async function openVault(): Promise<BrowserStorageClient> {
     }
   }
   if (resetFailure) throw resetFailure;
-  if (client?.isClosed)
-    await waitForTerminatedWorker(vaultNamespace(testId).lock);
+  if (client?.isClosed) await waitForTerminatedWorker(namespace.lock);
   let connection: BrowserStorageClient | undefined;
   try {
     // Constructor failures participate in the same startup reset gate.
@@ -110,10 +150,7 @@ async function openVault(): Promise<BrowserStorageClient> {
       clearBrowserTestRecovery(testId);
       sessionStorage.removeItem(resetKey);
     } else {
-      await connection.request('open', {
-        scope: 'vault',
-        ...(testId ? { testId } : {})
-      });
+      await openListedVault(connection);
       // Drafts name notes a pending 0.4 import brings back; see
       // importOldBrowserVault.
       if (!(await connection.request('oldVaultPending', undefined)))
@@ -127,12 +164,13 @@ async function openVault(): Promise<BrowserStorageClient> {
     }
     const failure = storageError(error);
     if (failure.code === 'databaseBusy') {
-      reloadWhenVaultFree(vaultNamespace(testId).lock);
+      reloadWhenVaultFree(namespace.lock);
       throw { ...failure, message: tUi('browser.vaultBusy') };
     }
     throw error;
   }
   client = connection;
+  rememberLastVault();
   // The vault lock goes with the worker, and another tab may take it at
   // once. Writes from this window wait from now on, not from its next call.
   const opened = connection;

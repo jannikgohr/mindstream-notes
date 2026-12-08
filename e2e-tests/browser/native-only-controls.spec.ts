@@ -4,8 +4,9 @@ import { expect, test } from '@playwright/test';
  * A browser tab has no tray, no window to manage and no OS to register with,
  * and it cannot open a second tab on a vault it owns. These controls could
  * only do nothing there, or show a misleading error, so it must not show them.
- * The browser also has one vault it cannot change, so vault create, rename,
- * delete and switch stay out of the switcher too.
+ * This fixture build, like QA and the demo, has one vault it cannot change,
+ * so vault create, rename, delete and switch stay out of the switcher too.
+ * The persistent build's vault menu is covered in e2e-tests/sqlite.
  */
 
 const ANDROID_UA =

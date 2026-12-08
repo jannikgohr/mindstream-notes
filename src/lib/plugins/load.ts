@@ -23,6 +23,7 @@ import { isTauri } from '$lib/api/core';
 import { pluginsDiscover, type DiscoveredPluginView } from '$lib/api/plugins';
 import { readAppStorage, writeAppStorage } from '$lib/storage/app-storage';
 import { isRecord } from '$lib/validation';
+import { browserTabVaultId, FIRST_VAULT_ID } from '$lib/browser/vaults';
 import {
   bundledDeclarativeManifests,
   bundledWasmManifests
@@ -57,10 +58,19 @@ function manifestName(manifest: unknown, fallback: string): string {
 
 const BROWSER_ENABLED_KEY = 'notes-app:browser-plugins-enabled:v1';
 
+/** Plugin switches belong to a vault, as in the app's vault database. The
+ * first vault keeps the key from before there could be several. */
+function browserPluginsKey(): string {
+  const vaultId = browserTabVaultId();
+  return vaultId === FIRST_VAULT_ID
+    ? BROWSER_ENABLED_KEY
+    : `${BROWSER_ENABLED_KEY}:vault:${vaultId}`;
+}
+
 function browserEnabledChoices(): Record<string, unknown> {
   try {
     const parsed: unknown = JSON.parse(
-      readAppStorage(BROWSER_ENABLED_KEY) ?? '{}'
+      readAppStorage(browserPluginsKey()) ?? '{}'
     );
     return isRecord(parsed) ? parsed : {};
   } catch {
@@ -78,7 +88,7 @@ function browserPluginEnabled(manifest: unknown): boolean {
 /** Remember a browser enable/disable across reloads. */
 export function saveBrowserPluginEnabled(id: string, enabled: boolean): void {
   writeAppStorage(
-    BROWSER_ENABLED_KEY,
+    browserPluginsKey(),
     JSON.stringify({ ...browserEnabledChoices(), [id]: enabled })
   );
 }

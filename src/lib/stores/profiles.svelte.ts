@@ -8,7 +8,12 @@
  * preference may change. Direct devices retain their restart switch flow.
  */
 
-import { listProfiles, type Profile } from '$lib/api/profiles';
+import {
+  listProfiles,
+  type Profile,
+  type ProfilesView
+} from '$lib/api/profiles';
+import { browserVaultsEnabled, INDEX_KEY } from '$lib/browser/vaults';
 import { setSettingsVaultId } from '$lib/settings/store.svelte';
 import { invokeOrFallback, TauriCommandName, assertVoid } from '$lib/api/core';
 
@@ -33,6 +38,15 @@ export const profilesState = $state<ProfilesState>({
 export const currentProfile = () =>
   profilesState.profiles.find((p) => p.id === profilesState.active);
 
+const APP_TITLE = 'Mindstream Notes';
+
+/** Tabs on different vaults look alike, so with several the title names it. */
+function titleTab(view: ProfilesView): void {
+  const name = view.profiles.find((p) => p.id === view.active)?.name;
+  document.title =
+    view.profiles.length > 1 && name ? `${name} – ${APP_TITLE}` : APP_TITLE;
+}
+
 // Dedupes concurrent first loads.
 let loadPromise: Promise<void> | null = null;
 
@@ -44,6 +58,7 @@ function load(): Promise<void> {
       profilesState.indexActive = view.index_active;
       profilesState.profiles = view.profiles;
       profilesState.loaded = true;
+      if (browserVaultsEnabled()) titleTab(view);
       await invokeOrFallback(
         TauriCommandName.VaultWorkerReady,
         undefined,
@@ -56,6 +71,12 @@ function load(): Promise<void> {
     });
   return loadPromise;
 }
+
+// Another tab can create, rename or delete a vault.
+if (browserVaultsEnabled())
+  window.addEventListener('storage', (event) => {
+    if (event.key === INDEX_KEY && profilesState.loaded) void loadProfiles();
+  });
 
 /** Read the vault index from the backend. Safe to call repeatedly. */
 export async function loadProfiles(): Promise<void> {

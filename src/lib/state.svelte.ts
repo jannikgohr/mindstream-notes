@@ -9,6 +9,7 @@ import {
   loadPreferences,
   savePreferences,
   normalizePreferences,
+  PREFERENCES_KEY,
   UI_PREFERENCE_IDS,
   type Preferences
 } from './preferences';
@@ -39,6 +40,17 @@ export const ui = $state<UiState>({
   sortDirection: initialPrefs.sortDirection,
   activeNoteId: null
 });
+
+// Another tab's vault shares the sidebar widths. Take them in before this tab
+// saves its own preferences over them.
+if (!isTauri() && typeof window !== 'undefined')
+  window.addEventListener('storage', (event) => {
+    if (event.key !== PREFERENCES_KEY || event.storageArea !== localStorage)
+      return;
+    const latest = loadPreferences();
+    ui.leftSidebarWidth = latest.leftSidebarWidth;
+    ui.rightSidebarWidth = latest.rightSidebarWidth;
+  });
 
 let nativeWriter: ((id: string, value: unknown) => Promise<void>) | null = null;
 

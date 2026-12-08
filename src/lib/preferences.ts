@@ -10,8 +10,18 @@ import { isTauri } from '$lib/api/core';
 
 import type { SortDirection, SortStrategy } from './sort';
 import { readAppStorage, writeAppStorage } from '$lib/storage/app-storage';
+import { browserTabVaultId, FIRST_VAULT_ID } from '$lib/browser/vaults';
 
-const STORAGE_KEY = 'notes-app:preferences:v1';
+export const PREFERENCES_KEY = 'notes-app:preferences:v1';
+
+/** The first vault keeps everything in `PREFERENCES_KEY`. Other vaults keep their
+ * own sort and sidebar state, like the app's vault settings, and share the
+ * widths there, which the app keeps per device. */
+function vaultPreferencesKey(vaultId: string): string {
+  return `${PREFERENCES_KEY}:vault:${vaultId}`;
+}
+
+const DEVICE_FIELDS = ['leftSidebarWidth', 'rightSidebarWidth'] as const;
 
 export interface Preferences {
   leftSidebarWidth: number;
@@ -83,14 +93,22 @@ function optionalSortDirection(value: unknown): SortDirection {
     : DEFAULT_PREFERENCES.sortDirection;
 }
 
+function readStored(key: string): Record<string, unknown> {
+  const raw = readAppStorage(key);
+  if (!raw) return {};
+  const parsed: unknown = JSON.parse(raw);
+  return isRecord(parsed) ? parsed : {};
+}
+
 export function loadPreferences(): Preferences {
   if (isTauri() || !isBrowser()) return { ...DEFAULT_PREFERENCES };
   try {
-    const raw = readAppStorage(STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_PREFERENCES };
-    const parsed = JSON.parse(raw);
-    if (!isRecord(parsed)) return { ...DEFAULT_PREFERENCES };
-    return normalizePreferences(parsed);
+    const shared = readStored(PREFERENCES_KEY);
+    const vaultId = browserTabVaultId();
+    if (vaultId === FIRST_VAULT_ID) return normalizePreferences(shared);
+    const own = readStored(vaultPreferencesKey(vaultId));
+    for (const field of DEVICE_FIELDS) own[field] = shared[field];
+    return normalizePreferences(own);
   } catch (err) {
     console.warn('[preferences] load failed, using defaults', err);
     return { ...DEFAULT_PREFERENCES };
@@ -129,7 +147,15 @@ export function normalizePreferences(
 export function savePreferences(prefs: Preferences): void {
   if (isTauri() || !isBrowser()) return;
   try {
-    writeAppStorage(STORAGE_KEY, JSON.stringify(prefs));
+    const vaultId = browserTabVaultId();
+    if (vaultId === FIRST_VAULT_ID) {
+      writeAppStorage(PREFERENCES_KEY, JSON.stringify(prefs));
+      return;
+    }
+    const shared = readStored(PREFERENCES_KEY);
+    for (const field of DEVICE_FIELDS) shared[field] = prefs[field];
+    writeAppStorage(PREFERENCES_KEY, JSON.stringify(shared));
+    writeAppStorage(vaultPreferencesKey(vaultId), JSON.stringify(prefs));
   } catch (err) {
     console.warn('[preferences] save failed', err);
   }

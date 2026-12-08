@@ -1,6 +1,6 @@
 import { isBrowserDemo } from './demo';
 import { browserStorageEnabled } from './commands';
-import { isTestVaultId, vaultNamespace } from './namespace';
+import { isTestVaultId } from './namespace';
 
 export function browserTestVaultId(): string | undefined {
   if (
@@ -15,8 +15,4 @@ export function browserTestVaultId(): string | undefined {
   if (!isTestVaultId(id))
     throw new Error('Invalid browser test vault identifier');
   return id;
-}
-
-export function browserRecoveryNamespace() {
-  return vaultNamespace(browserTestVaultId());
 }

@@ -39,7 +39,10 @@ export interface ImportProgressMessage {
 }
 
 export interface StorageMethods {
-  open: { args: undefined | { scope: 'vault'; testId?: string }; result: void };
+  open: {
+    args: undefined | { scope: 'vault'; testId?: string; vaultId?: string };
+    result: void;
+  };
   resetTestVault: { args: { testId: string }; result: void };
   invoke: {
     args: BrowserRequest & { recoveryToken?: string };
@@ -272,7 +275,11 @@ export function parseRequest(value: unknown): StorageRequest {
         request.args.scope !== 'vault' ||
         ('testId' in request.args &&
           request.args.testId !== undefined &&
-          !isTestVaultId(request.args.testId)))
+          !isTestVaultId(request.args.testId)) ||
+        ('vaultId' in request.args &&
+          request.args.vaultId !== undefined &&
+          (!isTestVaultId(request.args.vaultId) ||
+            ('testId' in request.args && request.args.testId !== undefined))))
     )
       throw new Error('Invalid storage scope');
   } else if (request.method === 'write') {

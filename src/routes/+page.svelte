@@ -1,5 +1,11 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { replaceState } from '$app/navigation';
+  import {
+    browserTabVaultId,
+    browserVaultsEnabled,
+    VAULT_URL_PARAM
+  } from '$lib/browser/vaults';
   import RecoveryNotice from '$lib/browser/RecoveryNotice.svelte';
   import TestVaultControls from '$lib/browser/TestVaultControls.svelte';
   import { isMobile } from '$lib/platform';
@@ -147,7 +153,18 @@
     }
   }
 
+  /** A reload keeps this tab's vault, whichever vault other tabs opened since. */
+  function pinVaultInUrl(): void {
+    if (!browserVaultsEnabled()) return;
+    const url = new URL(window.location.href);
+    const id = browserTabVaultId();
+    if (url.searchParams.get(VAULT_URL_PARAM) === id) return;
+    url.searchParams.set(VAULT_URL_PARAM, id);
+    replaceState(url, {});
+  }
+
   onMount(() => {
+    pinVaultInUrl();
     // Only reveal the loading hint if the shell is slow to arrive, so the
     // common fast path renders no flash of loading chrome.
     const slowTimer = setTimeout(() => (showSlowHint = true), 600);
