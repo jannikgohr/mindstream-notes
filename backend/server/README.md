@@ -2,7 +2,8 @@
 
 The sync server for Mindstream Notes: accounts, encrypted storage, sharing and
 live editing in one process on Postgres. The app encrypts everything before it
-leaves the device, so everything stored here is ciphertext.
+leaves the device, so everything stored here is ciphertext. The server also
+hosts the browser app at its own address.
 
 Licensed AGPL-3.0-only, unlike the app. See [LICENSE](LICENSE).
 

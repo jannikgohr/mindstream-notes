@@ -7,3 +7,26 @@
 !backend/server/src
 !vendor/etebase-rs
 vendor/etebase-rs/target
+
+# The browser app's build, `pnpm build:browser`.
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!.npmrc
+!patches
+!svelte.config.js
+!vite.config.ts
+!tsconfig.json
+!src
+!static
+!scripts/browser
+!packages
+!plugins
+!plugin-sdk
+!protocol
+!src-tauri
+**/node_modules
+**/target
+static/browser-wasm
+src-tauri/gen
+src-tauri/spikes
