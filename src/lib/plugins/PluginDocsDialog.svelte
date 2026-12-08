@@ -64,8 +64,9 @@
           0,
           result.findIndex((s) => s.file === file)
         );
-        // On phones a link to one section opens that page, not the list.
-        if (file !== undefined) reading = true;
+        // On phones a link to one of several sections opens that page, not
+        // the list.
+        if (file !== undefined && result.length > 1) reading = true;
         loading = false;
       })
       .catch(() => {
