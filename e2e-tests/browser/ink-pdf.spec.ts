@@ -76,19 +76,21 @@ test('a click leaves a dot and the open page list shows new ink right away', asy
   await expect(
     page.getByRole('button', { name: 'Undo', exact: true })
   ).toBeEnabled();
-  const dot = await canvas.evaluate((el: HTMLCanvasElement, at) => {
-    const scale = el.width / el.getBoundingClientRect().width;
-    const [r, g, b] = el
-      .getContext('2d')!
-      .getImageData(
-        Math.round(at.x * scale),
-        Math.round(at.y * scale),
-        1,
-        1
-      ).data;
-    return Math.max(r, g, b);
-  }, tap);
-  expect(dot).toBeLessThan(100);
+  // The canvas paints on the next animation frame, after Undo turns on.
+  const dot = () =>
+    canvas.evaluate((el: HTMLCanvasElement, at) => {
+      const scale = el.width / el.getBoundingClientRect().width;
+      const [r, g, b] = el
+        .getContext('2d')!
+        .getImageData(
+          Math.round(at.x * scale),
+          Math.round(at.y * scale),
+          1,
+          1
+        ).data;
+      return Math.max(r, g, b);
+    }, tap);
+  await expect.poll(dot).toBeLessThan(100);
 
   // Keyboard undo and both redo chords reach the ink editor.
   const undo = page.getByRole('button', { name: 'Undo', exact: true });
