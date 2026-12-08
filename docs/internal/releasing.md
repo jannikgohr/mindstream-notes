@@ -22,6 +22,10 @@ listing.
 3. Tag the commit `vX.Y.Z` and push the tag.
 4. When the workflow is done, install the bundles, check the update from the
    previous release, and publish the draft.
+5. Publishing starts
+   [`server-image.yml`](../../.github/workflows/server-image.yml), which
+   pushes the server image to Docker Hub as `X.Y.Z` and `X.Y`, and as
+   `latest` when GitHub marks the release latest. Check that it passed.
 
 ## Breaking releases
 
