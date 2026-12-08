@@ -2,7 +2,8 @@
   "language": "en",
   "ui": {
     "browser.demo.label": "Web demo",
-    "browser.demo.notice": "Notes stay in this browser. Clearing browser data removes them. Sync and desktop features require the installed app.",
+    "browser.demo.notice": "Notes stay in this browser. For sync, use the app or your own server.",
+    "browser.demo.actions": "Demo actions",
     "browser.demo.download": "Download the app",
     "browser.demo.selfHost": "Host your own server",
     "browser.demo.reset": "Reset demo",

@@ -124,7 +124,8 @@ enum Store<'a> {
     /// The browser's first vault, from before there could be several.
     Vault,
     Named(&'a str),
-    Test(&'a str),
+    /// A test vault, and the app's language for its sample notes.
+    Test(&'a str, Option<&'a str>),
 }
 
 /// Matches `isTestVaultId` in src/lib/browser/namespace.ts.
@@ -171,9 +172,12 @@ impl BrowserDatabase {
         Self::open_database(Store::Named(&id)).await
     }
 
-    pub async fn open_test_vault(id: String) -> Result<BrowserDatabase, JsValue> {
+    pub async fn open_test_vault(
+        id: String,
+        language: Option<String>,
+    ) -> Result<BrowserDatabase, JsValue> {
         check_vault_id(&id)?;
-        Self::open_database(Store::Test(&id)).await
+        Self::open_database(Store::Test(&id, language.as_deref())).await
     }
 
     pub fn invoke(
@@ -501,7 +505,7 @@ impl BrowserDatabase {
                 format!(".mindstream-browser-vault-{id}"),
                 format!("mindstream-vault-{id}"),
             ),
-            Store::Test(id) => (
+            Store::Test(id, _) => (
                 format!(".mindstream-browser-test-{id}"),
                 format!("mindstream-test-{id}"),
             ),
@@ -534,14 +538,12 @@ impl BrowserDatabase {
             conn.pragma_update(None, "journal_mode", "DELETE")?;
             conn.pragma_update(None, "synchronous", "FULL")?;
             // A vault the user creates starts empty, as in the released app.
-            let seed: Option<fn(&Connection) -> Result<(), AppError>> = match store {
-                Store::Test("pages-demo") => Some(demo::seed),
-                Store::Vault | Store::Test(_) => Some(demo_notes::seed),
-                Store::Proof | Store::Named(_) => None,
-            };
-            if let (true, Some(seed)) = (fresh, seed) {
+            if fresh && !matches!(store, Store::Proof | Store::Named(_)) {
                 let tx = conn.transaction()?;
-                seed(&tx)?;
+                match store {
+                    Store::Test("pages-demo", language) => demo::seed(&tx, language)?,
+                    _ => demo_notes::seed(&tx)?,
+                }
                 tx.commit()?;
             }
             if !is_proof {

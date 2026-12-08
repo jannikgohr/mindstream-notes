@@ -28,7 +28,7 @@ import {
   type PickedSource,
   type StorageError
 } from './protocol';
-import { tUi } from '$lib/settings/i18n.svelte';
+import { i18n, tUi } from '$lib/settings/i18n.svelte';
 import { commandWrites } from '$lib/storage/command-access';
 import {
   canWriteStorage,
@@ -95,7 +95,12 @@ function reloadWhenVaultFree(lock: string): void {
  */
 async function openListedVault(connection: BrowserStorageClient) {
   const target = browserVaultTarget();
-  const open = () => connection.request('open', { scope: 'vault', ...target });
+  const open = () =>
+    connection.request('open', {
+      scope: 'vault',
+      ...target,
+      ...(target.testId ? { language: i18n.language } : {})
+    });
   if (!browserVaultsEnabled()) return open();
   await navigator.locks.request(INDEX_LOCK, async () => {
     if (!browserTabVaultListed())
@@ -152,7 +157,10 @@ async function openVault(): Promise<BrowserStorageClient> {
     // Constructor failures participate in the same startup reset gate.
     connection = new BrowserStorageClient();
     if (reset && testId && resetKey) {
-      await connection.request('resetTestVault', { testId });
+      await connection.request('resetTestVault', {
+        testId,
+        language: i18n.language
+      });
       clearBrowserTestRecovery(testId);
       sessionStorage.removeItem(resetKey);
     } else {

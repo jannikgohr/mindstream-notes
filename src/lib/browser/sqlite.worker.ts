@@ -56,7 +56,7 @@ interface WasmModule {
     open(): Promise<WasmDatabase>;
     open_vault(): Promise<WasmDatabase>;
     open_named_vault(id: string): Promise<WasmDatabase>;
-    open_test_vault(id: string): Promise<WasmDatabase>;
+    open_test_vault(id: string, language?: string): Promise<WasmDatabase>;
   };
 }
 
@@ -69,6 +69,8 @@ const worker = self as unknown as {
 let database: WasmDatabase | undefined;
 let scope: 'proof' | 'vault' = 'proof';
 let target: VaultTarget = {};
+/** The app's language, for a test vault's sample notes. */
+let language: string | undefined;
 let releaseOwnership: (() => void) | undefined;
 /** Remote calls under way. Closing the vault waits for them. */
 const remoteCalls = new Set<Promise<unknown>>();
@@ -147,7 +149,7 @@ async function open(reset = false) {
     database = await (scope !== 'vault'
       ? wasm.BrowserDatabase.open()
       : target.testId
-        ? wasm.BrowserDatabase.open_test_vault(target.testId)
+        ? wasm.BrowserDatabase.open_test_vault(target.testId, language)
         : target.vaultId
           ? wasm.BrowserDatabase.open_named_vault(target.vaultId)
           : wasm.BrowserDatabase.open_vault());
@@ -266,6 +268,7 @@ async function handle(request: StorageRequest): Promise<unknown> {
       };
     scope = 'vault';
     target = { testId: request.args.testId };
+    language = request.args.language;
     await open(true);
     return;
   }
@@ -287,6 +290,7 @@ async function handle(request: StorageRequest): Promise<unknown> {
       };
     scope = requestedScope;
     target = requested;
+    language = request.args?.language;
   }
   if (STORAGE_METHOD_SCOPE[request.method] === 'vault' && scope !== 'vault')
     throw {
