@@ -117,8 +117,22 @@ function isPeer(value: unknown): value is RoomPeer {
   );
 }
 
+/** Every socket of this window, so that an update can wait for their frames. */
+const open = new Set<RoomSocket>();
+
+/**
+ * No live room has a frame on its way out: being encrypted, or sent and still
+ * in the socket's buffer. A reload would cut those off. What a closed room
+ * did not send goes up with the next sync instead.
+ */
+export function roomsSettled(): boolean {
+  return [...open].every((socket) => socket.settled);
+}
+
 export class RoomSocket {
   private ws: WebSocket | null = null;
+  /** Frames being encrypted for sending. */
+  private encrypting = 0;
   private cryptoKey: CryptoKey | null = null;
   private destroyed = false;
   private refused = false;
@@ -131,7 +145,12 @@ export class RoomSocket {
   private readonly roster = new Map<number, RoomPeer>();
 
   constructor(private readonly opts: RoomSocketOptions) {
+    open.add(this);
     void this.connect();
+  }
+
+  get settled(): boolean {
+    return this.encrypting === 0 && (this.ws?.bufferedAmount ?? 0) === 0;
   }
 
   /** Whether the server lets this member change the document right now. */
@@ -162,6 +181,7 @@ export class RoomSocket {
 
   destroy(): void {
     this.destroyed = true;
+    open.delete(this);
     if (this.reconnectTimer !== null) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -290,13 +310,19 @@ export class RoomSocket {
     const key = this.cryptoKey;
     if (!ws || !key || !this.joined || ws.readyState !== WebSocket.OPEN) return;
     const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
-    const ciphertext = new Uint8Array(
-      await crypto.subtle.encrypt(
-        { name: 'AES-GCM', iv, additionalData: Uint8Array.of(cls) },
-        key,
-        payload.slice().buffer
-      )
-    );
+    this.encrypting += 1;
+    let ciphertext: Uint8Array;
+    try {
+      ciphertext = new Uint8Array(
+        await crypto.subtle.encrypt(
+          { name: 'AES-GCM', iv, additionalData: Uint8Array.of(cls) },
+          key,
+          payload.slice().buffer
+        )
+      );
+    } finally {
+      this.encrypting -= 1;
+    }
     // Encrypting awaited, and the note may have been closed meanwhile.
     if (this.destroyed || this.ws !== ws || ws.readyState !== WebSocket.OPEN) {
       return;

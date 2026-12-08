@@ -75,7 +75,8 @@ impl WebApp {
 /// as Tauri does. Wasm compiles in the page and its workers, the storage
 /// engine and plugins included. Handwriting recognition fetches a server the
 /// user picks straight from the page, where Tauri fetches it natively, so
-/// connections may go anywhere.
+/// connections may go anywhere. Live editing opens the note's room as a
+/// socket, which `'self'` does not cover in every browser.
 fn content_security_policy(script_hashes: &[String]) -> String {
     let mut script_src = String::from("'self' 'wasm-unsafe-eval'");
     for hash in script_hashes {
@@ -86,7 +87,7 @@ fn content_security_policy(script_hashes: &[String]) -> String {
         "default-src 'self'; script-src {script_src}; style-src 'self' 'unsafe-inline'; \
          img-src 'self' data: blob: https:; font-src 'self' data:; \
          media-src 'self' data: blob:; worker-src 'self' blob:; \
-         connect-src 'self' data: blob: http: https:; frame-src 'self' https:; \
+         connect-src 'self' data: blob: http: https: ws: wss:; frame-src 'self' https:; \
          object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'"
     )
 }

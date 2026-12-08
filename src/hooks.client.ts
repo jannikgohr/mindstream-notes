@@ -1,5 +1,6 @@
 import type { HandleClientError, Reroute } from '@sveltejs/kit';
 import { installAppHeightSync } from '$lib/layout/app-height';
+import { captureJoinLink } from '$lib/sharing/address-link';
 import {
   installRuntimeErrorReporting,
   reportRuntimeError
@@ -38,3 +39,5 @@ export const handleError: HandleClientError = ({ error }) => {
 // the mobile soft keyboard. The why, and the hold that bottom sheets take on
 // it, live in $lib/layout/app-height.
 installAppHeightSync();
+
+captureJoinLink();

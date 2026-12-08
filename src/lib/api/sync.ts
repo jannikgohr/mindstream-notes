@@ -82,7 +82,12 @@ export interface RoomInfo {
 
 export async function noteRoomInfo(id: string): Promise<RoomInfo | null> {
   assertRequiredString(id, 'id');
-  if (!isTauri()) return null;
+  if (!isTauri()) {
+    const { invokeRemote } = await import('../browser/vault');
+    const { hostingServer } = await import('../browser/server');
+    if (!(await hostingServer())) return null;
+    return parseNullableRoomInfo(await invokeRemote('note_room_info', { id }));
+  }
   return parseNullableRoomInfo(
     await invokeTauri<unknown>(TauriCommandName.NoteRoomInfo, { id })
   );
@@ -99,11 +104,18 @@ export async function noteRoomTicket(
 ): Promise<string | null> {
   assertRequiredString(collection, 'collection');
   assertRequiredString(item, 'item');
-  if (!isTauri()) return null;
-  const ticket = await invokeTauri<unknown>(TauriCommandName.NoteRoomTicket, {
-    collection,
-    item
-  });
+  let ticket: unknown;
+  if (!isTauri()) {
+    const { invokeRemote } = await import('../browser/vault');
+    const { hostingServer } = await import('../browser/server');
+    if (!(await hostingServer())) return null;
+    ticket = await invokeRemote('note_room_ticket', { collection, item });
+  } else {
+    ticket = await invokeTauri<unknown>(TauriCommandName.NoteRoomTicket, {
+      collection,
+      item
+    });
+  }
   if (ticket === null || ticket === undefined) return null;
   return assertString(ticket, 'room ticket');
 }

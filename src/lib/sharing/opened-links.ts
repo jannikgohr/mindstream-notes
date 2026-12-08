@@ -3,7 +3,8 @@
  *
  * A link clicked in a browser reaches the app through the operating system:
  * the Rust side takes it in, keeps it, and says that one arrived (see
- * `deep_links.rs`). This is the window's half. It fetches the link and opens
+ * `deep_links.rs`). The web app a server hosts gets it from that server's
+ * join page instead, in its address. This is the window's half. It fetches the link and opens
  * the dialog for joining a shared folder with the link filled in.
  *
  * It does no more than that. Any program on the device can hand the app an
@@ -11,6 +12,7 @@
  * user goes on in the dialog.
  */
 import { isTauri } from '$lib/api/core';
+import { browserStorageEnabled } from '$lib/browser/commands';
 import { listen, TauriEventName } from '$lib/api/events';
 import { takePendingInviteLink } from '$lib/api/sharing';
 import { openJoinLinkDialog } from '$lib/components/join-link-dialog.svelte';
@@ -55,7 +57,11 @@ async function isMainWindow(): Promise<boolean> {
  * a link is there to be taken once.
  */
 export function installOpenedInviteLinkBridge(): () => void {
-  if (!isTauri()) return () => {};
+  if (!isTauri()) {
+    // The server's join page hands a browser the link in the address.
+    if (browserStorageEnabled()) void showOpenedInviteLink();
+    return () => {};
+  }
   let stopped = false;
   let unlisten: Promise<() => void> | null = null;
   void isMainWindow().then((main) => {

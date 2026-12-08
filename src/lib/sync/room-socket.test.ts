@@ -12,6 +12,7 @@ import {
   ROOM_CLASS_SYNC,
   ROOM_CLASS_UPDATE,
   RoomSocket,
+  roomsSettled,
   type RoomFrame,
   type RoomSocketOptions
 } from './room-socket';
@@ -121,6 +122,22 @@ describe('room socket', () => {
     // What crossed the server is not the plaintext.
     const wire = new TextDecoder().decode(server.received[0].frame);
     expect(wire).not.toContain('an edit');
+  });
+
+  it('counts a frame as on its way out until it has been sent', async () => {
+    const ann = join('ann', ADMIN);
+    const bob = join('bob', READ_WRITE);
+    await settle();
+    expect(roomsSettled()).toBe(true);
+
+    const sent = ann.socket.send(ROOM_CLASS_UPDATE, text('an edit'));
+    // Encrypting takes a turn of the event loop.
+    expect(roomsSettled()).toBe(false);
+    await sent;
+    expect(roomsSettled()).toBe(true);
+    ann.socket.destroy();
+    bob.socket.destroy();
+    await settle();
   });
 
   it('answers one member and nobody else', async () => {

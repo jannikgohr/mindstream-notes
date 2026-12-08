@@ -1,4 +1,5 @@
 import { isTauri } from '$lib/api/core';
+import { browserStorageEnabled } from '$lib/browser/commands';
 import { isMobile } from '$lib/platform';
 import { getSettingValue } from '$lib/settings/store.svelte';
 import type { AppNotification, NotificationKind } from './types';
@@ -89,16 +90,32 @@ export async function scanForUpdateNotifications(force = false): Promise<void> {
   }
 }
 
+/** Bumped when the account signs out, so a scan from before drops its
+ *  answer. */
+let inviteScans = 0;
+
+/** Invitations were for the account that signed out. */
+export function dropShareInviteNotifications(): void {
+  inviteScans += 1;
+  notificationState.items = notificationState.items.filter(
+    (item) => item.kind !== 'share-invite'
+  );
+}
+
 /**
  * Look for invitations to shared folders and show one notification for each.
  * Runs when the app starts, and again whenever the server says an invitation
  * arrived or went away.
  */
 export async function scanForShareInviteNotifications(): Promise<void> {
-  if (!isTauri()) return;
+  // A browser lists them from the server that hosts it, see
+  // `$lib/browser/sharing`.
+  if (!isTauri() && !browserStorageEnabled()) return;
   try {
+    const scan = inviteScans;
     const { listIncomingShares } = await import('$lib/api/sharing');
     const shares = await listIncomingShares();
+    if (scan !== inviteScans) return;
 
     // Keep only what still waits, so an invitation that was answered here or
     // on another device, or withdrawn by its sender, disappears.

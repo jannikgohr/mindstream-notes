@@ -173,7 +173,8 @@ create the link.
 
 Whoever gets the link joins by right-clicking an empty spot in the file tree,
 for example under **Shared**, and choosing **Join shared folder…**. Opened in a
-browser, the link shows a page that says to paste it into the app. The part of
+browser, the link shows a page that opens it in the app, or in the web app
+where the server hosts one, and says how to paste it in by hand. The part of
 the link that opens the folder never reaches the server.
 
 ### Checking who you share with

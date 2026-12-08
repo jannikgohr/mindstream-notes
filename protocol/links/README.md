@@ -41,6 +41,13 @@ app, on the same device, and to nobody else.
 The link is one percent-encoded parameter, `#` included. An address written
 by hand that leaves the `#` bare is read as well.
 
+A server that hosts the web app offers it as well, at its own root, with the
+link after the `#`, so it never reaches the server:
+
+```
+<the server's address>/#join=<the invite link, percent-encoded>
+```
+
 The app does nothing with a link it is handed but show it: it opens the
 dialog for joining with the link filled in. Any program on the device can
 open such an address, with any link inside, so nothing is asked of a server

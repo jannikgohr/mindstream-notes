@@ -7,12 +7,18 @@
 //! ```
 //!
 //! Commands: `signup`, `folder <name>`, `note <title> <body> [folder] [tag]`,
-//! `sync`, and `dump`, which prints the vault as JSON.
+//! `share <folder> <username>`, `link <folder>`, which prints an invite link,
+//! `accept`, which takes every invitation to a
+//! shared folder, `sync`, and `dump`, which prints the vault as JSON.
 
 use etebase::{Account, User};
 use mindstream_storage_core::collections::{self, CreateCollection};
 use mindstream_storage_core::db::Db;
 use mindstream_storage_core::notes::{self, CreateNote};
+use mindstream_sync_core::session::Session;
+use mindstream_sync_core::sharing::{
+    self, CreateShareLinkInput, InviteCollectionInput, ShareAccessLevel,
+};
 use mindstream_sync_core::{server, sync};
 use rusqlite::Connection;
 use serde_json::json;
@@ -68,6 +74,56 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     },
                 )
             })?;
+        }
+        ("share", [folder, recipient]) => {
+            let account = Account::login(client()?, username, password)?;
+            let session = Session {
+                db: &db,
+                account: &account,
+                server_url,
+                username,
+            };
+            sharing::invite_collection(
+                &session,
+                InviteCollectionInput {
+                    collection_id: folder_id(&db, folder)?,
+                    username: recipient.clone(),
+                    access_level: ShareAccessLevel::ReadWrite,
+                    trust_changed_key: false,
+                },
+            )?;
+        }
+        ("link", [folder]) => {
+            let account = Account::login(client()?, username, password)?;
+            let session = Session {
+                db: &db,
+                account: &account,
+                server_url,
+                username,
+            };
+            let created = sharing::create_share_link(
+                &session,
+                CreateShareLinkInput {
+                    collection_id: folder_id(&db, folder)?,
+                    access_level: ShareAccessLevel::ReadWrite,
+                    max_uses: None,
+                    expires_in_days: None,
+                    allow_signup: false,
+                },
+            )?;
+            println!("{}", created.link);
+        }
+        ("accept", []) => {
+            let account = Account::login(client()?, username, password)?;
+            let session = Session {
+                db: &db,
+                account: &account,
+                server_url,
+                username,
+            };
+            for share in sharing::list_incoming_shares(&session)? {
+                sharing::accept_share(&session, &share.invitation_id, false)?;
+            }
         }
         ("sync", []) => {
             let account = Account::login(client()?, username, password)?;
