@@ -475,3 +475,51 @@ fn two_devices_writing_different_keys_merge() {
         assert_eq!(yrs_doc::plugin_data_owners(&merged), [Q, P]);
     }
 }
+
+#[test]
+fn the_index_a_plugin_finds_by_leaves_out_the_trash_and_others_shares() {
+    let mut conn = vault();
+    let day = |conn: &mut Connection, json: &str| {
+        let id = note(conn);
+        write(conn, P, &id, &[set("day", json)]).unwrap();
+        id
+    };
+    let later = day(&mut conn, "\"2026-12-09\"");
+    let number = day(&mut conn, "3");
+    let earlier = day(&mut conn, "\"2026-12-08\"");
+    let trashed = day(&mut conn, "\"2026-12-07\"");
+    conn.execute(
+        "UPDATE notes SET trashed_at = 1 WHERE id = ?1",
+        params![trashed],
+    )
+    .unwrap();
+    let theirs = day(&mut conn, "\"2026-12-06\"");
+    let mine = day(&mut conn, "\"2026-12-05\"");
+    crate::spaces::share_for_tests(&conn, "theirs", Some("read_write"), Some("ada"), false)
+        .unwrap();
+    crate::spaces::share_for_tests(&conn, "mine", Some("admin"), None, true).unwrap();
+    for (id, space) in [(&theirs, "theirs"), (&mine, "mine")] {
+        conn.execute(
+            "UPDATE notes SET space_id = ?2 WHERE id = ?1",
+            params![id, space],
+        )
+        .unwrap();
+    }
+    write(&mut conn, Q, &later, &[set("day", "\"2026-12-01\"")]).unwrap();
+
+    let found: Vec<_> = super::index(&conn, P)
+        .unwrap()
+        .into_iter()
+        .map(|i| (i.note_id, i.key, i.json))
+        .collect();
+    let row = |id: &String, json: &str| (id.clone(), "day".to_string(), json.to_string());
+    assert_eq!(
+        found,
+        [
+            row(&number, "3"),
+            row(&mine, "\"2026-12-05\""),
+            row(&earlier, "\"2026-12-08\""),
+            row(&later, "\"2026-12-09\""),
+        ]
+    );
+}

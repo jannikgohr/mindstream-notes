@@ -191,6 +191,19 @@ fn note_data_report(input: &Value) -> Value {
         ),
         "otherNote": keys("some-other-note"),
         "after": keys(note),
+        "found": outcome(
+            note_data::find("day", "\"2026-12-01\"", "\"2026-12-31\""),
+            |found| {
+                json!(found
+                    .iter()
+                    .map(|f| json!({ "note": f.note, "value": f.value }))
+                    .collect::<Vec<_>>())
+            },
+        ),
+        "findTooLong": outcome(
+            note_data::find("day", &format!("\"{}\"", "x".repeat(300)), "1"),
+            |_| Value::Null,
+        ),
     })
 }
 

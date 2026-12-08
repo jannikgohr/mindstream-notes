@@ -36,6 +36,7 @@ import type {
 } from '../api/plugin-jobs';
 import type {
   CarriedNoteData,
+  IndexedNoteData,
   NoteDataSubject,
   NoteDataWriteOutcome
 } from '../api/plugin-note-data';
@@ -175,6 +176,7 @@ export interface BrowserCommands {
     NoteDataWriteOutcome
   >;
   note_data_carried: Operation<{ noteId: string }, CarriedNoteData[]>;
+  note_data_index: Operation<{ pluginId: string }, IndexedNoteData[]>;
   note_data_remove: Operation<{ noteId: string; pluginId: string }, void>;
   ink_recognizer_disabled: Operation<
     { pluginId: string; others: string[] },
@@ -257,6 +259,7 @@ const commands = {
   note_data_subject: true,
   note_data_write: true,
   note_data_carried: true,
+  note_data_index: true,
   note_data_remove: true
 } satisfies Record<BrowserCommand, true>;
 export function isBrowserCommand(command: unknown): command is BrowserCommand {

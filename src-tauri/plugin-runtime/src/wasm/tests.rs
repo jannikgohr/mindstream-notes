@@ -437,6 +437,11 @@ fn note_data_call(
     permissions: &[&str],
     data: Option<crate::host::NoteData>,
 ) -> (Value, crate::host::CallEffects) {
+    let indexed = |note: &str, key: &str, json: &str| crate::host::IndexedNoteData {
+        note_id: note.into(),
+        key: key.into(),
+        json: json.into(),
+    };
     let (report, _, effects) = runtime()
         .invoke_with_effects(
             WasmCall {
@@ -450,6 +455,15 @@ fn note_data_call(
                         note_id: "n1".into(),
                         note: data,
                     }),
+                    // As storage-core orders it: by key, value and note.
+                    note_index: vec![
+                        indexed("n9", "day", "5"),
+                        indexed("n2", "day", "\"2026-11-30\""),
+                        indexed("n5", "day", "\"2026-12-01\""),
+                        indexed("n1", "day", "\"2026-12-08\""),
+                        indexed("n3", "day", "\"2027-01-01\""),
+                        indexed("n4", "other", "\"2026-12-08\""),
+                    ],
                     ..CallSetup::default()
                 },
                 limits: limits::WASM.resolve(None, None),
@@ -485,7 +499,15 @@ fn note_data_reaches_the_subject_in_both_languages() {
         assert_eq!(report["keys"]["ok"], json!(["count", "profile"]), "{lang}");
         assert_eq!(report["read"]["ok"], r#"{"name":"Ada"}"#, "{lang}");
         assert_eq!(report["deleteMissing"]["ok"], Value::Null, "{lang}");
-        for refused in ["emptyKey", "tooLarge", "otherNote"] {
+        assert_eq!(
+            report["found"]["ok"],
+            json!([
+                { "note": "n5", "value": "\"2026-12-01\"" },
+                { "note": "n1", "value": "\"2026-12-08\"" },
+            ]),
+            "{lang}"
+        );
+        for refused in ["emptyKey", "tooLarge", "otherNote", "findTooLong"] {
             assert_eq!(err_kind(&report[refused]), "invalid", "{lang} {refused}");
         }
         assert_eq!(report["after"]["ok"], json!(["count"]), "{lang}");
@@ -512,6 +534,7 @@ fn note_data_reaches_the_subject_in_both_languages() {
             report["count"]["err"]["message"], "noteData.write",
             "{lang}"
         );
+        assert_eq!(report["found"]["err"]["message"], "noteData.read", "{lang}");
         assert!(effects.note_data.is_empty(), "{lang}");
 
         let (report, effects) = note_data_call(

@@ -40,6 +40,8 @@ const OTHER_NOTE: &str = "ink calls reach only the note this call is about";
 /// `plugin_data::MAX_BYTES` and `MAX_KEY_BYTES` in storage-core.
 pub const MAX_NOTE_DATA_BYTES: usize = 64 * 1024;
 pub const MAX_NOTE_DATA_KEY_BYTES: usize = 512;
+/// `plugin_data::MAX_INDEXED_STRING_BYTES` in storage-core.
+pub const MAX_FINDABLE_STRING_BYTES: usize = 255;
 const OTHER_NOTE_DATA: &str = "note data calls reach only the note this call is about";
 
 /// Largest single file storage reads or writes. Plugin storage is for a
@@ -277,6 +279,51 @@ pub struct CallSetup {
     pub active_recognizer: bool,
     /// Snapshot behind `note-data.*`. `None` when the call is about no note.
     pub note_data: Option<NoteDataSubject>,
+    /// Snapshot behind `note-data.find`, ordered by key, value and note.
+    /// Empty unless `noteData.read` was granted.
+    pub note_index: Vec<IndexedNoteData>,
+}
+
+/// One value `note-data.find` can find: `plugin_data::Indexed` in
+/// storage-core.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IndexedNoteData {
+    pub note_id: String,
+    pub key: String,
+    /// A JSON string or number.
+    pub json: String,
+}
+
+/// A value `note-data.find` orders by: numbers before strings, numbers by
+/// value and strings by their UTF-8 bytes, as SQLite orders the index.
+#[derive(Debug, Clone, PartialEq)]
+enum Findable {
+    Number(f64),
+    Text(String),
+}
+
+impl Findable {
+    fn parse(json: &str) -> Option<Self> {
+        match serde_json::from_str(json).ok()? {
+            serde_json::Value::Number(n) => Some(Self::Number(n.as_f64()?)),
+            serde_json::Value::String(s) if s.len() <= MAX_FINDABLE_STRING_BYTES => {
+                Some(Self::Text(s))
+            }
+            _ => None,
+        }
+    }
+}
+
+impl PartialOrd for Findable {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        use std::cmp::Ordering::*;
+        match (self, other) {
+            (Self::Number(a), Self::Number(b)) => a.partial_cmp(b),
+            (Self::Number(_), Self::Text(_)) => Some(Less),
+            (Self::Text(_), Self::Number(_)) => Some(Greater),
+            (Self::Text(a), Self::Text(b)) => Some(a.as_bytes().cmp(b.as_bytes())),
+        }
+    }
 }
 
 /// The host side of one plugin call.
@@ -294,6 +341,7 @@ pub struct HostContext {
     ink: Option<InkSubject>,
     active_recognizer: bool,
     note_data: std::cell::RefCell<Option<NoteDataSubject>>,
+    note_index: Vec<IndexedNoteData>,
     effects: std::cell::RefCell<CallEffects>,
 }
 
@@ -313,6 +361,7 @@ impl HostContext {
             ink: setup.ink,
             active_recognizer: setup.active_recognizer,
             note_data: std::cell::RefCell::new(setup.note_data),
+            note_index: setup.note_index,
             effects: Default::default(),
         }
     }
@@ -728,6 +777,34 @@ impl HostContext {
         })
     }
 
+    /// The notes whose value under `key` lies in `first..=last`, as
+    /// `(note, value JSON)`, ordered by value and note.
+    pub fn note_data_find(
+        &self,
+        key: &str,
+        first: &str,
+        last: &str,
+    ) -> HostResult<Vec<(String, String)>> {
+        self.require(PERM_NOTE_DATA_READ)?;
+        let bound = |json: &str, name: &str| {
+            Findable::parse(json).ok_or_else(|| {
+                HostError::Invalid(format!(
+                    "note-data.find: {name} must be a JSON number or a string of at most {MAX_FINDABLE_STRING_BYTES} bytes"
+                ))
+            })
+        };
+        let (first, last) = (bound(first, "first")?, bound(last, "last")?);
+        Ok(self
+            .note_index
+            .iter()
+            .filter(|entry| entry.key == key)
+            .filter(|entry| {
+                Findable::parse(&entry.json).is_some_and(|value| first <= value && value <= last)
+            })
+            .map(|entry| (entry.note_id.clone(), entry.json.clone()))
+            .collect())
+    }
+
     // ---- pluginStorage.read / .write --------------------------------------
 
     fn storage_root(&self) -> HostResult<&PathBuf> {
@@ -1090,6 +1167,60 @@ mod tests {
         assert!(matches!(
             trashed.note_data_keys("n"),
             Err(HostError::Unavailable(_))
+        ));
+    }
+
+    #[test]
+    fn note_data_find_orders_numbers_before_strings_by_value() {
+        let indexed = |note: &str, json: &str| IndexedNoteData {
+            note_id: note.into(),
+            key: "k".into(),
+            json: json.into(),
+        };
+        let host = HostContext::new(
+            CallSetup {
+                permissions: vec![PERM_NOTE_DATA_READ.into()],
+                note_index: vec![
+                    indexed("a", "1"),
+                    indexed("b", "2.5"),
+                    indexed("c", "3"),
+                    indexed("d", "\"10\""),
+                    indexed("e", "\"9\""),
+                    indexed("f", "\"é\""),
+                ],
+                ..CallSetup::default()
+            },
+            limits::WASM.resolve(None, None),
+            limits::NATIVE_ALLOWANCE,
+        );
+        let notes = |first: &str, last: &str| -> Vec<String> {
+            host.note_data_find("k", first, last)
+                .unwrap()
+                .into_iter()
+                .map(|(note, _)| note)
+                .collect()
+        };
+        assert_eq!(notes("1", "2.5"), ["a", "b"]);
+        assert_eq!(notes("3.0", "3"), ["c"]);
+        assert_eq!(notes("0", "\"\""), ["a", "b", "c"]);
+        assert_eq!(notes("\"1\"", "\"9\""), ["d", "e"]);
+        assert_eq!(notes("\"z\"", "\"ÿ\""), ["f"]);
+        assert!(notes("4", "2").is_empty());
+        assert!(host.note_data_find("other", "0", "9").unwrap().is_empty());
+        for bad in ["{}", "[1]", "true", "null", "nope"] {
+            assert!(matches!(
+                host.note_data_find("k", bad, "1"),
+                Err(HostError::Invalid(_))
+            ));
+        }
+        let denied = HostContext::new(
+            CallSetup::default(),
+            limits::WASM.resolve(None, None),
+            limits::NATIVE_ALLOWANCE,
+        );
+        assert!(matches!(
+            denied.note_data_find("k", "1", "2"),
+            Err(HostError::Denied(_))
         ));
     }
 

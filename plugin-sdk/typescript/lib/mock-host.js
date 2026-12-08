@@ -663,7 +663,58 @@ export function createMockHost(options = {}) {
       return [...noteData.keys()].sort();
     },
     set: (note, key, value) => writeData('note-data.set', note, key, value),
-    delete: (note, key) => writeData('note-data.delete', note, key, undefined)
+    delete: (note, key) => writeData('note-data.delete', note, key, undefined),
+    find(key, first, last) {
+      need('noteData.read');
+      const bytes = (text) => new TextEncoder().encode(text);
+      const findable = (json) => {
+        let value;
+        try {
+          value = JSON.parse(json);
+        } catch {
+          return undefined;
+        }
+        if (typeof value === 'number') return value;
+        if (typeof value === 'string' && bytes(value).length <= 255)
+          return value;
+        return undefined;
+      };
+      // Numbers first, then strings by their UTF-8 bytes, as the app orders.
+      const compare = (a, b) => {
+        if (typeof a !== typeof b) return typeof a === 'number' ? -1 : 1;
+        if (typeof a === 'number') return a - b;
+        const [x, y] = [bytes(a), bytes(b)];
+        for (let i = 0; i < Math.min(x.length, y.length); i++)
+          if (x[i] !== y[i]) return x[i] - y[i];
+        return x.length - y.length;
+      };
+      const bound = (json, name) => {
+        const value = findable(json);
+        if (value === undefined)
+          refuse(
+            'invalid',
+            `note-data.find: ${name} must be a JSON number or a string of at most 255 bytes`
+          );
+        return value;
+      };
+      const low = bound(first, 'first');
+      const high = bound(last, 'last');
+      return (options.noteIndex ?? [])
+        .map((entry) => ({ ...entry, parsed: findable(entry.value) }))
+        .filter(
+          (entry) =>
+            entry.key === key &&
+            entry.parsed !== undefined &&
+            compare(low, entry.parsed) <= 0 &&
+            compare(entry.parsed, high) <= 0
+        )
+        .sort(
+          (a, b) =>
+            compare(a.parsed, b.parsed) ||
+            (a.note < b.note ? -1 : a.note > b.note ? 1 : 0)
+        )
+        .map(({ note, value }) => ({ note, value }));
+    }
   };
   imports['mindstream:plugin/batch@0.1.0'] = createBatchHost(imports);
 

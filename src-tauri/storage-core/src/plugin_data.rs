@@ -256,6 +256,48 @@ pub fn remove(conn: &mut Connection, note_id: &str, plugin_id: &str) -> AppResul
     Ok(())
 }
 
+/// One indexed value of a plugin's data, for `note-data.find`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Indexed {
+    pub note_id: String,
+    pub key: String,
+    /// The value as JSON: a string or a number.
+    pub json: String,
+}
+
+/// Every indexed value the plugin keeps on notes outside the trash, ordered
+/// by key, value and note, as `note-data.find` answers from them. Notes in
+/// a folder another account shared with this one are left out: their data
+/// is that account's.
+pub fn index(conn: &Connection, plugin_id: &str) -> AppResult<Vec<Indexed>> {
+    settle(conn)?;
+    let mut stmt = conn.prepare_cached(
+        "SELECT d.note_id, d.key, d.value FROM note_plugin_data d
+           JOIN active_notes n ON n.id = d.note_id
+          WHERE d.plugin_id = ?1
+            AND (n.space_id = 'vault'
+                 OR n.space_id IN (SELECT id FROM spaces WHERE shared_by_me = 1))
+          ORDER BY d.key, d.value, d.note_id",
+    )?;
+    let rows = stmt.query_map(params![plugin_id], |row| {
+        let json = match row.get::<_, Value>(2)? {
+            Value::Integer(i) => i.to_string(),
+            Value::Real(f) => serde_json::Number::from_f64(f)
+                .map(|n| n.to_string())
+                .unwrap_or_default(),
+            Value::Text(s) => serde_json::Value::String(s).to_string(),
+            _ => String::new(),
+        };
+        Ok(Indexed {
+            note_id: row.get(0)?,
+            key: row.get(1)?,
+            json,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 /// Derives `note_plugin_data` again for every note marked stale, and clears
 /// the marks. Cheap when nothing is marked.
 pub fn settle(conn: &Connection) -> AppResult<()> {

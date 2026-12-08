@@ -86,6 +86,28 @@ export function noteDataSubject(
   );
 }
 
+/** One value `note-data.find` can find. */
+export interface IndexedNoteData {
+  noteId: string;
+  key: string;
+  /** A JSON string or number. */
+  json: string;
+}
+
+/** The plugin's findable values, ordered by key, value and note. */
+export function noteDataIndex(pluginId: string): Promise<IndexedNoteData[]> {
+  return invokeOrFallback(
+    TauriCommandName.NoteDataIndex,
+    { pluginId },
+    () => [],
+    (value) => {
+      if (!Array.isArray(value))
+        throw new Error('note_data_index response must be an array');
+      return value as IndexedNoteData[];
+    }
+  );
+}
+
 /** `[key, value]` pairs, where a null value deletes the key. */
 export function noteDataWrite(
   pluginId: string,

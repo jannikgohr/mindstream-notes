@@ -568,6 +568,23 @@ cross as JSON text.
   plugins keep data on a note under **Plugin data** in the note's details,
   and remove it there.
 
+`noteData.find(key, first, last)` finds the notes outside the trash whose
+value under `key` lies between `first` and `last`, inclusive, from any call
+that holds `noteData.read`. It returns `{ note, value }` pairs ordered by
+value, then note id; `last` defaults to `first`.
+
+```ts
+const december = noteData.find<string>('day', '2026-12-01', '2026-12-31');
+```
+
+- Only numbers and strings of up to 255 bytes can be found. Objects, arrays,
+  booleans, null and longer strings are stored but never found.
+- Numbers order before strings, numbers by value and strings by their UTF-8
+  bytes, so ISO dates such as `2026-12-08` order by date.
+- Notes in a folder another account shared with this one are left out.
+- It answers from the vault as the call started, without the call's own
+  writes.
+
 ## Source editor language modes
 
 Plugin-owned note kinds can opt into syntax highlighting by setting

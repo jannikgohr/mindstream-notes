@@ -446,6 +446,13 @@ each value the JSON text. The code is `storage-core/src/plugin_data.rs`, the `no
   `note_plugin_data_stale`; `plugin_data::settle` derives the marked notes
   again. Everything that reads the index settles first, so a write path that
   does not settle (a pull, a restore) makes the index late, never wrong.
+- `note-data.find` answers from the plugin's index rows, read into the call
+  snapshot like `notes.query` (`plugin_data::index`, `note_index` in the
+  Rust host, `noteIndex` in the browser host), so neither host reaches the
+  database during a call. Both hosts filter it with the same order SQLite
+  uses for the index. Notes in folders other accounts shared with this one
+  are left out: their markers are that account's, and a Journal must not
+  open someone else's daily note as its own.
 
 Not built: a vault-wide "remove this plugin's data from every note", and
 data for notes a command or action is about.

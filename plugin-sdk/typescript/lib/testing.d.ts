@@ -48,6 +48,11 @@ export interface HostOptions {
     editable?: boolean;
     entries?: Map<string, string>;
   };
+  /**
+   * The plugin's data on every note, behind `noteData.find`: one entry per
+   * note and key, with the value as JSON text.
+   */
+  noteIndex?: { note: string; key: string; value: string }[];
   /** What the user granted. Nothing by default. */
   permissions?: string[];
   notes?: TestNote[];

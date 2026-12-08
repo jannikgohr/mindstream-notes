@@ -200,7 +200,13 @@ function noteDataReport(input: { noteId?: string }) {
       done
     ),
     otherNote: keys('some-other-note'),
-    after: keys(note)
+    after: keys(note),
+    found: outcome(
+      () => noteData.find('day', '2026-12-01', '2026-12-31'),
+      (found) =>
+        found.map(({ note, value }) => ({ note, value: JSON.stringify(value) }))
+    ),
+    findTooLong: outcome(() => noteData.find('day', 'x'.repeat(300), 1), done)
   };
 }
 
