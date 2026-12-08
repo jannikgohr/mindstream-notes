@@ -34,6 +34,7 @@ import {
   onVaultAccessChange
 } from '$lib/storage/vault-access.svelte';
 import { createPersistenceDrain } from '$lib/persistence/drain';
+import { onAppSuspend } from '$lib/editor/suspend-flush';
 import { UI_PREFERENCE_IDS } from '$lib/preferences';
 import { browserTabVaultId, browserVaultListed } from '$lib/browser/vaults';
 import {
@@ -746,6 +747,10 @@ function persist() {
     persistNow();
   }, 150);
 }
+if (!isTauri())
+  onAppSuspend(() => {
+    if (persistTimer) persistNow();
+  });
 
 /**
  * Until the first vault saves its own bucket it reads its vault settings from

@@ -241,6 +241,19 @@ describe('setSettingValue / resetSettingValue', () => {
     expect(getSettingValue('appearance.customWindowDecorations')).toBe(false);
   });
 
+  it('saves a pending browser change when the page goes away', async () => {
+    await setSettingValue('account.serverType', 'managed');
+    const saved = () =>
+      JSON.parse(
+        localStorage.getItem('notes-app:settings:v1:vault:default') ?? '{}'
+      );
+    expect(saved()).not.toHaveProperty('account.serverType');
+
+    window.dispatchEvent(new Event('pagehide'));
+
+    expect(saved()['account.serverType']).toBe('managed');
+  });
+
   it('keeps vault-scoped account settings separate per vault', async () => {
     await setSettingValue('account.serverType', 'self-hosted');
     await setSettingValue('account.serverUrl', 'https://one.example');
