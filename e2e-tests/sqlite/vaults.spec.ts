@@ -45,7 +45,11 @@ async function vaultMenu(page: Page) {
     .getByRole('button', { name: 'Switch vault', exact: true })
     .first()
     .click();
-  const menu = page.locator('.vault-switcher:visible').getByText('Vaults');
+  // Exact: the header also shows "Checking open vaults..." until the first
+  // check of other tabs returns.
+  const menu = page
+    .locator('.vault-switcher:visible')
+    .getByText('Vaults', { exact: true });
   await expect(menu).toBeVisible();
   return {
     row: (name: string) =>
@@ -251,6 +255,7 @@ test('vaults can be switched, renamed and deleted, across reloads', async ({
     .poll(() => left(scratch))
     .toEqual({ directory: false, keys: [] });
   await page.reload();
+  await expectVault(page, 'Default');
   await expect(note(page, 'Welcome')).toBeVisible();
   expect(await left(scratch)).toEqual({ directory: false, keys: [] });
 
