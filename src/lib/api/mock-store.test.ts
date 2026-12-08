@@ -616,3 +616,39 @@ describe('mock-store note history', () => {
     expect(reverted?.ref_created).toBe(target!.created);
   });
 });
+
+describe('mock-store plugin data', () => {
+  it('finds a plugin’s notes by their data, as the vault commands do', async () => {
+    const { noteDataIndex, noteDataLookup } =
+      await import('./plugin-note-data');
+    const plugin = `com.example.${Math.random().toString(36).slice(2)}`;
+    const marked = (day: string, extra: Record<string, string> = {}) =>
+      mockApi.createNote({
+        title: day,
+        plugin_data: {
+          plugin_id: plugin,
+          entries: { day: JSON.stringify(day), ...extra }
+        }
+      });
+    const first = await marked('2026-12-08', {
+      big: JSON.stringify('x'.repeat(300))
+    });
+    const second = await marked('2026-12-08');
+    const trashed = await marked('2026-12-09');
+    await mockApi.trashNote(trashed.id);
+
+    // Created in the same millisecond: the lowest id wins.
+    expect(await noteDataLookup(plugin, 'day', '"2026-12-08"')).toBe(
+      [first.id, second.id].sort()[0]
+    );
+    expect(await noteDataLookup(plugin, 'day', '"2026-12-09"')).toBeNull();
+    await expect(noteDataLookup(plugin, 'day', '{}')).rejects.toThrow(
+      /number or a string/
+    );
+    const index = await noteDataIndex(plugin);
+    expect(index.map((row) => [row.key, row.json])).toEqual([
+      ['day', '"2026-12-08"'],
+      ['day', '"2026-12-08"']
+    ]);
+  });
+});

@@ -12,6 +12,7 @@ import {
   invokeOrFallback,
   TauriCommandName
 } from './core';
+import { mockApi } from './mock-store';
 
 /** The calling plugin's data on the note a call is about. */
 export interface NoteDataSubject {
@@ -99,7 +100,7 @@ export function noteDataIndex(pluginId: string): Promise<IndexedNoteData[]> {
   return invokeOrFallback(
     TauriCommandName.NoteDataIndex,
     { pluginId },
-    () => [],
+    () => mockApi.noteDataIndex(pluginId),
     (value) => {
       if (!Array.isArray(value))
         throw new Error('note_data_index response must be an array');
@@ -120,7 +121,7 @@ export function noteDataLookup(
   return invokeOrFallback(
     TauriCommandName.NoteDataLookup,
     { pluginId, key, json },
-    () => null,
+    () => mockApi.noteDataLookup(pluginId, key, json),
     (value) =>
       value === null ? null : assertString(value, 'note_data_lookup response')
   );

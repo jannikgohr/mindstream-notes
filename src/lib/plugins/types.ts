@@ -664,6 +664,11 @@ export type PluginEffect =
        * instead of by title and folder.
        */
       match?: string;
+      /**
+       * Folders under `parentId` a new note goes in, made if missing. Only
+       * with `match`.
+       */
+      folders?: string[];
     };
 
 /** One item in an `openMenu` effect: a label plus the effect to run on select. */

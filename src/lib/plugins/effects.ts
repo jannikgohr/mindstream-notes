@@ -170,6 +170,15 @@ export function parsePluginEffect(value: unknown): PluginEffect | null {
           !Object.hasOwn(data as object, match))
       )
         return null;
+      const folders = e.folders as unknown;
+      // A title lookup looks in `parentId`, so folders need `match`.
+      if (
+        folders !== undefined &&
+        (typeof match !== 'string' ||
+          !Array.isArray(folders) ||
+          folders.some((f) => typeof f !== 'string' || f.trim() === ''))
+      )
+        return null;
       const raw = e.template as Record<string, unknown> | null | undefined;
       if (
         raw !== undefined &&
@@ -190,7 +199,8 @@ export function parsePluginEffect(value: unknown): PluginEffect | null {
             }
           : {}),
         ...(data ? { data: data as Record<string, unknown> } : {}),
-        ...(typeof match === 'string' ? { match } : {})
+        ...(typeof match === 'string' ? { match } : {}),
+        ...(folders ? { folders: folders as string[] } : {})
       };
     }
     case 'openMenu': {
@@ -339,7 +349,8 @@ export async function runPluginEffect(
         parentId: parentId(effect),
         template: effect.template,
         data: effect.data,
-        match: effect.match
+        match: effect.match,
+        folders: effect.folders
       });
       return;
     case 'openMenu': {

@@ -21,6 +21,7 @@ import type {
 import type { Asset, UploadAssetInput } from './assets';
 import type { ImportPdfNoteInput, ImportInkPdfNoteInput } from './assets';
 import type { SearchHit } from './search';
+import type { IndexedNoteData } from './plugin-note-data';
 import type { SaveSignatureInput, SignatureRecord } from './signatures';
 import type {
   Version,
@@ -39,6 +40,17 @@ import {
 
 const collections: Collection[] = [];
 const notes = new Map<string, Note>();
+/** Note id to plugin id to key to JSON text: `plugin_data_state`. */
+const pluginData = new Map<string, Map<string, Record<string, string>>>();
+
+/** A JSON value `note-data.find` can find: a number or a short string. */
+function findable(json: string): boolean {
+  const value: unknown = JSON.parse(json);
+  return (
+    typeof value === 'number' ||
+    (typeof value === 'string' && new TextEncoder().encode(value).length <= 255)
+  );
+}
 const assets = new Map<string, Asset>();
 /** Derived, local-only extracted text for PDF notes (mirrors notes.pdf_text). */
 const pdfTexts = new Map<string, string>();
@@ -360,7 +372,53 @@ export const mockApi = {
       yrs_state: []
     };
     notes.set(n.id, n);
+    if (input.plugin_data)
+      pluginData.set(
+        n.id,
+        new Map([
+          [input.plugin_data.plugin_id, { ...input.plugin_data.entries }]
+        ])
+      );
     return { ...n };
+  },
+  /** `plugin_data::index`, without the shares a mock vault cannot have. */
+  async noteDataIndex(pluginId: string): Promise<IndexedNoteData[]> {
+    const rows: IndexedNoteData[] = [];
+    for (const [noteId, plugins] of pluginData) {
+      const note = notes.get(noteId);
+      if (!note || noteInTrash(note)) continue;
+      for (const [key, json] of Object.entries(plugins.get(pluginId) ?? {}))
+        if (findable(json)) rows.push({ noteId, key, json });
+    }
+    return rows.sort(
+      (a, b) =>
+        a.key.localeCompare(b.key) ||
+        a.json.localeCompare(b.json) ||
+        a.noteId.localeCompare(b.noteId)
+    );
+  },
+  /** `plugin_data::lookup`: the oldest live note with that value. */
+  async noteDataLookup(
+    pluginId: string,
+    key: string,
+    json: string
+  ): Promise<string | null> {
+    if (!findable(json))
+      throw new Error(
+        'a value to match must be a JSON number or a string of at most 255 bytes'
+      );
+    const found = [...pluginData]
+      .filter(([noteId, plugins]) => {
+        const note = notes.get(noteId);
+        return (
+          note && !noteInTrash(note) && plugins.get(pluginId)?.[key] === json
+        );
+      })
+      .map(([noteId]) => notes.get(noteId)!)
+      .sort(
+        (a, b) => a.created.localeCompare(b.created) || a.id.localeCompare(b.id)
+      );
+    return found[0]?.id ?? null;
   },
   async saveNote(input: UpdateNoteInput): Promise<Note> {
     const n = notes.get(input.id);

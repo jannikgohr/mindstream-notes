@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const {
   state,
   createNoteIn,
+  createCollectionIn,
   requestOpenNote,
   renderUserTemplateBody,
   templatesEnabled,
@@ -13,6 +14,7 @@ const {
     collectionsById: {} as Record<string, unknown>
   },
   createNoteIn: vi.fn(),
+  createCollectionIn: vi.fn(),
   requestOpenNote: vi.fn(),
   renderUserTemplateBody: vi.fn(),
   templatesEnabled: { value: true },
@@ -20,7 +22,11 @@ const {
 }));
 vi.mock('$lib/api/plugin-note-data', () => ({ noteDataLookup }));
 
-vi.mock('$lib/stores/tree.svelte', () => ({ tree: state, createNoteIn }));
+vi.mock('$lib/stores/tree.svelte', () => ({
+  tree: state,
+  createNoteIn,
+  createCollectionIn
+}));
 vi.mock('$lib/stores/open-note-intent.svelte', () => ({ requestOpenNote }));
 vi.mock('$lib/templates/user-templates', () => ({
   renderUserTemplateBody,
@@ -57,6 +63,17 @@ beforeEach(() => {
   renderUserTemplateBody.mockReset();
   templatesEnabled.value = true;
   noteDataLookup.mockReset().mockResolvedValue(null);
+  createCollectionIn
+    .mockReset()
+    .mockImplementation(async (parent: string | null, name: string) => {
+      const id = `${parent}/${name}`;
+      state.collectionsById[id] = {
+        id,
+        name,
+        parent_collection_id: parent
+      };
+      return id;
+    });
 });
 
 describe('openOrCreateNote', () => {
@@ -281,5 +298,49 @@ describe('openOrCreateNote', () => {
         match: 'day'
       })
     ).toBe('mine');
+  });
+
+  it('files a new marked note in its folders, making the missing ones once', async () => {
+    state.collectionsById = {
+      journal: { id: 'journal', parent_collection_id: null },
+      y: { id: 'y', name: '2026', parent_collection_id: 'journal' }
+    };
+    const day = (date: string) =>
+      openOrCreateNote({
+        pluginId: 'p',
+        title: date,
+        parentId: 'journal',
+        data: { day: date },
+        match: 'day',
+        folders: ['2026', '12-Dec']
+      });
+
+    await Promise.all([day('2026-12-08'), day('2026-12-09')]);
+    expect(createCollectionIn.mock.calls).toEqual([['y', '12-Dec']]);
+    expect(createNoteIn.mock.calls.map((call) => call[0])).toEqual([
+      'y/12-Dec',
+      'y/12-Dec'
+    ]);
+  });
+
+  it('does not file a marked note in a same-named folder shared with you', async () => {
+    state.collectionsById = {
+      theirs: {
+        id: 'theirs',
+        name: '2026',
+        parent_collection_id: null,
+        shared_role: 'read_write'
+      }
+    };
+    await openOrCreateNote({
+      pluginId: 'p',
+      title: '2026-12-08',
+      parentId: null,
+      data: { day: '2026-12-08' },
+      match: 'day',
+      folders: ['2026']
+    });
+    expect(createCollectionIn).toHaveBeenCalledWith(null, '2026');
+    expect(createNoteIn.mock.calls[0][0]).toBe('null/2026');
   });
 });

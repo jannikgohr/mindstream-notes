@@ -10,10 +10,15 @@ import type { CreateNoteInput, NoteKind } from '$lib/api';
 import { noteDataLookup } from '$lib/api/plugin-note-data';
 import {
   collectionIsSharedOrUnderShared,
+  collectionIsUnderTrash,
   noteIsUnderTrash
 } from '$lib/stores/note-source.svelte';
 import { requestOpenNote } from '$lib/stores/open-note-intent.svelte';
-import { createNoteIn, tree } from '$lib/stores/tree.svelte';
+import {
+  createCollectionIn,
+  createNoteIn,
+  tree
+} from '$lib/stores/tree.svelte';
 import {
   renderUserTemplateBody,
   templateTags,
@@ -31,9 +36,41 @@ export interface OpenOrCreateRequest {
   data?: Record<string, unknown>;
   /** A key of `data` to find the note by, instead of title and folder. */
   match?: string;
+  /** Folder names under `parentId` that a new note goes in, made if missing. */
+  folders?: string[];
 }
 
 const creating = new Map<string, Promise<string>>();
+const makingFolders = new Map<string, Promise<string>>();
+
+/**
+ * The live folder `name` directly in `parentId`, made if there is none. Not
+ * a folder shared with this account, where a note found by its data would
+ * not be found again.
+ */
+async function folderIn(
+  parentId: string | null,
+  name: string
+): Promise<string> {
+  const existing = Object.values(tree.collectionsById).find(
+    (folder) =>
+      folder.parent_collection_id === parentId &&
+      folder.name === name &&
+      !collectionIsUnderTrash(folder.id, tree.collectionsById) &&
+      !collectionIsSharedOrUnderShared(folder.id, tree.collectionsById)
+  );
+  if (existing) return existing.id;
+  // Two daily notes of one new month make its folder once.
+  const key = JSON.stringify([parentId, name]);
+  let pending = makingFolders.get(key);
+  if (!pending) {
+    pending = createCollectionIn(parentId, name).finally(() =>
+      makingFolders.delete(key)
+    );
+    makingFolders.set(key, pending);
+  }
+  return pending;
+}
 
 function findNote(parentId: string | null, title: string): string | undefined {
   return Object.values(tree.notesById).find(
@@ -92,7 +129,10 @@ export async function openOrCreateNote(
       throw new Error(
         'A note found by its data cannot be created in a folder shared with you'
       );
-    return createNote(request, data);
+    let parent = parentId;
+    for (const name of request.folders ?? [])
+      parent = await folderIn(parent, name);
+    return createNote({ ...request, parentId: parent }, data);
   };
   let pending = creating.get(key);
   if (!pending) {

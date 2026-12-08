@@ -467,9 +467,19 @@ describe('Journal component', { timeout: 60_000 }, () => {
     loadPlugin(component('journal'), {
       now: '2026-11-19T10:00:00Z',
       timeZone: 'UTC',
-      permissions: ['notes.read', 'notes.create'],
+      permissions: [
+        'notes.read',
+        'notes.create',
+        'noteData.read',
+        'noteData.write'
+      ],
       ...options
     });
+  const marked = (note: string, day: string) => ({
+    note,
+    key: 'day',
+    value: JSON.stringify(day)
+  });
 
   it('asks the host to open or create the day’s note, from the template', async () => {
     const plugin = await journal({
@@ -486,7 +496,9 @@ describe('Journal component', { timeout: 60_000 }, () => {
         effect: 'openOrCreateNote',
         title: 'Monday, 23 November 2026',
         parentId: 'daily',
-        template: { sourceNoteId: 'tpl', date: '2026-11-23' }
+        template: { sourceNoteId: 'tpl', date: '2026-11-23' },
+        data: { day: '2026-11-23' },
+        match: 'day'
       }
     });
     await expect(
@@ -495,8 +507,37 @@ describe('Journal component', { timeout: 60_000 }, () => {
     expect(await (await journal()).call('openToday')).toEqual({
       effect: 'openOrCreateNote',
       title: '2026-11-19',
-      parentId: null
+      parentId: null,
+      data: { day: '2026-11-19' },
+      match: 'day'
     });
+  });
+
+  it('files a daily note in the folders its path format names', async () => {
+    const open = async (format: string) => {
+      const plugin = await journal({ settings: { 'title-format': format } });
+      return (
+        await plugin.call<{ effect: Record<string, unknown> }>('onEvent', {
+          event: 'open',
+          value: '2026-12-08'
+        })
+      ).effect;
+    };
+    expect(await open('YYYY/MM-MMM/YYYY-MM-DD')).toMatchObject({
+      title: '2026-12-08',
+      folders: ['2026', '12-Dec'],
+      data: { day: '2026-12-08' },
+      match: 'day'
+    });
+    expect(await open('YYYY[/]MM/DD')).toMatchObject({
+      title: '08',
+      folders: ['2026/12']
+    });
+    expect(await open('/YYYY//DD/')).toMatchObject({
+      title: '08',
+      folders: ['2026']
+    });
+    expect(await open('YYYY-MM-DD')).not.toHaveProperty('folders');
   });
 
   it('draws the calendar as a schema view and keeps its state in the host', async () => {
@@ -515,7 +556,8 @@ describe('Journal component', { timeout: 60_000 }, () => {
           folderPath: 'Work',
           created: '2026-11-19T09:00:00Z'
         }
-      ]
+      ],
+      noteIndex: [marked('d19', '2026-11-19')]
     });
     type Rendered = {
       state: { month: string; selected: string };
@@ -570,7 +612,9 @@ describe('Journal component', { timeout: 60_000 }, () => {
       effect: {
         effect: 'openOrCreateNote',
         title: '2026-12-02',
-        parentId: 'daily'
+        parentId: 'daily',
+        data: { day: '2026-12-02' },
+        match: 'day'
       }
     });
     expect(
@@ -630,7 +674,8 @@ describe('Journal component', { timeout: 60_000 }, () => {
           created: '2026-11-19T09:00:00Z',
           modified: '2026-11-21T09:00:00Z'
         }
-      ]
+      ],
+      noteIndex: [marked('d19', '2026-11-19'), marked('d18', '2026-11-18')]
     });
     type Calendar = {
       days: Record<string, { marks: string[]; strong: boolean }>;
@@ -640,8 +685,8 @@ describe('Journal component', { timeout: 60_000 }, () => {
         view: { children: [Calendar, unknown, { items: unknown[] }] };
       }>('render', { state: { month: '2026-11', selected } });
     const [calendar, , list] = (await render('2026-11-19')).view.children;
-    // A daily note shows only on its own day. A daily note outside the folder
-    // is an ordinary note, and an edit counts on the day it happened too.
+    // A daily note shows only on its own day. A note titled like one but not
+    // marked is an ordinary note, and an edit counts on the day it happened.
     expect(calendar.days).toEqual({
       '2026-11-18': { marks: ['accent'], strong: true, title: null },
       '2026-11-19': {
@@ -677,6 +722,55 @@ describe('Journal component', { timeout: 60_000 }, () => {
         detail: { key: 'view.edited' }
       })
     ]);
+  });
+
+  it('finds a marked daily note wherever it is, the oldest of two first', async () => {
+    const plugin = await journal({
+      settings: { folder: 'daily' },
+      notes: [
+        // Renamed and moved out of the daily notes folder.
+        {
+          id: 'moved',
+          title: 'Trip',
+          folderId: 'travel',
+          folderPath: 'Travel',
+          created: '2026-11-18T08:00:00Z'
+        },
+        { id: 'b', title: '2026-11-19', created: '2026-11-19T08:00:00Z' },
+        { id: 'a', title: 'Copy', created: '2026-11-19T08:00:00Z' },
+        { id: 'late', title: 'Late', created: '2026-11-19T09:00:00Z' },
+        // Titled like a day in the folder, but not marked.
+        {
+          id: 'plain',
+          title: '2026-11-17',
+          folderId: 'daily',
+          created: '2026-11-17T08:00:00Z'
+        }
+      ],
+      noteIndex: [
+        marked('moved', '2026-11-18'),
+        marked('late', '2026-11-19'),
+        marked('b', '2026-11-19'),
+        marked('a', '2026-11-19')
+      ]
+    });
+    type View = {
+      view: {
+        children: [
+          { days: Record<string, { strong: boolean }> },
+          unknown,
+          { items: { label: unknown }[] }
+        ];
+      };
+    };
+    const render = (selected: string) =>
+      plugin.call<View>('render', { state: { month: '2026-11', selected } });
+    const [calendar, , list] = (await render('2026-11-19')).view.children;
+    expect(calendar.days['2026-11-18'].strong).toBe(true);
+    expect(calendar.days['2026-11-17'].strong).toBe(false);
+    expect(list.items[0].label).toBe('Copy');
+    const [, , moved] = (await render('2026-11-18')).view.children;
+    expect(moved.items[0].label).toBe('Trip');
   });
 });
 
