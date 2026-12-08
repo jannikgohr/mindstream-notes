@@ -558,8 +558,13 @@ frontmatter writer, permission checks and refusal messages follow
 Keep the two in step. The clock parses RFC 3339 by hand, because `Date` accepts
 `24:00` and rolls 30 February over to March where chrono refuses both. No
 native tool exists, so Typst falls back to source only, its editor does not ask
-for a `typst` binary, and the exports that need one are hidden. `batch` is not
-implemented, and a component that imports it fails with a message naming it.
+for a `typst` binary, and the exports that need one are hidden.
+
+`batch` (`browser-batch.ts`) runs each command through the same scalar import
+a plugin would call, so permissions, paths and per-operation limits are the
+scalar ones. Plan validation, result accounting and failure records follow
+`wasm/batch.rs`, and `browser-batch.test.ts` mirrors its tests. There is no
+deadline check between commands: an overrun terminates the Worker instead.
 
 Calls run in one module Worker per plugin (`plugin-runner.ts`), with a fresh
 instance each time. `limits.timeoutMs` is clamped like the app's
