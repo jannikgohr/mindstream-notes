@@ -80,6 +80,8 @@ export default defineConfig({
     env: {
       VITE_BROWSER_MOCKS: '1',
       VITE_BROWSER_TEST_VAULT: '',
+      // CI builds no Typst compiler here, so a local one must not count.
+      MINDSTREAM_TYPST_COMPILER: 'off',
       FORCE_COLOR: '0',
       NODE_OPTIONS: '--max-old-space-size=4096'
     }

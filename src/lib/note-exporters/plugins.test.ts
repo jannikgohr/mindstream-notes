@@ -285,10 +285,20 @@ describe('pluginExportersForNote', () => {
     expect(pluginExportersForNote(undefined)).toEqual([]);
   });
 
-  it('leaves out exporters that need a native tool in a browser', () => {
+  it('leaves out exporters that need a native tool the browser lacks', () => {
     registerTypstExporter();
-    isTauri.mockReturnValueOnce(false);
-    expect(pluginExportersForNote({ note_kind: typstKind })).toEqual([]);
+    isTauri.mockReturnValue(false);
+    try {
+      expect(pluginExportersForNote({ note_kind: typstKind })).toEqual([]);
+      // A build with the Typst compiler stands in for the binary.
+      vi.stubEnv('VITE_TYPST_COMPILER', '/typst/abc/');
+      expect(
+        pluginExportersForNote({ note_kind: typstKind }).map((e) => e.label)
+      ).toEqual(['PDF']);
+    } finally {
+      isTauri.mockReturnValue(true);
+      vi.unstubAllEnvs();
+    }
   });
 
   it('maps registered exporters to runnable NoteExporter entries', async () => {

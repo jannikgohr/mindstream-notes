@@ -4,6 +4,10 @@ Typst rendering runs the real Typst compiler, so the plugin needs binaries
 installed on your machine and reachable on your `PATH`. Nothing is bundled, and
 native binaries are desktop-only — Typst notes have no preview on mobile.
 
+The browser version is the exception: it has the Typst compiler built in and
+downloads it the first time it renders a document. It uses only the fonts
+Typst comes with, and cannot use packages or other files.
+
 After installing a binary, confirm the plugin can find it under **Settings →
 Plugins → Typst** — each declared binary has a **Check** button that resolves it
 from your `PATH` and shows the path it found.

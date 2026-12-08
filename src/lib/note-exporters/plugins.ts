@@ -3,9 +3,11 @@ import { isTauri } from '$lib/api/core';
 import { pluginsNativeToolStatus } from '$lib/api/plugins';
 import { base64ToBytes } from '$lib/editor/base64';
 import {
+  pluginById,
   pluginNoteExportersForKind,
   type PluginNoteExporterRef
 } from '$lib/plugins/registry.svelte';
+import { browserProvidesTool } from '$lib/plugins/browser-tools';
 import { resolvePluginString } from '$lib/plugins/plugin-i18n';
 import { runPluginScript } from '$lib/plugins/run-script';
 import {
@@ -171,13 +173,22 @@ export async function runPluginNoteExporter(
   );
 }
 
+function browserCanExport(ref: PluginNoteExporterRef): boolean {
+  const toolId = ref.exporter.requiresNativeTool;
+  if (!toolId) return true;
+  const tool = pluginById(ref.pluginId)?.manifest.contributes.nativeTools?.find(
+    (candidate) => candidate.id === toolId
+  );
+  return !!tool && browserProvidesTool(tool.binaryName);
+}
+
 export function pluginExportersForNote(
   note: { note_kind: string } | null | undefined
 ): NoteExporter[] {
   if (!note) return [];
-  // A browser has no native tools, so these exports could only fail.
+  // A browser has only the native tools it stands in for.
   return pluginNoteExportersForKind(note.note_kind)
-    .filter((ref) => isTauri() || !ref.exporter.requiresNativeTool)
+    .filter((ref) => isTauri() || browserCanExport(ref))
     .map((ref) => ({
       id: `plugin.${ref.pluginId}.${ref.exporter.id}`,
       noteKind: ref.exporter.noteKind,

@@ -14,6 +14,27 @@ vi.mock('$lib/stores/tree.svelte', () => ({ tree }));
 vi.mock('$lib/settings/store.svelte', () => ({
   getSettingValue: (id: string) => settings[id]
 }));
+// The compiler itself is Wasm the unit tests do not build; this engine
+// stands in for it behind the real argument handling.
+const compile = vi.hoisted(() =>
+  vi.fn((source: string, format: string, page?: number) => ({
+    status: source.includes('#bad') ? 1 : 0,
+    output: new TextEncoder().encode(`${format}:${page ?? ''}`),
+    stderr: source.includes('#bad') ? 'error: unknown variable: bad\n' : '',
+    free() {}
+  }))
+);
+vi.mock('./browser-tools', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./browser-tools')>();
+  return {
+    ...actual,
+    loadBrowserTool: async (name: string) =>
+      actual.browserProvidesTool(name)
+        ? (options: import('./browser-tools').ToolRunOptions) =>
+            actual.runTypst({ compile }, options)
+        : undefined
+  };
+});
 
 import {
   bundledWasmManifests,
@@ -27,7 +48,7 @@ import {
   resetPluginRegistry,
   setPluginEnabled
 } from './registry.svelte';
-import { runPluginScript } from './run-script';
+import { browserNativeToolStatus, runPluginScript } from './run-script';
 
 const JOURNAL = 'com.mindstream.journal';
 const TEMPLATES = 'com.mindstream.templates.core';
@@ -227,6 +248,42 @@ describe('Typst', () => {
     expect(
       await runPluginScript(TYPST, 'renderDocument', { body: '= Hi' })
     ).toEqual({ sourceOnly: true, diagnostics: [] });
+  });
+
+  it('compiles through the browser Typst compiler in a build that has it', async () => {
+    vi.stubEnv('VITE_TYPST_COMPILER', '/typst/abc/');
+    try {
+      expect(browserNativeToolStatus(TYPST, 'typst')).toMatchObject({
+        binaryName: 'typst',
+        available: true
+      });
+      expect(
+        await runPluginScript(TYPST, 'renderDocument', { body: '= Hi' })
+      ).toEqual({
+        preview: { mime: 'application/pdf', dataBase64: btoa('pdf:') },
+        diagnostics: []
+      });
+      expect(compile).toHaveBeenLastCalledWith('= Hi', 'pdf', undefined);
+      expect(
+        await runPluginScript(TYPST, 'exportDocument', {
+          format: 'svg',
+          page: 2,
+          body: '= Hi'
+        })
+      ).toEqual({
+        file: { mime: 'image/svg+xml', dataBase64: btoa('svg:2') },
+        diagnostics: []
+      });
+      expect(
+        await runPluginScript(TYPST, 'renderDocument', { body: '#bad' })
+      ).toEqual({
+        preview: { mime: 'application/pdf', dataBase64: '' },
+        diagnostics: [{ severity: 'error', message: 'unknown variable: bad' }]
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(browserNativeToolStatus(TYPST, 'typst').available).toBe(false);
   });
 
   it('exports its source', async () => {

@@ -8,12 +8,13 @@
  * `markdown` follows `markdown.rs`, and permissions, refusals and their
  * messages follow `host.rs`. Storage works on a copy of the plugin's files
  * (`browser-storage.ts`), and `batch` runs commands through these same
- * imports (`browser-batch.ts`). A browser has no native tools, so tool calls
- * refuse as they do on mobile.
+ * imports (`browser-batch.ts`). The only native tool is the one the browser
+ * stands in for, Typst's compiler (`browser-tools.ts`).
  */
 
 import { executeBatch, type BatchCommand } from './browser-batch';
 import { MAX_STORAGE_FILE_BYTES, type PluginFiles } from './browser-storage';
+import type { ToolRunner, ToolRunOptions } from './browser-tools';
 
 /** `types.note-meta`, as jco lifts and lowers it. */
 export interface HostNote {
@@ -79,6 +80,11 @@ export interface HostCall {
   notes: HostNote[];
   /** Ids under the manifest's `contributes.nativeTools`. */
   nativeTools: readonly string[];
+  /**
+   * The declared tools the browser stands in for, by id, with the binary
+   * name it provides them as. Only for a call granted `nativeTools.runDeclared`.
+   */
+  browserTools?: Record<string, string>;
   /** The snapshot behind `ink.*`, for a call about an ink note. */
   ink?: HostInkSubject;
   /** Whether the plugin is this device's active recognizer. */
@@ -581,7 +587,8 @@ function refuseWrite(tag: string, val?: string): never {
 export function browserHostImports(
   call: HostCall,
   effects: HostEffects = { jobs: [], texts: [] },
-  files?: PluginFiles
+  files?: PluginFiles,
+  tools: ReadonlyMap<string, ToolRunner> = new Map()
 ): Record<string, Record<string, unknown>> {
   const granted = new Set(call.granted);
   const inkNote = (note: string) => {
@@ -821,15 +828,17 @@ export function browserHostImports(
       delete: (note: string, key: string) => writeNoteData(note, key, null)
     },
     'mindstream:plugin/native-tools': {
-      available() {
+      available(toolId: string) {
         need('nativeTools.runDeclared');
-        return false;
+        return tools.has(toolId);
       },
-      run(toolId: string) {
+      run(toolId: string, options: ToolRunOptions) {
         need('nativeTools.runDeclared');
-        if (call.nativeTools.includes(toolId))
-          refuse('unavailable', `tool '${toolId}' is not available`);
-        refuse('invalid', `tool '${toolId}' is not declared in the manifest`);
+        if (!call.nativeTools.includes(toolId))
+          refuse('invalid', `tool '${toolId}' is not declared in the manifest`);
+        const tool = tools.get(toolId);
+        if (!tool) refuse('unavailable', `tool '${toolId}' is not available`);
+        return tool(options);
       }
     }
   };

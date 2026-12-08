@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   browserHostImports,
   clockAdd,
@@ -341,33 +341,54 @@ describe('browserHostImports', () => {
       });
   });
 
-  it('finds no native tool, declared or not', () => {
-    const tools = imports({
-      granted: ['nativeTools.runDeclared'],
-      nativeTools: ['typst']
-    })['mindstream:plugin/native-tools'] as Record<
+  // Mirrors `tool_available` and `tool_run` in host.rs: an undeclared tool is
+  // invalid, a declared one the browser does not stand in for unavailable.
+  it('runs only the declared tools the browser stands in for', () => {
+    const run = vi.fn(() => ({
+      statusCode: 0,
+      stdout: 'ok',
+      stderr: '',
+      timedOut: false
+    }));
+    const tools = browserHostImports(
+      {
+        pluginId: 'p',
+        granted: ['nativeTools.runDeclared'],
+        notes: [],
+        nativeTools: ['typst', 'tinymist']
+      },
+      undefined,
+      undefined,
+      new Map([['typst', run]])
+    )['mindstream:plugin/native-tools'] as Record<
       string,
-      (id: string) => unknown
+      (id: string, options?: unknown) => unknown
     >;
-    expect(tools.available('typst')).toBe(false);
-    expect(refusal(() => tools.run('typst'))).toEqual({
+    expect(tools.available('typst')).toBe(true);
+    expect(tools.available('tinymist')).toBe(false);
+    expect(tools.available('pandoc')).toBe(false);
+    const options = { args: ['--version'], outputBase64: false };
+    expect(tools.run('typst', options)).toMatchObject({ stdout: 'ok' });
+    expect(run).toHaveBeenCalledWith(options);
+    expect(refusal(() => tools.run('tinymist', options))).toEqual({
       tag: 'unavailable',
-      val: "tool 'typst' is not available"
+      val: "tool 'tinymist' is not available"
     });
-    expect(refusal(() => tools.run('pandoc'))).toEqual({
+    expect(refusal(() => tools.run('pandoc', options))).toEqual({
       tag: 'invalid',
       val: "tool 'pandoc' is not declared in the manifest"
     });
-    expect(
-      refusal(() =>
-        (
-          imports()['mindstream:plugin/native-tools'] as Record<
-            string,
-            (id: string) => unknown
-          >
-        ).available('typst')
-      )
-    ).toEqual({ tag: 'denied', val: 'nativeTools.runDeclared' });
+    const denied = imports({ nativeTools: ['typst'] })[
+      'mindstream:plugin/native-tools'
+    ] as Record<string, (id: string) => unknown>;
+    expect(refusal(() => denied.available('typst'))).toEqual({
+      tag: 'denied',
+      val: 'nativeTools.runDeclared'
+    });
+    expect(refusal(() => denied.run('typst'))).toEqual({
+      tag: 'denied',
+      val: 'nativeTools.runDeclared'
+    });
   });
 
   it('caps random bytes per call', () => {

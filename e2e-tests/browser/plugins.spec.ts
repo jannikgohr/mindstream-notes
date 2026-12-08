@@ -274,11 +274,12 @@ test.describe('plugin framework — bundled Typst plugin', () => {
     await page.keyboard.press('Enter');
     const panel = page.getByRole('tabpanel', { name: 'Thesis' });
     await expect(panel.getByText('= Thesis')).toBeVisible();
-    // A browser has no typst binary to install, so it does not ask for one.
+    // This suite builds without the browser's Typst compiler. There is no
+    // binary to install either, so the editor does not ask for one.
     await expect(panel.getByText(/wasn't found on PATH/)).toHaveCount(0);
 
-    // Only the export that needs no native tool is offered, and the plugin's
-    // component produces it.
+    // Only the export that needs no Typst compiler is offered, and the
+    // plugin's component produces it.
     await treeItem(page, 'Thesis').click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Export', exact: true }).hover();
     const exports = page.getByRole('menu').last().getByRole('menuitem');

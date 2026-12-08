@@ -129,8 +129,9 @@ describe('no-Tauri fallbacks', () => {
     await expect(pluginsReadArtifact('x', 'a')).rejects.toThrow(
       /unavailable outside Tauri/
     );
+    // A browser answers for the tools it stands in for (`browser-tools.ts`).
     await expect(pluginsNativeToolStatus('x', 't')).rejects.toThrow(
-      /unavailable outside Tauri/
+      'plugin x declares no native tool t'
     );
     await expect(pluginsRunNativeTool('x', 't', [])).rejects.toThrow(
       /unavailable outside Tauri/

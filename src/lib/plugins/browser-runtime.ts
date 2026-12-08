@@ -13,6 +13,7 @@ import {
   type HostEffects
 } from './browser-host';
 import { loadPluginFiles, savePluginFiles } from './browser-storage';
+import { loadBrowserTool, type ToolRunner } from './browser-tools';
 
 type HostImports = ReturnType<typeof browserHostImports>;
 
@@ -49,6 +50,8 @@ export interface PluginRequest {
  */
 export type PluginResponse =
   | { id: number; started: true }
+  // A native tool's run starts and ends, so its time can be credited back.
+  | { id: number; tool: 'start' | 'end' }
   | { id: number; output: string; effects: HostEffects }
   | { id: number; error: string };
 
@@ -121,7 +124,23 @@ async function invoke(
     call.dataDirectory === undefined
       ? undefined
       : await loadPluginFiles(call.dataDirectory, call.pluginId);
-  const imports = browserHostImports(call, effects, files);
+  const tools = new Map<string, ToolRunner>();
+  if (call.granted.includes('nativeTools.runDeclared'))
+    for (const [toolId, binaryName] of Object.entries(
+      call.browserTools ?? {}
+    )) {
+      const run = await loadBrowserTool(binaryName);
+      if (run)
+        tools.set(toolId, (options) => {
+          post({ id, tool: 'start' });
+          try {
+            return run(options);
+          } finally {
+            post({ id, tool: 'end' });
+          }
+        });
+    }
+  const imports = browserHostImports(call, effects, files, tools);
   const missing = component.componentImports.filter(
     (name) => !(name in imports)
   );
