@@ -96,7 +96,10 @@ pub(crate) fn apply_effects(
     if !stale_notes.is_empty() {
         let _ = app.emit(AppEvent::IndexStale.as_str(), &stale_notes);
     }
-    write_note_data(&db, plugin_id, effects.note_data)?;
+    let data_notes = write_note_data(&db, plugin_id, effects.note_data)?;
+    if !data_notes.is_empty() {
+        let _ = app.emit(AppEvent::NoteDataChanged.as_str(), &data_notes);
+    }
     if effects.jobs.is_empty() {
         return Ok(true);
     }
@@ -118,12 +121,13 @@ pub(crate) fn apply_effects(
 }
 
 /// Stores a call's note data, one transaction per note, in the order the
-/// call set it.
+/// call set it. Returns the notes it stored data for.
 pub(crate) fn write_note_data(
     db: &Db,
     plugin_id: &str,
     mut writes: Vec<runtime::host::NoteDataWrite>,
-) -> AppResult<()> {
+) -> AppResult<Vec<String>> {
+    let mut written = Vec::new();
     writes.sort_by(|a, b| a.note_id.cmp(&b.note_id));
     for note in writes.chunk_by(|a, b| a.note_id == b.note_id) {
         let note_id = &note[0].note_id;
@@ -133,11 +137,13 @@ pub(crate) fn write_note_data(
             .collect();
         let outcome =
             db.with_conn_mut(|c| Ok(plugin_data::write(c, plugin_id, note_id, &entries)?))?;
-        if outcome != plugin_data::WriteOutcome::Written {
+        if outcome == plugin_data::WriteOutcome::Written {
+            written.push(note_id.clone());
+        } else {
             log::debug!("[plugins] {plugin_id}: data for {note_id} not stored: {outcome:?}");
         }
     }
-    Ok(())
+    Ok(written)
 }
 
 /// Whether a job call failed because the plugin can no longer run, rather

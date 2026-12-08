@@ -20,6 +20,7 @@ export enum TauriEventName {
   InvitationsChanged = 'invitations-changed',
   InviteLinkOpened = 'invite-link-opened',
   NativeMenuCommand = 'native-menu-command',
+  NoteDataChanged = 'note-data-changed',
   NoteSummaryChanged = 'note-summary-changed',
   NoteWindowRequested = 'note-window-requested',
   OnboardingChanged = 'onboarding-changed',
@@ -142,6 +143,12 @@ export type TauriEvents = {
    * `app_events::AppEvent::IndexStale`.
    */
   'index-stale': string[];
+  /**
+   * A plugin stored data on these notes. Such a write leaves `modified`
+   * alone, so the note details listen for this instead. Mirrors
+   * `app_events::AppEvent::NoteDataChanged`.
+   */
+  'note-data-changed': string[];
   /** A plugin's background jobs changed. Carries its id. */
   'plugin-jobs-changed': string;
   /**

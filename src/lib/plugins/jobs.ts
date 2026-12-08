@@ -75,13 +75,16 @@ export async function applyEffects(
     writes.push([key, value]);
     byNote.set(noteId, writes);
   }
+  const written: string[] = [];
   for (const [noteId, writes] of byNote) {
     const outcome = await noteDataWrite(pluginId, noteId, writes);
-    if (outcome !== 'written')
+    if (outcome === 'written') written.push(noteId);
+    else
       console.debug(
         `[plugins] ${pluginId}: data for ${noteId} not stored: ${outcome}`
       );
   }
+  if (written.length) await emit(TauriEventName.NoteDataChanged, written);
   if (!effects.jobs.length) return true;
   const fit = await pluginJobsQueue(pluginId, effects.jobs);
   await emit(TauriEventName.PluginJobsChanged, pluginId);
