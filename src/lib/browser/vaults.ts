@@ -159,7 +159,76 @@ export async function rememberBrowserVault(): Promise<void> {
   });
 }
 
+export async function heldLocks(): Promise<Set<string>> {
+  const { held = [] } = await navigator.locks.query();
+  return new Set(held.map((lock) => lock.name ?? ''));
+}
+
+export type BrowserPickerReason =
+  | { kind: 'missing' }
+  | { kind: 'otherTab'; id: string };
+
+/** The page before a reload stops its worker, which lets go of the vault a
+ * moment later. Only a real owner makes the picker wait this long. */
+const RELEASE_GRACE_MS = 1500;
+
+async function vaultFree(lock: string): Promise<boolean> {
+  if (!(await heldLocks()).has(lock)) return true;
+  try {
+    await navigator.locks.request(
+      lock,
+      { signal: AbortSignal.timeout(RELEASE_GRACE_MS) },
+      () => {}
+    );
+    return true;
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'TimeoutError')
+      return false;
+    throw error;
+  }
+}
+
+async function checkPickerReason(): Promise<BrowserPickerReason | undefined> {
+  let index: BrowserVaultIndex;
+  try {
+    index = readVaultIndex();
+  } catch {
+    // A damaged list opens the first vault, which reports it.
+    return undefined;
+  }
+  const requested = new URL(location.href).searchParams.get(VAULT_URL_PARAM);
+  if (requested !== null && !index.vaults.some((v) => v.id === requested))
+    return { kind: 'missing' };
+  const id = browserTabVaultId();
+  const lock = vaultNamespace(
+    id === FIRST_VAULT_ID ? {} : { vaultId: id }
+  ).lock;
+  return (await vaultFree(lock)) ? undefined : { kind: 'otherTab', id };
+}
+
+let pickerReason: Promise<BrowserPickerReason | undefined> | undefined;
+
+/**
+ * Why this tab shows the vault picker instead of the app, if it does. Native
+ * shows it when the vault used last can't be opened; a tab can't open a vault
+ * another tab owns, nor one its URL names that no longer exists. Decided once
+ * per page load: the storage connection asks too, since modules the page
+ * imports may reach for the vault before the layout has decided.
+ */
+export function browserPickerReason(): Promise<
+  BrowserPickerReason | undefined
+> {
+  if (!browserVaultsEnabled()) return Promise.resolve(undefined);
+  pickerReason ??= checkPickerReason().catch((error: unknown) => {
+    // Opening the app reports the vault's trouble as before.
+    console.error('[vaults] could not check the tab vault', error);
+    return undefined;
+  });
+  return pickerReason;
+}
+
 /** For tests: forget the vault this module resolved. */
 export function resetBrowserTabVault(): void {
   tabVault = undefined;
+  pickerReason = undefined;
 }

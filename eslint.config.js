@@ -204,7 +204,7 @@ export default ts.config(
       'src/lib/browser/recovery.ts',
       'src/lib/browser/vaults.ts',
       'src/lib/browser/vault-manage.ts',
-      'src/routes/vault-picker/+page.svelte',
+      'src/lib/components/VaultPicker.svelte',
       'src/lib/runtime-errors.ts',
       'src/lib/api/mock-store.ts'
     ],

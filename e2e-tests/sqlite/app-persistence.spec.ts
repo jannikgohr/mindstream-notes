@@ -1098,6 +1098,15 @@ test('a Joplin archive imports from one file with its links', async ({
   expect(two.body).toContain(one.id);
 });
 
+/** Its owner closed, so the picker's tile opens the vault after all. */
+async function openFreedDefault(tab: Page) {
+  const tile = tab
+    .getByRole('button')
+    .filter({ has: tab.getByText('Default', { exact: true }) });
+  await expect(tile).not.toContainText('Open in another tab');
+  await tile.click();
+}
+
 test('a tab that cannot open the database keeps folder and tag settings', async ({
   page,
   context
@@ -1114,21 +1123,20 @@ test('a tab that cannot open the database keeps folder and tag settings', async 
   await expect.poll(() => storedFolder(page)).toBeTruthy();
   const folder = await storedFolder(page);
 
-  // The refused tab has an empty tree, where every folder looks deleted.
+  // The refused tab chooses a vault instead, and has no tree where every
+  // folder would look deleted.
   const second = await context.newPage();
   await observeStorage(second);
   await second.goto('/');
   await expect(
-    second.getByText(
-      'The database is open in another tab. This tab opens it once that one closes.',
-      { exact: false }
-    )
-  ).toBeVisible();
+    second.getByText('“Default” is open in another tab', { exact: false })
+  ).toBeVisible({ timeout: 20_000 });
   // Stay on the refused tab past the settings store's 150 ms save delay, so a
   // wrongful prune would reach localStorage. Nothing should be written.
   await second.waitForTimeout(1_000);
   expect(await storedFolder(second)).toBe(folder);
   await page.close();
+  await openFreedDefault(second);
   await expect(
     second
       .getByRole('group', { name: 'File tree' })
@@ -1139,7 +1147,7 @@ test('a tab that cannot open the database keeps folder and tag settings', async 
   await expect(fileTreeCreateAction(second, 'New from template')).toBeVisible();
 });
 
-test('another tab reports the database owner and opens persisted data once it closes', async ({
+test('another tab names the vault its owner holds, and opens its persisted data after it closes', async ({
   page,
   context
 }) => {
@@ -1150,12 +1158,10 @@ test('another tab reports the database owner and opens persisted data once it cl
   await observeStorage(second);
   await second.goto('/');
   await expect(
-    second.getByText(
-      'The database is open in another tab. This tab opens it once that one closes.',
-      { exact: false }
-    )
-  ).toBeVisible();
+    second.getByText('“Default” is open in another tab', { exact: false })
+  ).toBeVisible({ timeout: 20_000 });
   await page.close();
+  await openFreedDefault(second);
   await expect(
     second
       .getByRole('group', { name: 'File tree' })

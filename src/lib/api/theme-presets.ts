@@ -2,11 +2,13 @@ import { assertVoid, invokeOrFallback, TauriCommandName } from './core';
 import {
   BUILTIN_PRESETS,
   parseThemePreset,
+  resolvedPreset,
   validPresetId,
   type ThemePreset
 } from '$lib/settings/theme-presets';
 import { isDesktopThemeMode, DesktopThemeMode } from './desktop-settings';
 import { readAppStorage, writeAppStorage } from '$lib/storage/app-storage';
+import { isRecord } from '$lib/validation';
 const STORAGE_KEY = 'mindstream:user-theme-presets:v1';
 export interface ThemeAppearance {
   preset: ThemePreset;
@@ -17,11 +19,7 @@ export function getThemeAppearance(): Promise<ThemeAppearance> {
   return invokeOrFallback(
     TauriCommandName.GetThemeAppearance,
     undefined,
-    () => ({
-      preset: BUILTIN_PRESETS[0],
-      uiFontSize: 16,
-      mode: DesktopThemeMode.System
-    }),
+    browserAppearance,
     (value) => {
       if (!value || typeof value !== 'object')
         throw new Error('Invalid theme appearance');
@@ -42,6 +40,28 @@ export function getThemeAppearance(): Promise<ThemeAppearance> {
       };
     }
   );
+}
+/** The browser picker's look: the device settings the app's tabs share. */
+function browserAppearance(): ThemeAppearance {
+  let device: Record<string, unknown> = {};
+  let presets = BUILTIN_PRESETS;
+  try {
+    const raw: unknown = JSON.parse(
+      readAppStorage('notes-app:settings:v1') ?? '{}'
+    );
+    if (isRecord(raw)) device = raw;
+    presets = [...BUILTIN_PRESETS, ...browserPresets()];
+  } catch {
+    // Damaged settings leave the defaults; the app reports them.
+  }
+  const size = device['appearance.uiFontSize'];
+  const mode = readAppStorage('mode-watcher-mode');
+  return {
+    preset: resolvedPreset(presets, device['appearance.preset']),
+    uiFontSize:
+      typeof size === 'number' && size >= 12 && size <= 18 ? size : 16,
+    mode: isDesktopThemeMode(mode) ? mode : DesktopThemeMode.System
+  };
 }
 function browserPresets(): ThemePreset[] {
   const raw = readAppStorage(STORAGE_KEY);

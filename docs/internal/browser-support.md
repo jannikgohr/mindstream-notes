@@ -320,13 +320,29 @@ the app uses. `src/lib/browser/vaults.ts` holds the list in localStorage
   a UUID and their own directory (`.mindstream-browser-vault-<id>`), lock and
   recovery keys, and start empty, as new vaults do in the released app.
 - **A tab picks its vault once.** `?vault=<id>` names it, and the page writes
-  the parameter into its URL, so a reload or bookmark keeps it. Without one,
-  or with a vault that is not listed, it opens the vault a tab last opened or
-  focused. A tab never opens an unlisted vault, which would create it again.
+  the parameter into its URL, so a reload or bookmark keeps it. Without one it
+  opens the vault a tab last opened or focused. A tab never opens an unlisted
+  vault, which would create it again.
   Switching saves editors, layout and settings, then loads the page on the
   other vault; the native app's new window is a new tab. Two tabs can own two vaults at once, and the menu marks a vault
   another tab owns as open there. A page cannot bring another tab forward, so
   opening such a vault is refused with a message.
+- **The picker stands in when a tab can't open its vault**, as native shows
+  its picker window when the vault used last fails to open. The root layout
+  checks before it loads the app: a `?vault=` that is not listed, or a vault
+  another tab owns, shows the picker in place of the app. The check runs once
+  per page load (`browserPickerReason`), and the storage connection refuses to
+  open a vault in a picker tab, because modules the page loads, such as the
+  session refresh in `auth.svelte`, reach for it first. A worker stopped by a reload lets go of its vault a
+  moment late, so the check waits up to 1.5 seconds for the lock before it
+  counts the vault as owned. Tiles show each vault's colour and mark those
+  another tab owns; opening one of those is refused with the switcher's
+  message. The tiles follow other tabs every 3 seconds. Choosing or creating
+  a vault loads the page on it, with the invite link the tab was opened with,
+  as native keeps one while its picker is up. A damaged list still opens the first vault,
+  and two tabs that start at once can both pass the check, so the second
+  still reports the vault busy and reloads once it is free. The picker
+  always opens in its own tab, so the "Vault opening" setting stays hidden.
 - **Per-vault state follows the app.** Vault settings, the tab layout, sort
   order, open sidebars and plugin switches belong to the vault. Device
   settings, sidebar widths, theme presets and onboarding are shared by the
@@ -346,14 +362,14 @@ the app uses. `src/lib/browser/vaults.ts` holds the list in localStorage
   checks the list under
   the same lock, so a vault deleted meanwhile is not recreated. A tab closed
   partway through a deletion leaves unused files behind.
-- QA test vaults and the Pages demo keep their one isolated vault and show
-  only its name.
+- QA test vaults and the Pages demo keep their one isolated vault, show
+  only its name and never show the picker.
 
 ## Persistence and ownership
 
 The app permits one owning tab per vault, browser profile, and origin. A second tab
-reports that the database is already open. Close the owner and reload the
-second tab to take ownership. Browser editors synchronously copy pending content
+shows the vault picker (see [Vaults](#vaults)), where the owned vault is marked
+open in another tab and becomes available once that tab closes. Browser editors synchronously copy pending content
 into a localStorage recovery journal before their save debounce. The next owner
 replays that content into SQLite before reading the vault. Source-view typing
 reaches the note's CRDT state only after a short debounce, so the journal keeps
@@ -400,9 +416,9 @@ match the pinned `wasm-bindgen`.
 A dedicated worker owns one connection and one OPFS sync-access-handle pool.
 It uses rollback journals and `synchronous=FULL`. Native connections keep
 using WAL. An exclusive Web Lock covers the whole pool because installing
-the pool acquires its file handles. A second tab receives `databaseBusy`
-before it installs the VFS, queues for the lock and reloads once the owner
-closes. Closing or terminating the worker releases ownership. Requests run in sequence, and the
+the pool acquires its file handles. A second tab that got past the
+picker's check receives `databaseBusy` before it installs the VFS, queues for
+the lock and reloads once the owner closes. Closing or terminating the worker releases ownership. Requests run in sequence, and the
 client rejects pending requests if the worker fails or times out.
 
 This follows the upstream [VFS constraints](https://docs.rs/crate/sqlite-wasm-rs/0.5.1)

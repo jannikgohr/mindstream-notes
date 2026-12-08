@@ -24,3 +24,10 @@ export function takeJoinLink(): string | null {
   captured = null;
   return link;
 }
+
+/** Put the link back in the address of a page that loads in this one's
+ * place, which takes it out again the same way. */
+export function carryJoinLink(url: URL): void {
+  if (captured !== null)
+    url.hash = new URLSearchParams({ join: captured }).toString();
+}
