@@ -322,4 +322,25 @@ describe('openOrCreateNote', () => {
       'y/12-Dec'
     ]);
   });
+
+  it('does not file a marked note in a same-named folder shared with you', async () => {
+    state.collectionsById = {
+      theirs: {
+        id: 'theirs',
+        name: '2026',
+        parent_collection_id: null,
+        shared_role: 'read_write'
+      }
+    };
+    await openOrCreateNote({
+      pluginId: 'p',
+      title: '2026-12-08',
+      parentId: null,
+      data: { day: '2026-12-08' },
+      match: 'day',
+      folders: ['2026']
+    });
+    expect(createCollectionIn).toHaveBeenCalledWith(null, '2026');
+    expect(createNoteIn.mock.calls[0][0]).toBe('null/2026');
+  });
 });

@@ -43,7 +43,11 @@ export interface OpenOrCreateRequest {
 const creating = new Map<string, Promise<string>>();
 const makingFolders = new Map<string, Promise<string>>();
 
-/** The live folder `name` directly in `parentId`, made if there is none. */
+/**
+ * The live folder `name` directly in `parentId`, made if there is none. Not
+ * a folder shared with this account, where a note found by its data would
+ * not be found again.
+ */
 async function folderIn(
   parentId: string | null,
   name: string
@@ -52,7 +56,8 @@ async function folderIn(
     (folder) =>
       folder.parent_collection_id === parentId &&
       folder.name === name &&
-      !collectionIsUnderTrash(folder.id, tree.collectionsById)
+      !collectionIsUnderTrash(folder.id, tree.collectionsById) &&
+      !collectionIsSharedOrUnderShared(folder.id, tree.collectionsById)
   );
   if (existing) return existing.id;
   // Two daily notes of one new month make its folder once.

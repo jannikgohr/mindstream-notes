@@ -159,7 +159,12 @@ impl<'a> Journal<'a> {
             shown.push(host(clock::format(&timestamp, "YYYY-MM-DD", None))?);
         }
         let last = shown.last().cloned().unwrap_or_default();
-        let daily = self.daily_notes(from.min(selected), last.as_str().max(selected))?;
+        // The days shown, and the selected day when it is not one of them:
+        // a note marked for a day in between is an ordinary note here.
+        let mut daily = self.daily_notes(from, &last)?;
+        if !(from..=last.as_str()).contains(&selected) {
+            daily.extend(self.daily_notes(selected, selected)?);
+        }
 
         // A daily note is not one of the other notes on the days it was
         // created or edited, its own included.

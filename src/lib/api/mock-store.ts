@@ -403,6 +403,10 @@ export const mockApi = {
     key: string,
     json: string
   ): Promise<string | null> {
+    if (!findable(json))
+      throw new Error(
+        'a value to match must be a JSON number or a string of at most 255 bytes'
+      );
     const found = [...pluginData]
       .filter(([noteId, plugins]) => {
         const note = notes.get(noteId);
