@@ -28,7 +28,8 @@
   } from '$lib/diagnostics/plugin-checkers.svelte';
   import {
     selectedLanguageTags,
-    spellingOwner
+    spellingOwner,
+    usesBrowserSpellcheck
   } from '$lib/diagnostics/editor-diagnostics.svelte';
   import { pluginById } from '$lib/plugins/registry.svelte';
   import type { PluginTextCheckerContribution } from '$lib/plugins/types';
@@ -42,8 +43,12 @@
   }
   let { pluginId }: Props = $props();
 
+  // Web builds leave checking to the browser (see `usesBrowserSpellcheck`),
+  // so a plugin's checkers never run there.
   const checkers = $derived(
-    pluginById(pluginId)?.manifest.contributes.textCheckers ?? []
+    usesBrowserSpellcheck()
+      ? []
+      : (pluginById(pluginId)?.manifest.contributes.textCheckers ?? [])
   );
 
   type RowState = 'idle' | 'checking' | 'ok' | 'failed';

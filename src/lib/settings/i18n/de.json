@@ -1958,7 +1958,8 @@
     },
     "language.spellcheck.enabled": {
       "label": "Rechtschreibung prüfen",
-      "description": "Unterstreicht falsch geschriebene Wörter beim Tippen. Nutzt die eigenen Wörterbücher der App und verhält sich daher auf allen Plattformen gleich."
+      "description": "Unterstreicht falsch geschriebene Wörter beim Tippen. Nutzt die eigenen Wörterbücher der App und verhält sich daher auf allen Plattformen gleich.",
+      "descriptionInBrowser": "Unterstreicht falsch geschriebene Wörter beim Tippen. Hier prüft dein Browser, mit den Sprachen und dem Wörterbuch aus seinen eigenen Einstellungen. Rechtschreib-Erweiterungen wie LanguageTool funktionieren ebenfalls in Notizen."
     },
     "language.spellcheck.languages": {
       "label": "Sprachen",

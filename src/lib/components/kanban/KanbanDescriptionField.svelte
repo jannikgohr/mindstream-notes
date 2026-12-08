@@ -32,7 +32,8 @@
     checkSegments,
     spellcheckEnabled,
     subscribeDiagnosticsInvalidated,
-    suggestFor
+    suggestFor,
+    usesBrowserSpellcheck
   } from '$lib/diagnostics/editor-diagnostics.svelte';
   import {
     closeDiagnosticPopover,
@@ -168,17 +169,21 @@
       EditorState.readOnly.of(!editable),
       EditorView.editable.of(editable),
       // One checker, one set of squiggles — the same reason the note editors
-      // switch the webview's off (crepe-setup.ts explains the `autocorrect`
-      // half, which is the one the Android keyboard actually reads).
-      EditorView.contentAttributes.of({
-        spellcheck: 'false',
-        autocorrect: 'off'
-      }),
+      // switch the webview's off in native builds (crepe-setup.ts explains
+      // the `autocorrect` half, which is the one the Android keyboard
+      // actually reads).
+      usesBrowserSpellcheck()
+        ? []
+        : EditorView.contentAttributes.of({
+            spellcheck: 'false',
+            autocorrect: 'off'
+          }),
       sourceDiagnostics({
         check: checkSegments,
         syntax: plainSyntax,
         enabled: spellcheckEnabled,
         subscribeInvalidate: subscribeDiagnosticsInvalidated,
+        browserSpellcheck: usesBrowserSpellcheck(),
         onRequestMenu: handleDiagnosticMenu,
         onDismissMenu: closeDiagnosticPopover
       }),

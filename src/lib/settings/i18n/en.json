@@ -1967,7 +1967,8 @@
     },
     "language.spellcheck.enabled": {
       "label": "Check spelling",
-      "description": "Underline misspelled words as you type. Uses the app's own dictionaries, so it behaves the same on every platform."
+      "description": "Underline misspelled words as you type. Uses the app's own dictionaries, so it behaves the same on every platform.",
+      "descriptionInBrowser": "Underline misspelled words as you type. Here your browser does the checking, with the languages and dictionary from its own settings. Spelling extensions such as LanguageTool also work in notes."
     },
     "language.spellcheck.languages": {
       "label": "Languages",

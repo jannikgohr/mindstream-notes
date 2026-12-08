@@ -1,3 +1,4 @@
+import { isTauri } from '$lib/api/core';
 import { getPlatform } from '$lib/platform';
 import type { I18nBundle, I18nEntry } from './types';
 
@@ -83,7 +84,9 @@ export function tDescription(
   id: string
 ): string | undefined {
   const platform = getPlatform();
+  const inBrowser = !isTauri();
   const pick = (entry: I18nEntry | undefined) =>
+    (inBrowser ? entry?.descriptionInBrowser : undefined) ??
     (platform ? entry?.descriptionByPlatform?.[platform] : undefined) ??
     entry?.description;
   return (

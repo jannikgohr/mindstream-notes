@@ -217,4 +217,46 @@ describe('source lifecycle', () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(check).not.toHaveBeenCalled();
   });
+
+  it('hands prose to the browser and keeps it off ignored text in a web build', async () => {
+    let prepare!: (ranges: { from: number; to: number }[]) => void;
+    let invalidate!: () => void;
+    let enabled = true;
+    view = new EditorView({
+      doc: 'see `code`',
+      extensions: [
+        sourceDiagnostics({
+          check: vi.fn().mockResolvedValue([]),
+          enabled: () => enabled,
+          browserSpellcheck: true,
+          syntax: {
+            id: 'plain',
+            ignoreRanges: () =>
+              new Promise((resolve) => {
+                prepare = resolve;
+              }),
+            segment: splitParagraphs
+          },
+          subscribeInvalidate: (listener) => {
+            invalidate = listener;
+            return vi.fn();
+          }
+        })
+      ]
+    });
+    const skipped = () =>
+      [...view.contentDOM.querySelectorAll('[spellcheck="false"]')].map(
+        (span) => span.textContent
+      );
+    expect(view.contentDOM.getAttribute('spellcheck')).toBe('true');
+    await vi.advanceTimersByTimeAsync(0);
+    // Typed while the ranges were being found: they still land on `code`.
+    view.dispatch({ changes: { from: 0, insert: 'I ' } });
+    prepare([{ from: 4, to: 10 }]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(skipped()).toEqual(['`code`']);
+    enabled = false;
+    invalidate();
+    expect(view.contentDOM.getAttribute('spellcheck')).toBe('false');
+  });
 });

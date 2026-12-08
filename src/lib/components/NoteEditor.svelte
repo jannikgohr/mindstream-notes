@@ -57,7 +57,8 @@
     checkSegments,
     spellcheckEnabled,
     subscribeDiagnosticsInvalidated,
-    suggestFor
+    suggestFor,
+    usesBrowserSpellcheck
   } from '$lib/diagnostics/editor-diagnostics.svelte';
   import {
     closeDiagnosticPopover,
@@ -640,6 +641,7 @@
         assetBridge,
         diagnosticsCheck: checkSegments,
         diagnosticsEnabled: spellcheckEnabled,
+        browserSpellcheck: usesBrowserSpellcheck(),
         subscribeDiagnosticsInvalidated,
         onDiagnosticMenu: handleDiagnosticMenu,
         onDiagnosticMenuDismiss: closeDiagnosticPopover
@@ -2169,6 +2171,7 @@
             userMentionBridge={sourceUserMentionBridge}
             diagnosticsCheck={checkSegments}
             diagnosticsEnabled={spellcheckEnabled}
+            browserSpellcheck={usesBrowserSpellcheck()}
             {subscribeDiagnosticsInvalidated}
             onDiagnosticMenu={handleDiagnosticMenu}
             onDiagnosticMenuDismiss={closeDiagnosticPopover}

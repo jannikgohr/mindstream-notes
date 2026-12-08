@@ -35,6 +35,7 @@ import { Plugin } from '@milkdown/kit/prose/state';
 import {
   addMermaidMenuItem,
   autoPair,
+  browserSpellcheckPlugin,
   calloutBlockquoteHandler,
   callouts,
   diagnosticsPlugin,
@@ -88,6 +89,12 @@ export interface CrepeSetupOptions {
   subscribeDiagnosticsInvalidated?: ProseDiagnosticsOptions['subscribeInvalidate'];
   /** Runs the check; see $lib/diagnostics/editor-diagnostics. */
   diagnosticsCheck?: ProseDiagnosticsOptions['check'];
+  /**
+   * Web builds: the browser's own spellchecker checks prose while
+   * `diagnosticsEnabled` is true. Native builds leave it off and keep the
+   * webview's checker silent.
+   */
+  browserSpellcheck?: boolean;
   /** Opens the suggestion popover for a right-clicked diagnostic. */
   onDiagnosticMenu?: ProseDiagnosticsOptions['onRequestMenu'];
   /** Closes it again when the document changes underneath. */
@@ -415,7 +422,19 @@ export function buildCrepe(opts: CrepeSetupOptions): Crepe {
     );
   }
 
-  // Turn the webview's own spellchecker off, unconditionally.
+  if (opts.browserSpellcheck) {
+    crepe.editor.use(
+      $prose(() =>
+        browserSpellcheckPlugin({
+          enabled: opts.diagnosticsEnabled ?? (() => true),
+          subscribe: opts.subscribeDiagnosticsInvalidated
+        })
+      )
+    );
+    return crepe;
+  }
+
+  // Native builds: turn the webview's own spellchecker off, unconditionally.
   //
   // Two checkers on one document means two sets of red squiggles that
   // disagree, and the native one's suggestions are unreachable in PROD

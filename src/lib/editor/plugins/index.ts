@@ -63,6 +63,10 @@ export {
 export { installSelectionToolbarAutoHide } from './prose/selection-toolbar';
 export { emptyTaskListItems, taskListItemHandler } from './prose/task-list';
 export {
+  browserSpellcheckPlugin,
+  type BrowserSpellcheckOptions
+} from './prose/browser-spellcheck';
+export {
   analyzeDocument,
   diagnosticDecorations,
   diagnosticsPlugin,

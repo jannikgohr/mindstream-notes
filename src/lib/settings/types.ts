@@ -215,6 +215,8 @@ export interface I18nEntry {
   description?: string;
   /** Replaces `description` on these platforms, for text that only fits one OS. */
   descriptionByPlatform?: Partial<Record<Platform, string>>;
+  /** Replaces both in a plain browser tab, for text that only fits the native app. */
+  descriptionInBrowser?: string;
 }
 
 export interface I18nBundle {

@@ -114,6 +114,8 @@
     subscribeDiagnosticsInvalidated?: SourceDiagnosticsOptions['subscribeInvalidate'];
     /** Runs the check; see `$lib/diagnostics/editor-diagnostics`. */
     diagnosticsCheck?: SourceDiagnosticsOptions['check'] | null;
+    /** Web builds: see `SourceDiagnosticsOptions.browserSpellcheck`. */
+    browserSpellcheck?: boolean;
     /** Opens the suggestion popover for a right-clicked diagnostic. */
     onDiagnosticMenu?: SourceDiagnosticsOptions['onRequestMenu'];
     /** Closes it again when the document changes underneath. */
@@ -137,6 +139,7 @@
     diagnosticsEnabled = null,
     subscribeDiagnosticsInvalidated = undefined,
     diagnosticsCheck = null,
+    browserSpellcheck = false,
     onDiagnosticMenu = undefined,
     onDiagnosticMenuDismiss = undefined
   }: Props = $props();
@@ -389,6 +392,7 @@
           syntax: diagnosticsSyntax,
           enabled: diagnosticsEnabled ?? undefined,
           subscribeInvalidate: subscribeDiagnosticsInvalidated,
+          browserSpellcheck,
           onRequestMenu: onDiagnosticMenu,
           onDismissMenu: onDiagnosticMenuDismiss
         })
@@ -405,14 +409,17 @@
       syntaxHighlighting(highlight),
       theme,
       EditorView.lineWrapping,
-      // The webview's own spellchecker stays off here for the same reason
-      // as in the WYSIWYG pane (see crepe-setup.ts): one checker, one set
-      // of squiggles, reachable suggestions. `autocorrect` is what carries
-      // that to the Android IME — see the note there.
-      EditorView.contentAttributes.of({
-        spellcheck: 'false',
-        autocorrect: 'off'
-      }),
+      // Native builds keep the webview's own spellchecker off for the same
+      // reason as the WYSIWYG pane (see crepe-setup.ts): one checker, one
+      // set of squiggles, reachable suggestions. `autocorrect` is what
+      // carries that to the Android IME — see the note there. Web builds
+      // hand spelling to the browser through `sourceDiagnostics`.
+      browserSpellcheck
+        ? []
+        : EditorView.contentAttributes.of({
+            spellcheck: 'false',
+            autocorrect: 'off'
+          }),
       keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
       placeholder(placeholderText),
       readonlyComp.of([

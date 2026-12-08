@@ -10,6 +10,7 @@
    */
   import { renameNote, tree } from '$lib/stores/tree.svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
+  import { browserSpellcheckEnabled } from '$lib/diagnostics/editor-diagnostics.svelte';
 
   interface Props {
     noteId: string;
@@ -92,7 +93,7 @@
   bind:this={field}
   class="note-inline-title"
   rows="1"
-  spellcheck="false"
+  spellcheck={browserSpellcheckEnabled()}
   aria-label={tUi('editor.inlineTitle.label')}
   {readonly}
   value={draft ?? saved}

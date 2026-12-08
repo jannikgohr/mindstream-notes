@@ -17,7 +17,10 @@
 
 import { Plugin, PluginKey } from '@milkdown/kit/prose/state';
 import type { Transaction } from '@milkdown/kit/prose/state';
-import type { Node as ProseNode } from '@milkdown/kit/prose/model';
+import type {
+  Mark as ProseMark,
+  Node as ProseNode
+} from '@milkdown/kit/prose/model';
 import { Decoration, DecorationSet } from '@milkdown/kit/prose/view';
 import { excludeIgnored } from '$lib/diagnostics/ignore-ranges';
 import { createDiagnosticRunner } from '$lib/diagnostics/runner';
@@ -74,6 +77,14 @@ function isInternalLink(href: unknown): boolean {
   return parseNoteHref(href) !== null || parseUserHref(href) !== null;
 }
 
+/** True for a mark whose text is not prose, so no spellchecker should read it. */
+export function isNonProseMark(mark: ProseMark): boolean {
+  return (
+    SKIPPED_MARKS.has(mark.type.name) ||
+    (mark.type.name === 'link' && isInternalLink(mark.attrs.href))
+  );
+}
+
 export interface DocumentAnalysis {
   segments: Segment[];
   /** Positions inside segments that must not produce diagnostics. */
@@ -110,11 +121,7 @@ export function analyzeDocument(doc: ProseNode): DocumentAnalysis {
 
     node.descendants((child, childPos) => {
       if (!child.isText) return true;
-      const skipped = child.marks.some(
-        (mark) =>
-          SKIPPED_MARKS.has(mark.type.name) ||
-          (mark.type.name === 'link' && isInternalLink(mark.attrs.href))
-      );
+      const skipped = child.marks.some(isNonProseMark);
       if (skipped) {
         skips.push({
           from: base + childPos,

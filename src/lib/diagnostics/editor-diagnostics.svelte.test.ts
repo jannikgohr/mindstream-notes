@@ -35,6 +35,7 @@ const settings = vi.hoisted(() => ({
     return settings.values.get(id);
   })
 }));
+const app = vi.hoisted(() => ({ native: true }));
 const custom = vi.hoisted(() => ({
   isCustomWord: vi.fn((_word: string) => false)
 }));
@@ -45,6 +46,9 @@ vi.mock('$lib/api/spellcheck', () => ({
   spellcheckWordChars: api.wordChars,
   spellcheckReleaseDictionaries: api.release,
   spellcheckAvailableDictionaries: api.available
+}));
+vi.mock('$lib/api/core', () => ({
+  isTauri: () => app.native
 }));
 vi.mock('$lib/settings/store.svelte', () => ({
   getSettingValue: settings.get
@@ -110,6 +114,7 @@ function stubProvider(
 }
 
 beforeEach(() => {
+  app.native = true;
   settings.values = new Map<string, unknown>([
     ['language.spellcheck.enabled', true],
     ['language.spellcheck.languages', ['de_DE_frami']]
@@ -176,6 +181,18 @@ describe('checkSegments', () => {
       await mod.checkSegments([segment('teh')], new AbortController().signal)
     ).toEqual([]);
     expect(api.unknownWords).not.toHaveBeenCalled();
+  });
+
+  it('leaves spelling to the browser in a web build', async () => {
+    app.native = false;
+    const mod = await load();
+    expect(
+      await mod.checkSegments([segment('teh')], new AbortController().signal)
+    ).toEqual([]);
+    expect(api.unknownWords).not.toHaveBeenCalled();
+    expect(mod.browserSpellcheckEnabled()).toBe(true);
+    settings.values.set('language.spellcheck.enabled', false);
+    expect(mod.browserSpellcheckEnabled()).toBe(false);
   });
 
   it('reports nothing when no language is selected', async () => {

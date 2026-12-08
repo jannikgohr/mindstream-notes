@@ -80,6 +80,15 @@
     untrack(hydrateBindingsFromSettings);
   });
 
+  function isTextField(target: EventTarget | null): boolean {
+    return (
+      target instanceof HTMLElement &&
+      (target.isContentEditable ||
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement)
+    );
+  }
+
   // Suppress the webview's default right-click menu in production builds.
   // We have our own context menus (file tree); the webview's default just
   // shows debug entries like "Inspect Element" / "Reload" that aren't part
@@ -89,9 +98,14 @@
   // reaches this listener is the long-press that opens the webview's
   // text-selection menu (cut / copy / paste). Cancelling it leaves a
   // selection the user cannot act on.
+  //
+  // In a web build, text fields keep the browser's menu: it carries the
+  // browser's spelling suggestions (see `usesBrowserSpellcheck`).
   onMount(() => {
     if (!import.meta.env.PROD || isMobile()) return;
+    const browserMenuInFields = !isTauri();
     const block = (e: Event) => {
+      if (browserMenuInFields && isTextField(e.target)) return;
       // Custom menus call preventDefault() + stopPropagation() before this
       // listener runs, so they're already absent from the event stream.
       // Anything that bubbles up here is an unhandled right-click — kill it.
