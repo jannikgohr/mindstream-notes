@@ -22,6 +22,21 @@
 //! This is the "stoken + transaction" optimistic-concurrency pattern
 //! Etebase exposes; the CRDT does the actual conflict-free merging.
 
+/// A call of an async fn from inside itself, as in "start the push over".
+/// On wasm, where the fn is async, the recursion needs a box.
+#[cfg(target_arch = "wasm32")]
+macro_rules! again {
+    ($call:expr) => {
+        Box::pin($call).await
+    };
+}
+#[cfg(not(target_arch = "wasm32"))]
+macro_rules! again {
+    ($call:expr) => {
+        $call
+    };
+}
+
 mod apply;
 mod changes;
 mod claim;
@@ -289,18 +304,24 @@ pub struct SyncDelta {
 /// The vault's collection, when this sync visits the vault: the server
 /// changed it, this device has something to send to it, or the device has
 /// not settled on a vault collection yet. `None` when it is left alone.
-fn open_vault(db: &Db, cm: &CollectionManager, changes: &Changes) -> AppResult<Option<Collection>> {
+#[maybe_async::maybe_async]
+async fn open_vault(
+    db: &Db,
+    cm: &CollectionManager,
+    changes: &Changes,
+) -> AppResult<Option<Collection>> {
     let settled = db.with_conn(spaces::vault_collection)?.is_some();
     let changed = !changes.vault.is_empty();
     if !visits_vault(changes.full, settled, changed, vault_has_local_work(db)?) {
         return Ok(None);
     }
-    ensure_vault(db, cm, &changes.vault).map(Some)
+    ensure_vault(db, cm, &changes.vault).await.map(Some)
 }
 
 /// Pull and push everything. The caller has checked the server's protocol
 /// level first, see [`RunError::from_server_check`].
-pub fn run(
+#[maybe_async::maybe_async]
+pub async fn run(
     db: &Db,
     account: &Account,
     self_username: Option<&str>,
@@ -316,12 +337,12 @@ pub fn run(
     // One request says which spaces changed since the last sync. A space
     // that did not, and that this device has nothing to send to, is not
     // visited. When that is every space, the sync ends here.
-    let changes = account_changes(db, &cm)?;
+    let changes = account_changes(db, &cm).await?;
 
     let mut vault_writable = false;
-    let vault_im = match open_vault(db, &cm, &changes)? {
+    let vault_im = match open_vault(db, &cm, &changes).await? {
         Some(vault_col) => {
-            let standing = format::settle(db, account, &vault_col, None)?;
+            let standing = format::settle(db, account, &vault_col, None).await?;
             delta
                 .formats
                 .extend(format::FormatHold::new(db, standing, None));
@@ -356,7 +377,7 @@ pub fn run(
     };
     let mut held: Vec<Held> = Vec::new();
     if let Some(vault_im) = &vault_im {
-        held.extend(pull_space(db, vault_im, &vault, &mut delta)?);
+        held.extend(pull_space(db, vault_im, &vault, &mut delta).await?);
     }
 
     // The shared folders are kept apart from the vault's sync: a failure
@@ -373,7 +394,7 @@ pub fn run(
         &mut held,
         seal,
     );
-    let shared = match pulled {
+    let shared = match pulled.await {
         Ok(shared) => shared,
         Err(e) => {
             log::error!("[sync] shared folders not synced (vault sync unaffected): {e}");
@@ -417,15 +438,15 @@ pub fn run(
         sources.add(None, vault_im);
         for kind in ["folder", "note", "asset"] {
             let absorbed = Some(&mut delta.notes_pulled_ids);
-            drain_retiring_absorbing(db, vault_im, kind, None, absorbed)?;
+            drain_retiring_absorbing(db, vault_im, kind, None, absorbed).await?;
         }
     }
     scopes::add_sources(&shared.open, &mut sources);
-    scopes::drain_scope_retiring(db, &shared.open, &mut delta.notes_pulled_ids);
-    scopes::push_scopes(db, &cm, &shared.open, &mut delta, seal, &sources);
+    scopes::drain_scope_retiring(db, &shared.open, &mut delta.notes_pulled_ids).await;
+    scopes::push_scopes(db, &cm, &shared.open, &mut delta, seal, &sources).await;
 
     if let Some(vault_im) = vault_push {
-        if let Err(err) = push_vault(db, vault_im, &mut delta, &sources, seal) {
+        if let Err(err) = push_vault(db, vault_im, &mut delta, &sources, seal).await {
             // A full vault is not a sync that failed. Everything was
             // pulled, the shared folders were pushed, and what could not go
             // up waits where it is. The user is told which limit it was.
@@ -457,20 +478,21 @@ pub fn run(
 }
 
 /// Push what changed locally in the vault.
-fn push_vault(
+#[maybe_async::maybe_async]
+async fn push_vault(
     db: &Db,
     im: &ItemManager,
     delta: &mut SyncDelta,
-    sources: &Sources,
+    sources: &Sources<'_>,
     seal: Option<&room_keys::Seal>,
 ) -> AppResult<()> {
     let report = &mut delta.report;
     // Folders first, so that no device ever pulls a note whose folder the
     // server has not been told about.
-    push_folders(db, im, report, None, sources)?;
-    push_notes(db, im, report, None, sources, &mut delta.room_keys, seal)?;
-    push_assets(db, im, report, None, &mut delta.assets_pulled_ids)?;
-    push_signatures(db, im, report)
+    push_folders(db, im, report, None, sources).await?;
+    push_notes(db, im, report, None, sources, &mut delta.room_keys, seal).await?;
+    push_assets(db, im, report, None, &mut delta.assets_pulled_ids).await?;
+    push_signatures(db, im, report).await
 }
 
 fn now_unix_ms() -> i64 {

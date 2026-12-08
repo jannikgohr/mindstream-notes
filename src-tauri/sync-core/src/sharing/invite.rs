@@ -5,8 +5,9 @@ use super::*;
 
 /// Share a folder with someone. No sync may run meanwhile: it must not
 /// write the folder's space while the folder moves into its share.
-pub fn invite_collection(
-    session: &Session,
+#[maybe_async::maybe_async]
+pub async fn invite_collection(
+    session: &Session<'_>,
     input: InviteCollectionInput,
 ) -> AppResult<CollectionShareState> {
     let Session {
@@ -56,6 +57,7 @@ pub fn invite_collection(
     // fails with nothing created.
     let profile = invitations
         .fetch_user_profile(recipient)
+        .await
         .map_err(|e| profile_lookup_error(recipient, &e))?;
 
     // The folder's key is about to be sealed to this key. If it is not
@@ -65,7 +67,8 @@ pub fn invite_collection(
 
     // A folder that is shared already gets one more member. Only a
     // folder that is not gets a collection.
-    let (collection, created) = resolve_or_create_space(&cm, &folder, existing_scope.as_deref())?;
+    let (collection, created) =
+        resolve_or_create_space(&cm, &folder, existing_scope.as_deref()).await?;
 
     // Recorded before the invitation is sent. If sending fails, the
     // folder is shared with nobody yet and the next try finds its
@@ -81,7 +84,7 @@ pub fn invite_collection(
         )
     })?;
 
-    if recipient_already_on_space(&invitations, &cm, &collection, recipient)? {
+    if recipient_already_on_space(&invitations, &cm, &collection, recipient).await? {
         return Err(AppError::InvalidArg(format!(
             "{recipient} has already been invited to this folder"
         )));
@@ -94,6 +97,7 @@ pub fn invite_collection(
             profile.pubkey(),
             access_level.into(),
         )
+        .await
         .map_err(|e| crate::error::from_server(format_args!("invite {recipient}"), e))?;
 
     // The folder's key now depends on this key, so this is when it is

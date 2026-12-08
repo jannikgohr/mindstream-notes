@@ -91,7 +91,8 @@ pub(super) struct PulledScopes {
 ///   ones this device has something to send to: a pull goes before every
 ///   push. The server names the folders the account lost.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn pull_scopes(
+#[maybe_async::maybe_async]
+pub(super) async fn pull_scopes(
     db: &Db,
     account: &Account,
     cm: &CollectionManager,
@@ -124,7 +125,8 @@ pub(super) fn pull_scopes(
             held,
             &mut pulled,
             seal,
-        );
+        )
+        .await;
     }
 
     if changes.full {
@@ -136,7 +138,7 @@ pub(super) fn pull_scopes(
             if live.contains(&scope) {
                 continue;
             }
-            match open_space(cm, &scope) {
+            match open_space(cm, &scope).await {
                 Ok(None) => continue,
                 Ok(Some(_)) => {}
                 // Not known either way. The folder stays, and the account's
@@ -158,18 +160,21 @@ pub(super) fn pull_scopes(
         if gone.contains(&scope) {
             continue;
         }
-        match open_space(cm, &scope) {
-            Ok(Some(collection)) => visit_scope(
-                db,
-                account,
-                cm,
-                collection,
-                delta,
-                self_username,
-                held,
-                &mut pulled,
-                seal,
-            ),
+        match open_space(cm, &scope).await {
+            Ok(Some(collection)) => {
+                visit_scope(
+                    db,
+                    account,
+                    cm,
+                    collection,
+                    delta,
+                    self_username,
+                    held,
+                    &mut pulled,
+                    seal,
+                )
+                .await
+            }
             // Gone without the list saying so. Left for the next full list
             // to remove, which does not act on one answer alone.
             Ok(None) => {
@@ -195,13 +200,14 @@ pub(super) fn pull_scopes(
 /// Pull one shared folder, and fail when that does not work. For a caller
 /// about to delete the folder's collection, which deletes what was not
 /// pulled. A folder that is gone already has nothing to pull.
-pub(crate) fn pull_shared_folder(
+#[maybe_async::maybe_async]
+pub(crate) async fn pull_shared_folder(
     db: &Db,
     cm: &CollectionManager,
     scope: &str,
     self_username: Option<&str>,
 ) -> AppResult<()> {
-    let Some(collection) = open_space(cm, scope)? else {
+    let Some(collection) = open_space(cm, scope).await? else {
         return Ok(());
     };
     if format::standing(collection.format()) == Standing::AppTooOld {
@@ -220,7 +226,8 @@ pub(crate) fn pull_shared_folder(
         self_username,
         &mut held,
         None,
-    )?;
+    )
+    .await?;
     // An item that could not be applied is content not pulled. Its cursor
     // has not moved, so the next sync brings it again and settles it.
     if !held.is_empty() {
@@ -234,7 +241,8 @@ pub(crate) fn pull_shared_folder(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn visit_scope(
+#[maybe_async::maybe_async]
+async fn visit_scope(
     db: &Db,
     account: &Account,
     cm: &CollectionManager,
@@ -246,7 +254,7 @@ fn visit_scope(
     seal: Option<&room_keys::Seal>,
 ) {
     let uid = collection.uid().to_string();
-    let standing = match format::settle(db, account, &collection, Some(&uid)) {
+    let standing = match format::settle(db, account, &collection, Some(&uid)).await {
         Ok(standing) => standing,
         Err(e) => {
             log::warn!("[sync] shared folder {uid}: {e}");
@@ -268,7 +276,7 @@ fn visit_scope(
         return;
     }
     let waits = standing == Standing::WaitingForOwner;
-    match pull_one_scope(db, cm, collection, waits, delta, self_username, held, seal) {
+    match pull_one_scope(db, cm, collection, waits, delta, self_username, held, seal).await {
         Ok(scope) => pulled.open.push(scope),
         Err(e) => {
             log::warn!("[sync] shared folder {uid} pull failed: {e}");
@@ -278,7 +286,8 @@ fn visit_scope(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn pull_one_scope(
+#[maybe_async::maybe_async]
+async fn pull_one_scope(
     db: &Db,
     cm: &CollectionManager,
     collection: Collection,
@@ -329,7 +338,7 @@ fn pull_one_scope(
         }),
         seal,
     };
-    held.extend(pull_space(db, &open.im, &space, delta)?);
+    held.extend(pull_space(db, &open.im, &space, delta).await?);
 
     // The pull brings the root folder like any other, with a name and a
     // place and nothing that says it is shared. That it is, by whom and
@@ -349,12 +358,17 @@ fn pull_one_scope(
 /// Push the deletions queued for each shared folder this device may write
 /// to. Runs for every folder before anything new is pushed to any, see
 /// `sync::run`. A folder that fails is logged and the others go on.
-pub(super) fn drain_scope_retiring(db: &Db, scopes: &[OpenScope], absorbed: &mut Vec<String>) {
+#[maybe_async::maybe_async]
+pub(super) async fn drain_scope_retiring(
+    db: &Db,
+    scopes: &[OpenScope],
+    absorbed: &mut Vec<String>,
+) {
     for open in scopes.iter().filter(|open| open.pushes()) {
         for kind in ["folder", "note", "asset"] {
             let scope = Some(open.scope());
             if let Err(e) =
-                drain_retiring_absorbing(db, &open.im, kind, scope, Some(&mut *absorbed))
+                drain_retiring_absorbing(db, &open.im, kind, scope, Some(&mut *absorbed)).await
             {
                 log::warn!(
                     "[sync] shared folder {}: deleting {kind}s failed: {e}",
@@ -375,16 +389,17 @@ pub(super) fn add_sources<'a>(scopes: &'a [OpenScope], sources: &mut Sources<'a>
 
 /// Push what changed locally in each shared folder this device may write
 /// to. A folder that fails is logged and the others go on.
-pub(super) fn push_scopes(
+#[maybe_async::maybe_async]
+pub(super) async fn push_scopes(
     db: &Db,
     cm: &CollectionManager,
     scopes: &[OpenScope],
     delta: &mut SyncDelta,
     seal: Option<&room_keys::Seal>,
-    sources: &Sources,
+    sources: &Sources<'_>,
 ) {
     for open in scopes {
-        if let Err(e) = push_one_scope(db, cm, open, delta, seal, sources) {
+        if let Err(e) = push_one_scope(db, cm, open, delta, seal, sources).await {
             log::warn!("[sync] shared folder {} push failed: {e}", open.scope());
             // The one failure the user can do something about, or ask the
             // folder's owner to.
@@ -397,13 +412,14 @@ pub(super) fn push_scopes(
     }
 }
 
-fn push_one_scope(
+#[maybe_async::maybe_async]
+async fn push_one_scope(
     db: &Db,
     cm: &CollectionManager,
     open: &OpenScope,
     delta: &mut SyncDelta,
     seal: Option<&room_keys::Seal>,
-    sources: &Sources,
+    sources: &Sources<'_>,
 ) -> AppResult<()> {
     if !open.pushes() {
         return Ok(());
@@ -411,7 +427,7 @@ fn push_one_scope(
     let scope = open.scope();
     // Folders first, so nobody pulls a note whose folder the server has not
     // been told about.
-    push_folders(db, &open.im, &mut delta.report, Some(scope), sources)?;
+    push_folders(db, &open.im, &mut delta.report, Some(scope), sources).await?;
     push_notes(
         db,
         &open.im,
@@ -420,20 +436,22 @@ fn push_one_scope(
         sources,
         &mut delta.room_keys,
         seal,
-    )?;
+    )
+    .await?;
     push_assets(
         db,
         &open.im,
         &mut delta.report,
         Some(scope),
         &mut delta.assets_pulled_ids,
-    )?;
+    )
+    .await?;
 
     // An invitation shows the collection's name, so it follows the root
     // folder's. Only an admin may change it.
     if matches!(open.access, CollectionAccessLevel::Admin) {
         if let Some(name) = local_root_name(db, &open.root_folder_id)? {
-            rename_space(cm, &open.collection, &name)?;
+            rename_space(cm, &open.collection, &name).await?;
         }
     }
     Ok(())

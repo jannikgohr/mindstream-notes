@@ -37,9 +37,10 @@ pub(super) struct Changes {
 /// This is the first request of a sync. If it does not reach the server the
 /// sync has done nothing yet, and the caller is told so apart from every
 /// other failure.
-pub(super) fn account_changes(db: &Db, cm: &CollectionManager) -> Result<Changes, RunError> {
+#[maybe_async::maybe_async]
+pub(super) async fn account_changes(db: &Db, cm: &CollectionManager) -> Result<Changes, RunError> {
     let since = load_account_cursor(db)?;
-    match list_changes(cm, since.as_deref()) {
+    match list_changes(cm, since.as_deref()).await {
         // A cursor the server does not know: the account moved to another
         // server, or this one was set up again. Ask for everything.
         Err(RunError::Failed(err)) if since.is_some() && is_bad_stoken_error(&err) => {
@@ -47,13 +48,14 @@ pub(super) fn account_changes(db: &Db, cm: &CollectionManager) -> Result<Changes
                 "[sync] the server does not know the account's cursor, starting over ({err})"
             );
             save_account_cursor(db, None)?;
-            list_changes(cm, None)
+            list_changes(cm, None).await
         }
         other => other,
     }
 }
 
-fn list_changes(cm: &CollectionManager, since: Option<&str>) -> Result<Changes, RunError> {
+#[maybe_async::maybe_async]
+async fn list_changes(cm: &CollectionManager, since: Option<&str>) -> Result<Changes, RunError> {
     let mut changes = Changes {
         full: since.is_none(),
         vault: Vec::new(),
@@ -70,6 +72,7 @@ fn list_changes(cm: &CollectionManager, since: Option<&str>) -> Result<Changes, 
                     [COLLECTION_TYPE_VAULT, COLLECTION_TYPE_SHARED],
                     Some(&options),
                 )
+                .await
                 .map_err(|e| match e {
                     EtebaseError::Connection(detail) => RunError::Unreachable(detail),
                     e => RunError::Failed(AppError::InvalidArg(format!("list collections: {e}"))),

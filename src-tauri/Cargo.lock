@@ -3661,6 +3661,7 @@ dependencies = [
  "etebase",
  "hkdf",
  "log",
+ "maybe-async",
  "mindstream-storage-core",
  "reqwest 0.12.28",
  "rmp-serde",

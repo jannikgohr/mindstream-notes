@@ -640,9 +640,10 @@ fn unreadable_error(error: &EtebaseError) -> bool {
 }
 
 /// The item `uid` of `scope` as the server has it now, if its key opens.
-fn current_item(im: &ItemManager, uid: &str) -> AppResult<Option<Item>> {
+#[maybe_async::maybe_async]
+async fn current_item(im: &ItemManager, uid: &str) -> AppResult<Option<Item>> {
     let options = FetchOptions::new().prefetch(&etebase::PrefetchOption::Medium);
-    match im.fetch(uid, Some(&options)) {
+    match im.fetch(uid, Some(&options)).await {
         Ok(item) => Ok(Some(item)),
         Err(e) if unreadable_error(&e) => Ok(None),
         Err(e) => Err(crate::error::from_server("fetch item", e)),
@@ -651,18 +652,20 @@ fn current_item(im: &ItemManager, uid: &str) -> AppResult<Option<Item>> {
 
 /// The newest revision of `item` that reads as a whole item, not a delete.
 /// `None` when none of the ones looked at does.
-fn newest_readable(im: &ItemManager, item: &Item) -> AppResult<Option<Item>> {
+#[maybe_async::maybe_async]
+async fn newest_readable(im: &ItemManager, item: &Item) -> AppResult<Option<Item>> {
     let mut iterator: Option<String> = None;
     let mut looked_at = 0;
     loop {
         let options = FetchOptions::new().iterator(iterator.as_deref()).limit(50);
         let page = im
             .item_revisions(item, Some(&options))
+            .await
             .map_err(|e| crate::error::from_server("list revisions", e))?;
         for revision in page.data() {
             looked_at += 1;
             let revision = if held_back(revision) {
-                whole(im, revision)?
+                whole(im, revision).await?
             } else {
                 revision.clone()
             };
@@ -700,7 +703,8 @@ fn describe(revision: &Item, current_etag: &str) -> Option<ReadableRevision> {
 }
 
 /// The item manager of the space `scope`.
-fn space_items(db: &Db, account: &Account, scope: Option<&str>) -> AppResult<ItemManager> {
+#[maybe_async::maybe_async]
+async fn space_items(db: &Db, account: &Account, scope: Option<&str>) -> AppResult<ItemManager> {
     let cm = account
         .collection_manager()
         .map_err(|e| AppError::InvalidArg(format!("collection_manager: {e}")))?;
@@ -712,6 +716,7 @@ fn space_items(db: &Db, account: &Account, scope: Option<&str>) -> AppResult<Ite
     };
     let collection = cm
         .fetch(&uid, None)
+        .await
         .map_err(|e| crate::error::from_server("fetch space", e))?;
     cm.item_manager(&collection)
         .map_err(|e| AppError::InvalidArg(format!("item_manager: {e}")))
@@ -730,20 +735,24 @@ fn may_write(db: &Db, scope: Option<&str>) -> AppResult<bool> {
     })
 }
 
-pub fn find_readable(
+#[maybe_async::maybe_async]
+pub async fn find_readable(
     db: &Db,
     account: &Account,
     scope: Option<&str>,
     uid: &str,
 ) -> AppResult<Option<ReadableRevision>> {
-    let im = space_items(db, account, scope)?;
-    let Some(current) = current_item(&im, uid)? else {
+    let im = space_items(db, account, scope).await?;
+    let Some(current) = current_item(&im, uid).await? else {
         return Ok(None);
     };
-    Ok(newest_readable(&im, &current)?.and_then(|found| describe(&found, current.etag())))
+    Ok(newest_readable(&im, &current)
+        .await?
+        .and_then(|found| describe(&found, current.etag())))
 }
 
-pub fn restore(
+#[maybe_async::maybe_async]
+pub async fn restore(
     db: &Db,
     account: &Account,
     scope: Option<&str>,
@@ -756,10 +765,10 @@ pub fn restore(
             message: "this account may only read this shared folder".into(),
         });
     }
-    let im = space_items(db, account, scope)?;
-    let current = current_item(&im, uid)?;
+    let im = space_items(db, account, scope).await?;
+    let current = current_item(&im, uid).await?;
     let found = match &current {
-        Some(current) => newest_readable(&im, current)?,
+        Some(current) => newest_readable(&im, current).await?,
         None => None,
     };
     let (Some(mut current), Some(found)) = (current, found) else {
@@ -788,6 +797,7 @@ pub fn restore(
             .and_then(|()| current.set_content(&content))
             .map_err(|e| AppError::InvalidArg(format!("write revision: {e}")))?;
         im.transaction([&current].into_iter(), None)
+            .await
             .map_err(|e| crate::error::from_server("put revision back", e))?;
         log::info!("[sync] item {uid}: put revision {etag} back");
     }

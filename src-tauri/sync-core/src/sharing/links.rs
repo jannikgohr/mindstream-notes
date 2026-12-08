@@ -163,10 +163,12 @@ fn session_for<'a>(session: Option<&'a Session<'a>>, link: &InviteLink) -> Optio
     session.filter(|session| same_server(session.server_url, link.server_url().as_str()))
 }
 
-fn open_link(link: &InviteLink, client_name: &str) -> AppResult<etebase::LinkPreview> {
+#[maybe_async::maybe_async]
+async fn open_link(link: &InviteLink, client_name: &str) -> AppResult<etebase::LinkPreview> {
     let client = crate::server::client_for(link.server_url().as_str(), client_name)?;
     let preview = link
         .open(&client)
+        .await
         .map_err(|e| refusal("open the invite link", e))?;
     // Only a shared folder is something this app joins, for the reason an
     // invitation to anything else is not shown: its maker would be putting a
@@ -181,8 +183,9 @@ fn open_link(link: &InviteLink, client_name: &str) -> AppResult<etebase::LinkPre
 /// shared yet. The link comes back once and cannot be shown again. No sync
 /// may run meanwhile: it must not write the folder's space while the folder
 /// moves into its share.
-pub fn create_share_link(
-    session: &Session,
+#[maybe_async::maybe_async]
+pub async fn create_share_link(
+    session: &Session<'_>,
     input: CreateShareLinkInput,
 ) -> AppResult<CreatedShareLink> {
     let Session {
@@ -199,7 +202,8 @@ pub fn create_share_link(
         .collection_manager()
         .map_err(|e| AppError::InvalidArg(format!("collection_manager: {e}")))?;
     let existing_scope = db.with_conn(|conn| collection_scope(conn, collection_id))?;
-    let (collection, created) = resolve_or_create_space(&cm, &folder, existing_scope.as_deref())?;
+    let (collection, created) =
+        resolve_or_create_space(&cm, &folder, existing_scope.as_deref()).await?;
 
     // Recorded before the link is made. If making it fails, the folder is
     // shared with nobody yet and the next try finds its collection.
@@ -217,6 +221,7 @@ pub fn create_share_link(
 
     let link = account
         .create_invite_link(&collection, input.access_level.into(), &options)
+        .await
         .map_err(|e| refusal("make an invite link", e))?;
 
     Ok(CreatedShareLink {
@@ -228,7 +233,11 @@ pub fn create_share_link(
 /// The links into a folder that have not run out of time. One that is used
 /// up stays listed until then, so that its maker sees it was used. Empty
 /// for a folder that is not shared.
-pub fn list_share_links(session: &Session, collection_id: &str) -> AppResult<Vec<ShareLink>> {
+#[maybe_async::maybe_async]
+pub async fn list_share_links(
+    session: &Session<'_>,
+    collection_id: &str,
+) -> AppResult<Vec<ShareLink>> {
     let Session { db, account, .. } = *session;
     let Some(scope) = db.with_conn(|conn| collection_scope(conn, collection_id))? else {
         return Ok(Vec::new());
@@ -236,33 +245,37 @@ pub fn list_share_links(session: &Session, collection_id: &str) -> AppResult<Vec
     let cm = account
         .collection_manager()
         .map_err(|e| AppError::InvalidArg(format!("collection_manager: {e}")))?;
-    let Some(collection) = open_space(&cm, &scope)? else {
+    let Some(collection) = open_space(&cm, &scope).await? else {
         return Ok(Vec::new());
     };
     let links = account
         .invite_links(&collection)
+        .await
         .map_err(|e| refusal("list invite links", e))?;
     Ok(links.iter().map(ShareLink::from).collect())
 }
 
 /// Remove a link, so that it lets nobody else in. Whoever it already let in
 /// stays.
-pub fn revoke_share_link(account: &Account, uid: &str) -> AppResult<()> {
+#[maybe_async::maybe_async]
+pub async fn revoke_share_link(account: &Account, uid: &str) -> AppResult<()> {
     account
         .revoke_invite_link(uid)
+        .await
         .map_err(|e| refusal("remove the invite link", e))
 }
 
 /// Look at what a pasted link leads to. Joins nothing and needs no account.
 /// `session` is the signed-in one, if any.
-pub fn open_share_link(
+#[maybe_async::maybe_async]
+pub async fn open_share_link(
     db: &Db,
-    session: Option<&Session>,
+    session: Option<&Session<'_>>,
     client_name: &str,
     link: &str,
 ) -> AppResult<ShareLinkPreview> {
     let link = parse_link(link)?;
-    let preview = open_link(&link, client_name)?;
+    let preview = open_link(&link, client_name).await?;
     let signed_in = session_for(session, &link).is_some();
     let already_member = db.with_conn(|conn| {
         Ok(conn.query_row(
@@ -291,7 +304,12 @@ pub fn open_share_link(
 /// this creates nothing locally: the next sync pulls the folder in.
 /// `session` is the signed-in one, if any; the caller has checked its
 /// server's protocol.
-pub fn claim_share_link(session: Option<&Session>, client_name: &str, link: &str) -> AppResult<()> {
+#[maybe_async::maybe_async]
+pub async fn claim_share_link(
+    session: Option<&Session<'_>>,
+    client_name: &str,
+    link: &str,
+) -> AppResult<()> {
     let link = parse_link(link)?;
     let Some(session) = session else {
         return Err(AppError::Refused {
@@ -307,9 +325,10 @@ pub fn claim_share_link(session: Option<&Session>, client_name: &str, link: &str
     };
     // Looked at before it is claimed, so that a link to anything but a
     // shared folder is never joined.
-    open_link(&link, client_name)?;
+    open_link(&link, client_name).await?;
     session
         .account
         .claim_invite_link(&link)
+        .await
         .map_err(|e| refusal("join by the invite link", e))
 }

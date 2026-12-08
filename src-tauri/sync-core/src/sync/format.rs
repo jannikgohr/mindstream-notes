@@ -97,7 +97,8 @@ pub(super) fn standing(format: Option<u32>) -> Standing {
 /// Where `collection` stands for this sync, after upgrading and raising it
 /// if it is older and this account may raise it. `scope` is the shared
 /// folder's collection uid, `None` for the vault.
-pub(super) fn settle(
+#[maybe_async::maybe_async]
+pub(super) async fn settle(
     db: &Db,
     account: &Account,
     collection: &Collection,
@@ -119,7 +120,7 @@ pub(super) fn settle(
     for step in &UPGRADES[(from - OLDEST_FORMAT) as usize..] {
         step(db, scope)?;
     }
-    match account.mindstream().raise_format(collection.uid()) {
+    match account.mindstream().raise_format(collection.uid()).await {
         Ok(()) => {}
         // Not the owner's to raise. The owner's app does it once updated.
         Err(EtebaseError::PermissionDenied(_)) => return Ok(Standing::WaitingForOwner),

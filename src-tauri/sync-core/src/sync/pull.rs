@@ -245,7 +245,8 @@ pub(super) fn settle_held(db: &Db, held: Vec<Held>, delta: &mut SyncDelta) -> Ap
 /// Pull everything that changed in a space since the last pull. Returns the
 /// space when some of what came could not be applied yet, for
 /// [`settle_held`]. Its cursor is not saved in that case.
-pub(super) fn pull_space(
+#[maybe_async::maybe_async]
+pub(super) async fn pull_space(
     db: &Db,
     im: &ItemManager,
     space: &SpacePull<'_>,
@@ -259,7 +260,7 @@ pub(super) fn pull_space(
     // bubble it up.
     let mut already_retried = false;
     loop {
-        match pull_space_once(db, im, space, delta) {
+        match pull_space_once(db, im, space, delta).await {
             Ok(Pass::Done(held)) => return Ok(held),
             // An item that did not read before does now. What came while
             // it did not and depends on it, attachments of a note or
@@ -292,7 +293,8 @@ enum Pass {
     FromStart,
 }
 
-fn pull_space_once(
+#[maybe_async::maybe_async]
+async fn pull_space_once(
     db: &Db,
     im: &ItemManager,
     space: &SpacePull<'_>,
@@ -316,7 +318,7 @@ fn pull_space_once(
             later_kinds::forget(c, space.scope)
         })?;
     }
-    let new_stoken = applier.pull_in_batches(im, stoken.as_deref())?;
+    let new_stoken = applier.pull_in_batches(im, stoken.as_deref()).await?;
 
     if applier.reads_again && stoken.is_some() {
         return Ok(Pass::FromStart);
@@ -389,9 +391,11 @@ pub(super) fn held_back(item: &Item) -> bool {
 }
 
 /// The item with its content, fetched chunk by chunk.
-pub(super) fn whole(im: &ItemManager, item: &Item) -> AppResult<Item> {
+#[maybe_async::maybe_async]
+pub(super) async fn whole(im: &ItemManager, item: &Item) -> AppResult<Item> {
     let mut whole = item.clone();
     im.download_content(&mut whole)
+        .await
         .map_err(|e| AppError::InvalidArg(format!("download item {}: {e}", item.uid())))?;
     Ok(whole)
 }
@@ -425,7 +429,8 @@ impl Applier<'_> {
     /// from the first, and the rest as the uids of their chunks. Those are
     /// asked for again, which puts one of them first. An item that comes
     /// back first and still without content is too large for any answer.
-    fn apply_fetched(
+    #[maybe_async::maybe_async]
+    async fn apply_fetched(
         &mut self,
         im: &ItemManager,
         kind: ItemKind,
@@ -433,7 +438,10 @@ impl Applier<'_> {
     ) -> AppResult<()> {
         let mut waiting = vec![uids.to_vec()];
         while let Some(wanted) = waiting.pop() {
-            let fetched = match im.fetch_multi(wanted.iter().map(String::as_str), None) {
+            let fetched = match im
+                .fetch_multi(wanted.iter().map(String::as_str), None)
+                .await
+            {
                 Ok(fetched) => fetched,
                 Err(e) => match in_two_turns(&e, &wanted) {
                     Some(turns) => {
@@ -459,7 +467,7 @@ impl Applier<'_> {
                 tests::content_pulled(usize::from(arrived != Arrived::Later));
                 match arrived {
                     Arrived::Whole => self.apply(kind, item)?,
-                    Arrived::TooLarge => self.apply(kind, &whole(im, item)?)?,
+                    Arrived::TooLarge => self.apply(kind, &whole(im, item).await?)?,
                     Arrived::Later => again.push(item.uid().to_string()),
                 }
             }
@@ -472,7 +480,8 @@ impl Applier<'_> {
 
     /// List what changed without its content, then fetch and apply the
     /// content kind by kind. Returns the cursor the listing ended on.
-    fn pull_in_batches(
+    #[maybe_async::maybe_async]
+    async fn pull_in_batches(
         &mut self,
         im: &ItemManager,
         since: Option<&str>,
@@ -487,6 +496,7 @@ impl Applier<'_> {
                 .limit(HEADER_PAGE);
             let page = im
                 .list(Some(&opts))
+                .await
                 .map_err(|e| AppError::InvalidArg(format!("list {what}: {e}")))?;
             self.set_aside_unreadable(page.unreadable())?;
             for item in page.data() {
@@ -527,7 +537,7 @@ impl Applier<'_> {
                         }
                     }
                     Listed::Deleted(item) => {
-                        self.fetch_and_apply(im, kind, &mut uids)?;
+                        self.fetch_and_apply(im, kind, &mut uids).await?;
                         self.apply(kind, &item)?;
                     }
                 }
@@ -539,7 +549,7 @@ impl Applier<'_> {
                     uids.push(uid);
                 }
             }
-            self.fetch_and_apply(im, kind, &mut uids)?;
+            self.fetch_and_apply(im, kind, &mut uids).await?;
             self.after(kind)?;
         }
         // What is left was written over or deleted since: it does not come.
@@ -591,14 +601,15 @@ impl Applier<'_> {
         })
     }
 
-    fn fetch_and_apply(
+    #[maybe_async::maybe_async]
+    async fn fetch_and_apply(
         &mut self,
         im: &ItemManager,
         kind: ItemKind,
         uids: &mut Vec<String>,
     ) -> AppResult<()> {
         for batch in uids.chunks(kind.batch()) {
-            self.apply_fetched(im, kind, batch)?;
+            self.apply_fetched(im, kind, batch).await?;
         }
         uids.clear();
         Ok(())

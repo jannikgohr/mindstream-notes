@@ -246,7 +246,8 @@ jobs:
             libayatana-appindicator3-dev \
             xvfb \
             xauth \
-            dbus
+            dbus \
+            clang
 
       # Linux keeps the instrumented build too. A key of its own lets that
       # cache save: rust-cache never saves over an exact key match.
@@ -295,6 +296,15 @@ jobs:
         if: runner.os == 'Linux'
         working-directory: src-tauri
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      # The sync engine is async only on wasm32 (maybe_async), so the native
+      # build above never compiles that half. An await left out there is a
+      # future dropped without running, which only this lint catches. Clang
+      # builds SQLite for wasm32.
+      - name: cargo clippy (sync engine, wasm32)
+        if: runner.os == 'Linux'
+        working-directory: src-tauri
+        run: cargo clippy --locked -p mindstream-sync-core --target wasm32-unknown-unknown -- -D warnings
 
       # Optional A/B evidence, not a release gate. The normal workspace test
       # below always runs with the checked-in profile and unchanged deadlines.

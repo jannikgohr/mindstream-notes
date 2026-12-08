@@ -22,8 +22,12 @@ pub(crate) fn fetch_says_gone(error: &etebase::error::Error) -> bool {
 /// Fetch the collection behind a scope. `None` means the server answered
 /// and the answer was no: this account is not a member any more, or the
 /// folder was unshared. Not having been able to ask is an error.
-pub(crate) fn open_space(cm: &CollectionManager, scope: &str) -> AppResult<Option<Collection>> {
-    match cm.fetch(scope, None) {
+#[maybe_async::maybe_async]
+pub(crate) async fn open_space(
+    cm: &CollectionManager,
+    scope: &str,
+) -> AppResult<Option<Collection>> {
+    match cm.fetch(scope, None).await {
         Ok(collection) if collection.is_deleted() => Ok(None),
         Ok(collection) => Ok(Some(collection)),
         Err(e) if fetch_says_gone(&e) => Ok(None),
@@ -35,13 +39,14 @@ pub(crate) fn open_space(cm: &CollectionManager, scope: &str) -> AppResult<Optio
 
 /// The collection of the scope a folder is in, or a fresh one. The `bool`
 /// says whether it was created here.
-pub(super) fn resolve_or_create_space(
+#[maybe_async::maybe_async]
+pub(super) async fn resolve_or_create_space(
     cm: &CollectionManager,
     folder: &crate::collections::Collection,
     existing_scope: Option<&str>,
 ) -> AppResult<(Collection, bool)> {
     if let Some(scope) = existing_scope {
-        match open_space(cm, scope)? {
+        match open_space(cm, scope).await? {
             Some(collection) => return Ok((collection, false)),
             None => log::warn!(
                 "[sharing] folder {} is tagged with shared folder {scope}, which is gone; sharing it afresh",
@@ -49,11 +54,12 @@ pub(super) fn resolve_or_create_space(
             ),
         }
     }
-    Ok((create_space(cm, folder)?, true))
+    Ok((create_space(cm, folder).await?, true))
 }
 
 /// Create and upload the collection for a folder about to be shared.
-pub(super) fn create_space(
+#[maybe_async::maybe_async]
+pub(super) async fn create_space(
     cm: &CollectionManager,
     folder: &crate::collections::Collection,
 ) -> AppResult<Collection> {
@@ -66,6 +72,7 @@ pub(super) fn create_space(
         )
         .map_err(|e| AppError::InvalidArg(format!("create shared folder: {e}")))?;
     cm.upload(&collection, None)
+        .await
         .map_err(|e| crate::error::from_server("upload shared folder", e))?;
     Ok(collection)
 }
@@ -87,7 +94,8 @@ pub(crate) fn space_name(collection: &Collection) -> Option<String> {
 
 /// Rename a shared collection after its root folder. Only an admin can, and
 /// only a rename that changes something is sent.
-pub(crate) fn rename_space(
+#[maybe_async::maybe_async]
+pub(crate) async fn rename_space(
     cm: &CollectionManager,
     collection: &Collection,
     name: &str,
@@ -100,6 +108,7 @@ pub(crate) fn rename_space(
         .set_meta(&space_meta(name))
         .map_err(|e| AppError::InvalidArg(format!("rename shared folder: {e}")))?;
     cm.upload(&renamed, None)
+        .await
         .map_err(|e| AppError::InvalidArg(format!("upload shared folder name: {e}")))
 }
 
@@ -122,37 +131,55 @@ pub(crate) fn decode_manifest(collection: &Collection) -> AppResult<ShareManifes
         .map_err(|e| AppError::InvalidArg(format!("decode manifest json: {e}")))
 }
 
-/// Every page of a list that is walked with an iterator.
-pub(super) fn all_pages<T: Clone>(
-    what: &str,
-    mut page: impl FnMut(&FetchOptions) -> etebase::error::Result<etebase::IteratorListResponse<T>>,
-) -> AppResult<Vec<T>> {
-    let mut out = Vec::new();
-    let mut iterator: Option<String> = None;
-    loop {
-        let options = FetchOptions::new().limit(100).iterator(iterator.as_deref());
-        let response =
-            page(&options).map_err(|e| AppError::InvalidArg(format!("list {what}: {e}")))?;
-        out.extend(response.data().iter().cloned());
-        if response.done() {
-            return Ok(out);
-        }
-        match response.iterator().map(str::to_string) {
-            Some(next) => iterator = Some(next),
-            None => return Ok(out),
-        }
+/// A list that is walked page by page with an iterator. The caller makes
+/// each request, so that it can await it where requests are async.
+#[derive(Default)]
+pub(super) struct Pages {
+    next: Option<String>,
+    done: bool,
+}
+
+impl Pages {
+    /// Where the next page starts, or `None` once the last one was read.
+    pub(super) fn cursor(&self) -> Option<Option<String>> {
+        (!self.done).then(|| self.next.clone())
+    }
+
+    /// Keep one page of `what` in `out`.
+    pub(super) fn read<T: Clone>(
+        &mut self,
+        what: &str,
+        page: etebase::error::Result<etebase::IteratorListResponse<T>>,
+        out: &mut Vec<T>,
+    ) -> AppResult<()> {
+        let page = page.map_err(|e| AppError::InvalidArg(format!("list {what}: {e}")))?;
+        out.extend(page.data().iter().cloned());
+        self.next = page.iterator().map(str::to_string);
+        self.done = page.done() || self.next.is_none();
+        Ok(())
     }
 }
 
+pub(super) fn page_options(cursor: &Option<String>) -> FetchOptions<'_> {
+    FetchOptions::new().limit(100).iterator(cursor.as_deref())
+}
+
 /// The members of a shared collection.
-pub(super) fn list_members(
+#[maybe_async::maybe_async]
+pub(super) async fn list_members(
     cm: &CollectionManager,
     collection: &Collection,
 ) -> AppResult<Vec<CollectionMember>> {
     let members = cm
         .member_manager(collection)
         .map_err(|e| AppError::InvalidArg(format!("member_manager: {e}")))?;
-    Ok(all_pages("members", |options| members.list(Some(options)))?
+    let mut pages = Pages::default();
+    let mut all = Vec::new();
+    while let Some(cursor) = pages.cursor() {
+        let page = members.list(Some(&page_options(&cursor))).await;
+        pages.read("members", page, &mut all)?;
+    }
+    Ok(all
         .iter()
         .map(|member| CollectionMember {
             username: member.username().to_string(),
@@ -164,24 +191,30 @@ pub(super) fn list_members(
 /// Whether `username` already belongs to the shared folder or has an
 /// invitation to it waiting. Asked of this one collection, so it never
 /// stands in the way of inviting the same person to another folder.
-pub(super) fn recipient_already_on_space(
+#[maybe_async::maybe_async]
+pub(super) async fn recipient_already_on_space(
     invitations: &CollectionInvitationManager,
     cm: &CollectionManager,
     collection: &Collection,
     username: &str,
 ) -> AppResult<bool> {
-    let invited = all_pages("outgoing invitations", |options| {
-        invitations.list_outgoing(Some(options))
-    })?
-    .iter()
-    .any(|invitation| {
+    let mut pages = Pages::default();
+    let mut outgoing = Vec::new();
+    while let Some(cursor) = pages.cursor() {
+        let page = invitations
+            .list_outgoing(Some(&page_options(&cursor)))
+            .await;
+        pages.read("outgoing invitations", page, &mut outgoing)?;
+    }
+    let invited = outgoing.iter().any(|invitation| {
         invitation.collection() == collection.uid()
             && invitation.username().eq_ignore_ascii_case(username)
     });
     if invited {
         return Ok(true);
     }
-    Ok(list_members(cm, collection)?
+    Ok(list_members(cm, collection)
+        .await?
         .iter()
         .any(|member| member.username.eq_ignore_ascii_case(username)))
 }

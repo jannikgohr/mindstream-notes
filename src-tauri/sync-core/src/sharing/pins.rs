@@ -164,7 +164,8 @@ pub(super) fn check_key(
 
 /// The key the server gives for a user now, held against the one this
 /// device remembers. For showing someone what changed before they decide.
-pub fn user_key_info(session: &Session, username: &str) -> AppResult<UserKey> {
+#[maybe_async::maybe_async]
+pub async fn user_key_info(session: &Session<'_>, username: &str) -> AppResult<UserKey> {
     let name = username.trim();
     if name.is_empty() {
         return Err(AppError::InvalidArg("a username is required".into()));
@@ -174,6 +175,7 @@ pub fn user_key_info(session: &Session, username: &str) -> AppResult<UserKey> {
         .invitation_manager()
         .map_err(|e| AppError::InvalidArg(format!("invitation_manager: {e}")))?
         .fetch_user_profile(name)
+        .await
         .map_err(|e| profile_lookup_error(name, &e))?;
     session
         .db
