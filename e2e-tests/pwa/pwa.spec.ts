@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { clickFileTreeCreateAction } from '../browser/file-tree-toolbar';
 import { cpSync, readFileSync, rmSync } from 'node:fs';
-import { builds } from './build';
+import { builds, subpath } from './build';
 import {
   bootControlled,
   controllerVersion,
@@ -52,6 +52,34 @@ test('the app installs and opens offline with the notes it saved', async ({
   const settings = offline.getByRole('dialog');
   await settings.getByRole('button', { name: /^Data/ }).first().click();
   await expect(settings.getByTestId('browser-storage')).toBeVisible();
+});
+
+test('under a subpath the app installs in its own scope and opens offline', async ({
+  page,
+  context
+}) => {
+  const site = await serveBuild(builds.sub, subpath);
+  try {
+    await bootControlled(page, site.url);
+    expect(
+      await page.evaluate(
+        async () => (await navigator.serviceWorker.getRegistration())?.scope
+      )
+    ).toBe(site.url);
+    await expectManifest(page);
+    await welcome(page).click();
+    await page.locator('.ProseMirror').first().fill('Saved under a subpath');
+    await page.close();
+  } finally {
+    await site.stop();
+  }
+
+  const offline = await context.newPage();
+  await offline.goto(site.url);
+  await welcome(offline).click();
+  await expect(offline.locator('.ProseMirror').first()).toHaveText(
+    'Saved under a subpath'
+  );
 });
 
 /** Keeps note saves from reaching the storage worker until released. */

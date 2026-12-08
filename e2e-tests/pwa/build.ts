@@ -5,16 +5,18 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 export const builds = {
   a: `${root}.output/pwa/a`,
-  b: `${root}.output/pwa/b`
+  b: `${root}.output/pwa/b`,
+  sub: `${root}.output/pwa/sub`
 };
+export const subpath = '/mindstream-notes';
 
-/** Two builds of the same code with different ids, as two deploys would be.
- * `PWA_REUSE_BUILDS=1` keeps the last pair while iterating on the tests. */
-export default function buildTwice() {
+/** Two builds of the same code with different ids, as two deploys would be,
+ * and one under a subpath. `PWA_REUSE_BUILDS=1` keeps the last ones while
+ * iterating on the tests. */
+export default function buildAll() {
   if (
     process.env.PWA_REUSE_BUILDS === '1' &&
-    existsSync(builds.a) &&
-    existsSync(builds.b)
+    Object.values(builds).every((dir) => existsSync(dir))
   )
     return;
   for (const [name, dir] of Object.entries(builds)) {
@@ -24,7 +26,11 @@ export default function buildTwice() {
       {
         cwd: root,
         stdio: 'inherit',
-        env: { ...process.env, VITE_APP_BUILD: `${Date.now()}${name}` }
+        env: {
+          ...process.env,
+          VITE_APP_BUILD: `${Date.now()}${name}`,
+          BROWSER_BASE_PATH: name === 'sub' ? subpath : ''
+        }
       }
     );
     if (result.status !== 0) throw new Error(`Build ${name} failed`);

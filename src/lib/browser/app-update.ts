@@ -27,9 +27,16 @@ let lastInput = Date.now();
 let hiddenAt = document.hidden ? Date.now() : undefined;
 let waiting: ReturnType<typeof setInterval> | undefined;
 
-/** Starts in a production browser build, never in the app or `pnpm dev`. */
+/** Starts in a production browser build, never in the app, `pnpm dev` or the
+ * Pages demo, which ships no service worker. */
 export function startAppUpdates(): void {
-  if (dev || isTauri() || !('serviceWorker' in navigator)) return;
+  if (
+    dev ||
+    isTauri() ||
+    import.meta.env.VITE_BROWSER_DEMO === '1' ||
+    !('serviceWorker' in navigator)
+  )
+    return;
   document.addEventListener('visibilitychange', () => {
     hiddenAt = document.hidden ? Date.now() : undefined;
   });

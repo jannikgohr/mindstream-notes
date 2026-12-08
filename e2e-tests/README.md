@@ -20,7 +20,7 @@ when the change filter selects them. A manual Test workflow run or the
 `sqlite/` and `qa/` test the browser build's real SQLite storage, and `pwa/`
 its service worker: install, offline start, and a second build taking over.
 They run in the `browser-sqlite.yml` workflow. `demo/` tests the GitHub Pages
-build, offline start under its subpath included. See
+build under its subpath. See
 [browser support](../docs/internal/browser-support.md) for all four. `perf/`
 holds the benchmarks below.
 
