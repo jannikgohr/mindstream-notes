@@ -51,7 +51,7 @@ test('demo notes persist through reload and reset restores the samples', async (
   ).toBe(0);
   await welcome.click();
   const editor = page.locator('.ProseMirror').first();
-  await expect(editor).toContainText('Welcome to Mindstream Notes');
+  await expect(editor).toContainText('This is a demo of Mindstream Notes');
   await editor.fill('My saved demo edit');
   // A reload immediately after typing also exercises pending-edit recovery.
   await page.reload();
@@ -70,12 +70,12 @@ test('demo notes persist through reload and reset restores the samples', async (
   ]);
   await expect(welcome).toBeVisible({ timeout: 30_000 });
   await welcome.click();
-  await expect(editor).toContainText('Welcome to Mindstream Notes');
+  await expect(editor).toContainText('This is a demo of Mindstream Notes');
   await expect(editor).not.toContainText('My saved demo edit');
   await page.reload();
   await expect(welcome).toBeVisible({ timeout: 30_000 });
   await welcome.click();
-  await expect(editor).toContainText('Welcome to Mindstream Notes');
+  await expect(editor).toContainText('This is a demo of Mindstream Notes');
   expect(failedAssets).toEqual([]);
 });
 
@@ -99,9 +99,19 @@ test.describe('mobile demo settings', () => {
         )),
         'This WebKit has no OPFS API'
       );
+    const pageBanner = page.getByRole('complementary', { name: 'Web demo' });
+    await expect(pageBanner).toContainText('Notes stay in this browser');
+    // One line on a phone, the actions behind a toggle.
+    expect((await pageBanner.boundingBox())!.height).toBeLessThan(48);
     await expect(
-      page.getByRole('complementary', { name: 'Web demo' })
+      pageBanner.getByRole('button', { name: 'Reset demo' })
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole('img', { name: 'Demo', exact: true })
     ).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Switch vault' })
+    ).toHaveCount(0);
     const tabs = page.getByRole('navigation', { name: 'Primary' });
     await expect(tabs.getByRole('button', { name: 'Home' })).toBeVisible();
     await expect(tabs.getByRole('button', { name: 'Shared' })).toHaveCount(0);
@@ -128,7 +138,7 @@ test.describe('mobile demo settings', () => {
       'https://github.com/jannikgohr/mindstream-notes/blob/main/docs/self-hosting.md'
     );
     const banner = settings.getByRole('complementary', { name: 'Web demo' });
-    await expect(banner).toBeVisible();
+    await banner.getByRole('button', { name: 'Demo actions' }).click();
     await banner
       .getByRole('button', { name: 'Reset demo', exact: true })
       .click({ trial: true });
@@ -225,5 +235,41 @@ test('the demo offers no sign-in and points to the app and self-hosting', async 
   ]);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(
     'Find a look that feels right'
+  );
+});
+
+test('the samples follow the app language when the demo starts over', async ({
+  page
+}) => {
+  await page.goto('./');
+  if (test.info().project.name === 'webkit')
+    test.skip(
+      !(await page.evaluate(
+        () => typeof navigator.storage?.getDirectory === 'function'
+      )),
+      'This WebKit has no OPFS API'
+    );
+  const tree = page.getByRole('group', { name: 'File tree' });
+  await expect(
+    tree.getByRole('button', { name: 'Welcome', exact: true })
+  ).toBeVisible({ timeout: 30_000 });
+  await page.evaluate(() => localStorage.setItem('notes-app:language', 'de'));
+  page.once('dialog', (dialog) => dialog.accept());
+  await Promise.all([
+    page.waitForEvent('load'),
+    page
+      .getByRole('complementary', { name: 'Web demo' })
+      .getByRole('button', { name: 'Reset demo', exact: true })
+      .click()
+  ]);
+  const baum = page.getByRole('group', { name: 'Dateibaum' });
+  const welcome = baum.getByRole('button', { name: 'Willkommen', exact: true });
+  await expect(welcome).toBeVisible({ timeout: 30_000 });
+  await expect(
+    baum.getByRole('button', { name: 'Plane deine Woche', exact: true })
+  ).toBeVisible();
+  await welcome.click();
+  await expect(page.locator('.ProseMirror').first()).toContainText(
+    'Das ist eine Demo von Mindstream Notes'
   );
 });

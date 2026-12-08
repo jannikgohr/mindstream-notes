@@ -30,6 +30,7 @@
   import MobileNotificationCenter from './MobileNotificationCenter.svelte';
   import MobileVaultSwitcher from './MobileVaultSwitcher.svelte';
   import { tooltip } from '$lib/actions/tooltip';
+  import { isBrowserDemo } from '$lib/browser/demo';
 
   type Surface = 'notifications' | 'vaults';
 
@@ -76,20 +77,26 @@
 <header
   class="flex shrink-0 select-none items-center gap-1.5 border-b border-border bg-surface-0 px-3 py-2"
 >
-  <button
-    type="button"
-    onclick={() => show('vaults')}
-    aria-label={tUi('vault.switch')}
-    use:tooltip={vault?.name ?? tUi('vault.switch')}
-    class="mr-0.5 grid size-11 shrink-0 place-items-center rounded-lg hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-  >
-    <VaultTile
-      id={vault?.id ?? ''}
-      name={vault?.name ?? ''}
-      color={vault?.color}
-      class="size-8 rounded-lg text-sm"
-    />
-  </button>
+  {#if isBrowserDemo()}
+    <!-- The demo has one vault, so there is nothing to switch to. -->
+    <span
+      role="img"
+      aria-label={vault?.name}
+      class="mr-0.5 grid size-11 shrink-0 place-items-center"
+    >
+      {@render tile()}
+    </span>
+  {:else}
+    <button
+      type="button"
+      onclick={() => show('vaults')}
+      aria-label={tUi('vault.switch')}
+      use:tooltip={vault?.name ?? tUi('vault.switch')}
+      class="mr-0.5 grid size-11 shrink-0 place-items-center rounded-lg hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      {@render tile()}
+    </button>
+  {/if}
 
   <button
     type="button"
@@ -129,6 +136,15 @@
     <Settings />
   </Button>
 </header>
+
+{#snippet tile()}
+  <VaultTile
+    id={vault?.id ?? ''}
+    name={vault?.name ?? ''}
+    color={vault?.color}
+    class="size-8 rounded-lg text-sm"
+  />
+{/snippet}
 
 <MobileNotificationCenter
   open={surface === 'notifications'}

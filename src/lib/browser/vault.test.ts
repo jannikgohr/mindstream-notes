@@ -586,7 +586,8 @@ describe('test vault reset lifecycle', () => {
     await invokeBrowser('list_notes', {});
     expect(FakeWorker.instances[0].messages[0].args).toEqual({
       scope: 'vault',
-      testId: 'qa'
+      testId: 'qa',
+      language: 'en'
     });
     await prepareBrowserTestReset();
     expect(FakeWorker.instances[0].terminated).toBe(true);

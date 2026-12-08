@@ -28,9 +28,12 @@ The project is under active development, so expect sharp edges.
 ## Web demo
 
 [Try the web demo](https://jannikgohr.github.io/mindstream-notes/) without installing
-anything. Edit the sample notes or create your own. Notes stay in your browser;
-clearing browser data removes them. Reset demo deletes the demo vault and restores
-the samples. Sync and desktop features require the installed app.
+anything. Edit the sample notes or create your own. Notes stay in your browser
+until you or the browser clears the site's data, and Reset demo starts over with
+the samples. Back up now saves your notes to a file that the
+[app](#install) can restore. For sync, use the app or
+[run your own server](docs/self-hosting.md), which hosts the same web app with
+sync.
 
 To run or deploy the demo yourself, see
 [the GitHub Pages demo](docs/internal/browser-support.md#github-pages-demo).

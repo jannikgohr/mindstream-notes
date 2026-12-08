@@ -6,6 +6,7 @@ import {
   invokeOrFallback
 } from './core';
 import { browserVaultsEnabled } from '$lib/browser/vaults';
+import { isBrowserDemo } from '$lib/browser/demo';
 
 const manage = () => import('$lib/browser/vault-manage');
 
@@ -31,14 +32,21 @@ export interface ProfilesView {
 
 /**
  * A browser keeps its vault list in localStorage (`$lib/browser/vaults`). The
- * UI fixtures, QA and the demo have one "Default" vault that is always active.
+ * UI fixtures and QA have one "Default" vault that is always active, the demo
+ * one called "Demo".
  */
 async function fallbackView(): Promise<ProfilesView> {
   if (browserVaultsEnabled()) return (await manage()).listBrowserVaults();
   return {
     active: 'default',
     index_active: 'default',
-    profiles: [{ id: 'default', name: 'Default', created_at: '' }]
+    profiles: [
+      {
+        id: 'default',
+        name: isBrowserDemo() ? 'Demo' : 'Default',
+        created_at: ''
+      }
+    ]
   };
 }
 

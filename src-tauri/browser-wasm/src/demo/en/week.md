@@ -1,5 +1,3 @@
-# Plan your week
-
 ## This week
 
 - [x] Make room for a new idea

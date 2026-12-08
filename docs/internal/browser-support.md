@@ -32,8 +32,12 @@ builds both Wasm and the static frontend. Tauri uses
 
 `pnpm dev:demo` opens an isolated demo vault at
 `http://localhost:1421/mindstream-notes/`. `pnpm build:demo` builds the static
-site and Wasm module. The demo has editable samples, a storage notice, a download
-link, and a reset action that asks before deleting the demo's notes and attachments.
+site and Wasm module. The demo has editable samples, a banner with links to the
+app and to self-hosting, and a reset action that asks before deleting the demo's
+notes and attachments. On a phone the banner is one line, its actions behind a
+toggle. The samples (`src-tauri/browser-wasm/src/demo/<language>/`) come in the
+app's language when the vault is created or reset, English otherwise; the page
+sends its language with the request that opens the vault.
 Reset keeps preferences and saved layout, as in QA mode.
 
 The demo has no service worker and its pages link no manifest, so a browser

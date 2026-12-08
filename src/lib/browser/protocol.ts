@@ -48,10 +48,18 @@ export interface RemoteArgs {
 
 export interface StorageMethods {
   open: {
-    args: undefined | { scope: 'vault'; testId?: string; vaultId?: string };
+    args:
+      | undefined
+      | {
+          scope: 'vault';
+          testId?: string;
+          vaultId?: string;
+          /** The app's language, for a test vault's sample notes. */
+          language?: string;
+        };
     result: void;
   };
-  resetTestVault: { args: { testId: string }; result: void };
+  resetTestVault: { args: { testId: string; language?: string }; result: void };
   invoke: {
     args: BrowserRequest & { recoveryToken?: string };
     result: unknown;
@@ -274,7 +282,8 @@ export function parseRequest(value: unknown): StorageRequest {
       !request.args ||
       typeof request.args !== 'object' ||
       !('testId' in request.args) ||
-      !isTestVaultId(request.args.testId)
+      !isTestVaultId(request.args.testId) ||
+      !isLanguage(request.args)
     )
       throw new Error('Reset requires a valid test vault identifier');
   } else if (request.method === 'open') {
@@ -284,6 +293,7 @@ export function parseRequest(value: unknown): StorageRequest {
         typeof request.args !== 'object' ||
         !('scope' in request.args) ||
         request.args.scope !== 'vault' ||
+        !isLanguage(request.args) ||
         ('testId' in request.args &&
           request.args.testId !== undefined &&
           !isTestVaultId(request.args.testId)) ||
@@ -320,6 +330,14 @@ export function parseRequest(value: unknown): StorageRequest {
     throw new Error('This storage method does not accept arguments');
   }
   return request as StorageRequest;
+}
+
+function isLanguage(args: object): boolean {
+  return (
+    !('language' in args) ||
+    args.language === undefined ||
+    (typeof args.language === 'string' && args.language.length <= 35)
+  );
 }
 
 export function parseResult<K extends StorageMethod>(

@@ -2,7 +2,8 @@
   "language": "de",
   "ui": {
     "browser.demo.label": "Web-Demo",
-    "browser.demo.notice": "Notizen bleiben in diesem Browser. Beim Löschen der Browserdaten gehen sie verloren. Synchronisation und Desktop-Funktionen erfordern die installierte App.",
+    "browser.demo.notice": "Notizen bleiben in diesem Browser. Zum Synchronisieren nutze die App oder deinen eigenen Server.",
+    "browser.demo.actions": "Demo-Aktionen",
     "browser.demo.download": "App herunterladen",
     "browser.demo.selfHost": "Eigenen Server betreiben",
     "browser.demo.reset": "Demo zurücksetzen",

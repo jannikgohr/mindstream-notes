@@ -1,5 +1,3 @@
-# Ideas
-
 A place for thoughts before they become plans.
 
 ## A weekend project
