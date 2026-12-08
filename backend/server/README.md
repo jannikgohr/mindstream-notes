@@ -12,8 +12,11 @@ Licensed AGPL-3.0-only, unlike the app. See [LICENSE](LICENSE).
 ```sh
 cd backend/server
 cp .env.example .env    # then set POSTGRES_PASSWORD in it
-docker compose up -d --build
+docker compose up -d
 ```
+
+That pulls the published image named in `.env`. To build this checkout
+instead, empty `MINDSTREAM_IMAGE` there and run `docker compose up -d --build`.
 
 The server answers on port 3735 of this machine's loopback address, over plain
 HTTP. To reach it from other devices, follow the

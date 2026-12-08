@@ -11,6 +11,8 @@
 services:
   server:
     container_name: mindstream-test-server
+    # Its own tag, so the test build never replaces a real server's image.
+    image: mindstream-server:test
     # The suites drive the installed app, not the browser one, so the test
     # server skips the minutes the browser app takes to build.
     build:

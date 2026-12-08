@@ -185,10 +185,12 @@ of `.env` too, and of the secret key if you set it there. See
 ## Upgrading
 
 The steps are in the
-[quick start](self-hosting.md#4-operations-and-backups): back up, pull, then
-`docker compose up -d --build`. The image builds the
-[browser app](server-configuration.md#browser-app) along with the server, which
-takes several minutes, and the new app reaches a browser when its tab reloads.
+[quick start](self-hosting.md#4-operations-and-backups): back up, then
+`docker compose pull` and `docker compose up -d`. A server you build yourself
+takes `docker compose up -d --build` instead, which builds the
+[browser app](server-configuration.md#browser-app) along with the server and
+takes several minutes. Either way the new app reaches a browser when its tab
+reloads.
 
 Changes that need you to act before an upgrade are listed here, newest first.
 
