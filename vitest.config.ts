@@ -110,6 +110,9 @@ export default defineConfig({
         'src/lib/tauri.ts',
         // Needs a dedicated worker, Wasm and OPFS. `pnpm test:sqlite` runs it.
         'src/lib/browser/sqlite.worker.ts',
+        // Need a service worker and a built app. `pnpm test:pwa` runs them.
+        'src/service-worker.ts',
+        'src/lib/browser/app-update.ts',
         'src/hooks.client.ts',
         'src/lib/mocks.ts',
 
