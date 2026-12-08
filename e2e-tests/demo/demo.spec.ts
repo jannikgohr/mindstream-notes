@@ -29,7 +29,7 @@ test('demo notes persist through reload and reset restores the samples', async (
     banner.getByRole('link', { name: 'Download the app' })
   ).toHaveAttribute(
     'href',
-    'https://github.com/jannikgohr/mindstream-notes/releases/latest'
+    'https://github.com/jannikgohr/mindstream-notes#install'
   );
   await expect(
     page.getByRole('complementary', { name: 'Browser testing' })
@@ -102,6 +102,9 @@ test.describe('mobile demo settings', () => {
     await expect(
       page.getByRole('complementary', { name: 'Web demo' })
     ).toBeVisible();
+    const tabs = page.getByRole('navigation', { name: 'Primary' });
+    await expect(tabs.getByRole('button', { name: 'Home' })).toBeVisible();
+    await expect(tabs.getByRole('button', { name: 'Shared' })).toHaveCount(0);
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     const overview = page.getByRole('dialog', {
       name: 'Settings',
@@ -117,8 +120,12 @@ test.describe('mobile demo settings', () => {
       name: 'Account & Sync',
       exact: true
     });
-    await expect(settings).toContainText(
-      'Sign-in needs a Mindstream server that hosts this page'
+    await expect(settings).toContainText("This demo can't sign in or sync");
+    await expect(
+      settings.getByRole('link', { name: 'Host your own server' })
+    ).toHaveAttribute(
+      'href',
+      'https://github.com/jannikgohr/mindstream-notes/blob/main/docs/self-hosting.md'
     );
     const banner = settings.getByRole('complementary', { name: 'Web demo' });
     await expect(banner).toBeVisible();
@@ -129,7 +136,7 @@ test.describe('mobile demo settings', () => {
       banner.getByRole('link', { name: 'Download the app' })
     ).toHaveAttribute(
       'href',
-      'https://github.com/jannikgohr/mindstream-notes/releases/latest'
+      'https://github.com/jannikgohr/mindstream-notes#install'
     );
     await expect(settings.getByRole('textbox')).toHaveCount(0);
     await expect(settings.getByRole('radio')).toHaveCount(0);
@@ -151,4 +158,72 @@ test('the demo leaves the developer pages out', () => {
         fileURLToPath(new URL(`../../.output/build/${page}`, import.meta.url))
       )
     ).toBe(false);
+});
+
+test('the demo offers no sign-in and points to the app and self-hosting', async ({
+  page
+}) => {
+  // A browser that keeps the data anyway would show no button either.
+  await page.addInitScript(() => {
+    navigator.storage.persisted = async () => false;
+  });
+  await page.goto('./');
+  if (test.info().project.name === 'webkit')
+    test.skip(
+      !(await page.evaluate(
+        () => typeof navigator.storage?.getDirectory === 'function'
+      )),
+      'This WebKit has no OPFS API'
+    );
+  const nav = page.getByRole('navigation', { name: 'Primary' });
+  await expect(nav.getByRole('button', { name: 'Home' })).toBeVisible({
+    timeout: 30_000
+  });
+  await expect(nav.getByRole('button', { name: 'Shared' })).toHaveCount(0);
+  await expect(page.getByText('Sign in to share')).toHaveCount(0);
+  await nav.getByRole('button', { name: 'Trash' }).click();
+  await expect(page.getByRole('group', { name: 'Trash' })).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Open settings' }).click();
+  const settings = page.getByRole('dialog');
+  await settings
+    .getByRole('button', { name: /^Account/ })
+    .first()
+    .click();
+  await expect(settings).toContainText("This demo can't sign in or sync");
+  await expect(
+    settings.getByRole('link', { name: 'Download the app' })
+  ).toHaveAttribute(
+    'href',
+    'https://github.com/jannikgohr/mindstream-notes#install'
+  );
+  await expect(
+    settings.getByRole('button', { name: /sign in|create account/i })
+  ).toHaveCount(0);
+
+  await settings.getByRole('button', { name: /^Data/ }).first().click();
+  const storage = settings.getByTestId('browser-storage');
+  await expect(storage).toContainText('may delete your notes');
+  await expect(storage).toContainText('use Back up now');
+  await expect(
+    settings.getByRole('button', { name: 'Ask to keep them' })
+  ).toHaveCount(0);
+
+  await settings
+    .getByRole('button', { name: /^General/ })
+    .first()
+    .click();
+  await expect(settings).toContainText(
+    'Choose appearance and editing preferences.'
+  );
+  await settings.getByRole('button', { name: 'Run setup again' }).click();
+  const steps = page.getByRole('navigation', { name: 'Setup progress' });
+  await expect(steps.getByRole('listitem')).toHaveText([
+    /Appearance/,
+    /Editing/,
+    /Get started/
+  ]);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+    'Find a look that feels right'
+  );
 });

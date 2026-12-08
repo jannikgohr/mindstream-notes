@@ -98,6 +98,7 @@
     type DesktopNoteSource
   } from '$lib/stores/note-source.svelte';
   import TrashScopeTabs from './TrashScopeTabs.svelte';
+  import { isBrowserDemo } from '$lib/browser/demo';
   import { pushToast } from './toast.svelte';
   import { toastRefusal } from '$lib/account/refusal';
   import { moveRefusal, moveRefusalMessage } from '$lib/stores/move-rules';
@@ -187,6 +188,11 @@
     }, 300);
     return () => clearTimeout(timer);
   });
+
+  // The demo can't sign in, so nothing is ever shared there.
+  const navSources = isBrowserDemo()
+    ? FILE_EXPLORER_SOURCES.filter((item) => item.id !== 'shared')
+    : FILE_EXPLORER_SOURCES;
 
   const sortedTree = $derived(
     sortTree(
@@ -1104,7 +1110,7 @@
       e.stopPropagation();
     }}
   >
-    {#each FILE_EXPLORER_SOURCES as item, i (item.id)}
+    {#each navSources as item, i (item.id)}
       {@const Icon = item.icon}
       {#snippet coreIcon()}<Icon class="size-3.5 shrink-0" />{/snippet}
       {@render navButton(item.id, tUi(item.labelKey), coreIcon)}

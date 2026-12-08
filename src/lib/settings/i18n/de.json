@@ -4,6 +4,7 @@
     "browser.demo.label": "Web-Demo",
     "browser.demo.notice": "Notizen bleiben in diesem Browser. Beim Löschen der Browserdaten gehen sie verloren. Synchronisation und Desktop-Funktionen erfordern die installierte App.",
     "browser.demo.download": "App herunterladen",
+    "browser.demo.selfHost": "Eigenen Server betreiben",
     "browser.demo.reset": "Demo zurücksetzen",
     "browser.demo.resetting": "Demo wird zurückgesetzt…",
     "browser.demo.confirm": "Demo zurücksetzen? Alle Notizen und Anhänge dieses Demo-Tresors werden gelöscht und die Beispielnotizen wiederhergestellt.",
@@ -1408,6 +1409,7 @@
     "theme.save": "Vorlage speichern",
     "account.serverType.locked": "Melde dich ab, um den Servertyp zu ändern.",
     "account.browserUnavailable": "Zum Anmelden muss ein Mindstream-Server diese Seite bereitstellen, und diese Kopie der App hat keinen. Notizen werden lokal in diesem Browser gespeichert. Synchronisiere mit der Desktop- oder Mobil-App oder öffne die Web-App, die dein Sync-Server bereitstellt.",
+    "account.demoUnavailable": "Diese Demo kann sich nicht anmelden und nicht synchronisieren. Ihre Notizen bleiben in diesem Browser. Zum Synchronisieren nutze die Desktop- oder Mobil-App oder betreibe deinen eigenen Server: Er stellt genau diese Web-App bereit, mit Synchronisierung.",
     "account.username": "Benutzername",
     "account.email": "E-Mail",
     "account.passwordAgain": "Passwort wiederholen",
@@ -1629,6 +1631,7 @@
     "data.browserStorage.temporary": "Dieser Browser darf deine Notizen löschen, wenn auf dem Gerät der Speicher knapp wird.",
     "data.browserStorage.unknown": "Dieser Browser gibt nicht an, ob er deine Notizen bei knappem Speicher behält.",
     "data.browserStorage.keep": "Behalten anfragen",
+    "data.browserStorage.demo": "Die Demo bittet nicht darum, ihre Notizen zu behalten. Um zu behalten, was du hier schreibst, nutze „Jetzt sichern“: Die Desktop- und Mobil-App können diese Sicherung wiederherstellen.",
     "data.browserStorage.usage": "Diese Seite belegt {used} MB der {quota} MB, die der Browser ihr erlaubt.",
     "fileTree.exporting": "{label} wird exportiert…"
   },
@@ -2001,7 +2004,8 @@
     },
     "data.browserStorage": {
       "label": "Notizen auf diesem Gerät behalten",
-      "description": "Browser dürfen die Daten einer Seite samt Notizen löschen, um Platz zu schaffen. Die Daten einer installierten App behalten sie meist."
+      "description": "Browser dürfen die Daten einer Seite samt Notizen löschen, um Platz zu schaffen. Die Daten einer installierten App behalten sie meist.",
+      "descriptionInDemo": "Browser dürfen die Daten einer Seite samt Notizen löschen, um Platz zu schaffen."
     },
     "general.vaultOpening": {
       "label": "Tresore öffnen",
@@ -2013,7 +2017,8 @@
     },
     "general.runOnboarding": {
       "label": "Einrichtung erneut starten",
-      "description": "Wähle Konto, Darstellung und Schreiboptionen. Deine Notizen bleiben erhalten."
+      "description": "Wähle Konto, Darstellung und Schreiboptionen. Deine Notizen bleiben erhalten.",
+      "descriptionInDemo": "Wähle Darstellung und Schreiboptionen. Deine Notizen bleiben erhalten."
     },
     "hotkeys.preset": {
       "label": "Vorlage für Tastenkürzel"

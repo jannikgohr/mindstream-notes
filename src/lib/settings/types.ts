@@ -219,6 +219,8 @@ export interface I18nEntry {
   descriptionByPlatform?: Partial<Record<Platform, string>>;
   /** Replaces both in a plain browser tab, for text that only fits the native app. */
   descriptionInBrowser?: string;
+  /** Replaces all of them in the Pages demo, which can't sign in or install. */
+  descriptionInDemo?: string;
 }
 
 export interface I18nBundle {

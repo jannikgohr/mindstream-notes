@@ -8,3 +8,9 @@ export function isBrowserDemo(): boolean {
     browserStorageEnabled()
   );
 }
+
+export const DEMO_LINKS = {
+  download: 'https://github.com/jannikgohr/mindstream-notes#install',
+  selfHosting:
+    'https://github.com/jannikgohr/mindstream-notes/blob/main/docs/self-hosting.md'
+};

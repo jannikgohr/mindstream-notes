@@ -6,7 +6,7 @@
     LoaderCircle
   } from '@lucide/svelte';
   import { Button } from '$lib/components/ui/button';
-  import { isBrowserDemo } from './demo';
+  import { DEMO_LINKS, isBrowserDemo } from './demo';
   import { tUi } from '$lib/settings/i18n.svelte';
 
   let busy = $state(false);
@@ -60,7 +60,7 @@
       </Button>
       <Button
         size="sm"
-        href="https://github.com/jannikgohr/mindstream-notes/releases/latest"
+        href={DEMO_LINKS.download}
         target="_blank"
         rel="noreferrer"
       >

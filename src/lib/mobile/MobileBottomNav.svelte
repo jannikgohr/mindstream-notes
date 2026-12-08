@@ -11,6 +11,7 @@
   import { Home, Share2, Star, Trash2 } from '@lucide/svelte';
   import type { IconComponent } from '$lib/settings/icons';
   import { tUi } from '$lib/settings/i18n.svelte';
+  import { isBrowserDemo } from '$lib/browser/demo';
   import { mobileState, setMobileView, type MobileView } from './state.svelte';
 
   interface Tab {
@@ -22,7 +23,7 @@
 
   // Labels go through tUi at render time (see {#each} below) rather
   // than being baked into the array, so language switches re-evaluate.
-  const TABS: Tab[] = [
+  const ALL_TABS: Tab[] = [
     {
       id: 'home',
       labelKey: 'nav.home',
@@ -44,6 +45,10 @@
       icon: Trash2 as unknown as IconComponent
     }
   ];
+  // The demo can't sign in, so nothing is ever shared there.
+  const TABS = isBrowserDemo()
+    ? ALL_TABS.filter((tab) => tab.id !== 'shared')
+    : ALL_TABS;
 </script>
 
 <nav
