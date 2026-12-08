@@ -213,10 +213,13 @@ pub fn write_ink_recognized(
     changed.then(|| encode_state(&doc))
 }
 
-const PLUGIN_DATA_PREFIX: &str = "plugin:";
+// Plugin data lives in `notes.plugin_data_state`, a document of its own with
+// one root map per plugin, named by the plugin id. Root maps rather than one
+// shared map of maps: two devices that first write for a plugin at the same
+// time would each make the inner map, and one would be lost.
 
 fn read_plugin_data(doc: &Doc, plugin_id: &str) -> std::collections::BTreeMap<String, String> {
-    let map = doc.get_or_insert_map(format!("{PLUGIN_DATA_PREFIX}{plugin_id}"));
+    let map = doc.get_or_insert_map(plugin_id);
     let txn = doc.transact();
     map.iter(&txn)
         .filter_map(|(key, value)| match value {
@@ -226,7 +229,7 @@ fn read_plugin_data(doc: &Doc, plugin_id: &str) -> std::collections::BTreeMap<St
         .collect()
 }
 
-/// A plugin's entries in the note's `plugin:<id>` map: key to JSON text.
+/// A plugin's entries in a plugin data state: key to JSON text.
 pub fn plugin_data(state: &[u8], plugin_id: &str) -> std::collections::BTreeMap<String, String> {
     read_plugin_data(&load(state), plugin_id)
 }
@@ -242,7 +245,7 @@ pub fn write_plugin_data(
         entries.iter().map(|(key, value)| (key, value)).collect();
     let doc = load(state);
     let current = read_plugin_data(&doc, plugin_id);
-    let map = doc.get_or_insert_map(format!("{PLUGIN_DATA_PREFIX}{plugin_id}"));
+    let map = doc.get_or_insert_map(plugin_id);
     let mut changed = false;
     {
         let mut txn = doc.transact_mut();
@@ -263,14 +266,12 @@ pub fn write_plugin_data(
     changed.then(|| encode_state(&doc))
 }
 
-/// The plugins with at least one entry in the note, by id.
+/// The plugins with at least one entry in a plugin data state, by id.
 pub fn plugin_data_owners(state: &[u8]) -> Vec<String> {
     let doc = load(state);
     let names: Vec<String> = {
         let txn = doc.transact();
-        txn.root_refs()
-            .filter_map(|(name, _)| name.strip_prefix(PLUGIN_DATA_PREFIX).map(str::to_string))
-            .collect()
+        txn.root_refs().map(|(name, _)| name.to_string()).collect()
     };
     let mut owners: Vec<String> = names
         .into_iter()

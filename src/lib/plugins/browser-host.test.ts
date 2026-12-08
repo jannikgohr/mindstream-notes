@@ -524,9 +524,8 @@ describe('note data imports', () => {
   const both = ['noteData.read', 'noteData.write'];
   const dataCall = (
     granted: string[],
-    note: { editable: boolean; hasDocument: boolean } | null = {
-      editable: true,
-      hasDocument: true
+    note: { editable: boolean; entries?: Record<string, string> } | null = {
+      editable: true
     }
   ): HostCall => ({
     pluginId: 'com.test.plugin',
@@ -535,7 +534,7 @@ describe('note data imports', () => {
     nativeTools: [],
     noteData: {
       noteId: 'n',
-      note: note ? { ...note, entries: { kept: '1' } } : undefined
+      note: note ? { entries: { kept: '1' }, ...note } : undefined
     }
   });
   const data = (call: HostCall, effects?: HostEffects) =>
@@ -596,16 +595,26 @@ describe('note data imports', () => {
     expect(String((tooBig as { val: string }).val)).toContain('65536');
     expect(host.get('n', 'a')).toBe(fits);
     expect(effects.noteData).toHaveLength(1);
-    for (const note of [
-      { editable: false, hasDocument: true },
-      { editable: true, hasDocument: false }
-    ]) {
-      const blocked: HostEffects = { jobs: [], texts: [] };
-      expect(
-        refusal(() => data(dataCall(both, note), blocked).set('n', 'a', '1'))
-      ).toMatchObject({ tag: 'unavailable' });
-      expect(blocked.noteData ?? []).toEqual([]);
-    }
+    const blocked: HostEffects = { jobs: [], texts: [] };
+    expect(
+      refusal(() =>
+        data(dataCall(both, { editable: false }), blocked).set('n', 'a', '1')
+      )
+    ).toMatchObject({ tag: 'unavailable' });
+    expect(blocked.noteData ?? []).toEqual([]);
+  });
+
+  it('let data a merge took past the cap shrink', () => {
+    const half = `"${'x'.repeat(32 * 1024)}"`;
+    const host = data(
+      dataCall(both, { editable: true, entries: { a: half, b: half, c: '1' } })
+    );
+    expect(refusal(() => host.set('n', 'd', '1'))).toMatchObject({
+      tag: 'invalid'
+    });
+    host.delete('n', 'c');
+    host.set('n', 'a', '1');
+    expect(host.keys('n')).toEqual(['a', 'b']);
   });
 });
 

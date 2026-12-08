@@ -559,6 +559,7 @@ fn note(db: &crate::db::Db, parent_collection_id: Option<String>) -> crate::note
                 parent_collection_id,
                 note_kind: None,
                 tags: Vec::new(),
+                plugin_data: None,
             },
         )
     })

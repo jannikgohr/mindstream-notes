@@ -12,6 +12,7 @@ fn empty_note(db: &Db, parent: Option<String>) -> Note {
                 parent_collection_id: parent,
                 note_kind: None,
                 tags: Vec::new(),
+                plugin_data: None,
             },
         )
     })
@@ -43,6 +44,7 @@ fn plugin_note_kind_round_trips_with_validation() {
                     parent_collection_id: None,
                     note_kind: Some(kind.into()),
                     tags: Vec::new(),
+                    plugin_data: None,
                 },
             )
         })
@@ -339,6 +341,7 @@ fn ink_save_path_merges_yrs_state_and_marks_dirty() {
                     parent_collection_id: None,
                     note_kind: Some("ink".into()),
                     tags: Vec::new(),
+                    plugin_data: None,
                 },
             )
         })
@@ -389,6 +392,7 @@ fn save_yrs_state_accepts_empty_update_for_fresh_note() {
                     parent_collection_id: None,
                     note_kind: Some("ink".into()),
                     tags: Vec::new(),
+                    plugin_data: None,
                 },
             )
         })
@@ -417,6 +421,7 @@ fn save_yrs_state_keeps_existing_state_when_incoming_bytes_are_empty() {
                     parent_collection_id: None,
                     note_kind: Some("ink".into()),
                     tags: Vec::new(),
+                    plugin_data: None,
                 },
             )
         })

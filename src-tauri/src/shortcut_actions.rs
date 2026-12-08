@@ -215,6 +215,7 @@ fn create_note(conn: &rusqlite::Connection, (title, body, kind): Template) -> Ap
             parent_collection_id: None,
             note_kind: Some(kind),
             tags: Vec::new(),
+            plugin_data: None,
         },
     )?;
     Ok(note.summary.id)

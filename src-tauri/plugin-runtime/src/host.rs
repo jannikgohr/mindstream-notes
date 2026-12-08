@@ -242,8 +242,6 @@ pub struct NoteDataSubject {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NoteData {
     pub editable: bool,
-    /// Whether the note has a Yjs document to hold data.
-    pub has_document: bool,
     /// Key to JSON text.
     pub entries: std::collections::BTreeMap<String, String>,
 }
@@ -699,23 +697,23 @@ impl HostContext {
             if value.is_none() && !data.entries.contains_key(key) {
                 return Ok(());
             }
-            if !data.has_document {
-                return Err(HostError::Unavailable(format!(
-                    "{note} has no document yet. A note gets one when it is first opened and saved"
-                )));
-            }
             if !data.editable {
                 return Err(HostError::Unavailable(format!(
                     "{note} is in a shared folder this account may not edit"
                 )));
             }
+            let size = |entries: &std::collections::BTreeMap<String, String>| -> usize {
+                entries.iter().map(|(k, v)| k.len() + v.len()).sum()
+            };
+            let before = size(&data.entries);
             let mut entries = data.entries.clone();
             match value {
                 Some(value) => entries.insert(key.into(), value.into()),
                 None => entries.remove(key),
             };
-            let size: usize = entries.iter().map(|(k, v)| k.len() + v.len()).sum();
-            if size > MAX_NOTE_DATA_BYTES {
+            let size = size(&entries);
+            // Data a merge took past the cap may still shrink.
+            if size > MAX_NOTE_DATA_BYTES && size > before {
                 return Err(HostError::Invalid(format!(
                     "{call}: the plugin's data on this note would be {size} bytes, more than the {MAX_NOTE_DATA_BYTES} allowed"
                 )));
@@ -1025,10 +1023,9 @@ mod tests {
         )
     }
 
-    fn data(editable: bool, has_document: bool) -> Option<NoteData> {
+    fn data(editable: bool) -> Option<NoteData> {
         Some(NoteData {
             editable,
-            has_document,
             entries: [("kept".to_string(), "1".to_string())].into(),
         })
     }
@@ -1043,10 +1040,7 @@ mod tests {
 
     #[test]
     fn note_data_reads_its_own_writes_and_collects_them() {
-        let host = data_ctx(
-            &[PERM_NOTE_DATA_READ, PERM_NOTE_DATA_WRITE],
-            data(true, true),
-        );
+        let host = data_ctx(&[PERM_NOTE_DATA_READ, PERM_NOTE_DATA_WRITE], data(true));
         assert_eq!(
             host.note_data_get("n", "kept").unwrap().as_deref(),
             Some("1")
@@ -1068,10 +1062,7 @@ mod tests {
 
     #[test]
     fn note_data_reaches_only_the_subject_and_needs_its_grants() {
-        let host = data_ctx(
-            &[PERM_NOTE_DATA_READ, PERM_NOTE_DATA_WRITE],
-            data(true, true),
-        );
+        let host = data_ctx(&[PERM_NOTE_DATA_READ, PERM_NOTE_DATA_WRITE], data(true));
         assert!(matches!(
             host.note_data_get("other", "kept"),
             Err(HostError::Invalid(_))
@@ -1080,12 +1071,12 @@ mod tests {
             host.note_data_set("other", "a", Some("1")),
             Err(HostError::Invalid(_))
         ));
-        let read = data_ctx(&[PERM_NOTE_DATA_READ], data(true, true));
+        let read = data_ctx(&[PERM_NOTE_DATA_READ], data(true));
         assert!(matches!(
             read.note_data_set("n", "a", Some("1")),
             Err(HostError::Denied(PERM_NOTE_DATA_WRITE))
         ));
-        let write = data_ctx(&[PERM_NOTE_DATA_WRITE], data(true, true));
+        let write = data_ctx(&[PERM_NOTE_DATA_WRITE], data(true));
         assert!(matches!(
             write.note_data_keys("n"),
             Err(HostError::Denied(PERM_NOTE_DATA_READ))
@@ -1105,7 +1096,7 @@ mod tests {
     #[test]
     fn note_data_refuses_what_could_not_be_stored() {
         let both = [PERM_NOTE_DATA_READ, PERM_NOTE_DATA_WRITE];
-        let host = data_ctx(&both, data(true, true));
+        let host = data_ctx(&both, data(true));
         for key in ["", &"k".repeat(MAX_NOTE_DATA_KEY_BYTES + 1)] {
             assert!(matches!(
                 host.note_data_set("n", key, Some("1")),
@@ -1128,14 +1119,30 @@ mod tests {
         );
         assert_eq!(host.take_effects().note_data.len(), 1);
 
-        for (editable, has_document) in [(false, true), (true, false)] {
-            let host = data_ctx(&both, data(editable, has_document));
-            assert!(matches!(
-                host.note_data_set("n", "a", Some("1")),
-                Err(HostError::Unavailable(_))
-            ));
-            assert!(host.take_effects().note_data.is_empty());
-        }
+        let host = data_ctx(&both, data(false));
+        assert!(matches!(
+            host.note_data_set("n", "a", Some("1")),
+            Err(HostError::Unavailable(_))
+        ));
+        assert!(host.take_effects().note_data.is_empty());
+
+        // Data a merge took past the cap may still shrink.
+        let half = format!("\"{}\"", "x".repeat(MAX_NOTE_DATA_BYTES / 2));
+        let host = data_ctx(
+            &both,
+            Some(NoteData {
+                editable: true,
+                entries: [("a", &half), ("b", &half), ("c", &"1".to_string())]
+                    .map(|(k, v)| (k.to_string(), v.clone()))
+                    .into(),
+            }),
+        );
+        assert!(matches!(
+            host.note_data_set("n", "d", Some("1")),
+            Err(HostError::Invalid(_))
+        ));
+        host.note_data_set("n", "c", None).unwrap();
+        host.note_data_set("n", "a", Some("1")).unwrap();
     }
 
     #[test]

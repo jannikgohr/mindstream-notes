@@ -399,42 +399,47 @@ notes therefore touches each of them once.
 
 ## Plugin data on notes
 
-Built on 2026-12-02 in both hosts. A plugin's data on a note is a Y.Map named
-`plugin:<plugin id>` in the note's Yjs document, next to the editor's
-content, like `ink:handwriting`. It needs no table, wire or server change:
-it syncs inside `yrs_state` and merges with it. The code is
-`storage-core/src/plugin_data.rs`, the `note-data` WIT interface and
+Built in both hosts. A plugin's data on a note lives in
+`notes.plugin_data_state`, a small Yjs document of its own (NULL for none),
+shaped like `tags_state`: one root Y.Map per plugin, named by the plugin id,
+each value the JSON text. The code is `storage-core/src/plugin_data.rs`, the `note-data` WIT interface and
 `noteData.read` / `noteData.write`.
 
+- Root maps rather than one shared map of maps: two devices that first write
+  for a plugin at the same time would each make the inner map, and the merge
+  would keep one. Concurrent writes to different keys both survive, deletes
+  propagate, and two writes to one key resolve the same way everywhere.
+- A column of its own rather than a map in the editor's document, so every
+  note holds data whether or not an editor has made its document,
+  `CreateNote::plugin_data` writes data with the note, and plugins can search
+  by it.
 - Each value is stored as its JSON text in one string entry, so neither host
   converts JSON numbers to Yjs ones and back.
 - Calls follow [one note's snapshot](#calls-see-a-snapshot-of-one-note): the
   note of a note event or the note a job names, refused as `invalid`
   otherwise. Commands and other actions get no note yet; giving them the
   active note later widens the contract.
-- The cap is 64 KiB of key and value bytes per plugin per note. A write is
-  checked against the snapshot during the call and again in the transaction
-  that stores it. The writes a call made to a note are stored together, the
-  last one per key winning; if they no longer fit when stored, none are.
-- A note without a document refuses writes: a Markdown note no editor has
-  opened, or a plugin document never saved. Rust cannot build the editor's
-  fragment (see the TODO in [the Markdown editor](markdown-editor.md)), and a
-  document holding only plugin data would make the next body-only save of
-  that note refuse with `markdown_state_required`. Plugin documents keep
-  their data through body saves, which edit the stored document.
-- An open editor is not told about a host write. That is safe because every
-  editor save names the revision it was made from, so a save after a host
-  write merges instead of replacing, and the editor takes in the merged
-  state. Ink saves always merge. A save that names no revision replaces the
-  stored state and drops data written meanwhile, which is why the PDF viewer
-  names its revision too.
-- A host write is a synced edit (`rev` and `modified` bumped) and changes the
-  note, so it raises `note.changed` for every subscriber, the writer
-  included.
+- The cap is 64 KiB of key and value bytes per plugin per note, for local
+  writes only: a write goes through when the result fits or is no larger
+  than before, so data a merge took past the cap can still shrink. Sync never
+  refuses. A write is checked against the snapshot during the call and again
+  in the transaction that stores it. The writes a call made to a note are
+  stored together, the last one per key winning; if they no longer fit when
+  stored, none are.
+- A write is a synced edit (`notes_rev` counts the column) but no edit of the
+  note: `modified` and `change_seq` stay, so no plugin, the writer included,
+  gets `note.changed` for it, and an open editor never conflicts with it.
 - The data stays when the plugin is disabled or removed. The note details
   list the plugins with data on the note, installed or not, and remove one
-  plugin's data as a synced edit. A read-only share hides Remove and the
-  backend refuses it.
+  plugin's data as a synced edit, by deleting every key in its map. A
+  read-only share hides Remove and the backend refuses it.
+- `note_plugin_data` indexes values for search: JSON strings of up to 255
+  bytes as TEXT and numbers as INTEGER or REAL, so ISO dates and numbers
+  order as values. Objects, arrays, booleans, null and longer strings are not
+  indexed. Triggers on `notes` mark a note whose data changed in
+  `note_plugin_data_stale`; `plugin_data::settle` derives the marked notes
+  again. Everything that reads the index settles first, so a write path that
+  does not settle (a pull, a restore) makes the index late, never wrong.
 
 Not built: a vault-wide "remove this plugin's data from every note", and
 data for notes a command or action is about.

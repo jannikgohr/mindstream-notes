@@ -12,6 +12,7 @@ fn make_note(db: &Db) -> String {
                 parent_collection_id: None,
                 note_kind: Some("freeform".into()),
                 tags: Vec::new(),
+                plugin_data: None,
             },
         )
     })
@@ -30,6 +31,7 @@ fn make_markdown_note(db: &Db) -> String {
                 parent_collection_id: None,
                 note_kind: Some("markdown".into()),
                 tags: Vec::new(),
+                plugin_data: None,
             },
         )
     })
@@ -990,6 +992,7 @@ fn the_sweep_collects_assets_orphaned_by_a_folder_delete() {
                     parent_collection_id: Some(folder.clone()),
                     note_kind: Some("freeform".into()),
                     tags: Vec::new(),
+                    plugin_data: None,
                 },
             )
         })
@@ -1042,6 +1045,7 @@ fn the_sweep_frees_an_image_whose_last_reference_went_with_a_folder() {
                 parent_collection_id: Some(folder.clone()),
                 note_kind: Some("markdown".into()),
                 tags: Vec::new(),
+                plugin_data: None,
             },
         )
     })

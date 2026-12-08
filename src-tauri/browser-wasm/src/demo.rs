@@ -32,6 +32,7 @@ pub fn seed(conn: &Connection, language: Option<&str>) -> AppResult<()> {
                 parent_collection_id: None,
                 note_kind: None,
                 tags: Vec::new(),
+                plugin_data: None,
             },
         )?;
     }

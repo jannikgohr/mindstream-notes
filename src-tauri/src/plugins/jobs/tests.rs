@@ -130,6 +130,7 @@ fn a_changed_page_is_read_by_the_model_and_its_text_stored() {
                     parent_collection_id: None,
                     note_kind: Some(crate::notes::NoteKind::Ink),
                     tags: Vec::new(),
+                    plugin_data: None,
                 },
             )?;
             let state = yrs_doc::ink_note_for_tests(&[
@@ -421,6 +422,7 @@ fn real_model_reads_block_letters() {
                     parent_collection_id: None,
                     note_kind: Some(crate::notes::NoteKind::Ink),
                     tags: Vec::new(),
+                    plugin_data: None,
                 },
             )?;
             let state = yrs_doc::ink_note_for_tests(&[("a", block_letters("HELLO"))]);

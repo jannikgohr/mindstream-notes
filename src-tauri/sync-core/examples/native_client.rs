@@ -71,6 +71,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         parent_collection_id: folder,
                         note_kind: None,
                         tags: more.get(1).cloned().into_iter().collect(),
+                        plugin_data: None,
                     },
                 )
             })?;

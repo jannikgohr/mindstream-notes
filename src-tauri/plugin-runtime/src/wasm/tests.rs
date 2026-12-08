@@ -469,7 +469,6 @@ fn note_data_reaches_the_subject_in_both_languages() {
     let data = || {
         Some(NoteData {
             editable: true,
-            has_document: true,
             entries: [("count".to_string(), "41".to_string())].into(),
         })
     };
@@ -518,10 +517,8 @@ fn note_data_reaches_the_subject_in_both_languages() {
         let (report, effects) = note_data_call(
             component,
             &both,
-            Some(NoteData {
-                has_document: false,
-                ..NoteData::default()
-            }),
+            // A read-only note.
+            Some(NoteData::default()),
         );
         assert_eq!(report["before"]["ok"], json!([]), "{lang}");
         assert_eq!(err_kind(&report["count"]), "unavailable", "{lang}");

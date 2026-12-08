@@ -443,6 +443,7 @@ fn create_note_of_kind(db: &Db, kind: &str) -> String {
                 parent_collection_id: None,
                 note_kind: Some(kind.parse().unwrap()),
                 tags: Vec::new(),
+                plugin_data: None,
             },
         )?
         .summary

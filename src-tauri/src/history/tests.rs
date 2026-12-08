@@ -13,6 +13,7 @@ fn make_note(db: &Db) -> String {
                 parent_collection_id: None,
                 note_kind: Some("markdown".into()),
                 tags: Vec::new(),
+                plugin_data: None,
             },
         )
     })
@@ -93,6 +94,7 @@ fn current_non_markdown_snapshot_wraps_saved_yrs_state() {
                     parent_collection_id: None,
                     note_kind: Some("freeform".into()),
                     tags: Vec::new(),
+                    plugin_data: None,
                 },
             )
         })

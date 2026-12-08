@@ -119,6 +119,8 @@ const MIGRATIONS: &[Migration] = &[Migration {
         -- `pdf_text` is derived on each device and never synced: NULL is not
         -- yet extracted, '' extracted and empty.
         -- `tags_state` is the mergeable source of `note_tags`.
+        -- `plugin_data_state` is what plugins keep on the note (`plugin_data`),
+        -- NULL for nothing. Writing it changes no `modified` or `change_seq`.
         -- `change_seq` and `changed_at` are set by trigger on every content
         -- write, so that no write path, sync included, can skip them.
         CREATE TABLE notes (
@@ -134,6 +136,7 @@ const MIGRATIONS: &[Migration] = &[Migration {
             note_kind            TEXT NOT NULL DEFAULT 'markdown',
             yrs_state            BLOB,
             tags_state           BLOB,
+            plugin_data_state    BLOB,
             pdf_text             TEXT,
             pdf_text_signature   TEXT,
             rev                  INTEGER NOT NULL DEFAULT 1 CHECK (rev > 0),
@@ -236,6 +239,35 @@ const MIGRATIONS: &[Migration] = &[Migration {
             WHERE rowid = (SELECT rowid FROM notes WHERE id = old.note_id);
             UPDATE note_search SET tags = COALESCE((SELECT group_concat(tag, ' ') FROM note_tags WHERE note_id = new.note_id), '')
             WHERE rowid = (SELECT rowid FROM notes WHERE id = new.note_id);
+        END;
+
+        -- Plugin data values a plugin can search by, derived from
+        -- `plugin_data_state`: JSON strings of up to 255 bytes and numbers,
+        -- stored decoded so they order as values. The triggers mark a note
+        -- whose data changed in `note_plugin_data_stale`, and
+        -- `plugin_data::settle` derives it again before anything reads here,
+        -- so a write path that forgets to settle makes this late, never wrong.
+        CREATE TABLE note_plugin_data (
+            note_id   TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+            plugin_id TEXT NOT NULL,
+            key       TEXT NOT NULL,
+            value     ANY  NOT NULL,
+            PRIMARY KEY (note_id, plugin_id, key)
+        ) STRICT;
+        CREATE INDEX idx_note_plugin_data_find
+            ON note_plugin_data(plugin_id, key, value, note_id);
+        CREATE TABLE note_plugin_data_stale (note_id TEXT PRIMARY KEY) STRICT;
+        CREATE TRIGGER note_plugin_data_insert AFTER INSERT ON notes
+            WHEN new.plugin_data_state IS NOT NULL
+        BEGIN
+            INSERT INTO note_plugin_data_stale SELECT new.id
+                WHERE NOT EXISTS (SELECT 1 FROM note_plugin_data_stale WHERE note_id = new.id);
+        END;
+        CREATE TRIGGER note_plugin_data_update AFTER UPDATE OF plugin_data_state ON notes
+            WHEN new.plugin_data_state IS NOT old.plugin_data_state
+        BEGIN
+            INSERT INTO note_plugin_data_stale SELECT new.id
+                WHERE NOT EXISTS (SELECT 1 FROM note_plugin_data_stale WHERE note_id = new.id);
         END;
 
         -- Local history, never synced: a restore converges across devices
@@ -445,6 +477,7 @@ const MIGRATIONS: &[Migration] = &[Migration {
               OR new.modified IS NOT old.modified OR new.trashed_at IS NOT old.trashed_at
               OR new.favourite IS NOT old.favourite OR new.note_kind IS NOT old.note_kind
               OR new.yrs_state IS NOT old.yrs_state OR new.tags_state IS NOT old.tags_state
+              OR new.plugin_data_state IS NOT old.plugin_data_state
               OR new.space_id IS NOT old.space_id OR new.moved_at IS NOT old.moved_at
               OR new.carry_gen IS NOT old.carry_gen OR new.carry_depth IS NOT old.carry_depth
               OR new.carried_at IS NOT old.carried_at)

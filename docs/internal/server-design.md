@@ -261,10 +261,11 @@ changes an older app cannot read. Format 1 is the first.
 - **An added field needs no raise** when it is optional, an app that lacks
   it behaves correctly without it, and it can stay as it was while an older
   app edits the item: a folder's colour can, a count of what the folder
-  holds cannot. Note content that has to follow edits belongs in the note's
-  Yjs document, as plugin data does (`plugin:<id>`). A new item type needs no
-  raise either: an older app passes its items over without a word and pulls
-  the space from the start once it learns the type (`sync::later_kinds`). An
+  holds cannot. Note content that has to follow edits belongs in a Yjs
+  document that merges, such as the editor's or `plugin_data_state`. A new
+  item type needs no raise either: an older app passes its items over
+  without a word and pulls the space from the start once it learns the type
+  (`sync::later_kinds`). An
   existing item never changes its type: an older app would go on writing it
   as the row it had.
 - **A raise is needed** to change what an existing key means or holds, make

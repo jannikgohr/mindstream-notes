@@ -7,6 +7,7 @@
   import { SectionHeader } from '$lib/components/ui/section-header';
   import { alert, confirm } from '$lib/components/confirm-dialog.svelte';
   import { toErrorMessage } from '$lib/api/errors';
+  import { listen, TauriEventName } from '$lib/api/events';
   import {
     noteDataCarried,
     noteDataRemove,
@@ -43,6 +44,23 @@
     void load(noteId);
   });
   const items = $derived(carried.noteId === noteId ? carried.items : []);
+
+  // A plugin's write leaves `modified` alone.
+  $effect(() => {
+    const id = noteId;
+    let stopped = false;
+    let unlisten: (() => void) | undefined;
+    void listen(TauriEventName.NoteDataChanged, (ids) => {
+      if (ids.includes(id)) void load(id);
+    }).then((stop) => {
+      if (stopped) stop();
+      else unlisten = stop;
+    });
+    return () => {
+      stopped = true;
+      unlisten?.();
+    };
+  });
 
   const name = (pluginId: string) =>
     pluginById(pluginId)?.manifest.name ?? pluginId;

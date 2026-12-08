@@ -199,6 +199,10 @@ pub struct CreateNote {
     /// Written with the note, so it never exists untagged.
     #[serde(default)]
     pub tags: Vec<String>,
+    /// One plugin's data, written with the note, so a note found by it
+    /// never exists unmarked.
+    #[serde(default)]
+    pub plugin_data: Option<crate::plugin_data::Initial>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -443,7 +447,7 @@ pub fn create_as(
     input: CreateNote,
     yrs_state: Option<Vec<u8>>,
 ) -> AppResult<Note> {
-    if !input.tags.is_empty() && conn.is_autocommit() {
+    if (!input.tags.is_empty() || input.plugin_data.is_some()) && conn.is_autocommit() {
         let tx = conn.unchecked_transaction()?;
         let note = create_as(&tx, id, input, yrs_state)?;
         tx.commit()?;
@@ -467,10 +471,16 @@ pub fn create_as(
         .as_deref()
         .map(tags_crdt::tags)
         .unwrap_or_default();
+    let plugin_data_state = input
+        .plugin_data
+        .as_ref()
+        .map(crate::plugin_data::initial_state)
+        .transpose()?;
     conn.execute(
         "INSERT INTO notes(id, parent_collection_id, title, body, position,
-                            created, modified, note_kind, space_id, yrs_state, tags_state)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, ?9, ?10)",
+                            created, modified, note_kind, space_id, yrs_state, tags_state,
+                            plugin_data_state)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![
             id,
             input.parent_collection_id,
@@ -482,6 +492,7 @@ pub fn create_as(
             crate::spaces::id(scope.as_deref()),
             yrs_state,
             tags_state,
+            plugin_data_state,
         ],
     )?;
     let mut stmt = conn.prepare("INSERT INTO note_tags(note_id, tag) VALUES (?1, ?2)")?;
@@ -489,6 +500,9 @@ pub fn create_as(
         stmt.execute(params![id, tag])?;
     }
     drop(stmt);
+    if plugin_data_state.is_some() {
+        crate::plugin_data::settle(conn)?;
+    }
     load(conn, &id)
 }
 
@@ -791,6 +805,7 @@ mod create_tests {
                 parent_collection_id: None,
                 note_kind: None,
                 tags: vec!["work".into(), " meeting ".into(), "work".into()],
+                plugin_data: None,
             },
         )
         .unwrap();

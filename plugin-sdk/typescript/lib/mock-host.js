@@ -630,22 +630,25 @@ export function createMockHost(options = {}) {
         refuse('invalid', `${call}: the value is not JSON`);
       }
     } else if (!noteData.has(key)) return;
-    if (subject.hasDocument === false)
-      refuse('unavailable', `${note} has no document yet`);
     if (subject.editable === false)
       refuse(
         'unavailable',
         `${note} is in a shared folder this account may not edit`
       );
+    const size = (entries) => {
+      let sum = 0;
+      for (const [k, v] of entries) sum += bytes(k) + bytes(v);
+      return sum;
+    };
     const next = new Map(noteData);
     if (value === undefined) next.delete(key);
     else next.set(key, value);
-    let size = 0;
-    for (const [k, v] of next) size += bytes(k) + bytes(v);
-    if (size > 64 * 1024)
+    const after = size(next);
+    // Data a merge took past the cap may still shrink.
+    if (after > 64 * 1024 && after > size(noteData))
       refuse(
         'invalid',
-        `${call}: the plugin's data on this note would be ${size} bytes, more than the 65536 allowed`
+        `${call}: the plugin's data on this note would be ${after} bytes, more than the 65536 allowed`
       );
     if (value === undefined) noteData.delete(key);
     else noteData.set(key, value);

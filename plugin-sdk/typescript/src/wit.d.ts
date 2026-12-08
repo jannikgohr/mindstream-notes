@@ -496,9 +496,9 @@ declare module 'mindstream:plugin/note-data@0.1.0' {
   /**
    * Store `value`, which must be JSON, under `key`, a string of 1 to 512
    * bytes. A write that would take the plugin's data on the note past
-   * 64 KiB is refused as `invalid` and changes nothing. A note that has no
-   * document yet, such as a Markdown note never opened in the editor, or
-   * one in a shared folder this account may not edit, is `unavailable`.
+   * 64 KiB, and make it larger, is refused as `invalid` and changes
+   * nothing. A note in a shared folder this account may not edit is
+   * `unavailable`.
    */
   export function set(note: string, key: string, value: string): void;
   /**

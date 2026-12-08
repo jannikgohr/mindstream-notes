@@ -53,6 +53,7 @@ mod tests {
                         parent_collection_id: Some(folder.clone()),
                         note_kind: None,
                         tags: Vec::new(),
+                        plugin_data: None,
                     },
                 )
             })
@@ -101,6 +102,7 @@ mod tests {
                     parent_collection_id: Some(folder.clone()),
                     note_kind: None,
                     tags: Vec::new(),
+                    plugin_data: None,
                 }
             )
             .is_err());
@@ -217,6 +219,7 @@ mod tests {
                     parent_collection_id: None,
                     note_kind: None,
                     tags: Vec::new(),
+                    plugin_data: None,
                 },
             )?
             .summary

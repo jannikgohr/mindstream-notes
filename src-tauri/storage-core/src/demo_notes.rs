@@ -88,6 +88,7 @@ fn markdown(title: &str, body: String, parent: Option<&str>) -> CreateNote {
         parent_collection_id: parent.map(str::to_string),
         note_kind: None,
         tags: Vec::new(),
+        plugin_data: None,
     }
 }
 

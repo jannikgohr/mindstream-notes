@@ -1,17 +1,21 @@
-//! Data a plugin keeps on a note: its `plugin:<id>` map in the note's Yjs
-//! document, which syncs and merges with the note. What `note-data.*` host
-//! calls read and write, and the note details' list and Remove. Both hosts
-//! run these.
+//! Data a plugin keeps on a note: its map in the note's plugin data state
+//! (`notes.plugin_data_state`), which syncs and merges with the note. What
+//! `note-data.*` host calls read and write, and the note details' list and
+//! Remove. Both hosts run these.
 //!
-//! A note without a document yet (a Markdown note no editor has opened, a
-//! plugin document never saved) holds no data and refuses writes: Rust
-//! cannot build the editor's document, and a document holding only plugin
-//! data would make a later body-only save refuse.
+//! Every note can hold data, from the moment it is created. Writing it does
+//! not change the note's `modified` or `change_seq`: it is no edit of the
+//! note, and a plugin must not get `note.changed` for its own write.
+//!
+//! `note_plugin_data` indexes the values a plugin can search by. [`settle`]
+//! derives it for the notes the triggers marked stale; whatever reads it
+//! calls that first.
 
 use std::collections::BTreeMap;
 
+use rusqlite::types::Value;
 use rusqlite::{params, Connection, OptionalExtension};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
 use crate::yrs_doc;
@@ -19,6 +23,8 @@ use crate::yrs_doc;
 /// Most bytes of keys and JSON values one plugin keeps on one note.
 pub const MAX_BYTES: usize = 64 * 1024;
 pub const MAX_KEY_BYTES: usize = 512;
+/// Longest string value the index holds.
+pub const MAX_INDEXED_STRING_BYTES: usize = 255;
 
 pub fn size(entries: &BTreeMap<String, String>) -> usize {
     entries
@@ -40,23 +46,63 @@ pub fn check_entry(key: &str, value: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
-/// What a plugin call may read about the one note it is about.
+/// A JSON value as the index stores it: a string of up to
+/// [`MAX_INDEXED_STRING_BYTES`] as text, a number as an integer or a real.
+/// Anything else is not indexed.
+pub fn indexed(json: &str) -> Option<Value> {
+    match serde_json::from_str(json).ok()? {
+        serde_json::Value::String(s) if s.len() <= MAX_INDEXED_STRING_BYTES => Some(Value::Text(s)),
+        serde_json::Value::Number(n) => Some(match n.as_i64() {
+            Some(i) => Value::Integer(i),
+            None => Value::Real(n.as_f64()?),
+        }),
+        _ => None,
+    }
+}
+
+/// What the calling plugin's call may read about the one note it is about.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Subject {
     pub note_id: String,
     pub editable: bool,
-    /// Whether the note has a Yjs document. Without one it holds no data and
-    /// takes none.
-    pub has_document: bool,
     /// The calling plugin's entries: key to JSON text.
     pub entries: BTreeMap<String, String>,
 }
 
+/// One plugin's data for a note being created.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Initial {
+    pub plugin_id: String,
+    /// Key to JSON text.
+    pub entries: BTreeMap<String, String>,
+}
+
+/// The plugin data state a note is created with, after the checks a write
+/// makes.
+pub fn initial_state(initial: &Initial) -> AppResult<Vec<u8>> {
+    for (key, value) in &initial.entries {
+        check_entry(key, Some(value)).map_err(AppError::InvalidArg)?;
+    }
+    if size(&initial.entries) > MAX_BYTES {
+        return Err(AppError::InvalidArg(format!(
+            "plugin data passes {MAX_BYTES} bytes"
+        )));
+    }
+    let writes: Vec<_> = initial
+        .entries
+        .iter()
+        .map(|(key, value)| (key.clone(), Some(value.clone())))
+        .collect();
+    Ok(yrs_doc::write_plugin_data(&[], &initial.plugin_id, &writes).unwrap_or_default())
+}
+
+/// The note's plugin data state, empty for none, or `None` when `table`
+/// has no such note.
 fn state(conn: &Connection, note_id: &str, table: &str) -> AppResult<Option<Vec<u8>>> {
     Ok(conn
         .query_row(
-            &format!("SELECT yrs_state FROM {table} WHERE id = ?1"),
+            &format!("SELECT plugin_data_state FROM {table} WHERE id = ?1"),
             params![note_id],
             |row| row.get::<_, Option<Vec<u8>>>(0),
         )
@@ -77,7 +123,6 @@ pub fn subject(conn: &Connection, plugin_id: &str, note_id: &str) -> AppResult<O
     Ok(Some(Subject {
         note_id: note_id.into(),
         editable: editable(conn, note_id),
-        has_document: !state.is_empty(),
         entries: yrs_doc::plugin_data(&state, plugin_id),
     }))
 }
@@ -88,10 +133,15 @@ pub enum WriteOutcome {
     Written,
     /// The note is in the trash or gone.
     Gone,
-    NoDocument,
     ReadOnly,
-    /// The plugin's data on the note would pass [`MAX_BYTES`].
+    /// The plugin's data on the note would pass [`MAX_BYTES`] and grow.
     TooLarge,
+}
+
+/// Whether a local write may leave a plugin's data at `after` bytes. Data
+/// past the cap, which a merge can make, may still shrink.
+pub fn fits(before: usize, after: usize) -> bool {
+    after <= MAX_BYTES || after <= before
 }
 
 /// Applies a call's writes (`None` deletes a key) in one transaction that
@@ -110,20 +160,18 @@ pub fn write(
     let Some(state) = state(&tx, note_id, "active_notes")? else {
         return Ok(WriteOutcome::Gone);
     };
-    if state.is_empty() {
-        return Ok(WriteOutcome::NoDocument);
-    }
     if !editable(&tx, note_id) {
         return Ok(WriteOutcome::ReadOnly);
     }
     let mut entries = yrs_doc::plugin_data(&state, plugin_id);
+    let before = size(&entries);
     for (key, value) in writes {
         match value {
             Some(value) => entries.insert(key.clone(), value.clone()),
             None => entries.remove(key),
         };
     }
-    if size(&entries) > MAX_BYTES {
+    if !fits(before, size(&entries)) {
         return Ok(WriteOutcome::TooLarge);
     }
     if let Some(next) = yrs_doc::write_plugin_data(&state, plugin_id, writes) {
@@ -133,14 +181,14 @@ pub fn write(
     Ok(WriteOutcome::Written)
 }
 
-/// A synced edit the user did not make in an editor: the next sync pushes
-/// it, even past a push in flight (`rev`).
+/// A synced edit (`notes_rev` counts it) that leaves `modified` and
+/// `change_seq` alone.
 fn save(conn: &Connection, note_id: &str, state: &[u8]) -> AppResult<()> {
     conn.execute(
-        "UPDATE notes SET yrs_state = ?2, modified = ?3, rev = rev + 1 WHERE id = ?1",
-        params![note_id, state, crate::time::now_ms()],
+        "UPDATE notes SET plugin_data_state = ?2 WHERE id = ?1",
+        params![note_id, state],
     )?;
-    Ok(())
+    settle(conn)
 }
 
 /// One plugin's data on a note, for the note details.
@@ -181,6 +229,50 @@ pub fn remove(conn: &mut Connection, note_id: &str, plugin_id: &str) -> AppResul
         save(&tx, note_id, &next)?;
     }
     tx.commit()?;
+    Ok(())
+}
+
+/// Derives `note_plugin_data` again for every note marked stale, and clears
+/// the marks. Cheap when nothing is marked.
+pub fn settle(conn: &Connection) -> AppResult<()> {
+    let stale: Vec<String> = conn
+        .prepare_cached("SELECT note_id FROM note_plugin_data_stale")?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    if stale.is_empty() {
+        return Ok(());
+    }
+    if conn.is_autocommit() {
+        let tx = conn.unchecked_transaction()?;
+        derive(&tx, &stale)?;
+        tx.commit()?;
+        return Ok(());
+    }
+    derive(conn, &stale)
+}
+
+fn derive(conn: &Connection, notes: &[String]) -> AppResult<()> {
+    let mut insert = conn.prepare_cached(
+        "INSERT INTO note_plugin_data(note_id, plugin_id, key, value) VALUES (?1, ?2, ?3, ?4)",
+    )?;
+    for note_id in notes {
+        conn.execute(
+            "DELETE FROM note_plugin_data WHERE note_id = ?1",
+            params![note_id],
+        )?;
+        let state = state(conn, note_id, "notes")?.unwrap_or_default();
+        for plugin_id in yrs_doc::plugin_data_owners(&state) {
+            for (key, json) in yrs_doc::plugin_data(&state, &plugin_id) {
+                if let Some(value) = indexed(&json) {
+                    insert.execute(params![note_id, plugin_id, key, value])?;
+                }
+            }
+        }
+        conn.execute(
+            "DELETE FROM note_plugin_data_stale WHERE note_id = ?1",
+            params![note_id],
+        )?;
+    }
     Ok(())
 }
 

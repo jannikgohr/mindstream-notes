@@ -57,8 +57,6 @@ Each of these parses Markdown with the editor's own parser:
     only the editor's parser turns Markdown into the `prosemirror` fragment.
     Once it can, no note syncs without a document, the fixed client id goes,
     and a body-only save no longer leaves the editor to seed from `body` again.
-    Until then a plugin cannot keep data on such a note
-    ([plugin data on notes](plugin-host-api-design.md#plugin-data-on-notes)).
 - **Demo notes** (`src/lib/onboarding/demo-notes.ts`) build their state up
   front. They are ordinary notes, each with an id and a document of its own.
 - **Inserting a snippet** at the caret (`src/lib/editor/insert-markdown.ts`):
@@ -137,7 +135,7 @@ setting is off):
   like the rest.
 
 Nothing else rewrites the fragment. Rust only merges states
-(`yrs_doc::merge_remote`), plugin data lives in its own map, and a body-only
+(`yrs_doc::merge_remote`), plugin data lives in a column of its own, and a body-only
 save of a Markdown note that has a state is refused.
 
 ## Other Milkdown instances

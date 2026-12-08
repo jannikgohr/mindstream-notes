@@ -165,6 +165,7 @@ mod tests {
                     parent_collection_id: None,
                     note_kind: Some(crate::notes::NoteKind::Ink),
                     tags: Vec::new(),
+                    plugin_data: None,
                 },
             )?;
             let stored =
