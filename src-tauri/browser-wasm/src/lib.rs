@@ -650,11 +650,17 @@ fn command_error(error: AppError) -> JsValue {
         AppError::Io(_) => "io",
         AppError::NotFound(_) => "notFound",
         AppError::InvalidArg(_) => "invalidArgument",
-        AppError::Refused { .. } => "refused",
+        AppError::Refused { .. } | AppError::OverLimit { .. } | AppError::ServerRefused { .. } => {
+            "refused"
+        }
     };
     let mut payload = serde_json::json!({"code": code, "message": error.to_string()});
-    if let AppError::Refused { reason, .. } = error {
-        payload["reason"] = reason.into();
+    match error {
+        AppError::Refused { reason, .. } => payload["reason"] = reason.into(),
+        AppError::OverLimit { reason, .. } | AppError::ServerRefused { reason, .. } => {
+            payload["reason"] = reason.into()
+        }
+        _ => {}
     }
     payload
         .serialize(&serde_wasm_bindgen::Serializer::json_compatible())

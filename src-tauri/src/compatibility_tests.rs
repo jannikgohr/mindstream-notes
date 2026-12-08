@@ -26,7 +26,7 @@ fn assert_pinned(marker: &str, actual: i64, meaning: &str) {
 fn the_protocol_level_is_pinned() {
     assert_pinned(
         "protocol_level",
-        crate::auth::account::SUPPORTED_PROTOCOL.into(),
+        mindstream_sync_core::server::SUPPORTED_PROTOCOL.into(),
         "Apps before this change cannot sync with a server at the new level.",
     );
 }

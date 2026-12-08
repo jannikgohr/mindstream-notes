@@ -119,6 +119,7 @@ jobs:
               - 'src/lib/sync/**'
               - 'src-tauri/src/sync/**'
               - 'src-tauri/src/sharing/**'
+              - 'src-tauri/sync-core/**'
               - 'backend/**'
               - 'e2e-tests/app/specs/multi/**'
               - 'e2e-tests/app/specs/multi-a2/**'
@@ -341,7 +342,7 @@ jobs:
       - name: cargo test (members outside coverage)
         if: runner.os == 'Linux'
         working-directory: src-tauri
-        run: cargo test --locked --workspace --exclude mindstream-notes --exclude mindstream-plugin-runtime --exclude mindstream-storage-core --exclude mindstream-ink -- --test-threads=1
+        run: cargo test --locked --workspace --exclude mindstream-notes --exclude mindstream-plugin-runtime --exclude mindstream-storage-core --exclude mindstream-sync-core --exclude mindstream-ink -- --test-threads=1
 
       - name: Retain native test build timings
         if: always()

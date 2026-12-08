@@ -249,7 +249,7 @@ fn shared_space(db: &Db) -> (String, String) {
     let inside = collection(db, "Inside", Some(anchor.id.clone()));
     db.with_conn(|c| {
         mindstream_storage_core::spaces::share_for_tests(c, "scope_1", Some("admin"), None, true)?;
-        crate::sharing::rehome_folder_subtree(c, &anchor.id, Some("scope_1"))?;
+        mindstream_storage_core::sharing::rehome_folder_subtree(c, &anchor.id, Some("scope_1"))?;
         c.execute(
             "UPDATE collections SET anchor = 1 WHERE id = ?1",
             params![anchor.id],
@@ -587,7 +587,7 @@ fn batch_move_into_a_share_rehomes_note_and_folder_subtree() {
     let shared = collection(&db, "Shared", None);
     // Mark the destination as a share root (scope + anchor).
     db.with_conn(|c| {
-        crate::sharing::rehome_folder_subtree(c, &shared.id, Some("scope_1"))?;
+        mindstream_storage_core::sharing::rehome_folder_subtree(c, &shared.id, Some("scope_1"))?;
         c.execute(
             "UPDATE collections SET anchor = 1 WHERE id = ?1",
             params![shared.id],

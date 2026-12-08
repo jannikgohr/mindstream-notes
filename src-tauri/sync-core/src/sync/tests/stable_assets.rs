@@ -1,0 +1,376 @@
+//! An attachment keeps its id in every space, and nothing in a note is
+//! rewritten when the note moves.
+
+use super::fixtures::remote_note;
+use super::*;
+use mindstream_storage_core::moves::MoveKey;
+
+const VAULT: &str = "vault_uid";
+const X: &str = "asset_x";
+const PNG: &[u8] = b"png bytes";
+
+fn body() -> String {
+    format!("![picture](asset:mindstream/{X})\n\nsee asset:mindstream/{X} above")
+}
+
+/// A device with a vault, a folder `F` it shares and a folder `G` shared
+/// with it. In the vault, the notes `n` and `stay` both show the picture `X`,
+/// which `stay` made. Every device starts from the same editor state.
+fn device(state: &[u8]) -> Db {
+    let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE spaces SET collection_uid = ?1 WHERE id = 'vault'",
+            params![VAULT],
+        )?;
+        for (scope, role, mine) in [("F", "admin", true), ("G", "read_write", false)] {
+            spaces::share_for_tests(c, scope, Some(role), None, mine)?;
+            c.execute(
+                "INSERT INTO collections (id, name, created, modified, space_id, anchor, pushed_rev)
+                 VALUES (?1, ?1, 1, 1, ?1, 1, 1)",
+                params![scope],
+            )?;
+        }
+        for id in ["n", "stay"] {
+            c.execute(
+                "INSERT INTO notes (id, title, body, yrs_state, created, modified, pushed_rev,
+                                    moved_at)
+                 VALUES (?1, ?1, ?2, ?3, 1, 1000, 1, 10)",
+                params![id, body(), state],
+            )?;
+            mindstream_storage_core::sync_items::live_for_tests(
+                c,
+                "notes",
+                id,
+                &format!("uid_{id}"),
+                "etag",
+            );
+            mindstream_storage_core::history::capture(c, id, "markdown", "edited", None, &body())?;
+        }
+        c.execute(
+            "INSERT INTO assets (id, owning_note_id, mime_type, bytes, size, content_hash,
+                                 created, modified, pushed_rev)
+             VALUES (?1, 'stay', 'image/png', ?2, ?3, ?4, 1, 1, 1)",
+            params![X, PNG, PNG.len() as i64, crate::assets::content_hash(PNG)],
+        )?;
+        mindstream_storage_core::sync_items::live_for_tests(c, "assets", X, "uid_x", "etag");
+        crate::assets::register_body_refs(c, "n", &body())?;
+        crate::assets::register_body_refs(c, "stay", &body())?;
+        Ok(())
+    })
+    .unwrap();
+    db
+}
+
+fn key(moved_at: i64) -> MoveKey {
+    MoveKey {
+        moved_at,
+        ..MoveKey::default()
+    }
+}
+
+/// Another device moved `n` from the vault to `F`, and this one learns it.
+fn hear_of_the_move(db: &Db) {
+    let fate = Fate {
+        came_from: None,
+        moved_to: Some(Link {
+            space: "F".into(),
+            uid: "uid_fn".into(),
+        }),
+        order: Some(key(20)),
+        row: None,
+    };
+    db.with_conn(|c| apply_remote_delete(c, "notes", "uid_n", None, &fate))
+        .unwrap();
+}
+
+fn note_state(db: &Db, id: &str) -> (String, Vec<u8>) {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT body, yrs_state FROM notes WHERE id = ?1",
+            params![id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?)
+    })
+    .unwrap()
+}
+
+/// The attachments the note `id` names that are missing from its own space.
+fn unresolved(db: &Db, id: &str) -> Vec<String> {
+    let (body, state) = note_state(db, id);
+    let mut named = std::collections::HashMap::new();
+    crate::assets::count_asset_refs(&body, &mut named);
+    crate::assets::count_asset_refs(&yrs_doc::to_markdown(&state), &mut named);
+    db.with_conn(|c| {
+        let mut missing = Vec::new();
+        for asset in named.keys() {
+            let here: bool = c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM assets
+                  WHERE id = ?1 AND space_id = (SELECT space_id FROM notes WHERE id = ?2))",
+                params![asset, id],
+                |r| r.get(0),
+            )?;
+            if !here {
+                missing.push(asset.clone());
+            }
+        }
+        Ok(missing)
+    })
+    .unwrap()
+}
+
+/// Every attachment, as (space, id, live item).
+fn attachments(db: &Db) -> Vec<(String, String, Option<String>)> {
+    db.with_conn(|c| {
+        let mut stmt = c.prepare(
+            "SELECT a.space_id, a.id,
+                    (SELECT uid FROM sync_items s WHERE s.kind = 'asset' AND s.row_id = a.id
+                        AND s.space_id = a.space_id AND s.state = 'live')
+               FROM assets a ORDER BY a.space_id, a.id",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    })
+    .unwrap()
+}
+
+#[test]
+fn two_devices_that_follow_the_same_move_keep_the_attachment_id_and_the_text() {
+    let original = yrs_doc::init_with_markdown(&body());
+    let one = device(&original);
+    let two = device(&original);
+
+    hear_of_the_move(&one);
+    hear_of_the_move(&two);
+
+    for db in [&one, &two] {
+        assert_eq!(note_state(db, "n"), (body(), original.clone()));
+        assert_eq!(unresolved(db, "n"), Vec::<String>::new());
+        assert_eq!(unresolved(db, "stay"), Vec::<String>::new());
+        let ids: Vec<(String, String)> = attachments(db)
+            .into_iter()
+            .map(|(space, id, _)| (space, id))
+            .collect();
+        assert_eq!(
+            ids,
+            vec![("F".into(), X.into()), ("vault".into(), X.into())]
+        );
+    }
+    let merged = yrs_doc::merge_remote(&note_state(&one, "n").1, &note_state(&two, "n").1);
+    assert_eq!(yrs_doc::to_markdown(&merged), body());
+}
+
+#[test]
+fn an_editor_open_during_a_move_saves_its_old_state_and_still_shows_the_attachment() {
+    let original = yrs_doc::init_with_markdown(&body());
+    let db = device(&original);
+    let opened_at: i64 = db
+        .with_conn(|c| {
+            Ok(
+                c.query_row("SELECT change_seq FROM notes WHERE id = 'n'", [], |r| {
+                    r.get(0)
+                })?,
+            )
+        })
+        .unwrap();
+
+    db.with_conn(|c| mindstream_storage_core::sharing::rehome_note_subtree(c, "n", Some("F")))
+        .unwrap();
+
+    let edited = format!("{}\n\nmore", body());
+    let state = yrs_doc::apply_local_edit(&original, &body(), &edited);
+    db.with_conn_mut(|c| {
+        mindstream_storage_core::notes::update(
+            c,
+            mindstream_storage_core::notes::UpdateNote {
+                id: "n".into(),
+                title: None,
+                body: Some(edited.clone()),
+                parent_collection_id: None,
+                position: None,
+                tags: None,
+                yrs_state: Some(state),
+                favourite: None,
+                base_revision: Some(opened_at),
+            },
+        )
+    })
+    .unwrap();
+
+    let (_, saved) = note_state(&db, "n");
+    assert_eq!(yrs_doc::to_markdown(&saved), edited);
+    assert_eq!(unresolved(&db, "n"), Vec::<String>::new());
+}
+
+fn asset_item(owner: &str) -> AssetPayload {
+    AssetPayload {
+        id: X.into(),
+        owning_note_id: owner.into(),
+        mime_type: "image/png".into(),
+        bytes: PNG.to_vec(),
+        size: PNG.len() as i64,
+        created: 1,
+        modified: 1,
+        unknown: Default::default(),
+    }
+}
+
+/// Both devices that followed the move put the attachment up in `F`. A
+/// device that joins later gets the note and both items.
+#[test]
+fn a_late_device_keeps_one_attachment_and_one_item_of_the_two_put_up() {
+    let original = yrs_doc::init_with_markdown(&body());
+    let one = device(&original);
+    let two = device(&original);
+    hear_of_the_move(&one);
+    hear_of_the_move(&two);
+    let up = |db: &Db| -> AssetPayload {
+        let (space, id, _) = attachments(db)
+            .into_iter()
+            .find(|(space, ..)| space == "F")
+            .unwrap();
+        assert_eq!(space, "F");
+        let mut item = asset_item("n");
+        item.id = id;
+        item
+    };
+    let (from_one, from_two) = (up(&one), up(&two));
+    let merged = yrs_doc::merge_remote(&note_state(&one, "n").1, &note_state(&two, "n").1);
+
+    let late = open_memory_for_tests();
+    late.with_conn(|c| spaces::share_for_tests(c, "F", Some("admin"), None, true))
+        .unwrap();
+    let mut note = remote_note("n", None, None);
+    note.body = yrs_doc::to_markdown(&merged);
+    note.yrs_state = merged;
+    apply_note_payload(&late, &note, "uid_fn", "etag", Some("F"), true).unwrap();
+    for (item, uid) in [(&from_two, "uid_b"), (&from_one, "uid_a")] {
+        apply_asset_payload(&late, item, uid, "etag", Some("F")).unwrap();
+    }
+
+    assert_eq!(note_state(&late, "n").0, body());
+    assert_eq!(unresolved(&late, "n"), Vec::<String>::new());
+    assert_eq!(
+        attachments(&late),
+        vec![("F".into(), X.into(), Some("uid_a".into()))]
+    );
+    let retiring: Vec<String> = late
+        .with_conn(|c| {
+            let mut stmt = c.prepare(
+                "SELECT uid FROM sync_items WHERE kind = 'asset' AND state = 'retiring'",
+            )?;
+            let rows = stmt.query_map([], |r| r.get(0))?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+        .unwrap();
+    assert_eq!(retiring, vec!["uid_b".to_string()], "the other item goes");
+}
+
+/// A member of `G` writes the id of an attachment in this device's vault
+/// into a note of `G`. Nothing of the vault may end up in a shared folder:
+/// not after the pull, and not when this device moves that note to `F`.
+#[test]
+fn a_vault_attachment_named_in_a_shared_note_stays_in_the_vault() {
+    let db = device(&yrs_doc::init_with_markdown(&body()));
+    let mut planted = remote_note("m", Some("G"), None);
+    planted.body = format!("![look](asset:mindstream/{X})");
+    apply_note_payload(&db, &planted, "uid_m", "etag", Some("G"), true).unwrap();
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE notes SET parent_collection_id = 'G' WHERE id = 'm'",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+
+    db.with_conn(|c| mindstream_storage_core::sharing::rehome_note_subtree(c, "m", Some("F")))
+        .unwrap();
+
+    let shared: Vec<(String, String)> = db
+        .with_conn(|c| {
+            let mut stmt =
+                c.prepare("SELECT space_id, id FROM assets WHERE space_id != 'vault'")?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+        .unwrap();
+    assert_eq!(shared, Vec::<(String, String)>::new());
+}
+
+/// Of two items one attachment had in a space, a pull queued one for
+/// deletion. Moved out and back before a sync, the attachment takes back the
+/// one the pull kept.
+#[test]
+fn an_attachment_moved_out_and_back_takes_back_the_item_a_pull_kept() {
+    let db = device(&yrs_doc::init_with_markdown(&body()));
+    db.with_conn(|c| {
+        mindstream_storage_core::sync_items::retiring_for_tests(
+            c,
+            "vault",
+            "asset",
+            "uid_y",
+            Some("etag"),
+            Some(X),
+        );
+        c.execute("DELETE FROM asset_refs WHERE note_id = 'stay'", [])?;
+        Ok(())
+    })
+    .unwrap();
+    for to in [Some("F"), None] {
+        db.with_conn(|c| mindstream_storage_core::sharing::rehome_note_subtree(c, "n", to))
+            .unwrap();
+    }
+    let items: Vec<(String, String)> = db
+        .with_conn(|c| {
+            let mut stmt =
+                c.prepare("SELECT uid, state FROM sync_items WHERE kind = 'asset' ORDER BY uid")?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+        .unwrap();
+    assert_eq!(
+        items,
+        vec![
+            ("uid_x".to_string(), "live".to_string()),
+            ("uid_y".to_string(), "retiring".to_string())
+        ]
+    );
+}
+
+/// A drawing names its files by bare id. An edit to one that came from where
+/// it was brings them along too.
+#[test]
+fn a_revision_of_a_drawing_brings_the_files_it_draws() {
+    use yrs::{Map, Transact};
+    let db = device(&yrs_doc::init_with_markdown(&body()));
+    let doc = yrs::Doc::new();
+    {
+        let files = doc.get_or_insert_map("excalidraw:files");
+        let mut txn = doc.transact_mut();
+        files.insert(
+            &mut txn,
+            "file_1",
+            yrs::Any::from(std::collections::HashMap::from([(
+                "assetId".to_string(),
+                yrs::Any::from(X),
+            )])),
+        );
+    }
+    let state =
+        yrs::ReadTxn::encode_state_as_update_v1(&doc.transact(), &yrs::StateVector::default());
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO notes (id, title, body, yrs_state, note_kind, created, modified,
+                                space_id, parent_collection_id)
+             VALUES ('d', 'd', '', ?1, 'freeform', 1, 1, 'F', 'F')",
+            params![state],
+        )?;
+        mindstream_storage_core::sharing::bring_shown_assets(c, "d", "vault")
+    })
+    .unwrap();
+    let drawn = db
+        .with_conn(|c| crate::assets::load_for_note(c, "d", X))
+        .unwrap();
+    assert_eq!(drawn.bytes, PNG);
+}

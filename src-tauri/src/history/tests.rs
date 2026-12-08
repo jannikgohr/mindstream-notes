@@ -1,5 +1,6 @@
 use super::*;
 use crate::db::open_memory_for_tests;
+use crate::error::AppError;
 use crate::notes::{create, CreateNote};
 
 fn make_note(db: &Db) -> String {

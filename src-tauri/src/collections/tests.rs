@@ -205,7 +205,7 @@ fn delete_cascades_to_child_collections() {
 }
 
 fn scope_of(db: &Db, id: &str) -> Option<String> {
-    db.with_conn(|c| crate::sharing::collection_scope(c, id))
+    db.with_conn(|c| Ok(mindstream_storage_core::sharing::collection_scope(c, id)?))
         .unwrap()
 }
 
@@ -215,7 +215,7 @@ fn scope_of(db: &Db, id: &str) -> Option<String> {
 fn make_share_root(db: &Db, id: &str, scope: &str) {
     db.with_conn(|c| {
         mindstream_storage_core::spaces::share_for_tests(c, scope, Some("admin"), None, true)?;
-        crate::sharing::rehome_folder_subtree(c, id, Some(scope))?;
+        mindstream_storage_core::sharing::rehome_folder_subtree(c, id, Some(scope))?;
         c.execute(
             "UPDATE collections SET anchor = 1 WHERE id = ?1",
             params![id],

@@ -1,0 +1,37 @@
+[package]
+name = "mindstream-sync-core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "The sync engine, sharing and account rules the app and the browser share"
+
+[features]
+test-support = ["mindstream-storage-core/test-support"]
+# Writes the sync lab makes as a broken or later client would.
+e2e = []
+
+[dependencies]
+mindstream-storage-core = { path = "../storage-core" }
+etebase = { path = "../../vendor/etebase-rs" }
+rusqlite = "=0.39.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rmp-serde = "1"
+# Holds the fields of a pulled item that a newer app version added, so a
+# push from this one sends them back (sync::payloads::Unknown).
+rmpv = { version = "1", features = ["with-serde"] }
+serde_bytes = "0.11"
+yrs = "0.26"
+hkdf = "0.12"
+sha2 = "0.10"
+# Seals the room keys kept on the device (sync::room_keys).
+chacha20poly1305 = "0.10"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+uuid = { version = "1", features = ["v4"] }
+log = "0.4"
+url = "2.5"
+# Asks a server for its protocol level before anything else, see `server`.
+reqwest = { version = "0.12", default-features = false }
+
+[dev-dependencies]
+mindstream-storage-core = { path = "../storage-core", features = ["test-support"] }

@@ -286,7 +286,7 @@ changes an older app cannot read. Format 1 is the first.
   owner, admins of a shared folder included, the way deleting the folder is
   refused. For the vault the owner is the account, so any of its devices may.
   A member cannot lock the others out of a folder by raising it.
-- **The app decides per space** (`src-tauri/src/sync/format.rs`). A space at a
+- **The app decides per space** (`src-tauri/sync-core/src/sync/format.rs`). A space at a
   newer format is paused: no pull, no push, its local edits wait, and the
   other spaces sync. One at an older format is raised by its owner's app, after
   the upgrade steps for each format in between have run; a member's app pulls

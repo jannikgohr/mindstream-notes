@@ -118,7 +118,7 @@ not `Ctrl+Z`. Documented here so it isn't "fixed" back into the undo stack.
 
 When a pull delivers the delete of an item whose row here has unpushed edits
 (`rev > pushed_rev`, or for a folder anything under it), the row is kept
-(`apply_remote_delete` in `src-tauri/src/sync/claim.rs`). What happens next
+(`apply_remote_delete` in `src-tauri/sync-core/src/sync/claim.rs`). What happens next
 depends on what the deleted revision says, in its encrypted metadata, became
 of the row:
 
@@ -150,7 +150,7 @@ While a row waits, nothing of it and nothing under it is sent.
 A **clean** row, one with nothing to push, is still a real delete, with one
 exception: a clean **asset** that a note on this device still shows, from its
 body or the live part of its Yjs state, is kept and re-uploaded the same way
-(`delete_asset` in `src-tauri/src/sync/claim.rs`). That note becomes its owner: other devices skip
+(`delete_asset` in `src-tauri/sync-core/src/sync/claim.rs`). That note becomes its owner: other devices skip
 an asset whose owner they do not have, and the note that created it may be
 deleted later. The device that sent the delete judged from its
 own copy of the note, which can lag. History doesn't count as a reference here:
@@ -252,7 +252,7 @@ a note it names gets nothing.
 
 A pulled item that fails to read is recorded in `quarantine` (space, uid,
 revision, reason, kind) and the pull goes on and saves its cursor past it
-(`src-tauri/src/sync/quarantine.rs`, `Applier::apply` in `pull.rs`). Reading
+(`src-tauri/sync-core/src/sync/quarantine.rs`, `Applier::apply` in `pull.rs`). Reading
 is one step before anything touches a row, `quarantine::read`, and its
 failures are the reasons stored:
 
@@ -689,7 +689,7 @@ an older one is refused with the file left as it was. What the import leaves:
   calls `old_vault::met_server`). A listed row goes up the first time under a
   uid derived from the row and the vault collection's key
   (`ItemManager::named_uid`, so the server cannot derive it), the same on
-  every device (`first_uploads` in `src/sync/push.rs`). A push that finds the
+  every device (`first_uploads` in `sync-core/src/sync/push.rs`). A push that finds the
   item there already leaves the row to the next pull, and one that finds it
   deleted (another device put it up and deleted it) takes the next name,
   `1:kind:id` and so on; a push that loses the race inside its own request is
@@ -732,18 +732,18 @@ an older one is refused with the file left as it was. What the import leaves:
 
 **Release follow-up:** the import is carried for 0.5.x only. After that, delete
 `storage-core/src/old_vault.rs` and its folder, the import branch of `apply_at`
-with `keep_import_copy` in `src/sync/apply/notes.rs`, `first_uploads` and
-`create_item` in `src/sync/push.rs` with the `is_new` check in
+with `keep_import_copy` in `sync-core/src/sync/apply/notes.rs`, `first_uploads` and
+`create_item` in `sync-core/src/sync/push.rs` with the `is_new` check in
 `refetch_and_remerge`, the `met_server` call in `set_live`,
 `src-tauri/src/old_vault.rs` with its folder and four commands, the
 `import_all` call in `begin_host_startup`, `backup::restore_staged`, the staged-database step in
 both `set_aside_obsolete` functions, `OldVaultImport.svelte` with
 `api/old-vault.ts`, the browser `oldVaultPending`/`importOldVault` requests, the
 `oldVault.*` strings, `Claim::Reshared` with `take_reshared` and its arms in
-`src/sync/apply/notes.rs` and `src/sync/apply/folders.rs`, the `share_met`
-call in `src/sync/scopes.rs`, the `settle_share` loop in `src/sync/mod.rs`,
+`sync-core/src/sync/apply/notes.rs` and `sync-core/src/sync/apply/folders.rs`, the `share_met`
+call in `sync-core/src/sync/scopes.rs`, the `settle_share` loop in `sync-core/src/sync/mod.rs`,
 the `share_pending_sql` check in `follow_parent_space`,
-`src/sync/tests/old_vault.rs`, the sync-lab scenarios `16-old-vault.ts` and
+`sync-core/src/sync/tests/old_vault.rs`, the sync-lab scenarios `16-old-vault.ts` and
 `20-old-vault-reshare.ts` with the `databases` option of their helpers, and
 `docs/moving-to-0.5.md` with its links.
 

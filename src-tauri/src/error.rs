@@ -29,6 +29,10 @@ pub enum AppError {
     #[error("{message}")]
     OverLimit { reason: String, message: String },
 
+    /// The sync server refused, and `reason` is its own code for why.
+    #[error("{message}")]
+    ServerRefused { reason: String, message: String },
+
     /// A rule of this app refused the request. `reason` is a fixed word the
     /// UI translates; `message` is English prose for the log.
     #[error("{message}")]
@@ -45,13 +49,7 @@ impl AppError {
     /// limit, because the app says something different for each. Any other
     /// failure is prose for the log.
     pub fn from_server(doing: impl fmt::Display, err: etebase::error::Error) -> Self {
-        match etebase::refusal::limit(&err) {
-            Some(reason) => Self::OverLimit {
-                reason: reason.to_string(),
-                message: format!("{doing}: {err}"),
-            },
-            None => Self::InvalidArg(format!("{doing}: {err}")),
-        }
+        mindstream_sync_core::error::from_server(doing, err).into()
     }
 
     /// The limit that was reached, when that is what this error is.
@@ -137,7 +135,8 @@ impl std::error::Error for CommandError {}
 impl From<AppError> for CommandError {
     fn from(error: AppError) -> Self {
         let code = match &error {
-            AppError::OverLimit { reason, message } => {
+            AppError::OverLimit { reason, message }
+            | AppError::ServerRefused { reason, message } => {
                 return Self::refused(reason.clone(), message.clone());
             }
             AppError::Refused { reason, message } => {
@@ -150,6 +149,12 @@ impl From<AppError> for CommandError {
             AppError::Tauri(_) => CommandErrorCode::Tauri,
         };
         Self::new(code, error.to_string())
+    }
+}
+
+impl From<mindstream_storage_core::error::AppError> for CommandError {
+    fn from(error: mindstream_storage_core::error::AppError) -> Self {
+        AppError::from(error).into()
     }
 }
 
@@ -203,6 +208,12 @@ impl From<mindstream_storage_core::error::AppError> for AppError {
             mindstream_storage_core::error::AppError::NotFound(message) => Self::NotFound(message),
             mindstream_storage_core::error::AppError::InvalidArg(message) => {
                 Self::InvalidArg(message)
+            }
+            mindstream_storage_core::error::AppError::OverLimit { reason, message } => {
+                Self::OverLimit { reason, message }
+            }
+            mindstream_storage_core::error::AppError::ServerRefused { reason, message } => {
+                Self::ServerRefused { reason, message }
             }
         }
     }

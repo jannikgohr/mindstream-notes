@@ -89,7 +89,7 @@ None of these open the editor. They all trust `body`:
 
 A pull merges `yrs_state` but has to take one device's `body`, because nothing
 on the receiving side can render the merged fragment (`apply_note_payload` in
-`src-tauri/src/sync/apply/notes.rs`). A row with unpushed content keeps its own
+`src-tauri/sync-core/src/sync/apply/notes.rs`). A row with unpushed content keeps its own
 rendering, and every other row takes the incoming one. Whether a row with
 changes to push really has unpushed content is checked with
 `yrs_doc::contains_state`, because another account signing in marks every row
@@ -103,7 +103,7 @@ this as a known limitation.
 A lagging `body` must never decide that an attachment is unused. Anything that
 does also reads the live Yjs content (`yrs_doc::live_strings`), and a remote
 delete of an attachment a note still shows is refused (`note_still_drawing` in
-`src-tauri/src/sync/claim.rs`). Without both, a device pushing an old rendering
+`src-tauri/sync-core/src/sync/claim.rs`). Without both, a device pushing an old rendering
 can free an image the merged document still shows.
 
 ## Content the editor doesn't know

@@ -11,33 +11,26 @@ use std::time::Duration;
 
 use etebase::error::Error as ServerError;
 use etebase::{refusal as server, Account, InviteLink, RecoveryKey, SignupWith, User};
+use mindstream_sync_core::error::AppResult as CoreResult;
+use mindstream_sync_core::server::REASON_UNREACHABLE;
+use mindstream_sync_core::server::{fetch_server_info, ServerInfo};
 use qrcode::render::svg;
 use qrcode::QrCode;
-use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
-use crate::error::{AppError, AppResult, CommandError, CommandErrorCode, CommandResult};
+use crate::error::{CommandError, CommandErrorCode, CommandResult};
 
 use super::{
-    active_keyring_account, client_for, end_session_locally, parse_server_url, persist_account,
-    resolve_server_url, session_path, store_session, try_restore, SessionInfo,
+    active_keyring_account, client_for, end_session_locally, persist_account, resolve_server_url,
+    session_path, store_session, try_restore, SessionInfo,
 };
 
-/// The server could not be asked at all.
-pub(crate) const REASON_UNREACHABLE: &str = "unreachable";
 /// What was typed is not a recovery key: too short, or a typing mistake.
 const REASON_NOT_A_RECOVERY_KEY: &str = "recovery_key_malformed";
 const REASON_NOT_SIGNED_IN: &str = "not_signed_in";
-/// The address answers, and not the way this app's server does.
-const REASON_NOT_A_SERVER: &str = "not_a_mindstream_server";
-pub(crate) const REASON_SERVER_TOO_OLD: &str = "server_protocol_too_old";
-pub(crate) const REASON_SERVER_TOO_NEW: &str = "server_protocol_too_new";
 
 const SERVER_INFO_TIMEOUT: Duration = Duration::from_secs(8);
-/// Compatibility is determined by the protocol, independently of release versions.
-/// See PROTOCOL_LEVEL in backend/server/src/lib.rs.
-pub(crate) const SUPPORTED_PROTOCOL: u32 = 2;
 /// Side of the QR code in pixels, before the page scales it.
 const QR_SIZE: u32 = 220;
 
@@ -421,79 +414,6 @@ pub async fn account_end_other_sessions(app: AppHandle) -> CommandResult<()> {
     .await
 }
 
-/// What a server says about itself before anyone signs in.
-#[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
-pub struct ServerInfo {
-    /// "open", "invite" or "closed": who may create an account.
-    pub signup: String,
-    pub protocol: u32,
-    pub version: String,
-}
-
-fn info_url(server_url: &str) -> Result<Url, AppError> {
-    let mut url = parse_server_url(server_url)?;
-    url.set_query(None);
-    url.set_fragment(None);
-    if !url.path().ends_with('/') {
-        let path = format!("{}/", url.path());
-        url.set_path(&path);
-    }
-    url.join("api/v1/mindstream/info/")
-        .map_err(|e| AppError::InvalidArg(format!("info URL: {e}")))
-}
-
-fn parse_server_info(status: u16, body: &[u8]) -> AppResult<ServerInfo> {
-    let not_a_server = || AppError::Refused {
-        reason: REASON_NOT_A_SERVER,
-        message: "this is not a Mindstream sync server".into(),
-    };
-    if !(200..300).contains(&status) {
-        return Err(not_a_server());
-    }
-    #[derive(Deserialize)]
-    struct Response {
-        server: String,
-        #[serde(flatten)]
-        info: ServerInfo,
-    }
-    let response: Response = serde_json::from_slice(body).map_err(|_| not_a_server())?;
-    if response.server != "mindstream-server" || response.info.version.trim().is_empty() {
-        return Err(not_a_server());
-    }
-    let info = response.info;
-    if info.protocol != SUPPORTED_PROTOCOL {
-        let reason = if info.protocol > SUPPORTED_PROTOCOL {
-            REASON_SERVER_TOO_NEW
-        } else {
-            REASON_SERVER_TOO_OLD
-        };
-        return Err(AppError::Refused {
-            reason,
-            message: format!(
-                "server {} uses protocol {}; this app supports protocol {}",
-                info.version, info.protocol, SUPPORTED_PROTOCOL
-            ),
-        });
-    }
-    Ok(info)
-}
-
-/// Read and validate the server identity and protocol for both URL checks and signup.
-pub(super) async fn fetch_server_info(
-    client: &reqwest::Client,
-    server_url: &str,
-) -> AppResult<ServerInfo> {
-    let url = info_url(server_url)?;
-    let unreachable = |e: reqwest::Error| AppError::Refused {
-        reason: REASON_UNREACHABLE,
-        message: format!("server info: {e}"),
-    };
-    let response = client.get(url).send().await.map_err(unreachable)?;
-    let status = response.status().as_u16();
-    let body = response.bytes().await.map_err(unreachable)?;
-    parse_server_info(status, &body)
-}
-
 /// Ask a compatible server whether it takes new accounts, so the signup
 /// form can ask for a code only where one is needed.
 #[tauri::command]
@@ -508,12 +428,14 @@ pub async fn account_server_info(
 /// The server's info, once it is known to speak this app's protocol. Every
 /// command that signs the device in asks first: a server on another level
 /// accepts the sign-in and then cannot read what the app sends it.
-pub(super) async fn compatible_server(server_url: &str) -> AppResult<ServerInfo> {
+pub(super) async fn compatible_server(server_url: &str) -> CoreResult<ServerInfo> {
     let client = reqwest::Client::builder()
         .timeout(SERVER_INFO_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
         .build()
-        .map_err(|e| AppError::InvalidArg(format!("server info client: {e}")))?;
+        .map_err(|e| {
+            mindstream_sync_core::error::AppError::InvalidArg(format!("server info client: {e}"))
+        })?;
     fetch_server_info(&client, server_url).await
 }
 
@@ -521,7 +443,7 @@ pub(super) async fn compatible_server(server_url: &str) -> AppResult<ServerInfo>
 /// blocking pool. A session outlives an update of the app or the server, so
 /// a sync, a repair and a share action each ask again before they touch the
 /// server: one on another level takes what this app writes without a word.
-pub(crate) fn check_server(server_url: &str) -> AppResult<()> {
+pub(crate) fn check_server(server_url: &str) -> CoreResult<()> {
     tauri::async_runtime::block_on(compatible_server(server_url)).map(drop)
 }
 
@@ -604,72 +526,5 @@ mod tests {
         assert!(svg.contains("#ffffff"));
         // Nothing in it runs.
         assert!(!svg.contains("<script"));
-    }
-
-    #[test]
-    fn info_address_sits_under_the_servers_own() {
-        let at = |base: &str| info_url(base).unwrap().to_string();
-        assert_eq!(
-            at("https://notes.example.com"),
-            "https://notes.example.com/api/v1/mindstream/info/"
-        );
-        assert_eq!(
-            at("https://example.com/notes?x=1#y"),
-            "https://example.com/notes/api/v1/mindstream/info/"
-        );
-        assert!(info_url("ftp://example.com").is_err());
-        assert!(info_url("not a url").is_err());
-    }
-
-    #[test]
-    fn server_info_is_read_and_anything_else_is_not_a_server() {
-        let body =
-            br#"{"server":"mindstream-server","version":"0.1.0","protocol":2,"signup":"invite"}"#;
-        assert_eq!(
-            parse_server_info(200, body).unwrap(),
-            ServerInfo {
-                signup: "invite".into(),
-                protocol: 2,
-                version: "0.1.0".into(),
-            }
-        );
-        let not = |status, body: &[u8]| {
-            CommandError::from(parse_server_info(status, body).unwrap_err()).reason
-        };
-        assert_eq!(not(404, b"Not found").as_deref(), Some(REASON_NOT_A_SERVER));
-        assert_eq!(
-            not(200, b"<html>hello</html>").as_deref(),
-            Some(REASON_NOT_A_SERVER)
-        );
-        for body in [
-            br#"{"version":"0.1.0","protocol":1,"signup":"open"}"#.as_slice(),
-            br#"{"server":"other","version":"0.1.0","protocol":1,"signup":"open"}"#,
-            br#"{"server":"mindstream-server","version":"","protocol":1,"signup":"open"}"#,
-            br#"{"server":"mindstream-server","version":"0.1.0","signup":"open"}"#,
-            br#"{"server":"mindstream-server","version":"0.1.0","protocol":"1","signup":"open"}"#,
-        ] {
-            assert_eq!(not(200, body).as_deref(), Some(REASON_NOT_A_SERVER));
-        }
-    }
-
-    #[test]
-    fn compatibility_depends_on_protocol_not_release_version() {
-        for version in ["0.1.0", "0.2.0", "2.0.0"] {
-            let body = format!(
-                r#"{{"server":"mindstream-server","version":"{version}","protocol":2,"signup":"open"}}"#
-            );
-            assert!(parse_server_info(200, body.as_bytes()).is_ok());
-        }
-        for (protocol, reason) in [
-            (1, "server_protocol_too_old"),
-            (3, "server_protocol_too_new"),
-        ] {
-            let body = format!(
-                r#"{{"server":"mindstream-server","version":"0.1.0","protocol":{protocol},"signup":"open"}}"#
-            );
-            let err = CommandError::from(parse_server_info(200, body.as_bytes()).unwrap_err());
-            assert_eq!(err.reason.as_deref(), Some(reason));
-            assert!(err.message.contains(&format!("protocol {protocol}")));
-        }
     }
 }
