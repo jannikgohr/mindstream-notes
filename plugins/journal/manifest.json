@@ -8,7 +8,12 @@
   "entry": "plugin.wasm",
   "descriptionKey": "plugin.description",
   "icon": "icons/calendar.svg",
-  "permissions": ["notes.read", "notes.create"],
+  "permissions": [
+    "notes.read",
+    "notes.create",
+    "noteData.read",
+    "noteData.write"
+  ],
   "contributes": {
     "documentation": [
       {
@@ -60,9 +65,9 @@
         "command.openToday": "Open today's note",
         "settings.journal.title": "Daily notes",
         "settings.folder.label": "Daily notes folder",
-        "settings.folder.description": "Where daily notes are created and looked up. Without one, they go in the vault root.",
-        "settings.titleFormat.label": "Title format",
-        "settings.titleFormat.description": "How a daily note is named, such as YYYY-MM-DD or dddd, D MMMM YYYY. Notes named with an earlier format are no longer found.",
+        "settings.folder.description": "Where new daily notes are created. Without one, they go in the vault root.",
+        "settings.titleFormat.label": "Path format",
+        "settings.titleFormat.description": "How a new daily note is named, such as YYYY-MM-DD or dddd, D MMMM YYYY. Each / starts a folder: YYYY/MM-MMM/YYYY-MM-DD files it under 2026/12-Dec. Daily notes you already have stay where they are.",
         "settings.template.label": "Template",
         "settings.template.description": "A note copied into each new daily note. Its date placeholders use the daily note's day."
       },
@@ -80,9 +85,9 @@
         "command.openToday": "Heutige Notiz öffnen",
         "settings.journal.title": "Tagesnotizen",
         "settings.folder.label": "Ordner für Tagesnotizen",
-        "settings.folder.description": "Hier werden Tagesnotizen angelegt und gesucht. Ohne Ordner landen sie in der obersten Ebene des Tresors.",
-        "settings.titleFormat.label": "Titelformat",
-        "settings.titleFormat.description": "Wie eine Tagesnotiz heißt, etwa YYYY-MM-DD oder dddd, D MMMM YYYY. Notizen mit einem früheren Format werden nicht mehr gefunden.",
+        "settings.folder.description": "Hier werden neue Tagesnotizen angelegt. Ohne Ordner landen sie in der obersten Ebene des Tresors.",
+        "settings.titleFormat.label": "Pfadformat",
+        "settings.titleFormat.description": "Wie eine neue Tagesnotiz heißt, etwa YYYY-MM-DD oder dddd, D MMMM YYYY. Jeder / beginnt einen Ordner: YYYY/MM-MMM/YYYY-MM-DD legt sie unter 2026/12-Dez ab. Vorhandene Tagesnotizen bleiben, wo sie sind.",
         "settings.template.label": "Vorlage",
         "settings.template.description": "Eine Notiz, die in jede neue Tagesnotiz kopiert wird. Ihre Datumsplatzhalter verwenden den Tag der Tagesnotiz."
       }

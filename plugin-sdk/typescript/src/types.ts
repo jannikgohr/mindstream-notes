@@ -94,6 +94,8 @@ export type Effect =
       data?: Record<string, unknown>;
       /** A key of `data` to find the note by, instead of title and folder. */
       match?: string;
+      /** Folders under `parentId` a new note goes in, made if missing. */
+      folders?: string[];
     };
 
 /** One entry of an `openMenu` effect. */

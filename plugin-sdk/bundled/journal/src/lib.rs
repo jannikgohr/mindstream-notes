@@ -1,11 +1,12 @@
 //! Shipped Journal plugin: daily notes and a calendar of the notes on each day.
 //!
-//! A daily note is the note titled with the day, in the title format, directly
-//! inside the journal folder, and shows only on its own day. Other notes show
-//! on the day they were created and the day they were last edited. Days are
-//! local `YYYY-MM-DD` strings; the host clock turns them into titles, and the
-//! host's note queries bucket and count notes by their local day, so a render
-//! costs the same however many notes share a day.
+//! A daily note is the note Journal marked with its day (`day` in its note
+//! data) when it created it, wherever it is now, and shows only on its own
+//! day. Of two notes marked with one day, the one created first counts.
+//! Other notes show on the day they were created and the day they were last
+//! edited. Days are local `YYYY-MM-DD` strings; the host clock turns them into
+//! paths, and the host's note queries bucket and count notes by their local
+//! day, so a render costs the same however many notes share a day.
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 
@@ -13,10 +14,12 @@ mod view;
 
 wit_bindgen::generate!({ path: "../../wit", world: "mindstream:plugin/plugin" });
 use mindstream::plugin::clock::{self, TimeUnit};
-use mindstream::plugin::notes;
 use mindstream::plugin::types::NoteMeta;
+use mindstream::plugin::{note_data, notes};
 
-const DEFAULT_TITLE_FORMAT: &str = "YYYY-MM-DD";
+const DEFAULT_PATH_FORMAT: &str = "YYYY-MM-DD";
+/// The note data key that marks a daily note with its day.
+const DAY_KEY: &str = "day";
 const MAX_DAYS: u64 = 62;
 /// Notes listed for the selected day, besides its daily note.
 const MAX_LISTED: usize = 100;
@@ -40,6 +43,26 @@ fn day(value: &Value, field: &str) -> Result<String, String> {
     } else {
         Err(format!("{field} must be a YYYY-MM-DD date"))
     }
+}
+
+/// A path format split into its parts on each `/` outside a `[...]`
+/// literal, so `[/]` keeps a slash in a name.
+fn path_parts(format: &str) -> Vec<String> {
+    let mut parts = vec![String::new()];
+    let mut literal = false;
+    for c in format.chars() {
+        match c {
+            '[' => literal = true,
+            ']' => literal = false,
+            '/' if !literal => {
+                parts.push(String::new());
+                continue;
+            }
+            _ => {}
+        }
+        parts.last_mut().unwrap().push(c);
+    }
+    parts
 }
 
 /// The UTC offset at the end of an RFC 3339 timestamp, or `Z`.
@@ -81,13 +104,27 @@ impl<'a> Journal<'a> {
         format!("{day}T12:00:00{}", self.noon_offset)
     }
 
-    fn title(&self, timestamp: &str) -> Result<String, String> {
-        let format = self.setting("title-format").unwrap_or(DEFAULT_TITLE_FORMAT);
-        host(clock::format(
-            timestamp,
-            format,
-            self.input["locale"].as_str(),
-        ))
+    /// The folders under the daily notes folder and the title of the daily
+    /// note at `timestamp`, from the path format. Empty parts are skipped.
+    fn path(&self, timestamp: &str) -> Result<(Vec<String>, String), String> {
+        let format = self.setting("title-format").unwrap_or(DEFAULT_PATH_FORMAT);
+        let mut names = Vec::new();
+        for part in path_parts(format) {
+            let name = host(clock::format(
+                timestamp,
+                &part,
+                self.input["locale"].as_str(),
+            ))?;
+            let name = name.trim();
+            if !name.is_empty() {
+                names.push(name.to_string());
+            }
+        }
+        let title = match names.pop() {
+            Some(title) => title,
+            None => host(clock::format(timestamp, DEFAULT_PATH_FORMAT, None))?,
+        };
+        Ok((names, title))
     }
 
     fn today(&self) -> Result<String, String> {
@@ -95,12 +132,17 @@ impl<'a> Journal<'a> {
     }
 
     fn open_day(&self, day: &str) -> Result<Value, String> {
-        let title = self.title(&self.noon(day))?;
+        let (folders, title) = self.path(&self.noon(day))?;
         let mut effect = json!({
             "effect": "openOrCreateNote",
             "title": title,
             "parentId": self.folder(),
+            "data": { DAY_KEY: day },
+            "match": DAY_KEY,
         });
+        if !folders.is_empty() {
+            effect["folders"] = json!(folders);
+        }
         if let Some(template) = self.setting("template") {
             effect["template"] = json!({ "sourceNoteId": template, "date": day });
         }
@@ -114,27 +156,10 @@ impl<'a> Journal<'a> {
         let mut shown = Vec::new();
         for i in 0..count {
             let timestamp = host(clock::add(&start, i as i64, TimeUnit::Day))?;
-            let key = host(clock::format(&timestamp, "YYYY-MM-DD", None))?;
-            shown.push((key, self.title(&timestamp)?));
+            shown.push(host(clock::format(&timestamp, "YYYY-MM-DD", None))?);
         }
-        let last = shown.last().map(|(key, _)| key.clone()).unwrap_or_default();
-        let selected_title = self.title(&self.noon(selected))?;
-
-        let mut titles: Vec<String> = shown.iter().map(|(_, title)| title.clone()).collect();
-        titles.push(selected_title.clone());
-        let journal = host(notes::query(&notes::NoteQuery {
-            folder: Some(match self.folder() {
-                Some(id) => notes::FolderScope::Folder(id.into()),
-                None => notes::FolderScope::Root,
-            }),
-            days: None,
-            titles: Some(titles),
-            limit: None,
-        }))?;
-        let mut daily: HashMap<&str, &notes::DatedNote> = HashMap::new();
-        for note in &journal {
-            daily.entry(note.note.title.as_str()).or_insert(note);
-        }
+        let last = shown.last().cloned().unwrap_or_default();
+        let daily = self.daily_notes(from.min(selected), last.as_str().max(selected))?;
 
         // A daily note is not one of the other notes on the days it was
         // created or edited, its own included.
@@ -147,7 +172,10 @@ impl<'a> Journal<'a> {
             .map(|c| (c.day, c.notes))
             .collect();
             for note in daily.values() {
-                for day in dated_days(note) {
+                for day in [&note.created_day, &note.modified_day]
+                    .into_iter()
+                    .collect::<HashSet<_>>()
+                {
                     if let Some(count) = counts.get_mut(day) {
                         *count = count.saturating_sub(1);
                     }
@@ -158,10 +186,10 @@ impl<'a> Journal<'a> {
         let counts = others(from, &last)?;
 
         let mut days = Vec::new();
-        for (key, title) in &shown {
+        for key in &shown {
             days.push(json!({
                 "date": key,
-                "daily": daily.contains_key(title.as_str()),
+                "daily": daily.contains_key(key),
                 "notes": counts.get(key).copied().unwrap_or(0),
             }));
         }
@@ -195,7 +223,7 @@ impl<'a> Journal<'a> {
             "days": days,
             "selected": {
                 "date": selected,
-                "daily": daily.get(selected_title.as_str()).map(|d| summary(&d.note)),
+                "daily": daily.get(selected).map(|d| summary(&d.note)),
                 "more": total.saturating_sub(listed.len()),
                 "notes": listed,
             },
@@ -203,11 +231,42 @@ impl<'a> Journal<'a> {
     }
 }
 
-/// The days a note was created and last edited, each once.
-fn dated_days(note: &notes::DatedNote) -> impl Iterator<Item = &str> {
-    let created = note.created_day.as_str();
-    let modified = note.modified_day.as_str();
-    std::iter::once(created).chain((modified != created).then_some(modified))
+impl Journal<'_> {
+    /// The daily note of each day from `first` to `last` that has one: of the
+    /// notes marked with the day, the one created first, then the lowest id.
+    fn daily_notes(
+        &self,
+        first: &str,
+        last: &str,
+    ) -> Result<HashMap<String, notes::DatedNote>, String> {
+        let found = host(note_data::find(
+            DAY_KEY,
+            &json!(first).to_string(),
+            &json!(last).to_string(),
+        ))?;
+        let mut daily: HashMap<String, notes::DatedNote> = HashMap::new();
+        for found in found {
+            let Ok(day) = serde_json::from_str::<String>(&found.value) else {
+                continue;
+            };
+            let Some(note) = host(notes::get(&found.note))? else {
+                continue;
+            };
+            let first = daily
+                .get(&day)
+                .is_none_or(|kept| (&note.created, &note.id) < (&kept.note.created, &kept.note.id));
+            if first {
+                let local_day = |at: &str| host(clock::format(at, "YYYY-MM-DD", None));
+                let dated = notes::DatedNote {
+                    created_day: local_day(&note.created)?,
+                    modified_day: local_day(&note.modified)?,
+                    note,
+                };
+                daily.insert(day, dated);
+            }
+        }
+        Ok(daily)
+    }
 }
 
 fn summary(note: &NoteMeta) -> Value {
@@ -252,6 +311,17 @@ mod tests {
         ] {
             assert!(day(&bad, "d").is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_path_format_splits_on_slashes_outside_literals() {
+        assert_eq!(
+            path_parts("YYYY/MM-MMM/YYYY-MM-DD"),
+            ["YYYY", "MM-MMM", "YYYY-MM-DD"]
+        );
+        assert_eq!(path_parts("[A/B] YYYY"), ["[A/B] YYYY"]);
+        assert_eq!(path_parts("YYYY[/]MM/DD"), ["YYYY[/]MM", "DD"]);
+        assert_eq!(path_parts("/YYYY//DD/"), ["", "YYYY", "", "DD", ""]);
     }
 
     #[test]

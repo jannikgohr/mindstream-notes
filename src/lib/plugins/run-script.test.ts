@@ -14,6 +14,13 @@ vi.mock('$lib/stores/tree.svelte', () => ({ tree }));
 vi.mock('$lib/settings/store.svelte', () => ({
   getSettingValue: (id: string) => settings[id]
 }));
+const noteIndex = vi.hoisted(
+  () => [] as { noteId: string; key: string; json: string }[]
+);
+vi.mock('$lib/api/plugin-note-data', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/api/plugin-note-data')>()),
+  noteDataIndex: async () => noteIndex
+}));
 // The compiler itself is Wasm the unit tests do not build; this engine
 // stands in for it behind the real argument handling.
 const compile = vi.hoisted(() =>
@@ -202,6 +209,11 @@ describe('Journal', () => {
         created: new Date(2026, 10, 19, 9).toISOString()
       })
     };
+    noteIndex.splice(0, noteIndex.length, {
+      noteId: 'd',
+      key: 'day',
+      json: '"2026-11-19"'
+    });
   });
   afterEach(() => vi.useRealTimers());
 
@@ -237,7 +249,9 @@ describe('Journal', () => {
       effect: {
         effect: 'openOrCreateNote',
         title: '2026-11-23',
-        parentId: 'child'
+        parentId: 'child',
+        data: { day: '2026-11-23' },
+        match: 'day'
       }
     });
   });

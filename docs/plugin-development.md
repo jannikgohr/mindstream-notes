@@ -337,17 +337,17 @@ A toolbar button's or script command's export is called with the context object 
 behalf. The plugin computes, the app acts, and the plugin never touches the
 page:
 
-| Effect                                                                       | Does                                                                                  |
-| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `{ effect: "none" }`                                                         | nothing                                                                               |
-| `{ effect: "toast", message, kind? }`                                        | show a toast (`kind` `"info"`\|`"error"`)                                             |
-| `{ effect: "createNote", title, body, noteKind?, parentId? }`                | create + open a Markdown note or one of the plugin's own kinds (needs `notes.create`) |
-| `{ effect: "createNoteFromNote", sourceNoteId, parentId? }`                  | copy a source note (interpolated) into a new one (needs `notes.create`)               |
-| `{ effect: "insertMarkdown", markdown }`                                     | insert Markdown at the active note's cursor                                           |
-| `{ effect: "openMenu", items: [{ label, run: <effect> }] }`                  | show a menu; each item runs its nested effect                                         |
-| `{ effect: "openNote", noteId, preview? }`                                   | open a note (needs `notes.read`)                                                      |
-| `{ effect: "openOrCreateNote", title, parentId?, template?, data?, match? }` | open the note with that title in that folder, or create it (needs `notes.create`)     |
-| `{ effect: "openTabView", viewId }`                                          | open, or bring forward, one of the plugin's own `tabViews`                            |
+| Effect                                                                                 | Does                                                                                  |
+| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `{ effect: "none" }`                                                                   | nothing                                                                               |
+| `{ effect: "toast", message, kind? }`                                                  | show a toast (`kind` `"info"`\|`"error"`)                                             |
+| `{ effect: "createNote", title, body, noteKind?, parentId? }`                          | create + open a Markdown note or one of the plugin's own kinds (needs `notes.create`) |
+| `{ effect: "createNoteFromNote", sourceNoteId, parentId? }`                            | copy a source note (interpolated) into a new one (needs `notes.create`)               |
+| `{ effect: "insertMarkdown", markdown }`                                               | insert Markdown at the active note's cursor                                           |
+| `{ effect: "openMenu", items: [{ label, run: <effect> }] }`                            | show a menu; each item runs its nested effect                                         |
+| `{ effect: "openNote", noteId, preview? }`                                             | open a note (needs `notes.read`)                                                      |
+| `{ effect: "openOrCreateNote", title, parentId?, template?, data?, match?, folders? }` | open the note with that title in that folder, or create it (needs `notes.create`)     |
+| `{ effect: "openTabView", viewId }`                                                    | open, or bring forward, one of the plugin's own `tabViews`                            |
 
 `openOrCreateNote` is decided by the app against its live tree, one creation
 at a time per folder and title, so two quick calls make one note. A plugin's
@@ -363,7 +363,10 @@ the plugin's oldest note outside the trash whose value under the key equals
 `data[key]`, or creates one, one at a time per value. The value must be a
 number or a string of up to 255 bytes. A note with the right title but
 without the data is not taken over; folders other accounts shared are left
-out, as for [`noteData.find`](#data-on-a-note-notedataread-notedatawrite).
+out, as for [`noteData.find`](#data-on-a-note-notedataread-notedatawrite),
+and a new note is not created in one. With `match`, `folders: ["2026",
+"12-Dec"]` files a new note in those folders under `parentId`, found by name
+or made, one at a time per name.
 
 ```ts
 return {

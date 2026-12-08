@@ -183,7 +183,19 @@ describe('parsePluginEffect', () => {
       data: { day: '2026-11-23' },
       match: 'day'
     });
+    expect(
+      parsePluginEffect({
+        effect: 'openOrCreateNote',
+        title: 'T',
+        data: { day: 'd' },
+        match: 'day',
+        folders: ['2026', '12-Dec']
+      })
+    ).toMatchObject({ folders: ['2026', '12-Dec'] });
     for (const bad of [
+      { folders: ['2026'] },
+      { data: { day: 'd' }, match: 'day', folders: ['2026', ' '] },
+      { data: { day: 'd' }, match: 'day', folders: '2026' },
       { data: ['x'] },
       { data: null },
       { match: 'day' },
