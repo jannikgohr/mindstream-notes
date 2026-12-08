@@ -267,6 +267,7 @@ fn apply_note_read_only_pull_discards_local_crdt_edits() {
         created: at("2026-05-01T12:00:00Z"),
         modified: at("2026-05-02T12:00:00Z"),
         tags_state: tags_crdt::init(&remote_tags),
+        plugin_data_state: Vec::new(),
         trashed_at: None,
         yrs_state: yrs_doc::init_with_markdown("remote"),
         body: "remote rendered".into(),

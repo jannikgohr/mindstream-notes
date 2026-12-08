@@ -458,7 +458,8 @@ fn note_as_it_is(conn: &Connection, id: &str, parent: Option<String>) -> AppResu
     Ok(conn.query_row(
         &format!(
             "SELECT title, position, created, modified, tags_state, trashed_at, yrs_state, body,
-                    favourite, note_kind, from_space, from_uid, {KEY_COLUMNS}, unknown_fields
+                    favourite, note_kind, from_space, from_uid, {KEY_COLUMNS}, unknown_fields,
+                    plugin_data_state
                FROM notes WHERE id = ?1"
         ),
         params![id],
@@ -471,6 +472,7 @@ fn note_as_it_is(conn: &Connection, id: &str, parent: Option<String>) -> AppResu
                 created: r.get(2)?,
                 modified: r.get(3)?,
                 tags_state: r.get::<_, Option<Vec<u8>>>(4)?.unwrap_or_default(),
+                plugin_data_state: r.get::<_, Option<Vec<u8>>>(17)?.unwrap_or_default(),
                 trashed_at: r.get(5)?,
                 yrs_state: r.get::<_, Option<Vec<u8>>>(6)?.unwrap_or_default(),
                 body: r.get(7)?,
@@ -995,6 +997,7 @@ pub fn e2e_write_filed(
                 created: now,
                 modified: now,
                 tags_state: mindstream_storage_core::tags_crdt::init(&[]),
+                plugin_data_state: Vec::new(),
                 trashed_at: None,
                 yrs_state: Vec::new(),
                 body: String::new(),

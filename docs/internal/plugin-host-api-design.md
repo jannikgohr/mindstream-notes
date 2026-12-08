@@ -429,6 +429,12 @@ each value the JSON text. The code is `storage-core/src/plugin_data.rs`, the `no
 - A write is a synced edit (`notes_rev` counts the column) but no edit of the
   note: `modified` and `change_seq` stay, so no plugin, the writer included,
   gets `note.changed` for it, and an open editor never conflicts with it.
+- It syncs as the note payload's optional `plugin_data_state`, which an app
+  without the field carries back as an unknown key. A pull and a push retry
+  merge it as they merge tags, and a pull that leaves this device holding
+  entries the server lacks keeps the note unsent. A read-only share takes the
+  server's. Moves and backups keep it. Conflict copies and unsynced copies
+  start without it, and restoring a version leaves it as it is.
 - The data stays when the plugin is disabled or removed. The note details
   list the plugins with data on the note, installed or not, and remove one
   plugin's data as a synced edit, by deleting every key in its map. A

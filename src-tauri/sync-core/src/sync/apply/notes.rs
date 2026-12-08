@@ -29,6 +29,7 @@ pub(in crate::sync) struct LocalNoteState {
     pub(super) favourite: i64,
     pub(super) note_kind: String,
     pub(super) tags_state: Vec<u8>,
+    pub(super) plugin_data_state: Vec<u8>,
     pub(super) scope: Option<String>,
     pub(super) order: MoveKey,
 }
@@ -299,7 +300,8 @@ fn apply_at(
                 &format!(
                     "SELECT yrs_state, rev > pushed_rev, created, modified,
                             parent_collection_id, trashed_at, title, body, position,
-                            favourite, note_kind, tags_state, space_id, {KEY_COLUMNS}
+                            favourite, note_kind, tags_state, space_id, {KEY_COLUMNS},
+                            plugin_data_state
                      FROM notes WHERE id = ?1"
                 ),
                 params![payload.id],
@@ -319,6 +321,7 @@ fn apply_at(
                         tags_state: r.get::<_, Option<Vec<u8>>>(11)?.unwrap_or_default(),
                         scope: spaces::scope(r.get(12)?),
                         order: read_key(r, 13)?,
+                        plugin_data_state: r.get::<_, Option<Vec<u8>>>(17)?.unwrap_or_default(),
                     })
                 },
             )
@@ -383,6 +386,7 @@ fn apply_at(
                     favourite: payload.favourite as i64,
                     note_kind: payload.note_kind.clone(),
                     tags_state: payload.tags_state.clone(),
+                    plugin_data_state: payload.plugin_data_state.clone(),
                     scope: scope.map(str::to_string),
                     order: payload.order,
                 };
@@ -700,9 +704,22 @@ fn apply_at(
             }
             _ => (payload.tags_state.clone(), remote_tags.clone()),
         };
+        let final_plugin_data_state = match &existing {
+            Some(local) if !remote_authoritative => mindstream_storage_core::plugin_data::merge(
+                &local.plugin_data_state,
+                &payload.plugin_data_state,
+            ),
+            _ => payload.plugin_data_state.clone(),
+        };
         // Keep it unsent when we preserved local metadata so the next push
         // sends it to the server; otherwise follow the body merge.
         let tags_need_push = final_tags != remote_tags;
+        let plugin_data_needs_push = !mindstream_storage_core::plugin_data::same_entries(
+            &final_plugin_data_state,
+            &payload.plugin_data_state,
+        );
+        let final_plugin_data_state =
+            (!final_plugin_data_state.is_empty()).then_some(final_plugin_data_state);
         // A row another space takes over may hold what that space's item
         // lacks: edits made where it was. Those go up, without its name and
         // place going with them.
@@ -710,7 +727,7 @@ fn apply_at(
         let final_unsent = keep_local_meta
             || brings_content
             || lost_on_server
-            || (preserve_local_edits && tags_need_push)
+            || (preserve_local_edits && (tags_need_push || plugin_data_needs_push))
             || unsent_after;
 
         // The later of the two orders, unless the row changes space: then
@@ -747,7 +764,7 @@ fn apply_at(
                      favourite = ?10, note_kind = ?11,
                      tags_state = ?12, space_id = ?13,
                      moved_at = ?15, carry_gen = ?16, carry_depth = ?17, carried_at = ?18,
-                     unknown_fields = ?19
+                     unknown_fields = ?19, plugin_data_state = ?20
                  WHERE id = ?14",
                 params![
                     final_parent,
@@ -769,6 +786,7 @@ fn apply_at(
                     order.carry_depth,
                     order.carried_at,
                     unknown,
+                    final_plugin_data_state,
                 ],
             )?;
         } else {
@@ -778,10 +796,10 @@ fn apply_at(
                                     rev, pushed_rev,
                                     favourite, note_kind, tags_state, space_id,
                                     moved_at, carry_gen, carry_depth, carried_at,
-                                    unknown_fields)
+                                    unknown_fields, plugin_data_state)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1,
                          CASE WHEN ?10 THEN 0 ELSE 1 END, ?11, ?12, ?13, ?14,
-                         ?15, ?16, ?17, ?18, ?19)",
+                         ?15, ?16, ?17, ?18, ?19, ?20)",
                 params![
                     payload.id,
                     final_parent,
@@ -802,6 +820,7 @@ fn apply_at(
                     order.carry_depth,
                     order.carried_at,
                     unknown,
+                    final_plugin_data_state,
                 ],
             )?;
         }

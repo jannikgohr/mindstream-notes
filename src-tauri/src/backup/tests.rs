@@ -893,6 +893,13 @@ fn merge_adds_missing_rows_and_strips_sync_metadata() {
         conn.pragma_update(None, "foreign_keys", "ON").unwrap();
         migrations::run(&mut conn).unwrap();
         seed_backup_db(&conn, "BACKUP");
+        mindstream_storage_core::plugin_data::write(
+            &mut conn,
+            "com.example.p",
+            "note_BACKUP",
+            &[("day".into(), Some("\"2026-12-08\"".into()))],
+        )
+        .unwrap();
         conn
     };
 
@@ -929,6 +936,20 @@ fn merge_adds_missing_rows_and_strips_sync_metadata() {
         })
         .unwrap();
     assert_eq!(tag_count, 1);
+
+    // Plugin data carried over.
+    let data = live_db
+        .with_conn(|c| {
+            Ok(mindstream_storage_core::plugin_data::subject(
+                c,
+                "com.example.p",
+                "note_BACKUP",
+            )?)
+        })
+        .unwrap()
+        .unwrap()
+        .entries;
+    assert_eq!(data.get("day").map(String::as_str), Some("\"2026-12-08\""));
 
     // Asset carried, with stripped UID + dirty=1.
     let asset_uid: Option<String> = live_db

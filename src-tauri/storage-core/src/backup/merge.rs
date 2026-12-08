@@ -103,7 +103,8 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
     // ---- Notes ----
     let mut stmt = backup.prepare(
         "SELECT id, parent_collection_id, title, body, position, created, modified,
-                trashed_at, favourite, yrs_state, note_kind, tags_state, unknown_fields
+                trashed_at, favourite, yrs_state, note_kind, tags_state, unknown_fields,
+                plugin_data_state
          FROM notes",
     )?;
     let note_rows = stmt
@@ -122,6 +123,7 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
                 r.get::<_, String>(10)?,
                 r.get::<_, Option<Vec<u8>>>(11)?,
                 r.get::<_, Option<Vec<u8>>>(12)?,
+                r.get::<_, Option<Vec<u8>>>(13)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -143,6 +145,7 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
         note_kind,
         tags_state,
         unknown,
+        plugin_data_state,
     ) in &note_rows
     {
         let exists: Option<i64> = tx
@@ -177,8 +180,9 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
         tx.execute(
             "INSERT INTO notes(id, parent_collection_id, title, body, position,
                                 created, modified, note_kind, trashed_at,
-                                favourite, yrs_state, tags_state, unknown_fields)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                                favourite, yrs_state, tags_state, unknown_fields,
+                                plugin_data_state)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 id,
                 resolved_parent,
@@ -193,6 +197,7 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
                 yrs_state,
                 tags_state,
                 unknown,
+                plugin_data_state,
             ],
         )?;
         notes_added += 1;

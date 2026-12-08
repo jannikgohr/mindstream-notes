@@ -66,6 +66,7 @@ pub(super) struct UnpushedNote {
     pub(super) favourite: bool,
     pub(super) note_kind: String,
     pub(super) tags_state: Vec<u8>,
+    pub(super) plugin_data_state: Vec<u8>,
     pub(super) order: MoveKey,
     /// The item this row's item came from, see `claim::arrived`.
     pub(super) came_from: Option<Link>,
@@ -140,7 +141,8 @@ pub(super) fn load_unpushed_notes(db: &Db, scope: Option<&str>) -> AppResult<Vec
         let mut stmt = c.prepare(&format!(
             "SELECT id, parent_collection_id, title, position, created, modified,
                     trashed_at, yrs_state, {}, body, favourite, note_kind,
-                    tags_state, {KEY_COLUMNS}, from_space, from_uid, rev, unknown_fields
+                    tags_state, {KEY_COLUMNS}, from_space, from_uid, rev, unknown_fields,
+                    plugin_data_state
              FROM notes WHERE rev > pushed_rev AND claim = 'home'
                AND NOT {}
                AND space_id = ?1",
@@ -167,6 +169,7 @@ pub(super) fn load_unpushed_notes(db: &Db, scope: Option<&str>) -> AppResult<Vec
                 order: read_key(r, 13)?,
                 came_from: stored_link(r.get(17)?, r.get(18)?),
                 unknown: unknown_from_column(r.get(20)?),
+                plugin_data_state: r.get::<_, Option<Vec<u8>>>(21)?.unwrap_or_default(),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
