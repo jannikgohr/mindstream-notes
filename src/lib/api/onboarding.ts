@@ -8,6 +8,7 @@ import {
 import { createNote } from './notes';
 import { mockApi } from './mock-store';
 import { browserStorageEnabled } from '../browser/commands';
+import { browserTabVaultId } from '../browser/vaults';
 import { readAppStorage, writeAppStorage } from '$lib/storage/app-storage';
 
 export const ONBOARDING_STEPS = [
@@ -99,15 +100,20 @@ export function restartOnboarding(): Promise<OnboardingProgress> {
     undefined,
     () => {
       const previous = browserProgress();
-      return previous.status === 'inProgress'
-        ? previous
-        : saveBrowser({
-            ...previous,
-            id: crypto.randomUUID(),
-            status: 'inProgress',
-            step: 'account',
-            freshInstall: false
-          });
+      const vaultId = browserTabVaultId();
+      if (previous.status === 'inProgress') {
+        if (previous.vaultId !== null && previous.vaultId !== vaultId)
+          throw new Error('setup is open in another vault');
+        return saveBrowser({ ...previous, vaultId });
+      }
+      return saveBrowser({
+        ...previous,
+        id: crypto.randomUUID(),
+        status: 'inProgress',
+        step: 'account',
+        vaultId,
+        freshInstall: false
+      });
     },
     parseOnboarding
   );

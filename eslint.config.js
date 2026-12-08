@@ -183,12 +183,15 @@ export default ts.config(
   {
     // The gate's own modules, and the writers that must work without a vault:
     // draft recovery keeps typing safe when the vault connection is lost, the
-    // vault picker window has no vault, the error reporter only reports, and
-    // the e2e mock store stands in for the backend.
+    // vault picker window and the browser's vault list belong to no vault, the
+    // error reporter only reports, and the e2e mock store stands in for the
+    // backend.
     files: [
       'src/lib/storage/app-storage.ts',
       'src/lib/api/core.ts',
       'src/lib/browser/recovery.ts',
+      'src/lib/browser/vaults.ts',
+      'src/lib/browser/vault-manage.ts',
       'src/routes/vault-picker/+page.svelte',
       'src/lib/runtime-errors.ts',
       'src/lib/api/mock-store.ts'

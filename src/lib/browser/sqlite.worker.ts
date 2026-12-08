@@ -1,6 +1,6 @@
 import { packBackup, unpackBackup, type BackupParts } from './backup-archive';
 import { PickedFiles } from './picked-files';
-import { vaultNamespace } from './namespace';
+import { vaultNamespace, type VaultTarget } from './namespace';
 import {
   parseRequest,
   STORAGE_METHOD_SCOPE,
@@ -45,6 +45,7 @@ interface WasmModule {
   BrowserDatabase: {
     open(): Promise<WasmDatabase>;
     open_vault(): Promise<WasmDatabase>;
+    open_named_vault(id: string): Promise<WasmDatabase>;
     open_test_vault(id: string): Promise<WasmDatabase>;
   };
 }
@@ -57,7 +58,7 @@ const worker = self as unknown as {
 };
 let database: WasmDatabase | undefined;
 let scope: 'proof' | 'vault' = 'proof';
-let testId: string | undefined;
+let target: VaultTarget = {};
 let releaseOwnership: (() => void) | undefined;
 
 async function open(reset = false) {
@@ -78,7 +79,7 @@ async function open(reset = false) {
     void worker.navigator.locks
       .request(
         scope === 'vault'
-          ? vaultNamespace(testId).lock
+          ? vaultNamespace(target).lock
           : 'mindstream:sqlite-proof:pool',
         { mode: 'exclusive', ifAvailable: true },
         async (lock) => {
@@ -99,10 +100,10 @@ async function open(reset = false) {
   });
   try {
     if (reset) {
-      if (!testId) throw new Error('Only a test vault can be reset');
+      if (!target.testId) throw new Error('Only a test vault can be reset');
       const root = await worker.navigator.storage.getDirectory();
       try {
-        await root.removeEntry(vaultNamespace(testId).directory, {
+        await root.removeEntry(vaultNamespace(target).directory, {
           recursive: true
         });
       } catch (error) {
@@ -116,11 +117,13 @@ async function open(reset = false) {
     ).href;
     const wasm = (await import(/* @vite-ignore */ moduleUrl)) as WasmModule;
     await wasm.default();
-    database = await (scope === 'vault'
-      ? testId
-        ? wasm.BrowserDatabase.open_test_vault(testId)
-        : wasm.BrowserDatabase.open_vault()
-      : wasm.BrowserDatabase.open());
+    database = await (scope !== 'vault'
+      ? wasm.BrowserDatabase.open()
+      : target.testId
+        ? wasm.BrowserDatabase.open_test_vault(target.testId)
+        : target.vaultId
+          ? wasm.BrowserDatabase.open_named_vault(target.vaultId)
+          : wasm.BrowserDatabase.open_vault());
   } catch (error) {
     releaseOwnership?.();
     releaseOwnership = undefined;
@@ -138,22 +141,28 @@ async function handle(request: StorageRequest): Promise<unknown> {
         message: 'Reset requires a fresh storage worker'
       };
     scope = 'vault';
-    testId = request.args.testId;
+    target = { testId: request.args.testId };
     await open(true);
     return;
   }
   if (request.method === 'open') {
     const requestedScope = request.args?.scope ?? 'proof';
+    const requested = {
+      testId: request.args?.testId,
+      vaultId: request.args?.vaultId
+    };
     if (
       database &&
-      (scope !== requestedScope || testId !== request.args?.testId)
+      (scope !== requestedScope ||
+        target.testId !== requested.testId ||
+        target.vaultId !== requested.vaultId)
     )
       throw {
         code: 'invalidArgument',
         message: 'Storage scope cannot change while open'
       };
     scope = requestedScope;
-    testId = request.args?.testId;
+    target = requested;
   }
   if (STORAGE_METHOD_SCOPE[request.method] === 'vault' && scope !== 'vault')
     throw {

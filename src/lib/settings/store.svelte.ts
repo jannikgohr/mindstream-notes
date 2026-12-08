@@ -35,6 +35,7 @@ import {
 } from '$lib/storage/vault-access.svelte';
 import { createPersistenceDrain } from '$lib/persistence/drain';
 import { UI_PREFERENCE_IDS } from '$lib/preferences';
+import { browserTabVaultId } from '$lib/browser/vaults';
 import {
   FILE_TREE_TOOLBAR_STORAGE_KEY,
   hasExistingAppData
@@ -165,7 +166,7 @@ export function defaultForSetting(def: Setting): unknown {
   return 'default' in def ? def.default : undefined;
 }
 
-let activeSettingsVaultId = DEFAULT_VAULT_ID;
+let activeSettingsVaultId = isTauri() ? DEFAULT_VAULT_ID : browserTabVaultId();
 
 function vaultStorageKey(vaultId: string): string {
   return `${VAULT_STORAGE_KEY_PREFIX}${vaultId}`;
@@ -314,6 +315,24 @@ onVaultAccessChange((status, previous) => {
   }
   settings.values = loadRaw(activeSettingsVaultId);
 });
+
+// Tabs on different vaults run at once and save the whole device bucket, so
+// each takes in what the others save before it saves over it.
+if (!isTauri() && typeof window !== 'undefined')
+  window.addEventListener('storage', (event) => {
+    if (event.key !== DEVICE_STORAGE_KEY || event.storageArea !== localStorage)
+      return;
+    const device = pickScoped(readStorage(DEVICE_STORAGE_KEY), 'D');
+    for (const id of Object.keys(settings.values))
+      if (
+        settingDef(id)?.scope === 'D' &&
+        !(id in device) &&
+        !(id in SETTING_BINDINGS)
+      )
+        delete settings.values[id];
+    for (const [id, value] of Object.entries(device))
+      if (!(id in SETTING_BINDINGS)) settings.values[id] = value;
+  });
 
 let nativeReady: Promise<void> | null = null;
 const acceptedWrites = createPersistenceDrain();

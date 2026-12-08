@@ -1,4 +1,5 @@
 import { isMobile } from '$lib/platform';
+import { browserVaultsEnabled } from '$lib/browser/vaults';
 import {
   assertBoolean,
   assertRecord,
@@ -46,7 +47,10 @@ export function getVaultWindowState(): Promise<VaultWindowState> {
   return invokeOrFallback(
     TauriCommandName.GetVaultWindowState,
     undefined,
-    () => ({ supervised: false, vaults: [] }),
+    async () =>
+      browserVaultsEnabled()
+        ? (await import('$lib/browser/vault-manage')).browserVaultWindowState()
+        : { supervised: false, vaults: [] },
     parseVaultWindowState
   );
 }

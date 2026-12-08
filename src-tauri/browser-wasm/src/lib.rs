@@ -105,6 +105,33 @@ struct BrowserBackup {
     account_present: bool,
 }
 
+/// Which pool a worker opens. Each has its own OPFS directory and lock.
+#[derive(Clone, Copy)]
+enum Store<'a> {
+    Proof,
+    /// The browser's first vault, from before there could be several.
+    Vault,
+    Named(&'a str),
+    Test(&'a str),
+}
+
+/// Matches `isTestVaultId` in src/lib/browser/namespace.ts.
+fn check_vault_id(id: &str) -> Result<(), JsValue> {
+    let valid = !id.is_empty()
+        && id.len() <= 48
+        && (id.as_bytes()[0].is_ascii_lowercase() || id.as_bytes()[0].is_ascii_digit())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if valid {
+        Ok(())
+    } else {
+        Err(command_error(AppError::InvalidArg(
+            "Invalid browser vault identifier".into(),
+        )))
+    }
+}
+
 #[wasm_bindgen]
 pub struct BrowserDatabase {
     conn: Option<Connection>,
@@ -117,26 +144,22 @@ pub struct BrowserDatabase {
 impl BrowserDatabase {
     /// The worker must hold the origin's pool lock before calling this.
     pub async fn open() -> Result<BrowserDatabase, JsValue> {
-        Self::open_database(true, None).await
+        Self::open_database(Store::Proof).await
     }
 
     pub async fn open_vault() -> Result<BrowserDatabase, JsValue> {
-        Self::open_database(false, None).await
+        Self::open_database(Store::Vault).await
+    }
+
+    /// A vault the user created besides the first. The worker holds its lock.
+    pub async fn open_named_vault(id: String) -> Result<BrowserDatabase, JsValue> {
+        check_vault_id(&id)?;
+        Self::open_database(Store::Named(&id)).await
     }
 
     pub async fn open_test_vault(id: String) -> Result<BrowserDatabase, JsValue> {
-        if id.is_empty()
-            || id.len() > 48
-            || !id.as_bytes()[0].is_ascii_lowercase() && !id.as_bytes()[0].is_ascii_digit()
-            || !id
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        {
-            return Err(command_error(AppError::InvalidArg(
-                "Invalid browser test vault identifier".into(),
-            )));
-        }
-        Self::open_database(false, Some(&id)).await
+        check_vault_id(&id)?;
+        Self::open_database(Store::Test(&id)).await
     }
 
     pub fn invoke(
@@ -430,25 +453,26 @@ impl BrowserDatabase {
 }
 
 impl BrowserDatabase {
-    async fn open_database(
-        is_proof: bool,
-        test_id: Option<&str>,
-    ) -> Result<BrowserDatabase, JsValue> {
+    async fn open_database(store: Store<'_>) -> Result<BrowserDatabase, JsValue> {
+        let is_proof = matches!(store, Store::Proof);
+        let (directory, vfs_name) = match store {
+            Store::Proof => (".mindstream-sqlite-proof".into(), "mindstream-proof".into()),
+            Store::Vault => (
+                ".mindstream-browser-vault".into(),
+                "mindstream-vault".into(),
+            ),
+            Store::Named(id) => (
+                format!(".mindstream-browser-vault-{id}"),
+                format!("mindstream-vault-{id}"),
+            ),
+            Store::Test(id) => (
+                format!(".mindstream-browser-test-{id}"),
+                format!("mindstream-test-{id}"),
+            ),
+        };
         let cfg = OpfsSAHPoolCfg {
-            directory: if let Some(id) = test_id {
-                format!(".mindstream-browser-test-{id}")
-            } else if is_proof {
-                ".mindstream-sqlite-proof".into()
-            } else {
-                ".mindstream-browser-vault".into()
-            },
-            vfs_name: if let Some(id) = test_id {
-                format!("mindstream-test-{id}")
-            } else if is_proof {
-                "mindstream-proof".into()
-            } else {
-                "mindstream-vault".into()
-            },
+            directory,
+            vfs_name,
             ..Default::default()
         };
         let pool = install::<sqlite_wasm_rs::WasmOsCallback>(&cfg, true)
@@ -473,13 +497,15 @@ impl BrowserDatabase {
             // rollback journals, with all access serialized by one worker.
             conn.pragma_update(None, "journal_mode", "DELETE")?;
             conn.pragma_update(None, "synchronous", "FULL")?;
-            if fresh && !is_proof {
+            // A vault the user creates starts empty, as in the released app.
+            let seed: Option<fn(&Connection) -> Result<(), AppError>> = match store {
+                Store::Test("pages-demo") => Some(demo::seed),
+                Store::Vault | Store::Test(_) => Some(demo_notes::seed),
+                Store::Proof | Store::Named(_) => None,
+            };
+            if let (true, Some(seed)) = (fresh, seed) {
                 let tx = conn.transaction()?;
-                if test_id == Some("pages-demo") {
-                    demo::seed(&tx)?;
-                } else {
-                    demo_notes::seed(&tx)?;
-                }
+                seed(&tx)?;
                 tx.commit()?;
             }
             if !is_proof {
