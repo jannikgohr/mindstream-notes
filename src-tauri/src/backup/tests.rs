@@ -32,6 +32,7 @@ fn seed_notes_and_folders(db: &Db) {
                 body: Some("body".into()),
                 parent_collection_id: Some(folder.clone()),
                 note_kind: None,
+                tags: Vec::new(),
             },
         )
     })
@@ -44,6 +45,7 @@ fn seed_notes_and_folders(db: &Db) {
                 body: Some("".into()),
                 parent_collection_id: None,
                 note_kind: None,
+                tags: Vec::new(),
             },
         )
     })

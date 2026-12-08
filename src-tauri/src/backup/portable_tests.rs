@@ -38,6 +38,7 @@ impl Fixture {
                 body: Some("Backup body".into()),
                 parent_collection_id: None,
                 note_kind: None,
+                tags: Vec::new(),
             },
         )
         .unwrap();
@@ -528,6 +529,7 @@ fn produce_native_restore_fixture() {
             body: Some("Peer body".into()),
             parent_collection_id: None,
             note_kind: None,
+            tags: Vec::new(),
         },
     )
     .unwrap();

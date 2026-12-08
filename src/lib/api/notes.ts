@@ -167,6 +167,7 @@ export interface CreateNoteInput {
   parent_collection_id?: string | null;
   /** Defaults to 'markdown' server-side when omitted. */
   note_kind?: NoteKind;
+  tags?: string[];
 }
 
 export interface UpdateNoteInput {
@@ -358,6 +359,13 @@ function assertCreateNoteInput(input: CreateNoteInput): void {
   }
   if (input.note_kind !== undefined && !isSupportedNoteKind(input.note_kind)) {
     throw new Error('CreateNoteInput.note_kind is not a supported note kind');
+  }
+  if (
+    input.tags !== undefined &&
+    (!Array.isArray(input.tags) ||
+      input.tags.some((t) => typeof t !== 'string'))
+  ) {
+    throw new Error('CreateNoteInput.tags must be an array of strings');
   }
 }
 

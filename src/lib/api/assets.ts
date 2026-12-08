@@ -63,9 +63,13 @@ export interface ImportPdfNoteInput {
   title?: string;
   parent_collection_id?: string | null;
   bytes: number[];
+  tags?: string[];
 }
 
-export interface ImportInkPdfNoteInput extends ImportPdfNoteInput {
+export interface ImportInkPdfNoteInput extends Omit<
+  ImportPdfNoteInput,
+  'tags'
+> {
   asset_id: string;
   yrs_state: number[];
 }

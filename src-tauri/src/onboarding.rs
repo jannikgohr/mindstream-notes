@@ -283,6 +283,7 @@ fn finish(
                         body: Some(note.body),
                         parent_collection_id: None,
                         note_kind: None,
+                        tags: Vec::new(),
                     },
                     None,
                 )?;

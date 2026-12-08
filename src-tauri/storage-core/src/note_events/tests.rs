@@ -17,6 +17,7 @@ fn create(conn: &Connection, kind: NoteKind) -> String {
             body: Some(String::new()),
             parent_collection_id: None,
             note_kind: Some(kind),
+            tags: Vec::new(),
         },
     )
     .unwrap();

@@ -447,6 +447,7 @@ mod tests {
             body: None,
             parent_collection_id: None,
             note_kind: None,
+            tags: Vec::new(),
         };
         let note = notes::create(&conn, input).unwrap();
         conn.execute(

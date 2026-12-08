@@ -442,6 +442,7 @@ fn create_note_of_kind(db: &Db, kind: &str) -> String {
                 body: None,
                 parent_collection_id: None,
                 note_kind: Some(kind.parse().unwrap()),
+                tags: Vec::new(),
             },
         )?
         .summary

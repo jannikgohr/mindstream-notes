@@ -92,6 +92,7 @@ mod tests {
                         body: Some("# Hi\n\nhello world".into()),
                         parent_collection_id: None,
                         note_kind: Some("markdown".into()),
+                        tags: Vec::new(),
                     },
                 )
             })
