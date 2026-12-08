@@ -29,6 +29,9 @@
 # desktopSystems in ci-test-plan.mjs). Other PRs run them on Linux alone: most
 # changes act the same everywhere, and macOS runners are often unavailable.
 #
+# Each job's timeout-minutes is about 2-3x its p95 over recent green runs, so
+# a hang fails in minutes. Measure again before you raise one.
+#
 # Android isn't tested here — its build matrix lives in release.yml because
 # it needs the NDK (~1.5 GB) and a signing keystore.
 
@@ -147,7 +150,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    timeout-minutes: 12
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -227,18 +230,9 @@ jobs:
       # run tests the native tray menu under xvfb and a session bus.
       - name: Install Linux system deps
         if: runner.os == 'Linux'
-        timeout-minutes: 20
+        timeout-minutes: 10
         run: |
-          sudo apt-get \
-            -o Acquire::Retries=2 \
-            -o Acquire::http::Timeout=15 \
-            -o Acquire::https::Timeout=15 \
-            update
-          sudo apt-get \
-            -o Acquire::Retries=2 \
-            -o Acquire::http::Timeout=15 \
-            -o Acquire::https::Timeout=15 \
-            install -y --no-install-recommends \
+          scripts/ci-apt-install.sh --no-install-recommends \
             libwebkit2gtk-4.1-dev \
             libsoup-3.0-dev \
             libgtk-3-dev \
@@ -389,7 +383,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.97.1
@@ -435,7 +429,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    timeout-minutes: 30
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -512,7 +506,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: changes
     if: needs.changes.outputs.server == 'true'
-    timeout-minutes: 30
+    timeout-minutes: 15
     env:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
     services:
@@ -581,7 +575,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: changes
     if: needs.changes.outputs.e2e == 'true'
-    timeout-minutes: 10
+    timeout-minutes: 20
     # Keep this tag in sync with @playwright/test in pnpm-lock.yaml.
     container:
       image: mcr.microsoft.com/playwright:v1.61.1-noble
@@ -620,7 +614,7 @@ jobs:
     if: github.event.action != 'labeled' || contains(fromJSON('["ci:app-e2e","ci:all-os"]'), github.event.label.name)
     name: Prettier + ESLint (web + docs)
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
@@ -680,7 +674,7 @@ jobs:
     runs-on: ubuntu-24.04
     needs: changes
     if: needs.changes.outputs.e2e == 'true'
-    timeout-minutes: 60
+    timeout-minutes: 25
     env:
       NODE_OPTIONS: --max-old-space-size=4096
     steps:
@@ -690,10 +684,8 @@ jobs:
       # below and is waited for just before the build.
       - name: Start installing desktop build dependencies
         run: |
-          scripts/ci-background.sh start apt bash -ec '
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libsoup-3.0-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev
-          '
+          scripts/ci-background.sh start apt 10m scripts/ci-apt-install.sh --no-install-recommends \
+            libwebkit2gtk-4.1-dev libsoup-3.0-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev
       - uses: pnpm/action-setup@v4
         with:
           version: 10
@@ -733,6 +725,7 @@ jobs:
           key: fixtures-v2-conformance-${{ runner.os }}-${{ runner.arch }}-${{ steps.fixture_toolchain.outputs.cachekey }}-${{ steps.fixture_node.outputs.node-version }}-${{ hashFiles('pnpm-lock.yaml', 'tsconfig.json', 'plugin-sdk/typescript/tsconfig.json', 'plugin-sdk/**/Cargo.lock', 'plugin-sdk/fixtures.mjs', 'plugin-sdk/fixture-cache.mjs', 'plugin-sdk/wit/**', 'plugin-sdk/typescript/lib/**', 'plugin-sdk/typescript/src/**', 'plugin-sdk/typescript/package.json', 'plugin-sdk/conformance/rust/Cargo.toml', 'plugin-sdk/conformance/rust/src/**', 'plugin-sdk/conformance/typescript/main.ts', 'plugin-sdk/prototypes/templates-rust/Cargo.toml', 'plugin-sdk/prototypes/templates-rust/src/**', 'plugin-sdk/examples/templates-typescript/*.ts', 'plugin-sdk/examples/typst-typescript/*.ts') }}
       - run: cargo install tauri-driver --locked
       - name: Wait for desktop build dependencies
+        timeout-minutes: 12
         run: scripts/ci-background.sh wait apt
       # The suites' own build path (helpers/preflight.ts), not a second recipe
       # that could drift from it.
@@ -774,7 +767,7 @@ jobs:
     runs-on: ubuntu-24.04
     needs: [changes, app-e2e-build]
     if: needs.changes.outputs.e2e == 'true'
-    timeout-minutes: 90
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -800,13 +793,12 @@ jobs:
       # they would save is not worth getting that wrong.
       - name: Start disposable collaboration backend
         if: matrix.suite != 'single'
-        run: scripts/ci-background.sh start backend node backend/scripts/test-stack.mjs up
+        run: scripts/ci-background.sh start backend 10m node backend/scripts/test-stack.mjs up
       - name: Start installing desktop test dependencies
         run: |
-          scripts/ci-background.sh start apt bash -ec '
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libsoup-3.0-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev webkit2gtk-driver xvfb xauth scrot dbus-x11 gnome-keyring
-          '
+          scripts/ci-background.sh start apt 10m scripts/ci-apt-install.sh --no-install-recommends \
+            libwebkit2gtk-4.1-dev libsoup-3.0-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev \
+            webkit2gtk-driver xvfb xauth scrot dbus-x11 gnome-keyring
       - uses: pnpm/action-setup@v4
         with:
           version: 10
@@ -833,9 +825,11 @@ jobs:
           rmdir .output/app-e2e-bin
 
       - name: Wait for desktop test dependencies
+        timeout-minutes: 12
         run: scripts/ci-background.sh wait apt
       - name: Wait for disposable collaboration backend
         if: matrix.suite != 'single'
+        timeout-minutes: 12
         run: scripts/ci-background.sh wait backend
       - name: Run packaged app suite
         env:

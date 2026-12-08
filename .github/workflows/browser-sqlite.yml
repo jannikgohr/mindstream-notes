@@ -45,6 +45,7 @@ on:
 permissions:
   contents: read
 
+# Time limits follow the rule in test.yml: about 2-3x the p95 of green runs.
 jobs:
   sqlite:
     runs-on: ubuntu-latest
@@ -65,10 +66,12 @@ jobs:
         with:
           workspaces: src-tauri
           shared-key: browser-sqlite
-      - run: sudo apt-get update && sudo apt-get install -y clang lld
+      - run: scripts/ci-apt-install.sh clang lld
+        timeout-minutes: 5
       - run: cargo install wasm-bindgen-cli --version 0.2.126 --locked
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium firefox webkit
+        timeout-minutes: 10
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml -p mindstream-storage-core
       # vitest reads tsconfig.json, which extends a file this generates.
       - run: pnpm exec svelte-kit sync
@@ -91,7 +94,7 @@ jobs:
   # engine on the other side. See docs/internal/browser-support.md.
   browser-sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:16-alpine
@@ -124,10 +127,12 @@ jobs:
             src-tauri
             backend/server
           shared-key: browser-sync
-      - run: sudo apt-get update && sudo apt-get install -y clang lld
+      - run: scripts/ci-apt-install.sh clang lld
+        timeout-minutes: 5
       - run: cargo install wasm-bindgen-cli --version 0.2.126 --locked
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium firefox
+        timeout-minutes: 10
       - run: pnpm test:browser-sync
       - uses: actions/upload-artifact@v4
         if: failure()
