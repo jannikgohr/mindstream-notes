@@ -9,7 +9,7 @@ export function isBrowserDemo(): boolean {
   );
 }
 
-export const DEMO_LINKS = {
+export const APP_LINKS = {
   download: 'https://github.com/jannikgohr/mindstream-notes#install',
   selfHosting:
     'https://github.com/jannikgohr/mindstream-notes/blob/main/docs/self-hosting.md'

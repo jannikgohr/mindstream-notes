@@ -1,5 +1,7 @@
 <script lang="ts">
   import DemoBanner from '$lib/browser/DemoBanner.svelte';
+  import UnsupportedBrowser from '$lib/browser/UnsupportedBrowser.svelte';
+  import { tree } from '$lib/stores/tree.svelte';
   import { onMount, untrack } from 'svelte';
   import { ModeWatcher, mode } from 'mode-watcher';
   import { isTauri } from '$lib/api/core';
@@ -390,8 +392,12 @@
 <div
   class="flex h-full w-full flex-col overflow-hidden bg-background text-foreground"
 >
-  <DemoBanner />
-  <div class="min-h-0 flex-1 overflow-hidden">{@render children()}</div>
+  {#if tree.unsupported}
+    <UnsupportedBrowser />
+  {:else}
+    <DemoBanner />
+    <div class="min-h-0 flex-1 overflow-hidden">{@render children()}</div>
+  {/if}
 </div>
 
 <!-- Lazy singleton host: imports each dialog/search component only when

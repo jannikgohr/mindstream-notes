@@ -5,6 +5,8 @@
     "browser.demo.notice": "Notizen bleiben in diesem Browser. Zum Synchronisieren nutze die App oder deinen eigenen Server.",
     "browser.demo.actions": "Demo-Aktionen",
     "browser.demo.download": "App herunterladen",
+    "browser.unsupported.title": "Dieser Browser kann keine Notizen speichern",
+    "browser.unsupported.body": "Mindstream Notes speichert deine Notizen in einem Speicher, den dieser Browser hier nicht bietet. Privaten Fenstern und älteren Browsern fehlt er oft. Versuch es mit einem aktuellen Chrome, Firefox oder Safari oder lade die App herunter.",
     "browser.demo.selfHost": "Eigenen Server betreiben",
     "browser.demo.reset": "Demo zurücksetzen",
     "browser.demo.resetting": "Demo wird zurückgesetzt…",

@@ -9,7 +9,7 @@
   } from '@lucide/svelte';
   import { Button } from '$lib/components/ui/button';
   import { isMobile } from '$lib/platform';
-  import { DEMO_LINKS, isBrowserDemo } from './demo';
+  import { APP_LINKS, isBrowserDemo } from './demo';
   import { tUi } from '$lib/settings/i18n.svelte';
 
   // A phone gets one line, with the actions behind a toggle: the banner
@@ -102,7 +102,7 @@
           variant="ghost"
           size="sm"
           class="text-muted-foreground"
-          href={DEMO_LINKS.selfHosting}
+          href={APP_LINKS.selfHosting}
           target="_blank"
           rel="noreferrer"
         >
@@ -111,7 +111,7 @@
         </Button>
         <Button
           size="sm"
-          href={DEMO_LINKS.download}
+          href={APP_LINKS.download}
           target="_blank"
           rel="noreferrer"
         >

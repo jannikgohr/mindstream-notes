@@ -702,6 +702,23 @@ describe('vault access', () => {
     expect(tree.error).toContain('another tab');
   });
 
+  it('marks a browser without the storage it needs, and only that', async () => {
+    loadTreeMock.mockRejectedValueOnce({
+      code: 'unsupported',
+      message: 'This browser needs a secure context, OPFS, and Web Locks.'
+    });
+    await loadTree();
+    expect(tree.unsupported).toBe(true);
+    await loadTree();
+    expect(tree.unsupported).toBe(false);
+    loadTreeMock.mockRejectedValueOnce({
+      code: 'databaseBusy',
+      message: 'The database is open in another tab.'
+    });
+    await loadTree();
+    expect(tree.unsupported).toBe(false);
+  });
+
   it('loads the tree for a write that arrives before anything else has', async () => {
     const access = await import('$lib/storage/vault-access.svelte');
     access.resetVaultAccessForTests('pending');
