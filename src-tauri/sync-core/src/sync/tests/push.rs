@@ -666,11 +666,15 @@ fn a_push_keeps_a_revision_put_up_after_the_pull() {
     // This device pulled those revisions, then edited the notes.
     let db = open_memory_for_tests();
     let here = yrs_doc::append_editor_block_for_tests(&base, 501, "HERE", None);
+    let data = |key: &str| {
+        yrs_doc::write_plugin_data(&[], "com.example.p", &[(key.into(), Some("1".into()))]).unwrap()
+    };
     db.with_conn(|conn| {
         conn.execute(
-            "INSERT INTO notes (id, title, body, position, created, modified, yrs_state, pushed_rev)
-             VALUES ('n', 'N', 'BASE\n\nHERE', 0, 1, 1, ?1, 0)",
-            params![here],
+            "INSERT INTO notes (id, title, body, position, created, modified, yrs_state, pushed_rev,
+                                plugin_data_state)
+             VALUES ('n', 'N', 'BASE\n\nHERE', 0, 1, 1, ?1, 0, ?2)",
+            params![here, data("here")],
         )?;
         mindstream_storage_core::sync_items::live_for_tests(
             conn,
@@ -698,6 +702,7 @@ fn a_push_keeps_a_revision_put_up_after_the_pull() {
     // Another device puts its edits up before this device pushes.
     payload.yrs_state = yrs_doc::append_editor_block_for_tests(&base, 502, "THERE", None);
     payload.body = "BASE\n\nTHERE".into();
+    payload.plugin_data_state = data("there");
     // A later version wrote it, with a field this one does not know.
     item.set_content(&from_a_later_version(
         &rmp_serde::to_vec_named(&payload).unwrap(),
@@ -728,6 +733,10 @@ fn a_push_keeps_a_revision_put_up_after_the_pull() {
     let pushed: NotePayload = rmp_serde::from_slice(&pushed).unwrap();
     let text = yrs_doc::live_strings(&pushed.yrs_state);
     assert!(text.contains("HERE") && text.contains("THERE"), "{text}");
+    let keys: Vec<_> = yrs_doc::plugin_data(&pushed.plugin_data_state, "com.example.p")
+        .into_keys()
+        .collect();
+    assert_eq!(keys, ["here", "there"]);
 
     // A note saved only as its body still has no editor state.
     let plain = im.fetch(plain.uid(), None).unwrap();

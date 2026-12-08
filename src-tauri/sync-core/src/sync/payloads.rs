@@ -61,6 +61,10 @@ pub(super) struct NotePayload {
     /// the local projection of it.
     #[serde(with = "serde_bytes")]
     pub(super) tags_state: Vec<u8>,
+    /// What plugins keep on the note, a Yjs document (see `plugin_data`).
+    /// Optional, so an app without it carries it as an unknown key.
+    #[serde(default, with = "serde_bytes", skip_serializing_if = "Vec::is_empty")]
+    pub(super) plugin_data_state: Vec<u8>,
     /// None means not trashed.
     pub(super) trashed_at: Option<i64>,
     /// yrs-encoded Doc state — see sync/yrs_doc.rs.

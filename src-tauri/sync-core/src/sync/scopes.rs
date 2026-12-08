@@ -530,7 +530,8 @@ fn discard_read_only_scope_edits(db: &Db, scope: &str) -> AppResult<ReadOnlyScop
 
         let notes_reset = tx.execute(
             "UPDATE notes
-                SET pushed_rev = rev, yrs_state = NULL, tags_state = NULL
+                SET pushed_rev = rev, yrs_state = NULL, tags_state = NULL,
+                    plugin_data_state = NULL
               WHERE space_id = ?1 AND rev > pushed_rev AND claim = 'home'",
             params![scope],
         )?;

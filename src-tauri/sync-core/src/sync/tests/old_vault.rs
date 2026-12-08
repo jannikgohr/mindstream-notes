@@ -162,6 +162,7 @@ impl Vault {
                 created: row.created,
                 modified: row.modified,
                 tags_state: row.tags_state.clone(),
+                plugin_data_state: Vec::new(),
                 trashed_at: row.trashed_at,
                 yrs_state: row.yrs_state.clone(),
                 body: row.body.clone(),

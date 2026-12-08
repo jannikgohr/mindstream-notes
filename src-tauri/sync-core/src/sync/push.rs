@@ -957,6 +957,7 @@ pub(super) async fn push_notes(
             created: row.created,
             modified: row.modified,
             tags_state: row.tags_state.clone(),
+            plugin_data_state: row.plugin_data_state.clone(),
             trashed_at: row.trashed_at,
             yrs_state: row.yrs_state.clone(),
             body: row.body.clone(),
@@ -1352,6 +1353,10 @@ pub(super) async fn refetch_and_remerge(
                 }
                 local_payload.tags_state =
                     tags_crdt::merge(&local_payload.tags_state, &server_payload.tags_state);
+                local_payload.plugin_data_state = mindstream_storage_core::plugin_data::merge(
+                    &local_payload.plugin_data_state,
+                    &server_payload.plugin_data_state,
+                );
                 local_payload.unknown = server_payload.unknown;
                 let merged = rmp_serde::to_vec_named(&local_payload)
                     .map_err(|e| EtebaseError::Generic(format!("re-encode merged note: {e}")))?;

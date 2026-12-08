@@ -17,7 +17,7 @@ vi.mock('$lib/components/confirm-dialog.svelte', () => ({
   alert: async () => {}
 }));
 
-import { emit, TauriEventName } from '$lib/api/events';
+import { emit, TauriEventName, type TauriEvents } from '$lib/api/events';
 import NotePluginData from './NotePluginData.svelte';
 
 afterEach(() => {
@@ -48,14 +48,27 @@ it('removes from the note the row was listed for, even after a switch', async ()
   expect(await call).toEqual(['a', 'com.example.p']);
 });
 
-it('lists data a plugin stored while the details are open', async () => {
-  noteDataCarried.mockResolvedValue([]);
+it.each([
+  ['stored here', () => emit(TauriEventName.NoteDataChanged, ['a'])],
+  [
+    'pulled',
+    () =>
+      emit(TauriEventName.SyncCompleted, {
+        notes_pulled_ids: ['a']
+      } as TauriEvents['sync-completed'])
+  ]
+])('lists data %s while the details are open', async (_, arrive) => {
+  let loaded = () => {};
+  const firstLoad = new Promise<void>((resolve) => (loaded = resolve));
+  noteDataCarried
+    .mockResolvedValue([{ pluginId: 'com.example.p', keys: 1, bytes: 9 }])
+    .mockImplementationOnce(async () => {
+      loaded();
+      return [];
+    });
   render(NotePluginData, { noteId: 'a', modified: '1', readOnly: false });
-  await vi.waitFor(() => expect(noteDataCarried).toHaveBeenCalledWith('a'));
-  noteDataCarried.mockResolvedValue([
-    { pluginId: 'com.example.p', keys: 1, bytes: 9 }
-  ]);
-  await emit(TauriEventName.NoteDataChanged, ['a']);
+  await firstLoad;
+  await arrive();
   expect(
     await screen.findByRole('button', {
       name: 'Remove data from com.example.p'

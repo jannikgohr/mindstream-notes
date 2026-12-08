@@ -1,0 +1,199 @@
+//! Plugin data on a note: how a pulled payload's merges with the local
+//! row's, and, against a development sync server, between two devices.
+
+use super::fixtures::remote_note;
+use super::quarantine::{new_note, signup, sync};
+use super::*;
+use mindstream_storage_core::{plugin_data, yrs_doc};
+
+const P: &str = "com.example.p";
+
+fn set(key: &str, json: &str) -> (String, Option<String>) {
+    (key.into(), Some(json.into()))
+}
+
+fn write(db: &Db, id: &str, plugin: &str, writes: &[(String, Option<String>)]) {
+    let outcome = db
+        .with_conn_mut(|c| plugin_data::write(c, plugin, id, writes))
+        .unwrap();
+    assert_eq!(outcome, plugin_data::WriteOutcome::Written);
+}
+
+fn entries(db: &Db, id: &str, plugin: &str) -> Vec<(String, String)> {
+    db.with_conn(|c| plugin_data::subject(c, plugin, id))
+        .unwrap()
+        .unwrap()
+        .entries
+        .into_iter()
+        .collect()
+}
+
+fn pair(key: &str, json: &str) -> (String, String) {
+    (key.into(), json.into())
+}
+
+fn unsent(db: &Db, id: &str) -> bool {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT rev > pushed_rev FROM notes WHERE id = ?1",
+            params![id],
+            |r| r.get(0),
+        )?)
+    })
+    .unwrap()
+}
+
+/// A note this device has sent and the server has as `uid`.
+fn synced_note(db: &Db, id: &str) {
+    new_note(db, id);
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE notes SET pushed_rev = rev WHERE id = ?1",
+            params![id],
+        )?;
+        mindstream_storage_core::sync_items::live_for_tests(c, "notes", id, "uid", "etag_old");
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_pull_merges_plugin_data_and_pushes_what_the_server_lacks() {
+    let db = open_memory_for_tests();
+    synced_note(&db, "n");
+    write(&db, "n", P, &[set("here", "1"), set("both", "\"here\"")]);
+
+    let mut remote = remote_note("n", None, None);
+    remote.plugin_data_state =
+        yrs_doc::write_plugin_data(&[], P, &[set("there", "2"), set("both", "\"there\"")]).unwrap();
+    apply_note_payload(&db, &remote, "uid", "etag_new", None, true).unwrap();
+
+    let merged = entries(&db, "n", P);
+    let keys: Vec<_> = merged.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(keys, ["both", "here", "there"]);
+    assert!(unsent(&db, "n"), "the server lacks this device's keys");
+
+    // A pull of what the server now has, with nothing new here, leaves the
+    // row sent.
+    let state: Vec<u8> = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT plugin_data_state FROM notes WHERE id = 'n'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    db.with_conn(|c| {
+        c.execute("UPDATE notes SET pushed_rev = rev WHERE id = 'n'", [])?;
+        Ok(())
+    })
+    .unwrap();
+    remote.plugin_data_state = state;
+    apply_note_payload(&db, &remote, "uid", "etag_newer", None, true).unwrap();
+    assert!(!unsent(&db, "n"));
+    assert_eq!(entries(&db, "n", P), merged);
+}
+
+#[test]
+fn a_pulled_note_brings_its_data_and_the_index_finds_it() {
+    let db = open_memory_for_tests();
+    let mut remote = remote_note("n", None, None);
+    remote.plugin_data_state =
+        yrs_doc::write_plugin_data(&[], P, &[set("day", "\"2026-12-08\"")]).unwrap();
+    apply_note_payload(&db, &remote, "uid", "etag", None, true).unwrap();
+
+    assert_eq!(entries(&db, "n", P), [pair("day", "\"2026-12-08\"")]);
+    assert!(!unsent(&db, "n"));
+    let indexed: String = db
+        .with_conn(|c| {
+            plugin_data::settle(c)?;
+            Ok(c.query_row(
+                "SELECT value FROM note_plugin_data WHERE note_id = 'n' AND key = 'day'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(indexed, "2026-12-08");
+
+    // A payload without the field, as an app that does not know it sends
+    // when it made the note, leaves nothing behind.
+    let bare = remote_note("bare", None, None);
+    apply_note_payload(&db, &bare, "uid_bare", "etag", None, true).unwrap();
+    let state: Option<Vec<u8>> = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT plugin_data_state FROM notes WHERE id = 'bare'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(state, None);
+}
+
+#[test]
+fn a_read_only_share_takes_the_servers_plugin_data() {
+    let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        mindstream_storage_core::spaces::add_shared(c, "scope_1")?;
+        Ok(())
+    })
+    .unwrap();
+    synced_note(&db, "n");
+    write(&db, "n", P, &[set("here", "1")]);
+    db.with_conn(|c| {
+        c.execute("UPDATE notes SET space_id = 'scope_1' WHERE id = 'n'", [])?;
+        Ok(())
+    })
+    .unwrap();
+
+    let mut remote = remote_note("n", None, None);
+    remote.plugin_data_state = yrs_doc::write_plugin_data(&[], P, &[set("there", "2")]).unwrap();
+    apply_note_payload(&db, &remote, "uid", "etag_new", Some("scope_1"), false).unwrap();
+    assert_eq!(entries(&db, "n", P), [pair("there", "2")]);
+    assert!(!unsent(&db, "n"));
+}
+
+#[test]
+fn a_push_sends_the_plugin_data() {
+    let db = open_memory_for_tests();
+    new_note(&db, "n");
+    write(&db, "n", P, &[set("k", "1")]);
+    let notes = load_unpushed_notes(&db, None).unwrap();
+    assert_eq!(
+        yrs_doc::plugin_data(&notes[0].plugin_data_state, P),
+        [("k".to_string(), "1".to_string())].into()
+    );
+}
+
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn two_devices_keep_each_others_plugin_data() {
+    let (account, username) = signup("plugin-data");
+    let laptop = open_memory_for_tests();
+    let phone = open_memory_for_tests();
+    new_note(&laptop, "n");
+    write(&laptop, "n", P, &[set("day", "\"2026-12-08\"")]);
+    sync(&laptop, &account, &username).unwrap();
+    sync(&phone, &account, &username).unwrap();
+    assert_eq!(entries(&phone, "n", P), [pair("day", "\"2026-12-08\"")]);
+
+    // Both write while apart: different keys, one deleted on each side.
+    write(&laptop, "n", P, &[set("laptop", "1")]);
+    write(&phone, "n", P, &[set("phone", "2"), ("day".into(), None)]);
+    write(&phone, "n", "com.example.q", &[set("q", "true")]);
+    sync(&laptop, &account, &username).unwrap();
+    sync(&phone, &account, &username).unwrap();
+    sync(&laptop, &account, &username).unwrap();
+
+    for device in [&laptop, &phone] {
+        assert_eq!(
+            entries(device, "n", P),
+            [pair("laptop", "1"), pair("phone", "2")]
+        );
+        assert_eq!(entries(device, "n", "com.example.q"), [pair("q", "true")]);
+        assert!(!unsent(device, "n"));
+    }
+}

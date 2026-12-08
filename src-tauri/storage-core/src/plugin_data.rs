@@ -191,6 +191,30 @@ fn save(conn: &Connection, note_id: &str, state: &[u8]) -> AppResult<()> {
     settle(conn)
 }
 
+/// Two plugin data states merged, as a pull or a push retry does. Empty
+/// when both are.
+pub fn merge(local: &[u8], remote: &[u8]) -> Vec<u8> {
+    match (local.is_empty(), remote.is_empty()) {
+        (true, _) => remote.to_vec(),
+        (_, true) => local.to_vec(),
+        _ => yrs_doc::merge_remote(local, remote),
+    }
+}
+
+/// Whether two plugin data states hold the same entries for every plugin.
+pub fn same_entries(a: &[u8], b: &[u8]) -> bool {
+    let all = |state: &[u8]| -> Vec<(String, BTreeMap<String, String>)> {
+        yrs_doc::plugin_data_owners(state)
+            .into_iter()
+            .map(|plugin_id| {
+                let entries = yrs_doc::plugin_data(state, &plugin_id);
+                (plugin_id, entries)
+            })
+            .collect()
+    };
+    all(a) == all(b)
+}
+
 /// One plugin's data on a note, for the note details.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

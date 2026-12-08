@@ -45,20 +45,24 @@
   });
   const items = $derived(carried.noteId === noteId ? carried.items : []);
 
-  // A plugin's write leaves `modified` alone.
+  // A plugin's write, here or pulled, leaves `modified` alone.
   $effect(() => {
     const id = noteId;
     let stopped = false;
-    let unlisten: (() => void) | undefined;
+    const stops: (() => void)[] = [];
+    const keep = (stop: () => void) => {
+      if (stopped) stop();
+      else stops.push(stop);
+    };
     void listen(TauriEventName.NoteDataChanged, (ids) => {
       if (ids.includes(id)) void load(id);
-    }).then((stop) => {
-      if (stopped) stop();
-      else unlisten = stop;
-    });
+    }).then(keep);
+    void listen(TauriEventName.SyncCompleted, (report) => {
+      if (report.notes_pulled_ids.includes(id)) void load(id);
+    }).then(keep);
     return () => {
       stopped = true;
-      unlisten?.();
+      for (const stop of stops) stop();
     };
   });
 

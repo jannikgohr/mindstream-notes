@@ -16,6 +16,7 @@ pub(super) fn remote_note(id: &str, parent: Option<&str>, trashed_at: Option<&st
         created: at("2026-05-01T12:00:00Z"),
         modified: at("2026-05-02T12:00:00Z"),
         tags_state: tags_crdt::init(&[]),
+        plugin_data_state: Vec::new(),
         trashed_at: trashed_at.map(at),
         yrs_state: vec![],
         body: String::new(),
