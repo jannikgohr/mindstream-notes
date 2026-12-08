@@ -257,7 +257,10 @@ fn rust_templates_prototype_matches_typescript_outputs() {
 #[test]
 fn shipped_journal_renders_a_large_vault_whose_notes_share_one_day() {
     const JOURNAL: &[u8] = include_bytes!("../../../../plugins/journal/plugin.wasm");
-    let mut call = Call::of(JOURNAL, &[PERM_NOTES_READ]);
+    let mut call = Call::of(
+        JOURNAL,
+        &[PERM_NOTES_READ, crate::host::PERM_NOTE_DATA_READ],
+    );
     // An import dates every note on the day it ran.
     call.notes = (0..20_000)
         .map(|i| NoteMeta {
