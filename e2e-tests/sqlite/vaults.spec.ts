@@ -78,6 +78,8 @@ test('a single-vault origin keeps its notes and settings in its first vault', as
   await open(page);
   await expect(note(page, 'Welcome')).toBeVisible();
   await createNote(page, 'From before vaults');
+  // One vault, so the title stays as it was.
+  await expect(page).toHaveTitle('Mindstream Notes');
   expect(
     await page.evaluate(() =>
       localStorage.getItem('mindstream:browser-vaults:v1')
@@ -103,6 +105,7 @@ test('a single-vault origin keeps its notes and settings in its first vault', as
   await page.getByRole('button', { name: 'Create', exact: true }).click();
   await expectVault(page, 'Work');
   await expect(note(page, 'From before vaults')).toHaveCount(0);
+  await expect(page).toHaveTitle('Work – Mindstream Notes');
 
   await page.goto('/');
   // A tab without a vault in its URL opens the vault used last.
@@ -198,6 +201,7 @@ test('vaults can be switched, renamed and deleted, across reloads', async ({
   await field.fill('Drafts');
   await field.press('Enter');
   await expect(menu.row('Drafts')).toBeVisible();
+  await expect(page).toHaveTitle('Drafts – Mindstream Notes');
   await page.reload();
   await expectVault(page, 'Drafts');
   menu = await vaultMenu(page);
