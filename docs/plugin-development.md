@@ -87,7 +87,9 @@ asymmetric:
   `max` and `step`.
   `select` and `radio` settings can add `optionLabelKeys`
   (`{ "<option>": "<i18nKey>" }`) so plugin-owned values like `wysiwyg` can
-  display domain language such as "Live Preview".
+  display domain language such as "Live Preview". A setting's `docs` names one
+  of the plugin's `documentation` files; the settings show a **Learn more**
+  link under it that opens the plugin's documentation at that file.
 - **`noteKinds`** — plugin-owned note and editor surfaces. A note kind can set
   `viewModeLabelKeys` (`{ "wysiwyg": "<i18nKey>", "source": "<i18nKey>",
 "split": "<i18nKey>" }`) to rename the host's view modes in the editor while

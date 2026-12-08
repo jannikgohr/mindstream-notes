@@ -423,6 +423,11 @@ export interface PluginSetting {
   min?: number;
   max?: number;
   step?: number;
+  /**
+   * A file of `contributes.documentation` that explains the setting. The
+   * settings show a link under it that opens the plugin's docs there.
+   */
+  docs?: string;
 }
 
 /** A subsection of settings a plugin adds under the "Plugins" category. */

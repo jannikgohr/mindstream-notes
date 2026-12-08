@@ -205,6 +205,13 @@
     {#if description && !compact}
       <p class="mt-0.5 text-xs text-muted-foreground">{description}</p>
     {/if}
+    {#if setting.help && !compact}
+      <button
+        type="button"
+        class="mt-0.5 text-xs text-primary underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        onclick={setting.help}>{tUi('help')}</button
+      >
+    {/if}
     {#if warning}
       <p class="mt-1 text-xs text-destructive" role="status">{warning}</p>
     {/if}

@@ -26,6 +26,7 @@ import {
 
 const arm = vi.hoisted(() => vi.fn(() => () => {}));
 vi.mock('./failure-toast', () => ({ armFailureToast: arm }));
+import { pluginDocsRequest } from './docs-request.svelte';
 
 const PLUGIN_ID = 'com.example.templates';
 const SETTING_ID = `plugins.${PLUGIN_ID}.open-on-create`;
@@ -54,6 +55,7 @@ function register(): void {
           'settings.defaultMode.preview': 'Live-Vorschau'
         }
       },
+      documentation: [{ file: 'docs/guide.md' }],
       noteTemplates: [
         {
           id: 'meeting',
@@ -74,7 +76,8 @@ function register(): void {
               descriptionKey: 'settings.openOnCreate.description',
               scope: 'D',
               type: 'toggle',
-              default: true
+              default: true,
+              docs: 'docs/guide.md'
             },
             {
               id: 'default-mode',
@@ -200,6 +203,17 @@ describe('pluginSettingDef', () => {
       id: SETTING_ID,
       scope: 'D'
     });
+  });
+
+  it('links a setting to the docs file it names', () => {
+    pluginSettingDef(SETTING_ID)?.help?.();
+    expect(pluginDocsRequest.current).toEqual({
+      pluginId: PLUGIN_ID,
+      file: 'docs/guide.md'
+    });
+    expect(
+      pluginSettingDef(`plugins.${PLUGIN_ID}.default-mode`)?.help
+    ).toBeUndefined();
   });
 
   it('returns nothing for an id no plugin owns', () => {

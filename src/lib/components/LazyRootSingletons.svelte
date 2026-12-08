@@ -13,6 +13,7 @@
   import { toasts } from './toast.svelte';
   import { createLazyComponent } from './lazy-component.svelte';
   import PluginMenuHost from './PluginMenuHost.svelte';
+  import { pluginDocsRequest } from '$lib/plugins/docs-request.svelte';
 
   const ConfirmDialog = createLazyComponent({
     load: () => import('./ConfirmDialog.svelte'),
@@ -76,6 +77,11 @@
     when: () => quarantineDialog.open
   });
 
+  const PluginDocsHost = createLazyComponent({
+    load: () => import('$lib/plugins/PluginDocsHost.svelte'),
+    when: () => pluginDocsRequest.current !== null
+  });
+
   const ToastHost = createLazyComponent({
     load: () => import('./ToastHost.svelte'),
     when: () => toasts.items.length > 0,
@@ -86,6 +92,9 @@
 
 {#if ConfirmDialog.component}
   <ConfirmDialog.component />
+{/if}
+{#if PluginDocsHost.component}
+  <PluginDocsHost.component />
 {/if}
 {#if ImportChoiceDialog.component}
   <ImportChoiceDialog.component />

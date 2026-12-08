@@ -2218,6 +2218,16 @@ export function validateManifest(input: unknown): PluginManifest {
     validateDocSection(pluginId, d, `documentation[${i}]`);
     claimId(seenDocFiles, d.file, 'documentation file');
   }
+  for (const [i, c] of settings.entries()) {
+    for (const [j, s] of c.settings.entries()) {
+      if (s.docs !== undefined && !seenDocFiles.has(s.docs)) {
+        throw new PluginValidationError(
+          pluginId,
+          `settings[${i}].settings[${j}].docs ("${String(s.docs)}") must name a file in contributes.documentation`
+        );
+      }
+    }
+  }
 
   // ---- Toolbar buttons -------------------------------------------------
   const toolbar = contributionList(contributes.toolbar, 'toolbar');

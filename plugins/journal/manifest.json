@@ -110,14 +110,16 @@
             "descriptionKey": "settings.titleFormat.description",
             "scope": "V",
             "type": "text",
-            "default": "YYYY-MM-DD"
+            "default": "YYYY-MM-DD",
+            "docs": "docs/getting-started.md"
           },
           {
             "id": "template",
             "labelKey": "settings.template.label",
             "descriptionKey": "settings.template.description",
             "scope": "V",
-            "type": "note"
+            "type": "note",
+            "docs": "docs/getting-started.md"
           }
         ]
       }
