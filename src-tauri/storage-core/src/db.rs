@@ -1,0 +1,186 @@
+//! The vault's one connection, behind a lock.
+//!
+//! Commands run on their own threads in the app, so the lock is held only for
+//! the duration of a single closure. Sync takes it the same way, step by step,
+//! and never across a request to the server.
+
+use std::sync::{Mutex, MutexGuard};
+
+use rusqlite::Connection;
+
+use crate::error::AppResult;
+
+pub struct Db(Mutex<Connection>);
+
+impl Db {
+    pub fn new(conn: Connection) -> Self {
+        Self(Mutex::new(conn))
+    }
+
+    /// Run a closure against the connection (read).
+    pub fn with_conn<F, R>(&self, f: F) -> AppResult<R>
+    where
+        F: FnOnce(&Connection) -> AppResult<R>,
+    {
+        let conn = self.lock();
+        f(&conn)
+    }
+
+    /// Run a closure against the connection (write — borrowed mutably so
+    /// transactions are possible).
+    pub fn with_conn_mut<F, R>(&self, f: F) -> AppResult<R>
+    where
+        F: FnOnce(&mut Connection) -> AppResult<R>,
+    {
+        let mut conn = self.lock();
+        f(&mut conn)
+    }
+
+    pub fn into_inner(self) -> Connection {
+        self.0
+            .into_inner()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub fn is_poisoned(&self) -> bool {
+        self.0.is_poisoned()
+    }
+
+    /// Take the lock, recovering from poisoning rather than propagating it.
+    ///
+    /// A panic while the guard is alive poisons the mutex, and the app has
+    /// exactly one connection — so propagating it turned a single caught
+    /// panic into every later database call failing for the rest of the
+    /// process. The app catches panics in the sync pipeline to stay alive,
+    /// and that pipeline runs `with_conn_mut`.
+    ///
+    /// Recovering is sound here because the guarded value is a `Connection`,
+    /// not a hand-rolled invariant. rusqlite's `Transaction` rolls back in its
+    /// `Drop`, which runs during the unwind, so an interrupted write leaves no
+    /// half-applied statement behind.
+    pub fn lock(&self) -> MutexGuard<'_, Connection> {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(cut_in) = cut_in::due() {
+            cut_in(&mut self.0.lock().expect("unpoisoned in tests"));
+        }
+        self.0.lock().unwrap_or_else(|poisoned| {
+            log::warn!(
+                "[db] connection mutex was poisoned by an earlier panic; \
+                 recovering (open transactions rolled back on unwind)"
+            );
+            self.0.clear_poison();
+            poisoned.into_inner()
+        })
+    }
+}
+
+/// Another caller taking the connection between two of this thread's
+/// locks, as a command on another thread can.
+#[cfg(any(test, feature = "test-support"))]
+pub mod cut_in {
+    use super::Connection;
+    use std::cell::RefCell;
+
+    type CutIn = Box<dyn FnOnce(&mut Connection)>;
+
+    thread_local! {
+        static NEXT: RefCell<Option<(usize, CutIn)>> = RefCell::new(None);
+    }
+
+    /// Run `write` just before the lock this thread takes after the next `pass`.
+    pub fn after(pass: usize, write: impl FnOnce(&mut Connection) + 'static) {
+        NEXT.with(|next| *next.borrow_mut() = Some((pass, Box::new(write))));
+    }
+
+    pub(super) fn due() -> Option<CutIn> {
+        NEXT.with(|next| {
+            let mut next = next.borrow_mut();
+            match next.as_mut()? {
+                (0, _) => next.take().map(|(_, write)| write),
+                (pass, _) => {
+                    *pass -= 1;
+                    None
+                }
+            }
+        })
+    }
+}
+
+/// A migrated in-memory database.
+#[cfg(any(test, feature = "test-support"))]
+pub fn open_memory_for_tests() -> Db {
+    let mut conn = Connection::open_in_memory().expect("in-memory db");
+    conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+    crate::migrations::run(&mut conn).expect("migrations");
+    Db::new(conn)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panic_under_the_lock_does_not_brick_the_connection() {
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+
+        let db = open_memory_for_tests();
+
+        // A panic raised while the guard is alive, swallowed so the process
+        // keeps running. Turbofished because the closure only ever diverges,
+        // so `R` is otherwise unconstrained.
+        let panicked = catch_unwind(AssertUnwindSafe(|| {
+            db.with_conn_mut::<_, ()>(|c| {
+                let tx = c.transaction()?;
+                tx.execute(
+                    "INSERT INTO collections (id, name, parent_collection_id, created, modified)
+                     VALUES ('doomed', 'Folder', NULL, 1, 1)",
+                    [],
+                )?;
+                panic!("boom, mid-transaction");
+            })
+        }));
+        assert!(
+            panicked.is_err(),
+            "the panic must have escaped with_conn_mut"
+        );
+        assert!(db.is_poisoned(), "std Mutex poisons on an unwind");
+
+        // The next caller still gets a working connection...
+        let count: i64 = db
+            .with_conn(|c| Ok(c.query_row("SELECT COUNT(*) FROM collections", [], |r| r.get(0))?))
+            .expect("connection is usable after a poisoning panic");
+
+        // ...and the interrupted write rolled back with the Transaction's Drop.
+        assert_eq!(count, 0, "the doomed insert must not have survived");
+
+        // Poison was cleared, so this isn't merely papering over each call.
+        assert!(!db.is_poisoned());
+    }
+
+    #[test]
+    fn with_conn_mut_supports_transactions() {
+        let db = open_memory_for_tests();
+        db.with_conn_mut(|c| {
+            let tx = c.transaction()?;
+            tx.execute(
+                "INSERT INTO collections (id, name, parent_collection_id, created, modified)
+                 VALUES ('c1', 'Folder', NULL, 1, 1)",
+                [],
+            )?;
+            tx.commit()?;
+            Ok(())
+        })
+        .unwrap();
+
+        let count: i64 = db
+            .with_conn(|c| {
+                Ok(
+                    c.query_row("SELECT COUNT(*) FROM collections WHERE id='c1'", [], |r| {
+                        r.get(0)
+                    })?,
+                )
+            })
+            .unwrap();
+        assert_eq!(count, 1);
+    }
+}

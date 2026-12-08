@@ -301,7 +301,7 @@ is network IO against the sync server, and most flows need **two accounts**, a
 sender and a recipient. The pure pieces are unit-tested in `sharing/tests.rs`.
 A shared folder is one collection of type `mindstream.shared`: its folders,
 notes and attachments are items in it, and its own content is a small
-manifest. The `src-tauri/src/sharing` module doc has the model.
+manifest. The `src-tauri/sync-core/src/sharing` module doc has the model.
 
 Unless noted, the specs are in `multi/sharing.e2e.ts`, and those for 4.11,
 4.12, 4.15 and 4.16 in `multi/sharing-access.e2e.ts`. The first spec also checks

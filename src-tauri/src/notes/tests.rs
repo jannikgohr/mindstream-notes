@@ -627,7 +627,8 @@ fn purging_note_with_synced_assets_queues_asset_tombstones() {
 }
 
 fn note_scope(db: &Db, id: &str) -> Option<String> {
-    db.with_conn(|c| crate::sharing::note_scope(c, id)).unwrap()
+    db.with_conn(|c| Ok(mindstream_storage_core::sharing::note_scope(c, id)?))
+        .unwrap()
 }
 
 /// Create a folder already stamped with `scope` (the note paths only read a

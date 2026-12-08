@@ -22,8 +22,9 @@ security risks we accepted see [security-review.md](security-review.md).
 ```text
 src/                    Svelte app: UI components, stores, editors, API bridge
   lib/onboarding/demo-notes/  Welcome Markdown bundled with setup
-src-tauri/              Tauri app: commands, sync, sharing, vault runtime
+src-tauri/              Tauri app: commands, keyring, sync schedule, vault runtime
   storage-core/         Notes, assets, history, search, import, migrations
+  sync-core/            The sync engine and sharing, without Tauri
   browser-wasm/         Storage core compiled for the browser worker
   plugin-runtime/       The Wasm plugin host
 backend/server/         The sync server (AGPL-3.0), see server-design.md
@@ -211,14 +212,21 @@ edits on the Y.Text.
 
 ## Sync
 
-- **Vault sync — [`sync/mod.rs`](../../src-tauri/src/sync/mod.rs).** One Etebase
+The engine and sharing live in `src-tauri/sync-core`, which knows nothing of
+Tauri. A caller hands it the database, the restored account and a
+`session::Session`, and owns what surrounds a sync: the stored session, the
+schedule, the change feed and the events. The app's `src/sync` and
+`src/sharing` hold those parts and the commands. The caller also checks the
+server's protocol level before a sync (`RunError::from_server_check`).
+
+- **Vault sync — [`sync/mod.rs`](../../src-tauri/sync-core/src/sync/mod.rs).** One Etebase
   collection, `mindstream.vault`, backs the local store. What an item is sits in
   its metadata: a folder (placement metadata), a note (a msgpack `NotePayload`
   carrying the yrs CRDT state and the tags' CRDT state plus
   parent/position/trash), an attachment or
   a signature. Each sync finds or creates the collection (the server keeps one
   per account), pulls by its one `stoken` and applies what came kind by kind
-  ([`sync/pull.rs`](../../src-tauri/src/sync/pull.rs)), so a note's folder is in
+  ([`sync/pull.rs`](../../src-tauri/sync-core/src/sync/pull.rs)), so a note's folder is in
   place before the note. It then pushes the rows that changed (below) via
   `ItemManager::transaction`, folders first. On a `Conflict` it refetches
   the item, merges the remote CRDT state into the local one (other kinds keep
@@ -254,8 +262,8 @@ edits on the Y.Text.
 
 ## Sharing a folder
 
-A shared folder ([`sharing/`](../../src-tauri/src/sharing),
-[`sync/scopes.rs`](../../src-tauri/src/sync/scopes.rs)) is one collection of
+A shared folder ([`sharing/`](../../src-tauri/sync-core/src/sharing),
+[`sync/scopes.rs`](../../src-tauri/sync-core/src/sync/scopes.rs)) is one collection of
 type `mindstream.shared`. Its folders, notes and attachments are items in it,
 told apart by type exactly as in the vault, and its content is a small manifest
 naming the root folder. The server says who owns it. So sharing is one

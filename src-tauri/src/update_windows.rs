@@ -216,9 +216,7 @@ fn restore(app: &AppHandle, vault: &Vault) -> AppResult<()> {
                     // baseline. Its window is not reopened.
                     let title: Option<String> = handle
                         .state::<crate::db::Db>()
-                        .0
                         .lock()
-                        .map_err(|_| invalid())?
                         .query_row("SELECT title FROM notes WHERE id=?1", [note_id], |row| {
                             row.get(0)
                         })

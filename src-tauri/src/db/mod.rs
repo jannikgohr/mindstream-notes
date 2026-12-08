@@ -1,13 +1,7 @@
-//! SQLite connection wrapper.
-//!
-//! One Connection lives behind a Mutex on the Tauri AppState. Tauri runs
-//! commands on its own thread pool, so the lock is held only for the
-//! duration of a single query — fine for typical desktop write rates.
-//! For very high-throughput cases (vault scans, batch imports) refactor
-//! to a writer thread or move to a real connection pool (r2d2_sqlite).
+//! The vault's SQLite connection, opened from a file. The lock around it is
+//! [`mindstream_storage_core::db::Db`], which the sync engine takes too.
 
 use std::path::Path;
-use std::sync::Mutex;
 
 use mindstream_storage_core::migrations::{lineage, Lineage};
 use rusqlite::{config::DbConfig, Connection, OpenFlags};
@@ -17,12 +11,20 @@ use crate::error::{AppError, AppResult};
 pub mod migrations;
 
 // Fields drop in declaration order: close SQLite before releasing ownership.
-pub struct Db(
-    pub Mutex<Connection>,
-    Option<crate::storage_locks::VaultLock>,
+pub struct Db {
+    conn: mindstream_storage_core::db::Db,
+    _ownership: Option<crate::storage_locks::VaultLock>,
     /// This open created the database.
-    bool,
-);
+    created: bool,
+}
+
+impl std::ops::Deref for Db {
+    type Target = mindstream_storage_core::db::Db;
+
+    fn deref(&self) -> &Self::Target {
+        &self.conn
+    }
+}
 
 /// Move a database from before the baseline out of the way, so that a fresh
 /// one is started in its place, which imports its content on the first start
@@ -119,17 +121,25 @@ impl Db {
         // The first sync of a run asks the server about everything, see
         // `sync::changes`.
         crate::sync::forget_account_cursor(&conn)?;
-        Ok(Self(Mutex::new(conn), None, created))
+        Ok(Self {
+            conn: mindstream_storage_core::db::Db::new(conn),
+            _ownership: None,
+            created,
+        })
     }
 
     pub fn was_created(&self) -> bool {
-        self.2
+        self.created
     }
 
     pub fn open_owned(path: &Path, ownership: crate::storage_locks::VaultLock) -> AppResult<Self> {
         let mut db = Self::open(path)?;
-        db.1 = Some(ownership);
+        db._ownership = Some(ownership);
         Ok(db)
+    }
+
+    pub fn into_inner(self) -> Connection {
+        self.conn.into_inner()
     }
 
     /// Run a closure against the connection (read).
@@ -137,7 +147,7 @@ impl Db {
     where
         F: FnOnce(&Connection) -> AppResult<R>,
     {
-        let conn = self.lock_recovering();
+        let conn = self.conn.lock();
         f(&conn)
     }
 
@@ -147,79 +157,21 @@ impl Db {
     where
         F: FnOnce(&mut Connection) -> AppResult<R>,
     {
-        let mut conn = self.lock_recovering();
+        let mut conn = self.conn.lock();
         f(&mut conn)
     }
-
-    /// Take the lock, recovering from poisoning rather than propagating it.
-    ///
-    /// A panic while the guard is alive poisons the mutex, and the app has
-    /// exactly one connection — so the old `map_err(...)?` turned a single
-    /// caught panic into every subsequent database call failing for the rest
-    /// of the process. That is reachable in practice: `sync::catch_blocking_panic`
-    /// exists to keep the app alive after a panic in the sync pipeline, and
-    /// that pipeline runs `with_conn_mut`. On a scheduler, it then retried
-    /// into a permanently broken store.
-    ///
-    /// Recovering is sound here because the guarded value is a `Connection`,
-    /// not a hand-rolled invariant. rusqlite's `Transaction` rolls back in its
-    /// `Drop`, which runs during the unwind, so an interrupted write leaves no
-    /// half-applied statement behind — the connection is back to a consistent
-    /// state by the time the next caller sees it.
-    fn lock_recovering(&self) -> std::sync::MutexGuard<'_, Connection> {
-        #[cfg(test)]
-        if let Some(cut_in) = cut_in::due() {
-            cut_in(&mut self.0.lock().expect("unpoisoned in tests"));
-        }
-        self.0.lock().unwrap_or_else(|poisoned| {
-            log::warn!(
-                "[db] connection mutex was poisoned by an earlier panic; \
-                 recovering (open transactions rolled back on unwind)"
-            );
-            self.0.clear_poison();
-            poisoned.into_inner()
-        })
-    }
 }
 
-/// Another caller taking the connection between two of this thread's
-/// locks, as a command on another thread can.
 #[cfg(test)]
-pub mod cut_in {
-    use super::Connection;
-    use std::cell::RefCell;
-
-    type CutIn = Box<dyn FnOnce(&mut Connection)>;
-
-    thread_local! {
-        static NEXT: RefCell<Option<(usize, CutIn)>> = RefCell::new(None);
-    }
-
-    /// Run `write` just before the lock this thread takes after the next `pass`.
-    pub fn after(pass: usize, write: impl FnOnce(&mut Connection) + 'static) {
-        NEXT.with(|next| *next.borrow_mut() = Some((pass, Box::new(write))));
-    }
-
-    pub(super) fn due() -> Option<CutIn> {
-        NEXT.with(|next| {
-            let mut next = next.borrow_mut();
-            match next.as_mut()? {
-                (0, _) => next.take().map(|(_, write)| write),
-                (pass, _) => {
-                    *pass -= 1;
-                    None
-                }
-            }
-        })
-    }
-}
+pub use mindstream_storage_core::db::cut_in;
 
 #[cfg(test)]
 pub fn open_memory_for_tests() -> Db {
-    let mut conn = rusqlite::Connection::open_in_memory().expect("in-memory db");
-    conn.pragma_update(None, "foreign_keys", "ON").unwrap();
-    migrations::run(&mut conn).expect("migrations");
-    Db(std::sync::Mutex::new(conn), None, true)
+    Db {
+        conn: mindstream_storage_core::db::open_memory_for_tests(),
+        _ownership: None,
+        created: true,
+    }
 }
 
 #[cfg(test)]
@@ -252,6 +204,49 @@ mod tests {
         })
         .unwrap();
 
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The first sync of every run asks about everything, so opening the
+    /// database drops the account's cursor and keeps the spaces'.
+    #[test]
+    fn opening_the_database_forgets_the_account_cursor() {
+        let (dir, path) = temp_db();
+        let cursors = |db: &Db| {
+            db.with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT (SELECT stoken FROM account), (SELECT stoken FROM spaces
+                      WHERE id = 'vault')",
+                    [],
+                    |r| {
+                        Ok((
+                            r.get::<_, Option<String>>(0)?,
+                            r.get::<_, Option<String>>(1)?,
+                        ))
+                    },
+                )?)
+            })
+            .unwrap()
+        };
+        {
+            let db = Db::open(&path).unwrap();
+            db.with_conn(|c| {
+                c.execute(
+                    "INSERT INTO account (id, server_url, username, stoken)
+                     VALUES (1, 'https://example.com/', 'ann', 'st_account')",
+                    [],
+                )?;
+                c.execute(
+                    "UPDATE spaces SET stoken = 'st_vault' WHERE id = 'vault'",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        assert_eq!(cursors(&db), (None, Some("st_vault".into())));
+        drop(db);
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -445,71 +440,5 @@ mod tests {
         assert!(set_aside(&dir).is_empty());
         drop(db);
         std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn a_panic_under_the_lock_does_not_brick_the_connection() {
-        use std::panic::{catch_unwind, AssertUnwindSafe};
-
-        let db = open_memory_for_tests();
-
-        // Same shape as `sync::catch_blocking_panic`: a panic raised while
-        // the guard is alive, swallowed so the process keeps running.
-        // Turbofished because the closure only ever diverges, so `R` is
-        // otherwise unconstrained.
-        let panicked = catch_unwind(AssertUnwindSafe(|| {
-            db.with_conn_mut::<_, ()>(|c| {
-                let tx = c.transaction()?;
-                tx.execute(
-                    "INSERT INTO collections (id, name, parent_collection_id, created, modified)
-                     VALUES ('doomed', 'Folder', NULL, 1, 1)",
-                    [],
-                )?;
-                panic!("boom, mid-transaction");
-            })
-        }));
-        assert!(
-            panicked.is_err(),
-            "the panic must have escaped with_conn_mut"
-        );
-        assert!(db.0.is_poisoned(), "std Mutex poisons on an unwind");
-
-        // The next caller still gets a working connection...
-        let count: i64 = db
-            .with_conn(|c| Ok(c.query_row("SELECT COUNT(*) FROM collections", [], |r| r.get(0))?))
-            .expect("connection is usable after a poisoning panic");
-
-        // ...and the interrupted write rolled back with the Transaction's Drop.
-        assert_eq!(count, 0, "the doomed insert must not have survived");
-
-        // Poison was cleared, so this isn't merely papering over each call.
-        assert!(!db.0.is_poisoned());
-    }
-
-    #[test]
-    fn with_conn_mut_supports_transactions() {
-        let db = open_memory_for_tests();
-        db.with_conn_mut(|c| {
-            let tx = c.transaction()?;
-            tx.execute(
-                "INSERT INTO collections (id, name, parent_collection_id, created, modified)
-                 VALUES ('c1', 'Folder', NULL, 1, 1)",
-                [],
-            )?;
-            tx.commit()?;
-            Ok(())
-        })
-        .unwrap();
-
-        let count: i64 = db
-            .with_conn(|c| {
-                Ok(
-                    c.query_row("SELECT COUNT(*) FROM collections WHERE id='c1'", [], |r| {
-                        r.get(0)
-                    })?,
-                )
-            })
-            .unwrap();
-        assert_eq!(count, 1);
     }
 }

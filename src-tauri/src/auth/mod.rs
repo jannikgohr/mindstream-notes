@@ -15,14 +15,13 @@
 //! file alone yields nothing without the keystore entry.
 
 use std::fs;
-use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use etebase::utils::{from_base64, randombytes, to_base64};
 use etebase::{Account, Client};
 use keyring_core::Entry;
-use reqwest::Url;
+use mindstream_sync_core::server::health_url;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -35,7 +34,6 @@ pub mod secret_file;
 const KEYRING_SERVICE: &str = "mindstream-notes";
 const KEYRING_ACCOUNT: &str = "etebase-session-key";
 const SESSION_FILENAME: &str = "etebase.session";
-const APP_NAME: &str = "Mindstream Notes";
 /// Mirrors MANAGED_SERVER_URL in src/lib/api/auth.svelte.ts. There is no
 /// managed service yet, so the name does not resolve.
 const MANAGED_SERVER_URL: &str = "https://api.mindstream-notes.invalid/";
@@ -154,109 +152,11 @@ fn resolve_server_url(server_type: &str, server_url: Option<&str>) -> AppResult<
     }
 }
 
-/// What this device calls itself to the server. It is the name the device
-/// goes by in the account's list of signed-in devices, so it should let the
-/// user tell their devices apart: the app, the machine's name where the
-/// system gives one, and the system. No word of any language, because the
-/// list shows it as it is to a user of any.
-pub(crate) fn device_name() -> String {
-    let machine = ["COMPUTERNAME", "HOSTNAME"]
-        .iter()
-        .find_map(|name| std::env::var(name).ok())
-        .unwrap_or_default();
-    describe_device(&machine, std::env::consts::OS)
-}
-
-fn describe_device(machine: &str, os: &str) -> String {
-    let system = match os {
-        "windows" => "Windows",
-        "macos" => "macOS",
-        "linux" => "Linux",
-        "android" => "Android",
-        "ios" => "iOS",
-        other => other,
-    };
-    // The name travels in a header. Keep what a header can carry.
-    let machine: String = machine
-        .trim()
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ' '))
-        .take(60)
-        .collect();
-    if machine.is_empty() {
-        format!("{APP_NAME} ({system})")
-    } else {
-        format!("{APP_NAME} ({machine}, {system})")
-    }
-}
-
 pub(crate) fn client_for(server_url: &str) -> AppResult<Client> {
-    parse_server_url(server_url)?;
-    Client::new_with_format(
-        &device_name(),
+    Ok(mindstream_sync_core::server::client_for(
         server_url,
-        crate::sync::format::SPACE_FORMAT,
-    )
-    .map_err(|e| AppError::InvalidArg(format!("etebase client: {e}")))
-}
-
-/// Parse a sync server address. Plain http is only for a server on this
-/// device or a private network: anywhere else the login exchange and the
-/// session token would cross the internet readable by anyone on the path.
-/// Requests to the server never follow redirects, like the Etebase client,
-/// so a server cannot send them on to a plain http address.
-pub(crate) fn parse_server_url(server_url: &str) -> AppResult<Url> {
-    let url =
-        Url::parse(server_url).map_err(|e| AppError::InvalidArg(format!("server URL: {e}")))?;
-    match url.scheme() {
-        "https" => Ok(url),
-        "http" if url.host_str().is_some_and(is_local_host) => Ok(url),
-        "http" => Err(AppError::InvalidArg(
-            "server URL must use https:// unless the server is on this device or a private network"
-                .into(),
-        )),
-        _ => Err(AppError::InvalidArg(
-            "server URL must use http:// or https://".into(),
-        )),
-    }
-}
-
-fn is_local_host(host: &str) -> bool {
-    if host == "localhost"
-        || [".localhost", ".local", ".lan"]
-            .iter()
-            .any(|suffix| host.ends_with(suffix))
-    {
-        return true;
-    }
-    let is_local_v4 = |ip: Ipv4Addr| {
-        let [a, b, ..] = ip.octets();
-        // 100.64.0.0/10 is shared address space, where Tailscale and other
-        // mesh VPNs number their peers.
-        ip.is_loopback() || ip.is_private() || ip.is_link_local() || (a == 100 && b & 0xc0 == 64)
-    };
-    match host.trim_start_matches('[').trim_end_matches(']').parse() {
-        Ok(IpAddr::V4(ip)) => is_local_v4(ip),
-        Ok(IpAddr::V6(ip)) => {
-            ip.is_loopback()
-                || ip.is_unique_local()
-                || ip.is_unicast_link_local()
-                || ip.to_ipv4_mapped().is_some_and(is_local_v4)
-        }
-        Err(_) => false,
-    }
-}
-
-fn health_url(server_url: &str) -> AppResult<Url> {
-    let mut url = parse_server_url(server_url)?;
-    url.set_query(None);
-    url.set_fragment(None);
-    if !url.path().ends_with('/') {
-        let path = format!("{}/", url.path());
-        url.set_path(&path);
-    }
-    url.join("healthz")
-        .map_err(|e| AppError::InvalidArg(format!("health URL: {e}")))
+        &mindstream_sync_core::device::name(),
+    )?)
 }
 
 fn read_stored(path: &Path) -> AppResult<Option<StoredSession>> {
@@ -364,39 +264,6 @@ fn clear_local_state(path: &Path, keyring_account: &CredentialIdentity) {
     }
 }
 
-/// Wipe the server-bound state a sign-out leaves stale, so the next login
-/// works whether it is to the same account or another.
-///
-/// What gets cleared: every space's pull cursor and the account's cursor,
-/// tied to whichever server we were just on (surviving a logout, they
-/// produced the original `bad_stoken` error on signing in to a different
-/// server), the moves a pull saw, the items it could not read (a pull from
-/// the start finds them again), and the room keys sealed for the session.
-///
-/// What stays: what this device knows of the server's items
-/// (`sync_items`), queued deletes included, the vault's collection, the
-/// shared folders' spaces, and which account the database synced with. A
-/// move this device made and has not sent starts from such an item, and
-/// one another device made meanwhile is only known by it (`sync::claim`).
-/// Signing back in to the same account carries on from there and sends
-/// only what changed. Another account signing in drops all of it, see
-/// `sync::changes::sign_in`.
-fn reset_sync_cursors(db: &Db) -> AppResult<()> {
-    db.with_conn_mut(|c| {
-        let tx = c.transaction()?;
-        tx.execute("UPDATE spaces SET stoken = NULL, holds = 0", [])?;
-        tx.execute("UPDATE account SET stoken = NULL", [])?;
-        tx.execute("DELETE FROM moves_seen", [])?;
-        tx.execute("DELETE FROM quarantine", [])?;
-        // The room keys kept here were sealed for the session that is
-        // ending. Nothing can open them once its secret is gone, and the
-        // next sign-in brings them again.
-        crate::sync::room_keys::forget_all(&tx)?;
-        tx.commit()?;
-        Ok(())
-    })
-}
-
 /// Re-hydrate the Etebase `Account` from the on-disk session blob and the
 /// OS-keystore-held encryption key. Cheap (no Argon2id) — sync calls this
 /// on every cycle rather than caching the live Account, which would
@@ -446,7 +313,7 @@ pub fn end_session_locally(app: &AppHandle) {
     };
     clear_local_state(&path, &active_keyring_account(app));
     if let Some(db) = app.try_state::<Db>() {
-        if let Err(err) = reset_sync_cursors(db.inner()) {
+        if let Err(err) = mindstream_sync_core::session::reset_sync_cursors(db.inner()) {
             log::warn!("[auth] reset_sync_cursors after the session ended: {err}");
         }
     }
@@ -465,7 +332,7 @@ pub fn end_session_locally(app: &AppHandle) {
 /// Signed out, there is nothing to check.
 pub fn check_session_server(app: &AppHandle) -> AppResult<()> {
     match read_session_info(app)? {
-        Some(info) => account::check_server(&info.server_url),
+        Some(info) => Ok(account::check_server(&info.server_url)?),
         None => Ok(()),
     }
 }
@@ -581,7 +448,7 @@ pub async fn etebase_logout(app: AppHandle) -> CommandResult<()> {
     // retry. Worst case: pull_folders self-heals from bad_stoken on
     // the next login.
     if let Some(db) = app.try_state::<Db>() {
-        if let Err(err) = reset_sync_cursors(db.inner()) {
+        if let Err(err) = mindstream_sync_core::session::reset_sync_cursors(db.inner()) {
             log::warn!("[auth] reset_sync_cursors on logout: {err}");
         }
     }
@@ -626,7 +493,7 @@ pub async fn probe_server_reachable(server_url: &str) -> Result<(), String> {
 /// A healthy endpoint only passes once its server identity and protocol are compatible.
 #[tauri::command]
 pub async fn check_etebase_server_url(server_url: String) -> CommandResult<ServerCheckResult> {
-    let url = health_url(&server_url).map_err(String::from)?;
+    let url = health_url(&server_url).map_err(|e| e.to_string())?;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(8))
         .redirect(reqwest::redirect::Policy::none())
@@ -639,7 +506,7 @@ pub async fn check_etebase_server_url(server_url: String) -> CommandResult<Serve
         .map_err(|e| format!("server check failed: {e}"))?;
     let status = response.status();
     if status.is_success() {
-        account::fetch_server_info(&client, &server_url).await?;
+        mindstream_sync_core::server::fetch_server_info(&client, &server_url).await?;
     }
     Ok(ServerCheckResult {
         ok: status.is_success(),
@@ -651,7 +518,6 @@ pub async fn check_etebase_server_url(server_url: String) -> CommandResult<Serve
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::open_memory_for_tests;
 
     /// A small HTTP fixture, including the paths requested by the actual command.
     fn serve_url_check(
@@ -772,87 +638,6 @@ mod tests {
         assert_eq!(server.join().unwrap(), ["/nested/healthz"]);
     }
 
-    /// Seed the DB to look like a device that successfully synced
-    /// against a previous server: cursors, tombstones, and per-row
-    /// etebase_uid/etag on a note, a collection, and an asset.
-    fn seed_synced_state(db: &Db) {
-        db.with_conn_mut(|c| {
-            let tx = c.transaction().unwrap();
-            tx.execute(
-                "UPDATE spaces SET collection_uid = 'old-vault', stoken = 'old-stoken', holds = 1
-                  WHERE id = 'vault'",
-                [],
-            )
-            .unwrap();
-            tx.execute(
-                "INSERT INTO account (id, server_url, username, stoken)
-                 VALUES (1, 'https://old.example', 'ada', 'old-account-stoken')",
-                [],
-            )
-            .unwrap();
-            tx.execute(
-                "INSERT INTO sync_items (space_id, uid, kind, state)
-                 VALUES ('vault', 'old-dead-note', 'note', 'retiring')",
-                [],
-            )
-            .unwrap();
-            tx.execute_batch(
-                "INSERT INTO notes (id, title, body, created, modified, pushed_rev)
-                 VALUES ('n1', 'Note', '', 1, 1, 1);
-                 INSERT INTO collections (id, name, parent_collection_id, created, modified,
-                                          pushed_rev)
-                 VALUES ('c1', 'Folder', NULL, 1, 1, 1);
-                 INSERT INTO assets (id, owning_note_id, mime_type, bytes, size,
-                                     created, modified, content_hash, pushed_rev)
-                 VALUES ('a1', 'n1', 'image/png', X'89504E47', 4, 1, 1, 'hash_a1', 1);",
-            )
-            .unwrap();
-            for (table, id) in [("notes", "n1"), ("collections", "c1"), ("assets", "a1")] {
-                mindstream_storage_core::sync_items::live_for_tests(
-                    &tx,
-                    table,
-                    id,
-                    &format!("old-{id}-uid"),
-                    &format!("old-{id}-etag"),
-                );
-            }
-            tx.commit().unwrap();
-            Ok(())
-        })
-        .unwrap();
-    }
-
-    #[test]
-    fn device_is_named_by_app_machine_and_system() {
-        assert_eq!(
-            describe_device("DESKTOP-7QK2", "windows"),
-            "Mindstream Notes (DESKTOP-7QK2, Windows)"
-        );
-        assert_eq!(
-            describe_device("anns-macbook.local", "macos"),
-            "Mindstream Notes (anns-macbook.local, macOS)"
-        );
-        // No machine name to be had, on a phone for one.
-        assert_eq!(describe_device("", "android"), "Mindstream Notes (Android)");
-        assert_eq!(
-            describe_device("  ", "freebsd"),
-            "Mindstream Notes (freebsd)"
-        );
-    }
-
-    #[test]
-    fn device_name_keeps_only_what_a_header_can_carry() {
-        assert_eq!(
-            describe_device("Büro\r\nX-Evil: 1", "linux"),
-            "Mindstream Notes (BroX-Evil 1, Linux)"
-        );
-        let long = "a".repeat(500);
-        assert_eq!(
-            describe_device(&long, "linux"),
-            format!("Mindstream Notes ({}, Linux)", "a".repeat(60))
-        );
-    }
-
     #[test]
     fn server_address_comes_from_the_kind_of_server() {
         assert_eq!(
@@ -887,7 +672,10 @@ mod tests {
             "http://[::ffff:192.168.0.1]",
             "https://notes.example.com",
         ] {
-            assert!(parse_server_url(local).is_ok(), "{local}");
+            assert!(
+                mindstream_sync_core::server::parse_server_url(local).is_ok(),
+                "{local}"
+            );
         }
         for remote in [
             "http://notes.example.com",
@@ -902,83 +690,12 @@ mod tests {
             "http://example.lane",
             "ftp://localhost",
         ] {
-            assert!(parse_server_url(remote).is_err(), "{remote}");
+            assert!(
+                mindstream_sync_core::server::parse_server_url(remote).is_err(),
+                "{remote}"
+            );
             assert!(client_for(remote).is_err(), "{remote}");
         }
-    }
-
-    #[test]
-    fn reset_sync_cursors_keeps_what_the_device_knows_of_the_servers_items() {
-        let db = open_memory_for_tests();
-        seed_synced_state(&db);
-        // A room key this device kept for the session that is ending.
-        let seal = crate::sync::room_keys::Seal::from_session_secret(&[3; 32]).unwrap();
-        db.with_conn(|c| {
-            assert_eq!(crate::sync::room_keys::store(c, &seal, "n1", &[8; 32])?, 1);
-            mindstream_storage_core::spaces::share_for_tests(
-                c,
-                "scope",
-                Some("read_write"),
-                Some("bo"),
-                false,
-            )?;
-            c.execute(
-                "UPDATE spaces SET stoken = 'scope-stoken' WHERE id = 'scope'",
-                [],
-            )?;
-            Ok(())
-        })
-        .unwrap();
-        let items = |db: &Db| -> Vec<(String, String, String)> {
-            db.with_conn(|c| {
-                let mut stmt =
-                    c.prepare("SELECT space_id, uid, state FROM sync_items ORDER BY uid")?;
-                let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
-                Ok(rows.collect::<rusqlite::Result<_>>()?)
-            })
-            .unwrap()
-        };
-        let before = items(&db);
-        assert_eq!(before.len(), 4);
-
-        reset_sync_cursors(&db).unwrap();
-
-        assert_eq!(items(&db), before, "a sign-out keeps every item");
-        db.with_conn(|c| {
-            let room_keys: i64 = c.query_row("SELECT COUNT(*) FROM room_keys", [], |r| r.get(0))?;
-            assert_eq!(room_keys, 0, "kept room keys go at sign-out");
-            // Every cursor goes; the vault's collection, the shared
-            // folder's space and who the account was stay.
-            let cursors: Vec<(String, Option<String>, Option<String>, i64)> = {
-                let mut stmt =
-                    c.prepare("SELECT id, collection_uid, stoken, holds FROM spaces ORDER BY id")?;
-                let rows =
-                    stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
-                rows.collect::<rusqlite::Result<_>>()?
-            };
-            assert_eq!(
-                cursors,
-                [
-                    ("scope".into(), Some("scope".into()), None, 0),
-                    ("vault".into(), Some("old-vault".into()), None, 0)
-                ]
-            );
-            let account: (String, Option<String>) =
-                c.query_row("SELECT username, stoken FROM account", [], |r| {
-                    Ok((r.get(0)?, r.get(1)?))
-                })?;
-            assert_eq!(account, ("ada".into(), None));
-            let unsent: i64 = c.query_row(
-                "SELECT (SELECT COUNT(*) FROM notes WHERE rev > pushed_rev)
-                      + (SELECT COUNT(*) FROM collections WHERE rev > pushed_rev)
-                      + (SELECT COUNT(*) FROM assets WHERE rev > pushed_rev)",
-                [],
-                |r| r.get(0),
-            )?;
-            assert_eq!(unsent, 0, "nothing goes up again for a sign-out");
-            Ok(())
-        })
-        .unwrap();
     }
 
     #[test]

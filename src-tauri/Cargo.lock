@@ -3553,6 +3553,7 @@ dependencies = [
  "mindstream-plugin-fixtures",
  "mindstream-plugin-runtime",
  "mindstream-storage-core",
+ "mindstream-sync-core",
  "muda",
  "ndk-context",
  "qrcode",
@@ -3648,6 +3649,29 @@ dependencies = [
  "url",
  "uuid",
  "yaml-rust2",
+ "yrs",
+]
+
+[[package]]
+name = "mindstream-sync-core"
+version = "0.1.0"
+dependencies = [
+ "chacha20poly1305",
+ "chrono",
+ "etebase",
+ "hkdf",
+ "log",
+ "mindstream-storage-core",
+ "reqwest 0.12.28",
+ "rmp-serde",
+ "rmpv",
+ "rusqlite",
+ "serde",
+ "serde_bytes",
+ "serde_json",
+ "sha2 0.10.9",
+ "url",
+ "uuid",
  "yrs",
 ]
 

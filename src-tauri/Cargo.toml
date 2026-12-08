@@ -14,12 +14,12 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 # The plugin runtime is its own crate so it builds without Tauri (see its
 # Cargo.toml). Listing it in default-members makes a plain `cargo test` here
-# cover both. The storage core is also a default member so its migrated tests
-# run with the native regression suite.
+# cover both. The storage and sync cores are default members too, so their
+# migrated tests run with the native regression suite.
 [workspace]
-members = [".", "plugin-runtime", "plugin-fixtures", "storage-core", "browser-wasm", "ink"]
+members = [".", "plugin-runtime", "plugin-fixtures", "storage-core", "sync-core", "browser-wasm", "ink"]
 exclude = ["vendor/sqlite-wasm-vfs"]
-default-members = [".", "plugin-runtime", "storage-core", "ink"]
+default-members = [".", "plugin-runtime", "storage-core", "sync-core", "ink"]
 
 [patch.crates-io]
 # Keep the compatible 0.2 ABI and repair single-connection hot-journal recovery.
@@ -38,7 +38,7 @@ dev-environment = []
 # enabled. The e2e harness builds the binary with `--features
 # e2e-data-dir` so each run can be isolated to a temp directory, while a
 # shipped release can never be redirected by a stray env var.
-e2e-data-dir = []
+e2e-data-dir = ["mindstream-sync-core/e2e"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = ["codegen"] }
@@ -48,6 +48,7 @@ mindstream-plugin-runtime = { path = "plugin-runtime", features = ["aot-build"],
 
 [dependencies]
 mindstream-storage-core = { path = "storage-core" }
+mindstream-sync-core = { path = "sync-core" }
 tauri = { version = "2.11", features = ["unstable", "tray-icon", "image-png"] }
 tauri-plugin-shell = "2"
 tauri-plugin-dialog = "2"
@@ -140,6 +141,7 @@ md-5 = "0.11.0"
 # Native import fixtures build Joplin archives; production uses storage-core.
 tar = "0.4"
 mindstream-storage-core = { path = "storage-core", features = ["test-support"] }
+mindstream-sync-core = { path = "sync-core", features = ["test-support"] }
 mindstream-plugin-fixtures = { path = "plugin-fixtures" }
 tempfile = "3"
 tauri = { version = "2.11", features = ["test"] }

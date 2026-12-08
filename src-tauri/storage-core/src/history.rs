@@ -23,6 +23,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
 use crate::content_stats::{token_delta, word_delta};
+use crate::db::Db;
 use crate::error::{AppError, AppResult};
 use crate::notes::NoteKind;
 
@@ -528,4 +529,126 @@ pub fn prune(conn: &Connection, retention_days: Option<u32>) -> AppResult<usize>
         params![cutoff],
     )?;
     Ok(removed)
+}
+
+/// Capture a version with the compression outside the connection lock.
+pub fn capture_off_lock(
+    db: &Db,
+    note_id: &str,
+    note_kind: NoteKind,
+    action: VersionAction,
+    origin: VersionOrigin,
+    ref_version_id: Option<&str>,
+    markdown: &str,
+) -> AppResult<Option<VersionSummary>> {
+    let prev_md = latest_snapshot(db, note_id)?;
+    let Some(prepared) = prepare_version(
+        prev_md,
+        note_id,
+        note_kind,
+        action,
+        origin,
+        ref_version_id,
+        markdown,
+    )?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(db.with_conn(|c| insert_prepared(c, prepared))?))
+}
+
+fn latest_snapshot(db: &Db, note_id: &str) -> AppResult<Option<String>> {
+    db.with_conn(|c| latest_version_blob(c, note_id))?
+        .as_deref()
+        .map(decompress_snapshot)
+        .transpose()
+}
+
+fn saved_snapshot(db: &Db, note_id: &str) -> AppResult<Option<(NoteKind, String)>> {
+    db.with_conn(|c| saved_raw(c, note_id))?
+        .map(snapshot_of)
+        .transpose()
+}
+
+type RawNote = (NoteKind, String, Option<Vec<u8>>);
+
+fn saved_raw(conn: &Connection, note_id: &str) -> AppResult<Option<RawNote>> {
+    match read_note_raw(conn, note_id) {
+        Ok(raw) => Ok(Some(raw)),
+        Err(AppError::NotFound(_)) => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
+fn snapshot_of((note_kind, body, yrs_state): RawNote) -> AppResult<(NoteKind, String)> {
+    // A plugin document's editor captures and restores its source text.
+    let snapshot = match note_kind {
+        NoteKind::Plugin(_) => body,
+        _ => build_snapshot(note_kind.clone(), body, yrs_state)?,
+    };
+    Ok((note_kind, snapshot))
+}
+
+/// A note's history as a pull found it, taken before the pull applies.
+pub enum BeforePull {
+    /// Nothing here yet, or nothing changed since its last version: what
+    /// the pull brings is the remote side's alone.
+    Clean(Option<String>),
+    /// Saved here since its last version. The next capture holds both
+    /// sides and counts as this device's.
+    Edited,
+}
+
+/// Look at a note before a pull writes it. A note that exists without
+/// history gets its current state as its first version, so the pulled
+/// change shows as one of its own.
+pub fn before_pull(db: &Db, note_id: &str) -> AppResult<BeforePull> {
+    let Some((note_kind, saved)) = saved_snapshot(db, note_id)? else {
+        return Ok(BeforePull::Clean(None));
+    };
+    match latest_snapshot(db, note_id)? {
+        Some(latest) if latest == saved => Ok(BeforePull::Clean(Some(latest))),
+        Some(_) => Ok(BeforePull::Edited),
+        None => {
+            capture_off_lock(
+                db,
+                note_id,
+                note_kind,
+                VersionAction::Edited,
+                VersionOrigin::Local,
+                None,
+                &saved,
+            )?;
+            Ok(BeforePull::Clean(Some(saved)))
+        }
+    }
+}
+
+/// Record what a pull changed in a note as a remote version. Runs in the
+/// pull's transaction, under the lock: a commit of its own would wait on
+/// the disk once more for every pulled note.
+pub fn after_pull(
+    conn: &Connection,
+    note_id: &str,
+    before: BeforePull,
+) -> AppResult<Option<VersionSummary>> {
+    let BeforePull::Clean(prev) = before else {
+        return Ok(None);
+    };
+    let Some((note_kind, saved)) = saved_raw(conn, note_id)?.map(snapshot_of).transpose()? else {
+        return Ok(None);
+    };
+    let Some(prepared) = prepare_version(
+        prev,
+        note_id,
+        note_kind,
+        VersionAction::Edited,
+        VersionOrigin::Remote,
+        None,
+        &saved,
+    )?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(insert_prepared(conn, prepared)?))
 }

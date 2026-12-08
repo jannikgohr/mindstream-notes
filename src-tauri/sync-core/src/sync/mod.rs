@@ -1,0 +1,481 @@
+//! Etebase sync — pull/push loop for everything the local store holds.
+//!
+//! The vault is one Etebase Collection, `mindstream.vault`. What kind of
+//! thing an item is sits in its metadata:
+//!
+//!   * `ms-md-folder` — content is a msgpack-encoded `FolderPayload`. No
+//!     body, just placement metadata.
+//!   * `ms-md-note` — content is a msgpack-encoded `NotePayload`, which
+//!     carries the yrs-encoded Doc state (the CRDT source of truth) plus
+//!     parent/position/tags/trash.
+//!   * `ms-md-asset` — an attachment, as an `AssetPayload`.
+//!   * `ms-md-signature` — a saved signature.
+//!
+//! On every sync we (1) find or create the collection, (2) pull by its one
+//! stoken and apply remote items to SQLite in an order they can be applied
+//! in, see [`pull`], then (3) push the rows that changed via
+//! `ItemManager::transaction`, folders first.
+//!
+//! Conflict handling: if `transaction` returns `Error::Conflict`, we
+//! refetch the colliding item, merge its yrs state into ours (or take
+//! its non-CRDT fields if the local row is metadata-only), and retry.
+//! This is the "stoken + transaction" optimistic-concurrency pattern
+//! Etebase exposes; the CRDT does the actual conflict-free merging.
+
+mod apply;
+mod changes;
+mod claim;
+pub mod collab_room;
+mod collections;
+pub mod format;
+mod later_kinds;
+pub mod limits;
+mod local_rows;
+mod payloads;
+mod pull;
+mod push;
+pub mod quarantine;
+pub mod room_keys;
+pub mod scopes;
+pub mod tags_crdt;
+pub mod yrs_doc;
+
+use std::collections::HashMap;
+
+use chrono::Utc;
+use etebase::error::Error as EtebaseError;
+use etebase::managers::{CollectionManager, ItemManager};
+use etebase::utils::randombytes;
+use etebase::{Account, Collection, CollectionAccessLevel, FetchOptions, Item, ItemMetadata};
+use hkdf::Hkdf;
+use mindstream_storage_core::spaces;
+use mindstream_storage_core::sync_items::{self, has_live_sql, live_uid_sql, SYNCED, UNCHANGED};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use sha2::Sha256;
+
+use apply::*;
+use changes::*;
+pub use changes::{forget_account_cursor, sign_in};
+use claim::*;
+pub use claim::{take_replaced, NoteReplaced};
+pub use collections::{ensure_vault, VaultServer};
+use limits::LimitReached;
+use local_rows::*;
+use payloads::*;
+pub use pull::ItemKind;
+use pull::*;
+use push::*;
+
+use crate::db::Db;
+use crate::error::{AppError, AppResult};
+
+/// The one collection that holds an account's own folders, notes, assets
+/// and signatures.
+const COLLECTION_TYPE_VAULT: &str = "mindstream.vault";
+const ITEM_TYPE_NOTE: &str = "ms-md-note";
+const ITEM_TYPE_FOLDER: &str = "ms-md-folder";
+const ITEM_TYPE_ASSET: &str = "ms-md-asset";
+const ITEM_TYPE_SIGNATURE: &str = "ms-md-signature";
+
+// What kind of row a remote uid belongs to.
+const KIND_NOTES: &str = "notes";
+const KIND_FOLDERS: &str = "folders";
+const KIND_ASSETS: &str = "assets";
+const KIND_SIGNATURES: &str = "signatures";
+
+// v2: a room's key comes from the note's key and uid alone. v1 also took
+// eight bytes of an epoch, and a salt for a note in a shared folder.
+const LIVE_COLLAB_KEY_INFO: &[u8] = b"mindstream-live-collab-key/v2";
+
+/// True for the `400 bad_stoken` etebase returns when our cached
+/// sync cursor refers to a state the server no longer recognises —
+/// typically because the user switched accounts/servers, or because
+/// the collection was rebuilt server-side. Sample error message:
+///
+///   list folders: HTTP error 400! Code: 'bad_stoken'. Detail: 'Invalid stoken.'
+///
+/// The etebase SDK packs all of this into a single string we then
+/// wrap in `AppError::InvalidArg`. Matching on `'bad_stoken'` (with
+/// the quotes) is precise enough to avoid colliding with unrelated
+/// errors that happen to mention the substring.
+fn is_bad_stoken_error(err: &AppError) -> bool {
+    matches!(
+        err,
+        AppError::InvalidArg(message) if message.contains("'bad_stoken'")
+    )
+}
+
+/// Last-resort message for a session that can no longer authenticate at
+/// all. A merely-forgotten token does *not* reach here:
+/// [`run_with_reauth`] silently mints a new one from the stored main key
+/// first. This is what's left when that re-authentication is itself
+/// refused — the password changed, or the user was deleted — where no
+/// amount of retrying helps and only a real sign-in will do.
+///
+/// Says the automatic attempt already happened, so it can't be read as
+/// "you should have reconnected sooner". Signing in is only ever
+/// advised once the silent path has actually been tried and failed.
+///
+/// Safe to prescribe sign-out: [`crate::session::reset_sync_cursors`] keeps
+/// what this device knows of the server's items (`sync_items`), so signing
+/// back in to the same account carries on where it was. Only another
+/// account signing in drops it, see [`changes::sign_in`].
+const SESSION_ENDED_MESSAGE: &str =
+    "the server ended this device's session; sign in again to keep syncing";
+
+/// True for the `401` etebase returns when the stored session token is
+/// no longer recognised by the server — the account was logged out
+/// elsewhere, the password changed, or the server's DB was rebuilt.
+/// The SDK maps that response to `Error::Unauthorized(detail)` whose
+/// `Display` is the bare DRF detail, so the wrapped message reads:
+///
+///   list mindstream.folders: Invalid token.
+///
+/// Unlike [`is_bad_stoken_error`] this is not self-healing: every
+/// subsequent request fails the same way until the user re-authenticates.
+pub fn is_auth_error(err: &AppError) -> bool {
+    matches!(
+        err,
+        AppError::InvalidArg(message)
+            if message.contains("Invalid token")
+                || message.contains("User inactive or deleted")
+    )
+}
+
+/// Stringify a [`run`] failure for the IPC boundary, translating the
+/// server's opaque 401 detail into something the user can act on.
+pub fn describe_run_error(err: AppError) -> String {
+    if is_auth_error(&err) {
+        SESSION_ENDED_MESSAGE.to_string()
+    } else {
+        err.to_string()
+    }
+}
+
+/// Why [`run`] stopped.
+pub enum RunError {
+    /// The request a sync opens with did not reach the server. Nothing was
+    /// pulled or pushed. Carries the transport's words.
+    Unreachable(String),
+    Failed(AppError),
+}
+
+impl RunError {
+    /// What the protocol check a sync opens with found, see
+    /// [`crate::server::fetch_server_info`].
+    pub fn from_server_check(err: AppError) -> Self {
+        match err {
+            AppError::Refused {
+                reason: crate::server::REASON_UNREACHABLE,
+                message,
+            } => Self::Unreachable(message),
+            other => Self::Failed(other),
+        }
+    }
+}
+
+impl From<AppError> for RunError {
+    fn from(err: AppError) -> Self {
+        Self::Failed(err)
+    }
+}
+
+/// Result reported back to the UI after a sync attempt.
+#[derive(Debug, Default, Clone, Serialize)]
+pub struct SyncReport {
+    pub folders_pulled: usize,
+    pub folders_pushed: usize,
+    pub notes_pulled: usize,
+    pub notes_pushed: usize,
+    pub assets_pulled: usize,
+    pub assets_pushed: usize,
+    pub signatures_pulled: usize,
+    pub signatures_pushed: usize,
+    pub conflicts_resolved: usize,
+    /// Spaces the server took nothing new for because a limit was reached,
+    /// see [`LimitReached`]. Their changes are still on the device, so a
+    /// sync that reports any did not bring everything up to date, whatever
+    /// the counts above say.
+    pub held_back: usize,
+    /// Items this sync pulled and could not read, see [`quarantine`].
+    pub set_aside: usize,
+}
+
+/// Payload of the `sync-completed` Tauri event. JS listeners use this
+/// to (a) refresh the file tree, (b) merge updated yrs_state into open
+/// note Y.Docs, and (c) invalidate asset blob URLs in open editors so
+/// the canvas / image element re-resolves freshly-pulled bytes without
+/// the user having to close and reopen the note.
+///
+/// Emitted on every successful sync — including no-op syncs with empty
+/// id vectors — so subscribers can clear any "syncing now" indicator
+/// they show.
+#[derive(Debug, Default, Clone, Serialize)]
+pub struct SyncCompletedEvent {
+    pub report: SyncReport,
+    pub notes_pulled_ids: Vec<String>,
+    pub assets_pulled_ids: Vec<String>,
+    /// Whether anything the file tree shows changed. The report's counts
+    /// miss some of it, such as a shared folder's discarded edits.
+    pub tree_changed: bool,
+    /// The spaces the server took nothing new for, see [`LimitReached`].
+    /// Empty when everything went up, which is also what takes an earlier
+    /// notice away.
+    pub limits: Vec<LimitReached>,
+    /// The spaces this sync left alone or did not push to for their format,
+    /// see [`format`]. Empty takes an earlier notice away.
+    pub formats: Vec<format::FormatHold>,
+    /// Notes this sync replaced with a copy, because the note was moved
+    /// where this device cannot follow and held unsent changes (`claim`).
+    /// A tab open on the old id carries on in the copy.
+    pub notes_replaced: Vec<NoteReplaced>,
+}
+
+/// Emitted when the pre-sync reachability probe fails — the active
+/// vault's server didn't answer. The JS side turns this into a single
+/// "can't reach your sync server" notification.
+/// Payload of the `sync-unreachable` event: the server we couldn't reach
+/// and the transport error detail (for logs / the notification body).
+#[derive(Debug, Clone, Serialize)]
+pub struct SyncUnreachableEvent {
+    pub server_url: String,
+    pub detail: String,
+}
+
+/// Payload of the `sync-incompatible` event: the server and why this app
+/// will not sync with it, `server_protocol_too_old` or `_too_new`.
+#[derive(Debug, Clone, Serialize)]
+pub struct SyncIncompatibleEvent {
+    pub server_url: String,
+    pub reason: &'static str,
+}
+
+// ---------- Top-level orchestration ----------
+
+/// Identifies what changed during a `run()` so the caller can emit a
+/// `sync-completed` event that wakes open editors up to the freshness.
+/// Empty vectors are common (nothing changed) and the event payload
+/// callers MUST emit even on empty lists so subscribers can clear any
+/// in-flight "syncing now" state.
+#[derive(Debug, Default)]
+pub struct SyncDelta {
+    pub report: SyncReport,
+    /// Note ids whose `yrs_state` was inserted or updated during pull.
+    /// Open NoteEditor / FreeformNoteEditor instances merge the new
+    /// state into their live Y.Doc via `Y.applyUpdate` (CRDT-safe).
+    pub notes_pulled_ids: Vec<String>,
+    /// Asset ids that were inserted or updated during pull. Open
+    /// editors evict matching blob URLs from their AssetBridge cache
+    /// and kick the corresponding image NodeView so it re-resolves.
+    pub assets_pulled_ids: Vec<String>,
+    /// Set by [`run_session`], see [`SyncCompletedEvent::tree_changed`].
+    pub tree_changed: bool,
+    /// The spaces whose push the server refused for a limit. Their rows
+    /// stay unsent and go up with the first sync that has room.
+    pub limits: Vec<LimitReached>,
+    /// See [`SyncCompletedEvent::formats`].
+    pub formats: Vec<format::FormatHold>,
+    /// See [`SyncCompletedEvent::notes_replaced`].
+    pub notes_replaced: Vec<NoteReplaced>,
+    /// The key of each note this sync pulled or pushed, to be sealed and
+    /// kept once it is over. See [`room_keys`].
+    pub room_keys: room_keys::Learned,
+    /// Pulled rows whose folder was not in their space when they came, see
+    /// [`refile`].
+    pub(crate) unfiled: Vec<Unfiled>,
+}
+
+/// The vault's collection, when this sync visits the vault: the server
+/// changed it, this device has something to send to it, or the device has
+/// not settled on a vault collection yet. `None` when it is left alone.
+fn open_vault(db: &Db, cm: &CollectionManager, changes: &Changes) -> AppResult<Option<Collection>> {
+    let settled = db.with_conn(spaces::vault_collection)?.is_some();
+    let changed = !changes.vault.is_empty();
+    if !visits_vault(changes.full, settled, changed, vault_has_local_work(db)?) {
+        return Ok(None);
+    }
+    ensure_vault(db, cm, &changes.vault).map(Some)
+}
+
+/// Pull and push everything. The caller has checked the server's protocol
+/// level first, see [`RunError::from_server_check`].
+pub fn run(
+    db: &Db,
+    account: &Account,
+    self_username: Option<&str>,
+    seal: Option<&room_keys::Seal>,
+) -> Result<SyncDelta, RunError> {
+    let started_at = mindstream_storage_core::time::now_ms();
+    let mut delta = SyncDelta::default();
+    let cm = account
+        .collection_manager()
+        .map_err(|e| AppError::InvalidArg(format!("collection_manager: {e}")))?;
+
+    db.with_conn(later_kinds::known_now)?;
+    // One request says which spaces changed since the last sync. A space
+    // that did not, and that this device has nothing to send to, is not
+    // visited. When that is every space, the sync ends here.
+    let changes = account_changes(db, &cm)?;
+
+    let mut vault_writable = false;
+    let vault_im = match open_vault(db, &cm, &changes)? {
+        Some(vault_col) => {
+            let standing = format::settle(db, account, &vault_col, None)?;
+            delta
+                .formats
+                .extend(format::FormatHold::new(db, standing, None));
+            vault_writable = standing == format::Standing::Current;
+            if standing == format::Standing::AppTooOld {
+                None
+            } else {
+                Some(
+                    cm.item_manager(&vault_col)
+                        .map_err(|e| AppError::InvalidArg(format!("item_manager(vault): {e}")))?,
+                )
+            }
+        }
+        None => None,
+    };
+    let vault_push = vault_im.as_ref().filter(|_| vault_writable);
+
+    // --- Pull phase ---
+    // Every space that is visited is pulled before anything is pushed, the
+    // ones with only something to send included. A row another device moved
+    // is a delete in one space and a new item in another, and what this
+    // device holds of it waits for the second (`claim`). Pushed any
+    // earlier, it would go back up where it was.
+    //
+    // One stream for every kind. `pull_space` sees to it that a folder is
+    // applied before the notes in it and a note before its assets.
+    let vault = SpacePull {
+        scope: None,
+        preserve_local_edits: true,
+        root: None,
+        seal,
+    };
+    let mut held: Vec<Held> = Vec::new();
+    if let Some(vault_im) = &vault_im {
+        held.extend(pull_space(db, vault_im, &vault, &mut delta)?);
+    }
+
+    // The shared folders are kept apart from the vault's sync: a failure
+    // there (a manifest that does not decode, a folder that cannot be
+    // fetched) is logged and must never stop the user's own notes from
+    // syncing.
+    let pulled = scopes::pull_scopes(
+        db,
+        account,
+        &cm,
+        &changes,
+        &mut delta,
+        self_username,
+        &mut held,
+        seal,
+    );
+    let shared = match pulled {
+        Ok(shared) => shared,
+        Err(e) => {
+            log::error!("[sync] shared folders not synced (vault sync unaffected): {e}");
+            scopes::PulledScopes {
+                open: Vec::new(),
+                complete: false,
+            }
+        }
+    };
+
+    // Items whose row was still at home in another space when they came.
+    // Every space has been pulled now, so the delete that says where a row
+    // went has been seen, if it was there to see.
+    settle_held(db, held, &mut delta)?;
+    refile(db, &delta.unfiled)?;
+    quarantine::arrive_where_awaited(db)?;
+    // 0.5.x only: before the carry below takes what the shared folder never
+    // had out of the user's vault.
+    for open in &shared.open {
+        db.with_conn(|c| mindstream_storage_core::old_vault::settle_share(c, open.scope()))?;
+    }
+    db.with_conn_mut(drop_emptied_folders)?;
+    db.with_conn_mut(follow_parent_space)?;
+    db.with_conn_mut(finish_waiting)?;
+    if !holds_remain(db)? {
+        db.with_conn(forget_moves_seen)?;
+    }
+    // A shared space's members choose what its deletes say, so its record of
+    // deleted notes is kept short.
+    db.with_conn(mindstream_storage_core::deleted_notes::trim)?;
+
+    // --- Push phase ---
+    // Deletes for good first, in every space, and only then what is new.
+    // A row that moves from one space to another goes up in one request
+    // with the delete of the item it left (`push::send`).
+    let mut sources = Sources::default();
+    // A space paused for its format was not pulled either.
+    sources.pulled_all = shared.complete && delta.formats.is_empty();
+    sources.started_at = started_at;
+    if let Some(vault_im) = vault_push {
+        sources.add(None, vault_im);
+        for kind in ["folder", "note", "asset"] {
+            let absorbed = Some(&mut delta.notes_pulled_ids);
+            drain_retiring_absorbing(db, vault_im, kind, None, absorbed)?;
+        }
+    }
+    scopes::add_sources(&shared.open, &mut sources);
+    scopes::drain_scope_retiring(db, &shared.open, &mut delta.notes_pulled_ids);
+    scopes::push_scopes(db, &cm, &shared.open, &mut delta, seal, &sources);
+
+    if let Some(vault_im) = vault_push {
+        if let Err(err) = push_vault(db, vault_im, &mut delta, &sources, seal) {
+            // A full vault is not a sync that failed. Everything was
+            // pulled, the shared folders were pushed, and what could not go
+            // up waits where it is. The user is told which limit it was.
+            let Some(reason) = err.limit() else {
+                return Err(err.into());
+            };
+            log::warn!("[sync] the server took nothing new for the vault: {err}");
+            delta.limits.push(LimitReached::in_vault(reason));
+        }
+    }
+
+    // The account's cursor moves last, and only when everything the list
+    // named was applied. A folder that failed, or a space still waiting for
+    // a row to be let go, has not moved its own cursor. Keeping this one
+    // back makes the next sync hear of the same spaces again.
+    //
+    // What this sync pushed is past the cursor, so the next sync is told
+    // those spaces changed and pulls its own changes back once.
+    //
+    // A space held back for its format keeps it back too, so every sync
+    // visits that space again and says so until the hold ends.
+    if shared.complete && !holds_remain(db)? && delta.formats.is_empty() {
+        save_account_cursor(db, changes.stoken.as_deref())?;
+    }
+
+    delta.report.held_back = delta.limits.len();
+
+    Ok(delta)
+}
+
+/// Push what changed locally in the vault.
+fn push_vault(
+    db: &Db,
+    im: &ItemManager,
+    delta: &mut SyncDelta,
+    sources: &Sources,
+    seal: Option<&room_keys::Seal>,
+) -> AppResult<()> {
+    let report = &mut delta.report;
+    // Folders first, so that no device ever pulls a note whose folder the
+    // server has not been told about.
+    push_folders(db, im, report, None, sources)?;
+    push_notes(db, im, report, None, sources, &mut delta.room_keys, seal)?;
+    push_assets(db, im, report, None, &mut delta.assets_pulled_ids)?;
+    push_signatures(db, im, report)
+}
+
+fn now_unix_ms() -> i64 {
+    Utc::now().timestamp_millis()
+}
+
+#[cfg(test)]
+mod tests;

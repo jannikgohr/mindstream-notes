@@ -1,0 +1,804 @@
+//! Pull half of the sync loop: fetch a space's remote items and apply them.
+//!
+//! A space is one collection that holds every kind of item: folders, notes,
+//! assets and, in the vault, signatures. The server hands items back in the
+//! order they last changed, which is not an order they can be applied in. A
+//! note needs its folder first and an asset needs its note, and a folder
+//! renamed last week arrives after the notes it has held for a year.
+//!
+//! So nothing is applied in the order it arrives. What changed is listed
+//! without content first, which is cheap, and the content is then fetched
+//! kind by kind in batches. Memory stays at one batch, each item is
+//! downloaded once, and by the time a note is applied every folder of the
+//! space already has been.
+//!
+//! The cursor does not move past a push, so the next pull lists what the
+//! device pushed again: after a first upload, all of it. A revision this
+//! process pushed itself is not fetched again, see [`own_push`].
+//!
+//! The server holds what one answer carries to a size. Past it, items come
+//! back as the uids of their chunks. Those are asked for again, and an item
+//! too large for any answer is fetched chunk by chunk.
+//!
+//! Deciding what a pulled item means for the local row is [`super::apply`]'s
+//! job. Deciding whether it may touch that row at all is [`super::claim`]'s.
+//! An item that may not is kept until every space has been pulled and tried
+//! once more, see [`settle_held`].
+
+use super::*;
+
+use std::collections::BTreeSet;
+use std::sync::Mutex;
+
+use etebase::PrefetchOption;
+
+use super::quarantine::{self, Body};
+
+/// How many items a listing without content asks for at a time. The server
+/// caps what it will send.
+const HEADER_PAGE: usize = 500;
+
+/// Revisions this process put up itself, as `(collection, uid, etag)`, that the
+/// next pull has not met yet. Only these are not fetched again. A pulled
+/// revision always is: the pull writes it again on purpose, to repair a row
+/// it wrote before what the row depends on had arrived.
+static OWN_PUSHES: Mutex<BTreeSet<(String, String, String)>> = Mutex::new(BTreeSet::new());
+
+/// The row that went up as `etag` of `uid` is that revision as it stands,
+/// with nothing merged in that it has not taken.
+pub(super) fn own_push(collection: &str, uid: &str, etag: &str) {
+    if let Ok(mut pushed) = OWN_PUSHES.lock() {
+        pushed.insert((collection.to_string(), uid.to_string(), etag.to_string()));
+    }
+}
+
+/// One space as a pull sees it: the vault, or one shared folder.
+pub(super) struct SpacePull<'a> {
+    /// `None` for the vault, the share scope's id for a shared folder.
+    pub(super) scope: Option<&'a str>,
+    /// False for a share this account can only read. Its local rows give way
+    /// to the remote ones, whatever state they are in.
+    pub(super) preserve_local_edits: bool,
+    /// The share's top folder, the one row of it whose folder may be in
+    /// another space. `None` for the vault.
+    pub(super) root: Option<ShareTop<'a>>,
+    /// Opens the room keys kept here. Without it, every note is fetched.
+    pub(super) seal: Option<&'a room_keys::Seal>,
+}
+
+/// What an item is, read from the type in its metadata.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ItemKind {
+    Folder,
+    Note,
+    Asset,
+    Signature,
+}
+
+impl ItemKind {
+    /// The order items can be applied in: a note's folder before the note,
+    /// an asset's note before the asset. Signatures depend on nothing.
+    pub(super) const IN_ORDER: [ItemKind; 4] = [
+        ItemKind::Folder,
+        ItemKind::Note,
+        ItemKind::Asset,
+        ItemKind::Signature,
+    ];
+
+    pub fn from_item_type(item_type: Option<&str>) -> Option<Self> {
+        #[cfg(test)]
+        if item_type.is_some_and(tests::unknown_to_this_build) {
+            return None;
+        }
+        match item_type? {
+            ITEM_TYPE_FOLDER => Some(ItemKind::Folder),
+            ITEM_TYPE_NOTE => Some(ItemKind::Note),
+            ITEM_TYPE_ASSET => Some(ItemKind::Asset),
+            ITEM_TYPE_SIGNATURE => Some(ItemKind::Signature),
+            _ => None,
+        }
+    }
+
+    /// The name the rest of the sync knows this kind by when a local row is
+    /// looked up by its remote uid.
+    pub fn kind(self) -> &'static str {
+        match self {
+            ItemKind::Folder => KIND_FOLDERS,
+            ItemKind::Note => KIND_NOTES,
+            ItemKind::Asset => KIND_ASSETS,
+            ItemKind::Signature => KIND_SIGNATURES,
+        }
+    }
+
+    /// How many items to ask for in one request when fetching content. The
+    /// answer is not cut to a size by the server, so the kinds that can be
+    /// large go a few at a time.
+    pub(super) fn batch(self) -> usize {
+        match self {
+            ItemKind::Folder => 200,
+            ItemKind::Note => 50,
+            ItemKind::Asset => 5,
+            ItemKind::Signature => 20,
+        }
+    }
+}
+
+/// A space whose pull brought items it could not apply yet, because the
+/// rows they name were at home in another space. Its cursor is not saved
+/// until [`settle_held`] has dealt with them.
+pub(super) struct Held {
+    scope: Option<String>,
+    preserve_local_edits: bool,
+    root: Option<(String, bool)>,
+    /// The cursor the pull reached.
+    stoken: Option<String>,
+    items: Vec<(ItemKind, Item)>,
+}
+
+/// How many syncs in a row a space's cursor may wait for an item that
+/// cannot be applied. A row that is moving between spaces is settled by the
+/// next sync at the latest: the delete that says where it went has come by
+/// then. An item that is still refused after this many is not one of those.
+/// Somebody put it there to take over a row that is not theirs, and it is
+/// dropped.
+pub(super) const MAX_HOLDS: u32 = 3;
+
+/// Whether a space that still holds refused items waits another sync, given
+/// how many it has waited already. `Some(n)` is the count to remember.
+pub(super) fn hold_again(held_before: u32) -> Option<u32> {
+    (held_before + 1 < MAX_HOLDS).then_some(held_before + 1)
+}
+
+/// How many syncs the cursor of the space `scope` has waited.
+fn load_holds(db: &Db, scope: Option<&str>) -> AppResult<u32> {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT holds FROM spaces WHERE id = ?1",
+            params![spaces::id(scope)],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or(0))
+    })
+}
+
+fn save_holds(db: &Db, scope: Option<&str>, holds: u32) -> AppResult<()> {
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE spaces SET holds = ?2 WHERE id = ?1",
+            params![spaces::id(scope), holds],
+        )?;
+        Ok(())
+    })
+}
+
+/// Try the items that were refused once more, now that every space has been
+/// pulled, and move each space's cursor on when nothing of it is left over.
+///
+/// What is still refused holds the cursor where it was, so the next sync
+/// pulls the same items again and tries again. That covers a device that
+/// pulled the space a row moved into before the move, and the space it
+/// moved out of after. It is bounded by [`MAX_HOLDS`].
+pub(super) fn settle_held(db: &Db, held: Vec<Held>, delta: &mut SyncDelta) -> AppResult<()> {
+    for space in held {
+        let pull = SpacePull {
+            scope: space.scope.as_deref(),
+            preserve_local_edits: space.preserve_local_edits,
+            root: space
+                .root
+                .as_ref()
+                .map(|(id, owned)| ShareTop { id, owned: *owned }),
+            seal: None,
+        };
+        let mut applier = Applier {
+            db,
+            space: &pull,
+            delta: &mut *delta,
+            folders: Vec::new(),
+            refused: Vec::new(),
+            reads_again: false,
+        };
+        for kind in ItemKind::IN_ORDER {
+            for (_, item) in space.items.iter().filter(|(of, _)| *of == kind) {
+                applier.apply(kind, item)?;
+            }
+            applier.after(kind)?;
+        }
+        if let (Some(scope), Some(root)) = (pull.scope, pull.root) {
+            db.with_conn(|c| super::scopes::mark_top(c, scope, root.id))?;
+        }
+        let refused = std::mem::take(&mut applier.refused);
+        // The next sync pulls this space from the start, see `pull_space`.
+        // A hold keeps the account's cursor back so that it visits it.
+        if applier.reads_again {
+            save_holds(db, pull.scope, 1)?;
+            continue;
+        }
+
+        if !refused.is_empty() {
+            let uids: Vec<&str> = refused.iter().map(|(_, item)| item.uid()).collect();
+            match hold_again(load_holds(db, pull.scope)?) {
+                Some(count) => {
+                    log::warn!(
+                        "[sync] {}: {} item(s) name rows that live in another space ({}); trying again next sync",
+                        spaces::id(pull.scope),
+                        uids.len(),
+                        uids.join(", ")
+                    );
+                    save_holds(db, pull.scope, count)?;
+                    continue;
+                }
+                None => log::error!(
+                    "[sync] {}: dropping {} item(s) that name rows of another space ({})",
+                    spaces::id(pull.scope),
+                    uids.len(),
+                    uids.join(", ")
+                ),
+            }
+        }
+        save_cursor(db, pull.scope, space.stoken.as_deref())?;
+        save_holds(db, pull.scope, 0)?;
+    }
+    Ok(())
+}
+
+/// Pull everything that changed in a space since the last pull. Returns the
+/// space when some of what came could not be applied yet, for
+/// [`settle_held`]. Its cursor is not saved in that case.
+pub(super) fn pull_space(
+    db: &Db,
+    im: &ItemManager,
+    space: &SpacePull<'_>,
+    delta: &mut SyncDelta,
+) -> AppResult<Option<Held>> {
+    // Outer retry handles `bad_stoken`: if the server rejects our cached
+    // cursor (because the user logged into a different account, or the
+    // collection was rebuilt server-side), clear it and replay the whole
+    // pull from scratch. One retry is enough: if it still fails after we've
+    // reset to None, the server is unhappy about something else and we
+    // bubble it up.
+    let mut already_retried = false;
+    loop {
+        match pull_space_once(db, im, space, delta) {
+            Ok(Pass::Done(held)) => return Ok(held),
+            // An item that did not read before does now. What came while
+            // it did not and depends on it, attachments of a note or
+            // folders and notes in a folder, was passed over then and has
+            // not changed since. A pull from the start brings it, and
+            // never asks for another.
+            Ok(Pass::FromStart) => {
+                log::info!(
+                    "[sync] {}: an item reads again, pulling the space from the start",
+                    spaces::id(space.scope)
+                );
+            }
+            Err(err) if !already_retried && is_bad_stoken_error(&err) => {
+                log::warn!(
+                    "[sync] bad_stoken on {} pull, resetting the cursor and retrying ({err})",
+                    spaces::id(space.scope)
+                );
+                save_cursor(db, space.scope, None)?;
+                already_retried = true;
+            }
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+/// How one pass over a space ended.
+enum Pass {
+    Done(Option<Held>),
+    /// Pull the space again from the start, see [`pull_space`].
+    FromStart,
+}
+
+fn pull_space_once(
+    db: &Db,
+    im: &ItemManager,
+    space: &SpacePull<'_>,
+    delta: &mut SyncDelta,
+) -> AppResult<Pass> {
+    let stoken = load_cursor(db, space.scope)?;
+    let mut applier = Applier {
+        db,
+        space,
+        delta,
+        folders: Vec::new(),
+        refused: Vec::new(),
+        reads_again: false,
+    };
+
+    // Nothing pulled yet: what an earlier pull set aside is found again if
+    // it is still there.
+    if stoken.is_none() {
+        db.with_conn(|c| {
+            quarantine::clear_space(c, space.scope)?;
+            later_kinds::forget(c, space.scope)
+        })?;
+    }
+    let new_stoken = applier.pull_in_batches(im, stoken.as_deref())?;
+
+    if applier.reads_again && stoken.is_some() {
+        return Ok(Pass::FromStart);
+    }
+    let refused = std::mem::take(&mut applier.refused);
+    if !refused.is_empty() {
+        return Ok(Pass::Done(Some(Held {
+            scope: space.scope.map(str::to_string),
+            preserve_local_edits: space.preserve_local_edits,
+            root: space.root.map(|top| (top.id.to_string(), top.owned)),
+            stoken: new_stoken,
+            items: refused,
+        })));
+    }
+    if new_stoken != stoken {
+        save_cursor(db, space.scope, new_stoken.as_deref())?;
+    }
+    // Nothing waits here any more, whatever an earlier sync counted. A
+    // count left behind would hold the account's cursor back for good.
+    save_holds(db, space.scope, 0)?;
+    Ok(Pass::Done(None))
+}
+
+/// How an item came back in an answer that was asked for content.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Arrived {
+    /// With its content.
+    Whole,
+    /// First in the answer and still without content, so no answer has room
+    /// for it. Its chunks are fetched one at a time.
+    TooLarge,
+    /// Without content, behind others that used the room up. Asked for
+    /// again it is nearer the front.
+    Later,
+}
+
+impl Arrived {
+    /// `place` counts from the front of the answer. The server gives content
+    /// to as many items as fit, from the first, so every round of asking
+    /// settles the first item at least and the asking ends.
+    pub(super) fn at(place: usize, held_back: bool) -> Self {
+        match (held_back, place) {
+            (false, _) => Arrived::Whole,
+            (true, 0) => Arrived::TooLarge,
+            (true, _) => Arrived::Later,
+        }
+    }
+}
+
+/// What to ask for instead when the server refused to send `wanted` in one
+/// answer: the same in two turns, the one to ask for next last. The server
+/// answers one item whatever it weighs, so this always gets there. `None`
+/// for any other error, or when one item was refused and there is no less
+/// to ask for.
+pub(super) fn in_two_turns(error: &EtebaseError, wanted: &[String]) -> Option<[Vec<String>; 2]> {
+    let too_much = matches!(
+        error,
+        EtebaseError::Refused { code, .. } if code == etebase::refusal::TOO_MUCH_AT_ONCE
+    );
+    (too_much && wanted.len() > 1).then(|| {
+        let (first, rest) = wanted.split_at(wanted.len() / 2);
+        [rest.to_vec(), first.to_vec()]
+    })
+}
+
+/// Whether the server sent an item as the uids of its chunks, having no
+/// room for the content. A deleted item has none to send.
+pub(super) fn held_back(item: &Item) -> bool {
+    !item.is_deleted() && item.is_missing_content()
+}
+
+/// The item with its content, fetched chunk by chunk.
+pub(super) fn whole(im: &ItemManager, item: &Item) -> AppResult<Item> {
+    let mut whole = item.clone();
+    im.download_content(&mut whole)
+        .map_err(|e| AppError::InvalidArg(format!("download item {}: {e}", item.uid())))?;
+    Ok(whole)
+}
+
+/// An item as a listing without content names it.
+enum Listed {
+    /// Its content is fetched, unless this device has the revision.
+    Changed(String, String),
+    /// A delete needs no content.
+    Deleted(Item),
+}
+
+/// Applies pulled items to the local store and keeps count.
+struct Applier<'a> {
+    db: &'a Db,
+    space: &'a SpacePull<'a>,
+    delta: &'a mut SyncDelta,
+    /// Folders applied so far, for re-linking the ones whose parent had not
+    /// arrived when they did.
+    folders: Vec<FolderPayload>,
+    /// Items that name a row whose home is another space.
+    refused: Vec<(ItemKind, Item)>,
+    /// An item set aside before reads now.
+    reads_again: bool,
+}
+
+impl Applier<'_> {
+    /// Fetch these items of one kind with their content and apply them.
+    ///
+    /// The server answers with content for as many as fit its size limit,
+    /// from the first, and the rest as the uids of their chunks. Those are
+    /// asked for again, which puts one of them first. An item that comes
+    /// back first and still without content is too large for any answer.
+    fn apply_fetched(
+        &mut self,
+        im: &ItemManager,
+        kind: ItemKind,
+        uids: &[String],
+    ) -> AppResult<()> {
+        let mut waiting = vec![uids.to_vec()];
+        while let Some(wanted) = waiting.pop() {
+            let fetched = match im.fetch_multi(wanted.iter().map(String::as_str), None) {
+                Ok(fetched) => fetched,
+                Err(e) => match in_two_turns(&e, &wanted) {
+                    Some(turns) => {
+                        waiting.extend(turns);
+                        continue;
+                    }
+                    None => {
+                        let what = spaces::id(self.space.scope);
+                        return Err(AppError::InvalidArg(format!("fetch {what} items: {e}")));
+                    }
+                },
+            };
+            self.set_aside_unreadable(fetched.unreadable())?;
+            let mut again = Vec::new();
+            for (place, item) in fetched.data().iter().enumerate() {
+                // Changed again since the listing, into something else or
+                // into nothing: the next pull brings it.
+                if quarantine::kind_of(item).ok().map(|(of, _)| of) != Some(kind) {
+                    continue;
+                }
+                let arrived = Arrived::at(place, held_back(item));
+                #[cfg(test)]
+                tests::content_pulled(usize::from(arrived != Arrived::Later));
+                match arrived {
+                    Arrived::Whole => self.apply(kind, item)?,
+                    Arrived::TooLarge => self.apply(kind, &whole(im, item)?)?,
+                    Arrived::Later => again.push(item.uid().to_string()),
+                }
+            }
+            if !again.is_empty() {
+                waiting.push(again);
+            }
+        }
+        Ok(())
+    }
+
+    /// List what changed without its content, then fetch and apply the
+    /// content kind by kind. Returns the cursor the listing ended on.
+    fn pull_in_batches(
+        &mut self,
+        im: &ItemManager,
+        since: Option<&str>,
+    ) -> AppResult<Option<String>> {
+        let what = spaces::id(self.space.scope);
+        let mut cursor = since.map(str::to_string);
+        let mut listed: [Vec<Listed>; 4] = Default::default();
+        loop {
+            let opts = FetchOptions::new()
+                .stoken(cursor.as_deref())
+                .prefetch(&PrefetchOption::Medium)
+                .limit(HEADER_PAGE);
+            let page = im
+                .list(Some(&opts))
+                .map_err(|e| AppError::InvalidArg(format!("list {what}: {e}")))?;
+            self.set_aside_unreadable(page.unreadable())?;
+            for item in page.data() {
+                let Some(kind) = self.kind(item)? else {
+                    continue;
+                };
+                listed[kind as usize].push(if item.is_deleted() {
+                    Listed::Deleted(item.clone())
+                } else {
+                    Listed::Changed(item.uid().to_string(), item.etag().to_string())
+                });
+            }
+            cursor = page.stoken().map(str::to_string).or(cursor);
+            if page.done() {
+                break;
+            }
+        }
+
+        let collection = self.db.with_conn(|c| wire_space(c, self.space.scope))?;
+        for kind in ItemKind::IN_ORDER {
+            // In the order listed, after every kind before it. A delete
+            // waits for what came before it: a subfolder moved out of a
+            // folder before the folder's delete is out by then, and a note's
+            // delete comes before its attachment's, which asks whether a
+            // note still shows it.
+            let mut uids = Vec::new();
+            let mut skipped = Vec::new();
+            for entry in std::mem::take(&mut listed[kind as usize]) {
+                match entry {
+                    // Asked only now: what was applied before may have taken
+                    // a row off the revision it had, a folder's delete its
+                    // notes.
+                    Listed::Changed(uid, etag) => {
+                        if self.holds(&collection, kind, &uid, &etag)? {
+                            skipped.push((uid, etag));
+                        } else {
+                            uids.push(uid);
+                        }
+                    }
+                    Listed::Deleted(item) => {
+                        self.fetch_and_apply(im, kind, &mut uids)?;
+                        self.apply(kind, &item)?;
+                    }
+                }
+            }
+            // A later delete may have taken the row of one skipped: a
+            // subfolder put into a folder another device deleted unseen.
+            for (uid, etag) in skipped {
+                if self.live_row(&uid, &etag)?.is_none() {
+                    uids.push(uid);
+                }
+            }
+            self.fetch_and_apply(im, kind, &mut uids)?;
+            self.after(kind)?;
+        }
+        // What is left was written over or deleted since: it does not come.
+        if let Ok(mut pushed) = OWN_PUSHES.lock() {
+            pushed.retain(|(of, _, _)| *of != collection);
+        }
+        Ok(cursor)
+    }
+
+    /// Whether `etag` of `uid` is a revision this process pushed and the
+    /// row still has, so that applying it would change nothing.
+    ///
+    /// Not in a read-only share: its repair rewinds the cursor so that the
+    /// pull writes rows back at the revision they already have. Nor for a
+    /// note whose key for this revision is not kept here: a sync that
+    /// failed before keeping it, or a sign-out, leaves the pull to bring it.
+    fn holds(&self, collection: &str, kind: ItemKind, uid: &str, etag: &str) -> AppResult<bool> {
+        let key = (collection.to_string(), uid.to_string(), etag.to_string());
+        let pushed = OWN_PUSHES
+            .lock()
+            .is_ok_and(|mut pushed| pushed.remove(&key));
+        if !pushed || !self.space.preserve_local_edits {
+            return Ok(false);
+        }
+        Ok(match (self.live_row(uid, etag)?, kind) {
+            (None, _) => false,
+            (Some(note), ItemKind::Note) => match self.space.seal {
+                Some(seal) => self
+                    .db
+                    .with_conn(|c| room_keys::load_revision(c, seal, &note, uid, etag))?
+                    .is_some(),
+                None => false,
+            },
+            (Some(_), _) => true,
+        })
+    }
+
+    /// The row `etag` of `uid` is live for in this space, if any.
+    fn live_row(&self, uid: &str, etag: &str) -> AppResult<Option<String>> {
+        let space = spaces::id(self.space.scope);
+        self.db.with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT row_id FROM sync_items
+                  WHERE space_id = ?1 AND uid = ?2 AND etag = ?3 AND state = 'live'",
+                params![space, uid, etag],
+                |r| r.get(0),
+            )
+            .optional()?)
+        })
+    }
+
+    fn fetch_and_apply(
+        &mut self,
+        im: &ItemManager,
+        kind: ItemKind,
+        uids: &mut Vec<String>,
+    ) -> AppResult<()> {
+        for batch in uids.chunks(kind.batch()) {
+            self.apply_fetched(im, kind, batch)?;
+        }
+        uids.clear();
+        Ok(())
+    }
+
+    /// What has to happen once every item of a kind has been applied.
+    fn after(&mut self, kind: ItemKind) -> AppResult<()> {
+        if kind == ItemKind::Folder {
+            // Reattach any child whose parent had not arrived yet. Folders
+            // come in no order among themselves either.
+            repair_folder_parents(self.db, &self.folders)?;
+            self.folders.clear();
+        }
+        Ok(())
+    }
+
+    /// The kind of an item, from its metadata. One whose metadata does not
+    /// read is set aside here, and one of a kind this version does not know
+    /// is passed over (`later_kinds`).
+    fn kind(&mut self, item: &Item) -> AppResult<Option<ItemKind>> {
+        if let Some(item_type) = later_kinds::later_type(item) {
+            let scope = self.space.scope;
+            self.db
+                .with_conn(|c| later_kinds::pass_over(c, scope, &item_type))?;
+            return Ok(None);
+        }
+        match quarantine::kind_of(item) {
+            Ok((kind, _)) => Ok(Some(kind)),
+            Err(why) => {
+                self.set_aside(item, None, why)?;
+                Ok(None)
+            }
+        }
+    }
+
+    fn set_aside(
+        &mut self,
+        item: &impl quarantine::Remote,
+        kind: Option<ItemKind>,
+        why: quarantine::Unreadable,
+    ) -> AppResult<()> {
+        log::warn!(
+            "[sync] {}: item {} (revision {}) does not read ({}); set aside",
+            spaces::id(self.space.scope),
+            item.uid(),
+            item.etag(),
+            why.code()
+        );
+        self.delta.report.set_aside += 1;
+        self.db.with_conn(|c| {
+            quarantine::set_aside(
+                c,
+                self.space.scope,
+                item.uid(),
+                item.etag(),
+                why,
+                kind,
+                item.is_deleted(),
+            )
+        })
+    }
+
+    /// Items whose own key does not open. Nothing of them can be read.
+    fn set_aside_unreadable(&mut self, items: &[etebase::UnreadableItem]) -> AppResult<()> {
+        for item in items {
+            log::warn!(
+                "[sync] {}: the key of item {} does not open ({}); set aside",
+                spaces::id(self.space.scope),
+                item.uid(),
+                item.error()
+            );
+            self.delta.report.set_aside += 1;
+            self.db.with_conn(|c| {
+                quarantine::set_aside(
+                    c,
+                    self.space.scope,
+                    item.uid(),
+                    item.etag(),
+                    quarantine::Unreadable::Key,
+                    None,
+                    item.is_deleted(),
+                )
+            })?;
+        }
+        Ok(())
+    }
+
+    fn apply(&mut self, kind: ItemKind, item: &Item) -> AppResult<()> {
+        let scope = self.space.scope;
+        // Signatures are the account's own. A shared folder has none.
+        if kind == ItemKind::Signature && scope.is_some() {
+            return Ok(());
+        }
+        let (kind, meta, body) = match quarantine::read(item) {
+            Ok(read) => read,
+            Err((read_kind, why)) => return self.set_aside(item, read_kind.or(Some(kind)), why),
+        };
+        let preserve = self.space.preserve_local_edits;
+        let uid = item.uid();
+        let etag = item.etag();
+        let db = self.db;
+        let report = &mut self.delta.report;
+        // An attachment of a note that waits has to wait with it. Passed
+        // over now, nothing would bring it again once the note is applied.
+        let note_waits = self.refused.iter().any(|(of, _)| *of == ItemKind::Note);
+        let refused = &mut self.refused;
+        let mut refuse = || refused.push((kind, item.clone()));
+        if let Body::Deleted = body {
+            let fate = Fate::of(&meta);
+            match kind {
+                ItemKind::Folder => {
+                    db.with_conn(|c| apply_remote_delete(c, "collections", uid, scope, &fate))?
+                }
+                ItemKind::Note => {
+                    db.with_conn(|c| apply_remote_delete(c, "notes", uid, scope, &fate))?
+                }
+                ItemKind::Asset => {
+                    db.with_conn(|c| apply_remote_delete(c, "assets", uid, scope, &fate))?
+                }
+                ItemKind::Signature => db.with_conn(|c| delete_signature(c, uid))?,
+            }
+        }
+        match body {
+            Body::Deleted | Body::Missing => match kind {
+                ItemKind::Folder => report.folders_pulled += 1,
+                ItemKind::Note => report.notes_pulled += 1,
+                ItemKind::Asset | ItemKind::Signature => {}
+            },
+            Body::Folder(payload) => {
+                match claim_folder_in(db, payload, uid, etag, scope, self.space.root, preserve)? {
+                    Pulled::Done(payload) => {
+                        if let Some(payload) = &payload {
+                            let unfiled = Unfiled::of(
+                                db,
+                                "collections",
+                                &payload.id,
+                                &payload.parent_folder_id,
+                            )?;
+                            self.delta.unfiled.extend(unfiled);
+                        }
+                        self.folders.extend(payload);
+                        report.folders_pulled += 1;
+                    }
+                    Pulled::Refused => refuse(),
+                }
+            }
+            Body::Note(payload) => {
+                match claim_pulled_note(db, &payload, uid, etag, scope, preserve)? {
+                    Pulled::Done(written) => {
+                        let unfiled =
+                            Unfiled::of(db, "notes", &payload.id, &payload.parent_folder_id)?;
+                        self.delta.unfiled.extend(unfiled);
+                        if let Some(id) = written {
+                            self.delta
+                                .room_keys
+                                .note(&id, &payload.crypto_key, uid, etag);
+                            self.delta.notes_pulled_ids.push(id);
+                        }
+                        report.notes_pulled += 1;
+                    }
+                    Pulled::Refused => refuse(),
+                }
+            }
+            Body::Asset(payload) => {
+                match apply_asset_payload(db, &payload, uid, etag, scope)? {
+                    ApplyAssetOutcome::Applied(id) => {
+                        report.assets_pulled += 1;
+                        self.delta.assets_pulled_ids.push(id);
+                    }
+                    ApplyAssetOutcome::Orphaned if note_waits => refuse(),
+                    // Its note is not in this space, or could not be read. The
+                    // note was applied before it if it was coming at all, so
+                    // waiting would not help.
+                    ApplyAssetOutcome::Orphaned => {
+                        log::warn!("[sync] asset item {uid} has no note here; skipped")
+                    }
+                    ApplyAssetOutcome::Skipped => {}
+                }
+            }
+            Body::Signature(payload) => {
+                if db.with_conn_mut(|c| apply_signature_payload(c, &payload, uid, etag))? {
+                    report.signatures_pulled += 1;
+                }
+            }
+        }
+        // The cursor goes back before the entry goes, so a pull that fails
+        // after this still starts over.
+        if !self.reads_again
+            && db.with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM quarantine WHERE space_id = ?1 AND uid = ?2)",
+                    params![spaces::id(scope), uid],
+                    |r| r.get(0),
+                )?)
+            })?
+        {
+            save_cursor(db, scope, None)?;
+            self.reads_again = true;
+        }
+        db.with_conn(|c| quarantine::clear(c, scope, uid))?;
+        Ok(())
+    }
+}
