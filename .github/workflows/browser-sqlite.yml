@@ -16,12 +16,17 @@ on:
       - 'src/routes/+page.svelte'
       - 'src/routes/sqlite-proof/**'
       - 'src/routes/+layout.svelte'
+      - 'src/service-worker.ts'
+      - 'src/app.html'
+      - 'static/**'
       - 'scripts/browser/**'
       - 'e2e-tests/sqlite/**'
       - 'e2e-tests/qa/**'
+      - 'e2e-tests/pwa/**'
       - 'package.json'
       - 'pnpm-lock.yaml'
       - 'vite.config.ts'
+      - 'svelte.config.js'
       - '.github/workflows/browser-sqlite.yml'
   push:
     branches: [main]
@@ -33,7 +38,7 @@ permissions:
 jobs:
   sqlite:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -60,6 +65,7 @@ jobs:
       - run: pnpm exec vitest run src/lib/browser src/lib/api src/lib/editor/save-scheduler.test.ts src/lib/ink/save-controller.test.ts src/lib/stores/tree.svelte.test.ts
       - run: pnpm test:sqlite
       - run: pnpm test:qa
+      - run: pnpm test:pwa
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -67,4 +73,5 @@ jobs:
           path: |
             .output/test-results/sqlite
             .output/test-results/qa
+            .output/test-results/pwa
           retention-days: 7

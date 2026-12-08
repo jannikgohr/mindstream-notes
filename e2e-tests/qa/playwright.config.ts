@@ -7,7 +7,12 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
-  use: { baseURL: 'http://localhost:1452', trace: 'retain-on-failure' },
+  use: {
+    baseURL: 'http://localhost:1452',
+    trace: 'retain-on-failure',
+    // The PWA suite covers the service worker; here it would only cache.
+    serviceWorkers: 'block'
+  },
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
     { name: 'firefox', use: { ...devices['Desktop Firefox'] } },

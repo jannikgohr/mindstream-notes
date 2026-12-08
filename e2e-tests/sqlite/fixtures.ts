@@ -12,7 +12,8 @@ export const test = base.extend({
       baseURL,
       userAgent,
       viewport,
-      hasTouch
+      hasTouch,
+      serviceWorkers
     },
     use
   ) => {
@@ -29,7 +30,8 @@ export const test = base.extend({
         baseURL,
         userAgent,
         viewport: viewport ?? { width: 1280, height: 720 },
-        hasTouch
+        hasTouch,
+        serviceWorkers
       });
       await use(persistent);
     } finally {

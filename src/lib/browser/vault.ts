@@ -7,6 +7,7 @@ import {
 } from './recovery';
 import type { BrowserCommand, BrowserRequest } from './commands';
 import { isBrowserDemo } from './demo';
+import { askToPersistAfterWrite } from './storage-persistence.svelte';
 import { browserTestVaultId } from './testing';
 import { vaultNamespace } from './namespace';
 import {
@@ -199,6 +200,11 @@ function connect(): Promise<BrowserStorageClient> {
   return opening;
 }
 
+/** No storage request is waiting for the worker, so a reload cuts none short. */
+export function browserStorageIdle(): boolean {
+  return !opening && !client?.busy;
+}
+
 /** A large vault takes minutes to snapshot and compress. A stalled worker is
  * still caught, but this must not look like one. */
 const BACKUP_TIMEOUT_MS = 10 * 60_000;
@@ -363,6 +369,7 @@ export async function invokeBrowser(
       ...(write.token ? { recoveryToken: write.token } : {})
     } as BrowserRequest & { recoveryToken?: string });
     rememberBrowserNote(result);
+    if (writes) askToPersistAfterWrite();
     if (command === 'drawing_save_ink_state') {
       // The native-compatible ink command returns void. Read its merged state so
       // a concurrent pending checkpoint can be based on the acknowledged content.

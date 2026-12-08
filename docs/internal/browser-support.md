@@ -2,8 +2,9 @@
 
 The browser app stores local notes in OPFS SQLite through a dedicated Wasm
 worker. Hard reloads and closing the owning tab retain committed notes,
-folders, attachments, history, and editor CRDT state. Authentication, encrypted
-sync and offline app loading are pending. A public
+folders, attachments, history, and editor CRDT state. The app installs, opens
+offline and updates itself. Authentication and encrypted sync are pending. A
+public
 [web demo](https://jannikgohr.github.io/mindstream-notes/) runs without an account.
 
 The earlier `/sqlite-proof/` page remains a separate compatibility check. It
@@ -65,12 +66,104 @@ stack builds that one.
 namespaces (`/api`, `/admin`, `/join`, `/healthz`) never fall through to the
 app, because axum hands an unmatched path under a nested router to the outer
 fallback. Only `/_app/immutable/` is cached as immutable; everything else is
-`no-cache`, which a service worker at the root will need too. The server reads
+`no-cache`, which the service worker relies on: its own script and the storage
+Wasm keep fixed names. The server reads
 every HTML file at startup and allows its inline scripts by hash in a
 Content-Security-Policy modelled on the Tauri one. Excalidraw also lists
 `esm.sh` as a font source; the policy blocks it, as Tauri's does, and the local
 copies under `/excalidraw/` load. To check the hosted app by hand, run the
 server with `MINDSTREAM_WEB_DIR=.output/build` and open it on `localhost`.
+
+## Offline loading and updates
+
+A production browser build registers `src/service-worker.ts` from
+`src/lib/browser/app-update.ts`, scoped to the base path, so it works at the
+server's root and under the Pages subpath alike. The app and `pnpm dev` never
+register it. To try it, run `pnpm build:browser && pnpm preview`: after the
+first visit the service worker answers, Ctrl+Shift+R skips it for one load,
+and DevTools → Application → Service workers removes it.
+
+### What it caches
+
+On install it caches everything a start or a later feature loads, about
+28 MB: Kit's list of built files, the static files with the storage Wasm, the
+prerendered pages, and the Web Worker bundles. Kit's list leaves the workers
+out, the storage worker and the plugin components among them, so
+`scripts/browser/worker-files.mjs` writes their names to
+`_app/immutable/workers/files.<build>.json`. KaTeX's WOFF and TTF copies stay
+out, since every browser that runs the app takes WOFF2. Excalidraw's 14 MB of
+fonts, mostly CJK subsets, are cached when first used. If one file fails, the
+install fails and the browser tries again at its next check, so a version is
+cached whole or not at all. Non-hashed files are fetched past the HTTP cache,
+because GitHub Pages lets browsers keep them for ten minutes.
+
+It answers only the app's prerendered pages and the files it knows. The API,
+`/join`, any other path and WebSockets go to the network untouched. Pages come
+from the cache first, so a start never waits on the network and always loads
+one consistent version.
+
+### When a new version takes over
+
+A tab checks for a new service worker when it loads, every hour, and when it
+comes back after ten minutes away. The new worker installs in the background
+and takes control at once. A tab then loads the new version on its next load,
+or reloads itself when two things hold:
+
+- it is hidden, or nobody has used it for 30 minutes;
+- nothing is pending: no draft in the recovery journal (an editor's content
+  before its save), no storage request in flight, no import, no open dialog,
+  and no focus in a text field outside the editors.
+
+When the journal is unavailable, unsaved edits are invisible to that check,
+so the tab waits for its next load. The journal would replay edits after any
+reload, but a reload under someone's hands still loses their place, an open
+menu or text in a dialog. The browser's default, waiting until every tab has
+closed, would leave a tab that stays open for weeks on an old version.
+
+### Two versions at once
+
+The vault lock keeps two storage workers off one vault whatever their versions.
+A tab still on the old version keeps loading its own code: the previous
+version's cache stays until a second newer version activates, and the service
+worker answers old hashed files from it. The storage worker asks for
+`storage.js` and `storage_bg.wasm` with `?v=<build>`, and the service worker
+answers from that build's cache, so an old tab whose worker restarts after a
+deploy never pairs its code with the new engine. A tab two versions behind
+falls back to the network, as every tab did before.
+
+The build id is Kit's `version.name`. `svelte.config.js` picks it once per
+build and hands it on as `VITE_APP_BUILD`, which the storage worker reads.
+
+### Installing
+
+`static/manifest.webmanifest` uses relative URLs, so one file serves every
+base path. Chromium reports no installability errors in the tests. Firefox for
+Android installs from the same manifest, and desktop Firefox's support depends
+on its release; neither is tested. Safari uses the manifest and
+`apple-touch-icon` for Add to Home Screen and Add to Dock, also untested.
+The icons come from `src-tauri/icons`, see its README.
+
+### Keeping the data
+
+A browser may clear a site's data, the vault included, when the device runs
+low on space, unless the site's storage is persistent. After the first write
+in each page load the app calls `navigator.storage.persist()`. Chrome and
+Edge decide without asking, from engagement and whether the app is installed
+or bookmarked. Firefox asks the user, and Safari decides itself. The demo does
+not ask, because its notes are samples it can reset. Settings → Data →
+Browser storage shows whether the data is kept and how much space it uses,
+and asks again.
+
+### Tests
+
+`pnpm test:pwa` builds the app twice with different build ids and serves the
+builds itself, the way the server does, so a test can deploy the second build
+or stop the server. It checks the manifest and installability, a start with
+the server stopped, and a tab on the first build that keeps loading its old
+files after the deploy, then reloads only once hidden and its last edit saved.
+`pnpm test:demo` checks an offline start under the Pages subpath. Both run in
+Chromium and Firefox. Linux WebKit has no OPFS, so the app can't open a vault
+there. The other suites block the service worker, which would only cache.
 
 ## Testing modes
 
@@ -237,8 +330,9 @@ because deleting a vault is not the worker's call, and it goes when the site
 data is cleared. A database written by a newer build is refused
 and left in place.
 Browser storage belongs to the origin, so changing hostname, scheme, or port
-selects different storage. Clearing site data deletes it. Browser eviction
-policy and private browsing behavior still need product-level handling.
+selects different storage. Clearing site data deletes it. For eviction see
+[Keeping the data](#keeping-the-data). Private browsing behavior still needs
+product-level handling.
 
 ## What the checks cover
 
@@ -444,6 +538,5 @@ the browser; the LanguageTool browser extension takes their place.
    enabling browser sign-in. The app talks only to the server that hosts it
    (see [Hosted by the server](#hosted-by-the-server)), so the server needs no
    CORS support.
-3. Add offline app loading, update handling, storage recovery, and
-   desktop/mobile release validation. Local persistence does not
-   establish encrypted sync or a releasable browser app.
+3. Add storage recovery and desktop/mobile release validation. Local
+   persistence does not establish encrypted sync or a releasable browser app.

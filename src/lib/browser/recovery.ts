@@ -397,6 +397,19 @@ export async function recoverBrowserNotes(
   }
 }
 
+/** No editor holds content that has not reached SQLite. False when the
+ * journal can't be read, because pending edits are then invisible here. */
+export function browserEditsSettled(): boolean {
+  if (!enabled()) return true;
+  if (recoveryStatus.unavailable || inFlight.size > 0) return false;
+  const { draft: PREFIX } = browserRecoveryNamespace();
+  try {
+    return !Object.keys(localStorage).some((key) => key.startsWith(PREFIX));
+  } catch {
+    return false;
+  }
+}
+
 /** Only an explicitly selected test vault may discard its recovery data. */
 export function clearBrowserTestRecovery(id: string): void {
   if (browserTestVaultId() !== id)

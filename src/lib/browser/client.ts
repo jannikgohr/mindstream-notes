@@ -116,6 +116,11 @@ export class BrowserStorageClient {
     }
   }
 
+  /** True while a request waits for its answer. */
+  get busy() {
+    return this.pending.size > 0;
+  }
+
   // True once the worker has been terminated by an error, timeout, or close.
   // A closed client rejects every request, so callers must open a new one.
   get isClosed() {

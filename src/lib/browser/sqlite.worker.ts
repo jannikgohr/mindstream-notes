@@ -41,7 +41,7 @@ interface WasmDatabase {
   free(): void;
 }
 interface WasmModule {
-  default(): Promise<unknown>;
+  default(options: { module_or_path: string }): Promise<unknown>;
   BrowserDatabase: {
     open(): Promise<WasmDatabase>;
     open_vault(): Promise<WasmDatabase>;
@@ -111,12 +111,17 @@ async function open(reset = false) {
           throw error;
       }
     }
-    const moduleUrl = new URL(
-      `${import.meta.env.BASE_URL.replace(/\/$/, '')}/browser-wasm/storage.js`,
-      self.location.origin
-    ).href;
-    const wasm = (await import(/* @vite-ignore */ moduleUrl)) as WasmModule;
-    await wasm.default();
+    // The build id lets the service worker answer with this build's engine
+    // after a newer version has taken over.
+    const file = (name: string) =>
+      new URL(
+        `${import.meta.env.BASE_URL.replace(/\/$/, '')}/browser-wasm/${name}?v=${import.meta.env.VITE_APP_BUILD}`,
+        self.location.origin
+      ).href;
+    const wasm = (await import(
+      /* @vite-ignore */ file('storage.js')
+    )) as WasmModule;
+    await wasm.default({ module_or_path: file('storage_bg.wasm') });
     database = await (scope !== 'vault'
       ? wasm.BrowserDatabase.open()
       : target.testId

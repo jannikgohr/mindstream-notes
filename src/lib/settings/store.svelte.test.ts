@@ -484,6 +484,12 @@ describe('native-only entries', () => {
     });
   });
 
+  it('shows a browser-only section only in a browser', () => {
+    const section = { id: 'b', browserOnly: true, settings: [] };
+    expect(isSectionVisible(section)).toBe(true);
+    inApp(() => expect(isSectionVisible(section)).toBe(false));
+  });
+
   it('still applies the platform filter in the app', () => {
     inApp(() => {
       expect(

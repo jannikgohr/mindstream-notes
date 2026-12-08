@@ -9,6 +9,8 @@ export default defineConfig({
   use: {
     baseURL: 'http://localhost:1450',
     trace: 'retain-on-failure',
+    // The PWA suite covers the service worker; here it would only cache.
+    serviceWorkers: 'block',
     // Chromium reads non-ASCII file paths through the locale, and a shell may
     // not have one. Picked files with such names then read as empty.
     launchOptions: { env: { ...process.env, LC_ALL: 'C.UTF-8' } }

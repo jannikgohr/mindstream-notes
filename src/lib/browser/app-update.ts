@@ -1,0 +1,116 @@
+import { base } from '$app/paths';
+import { dev, version } from '$app/environment';
+import { isTauri } from '$lib/api/core';
+import { importActivity } from '$lib/storage/import-activity.svelte';
+import { browserEditsSettled } from './recovery';
+import { browserStorageIdle } from './vault';
+
+/*
+ * Registers the service worker and applies a new version to a running tab.
+ * The policy is in docs/internal/browser-support.md#offline-loading-and-updates.
+ */
+
+const CHECK_EVERY_MS = 60 * 60_000;
+const CHECK_ON_RETURN_AFTER_MS = 10 * 60_000;
+const UNATTENDED_MS = 30 * 60_000;
+const RETRY_MS = 5_000;
+const ANSWER_WITHIN_MS = 5_000;
+const RELOADED_FOR = 'mindstream:app-update:reloaded-for';
+
+let lastCheck = 0;
+let lastInput = Date.now();
+let waiting: ReturnType<typeof setInterval> | undefined;
+
+/** Starts in a production browser build, never in the app or `pnpm dev`. */
+export function startAppUpdates(): void {
+  if (dev || isTauri() || !('serviceWorker' in navigator)) return;
+  void register().catch((error) =>
+    console.warn('[app-update] service worker unavailable', error)
+  );
+}
+
+async function register(): Promise<void> {
+  const registration = await navigator.serviceWorker.register(
+    `${base}/service-worker.js`,
+    { scope: `${base}/` }
+  );
+  const check = () => {
+    lastCheck = Date.now();
+    registration.update().catch(() => {
+      /* Offline. The next check tries again. */
+    });
+  };
+  setInterval(check, CHECK_EVERY_MS);
+  document.addEventListener('visibilitychange', () => {
+    if (
+      document.visibilityState === 'visible' &&
+      Date.now() - lastCheck > CHECK_ON_RETURN_AFTER_MS
+    )
+      check();
+  });
+  for (const type of ['pointerdown', 'keydown', 'wheel', 'touchstart'])
+    window.addEventListener(type, () => (lastInput = Date.now()), {
+      capture: true,
+      passive: true
+    });
+  navigator.serviceWorker.addEventListener(
+    'controllerchange',
+    () => void compareVersions()
+  );
+  await compareVersions();
+}
+
+function controllerVersion(): Promise<string | undefined> {
+  const controller = navigator.serviceWorker.controller;
+  if (!controller) return Promise.resolve(undefined);
+  return new Promise((resolve) => {
+    const channel = new MessageChannel();
+    const timer = setTimeout(() => resolve(undefined), ANSWER_WITHIN_MS);
+    channel.port1.onmessage = (event: MessageEvent<{ version?: string }>) => {
+      clearTimeout(timer);
+      resolve(event.data?.version);
+    };
+    controller.postMessage({ type: 'version' }, [channel.port2]);
+  });
+}
+
+async function compareVersions(): Promise<void> {
+  const active = await controllerVersion();
+  if (!active || active === version || waiting) return;
+  // A page the service worker served always matches it, so a second reload
+  // for the same version would only loop.
+  if (sessionStorage.getItem(RELOADED_FOR) === active) {
+    console.warn(`[app-update] still on ${version} after loading ${active}`);
+    return;
+  }
+  console.info(`[app-update] ${active} waits for a moment to reload`);
+  const apply = () => {
+    if (!safeToReload()) return;
+    clearInterval(waiting);
+    sessionStorage.setItem(RELOADED_FOR, active);
+    location.reload();
+  };
+  waiting = setInterval(apply, RETRY_MS);
+  document.addEventListener('visibilitychange', apply);
+  apply();
+}
+
+/** A reload now loses nothing and interrupts nobody. */
+function safeToReload(): boolean {
+  if (!browserEditsSettled() || !browserStorageIdle()) return false;
+  if (importActivity.running) return false;
+  // A dialog or a text field outside the editors holds input nothing journals.
+  if (document.querySelector('[role="dialog"], [role="alertdialog"]'))
+    return false;
+  const focused = document.activeElement;
+  if (
+    focused instanceof HTMLInputElement ||
+    focused instanceof HTMLTextAreaElement ||
+    focused instanceof HTMLSelectElement
+  )
+    return false;
+  return (
+    document.visibilityState === 'hidden' ||
+    Date.now() - lastInput > UNATTENDED_MS
+  );
+}

@@ -6,7 +6,8 @@ import {
   captureBrowserAcknowledgement,
   recoverBrowserNotes,
   rememberBrowserNote,
-  beginBrowserWrite
+  beginBrowserWrite,
+  browserEditsSettled
 } from './recovery';
 import { recoveryStatus } from './recovery-status.svelte';
 import type { BrowserStorageClient } from './client';
@@ -134,6 +135,21 @@ describe('browser pending note recovery', () => {
     await recoverBrowserNotes(connection(request));
     expect(request.mock.calls[1][1].args.input.body).toBe('second');
     expect(recoveryStatus.copies).toHaveLength(0);
+  });
+
+  it('counts edits as settled only once their save is acknowledged', () => {
+    expect(browserEditsSettled()).toBe(true);
+    checkpointBrowserNote(() => ({ id: 'note', body: 'typed' }));
+    const acknowledge = captureBrowserAcknowledgement('note');
+    const write = beginBrowserWrite('note', acknowledge.token);
+    expect(browserEditsSettled()).toBe(false);
+    rememberBrowserNote({ ...original, body: 'typed' });
+    write.finish();
+    acknowledge();
+    expect(browserEditsSettled()).toBe(true);
+    // Edits typed while the journal can't record them are invisible here.
+    recoveryStatus.unavailable = true;
+    expect(browserEditsSettled()).toBe(false);
   });
 
   it('recovers newer typing when an issued save committed before its acknowledgement', async () => {

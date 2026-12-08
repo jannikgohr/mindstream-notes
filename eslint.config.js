@@ -146,7 +146,9 @@ export default ts.config(
     languageOptions: {
       parser: ts.parser,
       parserOptions: {
-        projectService: true,
+        // Kit's tsconfig leaves the service worker out: it runs with the
+        // webworker library, which its own reference comments load.
+        projectService: { allowDefaultProject: ['src/service-worker.ts'] },
         extraFileExtensions: ['.svelte'],
         tsconfigRootDir: import.meta.dirname
       }
