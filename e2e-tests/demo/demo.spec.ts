@@ -1,6 +1,7 @@
 import { test, expect } from '../sqlite/fixtures';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import type { BrowserContext, Page } from '@playwright/test';
 
 // Run the production build under the same subpath as GitHub Pages. No Vite
 // development server or fixture API can hide missing assets or failed saves.
@@ -272,4 +273,156 @@ test('the samples follow the app language when the demo starts over', async ({
   await expect(page.locator('.ProseMirror').first()).toContainText(
     'Das ist eine Demo von Mindstream Notes'
   );
+});
+
+const VAULT_SETTINGS = 'notes-app:settings:v1:vault:default';
+
+/** Listens for the next value another page of the demo's origin writes to
+ *  `key`. Settings are saved a moment after the change. */
+async function nextWrite(context: BrowserContext, key: string) {
+  const watcher = await context.newPage();
+  await watcher.goto('app-logo.png');
+  await watcher.evaluate((key) => {
+    (window as unknown as { written: Promise<string | null> }).written =
+      new Promise((resolve) =>
+        addEventListener('storage', (event) => {
+          if (event.key === key) resolve(event.newValue);
+        })
+      );
+  }, key);
+  // Wrapped, so awaiting this function waits for the listener only.
+  return {
+    value: watcher
+      .evaluate(
+        () => (window as unknown as { written: Promise<string | null> }).written
+      )
+      .finally(() => watcher.close())
+  };
+}
+
+async function openDemo(page: Page) {
+  await page.goto('./');
+  if (test.info().project.name === 'webkit')
+    test.skip(
+      !(await page.evaluate(
+        () => typeof navigator.storage?.getDirectory === 'function'
+      )),
+      'This WebKit has no OPFS API'
+    );
+  await expect(
+    page
+      .getByRole('group', { name: 'File tree' })
+      .getByRole('button', { name: 'Welcome', exact: true })
+  ).toBeVisible({ timeout: 30_000 });
+}
+
+/** Turns "Folders first" off, a setting of the demo's vault. */
+async function changeVaultSetting(page: Page) {
+  const saved = await nextWrite(page.context(), VAULT_SETTINGS);
+  await page.getByRole('button', { name: 'Open settings' }).click();
+  const settings = page.getByRole('dialog');
+  await settings
+    .getByRole('button', { name: /^Appearance/ })
+    .first()
+    .click();
+  const foldersFirst = settings.getByRole('switch', { name: 'Folders first' });
+  await expect(foldersFirst).toHaveAttribute('aria-checked', 'true');
+  await foldersFirst.click();
+  expect(await saved.value).toContain('"appearance.foldersFirst":false');
+  return foldersFirst;
+}
+
+async function resetDemo(page: Page) {
+  page.once('dialog', (dialog) => dialog.accept());
+  await Promise.all([
+    page.waitForEvent('load'),
+    page
+      .getByRole('complementary', { name: 'Web demo' })
+      .getByRole('button', { name: 'Reset demo', exact: true })
+      .click()
+  ]);
+}
+
+test('reset demo also forgets settings, plugin switches and plugin storage', async ({
+  page
+}) => {
+  await openDemo(page);
+  const foldersFirst = await changeVaultSetting(page);
+  const settings = page.getByRole('dialog');
+  const typst = settings
+    .getByRole('group', { name: 'Typst' })
+    .getByRole('switch');
+  await settings
+    .getByRole('button', { name: /^Plugins/ })
+    .first()
+    .click();
+  await expect(typst).toHaveAttribute('aria-checked', 'false');
+  await typst.click();
+  await expect(typst).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('Escape');
+  // What a plugin keeps lives in the vault's directory.
+  const pluginFile = (write: boolean) =>
+    page.evaluate(async (write) => {
+      const root = await navigator.storage.getDirectory();
+      try {
+        const vault = await root.getDirectoryHandle(
+          '.mindstream-browser-test-pages-demo'
+        );
+        const data = await vault.getDirectoryHandle('plugin-data', {
+          create: write
+        });
+        const plugin = await data.getDirectoryHandle('probe', {
+          create: write
+        });
+        await plugin.getFileHandle('kept.json', { create: write });
+        return true;
+      } catch {
+        return false;
+      }
+    }, write);
+  expect(await pluginFile(true)).toBe(true);
+
+  await resetDemo(page);
+  await expect(
+    page
+      .getByRole('group', { name: 'File tree' })
+      .getByRole('button', { name: 'Welcome', exact: true })
+  ).toBeVisible({ timeout: 30_000 });
+  expect(await pluginFile(false)).toBe(false);
+  await page.getByRole('button', { name: 'Open settings' }).click();
+  await settings
+    .getByRole('button', { name: /^Appearance/ })
+    .first()
+    .click();
+  await expect(foldersFirst).toHaveAttribute('aria-checked', 'true');
+  await settings
+    .getByRole('button', { name: /^Plugins/ })
+    .first()
+    .click();
+  await expect(typst).toHaveAttribute('aria-checked', 'false');
+});
+
+test('a second tab cannot reset the demo under the tab that has it open', async ({
+  page,
+  context
+}) => {
+  await openDemo(page);
+  // Written directly: in Chromium a tab opened after another opened Settings
+  // can fail to load its chunks, which is not what this test is about.
+  const before = '{"appearance.foldersFirst":false}';
+  await page.evaluate(
+    ([key, value]) => localStorage.setItem(key, value),
+    [VAULT_SETTINGS, before]
+  );
+
+  const second = await context.newPage();
+  await second.goto('./');
+  await expect(second.getByText('open in another tab')).toBeVisible({
+    timeout: 30_000
+  });
+  await resetDemo(second);
+  await expect(second.getByText('Could not reset the demo')).toBeVisible();
+  expect(
+    await page.evaluate((key) => localStorage.getItem(key), VAULT_SETTINGS)
+  ).toBe(before);
 });

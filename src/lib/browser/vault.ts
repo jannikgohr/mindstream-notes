@@ -167,6 +167,15 @@ async function openVault(): Promise<BrowserStorageClient> {
       });
       clearBrowserTestRecovery(testId);
       sessionStorage.removeItem(resetKey);
+      if (isBrowserDemo()) {
+        // Only now is the reset sure to have happened. This page may already
+        // hold the old settings, so forget them and load once more. Writes
+        // wait for the vault, which this page never opens.
+        // eslint-disable-next-line no-restricted-properties
+        for (const key of DEMO_STATE_KEYS) localStorage.removeItem(key);
+        location.reload();
+        return new Promise<never>(() => {});
+      }
     } else {
       await openListedVault(connection);
       // Drafts name notes a pending 0.4 import brings back; see
@@ -466,6 +475,19 @@ export async function invokeRemote(
 /** Request one test-only reset attempt before the next page opens storage.
  * Closing first prevents old editors from reopening storage during navigation. The fresh
  * worker acquires the test lock before deletion, reseeding, and journal cleanup. */
+/**
+ * What the demo's Reset clears besides the vault directory, which takes the
+ * notes, attachments and plugin storage with it: the vault's settings, its
+ * layout and its plugin switches. The demo opens the first vault's keys.
+ */
+const DEMO_STATE_KEYS = [
+  'notes-app:settings:v1:vault:default',
+  'notes-app:preferences:v1',
+  'notes-app:dock-layout:v1',
+  'notes-app:dock-layout:v1:vault:default',
+  'notes-app:browser-plugins-enabled:v1'
+];
+
 export async function prepareBrowserTestReset(): Promise<void> {
   const id = browserTestVaultId();
   if (!id)

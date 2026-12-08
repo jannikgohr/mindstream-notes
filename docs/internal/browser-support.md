@@ -38,7 +38,10 @@ notes and attachments. On a phone the banner is one line, its actions behind a
 toggle. The samples (`src-tauri/browser-wasm/src/demo/<language>/`) come in the
 app's language when the vault is created or reset, English otherwise; the page
 sends its language with the request that opens the vault.
-Reset keeps preferences and saved layout, as in QA mode.
+The demo's Reset also forgets the vault's settings, layout and plugin switches
+(`DEMO_STATE_KEYS` in `src/lib/browser/vault.ts`), and deleting the vault's
+OPFS directory takes plugin storage with it. Theme and language stay. A QA
+reset keeps settings and layout.
 
 The demo has no service worker and its pages link no manifest, so a browser
 neither caches it for offline use nor offers to install it. A visitor comes for a few minutes, and

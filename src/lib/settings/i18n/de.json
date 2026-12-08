@@ -8,7 +8,7 @@
     "browser.demo.selfHost": "Eigenen Server betreiben",
     "browser.demo.reset": "Demo zurücksetzen",
     "browser.demo.resetting": "Demo wird zurückgesetzt…",
-    "browser.demo.confirm": "Demo zurücksetzen? Alle Notizen und Anhänge dieses Demo-Tresors werden gelöscht und die Beispielnotizen wiederhergestellt.",
+    "browser.demo.confirm": "Demo zurücksetzen? Notizen, Anhänge, Einstellungen, Layout und Plugin-Daten dieses Demo-Tresors werden gelöscht und die Beispielnotizen wiederhergestellt. Design und Sprache bleiben, wie sie sind.",
     "browser.demo.failed": "Die Demo konnte nicht zurückgesetzt werden. Schließe andere Demo-Tabs und versuche es erneut.",
     "browser.testing.label": "Browsertests",
     "browser.testing.vault": "Test-Tresor: {id}",

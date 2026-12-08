@@ -8,7 +8,7 @@
     "browser.demo.selfHost": "Host your own server",
     "browser.demo.reset": "Reset demo",
     "browser.demo.resetting": "Resetting demo…",
-    "browser.demo.confirm": "Reset the demo? This deletes all notes and attachments in this demo vault and restores the sample notes.",
+    "browser.demo.confirm": "Reset the demo? This deletes the demo vault's notes, attachments, settings, layout and plugin data and brings back the sample notes. Theme and language stay as they are.",
     "browser.demo.failed": "Could not reset the demo. Close other demo tabs and try again.",
     "browser.testing.label": "Browser testing",
     "browser.testing.vault": "Test vault: {id}",
