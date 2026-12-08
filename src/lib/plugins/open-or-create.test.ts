@@ -269,5 +269,17 @@ describe('openOrCreateNote', () => {
       })
     ).rejects.toThrow(/shared with you/);
     expect(createNoteIn).not.toHaveBeenCalled();
+
+    // A marked note of this account's own still opens.
+    noteDataLookup.mockResolvedValue('mine');
+    expect(
+      await openOrCreateNote({
+        pluginId: 'p',
+        title: 'Day',
+        parentId: 'theirs',
+        data: { day: 'd' },
+        match: 'day'
+      })
+    ).toBe('mine');
   });
 });

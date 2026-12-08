@@ -70,15 +70,6 @@ export async function openOrCreateNote(
     match !== undefined && data && Object.hasOwn(data.entries, match)
       ? data.entries[match]
       : undefined;
-  // A lookup leaves out folders shared with this account, so a note made
-  // there would never be found again, and every request would make another.
-  if (
-    marker !== undefined &&
-    collectionIsSharedOrUnderShared(parentId, tree.collectionsById)
-  )
-    throw new Error(
-      'A note found by its data cannot be created in a folder shared with you'
-    );
   // The lookup runs under the lock too: a call that starts while another
   // creates the note waits for it rather than finding nothing.
   const find = async () =>
@@ -89,12 +80,23 @@ export async function openOrCreateNote(
     marker !== undefined
       ? JSON.stringify([data!.plugin_id, match, marker])
       : JSON.stringify([parentId, title]);
+  const findOrCreate = async () => {
+    const found = await find();
+    if (found) return found;
+    // A lookup leaves out folders shared with this account, so a note made
+    // there would never be found again, and every request would make another.
+    if (
+      marker !== undefined &&
+      collectionIsSharedOrUnderShared(parentId, tree.collectionsById)
+    )
+      throw new Error(
+        'A note found by its data cannot be created in a folder shared with you'
+      );
+    return createNote(request, data);
+  };
   let pending = creating.get(key);
   if (!pending) {
-    pending = (async () =>
-      (await find()) ?? createNote(request, data))().finally(() =>
-      creating.delete(key)
-    );
+    pending = findOrCreate().finally(() => creating.delete(key));
     creating.set(key, pending);
   }
   const id = await pending;
