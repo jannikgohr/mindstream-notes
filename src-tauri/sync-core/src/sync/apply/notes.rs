@@ -9,7 +9,7 @@
 
 use super::*;
 use mindstream_storage_core::moves::{read_key, MoveKey, KEY_COLUMNS};
-use mindstream_storage_core::old_vault::Meeting;
+use mindstream_storage_core::old_vault::{self, Meeting};
 
 /// Local note fields read before applying a pulled item: yrs_state and
 /// note_kind drive the CRDT body merge, and the rest is the last-write-wins metadata we
@@ -335,6 +335,39 @@ fn apply_at(
             && !reshared
             && existing.is_some()
             && mindstream_storage_core::old_vault::unmet(tx, "note", &payload.id)?;
+        // What stays of this device's name and place, judged by what each
+        // side changed since the import. A database imported without a
+        // baseline goes by `server_later` below instead.
+        let kept = match &existing {
+            Some(local) if imported_unmet => {
+                old_vault::baseline(tx, "note", &payload.id)?.map(|base| {
+                    old_vault::kept_at_meeting(
+                        &base,
+                        &old_vault::Version {
+                            name: &local.title,
+                            place: old_vault::Place {
+                                parent: local.parent_collection_id.clone(),
+                                position: local.position,
+                                trashed_at: local.trashed_at,
+                            },
+                            modified: local.modified,
+                            order: local.order,
+                        },
+                        &old_vault::Version {
+                            name: &payload.title,
+                            place: old_vault::Place {
+                                parent: payload.parent_folder_id.clone(),
+                                position: payload.position,
+                                trashed_at: payload.trashed_at,
+                            },
+                            modified: payload.modified,
+                            order: payload.order,
+                        },
+                    )
+                })
+            }
+            _ => None,
+        };
 
         // 0.5.x only, goes with the 0.4 import: two devices that imported a
         // note saved only as its body hold two versions of it. The later one
@@ -445,6 +478,42 @@ fn apply_at(
                     tx.execute(
                         "INSERT INTO note_tags(note_id, tag) VALUES (?1, ?2)",
                         params![payload.id, tag],
+                    )?;
+                }
+                if let Some(kept) = kept {
+                    let parent = resolve_parent_id(
+                        tx,
+                        payload.parent_folder_id.as_deref(),
+                        spaces::id(scope),
+                        false,
+                    )?;
+                    let order = local.order.max(payload.order);
+                    let now = mindstream_storage_core::time::now_ms();
+                    tx.execute(
+                        "UPDATE notes
+                            SET title = CASE WHEN ?2 THEN title ELSE ?3 END,
+                                note_kind = CASE WHEN ?2 THEN note_kind ELSE ?4 END,
+                                parent_collection_id =
+                                    CASE WHEN ?5 THEN parent_collection_id ELSE ?6 END,
+                                position = CASE WHEN ?5 THEN position ELSE ?7 END,
+                                trashed_at = CASE WHEN ?5 THEN trashed_at ELSE ?8 END,
+                                moved_at = ?9, carry_gen = ?10, carry_depth = ?11,
+                                carried_at = ?12
+                          WHERE id = ?1",
+                        params![
+                            payload.id,
+                            kept.name,
+                            payload.title,
+                            payload.note_kind,
+                            kept.place,
+                            parent,
+                            payload.position,
+                            payload.trashed_at.map(|at| wire_time(at).unwrap_or(now)),
+                            order.moved_at,
+                            order.carry_gen,
+                            order.carry_depth,
+                            order.carried_at,
+                        ],
                     )?;
                 }
                 if let (Some(uid), Some(etag)) = (uid, etag) {
@@ -564,13 +633,20 @@ fn apply_at(
             .as_ref()
             .is_some_and(|local| local.order.is_later_than(&payload.order));
         let keep_local_meta = unsent_here && !data_only && !(server_later && !moved_here_later);
-        let keep_local_name = keep_local_meta && !server_later;
         // Where the row is is a move of it, and the later move stands even
-        // over unsent changes here.
+        // over unsent changes here. Trashing is a move too.
         let moved_later = existing
             .as_ref()
             .is_some_and(|local| payload.order.is_later_than(&local.order));
-        let remote_parent = if changes_space || !keep_local_meta || moved_later {
+        let (keep_local_name, keep_local_place, keeps_local) = match kept {
+            Some(kept) => (kept.name, kept.place && !changes_space, kept.any()),
+            None => (
+                keep_local_meta && !server_later,
+                keep_local_meta && !changes_space && !moved_later,
+                keep_local_meta,
+            ),
+        };
+        let remote_parent = if !keep_local_place {
             resolve_parent_id(
                 tx,
                 payload.parent_folder_id.as_deref(),
@@ -695,6 +771,16 @@ fn apply_at(
         let remote_created = wire_time(payload.created);
         let remote_modified = wire_time(payload.modified);
         let (final_created, final_modified) = match &existing {
+            // Both versions are in it, the body merged: it has the later
+            // time of the two.
+            Some(local) if kept.is_some() => {
+                let remote = remote_modified.unwrap_or(local.modified);
+                if local.modified > remote {
+                    (local.created, local.modified)
+                } else {
+                    (remote_created.unwrap_or(local.created), remote)
+                }
+            }
             Some(local) if keep_local_name => (local.created, local.modified),
             Some(local) => (
                 remote_created.unwrap_or(local.created),
@@ -711,7 +797,7 @@ fn apply_at(
         // a dangling reference (see its doc) so one bad parent can't abort the
         // pull with a FOREIGN KEY violation; a kept-local parent is already a
         // valid local id, so it needs no resolving.
-        let final_parent = if keep_local_meta && !changes_space && !moved_later {
+        let final_parent = if keep_local_place {
             existing
                 .as_ref()
                 .and_then(|l| l.parent_collection_id.clone())
@@ -726,14 +812,14 @@ fn apply_at(
         } else {
             payload.title.clone()
         };
-        let final_position = if keep_local_meta {
+        let final_position = if keep_local_place {
             existing.as_ref().map_or(0, |l| l.position)
         } else {
             payload.position
         };
         // Whether it is in the trash goes with where it is, as its folder
         // does.
-        let final_trashed_at = if keep_local_meta && !changes_space {
+        let final_trashed_at = if keep_local_place {
             existing.as_ref().and_then(|l| l.trashed_at)
         } else {
             // A time that cannot stand in a row still says the note is
@@ -797,7 +883,11 @@ fn apply_at(
         // lacks: edits made where it was. Those go up, without its name and
         // place going with them.
         let brings_content = preserve_local_edits && changes_space && local_adds_content;
-        let final_unsent = keep_local_meta
+        // A later time kept from this device's version goes up too.
+        let keeps_time = kept.is_some()
+            && (final_created, final_modified) != (payload.created, payload.modified);
+        let final_unsent = keeps_local
+            || keeps_time
             || brings_content
             || lost_on_server
             || ((preserve_local_edits || import_lost)
@@ -807,7 +897,7 @@ fn apply_at(
         // The later of the two orders, unless the row changes space: then
         // the item's move is the one that stands.
         let order = match &existing {
-            Some(local) if !changes_space && !remote_authoritative => {
+            Some(local) if !changes_space && (!remote_authoritative || keep_local_place) => {
                 local.order.max(payload.order)
             }
             _ => payload.order,

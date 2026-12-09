@@ -223,6 +223,45 @@ fn a_folder_trashed_here_goes_up_and_survives_a_stale_pull() {
     assert_eq!(folder_trashed_at(&db, "folder_l"), trashed);
 }
 
+/// Trashing is a move, and the later move stands over a rename here that
+/// has not gone up yet: the folder goes to the trash and keeps the name.
+#[test]
+fn a_later_trash_elsewhere_stands_over_an_unsent_rename() {
+    let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO collections (id, parent_collection_id, name, position, created, modified,
+                 rev, pushed_rev, moved_at)
+             VALUES ('folder_r', NULL, 'Renamed here', 0, 1, 9000, 2, 1, 10)",
+            [],
+        )?;
+        mindstream_storage_core::sync_items::live_for_tests(
+            c,
+            "collections",
+            "folder_r",
+            "uid_r",
+            "etag_old",
+        );
+        Ok(())
+    })
+    .unwrap();
+    let mut trashed = remote_folder("folder_r", None, "Old name");
+    trashed.trashed_at = Some(5_000);
+    trashed.order.moved_at = 30;
+    apply_folder_payload(&db, trashed, "uid_r", "etag_new", None, true).unwrap();
+    assert_eq!(folder_trashed_at(&db, "folder_r"), Some(5_000));
+    let name: String = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT name FROM collections WHERE id = 'folder_r'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(name, "Renamed here");
+}
+
 #[test]
 fn apply_remote_delete_removes_a_clean_row() {
     // No unpushed edits: a remote tombstone is a genuine delete.

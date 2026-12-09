@@ -466,8 +466,36 @@ fn a_0_4_vault_comes_over_with_its_ids_and_nothing_of_its_sync_state() {
         first_uploads(&new, "note", &["n_v2", "elsewhere"]).unwrap(),
         HashSet::from(["n_v2".to_string()])
     );
+    // Each note and folder keeps the name and place it came with until then.
+    assert_eq!(
+        count(&new, "SELECT COUNT(*) FROM old_vault_baseline"),
+        count(
+            &new,
+            "SELECT (SELECT COUNT(*) FROM notes) + (SELECT COUNT(*) FROM collections)"
+        )
+    );
+    let before = baseline(&new, "note", "n_v2").unwrap().unwrap();
+    let row: (String, Option<String>, i64, Option<i64>, i64) = new
+        .query_row(
+            "SELECT title, parent_collection_id, position, trashed_at, modified
+               FROM notes WHERE id = 'n_v2'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        (
+            before.name,
+            before.place.parent,
+            before.place.position,
+            before.place.trashed_at,
+            before.modified
+        ),
+        row
+    );
     crate::sync_items::set_live(&new, "note", "n_v2", crate::spaces::VAULT, "u1", "e1").unwrap();
     assert!(first_uploads(&new, "note", &["n_v2"]).unwrap().is_empty());
+    assert!(baseline(&new, "note", "n_v2").unwrap().is_none());
 
     // The next start finds nothing to do.
     assert_eq!(run(&mut new, |_| panic!("opened again")).unwrap(), None);
@@ -613,5 +641,56 @@ fn a_trashed_folder_never_lands_inside_itself() {
     assert_eq!(
         parents,
         [("a".into(), None), ("b".into(), Some("a".into()))]
+    );
+}
+
+/// A rename here whose clock went back leaves `modified` below the
+/// baseline's. The server's older 0.4 place, with no move since, still does
+/// not win over the place this device imported.
+#[test]
+fn an_older_0_4_place_does_not_win_over_a_rename_with_a_clock_set_back() {
+    let place = |parent: &str| Place {
+        parent: Some(parent.into()),
+        position: 0,
+        trashed_at: None,
+    };
+    let base = Baseline {
+        name: "Projects".into(),
+        place: place("newer"),
+        modified: 2_000,
+    };
+    let local = Version {
+        name: "Projects, renamed",
+        place: place("newer"),
+        modified: 1_000,
+        order: MoveKey::default(),
+    };
+    let remote = Version {
+        name: "Projects",
+        place: place("older"),
+        modified: 1_500,
+        order: MoveKey::default(),
+    };
+    assert_eq!(
+        kept_at_meeting(&base, &local, &remote),
+        Kept {
+            name: true,
+            place: true
+        }
+    );
+    // A move there since the import wins, whatever its time.
+    let moved = Version {
+        order: MoveKey {
+            moved_at: 10,
+            ..MoveKey::default()
+        },
+        ..remote
+    };
+    assert_eq!(
+        kept_at_meeting(&base, &local, &moved),
+        Kept {
+            name: true,
+            place: false
+        }
     );
 }

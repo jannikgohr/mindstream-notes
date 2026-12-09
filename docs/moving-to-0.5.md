@@ -143,10 +143,13 @@ Keep it. The old one belonged to the old server.
 Notes, folders and attachments keep their ids through the import, so two
 devices that synced before meet on the new server without duplicates, even
 when they sync for the first time at the same moment. Changes a device had not
-synced before the update come along with it. If two devices hold a different
-name for the same note or folder, the one changed last stays. Moving it on a
-device before that device's first sync counts as a change too, so a rename
-made earlier on the other device can be undone. Rename it again.
+synced before the update come along with it. If you rename a note or folder
+on one device after the update and move it or put it in the trash on another
+before they sync, both changes stay. If both devices renamed it, or both moved
+it, the later change stays. If the devices already held different names for it
+before the update, the one changed last usually stays. A change made after the
+update on the device with the older name, a move included, can make that name
+the later one.
 
 A deletion does not come along. If you deleted a note or folder for good on one
 device, and another device still had it when it updated, that device uploads it
