@@ -82,11 +82,11 @@ jobs:
       # The filter step is skipped on a manual run, which runs everything.
       server: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.server == 'true' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # Skipped entirely on a manual run — `decide` forces everything on, so
       # there is nothing for a filter to say.
-      - uses: dorny/paths-filter@v3
+      - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3.0.4
         id: filter
         if: github.event_name != 'workflow_dispatch'
         with:
@@ -158,13 +158,13 @@ jobs:
     env:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           version: 10
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: pnpm
@@ -193,7 +193,7 @@ jobs:
       # lcov.info in the workspace and mixing the flags.
       - name: Upload frontend coverage
         if: ${{ !cancelled() && runner.os == 'Linux' && env.CODECOV_TOKEN != '' }}
-        uses: codecov/codecov-action@v5
+        uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5.5.5
         with:
           files: ./.output/coverage/frontend/lcov.info
           disable_search: true
@@ -214,12 +214,13 @@ jobs:
     env:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # wasm32: the tests build their plugin components from source.
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         id: fixture_toolchain
         with:
+          toolchain: stable
           components: ${{ runner.os == 'Linux' && 'clippy, rustfmt, llvm-tools-preview' || 'clippy, rustfmt' }}
           targets: wasm32-unknown-unknown
 
@@ -247,17 +248,19 @@ jobs:
 
       # Linux keeps the instrumented build too. A key of its own lets that
       # cache save: rust-cache never saves over an exact key match.
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
           key: ${{ runner.os == 'Linux' && 'llvm-cov' || '' }}
-      - uses: taiki-e/install-action@cargo-llvm-cov
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: cargo-llvm-cov
         if: runner.os == 'Linux'
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         id: fixture_node
         with:
           node-version: 22
@@ -269,7 +272,7 @@ jobs:
       # Full fixture jobs share entries. Exact source keys avoid retaining
       # stale Cargo artifacts across fixture revisions.
       - name: Cache guest fixture builds
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             plugin-sdk/conformance/rust/target/fixtures
@@ -327,7 +330,7 @@ jobs:
           }
       - name: Retain interpreter diagnostic
         if: always() && runner.os == 'Windows' && inputs.diagnose_interpreter == true
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: plugin-interpreter-windows-diagnostic
           path: plugin-interpreter-*
@@ -352,7 +355,7 @@ jobs:
 
       - name: Retain native test build timings
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: native-test-timings-${{ runner.os }}
           path: |
@@ -372,7 +375,7 @@ jobs:
 
       - name: Upload desktop coverage
         if: ${{ !cancelled() && runner.os == 'Linux' && env.CODECOV_TOKEN != '' }}
-        uses: codecov/codecov-action@v5
+        uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5.5.5
         with:
           files: ./.output/coverage/rust/lcov.info
           disable_search: true
@@ -387,19 +390,20 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
+          toolchain: 1.97.1
           targets: wasm32-unknown-unknown
           components: clippy, rustfmt
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: plugin-sdk/bundled
           shared-key: bundled-plugins
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: pnpm
@@ -416,7 +420,7 @@ jobs:
       # behavior assertions and retains their actual hashes and bytes.
       - name: Verify rebuilt Rust component behavior
         run: pnpm test plugin-sdk/bundled
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
         with:
           name: rebuilt-rust-plugins
@@ -437,22 +441,23 @@ jobs:
       matrix:
         os: ${{ fromJSON(needs.changes.outputs.os) }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         id: fixture_toolchain
         with:
+          toolchain: stable
           targets: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
           shared-key: plugin-runtime
       # No Tauri or WebView dependencies. Node and the wasm32 target build the
       # conformance, example and prototype components from source; the shipped
       # ones are committed. The Rust job also tests the whole workspace.
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         id: fixture_node
         with:
           node-version: 22
@@ -463,7 +468,7 @@ jobs:
       # Full fixture jobs share entries. Exact source keys avoid retaining
       # stale Cargo artifacts across fixture revisions.
       - name: Cache guest fixture builds
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             plugin-sdk/conformance/rust/target/fixtures
@@ -487,7 +492,7 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         run: cargo run --manifest-path src-tauri/Cargo.toml --locked --release -p mindstream-plugin-runtime --example plugin-bench -- --templates-only --rust-templates --interpreter > plugin-rust-templates-interpreter.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
         with:
           name: plugin-runtime-${{ matrix.os }}
@@ -531,16 +536,19 @@ jobs:
       run:
         working-directory: backend/server
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
+          toolchain: stable
           components: clippy, rustfmt, llvm-tools-preview
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: backend/server
-      - uses: taiki-e/install-action@cargo-llvm-cov
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: cargo-llvm-cov
 
       - name: cargo fmt
         run: cargo fmt --check
@@ -560,7 +568,7 @@ jobs:
       # the repository root.
       - name: Upload server coverage
         if: ${{ !cancelled() && env.CODECOV_TOKEN != '' }}
-        uses: codecov/codecov-action@v5
+        uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5.5.5
         with:
           files: ./.output/coverage/server/lcov.info
           disable_search: true
@@ -583,12 +591,12 @@ jobs:
       image: mcr.microsoft.com/playwright:v1.61.1-noble
       options: --user 1001
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: pnpm
@@ -602,7 +610,7 @@ jobs:
 
       - name: Upload Playwright report
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: playwright-report
           path: .output/playwright-report/browser
@@ -618,12 +626,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: pnpm
@@ -657,7 +665,7 @@ jobs:
       # repository holds parts under four licences side by side, and
       # REUSE.toml is where each path gets its answer. A folder added under
       # another licence, or a licence text that is missing, fails here.
-      - uses: fsfe/reuse-action@v6
+      - uses: fsfe/reuse-action@676e2d560c9a403aa252096d99fcab3e1132b0f5 # v6.0.0
 
   # One build for all three suites.
   #
@@ -680,7 +688,7 @@ jobs:
     env:
       NODE_OPTIONS: --max-old-space-size=4096
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # Build-time only: the suite jobs install the runtime half themselves.
       # The suites wait on this job, so the install overlaps the setup steps
       # below and is waited for just before the build.
@@ -691,24 +699,25 @@ jobs:
           packages: >-
             --no-install-recommends
             libwebkit2gtk-4.1-dev libsoup-3.0-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         id: fixture_node
         with:
           node-version: 22
           cache: pnpm
       # wasm32 builds the plugin the lifecycle suite installs.
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         id: fixture_toolchain
         with:
+          toolchain: stable
           targets: wasm32-unknown-unknown
 
       # Separate compiler recipes must not restore the production-profile
       # cache. rust-cache ignores `key` when `shared-key` is set, so put the
       # recipe in the shared key itself. Save dependencies on failure too.
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
           # These release overrides are applied by the build helper, so include
@@ -721,7 +730,7 @@ jobs:
       # Full fixture jobs share entries. Exact source keys avoid retaining
       # stale Cargo artifacts across fixture revisions.
       - name: Cache guest fixture builds
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             plugin-sdk/conformance/rust/target/fixtures
@@ -748,7 +757,7 @@ jobs:
 
       - name: Retain packaged app build timings
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: app-e2e-build-timings
           path: |
@@ -763,7 +772,7 @@ jobs:
         if: always()
         run: node scripts/summarize-fixture-builds.mjs .output/app-e2e-fixtures
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: app-e2e-bin
           path: .output/app-e2e-bin
@@ -786,7 +795,7 @@ jobs:
       # Built by app-e2e-build; this job has no Rust toolchain to build it.
       MINDSTREAM_E2E_PLUGIN_COMPONENT: .output/plugin-fixtures/conformance-rust.wasm
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # The server image compiles from source for about two minutes, and the
       # system packages take one. Both run behind the setup steps below and
@@ -809,15 +818,15 @@ jobs:
             --no-install-recommends
             libwebkit2gtk-4.1-dev libsoup-3.0-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev
             webkit2gtk-driver xvfb xauth scrot dbus-x11 gnome-keyring
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: app-e2e-bin
           path: .output/app-e2e-bin
@@ -879,7 +888,7 @@ jobs:
         run: pnpm backend:test:down
       - name: Upload app test logs
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: wdio-${{ matrix.suite }}
           path: .output/wdio
