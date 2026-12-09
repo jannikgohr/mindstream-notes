@@ -1439,3 +1439,101 @@ fn a_rename_made_after_the_import_survives_the_other_device_s_first_sync() {
     }
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// A move the other device made after its import still stands when the
+/// device that synced first renamed the rows later.
+#[test]
+fn a_move_made_after_the_import_survives_a_later_rename_on_the_server() {
+    let dir = std::env::temp_dir().join(format!("ms-old-vault-sync-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    old_vault_file(&dir);
+    let first = device(&dir);
+    let second = device(&dir);
+    let inbox = second
+        .with_conn_mut(|c| {
+            let inbox = mindstream_storage_core::collections::create(
+                c,
+                mindstream_storage_core::collections::CreateCollection {
+                    name: "Inbox".into(),
+                    parent_collection_id: None,
+                },
+            )?;
+            mindstream_storage_core::collections::update(
+                c,
+                mindstream_storage_core::collections::UpdateCollection {
+                    id: "folder".into(),
+                    name: None,
+                    parent_collection_id: Some(Some(inbox.id.clone())),
+                    position: None,
+                },
+            )?;
+            mindstream_storage_core::notes::update(
+                c,
+                mindstream_storage_core::notes::UpdateNote {
+                    id: "edited".into(),
+                    title: None,
+                    body: None,
+                    parent_collection_id: Some(None),
+                    position: None,
+                    tags: None,
+                    yrs_state: None,
+                    base_revision: None,
+                },
+            )?;
+            // Before the rename on the other device.
+            c.execute_batch(
+                "UPDATE notes SET modified = modified - 1000 WHERE id = 'edited';
+                 UPDATE collections SET modified = modified - 1000 WHERE id = 'folder';",
+            )?;
+            Ok(inbox.id)
+        })
+        .unwrap();
+    first
+        .with_conn_mut(|c| {
+            mindstream_storage_core::notes::update(
+                c,
+                mindstream_storage_core::notes::UpdateNote {
+                    id: "edited".into(),
+                    title: Some("Renamed".into()),
+                    body: None,
+                    parent_collection_id: None,
+                    position: None,
+                    tags: None,
+                    yrs_state: None,
+                    base_revision: None,
+                },
+            )?;
+            mindstream_storage_core::collections::update(
+                c,
+                mindstream_storage_core::collections::UpdateCollection {
+                    id: "folder".into(),
+                    name: Some("Projects, renamed".into()),
+                    parent_collection_id: None,
+                    position: None,
+                },
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let mut vault = Vault::default();
+    vault.push(&first);
+    vault.pull(&second);
+    vault.push(&second);
+    // Twice: `Inbox` comes after the folder it holds, and this pull has no
+    // `repair_folder_parents` pass.
+    vault.pull(&first);
+    vault.pull(&first);
+    let places = "SELECT id, parent_collection_id FROM notes WHERE id = 'edited'
+                  UNION ALL SELECT id, parent_collection_id FROM collections WHERE id = 'folder'";
+    for (name, db) in [("first", &first), ("second", &second)] {
+        assert_eq!(
+            rows(db, places),
+            [
+                ("edited".to_string(), None),
+                ("folder".to_string(), Some(inbox.clone()))
+            ],
+            "{name}"
+        );
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}

@@ -554,9 +554,11 @@ fn apply_at(
             )?;
         // What the import brought is a version of the row, not an edit to
         // it: a later version on the server stands, as for a body-only note.
+        // A move made here since stands on its own (`moved_later`).
         let server_later = imported_unmet
             && existing.as_ref().is_some_and(|local| {
                 wire_time(payload.modified).is_some_and(|remote| remote > local.modified)
+                    && !local.order.is_later_than(&payload.order)
             });
         let keep_local_meta = unsent_here && !data_only && !server_later;
         // Where the row is is a move of it, and the later move stands even
@@ -936,14 +938,13 @@ fn holds_nothing_new(
         String,
         [Vec<u8>; 3],
         MoveKey,
-        (Option<String>, Option<String>),
     );
     let row: Row = tx.query_row(
         &format!(
             "SELECT space_id, parent_collection_id, title, body, position,
                     created, modified, trashed_at, note_kind,
                     yrs_state, tags_state, plugin_data_state,
-                    {KEY_COLUMNS}, from_space, from_uid
+                    {KEY_COLUMNS}
                FROM notes WHERE id = ?1"
         ),
         params![payload.id],
@@ -961,12 +962,10 @@ fn holds_nothing_new(
                 r.get(8)?,
                 [bytes(9)?, bytes(10)?, bytes(11)?],
                 read_key(r, 12)?,
-                (r.get(16)?, r.get(17)?),
             ))
         },
     )?;
-    let (space, parent, title, body, position, times, kind, [state, tags_state, data], order, from) =
-        row;
+    let (space, parent, title, body, position, times, kind, [state, tags_state, data], order) = row;
     let tags = load_tags_for_note(tx, &payload.id)?;
     // What a push sends for tags the row has no state for.
     let tags_state = if tags_state.is_empty() {
@@ -974,7 +973,6 @@ fn holds_nothing_new(
     } else {
         tags_state
     };
-    let came_from = payload.came_from.as_ref();
     Ok(space == spaces::id(scope)
         && parent == payload.parent_folder_id
         && title == payload.title
@@ -983,11 +981,6 @@ fn holds_nothing_new(
         && times == (payload.created, payload.modified, payload.trashed_at)
         && kind == payload.note_kind
         && order == payload.order
-        && from
-            == (
-                came_from.map(|link| link.space.clone()),
-                came_from.map(|link| link.uid.clone()),
-            )
         && tags == tags_crdt::tags(&payload.tags_state)
         && yrs_doc::contains_state(&payload.yrs_state, &state)
         && yrs_doc::contains_state(&payload.tags_state, &tags_state)

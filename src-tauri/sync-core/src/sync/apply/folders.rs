@@ -209,8 +209,9 @@ fn apply_folder_at(
     let imported_unmet =
         unsent_here && mindstream_storage_core::old_vault::unmet(c, "folder", &payload.id)?;
     let server_later = imported_unmet
-        && existing.as_ref().is_some_and(|(_, _, modified, ..)| {
+        && existing.as_ref().is_some_and(|(_, _, modified, _, order)| {
             wire_time(payload.modified).is_some_and(|remote| remote > *modified)
+                && !order.is_later_than(&payload.order)
         });
     let keep_local_meta = unsent_here && !server_later;
     let remote_created = wire_time(payload.created).unwrap_or(now);
@@ -433,12 +434,11 @@ fn holds_nothing_new(c: &Connection, payload: &FolderPayload, space: &str) -> Ap
         i64,
         (i64, i64, Option<i64>),
         MoveKey,
-        (Option<String>, Option<String>),
     );
     let row: Row = c.query_row(
         &format!(
             "SELECT space_id, parent_collection_id, name, position,
-                    created, modified, trashed_at, {KEY_COLUMNS}, from_space, from_uid
+                    created, modified, trashed_at, {KEY_COLUMNS}
                FROM collections WHERE id = ?1"
         ),
         params![payload.id],
@@ -450,11 +450,9 @@ fn holds_nothing_new(c: &Connection, payload: &FolderPayload, space: &str) -> Ap
                 r.get(3)?,
                 (r.get(4)?, r.get(5)?, r.get(6)?),
                 read_key(r, 7)?,
-                (r.get(11)?, r.get(12)?),
             ))
         },
     )?;
-    let came_from = payload.came_from.as_ref();
     Ok(row
         == (
             Some(space.to_string()),
@@ -463,10 +461,6 @@ fn holds_nothing_new(c: &Connection, payload: &FolderPayload, space: &str) -> Ap
             payload.position,
             (payload.created, payload.modified, payload.trashed_at),
             payload.order,
-            (
-                came_from.map(|link| link.space.clone()),
-                came_from.map(|link| link.uid.clone()),
-            ),
         ))
 }
 
