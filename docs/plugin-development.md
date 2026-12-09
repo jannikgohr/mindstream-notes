@@ -847,6 +847,9 @@ when notes, the plugin's settings, the open note or the language change.
 
 A `calendar` sends `onSelect` with a clicked day, `onOpen` (if given) with a
 double-clicked one and `onMonth` with the month it pages to.
+In a sidebar view, a `list` row whose `on` is an `openNote` effect acts like a
+note in the file tree: it has the note's context menu, without moving, and
+favourite and delete buttons.
 
 Text in a node (`text`, `label`, `detail`, a day's `title`) is one of:
 

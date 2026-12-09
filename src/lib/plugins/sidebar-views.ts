@@ -4,6 +4,7 @@
  * so neither contains the separator.
  */
 
+import type { Snippet } from 'svelte';
 import {
   pluginSidebarViews,
   type PluginSidebarViewRef
@@ -45,4 +46,18 @@ export function onSidebarViewAction(
   if (!set) listeners.set(source, (set = new Set()));
   set.add(listener);
   return () => set.delete(listener);
+}
+
+/**
+ * What the file tree lends a sidebar view's note rows, the rows that open a
+ * note: its selection, which F2 and Delete act on, its note menu and its
+ * inline rename.
+ */
+export interface SidebarNoteRows {
+  select(noteId: string): void;
+  selected(noteId: string): boolean;
+  openMenu(event: MouseEvent, noteId: string): void;
+  /** The note being renamed, whose row draws `renameInput`. */
+  readonly renaming: string | null;
+  renameInput: Snippet;
 }

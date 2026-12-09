@@ -11,11 +11,17 @@
    */
   import { onDestroy, untrack } from 'svelte';
   import NoteKindIcon from '$lib/components/NoteKindIcon.svelte';
+  import NoteRowActions from '$lib/components/NoteRowActions.svelte';
+  import { sharedItemEditable } from '$lib/components/file-tree-actions';
   import { Button } from '$lib/components/ui/button';
   import { i18n } from '$lib/settings/i18n.svelte';
   import { getSettingValue } from '$lib/settings/store.svelte';
   import { ui } from '$lib/state.svelte';
   import { tree } from '$lib/stores/tree.svelte';
+  import {
+    noteIsUnderShared,
+    noteIsUnderTrash
+  } from '$lib/stores/note-source.svelte';
   import { parsePluginEffect, runPluginEffect } from './effects';
   import { buildPluginContext } from './plugin-ctx';
   import PluginIcon from './PluginIcon.svelte';
@@ -23,25 +29,37 @@
   import { runPluginScript } from './run-script';
   import SchemaCalendar from './SchemaCalendar.svelte';
   import SchemaGraph from './SchemaGraph.svelte';
-  import { onSidebarViewAction } from './sidebar-views';
+  import { onSidebarViewAction, type SidebarNoteRows } from './sidebar-views';
   import type { PluginViewRender } from './types';
   import {
     parseViewNode,
     viewText,
     type ViewAction,
+    type ViewListItem,
     type ViewNode
   } from './view-schema';
 
   let {
     ref,
     source,
-    tab = false
+    tab = false,
+    notes
   }: {
     ref: { pluginId: string; view: { render: PluginViewRender } };
     source: string;
     /** Drawn as a main-area tab rather than in the sidebar. */
     tab?: boolean;
+    /** Lent by the file tree: list rows that open a note act like its rows. */
+    notes?: SidebarNoteRows;
   } = $props();
+
+  /** The note a list row opens, if the file tree lends its note rows. */
+  function rowNote(item: ViewListItem) {
+    if (!notes || !item.on || !('effect' in item.on)) return undefined;
+    return item.on.effect === 'openNote'
+      ? tree.notesById[item.on.noteId]
+      : undefined;
+  }
 
   const pluginId = $derived(ref.pluginId);
   const render = $derived(ref.view.render);
@@ -207,40 +225,81 @@
   {:else if n.type === 'list'}
     <ul class="flex flex-col text-[13px]">
       {#each n.items as item, i (i)}
-        <li>
-          <button
-            type="button"
-            disabled={!item.on}
-            class="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left transition-colors hover:bg-accent disabled:hover:bg-transparent {item.tone ===
-            'muted'
-              ? 'text-muted-foreground hover:text-foreground'
-              : ''}"
-            onclick={() => dispatch(item.on)}
+        {@const note = rowNote(item)}
+        {#if note && notes}
+          {@const inTrash = noteIsUnderTrash(note, tree.collectionsById)}
+          <li
+            class="group flex items-center gap-0.5 rounded-md pr-1 hover:bg-accent has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring"
+            class:bg-accent={notes.selected(note.id)}
           >
-            {#if item.noteKind}
-              <NoteKindIcon
-                kind={item.noteKind}
-                class="size-3.5 shrink-0 text-muted-foreground"
-              />
-            {:else if item.icon}
-              <PluginIcon
-                {pluginId}
-                file={item.icon}
-                class="size-3.5 shrink-0 {item.tone === 'accent'
-                  ? 'text-accent-brand'
-                  : ''}"
+            {#if notes.renaming === note.id}
+              <div class="flex h-8 min-w-0 flex-1 items-center gap-2 px-2">
+                {@render rowIcon(item)}
+                {@render notes.renameInput()}
+              </div>
+            {:else}
+              <button
+                type="button"
+                class="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left focus-visible:outline-none"
+                onclick={() => {
+                  notes.select(note.id);
+                  dispatch(item.on);
+                }}
+                oncontextmenu={(e) => notes.openMenu(e, note.id)}
+              >
+                {@render rowContent(item)}
+              </button>
+              <NoteRowActions
+                id={note.id}
+                canFavourite={!inTrash}
+                canDelete={!inTrash &&
+                  (!noteIsUnderShared(note, tree.collectionsById) ||
+                    sharedItemEditable({ kind: 'note', id: note.id }))}
               />
             {/if}
-            <span class="min-w-0 flex-1 truncate"
-              >{viewText(pluginId, item.label)}</span
+          </li>
+        {:else}
+          <li>
+            <button
+              type="button"
+              disabled={!item.on}
+              class="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left transition-colors hover:bg-accent disabled:hover:bg-transparent {item.tone ===
+              'muted'
+                ? 'text-muted-foreground hover:text-foreground'
+                : ''}"
+              onclick={() => dispatch(item.on)}
             >
-            {#if item.detail}<span
-                class="max-w-24 shrink-0 truncate text-xs text-muted-foreground"
-                >{viewText(pluginId, item.detail)}</span
-              >{/if}
-          </button>
-        </li>
+              {@render rowContent(item)}
+            </button>
+          </li>
+        {/if}
       {/each}
     </ul>
   {/if}
+{/snippet}
+
+{#snippet rowIcon(item: ViewListItem)}
+  {#if item.noteKind}
+    <NoteKindIcon
+      kind={item.noteKind}
+      class="size-3.5 shrink-0 text-muted-foreground"
+    />
+  {:else if item.icon}
+    <PluginIcon
+      {pluginId}
+      file={item.icon}
+      class="size-3.5 shrink-0 {item.tone === 'accent'
+        ? 'text-accent-brand'
+        : ''}"
+    />
+  {/if}
+{/snippet}
+
+{#snippet rowContent(item: ViewListItem)}
+  {@render rowIcon(item)}
+  <span class="min-w-0 flex-1 truncate">{viewText(pluginId, item.label)}</span>
+  {#if item.detail}<span
+      class="max-w-24 shrink-0 truncate text-xs text-muted-foreground"
+      >{viewText(pluginId, item.detail)}</span
+    >{/if}
 {/snippet}

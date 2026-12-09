@@ -330,6 +330,53 @@ test.describe('plugin framework — bundled Journal plugin', () => {
     await expect(treeItem(page, today)).toHaveCount(1);
   });
 
+  test("gives its note rows the file tree's menu and buttons, without moving", async ({
+    page
+  }) => {
+    await boot(page);
+    await page
+      .getByRole('navigation')
+      .getByRole('button', { name: 'Journal', exact: true })
+      .click();
+    const view = page.locator('[data-plugin-view]');
+    const row = (title: string) =>
+      view.getByRole('listitem').filter({
+        has: page.getByRole('button', { name: title, exact: true })
+      });
+
+    // The vault's welcome note was written today, the day shown.
+    await row('Welcome')
+      .getByRole('button', { name: 'Welcome', exact: true })
+      .click({ button: 'right' });
+    const menu = page.getByRole('menu');
+    await expect(menu.getByRole('menuitem', { name: 'Delete' })).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: /^Move/ })).toHaveCount(0);
+    await menu.getByRole('menuitem', { name: 'Rename…' }).click();
+    const input = view.getByRole('textbox');
+    await input.fill('Renamed');
+    await input.press('Enter');
+
+    const renamed = row('Renamed');
+    await renamed.hover();
+    const star = renamed.getByRole('button', { name: 'Add to favourites' });
+    await star.click();
+    await expect(
+      renamed.getByRole('button', { name: 'Remove from favourites' })
+    ).toHaveAttribute('aria-pressed', 'true');
+    await renamed.getByRole('button', { name: 'Delete note' }).click();
+    await expect(renamed).toHaveCount(0);
+
+    // A click selects the row, and the file tree's keys act on it.
+    const ideas = view.getByRole('button', { name: /^Ideas\b/ });
+    await ideas.click();
+    await page.keyboard.press('F2');
+    await expect(view.getByRole('textbox')).toHaveValue('Ideas');
+    await page.keyboard.press('Escape');
+    await ideas.click();
+    await page.keyboard.press('Delete');
+    await expect(ideas).toHaveCount(0);
+  });
+
   test('selects a day on click and creates its note on double-click', async ({
     page
   }) => {
