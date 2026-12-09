@@ -162,7 +162,7 @@ impl Vault {
                 created: row.created,
                 modified: row.modified,
                 tags_state: row.tags_state.clone(),
-                plugin_data_state: Vec::new(),
+                plugin_data_state: row.plugin_data_state.clone(),
                 trashed_at: row.trashed_at,
                 yrs_state: row.yrs_state.clone(),
                 body: row.body.clone(),
@@ -510,6 +510,73 @@ fn the_same_imported_text_keeps_its_later_time() {
         }
     }
     assert_eq!(ends[0], ends[1], "the sync order changes nothing");
+}
+
+/// Each device holds a tag and a plugin data entry the other lacks. The
+/// device that syncs second has the later time, so its body keeps the note's
+/// id, and its push carries both devices' tags and plugin data.
+#[test]
+fn the_text_that_keeps_its_id_takes_the_server_s_plugin_data_and_tags() {
+    let later_dir = old_vault_with_plain("Plain A", "2026-01-03T00:00:00Z");
+    let earlier_dir = old_vault_with_plain("Plain A", "2026-01-01T00:00:00Z");
+    rusqlite::Connection::open(earlier_dir.join("old.db"))
+        .unwrap()
+        .execute("INSERT INTO note_tags VALUES ('plain', 'there')", [])
+        .unwrap();
+    rusqlite::Connection::open(later_dir.join("old.db"))
+        .unwrap()
+        .execute("INSERT INTO note_tags VALUES ('plain', 'here')", [])
+        .unwrap();
+    let earlier = device(&earlier_dir);
+    let later = device(&later_dir);
+    let write = |db: &Db, key: &str| {
+        let outcome = db
+            .with_conn_mut(|c| {
+                mindstream_storage_core::plugin_data::write(
+                    c,
+                    "journal",
+                    "plain",
+                    &[(key.to_string(), Some("true".to_string()))],
+                )
+            })
+            .unwrap();
+        assert_eq!(
+            outcome,
+            mindstream_storage_core::plugin_data::WriteOutcome::Written
+        );
+    };
+    let mut vault = Vault::default();
+    vault.push(&earlier);
+    write(&earlier, "there");
+    vault.push(&earlier);
+    write(&later, "here");
+    vault.pull(&later);
+    vault.push(&later);
+
+    let item = vault.items.iter().find(|item| item.2 == "plain").unwrap();
+    let payload: NotePayload = rmp_serde::from_slice(&item.3).unwrap();
+    assert_eq!(payload.body, "Plain A");
+    assert_eq!(
+        payload.modified,
+        mindstream_storage_core::time::from_rfc3339("2026-01-03T00:00:00Z").unwrap(),
+        "the later time keeps the id"
+    );
+    assert_eq!(
+        tags_crdt::tags(&payload.tags_state),
+        ["here", "kept", "there"]
+    );
+    let entries = yrs_doc::plugin_data(&payload.plugin_data_state, "journal");
+    assert_eq!(
+        entries.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["here", "there"]
+    );
+    let plain = later
+        .with_conn(|c| mindstream_storage_core::notes::load(c, "plain"))
+        .unwrap();
+    assert_eq!(plain.summary.tags, ["here", "kept", "there"]);
+    for dir in [later_dir, earlier_dir] {
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }
 
 /// A pull that stopped after it made a copy, then the copy edited here before

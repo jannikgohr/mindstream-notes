@@ -665,7 +665,9 @@ an older one is refused with the file left as it was. What the import leaves:
   and the first pull of the note's item on a device that has not pushed it yet
   (`old_vault::first_meeting`, in `apply_at`) treats the pulled body as a
   second version, not an edit. The later `modified` keeps the note's id,
-  whole, with its time; on equal times the body that sorts later does. A
+  with its time; on equal times the body that sorts later does. A kept local
+  version takes in the pulled one's tags and plugin data, which a 0.5 device
+  may have added since without changing `modified`. A
   different text in the other version becomes a conflict copy whose id is a
   hash of the note id and its body and whose title and times come from that
   version (`keep_import_copy`), so every device, whichever syncs first and
@@ -726,7 +728,8 @@ an older one is refused with the file left as it was. What the import leaves:
   never taken. Not covered: a row moved out of the folder before the share is
   refused like any other, so the member never sees the owner's version of it.
 - A note's tags without an old `tags_state` come over as `note_tags` only, and
-  the first pull takes the remote list wholesale.
+  the first pull takes the remote list wholesale, unless the local body keeps
+  the note's id: then the two lists merge.
 - A failed import is tried again at every start until it succeeds, so a
   database that always fails shows its message every time.
 
