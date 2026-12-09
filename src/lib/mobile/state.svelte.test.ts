@@ -366,6 +366,31 @@ describe('history navigation', () => {
     cleanup();
   });
 
+  it('a level closed before its deferred entry is written never reaches history', async () => {
+    const cleanup = installMobileHistoryNav();
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => {});
+    openNavOverlay('menu', vi.fn());
+    closeNavOverlay('menu');
+    await Promise.resolve();
+    expect(back).toHaveBeenCalledTimes(1);
+    pushState.mockClear();
+
+    // A sheet opens and closes while the menu's pop is still on its way.
+    openNavOverlay('sheet', vi.fn());
+    closeNavOverlay('sheet');
+    await Promise.resolve();
+    // One back() only: a second would leave the page from its first entry.
+    expect(back).toHaveBeenCalledTimes(1);
+
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    expect(pushState).not.toHaveBeenCalled();
+    // Nothing is left pending, so the next level pushes at once.
+    setCurrentFolder('f1');
+    expect(pushState).toHaveBeenCalledTimes(1);
+    back.mockRestore();
+    cleanup();
+  });
+
   it('a level pushed while a reclaim is in flight waits for its pop', async () => {
     const cleanup = installMobileHistoryNav();
     const back = vi.spyOn(window.history, 'back').mockImplementation(() => {});

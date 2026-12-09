@@ -153,9 +153,9 @@
     }
   });
 
-  // One nav level for the dialog and one per drill-in, so system back steps
-  // plugin page → plugin list → category list → closed.
-  useNavOverlay(() => settingsDialog.open, closeSettings);
+  // One nav level per drill-in, so system back steps plugin page → plugin
+  // list → category list, then closes settings (LazyMobileSettingsDialog
+  // owns that last level).
   useNavOverlay(
     () => settingsDialog.open && activeCategoryId !== null,
     () => (activeCategoryId = null)

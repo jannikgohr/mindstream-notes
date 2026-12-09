@@ -142,9 +142,11 @@
     type="button"
     aria-label={tUi('close')}
     class="fixed inset-0 z-40 bg-scrim"
+    style:left="var(--detail-inset-left, 0px)"
     onclick={() => (metadataOpen = false)}
   ></button>
   <div
+    style:left="var(--detail-inset-left, 0px)"
     class="mobile-sheet safe-bottom safe-x fixed inset-x-0 bottom-0 z-50 flex h-[85dvh] max-h-[85vh] min-h-[45vh] flex-col overflow-hidden rounded-t-2xl border border-border bg-surface-1 shadow-overlay"
     role="dialog"
     aria-modal="true"

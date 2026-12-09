@@ -37,9 +37,13 @@ Rules that came from bugs:
 - A level pushed while a reclaim's `back()` is in flight waits for that pop.
   A tap closes a menu on pointerdown and opens a folder on click; pushed at
   once, the folder's entry was the one the reclaim popped.
-- The settings dialog owns its own root level, not the top bar that opens it.
-  A tablet's layout change remounts the bar, which then registered settings
-  again above the drilled-in pages.
+- Settings' root level lives in the always-mounted `LazyMobileSettingsDialog`,
+  not in the top bar that opens it or in the lazily loaded dialog. A tablet's
+  layout change remounts the bar, and Back pressed during a cold load found
+  no level and left the page.
+- One reclaim at a time, and a level that closes before its deferred entry
+  is written cancels that push. Two `back()` calls from the first entry
+  would leave the page.
 - Closing a sidebar view drops its level directly instead of calling Back,
   which a sheet open over the note beside it would have taken.
 - Shared components (`ContextMenu`, `ConfirmDialog`, `SettingSelect`) call the
@@ -104,8 +108,9 @@ panes too, rather than phone rows stretched across the screen.
   count as from the list when the list pane had the last touch or focus.
 - The note keeps its back arrow, which still steps back through followed
   links. Back from the first note opened leaves the pane empty.
-- The editor's floating toolbar is fixed to the window, so it reads
-  `--detail-inset-left` from the note pane to stay off the list. We tried
+- The editor's floating toolbar and the note details sheet are fixed to the
+  window, so they read `--detail-inset-left` from the note pane to stay off
+  the list, which stays usable beside them. We tried
   `contain: layout` on the pane instead. It moved every popup and drag ghost
   that positions itself in window coordinates, such as the PDF zoom menu.
 - Bottom sheets carry `.mobile-sheet`: centred and capped at 40rem, as

@@ -260,12 +260,10 @@ function pushBase(next: BaseSnapshot): void {
   backStack.push(currentBase);
   // Moving on from inside a sheet or menu closes it, and its history entry
   // becomes the new level's, so the entries stay aligned with backStack.
-  if (overlayStack.length > 0) {
-    danglingEntries += overlayStack.length;
-    dismissAllOverlays();
-  }
-  if (takeDanglingEntry()) reclaimEntries();
-  else pushEntry();
+  const open = overlayStack.length;
+  if (open > 0) dismissAllOverlays();
+  for (let i = 1; i < open; i++) releaseEntry();
+  if (open === 0 && !takeDanglingEntry()) pushEntry();
   applyBase(next);
 }
 
@@ -291,7 +289,7 @@ export function carryOnInCopy(oldId: string, newId: string): boolean {
 // the pop — so it must NOT issue its own `history.back()`.
 let poppingOverlayFromHistory = false;
 
-// How many upcoming popstates are bookkeeping pops that `reclaimEntries`
+// How many upcoming popstates are bookkeeping pops that `settleEntries`
 // fired to drop history entries whose overlays closed. The overlays are
 // already gone, so the handler swallows one pop per count instead of
 // treating it as a real "back".
@@ -331,18 +329,44 @@ function takeDanglingEntry(): boolean {
   return true;
 }
 
-function reclaimEntries(): void {
+/** Give up the entry of a level that closed through its own UI. */
+function releaseEntry(): void {
+  // A level whose entry is still deferred never needs one.
+  if (deferredPushes > 0) {
+    deferredPushes -= 1;
+    return;
+  }
+  danglingEntries += 1;
   if (reclaimQueued) return;
   reclaimQueued = true;
   queueMicrotask(() => {
     reclaimQueued = false;
-    const count = danglingEntries;
-    danglingEntries = 0;
-    if (count === 0 || !historyInstalled) return;
-    pendingReclaimPops += 1;
-    if (count === 1) window.history.back();
-    else window.history.go(-count);
+    settleEntries();
   });
+}
+
+/**
+ * Bring history to the levels' count: write deferred pushes, or reclaim
+ * dangling entries. One reclaim at a time; the next waits for its pop, as
+ * a second `back()` from the first entry would leave the page.
+ */
+function settleEntries(): void {
+  if (!historyInstalled) {
+    danglingEntries = 0;
+    deferredPushes = 0;
+    return;
+  }
+  if (pendingReclaimPops > 0) return;
+  const cancelled = Math.min(deferredPushes, danglingEntries);
+  deferredPushes -= cancelled;
+  danglingEntries -= cancelled;
+  for (; deferredPushes > 0; deferredPushes--) pushState('', {});
+  const count = danglingEntries;
+  if (count === 0) return;
+  danglingEntries = 0;
+  pendingReclaimPops = 1;
+  if (count === 1) window.history.back();
+  else window.history.go(-count);
 }
 
 /**
@@ -373,8 +397,7 @@ export function closeNavOverlay(id: string): void {
   if (idx === -1) return;
   overlayStack.splice(idx, 1);
   if (!poppingOverlayFromHistory && typeof window !== 'undefined') {
-    danglingEntries += 1;
-    reclaimEntries();
+    releaseEntry();
   }
 }
 
@@ -431,9 +454,7 @@ export function installMobileHistoryNav(): () => void {
     // nav state.
     if (pendingReclaimPops > 0) {
       pendingReclaimPops -= 1;
-      if (pendingReclaimPops === 0) {
-        for (; deferredPushes > 0; deferredPushes--) pushState('', {});
-      }
+      if (pendingReclaimPops === 0) settleEntries();
       return;
     }
     // Topmost overlay first: dismiss it and stop, leaving the base
@@ -527,8 +548,7 @@ export function closeSideView() {
   const below = backStack.at(-1);
   if (below && JSON.stringify(below) === JSON.stringify(next)) {
     backStack.pop();
-    danglingEntries += 1;
-    reclaimEntries();
+    releaseEntry();
   }
   applyBase(next);
 }
