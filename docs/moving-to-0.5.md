@@ -21,15 +21,15 @@ folders.
 
 ## What happens on the first start
 
-1. The app moves the old database of each vault on the device aside,
-   unchanged, and starts a new one in its place.
+1. The app moves the old database of a vault aside, unchanged, and starts a
+   new one in its place.
 2. On the desktop, it brings the notes of every vault over before it opens a
    window, so the window can take a while to appear when a vault is large or
    has many attachments. If the app is closed in the middle, nothing is half
    done: the next start does that vault's import again.
-3. The first window then lists each vault: how many notes, folders and
-   attachments came over, the folders that were shared, and where the old data
-   is kept. The list shows until you close it with **Continue**.
+3. On the desktop, the first window then lists each vault: how many notes,
+   folders and attachments came over, the folders that were shared, and where
+   the old data is kept. The list shows until you close it with **Continue**.
 
 The import happens once per vault. Later starts open the new vaults as usual.
 
@@ -263,7 +263,9 @@ them. The account's **Security** settings, such as two-factor setup and backup
 codes, need the installed app, see
 [Sync and sharing](sync-and-sharing.md#connecting-a-vault).
 
-Android imports like the desktop. Its data folder can't be opened, so the steps
+On Android, the first start imports only the vault the app opens, behind the
+screen that says your notes are being brought over. Each other vault imports the
+first time you switch to it. The data folder can't be opened, so the steps
 above that move or rename files don't work there. Make a backup in 0.4 before
 you update.
 
