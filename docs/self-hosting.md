@@ -4,8 +4,8 @@ Mindstream Notes is a local-first app. This guide deploys its **sync server**
 (accounts, encrypted storage, sharing and live editing). The server also hosts
 the browser app at its own address, so opening that address in a browser opens
 Mindstream Notes. The browser app signs in to that server, syncs, shares
-folders and edits live like the installed app. Two-factor setup, the device
-list and the other account security settings still need the installed app.
+folders and edits live like the installed app. The account's **Security**
+settings, such as two-factor setup and the device list, need the installed app.
 To serve no browser app, see
 [Browser app](server-configuration.md#browser-app). The supplied Docker
 Compose stack runs the server and PostgreSQL together.
@@ -185,11 +185,11 @@ MINDSTREAM_PUBLIC_HOSTS=notes.example.com
 A device signs each sign-in for the host it believes it talks to. Without this
 setting the server compares that host with the request's `Host` header, which
 the sender chooses. Someone who tricks a user into signing in to their own
-server could then replay that sign-in against yours with a matching `Host`
-header, unless your proxy refuses unknown names. Once it is set, sign-in
-through any other name fails with `wrong_host`, so list every name devices use.
-The same error with the setting empty means the proxy does not pass the
-original `Host` header through.
+server could relay that sign-in to yours under their server's name and get a
+session for the account. Once the setting is set, sign-in through any other
+name fails with `wrong_host`, so list every name devices use. The same error
+with the setting empty means the `Host` header reaching the server is missing
+or differs from the name the device used.
 
 ### Option C: Tailscale Serve (private HTTPS, no public ports)
 

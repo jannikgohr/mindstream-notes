@@ -29,12 +29,13 @@ same device can use another account, another server, or none.
 The web app a server hosts connects to that server, so there is no address to
 enter. Choose **Self-hosted** and sign in. **Remember on this device** keeps
 you signed in in this browser; untick it on a computer you share, and you stay
-signed in until you close the tab.
+signed in until you close or reload the tab.
 
 The web app syncs only while one of its tabs is open, and it learns of changes
-from other devices at its next scheduled sync, not straight away. It has no
-**Security** section, so set up two-factor sign-in, make backup codes or a new
-recovery key, change your password and see your devices in the installed app.
+from other devices at its next scheduled sync or **Sync now**, not straight
+away. It has no **Security** section, so set up two-factor sign-in, make backup
+codes, change your password or recovery key, see your key digits and sign out
+devices in the installed app. **Forgot your password?** works in the web app.
 It also skips items sync cannot read without marking them, so recovering one
 needs the installed app too.
 
@@ -82,8 +83,8 @@ the server, after 90 days unless its administrator changed that.
 Sync runs on its own while **Enable sync** is on. **Sync frequency** sets how
 often the app checks with the server: **Live** (every 30 seconds, the default),
 every minute, every 5 or 15 minutes, or **Manual only**. While sync runs on a
-schedule, the server also tells the app when something changed on another
-device, and the app syncs straight away. **Sync now** syncs at any time.
+schedule, the server also tells the installed app when something changed on
+another device, and the app syncs straight away. **Sync now** syncs at any time.
 
 You can keep writing without a connection. Changes wait on the device and go
 out at the next sync, and a notification says when the server cannot be

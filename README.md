@@ -51,8 +51,9 @@ To run or deploy the demo yourself, see
   together live.
 - **Import and export.** Bring notes in from Markdown folders, Obsidian, Joplin
   and Evernote, and export every note type.
-- **Spelling and grammar.** Spell checking with the app's own dictionaries, and
-  grammar checking through a LanguageTool server.
+- **Spelling and grammar.** Spell checking with the app's own dictionaries, or
+  the browser's in the web app, and grammar checking through a LanguageTool
+  server in the installed app.
 - **Plugins.** Sandboxed WebAssembly components, written in Rust or TypeScript.
 - Several vaults side by side, and an English and German interface.
 
