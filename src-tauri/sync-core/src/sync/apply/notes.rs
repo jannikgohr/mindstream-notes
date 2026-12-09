@@ -329,6 +329,12 @@ fn apply_at(
         } else {
             Vec::new()
         };
+        // 0.5.x only, goes with the 0.4 import: the import leaves every row
+        // unsent, though it may hold just what another device sent first.
+        let imported_unmet = preserve_local_edits
+            && !reshared
+            && existing.is_some()
+            && mindstream_storage_core::old_vault::unmet(tx, "note", &payload.id)?;
 
         // 0.5.x only, goes with the 0.4 import: two devices that imported a
         // note saved only as its body hold two versions of it. The later one
@@ -546,7 +552,13 @@ fn apply_at(
                 params![payload.id],
                 |r| r.get(0),
             )?;
-        let keep_local_meta = unsent_here && !data_only;
+        // What the import brought is a version of the row, not an edit to
+        // it: a later version on the server stands, as for a body-only note.
+        let server_later = imported_unmet
+            && existing.as_ref().is_some_and(|local| {
+                wire_time(payload.modified).is_some_and(|remote| remote > local.modified)
+            });
+        let keep_local_meta = unsent_here && !data_only && !server_later;
         // Where the row is is a move of it, and the later move stands even
         // over unsent changes here.
         let moved_later = existing
@@ -891,6 +903,12 @@ fn apply_at(
             stmt.execute(params![payload.id, tag])?;
         }
         drop(stmt);
+        if imported_unmet && final_unsent && holds_nothing_new(tx, payload, scope)? {
+            tx.execute(
+                "UPDATE notes SET pushed_rev = rev WHERE id = ?1",
+                params![payload.id],
+            )?;
+        }
 
         // Asset and note collections are pulled independently. If the blob
         // arrived first, register this note's markdown/PDF references as soon
@@ -899,6 +917,81 @@ fn apply_at(
         crate::assets::register_body_refs(tx, &payload.id, &body)?;
         Ok(Some(payload.id.clone()))
     }
+}
+
+/// Whether the note's row, as the pull of `payload` left it, would push
+/// nothing the item lacks.
+fn holds_nothing_new(
+    tx: &Connection,
+    payload: &NotePayload,
+    scope: Option<&str>,
+) -> AppResult<bool> {
+    type Row = (
+        String,
+        Option<String>,
+        String,
+        String,
+        i64,
+        (i64, i64, Option<i64>),
+        String,
+        [Vec<u8>; 3],
+        MoveKey,
+        (Option<String>, Option<String>),
+    );
+    let row: Row = tx.query_row(
+        &format!(
+            "SELECT space_id, parent_collection_id, title, body, position,
+                    created, modified, trashed_at, note_kind,
+                    yrs_state, tags_state, plugin_data_state,
+                    {KEY_COLUMNS}, from_space, from_uid
+               FROM notes WHERE id = ?1"
+        ),
+        params![payload.id],
+        |r| {
+            let bytes = |i: usize| -> rusqlite::Result<Vec<u8>> {
+                Ok(r.get::<_, Option<Vec<u8>>>(i)?.unwrap_or_default())
+            };
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                (r.get(5)?, r.get(6)?, r.get(7)?),
+                r.get(8)?,
+                [bytes(9)?, bytes(10)?, bytes(11)?],
+                read_key(r, 12)?,
+                (r.get(16)?, r.get(17)?),
+            ))
+        },
+    )?;
+    let (space, parent, title, body, position, times, kind, [state, tags_state, data], order, from) =
+        row;
+    let tags = load_tags_for_note(tx, &payload.id)?;
+    // What a push sends for tags the row has no state for.
+    let tags_state = if tags_state.is_empty() {
+        tags_crdt::init(&tags)
+    } else {
+        tags_state
+    };
+    let came_from = payload.came_from.as_ref();
+    Ok(space == spaces::id(scope)
+        && parent == payload.parent_folder_id
+        && title == payload.title
+        && body == payload.body
+        && position == payload.position
+        && times == (payload.created, payload.modified, payload.trashed_at)
+        && kind == payload.note_kind
+        && order == payload.order
+        && from
+            == (
+                came_from.map(|link| link.space.clone()),
+                came_from.map(|link| link.uid.clone()),
+            )
+        && tags == tags_crdt::tags(&payload.tags_state)
+        && yrs_doc::contains_state(&payload.yrs_state, &state)
+        && yrs_doc::contains_state(&payload.tags_state, &tags_state)
+        && yrs_doc::contains_state(&payload.plugin_data_state, &data))
 }
 
 /// Keep a local version of a note that cannot be merged with the pulled

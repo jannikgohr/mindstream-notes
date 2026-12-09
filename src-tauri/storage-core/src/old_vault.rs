@@ -504,6 +504,12 @@ pub fn first_uploads(conn: &Connection, kind: &str, ids: &[&str]) -> AppResult<H
     Ok(listed)
 }
 
+/// Whether the row `row_id` of `kind` is one this import brought over that
+/// has not met a server item yet, see [`first_uploads`].
+pub fn unmet(conn: &Connection, kind: &str, row_id: &str) -> AppResult<bool> {
+    Ok(first_uploads(conn, kind, &[row_id])?.contains(row_id))
+}
+
 /// The row `row_id` of `kind` met a server item: it goes up as any row.
 pub fn met_server(conn: &Connection, kind: &str, row_id: &str) -> AppResult<()> {
     if table_exists(conn, "old_vault_rows")? {

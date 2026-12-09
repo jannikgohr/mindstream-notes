@@ -533,6 +533,60 @@ fn the_same_imported_text_keeps_its_later_time() {
     assert_eq!(ends[0], ends[1], "the sync order changes nothing");
 }
 
+/// Each row this device has yet to send, as (kind, id).
+fn unsent(db: &Db) -> Vec<(String, Option<String>)> {
+    rows(
+        db,
+        "SELECT 'folder', id FROM collections WHERE rev > pushed_rev
+         UNION ALL SELECT 'note', id FROM notes WHERE rev > pushed_rev
+         UNION ALL SELECT 'asset', id FROM assets WHERE rev > pushed_rev
+         ORDER BY 1, 2",
+    )
+}
+
+/// A device that imported what the server already has from the device that
+/// synced first sends none of it back. A row it imported differently still
+/// goes up.
+#[test]
+fn an_imported_row_the_server_already_has_is_not_sent_again() {
+    let vault_dir = || {
+        let dir = std::env::temp_dir().join(format!("ms-old-vault-sync-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        old_vault_file(&dir);
+        dir
+    };
+    let dir = vault_dir();
+    let first = device(&dir);
+    let second = device(&dir);
+    let mut vault = Vault::default();
+    vault.push(&first);
+    vault.pull(&second);
+    assert_eq!(unsent(&second), [], "nothing to send");
+
+    // Renamed offline under 0.4, never synced before the upgrade.
+    let renamed = vault_dir();
+    rusqlite::Connection::open(renamed.join("old.db"))
+        .unwrap()
+        .execute_batch(
+            "UPDATE notes SET title = 'Edited offline' WHERE id = 'edited';
+             UPDATE collections SET name = 'Projects, renamed';",
+        )
+        .unwrap();
+    let third = device(&renamed);
+    vault.pull(&third);
+    assert_eq!(
+        unsent(&third),
+        [
+            ("folder".to_string(), Some("folder".to_string())),
+            ("note".to_string(), Some("edited".to_string()))
+        ],
+        "a rename the server lacks goes up"
+    );
+    for dir in [dir, renamed] {
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
 /// Each device holds a tag and a plugin data entry the other lacks. Whichever
 /// version keeps the note's id, the device that syncs second pushes both
 /// devices' tags and plugin data with it. A different text in the other
@@ -1328,4 +1382,60 @@ fn an_attachment_follows_its_note_into_the_shared_folder() {
         assert_eq!(plain.body, BODY);
         std::fs::remove_dir_all(&dir).ok();
     }
+}
+
+/// A rename the device that synced first made after its import is a later
+/// version of the name than the one the other device imported, and stays.
+#[test]
+fn a_rename_made_after_the_import_survives_the_other_device_s_first_sync() {
+    let dir = std::env::temp_dir().join(format!("ms-old-vault-sync-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    old_vault_file(&dir);
+    let first = device(&dir);
+    let second = device(&dir);
+    first
+        .with_conn_mut(|c| {
+            mindstream_storage_core::notes::update(
+                c,
+                mindstream_storage_core::notes::UpdateNote {
+                    id: "edited".into(),
+                    title: Some("Renamed".into()),
+                    body: None,
+                    parent_collection_id: None,
+                    position: None,
+                    tags: None,
+                    yrs_state: None,
+                    base_revision: None,
+                },
+            )?;
+            mindstream_storage_core::collections::update(
+                c,
+                mindstream_storage_core::collections::UpdateCollection {
+                    id: "folder".into(),
+                    name: Some("Projects, renamed".into()),
+                    parent_collection_id: None,
+                    position: None,
+                },
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let mut vault = Vault::default();
+    vault.push(&first);
+    vault.pull(&second);
+    assert_eq!(unsent(&second), [], "nothing to send");
+    vault.push(&second);
+    vault.pull(&first);
+    let names = "SELECT title, NULL FROM notes WHERE id = 'edited'
+                 UNION ALL SELECT name, NULL FROM collections";
+    for db in [&first, &second] {
+        assert_eq!(
+            rows(db, names),
+            [
+                ("Renamed".to_string(), None),
+                ("Projects, renamed".to_string(), None)
+            ]
+        );
+    }
+    std::fs::remove_dir_all(&dir).ok();
 }
