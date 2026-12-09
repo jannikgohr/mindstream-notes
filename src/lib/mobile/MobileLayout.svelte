@@ -380,10 +380,11 @@
         {@render home()}
       {/if}
     </div>
-    <!-- The editor's floating toolbar is fixed to the window; the inset
-         keeps it over this pane rather than the list. -->
+    <!-- The editor's floating toolbar and details sheet are fixed to the
+         window; the inset keeps them over this pane rather than the list.
+         `isolate` keeps them below the shell's own sheets and menus. -->
     <div
-      class="safe-top safe-bottom flex h-full min-w-0 flex-1 flex-col"
+      class="safe-top safe-bottom isolate flex h-full min-w-0 flex-1 flex-col"
       style:--detail-inset-left="calc({listPaneWidth}px +
       env(safe-area-inset-left, 0px))"
       onpointerdowncapture={() => (lastPane = 'detail')}
@@ -392,7 +393,7 @@
       {#if mobileState.screen === 'view' && mobileState.tabView}
         <MobileTabView {...mobileState.tabView} />
       {:else if mobileState.screen === 'editor'}
-        <MobileEditor />
+        <MobileEditor inPane />
       {:else}
         <p
           class="m-auto max-w-xs px-6 text-center text-sm text-muted-foreground"

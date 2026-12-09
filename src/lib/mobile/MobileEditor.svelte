@@ -23,6 +23,9 @@
     useNavOverlay
   } from './state.svelte';
 
+  /** Shown beside the note list on a tablet, which stays usable. */
+  let { inPane = false }: { inPane?: boolean } = $props();
+
   const noteId = $derived(ui.activeNoteId);
   const note = $derived(noteId ? tree.notesById[noteId] : null);
   const fav = $derived(noteId ? isFavourite(noteId) : false);
@@ -149,7 +152,7 @@
     style:left="var(--detail-inset-left, 0px)"
     class="mobile-sheet safe-bottom safe-x fixed inset-x-0 bottom-0 z-50 flex h-[85dvh] max-h-[85vh] min-h-[45vh] flex-col overflow-hidden rounded-t-2xl border border-border bg-surface-1 shadow-overlay"
     role="dialog"
-    aria-modal="true"
+    aria-modal={!inPane}
     aria-labelledby="mobile-metadata-title"
   >
     <!-- The sheet's own header replaces the sidebar's, so it reads once. -->

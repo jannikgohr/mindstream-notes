@@ -110,7 +110,9 @@ panes too, rather than phone rows stretched across the screen.
   links. Back from the first note opened leaves the pane empty.
 - The editor's floating toolbar and the note details sheet are fixed to the
   window, so they read `--detail-inset-left` from the note pane to stay off
-  the list, which stays usable beside them. We tried
+  the list, which stays usable beside them. The pane is `isolate`, so they
+  stay under the shell's own sheets and menus, and the details sheet is not
+  `aria-modal` there. We tried
   `contain: layout` on the pane instead. It moved every popup and drag ghost
   that positions itself in window coordinates, such as the PDF zoom menu.
 - Bottom sheets carry `.mobile-sheet`: centred and capped at 40rem, as
