@@ -481,7 +481,7 @@ fn apply_folder_at(
     // When we preserved local metadata, the local parent is authoritative —
     // return None so `repair_folder_parents` won't reattach it from the remote
     // payload (a folder moved to root offline must stay at root).
-    if keep_local_meta && !changes_space && !moved_later {
+    if keep_local_meta && !changes_space && !take_place {
         Ok(None)
     } else {
         Ok(Some(payload))

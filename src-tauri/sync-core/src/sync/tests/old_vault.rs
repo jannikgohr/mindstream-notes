@@ -1958,6 +1958,57 @@ fn a_later_0_4_name_stands_next_to_a_move_made_since() {
     }
 }
 
+/// The device that synced first imported the folder inside a folder the
+/// other device never had, with a later time. The other device renamed it.
+/// The folder arrives before its new parent and still ends up inside it,
+/// under the new name.
+#[test]
+fn a_later_0_4_place_in_a_folder_that_arrives_later_is_taken() {
+    let plain = old_vault_with_archive();
+    let shelved = old_vault_with_archive();
+    rusqlite::Connection::open(shelved.join("old.db"))
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO collections (id, name, created, modified, etebase_uid)
+             VALUES ('shelf', 'Shelf', '2026-02-01T00:00:00Z', '2026-02-01T00:00:00Z', 'u2');
+             UPDATE collections SET parent_collection_id = 'shelf',
+                                    modified = '2026-02-01T00:00:00Z'
+              WHERE id = 'folder';",
+        )
+        .unwrap();
+    let first = imported(&shelved);
+    let second = imported(&plain);
+    change(&second, Change::Rename(", renamed"));
+    let mut vault = Vault::default();
+    vault.push(&first);
+    let folder = |id: &str| {
+        let (uid, _, _, payload, revision) = vault.items.iter().find(|item| item.2 == id).unwrap();
+        let payload: FolderPayload = rmp_serde::from_slice(payload).unwrap();
+        (payload, uid.clone(), format!("{uid}-{revision}"))
+    };
+    let mut applied = Vec::new();
+    for id in ["folder", "shelf"] {
+        let (payload, uid, etag) = folder(id);
+        if let Pulled::Done(Some(payload)) =
+            claim_folder(&second, payload, &uid, &etag, None, true).unwrap()
+        {
+            applied.push(payload);
+        }
+    }
+    repair_folder_parents(&second, &applied).unwrap();
+    let found = placed(&second)
+        .into_iter()
+        .find(|r| r.0 == "folder")
+        .unwrap();
+    assert_eq!(
+        found,
+        row("folder", "Projects, renamed", Some("shelf"), false)
+    );
+    for dir in [plain, shelved] {
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
 /// A device that imported with a 0.5 build from before the baseline has no
 /// record of what it imported. Its first meeting goes as it did then.
 #[test]
@@ -1994,5 +2045,48 @@ fn a_device_imported_without_a_baseline_meets_the_server_as_before() {
         );
         assert_eq!(unsent(db), []);
     }
+
+    // A trash there, a later rename here: the trash is a move, and the later
+    // move stands over the unsent rename, as for any row. The body-only note
+    // still takes the whole later version.
+    let devices = meet_without_baseline(&dir, Change::Trash, Change::Rename(", renamed"));
+    for db in &devices {
+        let rows: Vec<_> = placed(db)
+            .into_iter()
+            .filter(|r| r.0 == "edited" || r.0 == "folder")
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                row("edited", "Edited, renamed", Some("folder"), true),
+                row("folder", "Projects, renamed", None, true),
+            ]
+        );
+    }
     std::fs::remove_dir_all(&dir).ok();
+}
+
+fn meet_without_baseline(
+    dir: &std::path::Path,
+    first_change: Change,
+    second_change: Change,
+) -> [Db; 2] {
+    let first = imported(dir);
+    let second = imported(dir);
+    for db in [&first, &second] {
+        db.with_conn(|c| {
+            c.execute_batch("DROP TABLE old_vault_baseline")?;
+            Ok(())
+        })
+        .unwrap();
+    }
+    change(&first, first_change);
+    earlier(&first);
+    change(&second, second_change);
+    let mut vault = Vault::default();
+    vault.push(&first);
+    vault.pull(&second);
+    vault.push(&second);
+    vault.pull(&first);
+    [first, second]
 }

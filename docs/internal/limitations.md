@@ -717,8 +717,11 @@ an older one is refused with the file left as it was. What the import leaves:
   later change wins: the later move for the place, the later `modified` for
   the name. Where the devices imported different values (one had not synced
   under 0.4), the item's value wins only if its `modified` is later than the
-  baseline's, the rule for two versions. A body-only note's first meeting
-  (above) picks the text and the id, then takes name and place the same way.
+  baseline's or its move came after the import, the rule for two versions.
+  Not covered: a device holding the older 0.4 name that moves the row after
+  its import has the later `modified`, so its older name wins. A body-only
+  note's first meeting (above) picks the text and the id, then takes name and
+  place the same way.
   A row that keeps something of its own takes the later of the two
   `modified` and goes up. Where the note or folder as that pull leaves it
   holds nothing the item lacks, it counts as sent (`holds_nothing_new` in

@@ -633,16 +633,16 @@ impl Kept {
 /// A side changed a field when it differs from `base`. What only the server
 /// changed is taken, what only this device changed is kept. Where the two
 /// devices imported different values, the server's is a later version only
-/// when it changed after `base` did. Where both changed a field, the later
-/// change wins: the later move for the place, the later `modified` for the
-/// name.
+/// when it changed after `base` did, or moved since the import. Where both
+/// changed a field, the later change wins: the later move for the place, the
+/// later `modified` for the name.
 pub fn kept_at_meeting(base: &Baseline, local: &Version<'_>, remote: &Version<'_>) -> Kept {
     let take = |local_changed: bool, remote_changed: bool, remote_later: bool| {
         remote_changed
             && if local_changed {
                 remote_later
             } else {
-                remote.modified > base.modified
+                remote_later || remote.modified > base.modified
             }
     };
     let take_name = take(
@@ -650,6 +650,7 @@ pub fn kept_at_meeting(base: &Baseline, local: &Version<'_>, remote: &Version<'_
         remote.name != base.name,
         remote.modified > local.modified,
     );
+    // A move key the import did not give is a move made since.
     let take_place = take(
         local.place != base.place,
         remote.place != base.place,
