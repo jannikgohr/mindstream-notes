@@ -147,3 +147,15 @@ first is not decided yet. See
 `main` and every pull request; its header comment lists the jobs and when each
 one runs. What the end-to-end suites cover is in
 [docs/internal/e2e/flows.md](docs/internal/e2e/flows.md).
+
+Workflows and composite actions reference every action, `actions/*` included,
+by full commit SHA with the version in a trailing comment. Dependabot
+([`.github/dependabot.yml`](.github/dependabot.yml)) moves them forward in one
+grouped pull request a week. Two actions take their tool from the ref, so pin
+them differently:
+
+- `dtolnay/rust-toolchain`: a commit on `master` plus a `toolchain:` input. Its
+  `stable` and version branches add a commit that is not on `master`, and GitHub
+  may garbage-collect it.
+- `taiki-e/install-action`: a release commit plus a `tool:` input. A tool-name
+  tag such as `@cargo-llvm-cov` moves with every release.
