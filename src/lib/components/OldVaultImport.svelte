@@ -5,7 +5,13 @@
 -->
 <script lang="ts">
   import { onMount, type Snippet } from 'svelte';
+  import { isMobile } from '$lib/platform';
   import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
+  import WindowControls from '$lib/components/WindowControls.svelte';
+  import {
+    initWindowChrome,
+    windowChrome
+  } from '$lib/window/decorations.svelte';
   import {
     dismissOldVaultResults,
     importOldVault,
@@ -20,9 +26,28 @@
   let results = $state<VaultOutcome[]>([]);
   let unexpected = $state<string | null>(null);
 
+  const failures = $derived(
+    results.filter(({ outcome }) => outcome.status !== 'imported').length +
+      (unexpected ? 1 : 0)
+  );
+  const title = $derived(
+    failures === 0
+      ? 'oldVault.imported.title'
+      : failures < results.length + (unexpected ? 1 : 0)
+        ? 'oldVault.partial.title'
+        : 'oldVault.failed.title'
+  );
+
   onMount(() => {
+    if (!isMobile()) initWindowChrome();
     void run();
   });
+
+  // Windows hands out canonical paths in the verbatim form, \\?\C:\….
+  function shownPath(path: string): string {
+    if (path.startsWith('\\\\?\\UNC\\')) return `\\\\${path.slice(8)}`;
+    return path.startsWith('\\\\?\\') ? path.slice(4) : path;
+  }
 
   async function run(): Promise<void> {
     let pending: boolean;
@@ -74,72 +99,109 @@
   }
 </script>
 
+{#snippet bar()}
+  <header data-tauri-drag-region>
+    <span class="brand" data-tauri-drag-region>mindstream.</span>
+    {#if !isMobile() && windowChrome.customDecorations}
+      <span class="controls"><WindowControls /></span>
+    {/if}
+  </header>
+{/snippet}
+
 {#if phase === 'done'}
   {@render children()}
 {:else if phase === 'importing'}
-  <div class="old-vault" role="status" aria-live="polite" aria-busy="true">
-    <div class="spinner" aria-hidden="true"></div>
-    <h1>{tUi('oldVault.importing.title')}</h1>
-    <p>{tUi('oldVault.importing.message')}</p>
+  <div class="old-vault">
+    {@render bar()}
+    <div class="body" role="status" aria-live="polite" aria-busy="true">
+      <div class="spinner" aria-hidden="true"></div>
+      <h1>{tUi('oldVault.importing.title')}</h1>
+      <p>{tUi('oldVault.importing.message')}</p>
+    </div>
   </div>
 {:else if phase === 'result'}
-  <div class="old-vault" role="alert">
-    {#if unexpected}
-      <section>
-        <h1>{tUi('oldVault.failed.title')}</h1>
-        <p>{tUi('oldVault.failed.retry')}</p>
-        <p class="detail">{unexpected}</p>
-      </section>
-    {/if}
-    {#each results as { vault, outcome }, index (index)}
-      <section>
-        {#if vault}
-          <p class="vault">{vault}</p>
+  <div class="old-vault">
+    {@render bar()}
+    <div class="body" role="alert">
+      <h1>{tUi(title)}</h1>
+      <ul class="vaults">
+        {#if unexpected}
+          <li>
+            <details>
+              <summary>
+                <span class="status failed">
+                  {tUi('oldVault.failed.retry.short')}
+                </span>
+              </summary>
+              <p>{tUi('oldVault.failed.retry')}</p>
+              <p class="detail">{unexpected}</p>
+            </details>
+          </li>
         {/if}
-        {#if outcome.status === 'imported'}
-          <h1>{tUi('oldVault.imported.title')}</h1>
-          <p>
-            {tUiFormat('oldVault.imported.counts', {
-              notes: outcome.notes,
-              folders: outcome.folders,
-              attachments: outcome.attachments
-            })}
-          </p>
-          {#if outcome.sharedFolders.length > 0}
-            <p>{tUi('oldVault.imported.shared')}</p>
-            <ul>
-              {#each outcome.sharedFolders as name, folder (folder)}
-                <li>{name}</li>
-              {/each}
-            </ul>
-          {/if}
-          <p class="file">
-            {tUiFormat('oldVault.kept', { file: outcome.source })}
-          </p>
-        {:else if outcome.status === 'tooOld'}
-          <h1>{tUi('oldVault.tooOld.title')}</h1>
-          <p>{tUi('oldVault.tooOld.message')}</p>
-          <p class="file">
-            {tUiFormat('oldVault.untouched', { file: outcome.source })}
-          </p>
-        {:else}
-          <h1>{tUi('oldVault.failed.title')}</h1>
-          <p>
-            {tUi(
-              outcome.retry ? 'oldVault.failed.retry' : 'oldVault.failed.gone'
-            )}
-          </p>
-          <p class="file">
-            {tUiFormat('oldVault.untouched', { file: outcome.source })}
-          </p>
-          <p class="detail">{outcome.message}</p>
-        {/if}
-      </section>
-    {/each}
-    <!-- svelte-ignore a11y_autofocus -->
-    <button autofocus onclick={close}>
-      {tUi('oldVault.continue')}
-    </button>
+        {#each results as { vault, outcome }, index (index)}
+          <li>
+            <details
+              open={outcome.status === 'imported' &&
+                outcome.sharedFolders.length > 0}
+            >
+              <summary>
+                {#if vault}<span class="vault">{vault}</span>{/if}
+                {#if outcome.status === 'imported'}
+                  <span class="status">
+                    {tUiFormat('oldVault.imported.counts', {
+                      notes: outcome.notes,
+                      folders: outcome.folders,
+                      attachments: outcome.attachments
+                    })}
+                  </span>
+                {:else if outcome.status === 'tooOld'}
+                  <span class="status failed">
+                    {tUi('oldVault.tooOld.short')}
+                  </span>
+                {:else}
+                  <span class="status failed">
+                    {tUi(
+                      outcome.retry
+                        ? 'oldVault.failed.retry.short'
+                        : 'oldVault.failed.gone.short'
+                    )}
+                  </span>
+                {/if}
+              </summary>
+              {#if outcome.status === 'imported'}
+                {#if outcome.sharedFolders.length > 0}
+                  <p>{tUi('oldVault.imported.shared')}</p>
+                  <ul class="shared">
+                    {#each outcome.sharedFolders as name, folder (folder)}
+                      <li>{name}</li>
+                    {/each}
+                  </ul>
+                {/if}
+                <p>{tUi('oldVault.kept')}</p>
+              {:else if outcome.status === 'tooOld'}
+                <p>{tUi('oldVault.tooOld.message')}</p>
+                <p>{tUi('oldVault.untouched')}</p>
+              {:else}
+                <p>
+                  {tUi(
+                    outcome.retry
+                      ? 'oldVault.failed.retry'
+                      : 'oldVault.failed.gone'
+                  )}
+                </p>
+                <p class="detail">{outcome.message}</p>
+                <p>{tUi('oldVault.untouched')}</p>
+              {/if}
+              <p class="detail">{shownPath(outcome.source)}</p>
+            </details>
+          </li>
+        {/each}
+      </ul>
+      <!-- svelte-ignore a11y_autofocus -->
+      <button autofocus onclick={close}>
+        {tUi('oldVault.continue')}
+      </button>
+    </div>
   </div>
 {/if}
 
@@ -147,48 +209,113 @@
   .old-vault {
     display: flex;
     flex-direction: column;
+    height: 100vh;
+    color: var(--color-foreground, oklch(0.985 0 0));
+    background: var(--color-background, oklch(0.185 0.003 286.2));
+  }
+  header {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 2.5rem;
+    padding: env(safe-area-inset-top) 0.5rem 0 0.75rem;
+    border-bottom: 1px solid var(--color-border, oklch(0.285 0.004 286.2));
+  }
+  .brand {
+    flex: 1;
+    align-self: stretch;
+    display: flex;
+    align-items: center;
+    font-size: 0.875rem;
+    font-weight: 600;
+  }
+  .controls {
+    display: flex;
+    align-items: center;
+  }
+  .body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
     align-items: center;
     justify-content: safe center;
     gap: 0.75rem;
-    height: 100vh;
     overflow-y: auto;
     padding: 2rem 1rem;
     box-sizing: border-box;
     text-align: center;
-    color: var(--color-foreground, oklch(0.985 0 0));
-    background: var(--color-background, oklch(0.185 0.003 286.2));
-  }
-  section {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 0.75rem;
-  }
-  section + section {
-    margin-top: 1rem;
-  }
-  .vault {
-    font-weight: 600;
-    opacity: 0.7;
   }
   h1 {
     font-size: 1.125rem;
     font-weight: 600;
   }
-  p,
-  ul {
+  p {
     max-width: 36rem;
     font-size: 0.875rem;
   }
-  ul {
+  .vaults {
+    width: 100%;
+    max-width: 36rem;
+    border: 1px solid var(--color-border, oklch(0.285 0.004 286.2));
+    border-radius: 0.5rem;
+    text-align: left;
+    font-size: 0.875rem;
+  }
+  .vaults > li + li {
+    border-top: 1px solid var(--color-border, oklch(0.285 0.004 286.2));
+  }
+  summary {
+    display: flex;
+    align-items: baseline;
+    gap: 0.75rem;
+    padding: 0.5rem 0.75rem;
+    cursor: pointer;
+    list-style: none;
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+  summary::after {
+    content: '';
+    align-self: center;
+    flex-shrink: 0;
+    width: 0.4rem;
+    height: 0.4rem;
+    border-right: 1.5px solid currentColor;
+    border-bottom: 1.5px solid currentColor;
+    opacity: 0.6;
+    transform: rotate(-45deg);
+  }
+  details[open] > summary::after {
+    transform: rotate(45deg);
+  }
+  .vault {
+    font-weight: 600;
+    overflow-wrap: break-word;
+    min-width: 0;
+  }
+  .status {
+    margin-left: auto;
+    text-align: right;
+    opacity: 0.7;
+  }
+  .status.failed {
+    opacity: 1;
+    color: var(--color-destructive, oklch(0.704 0.191 22.216));
+  }
+  details > p {
+    padding: 0 0.75rem 0.5rem;
+    opacity: 0.8;
+  }
+  .shared {
+    padding: 0 0.75rem 0.5rem 1.75rem;
+    list-style: disc;
     font-weight: 600;
   }
-  .file,
   .detail {
-    opacity: 0.7;
     overflow-wrap: anywhere;
-  }
-  .detail {
     font-family: var(--font-mono, monospace);
     font-size: 0.75rem;
   }
