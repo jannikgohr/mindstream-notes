@@ -265,13 +265,7 @@ function pushBase(next: BaseSnapshot): void {
     dismissAllOverlays();
   }
   if (takeDanglingEntry()) reclaimEntries();
-  else if (typeof window !== 'undefined') {
-    // Empty URL = keep the current SvelteKit route (we're not
-    // route-navigating, just recording a history entry the popstate
-    // handler can pop). The handler reads backStack, so the state object
-    // stays empty.
-    pushState('', {});
-  }
+  else pushEntry();
   applyBase(next);
 }
 
@@ -312,6 +306,24 @@ let pendingReclaimPops = 0;
 let danglingEntries = 0;
 let reclaimQueued = false;
 
+// Entries to push once the reclaim in flight has popped. A tap can close a
+// menu on pointerdown and open a folder on click: pushed straight away, the
+// folder's entry would be the one the reclaim's `back()` pops.
+let deferredPushes = 0;
+
+/** Add one history entry for a new level. */
+function pushEntry(): void {
+  if (typeof window === 'undefined') return;
+  if (pendingReclaimPops > 0) {
+    deferredPushes += 1;
+    return;
+  }
+  // Empty URL = keep the current SvelteKit route (we're not route-navigating,
+  // just recording a history entry the popstate handler can pop). The handler
+  // reads backStack, so the state object stays empty.
+  pushState('', {});
+}
+
 /** Give a closed overlay's entry to a new level; false when there is none. */
 function takeDanglingEntry(): boolean {
   if (danglingEntries === 0) return false;
@@ -346,7 +358,7 @@ function reclaimEntries(): void {
 export function openNavOverlay(id: string, close: () => void): void {
   if (typeof window === 'undefined' || !historyInstalled) return;
   overlayStack.push({ id, close });
-  if (!takeDanglingEntry()) pushState('', {});
+  if (!takeDanglingEntry()) pushEntry();
 }
 
 /**
@@ -419,6 +431,9 @@ export function installMobileHistoryNav(): () => void {
     // nav state.
     if (pendingReclaimPops > 0) {
       pendingReclaimPops -= 1;
+      if (pendingReclaimPops === 0) {
+        for (; deferredPushes > 0; deferredPushes--) pushState('', {});
+      }
       return;
     }
     // Topmost overlay first: dismiss it and stop, leaving the base
@@ -453,6 +468,7 @@ export function installMobileHistoryNav(): () => void {
     poppingOverlayFromHistory = false;
     pendingReclaimPops = 0;
     danglingEntries = 0;
+    deferredPushes = 0;
   };
 }
 
@@ -500,15 +516,21 @@ export function openSideView(pluginId: string, viewId: string) {
 }
 
 /**
- * Leave the sidebar view for the note list: Back when the level below is
- * just that, else in place, so a note opened beside it stays open.
+ * Leave the sidebar view for the note list. When the level below is just
+ * that, the view's level goes, without a Back that a sheet open over the
+ * note beside it would take. Else in place, so a note opened from the view
+ * stays open.
  */
 export function closeSideView() {
   if (!currentBase.side) return;
   const next = { ...currentBase, side: null };
   const below = backStack.at(-1);
-  if (below && JSON.stringify(below) === JSON.stringify(next)) navigateBack();
-  else applyBase(next);
+  if (below && JSON.stringify(below) === JSON.stringify(next)) {
+    backStack.pop();
+    danglingEntries += 1;
+    reclaimEntries();
+  }
+  applyBase(next);
 }
 
 /**

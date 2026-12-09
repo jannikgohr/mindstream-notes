@@ -153,11 +153,10 @@
   // The pane the user last touched. Notes opened from the list pane (its
   // rows, the Journal, search) replace the open note.
   let lastPane: 'list' | 'detail' = 'list';
+  let listPaneWidth = $state(0);
 
-  function openNote(id: string) {
-    navigateToEditor(id, {
-      replace: twoPane.current && lastPane === 'list'
-    });
+  function openNote(id: string, fromList = lastPane === 'list') {
+    navigateToEditor(id, { replace: twoPane.current && fromList });
   }
 
   const createTarget = $derived(
@@ -368,8 +367,10 @@
 >
   {#if twoPane.current}
     <div
+      bind:clientWidth={listPaneWidth}
       class="flex h-full w-80 shrink-0 flex-col border-r border-border lg:w-96"
       onpointerdowncapture={() => (lastPane = 'list')}
+      onfocusincapture={() => (lastPane = 'list')}
     >
       {#if mobileState.sideView}
         <div class="safe-top safe-bottom flex h-full flex-col">
@@ -379,11 +380,14 @@
         {@render home()}
       {/if}
     </div>
-    <!-- Layout containment makes this pane the box the editor's fixed
-         toolbar and sheets position against, so they stay out of the list. -->
+    <!-- The editor's floating toolbar is fixed to the window; the inset
+         keeps it over this pane rather than the list. -->
     <div
-      class="detail-pane safe-top safe-bottom flex h-full min-w-0 flex-1 flex-col"
+      class="safe-top safe-bottom flex h-full min-w-0 flex-1 flex-col"
+      style:--detail-inset-left="calc({listPaneWidth}px +
+      env(safe-area-inset-left, 0px))"
       onpointerdowncapture={() => (lastPane = 'detail')}
+      onfocusincapture={() => (lastPane = 'detail')}
     >
       {#if mobileState.screen === 'view' && mobileState.tabView}
         <MobileTabView {...mobileState.tabView} />
@@ -425,7 +429,7 @@
       <MobileToolbar />
     </div>
     <MobileNoteList
-      onOpenNote={openNote}
+      onOpenNote={(id) => openNote(id, true)}
       reserveFabSpace={fabVisible || sharedActionsVisible}
       {openNoteId}
     />
@@ -468,9 +472,3 @@
   accept="application/pdf,.pdf"
   onchange={(e) => void onPdfPicked(e)}
 />
-
-<style>
-  .detail-pane {
-    contain: layout;
-  }
-</style>

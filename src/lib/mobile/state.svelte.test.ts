@@ -282,7 +282,7 @@ describe('history navigation', () => {
     cleanup();
   });
 
-  it('keeps the open note beside the list while folders and views change', () => {
+  it('keeps the open note beside the list while folders and views change', async () => {
     const cleanup = installMobileHistoryNav();
     const back = vi.spyOn(window.history, 'back').mockImplementation(() => {});
     navigateToEditor('n1');
@@ -293,18 +293,20 @@ describe('history navigation', () => {
     pushState.mockClear();
     setActiveNote.mockClear();
 
-    // Leaving the sidebar view is one Back, and n2 stays open.
+    // Leaving the sidebar view drops its level, and n2 stays open.
     closeSideView();
-    expect(back).toHaveBeenCalledTimes(1);
-    window.dispatchEvent(new PopStateEvent('popstate'));
     expect(mobileState.sideView).toBeNull();
     expect(mobileState.currentFolderId).toBe('f1');
     expect(setActiveNote).toHaveBeenLastCalledWith('n2');
-    expect(pushState).not.toHaveBeenCalled();
+    await Promise.resolve();
+    expect(back).toHaveBeenCalledTimes(1);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    expect(mobileState.currentFolderId).toBe('f1');
 
     window.dispatchEvent(new PopStateEvent('popstate'));
     expect(mobileState.currentFolderId).toBeNull();
     expect(mobileState.screen).toBe('editor');
+    expect(pushState).not.toHaveBeenCalled();
     back.mockRestore();
     cleanup();
   });
@@ -339,12 +341,49 @@ describe('history navigation', () => {
     cleanup();
   });
 
-  it('closeSideView goes back when the level below is the list', () => {
+  it('closeSideView drops its own level under an open sheet', async () => {
     const cleanup = installMobileHistoryNav();
     const back = vi.spyOn(window.history, 'back').mockImplementation(() => {});
+    navigateToEditor('n1');
     openSideView('journal', 'calendar');
+    const closeSheet = vi.fn();
+    openNavOverlay('details', closeSheet);
+
     closeSideView();
+    expect(mobileState.sideView).toBeNull();
+    await Promise.resolve();
     expect(back).toHaveBeenCalledTimes(1);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    // The sheet keeps its level: the next Back closes it, the one after
+    // that the note.
+    expect(closeSheet).not.toHaveBeenCalled();
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    expect(closeSheet).toHaveBeenCalledTimes(1);
+    expect(mobileState.screen).toBe('editor');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    expect(mobileState.screen).toBe('home');
+    back.mockRestore();
+    cleanup();
+  });
+
+  it('a level pushed while a reclaim is in flight waits for its pop', async () => {
+    const cleanup = installMobileHistoryNav();
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => {});
+    // A tap closes the menu on pointerdown and opens a folder on click.
+    openNavOverlay('menu', vi.fn());
+    closeNavOverlay('menu');
+    await Promise.resolve();
+    expect(back).toHaveBeenCalledTimes(1);
+    pushState.mockClear();
+
+    setCurrentFolder('f1');
+    expect(pushState).not.toHaveBeenCalled();
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    expect(pushState).toHaveBeenCalledTimes(1);
+    expect(mobileState.currentFolderId).toBe('f1');
+
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    expect(mobileState.currentFolderId).toBeNull();
     back.mockRestore();
     cleanup();
   });

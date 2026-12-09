@@ -34,6 +34,14 @@ Rules that came from bugs:
 - `useNavOverlay` opens its level untracked. SvelteKit's `pushState` reads
   page state, so a tracked call re-ran the effect on every push and closed and
   reopened the level.
+- A level pushed while a reclaim's `back()` is in flight waits for that pop.
+  A tap closes a menu on pointerdown and opens a folder on click; pushed at
+  once, the folder's entry was the one the reclaim popped.
+- The settings dialog owns its own root level, not the top bar that opens it.
+  A tablet's layout change remounts the bar, which then registered settings
+  again above the drilled-in pages.
+- Closing a sidebar view drops its level directly instead of calling Back,
+  which a sheet open over the note beside it would have taken.
 - Shared components (`ContextMenu`, `ConfirmDialog`, `SettingSelect`) call the
   helper themselves, with a unique id per instance, so a menu opened over a
   sheet closes on its own.
@@ -91,13 +99,15 @@ panes too, rather than phone rows stretched across the screen.
 - A note opened from the list pane (rows, the Journal, search) replaces the
   open note instead of stacking a Back level. The levels below that showed the
   same note follow the swap, so Back walks the list out without bringing the
-  old note back. A link followed inside the note still stacks. "From the list
-  pane" means the pane the user last touched.
+  old note back. A link followed inside the note still stacks. List rows say
+  they come from the list. Other opens, such as Journal rows and search hits,
+  count as from the list when the list pane had the last touch or focus.
 - The note keeps its back arrow, which still steps back through followed
   links. Back from the first note opened leaves the pane empty.
-- The note pane sets `contain: layout`, which makes it the containing block
-  for fixed descendants. The editor's floating toolbar and the details sheet
-  then stay inside the pane.
+- The editor's floating toolbar is fixed to the window, so it reads
+  `--detail-inset-left` from the note pane to stay off the list. We tried
+  `contain: layout` on the pane instead. It moved every popup and drag ghost
+  that positions itself in window coordinates, such as the PDF zoom menu.
 - Bottom sheets carry `.mobile-sheet`: centred and capped at 40rem, as
   Material caps modal sheets on large screens. Settings and plugin docs cap
   their content at 42rem.

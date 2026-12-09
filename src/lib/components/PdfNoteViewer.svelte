@@ -4,6 +4,7 @@
     captureBrowserAcknowledgement
   } from '$lib/browser/recovery';
   import { sharedInkAnnotations } from '$lib/ink/pdf-annotations';
+  import { useNavOverlay } from '$lib/mobile/state.svelte';
   import { InkDocument } from '$lib/ink/document';
   import { createPdfSearchController } from '$lib/pdf/search-controller';
   import { createSaveScheduler } from '$lib/editor/save-scheduler';
@@ -237,6 +238,14 @@
   let signatureDialogOpen = $state(false);
   let signatureImportOpen = $state(false);
   let signaturePickerOpen = $state(false);
+  useNavOverlay(
+    () => zoomMenuOpen,
+    () => (zoomMenuOpen = false)
+  );
+  useNavOverlay(
+    () => signaturePickerOpen,
+    () => (signaturePickerOpen = false)
+  );
   let signatureButton = $state<HTMLButtonElement | null>(null);
   let savingState = $state<'idle' | 'pending' | 'saving' | 'saved' | 'error'>(
     'idle'

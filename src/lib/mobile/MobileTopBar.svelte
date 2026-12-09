@@ -7,12 +7,10 @@
    * Search opens the global SearchDialog (mounted at the root layout) so
    * desktop and mobile share scoring, snippets and match highlighting.
    *
-   * Nav-stack ownership: everything this bar opens — the notification
-   * centre, the vault switcher and the global settings dialog — holds
-   * exactly ONE history entry while any of it is open (see the
-   * useNavOverlay call below). The Android back button then closes the open surface
-   * with one press and a second returns to the note list; switching from one
-   * surface to another is a same-level swap, never a new history entry.
+   * Nav-stack ownership: the notification centre and the vault switcher
+   * share ONE history entry while either is open, so switching between them
+   * is a same-level swap. Settings owns its own entry (MobileSettingsDialog):
+   * it stays open when a tablet's layout change remounts this bar.
    */
   import { Bell, Search, Settings } from '@lucide/svelte';
   import { Button } from '$lib/components/ui/button';
@@ -42,13 +40,10 @@
     notificationCount > 99 ? '99+' : String(notificationCount)
   );
 
-  useNavOverlay(() => surface !== null || settingsDialog.open, dismissAll);
-
-  /** The back handler: close everything this bar owns. */
-  function dismissAll() {
-    surface = null;
-    if (settingsDialog.open) closeSettings();
-  }
+  useNavOverlay(
+    () => surface !== null,
+    () => (surface = null)
+  );
 
   function show(next: Surface) {
     if (settingsDialog.open) closeSettings();

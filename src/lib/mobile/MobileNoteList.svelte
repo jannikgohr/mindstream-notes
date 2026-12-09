@@ -708,7 +708,7 @@
         </div>
       {/if}
     {:else if mobileState.displayMode === 'grid'}
-      <div class="grid grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-2">
+      <div class="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-2">
         {#each visible as node (node.kind + ':' + node.id)}
           {@const fav = node.kind === 'note' && isFavourite(node.id)}
           {@const selected = isMobileBatchSelected(itemForNode(node))}

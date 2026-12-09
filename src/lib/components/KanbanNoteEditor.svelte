@@ -153,7 +153,11 @@
   import { captureKanbanSave } from '$lib/kanban/save-snapshot';
   import { isMobile } from '$lib/platform';
   import NameInputSheet from '$lib/mobile/NameInputSheet.svelte';
-  import { closeNavOverlay, openNavOverlay } from '$lib/mobile/state.svelte';
+  import {
+    closeNavOverlay,
+    openNavOverlay,
+    useNavOverlay
+  } from '$lib/mobile/state.svelte';
   import { toErrorMessage } from '$lib/api/errors';
   import {
     retainUndoOnUnload,
@@ -527,6 +531,11 @@
     show: (ev: Event, id: string | number) => void;
   } | null>(null);
   let listMenu = $state<{ id: string; x: number; y: number } | null>(null);
+  // The phone's list menu is a sheet of its own; desktop uses ContextMenu.
+  useNavOverlay(
+    () => mobile && listMenu !== null,
+    () => (listMenu = null)
+  );
   // Not reactive: read once per click to decide whether the press that produced
   // it originated inside the card editor.
   let pressStartedInsideCardEditor = false;

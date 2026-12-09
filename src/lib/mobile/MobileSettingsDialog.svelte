@@ -153,9 +153,9 @@
     }
   });
 
-  // One nav level per drill-in, so system back steps plugin page → plugin
-  // list → category list → closed. The top bar owns the level for the
-  // dialog itself.
+  // One nav level for the dialog and one per drill-in, so system back steps
+  // plugin page → plugin list → category list → closed.
+  useNavOverlay(() => settingsDialog.open, closeSettings);
   useNavOverlay(
     () => settingsDialog.open && activeCategoryId !== null,
     () => (activeCategoryId = null)
