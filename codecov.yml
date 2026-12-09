@@ -19,13 +19,13 @@ coverage:
   status:
     project:
       default:
-        informational: false
+        informational: true
     patch:
       default:
-        informational: false
-        # New lines need 80% coverage, the same floor the Rust coverage script
-        # enforces. Without a target Codecov uses `auto`, which demands the
-        # whole project's coverage of every change.
+        informational: true
+        # Report new lines against 80%, the floor the Rust coverage script
+        # fails CI on. Without a target Codecov uses `auto`, which measures
+        # every change against the whole project's coverage.
         target: 80%
 
 comment:
