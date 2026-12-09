@@ -746,19 +746,22 @@ fn apply_at(
         };
         let remote_tags = tags_crdt::tags(&payload.tags_state);
         let (final_tags_state, final_tags) = match &existing {
-            Some(local)
-                if (!remote_authoritative || import_lost) && !local.tags_state.is_empty() =>
-            {
-                let merged = tags_crdt::merge(&local.tags_state, &payload.tags_state);
-                let tags = tags_crdt::tags(&merged);
-                (merged, tags)
-            }
-            // Tags the import brought without a state are only in
-            // `note_tags`. Only those the server lacks are added to its
-            // state: a second insertion of one it has adds nothing to push.
-            Some(_) if import_lost => {
-                let both = [remote_tags.as_slice(), &local_tags].concat();
-                let merged = tags_crdt::apply_full_list(&payload.tags_state, &remote_tags, &both);
+            Some(local) if !remote_authoritative || import_lost => {
+                // Tags the import brought without a state are only in
+                // `note_tags`. Those the server lacks start the way they do
+                // on every device, so a removal there holds; one it shows
+                // already would only gain a second insertion.
+                let local_state = if local.tags_state.is_empty() {
+                    let missing: Vec<String> = local_tags
+                        .iter()
+                        .filter(|tag| !remote_tags.iter().any(|remote| remote == tag.trim()))
+                        .cloned()
+                        .collect();
+                    tags_crdt::init(&missing)
+                } else {
+                    local.tags_state.clone()
+                };
+                let merged = tags_crdt::merge(&local_state, &payload.tags_state);
                 let tags = tags_crdt::tags(&merged);
                 (merged, tags)
             }

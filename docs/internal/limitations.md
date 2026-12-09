@@ -740,11 +740,14 @@ an older one is refused with the file left as it was. What the import leaves:
   the member's later edits to those notes. Rows made since the import are
   never taken. Not covered: a row moved out of the folder before the share is
   refused like any other, so the member never sees the owner's version of it.
-- A note's tags without an old `tags_state` come over as `note_tags` only. The
-  first pull of a note with an editor document takes the remote list
-  wholesale; a body-only note's two lists merge, as above. That merge adds the
-  imported tags afresh, so a tag removed on a device that synced earlier comes
-  back from a device that imported the note with it.
+- A note's tags without an old `tags_state` come over as `note_tags` only.
+  Every device turns such a list into the same state (`tags_crdt::init` gives
+  each tag one insertion whose client id comes from the tag), so on the first
+  pull both devices' lists merge, for an editor document as for a body-only
+  note, and a tag removed on a device that synced earlier stays removed. Not
+  covered: when one device's import held a `tags_state` and the other's did
+  not, the stateless list's insertions are new to the server, and a tag
+  removed before that meeting comes back.
 - A failed import is tried again at every start until it succeeds, so a
   database that always fails shows its message every time.
 

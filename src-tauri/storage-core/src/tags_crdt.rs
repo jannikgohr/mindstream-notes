@@ -6,21 +6,39 @@
 
 use std::collections::BTreeSet;
 
+use sha2::{Digest, Sha256};
 use yrs::updates::decoder::Decode;
 use yrs::{Array, Doc, ReadTxn, StateVector, Transact, Update};
 
 const TAGS_KEY: &str = "tags";
 
+/// The state of a tag list that has none yet. Each tag is the same insertion
+/// on every device (client id from the tag, clock 0), so two devices that
+/// start the same list share it, and a removal on one holds on the other.
 pub fn init(tags: &[String]) -> Vec<u8> {
     let doc = Doc::new();
-    let tags_ref = doc.get_or_insert_array(TAGS_KEY);
     {
         let mut txn = doc.transact_mut();
         for tag in canonical_tags(tags) {
-            tags_ref.push_back(&mut txn, tag);
+            let one = Doc::with_client_id(client_for(&tag));
+            let one_ref = one.get_or_insert_array(TAGS_KEY);
+            one_ref.push_back(&mut one.transact_mut(), tag);
+            if let Ok(update) = Update::decode_v1(&encode_state(&one)) {
+                let _ = txn.apply_update(update);
+            }
         }
     }
     encode_state(&doc)
+}
+
+/// Within the 53 bits a random Yjs client id takes. Two tags, or a tag and a
+/// device, that land on one id would lose an insertion: as unlikely as two
+/// devices drawing the same random id.
+fn client_for(tag: &str) -> u64 {
+    let hash = Sha256::digest(format!("mindstream tag\0{tag}").as_bytes());
+    let mut first = [0; 8];
+    first.copy_from_slice(&hash[..8]);
+    u64::from_le_bytes(first) & ((1 << 53) - 1)
 }
 
 pub fn apply_full_list(state: &[u8], old_tags: &[String], new_tags: &[String]) -> Vec<u8> {
@@ -151,6 +169,18 @@ mod tests {
         let merged_ba = merge(&b, &a);
         assert_eq!(tags(&merged_ab), tags(&merged_ba));
         assert_eq!(tags(&merged_ab), s(&["keep", "new"]));
+    }
+
+    #[test]
+    fn two_devices_starting_from_the_same_list_share_its_insertions() {
+        let here = init(&s(&["drop", "keep"]));
+        let there = apply_full_list(
+            &init(&s(&["drop", "keep"])),
+            &s(&["drop", "keep"]),
+            &s(&["keep"]),
+        );
+        assert_eq!(tags(&merge(&here, &there)), s(&["keep"]));
+        assert_eq!(tags(&merge(&there, &here)), s(&["keep"]));
     }
 
     #[test]
