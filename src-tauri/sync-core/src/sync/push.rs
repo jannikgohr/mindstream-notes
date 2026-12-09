@@ -1665,6 +1665,10 @@ pub(super) async fn drain_retiring_absorbing(
         im.transaction(items.iter(), None)
             .await
             .map_err(|e| AppError::InvalidArg(format!("transaction delete {kind}s: {e}")))?;
+        let collection = db.with_conn(|c| wire_space(c, scope))?;
+        for item in &items {
+            pull::own_push(&collection, item.uid(), item.etag());
+        }
     }
 
     db.with_conn(|c| {
