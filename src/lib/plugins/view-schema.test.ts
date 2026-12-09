@@ -49,6 +49,7 @@ describe('parseViewNode', () => {
               'not-a-day': { marks: ['accent'] }
             },
             onSelect: 'select',
+            onOpen: 'open',
             onMonth: 'month'
           },
           {
@@ -83,6 +84,7 @@ describe('parseViewNode', () => {
             }
           },
           onSelect: 'select',
+          onOpen: 'open',
           onMonth: 'month'
         },
         {

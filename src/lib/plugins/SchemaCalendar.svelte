@@ -118,13 +118,17 @@
                 {@const mark = node.days[date.toString()]}
                 <Calendar.Cell {date} month={month.value} class="p-0">
                   <Calendar.Day
-                    class="group mx-auto flex size-8 flex-col items-center justify-center rounded-md text-xs tabular-nums transition-colors hover:bg-accent data-[outside-month]:text-muted-foreground/50 data-[today]:not-data-[selected]:text-accent-brand data-[today]:not-data-[selected]:ring-1 data-[today]:not-data-[selected]:ring-inset data-[today]:not-data-[selected]:ring-accent-brand/50 data-[selected]:bg-accent-brand data-[selected]:text-accent-brand-foreground data-[selected]:hover:bg-accent-brand {mark?.strong
+                    class="group mx-auto flex size-8 select-none flex-col items-center justify-center rounded-md text-xs tabular-nums transition-colors hover:bg-accent data-[outside-month]:text-muted-foreground/50 data-[today]:not-data-[selected]:text-accent-brand data-[today]:not-data-[selected]:ring-1 data-[today]:not-data-[selected]:ring-inset data-[today]:not-data-[selected]:ring-accent-brand/50 data-[selected]:bg-accent-brand data-[selected]:text-accent-brand-foreground data-[selected]:hover:bg-accent-brand {mark?.strong
                       ? 'font-semibold'
                       : ''}"
                   >
                     {#snippet child({ props })}
                       <div
                         {...props}
+                        ondblclick={() => {
+                          if (node.onOpen)
+                            onEvent(node.onOpen, date.toString());
+                        }}
                         use:tooltip={mark?.title &&
                           viewText(pluginId, mark.title)}
                       >

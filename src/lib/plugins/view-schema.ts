@@ -91,6 +91,8 @@ export type ViewNode =
       days: Record<string, ViewCalendarDay>;
       /** Event sent with the picked `YYYY-MM-DD` as `value`. */
       onSelect: string;
+      /** Event sent with the double-clicked `YYYY-MM-DD` as `value`. */
+      onOpen?: string;
       /** Event sent with the new `YYYY-MM` as `value`. */
       onMonth: string;
     }
@@ -334,6 +336,7 @@ export function parseViewNode(value: unknown, depth = 0): ViewNode | null {
         selected,
         days: parseDays(value.days),
         onSelect,
+        onOpen: event(value.onOpen),
         onMonth
       };
     }
