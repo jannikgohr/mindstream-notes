@@ -719,7 +719,7 @@ an older one is refused with the file left as it was. What the import leaves:
   under 0.4), the item's value wins only if its `modified` is later than the
   baseline's or its move came after the import, the rule for two versions.
   Not covered: a device holding the older 0.4 name that moves the row after
-  its import has the later `modified`, so its older name wins. A body-only
+  its import has the later `modified`, so its older name can win. A body-only
   note's first meeting (above) picks the text and the id, then takes name and
   place the same way.
   A row that keeps something of its own takes the later of the two

@@ -637,25 +637,27 @@ impl Kept {
 /// changed a field, the later change wins: the later move for the place, the
 /// later `modified` for the name.
 pub fn kept_at_meeting(base: &Baseline, local: &Version<'_>, remote: &Version<'_>) -> Kept {
-    let take = |local_changed: bool, remote_changed: bool, remote_later: bool| {
+    let take = |local_changed: bool, remote_changed: bool, remote_later: bool, moved: bool| {
         remote_changed
             && if local_changed {
                 remote_later
             } else {
-                remote_later || remote.modified > base.modified
+                moved || remote.modified > base.modified
             }
     };
     let take_name = take(
         local.name != base.name,
         remote.name != base.name,
         remote.modified > local.modified,
+        false,
     );
-    // A move key the import did not give is a move made since.
+    // A move key later than this device's is a move made since the import.
+    let moved = remote.order.is_later_than(&local.order);
     let take_place = take(
         local.place != base.place,
         remote.place != base.place,
-        remote.order.is_later_than(&local.order)
-            || (!local.order.is_later_than(&remote.order) && remote.modified > local.modified),
+        moved || (!local.order.is_later_than(&remote.order) && remote.modified > local.modified),
+        moved,
     );
     Kept {
         name: !take_name && local.name != remote.name,

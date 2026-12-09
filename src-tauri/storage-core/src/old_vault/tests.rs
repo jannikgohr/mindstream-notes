@@ -643,3 +643,54 @@ fn a_trashed_folder_never_lands_inside_itself() {
         [("a".into(), None), ("b".into(), Some("a".into()))]
     );
 }
+
+/// A rename here whose clock went back leaves `modified` below the
+/// baseline's. The server's older 0.4 place, with no move since, still does
+/// not win over the place this device imported.
+#[test]
+fn an_older_0_4_place_does_not_win_over_a_rename_with_a_clock_set_back() {
+    let place = |parent: &str| Place {
+        parent: Some(parent.into()),
+        position: 0,
+        trashed_at: None,
+    };
+    let base = Baseline {
+        name: "Projects".into(),
+        place: place("newer"),
+        modified: 2_000,
+    };
+    let local = Version {
+        name: "Projects, renamed",
+        place: place("newer"),
+        modified: 1_000,
+        order: MoveKey::default(),
+    };
+    let remote = Version {
+        name: "Projects",
+        place: place("older"),
+        modified: 1_500,
+        order: MoveKey::default(),
+    };
+    assert_eq!(
+        kept_at_meeting(&base, &local, &remote),
+        Kept {
+            name: true,
+            place: true
+        }
+    );
+    // A move there since the import wins, whatever its time.
+    let moved = Version {
+        order: MoveKey {
+            moved_at: 10,
+            ..MoveKey::default()
+        },
+        ..remote
+    };
+    assert_eq!(
+        kept_at_meeting(&base, &local, &moved),
+        Kept {
+            name: true,
+            place: false
+        }
+    );
+}
