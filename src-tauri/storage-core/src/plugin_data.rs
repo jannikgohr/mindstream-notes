@@ -182,10 +182,15 @@ pub fn write(
 }
 
 /// A synced edit (`notes_rev` counts it) that leaves `modified` and
-/// `change_seq` alone.
+/// `change_seq` alone. On a row with nothing else to push it marks the `rev`
+/// it leaves as `data_rev`.
 fn save(conn: &Connection, note_id: &str, state: &[u8]) -> AppResult<()> {
     conn.execute(
-        "UPDATE notes SET plugin_data_state = ?2 WHERE id = ?1",
+        "UPDATE notes SET plugin_data_state = ?2,
+                data_rev = CASE WHEN plugin_data_state IS NOT ?2
+                                     AND (rev = pushed_rev OR rev = data_rev)
+                                THEN rev + 1 ELSE data_rev END
+          WHERE id = ?1",
         params![note_id, state],
     )?;
     settle(conn)

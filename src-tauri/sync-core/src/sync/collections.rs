@@ -131,7 +131,7 @@ pub(super) fn switch_to_collection(db: &Db, uid: &str) -> AppResult<()> {
             params![uid],
         )?;
         c.execute_batch(
-            "UPDATE notes SET pushed_rev = 0 WHERE space_id = 'vault';
+            "UPDATE notes SET pushed_rev = 0, data_rev = 0 WHERE space_id = 'vault';
              UPDATE collections SET pushed_rev = 0 WHERE space_id = 'vault';
              UPDATE assets SET pushed_rev = 0 WHERE space_id = 'vault';
              UPDATE signatures SET pushed_rev = 0;

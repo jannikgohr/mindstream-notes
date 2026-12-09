@@ -207,7 +207,7 @@ pub fn forget_account(conn: &Connection) -> AppResult<()> {
          UPDATE spaces SET stoken = NULL, holds = 0,
                 collection_uid = CASE WHEN kind = 'vault' THEN NULL ELSE collection_uid END;
          UPDATE account SET stoken = NULL;
-         UPDATE notes SET pushed_rev = 0, claim = 'home', waited = 0, from_space = NULL,
+         UPDATE notes SET pushed_rev = 0, data_rev = 0, claim = 'home', waited = 0, from_space = NULL,
                 from_uid = NULL, awaits_space = NULL, awaits_uid = NULL;
          UPDATE collections SET pushed_rev = 0, claim = 'home', waited = 0, from_space = NULL,
                 from_uid = NULL, awaits_space = NULL, awaits_uid = NULL;
