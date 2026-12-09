@@ -2,6 +2,7 @@ import { cleanup, render, screen } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRawSnippet } from 'svelte';
 import type { NoteSummary } from '$lib/api';
+import type { VaultOutcome } from '$lib/api/old-vault';
 import { composeTree, type LoadedTree } from '$lib/api/tree';
 import {
   requireVaultAccess,
@@ -9,6 +10,7 @@ import {
 } from '$lib/storage/vault-access.svelte';
 
 const imported = { done: false };
+const others = { results: [] as VaultOutcome[] };
 const note: NoteSummary = {
   id: 'note-1',
   parent_collection_id: null,
@@ -34,7 +36,7 @@ vi.mock('$lib/api/tree', async (importOriginal) => {
 
 vi.mock('$lib/api/old-vault', () => ({
   oldVaultPending: async () => !imported.done,
-  oldVaultResults: async () => [],
+  oldVaultResults: async () => others.results,
   importOldVault: async () => {
     imported.done = true;
     return {
@@ -55,6 +57,12 @@ vi.mock('$lib/stores/profiles.svelte', () => ({
   loadProfilesAtStartup: () => requireVaultAccess('saving mode-watcher-mode')
 }));
 
+// happy-dom's parsed comments fail `instanceof Comment`, so Svelte does not
+// skip the anchor that opens a fragment and renders the wrong nodes.
+Object.defineProperty(Comment, Symbol.hasInstance, {
+  value: (node: unknown) => (node as Node | null)?.nodeType === 8
+});
+
 import { tree } from '$lib/stores/tree.svelte';
 import OldVaultImport from './OldVaultImport.svelte';
 
@@ -62,6 +70,7 @@ const children = createRawSnippet(() => ({ render: () => '<p>app</p>' }));
 
 beforeEach(() => {
   imported.done = false;
+  others.results = [];
   resetVaultAccessForTests();
   tree.ready = false;
   tree.notesById = {};
@@ -73,5 +82,30 @@ describe('OldVaultImport', () => {
     render(OldVaultImport, { children });
     await screen.findByRole('button', { name: 'Continue' });
     expect(tree.notesById['note-1']?.title).toBe('Gartenplan');
+  });
+
+  it('shows a Windows path without its verbatim prefix', async () => {
+    imported.done = true;
+    others.results = [
+      {
+        vault: 'Privat',
+        outcome: {
+          status: 'tooOld',
+          source: '\\\\?\\C:\\Users\\a\\mindstream-obsolete.db',
+          version: 3
+        }
+      },
+      {
+        vault: 'Team',
+        outcome: {
+          status: 'tooOld',
+          source: '\\\\?\\UNC\\server\\share\\mindstream-obsolete.db',
+          version: 3
+        }
+      }
+    ];
+    render(OldVaultImport, { children });
+    await screen.findByText('C:\\Users\\a\\mindstream-obsolete.db');
+    screen.getByText('\\\\server\\share\\mindstream-obsolete.db');
   });
 });
