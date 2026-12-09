@@ -25,15 +25,54 @@ and can be given a shortcut.
 
 - **Daily notes folder**: where new daily notes are created. Without one they
   go in the vault root.
-- **Path format**: how a new daily note is named, such as `YYYY-MM-DD` or
-  `dddd, D MMMM YYYY`. Each `/` starts a folder inside the daily notes folder:
-  `YYYY/MM-MMM/YYYY-MM-DD` creates `2026/12-Dec/2026-12-08`, making the
-  folders it needs. To put a slash in a name, write it as `[/]`. Changing the
-  format leaves the daily notes you already have where they are.
+- **Path format**: how a new daily note is named, and where it goes. See
+  **Path format** below.
 - **Template**: a note to copy into each new daily note. Its placeholders are
   filled by the Templates plugin, and date placeholders such as `{{date}}` use
   the daily note's day. The daily note gets the template's tags, except the
-  Templates plugin's template tag.
+  Templates plugin's template tag. The Templates plugin has to be enabled;
+  without it a new daily note starts blank.
+
+## Path format
+
+The path format is written with the tokens below. `YYYY-MM-DD` names the
+daily note for 8 December 2026 `2026-12-08`, and `dddd, D MMMM YYYY` names it
+`Tuesday, 8 December 2026`.
+
+| Token  | Gives                           | Example  |
+| ------ | ------------------------------- | -------- |
+| `YYYY` | year                            | 2026     |
+| `YY`   | year, two digits                | 26       |
+| `MMMM` | month name                      | December |
+| `MMM`  | month name, short               | Dec      |
+| `MM`   | month, two digits               | 03       |
+| `M`    | month                           | 3        |
+| `DD`   | day of the month, two digits    | 08       |
+| `D`    | day of the month                | 8        |
+| `dddd` | weekday                         | Tuesday  |
+| `ddd`  | weekday, short                  | Tue      |
+| `HH`   | hour, 24-hour clock, two digits | 09       |
+| `H`    | hour, 24-hour clock             | 9        |
+| `hh`   | hour, 12-hour clock, two digits | 09       |
+| `h`    | hour, 12-hour clock             | 9        |
+| `mm`   | minute, two digits              | 05       |
+| `m`    | minute                          | 5        |
+| `ss`   | second, two digits              | 07       |
+| `s`    | second                          | 7        |
+| `A`    | AM or PM                        | AM       |
+| `a`    | am or pm                        | am       |
+| `[…]`  | the text inside, as it is       | `[Week]` |
+
+Month and weekday names follow the app's language: German or English. A
+daily note is named at about noon of its day, so the time tokens are of
+little use here.
+
+Each `/` starts a folder inside the daily notes folder, or the vault root
+without one, and the last part names the note. `YYYY/MM-MMM/YYYY-MM-DD` files
+the note for 8 December 2026 as `2026` › `12-Dec` › `2026-12-08`, making the
+folders it needs. A folder that already has the name is used. To put a slash
+in a name, write it inside brackets: `[/]`. Changing the format leaves the
+daily notes you already have where they are.
 
 ## Removing it
 

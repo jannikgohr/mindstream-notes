@@ -1280,6 +1280,21 @@ describe('validateManifest — setting failures', () => {
       )
     ).toThrow(/must match one of the setting options/);
   });
+  it('accepts a setting docs link only to a documentation file', () => {
+    const linked = (docs: string) =>
+      withContributes((c) => {
+        c.documentation = [{ file: 'docs/guide.md' }];
+        (
+          (c.settings as Record<string, unknown>[])[0] as {
+            settings: Record<string, unknown>[];
+          }
+        ).settings[0].docs = docs;
+      });
+    expect(() => validateManifest(linked('docs/guide.md'))).not.toThrow();
+    expect(() => validateManifest(linked('docs/missing.md'))).toThrow(
+      /must name a file in contributes\.documentation/
+    );
+  });
   it('rejects a bad setting descriptionKey', () => {
     expect(() =>
       validateManifest(withSetting((s) => (s.descriptionKey = 'Bad Key!')))

@@ -41,6 +41,7 @@ import {
   resolvePluginStringOptional
 } from './plugin-i18n';
 import { isPresetSetting } from './setting-presets';
+import { openPluginDocs } from './docs-request.svelte';
 import type { PluginSetting, PluginSettingsContribution } from './types';
 
 /** The synthetic category id under which all plugin settings are grouped. */
@@ -64,6 +65,10 @@ function toCoreSetting(pluginId: string, s: PluginSetting): Setting {
   // The control has its own Clear.
   if (s.type === 'secret') base.resettable = false;
   if (s.options) base.options = s.options;
+  if (s.docs) {
+    const file = s.docs;
+    base.help = () => openPluginDocs(pluginId, file);
+  }
   for (const bound of ['min', 'max', 'step'] as const) {
     if (s[bound] !== undefined) base[bound] = s[bound];
   }

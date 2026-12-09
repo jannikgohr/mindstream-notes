@@ -29,8 +29,16 @@
     title: string;
     pluginId: string;
     sections: PluginDocSection[];
+    /** The section to open on, by file, as a setting's link does. */
+    initialFile?: string;
   }
-  let { open = $bindable(), title, pluginId, sections }: Props = $props();
+  let {
+    open = $bindable(),
+    title,
+    pluginId,
+    sections,
+    initialFile
+  }: Props = $props();
 
   let loaded = $state<LoadedDocSection[]>([]);
   let selected = $state(0);
@@ -44,6 +52,7 @@
     const token = ++loadToken;
     const id = pluginId;
     const secs = sections;
+    const file = initialFile;
     loaded = [];
     selected = 0;
     loading = true;
@@ -51,6 +60,13 @@
       .then((result) => {
         if (token !== loadToken) return;
         loaded = result;
+        selected = Math.max(
+          0,
+          result.findIndex((s) => s.file === file)
+        );
+        // On phones a link to one of several sections opens that page, not
+        // the list.
+        if (file !== undefined && result.length > 1) reading = true;
         loading = false;
       })
       .catch(() => {

@@ -78,6 +78,8 @@ interface SettingBase {
   customId?: string;
   /** Lookup key into the action registry (only when type='button'). */
   actionId?: string;
+  /** Opens documentation about the setting, shown as a link under it. */
+  help?: () => void;
 }
 
 export interface ToggleSetting extends SettingBase {
