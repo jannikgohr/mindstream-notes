@@ -771,13 +771,16 @@ fn apply_at(
         let remote_created = wire_time(payload.created);
         let remote_modified = wire_time(payload.modified);
         let (final_created, final_modified) = match &existing {
-            // Both sides' changes are in it: it is the later version.
-            Some(local) if kept.is_some_and(|kept| kept.any()) => (
-                local.created,
-                local
-                    .modified
-                    .max(remote_modified.unwrap_or(local.modified)),
-            ),
+            // Both versions are in it, the body merged: it has the later
+            // time of the two.
+            Some(local) if kept.is_some() => {
+                let remote = remote_modified.unwrap_or(local.modified);
+                if local.modified >= remote {
+                    (local.created, local.modified)
+                } else {
+                    (remote_created.unwrap_or(local.created), remote)
+                }
+            }
             Some(local) if keep_local_name => (local.created, local.modified),
             Some(local) => (
                 remote_created.unwrap_or(local.created),

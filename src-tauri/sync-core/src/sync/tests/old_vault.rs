@@ -1958,6 +1958,45 @@ fn a_later_0_4_name_stands_next_to_a_move_made_since() {
     }
 }
 
+/// The device that syncs second imported a later edit of the note, made
+/// under 0.4 and never synced. The note keeps that later time on both
+/// devices.
+#[test]
+fn a_later_0_4_edit_keeps_its_time_through_the_meeting() {
+    let older = old_vault_with_archive();
+    let later = old_vault_with_archive();
+    rusqlite::Connection::open(later.join("old.db"))
+        .unwrap()
+        .execute(
+            "UPDATE notes SET modified = '2026-02-01T00:00:00Z' WHERE id = 'edited'",
+            [],
+        )
+        .unwrap();
+    let first = imported(&older);
+    let second = imported(&later);
+    let mut vault = Vault::default();
+    vault.push(&first);
+    vault.pull(&second);
+    vault.push(&second);
+    vault.pull(&first);
+    let february = mindstream_storage_core::time::from_rfc3339("2026-02-01T00:00:00Z").unwrap();
+    for db in [&first, &second] {
+        let modified: i64 = db
+            .with_conn(|c| {
+                Ok(
+                    c.query_row("SELECT modified FROM notes WHERE id = 'edited'", [], |r| {
+                        r.get(0)
+                    })?,
+                )
+            })
+            .unwrap();
+        assert_eq!(modified, february);
+    }
+    for dir in [older, later] {
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
 /// The device that synced first imported the folder inside a folder the
 /// other device never had, with a later time. The other device renamed it.
 /// The folder arrives before its new parent and still ends up inside it,
