@@ -5,6 +5,7 @@
    * the server has that reads. Opened from the file tree's mark or from
    * the notification. See `$lib/sync/quarantine.svelte`.
    */
+  import { useNavOverlay } from '$lib/mobile/state.svelte';
   import { Dialog } from 'bits-ui';
   import { TriangleAlert, X } from '@lucide/svelte';
   import { Button } from '$lib/components/ui/button';
@@ -32,6 +33,14 @@
     | { state: 'restored' }
     | { state: 'failed'; error: string };
 
+  useNavOverlay(
+    () => quarantineDialog.open,
+    () => {
+      quarantineDialog.open = false;
+      recovery = {};
+      restored = [];
+    }
+  );
   let recovery = $state<Record<string, Recovery>>({});
   // Put back while the dialog is open. The next sync takes them off the
   // list, and they stay here to say so.

@@ -51,7 +51,7 @@
   } from '$lib/plugins/settings-bridge';
   import { allPlugins, pluginById } from '$lib/plugins/registry.svelte';
   import { resolvePluginStringOptional } from '$lib/plugins/plugin-i18n';
-  import { closeNavOverlay, openNavOverlay } from './state.svelte';
+  import { useNavOverlay } from './state.svelte';
   import { tooltip } from '$lib/actions/tooltip';
   import AccountUnavailable from '$lib/browser/AccountUnavailable.svelte';
 
@@ -153,42 +153,17 @@
     }
   });
 
-  // Give the category-detail view its own nav-stack level so the Android
-  // system back button steps detail → overview before closing settings
-  // (the whole settings subsystem's single entry is owned by
-  // MobileOptionsMenu; this stacks one more on top). `navHeld` is a
-  // non-reactive mirror so the effect acquires / releases the entry
-  // exactly once per drill-in↔out. Popping it (system back) runs the
-  // close handler, which clears activeCategoryId; the in-header back arrow
-  // clears it directly and the effect then reclaims the entry via
-  // closeNavOverlay — keeping browser history in lockstep either way.
-  const CATEGORY_NAV_ID = 'mobile-settings-category';
-  let categoryNavHeld = false;
-  $effect(() => {
-    const drilledIn = settingsDialog.open && activeCategoryId !== null;
-    if (drilledIn && !categoryNavHeld) {
-      categoryNavHeld = true;
-      openNavOverlay(CATEGORY_NAV_ID, () => (activeCategoryId = null));
-    } else if (!drilledIn && categoryNavHeld) {
-      categoryNavHeld = false;
-      closeNavOverlay(CATEGORY_NAV_ID);
-    }
-  });
-
-  // One more nav-stack level for a plugin page, so system back returns to
-  // the plugin list first.
-  const PLUGIN_NAV_ID = 'mobile-settings-plugin';
-  let pluginNavHeld = false;
-  $effect(() => {
-    const onPlugin = settingsDialog.open && activePluginId !== null;
-    if (onPlugin && !pluginNavHeld) {
-      pluginNavHeld = true;
-      openNavOverlay(PLUGIN_NAV_ID, () => (activePluginId = null));
-    } else if (!onPlugin && pluginNavHeld) {
-      pluginNavHeld = false;
-      closeNavOverlay(PLUGIN_NAV_ID);
-    }
-  });
+  // One nav level per drill-in, so system back steps plugin page → plugin
+  // list → category list → closed. The top bar owns the level for the
+  // dialog itself.
+  useNavOverlay(
+    () => settingsDialog.open && activeCategoryId !== null,
+    () => (activeCategoryId = null)
+  );
+  useNavOverlay(
+    () => settingsDialog.open && activePluginId !== null,
+    () => (activePluginId = null)
+  );
 
   function categoryIcon(name: string | undefined) {
     if (!name) return FALLBACK_ICON;
@@ -247,7 +222,10 @@
           </Dialog.Close>
         </header>
 
-        <nav class="flex-1 overflow-y-auto" aria-label={tUi('title')}>
+        <nav
+          class="mx-auto w-full max-w-2xl flex-1 overflow-y-auto"
+          aria-label={tUi('title')}
+        >
           {#each visibleCategories as cat (cat.id)}
             {@const Icon = categoryIcon(cat.icon)}
             <button
@@ -288,7 +266,7 @@
           </Dialog.Close>
         </header>
 
-        <section class="flex-1 overflow-y-auto pb-6">
+        <section class="mx-auto w-full max-w-2xl flex-1 overflow-y-auto pb-6">
           {#if activeCategory.id === 'account' && !accountReachable}
             <AccountUnavailable class="mx-4 mt-6" />
           {:else if isPluginsCategory && !activePluginId}

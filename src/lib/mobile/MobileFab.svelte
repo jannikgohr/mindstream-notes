@@ -17,7 +17,12 @@
   import type { IconComponent } from '$lib/settings/icons';
   import PluginIcon from '$lib/plugins/PluginIcon.svelte';
   import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
-  import { mobileState, toggleFabExpanded, collapseFab } from './state.svelte';
+  import {
+    collapseFab,
+    mobileState,
+    toggleFabExpanded,
+    useNavOverlay
+  } from './state.svelte';
   import { tooltip } from '$lib/actions/tooltip';
 
   export interface FabAction {
@@ -63,6 +68,8 @@
         Math.max(0, Math.floor((rowWidth - mainWidth - DOCK_PX) / QUICK_PX))
       )
   );
+
+  useNavOverlay(() => mobileState.fabExpanded, collapseFab);
 
   function run(action: FabAction, anchor: HTMLElement) {
     collapseFab();

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { useNavOverlay } from './state.svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
   /**
    * Bottom-sheet name input used by the mobile shell for note + folder
@@ -58,6 +59,10 @@
   let inputEl: HTMLInputElement | null = $state(null);
   let keyboardOffset = $state(0);
 
+  useNavOverlay(
+    () => true,
+    () => onClose()
+  );
   const trimmed = $derived(value.trim());
   const canSubmit = $derived(trimmed.length > 0);
 
@@ -120,7 +125,7 @@
 ></button>
 
 <div
-  class="safe-bottom safe-x fixed inset-x-0 z-50 flex flex-col rounded-t-xl border border-border bg-card shadow-2xl"
+  class="mobile-sheet safe-bottom safe-x fixed inset-x-0 z-50 flex flex-col rounded-t-xl border border-border bg-card shadow-2xl"
   style="bottom: {keyboardOffset}px;"
   role="dialog"
   aria-modal="true"

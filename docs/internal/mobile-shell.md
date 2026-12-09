@@ -1,0 +1,122 @@
+# Mobile shell
+
+Android phones and tablets run `src/lib/mobile/`, picked by user agent in
+`src/lib/platform.ts`. This page records the layout and navigation decisions
+behind it. The code comments say how each piece works.
+
+## Back
+
+Every level the user can leave with Android Back owns one browser-history
+entry. `state.svelte.ts` keeps two stacks:
+
+- the base stack: list folder and bucket, the sidebar view in the list's
+  place, and the note or plugin view open over or beside it, as one snapshot
+  shape;
+- overlays: sheets, dialogs, menus and drilled-in settings pages.
+
+A surface gets Back by calling `useNavOverlay(isOpen, close)` while it
+initialises. It holds an entry while `isOpen()` is truthy. A queue dialog
+passes its current item, so each queued confirm gets its own level. The helper
+does nothing until the mobile shell runs `installMobileHistoryNav`, so the
+desktop shell never pushes entries for its dialogs.
+
+Rules that came from bugs:
+
+- A forward navigation while overlays are open, such as opening a search hit
+  or a note from a sheet, closes them and reuses the top overlay's entry. Before
+  this, the overlay's late reclaim `history.back()` popped the new note's
+  entry.
+- An overlay closed by its own UI gives its entry back a microtask later. An
+  overlay opened in the same tick takes that entry instead, as when a menu item
+  opens a sheet. A `back()` followed at once by a `pushState` can collapse
+  into no popstate in Chrome. The bookkeeping counter then swallowed the
+  user's next Back.
+- `useNavOverlay` opens its level untracked. SvelteKit's `pushState` reads
+  page state, so a tracked call re-ran the effect on every push and closed and
+  reopened the level.
+- Shared components (`ContextMenu`, `ConfirmDialog`, `SettingSelect`) call the
+  helper themselves, with a unique id per instance, so a menu opened over a
+  sheet closes on its own.
+- We decided against a popstate fallback that sends Escape to whatever looks
+  open. It would need DOM guessing and would still leave no entry for the
+  dialog, so the base level underneath would pop.
+
+A new sheet, dialog or menu that the mobile shell can show needs the helper.
+Back inside a focused text field first hides the keyboard. The WebView does
+that, not us.
+
+## Note list toolbar
+
+Plugin views come first: tab views (Graph), then sidebar views (Journal).
+After a divider come the list's own settings: one **Sort and filter** button,
+then the list/grid switch.
+
+- The list/grid switch is one button that shows the layout it switches to,
+  labelled as the action, like Google Keep.
+- Sort and the tag filter share one bottom sheet in the whole mobile shell. A
+  width threshold would mean two code paths, two sets of surfaces to wire for
+  Back, and a control that changes on rotation. The tablet list pane is as
+  narrow as a phone anyway. The button shows the sort glyph, so the order stays
+  readable at a glance, with the number of filter tags on it.
+- The button, not the sheet, registers the tag filter control. New notes take
+  the filter's tags only while a control is mounted (`tagsForNewNote`), and the
+  sheet is usually closed.
+
+## Plugin sidebar views
+
+Obsidian's mobile app has no ribbon. It puts ribbon actions under a menu at
+the end of the navigation bar and sidebar views in swipe-in drawers. We gave
+Journal a direct button instead, beside Graph, since a daily note is a
+daily tap.
+
+- A sidebar view takes the list's place: a screen of its own on a phone, the
+  list pane on a tablet. Its actions sit in its header as icons.
+- Views about the open note set `followsOpenNote` in the manifest. The mobile
+  shell leaves them out, so Graph's local graph is desktop-only for now. On a
+  phone the list and a note are never on screen together, and
+  `ui.activeNoteId` outlives the editor, so a listed local graph would show
+  whatever note was open last.
+- No overflow "Views" menu yet. Two buttons fit beside the breadcrumb at 412px.
+  Add one when a third view needs room.
+
+## Tablets
+
+From 720 CSS px wide, in either orientation, the list pane (320px, 384px from
+1024px) and the open note sit side by side. Material's list-detail layout
+starts at 840px. We start at 720 so portrait tablets (about 800px) get two
+panes too, rather than phone rows stretched across the screen.
+
+- The nav state is the same in both layouts; only the rendering differs
+  (`MediaQuery` in `MobileLayout`). Rotating keeps the place in history.
+- A note opened from the list pane (rows, the Journal, search) replaces the
+  open note instead of stacking a Back level. The levels below that showed the
+  same note follow the swap, so Back walks the list out without bringing the
+  old note back. A link followed inside the note still stacks. "From the list
+  pane" means the pane the user last touched.
+- The note keeps its back arrow, which still steps back through followed
+  links. Back from the first note opened leaves the pane empty.
+- The note pane sets `contain: layout`, which makes it the containing block
+  for fixed descendants. The editor's floating toolbar and the details sheet
+  then stay inside the pane.
+- Bottom sheets carry `.mobile-sheet`: centred and capped at 40rem, as
+  Material caps modal sheets on large screens. Settings and plugin docs cap
+  their content at 42rem.
+- We rejected running the desktop shell on tablets. It is built for a
+  pointer, with hover-revealed actions and dockview tabs, and it has no Back
+  integration.
+
+## Touch sizes at any width
+
+Settings controls used `sm:` for the desktop sizes, so a tablet, or a phone in
+landscape, got desktop-sized switches and inputs. They now use the `desk:`
+variant from `app.css`: at least 640px wide and outside the mobile shell.
+`MobileLayout` sets `data-shell="mobile"` on the root for this.
+
+## Plugin docs on a phone
+
+Docs open as a drilled-in page, like a settings category: Back at the top
+left, the plugin name centred. They open on the requested or first section.
+With several sections, a **Contents** menu at the top right switches between
+them in place, so Back always closes the docs. The header keeps the plugin
+name because each section's own heading opens the page. The menu sits inside
+the dialog's content, so bits-ui doesn't count a tap on it as a tap outside.

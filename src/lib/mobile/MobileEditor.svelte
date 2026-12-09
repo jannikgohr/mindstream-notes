@@ -16,7 +16,12 @@
   import { tUi } from '$lib/settings/i18n.svelte';
   import { tree } from '$lib/stores/tree.svelte';
   import { ui } from '$lib/state.svelte';
-  import { isFavourite, navigateBack, toggleFavourite } from './state.svelte';
+  import {
+    isFavourite,
+    navigateBack,
+    toggleFavourite,
+    useNavOverlay
+  } from './state.svelte';
 
   const noteId = $derived(ui.activeNoteId);
   const note = $derived(noteId ? tree.notesById[noteId] : null);
@@ -32,6 +37,10 @@
       (note.note_kind !== 'markdown' || viewModeControl?.value === 'source')
   );
   let metadataOpen = $state(false);
+  useNavOverlay(
+    () => metadataOpen,
+    () => (metadataOpen = false)
+  );
 
   function back() {
     // navigateBack pops the browser history entry pushed by openNote,
@@ -136,7 +145,7 @@
     onclick={() => (metadataOpen = false)}
   ></button>
   <div
-    class="safe-bottom safe-x fixed inset-x-0 bottom-0 z-50 flex h-[85dvh] max-h-[85vh] min-h-[45vh] flex-col overflow-hidden rounded-t-2xl border border-border bg-surface-1 shadow-overlay"
+    class="mobile-sheet safe-bottom safe-x fixed inset-x-0 bottom-0 z-50 flex h-[85dvh] max-h-[85vh] min-h-[45vh] flex-col overflow-hidden rounded-t-2xl border border-border bg-surface-1 shadow-overlay"
     role="dialog"
     aria-modal="true"
     aria-labelledby="mobile-metadata-title"

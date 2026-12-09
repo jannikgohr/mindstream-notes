@@ -1,80 +1,82 @@
 <script lang="ts">
   /**
-   * Note-view controls beside the breadcrumb: the tag filter, the sort menu
-   * and the list/grid switch, as ghost icons like the desktop file-tree
-   * header, so the breadcrumb and the controls share one row above the
-   * list. Plugin tab views, which have no tab bar to live in here, open from
-   * this row too.
+   * The note list's controls beside the breadcrumb. Plugin views come
+   * first: tab views like the graph, then sidebar views like the Journal
+   * calendar, which have no tab bar or sidebar to live in on a phone. After
+   * a divider, the list's own settings: sort and tag filter behind one
+   * button, and the list/grid switch, which shows the layout it switches to.
    */
   import { LayoutGrid, List } from '@lucide/svelte';
-  import SortControl from '$lib/components/SortControl.svelte';
-  import TagFilterControl from '$lib/components/TagFilterControl.svelte';
-  import { setSortDirection, setSortStrategy, ui } from '$lib/state.svelte';
-  import { tUi } from '$lib/settings/i18n.svelte';
+  import { tooltip } from '$lib/actions/tooltip';
   import PluginIcon from '$lib/plugins/PluginIcon.svelte';
   import { resolvePluginString } from '$lib/plugins/plugin-i18n';
-  import { pluginTabViews } from '$lib/plugins/registry.svelte';
+  import {
+    pluginSidebarViews,
+    pluginTabViews
+  } from '$lib/plugins/registry.svelte';
+  import { tUi } from '$lib/settings/i18n.svelte';
+  import MobileViewOptions from './MobileViewOptions.svelte';
   import {
     mobileState,
     navigateToTabView,
+    openSideView,
     setDisplayMode
   } from './state.svelte';
-  import { tooltip } from '$lib/actions/tooltip';
+
+  const views = $derived([
+    ...pluginTabViews().map(({ pluginId, view }) => ({
+      pluginId,
+      view,
+      open: () => navigateToTabView(pluginId, view.id)
+    })),
+    ...pluginSidebarViews()
+      .filter(({ view }) => !view.followsOpenNote)
+      .map(({ pluginId, view }) => ({
+        pluginId,
+        view,
+        open: () => openSideView(pluginId, view.id)
+      }))
+  ]);
+
+  const nextMode = $derived(
+    mobileState.displayMode === 'list' ? 'grid' : 'list'
+  );
+  const nextModeLabel = $derived(
+    tUi(nextMode === 'grid' ? 'display.showGrid' : 'display.showList')
+  );
+
+  const iconButton =
+    'flex size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 </script>
 
-<div class="touch-targets flex shrink-0 items-center gap-1">
-  {#each pluginTabViews() as { pluginId, view } (`${pluginId}:${view.id}`)}
+<div class="touch-targets flex shrink-0 items-center">
+  {#each views as { pluginId, view, open } (`${pluginId}:${view.id}`)}
     {@const label = resolvePluginString(pluginId, view.labelKey)}
     <button
       type="button"
-      class="flex size-11 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent"
-      onclick={() => navigateToTabView(pluginId, view.id)}
+      class={iconButton}
+      onclick={open}
       aria-label={label}
       use:tooltip={label}
     >
       <PluginIcon {pluginId} file={view.icon} class="size-4" />
     </button>
   {/each}
-  <TagFilterControl touch />
-  <SortControl
-    strategy={ui.sortStrategy}
-    direction={ui.sortDirection}
-    onStrategyChange={setSortStrategy}
-    onDirectionChange={setSortDirection}
-    variant="ghost"
-    collapsed
-  />
-
-  <div
-    class="inline-flex items-center gap-0.5"
-    role="group"
-    aria-label={tUi('display.mode')}
+  {#if views.length > 0}
+    <span class="mx-1 h-5 w-px shrink-0 bg-border" aria-hidden="true"></span>
+  {/if}
+  <MobileViewOptions />
+  <button
+    type="button"
+    class={iconButton}
+    onclick={() => setDisplayMode(nextMode)}
+    aria-label={nextModeLabel}
+    use:tooltip={nextModeLabel}
   >
-    <button
-      type="button"
-      class="flex size-11 items-center justify-center rounded-md transition-colors {mobileState.displayMode ===
-      'list'
-        ? 'bg-accent-brand/10 text-accent-brand'
-        : 'text-muted-foreground hover:bg-accent'}"
-      onclick={() => setDisplayMode('list')}
-      aria-pressed={mobileState.displayMode === 'list'}
-      aria-label={tUi('display.list')}
-      use:tooltip={tUi('display.list')}
-    >
-      <List class="size-4" />
-    </button>
-    <button
-      type="button"
-      class="flex size-11 items-center justify-center rounded-md transition-colors {mobileState.displayMode ===
-      'grid'
-        ? 'bg-accent-brand/10 text-accent-brand'
-        : 'text-muted-foreground hover:bg-accent'}"
-      onclick={() => setDisplayMode('grid')}
-      aria-pressed={mobileState.displayMode === 'grid'}
-      aria-label={tUi('display.grid')}
-      use:tooltip={tUi('display.grid')}
-    >
+    {#if nextMode === 'grid'}
       <LayoutGrid class="size-4" />
-    </button>
-  </div>
+    {:else}
+      <List class="size-4" />
+    {/if}
+  </button>
 </div>

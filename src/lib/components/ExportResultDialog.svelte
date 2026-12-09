@@ -5,6 +5,7 @@
    * sibling `.svelte.ts` file.
    */
 
+  import { useNavOverlay } from '$lib/mobile/state.svelte';
   import { AlertDialog } from 'bits-ui';
   import {
     AlertTriangle,
@@ -115,6 +116,11 @@
   const current = $derived(exportResultQueue.items[0] ?? null);
   const visibleChips = $derived(
     current?.chips.filter((chip) => chip.show !== false) ?? []
+  );
+
+  useNavOverlay(
+    () => current,
+    () => resolveCurrent()
   );
 
   function resolveCurrent(action?: string) {

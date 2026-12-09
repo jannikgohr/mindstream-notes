@@ -12,6 +12,7 @@
  * store.
  */
 
+import { untrack } from 'svelte';
 import { pushState } from '$app/navigation';
 import { setNoteFavourite } from '$lib/stores/tree.svelte';
 import { tree } from '$lib/stores/tree.svelte';
@@ -22,13 +23,19 @@ import { readAppStorage, writeAppStorage } from '$lib/storage/app-storage';
 
 const DISPLAY_MODE_KEY = 'notes-app:mobile:displayMode';
 
-export type MobileScreen = 'home' | 'editor' | 'view';
+export type MobileScreen = 'home' | 'side' | 'editor' | 'view';
 
 /** A plugin's tab view, which a phone shows as a screen of its own. */
 export interface MobileTabView {
   pluginId: string;
   viewId: string;
 }
+
+/**
+ * A plugin's sidebar view, such as the Journal calendar. It takes the note
+ * list's place: a screen of its own on a phone, the list pane on a tablet.
+ */
+export type MobileSideView = MobileTabView;
 
 /**
  * Bottom-nav buckets. Add a new entry here + a matching filter in
@@ -52,6 +59,8 @@ interface MobileState {
   view: MobileView;
   /** The plugin view on the `view` screen. */
   tabView: MobileTabView | null;
+  /** The sidebar view in place of the note list. */
+  sideView: MobileSideView | null;
   /**
    * Folder the home/trash view is drilled into. null = the view's root.
    * Reset to null whenever the bottom-nav view switches so the user
@@ -74,6 +83,7 @@ export const mobileState = $state<MobileState>({
   screen: 'home',
   view: 'home',
   tabView: null,
+  sideView: null,
   currentFolderId: null,
   displayMode: loadDisplayMode(),
   fabExpanded: false
@@ -170,7 +180,8 @@ export function setMobileScreen(screen: MobileScreen) {
 // new route — just record a history entry our popstate handler can
 // pop.
 
-let historyInstalled = false;
+// Reactive, so a surface already open when the shell mounts registers then.
+let historyInstalled = $state(false);
 
 /** A dismissible full-screen surface stacked above the base nav. */
 interface NavOverlay {
@@ -183,13 +194,28 @@ interface NavOverlay {
 // handler and the open/close helpers.
 let overlayStack: NavOverlay[] = [];
 
-// A snapshot of the base-level nav state — either a home screen browsing
-// a bucket + folder, or the editor showing a note. The base back-stack is
-// a list of these, oldest → newest.
-type BaseSnapshot =
-  | { screen: 'home'; view: MobileView; folderId: string | null }
-  | { screen: 'editor'; noteId: string }
-  | ({ screen: 'view' } & MobileTabView);
+// A snapshot of the base-level nav state: the bucket and folder the list
+// shows, the sidebar view in its place, and the note or plugin view open
+// beside or over it. A phone shows the detail, else the sidebar view, else
+// the list; a tablet shows the list or sidebar view and the detail side by
+// side. One shape for both, so rotating keeps the place in history.
+type Detail =
+  | { kind: 'note'; noteId: string }
+  | ({ kind: 'view' } & MobileTabView);
+
+interface BaseSnapshot {
+  view: MobileView;
+  folderId: string | null;
+  side: MobileSideView | null;
+  detail: Detail | null;
+}
+
+const HOME_ROOT: BaseSnapshot = {
+  view: 'home',
+  folderId: null,
+  side: null,
+  detail: null
+};
 
 // The base-level back-stack, oldest → newest: the states to restore as
 // the system back button walks backwards. `currentBase` is the live state
@@ -200,31 +226,53 @@ type BaseSnapshot =
 // snapshot: the previous note in a followed-link chain, the parent folder,
 // the previous bucket — and only falls through to the activity's own back
 // handler (which finishes the app) once the stack is empty. Not reactive:
-// restores are mirrored into mobileState / ui via the setters below.
+// it is mirrored into mobileState / ui by `applyBase`.
 let backStack: BaseSnapshot[] = [];
-let currentBase: BaseSnapshot = {
-  screen: 'home',
-  view: 'home',
-  folderId: null
-};
+let currentBase: BaseSnapshot = HOME_ROOT;
+
+function screenFor(snapshot: BaseSnapshot): MobileScreen {
+  if (snapshot.detail)
+    return snapshot.detail.kind === 'note' ? 'editor' : 'view';
+  return snapshot.side ? 'side' : 'home';
+}
+
+/** Make `snapshot` the live state and mirror it into mobileState / ui. */
+function applyBase(snapshot: BaseSnapshot): void {
+  currentBase = snapshot;
+  clearMobileBatchSelection();
+  mobileState.view = snapshot.view;
+  mobileState.currentFolderId = snapshot.folderId;
+  mobileState.sideView = snapshot.side;
+  const { detail } = snapshot;
+  mobileState.tabView =
+    detail?.kind === 'view'
+      ? { pluginId: detail.pluginId, viewId: detail.viewId }
+      : null;
+  if (detail?.kind === 'note') setActiveNote(detail.noteId);
+  setMobileScreen(screenFor(snapshot));
+}
 
 /**
- * Record the current base state on the back-stack and push a matching
- * history entry, in preparation for moving to `next`. Call this from
- * every forward base-level navigation, then apply `next` to mobileState.
- * Keeps `backStack.length` equal to the pushed-history depth so a popstate
- * pops exactly one level.
+ * Move to `next` as a new level: record the current state on the back-stack
+ * with a matching history entry, so a popstate pops exactly one level.
  */
 function pushBase(next: BaseSnapshot): void {
   backStack.push(currentBase);
-  currentBase = next;
-  if (typeof window !== 'undefined') {
+  // Moving on from inside a sheet or menu closes it, and its history entry
+  // becomes the new level's, so the entries stay aligned with backStack.
+  if (overlayStack.length > 0) {
+    danglingEntries += overlayStack.length;
+    dismissAllOverlays();
+  }
+  if (takeDanglingEntry()) reclaimEntries();
+  else if (typeof window !== 'undefined') {
     // Empty URL = keep the current SvelteKit route (we're not
     // route-navigating, just recording a history entry the popstate
     // handler can pop). The handler reads backStack, so the state object
     // stays empty.
     pushState('', {});
   }
+  applyBase(next);
 }
 
 /**
@@ -234,33 +282,13 @@ function pushBase(next: BaseSnapshot): void {
  */
 export function carryOnInCopy(oldId: string, newId: string): boolean {
   for (const snapshot of [...backStack, currentBase]) {
-    if (snapshot.screen === 'editor' && snapshot.noteId === oldId) {
-      snapshot.noteId = newId;
+    if (snapshot.detail?.kind === 'note' && snapshot.detail.noteId === oldId) {
+      snapshot.detail = { kind: 'note', noteId: newId };
     }
   }
   if (ui.activeNoteId !== oldId) return false;
   setActiveNote(newId);
   return true;
-}
-
-/** Apply a popped snapshot back onto mobileState / the active note. */
-function restoreBase(snapshot: BaseSnapshot): void {
-  currentBase = snapshot;
-  clearMobileBatchSelection();
-  if (snapshot.screen === 'editor') {
-    setActiveNote(snapshot.noteId);
-    setMobileScreen('editor');
-  } else if (snapshot.screen === 'view') {
-    mobileState.tabView = {
-      pluginId: snapshot.pluginId,
-      viewId: snapshot.viewId
-    };
-    setMobileScreen('view');
-  } else {
-    mobileState.view = snapshot.view;
-    mobileState.currentFolderId = snapshot.folderId;
-    setMobileScreen('home');
-  }
 }
 
 // True while the popstate handler is invoking an overlay's `close()`.
@@ -269,14 +297,41 @@ function restoreBase(snapshot: BaseSnapshot): void {
 // the pop — so it must NOT issue its own `history.back()`.
 let poppingOverlayFromHistory = false;
 
-// How many upcoming popstates are bookkeeping pops that a UI-initiated
-// `closeNavOverlay` fired via `history.back()` to reclaim a dangling
-// history entry. Those pops are pure bookkeeping — the overlay is already
-// closed — so the handler swallows one per count instead of treating it
-// as a real "back". A counter (not a bool) because nested overlays can be
-// dismissed in the same tick (e.g. closing settings while drilled into a
-// category collapses both levels at once), firing more than one reclaim.
+// How many upcoming popstates are bookkeeping pops that `reclaimEntries`
+// fired to drop history entries whose overlays closed. The overlays are
+// already gone, so the handler swallows one pop per count instead of
+// treating it as a real "back".
 let pendingReclaimPops = 0;
+
+// History entries whose overlay closed through its own UI and that no level
+// owns yet. They are reclaimed a microtask later, not at once: a menu item
+// that opens a sheet closes the menu and opens the sheet in one tick, and the
+// sheet takes the menu's entry. A `back()` followed at once by a `pushState`
+// can collapse into no popstate in Chrome, which left a pending reclaim that
+// swallowed the user's next Back.
+let danglingEntries = 0;
+let reclaimQueued = false;
+
+/** Give a closed overlay's entry to a new level; false when there is none. */
+function takeDanglingEntry(): boolean {
+  if (danglingEntries === 0) return false;
+  danglingEntries -= 1;
+  return true;
+}
+
+function reclaimEntries(): void {
+  if (reclaimQueued) return;
+  reclaimQueued = true;
+  queueMicrotask(() => {
+    reclaimQueued = false;
+    const count = danglingEntries;
+    danglingEntries = 0;
+    if (count === 0 || !historyInstalled) return;
+    pendingReclaimPops += 1;
+    if (count === 1) window.history.back();
+    else window.history.go(-count);
+  });
+}
 
 /**
  * Open a dismissible overlay as a new nav level: record a history entry
@@ -289,27 +344,60 @@ let pendingReclaimPops = 0;
  * UI-driven close keeps the history in lockstep.
  */
 export function openNavOverlay(id: string, close: () => void): void {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || !historyInstalled) return;
   overlayStack.push({ id, close });
-  pushState('', {});
+  if (!takeDanglingEntry()) pushState('', {});
 }
 
 /**
  * Remove an overlay from the stack in response to it being dismissed by
- * its own UI. When this isn't already running inside a history pop, it
- * reclaims the dangling history entry with `history.back()` (swallowed
- * by `suppressNextPop`) so the browser depth matches the stack. No-op if
- * the overlay was already popped (e.g. the system back button closed
- * it), which keeps double-dismissal idempotent.
+ * its own UI. When this isn't already running inside a history pop, its
+ * history entry is reclaimed (see `danglingEntries`) so the browser depth
+ * matches the stack. No-op if the overlay was already popped (e.g. the
+ * system back button closed it), which keeps double-dismissal idempotent.
  */
 export function closeNavOverlay(id: string): void {
   const idx = overlayStack.findIndex((o) => o.id === id);
   if (idx === -1) return;
   overlayStack.splice(idx, 1);
   if (!poppingOverlayFromHistory && typeof window !== 'undefined') {
-    pendingReclaimPops += 1;
-    window.history.back();
+    danglingEntries += 1;
+    reclaimEntries();
   }
+}
+
+function dismissAllOverlays(): void {
+  const open = overlayStack.reverse();
+  overlayStack = [];
+  poppingOverlayFromHistory = true;
+  try {
+    for (const overlay of open) overlay.close();
+  } finally {
+    poppingOverlayFromHistory = false;
+  }
+}
+
+let navOverlaySeq = 0;
+
+/**
+ * Give a sheet, dialog or menu its Back handling: while `isOpen()` holds it
+ * owns one nav level, and system Back runs `close`. Call it while a
+ * component initialises. Does nothing outside the mobile shell.
+ */
+export function useNavOverlay(isOpen: () => unknown, close: () => void): void {
+  const id = `overlay-${++navOverlaySeq}`;
+  // Derived, so the effect re-runs only when this value changes: open and
+  // closed, or another item of a queue taking the dialog over.
+  const open = $derived(isOpen());
+  $effect(() => {
+    // Tracks the install too, so a surface open before the shell mounts
+    // gets its level then.
+    if (!open || !historyInstalled) return;
+    // Untracked: SvelteKit's pushState reads page state, which would make
+    // this effect re-run, and close and reopen the level, on every push.
+    untrack(() => openNavOverlay(id, close));
+    return () => closeNavOverlay(id);
+  });
 }
 
 /**
@@ -323,7 +411,7 @@ export function installMobileHistoryNav(): () => void {
   // Fresh mount = fresh nav; drop any base stack left by a prior shell and
   // reset the live state to the home root.
   backStack = [];
-  currentBase = { screen: 'home', view: 'home', folderId: null };
+  currentBase = HOME_ROOT;
 
   const onPopState = () => {
     // A bookkeeping pop from a UI-initiated overlay close — already
@@ -350,10 +438,10 @@ export function installMobileHistoryNav(): () => void {
     // folder, the previous bucket. Only once the stack drains do we fall
     // back to the home root.
     if (backStack.length > 0) {
-      restoreBase(backStack.pop()!);
+      applyBase(backStack.pop()!);
       return;
     }
-    setMobileScreen('home');
+    applyBase({ ...currentBase, side: null, detail: null });
   };
   window.addEventListener('popstate', onPopState);
   return () => {
@@ -361,41 +449,66 @@ export function installMobileHistoryNav(): () => void {
     historyInstalled = false;
     overlayStack = [];
     backStack = [];
-    currentBase = { screen: 'home', view: 'home', folderId: null };
+    currentBase = HOME_ROOT;
     poppingOverlayFromHistory = false;
     pendingReclaimPops = 0;
+    danglingEntries = 0;
   };
 }
 
 /**
- * Push a new history entry for the editor screen and switch state
- * to match. Use this from anything that "opens a note" — the home
- * note list, a wikilink follow, the FAB after creating a fresh
- * note. Calling it while already on the same note still pushes a
- * new entry, matching the existing `openNote` semantics.
+ * Open a note, as a new level that Back leaves: from the list, a wikilink,
+ * the FAB after creating a note. Opening the open note again still pushes.
+ * `replace` swaps the open note without a level, as a tablet's list does.
  */
-export function navigateToEditor(noteId: string) {
-  // Record where we were (home+folder, or the previous note) so a
-  // system-back pop restores it, then switch to the note.
-  pushBase({ screen: 'editor', noteId });
-  clearMobileBatchSelection();
-  setActiveNote(noteId);
-  setMobileScreen('editor');
+export function navigateToEditor(
+  noteId: string,
+  { replace = false }: { replace?: boolean } = {}
+) {
+  const detail: Detail = { kind: 'note', noteId };
+  const shown = currentBase.detail;
+  if (!replace || !shown) {
+    pushBase({ ...currentBase, detail });
+    return;
+  }
+  // The levels below that showed the same note follow the swap, so Back
+  // walks the list out without bringing the old note back.
+  for (let i = backStack.length - 1; i >= 0; i--) {
+    if (JSON.stringify(backStack[i].detail) !== JSON.stringify(shown)) break;
+    backStack[i] = { ...backStack[i], detail };
+  }
+  applyBase({ ...currentBase, detail });
 }
 
 /** Show a plugin's tab view as a screen, with back leading out of it. */
 export function navigateToTabView(pluginId: string, viewId: string) {
-  const { screen, tabView } = mobileState;
+  const { detail } = currentBase;
   if (
-    screen === 'view' &&
-    tabView?.pluginId === pluginId &&
-    tabView.viewId === viewId
+    detail?.kind === 'view' &&
+    detail.pluginId === pluginId &&
+    detail.viewId === viewId
   )
     return;
-  pushBase({ screen: 'view', pluginId, viewId });
-  clearMobileBatchSelection();
-  mobileState.tabView = { pluginId, viewId };
-  setMobileScreen('view');
+  pushBase({ ...currentBase, detail: { kind: 'view', pluginId, viewId } });
+}
+
+/** Show a plugin's sidebar view in the note list's place. */
+export function openSideView(pluginId: string, viewId: string) {
+  const { side } = currentBase;
+  if (side?.pluginId === pluginId && side.viewId === viewId) return;
+  pushBase({ ...currentBase, side: { pluginId, viewId } });
+}
+
+/**
+ * Leave the sidebar view for the note list: Back when the level below is
+ * just that, else in place, so a note opened beside it stays open.
+ */
+export function closeSideView() {
+  if (!currentBase.side) return;
+  const next = { ...currentBase, side: null };
+  const below = backStack.at(-1);
+  if (below && JSON.stringify(below) === JSON.stringify(next)) navigateBack();
+  else applyBase(next);
 }
 
 /**
@@ -422,11 +535,8 @@ export function setMobileView(view: MobileView) {
     // so back returns to it, then land at the new bucket's root (drop the
     // folder drill-down so the user doesn't stay inside a folder from the
     // previous bucket).
-    pushBase({ screen: 'home', view, folderId: null });
-    mobileState.currentFolderId = null;
-    clearMobileBatchSelection();
+    pushBase({ ...currentBase, view, folderId: null, side: null });
   }
-  mobileState.view = view;
   mobileState.fabExpanded = false;
 }
 
@@ -438,9 +548,12 @@ export function setCurrentFolder(id: string | null) {
   // Drilling into a subfolder or jumping via the breadcrumb is a forward
   // nav: record the current folder so the system back button steps back
   // out one level at a time.
-  pushBase({ screen: 'home', view: mobileState.view, folderId: id });
-  mobileState.currentFolderId = id;
-  clearMobileBatchSelection();
+  pushBase({
+    ...currentBase,
+    view: mobileState.view,
+    folderId: id,
+    side: null
+  });
 }
 
 export function setDisplayMode(mode: DisplayMode) {

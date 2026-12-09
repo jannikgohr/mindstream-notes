@@ -13,18 +13,13 @@
    * bundle) and the picker picks it up automatically.
    */
   import {
-    ArrowDown01,
-    ArrowDown10,
-    ArrowDownAZ,
-    ArrowDownZA,
     ArrowUpDown,
-    CalendarPlus,
-    Clock,
     ListSortAscending,
     ListSortDescending
   } from '@lucide/svelte';
   import { tooltip } from '$lib/actions/tooltip';
   import ContextMenu from '$lib/components/ContextMenu.svelte';
+  import SortGlyph from './SortGlyph.svelte';
   import type { MenuItem } from '$lib/components/context-menu-types';
   import {
     SORT_STRATEGIES,
@@ -142,30 +137,7 @@
     use:tooltip={`${strategyLabel} · ${tUi('sort.switch')}`}
     aria-label={tUi('sort.switch')}
   >
-    {#if strategy === 'alphabetical'}
-      {#if direction === 'asc'}
-        <ArrowDownAZ class={iconClass} />
-      {:else}
-        <ArrowDownZA class={iconClass} />
-      {/if}
-    {:else}
-      <span class="relative inline-flex">
-        {#if direction === 'asc'}
-          <ArrowDown01 class={iconClass} />
-        {:else}
-          <ArrowDown10 class={iconClass} />
-        {/if}
-        {#if strategy === 'modified'}
-          <Clock
-            class="absolute -bottom-1 -right-1 size-2.5 rounded-full bg-card"
-          />
-        {:else}
-          <CalendarPlus
-            class="absolute -bottom-1 -right-1 size-2.5 rounded-full bg-card"
-          />
-        {/if}
-      </span>
-    {/if}
+    <SortGlyph {strategy} {direction} class={iconClass} />
   </button>
 {:else}
   <div

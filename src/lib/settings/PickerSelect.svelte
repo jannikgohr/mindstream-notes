@@ -1,5 +1,6 @@
 <script lang="ts">
   /** Searchable folder/tag picker used by settings rows. */
+  import { useNavOverlay } from '$lib/mobile/state.svelte';
   import { Check, ChevronDown, Search, X } from '@lucide/svelte';
   import { tooltip } from '$lib/actions/tooltip';
 
@@ -31,6 +32,10 @@
   let root = $state<HTMLDivElement | null>(null);
   let input = $state<HTMLInputElement | null>(null);
   let open = $state(false);
+  useNavOverlay(
+    () => open,
+    () => close()
+  );
   let query = $state('');
   let highlighted = $state(0);
 
@@ -106,13 +111,13 @@
   }
 </script>
 
-<div class="relative w-full sm:w-auto" bind:this={root}>
+<div class="relative w-full desk:w-auto" bind:this={root}>
   <button
     type="button"
     aria-label={ariaLabel}
     aria-haspopup="listbox"
     aria-expanded={open}
-    class="inline-flex h-11 w-full items-center justify-between sm:h-8 sm:w-56 gap-2 rounded-md border border-input bg-background px-2 text-sm transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    class="inline-flex h-11 w-full items-center justify-between desk:h-8 desk:w-56 gap-2 rounded-md border border-input bg-background px-2 text-sm transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     onclick={() => (open ? close() : show())}
   >
     <span

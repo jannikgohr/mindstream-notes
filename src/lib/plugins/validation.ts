@@ -1323,6 +1323,15 @@ function validateSidebarView(
   assertSlug(pluginId, v?.id, `${path}.id`);
   assertI18nKey(pluginId, v.labelKey, `${path}.labelKey`);
   assertSvgPath(pluginId, v.icon, `${path}.icon`);
+  if (
+    v.followsOpenNote !== undefined &&
+    typeof v.followsOpenNote !== 'boolean'
+  ) {
+    throw new PluginValidationError(
+      pluginId,
+      `${path}.followsOpenNote must be true or false`
+    );
+  }
   if (v.actions !== undefined && !Array.isArray(v.actions)) {
     throw new PluginValidationError(
       pluginId,

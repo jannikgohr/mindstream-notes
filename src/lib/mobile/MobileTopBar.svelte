@@ -9,8 +9,8 @@
    *
    * Nav-stack ownership: everything this bar opens — the notification
    * centre, the vault switcher and the global settings dialog — holds
-   * exactly ONE history entry while any of it is open (see `anyOpen` and
-   * the effect below). The Android back button then closes the open surface
+   * exactly ONE history entry while any of it is open (see the
+   * useNavOverlay call below). The Android back button then closes the open surface
    * with one press and a second returns to the note list; switching from one
    * surface to another is a same-level swap, never a new history entry.
    */
@@ -26,7 +26,7 @@
     openSettings,
     settingsDialog
   } from '$lib/settings/store.svelte';
-  import { closeNavOverlay, openNavOverlay } from './state.svelte';
+  import { useNavOverlay } from './state.svelte';
   import MobileNotificationCenter from './MobileNotificationCenter.svelte';
   import MobileVaultSwitcher from './MobileVaultSwitcher.svelte';
   import { tooltip } from '$lib/actions/tooltip';
@@ -36,26 +36,13 @@
 
   let surface = $state<Surface | null>(null);
 
-  const NAV_ID = 'mobile-top-bar';
   const vault = $derived(currentProfile());
   const notificationCount = $derived(notificationState.items.length);
   const countLabel = $derived(
     notificationCount > 99 ? '99+' : String(notificationCount)
   );
 
-  // `navHeld` is a non-reactive mirror so the effect acquires and releases
-  // the history entry exactly once per open/closed transition.
-  const anyOpen = $derived(surface !== null || settingsDialog.open);
-  let navHeld = false;
-  $effect(() => {
-    if (anyOpen && !navHeld) {
-      navHeld = true;
-      openNavOverlay(NAV_ID, dismissAll);
-    } else if (!anyOpen && navHeld) {
-      navHeld = false;
-      closeNavOverlay(NAV_ID);
-    }
-  });
+  useNavOverlay(() => surface !== null || settingsDialog.open, dismissAll);
 
   /** The back handler: close everything this bar owns. */
   function dismissAll() {

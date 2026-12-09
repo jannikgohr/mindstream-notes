@@ -22,6 +22,7 @@
    * the source picker with no leftover photo or stream.
    */
 
+  import { useNavOverlay } from '$lib/mobile/state.svelte';
   import { Camera, Crop, ImageUp, RefreshCw, RotateCw } from '@lucide/svelte';
   import { Button } from '$lib/components/ui/button';
   import { tUi } from '$lib/settings/i18n.svelte';
@@ -58,6 +59,10 @@
     onSave: (signature: PdfSignatureSnapshot) => void;
   }
   let { open, onCancel, onSave }: Props = $props();
+  useNavOverlay(
+    () => open,
+    () => onCancel()
+  );
 
   type Mode = 'pick' | 'camera' | 'adjust' | 'crop';
 

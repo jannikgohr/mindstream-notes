@@ -9,16 +9,24 @@
    *                    → create bar (default kind, pinned kinds, menu)
    *                    → bottom nav (Home / Shared / Favourites / Trash)
    *
+   *   Side screen      → a plugin sidebar view such as the Journal
    *   Editor screen    → MobileEditor (its own header, no FAB/nav)
    *
    * Screen switching is driven by `mobileState.screen`; tapping a note
    * flips it to 'editor', the editor's back arrow flips it back. The
    * shared `ui.activeNoteId` carries which note is open.
    *
+   * From 720px wide (tablets, in either orientation) the list, or the
+   * sidebar view in its place, and the open note sit side by side. The nav
+   * state is the same; only the rendering differs, so rotating keeps it.
+   * A note opened from the list pane replaces the open one rather than
+   * stacking up Back levels; a link followed in the note still stacks.
+   *
    * The shell wraps everything in safe-area padding so it doesn't paint
    * under the Android status bar or gesture bar with edge-to-edge on.
    */
   import { onMount } from 'svelte';
+  import { MediaQuery } from 'svelte/reactivity';
   import { isTauri } from '$lib/api/core';
   import { nativeDeviceUi } from '$lib/native-device-ui.svelte';
   import {
@@ -56,10 +64,12 @@
   import MobileBottomNav from './MobileBottomNav.svelte';
   import MobileEditor from './MobileEditor.svelte';
   import MobileTabView from './MobileTabView.svelte';
+  import MobileSideView from './MobileSideView.svelte';
   import LazyMobileSettingsDialog from './LazyMobileSettingsDialog.svelte';
   import NameInputSheet from './NameInputSheet.svelte';
   import MobileSharedActions from './MobileSharedActions.svelte';
   import { ensureTreeLoaded, loadTree, tree } from '$lib/stores/tree.svelte';
+  import { ui } from '$lib/state.svelte';
   import {
     cancelCreate,
     commitCreate,
@@ -96,6 +106,8 @@
   });
 
   onMount(() => {
+    // Touch-sized controls at any width; see the `desk` variant in app.css.
+    document.documentElement.dataset.shell = 'mobile';
     const onboardingNote = takeOnboardingNote();
     if (onboardingNote) void loadTree().then(() => openNote(onboardingNote));
     if (!tree.ready) void ensureTreeLoaded();
@@ -129,6 +141,7 @@
         pushToast(tUi('notifications.sync.noteCopied'), { durationMs: 0 });
     });
     return () => {
+      delete document.documentElement.dataset.shell;
       unsubCopies();
       unsubHistory();
       unsubIntent();
@@ -136,8 +149,15 @@
     };
   });
 
+  const twoPane = new MediaQuery('(min-width: 720px)', false);
+  // The pane the user last touched. Notes opened from the list pane (its
+  // rows, the Journal, search) replace the open note.
+  let lastPane: 'list' | 'detail' = 'list';
+
   function openNote(id: string) {
-    navigateToEditor(id);
+    navigateToEditor(id, {
+      replace: twoPane.current && lastPane === 'list'
+    });
   }
 
   const createTarget = $derived(
@@ -324,8 +344,11 @@
     );
   }
 
+  const listVisible = $derived(
+    twoPane.current ? !mobileState.sideView : mobileState.screen === 'home'
+  );
   const createBarVisible = $derived(
-    mobileState.screen === 'home' && !mobileBatchSelection.active
+    listVisible && !mobileBatchSelection.active
   );
   const fabVisible = $derived(createBarVisible && createTarget !== null);
   const sharedActionsVisible = $derived(
@@ -334,39 +357,51 @@
       mobileState.currentFolderId === null
   );
 
-  const showHome = $derived(mobileState.screen === 'home');
+  const openNoteId = $derived(
+    twoPane.current && mobileState.screen === 'editor' ? ui.activeNoteId : null
+  );
 </script>
 
-<div data-app-shell class="safe-x flex h-full w-full flex-col">
-  {#if showHome}
-    <div class="safe-top flex shrink-0 flex-col bg-surface-0">
-      <MobileTopBar />
-    </div>
-
-    <div class="relative flex min-h-0 flex-1 flex-col">
-      <div class="flex shrink-0 items-center gap-2 px-3 pb-1 pt-1.5">
-        <MobileBreadcrumb />
-        <MobileToolbar />
-      </div>
-      <MobileNoteList
-        onOpenNote={openNote}
-        reserveFabSpace={fabVisible || sharedActionsVisible}
-      />
-      {#if fabVisible}
-        <MobileFab
-          actions={createActions}
-          barCount={createBarCount}
-          extras={templateActions}
-          onMove={moveCreate}
-          onTogglePin={togglePinnedCreate}
-        />
-      {:else if sharedActionsVisible}
-        <MobileSharedActions />
+<div
+  data-app-shell
+  class="safe-x flex h-full w-full {twoPane.current ? 'flex-row' : 'flex-col'}"
+>
+  {#if twoPane.current}
+    <div
+      class="flex h-full w-80 shrink-0 flex-col border-r border-border lg:w-96"
+      onpointerdowncapture={() => (lastPane = 'list')}
+    >
+      {#if mobileState.sideView}
+        <div class="safe-top safe-bottom flex h-full flex-col">
+          <MobileSideView {...mobileState.sideView} />
+        </div>
+      {:else}
+        {@render home()}
       {/if}
     </div>
-
-    <div class="safe-bottom shrink-0 bg-surface-0">
-      <MobileBottomNav />
+    <!-- Layout containment makes this pane the box the editor's fixed
+         toolbar and sheets position against, so they stay out of the list. -->
+    <div
+      class="detail-pane safe-top safe-bottom flex h-full min-w-0 flex-1 flex-col"
+      onpointerdowncapture={() => (lastPane = 'detail')}
+    >
+      {#if mobileState.screen === 'view' && mobileState.tabView}
+        <MobileTabView {...mobileState.tabView} />
+      {:else if mobileState.screen === 'editor'}
+        <MobileEditor />
+      {:else}
+        <p
+          class="m-auto max-w-xs px-6 text-center text-sm text-muted-foreground"
+        >
+          {tUi('mobile.noNoteOpen')}
+        </p>
+      {/if}
+    </div>
+  {:else if mobileState.screen === 'home'}
+    {@render home()}
+  {:else if mobileState.screen === 'side' && mobileState.sideView}
+    <div class="safe-top safe-bottom flex h-full w-full flex-col">
+      <MobileSideView {...mobileState.sideView} />
     </div>
   {:else if mobileState.screen === 'view' && mobileState.tabView}
     <div class="safe-top safe-bottom flex h-full w-full flex-col">
@@ -378,6 +413,39 @@
     </div>
   {/if}
 </div>
+
+{#snippet home()}
+  <div class="safe-top flex shrink-0 flex-col bg-surface-0">
+    <MobileTopBar />
+  </div>
+
+  <div class="relative flex min-h-0 flex-1 flex-col">
+    <div class="flex shrink-0 items-center gap-2 px-3 pb-1 pt-1.5">
+      <MobileBreadcrumb />
+      <MobileToolbar />
+    </div>
+    <MobileNoteList
+      onOpenNote={openNote}
+      reserveFabSpace={fabVisible || sharedActionsVisible}
+      {openNoteId}
+    />
+    {#if fabVisible}
+      <MobileFab
+        actions={createActions}
+        barCount={createBarCount}
+        extras={templateActions}
+        onMove={moveCreate}
+        onTogglePin={togglePinnedCreate}
+      />
+    {:else if sharedActionsVisible}
+      <MobileSharedActions />
+    {/if}
+  </div>
+
+  <div class="safe-bottom shrink-0 bg-surface-0">
+    <MobileBottomNav />
+  </div>
+{/snippet}
 
 {#if mobileCreate.prompt}
   {@const labels = promptLabels(mobileCreate.prompt)}
@@ -400,3 +468,9 @@
   accept="application/pdf,.pdf"
   onchange={(e) => void onPdfPicked(e)}
 />
+
+<style>
+  .detail-pane {
+    contain: layout;
+  }
+</style>

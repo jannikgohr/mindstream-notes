@@ -7,6 +7,7 @@
    * Designed to be the only context menu in the app — the global webview
    * default is suppressed in step 3.
    */
+  import { useNavOverlay } from '$lib/mobile/state.svelte';
   import { onMount } from 'svelte';
   import { ChevronRight } from '@lucide/svelte';
   import { getSettingValue } from '$lib/settings/store.svelte';
@@ -50,6 +51,10 @@
     placement = 'below',
     onClose
   }: Props = $props();
+  useNavOverlay(
+    () => true,
+    () => onClose()
+  );
   let menuEl: HTMLDivElement | null = $state(null);
   let activeSubmenu = $state<number | null>(null);
   let submenuEl: HTMLDivElement | null = $state(null);

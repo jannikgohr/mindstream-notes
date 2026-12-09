@@ -8,6 +8,7 @@
    * comment there for why); this file is just the visual shell.
    */
 
+  import { useNavOverlay } from '$lib/mobile/state.svelte';
   import { AlertDialog } from 'bits-ui';
   import { Button } from '$lib/components/ui/button';
   import { openExternalUrl } from '$lib/api/external-url';
@@ -45,6 +46,12 @@
     confirmQueue.items = confirmQueue.items.slice(1);
     item.resolve(answer);
   }
+
+  // Keyed on the item, so each queued dialog gets its own Back level.
+  useNavOverlay(
+    () => current,
+    () => resolveWith(false)
+  );
 </script>
 
 <AlertDialog.Root

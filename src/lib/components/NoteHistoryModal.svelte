@@ -6,6 +6,7 @@
    * cancels (handled by the Dialog's onOpenChange). Mobile keeps the inline
    * detail view in NoteHistorySection instead of this modal.
    */
+  import { useNavOverlay } from '$lib/mobile/state.svelte';
   import { Dialog, Tabs } from 'bits-ui';
   import { X } from '@lucide/svelte';
   import ReadonlyNoteView from './history/ReadonlyNoteView.svelte';
@@ -31,6 +32,10 @@
     onRestore
   }: Props = $props();
 
+  useNavOverlay(
+    () => true,
+    () => onClose()
+  );
   let tab = $state<'current' | 'diff' | 'old'>('diff');
   const oldLabel = $derived(
     tUi('history.modal.oldTab').replace('{date}', formatNoteDateTime(created))
