@@ -23,6 +23,8 @@ export interface Spec {
   fresh?: string;
   /** Device name → a database from 0.4 it starts on. */
   databases?: Record<string, string>;
+  /** Tells apart the runs of a file that runs its scenario more than once. */
+  variant?: string;
 }
 
 export interface Context {
@@ -56,8 +58,9 @@ export async function scenario(
   spec: Spec,
   body: (ctx: Context) => Promise<Expected>
 ) {
-  const name = basename(process.argv[1], '.ts');
-  const runDir = mkdtempSync(join(tmpdir(), `sync-lab-${name}-`));
+  const file = basename(process.argv[1], '.ts');
+  const name = spec.variant ? `${file} (${spec.variant})` : file;
+  const runDir = mkdtempSync(join(tmpdir(), `sync-lab-${file}-`));
   setLogFile(join(runDir, 'scenario.log'));
   const started = Date.now();
   const problems: string[] = [];
