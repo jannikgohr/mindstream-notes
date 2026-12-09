@@ -21,15 +21,15 @@ folders.
 
 ## What happens on the first start
 
-1. The app moves the old database of each vault on the device aside,
-   unchanged, and starts a new one in its place.
+1. The app moves the old database of a vault aside, unchanged, and starts a
+   new one in its place.
 2. On the desktop, it brings the notes of every vault over before it opens a
    window, so the window can take a while to appear when a vault is large or
    has many attachments. If the app is closed in the middle, nothing is half
    done: the next start does that vault's import again.
-3. The first window then lists each vault: how many notes, folders and
-   attachments came over, the folders that were shared, and where the old data
-   is kept. The list shows until you close it with **Continue**.
+3. On the desktop, the first window then lists each vault: how many notes,
+   folders and attachments came over, the folders that were shared, and where
+   the old data is kept. The list shows until you close it with **Continue**.
 
 The import happens once per vault. Later starts open the new vaults as usual.
 
