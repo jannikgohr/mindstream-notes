@@ -554,13 +554,17 @@ fn apply_at(
             )?;
         // What the import brought is a version of the row, not an edit to
         // it: a later version on the server stands, as for a body-only note.
-        // A move made here since stands on its own (`moved_later`).
+        // A move made here since keeps the row where it put it, and the rest
+        // still comes from the server.
         let server_later = imported_unmet
             && existing.as_ref().is_some_and(|local| {
                 wire_time(payload.modified).is_some_and(|remote| remote > local.modified)
-                    && !local.order.is_later_than(&payload.order)
             });
-        let keep_local_meta = unsent_here && !data_only && !server_later;
+        let moved_here_later = existing
+            .as_ref()
+            .is_some_and(|local| local.order.is_later_than(&payload.order));
+        let keep_local_meta = unsent_here && !data_only && !(server_later && !moved_here_later);
+        let keep_local_name = keep_local_meta && !server_later;
         // Where the row is is a move of it, and the later move stands even
         // over unsent changes here.
         let moved_later = existing
@@ -691,7 +695,7 @@ fn apply_at(
         let remote_created = wire_time(payload.created);
         let remote_modified = wire_time(payload.modified);
         let (final_created, final_modified) = match &existing {
-            Some(local) if keep_local_meta => (local.created, local.modified),
+            Some(local) if keep_local_name => (local.created, local.modified),
             Some(local) => (
                 remote_created.unwrap_or(local.created),
                 remote_modified.unwrap_or(local.modified),
@@ -714,7 +718,7 @@ fn apply_at(
         } else {
             remote_parent
         };
-        let final_title = if keep_local_meta {
+        let final_title = if keep_local_name {
             existing
                 .as_ref()
                 .map(|l| l.title.clone())
@@ -736,7 +740,7 @@ fn apply_at(
             // trashed.
             payload.trashed_at.map(|at| wire_time(at).unwrap_or(now))
         };
-        let final_note_kind = if keep_local_meta {
+        let final_note_kind = if keep_local_name {
             existing
                 .as_ref()
                 .map(|l| l.note_kind.clone())
