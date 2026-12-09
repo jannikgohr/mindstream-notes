@@ -694,6 +694,21 @@
     ) {
       return;
     }
+    // A plugin view's keys act on the note row holding focus: a selected
+    // note can leave the view, as when the Journal moves to another day.
+    if (pluginView) {
+      const row =
+        eventTarget instanceof Element
+          ? eventTarget.closest<HTMLElement>('[data-note-id]')
+          : null;
+      const id = row?.dataset.noteId;
+      if (!id) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const items = await menuItemsForTarget({ kind: 'note', id });
+      menuItemForShortcut(items, e.key)?.onSelect?.();
+      return;
+    }
     const targetKey =
       activeKey && (selectedKeys.length === 0 || selectedKeySet.has(activeKey))
         ? activeKey

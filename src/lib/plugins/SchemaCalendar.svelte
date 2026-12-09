@@ -122,11 +122,13 @@
                       ? 'font-semibold'
                       : ''}"
                   >
-                    {#snippet child({ props })}
+                    {#snippet child({ props, disabled })}
                       <div
                         {...props}
                         ondblclick={() => {
-                          if (node.onOpen)
+                          // Where a click can't pick the day, as outside
+                          // the month, a double-click can't open it.
+                          if (node.onOpen && !disabled)
                             onEvent(node.onOpen, date.toString());
                         }}
                         use:tooltip={mark?.title &&

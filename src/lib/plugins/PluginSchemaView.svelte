@@ -231,6 +231,7 @@
           <li
             class="group flex items-center gap-0.5 rounded-md pr-1 hover:bg-accent has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring"
             class:bg-accent={notes.selected(note.id)}
+            data-note-id={note.id}
           >
             {#if notes.renaming === note.id}
               <div class="flex h-8 min-w-0 flex-1 items-center gap-2 px-2">

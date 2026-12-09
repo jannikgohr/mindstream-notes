@@ -372,6 +372,18 @@ test.describe('plugin framework — bundled Journal plugin', () => {
     await page.keyboard.press('F2');
     await expect(view.getByRole('textbox')).toHaveValue('Ideas');
     await page.keyboard.press('Escape');
+    // Once the calendar moves on, the keys leave the note it no longer shows.
+    await ideas.click();
+    const today = view.locator(
+      `[data-bits-day][data-value="${await view.locator('[data-bits-day][data-selected]').getAttribute('data-value')}"]`
+    );
+    await view
+      .locator('[data-bits-day]:not([data-selected]):not([data-disabled])')
+      .first()
+      .click();
+    await expect(ideas).toHaveCount(0);
+    await page.keyboard.press('Delete');
+    await today.click();
     await ideas.click();
     await page.keyboard.press('Delete');
     await expect(ideas).toHaveCount(0);
@@ -412,9 +424,19 @@ test.describe('plugin framework — bundled Journal plugin', () => {
       0
     );
 
+    // A day outside the month can't be picked, so a double-click on it
+    // sends nothing. Events run in order: once the next one has opened its
+    // note, this one would have too.
+    const outside = view.locator('[data-bits-day][data-outside-month]').first();
+    const outsideDay = await outside.getAttribute('data-value');
+    await outside.dispatchEvent('dblclick');
+
     await cell.dblclick();
     await expect(
       page.getByRole('tab', { name: day, exact: true })
     ).toHaveAttribute('aria-selected', 'true');
+    await expect(
+      page.getByRole('tab', { name: outsideDay!, exact: true })
+    ).toHaveCount(0);
   });
 });

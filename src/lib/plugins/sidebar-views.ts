@@ -50,8 +50,8 @@ export function onSidebarViewAction(
 
 /**
  * What the file tree lends a sidebar view's note rows, the rows that open a
- * note: its selection, which F2 and Delete act on, its note menu and its
- * inline rename.
+ * note: its selection, its note menu and its inline rename. F2 and Delete act
+ * on the row holding focus, marked with `data-note-id`.
  */
 export interface SidebarNoteRows {
   select(noteId: string): void;
