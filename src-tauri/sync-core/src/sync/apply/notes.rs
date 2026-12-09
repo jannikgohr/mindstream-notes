@@ -410,6 +410,37 @@ fn apply_at(
                         ],
                     )?;
                 }
+                // Tags and plugin data the server's version holds go up
+                // with the row instead of being written over. Tags the
+                // import brought without a state are only in `note_tags`.
+                let local_tags_state = if local.tags_state.is_empty() {
+                    tags_crdt::init(&local_tags)
+                } else {
+                    local.tags_state.clone()
+                };
+                let tags_state = tags_crdt::merge(&local_tags_state, &payload.tags_state);
+                let plugin_data_state = mindstream_storage_core::plugin_data::merge(
+                    &local.plugin_data_state,
+                    &payload.plugin_data_state,
+                );
+                tx.execute(
+                    "UPDATE notes SET tags_state = ?2, plugin_data_state = ?3 WHERE id = ?1",
+                    params![
+                        payload.id,
+                        tags_state,
+                        (!plugin_data_state.is_empty()).then_some(plugin_data_state)
+                    ],
+                )?;
+                tx.execute(
+                    "DELETE FROM note_tags WHERE note_id = ?1",
+                    params![payload.id],
+                )?;
+                for tag in tags_crdt::tags(&tags_state) {
+                    tx.execute(
+                        "INSERT INTO note_tags(note_id, tag) VALUES (?1, ?2)",
+                        params![payload.id, tag],
+                    )?;
+                }
                 if let (Some(uid), Some(etag)) = (uid, etag) {
                     sync_items::set_live(tx, "note", &payload.id, spaces::id(scope), uid, etag)?;
                 }
