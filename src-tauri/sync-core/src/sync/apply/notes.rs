@@ -775,7 +775,7 @@ fn apply_at(
             // time of the two.
             Some(local) if kept.is_some() => {
                 let remote = remote_modified.unwrap_or(local.modified);
-                if local.modified >= remote {
+                if local.modified > remote {
                     (local.created, local.modified)
                 } else {
                     (remote_created.unwrap_or(local.created), remote)
@@ -883,7 +883,11 @@ fn apply_at(
         // lacks: edits made where it was. Those go up, without its name and
         // place going with them.
         let brings_content = preserve_local_edits && changes_space && local_adds_content;
+        // A later time kept from this device's version goes up too.
+        let keeps_time = kept.is_some()
+            && (final_created, final_modified) != (payload.created, payload.modified);
         let final_unsent = keeps_local
+            || keeps_time
             || brings_content
             || lost_on_server
             || ((preserve_local_edits || import_lost)

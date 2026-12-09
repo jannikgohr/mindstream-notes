@@ -1965,13 +1965,26 @@ fn a_later_0_4_name_stands_next_to_a_move_made_since() {
 fn a_later_0_4_edit_keeps_its_time_through_the_meeting() {
     let older = old_vault_with_archive();
     let later = old_vault_with_archive();
-    rusqlite::Connection::open(later.join("old.db"))
-        .unwrap()
-        .execute(
-            "UPDATE notes SET modified = '2026-02-01T00:00:00Z' WHERE id = 'edited'",
-            [],
+    // `pdf` has no state to merge: only its time differs.
+    for (dir, modified) in [
+        (&older, "2026-01-01T00:00:00Z"),
+        (&later, "2026-02-01T00:00:00Z"),
+    ] {
+        let old = rusqlite::Connection::open(dir.join("old.db")).unwrap();
+        old.execute(
+            "INSERT INTO notes (id, title, body, created, modified, note_kind)
+             VALUES ('pdf', 'Spec', '', '2026-01-01T00:00:00Z', ?1, 'pdf')",
+            [modified],
         )
         .unwrap();
+        if dir == &later {
+            old.execute(
+                "UPDATE notes SET modified = ?1 WHERE id = 'edited'",
+                [modified],
+            )
+            .unwrap();
+        }
+    }
     let first = imported(&older);
     let second = imported(&later);
     let mut vault = Vault::default();
@@ -1981,16 +1994,18 @@ fn a_later_0_4_edit_keeps_its_time_through_the_meeting() {
     vault.pull(&first);
     let february = mindstream_storage_core::time::from_rfc3339("2026-02-01T00:00:00Z").unwrap();
     for db in [&first, &second] {
-        let modified: i64 = db
-            .with_conn(|c| {
-                Ok(
-                    c.query_row("SELECT modified FROM notes WHERE id = 'edited'", [], |r| {
-                        r.get(0)
-                    })?,
-                )
-            })
-            .unwrap();
-        assert_eq!(modified, february);
+        let modified = rows(
+            db,
+            "SELECT id, CAST(modified AS TEXT) FROM notes WHERE id IN ('edited', 'pdf') ORDER BY id",
+        );
+        let february = Some(february.to_string());
+        assert_eq!(
+            modified,
+            [
+                ("edited".to_string(), february.clone()),
+                ("pdf".to_string(), february)
+            ]
+        );
     }
     for dir in [older, later] {
         std::fs::remove_dir_all(&dir).ok();
