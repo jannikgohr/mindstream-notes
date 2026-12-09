@@ -74,7 +74,8 @@ export async function scanForUpdateNotifications(force = false): Promise<void> {
         data: {
           version: available.version,
           currentVersion: available.currentVersion,
-          manual: available.manual !== undefined
+          manual: available.manual !== undefined,
+          breaking: available.breaking !== undefined
         },
         onOpen: async () => {
           // The offer can be hours old, and every successful check, this one

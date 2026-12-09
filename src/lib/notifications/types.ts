@@ -28,6 +28,7 @@ export interface UpdateNotificationData {
   version: string;
   currentVersion: string;
   manual: boolean;
+  breaking: boolean;
 }
 
 /** An invitation to a shared folder that waits for an answer. */
