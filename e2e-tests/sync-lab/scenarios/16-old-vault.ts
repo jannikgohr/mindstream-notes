@@ -11,7 +11,7 @@
 // once. Either way each row is one server item, which both devices link, and
 // a third device's first pull brings one item per row.
 // Remove after 0.5.x with the old vault import.
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -72,13 +72,13 @@ const seedE = (() => {
   return Y.encodeStateAsUpdate(doc);
 })();
 
+const scratch = mkdtempSync(join(tmpdir(), 'sync-lab-old-vault-'));
+process.once('exit', () => rmSync(scratch, { recursive: true, force: true }));
+
 /** The vault both devices held, at the last 0.4 schema, with `texts` as the
  *  bodies and times of Q and R. */
 function oldVault(texts: Record<'q' | 'r', [string, string]>) {
-  const file = join(
-    mkdtempSync(join(tmpdir(), 'sync-lab-old-vault-')),
-    'old.db'
-  );
+  const file = join(mkdtempSync(join(scratch, 'vault-')), 'old.db');
   const db = new DatabaseSync(file);
   const schema = readFileSync(
     join(repoRoot, 'src-tauri/storage-core/src/old_vault/old_schema.sql'),
@@ -158,7 +158,8 @@ for (const together of [false, true]) {
         ? { a1: 'owner', a2: 'owner', a3: 'owner' }
         : { a1: 'owner', a2: 'owner' },
       databases: files,
-      fresh: 'owner'
+      fresh: 'owner',
+      variant: together ? 'both at once' : 'one after the other'
     },
     async ({ d: { a1, a2, a3 }, problems }) => {
       await append(a1, 'note_old_e', 'A1-E');

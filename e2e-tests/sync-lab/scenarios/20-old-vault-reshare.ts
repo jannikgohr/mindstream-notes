@@ -15,7 +15,7 @@
 //   owner's T, while S and Added still stay private.
 // m2 imports the same copy as m1 and first syncs after the member accepted.
 // Remove after 0.5.x with the old vault import.
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -37,12 +37,12 @@ const seedE = (() => {
 const older = '2026-11-01T10:00:00Z';
 const newer = '2026-11-02T10:00:00Z';
 
+const scratch = mkdtempSync(join(tmpdir(), 'sync-lab-old-vault-reshare-'));
+process.once('exit', () => rmSync(scratch, { recursive: true, force: true }));
+
 /** A 0.4 vault holding the two shared folders as `side` saw them. */
 function oldVault(side: 'owner' | 'member') {
-  const file = join(
-    mkdtempSync(join(tmpdir(), 'sync-lab-old-vault-reshare-')),
-    'old.db'
-  );
+  const file = join(mkdtempSync(join(scratch, `${side}-`)), 'old.db');
   const db = new DatabaseSync(file);
   const schema = readFileSync(
     join(repoRoot, 'src-tauri/storage-core/src/old_vault/old_schema.sql'),
