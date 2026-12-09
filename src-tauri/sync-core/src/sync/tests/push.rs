@@ -1106,6 +1106,91 @@ fn a_pull_downloads_nothing_this_device_already_holds() {
     );
 }
 
+/// A device shares a folder of its vault: each row in it moves, as a delete
+/// in the vault and a new item in the share. The next pull lists the
+/// device's own deletes again and counts none of them, and another device
+/// counts each row that moved once.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_pull_counts_a_moved_row_once_and_its_own_deletes_not_at_all() {
+    use super::quarantine::{move_note, new_note, signup};
+    use crate::sharing::{ShareManifest, COLLECTION_TYPE_SHARED};
+    let (account, username) = signup("pull-counts");
+    let seal = room_keys::Seal::from_session_secret(&[9; 32]).unwrap();
+    let sync = |db: &Db| {
+        let Ok(mut delta) = run(db, &account, Some(&username), Some(&seal)) else {
+            panic!("sync failed");
+        };
+        room_keys::keep(db, Some(&seal), std::mem::take(&mut delta.room_keys)).unwrap();
+        (delta.report.notes_pulled, delta.report.folders_pulled)
+    };
+    let first = open_memory_for_tests();
+    first
+        .with_conn(|c| {
+            c.execute(
+                "INSERT INTO collections (id, name, position, created, modified, pushed_rev)
+                 VALUES ('f', 'F', 0, 1, 1, 0)",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    for id in ["n1", "n2"] {
+        new_note(&first, id);
+        move_note(&first, id, Some("f"));
+    }
+    sync(&first);
+    sync(&first);
+    let second = open_memory_for_tests();
+    sync(&second);
+    assert_eq!(sync(&second), (0, 0));
+
+    let cm = account.collection_manager().unwrap();
+    let manifest = ShareManifest {
+        root_folder_id: "f".into(),
+    };
+    let space = cm
+        .create(
+            COLLECTION_TYPE_SHARED,
+            &ItemMetadata::new(),
+            &serde_json::to_vec(&manifest).unwrap(),
+        )
+        .unwrap();
+    cm.upload(&space, None).unwrap();
+    first
+        .with_conn(|c| {
+            spaces::share_for_tests(c, space.uid(), Some("admin"), Some(&username), true)?;
+            crate::sharing::rehome_folder_subtree(c, "f", Some(space.uid()))?;
+            c.execute("UPDATE collections SET anchor = 1 WHERE id = 'f'", [])?;
+            Ok(())
+        })
+        .unwrap();
+    sync(&first);
+    assert_eq!(sync(&first), (0, 0), "the sharing device");
+    assert_eq!(sync(&second), (2, 1), "the other device");
+
+    // A delete for good still counts where it takes a row.
+    first
+        .with_conn(|c| mindstream_storage_core::notes::purge(c, "n2"))
+        .unwrap();
+    sync(&first);
+    assert_eq!(sync(&first), (0, 0), "the deleting device");
+    assert_eq!(sync(&second), (1, 0), "the other device");
+
+    // So does one that takes a folder and the notes in it.
+    first
+        .with_conn_mut(|c| {
+            mindstream_storage_core::tree_batch::purge_many_items(
+                c,
+                vec![mindstream_storage_core::tree_batch::TreeItemRef::Folder { id: "f".into() }],
+            )
+        })
+        .unwrap();
+    sync(&first);
+    assert_eq!(sync(&first), (0, 0), "the deleting device");
+    assert_eq!(sync(&second), (1, 1), "the other device");
+}
+
 /// Another device deleted a note and, before it, the note's attachment. The
 /// note goes first here too, or the attachment's delete finds a note that
 /// still shows it and keeps it to send again.

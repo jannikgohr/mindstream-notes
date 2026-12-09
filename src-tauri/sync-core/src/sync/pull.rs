@@ -41,7 +41,8 @@ const HEADER_PAGE: usize = 500;
 /// Revisions this process put up itself, as `(collection, uid, etag)`, that the
 /// next pull has not met yet. Only these are not fetched again. A pulled
 /// revision always is: the pull writes it again on purpose, to repair a row
-/// it wrote before what the row depends on had arrived.
+/// it wrote before what the row depends on had arrived. A delete among them
+/// is applied again too, and not counted as pulled.
 static OWN_PUSHES: Mutex<BTreeSet<(String, String, String)>> = Mutex::new(BTreeSet::new());
 
 /// The row that went up as `etag` of `uid` is that revision as it stands,
@@ -724,8 +725,16 @@ impl Applier<'_> {
         let note_waits = self.refused.iter().any(|(of, _)| *of == ItemKind::Note);
         let refused = &mut self.refused;
         let mut refuse = || refused.push((kind, item.clone()));
+        // A delete counts unless it is half of a move, which counts as the
+        // item the row moved to, or one this device pushed, listed again.
+        let mut counted = true;
         if let Body::Deleted = body {
             let fate = Fate::of(&meta);
+            let collection = db.with_conn(|c| wire_space(c, scope))?;
+            let own = OWN_PUSHES.lock().is_ok_and(|mut pushed| {
+                pushed.remove(&(collection, uid.to_string(), etag.to_string()))
+            });
+            counted = !own && fate.moved_to.is_none();
             match kind {
                 ItemKind::Folder => {
                     db.with_conn(|c| apply_remote_delete(c, "collections", uid, scope, &fate))?
@@ -741,6 +750,7 @@ impl Applier<'_> {
             }
         }
         match body {
+            Body::Deleted if !counted => {}
             Body::Deleted | Body::Missing => match kind {
                 ItemKind::Folder => report.folders_pulled += 1,
                 ItemKind::Note => report.notes_pulled += 1,
