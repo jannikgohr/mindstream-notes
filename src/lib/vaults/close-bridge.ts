@@ -86,6 +86,12 @@ export function installWorkerCloseBridge(): () => void {
   void quitFailure.catch((error) =>
     console.warn('[vaults] quit listener unavailable', error)
   );
+  const updateFailure = listen(TauriEventName.UpdateFailed, (notice) => {
+    pushToast(notice.message, { variant: 'error', durationMs: 0 });
+  });
+  void updateFailure.catch((error) =>
+    console.warn('[vaults] update failure listener unavailable', error)
+  );
   // Register only after the event listener exists. A loading window cannot be
   // mistaken for a saved window by the native worker.
   void subscription
@@ -109,6 +115,7 @@ export function installWorkerCloseBridge(): () => void {
     participant.dispose();
     void captureFailure.then((unlisten) => unlisten()).catch(() => {});
     void quitFailure.then((unlisten) => unlisten()).catch(() => {});
+    void updateFailure.then((unlisten) => unlisten()).catch(() => {});
     void subscription.then((unlisten) => unlisten()).catch(() => {});
   };
 }

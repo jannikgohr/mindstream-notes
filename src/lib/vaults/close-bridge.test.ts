@@ -109,6 +109,7 @@ describe('worker close bridge', () => {
     );
     expect(unlisten.get('capture-failed')).toHaveBeenCalled();
     expect(unlisten.get('environment-quit-failed')).toHaveBeenCalled();
+    expect(unlisten.get('update-failed')).toHaveBeenCalled();
   });
 
   it('never declares readiness when stopped before the listener registers', async () => {
@@ -250,7 +251,7 @@ describe('worker close bridge', () => {
     expect(first.phase).toHaveBeenCalledTimes(1);
   });
 
-  it('shows capture and quit failures from the coordinator', () => {
+  it('shows capture, quit and update failures from the coordinator', () => {
     const { send } = events();
     installWorkerCloseBridge();
     send('capture-failed', { message: 'Vault is locked' });
@@ -263,17 +264,24 @@ describe('worker close bridge', () => {
       'vault.closeFailed Saving failed.',
       { variant: 'error', durationMs: 0 }
     );
+    // No vault failed to close, so the close-failure text stays out.
+    send('update-failed', { message: 'Update failed: 404' });
+    expect(mocks.pushToast).toHaveBeenLastCalledWith('Update failed: 404', {
+      variant: 'error',
+      durationMs: 0
+    });
   });
 
   it('warns about every listener that cannot be registered', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     mocks.listen.mockRejectedValue(new Error('no event bus'));
     const stop = installWorkerCloseBridge();
-    await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(3));
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(4));
     expect(warn.mock.calls.map(([message]) => message).sort()).toEqual([
       '[vaults] capture listener unavailable',
       '[vaults] close listener unavailable',
-      '[vaults] quit listener unavailable'
+      '[vaults] quit listener unavailable',
+      '[vaults] update failure listener unavailable'
     ]);
     stop();
     expect(mocks.invoke).not.toHaveBeenCalled();

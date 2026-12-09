@@ -24,6 +24,7 @@ pub enum AppEvent {
     SyncUnreachable,
     TrayNoteCreated,
     UiSettingsChanged,
+    UpdateFailed,
 }
 
 impl AppEvent {
@@ -50,6 +51,7 @@ impl AppEvent {
             Self::SyncUnreachable => "sync-unreachable",
             Self::TrayNoteCreated => "tray-note-created",
             Self::UiSettingsChanged => "ui-settings-changed",
+            Self::UpdateFailed => "update-failed",
         }
     }
 }
@@ -84,6 +86,7 @@ mod tests {
             (AppEvent::SyncUnreachable, "sync-unreachable"),
             (AppEvent::TrayNoteCreated, "tray-note-created"),
             (AppEvent::UiSettingsChanged, "ui-settings-changed"),
+            (AppEvent::UpdateFailed, "update-failed"),
         ];
 
         for (event, expected) in cases {

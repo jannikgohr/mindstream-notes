@@ -165,6 +165,10 @@ enum WorkerCommand {
         launch_id: Uuid,
         message: String,
     },
+    UpdateFailed {
+        launch_id: Uuid,
+        message: String,
+    },
     CloseStatus {
         launch_id: Uuid,
         operation_id: Uuid,
@@ -279,7 +283,10 @@ enum Action {
     InviteLink(String),
     Autostart(Option<bool>),
     UpdateCheck(bool),
-    UpdateInstall(Uuid),
+    UpdateInstall {
+        update_id: Uuid,
+        source: Uuid,
+    },
 }
 
 impl Book {
@@ -668,7 +675,10 @@ impl Book {
                     ));
                 }
                 self.quitting = Some(request.id);
-                action = Some(Action::UpdateInstall(update_id));
+                action = Some(Action::UpdateInstall {
+                    update_id,
+                    source: launch_id,
+                });
             }
             HostCommand::Autostart {
                 vault_id,
@@ -1990,7 +2000,7 @@ fn handle_host(app: &AppHandle, request: Request) -> AppResult<Value> {
         // draining before a previously accepted filesystem task starts.
         let job = if action
             .as_ref()
-            .is_some_and(|a| !matches!(a, Action::Quit | Action::UpdateInstall(_)))
+            .is_some_and(|a| !matches!(a, Action::Quit | Action::UpdateInstall { .. }))
         {
             Some(host.jobs.enter()?)
         } else {
@@ -2059,9 +2069,11 @@ fn handle_host(app: &AppHandle, request: Request) -> AppResult<Value> {
                         }
                         return;
                     }
-                    Action::UpdateInstall(id) => {
+                    Action::UpdateInstall { update_id, source } => {
                         crate::coordinator_shortcuts::suspend(&task_app, true);
-                        crate::coordinator_updater::install(&task_app, request_id, id);
+                        crate::coordinator_updater::install(
+                            &task_app, request_id, update_id, source,
+                        );
                         return;
                     }
                     Action::Autostart(enabled) => {
@@ -2646,7 +2658,9 @@ fn restore_update_session(
     Ok(())
 }
 
-pub(crate) fn update_failed(app: &AppHandle, operation_id: Uuid, error: AppError) {
+/// `source` is the launch that asked for the install. It is still waiting on
+/// the result and shows the failure itself.
+pub(crate) fn update_failed(app: &AppHandle, operation_id: Uuid, source: Uuid, error: AppError) {
     let host = app.state::<Host>();
     // Keep idle shutdown from winning between releasing the install fence and
     // reserving recovery workers. The reversible drain has already dropped.
@@ -2674,14 +2688,14 @@ pub(crate) fn update_failed(app: &AppHandle, operation_id: Uuid, error: AppError
         }
     }
     crate::coordinator_shortcuts::suspend(app, false);
-    notify_quit_failure(app, &format!("Update failed: {error}"));
+    log::error!("[updater] install failed: {error}");
     let targets = host
         .book
         .lock()
         .map(|book| book.device_targets())
         .unwrap_or_default();
-    for (launch_id, endpoint) in &targets {
-        if let Ok(request) = request(&WorkerCommand::QuitFailed {
+    for (launch_id, endpoint) in targets.iter().filter(|(id, _)| *id != source) {
+        if let Ok(request) = request(&WorkerCommand::UpdateFailed {
             launch_id: *launch_id,
             message: native_text(app, "nativeDialog.update.failedDetail")
                 .replace("{error}", &error.to_string()),
@@ -4031,6 +4045,18 @@ pub fn register_worker(
                     .map_err(|_| "quit failure notification unavailable".to_string())?;
                 Ok(json!({"accepted":true}))
             }
+            WorkerCommand::UpdateFailed { launch_id, message } => {
+                if launch_id != registration.launch_id {
+                    return Err("worker identity mismatch".into());
+                }
+                handle
+                    .emit(
+                        crate::app_events::AppEvent::UpdateFailed.as_str(),
+                        json!({"message":message}),
+                    )
+                    .map_err(|_| "update failure notification unavailable".to_string())?;
+                Ok(json!({"accepted":true}))
+            }
             WorkerCommand::CloseStatus {
                 launch_id,
                 operation_id,
@@ -4580,7 +4606,7 @@ mod tests {
         assert!(book.accept(instance, install.clone()).is_err());
         book.recovering = false;
         assert!(
-            matches!(book.accept(instance, install.clone()).unwrap().1, Some(Action::UpdateInstall(id)) if id == update_id)
+            matches!(book.accept(instance, install.clone()).unwrap().1, Some(Action::UpdateInstall { update_id: id, source }) if id == update_id && source == launch_id)
         );
         assert!(book.accept(instance, install.clone()).unwrap().1.is_none());
         assert!(book

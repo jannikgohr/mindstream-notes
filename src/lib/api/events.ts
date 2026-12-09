@@ -34,6 +34,7 @@ export enum TauriEventName {
   SyncUnreachable = 'sync-unreachable',
   TrayNoteCreated = 'tray-note-created',
   UiSettingsChanged = 'ui-settings-changed',
+  UpdateFailed = 'update-failed',
   VaultWorkerClose = 'vault-worker-close'
 }
 
@@ -114,6 +115,7 @@ export interface SyncLimitReached {
 export type TauriEvents = {
   'capture-failed': { message: string };
   'environment-quit-failed': { message: string };
+  'update-failed': { message: string };
   'fullscreen-note': { noteId: string; title: string };
   'custom-window-decorations-changed': boolean;
   'native-menu-command': unknown;

@@ -96,7 +96,7 @@ fn unavailable() -> AppError {
     AppError::InvalidArg("the selected update is unavailable; check for updates again".into())
 }
 
-pub(crate) fn install(app: &AppHandle, operation_id: Uuid, update_id: Uuid) {
+pub(crate) fn install(app: &AppHandle, operation_id: Uuid, update_id: Uuid, source: Uuid) {
     let result = (|| -> AppResult<()> {
         if !crate::environment::os_integrations_enabled() {
             return Err(unavailable());
@@ -154,7 +154,7 @@ pub(crate) fn install(app: &AppHandle, operation_id: Uuid, update_id: Uuid) {
         app.restart();
     })();
     if let Err(error) = result {
-        crate::vault_supervisor::update_failed(app, operation_id, error);
+        crate::vault_supervisor::update_failed(app, operation_id, source, error);
     }
 }
 
