@@ -31,6 +31,13 @@ enter. Choose **Self-hosted** and sign in. **Remember on this device** keeps
 you signed in in this browser; untick it on a computer you share, and you stay
 signed in until you close the tab.
 
+The web app syncs only while one of its tabs is open, and it learns of changes
+from other devices at its next scheduled sync, not straight away. It has no
+**Security** section, so set up two-factor sign-in, make backup codes or a new
+recovery key, change your password and see your devices in the installed app.
+It also skips items sync cannot read without marking them, so recovering one
+needs the installed app too.
+
 ## Your recovery key
 
 After you create an account, the app shows your recovery key once. Copy it,

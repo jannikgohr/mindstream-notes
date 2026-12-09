@@ -64,9 +64,10 @@ this server, `/join/<id>#<secret>`. Browsers keep the part after the `#` to
 themselves, so the server never sees the secret and cannot open what the link
 carries.
 
-Opened in a browser, a link shows a page that tells the person to paste it into
-the app. Route `/join/` through your reverse proxy along with `/api/`, or that
-page will be missing.
+Opened in a browser, a link shows a page that opens it in the app, or in the
+browser app when this server hosts one, and says how to paste it in by hand.
+Route `/join/` through your reverse proxy along with `/api/`, or that page will
+be missing.
 
 ## Account security
 

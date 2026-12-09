@@ -31,7 +31,7 @@ and every variable works.
 | `MINDSTREAM_LISTEN`                                   | 0.0.0.0:3735      | fixed by the image       | Address to listen on                                                                                                                   |
 | `MINDSTREAM_BLOB_DIR`                                 | data/blobs        | fixed by the image       | Where large chunks are stored                                                                                                          |
 | `MINDSTREAM_SIGNUP`                                   | closed            | yes                      | Who may sign up: `closed`, `invite` or `open`. See [signing up][signup]                                                                |
-| `MINDSTREAM_PUBLIC_HOSTS`                             | empty             | yes                      | Hostnames clients use, when the proxy rewrites the Host header                                                                         |
+| `MINDSTREAM_PUBLIC_HOSTS`                             | empty             | yes                      | Hostnames clients use. Set it on a public server, see [host names](#host-names)                                                        |
 | `MINDSTREAM_TRUSTED_PROXIES`                          | loopback only     | yes                      | Networks whose `X-Forwarded-For` is believed                                                                                           |
 | `MINDSTREAM_AUTH_RATE_PER_MINUTE`                     | 10                | yes                      | Sign-in attempts per address per minute. 0 turns the limit off                                                                         |
 | `MINDSTREAM_AUTH_RATE_BURST`                          | 20                | _not yet_                | Attempts an address may make at once before the rate applies                                                                           |
@@ -84,8 +84,14 @@ signup policy as JSON. `GET /healthz` answers when the server is up; the app's
 ## Host names
 
 A sign-in names the host it was made for, and the server refuses one made for
-another host. If signing in fails with `wrong_host` behind a proxy, set
-`MINDSTREAM_PUBLIC_HOSTS`.
+another host. With `MINDSTREAM_PUBLIC_HOSTS` empty, the server takes the
+request's `Host` header as its own name. The sender chooses that header, so a
+sign-in collected by another server, one a user was tricked into signing in
+to, can be replayed here with that server's name as the `Host`. Set
+`MINDSTREAM_PUBLIC_HOSTS` on a server the internet can reach, to every name
+devices use for it. A sign-in through any other name then fails with
+`wrong_host`. With the setting empty, `wrong_host` behind a proxy means the
+proxy does not pass the original `Host` header through.
 
 ## Trusted proxies
 
@@ -219,8 +225,12 @@ server {
 
 The container image carries the browser app, built from the same checkout as
 the server, and the server serves it at `/`. Opening the server's address in a
-browser opens Mindstream Notes there. The app keeps its notes in that browser,
-and cannot sign in or sync yet.
+browser opens Mindstream Notes there. The app keeps its notes in that browser
+and signs in to this server, and to no other: there is no server address to
+enter. Signed in, it syncs, shares folders and edits live like the installed
+app. Two-factor setup, backup codes, a new recovery key, a password change and
+the device list need the installed app, as does recovering an item that sync
+could not read.
 
 Browsers give the app the storage it needs only in a secure context: over HTTPS,
 or on `localhost`. At a plain-HTTP address such as `http://192.168.1.50:3735` it

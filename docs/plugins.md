@@ -110,12 +110,19 @@ From the browser version, the server must allow the page's origin (CORS).
 
 Adds **Journal** to the sidebar: a month calendar showing which days
 have a daily note and how many other notes were created or edited, with that
-day's notes listed below. Clicking a day, or **Today**, opens its daily note and
-creates it if needed. In its settings, pick the folder daily notes go in, their
-title format, and a note to use as their template. Disable it to remove Journal
-from the sidebar; your daily notes stay.
+day's notes listed below. Clicking a day selects it. Double-click a day, or use
+**Create daily note**, to open its daily note and create it if needed. The
+notes under the calendar have the file tree's note menu without **Move**, and
+can be renamed, starred and deleted there.
 
-It can read the titles, folders and dates of your notes, and create notes.
+In its settings, pick the folder daily notes go in, a path format that names
+them and can file them in year or month folders, and a note to use as their
+template. Journal marks each daily note with its day, so it still finds one you
+renamed or moved. Disable it to remove Journal from the sidebar; your daily
+notes stay.
+
+It can read the titles, folders and dates of your notes, create notes, and keep
+data on them.
 
 ### Templates
 
