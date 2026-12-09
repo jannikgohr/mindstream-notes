@@ -204,7 +204,16 @@ fn apply_folder_at(
         .is_some_and(|(_, _, _, local_space, _)| local_space.as_deref() != Some(space));
     // A copy the 0.4 import made takes the shared folder's name and place,
     // see `Claim::Reshared`.
-    let keep_local_meta = preserve_local_edits && !reshared && matches!(existing, Some((true, ..)));
+    let unsent_here = preserve_local_edits && !reshared && matches!(existing, Some((true, ..)));
+    // 0.5.x only, goes with the 0.4 import, as for notes (`apply_at`).
+    let imported_unmet =
+        unsent_here && mindstream_storage_core::old_vault::unmet(c, "folder", &payload.id)?;
+    let server_later = imported_unmet
+        && existing.as_ref().is_some_and(|(_, _, modified, _, order)| {
+            wire_time(payload.modified).is_some_and(|remote| remote > *modified)
+                && !order.is_later_than(&payload.order)
+        });
+    let keep_local_meta = unsent_here && !server_later;
     let remote_created = wire_time(payload.created).unwrap_or(now);
     let remote_modified = wire_time(payload.modified).unwrap_or_else(|| {
         existing
@@ -267,6 +276,12 @@ fn apply_folder_at(
                         unknown,
                     ],
                 )?;
+                if imported_unmet && holds_nothing_new(c, &payload, space)? {
+                    c.execute(
+                        "UPDATE collections SET pushed_rev = rev WHERE id = ?1",
+                        params![payload.id],
+                    )?;
+                }
             }
             Some(_) => {
                 c.execute(
@@ -407,6 +422,46 @@ fn apply_folder_at(
     } else {
         Ok(Some(payload))
     }
+}
+
+/// Whether the folder's row, as the pull of `payload` left it, would push
+/// nothing the item lacks.
+fn holds_nothing_new(c: &Connection, payload: &FolderPayload, space: &str) -> AppResult<bool> {
+    type Row = (
+        Option<String>,
+        Option<String>,
+        String,
+        i64,
+        (i64, i64, Option<i64>),
+        MoveKey,
+    );
+    let row: Row = c.query_row(
+        &format!(
+            "SELECT space_id, parent_collection_id, name, position,
+                    created, modified, trashed_at, {KEY_COLUMNS}
+               FROM collections WHERE id = ?1"
+        ),
+        params![payload.id],
+        |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                (r.get(4)?, r.get(5)?, r.get(6)?),
+                read_key(r, 7)?,
+            ))
+        },
+    )?;
+    Ok(row
+        == (
+            Some(space.to_string()),
+            payload.parent_folder_id.clone(),
+            payload.name.clone(),
+            payload.position,
+            (payload.created, payload.modified, payload.trashed_at),
+            payload.order,
+        ))
 }
 
 /// The folder a pulled row of the space `space` goes into: `parent`, when

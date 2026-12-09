@@ -702,6 +702,14 @@ an older one is refused with the file left as it was. What the import leaves:
   `1:kind:id` and so on; a push that loses the race inside its own request is
   refused (`taken_first`), and that kind's push runs again, which then finds
   those items. Rows made after the import get random uids as before.
+  The import leaves every row unsent, but a listed row's metadata is a
+  version, not an edit: when its first pull meets the item, the item's name,
+  place and times stand if its `modified` is later, as for a body-only note,
+  so a rename made after the import on the device that synced first is not
+  undone. A row whose move here is later than the item's keeps its own, and
+  that rename is then lost. Where the note or folder as that pull leaves it holds nothing the
+  item lacks, it counts as sent (`holds_nothing_new` in
+  `sync-core/src/sync/apply/notes.rs` and `folders.rs`).
 - A folder shared under 0.4 comes over as a private copy on the owner's device
   and on each member's, under the same ids. The import lists the rows of each
   such copy in a local `old_vault_shared` table, with the folder they came
@@ -744,7 +752,9 @@ an older one is refused with the file left as it was. What the import leaves:
 `storage-core/src/old_vault.rs` and its folder, the import branch of `apply_at`
 with `keep_import_copy` in `sync-core/src/sync/apply/notes.rs`, `first_uploads` and
 `create_item` in `sync-core/src/sync/push.rs` with the `is_new` check in
-`refetch_and_remerge`, the `met_server` call in `set_live`,
+`refetch_and_remerge`, the `met_server` call in `set_live`, `old_vault::unmet` with
+the `imported_unmet` and `server_later` checks and `holds_nothing_new` in
+`apply/notes.rs` and `apply/folders.rs`,
 `src-tauri/src/old_vault.rs` with its folder and four commands, the
 `import_all` call in `begin_host_startup`, `backup::restore_staged`, the staged-database step in
 both `set_aside_obsolete` functions, `OldVaultImport.svelte` with
