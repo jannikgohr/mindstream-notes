@@ -257,16 +257,20 @@ fn edit(db: &Db, id: &str, state: Option<Vec<u8>>, body: &str) {
 
 /// Remove every tag from the `plain` note.
 fn untag(db: &Db) {
+    set_tags(db, "plain", &[]);
+}
+
+fn set_tags(db: &Db, id: &str, tags: &[&str]) {
     db.with_conn_mut(|c| {
         mindstream_storage_core::notes::update(
             c,
             mindstream_storage_core::notes::UpdateNote {
-                id: "plain".into(),
+                id: id.into(),
                 title: None,
                 body: None,
                 parent_collection_id: None,
                 position: None,
-                tags: Some(Vec::new()),
+                tags: Some(tags.iter().map(|tag| tag.to_string()).collect()),
                 yrs_state: None,
                 base_revision: None,
             },
@@ -767,11 +771,18 @@ fn what_both_imports_held_stays_removed_after_the_meeting() {
     }
 }
 
-/// The old vault held the note's tag state, so both imports share the tag's
-/// insertion. A removal pushed before the second device's first sync stands.
+/// Both imports share the tag's insertion, from the old vault's tag state or,
+/// without one, from starting the same list. A removal pushed before the
+/// second device's first sync stands.
 #[test]
 fn a_tag_removed_before_the_meeting_stays_removed() {
-    let state = tags_crdt::init(&["kept".to_string()]);
+    for with_state in [true, false] {
+        a_tag_removed_before_the_meeting_stays_removed_with(with_state);
+    }
+}
+
+fn a_tag_removed_before_the_meeting_stays_removed_with(with_state: bool) {
+    let state = with_state.then(|| tags_crdt::init(&["kept".to_string()]));
     let dirs = [0, 1].map(|_| {
         let dir = old_vault_with_plain("Plain A", "2026-01-01T00:00:00Z");
         rusqlite::Connection::open(dir.join("old.db"))
@@ -801,6 +812,103 @@ fn a_tag_removed_before_the_meeting_stays_removed() {
     assert!(tags_crdt::tags(&payload.tags_state).is_empty());
     for dir in dirs {
         std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
+/// An old vault whose editor note `edited` holds `tags` in `note_tags` only,
+/// as a note tagged before 0.4 kept tag states and untouched since.
+fn old_vault_with_stateless_tags(tags: &[&str]) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("ms-old-vault-sync-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    old_vault_file(&dir);
+    let old = rusqlite::Connection::open(dir.join("old.db")).unwrap();
+    for tag in tags {
+        old.execute("INSERT INTO note_tags VALUES ('edited', ?1)", [tag])
+            .unwrap();
+    }
+    dir
+}
+
+fn tags_of(db: &Db, id: &str) -> Vec<String> {
+    db.with_conn(|c| mindstream_storage_core::notes::load(c, id))
+        .unwrap()
+        .summary
+        .tags
+}
+
+/// The first device's import held the editor note's tag in a 0.4 state, the
+/// second's without one. The second device's first sync sends nothing back.
+#[test]
+fn a_stateless_tag_the_server_shows_is_not_sent_again() {
+    let dirs = [0, 1].map(|_| old_vault_with_stateless_tags(&["kept"]));
+    let state = tags_crdt::apply_full_list(&tags_crdt::init(&[]), &[], &["kept".to_string()]);
+    rusqlite::Connection::open(dirs[0].join("old.db"))
+        .unwrap()
+        .execute(
+            "UPDATE notes SET tags_state = ?1 WHERE id = 'edited'",
+            [&state],
+        )
+        .unwrap();
+    let first = device(&dirs[0]);
+    let second = device(&dirs[1]);
+    let mut vault = Vault::default();
+    vault.push(&first);
+    vault.pull(&second);
+    assert_eq!(unsent(&second), []);
+    assert_eq!(tags_of(&second, "edited"), ["kept"]);
+    for dir in dirs {
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
+/// Two imports of an editor note whose tags had no state, each with a tag the
+/// other lacks: both devices end with both.
+#[test]
+fn an_editor_note_imported_with_different_tags_keeps_both() {
+    let dirs = [
+        old_vault_with_stateless_tags(&["kept", "there"]),
+        old_vault_with_stateless_tags(&["kept", "here"]),
+    ];
+    let first = device(&dirs[0]);
+    let second = device(&dirs[1]);
+    let mut vault = Vault::default();
+    vault.push(&first);
+    vault.pull(&second);
+    vault.push(&second);
+    vault.pull(&first);
+    for db in [&first, &second] {
+        assert_eq!(tags_of(db, "edited"), ["here", "kept", "there"]);
+    }
+    for dir in dirs {
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
+/// Both imports hold the tag `kept` without a state. The first device
+/// removes it after its first sync, and it stays removed whether or not the
+/// second device edited the note's tags before its own.
+#[test]
+fn a_tag_removed_on_the_first_device_stays_removed_on_the_second() {
+    for (added, end) in [(None, &[][..]), (Some("here"), &["here"][..])] {
+        let dirs = [0, 1].map(|_| old_vault_with_stateless_tags(&["kept"]));
+        let first = device(&dirs[0]);
+        let second = device(&dirs[1]);
+        let mut vault = Vault::default();
+        vault.push(&first);
+        set_tags(&first, "edited", &[]);
+        vault.push(&first);
+        if let Some(added) = added {
+            set_tags(&second, "edited", &["kept", added]);
+        }
+        vault.pull(&second);
+        vault.push(&second);
+        vault.pull(&first);
+        for db in [&first, &second] {
+            assert_eq!(tags_of(db, "edited"), end, "{added:?}");
+        }
+        for dir in dirs {
+            std::fs::remove_dir_all(&dir).ok();
+        }
     }
 }
 
