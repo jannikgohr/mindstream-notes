@@ -255,6 +255,27 @@ fn edit(db: &Db, id: &str, state: Option<Vec<u8>>, body: &str) {
     .unwrap();
 }
 
+/// Remove every tag from the `plain` note.
+fn untag(db: &Db) {
+    db.with_conn_mut(|c| {
+        mindstream_storage_core::notes::update(
+            c,
+            mindstream_storage_core::notes::UpdateNote {
+                id: "plain".into(),
+                title: None,
+                body: None,
+                parent_collection_id: None,
+                position: None,
+                tags: Some(Vec::new()),
+                yrs_state: None,
+                base_revision: None,
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+}
+
 fn rows(db: &Db, sql: &str) -> Vec<(String, Option<String>)> {
     db.with_conn(|c| {
         Ok(c.prepare(sql)?
@@ -512,69 +533,219 @@ fn the_same_imported_text_keeps_its_later_time() {
     assert_eq!(ends[0], ends[1], "the sync order changes nothing");
 }
 
-/// Each device holds a tag and a plugin data entry the other lacks. The
-/// device that syncs second has the later time, so its body keeps the note's
-/// id, and its push carries both devices' tags and plugin data.
+/// Each device holds a tag and a plugin data entry the other lacks. Whichever
+/// version keeps the note's id, the device that syncs second pushes both
+/// devices' tags and plugin data with it. A different text in the other
+/// version goes into a copy with that version's tags and no plugin data, so
+/// a plugin such as Journal finds one note where it left its data.
 #[test]
-fn the_text_that_keeps_its_id_takes_the_server_s_plugin_data_and_tags() {
-    let later_dir = old_vault_with_plain("Plain A", "2026-01-03T00:00:00Z");
-    let earlier_dir = old_vault_with_plain("Plain A", "2026-01-01T00:00:00Z");
-    rusqlite::Connection::open(earlier_dir.join("old.db"))
-        .unwrap()
-        .execute("INSERT INTO note_tags VALUES ('plain', 'there')", [])
-        .unwrap();
-    rusqlite::Connection::open(later_dir.join("old.db"))
-        .unwrap()
-        .execute("INSERT INTO note_tags VALUES ('plain', 'here')", [])
-        .unwrap();
-    let earlier = device(&earlier_dir);
-    let later = device(&later_dir);
-    let write = |db: &Db, key: &str| {
-        let outcome = db
-            .with_conn_mut(|c| {
-                mindstream_storage_core::plugin_data::write(
-                    c,
-                    "journal",
-                    "plain",
-                    &[(key.to_string(), Some("true".to_string()))],
+fn the_text_that_keeps_its_id_takes_both_devices_plugin_data_and_tags() {
+    // (first device's text and time, second device's, the copy's tags)
+    let cases = [
+        (
+            ("Plain A", "2026-01-01T00:00:00Z"),
+            ("Plain A", "2026-01-03T00:00:00Z"),
+            None,
+        ),
+        (
+            ("Plain A", "2026-01-03T00:00:00Z"),
+            ("Plain A", "2026-01-01T00:00:00Z"),
+            None,
+        ),
+        (
+            ("Plain A", "2026-01-01T00:00:00Z"),
+            ("Plain B", "2026-01-03T00:00:00Z"),
+            Some(["kept", "there"]),
+        ),
+        (
+            ("Plain B", "2026-01-03T00:00:00Z"),
+            ("Plain A", "2026-01-01T00:00:00Z"),
+            Some(["here", "kept"]),
+        ),
+    ];
+    for (first, second, copy_tags) in cases {
+        let case = format!("{first:?} then {second:?}");
+        let first_dir = old_vault_with_plain(first.0, first.1);
+        let second_dir = old_vault_with_plain(second.0, second.1);
+        for (dir, tag) in [(&first_dir, "there"), (&second_dir, "here")] {
+            rusqlite::Connection::open(dir.join("old.db"))
+                .unwrap()
+                .execute("INSERT INTO note_tags VALUES ('plain', ?1)", [tag])
+                .unwrap();
+        }
+        let first_db = device(&first_dir);
+        let second_db = device(&second_dir);
+        let write = |db: &Db, key: &str| {
+            let outcome = db
+                .with_conn_mut(|c| {
+                    mindstream_storage_core::plugin_data::write(
+                        c,
+                        "journal",
+                        "plain",
+                        &[(key.to_string(), Some("true".to_string()))],
+                    )
+                })
+                .unwrap();
+            assert_eq!(
+                outcome,
+                mindstream_storage_core::plugin_data::WriteOutcome::Written
+            );
+        };
+        let mut vault = Vault::default();
+        vault.push(&first_db);
+        write(&first_db, "there");
+        vault.push(&first_db);
+        write(&second_db, "here");
+        vault.pull(&second_db);
+        vault.push(&second_db);
+
+        let (kept, copied) = if first.1 > second.1 {
+            (first, second)
+        } else {
+            (second, first)
+        };
+        let item = vault.items.iter().find(|item| item.2 == "plain").unwrap();
+        let payload: NotePayload = rmp_serde::from_slice(&item.3).unwrap();
+        assert_eq!(payload.body, kept.0, "{case}");
+        assert_eq!(
+            payload.modified,
+            mindstream_storage_core::time::from_rfc3339(kept.1).unwrap(),
+            "{case}: the later time keeps the id"
+        );
+        assert_eq!(
+            tags_crdt::tags(&payload.tags_state),
+            ["here", "kept", "there"],
+            "{case}"
+        );
+        let entries = yrs_doc::plugin_data(&payload.plugin_data_state, "journal");
+        assert_eq!(
+            entries.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["here", "there"],
+            "{case}"
+        );
+        let plain = second_db
+            .with_conn(|c| mindstream_storage_core::notes::load(c, "plain"))
+            .unwrap();
+        assert_eq!(plain.summary.tags, ["here", "kept", "there"], "{case}");
+
+        let copy_id = old_vault::conflict_copy_id("plain", copied.0);
+        let copy = second_db
+            .with_conn(|c| mindstream_storage_core::notes::load(c, &copy_id))
+            .ok();
+        assert_eq!(
+            copy.map(|copy| copy.summary.tags),
+            copy_tags.map(|tags| tags.map(String::from).to_vec()),
+            "{case}"
+        );
+        let copy_plugin_data: Vec<Option<Vec<u8>>> = second_db
+            .with_conn(|c| {
+                Ok(
+                    c.prepare("SELECT plugin_data_state FROM notes WHERE id = ?1")?
+                        .query_map([&copy_id], |r| r.get(0))?
+                        .collect::<rusqlite::Result<_>>()?,
                 )
             })
             .unwrap();
-        assert_eq!(
-            outcome,
-            mindstream_storage_core::plugin_data::WriteOutcome::Written
+        assert!(
+            copy_plugin_data.iter().all(Option::is_none),
+            "{case}: the copy carries no plugin data"
         );
+        for dir in [first_dir, second_dir] {
+            std::fs::remove_dir_all(&dir).ok();
+        }
+    }
+}
+
+/// Both imports hold the tag `kept` and the same Journal entry, and the
+/// server's version keeps the id. Once the first device removes both, a pull
+/// on the second leaves them removed: the meeting put up whatever the server
+/// lacked of them.
+#[test]
+fn what_both_imports_held_stays_removed_after_the_meeting() {
+    let first_dir = old_vault_with_plain("Plain A", "2026-01-01T00:00:00Z");
+    let second_dir = old_vault_with_plain("Plain A", "2026-01-01T00:00:00Z");
+    let first = device(&first_dir);
+    let second = device(&second_dir);
+    let day = |db: &Db, value: Option<&str>| {
+        db.with_conn_mut(|c| {
+            mindstream_storage_core::plugin_data::write(
+                c,
+                "journal",
+                "plain",
+                &[("day".to_string(), value.map(str::to_string))],
+            )
+        })
+        .unwrap();
     };
     let mut vault = Vault::default();
-    vault.push(&earlier);
-    write(&earlier, "there");
-    vault.push(&earlier);
-    write(&later, "here");
-    vault.pull(&later);
-    vault.push(&later);
+    vault.push(&first);
+    day(&first, Some("\"2026-01-01\""));
+    vault.push(&first);
+    day(&second, Some("\"2026-01-01\""));
+    vault.pull(&second);
+    vault.push(&second);
+    vault.pull(&first);
 
-    let item = vault.items.iter().find(|item| item.2 == "plain").unwrap();
-    let payload: NotePayload = rmp_serde::from_slice(&item.3).unwrap();
-    assert_eq!(payload.body, "Plain A");
-    assert_eq!(
-        payload.modified,
-        mindstream_storage_core::time::from_rfc3339("2026-01-03T00:00:00Z").unwrap(),
-        "the later time keeps the id"
-    );
-    assert_eq!(
-        tags_crdt::tags(&payload.tags_state),
-        ["here", "kept", "there"]
-    );
-    let entries = yrs_doc::plugin_data(&payload.plugin_data_state, "journal");
-    assert_eq!(
-        entries.keys().map(String::as_str).collect::<Vec<_>>(),
-        ["here", "there"]
-    );
-    let plain = later
+    untag(&first);
+    day(&first, None);
+    vault.push(&first);
+    vault.pull(&second);
+
+    let plain = second
         .with_conn(|c| mindstream_storage_core::notes::load(c, "plain"))
         .unwrap();
-    assert_eq!(plain.summary.tags, ["here", "kept", "there"]);
-    for dir in [later_dir, earlier_dir] {
+    assert!(plain.summary.tags.is_empty(), "{:?}", plain.summary.tags);
+    let state: Option<Vec<u8>> = second
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT plugin_data_state FROM notes WHERE id = 'plain'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert!(
+        yrs_doc::plugin_data(&state.unwrap_or_default(), "journal").is_empty(),
+        "the day stays removed"
+    );
+    for dir in [first_dir, second_dir] {
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
+/// The old vault held the note's tag state, so both imports share the tag's
+/// insertion. A removal pushed before the second device's first sync stands.
+#[test]
+fn a_tag_removed_before_the_meeting_stays_removed() {
+    let state = tags_crdt::init(&["kept".to_string()]);
+    let dirs = [0, 1].map(|_| {
+        let dir = old_vault_with_plain("Plain A", "2026-01-01T00:00:00Z");
+        rusqlite::Connection::open(dir.join("old.db"))
+            .unwrap()
+            .execute(
+                "UPDATE notes SET tags_state = ?1 WHERE id = 'plain'",
+                [&state],
+            )
+            .unwrap();
+        dir
+    });
+    let first = device(&dirs[0]);
+    let second = device(&dirs[1]);
+    let mut vault = Vault::default();
+    vault.push(&first);
+    untag(&first);
+    vault.push(&first);
+    vault.pull(&second);
+    vault.push(&second);
+
+    let plain = second
+        .with_conn(|c| mindstream_storage_core::notes::load(c, "plain"))
+        .unwrap();
+    assert!(plain.summary.tags.is_empty(), "{:?}", plain.summary.tags);
+    let item = vault.items.iter().find(|item| item.2 == "plain").unwrap();
+    let payload: NotePayload = rmp_serde::from_slice(&item.3).unwrap();
+    assert!(tags_crdt::tags(&payload.tags_state).is_empty());
+    for dir in dirs {
         std::fs::remove_dir_all(&dir).ok();
     }
 }

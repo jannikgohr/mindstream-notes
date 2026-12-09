@@ -668,12 +668,14 @@ an older one is refused with the file left as it was. What the import leaves:
   and the first pull of the note's item on a device that has not pushed it yet
   (`old_vault::first_meeting`, in `apply_at`) treats the pulled body as a
   second version, not an edit. The later `modified` keeps the note's id,
-  with its time; on equal times the body that sorts later does. A kept local
-  version takes in the pulled one's tags and plugin data, which a 0.5 device
-  may have added since without changing `modified`. A
+  with its time; on equal times the body that sorts later does. The note that
+  keeps the id, whichever side's it is, takes both versions' tags and plugin
+  data, which a 0.5 device may have added without changing `modified`. A
   different text in the other version becomes a conflict copy whose id is a
   hash of the note id and its body and whose title and times come from that
-  version (`keep_import_copy`), so every device, whichever syncs first and
+  version (`keep_import_copy`). The copy keeps that version's tags but no
+  plugin data, so a plugin such as Journal finds its data on one note, not on
+  both. Every device, whichever syncs first and
   including one that imports later, makes the same copy once. The copy is
   listed too, and a later device's copy gives way to the one already on the
   server, so a rename or edit made there stands, unless the copy was edited
@@ -730,9 +732,11 @@ an older one is refused with the file left as it was. What the import leaves:
   the member's later edits to those notes. Rows made since the import are
   never taken. Not covered: a row moved out of the folder before the share is
   refused like any other, so the member never sees the owner's version of it.
-- A note's tags without an old `tags_state` come over as `note_tags` only, and
-  the first pull takes the remote list wholesale, unless the local body keeps
-  the note's id: then the two lists merge.
+- A note's tags without an old `tags_state` come over as `note_tags` only. The
+  first pull of a note with an editor document takes the remote list
+  wholesale; a body-only note's two lists merge, as above. That merge adds the
+  imported tags afresh, so a tag removed on a device that synced earlier comes
+  back from a device that imported the note with it.
 - A failed import is tried again at every start until it succeeds, so a
   database that always fails shows its message every time.
 
