@@ -64,8 +64,9 @@ this server, `/join/<id>#<secret>`. Browsers keep the part after the `#` to
 themselves, so the server never sees the secret and cannot open what the link
 carries.
 
-Opened in a browser, a link shows a page that opens it in the app, or in the
-browser app when this server hosts one, and says how to paste it in by hand.
+Opened in a browser, a link shows a page with an **Open in Mindstream Notes**
+button, an **Open in the web app** button when this server hosts the browser
+app, and how to paste the link in by hand.
 Route `/join/` through your reverse proxy along with `/api/`, or that page will
 be missing.
 

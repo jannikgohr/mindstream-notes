@@ -96,7 +96,7 @@ moves and deletes, and version history, follow the rules in
 
 Now and then the server holds an item this app cannot read: one written by a
 broken app, say, or damaged on the server. Sync sets it aside and syncs
-everything else. The file tree marks it with a warning sign, on the item
+everything else. In the installed app, the file tree marks it with a warning sign, on the item
 itself or, while the item is out of sight, on the nearest folder you can see.
 A notification lists every such item. **Recover from history** finds the
 newest version on the server that the app can read, shows its name and date,

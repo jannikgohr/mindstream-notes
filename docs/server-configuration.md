@@ -249,11 +249,11 @@ and `/join/`, and `/healthz`, is the server's, and a path there that the server
 does not know answers 404. Every other path is a file of the app, or the app's
 page when no file has that name and the name has no extension. Files whose names
 carry a hash of their content, under `/_app/immutable/`, may be cached for a
-year. Everything else, the page included, is checked with the server on every
-load. The app's service worker looks for a new version when a tab loads and
-every hour, then fetches it in the background. The tab switches on its next
-load, or by itself once it is hidden and nothing is pending, so the first
-reload after an upgrade may still show the old version. The app's responses
+year. Everything else, the page included, is sent as `no-cache`, but the app's
+service worker answers loads from its own copy. It looks for a new version when
+a tab loads and every hour, then fetches it in the background. The tab switches
+on its next load, or by itself once it is hidden and nothing is pending, so the
+first reload after an upgrade may still show the old version. The app's responses
 carry a Content-Security-Policy close to the installed app's own, which lets
 the page run scripts from this server only.
 
