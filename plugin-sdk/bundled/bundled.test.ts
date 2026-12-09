@@ -570,6 +570,8 @@ describe('Journal component', { timeout: 60_000 }, () => {
       type: 'calendar',
       month: '2026-11',
       selected: '2026-11-19',
+      onSelect: 'select',
+      onOpen: 'open',
       days: {
         '2026-11-19': {
           marks: ['accent', 'muted'],
@@ -601,11 +603,31 @@ describe('Journal component', { timeout: 60_000 }, () => {
       }
     ]);
 
+    // A click or Today only moves the calendar; nothing is created.
     expect(
       await plugin.call('onEvent', {
         state: first.state,
         event: 'select',
         value: '2026-12-02'
+      })
+    ).toEqual({
+      state: { month: '2026-12', selected: '2026-12-02' },
+      effect: null
+    });
+    expect(
+      await plugin.call('onEvent', {
+        state: { month: '2027-01', selected: '2026-12-02' },
+        event: 'today'
+      })
+    ).toEqual({
+      state: { month: '2026-11', selected: '2026-11-19' },
+      effect: null
+    });
+    // Create daily note acts on the selected day, and shows it.
+    expect(
+      await plugin.call('onEvent', {
+        state: { month: '2027-01', selected: '2026-12-02' },
+        event: 'create'
       })
     ).toEqual({
       state: { month: '2026-12', selected: '2026-12-02' },

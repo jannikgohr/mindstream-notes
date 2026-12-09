@@ -20,9 +20,11 @@ Der Kalender erkennt Tagesnotizen für die Tage, die er zeigt; eine für einen
 weiter entfernten Tag erscheint als gewöhnliche Notiz am Tag, an dem sie
 geschrieben wurde.
 
-Ein Klick auf einen Tag oder auf **Heute** öffnet die Tagesnotiz dieses Tages.
-Gibt es sie noch nicht, wird sie angelegt. **Heutige Notiz öffnen** tut dasselbe
-aus der Befehlspalette und lässt sich auf ein Tastenkürzel legen.
+Ein Klick auf einen Tag zeigt seine Notizen, **Zu heute springen** führt zurück
+zu heute. Ein Doppelklick auf einen Tag oder **Tagesnotiz erstellen** oben oder
+unter dem Kalender öffnet die Tagesnotiz des gewählten Tages; gibt es sie noch
+nicht, wird sie angelegt. **Heutige Notiz öffnen** tut dasselbe für heute aus
+der Befehlspalette und lässt sich auf ein Tastenkürzel legen.
 
 ## Einstellungen
 

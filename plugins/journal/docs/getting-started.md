@@ -17,8 +17,10 @@ shared with you don't count. The calendar recognises daily notes for the days
 it shows; one for a day further away lists as an ordinary note on the day it
 was written.
 
-Click a day, or **Today**, to open that day's daily note. If it doesn't exist
-yet, it's created. **Open today's note** does the same from the command palette
+Click a day to show its notes, or **Jump to today** to go back to today.
+Double-click a day, or use **Create daily note** at the top or under the
+calendar, to open the selected day's daily note; if it doesn't exist yet, it's
+created. **Open today's note** does the same for today from the command palette
 and can be given a shortcut.
 
 ## Settings

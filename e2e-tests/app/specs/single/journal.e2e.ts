@@ -115,7 +115,7 @@ describe('Journal plugin', () => {
   it('opens the calendar and creates today’s note from the template', async () => {
     await clickElement($('nav button[aria-label="Journal"]'));
     await calendarDay(1).waitForDisplayed({ timeout: 15_000 });
-    await clickElement($('button[aria-label="Today"]'));
+    await clickElement($('button[aria-label="Create daily note"]'));
 
     const { key, weekday } = await today();
     await browser.waitUntil(
@@ -154,13 +154,16 @@ describe('Journal plugin', () => {
     });
   });
 
-  it('creates one note for a day however quickly it is clicked', async () => {
+  it('creates one note for a day however quickly it is double-clicked', async () => {
     const day = (await today()).key.endsWith('-15') ? 16 : 15;
     const element = await calendarDay(day);
     await browser.execute(
       (el: HTMLElement) => {
+        const dblclick = () =>
+          el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
         el.click();
-        el.click();
+        dblclick();
+        dblclick();
       },
       element as unknown as HTMLElement
     );
@@ -171,8 +174,8 @@ describe('Journal plugin', () => {
         (await dailyNotes(folderId)).some((n) => n.title.endsWith(suffix)),
       { timeout: 15_000, timeoutMsg: 'the clicked day’s note was not created' }
     );
-    // The view sends its events one at a time, so the second click finds
-    // the note the first one created.
+    // The view sends its events one at a time, so the second double-click
+    // finds the note the first one created.
     expect(
       (await dailyNotes(folderId)).filter((n) => n.title.endsWith(suffix))
     ).toHaveLength(1);

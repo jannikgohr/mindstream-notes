@@ -98,6 +98,7 @@ impl Journal<'_> {
                 "selected": state.selected,
                 "days": days,
                 "onSelect": "select",
+                "onOpen": "open",
                 "onMonth": "month",
             }),
             json!({ "type": "heading", "text": heading }),
@@ -117,30 +118,34 @@ impl Journal<'_> {
         }))
     }
 
+    /// `select` and `today` only move the calendar to a day; `open`, a
+    /// double-click or the create row, and `create`, the action for the
+    /// selected day, open or create its daily note.
     pub(crate) fn on_event(&self) -> Result<Value, String> {
-        let mut state = self.state()?;
+        let state = self.state()?;
         let value = &self.input["value"];
-        let open = match self.input["event"].as_str().unwrap_or_default() {
-            "select" | "open" => Some(day(value, "value")?),
-            "today" => Some(self.today()?),
+        let (date, open) = match self.input["event"].as_str().unwrap_or_default() {
+            "select" => (day(value, "value")?, false),
+            "today" => (self.today()?, false),
+            "open" => (day(value, "value")?, true),
+            "create" => (state.selected.clone(), true),
             "month" => {
                 let month = value.as_str().unwrap_or_default();
                 day(&json!(format!("{month}-01")), "value")?;
-                state.month = month.to_string();
-                None
+                return Ok(json!({
+                    "state": { "month": month, "selected": state.selected },
+                    "effect": null,
+                }));
             }
             other => return Err(format!("unknown event {other}")),
         };
-        let effect = match open {
-            Some(date) => {
-                state.month = date[..7].to_string();
-                state.selected = date.clone();
-                Some(self.open_day(&date)?)
-            }
-            None => None,
+        let effect = if open {
+            Some(self.open_day(&date)?)
+        } else {
+            None
         };
         Ok(json!({
-            "state": { "month": state.month, "selected": state.selected },
+            "state": { "month": &date[..7], "selected": date },
             "effect": effect,
         }))
     }

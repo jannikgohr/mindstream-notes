@@ -295,7 +295,7 @@ test.describe('plugin framework — bundled Typst plugin', () => {
 });
 
 test.describe('plugin framework — bundled Journal plugin', () => {
-  test("opens today's daily note from its calendar", async ({ page }) => {
+  test("creates today's daily note from its calendar", async ({ page }) => {
     await boot(page);
     const journal = page
       .getByRole('navigation')
@@ -311,7 +311,8 @@ test.describe('plugin framework — bundled Journal plugin', () => {
       view.locator(`[data-bits-day][data-value="${today}"]`)
     ).toHaveAttribute('data-selected', '');
 
-    await page.getByRole('button', { name: 'Today', exact: true }).click();
+    const create = page.locator('button[aria-label="Create daily note"]');
+    await create.click();
     await expect(
       page.getByRole('tab', { name: today, exact: true })
     ).toHaveAttribute('aria-selected', 'true');
@@ -321,11 +322,52 @@ test.describe('plugin framework — bundled Journal plugin', () => {
     ).toBeVisible();
 
     // Clicking again opens the same note rather than a second one.
-    await page.getByRole('button', { name: 'Today', exact: true }).click();
+    await create.click();
     await page
       .getByRole('navigation')
       .getByRole('button', { name: 'Home' })
       .click();
     await expect(treeItem(page, today)).toHaveCount(1);
+  });
+
+  test('selects a day on click and creates its note on double-click', async ({
+    page
+  }) => {
+    await boot(page);
+    await page
+      .getByRole('navigation')
+      .getByRole('button', { name: 'Journal', exact: true })
+      .click();
+    const view = page.locator('[data-plugin-view]');
+    const { day, heading } = await page.evaluate(() => {
+      const d = new Date();
+      d.setDate(d.getDate() === 15 ? 16 : 15);
+      const pad = (n: number) => String(n).padStart(2, '0');
+      return {
+        day: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`,
+        heading: d.toLocaleDateString('en', {
+          weekday: 'long',
+          month: 'long',
+          day: 'numeric'
+        })
+      };
+    });
+    const cell = view.locator(`[data-bits-day][data-value="${day}"]`);
+
+    // The view redraws only after an event's effect has run, so once the
+    // heading names the day, a click that created its note would show it.
+    await cell.click();
+    await expect(view.getByText(heading, { exact: true })).toBeVisible();
+    await expect(
+      view.getByRole('button', { name: 'Create daily note', exact: true })
+    ).toBeVisible();
+    await expect(page.getByRole('tab', { name: day, exact: true })).toHaveCount(
+      0
+    );
+
+    await cell.dblclick();
+    await expect(
+      page.getByRole('tab', { name: day, exact: true })
+    ).toHaveAttribute('aria-selected', 'true');
   });
 });
