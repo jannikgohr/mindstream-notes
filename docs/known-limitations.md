@@ -71,8 +71,10 @@ moved note instead.
 
 The content of a note merges: if two people edit the same note offline, both
 keep their changes. A note's title, its folder and whether it is in the trash
-don't merge. If two devices rename or move the same note while offline, the
-change that syncs last wins.
+don't merge. If two devices rename the same note while offline, the rename
+that syncs last wins. Putting a note in the trash counts as a move, and if two
+devices move it, the move made last wins. An edit on another device doesn't
+take a note out of the trash; the note stays there with the edit.
 
 A move into, out of or between shared folders is decided by when it was made,
 not when it synced: if two of your devices move the same note or folder to

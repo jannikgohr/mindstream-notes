@@ -5,9 +5,9 @@
 //   D7 (image) moved to the owner's vault, Q7 moved into R: m cannot follow,
 //   so its edit stays in F as a conflict copy with a new id; its image
 //   keeps its id.
-//   D2 trashed: it stays in F. m's edit syncs last and its metadata wins
-//   (last-write-wins, documented), so D2 is out of the trash again, with
-//   both edits.
+//   D2 trashed after m's edit: it stays in F, in the trash. Trashing is a
+//   move, and the later move stands over m's unsent edit (documented), so
+//   D2 stays in the trash with both edits.
 //   D4 moved into G: m's edit merges into it.
 //   D5 moved to the vault and back before m syncs: merges, same id.
 //   D6 in subfolder F/S, and the owner moves S to the vault: m's edit goes
@@ -192,7 +192,7 @@ await scenario(
         {
           title: 'SL D2',
           id: ids.D2,
-          at: 'S:/SL F',
+          at: 'S:/SL F [trashed]',
           marks: ['SEED-D2', 'M-D2']
         },
         {
