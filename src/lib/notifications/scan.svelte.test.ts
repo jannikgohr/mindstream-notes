@@ -80,14 +80,28 @@ describe('scanForUpdateNotifications (Tauri desktop)', () => {
     const item = notificationState.items[0];
     expect(item.id).toBe('update:9.9.9');
     expect(item.kind).toBe('update');
-    expect(item.data).toMatchObject({
+    expect(item.data).toEqual({
       version: '9.9.9',
-      currentVersion: '1.0.0'
+      currentVersion: '1.0.0',
+      manual: false
     });
 
     await item.onOpen?.();
     expect(installAvailableUpdate).toHaveBeenCalledWith(available);
     expect(notificationState.updateScanPending).toBe(false);
+  });
+
+  it('marks the offer manual when this install only opens the release page', async () => {
+    checkForAvailableUpdate.mockResolvedValue({
+      version: '9.9.9',
+      currentVersion: '1.0.0',
+      manual: 'deb',
+      update: {}
+    });
+
+    await scanForUpdateNotifications(true);
+
+    expect(notificationState.items[0].data).toMatchObject({ manual: true });
   });
 
   it('replaces the offer when a later scan finds a newer version', async () => {
