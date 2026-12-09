@@ -395,8 +395,9 @@ export interface PluginSetting {
   /**
    * Control kind. Besides the basic inputs, `folder`, `tag` and `note` are
    * live pickers fed by the vault (the app's reusable picker primitives) — a
-   * plugin declares one and the app renders the picker + auto-clears it when
-   * the target is deleted; the stored value is a folder id / tag / note id.
+   * plugin declares one and the app renders the picker. The stored value is a
+   * folder id / tag / note id; a folder or note value clears when its target
+   * is deleted or trashed, a tag value stays.
    */
   type:
     | 'toggle'

@@ -29,9 +29,9 @@ export type SettingType =
   | 'info'
   | 'custom'
   // Live pickers whose choices come from the vault, not the schema. The stored
-  // value is a folder id / a tag string / a note id; each auto-clears when the
-  // target is deleted (see settings/pickers.svelte.ts). Reusable by any plugin
-  // setting.
+  // value is a folder id / a tag string / a note id; a folder or note value
+  // clears when its target is deleted (see settings/pickers.svelte.ts).
+  // Reusable by any plugin setting.
   | 'folder'
   | 'tag'
   | 'note'

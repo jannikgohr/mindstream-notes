@@ -11,8 +11,8 @@ Set either (or both) under **Template sources**:
   becomes a template.
 - **Template tag** — every note carrying the chosen tag becomes a template.
 
-Both are pickers; if the folder or tag is later deleted, the setting clears
-itself.
+Both are pickers. If the folder is later deleted or trashed, the setting
+clears itself. The tag stays chosen even while no note carries it.
 
 Templates work with any note kind — a markdown note, a kanban board, or a
 plugin-owned kind such as a Typst document. This pairs especially well with

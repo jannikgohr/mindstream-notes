@@ -467,8 +467,8 @@
       />
     {:else if setting.type === 'tag'}
       <PickerSelect
-        value={(value as string | undefined) ?? ''}
-        items={tagOptions()}
+        value={typeof value === 'string' ? value : ''}
+        items={tagOptions(typeof value === 'string' ? value : '')}
         onChange={commit}
         unsetLabel={tUi('picker.none')}
         searchLabel={tUi('picker.search')}
