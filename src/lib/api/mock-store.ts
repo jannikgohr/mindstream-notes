@@ -461,7 +461,6 @@ export const mockApi = {
       }
       n.yrs_state = [...input.yrs_state];
     }
-    if (input.favourite !== undefined) n.favourite = input.favourite;
     n.modified = nowIso();
     return { ...n };
   },
@@ -479,6 +478,11 @@ export const mockApi = {
       n.parent_collection_id = null;
     }
     n.modified = nowIso();
+  },
+  async setNoteFavourite(id: string, favourite: boolean): Promise<void> {
+    const n = notes.get(id);
+    if (!n) throw new Error(`note ${id} not found`);
+    n.favourite = favourite;
   },
   async purgeNote(id: string): Promise<void> {
     if (!notes.delete(id)) throw new Error(`note ${id} not found`);

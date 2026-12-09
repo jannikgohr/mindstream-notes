@@ -95,6 +95,7 @@ pub(super) enum Body {
     Note(NotePayload),
     Asset(AssetPayload),
     Signature(SignaturePayload),
+    Favourite(FavouritePayload),
 }
 
 /// An item's kind and metadata.
@@ -129,6 +130,9 @@ pub(super) fn read(
         ItemKind::Signature => rmp_serde::from_slice(&raw)
             .map(Body::Signature)
             .map_err(|e| AppError::InvalidArg(e.to_string())),
+        ItemKind::Favourite => rmp_serde::from_slice(&raw)
+            .map(Body::Favourite)
+            .map_err(|e| AppError::InvalidArg(e.to_string())),
     }
     .map_err(|_| (Some(kind), Unreadable::Payload))?;
     Ok((kind, meta, body))
@@ -140,6 +144,7 @@ fn item_kind(kind: ItemKind) -> &'static str {
         ItemKind::Note => "note",
         ItemKind::Asset => "asset",
         ItemKind::Signature => "signature",
+        ItemKind::Favourite => "favourite",
     }
 }
 
@@ -458,7 +463,7 @@ fn note_as_it_is(conn: &Connection, id: &str, parent: Option<String>) -> AppResu
     Ok(conn.query_row(
         &format!(
             "SELECT title, position, created, modified, tags_state, trashed_at, yrs_state, body,
-                    favourite, note_kind, from_space, from_uid, {KEY_COLUMNS}, unknown_fields,
+                    note_kind, from_space, from_uid, {KEY_COLUMNS}, unknown_fields,
                     plugin_data_state
                FROM notes WHERE id = ?1"
         ),
@@ -472,16 +477,15 @@ fn note_as_it_is(conn: &Connection, id: &str, parent: Option<String>) -> AppResu
                 created: r.get(2)?,
                 modified: r.get(3)?,
                 tags_state: r.get::<_, Option<Vec<u8>>>(4)?.unwrap_or_default(),
-                plugin_data_state: r.get::<_, Option<Vec<u8>>>(17)?.unwrap_or_default(),
+                plugin_data_state: r.get::<_, Option<Vec<u8>>>(16)?.unwrap_or_default(),
                 trashed_at: r.get(5)?,
                 yrs_state: r.get::<_, Option<Vec<u8>>>(6)?.unwrap_or_default(),
                 body: r.get(7)?,
                 crypto_key: Vec::new(),
-                favourite: r.get(8)?,
-                note_kind: r.get(9)?,
-                came_from: row_link(r, 10)?,
-                order: read_key(r, 12)?,
-                unknown: unknown_from_column(r.get(16)?),
+                note_kind: r.get(8)?,
+                came_from: row_link(r, 9)?,
+                order: read_key(r, 11)?,
+                unknown: unknown_from_column(r.get(15)?),
             })
         },
     )?)
@@ -690,7 +694,7 @@ fn describe(revision: &Item, current_etag: &str) -> Option<ReadableRevision> {
         Body::Note(note) => Some(note.title),
         Body::Folder(folder) => Some(folder.name),
         Body::Asset(asset) => Some(asset.mime_type),
-        Body::Signature(_) | Body::Deleted | Body::Missing => None,
+        Body::Signature(_) | Body::Favourite(_) | Body::Deleted | Body::Missing => None,
     };
     Some(ReadableRevision {
         etag: revision.etag().to_string(),
@@ -1002,7 +1006,6 @@ pub fn e2e_write_filed(
                 yrs_state: Vec::new(),
                 body: String::new(),
                 crypto_key: Vec::new(),
-                favourite: false,
                 note_kind: "markdown".into(),
                 order: Default::default(),
                 came_from: None,

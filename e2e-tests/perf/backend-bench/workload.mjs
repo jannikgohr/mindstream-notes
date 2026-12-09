@@ -76,7 +76,6 @@ export class BenchNote {
       yrs_state: Y.encodeStateAsUpdate(this.doc),
       body: this.doc.getText('body').toString(),
       crypto_key: cryptoKey,
-      favourite: false,
       note_kind: 'markdown'
     });
   }

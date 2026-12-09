@@ -103,7 +103,7 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
     // ---- Notes ----
     let mut stmt = backup.prepare(
         "SELECT id, parent_collection_id, title, body, position, created, modified,
-                trashed_at, favourite, yrs_state, note_kind, tags_state, unknown_fields,
+                trashed_at, yrs_state, note_kind, tags_state, unknown_fields,
                 plugin_data_state
          FROM notes",
     )?;
@@ -118,12 +118,11 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
                 r.get::<_, i64>(5)?,
                 r.get::<_, i64>(6)?,
                 r.get::<_, Option<i64>>(7)?,
-                r.get::<_, i64>(8)?,
-                r.get::<_, Option<Vec<u8>>>(9)?,
-                r.get::<_, String>(10)?,
+                r.get::<_, Option<Vec<u8>>>(8)?,
+                r.get::<_, String>(9)?,
+                r.get::<_, Option<Vec<u8>>>(10)?,
                 r.get::<_, Option<Vec<u8>>>(11)?,
                 r.get::<_, Option<Vec<u8>>>(12)?,
-                r.get::<_, Option<Vec<u8>>>(13)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -140,7 +139,6 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
         created,
         modified,
         trashed_at,
-        favourite,
         yrs_state,
         note_kind,
         tags_state,
@@ -180,9 +178,9 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
         tx.execute(
             "INSERT INTO notes(id, parent_collection_id, title, body, position,
                                 created, modified, note_kind, trashed_at,
-                                favourite, yrs_state, tags_state, unknown_fields,
+                                yrs_state, tags_state, unknown_fields,
                                 plugin_data_state)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 id,
                 resolved_parent,
@@ -193,7 +191,6 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
                 modified,
                 note_kind,
                 trashed_at,
-                favourite,
                 yrs_state,
                 tags_state,
                 unknown,
@@ -211,6 +208,20 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
             tx.execute(
                 "INSERT OR IGNORE INTO note_tags(note_id, tag) VALUES (?1, ?2)",
                 params![id, tag],
+            )?;
+        }
+        // A new row, so the favourite goes up under the current account.
+        let favourite: Option<(i64, Option<Vec<u8>>)> = backup
+            .query_row(
+                "SELECT created, unknown_fields FROM favourites WHERE id = ?1",
+                params![id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        if let Some((created, unknown)) = favourite {
+            tx.execute(
+                "INSERT OR IGNORE INTO favourites(id, created, unknown_fields) VALUES (?1, ?2, ?3)",
+                params![id, created, unknown],
             )?;
         }
     }

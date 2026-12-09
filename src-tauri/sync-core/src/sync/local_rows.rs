@@ -63,7 +63,6 @@ pub(super) struct UnpushedNote {
     /// Rendered markdown snapshot, pushed so peers don't have to render
     /// markdown from the XmlFragment.
     pub(super) body: String,
-    pub(super) favourite: bool,
     pub(super) note_kind: String,
     pub(super) tags_state: Vec<u8>,
     pub(super) plugin_data_state: Vec<u8>,
@@ -140,7 +139,7 @@ pub(super) fn load_unpushed_notes(db: &Db, scope: Option<&str>) -> AppResult<Vec
     let rows: Vec<UnpushedNote> = db.with_conn(|c| {
         let mut stmt = c.prepare(&format!(
             "SELECT id, parent_collection_id, title, position, created, modified,
-                    trashed_at, yrs_state, {}, body, favourite, note_kind,
+                    trashed_at, yrs_state, {}, body, note_kind,
                     tags_state, {KEY_COLUMNS}, from_space, from_uid, rev, unknown_fields,
                     plugin_data_state
              FROM notes WHERE rev > pushed_rev AND claim = 'home'
@@ -160,16 +159,15 @@ pub(super) fn load_unpushed_notes(db: &Db, scope: Option<&str>) -> AppResult<Vec
                 trashed_at: r.get(6)?,
                 yrs_state: r.get::<_, Option<Vec<u8>>>(7)?.unwrap_or_default(),
                 etebase_uid: r.get(8)?,
-                rev: r.get(19)?,
+                rev: r.get(18)?,
                 tags: Vec::new(),
                 body: r.get(9)?,
-                favourite: r.get::<_, i64>(10)? != 0,
-                note_kind: r.get(11)?,
-                tags_state: r.get::<_, Option<Vec<u8>>>(12)?.unwrap_or_default(),
-                order: read_key(r, 13)?,
-                came_from: stored_link(r.get(17)?, r.get(18)?),
-                unknown: unknown_from_column(r.get(20)?),
-                plugin_data_state: r.get::<_, Option<Vec<u8>>>(21)?.unwrap_or_default(),
+                note_kind: r.get(10)?,
+                tags_state: r.get::<_, Option<Vec<u8>>>(11)?.unwrap_or_default(),
+                order: read_key(r, 12)?,
+                came_from: stored_link(r.get(16)?, r.get(17)?),
+                unknown: unknown_from_column(r.get(19)?),
+                plugin_data_state: r.get::<_, Option<Vec<u8>>>(20)?.unwrap_or_default(),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -292,6 +290,35 @@ pub(super) fn load_unpushed_signatures(db: &Db) -> AppResult<Vec<UnpushedSignatu
     })
 }
 
+pub(super) struct UnpushedFavourite {
+    /// The note's id.
+    pub(super) id: String,
+    pub(super) created: i64,
+    pub(super) etebase_uid: Option<String>,
+    pub(super) rev: i64,
+    pub(super) unknown: Unknown,
+}
+
+pub(super) fn load_unpushed_favourites(db: &Db) -> AppResult<Vec<UnpushedFavourite>> {
+    db.with_conn(|c| {
+        let mut stmt = c.prepare(&format!(
+            "SELECT id, created, {}, rev, unknown_fields
+             FROM favourites WHERE rev > pushed_rev",
+            live_uid_sql("favourite", "favourites.id")
+        ))?;
+        let rows = stmt.query_map([], |r| {
+            Ok(UnpushedFavourite {
+                id: r.get(0)?,
+                created: r.get(1)?,
+                etebase_uid: r.get(2)?,
+                rev: r.get(3)?,
+                unknown: unknown_from_column(r.get(4)?),
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    })
+}
+
 // ---------- cursors ----------
 
 /// The pull cursor of the space `scope`.
@@ -336,6 +363,7 @@ pub(super) fn vault_has_local_work(db: &Db) -> AppResult<bool> {
                             WHERE rev > pushed_rev AND owning_note_id IS NOT NULL
                               AND space_id = 'vault')
                  OR EXISTS(SELECT 1 FROM signatures WHERE rev > pushed_rev)
+                 OR EXISTS(SELECT 1 FROM favourites WHERE rev > pushed_rev)
                  OR EXISTS(SELECT 1 FROM sync_items
                             WHERE space_id = 'vault' AND state = 'retiring')",
             [],

@@ -6,8 +6,8 @@ use serde_json::{json, Value};
 
 use crate::error::{AppError, AppResult};
 use crate::{
-    assets, collections, content_stats, demo_notes, handwriting, history, note_events, note_links,
-    notes, plugin_data, plugin_jobs, search, signatures, tree_batch,
+    assets, collections, content_stats, demo_notes, favourites, handwriting, history, note_events,
+    note_links, notes, plugin_data, plugin_jobs, search, signatures, tree_batch,
 };
 
 #[derive(Deserialize)]
@@ -40,6 +40,10 @@ pub enum VaultRequest {
     },
     PurgeNote {
         id: String,
+    },
+    SetNoteFavourite {
+        id: String,
+        favourite: bool,
     },
     ListCollections {},
     CreateCollection {
@@ -293,6 +297,7 @@ pub fn dispatch(conn: &mut Connection, request: VaultRequest) -> AppResult<Value
         TrashNote { id } => result(notes::trash(conn, &id)?),
         RestoreNote { id } => result(notes::restore(conn, &id)?),
         PurgeNote { id } => result(notes::purge(conn, &id)?),
+        SetNoteFavourite { id, favourite } => result(favourites::set(conn, &id, favourite)?),
         ListCollections {} => result(collections::list(conn)?),
         CreateCollection { input } => result(collections::create(conn, input)?),
         UpdateCollection { input } => {
@@ -554,13 +559,17 @@ mod tests {
         )
         .unwrap();
         let id = note["id"].as_str().unwrap();
-        call(&mut conn, "save_note", json!({"input":{"id":id,"body":"committed document","tags":["durable"],"favourite":true}})).unwrap();
+        call(
+            &mut conn,
+            "save_note",
+            json!({"input":{"id":id,"body":"committed document","tags":["durable"]}}),
+        )
+        .unwrap();
         assert!(call(&mut conn, "save_note", json!({"input":{"id":id,"title":"Must roll back","body":"Must roll back","parent_collection_id":"missing"}})).is_err());
         let loaded = call(&mut conn, "load_note", json!({"id":id})).unwrap();
         assert_eq!(loaded["title"], "Original");
         assert_eq!(loaded["body"], "committed document");
         assert_eq!(loaded["tags"], json!(["durable"]));
-        assert_eq!(loaded["favourite"], true);
         assert_eq!(
             call(&mut conn, "search_notes", json!({"query":"committed"}))
                 .unwrap()

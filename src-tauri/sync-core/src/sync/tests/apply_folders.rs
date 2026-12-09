@@ -230,8 +230,8 @@ fn apply_remote_delete_removes_a_clean_row() {
     db.with_conn(|c| {
         c.execute(
             "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified,
-                 trashed_at, yrs_state, pushed_rev, favourite, note_kind)
-             VALUES ('n_clean', NULL, 'T', '', 0, 1, 1, NULL, NULL, 1, 0, 'markdown')",
+                 trashed_at, yrs_state, pushed_rev, note_kind)
+             VALUES ('n_clean', NULL, 'T', '', 0, 1, 1, NULL, NULL, 1, 'markdown')",
             [],
         )?;
         mindstream_storage_core::sync_items::live_for_tests(
@@ -268,8 +268,8 @@ fn apply_remote_delete_detaches_a_dirty_row() {
     db.with_conn(|c| {
         c.execute(
             "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified,
-                 trashed_at, yrs_state, pushed_rev, favourite, note_kind)
-             VALUES ('n_dirty', NULL, 'Local edit', '', 0, 1, 1, NULL, NULL, 0, 0, 'markdown')",
+                 trashed_at, yrs_state, pushed_rev, note_kind)
+             VALUES ('n_dirty', NULL, 'Local edit', '', 0, 1, 1, NULL, NULL, 0, 'markdown')",
             [],
         )?;
         mindstream_storage_core::sync_items::live_for_tests(

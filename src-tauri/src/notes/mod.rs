@@ -110,6 +110,18 @@ pub fn purge_note(db: tauri::State<'_, Db>, id: String) -> CommandResult<()> {
     db.with_conn(|c| purge(c, &id)).map_err(Into::into)
 }
 
+#[tauri::command]
+pub fn set_note_favourite(
+    db: tauri::State<'_, Db>,
+    id: String,
+    favourite: bool,
+) -> CommandResult<()> {
+    db.with_conn(|c| {
+        mindstream_storage_core::favourites::set(c, &id, favourite).map_err(Into::into)
+    })
+    .map_err(Into::into)
+}
+
 #[cfg(test)]
 mod tests;
 

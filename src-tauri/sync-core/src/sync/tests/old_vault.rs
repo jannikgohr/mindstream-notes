@@ -167,7 +167,6 @@ impl Vault {
                 yrs_state: row.yrs_state.clone(),
                 body: row.body.clone(),
                 crypto_key: vec![1; 32],
-                favourite: row.favourite,
                 note_kind: row.note_kind.clone(),
                 order: row.order,
                 came_from: row.came_from.clone(),
@@ -248,7 +247,6 @@ fn edit(db: &Db, id: &str, state: Option<Vec<u8>>, body: &str) {
                 position: None,
                 tags: None,
                 yrs_state: state,
-                favourite: None,
                 base_revision: None,
             },
         )?;
@@ -446,7 +444,6 @@ fn a_body_only_note_imported_with_different_text_keeps_both() {
                             position: None,
                             tags: None,
                             yrs_state: None,
-                            favourite: None,
                             base_revision: None,
                         },
                     )?;

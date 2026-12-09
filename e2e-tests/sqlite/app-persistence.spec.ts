@@ -460,10 +460,10 @@ test('folders, metadata, attachment bytes, history, and editor CRDT state persis
       body,
       yrs_state: state,
       tags: ['durable'],
-      favourite: true,
       parent_collection_id: undefined
     }
   });
+  await rpc(page, 'set_note_favourite', { id: note.id, favourite: true });
   await rpc(page, 'capture_current_note_version', {
     noteId: note.id,
     action: 'created',

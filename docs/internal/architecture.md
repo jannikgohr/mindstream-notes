@@ -234,8 +234,9 @@ reaches the server stays out of closures: pages are walked with
   collection, `mindstream.vault`, backs the local store. What an item is sits in
   its metadata: a folder (placement metadata), a note (a msgpack `NotePayload`
   carrying the yrs CRDT state and the tags' CRDT state plus
-  parent/position/trash), an attachment or
-  a signature. Each sync finds or creates the collection (the server keeps one
+  parent/position/trash), an attachment, a signature or a favourite, which
+  names a note the account marked and lives in the vault whatever space the
+  note is in. Each sync finds or creates the collection (the server keeps one
   per account), pulls by its one `stoken` and applies what came kind by kind
   ([`sync/pull.rs`](../../src-tauri/sync-core/src/sync/pull.rs)), so a note's folder is in
   place before the note. It then pushes the rows that changed (below) via

@@ -1479,10 +1479,10 @@ pub(super) fn keep_as_copy(tx: &Connection, id: &str) -> AppResult<String> {
     let made = tx.execute(
         "INSERT INTO notes
                 (id, parent_collection_id, title, body, position, created, modified,
-                 trashed_at, yrs_state, favourite, note_kind,
+                 trashed_at, yrs_state, note_kind,
                  tags_state, space_id)
          SELECT ?2, parent_collection_id, ?3, body, position, created, modified, trashed_at,
-                yrs_state, favourite, note_kind, tags_state,
+                yrs_state, note_kind, tags_state,
                 space_id
            FROM notes WHERE id = ?1
          ON CONFLICT (id) DO NOTHING",
@@ -1494,6 +1494,7 @@ pub(super) fn keep_as_copy(tx: &Connection, id: &str) -> AppResult<String> {
         merge_into_copy(tx, id, &new)?;
     }
     copy_attachments(tx, id, &new)?;
+    mindstream_storage_core::favourites::carry(tx, id, &new)?;
     tx.execute("DELETE FROM notes WHERE id = ?1", params![id])?;
     record_replaced(tx, id, &new)?;
     log::info!("[sync] kept the unsent changes of note {id} as its copy {new}");

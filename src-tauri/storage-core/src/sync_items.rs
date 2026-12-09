@@ -20,6 +20,7 @@ pub fn kind_of(table: &str) -> &'static str {
         "notes" => "note",
         "collections" => "folder",
         "assets" => "asset",
+        "favourites" => "favourite",
         _ => "signature",
     }
 }
@@ -161,7 +162,7 @@ pub fn forget(conn: &Connection, kind: &str, row_id: &str) -> AppResult<()> {
 /// needs pushing is left as it is.
 #[cfg(any(test, feature = "test-support"))]
 pub fn live_for_tests(conn: &Connection, table: &str, row_id: &str, uid: &str, etag: &str) {
-    let space: String = if table == "signatures" {
+    let space: String = if table == "signatures" || table == "favourites" {
         crate::spaces::VAULT.to_string()
     } else {
         conn.query_row(
@@ -211,7 +212,8 @@ pub fn forget_account(conn: &Connection) -> AppResult<()> {
          UPDATE collections SET pushed_rev = 0, claim = 'home', waited = 0, from_space = NULL,
                 from_uid = NULL, awaits_space = NULL, awaits_uid = NULL;
          UPDATE assets SET pushed_rev = 0;
-         UPDATE signatures SET pushed_rev = 0;",
+         UPDATE signatures SET pushed_rev = 0;
+         UPDATE favourites SET pushed_rev = 0;",
     )?;
     Ok(())
 }

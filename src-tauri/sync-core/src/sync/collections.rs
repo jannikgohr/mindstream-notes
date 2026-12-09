@@ -134,7 +134,8 @@ pub(super) fn switch_to_collection(db: &Db, uid: &str) -> AppResult<()> {
             "UPDATE notes SET pushed_rev = 0 WHERE space_id = 'vault';
              UPDATE collections SET pushed_rev = 0 WHERE space_id = 'vault';
              UPDATE assets SET pushed_rev = 0 WHERE space_id = 'vault';
-             UPDATE signatures SET pushed_rev = 0;",
+             UPDATE signatures SET pushed_rev = 0;
+             UPDATE favourites SET pushed_rev = 0;",
         )?;
         // Deletions queued against the collection this device is leaving
         // name items the new one never had.

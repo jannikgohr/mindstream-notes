@@ -10,6 +10,7 @@
 //!     parent/position/tags/trash.
 //!   * `ms-md-asset` — an attachment, as an `AssetPayload`.
 //!   * `ms-md-signature` — a saved signature.
+//!   * `ms-md-favourite` — a note the account marked, as a `FavouritePayload`.
 //!
 //! On every sync we (1) find or create the collection, (2) pull by its one
 //! stoken and apply remote items to SQLite in an order they can be applied
@@ -87,19 +88,21 @@ pub use tree_watch::TreeWatch;
 use crate::db::Db;
 use crate::error::{AppError, AppResult};
 
-/// The one collection that holds an account's own folders, notes, assets
-/// and signatures.
+/// The one collection that holds an account's own folders, notes, assets,
+/// signatures and favourites.
 const COLLECTION_TYPE_VAULT: &str = "mindstream.vault";
 const ITEM_TYPE_NOTE: &str = "ms-md-note";
 const ITEM_TYPE_FOLDER: &str = "ms-md-folder";
 const ITEM_TYPE_ASSET: &str = "ms-md-asset";
 const ITEM_TYPE_SIGNATURE: &str = "ms-md-signature";
+const ITEM_TYPE_FAVOURITE: &str = "ms-md-favourite";
 
 // What kind of row a remote uid belongs to.
 const KIND_NOTES: &str = "notes";
 const KIND_FOLDERS: &str = "folders";
 const KIND_ASSETS: &str = "assets";
 const KIND_SIGNATURES: &str = "signatures";
+const KIND_FAVOURITES: &str = "favourites";
 
 // v2: a room's key comes from the note's key and uid alone. v1 also took
 // eight bytes of an epoch, and a salt for a note in a shared folder.
@@ -209,6 +212,8 @@ pub struct SyncReport {
     pub assets_pushed: usize,
     pub signatures_pulled: usize,
     pub signatures_pushed: usize,
+    pub favourites_pulled: usize,
+    pub favourites_pushed: usize,
     pub conflicts_resolved: usize,
     /// Spaces the server took nothing new for because a limit was reached,
     /// see [`LimitReached`]. Their changes are still on the device, so a
@@ -458,6 +463,7 @@ pub async fn run(
     if !holds_remain(db)? {
         db.with_conn(forget_moves_seen)?;
     }
+    db.with_conn(mindstream_storage_core::favourites::drop_deleted)?;
     // A shared space's members choose what its deletes say, so its record of
     // deleted notes is kept short.
     db.with_conn(mindstream_storage_core::deleted_notes::trim)?;
@@ -472,7 +478,9 @@ pub async fn run(
     sources.started_at = started_at;
     if let Some(vault_im) = vault_push {
         sources.add(None, vault_im);
-        for kind in ["folder", "note", "asset"] {
+        // A favourite marked again after an unmark names its next item only
+        // once the old one is deleted.
+        for kind in ["folder", "note", "asset", "favourite"] {
             let absorbed = Some(&mut delta.notes_pulled_ids);
             drain_retiring_absorbing(db, vault_im, kind, None, absorbed).await?;
         }
@@ -528,7 +536,8 @@ async fn push_vault(
     push_folders(db, im, report, None, sources).await?;
     push_notes(db, im, report, None, sources, &mut delta.room_keys, seal).await?;
     push_assets(db, im, report, None, &mut delta.assets_pulled_ids).await?;
-    push_signatures(db, im, report).await
+    push_signatures(db, im, report).await?;
+    push_favourites(db, im, report).await
 }
 
 fn now_unix_ms() -> i64 {

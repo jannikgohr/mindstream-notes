@@ -19,8 +19,8 @@ fn apply_note_keeps_local_trash_when_dirty() {
         )?;
         c.execute(
             "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified,
-                 trashed_at, yrs_state, pushed_rev, favourite, note_kind)
-             VALUES ('note_x', 'coll_work', 'Local Title', '', 0, 1, 1, 1780272000000, NULL, 0, 0,
+                 trashed_at, yrs_state, pushed_rev, note_kind)
+             VALUES ('note_x', 'coll_work', 'Local Title', '', 0, 1, 1, 1780272000000, NULL, 0,
                      'markdown')",
             [],
         )?;
@@ -83,8 +83,8 @@ fn apply_note_takes_remote_metadata_when_clean() {
     db.with_conn(|c| {
         c.execute(
             "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified,
-                 trashed_at, yrs_state, pushed_rev, favourite, note_kind)
-             VALUES ('note_y', NULL, 'Old', '', 0, 1, 1, NULL, NULL, 1, 0, 'markdown')",
+                 trashed_at, yrs_state, pushed_rev, note_kind)
+             VALUES ('note_y', NULL, 'Old', '', 0, 1, 1, NULL, NULL, 1, 'markdown')",
             [],
         )?;
         mindstream_storage_core::sync_items::live_for_tests(
@@ -126,6 +126,45 @@ fn apply_note_takes_remote_metadata_when_clean() {
     );
 }
 
+/// A favourite is the account's, not the note's: another member's revision
+/// of a shared note leaves it as it was, and nothing goes back up for it.
+#[test]
+fn another_member_s_revision_leaves_this_account_s_favourite_alone() {
+    let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        mindstream_storage_core::spaces::add_shared(c, "scope_1")?;
+        c.execute(
+            "INSERT INTO notes (id, title, body, position, created, modified, pushed_rev, space_id)
+             VALUES ('shared', 'Old', '', 0, 1, 1, 1, 'scope_1')",
+            [],
+        )?;
+        mindstream_storage_core::sync_items::live_for_tests(
+            c, "notes", "shared", "uid_s", "etag_old",
+        );
+        mindstream_storage_core::favourites::set(c, "shared", true)
+    })
+    .unwrap();
+
+    let remote = remote_note("shared", None, None);
+    apply_note_payload(&db, &remote, "uid_s", "etag_new", Some("scope_1"), true).unwrap();
+
+    let note = db
+        .with_conn(|c| mindstream_storage_core::notes::load(c, "shared"))
+        .unwrap();
+    assert_eq!(note.summary.title, "Remote Title");
+    assert!(note.summary.favourite);
+    let unsent: bool = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT rev > pushed_rev FROM notes WHERE id = 'shared'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert!(!unsent);
+}
+
 #[test]
 fn apply_note_inserts_remote_dates_for_new_rows() {
     let db = open_memory_for_tests();
@@ -153,11 +192,17 @@ fn apply_note_merges_tag_crdts_even_when_local_metadata_is_dirty() {
     db.with_conn(|c| {
         c.execute(
             "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified,
-                 trashed_at, yrs_state, pushed_rev, favourite, note_kind, tags_state)
-             VALUES ('note_tags', NULL, 'Local Title', '', 0, 1, 1, NULL, NULL, 0, 0, 'markdown', ?1)",
+                 trashed_at, yrs_state, pushed_rev, note_kind, tags_state)
+             VALUES ('note_tags', NULL, 'Local Title', '', 0, 1, 1, NULL, NULL, 0, 'markdown', ?1)",
             params![local_state],
         )?;
-        mindstream_storage_core::sync_items::live_for_tests(c, "notes", "note_tags", "uid_tags", "etag_old");
+        mindstream_storage_core::sync_items::live_for_tests(
+            c,
+            "notes",
+            "note_tags",
+            "uid_tags",
+            "etag_old",
+        );
         c.execute(
             "INSERT INTO note_tags(note_id, tag) VALUES ('note_tags', 'local')",
             [],
@@ -202,8 +247,8 @@ fn apply_note_keeps_dirty_v2_rendered_body() {
     db.with_conn(|c| {
         c.execute(
             "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified,
-                 trashed_at, yrs_state, pushed_rev, favourite, note_kind)
-             VALUES ('note_body', NULL, 'Local Title', 'local rendered body', 0, 1, 1, NULL, NULL, 0, 0,
+                 trashed_at, yrs_state, pushed_rev, note_kind)
+             VALUES ('note_body', NULL, 'Local Title', 'local rendered body', 0, 1, 1, NULL, NULL, 0,
                      'markdown')",
             [],
         )?;
@@ -243,13 +288,19 @@ fn apply_note_read_only_pull_discards_local_crdt_edits() {
     db.with_conn(|c| {
         c.execute(
             "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified,
-                 trashed_at, yrs_state, pushed_rev, favourite, note_kind, tags_state,
+                 trashed_at, yrs_state, pushed_rev, note_kind, tags_state,
                  space_id)
-             VALUES ('note_read_only', NULL, 'Local Title', 'local rendered', 0, 1, 1, NULL, ?1, 0, 1,
+             VALUES ('note_read_only', NULL, 'Local Title', 'local rendered', 0, 1, 1, NULL, ?1, 0,
                      'markdown', ?2, 'scope_1')",
             params![local_state, local_tags_state],
         )?;
-        mindstream_storage_core::sync_items::live_for_tests(c, "notes", "note_read_only", "uid_ro", "etag_old");
+        mindstream_storage_core::sync_items::live_for_tests(
+            c,
+            "notes",
+            "note_read_only",
+            "uid_ro",
+            "etag_old",
+        );
         c.execute(
             "INSERT INTO note_tags(note_id, tag) VALUES ('note_read_only', 'local')",
             [],
@@ -272,7 +323,6 @@ fn apply_note_read_only_pull_discards_local_crdt_edits() {
         yrs_state: yrs_doc::init_with_markdown("remote"),
         body: "remote rendered".into(),
         crypto_key: vec![],
-        favourite: false,
         note_kind: "markdown".into(),
         order: Default::default(),
         came_from: None,
@@ -286,13 +336,13 @@ fn apply_note_read_only_pull_discards_local_crdt_edits() {
         "a read-only share keeps no conflict copy"
     );
 
-    let (title, body, dirty, favourite, tags_state): (String, String, i64, i64, Vec<u8>) = db
+    let (title, body, dirty, tags_state): (String, String, i64, Vec<u8>) = db
         .with_conn(|c| {
             Ok(c.query_row(
-                "SELECT title, body, (rev > pushed_rev), favourite, tags_state
+                "SELECT title, body, (rev > pushed_rev), tags_state
                  FROM notes WHERE id = 'note_read_only'",
                 [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )?)
         })
         .unwrap();
@@ -303,7 +353,6 @@ fn apply_note_read_only_pull_discards_local_crdt_edits() {
     assert_eq!(title, "Remote Title");
     assert_eq!(body, "remote rendered");
     assert_eq!(dirty, 0);
-    assert_eq!(favourite, 0);
     assert_eq!(tags, remote_tags);
     assert_eq!(tags_crdt::tags(&tags_state), remote_tags);
 }
@@ -325,8 +374,8 @@ fn apply_note_relinks_a_row_that_lost_its_item() {
         // Content intact, no item.
         c.execute(
             "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified,
-                 trashed_at, yrs_state, pushed_rev, favourite, note_kind)
-             VALUES ('note_x', 'coll_work', 'Local Title', 'local body', 0, 1, 1, NULL, NULL, 0, 0,
+                 trashed_at, yrs_state, pushed_rev, note_kind)
+             VALUES ('note_x', 'coll_work', 'Local Title', 'local body', 0, 1, 1, NULL, NULL, 0,
                      'markdown')",
             [],
         )?;
@@ -369,8 +418,8 @@ fn insert_dirty_local_note(db: &Db, body: &str) {
     db.with_conn(|c| {
         c.execute(
             "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified,
-                 trashed_at, yrs_state, pushed_rev, favourite, note_kind)
-             VALUES ('note_x', NULL, 'Plan', ?1, 0, 1, 1, NULL, NULL, 0, 0, 'markdown')",
+                 trashed_at, yrs_state, pushed_rev, note_kind)
+             VALUES ('note_x', NULL, 'Plan', ?1, 0, 1, 1, NULL, NULL, 0, 'markdown')",
             params![body],
         )?;
         mindstream_storage_core::sync_items::live_for_tests(
@@ -466,7 +515,6 @@ fn save_body(db: &Db, id: &str, body: &str) {
                 position: None,
                 tags: None,
                 yrs_state: None,
-                favourite: None,
                 base_revision: None,
             },
         )
@@ -633,8 +681,8 @@ fn insert_synced_note(db: &Db, state: &[u8]) {
     db.with_conn(|c| {
         c.execute(
             "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified,
-                 trashed_at, yrs_state, pushed_rev, favourite, note_kind)
-             VALUES ('note_x', NULL, 'Plan', 'Draft', 0, 1, 1, NULL, ?1, 1, 0, 'markdown')",
+                 trashed_at, yrs_state, pushed_rev, note_kind)
+             VALUES ('note_x', NULL, 'Plan', 'Draft', 0, 1, 1, NULL, ?1, 1, 'markdown')",
             params![state],
         )?;
         mindstream_storage_core::sync_items::live_for_tests(

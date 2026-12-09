@@ -218,19 +218,17 @@ describe('mock-store notes', () => {
     expect(withTrash.find((s) => s.id === n.id)).toBeDefined();
   });
 
-  it('saves edits to title, body, tags and favourite', async () => {
+  it('saves edits to title, body and tags', async () => {
     const n = await mockApi.createNote({ title: 'draft' });
     const saved = await mockApi.saveNote({
       id: n.id,
       title: 'final',
       body: 'updated',
-      tags: ['a', 'b'],
-      favourite: true
+      tags: ['a', 'b']
     });
     expect(saved.title).toBe('final');
     expect(saved.body).toBe('updated');
     expect(saved.tags).toEqual(['a', 'b']);
-    expect(saved.favourite).toBe(true);
   });
 
   it('persists saved Yjs state for collaborative note kinds', async () => {

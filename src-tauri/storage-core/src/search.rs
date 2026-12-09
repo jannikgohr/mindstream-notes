@@ -190,7 +190,8 @@ const NOTE_TEXT: &str = "SELECT title,
 
 /// Nothing for a note in the trash or in a trashed folder.
 const LOAD_NOTE: &str = "SELECT id, parent_collection_id, title, position, created, modified,
-        trashed_at, favourite, note_kind,
+        trashed_at, EXISTS(SELECT 1 FROM favourites f WHERE f.id = active_notes.id) AS favourite,
+        note_kind,
         EXISTS(SELECT 1 FROM sync_items s
                 WHERE s.kind = 'note' AND s.row_id = active_notes.id AND s.state = 'live')
             AS pushed

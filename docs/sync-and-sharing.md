@@ -135,7 +135,9 @@ usernames, separated by commas, and choose what they may do:
 
 Each person gets a notification and can accept or decline. A folder they
 accept appears under **Shared** on their devices. A note inside a shared folder
-syncs to everyone in it, attachments included.
+syncs to everyone in it, attachments included. Favourites stay your own: a note
+you mark appears in your **Favourites** only, on all your devices, and you can
+mark notes in a folder you may only view.
 
 Notes in the trash stay in their folder, so sharing a folder shares the ones in
 its trash too, and the dialog says how many. Everyone in the folder sees what

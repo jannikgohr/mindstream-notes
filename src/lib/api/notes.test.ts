@@ -125,9 +125,6 @@ describe('input validation', () => {
     expect(() =>
       saveNote({ id: 'n1', yrs_state: 'x' as unknown as number[] })
     ).toThrow(/yrs_state must be an array/);
-    expect(() =>
-      saveNote({ id: 'n1', favourite: 'x' as unknown as boolean })
-    ).toThrow(/favourite must be a boolean/);
   });
 });
 

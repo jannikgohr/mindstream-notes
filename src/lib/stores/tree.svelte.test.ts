@@ -23,9 +23,11 @@ const runSyncMock = vi.fn();
 const setPdfTextMock = vi.fn();
 const extractPdfTextMock = vi.fn();
 const saveEditorsMock = vi.fn();
+const setNoteFavouriteMock = vi.fn();
 
 vi.mock('$lib/api', () => ({
   saveNote: (...args: unknown[]) => saveNoteMock(...args),
+  setNoteFavourite: (...args: unknown[]) => setNoteFavouriteMock(...args),
   updateCollection: (...args: unknown[]) => updateCollectionMock(...args),
   createNote: (...args: unknown[]) => createNoteMock(...args),
   createCollection: (...args: unknown[]) => createCollectionMock(...args),
@@ -464,6 +466,8 @@ describe('optimistic note patches', () => {
 
   it('setNoteFavourite patches the flag', async () => {
     await setNoteFavourite('n1', true);
+    expect(setNoteFavouriteMock).toHaveBeenCalledWith('n1', true);
+    expect(saveNoteMock).not.toHaveBeenCalled();
     expect(tree.notesById.n1.favourite).toBe(true);
   });
 

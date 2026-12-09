@@ -37,7 +37,6 @@ fn edit(conn: &mut Connection, id: &str, body: &str) {
             position: None,
             tags: None,
             yrs_state: None,
-            favourite: None,
             base_revision: None,
         },
     )
@@ -87,7 +86,7 @@ fn content_writes_number_the_note_and_other_writes_do_not() {
 
     edit(&mut conn, &a, "changed");
     conn.execute(
-        "UPDATE notes SET pdf_text = 'derived', favourite = 1 WHERE id = ?1",
+        "UPDATE notes SET pdf_text = 'derived', position = 7 WHERE id = ?1",
         params![a],
     )
     .unwrap();

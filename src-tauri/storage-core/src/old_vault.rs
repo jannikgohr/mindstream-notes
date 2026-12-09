@@ -301,12 +301,14 @@ fn import(conn: &mut Connection, old: &Connection, source: &str) -> AppResult<Ou
         let mut rows = read.query([])?;
         let mut insert = tx.prepare(
             "INSERT INTO notes (id, parent_collection_id, title, body, position, created,
-                                modified, trashed_at, favourite, note_kind, yrs_state,
+                                modified, trashed_at, note_kind, yrs_state,
                                 tags_state, pdf_text, pdf_text_signature)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
              ON CONFLICT (id) DO NOTHING",
         )?;
         let mut tag = tx.prepare("INSERT INTO note_tags (note_id, tag) VALUES (?1, ?2)")?;
+        let mut favourite =
+            tx.prepare("INSERT OR IGNORE INTO favourites (id, created) VALUES (?1, ?2)")?;
         tx.execute_batch(
             "CREATE TABLE IF NOT EXISTS old_vault_body_only (
                  note_id TEXT PRIMARY KEY REFERENCES notes (id) ON DELETE CASCADE,
@@ -344,7 +346,6 @@ fn import(conn: &mut Connection, old: &Connection, source: &str) -> AppResult<Ou
                 created,
                 modified,
                 trashed_at,
-                r.get::<_, i64>(9)?,
                 kind,
                 state,
                 r.get::<_, Option<Vec<u8>>>(12)?,
@@ -361,6 +362,9 @@ fn import(conn: &mut Connection, old: &Connection, source: &str) -> AppResult<Ou
             }
             if body_only {
                 mark_body_only(&tx, &id, None)?;
+            }
+            if r.get::<_, i64>(9)? != 0 {
+                favourite.execute(params![id, now])?;
             }
             for name in tags.query_map([&id], |r| r.get::<_, String>(0))? {
                 tag.execute(params![id, name?])?;

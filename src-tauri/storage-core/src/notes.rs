@@ -146,6 +146,7 @@ pub struct NoteSummary {
     pub modified: String,
     pub tags: Vec<String>,
     pub trashed: bool,
+    /// Marked by this account, see `favourites`.
     pub favourite: bool,
     /// True while the note has an item in its space (`sync_items`), from its
     /// first push or pull on. The frontend watches this to
@@ -225,9 +226,6 @@ pub struct UpdateNote {
     /// Markdown note that has a state refuses the body (see [`update`]).
     #[serde(default)]
     pub yrs_state: Option<Vec<u8>>,
-    /// Toggle the favourite bit. Some(true)/Some(false) writes; None
-    /// leaves the existing value untouched.
-    pub favourite: Option<bool>,
     /// The [`Note::revision`] this edit was made from. When the note has
     /// changed since, as when a sync merged another device's edit under an
     /// open editor, the content is not written over what is there: a state
@@ -240,7 +238,6 @@ pub struct UpdateNote {
 
 pub(crate) fn row_to_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<NoteSummary> {
     let trashed_at: Option<i64> = row.get("trashed_at")?;
-    let favourite: i64 = row.get("favourite")?;
     Ok(NoteSummary {
         id: row.get("id")?,
         parent_collection_id: row.get("parent_collection_id")?,
@@ -250,7 +247,7 @@ pub(crate) fn row_to_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<NoteSu
         modified: crate::time::column(row, "modified")?,
         tags: Vec::new(),
         trashed: trashed_at.is_some(),
-        favourite: favourite != 0,
+        favourite: row.get("favourite")?,
         pushed: row.get("pushed")?,
         note_kind: row.get("note_kind")?,
     })
@@ -283,7 +280,8 @@ fn load_all_tags(conn: &Connection) -> AppResult<HashMap<String, Vec<String>>> {
 }
 
 const LIST_ALL_SQL: &str = "SELECT id, parent_collection_id, title, position, created, modified,
-        trashed_at, favourite, note_kind,
+        trashed_at, EXISTS(SELECT 1 FROM favourites f WHERE f.id = notes.id) AS favourite,
+        note_kind,
         EXISTS(SELECT 1 FROM sync_items s
                 WHERE s.kind = 'note' AND s.row_id = notes.id AND s.state = 'live') AS pushed
  FROM notes
@@ -294,7 +292,9 @@ pub fn list(conn: &Connection, include_trashed: bool) -> AppResult<Vec<NoteSumma
         LIST_ALL_SQL
     } else {
         "SELECT id, parent_collection_id, title, position, created, modified,
-                trashed_at, favourite, note_kind,
+                trashed_at,
+                EXISTS(SELECT 1 FROM favourites f WHERE f.id = active_notes.id) AS favourite,
+                note_kind,
                 EXISTS(SELECT 1 FROM sync_items s
                         WHERE s.kind = 'note' AND s.row_id = active_notes.id
                           AND s.state = 'live') AS pushed
@@ -355,7 +355,9 @@ fn derived_uuid(parts: &[&str]) -> uuid::Uuid {
 pub fn load(conn: &Connection, id: &str) -> AppResult<Note> {
     let mut stmt = conn.prepare(
         "SELECT id, parent_collection_id, title, position, created, modified,
-                trashed_at, favourite, note_kind,
+                trashed_at,
+                EXISTS(SELECT 1 FROM favourites f WHERE f.id = notes.id) AS favourite,
+                note_kind,
                 EXISTS(SELECT 1 FROM sync_items s
                         WHERE s.kind = 'note' AND s.row_id = notes.id AND s.state = 'live')
                     AS pushed,
@@ -384,6 +386,14 @@ pub fn load(conn: &Connection, id: &str) -> AppResult<Note> {
         }
         None => Err(AppError::NotFound(format!("note {id}"))),
     }
+}
+
+/// Refuse a note this device does not have.
+pub fn ensure_exists(conn: &Connection, id: &str) -> AppResult<()> {
+    let found = conn
+        .query_row("SELECT 1 FROM notes WHERE id = ?1", params![id], |_| Ok(()))
+        .optional()?;
+    found.ok_or_else(|| AppError::NotFound(format!("note {id}")))
 }
 
 use crate::{tags_crdt, yrs_doc};
@@ -678,12 +688,6 @@ pub fn update(conn: &mut Connection, input: UpdateNote) -> AppResult<Note> {
             params![tags_state, now, input.id],
         )?;
     }
-    if let Some(fav) = input.favourite {
-        tx.execute(
-            "UPDATE notes SET favourite = ?1, modified = ?2 WHERE id = ?3",
-            params![fav as i64, now, input.id],
-        )?;
-    }
     // Any update is a sync candidate, even one that changed nothing.
     tx.execute(
         "UPDATE notes SET rev = rev + 1 WHERE id = ?1",
@@ -784,6 +788,8 @@ mod list_tests {
             plan,
             "SCAN notes USING COVERING INDEX idx_notes_summary\n\
              CORRELATED SCALAR SUBQUERY 1\n\
+             SEARCH f USING COVERING INDEX sqlite_autoindex_favourites_1 (id=?)\n\
+             CORRELATED SCALAR SUBQUERY 2\n\
              SEARCH s USING COVERING INDEX idx_sync_items_live (kind=? AND row_id=?)"
         );
     }
