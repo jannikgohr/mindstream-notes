@@ -34,6 +34,13 @@
           .replace('{from}', notification.data.currentVersion)
           .replace('{to}', notification.data.version)}
       </p>
+      {#if notification.data.breaking}
+        <p
+          class="mt-1.5 rounded-md border border-warning-border bg-warning-subtle px-2 py-1 text-xs text-warning"
+        >
+          {tUi('updater.available.breaking')}
+        </p>
+      {/if}
       <Button class="mt-2 h-7 px-2 text-xs" size="sm" onclick={handleInstall}>
         {tUi(
           notification.data.manual ? 'updater.manual.open' : 'updater.install'

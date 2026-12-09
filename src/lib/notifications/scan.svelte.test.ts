@@ -83,7 +83,8 @@ describe('scanForUpdateNotifications (Tauri desktop)', () => {
     expect(item.data).toEqual({
       version: '9.9.9',
       currentVersion: '1.0.0',
-      manual: false
+      manual: false,
+      breaking: false
     });
 
     await item.onOpen?.();
@@ -102,6 +103,19 @@ describe('scanForUpdateNotifications (Tauri desktop)', () => {
     await scanForUpdateNotifications(true);
 
     expect(notificationState.items[0].data).toMatchObject({ manual: true });
+  });
+
+  it('marks the offer breaking when older versions lose the data', async () => {
+    checkForAvailableUpdate.mockResolvedValue({
+      version: '9.9.9',
+      currentVersion: '1.0.0',
+      breaking: { upgradeNotes: null },
+      update: {}
+    });
+
+    await scanForUpdateNotifications(true);
+
+    expect(notificationState.items[0].data).toMatchObject({ breaking: true });
   });
 
   it('replaces the offer when a later scan finds a newer version', async () => {
