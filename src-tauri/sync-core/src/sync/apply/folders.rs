@@ -209,11 +209,13 @@ fn apply_folder_at(
     let imported_unmet =
         unsent_here && mindstream_storage_core::old_vault::unmet(c, "folder", &payload.id)?;
     let server_later = imported_unmet
-        && existing.as_ref().is_some_and(|(_, _, modified, _, order)| {
+        && existing.as_ref().is_some_and(|(_, _, modified, ..)| {
             wire_time(payload.modified).is_some_and(|remote| remote > *modified)
-                && !order.is_later_than(&payload.order)
         });
-    let keep_local_meta = unsent_here && !server_later;
+    let moved_here_later = existing
+        .as_ref()
+        .is_some_and(|(.., order)| order.is_later_than(&payload.order));
+    let keep_local_meta = unsent_here && !(server_later && !moved_here_later);
     let remote_created = wire_time(payload.created).unwrap_or(now);
     let remote_modified = wire_time(payload.modified).unwrap_or_else(|| {
         existing
@@ -252,9 +254,14 @@ fn apply_folder_at(
                 // and scope, keeping it unsent so the next push reconciles. This
                 // is what makes an offline rename survive a re-home: the row is
                 // reclaimed into its scope without losing the local name.
+                // An imported row moved here keeps its place under a later
+                // version on the server and takes the rest of it.
                 c.execute(
                     "UPDATE collections
                      SET rev = rev + 1, space_id = ?1,
+                         name = CASE WHEN ?12 THEN ?13 ELSE name END,
+                         created = CASE WHEN ?12 THEN ?14 ELSE created END,
+                         modified = CASE WHEN ?12 THEN ?15 ELSE modified END,
                          anchor = CASE WHEN ?3 THEN 0 ELSE anchor END,
                          parent_collection_id =
                              CASE WHEN ?3 OR ?10 THEN ?4 ELSE parent_collection_id END,
@@ -274,6 +281,10 @@ fn apply_folder_at(
                         order.carried_at,
                         moved_later,
                         unknown,
+                        server_later,
+                        payload.name,
+                        remote_created,
+                        remote_modified,
                     ],
                 )?;
                 if imported_unmet && holds_nothing_new(c, &payload, space)? {

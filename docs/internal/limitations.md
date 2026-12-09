@@ -706,10 +706,16 @@ an older one is refused with the file left as it was. What the import leaves:
   version, not an edit: when its first pull meets the item, the item's name,
   place and times stand if its `modified` is later, as for a body-only note,
   so a rename made after the import on the device that synced first is not
-  undone. A row whose move here is later than the item's keeps its own, and
-  that rename is then lost. Where the note or folder as that pull leaves it holds nothing the
-  item lacks, it counts as sent (`holds_nothing_new` in
-  `sync-core/src/sync/apply/notes.rs` and `folders.rs`).
+  undone. If the row's move here is later than the item's, the row keeps its
+  place (folder, position, trash) and takes the rest from the item (name,
+  times, a note's kind), so both the move and the rename stand. Where the
+  note or folder as that pull leaves it holds nothing the item lacks, it
+  counts as sent (`holds_nothing_new` in `sync-core/src/sync/apply/notes.rs`
+  and `folders.rs`). Not covered: a move sets `modified` too, so a move here
+  made after the rename there leaves the row's own `modified` later, and the
+  rename is lost. Telling the two apart needs the name the import brought. A
+  body-only note follows its own first meeting (above), which takes the whole
+  later version, so there a move here before the rename there is lost.
 - A folder shared under 0.4 comes over as a private copy on the owner's device
   and on each member's, under the same ids. The import lists the rows of each
   such copy in a local `old_vault_shared` table, with the folder they came

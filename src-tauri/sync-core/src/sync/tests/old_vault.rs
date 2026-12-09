@@ -1548,10 +1548,10 @@ fn a_rename_made_after_the_import_survives_the_other_device_s_first_sync() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-/// A move the other device made after its import still stands when the
-/// device that synced first renamed the rows later.
+/// A move the other device made after its import and the rename the device
+/// that synced first made later both stand.
 #[test]
-fn a_move_made_after_the_import_survives_a_later_rename_on_the_server() {
+fn a_move_made_after_the_import_and_a_later_rename_on_the_server_both_stand() {
     let dir = std::env::temp_dir().join(format!("ms-old-vault-sync-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     old_vault_file(&dir);
@@ -1639,6 +1639,16 @@ fn a_move_made_after_the_import_survives_a_later_rename_on_the_server() {
             [
                 ("edited".to_string(), None),
                 ("folder".to_string(), Some(inbox.clone()))
+            ],
+            "{name}"
+        );
+        let names = "SELECT title, NULL FROM notes WHERE id = 'edited'
+                     UNION ALL SELECT name, NULL FROM collections WHERE id = 'folder'";
+        assert_eq!(
+            rows(db, names),
+            [
+                ("Renamed".to_string(), None),
+                ("Projects, renamed".to_string(), None)
             ],
             "{name}"
         );
