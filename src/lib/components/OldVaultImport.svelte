@@ -54,6 +54,10 @@
       try {
         const outcome = await importOldVault();
         if (outcome) results = [{ vault: null, outcome }, ...results];
+        // A write during startup loads the tree from the empty new database
+        // before the import runs, and the mobile layout keeps a loaded tree.
+        const { tree, loadTree } = await import('$lib/stores/tree.svelte');
+        if (tree.ready || tree.loading) await loadTree();
       } catch (error) {
         console.error('[old-vault] import failed', error);
         unexpected = error instanceof Error ? error.message : String(error);
