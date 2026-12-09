@@ -483,6 +483,9 @@ fn apply_at(
             }
         }
         // Where the import's two versions met, the row takes the remote one.
+        // A body-only note keeps this device's tags and plugin data in it,
+        // which a 0.5 device may have added before its first sync.
+        let import_lost = meeting == Some(Meeting::Import);
         let preserve_local_edits = preserve_local_edits && import_meeting.is_none();
 
         let remote_authoritative = !preserve_local_edits;
@@ -729,27 +732,44 @@ fn apply_at(
         };
         let remote_tags = tags_crdt::tags(&payload.tags_state);
         let (final_tags_state, final_tags) = match &existing {
-            Some(local) if !remote_authoritative && !local.tags_state.is_empty() => {
+            Some(local)
+                if (!remote_authoritative || import_lost) && !local.tags_state.is_empty() =>
+            {
                 let merged = tags_crdt::merge(&local.tags_state, &payload.tags_state);
+                let tags = tags_crdt::tags(&merged);
+                (merged, tags)
+            }
+            // Tags the import brought without a state are only in
+            // `note_tags`. Only those the server lacks are added to its
+            // state: a second insertion of one it has adds nothing to push.
+            Some(_) if import_lost => {
+                let both = [remote_tags.as_slice(), &local_tags].concat();
+                let merged = tags_crdt::apply_full_list(&payload.tags_state, &remote_tags, &both);
                 let tags = tags_crdt::tags(&merged);
                 (merged, tags)
             }
             _ => (payload.tags_state.clone(), remote_tags.clone()),
         };
         let final_plugin_data_state = match &existing {
-            Some(local) if !remote_authoritative => mindstream_storage_core::plugin_data::merge(
-                &local.plugin_data_state,
-                &payload.plugin_data_state,
-            ),
+            Some(local) if !remote_authoritative || import_lost => {
+                mindstream_storage_core::plugin_data::merge(
+                    &local.plugin_data_state,
+                    &payload.plugin_data_state,
+                )
+            }
             _ => payload.plugin_data_state.clone(),
         };
         // Keep it unsent when we preserved local metadata so the next push
         // sends it to the server; otherwise follow the body merge.
-        let tags_need_push = final_tags != remote_tags;
+        // After an import meeting, operations the server lacks go up even
+        // when the lists match, or they would undo a removal made there.
+        let tags_need_push = final_tags != remote_tags
+            || (import_lost && !yrs_doc::contains_state(&payload.tags_state, &final_tags_state));
         let plugin_data_needs_push = !mindstream_storage_core::plugin_data::same_entries(
             &final_plugin_data_state,
             &payload.plugin_data_state,
-        );
+        ) || (import_lost
+            && !yrs_doc::contains_state(&payload.plugin_data_state, &final_plugin_data_state));
         let final_plugin_data_state =
             (!final_plugin_data_state.is_empty()).then_some(final_plugin_data_state);
         // A row another space takes over may hold what that space's item
@@ -759,7 +779,8 @@ fn apply_at(
         let final_unsent = keep_local_meta
             || brings_content
             || lost_on_server
-            || (preserve_local_edits && (tags_need_push || plugin_data_needs_push))
+            || ((preserve_local_edits || import_lost)
+                && (tags_need_push || plugin_data_needs_push))
             || unsent_after;
 
         // The later of the two orders, unless the row changes space: then
