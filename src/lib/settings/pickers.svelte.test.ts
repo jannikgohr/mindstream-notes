@@ -4,7 +4,6 @@ import { flushSync } from 'svelte';
 const {
   tree,
   allTagsInUse,
-  tagsInUse,
   ALL_SETTINGS,
   getSettingValue,
   setSettingValue,
@@ -28,7 +27,6 @@ const {
     >
   },
   allTagsInUse: vi.fn(() => [] as string[]),
-  tagsInUse: vi.fn(() => new Set<string>()),
   ALL_SETTINGS: [] as unknown[],
   getSettingValue: vi.fn(),
   setSettingValue: vi.fn(() => Promise.resolve()),
@@ -37,8 +35,7 @@ const {
 
 vi.mock('$lib/stores/tree.svelte', () => ({
   tree,
-  allTagsInUse,
-  tagsInUse
+  allTagsInUse
 }));
 vi.mock('./store.svelte', () => ({
   ALL_SETTINGS,
@@ -78,7 +75,6 @@ beforeEach(() => {
     }
   };
   allTagsInUse.mockReturnValue(['alpha', 'beta']);
-  tagsInUse.mockReset().mockImplementation(() => new Set(allTagsInUse()));
   ALL_SETTINGS.length = 0;
   getSettingValue.mockReset();
   setSettingValue.mockReset().mockResolvedValue(undefined);
@@ -127,6 +123,15 @@ describe('tagOptions', () => {
       { value: 'beta', label: 'beta' }
     ]);
   });
+
+  it('lists a chosen tag no note carries, so the picker can show it', () => {
+    expect(tagOptions('template')).toEqual([
+      { value: 'alpha', label: 'alpha' },
+      { value: 'beta', label: 'beta' },
+      { value: 'template', label: 'template' }
+    ]);
+    expect(tagOptions('alpha')).toHaveLength(2);
+  });
 });
 
 describe('startPickerSettingPruning', () => {
@@ -136,36 +141,22 @@ describe('startPickerSettingPruning', () => {
     const stop = startPickerSettingPruning();
     flushSync();
     expect(setSettingValue).toHaveBeenCalledWith('default-folder', '');
-    // No tag setting holds a value, so the vault's tags are never gathered.
-    expect(tagsInUse).not.toHaveBeenCalled();
     stop();
   });
 
-  it('clears an orphaned plugin tag setting but keeps a live one', () => {
+  it('keeps a tag setting while no note carries the tag', () => {
+    // The only note tagged `template` went to the trash, or the tag was taken
+    // off it for a while. Tagging a note again brings the choice back.
     pluginSettingsSections.mockReturnValue([
       {
         pluginId: 'com.x',
-        contribution: {
-          settings: [
-            { id: 'source-tag', type: 'tag' },
-            { id: 'live-tag', type: 'tag' }
-          ]
-        }
+        contribution: { settings: [{ id: 'source-tag', type: 'tag' }] }
       }
     ]);
-    getSettingValue.mockImplementation((id: string) =>
-      id === 'plugins.com.x.source-tag' ? 'missing-tag' : 'alpha'
-    );
+    getSettingValue.mockReturnValue('template');
     const stop = startPickerSettingPruning();
     flushSync();
-    expect(setSettingValue).toHaveBeenCalledWith(
-      'plugins.com.x.source-tag',
-      ''
-    );
-    expect(setSettingValue).not.toHaveBeenCalledWith(
-      'plugins.com.x.live-tag',
-      ''
-    );
+    expect(setSettingValue).not.toHaveBeenCalled();
     stop();
   });
 
@@ -188,12 +179,12 @@ describe('startPickerSettingPruning', () => {
     // A second browser tab cannot open the vault: its tree is ready but empty.
     tree.error = 'The vault is open in another tab';
     tree.collectionsById = {};
-    allTagsInUse.mockReturnValue([]);
+    tree.notesById = {};
     ALL_SETTINGS.push({ id: 'default-folder', type: 'folder' });
     pluginSettingsSections.mockReturnValue([
       {
         pluginId: 'com.x',
-        contribution: { settings: [{ id: 'source-tag', type: 'tag' }] }
+        contribution: { settings: [{ id: 'template', type: 'note' }] }
       }
     ]);
     getSettingValue.mockReturnValue('root');

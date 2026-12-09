@@ -14,8 +14,8 @@
  * from it produces a note of that *same* kind — so a Typst template makes a
  * Typst note. Only trashed notes are excluded.
  *
- * Because they are folder/tag pickers, both auto-clear when their target is
- * deleted (settings/pickers.svelte.ts). Creating a note from a user template
+ * The folder setting clears when its folder is deleted; the tag setting stays
+ * (settings/pickers.svelte.ts). Creating a note from a user template
  * copies the source note's tags (minus the template tag) and its body and
  * title with `{{…}}` placeholders
  * (`{{date}}`, `{{uuid}}`, `{{date+7d:YYYY-MM-DD}}`, …) interpolated by the

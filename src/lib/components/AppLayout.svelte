@@ -148,7 +148,7 @@
     installPluginSettingsBridge();
     const stopPluginChanges = watchPluginChanges();
     void loadPlugins();
-    // Clear any folder/tag picker setting whose target gets deleted.
+    // Clear any folder or note picker setting whose target gets deleted.
     const stopPickerPruning = startPickerSettingPruning();
     // Reload the dictionary configuration and re-check every open surface
     // when the spellcheck settings change. App-wide rather than per editor,

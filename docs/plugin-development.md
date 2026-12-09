@@ -82,8 +82,9 @@ asymmetric:
   to keep the value per vault, or `"D"` to share it between every vault on the
   device. Control `type`s: `toggle`, `text`, `number`, `slider`, `select`,
   `radio`, `color`, and the vault pickers **`folder`**, **`tag`** and
-  **`note`** (their value is a folder id, tag string or note id, and clears
-  itself when the target is deleted). A `number` or `slider` takes `min`,
+  **`note`** (their value is a folder id, tag string or note id; a folder or
+  note value clears itself when the target is deleted or trashed, a tag value
+  stays). A `number` or `slider` takes `min`,
   `max` and `step`.
   `select` and `radio` settings can add `optionLabelKeys`
   (`{ "<option>": "<i18nKey>" }`) so plugin-owned values like `wysiwyg` can

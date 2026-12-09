@@ -11,8 +11,9 @@ Lege unter **Vorlagenquellen** eine (oder beide) fest:
   zur Vorlage.
 - **Vorlagen-Tag** – jede Notiz mit dem gewählten Tag wird zur Vorlage.
 
-Beide sind Auswahlfelder; wird der Ordner oder das Tag später gelöscht, setzt
-sich die Einstellung selbst zurück.
+Beide sind Auswahlfelder. Wird der Ordner später gelöscht oder in den
+Papierkorb gelegt, setzt sich die Einstellung selbst zurück. Das Tag bleibt
+gewählt, auch solange keine Notiz es trägt.
 
 Vorlagen funktionieren mit jeder Notizart – einer Markdown-Notiz, einem
 Kanban-Board oder einer Plugin-eigenen Art wie einem Typst-Dokument. Besonders
