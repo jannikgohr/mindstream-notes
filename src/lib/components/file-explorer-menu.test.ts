@@ -538,6 +538,24 @@ describe('note menu', () => {
     expect(renamed).toEqual(['n1:Draft']);
   });
 
+  it('offers no move in a plugin view, which shows no folders', async () => {
+    tree.notesById = { n1: note({ title: 'Draft' }) };
+    const { menuItemsForTarget } = createMenuBuilder(
+      context({
+        source: 'plugin:com.mindstream.journal:calendar',
+        canCreate: false,
+        canReorganize: false,
+        startMove: () => {}
+      })
+    );
+
+    const items = labels(await menuItemsForTarget({ kind: 'note', id: 'n1' }));
+
+    expect(items).toContain('Rename…');
+    expect(items).toContain('Delete');
+    expect(items.filter((label) => label.startsWith('Move'))).toEqual([]);
+  });
+
   it('allows exporting read-only shared notes without edit actions', async () => {
     tree.notesById = {
       n1: note({ parent_collection_id: 'shared-root' })

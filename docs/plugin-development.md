@@ -841,9 +841,15 @@ when notes, the plugin's settings, the open note or the language change.
 | `{ type: "stack", children }`                                                 | children top to bottom                                                 |
 | `{ type: "heading", text }` / `{ type: "text", text, tone? }`                 | a section label / a line of text                                       |
 | `{ type: "button", label, icon?, on }`                                        | a button                                                               |
-| `{ type: "calendar", month, selected?, days, onSelect, onMonth }`             | a month grid; `days` maps `YYYY-MM-DD` to `{ marks, strong?, title? }` |
+| `{ type: "calendar", month, selected?, days, onSelect, onOpen?, onMonth }`    | a month grid; `days` maps `YYYY-MM-DD` to `{ marks, strong?, title? }` |
 | `{ type: "list", items: [{ label, detail?, icon?, noteKind?, tone?, on? }] }` | rows, like the file tree's                                             |
 | `{ type: "graph", nodes, links?, focus?, depth?, orphans?, onSelect }`        | notes as a force-directed graph of their links; see below              |
+
+A `calendar` sends `onSelect` with a clicked day, `onOpen` (if given) with a
+double-clicked one and `onMonth` with the month it pages to.
+In a sidebar view, a `list` row whose `on` is an `openNote` effect acts like a
+note in the file tree: it has the note's context menu, without moving, and
+favourite and delete buttons.
 
 Text in a node (`text`, `label`, `detail`, a day's `title`) is one of:
 

@@ -237,11 +237,11 @@ describe('Journal', () => {
     });
   });
 
-  it('opens or creates a picked day in its folder', async () => {
+  it('opens or creates a double-clicked day in its folder', async () => {
     expect(
       await runPluginScript(JOURNAL, 'onEvent', {
         state: { month: '2026-11', selected: '2026-11-19' },
-        event: 'select',
+        event: 'open',
         value: '2026-11-23'
       })
     ).toEqual({

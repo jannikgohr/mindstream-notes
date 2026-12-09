@@ -27,9 +27,14 @@
         "icon": "icons/calendar.svg",
         "actions": [
           {
+            "id": "create",
+            "labelKey": "view.createDailyNote",
+            "icon": "icons/calendar-plus.svg"
+          },
+          {
             "id": "today",
             "labelKey": "action.today",
-            "icon": "icons/calendar.svg"
+            "icon": "icons/today.svg"
           }
         ],
         "render": {
@@ -54,7 +59,7 @@
       "en": {
         "plugin.description": "A calendar of your notes, with a daily note for each day.",
         "view.label": "Journal",
-        "action.today": "Today",
+        "action.today": "Jump to today",
         "view.createDailyNote": "Create daily note",
         "view.notes.one": "{count} note",
         "view.notes.other": "{count} notes",
@@ -74,7 +79,7 @@
       "de": {
         "plugin.description": "Ein Kalender deiner Notizen, mit einer Tagesnotiz für jeden Tag.",
         "view.label": "Journal",
-        "action.today": "Heute",
+        "action.today": "Zu heute springen",
         "view.createDailyNote": "Tagesnotiz erstellen",
         "view.notes.one": "{count} Notiz",
         "view.notes.other": "{count} Notizen",

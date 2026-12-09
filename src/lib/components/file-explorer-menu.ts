@@ -222,8 +222,11 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
 
   /** Move to… with the folder picker. Without one, Move to root, or for
    *  an item in a folder shared with you a submenu of that share's folders.
-   *  Left out where the item can't move (see $lib/stores/move-rules). */
+   *  Left out where the item can't move (see $lib/stores/move-rules) and in
+   *  plugin views. */
   function moveItems(item: TreeItemRef): MenuItem[] {
+    // A plugin view lists notes from all over the vault, out of their folders.
+    if (ctx.source.startsWith('plugin:')) return [];
     const startMove = ctx.startMove;
     const { notesById, collectionsById } = tree;
     if (itemsMoveRefusal([item], notesById, collectionsById)) return [];

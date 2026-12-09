@@ -295,7 +295,7 @@ test.describe('plugin framework — bundled Typst plugin', () => {
 });
 
 test.describe('plugin framework — bundled Journal plugin', () => {
-  test("opens today's daily note from its calendar", async ({ page }) => {
+  test("creates today's daily note from its calendar", async ({ page }) => {
     await boot(page);
     const journal = page
       .getByRole('navigation')
@@ -311,7 +311,8 @@ test.describe('plugin framework — bundled Journal plugin', () => {
       view.locator(`[data-bits-day][data-value="${today}"]`)
     ).toHaveAttribute('data-selected', '');
 
-    await page.getByRole('button', { name: 'Today', exact: true }).click();
+    const create = page.locator('button[aria-label="Create daily note"]');
+    await create.click();
     await expect(
       page.getByRole('tab', { name: today, exact: true })
     ).toHaveAttribute('aria-selected', 'true');
@@ -321,11 +322,121 @@ test.describe('plugin framework — bundled Journal plugin', () => {
     ).toBeVisible();
 
     // Clicking again opens the same note rather than a second one.
-    await page.getByRole('button', { name: 'Today', exact: true }).click();
+    await create.click();
     await page
       .getByRole('navigation')
       .getByRole('button', { name: 'Home' })
       .click();
     await expect(treeItem(page, today)).toHaveCount(1);
+  });
+
+  test("gives its note rows the file tree's menu and buttons, without moving", async ({
+    page
+  }) => {
+    await boot(page);
+    await page
+      .getByRole('navigation')
+      .getByRole('button', { name: 'Journal', exact: true })
+      .click();
+    const view = page.locator('[data-plugin-view]');
+    const row = (title: string) =>
+      view.getByRole('listitem').filter({
+        has: page.getByRole('button', { name: title, exact: true })
+      });
+
+    // The vault's welcome note was written today, the day shown.
+    await row('Welcome')
+      .getByRole('button', { name: 'Welcome', exact: true })
+      .click({ button: 'right' });
+    const menu = page.getByRole('menu');
+    await expect(menu.getByRole('menuitem', { name: 'Delete' })).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: /^Move/ })).toHaveCount(0);
+    await menu.getByRole('menuitem', { name: 'Rename…' }).click();
+    const input = view.getByRole('textbox');
+    await input.fill('Renamed');
+    await input.press('Enter');
+
+    const renamed = row('Renamed');
+    await renamed.hover();
+    const star = renamed.getByRole('button', { name: 'Add to favourites' });
+    await star.click();
+    await expect(
+      renamed.getByRole('button', { name: 'Remove from favourites' })
+    ).toHaveAttribute('aria-pressed', 'true');
+    await renamed.getByRole('button', { name: 'Delete note' }).click();
+    await expect(renamed).toHaveCount(0);
+
+    // A click selects the row, and the file tree's keys act on it.
+    const ideas = view.getByRole('button', { name: /^Ideas\b/ });
+    await ideas.click();
+    await page.keyboard.press('F2');
+    await expect(view.getByRole('textbox')).toHaveValue('Ideas');
+    await page.keyboard.press('Escape');
+    // Once the calendar moves on, the keys leave the note it no longer shows.
+    await ideas.click();
+    const today = view.locator(
+      `[data-bits-day][data-value="${await view.locator('[data-bits-day][data-selected]').getAttribute('data-value')}"]`
+    );
+    await view
+      .locator('[data-bits-day]:not([data-selected]):not([data-disabled])')
+      .first()
+      .click();
+    await expect(ideas).toHaveCount(0);
+    await page.keyboard.press('Delete');
+    await today.click();
+    await ideas.click();
+    await page.keyboard.press('Delete');
+    await expect(ideas).toHaveCount(0);
+  });
+
+  test('selects a day on click and creates its note on double-click', async ({
+    page
+  }) => {
+    await boot(page);
+    await page
+      .getByRole('navigation')
+      .getByRole('button', { name: 'Journal', exact: true })
+      .click();
+    const view = page.locator('[data-plugin-view]');
+    const { day, heading } = await page.evaluate(() => {
+      const d = new Date();
+      d.setDate(d.getDate() === 15 ? 16 : 15);
+      const pad = (n: number) => String(n).padStart(2, '0');
+      return {
+        day: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`,
+        heading: d.toLocaleDateString('en', {
+          weekday: 'long',
+          month: 'long',
+          day: 'numeric'
+        })
+      };
+    });
+    const cell = view.locator(`[data-bits-day][data-value="${day}"]`);
+
+    // The view redraws only after an event's effect has run, so once the
+    // heading names the day, a click that created its note would show it.
+    await cell.click();
+    await expect(view.getByText(heading, { exact: true })).toBeVisible();
+    await expect(
+      view.getByRole('button', { name: 'Create daily note', exact: true })
+    ).toBeVisible();
+    await expect(page.getByRole('tab', { name: day, exact: true })).toHaveCount(
+      0
+    );
+
+    // A day outside the month can't be picked, so a double-click on it
+    // sends nothing. Events run in order: once the next one has opened its
+    // note, this one would have too.
+    const outside = view.locator('[data-bits-day][data-outside-month]').first();
+    const outsideDay = await outside.getAttribute('data-value');
+    await outside.dispatchEvent('dblclick');
+
+    await cell.dblclick();
+    await expect(
+      page.getByRole('tab', { name: day, exact: true })
+    ).toHaveAttribute('aria-selected', 'true');
+    await expect(
+      page.getByRole('tab', { name: outsideDay!, exact: true })
+    ).toHaveCount(0);
   });
 });

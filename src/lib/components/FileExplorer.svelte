@@ -26,7 +26,7 @@
   import { authSession } from '$lib/api/auth.svelte';
   import FileTreeSharedActions from './FileTreeSharedActions.svelte';
   import { shareNewFolder } from './new-shared-folder';
-  import FavouriteStar from './FavouriteStar.svelte';
+  import NoteRowActions from './NoteRowActions.svelte';
   import NoteKindIcon from './NoteKindIcon.svelte';
   import { pluginToolbarButtons } from '$lib/plugins/registry.svelte';
   import {
@@ -54,7 +54,8 @@
   import {
     sendSidebarViewAction,
     sidebarViewForSource,
-    sidebarViewSource
+    sidebarViewSource,
+    type SidebarNoteRows
   } from '$lib/plugins/sidebar-views';
   import FileTreeCreateToolbar from './FileTreeCreateToolbar.svelte';
   import {
@@ -84,7 +85,6 @@
     renameNote,
     setNoteFavourite
   } from '$lib/stores/tree.svelte';
-  import { trashWithUndo } from './trash-with-undo';
   import { setSortDirection, setSortStrategy, ui } from '$lib/state.svelte';
   import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
   import type { TreeNode } from '$lib/api';
@@ -629,6 +629,22 @@
   });
   const { menuItemsForTarget, menuItemsForBatch } = menuBuilder;
 
+  const pluginNoteRows: SidebarNoteRows = {
+    select(id) {
+      const key = selectionKeyForItem({ kind: 'note', id });
+      selectedKeys = [key];
+      selectionAnchor = key;
+      activeKey = key;
+    },
+    selected: (id) =>
+      selectedKeySet.has(selectionKeyForItem({ kind: 'note', id })),
+    openMenu: (e, id) => void openMenu(e, { kind: 'note', id }),
+    get renaming() {
+      return rename?.kind === 'note' ? rename.id : null;
+    },
+    renameInput
+  };
+
   function selectNodeFromClick(e: MouseEvent, node: TreeNode): boolean {
     const key = nodeKey(node) as SelectionKey;
     const result = updateSelectionForClick(
@@ -676,6 +692,21 @@
       (eventTarget.matches('input, textarea, select') ||
         eventTarget.isContentEditable)
     ) {
+      return;
+    }
+    // A plugin view's keys act on the note row holding focus: a selected
+    // note can leave the view, as when the Journal moves to another day.
+    if (pluginView) {
+      const row =
+        eventTarget instanceof Element
+          ? eventTarget.closest<HTMLElement>('[data-note-id]')
+          : null;
+      const id = row?.dataset.noteId;
+      if (!id) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const items = await menuItemsForTarget({ kind: 'note', id });
+      menuItemForShortcut(items, e.key)?.onSelect?.();
       return;
     }
     const targetKey =
@@ -1135,7 +1166,7 @@
 
   <Separator />
   {#if pluginView}
-    <PluginSidebarView ref={pluginView} {source} />
+    <PluginSidebarView ref={pluginView} {source} notes={pluginNoteRows} />
   {:else}
     {#if source === 'trash'}
       <TrashScopeTabs class="shrink-0 px-2 pt-2 text-xs" />
@@ -1358,7 +1389,7 @@
   </div>
 {/snippet}
 
-{#snippet renderRenameInput()}
+{#snippet renameInput()}
   <Input
     bind:ref={nameInput}
     bind:value={rename!.new_name}
@@ -1455,7 +1486,7 @@
         <Folder class="size-3.5 shrink-0 text-folder-icon" />
       {/if}
       {#if renaming}
-        {@render renderRenameInput()}
+        {@render renameInput()}
       {:else}
         <span class="truncate">{node.name}</span>
         {#if sharedByMe}
@@ -1482,7 +1513,6 @@
     {@const renaming =
       rename && rename.kind === 'note' && rename.id === node.id}
     {@const note = tree.notesById[node.id]}
-    {@const fav = note?.favourite === true}
     {@const inTrash =
       source === 'trash' ||
       (note ? noteIsUnderTrash(note, tree.collectionsById) : false)}
@@ -1528,40 +1558,13 @@
       >
         <NoteKindIcon {kind} class="size-3.5 shrink-0 text-muted-foreground" />
         {#if renaming}
-          {@render renderRenameInput()}
+          {@render renameInput()}
         {:else}
           <span class="truncate">{node.name}</span>
         {/if}
       </button>
       {@render quarantineMarker(`note:${node.id}`)}
-      <!-- Row actions leave the layout until the row is hovered or focused,
-           (keyboard focus counts, a mouse click does not), so idle titles use
-           the full row width instead of truncating early. -->
-      {#if !inTrash}
-        <button
-          type="button"
-          class="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground {fav
-            ? ''
-            : 'hidden group-hover:inline-flex group-has-[:focus-visible]:inline-flex'}"
-          onclick={() => void setNoteFavourite(node.id, !fav)}
-          use:tooltip={fav ? tUi('favourite.remove') : tUi('favourite.add')}
-          aria-pressed={fav}
-          aria-label={fav ? tUi('favourite.remove') : tUi('favourite.add')}
-        >
-          <FavouriteStar size={14} favourited={fav} />
-        </button>
-      {/if}
-      {#if canDelete}
-        <button
-          type="button"
-          class="hidden shrink-0 rounded p-1 text-muted-foreground hover:text-destructive group-hover:inline-flex group-has-[:focus-visible]:inline-flex"
-          onclick={() => void trashWithUndo([{ kind: 'note', id: node.id }])}
-          use:tooltip={tUi('fileTree.delete')}
-          aria-label={tUi('fileTree.delete')}
-        >
-          <Trash2 size={14} />
-        </button>
-      {/if}
+      <NoteRowActions id={node.id} canFavourite={!inTrash} {canDelete} />
     </div>
   {/if}
 {/snippet}
