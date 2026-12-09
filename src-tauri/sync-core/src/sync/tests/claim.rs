@@ -432,6 +432,27 @@ fn a_trash_beats_a_carry_that_did_not_know_of_it() {
     assert_eq!(seen.as_deref(), Some("etag_new"));
 }
 
+/// Trashing is a move, and the later move stands over a rename here that
+/// has not gone up yet: the note goes to the trash and keeps the name.
+#[test]
+fn a_later_trash_elsewhere_stands_over_an_unsent_rename() {
+    let db = device();
+    note(&db, "n", None, Some("uid_n"), true, key(10));
+    let mut trashed = item("n", None, None, key(30));
+    trashed.trashed_at = Some(30);
+    assert!(pull(&db, &trashed, "uid_n", None));
+    let (title, trashed_at): (String, Option<i64>) = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT title, trashed_at FROM notes WHERE id = 'n'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        })
+        .unwrap();
+    assert_eq!((title.as_str(), trashed_at), ("n", Some(30)));
+}
+
 #[test]
 fn a_delete_for_good_beats_a_carry_and_the_copy_goes_too() {
     let db = device();

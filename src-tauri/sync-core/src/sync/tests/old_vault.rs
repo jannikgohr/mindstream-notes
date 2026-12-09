@@ -1655,3 +1655,344 @@ fn a_move_made_after_the_import_and_a_later_rename_on_the_server_both_stand() {
     }
     std::fs::remove_dir_all(&dir).ok();
 }
+
+// ---------- a rename and a move before the first meeting ----------
+
+/// A temp dir holding the old vault of `old_vault_file` with a second
+/// folder, `archive`, to move rows into.
+fn old_vault_with_archive() -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("ms-old-vault-sync-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    old_vault_file(&dir);
+    rusqlite::Connection::open(dir.join("old.db"))
+        .unwrap()
+        .execute(
+            "INSERT INTO collections (id, name, created, modified, etebase_uid)
+             VALUES ('archive', 'Archive', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'u1')",
+            [],
+        )
+        .unwrap();
+    dir
+}
+
+fn imported(dir: &std::path::Path) -> Db {
+    let db = open_memory_for_tests();
+    db.with_conn(|c| old_vault::mark_pending(c, "old.db"))
+        .unwrap();
+    let outcome = import(&db, dir).unwrap().unwrap();
+    assert!(matches!(outcome, Outcome::Imported { .. }), "{outcome:?}");
+    db
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Change {
+    Rename(&'static str),
+    Move,
+    Trash,
+}
+
+/// Make `change` to the editor note `edited`, the body-only note `plain`
+/// and the folder `folder`. A move takes `edited` out of `folder` and puts
+/// `plain` and `folder` into `archive`. A rename appends `suffix` to each
+/// name.
+fn change(db: &Db, change: Change) {
+    use mindstream_storage_core::{collections, notes};
+    db.with_conn_mut(|c| {
+        for (id, title, to) in [
+            ("edited", "Edited", None),
+            ("plain", "Plain", Some("archive")),
+        ] {
+            let mut update = notes::UpdateNote {
+                id: id.into(),
+                title: None,
+                body: None,
+                parent_collection_id: None,
+                position: None,
+                tags: None,
+                yrs_state: None,
+                base_revision: None,
+            };
+            match change {
+                Change::Rename(suffix) => update.title = Some(format!("{title}{suffix}")),
+                Change::Move => update.parent_collection_id = Some(to.map(str::to_string)),
+                Change::Trash => {
+                    notes::trash(c, id)?;
+                    continue;
+                }
+            }
+            notes::update(c, update)?;
+        }
+        let mut update = collections::UpdateCollection {
+            id: "folder".into(),
+            name: None,
+            parent_collection_id: None,
+            position: None,
+        };
+        match change {
+            Change::Rename(suffix) => update.name = Some(format!("Projects{suffix}")),
+            Change::Move => update.parent_collection_id = Some(Some("archive".into())),
+            Change::Trash => {
+                mindstream_storage_core::tree_batch::trash_row(
+                    c,
+                    "collections",
+                    "folder",
+                    mindstream_storage_core::time::now_ms(),
+                )?;
+                return Ok(());
+            }
+        }
+        collections::update(c, update)?;
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// Date what was changed on `db` a minute earlier, so that the other
+/// device's change is the later one.
+fn earlier(db: &Db) {
+    db.with_conn(|c| {
+        c.execute_batch(
+            "UPDATE notes SET modified = modified - 60000,
+                              moved_at = MAX(moved_at - 60000, 0),
+                              trashed_at = trashed_at - 60000
+              WHERE id IN ('edited', 'plain');
+             UPDATE collections SET modified = modified - 60000,
+                                    moved_at = MAX(moved_at - 60000, 0),
+                                    trashed_at = trashed_at - 60000
+              WHERE id = 'folder';",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// `first_change` on the device that syncs first and `second_change` on the
+/// other, the earlier of the two `first_earlier` says, then both sync.
+fn meet(
+    dir: &std::path::Path,
+    first_change: Change,
+    second_change: Change,
+    first_earlier: bool,
+) -> [Db; 2] {
+    let first = imported(dir);
+    let second = imported(dir);
+    let (early, late) = if first_earlier {
+        ((&first, first_change), (&second, second_change))
+    } else {
+        ((&second, second_change), (&first, first_change))
+    };
+    change(early.0, early.1);
+    earlier(early.0);
+    change(late.0, late.1);
+    let mut vault = Vault::default();
+    vault.push(&first);
+    vault.pull(&second);
+    vault.push(&second);
+    vault.pull(&first);
+    [first, second]
+}
+
+/// Each row as (id, name, folder, trashed).
+fn placed(db: &Db) -> Vec<(String, String, Option<String>, bool)> {
+    db.with_conn(|c| {
+        Ok(c.prepare(
+            "SELECT id, title, parent_collection_id, trashed_at IS NOT NULL FROM notes
+             UNION ALL
+             SELECT id, name, parent_collection_id, trashed_at IS NOT NULL FROM collections
+             ORDER BY 1",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?)
+    })
+    .unwrap()
+}
+
+fn row(
+    id: &str,
+    name: &str,
+    folder: Option<&str>,
+    trashed: bool,
+) -> (String, String, Option<String>, bool) {
+    (id.into(), name.into(), folder.map(str::to_string), trashed)
+}
+
+/// One device renames a note, a body-only note and a folder after the
+/// import, the other moves or trashes them, both before either met the
+/// server. Both changes stand on both devices, whichever device syncs first
+/// and whichever change came later.
+#[test]
+fn a_rename_and_a_move_made_apart_before_the_first_meeting_both_stand() {
+    let dir = old_vault_with_archive();
+    let rename = Change::Rename(", renamed");
+    for place in [Change::Move, Change::Trash] {
+        let expected = if place == Change::Move {
+            [
+                row("archive", "Archive", None, false),
+                row("edited", "Edited, renamed", None, false),
+                row("folder", "Projects, renamed", Some("archive"), false),
+                row("plain", "Plain, renamed", Some("archive"), false),
+            ]
+        } else {
+            [
+                row("archive", "Archive", None, false),
+                row("edited", "Edited, renamed", Some("folder"), true),
+                row("folder", "Projects, renamed", None, true),
+                row("plain", "Plain, renamed", None, true),
+            ]
+        };
+        for renamed_first in [true, false] {
+            for rename_earlier in [true, false] {
+                let (first_change, second_change) = if renamed_first {
+                    (rename, place)
+                } else {
+                    (place, rename)
+                };
+                let first_earlier = renamed_first == rename_earlier;
+                let devices = meet(&dir, first_change, second_change, first_earlier);
+                for (name, db) in ["first", "second"].into_iter().zip(&devices) {
+                    assert_eq!(
+                        placed(db),
+                        expected,
+                        "{place:?}, renamed on the device that syncs {}, rename {}: {name}",
+                        if renamed_first { "first" } else { "second" },
+                        if rename_earlier { "earlier" } else { "later" },
+                    );
+                    assert_eq!(unsent(db), [], "{name}");
+                }
+            }
+        }
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Both devices renamed the row, or both moved it: the later change stands.
+#[test]
+fn of_two_renames_or_two_moves_before_the_first_meeting_the_later_stands() {
+    let dir = old_vault_with_archive();
+    for first_earlier in [true, false] {
+        let devices = meet(
+            &dir,
+            Change::Rename(" (first)"),
+            Change::Rename(" (second)"),
+            first_earlier,
+        );
+        let later = if first_earlier {
+            " (second)"
+        } else {
+            " (first)"
+        };
+        for db in &devices {
+            assert_eq!(
+                placed(db),
+                [
+                    row("archive", "Archive", None, false),
+                    row("edited", &format!("Edited{later}"), Some("folder"), false),
+                    row("folder", &format!("Projects{later}"), None, false),
+                    row("plain", &format!("Plain{later}"), None, false),
+                ],
+                "first earlier: {first_earlier}"
+            );
+        }
+
+        let devices = meet(&dir, Change::Move, Change::Trash, first_earlier);
+        let expected = if first_earlier {
+            [
+                row("archive", "Archive", None, false),
+                row("edited", "Edited", Some("folder"), true),
+                row("folder", "Projects", None, true),
+                row("plain", "Plain", None, true),
+            ]
+        } else {
+            [
+                row("archive", "Archive", None, false),
+                row("edited", "Edited", None, false),
+                row("folder", "Projects", Some("archive"), false),
+                row("plain", "Plain", Some("archive"), false),
+            ]
+        };
+        for db in &devices {
+            assert_eq!(placed(db), expected, "first earlier: {first_earlier}");
+        }
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The two devices imported different names for the folder, as when one
+/// renamed it under 0.4 and never synced. Its later name stands next to a
+/// move made since, on whichever device it was.
+#[test]
+fn a_later_0_4_name_stands_next_to_a_move_made_since() {
+    let plain = old_vault_with_archive();
+    let renamed = old_vault_with_archive();
+    rusqlite::Connection::open(renamed.join("old.db"))
+        .unwrap()
+        .execute(
+            "UPDATE collections SET name = 'Projects (0.4)', modified = '2026-02-01T00:00:00Z'
+              WHERE id = 'folder'",
+            [],
+        )
+        .unwrap();
+    for renamed_first in [true, false] {
+        let (first, second) = if renamed_first {
+            (imported(&renamed), imported(&plain))
+        } else {
+            (imported(&plain), imported(&renamed))
+        };
+        change(&second, Change::Move);
+        let mut vault = Vault::default();
+        vault.push(&first);
+        vault.pull(&second);
+        vault.push(&second);
+        vault.pull(&first);
+        for db in [&first, &second] {
+            let folder = placed(db).into_iter().find(|r| r.0 == "folder").unwrap();
+            assert_eq!(
+                folder,
+                row("folder", "Projects (0.4)", Some("archive"), false),
+                "renamed on the first device: {renamed_first}"
+            );
+        }
+    }
+    for dir in [plain, renamed] {
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
+/// A device that imported with a 0.5 build from before the baseline has no
+/// record of what it imported. Its first meeting goes as it did then.
+#[test]
+fn a_device_imported_without_a_baseline_meets_the_server_as_before() {
+    let dir = old_vault_with_archive();
+    let first = imported(&dir);
+    let second = imported(&dir);
+    for db in [&first, &second] {
+        db.with_conn(|c| {
+            c.execute_batch("DROP TABLE old_vault_baseline")?;
+            Ok(())
+        })
+        .unwrap();
+    }
+    // A rename on the first device and a later move on the second: the
+    // second's later version stands whole.
+    change(&first, Change::Rename(", renamed"));
+    earlier(&first);
+    change(&second, Change::Move);
+    let mut vault = Vault::default();
+    vault.push(&first);
+    vault.pull(&second);
+    vault.push(&second);
+    vault.pull(&first);
+    for db in [&first, &second] {
+        assert_eq!(
+            placed(db),
+            [
+                row("archive", "Archive", None, false),
+                row("edited", "Edited", None, false),
+                row("folder", "Projects", Some("archive"), false),
+                row("plain", "Plain", Some("archive"), false),
+            ]
+        );
+        assert_eq!(unsent(db), []);
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}

@@ -18,6 +18,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
+use crate::moves::MoveKey;
 
 /// The schema of v0.4.0.
 pub const OLDEST_VERSION: u32 = 35;
@@ -247,6 +248,25 @@ fn import(conn: &mut Connection, old: &Connection, source: &str) -> AppResult<Ou
             [kind, id],
         )
     };
+    // The name and place each row came with, for its first meeting with
+    // the server's version (`kept_at_meeting`). Removed with `old_vault_rows`.
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS old_vault_baseline (
+             kind       TEXT NOT NULL,
+             row_id     TEXT NOT NULL,
+             name       TEXT NOT NULL,
+             parent     TEXT,
+             position   INTEGER NOT NULL,
+             trashed_at INTEGER,
+             modified   INTEGER NOT NULL,
+             PRIMARY KEY (kind, row_id)
+         ) STRICT;",
+    )?;
+    let mut baseline = tx.prepare(
+        "INSERT OR REPLACE INTO old_vault_baseline
+                (kind, row_id, name, parent, position, trashed_at, modified)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+    )?;
     let shared_root = shared_roots(&folders);
     tx.execute_batch(
         "CREATE TABLE IF NOT EXISTS old_vault_shared (
@@ -284,6 +304,15 @@ fn import(conn: &mut Connection, old: &Connection, source: &str) -> AppResult<Ou
         )?;
         if inserted > 0 {
             list("folder", &folder.id)?;
+            baseline.execute(params![
+                "folder",
+                folder.id,
+                folder.name,
+                folder.parent,
+                folder.position,
+                folder.trashed_at,
+                folder.modified
+            ])?;
         }
         folder_count += inserted;
         if let (1, Some(root)) = (inserted, shared_root.get(&folder.id)) {
@@ -328,6 +357,8 @@ fn import(conn: &mut Connection, old: &Connection, source: &str) -> AppResult<Ou
                 modified,
             );
             let kind: String = r.get(10)?;
+            let title: String = r.get(2)?;
+            let position: i64 = r.get(4)?;
             // A Markdown note's old plain-text document is no editor document,
             // and neither device may build one: the editor seeds it from the
             // body on first open, the same way on every device. The bytes say
@@ -340,9 +371,9 @@ fn import(conn: &mut Connection, old: &Connection, source: &str) -> AppResult<Ou
             let inserted = insert.execute(params![
                 id,
                 parent,
-                r.get::<_, String>(2)?,
+                title,
                 r.get::<_, String>(3)?,
-                r.get::<_, i64>(4)?,
+                position,
                 created,
                 modified,
                 trashed_at,
@@ -357,6 +388,9 @@ fn import(conn: &mut Connection, old: &Connection, source: &str) -> AppResult<Ou
             }
             count += 1;
             list("note", &id)?;
+            baseline.execute(params![
+                "note", id, title, parent, position, trashed_at, modified
+            ])?;
             if let Some(root) = parent.as_ref().and_then(|p| shared_root.get(p)) {
                 mark_shared.execute(params!["note", id, root])?;
             }
@@ -471,6 +505,7 @@ fn import(conn: &mut Connection, old: &Connection, source: &str) -> AppResult<Ou
     }
 
     drop(mark_shared);
+    drop(baseline);
     clear_pending(&tx)?;
     tx.commit()?;
     log::info!(
@@ -512,13 +547,119 @@ pub fn unmet(conn: &Connection, kind: &str, row_id: &str) -> AppResult<bool> {
 
 /// The row `row_id` of `kind` met a server item: it goes up as any row.
 pub fn met_server(conn: &Connection, kind: &str, row_id: &str) -> AppResult<()> {
-    if table_exists(conn, "old_vault_rows")? {
-        conn.execute(
-            "DELETE FROM old_vault_rows WHERE kind = ?1 AND row_id = ?2",
-            [kind, row_id],
-        )?;
+    for table in ["old_vault_rows", "old_vault_baseline"] {
+        if table_exists(conn, table)? {
+            conn.execute(
+                &format!("DELETE FROM {table} WHERE kind = ?1 AND row_id = ?2"),
+                [kind, row_id],
+            )?;
+        }
     }
     Ok(())
+}
+
+/// Where a note or folder is: its folder, its place in it, and whether it
+/// is in the trash.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    pub parent: Option<String>,
+    pub position: i64,
+    pub trashed_at: Option<i64>,
+}
+
+/// A version of a note's or folder's name and place, and when it last
+/// changed.
+#[derive(Debug, Clone)]
+pub struct Version<'a> {
+    pub name: &'a str,
+    pub place: Place,
+    pub modified: i64,
+    pub order: MoveKey,
+}
+
+/// The name and place the import gave a row, and its time then.
+#[derive(Debug, Clone)]
+pub struct Baseline {
+    pub name: String,
+    pub place: Place,
+    pub modified: i64,
+}
+
+/// The [`Baseline`] of the row `row_id` of `kind` (`note` or `folder`),
+/// while it has not met a server item. `None` for a database imported by a
+/// 0.5 build that kept none.
+pub fn baseline(conn: &Connection, kind: &str, row_id: &str) -> AppResult<Option<Baseline>> {
+    if !table_exists(conn, "old_vault_baseline")? {
+        return Ok(None);
+    }
+    Ok(conn
+        .query_row(
+            "SELECT name, parent, position, trashed_at, modified FROM old_vault_baseline
+              WHERE kind = ?1 AND row_id = ?2",
+            [kind, row_id],
+            |r| {
+                Ok(Baseline {
+                    name: r.get(0)?,
+                    place: Place {
+                        parent: r.get(1)?,
+                        position: r.get(2)?,
+                        trashed_at: r.get(3)?,
+                    },
+                    modified: r.get(4)?,
+                })
+            },
+        )
+        .optional()?)
+}
+
+/// What of this device's version of a row stays at its first meeting with
+/// the server's: the fields it holds a value for that differs from the
+/// server's and wins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Kept {
+    pub name: bool,
+    pub place: bool,
+}
+
+impl Kept {
+    pub fn any(&self) -> bool {
+        self.name || self.place
+    }
+}
+
+/// [`Kept`] for a row the import gave `base`, at its first meeting with the
+/// server's version `remote` of it.
+///
+/// A side changed a field when it differs from `base`. What only the server
+/// changed is taken, what only this device changed is kept. Where the two
+/// devices imported different values, the server's is a later version only
+/// when it changed after `base` did. Where both changed a field, the later
+/// change wins: the later move for the place, the later `modified` for the
+/// name.
+pub fn kept_at_meeting(base: &Baseline, local: &Version<'_>, remote: &Version<'_>) -> Kept {
+    let take = |local_changed: bool, remote_changed: bool, remote_later: bool| {
+        remote_changed
+            && if local_changed {
+                remote_later
+            } else {
+                remote.modified > base.modified
+            }
+    };
+    let take_name = take(
+        local.name != base.name,
+        remote.name != base.name,
+        remote.modified > local.modified,
+    );
+    let take_place = take(
+        local.place != base.place,
+        remote.place != base.place,
+        remote.order.is_later_than(&local.order)
+            || (!local.order.is_later_than(&remote.order) && remote.modified > local.modified),
+    );
+    Kept {
+        name: !take_name && local.name != remote.name,
+        place: !take_place && local.place != remote.place,
+    }
 }
 
 fn table_exists(conn: &Connection, name: &str) -> AppResult<bool> {

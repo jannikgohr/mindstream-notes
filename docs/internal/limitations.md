@@ -165,7 +165,9 @@ not merged. A concurrent offline rename on two devices resolves last-writer-wins
 not by combining. A plugin's data write is not a change of the metadata: a note
 whose only unsent changes are data writes takes the name and place a pull
 brings (`notes.data_rev`). Any other unsent change, a body edit included, keeps
-the local name and place over a rename pulled meanwhile.
+the local name and place over a rename pulled meanwhile. A later move pulled
+meanwhile still places the row: it takes that move's folder, position and
+trash state together, as trashing is a move.
 
 ### Moves between spaces are linked end to end — _by design_
 
@@ -703,19 +705,31 @@ an older one is refused with the file left as it was. What the import leaves:
   refused (`taken_first`), and that kind's push runs again, which then finds
   those items. Rows made after the import get random uids as before.
   The import leaves every row unsent, but a listed row's metadata is a
-  version, not an edit: when its first pull meets the item, the item's name,
-  place and times stand if its `modified` is later, as for a body-only note,
-  so a rename made after the import on the device that synced first is not
-  undone. If the row's move here is later than the item's, the row keeps its
-  place (folder, position, trash) and takes the rest from the item (name,
-  times, a note's kind), so both the move and the rename stand. Where the
-  note or folder as that pull leaves it holds nothing the item lacks, it
-  counts as sent (`holds_nothing_new` in `sync-core/src/sync/apply/notes.rs`
-  and `folders.rs`). Not covered: a move sets `modified` too, so a move here
-  made after the rename there leaves the row's own `modified` later, and the
-  rename is lost. Telling the two apart needs the name the import brought. A
-  body-only note follows its own first meeting (above), which takes the whole
-  later version, so there a move here before the rename there is lost.
+  version, not an edit. A row has one `modified` for a rename and a move
+  alike, so the import also keeps each note's and folder's name and place
+  (folder, position, trash) as it brought them, with its `modified`
+  (`old_vault_baseline`, deleted with the row's `old_vault_rows` entry in
+  `met_server`). When the row's first pull meets the item, name and place are
+  judged apart (`old_vault::kept_at_meeting`): a side changed one if it
+  differs from the baseline. What only the item changed is taken and what
+  only this device changed is kept, so a rename on one device and a move or
+  trash on the other both stand, in either order. Where both changed it, the
+  later change wins: the later move for the place, the later `modified` for
+  the name. Where the devices imported different values (one had not synced
+  under 0.4), the item's value wins only if its `modified` is later than the
+  baseline's, the rule for two versions. A body-only note's first meeting
+  (above) picks the text and the id, then takes name and place the same way.
+  A row that keeps something of its own takes the later of the two
+  `modified` and goes up. Where the note or folder as that pull leaves it
+  holds nothing the item lacks, it counts as sent (`holds_nothing_new` in
+  `sync-core/src/sync/apply/notes.rs` and `folders.rs`). The table costs one
+  row per imported note and folder (two ids, a name, three integers) until
+  the row meets its item; a device that never syncs keeps it. No wire field.
+  A database imported by a 0.5 build from before the baseline has no table
+  and keeps the older rule: the item's name, place and times stand if its
+  `modified` is later, and a row whose move here is later than the item's
+  keeps its place and takes the rest. There a move here made after a rename
+  there loses the rename, and a body-only note takes the whole later version.
 - A folder shared under 0.4 comes over as a private copy on the owner's device
   and on each member's, under the same ids. The import lists the rows of each
   such copy in a local `old_vault_shared` table, with the folder they came
@@ -762,7 +776,7 @@ an older one is refused with the file left as it was. What the import leaves:
 with `keep_import_copy` in `sync-core/src/sync/apply/notes.rs`, `first_uploads` and
 `create_item` in `sync-core/src/sync/push.rs` with the `is_new` check in
 `refetch_and_remerge`, the `met_server` call in `set_live`, `old_vault::unmet` with
-the `imported_unmet` and `server_later` checks and `holds_nothing_new` in
+the `imported_unmet`, `kept` and `server_later` checks and `holds_nothing_new` in
 `apply/notes.rs` and `apply/folders.rs`,
 `src-tauri/src/old_vault.rs` with its folder and four commands, the
 `import_all` call in `begin_host_startup`, `backup::restore_staged`, the staged-database step in

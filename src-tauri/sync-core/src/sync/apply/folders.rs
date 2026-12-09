@@ -7,6 +7,7 @@
 
 use super::*;
 use mindstream_storage_core::moves::{read_key, MoveKey, KEY_COLUMNS};
+use mindstream_storage_core::old_vault;
 
 /// Apply a decoded folder payload if its space may write the row it names,
 /// see [`crate::sync::claim`].
@@ -186,16 +187,31 @@ fn apply_folder_at(
     // offline rename / move / reorder silently reverts. Mirrors the note
     // metadata-preservation path in `apply_note_payload`.
     type Existing = (bool, i64, i64, Option<String>, MoveKey);
-    let existing: Option<Existing> = c
+    let existing: Option<(Existing, String, old_vault::Place)> = c
         .query_row(
             &format!(
-                "SELECT rev > pushed_rev, created, modified, space_id, {KEY_COLUMNS}
+                "SELECT rev > pushed_rev, created, modified, space_id, {KEY_COLUMNS},
+                        name, parent_collection_id, position, trashed_at
                    FROM collections WHERE id = ?1"
             ),
             params![payload.id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, read_key(r, 4)?)),
+            |r| {
+                Ok((
+                    (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, read_key(r, 4)?),
+                    r.get(8)?,
+                    old_vault::Place {
+                        parent: r.get(9)?,
+                        position: r.get(10)?,
+                        trashed_at: r.get(11)?,
+                    },
+                ))
+            },
         )
         .optional()?;
+    let (existing, local_version) = match existing {
+        Some((row, name, place)) => (Some(row), Some((name, place))),
+        None => (None, None),
+    };
     // A row another space takes over lands where that space has it, as a
     // note does (`apply_note_payload`). Its old parent belongs to the space
     // it left. A name changed here is still kept.
@@ -216,6 +232,34 @@ fn apply_folder_at(
         .as_ref()
         .is_some_and(|(.., order)| order.is_later_than(&payload.order));
     let keep_local_meta = unsent_here && !(server_later && !moved_here_later);
+    // What stays of this device's name and place, judged by what each side
+    // changed since the import, as for notes (`apply_at`).
+    let kept = match (&existing, local_version) {
+        (Some((.., modified, _, order)), Some((name, place))) if imported_unmet => {
+            old_vault::baseline(c, "folder", &payload.id)?.map(|base| {
+                old_vault::kept_at_meeting(
+                    &base,
+                    &old_vault::Version {
+                        name: &name,
+                        place,
+                        modified: *modified,
+                        order: *order,
+                    },
+                    &old_vault::Version {
+                        name: &payload.name,
+                        place: old_vault::Place {
+                            parent: payload.parent_folder_id.clone(),
+                            position: payload.position,
+                            trashed_at: payload.trashed_at,
+                        },
+                        modified: payload.modified,
+                        order: payload.order,
+                    },
+                )
+            })
+        }
+        _ => None,
+    };
     let remote_created = wire_time(payload.created).unwrap_or(now);
     let remote_modified = wire_time(payload.modified).unwrap_or_else(|| {
         existing
@@ -229,6 +273,10 @@ fn apply_folder_at(
     let moved_later = existing
         .as_ref()
         .is_some_and(|(.., local)| payload.order.is_later_than(local));
+    let (take_name, take_place, keep_local_meta) = match kept {
+        Some(kept) => (!kept.name, !kept.place, kept.any()),
+        None => (server_later, moved_later, keep_local_meta),
+    };
     // The later of the two orders, unless the row changes space: then the
     // item's move is the one that stands.
     let order = match &existing {
@@ -254,18 +302,21 @@ fn apply_folder_at(
                 // and scope, keeping it unsent so the next push reconciles. This
                 // is what makes an offline rename survive a re-home: the row is
                 // reclaimed into its scope without losing the local name.
-                // An imported row moved here keeps its place under a later
-                // version on the server and takes the rest of it.
+                // An imported row keeps what it changed since the import and
+                // takes the rest from the server. Both sides' changes make it
+                // the later version.
                 c.execute(
                     "UPDATE collections
                      SET rev = rev + 1, space_id = ?1,
                          name = CASE WHEN ?12 THEN ?13 ELSE name END,
                          created = CASE WHEN ?12 THEN ?14 ELSE created END,
-                         modified = CASE WHEN ?12 THEN ?15 ELSE modified END,
+                         modified = CASE WHEN ?17 THEN MAX(modified, ?15)
+                                         WHEN ?12 THEN ?15 ELSE modified END,
                          anchor = CASE WHEN ?3 THEN 0 ELSE anchor END,
                          parent_collection_id =
                              CASE WHEN ?3 OR ?10 THEN ?4 ELSE parent_collection_id END,
-                         trashed_at = CASE WHEN ?3 THEN ?5 ELSE trashed_at END,
+                         position = CASE WHEN ?3 OR ?10 THEN ?16 ELSE position END,
+                         trashed_at = CASE WHEN ?3 OR ?10 THEN ?5 ELSE trashed_at END,
                          moved_at = ?6, carry_gen = ?7, carry_depth = ?8, carried_at = ?9,
                          unknown_fields = ?11
                      WHERE id = ?2",
@@ -279,12 +330,14 @@ fn apply_folder_at(
                         order.carry_gen,
                         order.carry_depth,
                         order.carried_at,
-                        moved_later,
+                        take_place,
                         unknown,
-                        server_later,
+                        take_name,
                         payload.name,
                         remote_created,
                         remote_modified,
+                        payload.position,
+                        kept.is_some(),
                     ],
                 )?;
                 if imported_unmet && holds_nothing_new(c, &payload, space)? {
