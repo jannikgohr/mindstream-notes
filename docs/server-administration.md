@@ -64,9 +64,11 @@ this server, `/join/<id>#<secret>`. Browsers keep the part after the `#` to
 themselves, so the server never sees the secret and cannot open what the link
 carries.
 
-Opened in a browser, a link shows a page that tells the person to paste it into
-the app. Route `/join/` through your reverse proxy along with `/api/`, or that
-page will be missing.
+Opened in a browser, a link shows a page with an **Open in Mindstream Notes**
+button, an **Open in the web app** button when this server hosts the browser
+app, and how to paste the link in by hand.
+Route `/join/` through your reverse proxy along with `/api/`, or that page will
+be missing.
 
 ## Account security
 
@@ -189,8 +191,9 @@ The steps are in the
 `docker compose pull` and `docker compose up -d`. A server you build yourself
 takes `docker compose up -d --build` instead, which builds the
 [browser app](server-configuration.md#browser-app) along with the server and
-takes several minutes. Either way the new app reaches a browser when its tab
-reloads.
+takes several minutes. Either way an open browser tab fetches the new app in
+the background and switches to it on a later load, or by itself once it is
+hidden and idle.
 
 Changes that need you to act before an upgrade are listed here, newest first.
 

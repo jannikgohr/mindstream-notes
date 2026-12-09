@@ -60,7 +60,8 @@ sees these shared entries, but the restore changes no other vault's notes.
 ### Merge missing items
 
 Merge adds the notes, folders and attachments the vault does not have yet, and
-nothing else. Settings, plugin data, plugin packages and device preferences stay
+nothing else. An added note keeps its favourite mark and the data plugins keep
+on it. Settings, plugins' own files, plugin packages and device preferences stay
 as they are, and the shared-device option does not apply. A merged note whose
 folder is missing ends up at the root of the vault.
 

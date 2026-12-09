@@ -31,7 +31,7 @@ and every variable works.
 | `MINDSTREAM_LISTEN`                                   | 0.0.0.0:3735      | fixed by the image       | Address to listen on                                                                                                                   |
 | `MINDSTREAM_BLOB_DIR`                                 | data/blobs        | fixed by the image       | Where large chunks are stored                                                                                                          |
 | `MINDSTREAM_SIGNUP`                                   | closed            | yes                      | Who may sign up: `closed`, `invite` or `open`. See [signing up][signup]                                                                |
-| `MINDSTREAM_PUBLIC_HOSTS`                             | empty             | yes                      | Hostnames clients use, when the proxy rewrites the Host header                                                                         |
+| `MINDSTREAM_PUBLIC_HOSTS`                             | empty             | yes                      | Hostnames clients use. Set it on a public server, see [host names](#host-names)                                                        |
 | `MINDSTREAM_TRUSTED_PROXIES`                          | loopback only     | yes                      | Networks whose `X-Forwarded-For` is believed                                                                                           |
 | `MINDSTREAM_AUTH_RATE_PER_MINUTE`                     | 10                | yes                      | Sign-in attempts per address per minute. 0 turns the limit off                                                                         |
 | `MINDSTREAM_AUTH_RATE_BURST`                          | 20                | _not yet_                | Attempts an address may make at once before the rate applies                                                                           |
@@ -84,8 +84,16 @@ signup policy as JSON. `GET /healthz` answers when the server is up; the app's
 ## Host names
 
 A sign-in names the host it was made for, and the server refuses one made for
-another host. If signing in fails with `wrong_host` behind a proxy, set
-`MINDSTREAM_PUBLIC_HOSTS`.
+another host. With `MINDSTREAM_PUBLIC_HOSTS` empty, the server takes the
+request's `Host` header as its own name, and the sender chooses that header. A
+server a user was tricked into signing in to can then fetch the sign-in
+challenge from yours, pass the user's answer on with its own name as the
+`Host`, and get a session for that account. Set
+`MINDSTREAM_PUBLIC_HOSTS` on a server the internet can reach, to every name
+devices use for it. A sign-in through any other name then fails with
+`wrong_host`. With the setting empty, `wrong_host` behind a proxy means the
+`Host` header the server gets is missing or differs from the name the device
+used.
 
 ## Trusted proxies
 
@@ -170,8 +178,9 @@ takes 64 KiB at most, whatever these say.
 ## Reverse proxy
 
 The server speaks plain HTTP/1.1 on loopback; TLS, HTTP/2 and public headers are
-the reverse proxy's job. Pass the original `Host` through (or set
-`MINDSTREAM_PUBLIC_HOSTS`), forward `X-Forwarded-For`, and route everything but
+the reverse proxy's job. Pass the original `Host` through, set
+`MINDSTREAM_PUBLIC_HOSTS` on a public server (see [host names](#host-names)),
+forward `X-Forwarded-For`, and route everything but
 `/admin/`, which stays off the public internet. Live editing and the change feed
 use WebSockets under `/api/`, so the proxy has to pass upgrades there. A proxy
 that routes only `/api/`, `/join/` and `/healthz` serves no browser app.
@@ -219,8 +228,12 @@ server {
 
 The container image carries the browser app, built from the same checkout as
 the server, and the server serves it at `/`. Opening the server's address in a
-browser opens Mindstream Notes there. The app keeps its notes in that browser,
-and cannot sign in or sync yet.
+browser opens Mindstream Notes there. The app keeps its notes in that browser
+and signs in to this server, and to no other: there is no server address to
+enter. Signed in, it syncs, shares folders and edits live like the installed
+app. The **Security** settings, among them two-factor setup, backup codes and
+the device list, need the installed app, as does recovering an item that sync
+could not read.
 
 Browsers give the app the storage it needs only in a secure context: over HTTPS,
 or on `localhost`. At a plain-HTTP address such as `http://192.168.1.50:3735` it
@@ -236,8 +249,11 @@ and `/join/`, and `/healthz`, is the server's, and a path there that the server
 does not know answers 404. Every other path is a file of the app, or the app's
 page when no file has that name and the name has no extension. Files whose names
 carry a hash of their content, under `/_app/immutable/`, may be cached for a
-year. Everything else, the page included, is checked with the server on every
-load, so an upgrade reaches browsers on their next reload. The app's responses
+year. Everything else, the page included, is sent as `no-cache`, but the app's
+service worker answers loads from its own copy. It looks for a new version when
+a tab loads and every hour, then fetches it in the background. The tab switches
+on its next load, or by itself once it is hidden and nothing is pending, so the
+first reload after an upgrade may still show the old version. The app's responses
 carry a Content-Security-Policy close to the installed app's own, which lets
 the page run scripts from this server only.
 

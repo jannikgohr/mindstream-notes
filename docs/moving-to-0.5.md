@@ -37,7 +37,7 @@ A vault the first start could not import, for example because another
 program had it open, is imported the first time you open it. So is a vault
 restored from a 0.4 backup later. A screen then says that your notes are being
 brought over, and you can't leave it until the import is done. Android and
-the browser have one vault and always show this screen.
+the browser always show this screen.
 
 A failed import is tried again at the next start. The list says so.
 
@@ -250,6 +250,19 @@ The [web demo](../README.md#web-demo) imports its 0.4 notes the same way on the
 first visit after it updates. It has no sync or sharing, so nothing else on this
 page applies to it, and the old database can't be renamed back by hand.
 
+New in 0.5, the sync server also hosts the browser app: open the server's
+HTTPS address in a browser, see the
+[self-hosting quick start](self-hosting.md). It signs in to that server only,
+syncs and shares folders. 0.4 had no browser app there, so it holds no 0.4
+notes and imports nothing. Sign in with the account you made on the 0.5 server,
+and the notes your devices uploaded after their import arrive. A shared folder
+arrives once you accept its invitation there or on another device. The first
+vault in a browser starts with a few sample notes, and they upload to your
+account like any other notes at the first sync. Delete them if you don't need
+them. The account's **Security** settings, such as two-factor setup and backup
+codes, need the installed app, see
+[Sync and sharing](sync-and-sharing.md#connecting-a-vault).
+
 Android imports like the desktop. Its data folder can't be opened, so the steps
 above that move or rename files don't work there. Make a backup in 0.4 before
 you update.
@@ -267,6 +280,13 @@ you update.
   [Known limitations](known-limitations.md#a-deleted-note-comes-back-if-another-device-edited-it-offline--by-design).
 - The server, not the person who shared it, says who owns a shared folder. A
   member can no longer appear as its owner.
+- Journal finds a daily note by a mark it puts on the note, so renaming or
+  moving one no longer loses it. Daily notes from 0.4 have no mark and show as
+  ordinary notes. Opening the daily note for one of their days creates a new
+  one, so copy over what you need, or keep using the old note.
+- Favourites belong to your account. Starring a note in a shared folder no
+  longer stars it for everyone in the folder, and you can star notes in a
+  folder you may only view.
 - A link to a note that is in the trash, deleted for good, or not available to
   you shows an icon, and its tooltip says what the app knows about the note. A
   note in the trash opens read-only.

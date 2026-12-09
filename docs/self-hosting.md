@@ -3,10 +3,12 @@
 Mindstream Notes is a local-first app. This guide deploys its **sync server**
 (accounts, encrypted storage, sharing and live editing). The server also hosts
 the browser app at its own address, so opening that address in a browser opens
-Mindstream Notes. For now the browser app keeps its notes in that browser and
-cannot sign in to the server; the installed app is what syncs. To serve no
-browser app, see [Browser app](server-configuration.md#browser-app). The
-supplied Docker Compose stack runs the server and PostgreSQL together.
+Mindstream Notes. The browser app signs in to that server, syncs, shares
+folders and edits live like the installed app. The account's **Security**
+settings, such as two-factor setup and the device list, need the installed app.
+To serve no browser app, see
+[Browser app](server-configuration.md#browser-app). The supplied Docker
+Compose stack runs the server and PostgreSQL together.
 
 You need Git, Docker Engine, and the Docker Compose plugin (`docker compose`).
 Commands below assume a Linux host and a shell.
@@ -171,10 +173,23 @@ curl https://notes.example.com/api/v1/mindstream/info/
 ```
 
 Open `https://notes.example.com` in a browser for the browser app. In the
-installed app, use `https://notes.example.com` as the server URL (not `/api/`). If
-sign-in reports `wrong_host`, check the forwarded `Host` header; alternatively
-set `MINDSTREAM_PUBLIC_HOSTS=notes.example.com` in `.env` and recreate the
-server container.
+installed app, use `https://notes.example.com` as the server URL (not `/api/`).
+
+On a server the internet can reach, set the names devices use for it in `.env`,
+comma separated, and run `docker compose up -d`:
+
+```dotenv
+MINDSTREAM_PUBLIC_HOSTS=notes.example.com
+```
+
+A device signs each sign-in for the host it believes it talks to. Without this
+setting the server compares that host with the request's `Host` header, which
+the sender chooses. Someone who tricks a user into signing in to their own
+server could relay that sign-in to yours under their server's name and get a
+session for the account. Once the setting is set, sign-in through any other
+name fails with `wrong_host`, so list every name devices use. The same error
+with the setting empty means the `Host` header reaching the server is missing
+or differs from the name the device used.
 
 ### Option C: Tailscale Serve (private HTTPS, no public ports)
 
@@ -232,7 +247,7 @@ seven days by default.
 
 Install the
 [Mindstream Notes app](https://github.com/jannikgohr/mindstream-notes/releases),
-version 0.2.0 or later.
+version 0.5.0 or later. Older apps can't sign in to this server.
 During setup or under **Settings → Account & Sync**, select **Self-hosted**,
 enter the base URL for your chosen option, and use **Check URL**. Choose
 **Create an account**, enter a username, an email address, a password twice and
@@ -240,6 +255,9 @@ the signup code, and confirm with **Create account**. Creating the keys takes a
 few seconds. The app then shows your recovery key once; store it safely before
 you continue. Then create a note and test **Sync now**. Your other devices sign
 in with the same URL, username and password.
+
+The browser app at your server's HTTPS address works the same way, without the
+URL: choose **Self-hosted** and sign in or create the account there.
 
 To let more people in, or to make signup by invite link possible, see
 [Signing up](server-administration.md#signing-up). What the app offers once
