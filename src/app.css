@@ -953,6 +953,24 @@ body.dv-tab-dragging
   min-width: 6rem;
 }
 
+/* Pele reads these at paint time, so a theme switch recolours drawn
+ * diagrams without a re-render. */
+.mermaid-preview {
+  --pele-error: var(--destructive);
+  --pele-bg: var(--crepe-color-surface);
+  --pele-fg: var(--foreground);
+  --pele-muted: var(--muted-foreground);
+  --pele-line: var(--muted-foreground);
+  --pele-surface: var(--surface-2);
+  --pele-surface-alt: var(--border-subtle);
+  --pele-border: var(--border-strong);
+  --pele-accent: var(--accent-brand);
+}
+/* Crepe centres the preview, which breaks the ^ under a parse error. */
+.mermaid-preview .pele-error {
+  text-align: start;
+}
+
 /*
  * Only show the drop indicator for editor-initiated block drags. The upstream
  * prosemirror-drop-indicator binds its `dragover` handler to the whole editor

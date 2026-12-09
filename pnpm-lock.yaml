@@ -118,9 +118,6 @@ importers:
       mdast-util-to-markdown:
         specifier: ^2.1.2
         version: 2.1.2
-      mermaid:
-        specifier: ^11.15.0
-        version: 11.15.0
       mode-watcher:
         specifier: ^0.5.1
         version: 0.5.1(svelte@5.55.5(@typescript-eslint/types@8.69.0))
@@ -133,6 +130,9 @@ importers:
       pdfmake:
         specifier: ~0.3.12
         version: 0.3.12
+      pele:
+        specifier: 1.13.0
+        version: 1.13.0
       perfect-freehand:
         specifier: ^1.2.3
         version: 1.2.3
@@ -5757,6 +5757,10 @@ packages:
 
   pdfmake@0.3.12:
     resolution: {integrity: sha512-Rhqr/IWpYeEzrKCaZJOfdNxMtBAaHb4NfVXRpTHtH8DRo++hUua9QjwP5UNau7rOsHpgE0xfQLqVtkxrpdNqJQ==}
+    engines: {node: '>=20'}
+
+  pele@1.13.0:
+    resolution: {integrity: sha512-Ie8UKY9x00MsuR3jO6AzUwzK2Z6MIV3Tf4EDdITiuk8Uaz8K7g0R082WqsqNaSU8DdgkrRvZThzhit83mi/uiw==}
     engines: {node: '>=20'}
 
   pend@1.2.0:
@@ -13410,6 +13414,8 @@ snapshots:
       linebreak: 1.1.0
       pdfkit: 0.20.2
       xmldoc: 2.0.3
+
+  pele@1.13.0: {}
 
   pend@1.2.0: {}
 
