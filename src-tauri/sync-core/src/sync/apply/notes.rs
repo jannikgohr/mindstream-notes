@@ -532,8 +532,18 @@ fn apply_at(
         // the local metadata and keep it unsent so the next push reconciles the
         // server. The body above is still CRDT-merged regardless.
         // A copy the import made takes the shared folder's name and place.
-        let keep_local_meta =
+        // A row whose only changes since it was sent are plugin data writes
+        // has no metadata of its own to keep. The pull leaves it the pulled
+        // metadata, so it stays such a row (`data_rev`).
+        let unsent_here =
             preserve_local_edits && !reshared && existing.as_ref().is_some_and(|l| l.unsent);
+        let data_only = unsent_here
+            && tx.query_row(
+                "SELECT rev = data_rev FROM notes WHERE id = ?1",
+                params![payload.id],
+                |r| r.get(0),
+            )?;
+        let keep_local_meta = unsent_here && !data_only;
         // Where the row is is a move of it, and the later move stands even
         // over unsent changes here.
         let moved_later = existing
@@ -648,7 +658,7 @@ fn apply_at(
         // A local body cannot stand next to a state it was not merged with.
         // A copy the import made keeps its rendering of what it adds too,
         // though it takes the shared folder's name and place.
-        let local_body = keep_local_meta || (reshared && preserve_local_edits) || lost_on_server;
+        let local_body = unsent_here || (reshared && preserve_local_edits) || lost_on_server;
         let body = if local_body && mergeable && (local_adds_content || local_renders_more) {
             existing
                 .as_ref()
@@ -785,7 +795,8 @@ fn apply_at(
                      pushed_rev = CASE WHEN ?9 THEN pushed_rev ELSE rev + 1 END,
                      note_kind = ?10, tags_state = ?11, space_id = ?12,
                      moved_at = ?14, carry_gen = ?15, carry_depth = ?16, carried_at = ?17,
-                     unknown_fields = ?18, plugin_data_state = ?19
+                     unknown_fields = ?18, plugin_data_state = ?19,
+                     data_rev = CASE WHEN ?20 THEN rev + 1 ELSE data_rev END
                  WHERE id = ?13",
                 params![
                     final_parent,
@@ -807,6 +818,7 @@ fn apply_at(
                     order.carried_at,
                     unknown,
                     final_plugin_data_state,
+                    data_only,
                 ],
             )?;
         } else {

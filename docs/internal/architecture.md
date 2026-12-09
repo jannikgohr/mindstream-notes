@@ -140,7 +140,7 @@ adapters around it. Natively, one SQLite `Connection` sits behind a `Mutex` on
 the app state ([`db/mod.rs`](../../src-tauri/src/db/mod.rs)), held only for a
 single query.
 
-The schema is one baseline at `user_version` 1, marked with a fixed
+The schema starts from one baseline at `user_version` 1, marked with a fixed
 `application_id`. Later changes append to the migration list. Opening a vault
 moves a `mindstream.db` without that id to `mindstream-obsolete-<time>-<uuid>.db`
 next to it and starts a fresh database, since nothing can upgrade a file from

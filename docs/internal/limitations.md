@@ -162,7 +162,10 @@ excluded: they hard-delete on a remote delete whatever they hold.
 Known asymmetry: note bodies are CRDT-merged, but note/folder _metadata_
 (title, parent, trash, rename) is last-write-wins — preserved when unsent, but
 not merged. A concurrent offline rename on two devices resolves last-writer-wins,
-not by combining.
+not by combining. A plugin's data write is not a change of the metadata: a note
+whose only unsent changes are data writes takes the name and place a pull
+brings (`notes.data_rev`). Any other unsent change, a body edit included, keeps
+the local name and place over a rename pulled meanwhile.
 
 ### Moves between spaces are linked end to end — _by design_
 

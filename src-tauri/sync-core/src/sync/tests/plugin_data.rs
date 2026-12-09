@@ -197,3 +197,112 @@ fn two_devices_keep_each_others_plugin_data() {
         assert!(!unsent(device, "n"));
     }
 }
+
+/// The note's title, whether it is in the trash, and the plugin's data.
+fn note(db: &Db, id: &str) -> (String, bool, Vec<(String, String)>) {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT title, trashed_at IS NOT NULL, plugin_data_state FROM notes WHERE id = ?1",
+            params![id],
+            |r| {
+                let state: Vec<u8> = r.get(2)?;
+                let entries = yrs_doc::plugin_data(&state, P).into_iter().collect();
+                Ok((r.get(0)?, r.get(1)?, entries))
+            },
+        )?)
+    })
+    .unwrap()
+}
+
+fn rename(db: &Db, id: &str, title: &str) {
+    db.with_conn_mut(|c| {
+        mindstream_storage_core::notes::update(
+            c,
+            mindstream_storage_core::notes::UpdateNote {
+                id: id.into(),
+                title: Some(title.into()),
+                body: None,
+                parent_collection_id: None,
+                position: None,
+                tags: None,
+                yrs_state: None,
+                base_revision: None,
+            },
+        )
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_pull_takes_the_name_and_place_over_unsent_plugin_data_only() {
+    let mut remote = remote_note("n", None, Some("2026-05-03T12:00:00Z"));
+    remote.plugin_data_state = yrs_doc::write_plugin_data(&[], P, &[set("there", "2")]).unwrap();
+    let both = vec![pair("day", "\"2026-12-08\""), pair("there", "2")];
+
+    let db = open_memory_for_tests();
+    synced_note(&db, "n");
+    write(&db, "n", P, &[set("day", "\"2026-12-07\"")]);
+    write(&db, "n", P, &[set("day", "\"2026-12-08\"")]);
+    apply_note_payload(&db, &remote, "uid", "etag_new", None, true).unwrap();
+    assert_eq!(note(&db, "n"), ("Remote Title".into(), true, both.clone()));
+    assert!(unsent(&db, "n"), "the server lacks this device's day");
+    // A second pull before the push goes up, say after a cut connection.
+    remote.title = "Later Title".into();
+    remote.trashed_at = None;
+    apply_note_payload(&db, &remote, "uid", "etag_later", None, true).unwrap();
+    assert_eq!(note(&db, "n"), ("Later Title".into(), false, both.clone()));
+    assert!(unsent(&db, "n"));
+
+    // A rename here, before or after the write, is kept.
+    for rename_first in [true, false] {
+        let db = open_memory_for_tests();
+        synced_note(&db, "n");
+        if rename_first {
+            rename(&db, "n", "Here");
+        }
+        write(&db, "n", P, &[set("day", "\"2026-12-08\"")]);
+        if !rename_first {
+            rename(&db, "n", "Here");
+        }
+        apply_note_payload(&db, &remote, "uid", "etag_new", None, true).unwrap();
+        assert_eq!(note(&db, "n"), ("Here".into(), false, both.clone()));
+        assert!(unsent(&db, "n"));
+    }
+}
+
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_data_write_on_one_device_keeps_a_rename_and_a_trash_from_the_other() {
+    let (account, username) = signup("plugin-data-meta");
+    let laptop = open_memory_for_tests();
+    let phone = open_memory_for_tests();
+    new_note(&laptop, "n");
+    sync(&laptop, &account, &username).unwrap();
+    sync(&phone, &account, &username).unwrap();
+
+    // The laptop's plugin marks the note while the phone renames it.
+    write(&laptop, "n", P, &[set("day", "\"2026-12-08\"")]);
+    rename(&phone, "n", "Renamed");
+    sync(&phone, &account, &username).unwrap();
+    sync(&laptop, &account, &username).unwrap();
+    sync(&phone, &account, &username).unwrap();
+    for device in [&laptop, &phone] {
+        let marked = vec![pair("day", "\"2026-12-08\"")];
+        assert_eq!(note(device, "n"), ("Renamed".into(), false, marked));
+        assert!(!unsent(device, "n"));
+    }
+
+    // Again, with the phone putting it in the trash.
+    write(&laptop, "n", P, &[set("day", "\"2026-12-09\"")]);
+    phone
+        .with_conn(|c| mindstream_storage_core::notes::trash(c, "n"))
+        .unwrap();
+    sync(&phone, &account, &username).unwrap();
+    sync(&laptop, &account, &username).unwrap();
+    sync(&phone, &account, &username).unwrap();
+    for device in [&laptop, &phone] {
+        let marked = vec![pair("day", "\"2026-12-09\"")];
+        assert_eq!(note(device, "n"), ("Renamed".into(), true, marked));
+        assert!(!unsent(device, "n"));
+    }
+}

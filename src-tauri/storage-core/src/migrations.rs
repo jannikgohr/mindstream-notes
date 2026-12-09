@@ -22,27 +22,28 @@ struct Migration {
     sql: &'static str,
 }
 
-const MIGRATIONS: &[Migration] = &[Migration {
-    to: 1,
-    // Every time is integer milliseconds since the Unix epoch.
-    //
-    // Sync columns, on each synced table: `rev` and `pushed_rev` say whether
-    // the row has changes to push, see the triggers below. Its server item is
-    // in `sync_items`. `space_id` names the space a row belongs to (`spaces`)
-    // and so the collection it syncs with.
-    //
-    // A note or folder also carries the order of its moves (`moved_at`,
-    // `carry_gen`, `carry_depth`, `carried_at`, see `moves`) and its `claim`:
-    // `home` in its space, `awaiting` the item another space has for it, or
-    // `grace` while an item of a space this device cannot see may still
-    // continue the move. `from_*` is the item it was let go from and
-    // `awaits_*` the item it waits for, by collection uid; `waited` counts
-    // the syncs it has waited (`sync::claim`).
-    //
-    // `trashed_at` on a note or folder puts it in the trash where it is.
-    // What is in a trashed folder is in the trash with it and keeps its own
-    // `trashed_at`, so restoring the folder brings back only what it hid.
-    sql: r#"
+const MIGRATIONS: &[Migration] = &[
+    Migration {
+        to: 1,
+        // Every time is integer milliseconds since the Unix epoch.
+        //
+        // Sync columns, on each synced table: `rev` and `pushed_rev` say whether
+        // the row has changes to push, see the triggers below. Its server item is
+        // in `sync_items`. `space_id` names the space a row belongs to (`spaces`)
+        // and so the collection it syncs with.
+        //
+        // A note or folder also carries the order of its moves (`moved_at`,
+        // `carry_gen`, `carry_depth`, `carried_at`, see `moves`) and its `claim`:
+        // `home` in its space, `awaiting` the item another space has for it, or
+        // `grace` while an item of a space this device cannot see may still
+        // continue the move. `from_*` is the item it was let go from and
+        // `awaits_*` the item it waits for, by collection uid; `waited` counts
+        // the syncs it has waited (`sync::claim`).
+        //
+        // `trashed_at` on a note or folder puts it in the trash where it is.
+        // What is in a trashed folder is in the trash with it and keeps its own
+        // `trashed_at`, so restoring the folder brings back only what it hid.
+        sql: r#"
         -- One row per space this device knows: the vault, always there, and
         -- each shared folder, whose id is its collection's uid. The vault's
         -- `collection_uid` is NULL until the device has found or made it.
@@ -692,7 +693,18 @@ const MIGRATIONS: &[Migration] = &[Migration {
             created     INTEGER NOT NULL CHECK (created > 0)
         ) STRICT;
     "#,
-}];
+    },
+    Migration {
+        to: 2,
+        sql: r#"
+        -- The `rev` a plugin data write left on a note that had nothing else
+        -- to push (`plugin_data`). While `rev` is still that, a pull
+        -- takes the name and place it brings: this device changed neither.
+        ALTER TABLE notes ADD COLUMN data_rev INTEGER NOT NULL DEFAULT 0
+            CHECK (data_rev >= 0);
+    "#,
+    },
+];
 
 /// What a database file is to this app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
