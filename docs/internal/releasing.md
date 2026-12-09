@@ -45,7 +45,7 @@ A release is breaking when an app from before it can no longer use what the new
 one leaves behind:
 
 - The protocol level rises: `PROTOCOL_LEVEL` in `backend/server/src/lib.rs` and
-  `SUPPORTED_PROTOCOL` in `src-tauri/src/auth/account.rs`. Older apps stop
+  `SUPPORTED_PROTOCOL` in `src-tauri/sync-core/src/server.rs`. Older apps stop
   syncing with an updated server.
 - The local database lineage changes: `APPLICATION_ID` in
   `src-tauri/storage-core/src/migrations.rs`. The new app refuses the old
