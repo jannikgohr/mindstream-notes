@@ -263,7 +263,9 @@ them. The account's **Security** settings, such as two-factor setup and backup
 codes, need the installed app, see
 [Sync and sharing](sync-and-sharing.md#connecting-a-vault).
 
-Android imports like the desktop. Its data folder can't be opened, so the steps
+On Android, the first start imports only the vault the app opens, behind the
+screen that says your notes are being brought over. Each other vault imports the
+first time you switch to it. The data folder can't be opened, so the steps
 above that move or rename files don't work there. Make a backup in 0.4 before
 you update.
 
