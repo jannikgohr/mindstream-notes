@@ -154,11 +154,12 @@ Create the account on one device, then sign in to it on the others.
 A note that had only ever been saved as plain text, never opened in the editor,
 comes over as its text alone. If the devices hold different text for it when
 they first sync, because one of them had not synced a change yet, both texts
-are kept. The one changed last stays in the note, so links to it show the
-newest text. The other becomes a copy titled `<title> (conflict, <date>)`, where
-the date is when that text was last changed. Delete the copy once you have
-taken what you need from it. This also happens when you edit such a note on one
-device after the import but before that device first syncs.
+are kept. The version changed last stays in the note, and the other becomes a
+copy titled `<title> (conflict, <date>)`, where the date is when that version
+last changed. Adding a tag changes the note too, so the older text can stay in
+the note when its device tagged the note after the import. Delete the copy once
+you have taken what you need from it. This also happens when you edit
+such a note on one device after the import but before that device first syncs.
 
 ## Updating a household or team
 
