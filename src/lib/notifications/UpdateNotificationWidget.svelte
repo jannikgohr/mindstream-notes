@@ -35,7 +35,9 @@
           .replace('{to}', notification.data.version)}
       </p>
       <Button class="mt-2 h-7 px-2 text-xs" size="sm" onclick={handleInstall}>
-        {tUi('updater.install')}
+        {tUi(
+          notification.data.manual ? 'updater.manual.open' : 'updater.install'
+        )}
       </Button>
     </div>
     <button

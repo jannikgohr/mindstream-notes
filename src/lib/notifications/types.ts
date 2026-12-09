@@ -27,6 +27,7 @@ export interface AppNotification<TData = unknown> {
 export interface UpdateNotificationData {
   version: string;
   currentVersion: string;
+  manual: boolean;
 }
 
 /** An invitation to a shared folder that waits for an answer. */
