@@ -1,28 +1,17 @@
-import { bytesToBase64 } from '$lib/editor/base64';
-
 /**
  * Mermaid diagram support for Crepe.
  *
- * Two pieces of plumbing, kept together so adding/removing Mermaid is a
- * single-file edit:
- *
  *   1. `renderMermaidPreview` — passed to Crepe's CodeMirror feature
- *      config as `renderPreview`. When the user creates a fence whose
- *      language is `mermaid`, Crepe calls this with the code body; we
- *      render the diagram below the editable code (per Milkdown
- *      discussion #1479's final pattern: hand the SVG to `applyPreview`
- *      as a base64 data-URL `<img>`, which sidesteps the text/foreign-
- *      object rendering issues that plagued direct innerHTML injection).
+ *      config as `renderPreview`. For a `mermaid` fence it renders the
+ *      diagram below the editable code with Pele (obsidianmd/pele).
  *
- *   2. `addMermaidMenuItem` — extends Crepe's slash menu with a
- *      "Mermaid diagram" item under the existing Advanced group, so
- *      users can discover the feature without knowing the `mermaid`
- *      language string. Mirrors how Crepe's built-in Math item inserts
- *      a code block pre-set to `language: 'LaTeX'`.
+ *   2. `addMermaidMenuItem` — adds a "Mermaid diagram" item to the
+ *      Advanced group of Crepe's slash menu.
  *
- * Mermaid is ~1 MB. We dynamic-import it on the first render so notes
- * that never open a diagram pay nothing for it; the import promise is
- * cached so concurrent renders dedupe.
+ * Pele's colors are CSS variables (mapped to the app theme in app.css), so
+ * diagrams follow theme switches without a re-render. Links and images are
+ * off, so a shared note's diagram can't navigate the app or make network
+ * requests.
  */
 
 import {
@@ -37,95 +26,19 @@ import {
   clearTextInCurrentBlockCommand,
   codeBlockSchema
 } from '@milkdown/kit/preset/commonmark';
-import { systemPrefersMode, userPrefersMode } from 'mode-watcher';
-import { get } from 'svelte/store';
+import type { Mounted } from 'pele/lazy';
 import { tUi } from '$lib/settings/i18n.svelte';
 
-/** Canonical language string we recognise in the code-fence `language`
- *  attr. Used for both the slash-menu insertion and the renderPreview
- *  guard; centralised so a rename can't drift between the two. The
- *  guard itself compares case-insensitively because Crepe's picker
- *  passes the LanguageDescription's `name` field literally — see the
- *  case-insensitive `.toLowerCase()` compare in `renderMermaidPreview`. */
+/** Crepe's picker passes the LanguageDescription's `name` ("Mermaid")
+ *  verbatim, so the guard in `renderMermaidPreview` compares
+ *  case-insensitively. */
 const MERMAID_LANG = 'mermaid';
 
 /** Crepe's renderPreview applyPreview callback. */
 type ApplyPreview = (value: null | string | HTMLElement) => void;
 
-/**
- * Lazily-loaded singleton — Mermaid's `initialize()` registers the
- * theme/securityLevel/etc. globally, so we should only do it once per
- * page. The Promise also dedupes concurrent renders that happen before
- * the first import resolves.
- */
-let mermaidPromise: Promise<typeof import('mermaid').default> | null = null;
-
-function loadMermaid(): Promise<typeof import('mermaid').default> {
-  if (mermaidPromise) return mermaidPromise;
-  mermaidPromise = import('mermaid').then((mod) => {
-    const mermaid = mod.default;
-    // Read the active theme once at init time. Mermaid doesn't pick up
-    // theme changes for diagrams already rendered, so we'd need to
-    // re-render on theme flip to refresh — for now, the theme at first
-    // diagram render wins. Acceptable for a notes app where switching
-    // themes mid-edit is rare.
-    mermaid.initialize({
-      startOnLoad: false,
-      // 'strict' blocks raw HTML / click handlers — fine for our usage
-      // and the safer default for user-authored content.
-      securityLevel: 'strict',
-      theme: resolveTheme(),
-      // Force deterministic IDs out of the way of any other library
-      // that touches the DOM with id="mermaid-..." style selectors.
-      // Combined with our unique-per-render id we get no collisions.
-      deterministicIds: false
-    });
-    return mermaid;
-  });
-  return mermaidPromise;
-}
-
-function resolveTheme(): 'default' | 'dark' {
-  // Prefer mode-watcher's resolved values so we agree with the rest of
-  // the UI; fall back to document class (SSR-safe). When SSR'd there's
-  // no document and no localStorage, so default to 'default'.
-  if (typeof document === 'undefined') return 'default';
-  const pref = get(userPrefersMode);
-  if (pref === 'dark') return 'dark';
-  if (pref === 'light') return 'default';
-  // 'system' → check OS preference
-  const sys = get(systemPrefersMode);
-  if (sys === 'dark') return 'dark';
-  if (sys === 'light') return 'default';
-  // Last-resort: read the dark class Tailwind toggles via mode-watcher.
-  return document.documentElement.classList.contains('dark')
-    ? 'dark'
-    : 'default';
-}
-
-/**
- * Counter for unique render ids. Mermaid uses the id we pass to
- * `render()` as the resulting <svg id>; reusing it across diagrams
- * makes Mermaid throw "Element with id … already exists". A per-call
- * suffix from a process-local counter is enough — we don't need a
- * UUID here.
- */
-let nextRenderId = 0;
-function makeRenderId(): string {
-  nextRenderId = (nextRenderId + 1) | 0;
-  return `mindstream-mermaid-${nextRenderId}`;
-}
-
-/**
- * Encode an SVG string into a `data:image/svg+xml;base64,...` URL.
- * The byte-by-byte `String.fromCharCode` loop avoids the spread-on-large-
- * array stack-overflow that `String.fromCodePoint(...bytes)` would
- * trigger for big diagrams.
- */
-export function svgToDataUrl(svg: string): string {
-  const bytes = new TextEncoder().encode(svg);
-  return 'data:image/svg+xml;charset=utf-8;base64,' + bytesToBase64(bytes);
-}
+let nextPreviewId = 0;
+const mounts = new Set<{ el: HTMLElement; mount: Mounted }>();
 
 function applyMermaidError(applyPreview: ApplyPreview, message: string) {
   const errEl = document.createElement('div');
@@ -136,45 +49,47 @@ function applyMermaidError(applyPreview: ApplyPreview, message: string) {
 
 /**
  * Crepe `renderPreview` hook for Mermaid. Return `null` for any other
- * language so Crepe falls through to its default handling. Drop into
- * `featureConfigs[Crepe.Feature.CodeMirror].renderPreview` (see
- * `$lib/editor/crepe-setup.ts`).
+ * language so Crepe falls through to its default handling.
+ *
+ * Crepe doesn't insert the element we return: it sanitizes it to HTML and
+ * sets the preview's innerHTML. So we tag the placeholder, find Crepe's
+ * copy once it is in the document and mount Pele there. Mounted, Pele
+ * reads the editor font, fits the column width by wrapping labels, and
+ * lays out again when the column resizes.
  */
 export function renderMermaidPreview(
   language: string,
   content: string,
   applyPreview: ApplyPreview
 ): null | HTMLElement {
-  // Case-insensitive because the language attr can come in three ways:
-  //   1. Slash-menu insertion → "mermaid" (lowercase, our choice)
-  //   2. Language-picker selection → "Mermaid" (Crepe passes the
-  //      LanguageDescription's `name` field verbatim — see
-  //      LanguagePicker.setLanguage in @milkdown/components)
-  //   3. User typing the language manually → any casing
   if (language.toLowerCase() !== MERMAID_LANG) return null;
-  // Empty fence → no point bothering Mermaid (and avoids the "No
-  // diagram type detected" error every keystroke while the user is
-  // still typing the first line).
   if (!content.trim()) return null;
 
+  const id = String(++nextPreviewId);
   const placeholder = document.createElement('div');
   placeholder.className = 'mermaid-preview';
+  placeholder.dataset.mermaidPreview = id;
 
-  void loadMermaid()
-    .then(async (mermaid) => {
-      try {
-        const { svg } = await mermaid.render(makeRenderId(), content);
-        const img = new Image();
-        img.src = svgToDataUrl(svg);
-        img.alt = tUi('editor.menu.mermaid');
-        img.className = 'mermaid-preview-img';
-        applyPreview(img);
-      } catch (err) {
-        applyMermaidError(
-          applyPreview,
-          err instanceof Error ? err.message : String(err)
-        );
+  void import('pele/lazy')
+    .then(async ({ mountAsync }) => {
+      // Crepe inserts its copy when Vue flushes, in a microtask.
+      await new Promise(requestAnimationFrame);
+      const el = document.querySelector<HTMLElement>(
+        `[data-mermaid-preview="${id}"]`
+      );
+      // Gone: a later edit replaced this preview.
+      if (!el) return;
+      for (const old of mounts) {
+        if (old.el.isConnected) continue;
+        old.mount.destroy();
+        mounts.delete(old);
       }
+      const mount = await mountAsync(el, content, {
+        links: false,
+        images: false,
+        zoom: false
+      });
+      mounts.add({ el, mount });
     })
     .catch((err) => {
       console.error('[mermaid] dynamic import failed', err);

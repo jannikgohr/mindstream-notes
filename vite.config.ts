@@ -188,7 +188,7 @@ export default defineConfig({
       'dockview-core',
       'image-js',
       'mdast-util-gfm-task-list-item',
-      'mermaid',
+      'pele/lazy',
       'mode-watcher',
       'docx',
       'exceljs',
