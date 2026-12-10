@@ -16,7 +16,7 @@
   import { Button } from '$lib/components/ui/button';
   import VaultTile from '$lib/components/VaultTile.svelte';
   import { currentProfile } from '$lib/stores/profiles.svelte';
-  import { notificationState } from '$lib/notifications/store.svelte';
+  import { shownNotifications } from '$lib/notifications/store.svelte';
   import { openSearch } from '$lib/search/store.svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
   import {
@@ -35,7 +35,7 @@
   let surface = $state<Surface | null>(null);
 
   const vault = $derived(currentProfile());
-  const notificationCount = $derived(notificationState.items.length);
+  const notificationCount = $derived(shownNotifications().length);
   const countLabel = $derived(
     notificationCount > 99 ? '99+' : String(notificationCount)
   );

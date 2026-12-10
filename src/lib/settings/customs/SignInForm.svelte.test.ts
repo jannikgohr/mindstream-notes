@@ -43,6 +43,7 @@ vi.mock('$lib/api/account', () => ({
 vi.mock('$lib/sync/runner', () => ({ runSync: vi.fn() }));
 
 vi.mock('$lib/notifications/store.svelte', () => ({
+  clearNotificationsByKind: vi.fn(),
   upsertNotification: vi.fn()
 }));
 

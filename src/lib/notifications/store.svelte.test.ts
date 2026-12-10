@@ -4,7 +4,9 @@ import {
   dismissNotification,
   notificationState,
   openNotification,
+  removeNotification,
   scanForUpdateNotifications,
+  shownNotifications,
   upsertNotification
 } from './store.svelte';
 import type { AppNotification, NotificationKind } from './types';
@@ -16,20 +18,9 @@ const notif = (
 ): AppNotification => ({
   id,
   kind,
-  // widgetType is decoupled from kind (e.g. the sync-offline / plugin-gated
-  // kinds render with the generic widget); keep the historical kind→widget
-  // mapping for the kinds that are also widget types.
-  widgetType:
-    kind === 'sync-offline' ||
-    kind === 'session-ended' ||
-    kind === 'sync-limit' ||
-    kind === 'sync-format' ||
-    kind === 'sync-protocol' ||
-    kind === 'sync-quarantine' ||
-    kind === 'plugin-gated' ||
-    kind === 'plugin-new'
-      ? 'generic'
-      : kind,
+  // widgetType is decoupled from kind: most kinds render with the generic
+  // widget.
+  widgetType: kind === 'update' || kind === 'share-invite' ? kind : 'generic',
   createdAt: Date.now(),
   data: {},
   ...extra
@@ -56,10 +47,28 @@ describe('upsertNotification', () => {
 });
 
 describe('dismissNotification', () => {
+  it('hides the notification while its source reports it again', () => {
+    upsertNotification(notif('a', 'sync-limit'));
+    upsertNotification(notif('b'));
+    dismissNotification('a');
+    upsertNotification(notif('a', 'sync-limit'));
+    expect(shownNotifications().map((n) => n.id)).toEqual(['b']);
+  });
+
+  it('lets the notification come back once its source took it back', () => {
+    upsertNotification(notif('a', 'sync-limit'));
+    dismissNotification('a');
+    clearNotificationsByKind('sync-limit');
+    upsertNotification(notif('a', 'sync-limit'));
+    expect(shownNotifications().map((n) => n.id)).toEqual(['a']);
+  });
+});
+
+describe('removeNotification', () => {
   it('removes the matching notification', () => {
     upsertNotification(notif('a'));
     upsertNotification(notif('b'));
-    dismissNotification('a');
+    removeNotification('a');
     expect(notificationState.items.map((n) => n.id)).toEqual(['b']);
   });
 });

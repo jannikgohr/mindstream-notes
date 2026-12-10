@@ -5,6 +5,7 @@ export type NotificationKind =
   | 'update'
   | 'share-invite'
   | 'generic'
+  | 'account'
   | 'sync-offline'
   | 'session-ended'
   | 'sync-limit'
@@ -22,6 +23,8 @@ export interface AppNotification<TData = unknown> {
   createdAt: number;
   data: TData;
   onOpen?: () => void | Promise<void>;
+  /** The user dismissed it. Set only through `dismissNotification`. */
+  dismissed?: boolean;
 }
 
 export interface UpdateNotificationData {

@@ -10,6 +10,7 @@
   import { prefersReducedMotion } from '$lib/reduce-motion.svelte';
   import {
     notificationState,
+    shownNotifications,
     dropShareInviteNotifications,
     scanForShareInviteNotifications,
     scanForUpdateNotifications,
@@ -39,8 +40,10 @@
   let seen: Set<string> | undefined;
   let ringHandle: ReturnType<typeof setTimeout> | undefined;
 
+  const shown = $derived(shownNotifications());
+
   $effect(() => {
-    const ids = notificationState.items.map((item) => item.id);
+    const ids = shown.map((item) => item.id);
     if (seen === undefined) {
       // First run: whatever is already in the list counts as seen, so
       // notifications restored at startup don't ring.
@@ -61,7 +64,7 @@
 
   onDestroy(() => clearTimeout(ringHandle));
 
-  const notificationCount = $derived(notificationState.items.length);
+  const notificationCount = $derived(shown.length);
   const countLabel = $derived(
     notificationCount > 99 ? '99+' : notificationCount
   );
@@ -154,12 +157,12 @@
       </div>
 
       <div class="max-h-96 overflow-y-auto p-1">
-        {#if notificationState.items.length === 0}
+        {#if shown.length === 0}
           <p class="px-3 py-5 text-center text-xs text-muted-foreground">
             {tUi('notifications.empty')}
           </p>
         {:else}
-          {#each notificationState.items as notification (notification.id)}
+          {#each shown as notification (notification.id)}
             <LazyNotificationWidget {notification} onClose={close} />
           {/each}
         {/if}

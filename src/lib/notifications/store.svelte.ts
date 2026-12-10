@@ -24,13 +24,30 @@ export function upsertNotification(notification: AppNotification): void {
     (item) => item.id === notification.id
   );
   if (index >= 0) {
-    notificationState.items[index] = notification;
+    const { dismissed } = notificationState.items[index];
+    notificationState.items[index] = { ...notification, dismissed };
     return;
   }
   notificationState.items = [notification, ...notificationState.items];
 }
 
+/** The notifications to show: those the user has not dismissed. */
+export function shownNotifications(): AppNotification[] {
+  return notificationState.items.filter((item) => !item.dismissed);
+}
+
+/**
+ * Hide a notification the user is done with. Its source reports it again on
+ * every scan or sync while it holds, so it stays in the list, hidden, until
+ * the source takes it back. Only then can it come back.
+ */
 export function dismissNotification(id: string): void {
+  const item = notificationState.items.find((item) => item.id === id);
+  if (item) item.dismissed = true;
+}
+
+/** Take back a notification that no longer holds. */
+export function removeNotification(id: string): void {
   notificationState.items = notificationState.items.filter(
     (item) => item.id !== id
   );
@@ -60,14 +77,21 @@ export async function scanForUpdateNotifications(force = false): Promise<void> {
       await import('$lib/updater');
     const available = await checkForAvailableUpdate();
     if (!available) {
-      clearNotificationsByKind('update');
+      // A failed check answers null too, so a dismissed offer stays dismissed.
+      notificationState.items = notificationState.items.filter(
+        (item) => item.kind !== 'update' || item.dismissed
+      );
       return;
     }
 
     const offer = (available: AvailableUpdate) => {
-      clearNotificationsByKind('update');
+      const id = `update:${available.version}`;
+      // An offer the user dismissed stays hidden until a newer one replaces it.
+      notificationState.items = notificationState.items.filter(
+        (item) => item.kind !== 'update' || item.id === id
+      );
       upsertNotification({
-        id: `update:${available.version}`,
+        id,
         kind: 'update',
         widgetType: 'update',
         createdAt: Date.now(),

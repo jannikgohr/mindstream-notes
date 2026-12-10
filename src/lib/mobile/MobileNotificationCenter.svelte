@@ -12,13 +12,15 @@
   import { X } from '@lucide/svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
   import {
-    notificationState,
-    scanForUpdateNotifications
+    scanForUpdateNotifications,
+    shownNotifications
   } from '$lib/notifications/store.svelte';
   import LazyNotificationWidget from '$lib/notifications/LazyNotificationWidget.svelte';
 
   let { open = false, onClose }: { open?: boolean; onClose: () => void } =
     $props();
+
+  const shown = $derived(shownNotifications());
 
   onMount(() => {
     void scanForUpdateNotifications();
@@ -52,13 +54,13 @@
       </header>
 
       <section class="flex-1 overflow-y-auto px-2 py-2">
-        {#if notificationState.items.length === 0}
+        {#if shown.length === 0}
           <p class="px-4 py-8 text-center text-sm text-muted-foreground">
             {tUi('notifications.empty')}
           </p>
         {:else}
           <div class="space-y-1">
-            {#each notificationState.items as notification (notification.id)}
+            {#each shown as notification (notification.id)}
               <LazyNotificationWidget
                 {notification}
                 onClose={() => onClose()}

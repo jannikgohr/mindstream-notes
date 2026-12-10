@@ -9,6 +9,7 @@
   import KeyFingerprint from '$lib/sharing/KeyFingerprint.svelte';
   import {
     dismissNotification,
+    removeNotification,
     scanForShareInviteNotifications
   } from './store.svelte';
   import type { AppNotification, ShareInviteNotificationData } from './types';
@@ -65,7 +66,7 @@
       await acceptShare(notification.data.invitationId, {
         trustChangedKey: changedKey !== null
       });
-      dismissNotification(notification.id);
+      removeNotification(notification.id);
       // Accepting creates nothing here. The folder arrives with a sync, so
       // ask for one now and do not make the user wait for the next tick.
       void runSync().catch((err) => {
@@ -89,7 +90,7 @@
     error = null;
     try {
       await declineShare(notification.data.invitationId);
-      dismissNotification(notification.id);
+      removeNotification(notification.id);
       void scanForShareInviteNotifications();
     } catch (err) {
       error = describeRefusal(err);

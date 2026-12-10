@@ -22,7 +22,12 @@ vi.mock('$lib/updater', () => ({
   installAvailableUpdate
 }));
 
-import { notificationState, scanForUpdateNotifications } from './store.svelte';
+import {
+  dismissNotification,
+  notificationState,
+  scanForUpdateNotifications,
+  shownNotifications
+} from './store.svelte';
 
 beforeEach(() => {
   notificationState.items = [];
@@ -118,24 +123,30 @@ describe('scanForUpdateNotifications (Tauri desktop)', () => {
     expect(notificationState.items[0].data).toMatchObject({ breaking: true });
   });
 
-  it('replaces the offer when a later scan finds a newer version', async () => {
-    checkForAvailableUpdate.mockResolvedValue({
-      version: '1.1.0',
+  it('keeps a dismissed offer hidden until a newer version replaces it', async () => {
+    const offer = (version: string) => ({
+      version,
       currentVersion: '1.0.0',
       update: {}
     });
+    checkForAvailableUpdate.mockResolvedValue(offer('1.1.0'));
     await scanForUpdateNotifications(true);
-    checkForAvailableUpdate.mockResolvedValue({
-      version: '1.2.0',
-      currentVersion: '1.0.0',
-      update: {}
-    });
+    dismissNotification('update:1.1.0');
 
     await scanForUpdateNotifications(true);
+    // A check that fails, offline for one, also answers null.
+    checkForAvailableUpdate.mockResolvedValue(null);
+    await scanForUpdateNotifications(true);
+    checkForAvailableUpdate.mockResolvedValue(offer('1.1.0'));
+    await scanForUpdateNotifications(true);
+    expect(shownNotifications()).toEqual([]);
 
+    checkForAvailableUpdate.mockResolvedValue(offer('1.2.0'));
+    await scanForUpdateNotifications(true);
     expect(notificationState.items.map((item) => item.id)).toEqual([
       'update:1.2.0'
     ]);
+    expect(shownNotifications()).toHaveLength(1);
   });
 
   it('installs the version that is newest at the moment of the click', async () => {

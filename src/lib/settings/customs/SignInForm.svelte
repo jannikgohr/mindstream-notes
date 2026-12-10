@@ -69,7 +69,10 @@
     FIELD_LABEL_CLASS,
     MIN_PASSWORD_LENGTH
   } from '$lib/account/styles';
-  import { upsertNotification } from '$lib/notifications/store.svelte';
+  import {
+    clearNotificationsByKind,
+    upsertNotification
+  } from '$lib/notifications/store.svelte';
   import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
   import { summariseSyncReport } from '$lib/sync/report-summary';
   import { runSync } from '$lib/sync/runner';
@@ -255,10 +258,13 @@
     codeNeeded = false;
   }
 
+  /** The browser does not reload on signing in or out, so a notice of the
+   *  last change stays up and replaces the one before. */
   function notify(id: string, title: string, message: string) {
+    clearNotificationsByKind('account');
     upsertNotification({
-      id: `auth:${id}:${Date.now()}`,
-      kind: 'generic',
+      id: `account:${id}`,
+      kind: 'account',
       widgetType: 'generic',
       createdAt: Date.now(),
       data: { title, message }
