@@ -16,6 +16,8 @@ services:
     # The suites drive the installed app, not the browser one, so the test
     # server skips the minutes the browser app takes to build.
     build:
+      context: ../..
+      dockerfile: backend/server/Dockerfile
       target: server-only
     environment:
       # The suites sign up their own accounts on every run.

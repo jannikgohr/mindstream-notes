@@ -10,7 +10,7 @@ To serve no browser app, see
 [Browser app](server-configuration.md#browser-app). The supplied Docker
 Compose stack runs the server and PostgreSQL together.
 
-You need Git, Docker Engine, and the Docker Compose plugin (`docker compose`).
+You need Docker Engine and the Docker Compose plugin (`docker compose`).
 Commands below assume a Linux host and a shell.
 
 Every setting is listed in [Server configuration](server-configuration.md), and
@@ -20,13 +20,13 @@ day-to-day tasks are in [Server administration](server-administration.md).
 
 The server runs from the published image
 [`jannikgohr/mindstream-server`](https://hub.docker.com/r/jannikgohr/mindstream-server),
-for amd64 and arm64. Its Compose file and settings are in the repository, so
-clone it:
+for amd64 and arm64. It needs two files, the Compose file and its settings.
+Download both into a directory of their own:
 
 ```sh
-git clone https://github.com/jannikgohr/mindstream-notes.git
-cd mindstream-notes/backend/server
-cp .env.example .env
+mkdir mindstream && cd mindstream
+curl -fLO https://raw.githubusercontent.com/jannikgohr/mindstream-notes/main/backend/server/compose.yml
+curl -fL -o .env https://raw.githubusercontent.com/jannikgohr/mindstream-notes/main/backend/server/.env.example
 ```
 
 Generate a strong database password:
@@ -35,8 +35,8 @@ Generate a strong database password:
 openssl rand -hex 32
 ```
 
-Edit `.env` and paste the generated password into `POSTGRES_PASSWORD`. For a
-private server, leave the signup policy closed:
+Edit `.env` and paste the generated password into `POSTGRES_PASSWORD`. The
+stack does not start without it. For a private server, leave the signup policy closed:
 
 ```dotenv
 POSTGRES_PASSWORD=replace-with-generated-password
@@ -45,8 +45,8 @@ MINDSTREAM_PORT=3735
 MINDSTREAM_BIND=127.0.0.1
 ```
 
-These lines show the values to edit; **keep the other settings** from
-`.env.example`. Choose an access method below before sharing the server with
+These lines show the values to edit; **keep the other settings** from the
+downloaded file. Choose an access method below before sharing the server with
 other devices.
 
 `MINDSTREAM_IMAGE` in `.env` names the image. `latest` is the newest release;
@@ -72,27 +72,10 @@ always does. It reminds you to narrow `MINDSTREAM_TRUSTED_PROXIES` once you know
 where your proxy connects from; see
 [Trusted proxies](server-configuration.md#trusted-proxies).
 
-### Building the image yourself
-
-To run a server built from your checkout instead, empty `MINDSTREAM_IMAGE` in
-`.env` and add `--build`:
-
-```dotenv
-MINDSTREAM_IMAGE=
-```
-
-```sh
-docker compose up -d --build
-```
-
-The build takes several minutes, and the browser app's bundler alone may use
-6 GB of memory. Repeat `docker compose up -d --build` after each `git pull` to
-upgrade.
-
 ## 2. Choose how devices connect
 
 **Choose one** of the following. If you change `.env`, apply the change with
-`docker compose up -d` from `backend/server`.
+`docker compose up -d` from the directory that holds `compose.yml`.
 
 ### Option A: IP address over HTTP (trusted networks only)
 
@@ -266,7 +249,7 @@ it is connected, from two-factor sign-in to shared folders, is in
 
 ## 4. Operations and backups
 
-Useful commands from `backend/server`:
+Useful commands from the directory that holds `compose.yml`:
 
 ```sh
 docker compose ps
@@ -274,23 +257,27 @@ docker compose logs --tail=100 server
 docker compose exec server mindstream-server user list
 ```
 
-**Back up both** Docker volumes, `server_postgres` and `server_blobs`, and keep a
-copy of `.env`: one volume without the other is not enough. See
+**Back up both** Docker volumes, `mindstream_postgres` and `mindstream_blobs`
+when the directory is called `mindstream`, and keep a copy of `.env`: one volume without the other is not enough. See
 [Backups](server-administration.md#backups).
 
 To upgrade, first make and verify a backup, then:
 
 ```sh
-cd ~/mindstream-notes
-git pull --ff-only
-cd backend/server
+cd ~/mindstream
 docker compose pull
 docker compose up -d
 ```
 
-The example `~/mindstream-notes` assumes you cloned into your home directory.
-With a version in `MINDSTREAM_IMAGE`, change it to the new one before
+The example `~/mindstream` assumes that is where you put `compose.yml`. With a
+version in `MINDSTREAM_IMAGE`, change it to the new one before
 `docker compose pull`.
+
+A server set up from a clone of the repository keeps its data in volumes
+named after `backend/server`. Keep running it from there, with `git pull`
+before the two commands: the same `compose.yml` in another directory starts
+with empty volumes.
+
 Review the [upgrade notes](server-administration.md#upgrading) before upgrading.
 A server that cannot use the data it finds says so and exits without changing
 it; see [Data generations](server-administration.md#data-generations).

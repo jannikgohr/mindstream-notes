@@ -5,7 +5,7 @@ security, storage limits, backups and upgrades. To set one up, follow the
 [self-hosting quick start](self-hosting.md). Every setting is listed in
 [Server configuration](server-configuration.md).
 
-Run the commands below from `backend/server` on the host. `docker compose exec`
+Run the commands below from the directory that holds `compose.yml`. `docker compose exec`
 runs the binary inside the server container, where its settings are. The
 account and signup-code commands bring the database schema up to date, open
 `MINDSTREAM_BLOB_DIR` and load the secret key, creating the blob directory and
@@ -170,8 +170,8 @@ The app reads the signed-in account's usage from `GET /api/v1/mindstream/usage/`
 ## Backups
 
 A server's data is in two compose volumes, and each is useless without the
-other. Docker prefixes their names with the folder, so from `backend/server`
-they are `server_postgres` and `server_blobs`.
+other. Docker prefixes their names with the folder, so in a directory
+called `mindstream` they are `mindstream_postgres` and `mindstream_blobs`.
 
 - `postgres` holds the accounts, the encrypted items, and the chunks up to
   `MINDSTREAM_INLINE_CHUNK_BYTES`.
@@ -189,7 +189,8 @@ of `.env` too, and of the secret key if you set it there. See
 The steps are in the
 [quick start](self-hosting.md#4-operations-and-backups): back up, then
 `docker compose pull` and `docker compose up -d`. A server you build yourself
-takes `docker compose up -d --build` instead, which builds the
+(see the [server's README](../backend/server/README.md)) adds
+`-f compose.yml -f compose.build.yml` and `--build`, which builds the
 [browser app](server-configuration.md#browser-app) along with the server and
 takes several minutes. Either way an open browser tab fetches the new app in
 the background and switches to it on a later load, or by itself once it is
@@ -205,7 +206,7 @@ blob directory, and the old ones stay as they were if you keep them. Give it a
 new one of each. On an empty database it refuses a blob directory that still
 holds the old blobs, see [Blob directory](#blob-directory). With compose, remove
 both volumes as [Data generations](#data-generations) shows, not only
-`server_postgres`.
+`mindstream_postgres`.
 
 Nothing on the server carries over. Accounts, shared folders, invite links and
 signup codes are gone, and each account holds one vault. The notes come from
@@ -256,13 +257,14 @@ database is as it left it.
 
 To start over, point the server at an empty database and an empty blob
 directory. With the compose setup, back up both volumes first if you may want to
-go back, then from `backend/server`:
+go back, then from the directory that holds `compose.yml`:
 
 ```sh
-docker compose down
-docker volume rm server_postgres server_blobs
+docker compose down -v
 docker compose up -d
 ```
+
+`down -v` deletes both of that stack's volumes.
 
 Without compose, set `MINDSTREAM_DATABASE_URL` to a new database and
 `MINDSTREAM_BLOB_DIR` to a new directory. The old database and blob directory
@@ -285,7 +287,7 @@ directory and the database, and change nothing, when:
 
 - the database is new and the directory holds blobs. This is a 0.4 server's
   directory, or one whose database was removed or replaced, for example by
-  removing only the `server_postgres` volume.
+  removing only the `mindstream_postgres` volume.
 - the directory's `database.id` is not the database's id, or the database is
   new and the directory already has a `database.id`, even with no blobs in it.
   Another server may still use that directory, even an empty one. Remove
