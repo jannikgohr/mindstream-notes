@@ -108,6 +108,14 @@ panes too, rather than phone rows stretched across the screen.
   count as from the list when the list pane had the last touch or focus.
 - The note keeps its back arrow, which still steps back through followed
   links. Back from the first note opened leaves the pane empty.
+- A button left of the note's back arrow hides the list. Portrait hides it
+  whenever a note is open and again after each pick from it, like a drawer:
+  at about 800px, a 320px list leaves the note too narrow. Landscape shows it
+  until the user hides it. Rotating resets the choice to the orientation's
+  default, and with no note open the list always shows. Hiding is a layout
+  choice, not a Back level.
+- The list's top bar and the note's header share one height, so their
+  borders line up across the panes.
 - The editor's floating toolbar and the note details sheet are fixed to the
   window, so they read `--detail-inset-left` from the note pane to stay off
   the list, which stays usable beside them. The pane is `isolate`, so they

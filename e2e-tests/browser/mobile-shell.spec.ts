@@ -276,4 +276,35 @@ test.describe('on a tablet', () => {
     await page.goBack();
     await expect(page.getByText('Open a note from the list.')).toBeVisible();
   });
+
+  test('portrait hides the list behind the note, landscape shows it', async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 800, height: 1280 });
+    await page.goto('/');
+    const list = page.locator('.mobile-note-list');
+    await list
+      .getByRole('button', { name: /Welcome/ })
+      .first()
+      .click();
+    await expect(page.locator('.ProseMirror')).toContainText('fallback mode');
+    await expect(list).toBeHidden();
+
+    // Shown on request; picking a note hides it again.
+    await page.getByRole('button', { name: 'Show note list' }).click();
+    await list.getByRole('button', { name: 'Personal' }).click();
+    await list.getByRole('button', { name: /Ideas/ }).first().click();
+    await expect(list).toBeHidden();
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect(list).toBeVisible();
+    await page.getByRole('button', { name: 'Hide note list' }).click();
+    await expect(list).toBeHidden();
+
+    // Back to an empty pane brings the list back.
+    await page.goBack();
+    await page.goBack();
+    await expect(page.getByText('Open a note from the list.')).toBeVisible();
+    await expect(list).toBeVisible();
+  });
 });

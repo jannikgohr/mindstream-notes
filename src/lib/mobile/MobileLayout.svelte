@@ -21,6 +21,8 @@
    * state is the same; only the rendering differs, so rotating keeps it.
    * A note opened from the list pane replaces the open one rather than
    * stacking up Back levels; a link followed in the note still stacks.
+   * The note's header can hide the list. Portrait hides it whenever a note
+   * is open, like a drawer; landscape shows it until the user hides it.
    *
    * The shell wraps everything in safe-area padding so it doesn't paint
    * under the Android status bar or gesture bar with edge-to-edge on.
@@ -35,9 +37,12 @@
     FileText,
     FileUp,
     FolderPlus,
+    PanelLeftClose,
+    PanelLeftOpen,
     PencilRuler,
     SquareKanban
   } from '@lucide/svelte';
+  import { Button } from '$lib/components/ui/button';
   import { noteTypeEnabled } from '$lib/notes/note-types';
   import type { DraftKind } from '$lib/components/file-explorer-helpers';
   import {
@@ -154,9 +159,23 @@
   // rows, the Journal, search) replace the open note.
   let lastPane: 'list' | 'detail' = 'list';
   let listPaneWidth = $state(0);
+  const portrait = new MediaQuery('(orientation: portrait)', false);
+  let listCollapsed = $state(false);
+  // Rotating resets the list to the orientation's default.
+  $effect(() => {
+    listCollapsed = portrait.current;
+  });
+  const detailOpen = $derived(
+    mobileState.screen === 'editor' ||
+      (mobileState.screen === 'view' && !!mobileState.tabView)
+  );
+  // With nothing open beside it, the list always shows.
+  const listHidden = $derived(twoPane.current && listCollapsed && detailOpen);
 
   function openNote(id: string, fromList = lastPane === 'list') {
-    navigateToEditor(id, { replace: twoPane.current && fromList });
+    const replace = twoPane.current && fromList;
+    if (replace && portrait.current) listCollapsed = true;
+    navigateToEditor(id, { replace });
   }
 
   const createTarget = $derived(
@@ -344,7 +363,9 @@
   }
 
   const listVisible = $derived(
-    twoPane.current ? !mobileState.sideView : mobileState.screen === 'home'
+    twoPane.current
+      ? !mobileState.sideView && !listHidden
+      : mobileState.screen === 'home'
   );
   const createBarVisible = $derived(
     listVisible && !mobileBatchSelection.active
@@ -368,7 +389,9 @@
   {#if twoPane.current}
     <div
       bind:clientWidth={listPaneWidth}
-      class="flex h-full w-80 shrink-0 flex-col border-r border-border lg:w-96"
+      class="h-full w-80 shrink-0 flex-col border-r border-border lg:w-96 {listHidden
+        ? 'hidden'
+        : 'flex'}"
       onpointerdowncapture={() => (lastPane = 'list')}
       onfocusincapture={() => (lastPane = 'list')}
     >
@@ -385,15 +408,15 @@
          `isolate` keeps them below the shell's own sheets and menus. -->
     <div
       class="safe-top safe-bottom isolate flex h-full min-w-0 flex-1 flex-col"
-      style:--detail-inset-left="calc({listPaneWidth}px +
+      style:--detail-inset-left="calc({listHidden ? 0 : listPaneWidth}px +
       env(safe-area-inset-left, 0px))"
       onpointerdowncapture={() => (lastPane = 'detail')}
       onfocusincapture={() => (lastPane = 'detail')}
     >
       {#if mobileState.screen === 'view' && mobileState.tabView}
-        <MobileTabView {...mobileState.tabView} />
+        <MobileTabView {...mobileState.tabView} {paneToggle} />
       {:else if mobileState.screen === 'editor'}
-        <MobileEditor inPane />
+        <MobileEditor inPane {paneToggle} />
       {:else}
         <p
           class="m-auto max-w-xs px-6 text-center text-sm text-muted-foreground"
@@ -418,6 +441,24 @@
     </div>
   {/if}
 </div>
+
+{#snippet paneToggle()}
+  {@const label = tUi(listHidden ? 'mobile.showList' : 'mobile.hideList')}
+  <Button
+    variant="ghost"
+    size="icon"
+    onclick={() => (listCollapsed = !listHidden)}
+    aria-expanded={!listHidden}
+    aria-label={label}
+    title={label}
+  >
+    {#if listHidden}
+      <PanelLeftOpen class="size-5" />
+    {:else}
+      <PanelLeftClose class="size-5" />
+    {/if}
+  </Button>
+{/snippet}
 
 {#snippet home()}
   <div class="safe-top flex shrink-0 flex-col bg-surface-0">

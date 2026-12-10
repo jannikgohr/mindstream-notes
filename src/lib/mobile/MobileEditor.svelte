@@ -5,6 +5,7 @@
    * this is foreground. NoteEditor is shared with desktop — only the
    * surrounding chrome changes per platform.
    */
+  import type { Snippet } from 'svelte';
   import { ArrowLeft, Info, X } from '@lucide/svelte';
   import FavouriteStar from '$lib/components/FavouriteStar.svelte';
   import { Button } from '$lib/components/ui/button';
@@ -24,7 +25,10 @@
   } from './state.svelte';
 
   /** Shown beside the note list on a tablet, which stays usable. */
-  let { inPane = false }: { inPane?: boolean } = $props();
+  let {
+    inPane = false,
+    paneToggle
+  }: { inPane?: boolean; paneToggle?: Snippet } = $props();
 
   const noteId = $derived(ui.activeNoteId);
   const note = $derived(noteId ? tree.notesById[noteId] : null);
@@ -64,6 +68,7 @@
   <header
     class="touch-targets flex h-14 shrink-0 select-none items-center gap-1 border-b border-border bg-surface-0 px-1.5"
   >
+    {@render paneToggle?.()}
     <Button
       variant="ghost"
       size="icon"

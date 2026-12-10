@@ -1296,6 +1296,8 @@
     "plugins.preview.note": "Plugin-Notizvorschau",
     "mobile.back": "Zurück",
     "mobile.noNoteOpen": "Öffne eine Notiz aus der Liste.",
+    "mobile.showList": "Notizliste anzeigen",
+    "mobile.hideList": "Notizliste ausblenden",
     "mobile.backToNotes": "Zurück zu den Notizen",
     "mobile.closeActionMenu": "Aktionsmenü schließen",
     "mobile.cancel": "Abbrechen",

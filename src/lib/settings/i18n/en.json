@@ -1296,6 +1296,8 @@
     "plugins.preview.note": "Plugin note preview",
     "mobile.back": "Back",
     "mobile.noNoteOpen": "Open a note from the list.",
+    "mobile.showList": "Show note list",
+    "mobile.hideList": "Hide note list",
     "mobile.backToNotes": "Back to notes",
     "mobile.closeActionMenu": "Close action menu",
     "mobile.cancel": "Cancel",

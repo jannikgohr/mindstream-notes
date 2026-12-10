@@ -57,7 +57,7 @@
 </script>
 
 <header
-  class="flex shrink-0 select-none items-center gap-1.5 border-b border-border bg-surface-0 px-3 py-2"
+  class="flex h-14 shrink-0 select-none items-center gap-1.5 border-b border-border bg-surface-0 px-3"
 >
   {#if isBrowserDemo()}
     <!-- The demo has one vault, so there is nothing to switch to. -->
