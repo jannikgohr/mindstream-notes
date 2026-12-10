@@ -80,7 +80,15 @@ The authenticator secrets are the one thing the server stores that it can read
 back, because checking a code takes the secret itself. They are sealed under a
 key that is kept outside the database. Give it as `MINDSTREAM_SECRET_KEY`, 32
 bytes as URL-safe base64, or let the server create one on first start; see
-[What is on disk](server-configuration.md#what-is-on-disk) for where.
+[What is on disk](server-configuration.md#what-is-on-disk) for where. To make
+one yourself:
+
+```sh
+openssl rand -base64 32 | tr '+/' '-_'
+```
+
+The server refuses to start with a key in any other form, a hex string
+included.
 
 Back that key up. Without it every authenticator set up so far stops working and
 each of those accounts needs the reset below. Keep its backup apart from the
