@@ -18,51 +18,55 @@ a server you host yourself.
   <img src="docs/images/screenshot-light.png" alt="Mindstream Notes with a roadmap note open. Folders and notes are in the left sidebar, the note has a checklist, a table and links to other notes, and the right panel shows its tags, outline, history and links.">
 </picture>
 
-Your notes live in a database on your device, and the app works without an
-account. Sync is optional and end-to-end encrypted. The server it talks to is in
-this repository, so you run it yourself.
+Your notes live on your device, and the app works without an account. Sync is
+optional and end-to-end encrypted. There is no hosted service.
 
-The desktop app runs on Windows, Linux and macOS. Android is a work in progress.
-The project is under active development, so expect sharp edges.
+The app runs on Windows, Linux and macOS 14 or later. Android is a work in
+progress. The project is under active development, so expect sharp edges.
 
 ## Web demo
 
-[Try the web demo](https://jannikgohr.github.io/mindstream-notes/) without installing
-anything. Edit the sample notes or create your own. Notes stay in your browser
-until you or the browser clears the site's data, and Reset demo starts over with
-the samples. Back up now saves your notes to a file that the
-[app](#install) can restore. For sync, use the app or
+[Try the web demo](https://jannikgohr.github.io/mindstream-notes/) without
+installing anything. Edit the sample notes or create your own. Notes stay in
+your browser until you or the browser clears the site's data, and **Reset
+demo** starts over with the samples. **Back up now** saves your notes to a file
+that the [app](#install) can restore. For sync, use the app or
 [run your own server](docs/self-hosting.md), which hosts the same web app with
 sync.
 
-To run or deploy the demo yourself, see
-[the GitHub Pages demo](docs/internal/browser-support.md#github-pages-demo).
-
 ## Features
 
-- **Several kinds of note.** Markdown with WYSIWYG, source and split views,
-  handwritten notes, drawing canvases, PDFs you can write on, Kanban boards, and
-  Typst documents with a live preview.
-- **Links between notes.** `[[wikilinks]]` and `@mentions`, backlinks, tags,
-  search, and an outline of every note.
-- **History and backups.** Every note keeps its earlier versions. Deleted notes
-  go to the trash first, and a backup holds a whole vault.
-- **Sync on your own server.** Encrypted sync, shared folders, and editing
-  together live.
+- **Several kinds of note.** Markdown notes with WYSIWYG, source and split
+  views, handwritten notes, drawing canvases, Kanban boards, and PDFs you can
+  highlight, comment on, draw on and sign. The Typst plugin adds Typst
+  documents with a preview.
+- **Links between notes.** `[[wikilinks]]`, backlinks, tags, search, an outline
+  of every note and a graph of how they link.
+- **History and backups.** Each device keeps earlier versions of every note,
+  for 90 days unless you change it. Deleted notes go to the trash first, and a
+  backup holds a whole vault.
+- **Sync on your own server.** Encrypted sync, shared folders, editing together
+  live, and `@mentions` of the people a note is shared with.
 - **Import and export.** Bring notes in from Markdown folders, Obsidian, Joplin
   and Evernote, and export every note type.
-- **Spelling and grammar.** Spell checking with the app's own dictionaries, or
-  the browser's in the web app, and grammar checking through a LanguageTool
-  server in the installed app.
-- **Plugins.** Sandboxed WebAssembly components, written in Rust or TypeScript.
+- **Spelling and grammar.** Spell checking with dictionaries you download in
+  the app, or the browser's own checker in the web app. Grammar checking
+  through a LanguageTool server in the installed app.
+- **Plugins.** Core plugins add a journal, templates, callouts and handwriting
+  recognition. Write your own in Rust or TypeScript. They run as sandboxed
+  WebAssembly components.
 - Several vaults side by side, and an English and German interface.
 
 ## Install
 
 Download the app from the
-[releases page](https://github.com/jannikgohr/mindstream-notes/releases). It
-works on its own straight away. To sync between devices, set up the server with
-the [self-hosting quick start](docs/self-hosting.md).
+[releases page](https://github.com/jannikgohr/mindstream-notes/releases). To
+sync between devices, set up the server with the
+[self-hosting quick start](docs/self-hosting.md).
+
+If you used 0.4 and sync or share folders, read
+[Moving to 0.5](docs/moving-to-0.5.md) before you update. 0.4 and 0.5 can't
+sync with each other.
 
 ## Documentation
 
@@ -78,23 +82,22 @@ start:
 
 ## Development
 
+Install the prerequisites in [docs/BUILDING.md](docs/BUILDING.md) first. It
+also covers the other dev modes and the release builds.
+
 ```shell
-pnpm install      # also installs the git hooks
-pnpm dev          # the browser app, with worker SQLite in OPFS
-pnpm dev:fixtures # disposable UI fixtures; no Wasm build
-pnpm dev:qa       # isolated SQLite test vault, with Reset test data
-pnpm tauri-dev    # the desktop app
+pnpm install       # also installs the git hooks
+pnpm tauri-dev     # the desktop app
+pnpm dev           # the browser app, which also needs Clang and wasm-bindgen
+pnpm dev:fixtures  # the browser UI on sample data, without the Wasm build
+pnpm dev:qa        # the browser app with a test vault you can reset
 ```
 
-The [browser app](docs/internal/browser-support.md) persists local notes through
-the shared Rust core and worker SQLite in OPFS. Served by a sync server, it
-signs in and syncs with that server. Use `pnpm build:browser` for a static
-browser build.
-
-[docs/BUILDING.md](docs/BUILDING.md) has the per-OS prerequisites and release
-builds, and [CONTRIBUTING.md](CONTRIBUTING.md) the commit conventions, hooks and
-tests. Architecture, design notes and test docs are in the
+[CONTRIBUTING.md](CONTRIBUTING.md) has the commit conventions, hooks and tests.
+Architecture, design notes and test docs are in the
 [internal documentation](docs/internal/README.md).
+[Browser support](docs/internal/browser-support.md#github-pages-demo) covers
+running and deploying the web demo.
 
 ## Licence
 
