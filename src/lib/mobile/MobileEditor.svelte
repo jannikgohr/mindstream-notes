@@ -24,7 +24,7 @@
     useNavOverlay
   } from './state.svelte';
 
-  /** Shown beside the note list on a tablet, which stays usable. */
+  /** Shown beside the visible note list on a tablet, which stays usable. */
   let {
     inPane = false,
     paneToggle

@@ -431,7 +431,7 @@
       {#if mobileState.screen === 'view' && mobileState.tabView}
         <MobileTabView {...mobileState.tabView} {paneToggle} />
       {:else if mobileState.screen === 'editor'}
-        <MobileEditor inPane {paneToggle} />
+        <MobileEditor inPane={!listHidden} {paneToggle} />
       {:else}
         <p
           class="m-auto max-w-xs px-6 text-center text-sm text-muted-foreground"
