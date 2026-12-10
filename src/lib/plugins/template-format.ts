@@ -222,3 +222,42 @@ export function parseExpr(inner: string): ParsedExpr {
   const offset = m ? m[2] : '';
   return { base, offset, format, filters };
 }
+
+/** Captures the inner text of a `{{ … }}` placeholder (no nested braces). */
+export const PLACEHOLDER_RE = /\{\{\s*([^{}]*?)\s*\}\}/g;
+
+// Like `PLACEHOLDER_RE`, with an optional leading backslash so UI strings can
+// keep a literal date placeholder as `\{{date}}`.
+const DATE_PLACEHOLDER_RE = /(\\?)\{\{\s*([^{}]*?)\s*\}\}/g;
+
+/**
+ * Expand built-in date placeholders (`{{date}}`, `{{date:YYYY/MM-MMM}}`,
+ * `{{date+1d:dddd|upper}}`, …) in `text` for `now` and `locale`.
+ *
+ * Non-date placeholders (`{{title}}`, `{{uuid}}`, …) are left untouched so UI
+ * strings that mention other placeholder syntax aren't stripped. Prefix a date
+ * placeholder with a backslash (`\{{date}}`) to render it literally.
+ */
+export function expandDatePlaceholders(
+  text: string,
+  now?: Date,
+  locale = 'en'
+): string {
+  if (!text.includes('{{')) return text;
+  const date = now ?? new Date();
+  return text.replace(
+    DATE_PLACEHOLDER_RE,
+    (match, escape: string, inner: string) => {
+      const { base, offset, format, filters } = parseExpr(inner);
+      if (!isDateBase(base)) return match;
+      if (escape) return match.slice(1);
+      let value = formatDate(
+        applyDateOffset(date, offset),
+        format ?? defaultDateFormat(base),
+        locale
+      );
+      for (const filter of filters) value = applyFilter(value, filter);
+      return value;
+    }
+  );
+}

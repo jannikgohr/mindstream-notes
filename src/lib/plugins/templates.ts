@@ -35,6 +35,7 @@ import { pluginById, pluginTemplate } from './registry.svelte';
 import { buildPluginContext } from './plugin-ctx';
 import { resolvePluginString } from './plugin-i18n';
 import {
+  PLACEHOLDER_RE,
   applyDateOffset,
   applyFilter,
   defaultDateFormat,
@@ -61,10 +62,6 @@ export type TemplateVariables = Record<string, string>;
 export function shouldOpenOnCreate(pluginId: string): boolean {
   return getSettingValue(`plugins.${pluginId}.open-on-create`) !== false;
 }
-
-// Captures the inner text of a `{{ … }}` placeholder (no nested braces); the
-// grammar inside is parsed by template-format's parseExpr.
-const PLACEHOLDER_RE = /\{\{\s*([^{}]*?)\s*\}\}/g;
 
 /** A fresh random id for the `{{uuid}}` built-in, with a non-crypto fallback. */
 function newUuid(): string {

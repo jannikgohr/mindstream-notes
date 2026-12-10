@@ -142,6 +142,12 @@ Strings by language, then by key. `en` is required whenever `i18n` is
 present; other languages fall back to it. The app currently shows English and
 German.
 
+Strings may include the built-in date [placeholders](#placeholders) (`date`,
+`time`, `datetime`, `now`, with optional offsets, formats and filters),
+formatted in the app's language, such as `{{date:YYYY/MM-MMM}}`. Other
+`{{…}}` sequences stay as written; prefix a date placeholder with a backslash
+(`\{{date}}`) to show it literally.
+
 ### settings
 
 Sections under the plugin in **Settings → Plugins**. Each has a `sectionId`

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '$lib/settings/i18n.svelte';
 import { registerPlugin, resetPluginRegistry } from './registry.svelte';
 import {
@@ -23,11 +23,13 @@ function register(): void {
         en: {
           'templates.meeting.name': 'Meeting notes',
           'templates.meeting.description': 'Agenda and follow-ups',
-          'notes.one': '{count} note',
-          'notes.other': '{count} notes'
+          'templates.example': 'Files under {{date:YYYY/MM-MMM}}',
+          'notes.one': '{count} note on {{date}}',
+          'notes.other': '{count} notes on {{date}}'
         },
         de: {
           'templates.meeting.name': 'Besprechungsnotizen',
+          'templates.example': 'Unter {{date:YYYY/MM-MMM}}',
           'notes.other': '{count} Notizen'
         }
       },
@@ -45,6 +47,7 @@ function register(): void {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   resetPluginRegistry();
   setLanguage('en');
 });
@@ -86,6 +89,25 @@ describe('resolvePluginString', () => {
       'plugins.com.ghost.plugin.x.y'
     );
   });
+
+  it('expands date placeholders using the current date and active language', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2027, 2, 15, 12));
+    register();
+    expect(resolvePluginString(PLUGIN_ID, 'templates.example')).toBe(
+      'Files under 2027/03-Mar'
+    );
+    expect(resolvePluginStringOptional(PLUGIN_ID, 'templates.example')).toBe(
+      'Files under 2027/03-Mar'
+    );
+    setLanguage('de');
+    expect(resolvePluginString(PLUGIN_ID, 'templates.example')).toBe(
+      'Unter 2027/03-Mär'
+    );
+    expect(resolvePluginStringOptional(PLUGIN_ID, 'templates.example')).toBe(
+      'Unter 2027/03-Mär'
+    );
+  });
 });
 
 describe('resolvePluginStringOptional', () => {
@@ -107,8 +129,12 @@ describe('resolvePluginStringOptional', () => {
 
 describe('resolvePluginPlural', () => {
   it('stays in the active language when it has only some forms', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2027, 2, 15, 12));
     register();
-    expect(resolvePluginPlural(PLUGIN_ID, 'notes', 1)).toBe('{count} note');
+    expect(resolvePluginPlural(PLUGIN_ID, 'notes', 1)).toBe(
+      '{count} note on 2027-03-15'
+    );
     setLanguage('de');
     expect(resolvePluginPlural(PLUGIN_ID, 'notes', 1)).toBe('{count} Notizen');
     expect(resolvePluginPlural(PLUGIN_ID, 'missing', 1)).toBe(
