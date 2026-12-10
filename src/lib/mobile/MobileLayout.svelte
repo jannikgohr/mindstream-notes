@@ -65,6 +65,7 @@
   import MobileNoteList from './MobileNoteList.svelte';
   import {
     clearMobileBatchSelection,
+    collapseFab,
     mobileBatchSelection
   } from './state.svelte';
   import MobileFab from './MobileFab.svelte';
@@ -184,13 +185,17 @@
   const listHidden = $derived(
     twoPane.current && listCollapsed && detailKey !== null
   );
-  // The hidden list is unmounted, which closes its menus; a selection
-  // lives in shared state and would keep an invisible Back level.
+  // The list stays mounted to keep its scroll; close what it shows in place,
+  // or Back would first close something the user can't see.
   $effect(() => {
-    if (listHidden) clearMobileBatchSelection();
+    if (!listHidden) return;
+    clearMobileBatchSelection();
+    collapseFab();
   });
 
   function openNote(id: string, fromList = lastPane === 'list') {
+    // A pick of the note already open changes no detail, so hide it here.
+    if (twoPane.current && fromList && portrait.current) listCollapsed = true;
     navigateToEditor(id, { replace: twoPane.current && fromList });
   }
 
@@ -403,22 +408,22 @@
   class="safe-x flex h-full w-full {twoPane.current ? 'flex-row' : 'flex-col'}"
 >
   {#if twoPane.current}
-    {#if !listHidden}
-      <div
-        bind:clientWidth={listPaneWidth}
-        class="flex h-full w-80 shrink-0 flex-col border-r border-border lg:w-96"
-        onpointerdowncapture={() => (lastPane = 'list')}
-        onfocusincapture={() => (lastPane = 'list')}
-      >
-        {#if mobileState.sideView}
-          <div class="safe-top safe-bottom flex h-full flex-col">
-            <MobileSideView {...mobileState.sideView} />
-          </div>
-        {:else}
-          {@render home()}
-        {/if}
-      </div>
-    {/if}
+    <div
+      bind:clientWidth={listPaneWidth}
+      class="h-full w-80 shrink-0 flex-col border-r border-border lg:w-96 {listHidden
+        ? 'hidden'
+        : 'flex'}"
+      onpointerdowncapture={() => (lastPane = 'list')}
+      onfocusincapture={() => (lastPane = 'list')}
+    >
+      {#if mobileState.sideView}
+        <div class="safe-top safe-bottom flex h-full flex-col">
+          <MobileSideView {...mobileState.sideView} />
+        </div>
+      {:else}
+        {@render home()}
+      {/if}
+    </div>
     <!-- The editor's floating toolbar and details sheet are fixed to the
          window; the inset keeps them over this pane rather than the list.
          `isolate` keeps them below the shell's own sheets and menus. -->

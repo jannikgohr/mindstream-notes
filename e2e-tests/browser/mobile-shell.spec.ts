@@ -295,6 +295,10 @@ test.describe('on a tablet', () => {
     await list.getByRole('button', { name: 'Personal' }).click();
     await list.getByRole('button', { name: /Ideas/ }).first().click();
     await expect(list).toBeHidden();
+    // Even when the pick is the note already open.
+    await page.getByRole('button', { name: 'Show note list' }).click();
+    await list.getByRole('button', { name: /Ideas/ }).first().click();
+    await expect(list).toBeHidden();
 
     await page.setViewportSize({ width: 1280, height: 800 });
     await expect(list).toBeVisible();
