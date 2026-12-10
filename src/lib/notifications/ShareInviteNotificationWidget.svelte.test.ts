@@ -11,7 +11,7 @@ import type { AppNotification, ShareInviteNotificationData } from './types';
 const acceptShare = vi.fn();
 const declineShare = vi.fn();
 const runSync = vi.fn();
-const dismissNotification = vi.fn();
+const removeNotification = vi.fn();
 const scanForShareInviteNotifications = vi.fn();
 
 vi.mock('$lib/api/sharing', () => ({
@@ -20,7 +20,8 @@ vi.mock('$lib/api/sharing', () => ({
 }));
 vi.mock('$lib/sync/runner', () => ({ runSync: () => runSync() }));
 vi.mock('./store.svelte', () => ({
-  dismissNotification: (id: string) => dismissNotification(id),
+  dismissNotification: vi.fn(),
+  removeNotification: (id: string) => removeNotification(id),
   scanForShareInviteNotifications: () => scanForShareInviteNotifications()
 }));
 
@@ -55,7 +56,7 @@ beforeEach(() => {
   acceptShare.mockReset().mockResolvedValue(undefined);
   declineShare.mockReset().mockResolvedValue(undefined);
   runSync.mockReset().mockResolvedValue({});
-  dismissNotification.mockReset();
+  removeNotification.mockReset();
   scanForShareInviteNotifications.mockReset().mockResolvedValue(undefined);
 });
 
@@ -99,7 +100,7 @@ describe('ShareInviteNotificationWidget', () => {
     expect(acceptShare).toHaveBeenCalledWith('invite_1', {
       trustChangedKey: false
     });
-    expect(dismissNotification).toHaveBeenCalledWith('share-invite:invite_1');
+    expect(removeNotification).toHaveBeenCalledWith('share-invite:invite_1');
     expect(runSync).toHaveBeenCalledTimes(1);
     expect(scanForShareInviteNotifications).toHaveBeenCalled();
   });
@@ -113,7 +114,7 @@ describe('ShareInviteNotificationWidget', () => {
     await waitFor(() =>
       expect(screen.getByText(/the server said no/)).toBeTruthy()
     );
-    expect(dismissNotification).not.toHaveBeenCalled();
+    expect(removeNotification).not.toHaveBeenCalled();
     expect(runSync).not.toHaveBeenCalled();
     // And it can be tried again.
     expect(
@@ -205,7 +206,7 @@ describe('ShareInviteNotificationWidget', () => {
       ).toBeTruthy()
     );
     expect(scanForShareInviteNotifications).toHaveBeenCalled();
-    expect(dismissNotification).not.toHaveBeenCalled();
+    expect(removeNotification).not.toHaveBeenCalled();
   });
 
   it('declines by invitation id and syncs nothing', async () => {
@@ -214,7 +215,7 @@ describe('ShareInviteNotificationWidget', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
 
     await waitFor(() =>
-      expect(dismissNotification).toHaveBeenCalledWith('share-invite:invite_1')
+      expect(removeNotification).toHaveBeenCalledWith('share-invite:invite_1')
     );
     expect(declineShare).toHaveBeenCalledWith('invite_1');
     expect(acceptShare).not.toHaveBeenCalled();

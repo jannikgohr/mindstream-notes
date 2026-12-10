@@ -47,7 +47,11 @@ vi.mock('$lib/api/auth.svelte', () => ({ refreshAuthSession }));
 import de from '$lib/settings/i18n/de.json';
 import en from '$lib/settings/i18n/en.json';
 import type { SyncFormatHold, SyncLimitReached } from '$lib/api/events';
-import { notificationState } from './store.svelte';
+import {
+  dismissNotification,
+  notificationState,
+  shownNotifications
+} from './store.svelte';
 import {
   clearServerUnreachable,
   clearSessionEnded,
@@ -239,6 +243,17 @@ describe('reportSyncLimits', () => {
     expect(notificationState.items).toHaveLength(1);
     expect(notificationState.items[0].id).toBe(first.id);
     expect(notificationState.items[0].createdAt).toBe(first.createdAt);
+  });
+
+  it('stays dismissed while the limit holds, and comes back when it recurs', () => {
+    reportSyncLimits([VAULT_FULL]);
+    dismissNotification(notificationState.items[0].id);
+    reportSyncLimits([VAULT_FULL]);
+    expect(shownNotifications()).toEqual([]);
+
+    reportSyncLimits([]);
+    reportSyncLimits([VAULT_FULL]);
+    expect(shownNotifications()).toHaveLength(1);
   });
 
   it('takes back what no longer holds and leaves the rest', () => {

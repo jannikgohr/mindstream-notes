@@ -22,8 +22,8 @@ import { syncNow } from '$lib/api/sync';
 import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
 import {
   clearNotificationsByKind,
-  dismissNotification,
   notificationState,
+  removeNotification,
   upsertNotification
 } from './store.svelte';
 
@@ -142,7 +142,7 @@ export function reportSyncLimits(limits: readonly SyncLimitReached[]): void {
   const current = new Set(limits.map(limitId));
   for (const item of notificationState.items) {
     if (item.kind === SYNC_LIMIT_KIND && !current.has(item.id)) {
-      dismissNotification(item.id);
+      removeNotification(item.id);
     }
   }
   for (const limit of limits) {
@@ -218,7 +218,7 @@ export function reportFormatHolds(holds: readonly SyncFormatHold[]): void {
   const current = new Set(holds.map(formatId));
   for (const item of notificationState.items) {
     if (item.kind === SYNC_FORMAT_KIND && !current.has(item.id)) {
-      dismissNotification(item.id);
+      removeNotification(item.id);
     }
   }
   for (const hold of holds) {
