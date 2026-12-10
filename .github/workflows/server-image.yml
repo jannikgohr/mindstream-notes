@@ -3,9 +3,9 @@
 #
 #   - pull requests that change what goes into the image build it for amd64
 #     and run it under backend/server/compose.yml. Nothing is pushed.
-#   - pushes to main build amd64 and arm64, run both, and publish `edge`.
-#   - a published release builds the same and publishes `X.Y.Z` and `X.Y`,
-#     and `latest` when it is the repository's latest release.
+#   - a published release builds amd64 and arm64, runs both, and publishes
+#     `X.Y.Z` and `X.Y`, and `latest` when it is the repository's latest
+#     release.
 #
 # Each platform builds on its own native runner and pushes by digest only
 # after its image passed the run. The merge job then tags one multi-platform
@@ -18,15 +18,15 @@
 #   DOCKERHUB_TOKEN      a personal access token with Read & Write access
 #
 # Layers are cached in the same Docker Hub repository under
-# `buildcache-amd64` and `buildcache-arm64`. Publishing runs write the cache
-# and every run reads it. The Actions cache is not used: the Rust caches
+# `buildcache-amd64` and `buildcache-arm64`. A release writes the cache and
+# every run reads it. The Actions cache is not used: the Rust caches
 # already fill the repository's quota.
 
 name: Server image
 
 on:
   pull_request:
-    paths: &image-inputs
+    paths:
       # What Dockerfile.dockerignore lets into the build, and the compose
       # file the image is tried under.
       - 'backend/server/Cargo.toml'
@@ -54,9 +54,6 @@ on:
       - 'protocol/**'
       - 'src-tauri/**'
       - '.github/workflows/server-image.yml'
-  push:
-    branches: [main]
-    paths: *image-inputs
   release:
     types: [published]
 
@@ -65,8 +62,7 @@ permissions:
 
 concurrency:
   group: server-image-${{ github.ref }}
-  # A newer push to main waits instead of cancelling, so `edge` ends on the
-  # newest commit and a publish is never cut off halfway.
+  # A publish is never cut off halfway.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -84,8 +80,8 @@ jobs:
       matrix:
         arch: [amd64, arm64]
         exclude:
-          # Pull requests build amd64 alone. arm64 runs on main, before a
-          # release needs it.
+          # Pull requests build amd64 alone. arm64 is first built at a
+          # release.
           - arch: ${{ github.event_name == 'pull_request' && 'arm64' || 'none' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -215,7 +211,6 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest,enable=${{ steps.latest.outputs.latest == 'true' }}
-            type=edge,branch=main
 
       - name: Tag the multi-platform image
         working-directory: ${{ runner.temp }}/digests
