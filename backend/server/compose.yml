@@ -1,11 +1,12 @@
 # Mindstream server with its database.
 #
-#   cd backend/server
 #   cp .env.example .env    # then set POSTGRES_PASSWORD in it
 #   docker compose up -d
 #
-# That pulls the image MINDSTREAM_IMAGE names, or builds this checkout when
-# .env names none.
+# This file and `.env` are all that needs, in any directory. It pulls the
+# published image.
+#
+# To build the image from a checkout instead, add compose.build.yml.
 #
 # Plain HTTP on port 3735 of the `server` service, published on this
 # machine's loopback address only. A TLS-terminating reverse proxy on this
@@ -16,18 +17,15 @@
 
 services:
   server:
-    # The published image when MINDSTREAM_IMAGE names it in .env. Otherwise
-    # `docker compose up -d --build` builds this checkout.
-    image: ${MINDSTREAM_IMAGE:-mindstream-server:local}
-    build:
-      context: ../..
-      dockerfile: backend/server/Dockerfile
+    # The newest release. A version such as 0.5.1 in MINDSTREAM_IMAGE stays
+    # on that release.
+    image: ${MINDSTREAM_IMAGE:-jannikgohr/mindstream-server:latest}
     restart: always
     depends_on:
       postgres:
         condition: service_healthy
     environment:
-      MINDSTREAM_DATABASE_URL: postgres://mindstream:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres/mindstream
+      MINDSTREAM_DATABASE_URL: postgres://mindstream:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}@postgres/mindstream
       # closed: only with a signup code you made. invite: also by an invite
       # link made to allow it. open: anyone who can reach the server.
       MINDSTREAM_SIGNUP: ${MINDSTREAM_SIGNUP:-closed}
@@ -114,7 +112,7 @@ services:
     environment:
       POSTGRES_DB: mindstream
       POSTGRES_USER: mindstream
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
     volumes:
       - postgres:/var/lib/postgresql/data
     healthcheck:

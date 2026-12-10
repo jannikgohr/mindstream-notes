@@ -15,8 +15,13 @@ cp .env.example .env    # then set POSTGRES_PASSWORD in it
 docker compose up -d
 ```
 
-That pulls the published image named in `.env`. To build this checkout
-instead, empty `MINDSTREAM_IMAGE` there and run `docker compose up -d --build`.
+That pulls the published image. `compose.yml` and `.env` are all it needs,
+copied anywhere. To build
+this checkout instead:
+
+```sh
+docker compose -f compose.yml -f compose.build.yml up -d --build
+```
 
 The server answers on port 3735 of this machine's loopback address, over plain
 HTTP. To reach it from other devices, follow the

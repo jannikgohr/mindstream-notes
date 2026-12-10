@@ -1,0 +1,12 @@
+# Builds the server image from this checkout instead of pulling the
+# published one. Layered on compose.yml, from this directory:
+#
+#   docker compose -f compose.yml -f compose.build.yml up -d --build
+
+services:
+  server:
+    # Its own tag, so a build never takes the published image's name.
+    image: mindstream-server:local
+    build:
+      context: ../..
+      dockerfile: backend/server/Dockerfile
