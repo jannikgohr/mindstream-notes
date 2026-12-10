@@ -1,106 +1,111 @@
 # Importing notes
 
-**Settings → Data & Backup → Import notes** brings an external note collection
-into the vault. This page covers what each format maps to and how links
-survive.
+**Settings → Data & Backup → Backup, import & export → Import notes** brings
+notes from another app into the vault. It works in the desktop app and the
+browser, but not yet in the Android app.
 
-## Supported formats
+## Running an import
 
-| Format                         | Pick           | Detected by                               |
-| ------------------------------ | -------------- | ----------------------------------------- |
-| Markdown folder (GFM)          | a folder       | fallback for any folder                   |
-| Obsidian vault                 | a folder       | a `.obsidian/` directory                  |
-| Joplin RAW export              | a folder       | Joplin's metadata at the end of each item |
-| Joplin `.jex`                  | a file         | the `.jex` extension                      |
-| Joplin Markdown + Front Matter | a folder       | a `_resources/` directory                 |
-| Evernote                       | a `.enex` file | the `.enex` extension                     |
+1. Select **Choose a folder** for an Obsidian vault, a Joplin folder export or
+   any folder of Markdown files. Select **Choose a file** for an Evernote
+   `.enex` or a Joplin `.jex` export.
+2. Check the **Format** the app detected, and change it if it guessed wrong.
+3. Name the folder the import creates under **Import into a new folder
+   called**. The app suggests the source's name, with a number added if the
+   vault root already has a folder by that name. Pick its parent under
+   **Inside**. The default is **Vault root**.
+4. Pick what happens to links to missing notes and to attachments (both
+   below), then choose **Import**.
 
-Detection is a suggestion. The dialog shows what it found and lets you pick a
-different format, because some folders are legitimately ambiguous: an Obsidian
-vault with its `.obsidian` config stripped is a plain Markdown folder, and
-importing it as one is fine.
+Everything lands in that one new folder, so trashing it undoes the import.
+Importing into a shared folder needs **Can edit**, and everyone with access sees
+the imported notes.
 
-Everything lands in a **new folder** named after the source, inside whichever
-folder you choose (the vault root by default). If that name is taken, a number
-is appended. Undoing an import means trashing one folder.
+The import skips folders whose names start with a dot, such as Obsidian's
+`.trash`, and folders named `node_modules` or `__MACOSX`.
 
-### What maps to what
+While the import runs you can read your notes, but the app saves, syncs and
+changes nothing else until it finishes. **Stop** cancels it, and then nothing is
+imported. When it finishes, a summary counts the notes, folders, links and
+attachments it brought in, and anything it skipped or could not read.
 
-| Source                                                                     | Becomes                                           |
-| -------------------------------------------------------------------------- | ------------------------------------------------- |
-| Directory / Joplin notebook                                                | Folder                                            |
-| `.md` file / Joplin note / Evernote note                                   | Markdown note                                     |
-| Frontmatter `title`, or a leading `# Heading`                              | Note title (file name otherwise)                  |
-| Frontmatter `tags`, Obsidian inline `#tags`, Joplin tags, Evernote `<tag>` | Tags                                              |
-| Frontmatter `created` / `modified`, Joplin and Evernote timestamps         | Note timestamps (the file's mtime as a fallback)  |
-| Images and other linked files                                              | Attachments (see below)                           |
-| Evernote note formatting                                                   | Markdown                                          |
-| Evernote `<en-todo>`                                                       | `- [ ]` / `- [x]`                                 |
-| Evernote `<en-crypt>`                                                      | A placeholder saying the content was not imported |
+## Formats
+
+| Format                           | Pick     | Detected by                               |
+| -------------------------------- | -------- | ----------------------------------------- |
+| Markdown folder                  | a folder | any folder that matches nothing else      |
+| Obsidian vault                   | a folder | a `.obsidian` folder                      |
+| Joplin (RAW folder)              | a folder | Joplin's metadata at the end of each item |
+| Joplin (.jex export)             | a file   | the `.jex` extension                      |
+| Joplin (Markdown + front matter) | a folder | a `_resources` folder                     |
+| Evernote (.enex)                 | a file   | the `.enex` extension                     |
+
+An Obsidian vault without its `.obsidian` folder is detected as a Markdown
+folder. Switch the format to **Obsidian vault**. A Markdown folder import leaves
+`[[links]]` and `![[embeds]]` as text and does not read inline `#tags`.
+
+### What each part becomes
+
+| Source                                                                   | Becomes                                    |
+| ------------------------------------------------------------------------ | ------------------------------------------ |
+| Folder, Joplin notebook                                                  | Folder                                     |
+| `.md` file, Joplin note, Evernote note                                   | Markdown note                              |
+| Front matter `title`, or a `# Heading` as the first line of text         | Note title (the file name if neither)      |
+| Front matter `tags`, Obsidian inline `#tags`, Joplin tags, Evernote tags | Tags                                       |
+| Front matter `created` and `modified`, Joplin and Evernote timestamps    | Note dates                                 |
+| Images and other linked files                                            | Attachments                                |
+| Evernote checkboxes                                                      | Task list items                            |
+| Evernote encrypted text                                                  | A line saying the content was not imported |
+
+Front matter also counts `date` and `created_at` as the created date, `updated`
+and `updated_at` as the modified date, and `tag` and `alias` like `tags` and
+`aliases`. A Markdown file without a modified date gets the file's own
+modification time.
 
 ## Links
 
-Every link between notes in the source becomes a Mindstream note link,
-`[text](mindstream://note/<id>)`, the same form the editor writes. Nothing is
-left as a literal `[[Title]]` for the editor to guess at later.
+The app turns links between imported notes into note links. Matching ignores
+case. It matches each link target against these, strongest first:
 
-Every note gets its place in the vault before any link is rewritten, so notes
-that link to each other all work, however the links run.
-
-A link target is matched against these, strongest first:
-
-1. The source's own id: Joplin `:/<id>`, an Evernote guid when the export has one.
+1. The source's own ID: Joplin's `:/<id>`, or an Evernote note ID when the
+   export has one.
 2. The full path within the source, with or without the extension.
-3. The file name alone, with or without the extension (Obsidian's shortest-path
-   linking).
-4. The note title, ignoring case, and any frontmatter `aliases:`.
-5. The title with separators and punctuation flattened, so `Foo_Bar`,
-   `foo-bar` and `Foo Bar` match. MediaWiki exports need this.
+3. The file name alone, with or without the extension. This is how Obsidian's
+   short links resolve.
+4. The note title, and any front matter `aliases`.
+5. The title with separators and punctuation ignored, so `Foo_Bar`, `foo-bar`
+   and `Foo Bar` match. Wiki exports need this.
 
-A stronger match always wins. Two notes called `Index.md` in different folders
-both answer to "index", but a link written `Archive/Index.md` still reaches the
-one in `Archive`.
+A stronger match wins, and within one level the first note found wins. Two notes
+called `Index.md` in different folders both claim "index", and a short link
+reaches only the first one found. A link written `Archive/Index.md` still
+reaches the one in `Archive`.
 
-### Targets that are not in the source
+### Links to notes that are not in the import
 
-Obsidian calls these unresolved links; MediaWiki calls them red links. The
-dialog offers two options:
+**Links to notes that aren't in the import** has two choices:
 
-- **Leave as plain text** (default). The link text stays, the link goes. A wiki
-  dump can reference far more pages than it contains, and creating a note for
-  each would bury the real ones.
-- **Create an empty note to link to.** Mirrors Obsidian, where clicking an
-  unresolved link creates the note. One empty note per distinct target, however
-  many notes point at it.
+- **Leave as plain text**, the default. The link text stays and the link goes.
+  Pick this for a wiki export, which can point to far more pages than it holds.
+- **Create an empty note to link to**, as Obsidian does when you click such a
+  link. The app creates one empty note per missing target, however many notes
+  point to it, at the top of the import folder.
 
-Markdown links to files that do not exist are left exactly as written, since
-they may still point somewhere real outside the vault.
+A Markdown link to a file that does not exist stays as written, since it may
+point somewhere outside the vault.
 
 ## Attachments
 
-Linked images and files inside the source are stored as assets and the note
-body is pointed at them. Two options in the dialog control this: attachments can
-be switched off entirely, and there is a per-file size limit (25 MB by default).
-Files over the limit are counted in the result and their links left as they
-were.
+**Import images and attachments** is on by default. **Skip attachments larger
+than** sets a limit per file, from 1 MB to 200 MB, 25 MB by default. A skipped
+file's links stay as they were, and the summary counts it.
 
-Attachments are stored by content. If the same bytes turn up again, whether in
-the same import or already in the vault, the existing copy is reused and the
-note gets a reference to it. A vault that repeats a logo in two hundred notes
-stores it once.
-
-Reuse never crosses a shared-folder boundary. An attachment in a shared folder
-is synced to everyone the folder is shared with, so reusing a private copy
-there would hand it to them.
-
-## Running a large import
-
-The importer handles vaults of around a million notes and shows its progress
-while it runs. An import lands all at once: until it finishes you can read
-your notes, but saving, syncing and other changes wait for it. If you stop it,
-nothing is imported. When it finishes, the file tree reloads.
+The app stores identical files once, whether they repeat within the import or
+are already in the vault. It never shares one copy between a shared folder and
+the rest of the vault, so a private file does not reach the people you share
+with.
 
 ## Known limitations
 
-Links between Evernote notes, Obsidian embeds and canvases, and older duplicate
+Links between Evernote notes, Obsidian embeds and canvases, and some duplicate
 attachments have limits. See [Known limitations](known-limitations.md#import).

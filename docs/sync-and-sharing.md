@@ -1,66 +1,73 @@
 # Sync and sharing
 
 Mindstream Notes works without an account. Connect a vault to a Mindstream
-server and you can sync it between your devices, share folders with other
-people and edit notes together live.
+server to sync it between your devices, share folders and edit notes together
+live. Hosted sync is not available yet, so you need a server: your own, set up
+with the [self-hosting quick start](self-hosting.md), or one someone runs for
+you.
 
 The app encrypts your notes with a key made from your password before they
-leave the device. The server stores them without being able to read them, and
-it cannot reset your password.
-
-Hosted sync is not available yet, so you need a server: your own, set up with
-the [self-hosting quick start](self-hosting.md), or one someone runs for you.
+leave the device. The server can't read them, and it can't reset your password.
 
 ## Connecting a vault
 
-Open **Settings → Account & Sync**, or the first step of setup, and choose
-**Self-hosted**. Enter the server's address as the **Server URL** and use
-**Check URL** to see that it answers. Then sign in, or choose **Create an
-account**.
+In **Settings → Account & Sync → Server**, choose **Self-hosted**. In the
+first step of setup the same choice is **Your own server**. Enter the server's
+address as the **Server URL** and use **Check URL** to see that it answers.
+Then sign in, or choose **Create an account**.
 
 A new account needs a username, an email address and a password, entered
 twice. A server that takes new accounts by invitation also asks for a signup
 code, which its administrator gives you. An invite link to a shared folder
-works in that field too, if the person who made it allowed new accounts.
+works in that field too, if whoever made it allowed new accounts.
 
 The connection belongs to the vault you set it up in. Another vault on the
 same device can use another account, another server, or none.
 
-The web app a server hosts connects to that server, so there is no address to
-enter. Choose **Self-hosted** and sign in. **Remember on this device** keeps
-you signed in in this browser; untick it on a computer you share, and you stay
-signed in until you close or reload the tab.
+### The web app
 
-The web app syncs only while one of its tabs is open, and it learns of changes
-from other devices at its next scheduled sync or **Sync now**, not straight
-away. It has no **Security** section, so set up two-factor sign-in, make backup
-codes, change your password or recovery key, see your key digits and sign out
-devices in the installed app. **Forgot your password?** works in the web app.
-It also skips items sync cannot read without marking them, so recovering one
-needs the installed app too.
+A server can host the web app, which connects to that server only, so there
+is no address to enter. Choose **Self-hosted** and sign in. **Remember on this
+device** keeps you signed in in this browser. Untick it on a computer you
+share, and you stay signed in until you close or reload the tab.
+
+The web app does less than the installed app:
+
+- It syncs only while one of its tabs is open. It sees changes from other
+  devices at its next scheduled sync or **Sync now**, not straight away.
+- It has no **Security** section. Two-factor sign-in, backup codes, changing
+  your password, a new recovery key, your key digits and the device list need
+  the installed app. **Forgot your password?** works in both.
+- It skips items sync can't read without marking them, so recovering one needs
+  the installed app.
 
 ## Your recovery key
 
 After you create an account, the app shows your recovery key once. Copy it,
-save it as a file or write it down, and keep it where only you can reach it. It
-is the only way back into the account if you forget your password.
+save it as a file or write it down, and keep it where only you can reach it.
+With it, and your authenticator code if you use one, anyone can set a new
+password for the account. It is the only way back in if you forget your
+password.
 
 To use it, choose **Forgot your password?** on the sign-in form and enter the
-key. You set a new password, every device is signed out, and you get a new
-recovery key.
+key. If the account has two-factor sign-in, it also asks for a code from your
+authenticator or a backup code. You set a new password, every device is signed
+out, and you get a new recovery key.
 
-Under **Settings → Account & Sync → Security** you can make a new recovery key
-at any time. The new key replaces the old one, which stops working. Without a
-recovery key and without a device that is still signed in, a forgotten
-password means nobody can read the notes on the server again.
+**Settings → Account & Sync → Security → Create a new recovery key** makes a
+new one at any time. It asks for your password, and the old key stops working.
+
+Without your password and your recovery key, devices that are still signed in
+keep working, but no other device can sign in. Once the last one is signed
+out, nobody can read the notes on the server again.
 
 ## Two-factor sign-in
 
 Under **Security**, choose **Set up an authenticator**. Enter your password,
-scan the QR code with an authenticator app (or type in the secret), and enter
+scan the QR code with an authenticator app or type in the secret, and enter
 the code the app shows. Turning it on signs every other device out.
 
-You also get single-use backup codes for when your authenticator is out of
+You also get ten single-use backup codes for when your authenticator is out of
 reach. Keep them somewhere other than your phone. **New backup codes** replaces
 them, and the old ones stop working.
 
@@ -70,70 +77,81 @@ for your account.
 
 ## Devices
 
-**Security** also lists every device signed in to the account, with when it
-signed in and was last used. Sign out one of them, or all others at once. A
-device you sign out keeps its notes and has to sign in again to sync.
+**Security** lists every device signed in to the account, with when it signed
+in and when it was last used. Sign out one of them, or choose **Sign out all
+other devices**. A device you sign out keeps its notes and has to sign in
+again to sync.
 
-Changing your password, or turning on an authenticator, signs every other
-device out. A device that has not been used for a long time is signed out by
-the server, after 90 days unless its administrator changed that.
+Changing your password or turning on an authenticator also signs every other
+device out. The server signs out a device nobody has used for 90 days, unless
+its administrator changed that.
 
 ## How sync works
 
-Sync runs on its own while **Enable sync** is on. **Sync frequency** sets how
-often the app checks with the server: **Live** (every 30 seconds, the default),
-every minute, every 5 or 15 minutes, or **Manual only**. While sync runs on a
-schedule, the server also tells the installed app when something changed on
-another device, and the app syncs straight away. **Sync now** syncs at any time.
+While **Enable sync** is on, under **Settings → Account & Sync → Sync**, the
+app syncs on its own. **Sync frequency** sets how often it checks with the
+server: **Live** (every 30 seconds, the default), **Every minute**, **Every 5
+minutes**, **Every 15 minutes** or **Manual only**. Unless it is **Manual
+only**, the server also tells the installed app when another device changed
+something, and the app syncs straight away. **Sync now** syncs at any time.
 
-You can keep writing without a connection. Changes wait on the device and go
-out at the next sync, and a notification says when the server cannot be
-reached or has signed the device out.
+You can keep writing offline. Changes wait on the device and go out at the
+next sync. A notification says when the server can't be reached or has signed
+the device out.
 
 When two devices change the same note, edits to its content merge. Renames,
-moves and deletes, and version history, follow the rules in
+moves, deletes and version history follow the rules in
 [known limitations](known-limitations.md#sync-and-sharing).
 
-Now and then the server holds an item this app cannot read: one written by a
-broken app, say, or damaged on the server. Sync sets it aside and syncs
-everything else. In the installed app, the file tree marks it with a warning sign, on the item
-itself or, while the item is out of sight, on the nearest folder you can see.
-A notification lists every such item. **Recover from history** finds the
-newest version on the server that the app can read, shows its name and date,
-and on your word puts it back for every device. It is there for anyone who can
-edit where the item is. What your device already had of the item stays as it
-was, and an edit you make to it syncs as usual and replaces the unreadable
-version.
+A server can set storage limits for an account. In a shared folder, the
+owner's limits count. Changes that would go past a limit stay on the device, a
+notification names the limit, and the app sends them once there is room. A note
+or attachment larger than the limit for one item stays on the device, and
+other changes may wait behind it.
 
-A server can set storage limits for an account. Changes that would go past a
-limit stay on the device, a notification names the limit, and the app sends
-them once there is room.
+A newer version of the app can upgrade your notes or a shared folder to a
+format older versions can't read. A device with an older version then stops
+syncing that vault or folder, keeps its changes, and asks you to update. Only
+a shared folder's owner upgrades it. Until the owner has updated, a member
+with a newer app sees the folder's changes, but their own changes wait on the
+device, and a notification says so.
 
-A newer version of the app may upgrade your notes or a shared folder to a
-format older versions cannot read. A device with an older version then stops
-syncing that space only, keeps its changes, and asks you to update the app.
-Only a shared folder's owner can upgrade it. Until they have updated, a member
-with a newer app sees the folder's changes but its own wait on the device, and
-a notification says so.
+### Items sync can't read
+
+Sometimes the server holds an item this app can't read, for example one
+damaged on the server or written by a broken app. Sync sets it aside and syncs
+everything else. A notification lists every such item. In the installed app,
+the file tree marks the item with a warning sign, or the nearest folder you
+can see while the item is out of sight.
+
+**Recover from history** finds the newest version on the server that the app
+can read and shows its name and date. **Restore this version** puts it back
+for every device. Anyone who can edit where the item is can do this.
+
+Your device keeps what it already had of the item. An edit you make to it
+syncs as usual and replaces the unreadable version. More rules are in
+[known limitations](known-limitations.md#an-item-sync-cant-read-is-set-aside).
 
 ## Editing together live
 
 When a note is open on more than one device, or by more than one person, each
-edit appears on the other screens as it is made. On the desktop, a Wi-Fi icon
-next to the note's save status shows **Live editing connected** while that
-works. It works for Markdown notes, drawing canvases, handwritten notes, PDFs
-and Kanban boards, once the note has synced. Typst documents sync like any
-other note but are not edited live.
+edit appears on the other screens as it is made. This works for Markdown
+notes, drawing canvases, handwritten notes, PDFs and Kanban boards, once the
+note has synced. Typst documents sync but are not edited live. A Wi-Fi icon
+next to the note's save status shows **Live editing connected** while it
+works. Crossed out, it shows **Live editing disconnected — reconnecting**.
+Kanban boards don't show the icon.
 
-Restoring an earlier version replaces the note for everyone editing it. For
-Markdown notes and PDFs the app asks first when other people are in the note.
-For the other kinds it does not ask yet, see
-[known limitations](known-limitations.md#restoring-while-others-edit-keeps-their-unseen-changes--known-limitation).
+Restoring an earlier version replaces the note for everyone editing it, and
+for some kinds the app doesn't ask first. See
+[known limitations](known-limitations.md#restoring-while-others-edit-keeps-their-unseen-changes).
 
 ## Sharing a folder
 
-Right-click a folder and choose **Sharing → Share folder…**. Enter one or more
-usernames, separated by commas, and choose what they may do:
+Right-click a folder, or use its **More actions** button on a phone, and
+choose **Sharing → Share folder…**. Or choose **New shared folder** under
+**Shared**. Enter one or more usernames, separated by commas, and choose what
+they may do:
 
 | Access   | Lets them                                                          |
 | -------- | ------------------------------------------------------------------ |
@@ -142,72 +160,78 @@ usernames, separated by commas, and choose what they may do:
 | Admin    | Edit, and invite people, change their access and make invite links |
 
 Each person gets a notification and can accept or decline. A folder they
-accept appears under **Shared** on their devices. A note inside a shared folder
-syncs to everyone in it, attachments included. Favourites stay your own: a note
-you mark appears in your **Favourites** only, on all your devices, and you can
-mark notes in a folder you may only view.
+accept appears under **Shared** on their devices. Every note in it syncs to
+everyone in it, attachments included. Favourites stay your own. A note you mark
+appears only in your **Favourites**, on all your devices, and you can mark
+notes in a folder you can only view.
 
-Notes in the trash stay in their folder, so sharing a folder shares the ones in
-its trash too, and the dialog says how many. Everyone in the folder sees what
-is in its trash. Only you, as the owner, empty it: **Empty trash** and the
-automatic cleanup on someone else's device leave your folder's trash alone.
+Sharing a folder shares the notes in its trash too, and the dialog says how
+many. Everyone in the folder sees its trash, but only the owner's devices
+empty it. **Empty trash** and the automatic cleanup on a member's device leave
+it alone.
 
-**Sharing → Manage access…** lists everyone with access. Change someone's access
-there, or remove them, which takes the folder off their devices. Someone you
-removed cannot come back by a link, not even a new one, until you invite them.
-If the folder has invite links that can still be used, the app then asks whether
-to remove those too. Anyone holding one can still use it, and that includes the
-person you removed if they have another account.
-**Stop sharing…** does that for everyone at once, and you keep the folder. It
-syncs first, so it needs the server: what the others wrote reaches you before
-they lose access.
-Someone you shared with can choose **Leave shared folder…**.
+**Sharing → Manage access…** lists everyone with access. Change someone's
+access there, or remove them, which takes the folder off their devices.
+Someone you removed can't rejoin by any invite link, not even a new one, until
+you invite them by username. If the folder has invite links left, the app asks
+whether to revoke them. Anyone holding one can still join, including the
+person you removed, with another account.
 
-When a folder is taken off a device, notes there with changes that had not
-synced yet are not deleted with it. They stay as that person's own notes at the
-top of **Home**, named `<title> (unsynced, from <folder>)`. Leaving a folder
-yourself removes everything in it.
+**Stop sharing…** removes everyone at once, and you keep the folder. It syncs
+first, so it needs the server. What the others wrote reaches you before they
+lose access. Someone you shared with can choose **Leave shared folder…**.
+
+When a folder is taken off someone's devices because they were removed,
+sharing stopped or the folder was deleted, notes with changes that had not
+synced yet stay as their own notes at the top of **Home**, named
+`<title> (unsynced, from <folder>)`. Leaving a folder yourself keeps nothing.
+Changing someone from **Can edit** to **Can view** discards their unsynced
+changes in it.
 
 ### Invite links
 
-To invite people without knowing their usernames, open **Manage access…** and
-create an invite link. Choose whether it gives **Can view** or **Can edit**, how
-many people may use it (1, 5 or 25) and how long it lasts (1, 7 or 30 days).
-Copy the link straight away, because the app cannot show it again. The list
-shows how often each link was used, until when it works, and lets you remove
-it.
+To invite people without knowing their usernames, choose **Invite with a
+link** in the share dialog, or open **Manage access…**. Pick **Can view** or
+**Can edit**, how many people may use the link (1, 5 or 25) and how long it
+lasts (1, 7 or 30 days), then choose **Create link**. Copy the link straight
+away, because the app can't show it again. The list shows how often each link
+was used and until when it works, and **Remove link** ends it early. A link
+also stops working when the person who made it is no longer an admin of the
+folder.
 
-On a server that takes new accounts by invitation, a link can also let someone
-without an account create one on that server. Tick the box for that before you
-create the link.
+On a server that takes new accounts by invitation, tick **Let it create an
+account on this server for someone who has none** before you create the link.
+Someone without an account can then paste the link where the app asks for a
+signup code.
 
-Whoever gets the link joins by right-clicking an empty spot in the file tree,
-for example under **Shared**, and choosing **Join shared folder…**. Opened in a
-browser, the link shows a page that opens it in the app, or in the web app
-where the server hosts one, and says how to paste it in by hand. The part of
-the link that opens the folder never reaches the server.
+To join, choose **Join shared folder…**. It is the link button under
+**Shared**, and it is also in the menu when you right-click an empty spot in
+the file tree. Opened in a browser, the link shows a page with **Open in
+Mindstream Notes**, **Open in the web app** where the server hosts one, and
+how to paste the link in by hand.
 
 ### Checking who you share with
 
-Your account has a key, shown as digits under **Security**. People you share
-with can compare those digits with what their app shows for you, over a separate
-channel they trust, such as a phone call or in person. Matching digits confirms
-that the app has your key rather than a substituted one. To check who has access
-to a folder, open **Manage access…**.
+The app remembers the key it first sees for each person you share with. An
+account's key only changes when the account is created again. If someone's key
+is not the one the app knows, it warns you and sends nothing. Sharing with
+them shows **Key now** and **Key before**, and an invitation from them says
+the key changed.
 
-An account's key only changes when the account is created again. If someone's
-key is not the one you shared with before, the app warns you and sends nothing.
-Compare the digits with that person, then choose **Share with the new key** if
-they match.
+Ask the person to read you the digits under **Security → Your key**, over a
+channel you trust, such as a phone call or in person. If they match **Key
+now**, choose **Share with the new key**, or **Accept anyway** for an
+invitation.
 
 ### Web embeds in shared drawings
 
 A drawing canvas can embed web pages, such as a Figma file or a Vimeo video.
-In a drawing of your own, any https page loads. In a shared folder, anyone who
-can edit a drawing chooses what its embeds show, so there they only load from
+In your own drawings any https page loads. In a shared folder, anyone who can
+edit a drawing chooses what its embeds show, so there embeds only load from
 YouTube, Vimeo, Figma, StackBlitz and a few other well-known sites. An embed
-from any other site shows its address and a button to allow that site instead. Allowing
-a site applies to every shared drawing in the vault. The sites you allowed are
-listed under **Settings → Editor → Drawing canvas**, where you can remove them.
-YouTube videos don't play inside drawings on Linux and macOS, see
-[known limitations](known-limitations.md#youtube-videos-dont-play-inside-drawings-on-linux-and-macos--known-limitation).
+from another site shows its address and a button to allow that site. An
+allowed site loads in every shared drawing in the vault.
+**Settings → Editor → Drawing canvas → Embeds in shared folders** lists the
+sites you allowed and removes them. YouTube videos don't play inside drawings
+on Linux and macOS. See
+[known limitations](known-limitations.md#youtube-videos-dont-play-inside-drawings-on-linux-and-macos).
