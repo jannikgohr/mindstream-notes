@@ -339,13 +339,32 @@ pub fn prepare_version(
 /// Insert a prepared version and enforce the per-note cap. Lock-cheap: index
 /// lookups plus one insert. Denormalises the restore target's timestamp so a
 /// `reverted` label outlives its target being pruned.
+///
+/// Inside a caller's transaction it runs in a savepoint: a version whose cap
+/// failed is not left for the caller to commit.
 pub fn insert_prepared(conn: &Connection, prepared: PreparedVersion) -> AppResult<VersionSummary> {
     if conn.is_autocommit() {
         let tx = conn.unchecked_transaction()?;
-        let summary = insert_prepared(&tx, prepared)?;
+        let summary = insert_and_cap(&tx, prepared)?;
         tx.commit()?;
         return Ok(summary);
     }
+    conn.execute_batch("SAVEPOINT insert_version")?;
+    match insert_and_cap(conn, prepared) {
+        Ok(summary) => {
+            conn.execute_batch("RELEASE insert_version")?;
+            Ok(summary)
+        }
+        Err(e) => {
+            // A failure that ended the whole transaction took the savepoint
+            // with it, and leaves nothing to undo.
+            let _ = conn.execute_batch("ROLLBACK TO insert_version; RELEASE insert_version");
+            Err(e)
+        }
+    }
+}
+
+fn insert_and_cap(conn: &Connection, prepared: PreparedVersion) -> AppResult<VersionSummary> {
     let ref_created: Option<i64> = if prepared.action == VersionAction::Reverted {
         match prepared.ref_version_id.as_deref() {
             Some(target) => conn
@@ -564,12 +583,6 @@ fn latest_snapshot(db: &Db, note_id: &str) -> AppResult<Option<String>> {
         .transpose()
 }
 
-fn saved_snapshot(db: &Db, note_id: &str) -> AppResult<Option<(NoteKind, String)>> {
-    db.with_conn(|c| saved_raw(c, note_id))?
-        .map(snapshot_of)
-        .transpose()
-}
-
 type RawNote = (NoteKind, String, Option<Vec<u8>>);
 
 fn saved_raw(conn: &Connection, note_id: &str) -> AppResult<Option<RawNote>> {
@@ -592,22 +605,56 @@ fn snapshot_of((note_kind, body, yrs_state): RawNote) -> AppResult<(NoteKind, St
 /// A note's history as a pull found it, taken before the pull applies.
 pub enum BeforePull {
     /// Nothing here yet, or nothing changed since its last version: what
-    /// the pull brings is the remote side's alone.
-    Clean(Option<String>),
+    /// the pull brings is the remote side's alone. `seq` is the note's
+    /// `change_seq` then, `None` while it was not here.
+    Clean {
+        latest: Option<String>,
+        seq: Option<i64>,
+    },
     /// Saved here since its last version. The next capture holds both
     /// sides and counts as this device's.
     Edited,
 }
 
+impl BeforePull {
+    /// Look again under the lock the pull applies in: a note saved since
+    /// [`before_pull`] is one edited here.
+    pub fn recheck(self, conn: &Connection, note_id: &str) -> AppResult<BeforePull> {
+        let BeforePull::Clean { seq, .. } = &self else {
+            return Ok(self);
+        };
+        Ok(if change_seq(conn, note_id)? == *seq {
+            self
+        } else {
+            BeforePull::Edited
+        })
+    }
+}
+
+fn change_seq(conn: &Connection, note_id: &str) -> AppResult<Option<i64>> {
+    Ok(conn
+        .query_row(
+            "SELECT change_seq FROM notes WHERE id = ?1",
+            params![note_id],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
 /// Look at a note before a pull writes it. A note that exists without
 /// history gets its current state as its first version, so the pulled
-/// change shows as one of its own.
+/// change shows as one of its own. Off the lock: the pull rechecks it
+/// ([`BeforePull::recheck`]).
 pub fn before_pull(db: &Db, note_id: &str) -> AppResult<BeforePull> {
-    let Some((note_kind, saved)) = saved_snapshot(db, note_id)? else {
-        return Ok(BeforePull::Clean(None));
+    let (raw, seq) = db.with_conn(|c| Ok((saved_raw(c, note_id)?, change_seq(c, note_id)?)))?;
+    let Some((note_kind, saved)) = raw.map(snapshot_of).transpose()? else {
+        return Ok(BeforePull::Clean { latest: None, seq });
     };
     match latest_snapshot(db, note_id)? {
-        Some(latest) if latest == saved => Ok(BeforePull::Clean(Some(latest))),
+        Some(latest) if latest == saved => Ok(BeforePull::Clean {
+            latest: Some(latest),
+            seq,
+        }),
         Some(_) => Ok(BeforePull::Edited),
         None => {
             capture_off_lock(
@@ -619,7 +666,10 @@ pub fn before_pull(db: &Db, note_id: &str) -> AppResult<BeforePull> {
                 None,
                 &saved,
             )?;
-            Ok(BeforePull::Clean(Some(saved)))
+            Ok(BeforePull::Clean {
+                latest: Some(saved),
+                seq,
+            })
         }
     }
 }
@@ -632,7 +682,7 @@ pub fn after_pull(
     note_id: &str,
     before: BeforePull,
 ) -> AppResult<Option<VersionSummary>> {
-    let BeforePull::Clean(prev) = before else {
+    let BeforePull::Clean { latest: prev, .. } = before else {
         return Ok(None);
     };
     let Some((note_kind, saved)) = saved_raw(conn, note_id)?.map(snapshot_of).transpose()? else {
@@ -651,4 +701,36 @@ pub fn after_pull(
         return Ok(None);
     };
     Ok(Some(insert_prepared(conn, prepared)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::open_memory_for_tests;
+
+    /// A caller's transaction, such as a pull's, commits no version whose
+    /// cap failed.
+    #[test]
+    fn a_version_whose_cap_fails_inside_a_transaction_is_not_kept() {
+        let db = open_memory_for_tests();
+        db.with_conn(|c| {
+            c.execute(
+                "INSERT INTO notes (id, title, created, modified) VALUES ('n', 'N', 1, 1)",
+                [],
+            )?;
+            for i in 0..MAX_VERSIONS_PER_NOTE {
+                capture(c, "n", "markdown", "edited", None, &format!("version {i}"))?;
+            }
+            c.execute_batch(
+                "CREATE TRIGGER refuse_version_delete BEFORE DELETE ON note_versions
+                 BEGIN SELECT RAISE(ABORT, 'simulated prune failure'); END;",
+            )?;
+            let tx = c.unchecked_transaction()?;
+            assert!(capture(&tx, "n", "markdown", "edited", None, "over the cap").is_err());
+            tx.commit()?;
+            assert_eq!(list(c, "n")?.len() as i64, MAX_VERSIONS_PER_NOTE);
+            Ok(())
+        })
+        .unwrap();
+    }
 }

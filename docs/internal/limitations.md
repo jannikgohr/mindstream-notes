@@ -71,9 +71,11 @@ Implication: do not promise a global "this note was restored on {date} by
 {user}" audit trail. There isn't one, by design.
 
 Each version records its `origin`, `local` or `remote`. A pull records what it
-changed as a `remote` version (`history::before_pull`/`after_pull`), but only
-when the note had nothing saved since its last version; otherwise the editor's
-next capture takes the change along as `local`. The same happens when a pull
+changed as a `remote` version (`history::before_pull`/`after_pull`), in the
+commit that writes the note, but only when the note had nothing saved since its
+last version, nor while the pull was under way (`change_seq`); otherwise the
+editor's next capture takes the change along as `local`. A version that cannot
+be written does not keep the note out: the pull writes it without one. The same happens when a pull
 keeps a Markdown note's local body over a merged state (both sides edited, the
 local side unpushed): nothing renders the merge until an editor saves the
 note again, so the pull records nothing and the merge lands in the next
