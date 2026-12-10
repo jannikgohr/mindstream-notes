@@ -3,30 +3,40 @@
 [`.github/workflows/release.yml`](../../.github/workflows/release.yml) runs on a
 pushed `v*.*.*` tag. It builds every platform into a draft GitHub release and
 writes `latest.json`, the manifest the in-app updater reads from the latest
-published release. Try the bundles, then publish the draft. From that moment
-AppImage, Windows and macOS apps offer to install the update, and .deb, .rpm
-and sideloaded Android apps send users to the release page. Apps installed from
-Google Play get it only from the Play listing.
+published release. The draft's text comes from `docs/releases/vX.Y.Z.md`, and
+it carries the server's `compose.yml` and `.env.example`, the latter as
+`env.example` because GitHub renames asset names that start with a dot. Try
+the bundles, then publish the draft. From that moment AppImage, Windows and
+macOS apps offer to install the update, and .deb, .rpm and sideloaded Android
+apps send users to the release page. Apps installed from Google Play get it
+only from the Play listing.
 
-Every other run of the workflow is a dry run: it checks `compatibility.json`
-and builds and signs every bundle as a tag would, with a throwaway updater key
-and Android keystore, and publishes nothing. Pull requests that change the
-workflow, `tauri.conf.json`, the Android project or the compatibility check run
-it, so do Dependabot's action bumps, and it runs weekly on `main` and by hand
-from the Actions tab. A dry run checks the version `package.json` names, so it
-fails at the compatibility check after a break lands and before the version
-bump names the breaking release.
-[`pages.yml`](../../.github/workflows/pages.yml) does the same for the web
-demo: pull requests that change the demo and a weekly run build and test it,
-and only a published release or a manual run deploys it.
+Every other run of the workflow is a dry run: it checks `compatibility.json` and
+the release notes, builds and signs every bundle as a tag would, with a
+throwaway updater key and Android keystore, and publishes nothing. Pull requests
+that change the workflow, `tauri.conf.json`, the Android project or the
+compatibility check run it, so do Dependabot's action bumps, and it runs weekly
+on `main` and by hand from the Actions tab. A dry run checks the version
+`package.json` names, so it fails at the compatibility check after a break lands
+and before the version bump names the breaking release.
+[`pages.yml`](../../.github/workflows/pages.yml) does the same for the web demo:
+pull requests that change the demo and a weekly run build and test it, and only
+a published release or a manual run deploys it.
 
 ## Checklist
 
 1. Set the version in `package.json`, `src-tauri/tauri.conf.json`,
    `src-tauri/Cargo.toml` and `backend/server/Cargo.toml`, and let both
    `Cargo.lock` files follow (`cargo update --workspace` in `src-tauri` and in
-   `backend/server`). Commit it as `chore(version): release X.Y.Z`. The server reports its version at
-   `/api/v1/mindstream/info/`, and apps show it when the protocols differ.
+   `backend/server`). Commit it as `chore(version): release X.Y.Z`. The server
+   reports its version at `/api/v1/mindstream/info/`, and apps show it when the
+   protocols differ.
+
+   In the same commit, write the release notes in `docs/releases/vX.Y.Z.md`
+   without a title: GitHub shows the tag as one. The first paragraph sums up
+   the release, and `latest.json` carries it as `notes`. The workflow stops
+   before it builds anything when the file is missing.
+
 2. Decide whether the release is breaking, as described below. If it is, update
    `compatibility.json` in the same pull request as the change that breaks. If
    it is not, leave the file alone.
@@ -37,11 +47,21 @@ and only a published release or a manual run deploys it.
    `MINDSTREAM_E2E_PRODUCTION_PROFILE=1 pnpm test:e2e:app`.
 4. Tag the commit `vX.Y.Z` and push the tag.
 5. When the workflow is done, install the bundles, check the update from the
-   previous release, and publish the draft.
+   previous release, read the draft and publish it. Fix a mistake in the notes
+   on `main` as well as in the draft, so the repository keeps what was
+   published.
 6. Publishing starts
    [`server-image.yml`](../../.github/workflows/server-image.yml), which
    pushes the server image to Docker Hub as `X.Y.Z` and `X.Y`, and as
-   `latest` when GitHub marks the release latest. Check that it passed.
+   `latest` when GitHub marks the release latest, and then sets the Docker Hub
+   overview from `backend/server/DOCKERHUB.md`. Check that it passed. Without
+   the `DOCKERHUB_OVERVIEW_TOKEN` secret it skips the overview with a warning.
+7. Once only: when 0.5.1 is published, check that
+   `https://github.com/jannikgohr/mindstream-notes/releases/latest/download/compose.yml`
+   and `.../env.example` download, then point the two `curl` lines in
+   [the self-hosting guide](../self-hosting.md#1-install-the-server) there and
+   delete this step. From then on the guide describes the latest release's
+   files, not `main`'s.
 
 ## Breaking releases
 
@@ -49,9 +69,9 @@ and only a published release or a manual run deploys it.
 newest release whose data or server older apps cannot use, and in
 `upgrade_notes` a page that tells users what changes. The release workflow
 copies both into `latest.json`. An app older than `last_breaking` warns in its
-update prompt and links the notes. An app at or above it asks as usual. Only
-apps from 0.5.0 on read these keys: 0.4.x ignores them and offers 0.5.0 with
-its usual prompt.
+update notification and its update prompt, and the prompt links the notes. An
+app at or above it asks as usual. Only apps from 0.5.0 on read these keys: 0.4.x
+ignores them and offers 0.5.0 with its usual prompt.
 
 Every release repeats the value instead of flagging itself, because users skip
 releases. A user on 0.5.0 who is offered 0.6.1 must still be warned when 0.6.0
