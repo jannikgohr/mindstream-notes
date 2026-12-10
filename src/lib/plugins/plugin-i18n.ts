@@ -20,27 +20,34 @@
 
 import { i18n } from '$lib/settings/i18n.svelte';
 import { pluginById } from './registry.svelte';
+import { expandDatePlaceholders } from './template-format';
 
 /** The runtime i18n namespace for a plugin-local key. */
 export function namespacedPluginKey(pluginId: string, key: string): string {
   return `plugins.${pluginId}.${key}`;
 }
 
+function lookupRaw(pluginId: string, key: string): string | undefined {
+  const bundle = pluginById(pluginId)?.manifest.contributes.i18n;
+  if (!bundle) return undefined;
+  const localized = bundle[i18n.language]?.[key];
+  if (typeof localized === 'string') return localized;
+  const english = bundle['en']?.[key];
+  return typeof english === 'string' ? english : undefined;
+}
+
 /**
  * Resolve a plugin-local i18n key to a display string for the active language.
  * Reads `i18n.language`, so a caller inside a reactive scope re-resolves when
- * the user switches languages. Falls back to the plugin's English string, then
- * to the namespaced key.
+ * the user switches languages. Built-in date placeholders (`{{date:…}}`) are
+ * expanded in the active language. Falls back to the plugin's English string,
+ * then to the namespaced key.
  */
 export function resolvePluginString(pluginId: string, key: string): string {
-  const bundle = pluginById(pluginId)?.manifest.contributes.i18n;
-  if (bundle) {
-    const localized = bundle[i18n.language]?.[key];
-    if (typeof localized === 'string') return localized;
-    const english = bundle['en']?.[key];
-    if (typeof english === 'string') return english;
-  }
-  return namespacedPluginKey(pluginId, key);
+  const raw = lookupRaw(pluginId, key);
+  return raw !== undefined
+    ? expandDatePlaceholders(raw, undefined, i18n.language)
+    : namespacedPluginKey(pluginId, key);
 }
 
 /** Optional variant: `undefined` when the key resolves to nothing real. */
@@ -49,11 +56,10 @@ export function resolvePluginStringOptional(
   key: string | undefined
 ): string | undefined {
   if (!key) return undefined;
-  const bundle = pluginById(pluginId)?.manifest.contributes.i18n;
-  const localized = bundle?.[i18n.language]?.[key];
-  if (typeof localized === 'string') return localized;
-  const english = bundle?.['en']?.[key];
-  return typeof english === 'string' ? english : undefined;
+  const raw = lookupRaw(pluginId, key);
+  return raw !== undefined
+    ? expandDatePlaceholders(raw, undefined, i18n.language)
+    : undefined;
 }
 
 /**
@@ -72,7 +78,9 @@ export function resolvePluginPlural(
     const category = new Intl.PluralRules(language).select(count);
     for (const candidate of [`${key}.${category}`, `${key}.other`]) {
       const value = strings?.[candidate];
-      if (typeof value === 'string') return value;
+      if (typeof value === 'string') {
+        return expandDatePlaceholders(value, undefined, i18n.language);
+      }
     }
   }
   return namespacedPluginKey(pluginId, `${key}.other`);

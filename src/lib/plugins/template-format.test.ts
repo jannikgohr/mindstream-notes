@@ -3,6 +3,7 @@ import {
   applyDateOffset,
   applyFilter,
   defaultDateFormat,
+  expandDatePlaceholders,
   formatDate,
   isDateBase,
   parseExpr
@@ -117,5 +118,41 @@ describe('base helpers', () => {
   it('exposes a default format per date base', () => {
     expect(defaultDateFormat('date')).toBe('YYYY-MM-DD');
     expect(defaultDateFormat('time')).toBe('HH:mm');
+  });
+});
+
+describe('expandDatePlaceholders', () => {
+  it('returns plain strings unchanged', () => {
+    expect(expandDatePlaceholders('plain text', D, 'en')).toBe('plain text');
+    expect(expandDatePlaceholders('{count} notes', D, 'en')).toBe(
+      '{count} notes'
+    );
+  });
+
+  it('expands date placeholders with format, offset, filters, and locale', () => {
+    expect(
+      expandDatePlaceholders('files under {{date:YYYY/MM-MMM}}', D, 'en')
+    ).toBe('files under 2026/07-Jul');
+    expect(
+      expandDatePlaceholders(
+        'unter {{date:YYYY/MM-MMM}}',
+        new Date(2026, 2, 10, 12),
+        'de'
+      )
+    ).toBe('unter 2026/03-Mär');
+    expect(
+      expandDatePlaceholders('{{date+1d:dddd|upper}} at {{time}}', D, 'en')
+    ).toBe('SUNDAY at 14:05');
+  });
+
+  it('leaves non-date placeholders untouched and unescapes escaped date placeholders', () => {
+    expect(
+      expandDatePlaceholders(
+        'Use {{title}}, {{uuid}} and \\{{date:YYYY}} ({{date:YYYY}})',
+        D,
+        'en'
+      )
+    ).toBe('Use {{title}}, {{uuid}} and {{date:YYYY}} (2026)');
+    expect(expandDatePlaceholders('\\{{title}}', D, 'en')).toBe('\\{{title}}');
   });
 });

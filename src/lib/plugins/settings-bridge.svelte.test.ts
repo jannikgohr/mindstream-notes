@@ -26,6 +26,8 @@ import {
 
 const arm = vi.hoisted(() => vi.fn(() => () => {}));
 vi.mock('./failure-toast', () => ({ armFailureToast: arm }));
+import journalManifest from '../../../plugins/journal/manifest.json';
+import type { PluginManifest } from './types';
 import { pluginDocsRequest } from './docs-request.svelte';
 
 const PLUGIN_ID = 'com.example.templates';
@@ -102,6 +104,7 @@ beforeEach(() => {
   installPluginSettingsBridge();
 });
 afterEach(() => {
+  vi.useRealTimers();
   uninstallPluginSettingsBridge();
   resetPluginRegistry();
   setLanguage('en');
@@ -173,6 +176,18 @@ describe('i18n integration', () => {
     expect(tValue(modeSettingId, 'wysiwyg')).toBe('Live Preview');
     setLanguage('de');
     expect(tValue(modeSettingId, 'wysiwyg')).toBe('Live-Vorschau');
+  });
+
+  it('expands date placeholders in the Journal path format description', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2027, 2, 15, 12));
+    registerPlugin(journalManifest as unknown as PluginManifest);
+    const id = `plugins.${journalManifest.id}.title-format`;
+    expect(tDescription('settings', id)).toContain(
+      'files it under 2027/03-Mar.'
+    );
+    setLanguage('de');
+    expect(tDescription('settings', id)).toContain('unter 2027/03-Mär ab.');
   });
 });
 

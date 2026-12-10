@@ -72,7 +72,7 @@
         "settings.folder.label": "Daily notes folder",
         "settings.folder.description": "Where new daily notes are created. Without one, they go in the vault root.",
         "settings.titleFormat.label": "Path format",
-        "settings.titleFormat.description": "How a new daily note is named, such as YYYY-MM-DD or dddd, D MMMM YYYY. Each / starts a folder: YYYY/MM-MMM/YYYY-MM-DD files it under 2026/12-Dec. Daily notes you already have stay where they are.",
+        "settings.titleFormat.description": "How a new daily note is named, such as YYYY-MM-DD or dddd, D MMMM YYYY. Each / starts a folder: YYYY/MM-MMM/YYYY-MM-DD files it under {{date:YYYY/MM-MMM}}. Daily notes you already have stay where they are.",
         "settings.template.label": "Template",
         "settings.template.description": "A note copied into each new daily note. Its date placeholders use the daily note's day."
       },
@@ -92,7 +92,7 @@
         "settings.folder.label": "Ordner für Tagesnotizen",
         "settings.folder.description": "Hier werden neue Tagesnotizen angelegt. Ohne Ordner landen sie in der obersten Ebene des Tresors.",
         "settings.titleFormat.label": "Pfadformat",
-        "settings.titleFormat.description": "Wie eine neue Tagesnotiz heißt, etwa YYYY-MM-DD oder dddd, D MMMM YYYY. Jeder / beginnt einen Ordner: YYYY/MM-MMM/YYYY-MM-DD legt sie unter 2026/12-Dez ab. Vorhandene Tagesnotizen bleiben, wo sie sind.",
+        "settings.titleFormat.description": "Wie eine neue Tagesnotiz heißt, etwa YYYY-MM-DD oder dddd, D MMMM YYYY. Jeder / beginnt einen Ordner: YYYY/MM-MMM/YYYY-MM-DD legt sie unter {{date:YYYY/MM-MMM}} ab. Vorhandene Tagesnotizen bleiben, wo sie sind.",
         "settings.template.label": "Vorlage",
         "settings.template.description": "Eine Notiz, die in jede neue Tagesnotiz kopiert wird. Ihre Datumsplatzhalter verwenden den Tag der Tagesnotiz."
       }
