@@ -1,35 +1,24 @@
 # Plugin examples
 
-Installable plugins that do not come with the app. This directory is outside
-the app's embedded `plugins/` tree, so none of these packages or their
-JavaScript runtimes are part of the app. The Rust sources of the core plugins
-are in [bundled](../bundled/README.md).
+TypeScript versions of two core plugins, to read and to install. They do not
+come with the app.
 
-- `templates-typescript/` implements template menus and placeholders with the
-  TypeScript SDK. Its settings and toolbar work like the core Rust plugin.
-- `typst-typescript/` demonstrates optional declared native tools, binary
-  output, diagnostics and source-only fallback.
+- `templates-typescript/` is the Templates plugin: settings with folder and
+  tag pickers, a file-tree button that opens a menu, and template
+  placeholders.
+- `typst-typescript/` is the Typst plugin: a note kind, exports to PDF, PNG,
+  SVG and Typst source, the `typst` and `tinymist` programs used when they are
+  installed, and a fallback to the plain text when they are not.
 
-The TypeScript examples have distinct `com.example.*.typescript` IDs so they
-can be installed beside the core plugins without replacing them. Each folder
-contains its manifest, assets and source. The built `plugin.wasm` is not
-committed. Build it with Node >=22.11, without a Rust compiler:
+Their ids end in `.typescript`, so they install beside the core plugins. To
+build them, from the repository root:
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm plugins:examples
 ```
 
-Install the example folder through Settings → Plugins and approve it.
-For Templates, set a template folder or tag in that example's settings, then
-use its toolbar contribution. These packages still use QuickJS inside their
-components. The shared Wasmtime host does not impose that runtime on Rust
-plugins. Tests exercise the same outputs and native-tool protocol for both
-languages.
-
-The interface is defined by [WIT](../wit/world.wit), not TypeScript. Another
-language needs component bindings for that contract, a matching `invoke`
-export and the JSON/effect protocol. A core Wasm module, a WASI command or a
-module expecting browser/Node imports cannot be installed unchanged. The
-current host only supplies the versioned `mindstream:plugin` interfaces;
-Rust and TypeScript are the tested authoring paths.
+Then install an example's folder from **Settings → Plugins → Install or
+update from folder…** in the desktop app. For Templates, pick a template
+folder or tag in its settings and put a note there. Its button in **More
+actions** above the file tree stays hidden until then.
