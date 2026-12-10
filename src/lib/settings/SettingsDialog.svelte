@@ -293,7 +293,7 @@
             class="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
           />
           <input
-            type="text"
+            type="search"
             bind:value={query}
             placeholder={tUi('search')}
             class="h-8 w-full rounded-md border border-input bg-background pl-7 pr-2 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
