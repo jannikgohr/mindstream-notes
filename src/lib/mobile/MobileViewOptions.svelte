@@ -5,9 +5,9 @@
    *
    * The button, not the sheet, keeps the tag filter control registered:
    * new notes take the filter's tags only while a control is on screen
-   * (see tagsForNewNote), and the sheet is closed most of the time.
+   * (see tagsForNewNote), and the sheet is closed most of the time. A
+   * tablet's hidden list is still mounted, so it passes `hidden`.
    */
-  import { onMount } from 'svelte';
   import { Dialog } from 'bits-ui';
   import { Check, X } from '@lucide/svelte';
   import SortGlyph from '$lib/components/SortGlyph.svelte';
@@ -26,7 +26,11 @@
   import { tagsInUse } from '$lib/stores/tree.svelte';
   import { useNavOverlay } from './state.svelte';
 
-  onMount(showTagFilterControl);
+  let { hidden = false }: { hidden?: boolean } = $props();
+
+  $effect(() => {
+    if (!hidden) return showTagFilterControl();
+  });
 
   let open = $state(false);
   let query = $state('');

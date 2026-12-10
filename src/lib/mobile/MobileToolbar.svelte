@@ -23,6 +23,8 @@
     setDisplayMode
   } from './state.svelte';
 
+  let { hidden = false }: { hidden?: boolean } = $props();
+
   const views = $derived([
     ...pluginTabViews().map(({ pluginId, view }) => ({
       pluginId,
@@ -65,7 +67,7 @@
   {#if views.length > 0}
     <span class="mx-1 h-5 w-px shrink-0 bg-border" aria-hidden="true"></span>
   {/if}
-  <MobileViewOptions />
+  <MobileViewOptions {hidden} />
   <button
     type="button"
     class={iconButton}
