@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { mockApi } from './mock-store';
 import { InkDocument } from '$lib/ink/document';
 import { backgroundSignature } from '$lib/ink/pdf-backgrounds';
@@ -628,17 +628,21 @@ describe('mock-store plugin data', () => {
           entries: { day: JSON.stringify(day), ...extra }
         }
       });
-    const first = await marked('2026-12-08', {
-      big: JSON.stringify('x'.repeat(300))
-    });
-    const second = await marked('2026-12-08');
-    const trashed = await marked('2026-12-09');
-    await mockApi.trashNote(trashed.id);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime('2026-12-08T10:00:00Z');
+      await marked('2026-12-08', { big: JSON.stringify('x'.repeat(300)) });
+      vi.setSystemTime('2026-12-08T09:00:00Z');
+      const oldest = await marked('2026-12-08');
+      const trashed = await marked('2026-12-09');
+      await mockApi.trashNote(trashed.id);
 
-    // Created in the same millisecond: the lowest id wins.
-    expect(await noteDataLookup(plugin, 'day', '"2026-12-08"')).toBe(
-      [first.id, second.id].sort()[0]
-    );
+      expect(await noteDataLookup(plugin, 'day', '"2026-12-08"')).toBe(
+        oldest.id
+      );
+    } finally {
+      vi.useRealTimers();
+    }
     expect(await noteDataLookup(plugin, 'day', '"2026-12-09"')).toBeNull();
     await expect(noteDataLookup(plugin, 'day', '{}')).rejects.toThrow(
       /number or a string/
