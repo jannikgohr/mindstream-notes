@@ -13,6 +13,7 @@
    * button is the tap shortcut between the sections. `extras` (templates) are
    * listed after and never move.
    */
+  import { onDestroy } from 'svelte';
   import { ChevronUp, GripVertical, Pin } from '@lucide/svelte';
   import type { IconComponent } from '$lib/settings/icons';
   import PluginIcon from '$lib/plugins/PluginIcon.svelte';
@@ -189,6 +190,8 @@
     drag = null;
     drop = null;
   }
+  // A tablet rotation can unmount the menu mid-drag.
+  onDestroy(cleanupDrag);
 
   /** Arrow keys on a handle move the row one place, across the divider too. */
   function keyMove(event: KeyboardEvent, action: FabAction) {
