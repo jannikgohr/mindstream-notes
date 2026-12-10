@@ -1,46 +1,60 @@
 # Typst
 
-Write and preview [Typst](https://typst.app) documents as notes. A Typst note
-keeps its source and a live-rendered preview together, so you can typeset
-letters, reports, or math-heavy notes without leaving the app.
+This plugin adds Typst documents, notes written in [Typst](https://typst.app)
+markup with a preview of the typeset pages beside the source. On desktop, the
+preview and most exports need Typst programs on your computer; see
+**Requirements**.
 
-This plugin is **off by default** — turn it on under **Settings → Plugins →
-Typst**.
+The plugin is off by default, and you turn it on once per vault: in
+**Settings → Plugins**, turn on **Enable in this vault** for it.
 
 ## Creating a Typst document
 
-Open the create menu (the file-tree **New** button, or the mobile create menu)
-and pick **Typst document**. You start from a small placeholder document you can
-edit right away.
+Right-click an empty spot in the file tree, or a folder, and pick
+**Typst document**. On a phone, it's in the create menu. You can also run
+**New note from Typst document** from the command palette.
 
-Because Typst adds its own kind of note, a template of that kind stays a Typst
-document when you create from it — pair this with the **Templates** plugin to
-stamp out pre-styled documents with `{{title}}`, `{{date}}`, … already filled
-in.
+A new document starts with a heading and a line of text you can replace.
+
+To start from your own layout, put a Typst document in the Templates plugin's
+**Template folder** or give it its **Template tag**. Notes made from it are
+Typst documents too, with placeholders such as `{{title}}` and `{{date}}`
+filled in.
 
 ## View modes
 
-A Typst note can be shown three ways. Switch with the view-mode toggle in the
-editor, or set a default under **Settings → Plugins → Typst → Editor**:
+Switch views with the view-mode button in the editor:
 
-- **Live Preview** — the rendered document only.
-- **Source** — the Typst source only.
-- **Split** (default) — source and preview side by side.
+- **Live Preview** shows the typeset document only.
+- **Source** shows the Typst source only.
+- **Split** shows both side by side. In a narrow window, the preview goes
+  below the source.
 
-## Formatting shortcuts
+In **Settings → Plugins → Typst → Editor**:
 
-The editor toolbar has shortcuts for common Typst syntax:
+- **Default view mode** sets the view a document opens in. It is **Split** by
+  default, and applies on this device only.
+- **Partial rendering**, on by default, draws only the pages in view, which
+  keeps scrolling smooth in long documents. It works with `tinymist` only and
+  takes effect the next time a preview opens.
 
-- **Heading** inserts `= `
-- **Bold** wraps the selection in `*…*`
-- **Italic** wraps it in `_…_`
-- **Math** wraps it in `$ … $`
-- **List** inserts `- `
+If the editor says `typst` wasn't found, install it and press **Recheck**.
+
+## Toolbar
+
+The editor toolbar writes Typst syntax:
+
+- **Bold** wraps the selection in `*…*`.
+- **Italic** wraps it in `_…_`.
+- **Text → Heading 1** inserts `= `.
+- **List → Bullet list** inserts `- `.
+- **Advanced → Math** wraps the selection in `$ … $`.
 
 ## Exporting
 
-Export the note from its export menu as **PDF**, **PNG pages** or **SVG
-pages**. These need the `typst` binary (see **Requirements**), the same
-compiler that draws the preview. A document with several pages exports its
-PNG or SVG pages as one ZIP file. **Typst source** saves the `.typ` file and
-works without the compiler.
+Right-click the document in the file tree and choose **Export**:
+
+- **PDF** saves the typeset document.
+- **PNG pages** and **SVG pages** save one image per page, in one ZIP file when
+  there are several. Documents over 1000 pages can't be exported as images.
+- **Typst source** saves the `.typ` file. It works without `typst`.

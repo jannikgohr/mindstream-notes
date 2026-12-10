@@ -1,17 +1,15 @@
 # Graph
 
-**Graphansicht öffnen** zeigt deinen ganzen Tresor als Graph in einem Tab:
-Notizen sind Punkte, Schlagwörter Ringe, und Linien sind die Verknüpfungen
-zwischen Notizen und die Schlagwörter, die Notizen tragen. Je mehr Notizen auf
-eine Notiz verweisen oder je mehr sie selbst verweist, desto größer ihr Punkt.
-Notizen sind nach ihrem obersten Ordner eingefärbt, solange die Einstellungen
-nichts anderes sagen. Starte sie aus der Befehlspalette, wo du ihr ein
-Tastenkürzel geben kannst, oder aus der Ansicht **Lokaler Graph** in der
-Seitenleiste.
+**Graphansicht öffnen** zeigt deinen ganzen Tresor als Graph in einem Tab.
+Notizen sind Punkte, Schlagwörter Ringe. Linien verbinden eine Notiz mit den
+Notizen, auf die sie verweist, und mit ihren Schlagwörtern. Je mehr
+Verknüpfungen eine Notiz hat, desto größer ihr Punkt. **Graphansicht öffnen**
+findest du in der Befehlspalette. Unter **Einstellungen → Tastenkürzel** kannst
+du ihr ein Tastenkürzel geben, und die Ansicht **Lokaler Graph** hat eine
+Schaltfläche dafür.
 
 **Lokaler Graph** in der Seitenleiste zeigt die geöffnete Notiz und die Notizen
-und Schlagwörter in ihrer Nähe und folgt dir, wenn du die Notiz wechselst. Den
-ganzen Tresor gibt es nur im Tab.
+und Schlagwörter in ihrer Nähe und folgt dir, wenn du die Notiz wechselst.
 
 - Klicke auf eine Notiz, um sie zu öffnen.
 - Klicke auf ein Schlagwort, um nur die Notizen in seiner Nähe zu sehen.
@@ -19,28 +17,29 @@ ganzen Tresor gibt es nur im Tab.
   Seitenleiste kehrt zurück.
 - Ziehe eine Notiz, um sie zu verschieben, und scrolle zum Zoomen. Um die
   Ansicht zu verschieben, ziehe den Hintergrund oder ziehe irgendwo mit der
-  mittleren oder rechten Maustaste. Namen erscheinen beim
-  Hineinzoomen, die größten Notizen zuerst.
+  mittleren oder rechten Maustaste. Namen erscheinen beim Hineinzoomen, die
+  größten Notizen zuerst.
 - Zeige auf eine Notiz, um hervorzuheben, womit sie verknüpft ist.
 - Der ganze Tresor wächst beim Öffnen an seinen Platz, die älteste Notiz
-  zuerst. Der Abspielknopf oben rechts zeigt das noch einmal, in beiden
-  Graphen.
+  zuerst, außer dein System ist auf reduzierte Bewegung eingestellt.
+  **Wachstum des Graphen erneut abspielen**, die Abspiel-Schaltfläche oben
+  rechts, zeigt es noch einmal, in beiden Graphen.
 
-Auf dem Handy öffnet der Graph-Knopf über deinen Notizen den ganzen Tresor.
-Tippe auf eine Notiz, um hervorzuheben, womit sie verknüpft ist, und dann auf
-**Öffnen**, um sie zu öffnen. Ziehe mit einem Finger, um die Ansicht zu
-verschieben, und zoome mit zwei Fingern. Um eine Notiz zu verschieben, lass den
-Finger einen Moment auf ihr ruhen, bevor du ziehst. Den lokalen Graphen gibt es
-auf dem Handy noch nicht.
+Auf dem Handy öffnet die Graph-Schaltfläche über deinen Notizen den ganzen
+Tresor. Tippe auf eine Notiz, um hervorzuheben, womit sie verknüpft ist, und
+dann auf **Öffnen**, um sie zu öffnen. Ziehe mit einem Finger, um die Ansicht
+zu verschieben, und zoome mit zwei Fingern. Um eine Notiz zu verschieben, lass
+den Finger einen Moment auf ihr ruhen, bevor du ziehst. Einen lokalen Graphen
+gibt es auf dem Handy noch nicht.
 
-Eine Verknüpfung ist ein Link auf eine andere Notiz im Text einer Notiz, etwa
-einer, der mit `[[` angelegt wurde. Links aus Notizen, die keine
-Markdown-Notizen sind, werden nicht gezeigt.
+Verknüpfungen sind Links auf andere Notizen im Text einer Markdown-Notiz, etwa
+mit `[[` angelegte. Andere Notizarten tragen keine bei.
 
 ## Einstellungen
 
-Der Knopf oben rechts im Graphen öffnet seine Einstellungen daneben. Es sind
-dieselben wie unter **Einstellungen → Plugins**, und beide Graphen teilen sie.
+**Graph-Einstellungen**, die Regler-Schaltfläche oben rechts im Graphen,
+öffnet die Einstellungen neben dem Graphen. Es sind dieselben wie unter
+**Einstellungen → Plugins → Graph**, und beide Graphen teilen sie.
 
 Filter:
 
@@ -48,16 +47,17 @@ Filter:
   Schlagwörtern einer Notiz gesucht wird. Leer zeigt alle Notizen.
 - **Schlagwörter zeigen**: ob Schlagwörter gezeichnet werden, verbunden mit
   ihren Notizen.
-- **Unverknüpfte Notizen zeigen**: ob Notizen und Schlagwörter ohne
-  Verknüpfungen gezeichnet werden.
+- **Unverknüpfte Notizen zeigen**: ob Notizen ohne Verknüpfungen gezeichnet
+  werden. Solange **Schlagwörter zeigen** an ist, zählt ein Schlagwort als
+  Verknüpfung.
 - **Verknüpfungstiefe um die offene Notiz**: wie weit der lokale Graph oder der
-  Graph um ein angeklicktes Schlagwort reicht. 1 zeigt nur, was direkt
-  verknüpft ist.
+  Graph um ein angeklicktes Schlagwort reicht, von 1 bis 5. 1 zeigt nur, was
+  direkt verknüpft ist.
 
 Farben:
 
-- **Notizen einfärben nach**: nach dem obersten Ordner, dem alphabetisch ersten
-  Schlagwort oder gar nicht.
+- **Notizen einfärben nach**: nach dem obersten Ordner (Standard), dem
+  alphabetisch ersten Schlagwort oder gar nicht.
 - **Verknüpfungen nach Richtung färben**: rund um die Notiz, auf die du zeigst,
   und um die offene Notiz im lokalen Graphen bekommen Notizen, auf die sie
   verweist, Notizen, die auf sie verweisen, und Notizen, die beides tun, je
@@ -71,14 +71,14 @@ Kräfte, jeweils in Prozent des Üblichen:
   zusammenzieht.
 - **Länge der Verknüpfungen**: wie lang eine Verknüpfung sein möchte.
 
-**Voreinstellungen** halten einen Satz dieser Einstellungen unter einem Namen
-fest. Gib einen Namen ein und drücke **Speichern**, dann wähle die
-Voreinstellung aus der Liste, um die Einstellungen zurückzuholen. Änderst du
-eine Einstellung, während eine Voreinstellung in Gebrauch ist, markiert die
-Liste sie als geändert: Der Speichern-Knopf daneben schreibt die Änderungen in
-die Voreinstellung, der Stift benennt sie um und der Papierkorb löscht sie.
-**Standard** in der Liste und **Auf Standard zurücksetzen** setzen jede
-Einstellung zurück.
+Im Bereich **Graph-Einstellungen** halten **Voreinstellungen** einen Satz
+dieser Einstellungen unter einem Namen fest. Gib einen Namen ein und drücke
+**Speichern**, dann wähle die Voreinstellung aus der Liste, um ihre
+Einstellungen zurückzuholen. Änderst du eine Einstellung, während eine
+Voreinstellung in Gebrauch ist, markiert die Liste sie als geändert. Die
+Speichern-Schaltfläche daneben schreibt die Änderung in die Voreinstellung, der
+Stift benennt sie um und der Papierkorb löscht sie. **Standard** in der Liste
+und **Auf Standard zurücksetzen** setzen jede Einstellung zurück.
 
 ## Entfernen
 

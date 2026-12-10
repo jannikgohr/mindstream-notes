@@ -1,26 +1,30 @@
 # Callouts
 
-Callouts sind Zitate, deren erste Zeile mit einem Typ in eckigen Klammern
-beginnt. Obsidian und GitHub schreiben sie gleich:
+Ein Callout ist ein Zitat, dessen erste Zeile mit einem Typ in eckigen
+Klammern beginnt, so wie in Obsidian und GitHub:
 
 ```markdown
 > [!note] Ein optionaler Titel
 > Der Inhalt des Callouts.
 ```
 
-Mit diesem Plugin zeigt der Markdown-Editor sie als farbige Boxen. Die Notiz
-enthält weiterhin ein gewöhnliches Zitat. Schaltest du das Plugin aus, ändert
-sich an der Datei nichts: Callouts erscheinen wieder als einfache Zitate.
+Um eines zu schreiben, beginne ein Zitat mit `>` und einem Leerzeichen und
+tippe dann die Markierung, ein Leerzeichen und, wenn du willst, einen Titel.
+Der Markdown-Editor zeigt es als farbige Box.
+
+Die Notiz enthält weiterhin ein gewöhnliches Zitat. Schaltest du das Plugin
+aus, erscheinen Callouts wieder als einfache Zitate, und an der Notiz ändert
+sich nichts.
 
 ## Typen
 
-Der Typ bestimmt die Farbe. Ohne Titel wird der Typ angezeigt.
+Der Typ bestimmt die Farbe. Ohne Titel zeigt die Box den Typ als Titel, aus
+`[!my-type]` wird also "My type".
 
-Bekannte Typen bekommen außerdem ein Symbol. Solange der Cursor nicht in der
-ersten Zeile des Callouts steht, ersetzt das Symbol `[!typ]`. Setzt du den
-Cursor oder eine Auswahl in diese Zeile oder klickst du auf das Symbol,
-erscheint die Markierung wieder und lässt sich bearbeiten. Unbekannte Typen
-behalten ihre Markierung und bekommen kein Symbol.
+Bekannte Typen bekommen außerdem ein Symbol, das `[!typ]` ersetzt, solange der
+Cursor nicht in dieser Zeile steht. Setze den Cursor in die Zeile oder klicke
+auf das Symbol, um die Markierung zu bearbeiten. Unbekannte Typen behalten ihre
+sichtbare Markierung und bekommen kein Symbol.
 
 | Farbe  | Typen                                                                      |
 | ------ | -------------------------------------------------------------------------- |
@@ -36,7 +40,7 @@ also auch.
 
 ## Grenzen
 
-- Ein `+` oder `-` nach dem Typ (`[!tip]-`) bleibt in der Notiz erhalten, aber
-  Callouts lassen sich nicht einklappen.
-- Callouts erscheinen im Markdown-Editor. Quelltextansicht, Versionsverlauf und
+- Callouts lassen sich nicht einklappen. Ein `+` oder `-` nach dem Typ
+  (`[!tip]-`) bleibt für andere Apps in der Notiz erhalten.
+- Nur der Markdown-Editor zeigt Callouts. Quelltextansicht, Versionsverlauf und
   Exporte zeigen das Zitat so, wie es geschrieben ist.

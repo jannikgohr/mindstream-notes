@@ -1,46 +1,62 @@
 # Handwriting recognition
 
-This plugin reads the handwriting on your ink pages and stores it with the
-note, so search finds the note by what you wrote. It does not change your
+This plugin reads the handwriting in your handwritten notes and stores it with
+the note, so search finds the note by what you wrote. It does not change your
 strokes.
 
 It sends each page, as an image of its strokes, to a vision model on a server
-you choose. Anything that speaks the OpenAI chat completions API works: a
-local server such as Ollama, LM Studio or llama.cpp, or a hosted one.
+you choose. Any server that speaks the OpenAI chat completions API works: a
+local one such as Ollama, LM Studio or llama.cpp, or a hosted one.
 
 ## Setting it up
 
-1. Enter the **Server URL**, such as `http://localhost:11434/v1` for Ollama.
-2. Enter a **Model** that reads images, such as `qwen2.5vl`.
-3. Enter an **API key** if the server needs one.
+The plugin is off by default, and you turn it on once per vault.
 
-Pages are read a few seconds after you stop writing on them, and existing ink
-notes are read once when you set the plugin up. A page is read again only when
-its strokes change.
+1. In **Settings → Plugins**, turn on **Enable in this vault** for the plugin.
+2. In **Settings → Plugins → Handwriting recognition (OpenAI-compatible)**,
+   under **Model server**, enter the **Server URL**. It is the address before
+   `/chat/completions`, such as `http://localhost:11434/v1` for Ollama.
+3. Enter a **Model** that reads images, such as `qwen2.5vl`.
+4. Enter an **API key** if the server needs one.
+
+The plugin then reads every page that has no current text, in all your
+handwritten notes. After that it reads a page 5 seconds after you stop writing
+on it, and only when its strokes have changed.
+
+In the browser, the server must allow the app's origin (CORS), and an app
+served over HTTPS reaches only HTTPS servers or one on the same computer.
 
 ## What leaves your device
 
 The image of each changed page goes to the server URL, and nowhere else. The
-recognized text is stored in the note and syncs with it. The API key stays on
-this device and is left out of backups.
+recognized text is stored in the note and syncs with it.
 
-## Seeing and removing the text
-
-- **Recognized text** in an ink note's menu shows each page's text and whether
-  it is current, outdated or not read yet.
-- **Background work** in this plugin's settings shows pages waiting to be read
-  and pages that failed, with the error the server returned.
-- **Remove recognized text** under Settings → Search deletes the text from
-  every ink note you can edit and stops this device from reading pages until
-  you choose a recognizer again.
+The API key stays on this device. The desktop and Android apps encrypt it with
+a key from the system keystore, so on Linux saving it needs a Secret Service
+provider such as GNOME Keyring or KeePassXC. Backups leave the key out, so
+enter it again after restoring one.
 
 ## Use one device
 
-Turn recognition on in one place. Two devices that both recognize can read
-the same page before the first result syncs, which costs twice.
+Enter the server on one device only, or set **Recognizer on this device** to
+**None** on the others. Two devices that both recognize can read the same page
+before the first result syncs, which sends it to the server twice.
+
+## Seeing and removing the text
+
+- **Ink settings → Recognized text** in a handwritten note's toolbar shows
+  each page's text and whether it is current, outdated or not read yet.
+- **Background work** in this plugin's settings shows pages waiting to be read
+  and pages that failed, with the error the server returned and a **Retry**
+  button.
+- **Remove recognized text** under **Settings → Data & Backup → Search**
+  deletes the text from every handwritten note you can edit, on every device
+  the notes sync to. A device that still has recognition on reads the pages
+  again. It also stops this device from reading pages until you pick this
+  plugin again in **Recognizer on this device**, in the same place.
 
 ## Turning it off
 
-Turning the plugin off stops all requests at once and drops the pages waiting
-to be read. Text it already stored stays in your notes; remove it with
-**Remove recognized text**.
+Disabling the plugin stops its requests at once and drops the pages waiting to
+be read. Text it already stored stays in your notes; remove it with **Remove
+recognized text**.

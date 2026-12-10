@@ -1,35 +1,44 @@
 # Templates
 
-Create new notes from templates you author yourself — there are no built-in
-templates.
+This example plugin rebuilds the core Templates plugin's **New from template**
+menu in TypeScript. It installs beside Templates without replacing it, with its
+own settings and its own **New from template** entry. With both plugins on, the
+two entries look the same.
 
-## Choosing template sources
+A template is one of your own notes. Making a note from it copies its title,
+body and kind, and fills in placeholders such as `{{date}}` (see
+**Placeholders**).
 
-Set either (or both) under **Template sources**:
+## Choosing your templates
 
-- **Template folder** — every note inside the chosen folder (at any depth)
-  becomes a template.
-- **Template tag** — every note carrying the chosen tag becomes a template.
+In **Settings → Plugins → Templates (TypeScript example) → Template sources**,
+set either or both:
 
-Both are pickers. If the folder is later deleted or trashed, the setting
-clears itself. The tag stays chosen even while no note carries it.
+- **Template folder**: every note in this folder, at any depth, is a template.
+- **Template tag**: every note with this tag is a template.
 
-Templates work with any note kind — a markdown note, a kanban board, or a
-plugin-owned kind such as a Typst document. This pairs especially well with
-Typst: keep a fully styled `.typ` document as your template and stamp out new
-ones with the placeholders already filled in.
+If you delete the folder or move it to the trash, the setting clears itself.
+The tag stays set even while no note has it.
 
-## Using a template
+A template can be any kind of note, such as a Markdown note, a Kanban board or
+a Typst document. The new note is of the same kind.
 
-**New from template** appears only when the chosen folder or tag contains at
-least one template note outside the trash. Configure sources in
-**Settings → Plugins → Templates** and add a note there to make it available.
+## Making a note from a template
 
-Open **New from template** (the file-tree toolbar button, or the mobile create
-menu) and pick one. A new note is created from the source note's title and body,
-and it keeps the **same kind** as the template — pick a Typst document and you
-get a Typst document.
+**New from template** in the **More actions** menu above the file tree lists
+your templates once the folder or tag holds a note. Right-click a folder and
+pick it there to make the note in that folder. The new note always opens.
+
+This example's templates don't appear in the command palette or the phone's
+create menu, and its **Open new template notes** setting has no effect.
+
+The app fills placeholders through the core Templates plugin, so keep that
+plugin enabled, or making a note fails.
+
+The new note gets the template's tags, minus the core Templates plugin's
+template tag. Unless both plugins use the same tag, this example's
+**Template tag** stays on the new note and makes it a template too.
 
 ## Removing it
 
-Disable this plugin to remove the **New from template** button entirely.
+Disable this plugin to remove its **New from template** entry.

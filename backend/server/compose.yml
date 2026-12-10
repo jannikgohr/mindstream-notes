@@ -52,7 +52,8 @@ services:
       MINDSTREAM_MAX_CONNECTIONS_PER_ADDRESS: ${MINDSTREAM_MAX_CONNECTIONS_PER_ADDRESS:-128}
       MINDSTREAM_MAX_CONNECTIONS: ${MINDSTREAM_MAX_CONNECTIONS:-10000}
       # Bytes of request bodies and of responses held in memory at once. Raise
-      # these with the memory limit below. Twice all of them has to fit in it.
+      # these with the memory limit below. Twice the two totals has to fit in
+      # it. The per-address caps are shares of those totals.
       MINDSTREAM_MAX_BODY_BYTES_IN_FLIGHT: ${MINDSTREAM_MAX_BODY_BYTES_IN_FLIGHT:-1073741824}
       MINDSTREAM_MAX_BODY_BYTES_IN_FLIGHT_PER_ADDRESS: ${MINDSTREAM_MAX_BODY_BYTES_IN_FLIGHT_PER_ADDRESS:-268435456}
       MINDSTREAM_MAX_RESPONSE_BYTES_IN_FLIGHT: ${MINDSTREAM_MAX_RESPONSE_BYTES_IN_FLIGHT:-536870912}
