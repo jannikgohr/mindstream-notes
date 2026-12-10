@@ -321,4 +321,31 @@ test.describe('on a tablet', () => {
     await expect(page.getByRole('heading', { name: 'Graph' })).toBeVisible();
     await expect(list).toBeHidden();
   });
+
+  test('rotating to portrait closes a sheet the hidden list had open', async ({
+    page
+  }) => {
+    await page.goto('/');
+    const list = page.locator('.mobile-note-list');
+    await list
+      .getByRole('button', { name: /Welcome/ })
+      .first()
+      .click();
+    await expect(page.locator('.ProseMirror')).toContainText('fallback mode');
+    await list
+      .locator('li')
+      .filter({ has: page.getByRole('button', { name: /Welcome/ }) })
+      .getByRole('button', { name: 'More actions' })
+      .click();
+    await page.getByRole('menuitem', { name: 'Rename' }).click();
+    const sheet = page.getByRole('dialog', { name: 'Rename note' });
+    await expect(sheet).toBeVisible();
+
+    await page.setViewportSize({ width: 800, height: 1280 });
+    await expect(list).toBeHidden();
+    await expect(sheet).toBeHidden();
+    // The sheet gave its Back level up, so Back closes the note.
+    await page.goBack();
+    await expect(page.getByText('Open a note from the list.')).toBeVisible();
+  });
 });

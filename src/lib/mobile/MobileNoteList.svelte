@@ -107,11 +107,14 @@
     reserveFabSpace?: boolean;
     /** The note open beside the list, on a tablet; its row is marked. */
     openNoteId?: string | null;
+    /** A tablet hides the list beside a note without unmounting it. */
+    hidden?: boolean;
   }
   let {
     onOpenNote,
     reserveFabSpace = false,
-    openNoteId = null
+    openNoteId = null,
+    hidden = false
   }: Props = $props();
 
   /** Locate the children of a given folder id (or roots when null). */
@@ -488,6 +491,20 @@
     menuItems = [];
     menuTriggerEl = null;
   }
+
+  // Close what the hidden list shows in place, or Back would first close
+  // something the user can't see.
+  $effect(() => {
+    if (!hidden) return;
+    untrack(() => {
+      clearLongPressTimer();
+      suppressNextTap = false;
+      closeMenu();
+      moveTarget = null;
+      renameTarget = null;
+      clearMobileBatchSelection();
+    });
+  });
 
   // The selection bar offers the item menu for a single selection. It skips
   // the trash, where the bar's own Restore and Delete are all there is.

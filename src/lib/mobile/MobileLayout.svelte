@@ -63,11 +63,7 @@
   import MobileBreadcrumb from './MobileBreadcrumb.svelte';
   import MobileToolbar from './MobileToolbar.svelte';
   import MobileNoteList from './MobileNoteList.svelte';
-  import {
-    clearMobileBatchSelection,
-    collapseFab,
-    mobileBatchSelection
-  } from './state.svelte';
+  import { collapseFab, mobileBatchSelection } from './state.svelte';
   import MobileFab from './MobileFab.svelte';
   import type { FabAction, FabSection } from './MobileFab.svelte';
   import MobileBottomNav from './MobileBottomNav.svelte';
@@ -185,12 +181,10 @@
   const listHidden = $derived(
     twoPane.current && listCollapsed && detailKey !== null
   );
-  // The list stays mounted to keep its scroll; close what it shows in place,
-  // or Back would first close something the user can't see.
+  // The list stays mounted to keep its scroll. The create menu would stay
+  // open, out of sight, and take the next Back.
   $effect(() => {
-    if (!listHidden) return;
-    clearMobileBatchSelection();
-    collapseFab();
+    if (listHidden) collapseFab();
   });
 
   function openNote(id: string, fromList = lastPane === 'list') {
@@ -495,6 +489,7 @@
       onOpenNote={(id) => openNote(id, true)}
       reserveFabSpace={fabVisible || sharedActionsVisible}
       {openNoteId}
+      hidden={listHidden}
     />
     {#if fabVisible}
       <MobileFab

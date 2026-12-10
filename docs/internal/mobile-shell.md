@@ -114,8 +114,9 @@ panes too, rather than phone rows stretched across the screen.
   Landscape shows it until the user hides it. Rotating resets the choice to
   the orientation's default, and with nothing open the list always shows.
   Hiding is a layout choice, not a Back level. The hidden list stays mounted
-  so it keeps its scroll, but hiding it collapses the create menu and clears a
-  selection; otherwise Back would first close something the user can't see.
+  so it keeps its scroll, but hiding it closes the list's sheets and menus,
+  the create menu and a selection; otherwise Back would first close something
+  the user can't see.
 - The list's top bar and the note's header share one height, so their
   borders line up across the panes.
 - The editor's floating toolbar and the note details sheet are fixed to the
