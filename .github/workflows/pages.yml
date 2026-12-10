@@ -1,6 +1,26 @@
+# The web demo on GitHub Pages (docs/internal/browser-support.md).
+#
+#   - a published release, or a manual run, builds and tests the demo and
+#     deploys it.
+#   - pull requests that change the demo's own files, and a weekly run on
+#     main, build and test it and deploy nothing. The build compiles Typst to
+#     Wasm, so other pull requests skip it and the weekly run catches what
+#     they break.
+
 name: Web demo
 
 on:
+  pull_request:
+    paths:
+      - '.github/workflows/pages.yml'
+      - 'e2e-tests/demo/**'
+      - 'scripts/browser/**'
+      - 'src/lib/browser/demo.ts'
+      - 'src/lib/browser/DemoBanner.svelte'
+      - 'svelte.config.js'
+      - 'vite.config.ts'
+  schedule:
+    - cron: '47 3 * * 1'
   workflow_dispatch:
   release:
     types: [published]
@@ -8,8 +28,14 @@ on:
 permissions:
   contents: read
 
+env:
+  # Repeated in the deploy job's `if` and in `concurrency`, where env is not
+  # available.
+  PUBLISH: ${{ (github.event_name == 'release' || github.event_name == 'workflow_dispatch') && github.repository == 'jannikgohr/mindstream-notes' }}
+
 concurrency:
-  group: pages
+  # Deploys share one group, so the newest one wins.
+  group: pages-${{ (github.event_name == 'release' || github.event_name == 'workflow_dispatch') && github.repository == 'jannikgohr/mindstream-notes' && 'deploy' || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -48,6 +74,7 @@ jobs:
       - run: pnpm exec playwright install chromium firefox webkit
       - run: pnpm test:demo
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        if: env.PUBLISH == 'true'
         with:
           path: .output/build
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -59,6 +86,7 @@ jobs:
 
   deploy:
     needs: build
+    if: (github.event_name == 'release' || github.event_name == 'workflow_dispatch') && github.repository == 'jannikgohr/mindstream-notes'
     runs-on: ubuntu-latest
     permissions:
       pages: write

@@ -1,13 +1,24 @@
 # Releasing
 
 [`.github/workflows/release.yml`](../../.github/workflows/release.yml) runs on a
-pushed `v*.*.*` tag, or by hand from the Actions tab. It builds every platform
-into a draft GitHub release and writes `latest.json`, the manifest the in-app
-updater reads from the latest published release. Try the bundles, then publish
-the draft. From that moment AppImage, Windows and macOS apps offer to install
-the update, and .deb, .rpm and sideloaded Android apps send users to the
-release page. Apps installed from Google Play get it only from the Play
-listing.
+pushed `v*.*.*` tag. It builds every platform into a draft GitHub release and
+writes `latest.json`, the manifest the in-app updater reads from the latest
+published release. Try the bundles, then publish the draft. From that moment
+AppImage, Windows and macOS apps offer to install the update, and .deb, .rpm
+and sideloaded Android apps send users to the release page. Apps installed from
+Google Play get it only from the Play listing.
+
+Every other run of the workflow is a dry run: it checks `compatibility.json`
+and builds and signs every bundle as a tag would, with a throwaway updater key
+and Android keystore, and publishes nothing. Pull requests that change the
+workflow, `tauri.conf.json`, the Android project or the compatibility check run
+it, so do Dependabot's action bumps, and it runs weekly on `main` and by hand
+from the Actions tab. A dry run checks the version `package.json` names, so it
+fails at the compatibility check after a break lands and before the version
+bump names the breaking release.
+[`pages.yml`](../../.github/workflows/pages.yml) does the same for the web
+demo: pull requests that change the demo and a weekly run build and test it,
+and only a published release or a manual run deploys it.
 
 ## Checklist
 
@@ -19,10 +30,15 @@ listing.
 2. Decide whether the release is breaking, as described below. If it is, update
    `compatibility.json` in the same pull request as the change that breaks. If
    it is not, leave the file alone.
-3. Tag the commit `vX.Y.Z` and push the tag.
-4. When the workflow is done, install the bundles, check the update from the
+3. Before tagging, check that the last dry run of the Release workflow on
+   `main` passed, or start one from the Actions tab. Run the packaged app suite
+   with the shipped build profile, which CI never builds (see
+   [build performance](build-performance.md)):
+   `MINDSTREAM_E2E_PRODUCTION_PROFILE=1 pnpm test:e2e:app`.
+4. Tag the commit `vX.Y.Z` and push the tag.
+5. When the workflow is done, install the bundles, check the update from the
    previous release, and publish the draft.
-5. Publishing starts
+6. Publishing starts
    [`server-image.yml`](../../.github/workflows/server-image.yml), which
    pushes the server image to Docker Hub as `X.Y.Z` and `X.Y`, and as
    `latest` when GitHub marks the release latest. Check that it passed.
