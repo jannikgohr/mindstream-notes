@@ -41,7 +41,7 @@ runs:
         } >> "$GITHUB_ENV"
     - id: restore
       if: inputs.step != 'wait'
-      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/apt-debs/*.deb
         key: ${{ steps.key.outputs.prefix }}-${{ steps.key.outputs.version }}
@@ -53,7 +53,7 @@ runs:
     # image only, so a partial set ages out once the image moves on.
     - id: restore-partial
       if: inputs.step != 'wait'
-      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/apt-debs/*.deb
         key: ${{ steps.key.outputs.partial }}-${{ steps.key.outputs.version }}
@@ -88,7 +88,7 @@ runs:
           fi
         fi
     - if: steps.wait.outputs.save
-      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/apt-debs/*.deb
         key: ${{ steps.wait.outputs.save }}
