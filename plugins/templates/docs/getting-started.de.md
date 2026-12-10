@@ -1,40 +1,48 @@
 # Vorlagen
 
-Erstelle neue Notizen aus selbst erstellten Vorlagen – es gibt keine
-integrierten Vorlagen.
+Eine Vorlage ist eine deiner eigenen Notizen. Legst du daraus eine Notiz an,
+übernimmt sie Titel, Inhalt und Art der Vorlage, und Platzhalter wie `{{date}}`
+werden ausgefüllt (siehe **Platzhalter**). Eingebaute Vorlagen gibt es nicht.
 
-## Vorlagenquellen wählen
+## Vorlagen wählen
 
-Lege unter **Vorlagenquellen** eine (oder beide) fest:
+Lege unter **Einstellungen → Plugins → Templates → Vorlagenquellen** eines
+oder beides fest:
 
-- **Vorlagenordner** – jede Notiz im gewählten Ordner (in beliebiger Tiefe) wird
-  zur Vorlage.
-- **Vorlagen-Tag** – jede Notiz mit dem gewählten Tag wird zur Vorlage.
+- **Vorlagenordner**: Jede Notiz in diesem Ordner, in beliebiger Tiefe, ist
+  eine Vorlage.
+- **Vorlagen-Tag**: Jede Notiz mit diesem Tag ist eine Vorlage.
 
-Beide sind Auswahlfelder. Wird der Ordner später gelöscht oder in den
-Papierkorb gelegt, setzt sich die Einstellung selbst zurück. Das Tag bleibt
-gewählt, auch solange keine Notiz es trägt.
+Löschst du den Ordner oder legst ihn in den Papierkorb, setzt sich die
+Einstellung selbst zurück. Das Tag bleibt gewählt, auch solange keine Notiz es
+trägt.
 
-Vorlagen funktionieren mit jeder Notizart – einer Markdown-Notiz, einem
-Kanban-Board oder einer Plugin-eigenen Art wie einem Typst-Dokument. Besonders
-gut passt das zu Typst: Bewahre ein vollständig gestaltetes `.typ`-Dokument als
-Vorlage auf und erzeuge daraus neue Notizen mit bereits eingesetzten
-Platzhaltern.
+Eine Vorlage kann jede Art von Notiz sein, etwa eine Markdown-Notiz, ein
+Kanban-Board oder ein Typst-Dokument. Die neue Notiz ist von derselben Art.
 
-## Eine Vorlage verwenden
+## Eine Notiz aus einer Vorlage machen
 
-**Neu aus Vorlage** erscheint erst, wenn der gewählte Ordner oder das gewählte
-Tag mindestens eine Vorlagennotiz außerhalb des Papierkorbs enthält.
-Wähle die Quellen unter **Einstellungen → Plugins → Templates** und füge dort
-eine Notiz hinzu.
+- **Neu aus Vorlage** im Menü **Weitere Aktionen** über dem Dateibaum listet
+  deine Vorlagen. Es erscheint, sobald der Ordner oder das Tag eine Notiz
+  enthält. Mit **Aktionen neu anordnen** im selben Menü holst du es in die
+  Werkzeugleiste.
+- Klicke mit der rechten Maustaste auf einen Ordner und wähle
+  **Neu aus Vorlage**, um die Notiz in diesem Ordner anzulegen.
+- Die Befehlspalette bietet für jede Vorlage **Neue Notiz aus …** und
+  **… in Notiz einfügen**. Letzteres fügt den Inhalt der Vorlage am Cursor der
+  geöffneten Markdown-Notiz ein.
+- Auf dem Handy listet das Erstellen-Menü jede Vorlage mit Namen.
 
-Öffne **Neu aus Vorlage** (die Schaltfläche in der Dateibaum-Leiste oder das
-mobile Erstellen-Menü) und wähle eine aus. Aus Titel und Inhalt der Quellnotiz
-wird eine neue Notiz **derselben Art** erstellt – wähle ein Typst-Dokument und
-du erhältst ein Typst-Dokument. Sie erhält auch die Tags der Vorlage, außer dem
-Vorlagen-Tag.
+Die neue Notiz erhält die Tags der Vorlage, außer dem Vorlagen-Tag, damit sie
+nicht selbst zur Vorlage wird.
+
+**Neue Vorlagennotizen öffnen**, standardmäßig an und nur für dieses Gerät,
+legt fest, ob **Neue Notiz aus …** und das Erstellen-Menü auf dem Handy die neue
+Notiz im Editor öffnen. **Neu aus Vorlage** öffnet sie immer.
 
 ## Entfernen
 
-Deaktiviere dieses Plugin, um die Schaltfläche **Neu aus Vorlage** vollständig
-zu entfernen.
+Deaktivierst du dieses Plugin, verschwinden **Neu aus Vorlage** und die
+Vorlagen in der Befehlspalette und den Erstellen-Menüs. Deine Vorlagennotizen
+bleiben, wie sie sind, und die Einstellung **Vorlage** von Journal füllt keine
+Tagesnotizen mehr.

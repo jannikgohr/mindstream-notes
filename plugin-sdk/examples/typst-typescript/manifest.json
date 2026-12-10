@@ -53,7 +53,7 @@
         "templates.document.label": "Typst-Dokument",
         "export.pdf.label": "PDF",
         "native.typst.description": "Verwendet das vom Benutzer installierte typst-Binary aus PATH.",
-        "native.tinymist.description": "Verwendet das installierte tinymist-Binary fuer Live-Vorschau mit Klick-zur-Quelle.",
+        "native.tinymist.description": "Verwendet das installierte tinymist-Binary für Live-Vorschau mit Klick-zur-Quelle.",
         "settings.editor.title": "Editor",
         "settings.defaultViewMode.label": "Standardansicht",
         "settings.partialRendering.label": "Teilweises Rendern",

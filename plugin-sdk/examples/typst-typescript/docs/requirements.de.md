@@ -1,29 +1,41 @@
 # Voraussetzungen
 
-Das Rendern von Typst nutzt den echten Typst-Compiler, daher benötigt das Plugin
-auf deinem Rechner installierte und über `PATH` erreichbare Binaries. Es wird
-nichts mitgeliefert, und native Binaries sind nur auf dem Desktop verfügbar – auf
-Mobilgeräten haben Typst-Notizen keine Vorschau.
+Auf dem Desktop führt das Plugin Typst-Programme aus, die auf deinem Computer
+installiert sind. Die App bringt sie nicht mit. Unter Android öffnen sich
+Typst-Dokumente nur als Quelltext, ohne Vorschau, und **PDF**, **PNG-Seiten**
+und **SVG-Seiten** schlagen mit einem Fehler fehl.
 
-Prüfe nach der Installation eines Binaries unter **Einstellungen → Plugins →
-Typst**, ob das Plugin es findet – jedes deklarierte Binary hat eine
-Schaltfläche **Prüfen**, die es über deinen `PATH` auflöst und den gefundenen
-Pfad anzeigt.
+## `typst` installieren
 
-## `typst` – erforderlich für Vorschau und Export
+Installiere das Kommandozeilenprogramm
+[`typst`](https://github.com/typst/typst), zum Beispiel:
 
-Installiere das [`typst`](https://github.com/typst/typst)-CLI. Das Plugin
-übergibt ihm deinen Quelltext und zeigt das kompilierte PDF als Vorschau; dasselbe
-Binary erzeugt PDF-Exporte.
+- macOS: `brew install typst`
+- Windows: `winget install --id Typst.Typst`
+- Jedes System mit Rust: `cargo install --locked typst-cli`
 
-Ohne es lassen sich Typst-Notizen weiterhin öffnen – aber im **Nur-Quelltext**-
-Modus, ohne Vorschau und ohne Export.
+Das Plugin kompiliert deinen Quelltext damit, zeigt das Ergebnis als Vorschau
+und nutzt es für die Exporte **PDF**, **PNG-Seiten** und **SVG-Seiten**.
 
-## `tinymist` – optional, für die Live-Vorschau
+Fehlt `typst`, bleiben diese drei Exporte im Menü **Exportieren**, schlagen
+aber mit einem Fehler fehl, und **Typst-Quelltext** funktioniert weiter. Fehlen
+`typst` und `tinymist`, öffnen sich Typst-Dokumente nur als Quelltext, ohne
+Vorschau.
 
-Installiere [`tinymist`](https://github.com/Myriad-Dreamin/tinymist) für eine
-inkrementelle Live-Vorschau mit **Klick-zur-Quelle**: Ein Klick in die Vorschau
-springt im Editor an die passende Stelle im Quelltext.
+## `tinymist` für eine schnellere Vorschau ergänzen
 
-Es ist optional. Ohne es erhältst du weiterhin eine Vorschau über `typst`, nur
-nach kurzer Verzögerung neu kompiliert statt inkrementell aktualisiert.
+Ist [`tinymist`](https://github.com/Myriad-Dreamin/tinymist) installiert,
+aktualisiert sich die Vorschau beim Tippen, und ein Klick in die Vorschau setzt
+den Cursor an die passende Stelle im Quelltext. Die Vorschau erscheint dann
+auch ohne `typst`. Fehlt `tinymist`, kompiliert das Plugin das ganze Dokument
+mit `typst` neu, kurz nachdem du aufgehört hast zu tippen.
+
+## Prüfen, ob die App sie findet
+
+**Native Werkzeuge** in den Einstellungen dieses Plugins listet beide
+Programme. **Prüfen** zeigt **Im PATH gefunden** mit der gefundenen Datei oder
+**Nicht im PATH gefunden**.
+
+Die App sucht in den Ordnern des `PATH`, mit dem sie gestartet wurde, und der
+kann sich von dem deines Terminals unterscheiden. Findet **Prüfen** ein
+Programm nicht, das dein Terminal findet, starte die App aus diesem Terminal.

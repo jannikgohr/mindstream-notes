@@ -1,90 +1,92 @@
 # LanguageTool
 
-Grammar and style checking, alongside the built-in spellchecker.
+This plugin sends your note text to a LanguageTool server and marks what the
+app's dictionary can't judge: agreement, punctuation, word order and style. By
+default it also takes over spelling. LanguageTool weighs the whole sentence,
+so its suggestions are usually better than the dictionary's.
 
-This plugin adds what a dictionary cannot judge: agreement, punctuation, word
-order and style.
+It works in the desktop and Android apps. In the web app your browser checks
+spelling, and the LanguageTool browser extension works there instead.
 
-It can also take over **spelling**, and by default it does. LanguageTool weighs
-the whole sentence rather than comparing strings, so its suggestions are usually
-better ordered than the built-in dictionary's — and it knows German
-abbreviations natively. Turn _Check spelling too_ off to keep spelling local.
-
-Only ever one checker marks a given word. When LanguageTool is checking
-spelling, the built-in dictionary's spelling findings are suppressed
-paragraph by paragraph — and only for paragraphs LanguageTool actually
-answered. If the server is slow, unreachable or switched off, the local
-dictionary silently covers those paragraphs instead, so you are never left
-without spellchecking.
-
-Words in your personal dictionary are honoured either way. LanguageTool's API
-has no per-request word list, so accepted words are filtered out of its
-spelling results on your machine.
+It checks nothing unless **Check spelling** is on under
+**Settings → Language → Spelling** and at least one language is selected in
+**Languages** there. Turning **Check spelling** off stops grammar and style
+marks too.
 
 ## Before you turn it on
 
-**Your note text is sent to the server you configure, on every check.** That is
-how LanguageTool works: it needs the sentence to judge the sentence. Nothing is
-sent until you set a server URL, and nothing is sent by the built-in
-spellchecker at any point.
-
-For that reason, running your own server is the recommended setup.
+**Your note text goes to the server you set, on every check.** Nothing is sent
+until you enter a **Server URL**. If you don't want a third party to read your
+notes, run your own server.
 
 ## Running your own server
 
-The official image needs no configuration to get started:
+The `erikvl87/languagetool` Docker image runs without any configuration:
 
 ```bash
 docker run -d --rm -p 8081:8010 erikvl87/languagetool
 ```
 
-Then set **Server URL** to `http://localhost:8081` and leave the account fields
-empty. Local servers do not authenticate.
+Turn the plugin on, then in **Settings → Plugins → LanguageTool → Server** set
+**Server URL** to `http://localhost:8081` and leave **Account e-mail** and
+**API key** empty.
 
-The image ships without n-gram data, which powers the rules that catch confusions
-between real words (`there` / `their`). Adding it improves results considerably
-at the cost of several gigabytes on disk — see the image's documentation.
+The image comes without n-gram data, which catches mix-ups between real words
+such as `there` and `their`. Adding it improves results a lot and takes several
+gigabytes of disk. The image's documentation says how.
 
-**Check** verifies three things: that the server answers, that it is actually
-LanguageTool, and that it offers the languages you write in. It does not test
-grammar quality — n-grams and per-language rule sets are optional downloads, so
-a server without them is correctly configured, just less thorough.
+**Check** under **Text checkers** confirms that the server answers, that it is
+LanguageTool, and that the account e-mail and API key work if you entered
+them. Selected languages the server lacks appear after
+**Not offered by this server:**. It doesn't test how thorough the server is,
+so a server without n-grams passes.
 
-## Using the hosted API instead
+## Using the hosted API
 
-Set **Server URL** to `https://api.languagetoolplus.com`, and fill in the account
-e-mail and API key from your LanguageTool account. Both are required together.
+Set **Server URL** to `https://api.languagetoolplus.com` and enter the
+**Account e-mail** and **API key** of your LanguageTool account. The API needs
+both.
 
-Two things to know: the free tier is rate-limited, so long notes may return
-partial results; and your note text is processed by a third party under their
-privacy policy rather than yours.
+LanguageTool then processes your note text under its own privacy policy. The
+free tier is rate-limited. When a check hits the limit, the app drops that
+check's results and the dictionary takes over spelling until the next one
+succeeds.
 
-## Configuration
+## Settings
 
-| Setting            | Needed for                                    |
-| ------------------ | --------------------------------------------- |
-| Server URL         | Always. Empty means the checker does nothing. |
-| Check spelling too | Optional. On by default.                      |
-| Account e-mail     | Hosted API only                               |
-| API key            | Hosted API only                               |
+These are in **Settings → Plugins → LanguageTool → Server**.
 
-The server URL may include `/v2` or a trailing slash — both are accepted.
+| Setting                | What it does                                                                    |
+| ---------------------- | ------------------------------------------------------------------------------- |
+| **Check spelling too** | On by default. Turn it off to keep spelling with the app's dictionary.          |
+| **Server URL**         | The server's address. Empty means nothing is checked. `/v2` at the end is fine. |
+| **Account e-mail**     | Hosted API only.                                                                |
+| **API key**            | Hosted API only.                                                                |
 
-The e-mail and key stay on this device and are never synced with your notes.
-The desktop app encrypts the key with a key from the system keystore and leaves
-it out of backups.
+All four apply to this device only and don't sync. The desktop and Android
+apps encrypt the API key with a key from the system keystore, so on Linux
+saving it needs a Secret Service provider such as GNOME Keyring or KeePassXC.
+Backups leave the key out, so enter it again after restoring one.
 
 ## What you will see
 
-Three colours, following LanguageTool's own convention: red for spelling, amber
-for grammar, blue for style. Style is dotted rather than wavy, so advice does not
-shout like an error. Right-click any of them for LanguageTool's suggestions, in
-its own ranking.
+Red wavy lines mark spelling, amber wavy lines grammar, and blue dotted lines
+style. Right-click a marked word, or long-press it on a phone, for
+LanguageTool's suggestions in its own order.
 
-Results can differ slightly from the browser add-on. It sends far more
-surrounding text than a note editor does, and some rules only fire with that
-context. Where a paragraph is too short for language detection to be trusted,
-this plugin names the language outright instead of guessing.
+Words in your **Personal dictionary** are never marked as misspelled.
 
-If the server is unreachable, that checker simply stops contributing. Spelling
-keeps working, and the failure is not repeated as an error on every paragraph.
+With one language selected in **Languages**, the app tells the server which
+language you write in. With several, the server detects the language of each
+part of the note, choosing among the ones you selected.
+
+## When the server is slow or unreachable
+
+Only one checker marks spelling at a time. While LanguageTool checks spelling,
+the app's dictionary waits a few seconds for its answer, then marks spelling
+itself until LanguageTool replies.
+
+If the server can't be reached, or one part of a long note fails, the app drops
+the results of that check. The dictionary keeps checking spelling, grammar and
+style marks stop until the server is back, and **Text checkers** shows
+**Failing** with the error.

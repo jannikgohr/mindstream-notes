@@ -1,27 +1,38 @@
 # Requirements
 
-Typst rendering runs the real Typst compiler, so the plugin needs binaries
-installed on your machine and reachable on your `PATH`. Nothing is bundled, and
-native binaries are desktop-only — Typst notes have no preview on mobile.
+On desktop, the plugin runs Typst programs installed on your computer. The app
+doesn't include them. On Android, Typst documents open as source only, with no
+preview, and **PDF**, **PNG pages** and **SVG pages** fail with an error.
 
-After installing a binary, confirm the plugin can find it under **Settings →
-Plugins → Typst** — each declared binary has a **Check** button that resolves it
-from your `PATH` and shows the path it found.
+## Install `typst`
 
-## `typst` — required for preview and export
+Install the [`typst`](https://github.com/typst/typst) command-line program,
+for example:
 
-Install the [`typst`](https://github.com/typst/typst) CLI. The plugin feeds your
-source to it and shows the compiled PDF as the preview; the same binary produces
-PDF exports.
+- macOS: `brew install typst`
+- Windows: `winget install --id Typst.Typst`
+- Any system with Rust: `cargo install --locked typst-cli`
 
-Without it, Typst notes still open — but in **source-only** mode, with no
-preview and no export.
+The plugin compiles your source with it, shows the result as the preview and
+uses it for the **PDF**, **PNG pages** and **SVG pages** exports.
 
-## `tinymist` — optional, for live preview
+Without `typst`, those three exports stay in the **Export** menu but fail with
+an error, and **Typst source** still works. With neither `typst` nor
+`tinymist`, Typst documents open as source only, with no preview.
 
-Install [`tinymist`](https://github.com/Myriad-Dreamin/tinymist) for an
-incremental live preview with **click-to-source**: clicking in the preview jumps
-the editor to the matching spot in your source.
+## Add `tinymist` for a faster preview
 
-It's optional. Without it you still get a preview via `typst`, just recompiled on
-a short debounce rather than updated incrementally.
+With [`tinymist`](https://github.com/Myriad-Dreamin/tinymist) installed, the
+preview updates as you type, and clicking in the preview moves the cursor to
+that spot in the source. It shows the preview even without `typst`. Without
+`tinymist`, the plugin recompiles the whole document with `typst` shortly
+after you stop typing.
+
+## Check that the app finds them
+
+**Native tools** in this plugin's settings lists both programs. **Check** shows
+**Found on PATH** with the file it found, or **Not found on PATH**.
+
+The app looks in the folders on the `PATH` it was started with, which can
+differ from your terminal's. If **Check** can't find a program your terminal
+finds, start the app from that terminal.

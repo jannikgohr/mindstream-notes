@@ -1,25 +1,28 @@
 # Callouts
 
-Callouts are blockquotes whose first line starts with a type in brackets.
-Obsidian and GitHub write them the same way:
+A callout is a blockquote whose first line starts with a type in brackets,
+written the same way as in Obsidian and GitHub:
 
 ```markdown
 > [!note] An optional title
 > The body of the callout.
 ```
 
-With this plugin on, the Markdown editor draws them as coloured boxes. The note
-itself still holds an ordinary blockquote, so nothing changes in the file when
-you turn the plugin off: callouts show as plain quotes again.
+To write one, start a blockquote with `>` and a space, then type the marker, a
+space and, if you want one, a title. The Markdown editor draws it as a coloured
+box.
+
+The note still holds an ordinary blockquote. Turn the plugin off and callouts
+show as plain quotes again, with nothing changed in the note.
 
 ## Types
 
-The type picks the colour. Leave the title out and the type is shown instead.
+The type picks the colour. Without a title, the box shows the type as its
+title, so `[!my-type]` reads "My type".
 
-Known types also get an icon. While the cursor is outside the callout's first
-line, the icon takes the place of `[!type]`. Move the cursor or a selection
-into that line, or click the icon, and the marker shows again so you can edit
-it. Unknown types keep their marker and get no icon.
+Known types also get an icon, which stands in for `[!type]` while the cursor is
+outside that line. Move the cursor into the line, or click the icon, to edit
+the marker. Unknown types keep their marker visible and get no icon.
 
 | Colour | Types                                                                    |
 | ------ | ------------------------------------------------------------------------ |
@@ -34,7 +37,7 @@ Types ignore case, so GitHub's `[!WARNING]` works too.
 
 ## Limits
 
-- A `+` or `-` after the type (`[!tip]-`) is kept in the note, but callouts do
-  not fold.
-- Callouts show in the Markdown editor. The source view, version history and
+- Callouts don't fold. A `+` or `-` after the type (`[!tip]-`) stays in the
+  note for other apps.
+- Only the Markdown editor draws callouts. The source view, version history and
   exports show the blockquote as written.

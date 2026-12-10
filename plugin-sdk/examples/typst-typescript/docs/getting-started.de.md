@@ -1,46 +1,65 @@
 # Typst
 
-Schreibe und betrachte [Typst](https://typst.app)-Dokumente als Notizen. Eine
-Typst-Notiz zeigt Quelltext und live gerenderte Vorschau zusammen, sodass du
-Briefe, Berichte oder mathematiklastige Notizen setzen kannst, ohne die App zu
-verlassen.
+Dieses Beispiel-Plugin ist das Kern-Plugin Typst, in TypeScript geschrieben.
+Es lässt sich neben Typst installieren, ohne es zu ersetzen. Sind beide an,
+listen die Erstellen-Menüs **Typst-Dokument** zweimal, und jedes Dokument
+gehört zu dem Plugin, das es angelegt hat.
 
-Dieses Plugin ist **standardmäßig deaktiviert** – aktiviere es unter
-**Einstellungen → Plugins → Typst**.
+Es bringt Typst-Dokumente mit: Notizen in
+[Typst](https://typst.app)-Auszeichnung mit einer Vorschau der gesetzten Seiten
+neben dem Quelltext. Auf dem Desktop brauchen die Vorschau und die meisten
+Exporte Typst-Programme auf deinem Computer; siehe **Voraussetzungen**.
+
+Das Plugin ist standardmäßig aus, und du schaltest es einmal pro Tresor ein:
+Schalte unter **Einstellungen → Plugins** für das Plugin
+**In diesem Tresor aktivieren** ein.
 
 ## Ein Typst-Dokument erstellen
 
-Öffne das Erstellen-Menü (die Schaltfläche **Neu** in der Dateibaum-Leiste oder
-das mobile Erstellen-Menü) und wähle **Typst-Dokument**. Du beginnst mit einem
-kleinen Platzhalter-Dokument, das du sofort bearbeiten kannst.
+Klicke mit der rechten Maustaste auf eine leere Stelle im Dateibaum oder auf
+einen Ordner und wähle **Typst-Dokument**. In der Befehlspalette gibt es
+außerdem **Neue Notiz aus Typst-Dokument**.
 
-Da Typst eine eigene Notizart mitbringt, bleibt eine Vorlage dieser Art beim
-Erstellen ein Typst-Dokument – kombiniere das mit dem **Vorlagen**-Plugin, um
-vorgestaltete Dokumente mit bereits eingesetzten `{{title}}`, `{{date}}`, …
-zu erzeugen.
+Ein neues Dokument beginnt mit einer Überschrift und einer Textzeile, die du
+ersetzen kannst.
 
 ## Ansichten
 
-Eine Typst-Notiz kann auf drei Arten angezeigt werden. Wechsle mit dem
-Ansichts-Umschalter im Editor oder lege eine Standardansicht unter
-**Einstellungen → Plugins → Typst → Editor** fest:
+Wechsle die Ansicht mit der Ansichts-Schaltfläche im Editor:
 
-- **Live-Vorschau** – nur das gerenderte Dokument.
-- **Quelltext** – nur der Typst-Quelltext.
-- **Geteilt** (Standard) – Quelltext und Vorschau nebeneinander.
+- **Live-Vorschau** zeigt nur das gesetzte Dokument.
+- **Quelltext** zeigt nur den Typst-Quelltext.
+- **Geteilt** zeigt beides nebeneinander. In einem schmalen Fenster steht die
+  Vorschau unter dem Quelltext.
 
-## Formatierungs-Kürzel
+Unter **Einstellungen → Plugins → Typst (TypeScript example) → Editor**:
 
-Die Editor-Symbolleiste bietet Kürzel für häufige Typst-Syntax:
+- **Standardansicht** legt fest, in welcher Ansicht ein Dokument öffnet.
+  Standard ist **Geteilt**, und die Einstellung gilt nur auf diesem Gerät.
+- **Teilweises Rendern**, standardmäßig an, zeichnet nur die sichtbaren Seiten,
+  damit lange Dokumente flüssig scrollen. Es wirkt nur mit `tinymist` und
+  greift beim nächsten Öffnen einer Vorschau.
 
-- **Überschrift** fügt `= ` ein
-- **Fett** umschließt die Auswahl mit `*…*`
-- **Kursiv** umschließt sie mit `_…_`
-- **Mathematik** umschließt sie mit `$ … $`
-- **Liste** fügt `- ` ein
+Meldet der Editor, dass `typst` nicht gefunden wurde, installiere es und drücke
+**Erneut prüfen**.
 
-## Als PDF exportieren
+## Werkzeugleiste
 
-Wenn das `typst`-Binary installiert ist (siehe **Voraussetzungen**), exportiere
-die Notiz über ihr Export-Menü als PDF – derselbe Compiler, der die Vorschau
-zeichnet, erzeugt die Datei.
+Die Werkzeugleiste des Editors schreibt Typst-Syntax:
+
+- **Fett** umschließt die Auswahl mit `*…*`.
+- **Kursiv** umschließt sie mit `_…_`.
+- **Text → Überschrift 1** fügt `= ` ein.
+- **Liste → Aufzählung** fügt `- ` ein.
+- **Erweitert → Mathematik** umschließt die Auswahl mit `$ … $`.
+
+## Exportieren
+
+Klicke mit der rechten Maustaste auf das Dokument im Dateibaum und wähle
+**Exportieren**:
+
+- **PDF** speichert das gesetzte Dokument.
+- **PNG-Seiten** und **SVG-Seiten** speichern ein Bild pro Seite, bei mehreren
+  Seiten in einer ZIP-Datei. Dokumente mit mehr als 1000 Seiten lassen sich
+  nicht als Bilder exportieren.
+- **Typst-Quelltext** speichert die `.typ`-Datei. Das geht auch ohne `typst`.
