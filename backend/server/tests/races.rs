@@ -491,19 +491,9 @@ async fn sockets_of_a_session_that_ended_unheard_close_when_the_listener_returns
     // A server of its own, so that cutting its listener off disturbs no
     // other test, and named so that its connections can be told apart.
     let name = format!("mindstream-races-{}", std::process::id());
-    let url = {
-        let name = name.clone();
-        common::start_server(move |config| {
-            let separator = if config.database_url.contains('?') {
-                '&'
-            } else {
-                '?'
-            };
-            config
-                .database_url
-                .push_str(&format!("{separator}application_name={name}"));
-        })
-    };
+    let url = common::start_server(|config| {
+        config.database_url = common::database_url_with(&format!("application_name={name}"));
+    });
     let device = Device::signup(&url, "missed-revocation").await;
     let collection = device.create_collection().await;
     let item = device.add_item(&collection).await;

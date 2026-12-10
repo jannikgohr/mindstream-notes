@@ -479,10 +479,10 @@ pub(crate) async fn reclaim_blobs(
     Ok(reclaimed)
 }
 
-/// Sweep for blobs nothing uses, now and then for as long as the process
-/// runs, see [`reclaim_blobs`].
-pub fn reclaim_blobs_periodically(state: AppState) {
-    tokio::spawn(async move {
+/// Sweep for blobs nothing uses, now and then for as long as `tasks` runs,
+/// see [`reclaim_blobs`].
+pub fn reclaim_blobs_periodically(tasks: &mut tokio::task::JoinSet<()>, state: AppState) {
+    tasks.spawn(async move {
         let mut tick = tokio::time::interval(RECLAIM_EVERY);
         loop {
             tick.tick().await;

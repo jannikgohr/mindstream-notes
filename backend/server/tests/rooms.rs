@@ -7,7 +7,7 @@ use common::raw::{
     Device, Frame, Socket, ACCESS, ADMIN, JOINED, LEFT, PRESENCE, READ_ONLY, READ_WRITE, SYNC,
     UPDATE,
 };
-use mindstream_server::{admin, AppState, Config};
+use mindstream_server::admin;
 
 /// An owner with one collection holding one item, on the shared server.
 async fn space() -> (Device, String, String) {
@@ -280,19 +280,9 @@ async fn raising_the_format_closes_the_rooms() {
 #[tokio::test]
 async fn a_raise_missed_while_not_listening_closes_the_rooms_on_reconnect() {
     let name = format!("rooms-missed-raise-{}", common::unique());
-    let url = {
-        let name = name.clone();
-        common::start_server(move |config| {
-            let separator = if config.database_url.contains('?') {
-                '&'
-            } else {
-                '?'
-            };
-            config
-                .database_url
-                .push_str(&format!("{separator}application_name={name}"));
-        })
-    };
+    let url = common::start_server(|config| {
+        config.database_url = common::database_url_with(&format!("application_name={name}"));
+    });
     let owner = Device::signup(&url, "owner").await;
     let raised = owner.create_collection().await;
     let raised_item = owner.add_item(&raised).await;
@@ -467,13 +457,7 @@ async fn disabling_an_account_from_the_command_line_closes_its_sockets() {
     // The admin command runs in another process. Here it is another
     // connection to the same database, which is all the server can see of
     // it either way.
-    let blob_dir = std::env::temp_dir().join(format!(
-        "mindstream-server-test-admin-{}",
-        std::process::id()
-    ));
-    let other = AppState::connect(Config::for_tests(common::database_url(), blob_dir))
-        .await
-        .unwrap();
+    let other = common::admin_state().await;
     assert!(admin::set_disabled(&other, &owner.name, true)
         .await
         .unwrap());

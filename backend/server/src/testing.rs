@@ -24,7 +24,7 @@ pub async fn pool() -> PgPool {
     )
     .await
     .expect("a blob directory");
-    crate::generation::prepare(&pool, &blobs, "under test")
+    crate::generation::prepare(&pool, &blobs, "under test", crate::Role::Serve)
         .await
         .expect("a database at this data generation");
     pool

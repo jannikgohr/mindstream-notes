@@ -111,7 +111,27 @@ pub enum StartError {
     OtherBlobs(String),
     SecretKey(std::io::Error),
     WebApp(std::io::Error),
+    /// An admin command found no blob directory or secret key that a
+    /// server on this database made.
+    NotServed(String),
 }
+
+/// What a process opens the server's data for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    /// Serve it. The first start pairs an empty blob directory with the
+    /// database and creates the secret key.
+    Serve,
+    /// Run an admin command on it. Uses only what a server already made,
+    /// so that a run outside the server's container fails instead of
+    /// setting up a blob directory and key of its own.
+    Admin,
+}
+
+/// How an admin command finds what the server made.
+pub(crate) const RUN_WHERE_SERVED: &str =
+    "Run admin commands where the server runs, with its settings: from the directory \
+     that holds compose.yml, as `docker compose exec server mindstream-server ...`.";
 
 impl std::fmt::Display for StartError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -141,6 +161,7 @@ impl std::fmt::Display for StartError {
             StartError::OtherBlobs(refusal) => f.write_str(refusal),
             StartError::SecretKey(err) => write!(f, "secret key: {err}"),
             StartError::WebApp(err) => write!(f, "web app: {err}"),
+            StartError::NotServed(refusal) => f.write_str(refusal),
         }
     }
 }
@@ -161,9 +182,10 @@ impl AppState {
     }
 
     /// Connect to the database, bring its schema up to date and load the
-    /// server's secret.
-    pub async fn connect(config: Config) -> Result<Self, StartError> {
-        let web = match config.web_dir() {
+    /// server's secret. Starts nothing: [`serve`] runs the server's
+    /// background work for as long as it serves.
+    pub async fn open(config: Config, role: Role) -> Result<Self, StartError> {
+        let web = match config.web_dir().filter(|_| role == Role::Serve) {
             Some(dir) => Some(web::WebApp::load(dir).await.map_err(StartError::WebApp)?),
             None => None,
         };
@@ -172,14 +194,30 @@ impl AppState {
             .connect(&config.database_url)
             .await
             .map_err(StartError::Database)?;
-        let blobs = BlobStore::open(&config.blob_dir)
-            .await
-            .map_err(StartError::Blobs)?;
-        generation::prepare(&pool, &blobs, &config.database_name()).await?;
+        let blobs = match role {
+            Role::Serve => BlobStore::open(&config.blob_dir).await,
+            Role::Admin => BlobStore::open_existing(&config.blob_dir).await,
+        }
+        .map_err(|err| match err.kind() {
+            std::io::ErrorKind::NotFound if role == Role::Admin => StartError::NotServed(format!(
+                "There is no blob directory at {}, so no server has started with these \
+                 settings. Nothing was changed.\n{RUN_WHERE_SERVED}",
+                config.blob_dir.display()
+            )),
+            _ => StartError::Blobs(err),
+        })?;
+        // An admin command refuses before it changes anything: before
+        // migrations, and before the database gets keys of its own.
+        let admin_vault = match role {
+            Role::Admin => Some(load_vault(&config, role).await?),
+            Role::Serve => None,
+        };
+        generation::prepare(&pool, &blobs, &config.database_name(), role).await?;
         let keys = Keys::load(&pool).await.map_err(StartError::Database)?;
-        let vault = vault::Vault::load(config.secret_key.as_deref(), &config.secret_key_file())
-            .await
-            .map_err(StartError::SecretKey)?;
+        let vault = match admin_vault {
+            Some(vault) => vault,
+            None => load_vault(&config, role).await?,
+        };
         let auth_limiter =
             edge::RateLimiter::new(config.auth_rate_per_minute, config.auth_rate_burst);
         let lookup_limiter =
@@ -233,11 +271,26 @@ impl AppState {
             web,
             config,
         }));
-        events::listen(state.clone());
-        edge::forget_idle_callers(state.clone());
-        chunks::reclaim_blobs_periodically(state.clone());
         Ok(state)
     }
+}
+
+/// The secret key, which only [`Role::Serve`] creates when it is missing.
+async fn load_vault(config: &Config, role: Role) -> Result<vault::Vault, StartError> {
+    vault::Vault::load(
+        config.secret_key.as_deref(),
+        &config.secret_key_file(),
+        role == Role::Serve,
+    )
+    .await
+    .map_err(|err| match err.kind() {
+        std::io::ErrorKind::NotFound if role == Role::Admin => StartError::NotServed(format!(
+            "There is no secret key at {}, so no server has started with these settings. \
+             Nothing was changed.\n{RUN_WHERE_SERVED}",
+            config.secret_key_file().display()
+        )),
+        _ => StartError::SecretKey(err),
+    })
 }
 
 async fn healthz() -> &'static str {
@@ -495,6 +548,7 @@ pub fn listen_is_loopback(listen: &str) -> bool {
 }
 
 /// Serve until `shutdown` resolves, then let the requests under way finish.
+/// The server's background work runs only while this does.
 pub async fn serve(
     listener: tokio::net::TcpListener,
     state: AppState,
@@ -521,6 +575,11 @@ pub async fn serve(
         Arc::clone(&state.connections),
         state.config.trusted_proxies(),
     );
+    // Dropped on return, which aborts every task in it.
+    let mut background = tokio::task::JoinSet::new();
+    events::listen(&mut background, state.clone());
+    edge::forget_idle_callers(&mut background, state.clone());
+    chunks::reclaim_blobs_periodically(&mut background, state.clone());
     edge::serve(listener, router(state), shutdown).await;
     Ok(())
 }

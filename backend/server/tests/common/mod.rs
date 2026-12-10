@@ -16,12 +16,20 @@ use std::sync::OnceLock;
 
 use etebase::{Account, Client, Collection, CollectionAccessLevel, ItemMetadata, User};
 use mindstream_server::config::SignupPolicy;
-use mindstream_server::{serve, AppState, Config};
+use mindstream_server::{serve, AppState, Config, Role};
 
 const DEFAULT_DATABASE_URL: &str = "postgres://mindstream:mindstream@127.0.0.1:15432/mindstream";
 
 pub fn database_url() -> String {
     std::env::var("MINDSTREAM_TEST_DATABASE_URL").unwrap_or_else(|_| DEFAULT_DATABASE_URL.into())
+}
+
+/// [`database_url`] with one more query parameter, such as
+/// `application_name=x`.
+pub fn database_url_with(parameter: &str) -> String {
+    let url = database_url();
+    let separator = if url.contains('?') { '&' } else { '?' };
+    format!("{url}{separator}{parameter}")
 }
 
 /// Wait until some backend is stuck on a lock while running a query that
@@ -51,15 +59,28 @@ pub async fn wait_until_blocked(pool: &sqlx::PgPool, marker: &str) {
 
 /// Start a server on a free port and return its URL. It lives until the test
 /// process exits.
-pub fn start_server(configure: impl FnOnce(&mut Config) + Send + 'static) -> String {
+pub fn start_server(configure: impl FnOnce(&mut Config)) -> String {
     start_server_with_state(configure).0
 }
 
 /// [`start_server`], and the state of the server for watching it from
 /// inside.
-pub fn start_server_with_state(
-    configure: impl FnOnce(&mut Config) + Send + 'static,
-) -> (String, AppState) {
+pub fn start_server_with_state(configure: impl FnOnce(&mut Config)) -> (String, AppState) {
+    let mut config = test_config();
+    configure(&mut config);
+    launch(config)
+}
+
+fn test_config() -> Config {
+    let blob_dir = std::env::temp_dir().join(format!(
+        "mindstream-server-test-{}-{}",
+        std::process::id(),
+        unique()
+    ));
+    Config::for_tests(database_url(), blob_dir)
+}
+
+fn launch(config: Config) -> (String, AppState) {
     let (ready, started) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -67,20 +88,15 @@ pub fn start_server_with_state(
             .build()
             .expect("tokio runtime");
         runtime.block_on(async move {
-            let blob_dir = std::env::temp_dir().join(format!(
-                "mindstream-server-test-{}-{}",
-                std::process::id(),
-                unique()
-            ));
-            let mut config = Config::for_tests(database_url(), blob_dir);
-            configure(&mut config);
-            let state = AppState::connect(config).await.unwrap_or_else(|err| {
-                panic!(
-                    "could not start the test server ({err}). These tests need Postgres: \
-                     run `docker compose -f backend/server/compose.dev.yml up -d`, or set \
-                     MINDSTREAM_TEST_DATABASE_URL."
-                )
-            });
+            let state = AppState::open(config, Role::Serve)
+                .await
+                .unwrap_or_else(|err| {
+                    panic!(
+                        "could not start the test server ({err}). These tests need Postgres: \
+                         run `docker compose -f backend/server/compose.dev.yml up -d`, or set \
+                         MINDSTREAM_TEST_DATABASE_URL."
+                    )
+                });
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
                 .await
                 .expect("bind a free port");
@@ -96,10 +112,18 @@ pub fn start_server_with_state(
     (format!("http://{address}"), state)
 }
 
-/// The server most tests share: open signup, nothing else special.
+/// The server most tests share, and its settings: open signup, nothing else
+/// special.
+fn shared() -> &'static (String, Config) {
+    static SHARED: OnceLock<(String, Config)> = OnceLock::new();
+    SHARED.get_or_init(|| {
+        let config = test_config();
+        (launch(config.clone()).0, config)
+    })
+}
+
 pub fn server() -> &'static str {
-    static URL: OnceLock<String> = OnceLock::new();
-    URL.get_or_init(|| start_server(|_| {}))
+    &shared().0
 }
 
 pub fn unique() -> u64 {
@@ -220,12 +244,9 @@ pub fn closed_signup(config: &mut Config) {
 }
 
 /// The server's state the way the command line gets it: its own connection
-/// to the database the test servers use.
+/// to the database, with the settings of the server most tests share.
 pub async fn admin_state() -> AppState {
-    let blob_dir = std::env::temp_dir().join(format!(
-        "mindstream-server-test-admin-{}",
-        std::process::id()
-    ));
-    let config = Config::for_tests(database_url(), blob_dir);
-    AppState::connect(config).await.expect("connect as admin")
+    AppState::open(shared().1.clone(), Role::Admin)
+        .await
+        .expect("open as admin")
 }

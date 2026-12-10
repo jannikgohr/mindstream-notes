@@ -13,18 +13,19 @@ use sqlx::PgConnection;
 
 use crate::blob::BlobStore;
 use crate::keys::{random_bytes, to_base64};
-use crate::{generation, StartError};
+use crate::{generation, Role, StartError, RUN_WHERE_SERVED};
 
 /// The file in the blob directory that holds the id.
 pub const MARKER: &str = "database.id";
 
-/// Check that `blobs` belongs to the database, and pair the two when the
-/// directory holds no blobs yet. Runs inside the transaction that prepares
+/// Check that `blobs` belongs to the database, and for [`Role::Serve`] pair
+/// the two when the directory holds no blobs yet. Runs inside the transaction that prepares
 /// the database, so a refusal leaves it as it was.
 pub(crate) async fn check(
     conn: &mut PgConnection,
     blobs: &BlobStore,
     database: &str,
+    role: Role,
 ) -> Result<(), StartError> {
     let recorded: Option<String> = sqlx::query_scalar("SELECT id FROM blob_directory")
         .fetch_optional(&mut *conn)
@@ -57,6 +58,11 @@ pub(crate) async fn check(
                 marker_path.display()
             )),
         ),
+        (_, None) if role == Role::Admin => Err(StartError::NotServed(format!(
+            "The blob directory {} has no {MARKER} file, so no server on the database \
+             {database} has used it. Nothing was changed.\n{RUN_WHERE_SERVED}",
+            blobs.root().display()
+        ))),
         (Some(recorded), None) if holds_blobs => refuse(
             format!("the directory holds blobs but no {MARKER} file"),
             Some(format!(

@@ -8,7 +8,7 @@
 use sqlx::PgPool;
 
 use crate::blob::BlobStore;
-use crate::{blob_dir, StartError};
+use crate::{blob_dir, Role, StartError};
 
 /// 1 is everything before 0.5.0, which never recorded a generation.
 pub const DATA_GENERATION: i32 = 2;
@@ -27,7 +27,8 @@ pub(crate) fn docs_link(section: &str) -> String {
 
 /// Bring an empty database up to this release, or the schema of one at this
 /// release's generation up to date, and check that `blobs` belongs to it.
-/// Refuses anything else and changes nothing in the database.
+/// Refuses anything else and changes nothing in the database. Only
+/// [`Role::Serve`] pairs a blob directory that is not paired yet.
 ///
 /// Everything runs in one transaction, so a first start that fails partway
 /// leaves the database as empty as it found it. `database` names it in a
@@ -36,6 +37,7 @@ pub(crate) async fn prepare(
     pool: &PgPool,
     blobs: &BlobStore,
     database: &str,
+    role: Role,
 ) -> Result<(), StartError> {
     let mut tx = pool.begin().await.map_err(StartError::Database)?;
     // Two servers starting on one empty database would both see it empty.
@@ -80,6 +82,6 @@ pub(crate) async fn prepare(
             .await
             .map_err(StartError::Database)?;
     }
-    blob_dir::check(&mut tx, blobs, database).await?;
+    blob_dir::check(&mut tx, blobs, database, role).await?;
     tx.commit().await.map_err(StartError::Database)
 }

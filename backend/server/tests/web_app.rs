@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
-use mindstream_server::{AppState, Config};
+use mindstream_server::{AppState, Config, Role};
 use sha2::{Digest, Sha256};
 
 const BOOT_SCRIPT: &str = "window.booted = true;";
@@ -158,7 +158,7 @@ async fn a_web_directory_without_the_app_stops_the_server_from_starting() {
     std::fs::create_dir_all(&empty).unwrap();
     let mut config = Config::for_tests(common::database_url(), empty.join("blobs"));
     config.web_dir = Some(empty.clone());
-    let refusal = AppState::connect(config)
+    let refusal = AppState::open(config, Role::Serve)
         .await
         .err()
         .expect("a server with nothing to serve as its app")

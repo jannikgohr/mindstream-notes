@@ -1,6 +1,6 @@
 use clap::{Parser, Subcommand};
 use mindstream_server::limits::Entitlements;
-use mindstream_server::{admin, listen_is_loopback, serve, AppState, Config};
+use mindstream_server::{admin, listen_is_loopback, serve, AppState, Config, Role};
 
 #[derive(Parser)]
 #[command(name = "mindstream-server", version, about)]
@@ -294,11 +294,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     match cli.command.unwrap_or(Command::Serve) {
         Command::Healthcheck => healthcheck(&cli.config.listen).await?,
         Command::User { command } => {
-            let state = AppState::connect(cli.config).await?;
+            let state = AppState::open(cli.config, Role::Admin).await?;
             manage_users(&state, command).await?;
         }
         Command::SignupCode { command } => {
-            let state = AppState::connect(cli.config).await?;
+            let state = AppState::open(cli.config, Role::Admin).await?;
             manage_signup_codes(&state, command).await?;
         }
         Command::Serve => {
@@ -336,7 +336,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                      or a caller inside one can pick the address it is counted under"
                 );
             }
-            let state = AppState::connect(cli.config).await?;
+            let state = AppState::open(cli.config, Role::Serve).await?;
             let listener = tokio::net::TcpListener::bind(&listen).await?;
             tracing::info!("listening on {}", listener.local_addr()?);
             serve(listener, state, shutdown_signal()).await?;
