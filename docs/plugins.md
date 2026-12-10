@@ -108,7 +108,8 @@ From the browser version, the server must allow the page's origin (CORS).
 
 ### Journal
 
-Adds **Journal** to the sidebar: a month calendar showing which days
+Adds **Journal** to the sidebar, and to the toolbar above the notes in the
+mobile app: a month calendar showing which days
 have a daily note and how many other notes were created or edited, with that
 day's notes listed below. Clicking a day selects it. Double-click a day, or use
 **Create daily note**, to open its daily note and create it if needed. The

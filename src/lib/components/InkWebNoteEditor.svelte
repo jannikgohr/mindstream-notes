@@ -4,6 +4,7 @@
     captureBrowserAcknowledgement
   } from '$lib/browser/recovery';
   import InkPageManager from '$lib/ink/InkPageManager.svelte';
+  import { useNavOverlay } from '$lib/mobile/state.svelte';
   import RecognizedTextSheet from '$lib/ink/RecognizedTextSheet.svelte';
   import { migratePdfInk, upgradePdfBackgrounds } from '$lib/ink/pdf-import';
   import type { PageImageProgress } from '$lib/ink/page-images';
@@ -286,6 +287,11 @@
   let mobileToolbar = $state(false);
   let zoomMenuOpen = $state(false);
   let toolbarMenuOpen = $state<'style' | 'selection' | 'settings' | null>(null);
+  useNavOverlay(
+    () => toolbarMenuOpen !== null,
+    () => (toolbarMenuOpen = null)
+  );
+  useNavOverlay(() => pageManagerOpen, closePageManager);
   let styleMenuButton = $state<HTMLButtonElement | null>(null);
   let styleMenuEl = $state<HTMLDivElement | null>(null);
   let selectionMenuButton = $state<HTMLButtonElement | null>(null);

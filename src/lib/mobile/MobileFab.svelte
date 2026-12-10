@@ -13,11 +13,17 @@
    * button is the tap shortcut between the sections. `extras` (templates) are
    * listed after and never move.
    */
+  import { onDestroy } from 'svelte';
   import { ChevronUp, GripVertical, Pin } from '@lucide/svelte';
   import type { IconComponent } from '$lib/settings/icons';
   import PluginIcon from '$lib/plugins/PluginIcon.svelte';
   import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
-  import { mobileState, toggleFabExpanded, collapseFab } from './state.svelte';
+  import {
+    collapseFab,
+    mobileState,
+    toggleFabExpanded,
+    useNavOverlay
+  } from './state.svelte';
   import { tooltip } from '$lib/actions/tooltip';
 
   export interface FabAction {
@@ -63,6 +69,8 @@
         Math.max(0, Math.floor((rowWidth - mainWidth - DOCK_PX) / QUICK_PX))
       )
   );
+
+  useNavOverlay(() => mobileState.fabExpanded, collapseFab);
 
   function run(action: FabAction, anchor: HTMLElement) {
     collapseFab();
@@ -182,6 +190,8 @@
     drag = null;
     drop = null;
   }
+  // A tablet rotation can unmount the menu mid-drag.
+  onDestroy(cleanupDrag);
 
   /** Arrow keys on a handle move the row one place, across the divider too. */
   function keyMove(event: KeyboardEvent, action: FabAction) {

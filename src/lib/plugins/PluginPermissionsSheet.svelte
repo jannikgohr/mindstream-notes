@@ -16,7 +16,7 @@
   import { Dialog } from 'bits-ui';
   import { ShieldCheck, X } from '@lucide/svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
-  import { closeNavOverlay, openNavOverlay } from '$lib/mobile/state.svelte';
+  import { useNavOverlay } from '$lib/mobile/state.svelte';
 
   interface Props {
     open: boolean;
@@ -26,24 +26,17 @@
   }
   let { open = $bindable(), pluginName, permissions }: Props = $props();
 
-  const NAV_ID = 'plugin-permissions-sheet';
-  let navHeld = false;
-  $effect(() => {
-    if (open && !navHeld) {
-      navHeld = true;
-      openNavOverlay(NAV_ID, () => (open = false));
-    } else if (!open && navHeld) {
-      navHeld = false;
-      closeNavOverlay(NAV_ID);
-    }
-  });
+  useNavOverlay(
+    () => open,
+    () => (open = false)
+  );
 </script>
 
 <Dialog.Root bind:open>
   <Dialog.Portal>
     <Dialog.Overlay class="fixed inset-0 z-[400] bg-scrim" />
     <Dialog.Content
-      class="permissions-sheet safe-bottom safe-x fixed inset-x-0 bottom-0 z-[400] flex max-h-[80vh] flex-col rounded-t-xl border-t border-border bg-card text-card-foreground shadow-2xl focus:outline-none"
+      class="permissions-sheet mobile-sheet safe-bottom safe-x fixed inset-x-0 bottom-0 z-[400] flex max-h-[80vh] flex-col rounded-t-xl border-t border-border bg-card text-card-foreground shadow-2xl focus:outline-none"
     >
       <header
         class="flex min-h-14 shrink-0 items-center gap-3 border-b border-border py-2 pl-4 pr-1.5"

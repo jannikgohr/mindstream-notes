@@ -14,6 +14,17 @@
   import { createLazyComponent } from './lazy-component.svelte';
   import PluginMenuHost from './PluginMenuHost.svelte';
   import { pluginDocsRequest } from '$lib/plugins/docs-request.svelte';
+  import { closeSearch } from '$lib/search/store.svelte';
+  import { closeCollectionShareDialog } from './share-dialog.svelte';
+  import { closeJoinLinkDialog } from './join-link-dialog.svelte';
+  import { useNavOverlay } from '$lib/mobile/state.svelte';
+
+  useNavOverlay(() => searchDialog.open, closeSearch);
+  useNavOverlay(
+    () => shareDialog.collectionId !== null,
+    closeCollectionShareDialog
+  );
+  useNavOverlay(() => joinLinkDialog.open, closeJoinLinkDialog);
 
   const ConfirmDialog = createLazyComponent({
     load: () => import('./ConfirmDialog.svelte'),

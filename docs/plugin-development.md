@@ -826,6 +826,11 @@ navigation. It needs a scripted runtime.
 }]
 ```
 
+In the mobile app a sidebar view opens from the toolbar above the notes and
+takes the list's place, with its actions in its header. A view about the open
+note, like a local graph, sets `"followsOpenNote": true`: the mobile app leaves
+it out, since a phone never shows the list and a note together.
+
 An action is a button in the row above the navigation while the view is
 selected. With `"inline": true` it is an icon at the end of the view's own
 navigation entry instead. Either way a click calls `onEvent` with the action's
@@ -916,7 +921,8 @@ The tab keeps its own `state`, apart from any sidebar view's. While it is the
 active tab no note is open, so `activeNoteId` is `null`.
 
 The mobile app has no tabs. It shows a tab view as a screen of its own, with a
-back button, and lists every tab view beside the sort button above the notes.
+back button, and lists every tab view at the start of the toolbar above the
+notes. On a tablet the screen is the pane beside the note list.
 A window with neither, such as a popped-out note, refuses `openTabView` with an
 error toast.
 

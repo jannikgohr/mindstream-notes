@@ -9,7 +9,7 @@
   import { inkRecognizedText, type RecognizedPage } from '$lib/api/plugin-jobs';
   import { toErrorMessage } from '$lib/api/errors';
   import { tUi } from '$lib/settings/i18n.svelte';
-  import { closeNavOverlay, openNavOverlay } from '$lib/mobile/state.svelte';
+  import { useNavOverlay } from '$lib/mobile/state.svelte';
 
   interface Props {
     open: boolean;
@@ -39,17 +39,10 @@
     return () => void stop.then((unlisten) => unlisten());
   });
 
-  const NAV_ID = 'recognized-text-sheet';
-  let navHeld = false;
-  $effect(() => {
-    if (open && !navHeld) {
-      navHeld = true;
-      openNavOverlay(NAV_ID, () => (open = false));
-    } else if (!open && navHeld) {
-      navHeld = false;
-      closeNavOverlay(NAV_ID);
-    }
-  });
+  useNavOverlay(
+    () => open,
+    () => (open = false)
+  );
 
   const status: Record<RecognizedPage['status'], string> = {
     current: 'ink.recognizedText.current',

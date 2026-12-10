@@ -11,6 +11,7 @@
    * from the sibling `.svelte.ts`.
    */
 
+  import { useNavOverlay } from '$lib/mobile/state.svelte';
   import { AlertDialog } from 'bits-ui';
   import { tick } from 'svelte';
   import { FileText, FolderOpen, Loader2 } from '@lucide/svelte';
@@ -90,6 +91,14 @@
       void unlisten.then((off) => off());
     };
   });
+
+  // A running import owns the dialog, as with Escape.
+  useNavOverlay(
+    () => current,
+    () => {
+      if (stage !== 'running') finish(null);
+    }
+  );
 
   function finish(report: api.ImportReport | null) {
     const item = importNotesQueue.items[0];

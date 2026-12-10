@@ -47,6 +47,8 @@ in the [documentation index](../README.md).
   restore staging and recovery
 - [First-run setup](onboarding.md): what setup does and where it stores its
   state
+- [Mobile shell](mobile-shell.md): Back handling, the note list toolbar,
+  plugin views on phones, the tablet layout and touch sizes
 - [Plugin host API design](plugin-host-api-design.md): which capabilities
   belong in the host, proposals for new capabilities, the decided but unbuilt
   note events, jobs and ink APIs, and why batching is shaped the way it is

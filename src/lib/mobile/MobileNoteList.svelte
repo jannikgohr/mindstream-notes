@@ -87,6 +87,7 @@
     setMobileBatchSelection,
     toggleFavourite,
     toggleMobileBatchItem,
+    useNavOverlay,
     type MobileBatchItem,
     type MobileView
   } from './state.svelte';
@@ -104,8 +105,17 @@
      * This keeps the final rows and their context-menu triggers reachable.
      */
     reserveFabSpace?: boolean;
+    /** The note open beside the list, on a tablet; its row is marked. */
+    openNoteId?: string | null;
+    /** A tablet hides the list beside a note without unmounting it. */
+    hidden?: boolean;
   }
-  let { onOpenNote, reserveFabSpace = false }: Props = $props();
+  let {
+    onOpenNote,
+    reserveFabSpace = false,
+    openNoteId = null,
+    hidden = false
+  }: Props = $props();
 
   /** Locate the children of a given folder id (or roots when null). */
   function childrenOf(folderId: string | null, roots: TreeNode[]): TreeNode[] {
@@ -216,6 +226,7 @@
       setMobileBatchSelection(kept);
   });
   const batchMode = $derived(mobileBatchSelection.active);
+  useNavOverlay(() => batchMode, clearMobileBatchSelection);
   const hasBatchSelection = $derived(mobileBatchSelection.items.length > 0);
   // Read-only shared items in the trash can't be restored or deleted, and a
   // Shared batch needs one editable scope, as on desktop.
@@ -481,6 +492,20 @@
     menuTriggerEl = null;
   }
 
+  // Close what the hidden list shows in place, or Back would first close
+  // something the user can't see.
+  $effect(() => {
+    if (!hidden) return;
+    untrack(() => {
+      clearLongPressTimer();
+      suppressNextTap = false;
+      closeMenu();
+      moveTarget = null;
+      renameTarget = null;
+      clearMobileBatchSelection();
+    });
+  });
+
   // The selection bar offers the item menu for a single selection. It skips
   // the trash, where the bar's own Restore and Delete are all there is.
   const singleSelection = $derived(
@@ -700,7 +725,7 @@
         </div>
       {/if}
     {:else if mobileState.displayMode === 'grid'}
-      <div class="grid grid-cols-2 gap-2">
+      <div class="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-2">
         {#each visible as node (node.kind + ':' + node.id)}
           {@const fav = node.kind === 'note' && isFavourite(node.id)}
           {@const selected = isMobileBatchSelected(itemForNode(node))}
@@ -708,8 +733,11 @@
             node.kind === 'note' ? tree.notesById[node.id]?.note_kind : null}
           <!-- Wrapper is a div so the favourite-toggle button can sit inside
              alongside the primary tap target without nesting <button>s. -->
+          {@const isOpen = node.kind === 'note' && node.id === openNoteId}
           <div
-            class="relative h-32 rounded-lg border border-border bg-card shadow-sm"
+            class="relative h-32 rounded-lg border bg-card shadow-sm {isOpen
+              ? 'border-accent-brand'
+              : 'border-border'}"
             class:ring-2={selected}
             class:ring-ring={selected}
           >
@@ -783,8 +811,12 @@
           {@const selected = isMobileBatchSelected(itemForNode(node))}
           {@const noteKind =
             node.kind === 'note' ? tree.notesById[node.id]?.note_kind : null}
+          {@const isOpen = node.kind === 'note' && node.id === openNoteId}
           <li
-            class="flex w-full items-center gap-1 rounded-md"
+            class="flex w-full items-center gap-1 rounded-md {isOpen &&
+            !selected
+              ? 'bg-accent-brand/10'
+              : ''}"
             class:bg-accent={selected}
           >
             {#if batchMode}
@@ -793,6 +825,7 @@
             <button
               type="button"
               class="flex min-h-13 min-w-0 flex-1 items-center gap-3 rounded-md px-2 py-2 text-left hover:bg-accent"
+              aria-current={isOpen ? 'true' : undefined}
               onclick={() => handleNodePress(node)}
               onpointerdown={(e) => beginLongPress(e, node)}
               onpointerup={cancelLongPress}

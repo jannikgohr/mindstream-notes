@@ -29,7 +29,7 @@
     sharedRootIdFor
   } from '$lib/stores/note-source.svelte';
   import { moveRefusal, moveRefusalMessage } from '$lib/stores/move-rules';
-  import type { MobileBatchItem } from './state.svelte';
+  import { useNavOverlay, type MobileBatchItem } from './state.svelte';
   import { tooltip } from '$lib/actions/tooltip';
 
   export type MoveTarget =
@@ -51,6 +51,10 @@
     onClose: () => void;
   }
   let { target, onPick, onClose }: Props = $props();
+  useNavOverlay(
+    () => true,
+    () => onClose()
+  );
   const uid = $props.id();
 
   interface FolderNode {
@@ -149,7 +153,7 @@
 ></button>
 
 <div
-  class="safe-bottom safe-x fixed inset-x-0 bottom-0 z-50 flex max-h-[80vh] flex-col rounded-t-xl border border-border bg-card shadow-2xl"
+  class="mobile-sheet safe-bottom safe-x fixed inset-x-0 bottom-0 z-50 flex max-h-[80vh] flex-col rounded-t-xl border border-border bg-card shadow-2xl"
   role="dialog"
   aria-modal="true"
   aria-label={tUi('mobile.moveTo.title')}

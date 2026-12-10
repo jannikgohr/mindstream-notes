@@ -186,20 +186,166 @@ test('plugin docs and permissions take the full phone screen', async ({
   await sheet.getByRole('button', { name: 'Close' }).click();
   await expect(sheet).toBeHidden();
 
-  // Docs open on their section list; a section is a page with a back arrow,
-  // and its text gets the whole width instead of a column beside the list.
+  // Docs open on their first section, with the text the whole width. The
+  // Contents menu switches sections in place, and Back closes the docs.
   await page
     .getByRole('group', { name: 'Templates', exact: true })
     .getByRole('button', { name: /documentation/i })
     .click();
   const docs = page.getByRole('dialog', { name: 'Templates' });
-  const sections = docs.getByRole('navigation').getByRole('button');
+  await docs.getByRole('button', { name: 'Contents' }).click();
+  const sections = docs.getByRole('menuitemradio');
   await expect(sections).toHaveCount(2);
+  await expect(sections.first()).toHaveAttribute('aria-checked', 'true');
   await sections.nth(1).click();
   await expect(sections).toHaveCount(0);
   const heading = docs.getByRole('heading', { name: 'Placeholders' });
   await expect(heading).toBeVisible();
   expect((await heading.boundingBox())!.width).toBeGreaterThan(300);
   await docs.getByRole('button', { name: 'Back' }).click();
-  await expect(sections).toHaveCount(2);
+  await expect(docs).toBeHidden();
+});
+
+test('system back closes sheets and menus before leaving the screen', async ({
+  page
+}) => {
+  await page.goto('/');
+  const newNote = page.getByRole('button', { name: 'New note', exact: true });
+  await expect(newNote).toBeVisible();
+
+  await page.getByRole('button', { name: 'Sort and filter' }).click();
+  const options = page.getByRole('dialog', { name: 'Sort and filter' });
+  await expect(options).toBeVisible();
+  await page.goBack();
+  await expect(options).toBeHidden();
+
+  await page.getByRole('button', { name: 'New folder', exact: true }).click();
+  const name = page.getByRole('dialog', { name: 'New folder' });
+  await expect(name).toBeVisible();
+  await page.goBack();
+  await expect(name).toBeHidden();
+  await expect(newNote).toBeVisible();
+
+  await page
+    .locator('.mobile-note-list')
+    .getByRole('button', { name: /Welcome/ })
+    .first()
+    .click();
+  await page.getByRole('button', { name: 'Show note details' }).click();
+  const details = page.getByRole('dialog', { name: 'Note details' });
+  await expect(details).toBeVisible();
+  await page.goBack();
+  await expect(details).toBeHidden();
+  await expect(
+    page.getByRole('button', { name: 'Back to notes' })
+  ).toBeVisible();
+  await page.goBack();
+  await expect(newNote).toBeVisible();
+});
+
+test.describe('on a tablet', () => {
+  test.use({ viewport: { width: 1280, height: 800 } });
+
+  test('the list stays beside the open note, which a list tap replaces', async ({
+    page
+  }) => {
+    await page.goto('/');
+    const list = page.locator('.mobile-note-list');
+    await list
+      .getByRole('button', { name: /Welcome/ })
+      .first()
+      .click();
+    await expect(page.locator('.ProseMirror')).toContainText('fallback mode');
+    await expect(list).toBeVisible();
+    await expect(
+      list.getByRole('button', { name: /Welcome/ }).first()
+    ).toHaveAttribute('aria-current', 'true');
+
+    // The list swaps the note in place, so Back walks the folder out with
+    // Ideas still open, and only then closes it.
+    await list.getByRole('button', { name: 'Personal' }).click();
+    await list.getByRole('button', { name: /Ideas/ }).first().click();
+    await expect(
+      list.getByRole('button', { name: /Ideas/ }).first()
+    ).toHaveAttribute('aria-current', 'true');
+    await page.goBack();
+    await expect(list.getByRole('button', { name: 'Personal' })).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Back to notes' })
+    ).toBeVisible();
+    await page.goBack();
+    await expect(page.getByText('Open a note from the list.')).toBeVisible();
+  });
+
+  test('portrait hides the list behind the note, landscape shows it', async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 800, height: 1280 });
+    await page.goto('/');
+    const list = page.locator('.mobile-note-list');
+    await list
+      .getByRole('button', { name: /Welcome/ })
+      .first()
+      .click();
+    await expect(page.locator('.ProseMirror')).toContainText('fallback mode');
+    await expect(list).toBeHidden();
+
+    // Shown on request; picking a note hides it again.
+    await page.getByRole('button', { name: 'Show note list' }).click();
+    await list.getByRole('button', { name: 'Personal' }).click();
+    await list.getByRole('button', { name: /Ideas/ }).first().click();
+    await expect(list).toBeHidden();
+    // Even when the pick is the note already open.
+    await page.getByRole('button', { name: 'Show note list' }).click();
+    await list.getByRole('button', { name: /Ideas/ }).first().click();
+    await expect(list).toBeHidden();
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect(list).toBeVisible();
+    await page.getByRole('button', { name: 'Hide note list' }).click();
+    await expect(list).toBeHidden();
+
+    // Back to an empty pane brings the list back.
+    await page.goBack();
+    await page.goBack();
+    await expect(page.getByText('Open a note from the list.')).toBeVisible();
+    await expect(list).toBeVisible();
+
+    // A plugin view opened from the list's toolbar hides it too.
+    await page.setViewportSize({ width: 800, height: 1280 });
+    await list.getByRole('button', { name: 'Personal' }).click();
+    await list.getByRole('button', { name: /Ideas/ }).first().click();
+    await expect(list).toBeHidden();
+    await page.getByRole('button', { name: 'Show note list' }).click();
+    await page.getByRole('button', { name: 'Graph', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Graph' })).toBeVisible();
+    await expect(list).toBeHidden();
+  });
+
+  test('rotating to portrait closes a sheet the hidden list had open', async ({
+    page
+  }) => {
+    await page.goto('/');
+    const list = page.locator('.mobile-note-list');
+    await list
+      .getByRole('button', { name: /Welcome/ })
+      .first()
+      .click();
+    await expect(page.locator('.ProseMirror')).toContainText('fallback mode');
+    await list
+      .locator('li')
+      .filter({ has: page.getByRole('button', { name: /Welcome/ }) })
+      .getByRole('button', { name: 'More actions' })
+      .click();
+    await page.getByRole('menuitem', { name: 'Rename' }).click();
+    const sheet = page.getByRole('dialog', { name: 'Rename note' });
+    await expect(sheet).toBeVisible();
+
+    await page.setViewportSize({ width: 800, height: 1280 });
+    await expect(list).toBeHidden();
+    await expect(sheet).toBeHidden();
+    // The sheet gave its Back level up, so Back closes the note.
+    await page.goBack();
+    await expect(page.getByText('Open a note from the list.')).toBeVisible();
+  });
 });

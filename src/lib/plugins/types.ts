@@ -578,6 +578,11 @@ export interface PluginSidebarViewContribution {
   icon: string;
   /** Buttons in the action row above the navigation. A click reaches the view by `id`. */
   actions?: PluginSidebarViewAction[];
+  /**
+   * The view shows the open note's surroundings. Phones leave it out: there
+   * the note list and an open note never show together.
+   */
+  followsOpenNote?: boolean;
   render: PluginViewRender;
 }
 

@@ -16,6 +16,7 @@
    * is what flips Y when projecting onto a page.
    */
 
+  import { useNavOverlay } from '$lib/mobile/state.svelte';
   import { Button } from '$lib/components/ui/button';
   import { tUi } from '$lib/settings/i18n.svelte';
   import SignatureStrokes from './SignatureStrokes.svelte';
@@ -41,6 +42,10 @@
     onImport?: () => void;
   }
   let { open, onCancel, onSave, onImport }: Props = $props();
+  useNavOverlay(
+    () => open,
+    () => onCancel()
+  );
 
   // Shared with the photo-import pipeline so drawn and imported
   // signatures live in the same coordinate space.

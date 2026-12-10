@@ -20,6 +20,7 @@
    */
 
   import { onMount } from 'svelte';
+  import { useNavOverlay } from '$lib/mobile/state.svelte';
   import type { Crepe } from '@milkdown/crepe';
   import { listenerCtx } from '@milkdown/kit/plugin/listener';
   import { ChevronDown, MoreHorizontal } from '@lucide/svelte';
@@ -148,6 +149,10 @@
   const VISIBLE_BAR_PADDING_X = 8;
 
   let openGroupId = $state<string | null>(null);
+  useNavOverlay(
+    () => openGroupId !== null || moreOpen,
+    () => closeMenus()
+  );
   let moreOpen = $state(false);
   let openTriggerEl = $state<HTMLElement | null>(null);
 

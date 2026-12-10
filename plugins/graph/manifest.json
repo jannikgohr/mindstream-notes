@@ -24,6 +24,7 @@
         "id": "graph",
         "labelKey": "view.label",
         "icon": "icons/graph.svg",
+        "followsOpenNote": true,
         "render": {
           "type": "schema",
           "render": "render",

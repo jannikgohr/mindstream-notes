@@ -9,16 +9,17 @@
    * docs-loader): the manifest only carries file references, and titles come
    * from each file's first `# H1`. Stacks above the settings dialog.
    *
-   * On phones it fills the screen like mobile settings: several sections open
-   * on their list, each section is a page of its own with a back arrow, and
-   * system back steps out a level at a time.
+   * On phones it fills the screen like a drilled-in settings page, with Back
+   * at the top left. It opens on the requested or first section; with
+   * several, a Contents menu at the top right switches between them in
+   * place, so Back always closes the docs.
    */
   import { Dialog } from 'bits-ui';
-  import { ArrowLeft, ChevronRight, X } from '@lucide/svelte';
+  import { ArrowLeft, Check, ListTree, X } from '@lucide/svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
   import ReadonlyNoteView from '$lib/components/history/ReadonlyNoteView.svelte';
   import { isMobile } from '$lib/platform';
-  import { closeNavOverlay, openNavOverlay } from '$lib/mobile/state.svelte';
+  import { useNavOverlay } from '$lib/mobile/state.svelte';
   import { loadPluginDocs, type LoadedDocSection } from './docs-loader';
   import type { PluginDocSection } from './types';
   import { tooltip } from '$lib/actions/tooltip';
@@ -64,9 +65,6 @@
           0,
           result.findIndex((s) => s.file === file)
         );
-        // On phones a link to one of several sections opens that page, not
-        // the list.
-        if (file !== undefined && result.length > 1) reading = true;
         loading = false;
       })
       .catch(() => {
@@ -80,43 +78,24 @@
   const showNav = $derived(loaded.length > 1);
 
   const mobile = isMobile();
-  // Phones only: with several sections, whether one is open or the list is.
-  let reading = $state(false);
+  let contentsOpen = $state(false);
+  let pageEl = $state<HTMLElement | null>(null);
   $effect(() => {
-    if (!open) reading = false;
+    if (!open) contentsOpen = false;
   });
-  const onList = $derived(mobile && showNav && !reading);
+  useNavOverlay(
+    () => mobile && open,
+    () => (open = false)
+  );
+  useNavOverlay(
+    () => contentsOpen,
+    () => (contentsOpen = false)
+  );
 
-  // One nav level for the dialog and one for an open section, as in
-  // MobileSettingsDialog, so system back closes them in order.
-  const DOCS_NAV_ID = 'plugin-docs';
-  const SECTION_NAV_ID = 'plugin-docs-section';
-  let docsNavHeld = false;
-  let sectionNavHeld = false;
-  $effect(() => {
-    if (!mobile) return;
-    if (open && !docsNavHeld) {
-      docsNavHeld = true;
-      openNavOverlay(DOCS_NAV_ID, () => (open = false));
-    } else if (!open && docsNavHeld) {
-      docsNavHeld = false;
-      closeNavOverlay(DOCS_NAV_ID);
-    }
-  });
-  $effect(() => {
-    const inSection = mobile && open && reading;
-    if (inSection && !sectionNavHeld) {
-      sectionNavHeld = true;
-      openNavOverlay(SECTION_NAV_ID, () => (reading = false));
-    } else if (!inSection && sectionNavHeld) {
-      sectionNavHeld = false;
-      closeNavOverlay(SECTION_NAV_ID);
-    }
-  });
-
-  function openSection(i: number) {
+  function showSection(i: number) {
     selected = i;
-    reading = true;
+    contentsOpen = false;
+    pageEl?.scrollTo({ top: 0 });
   }
 
   const closeButton =
@@ -133,58 +112,75 @@
         class="safe-top safe-bottom safe-x fixed inset-0 z-[400] flex flex-col bg-background text-foreground focus:outline-none"
       >
         <header
-          class="grid h-14 shrink-0 grid-cols-[2.75rem_1fr_2.75rem] items-center border-b border-border bg-card px-1.5"
+          class="relative grid h-14 shrink-0 grid-cols-[2.75rem_1fr_2.75rem] items-center border-b border-border bg-card px-1.5"
         >
-          {#if showNav && reading}
-            <button
-              type="button"
-              class={closeButton}
-              onclick={() => (reading = false)}
-              aria-label={tUi('back')}
-              use:tooltip={tUi('back')}
-            >
-              <ArrowLeft class="size-5" />
-            </button>
-          {:else}
-            <span aria-hidden="true"></span>
-          {/if}
+          <Dialog.Close class={closeButton} aria-label={tUi('back')}>
+            <ArrowLeft class="size-5" />
+          </Dialog.Close>
           <Dialog.Title class="truncate text-center text-base font-semibold">
             {title}
           </Dialog.Title>
-          <Dialog.Close class={closeButton} aria-label={tUi('close')}>
-            <X class="size-5" />
-          </Dialog.Close>
+          {#if showNav}
+            <button
+              type="button"
+              class={closeButton}
+              onclick={() => (contentsOpen = !contentsOpen)}
+              aria-label={tUi('plugins.docs.contents')}
+              aria-haspopup="menu"
+              aria-expanded={contentsOpen}
+              use:tooltip={tUi('plugins.docs.contents')}
+            >
+              <ListTree class="size-5" />
+            </button>
+          {/if}
+          {#if contentsOpen}
+            <!-- Inside the dialog, so a tap on it is not a tap outside. -->
+            <button
+              type="button"
+              class="fixed inset-0 z-10 cursor-default"
+              aria-label={tUi('close')}
+              onclick={() => (contentsOpen = false)}
+            ></button>
+            <div
+              class="absolute right-1.5 top-full z-20 mt-1 flex w-64 max-w-[calc(100vw-1rem)] flex-col rounded-lg border border-border bg-popover py-1 text-popover-foreground shadow-overlay"
+              role="menu"
+              aria-label={tUi('plugins.docs.contents')}
+            >
+              {#each loaded as section, i (section.file)}
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={i === selected}
+                  class="flex min-h-11 items-center gap-2 px-3 text-left text-sm transition-colors hover:bg-accent"
+                  onclick={() => showSection(i)}
+                >
+                  <span class="min-w-0 flex-1 truncate">{section.title}</span>
+                  {#if i === selected}
+                    <Check class="size-4 shrink-0 text-accent-brand" />
+                  {/if}
+                </button>
+              {/each}
+            </div>
+          {/if}
         </header>
 
         {#if loading}
           <p class="py-8 text-center text-sm text-muted-foreground">
             {tUi('plugins.docs.loading')}
           </p>
-        {:else if onList}
-          <nav class="flex-1 overflow-y-auto" aria-label={title}>
-            {#each loaded as section, i (section.file)}
-              <button
-                type="button"
-                class="flex min-h-13 w-full items-center gap-3 border-b border-border px-4 py-3 text-left text-sm transition-colors hover:bg-accent"
-                onclick={() => openSection(i)}
-              >
-                <span class="min-w-0 flex-1 truncate font-medium">
-                  {section.title}
-                </span>
-                <ChevronRight class="size-4 shrink-0 text-muted-foreground" />
-              </button>
-            {/each}
-          </nav>
         {:else if current}
           <!-- The mobile editor's gutters and heading scale; no toolbar sits
                under this page, whatever an open note below has set. -->
           <section
+            bind:this={pageEl}
             class="docs-md mobile-editor flex-1 overflow-y-auto pb-6"
             style:--mobile-toolbar-height="0px"
           >
-            {#key current.file}
-              <ReadonlyNoteView markdown={current.markdown} />
-            {/key}
+            <div class="mx-auto w-full max-w-2xl">
+              {#key current.file}
+                <ReadonlyNoteView markdown={current.markdown} />
+              {/key}
+            </div>
           </section>
         {:else}
           <p class="py-8 text-center text-sm text-muted-foreground">

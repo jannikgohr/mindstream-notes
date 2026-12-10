@@ -132,7 +132,7 @@
   // Shared classes for the round ghost icon buttons in the action row; a
   // full touch target on phones.
   const iconButton =
-    'flex size-11 shrink-0 items-center sm:size-8 justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
+    'flex size-11 shrink-0 items-center desk:size-8 justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 </script>
 
 <div class="mt-4">
@@ -168,7 +168,7 @@
         <div
           role="group"
           aria-label={entry.name}
-          class="flex flex-col gap-1 py-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4"
+          class="flex flex-col gap-1 py-3 desk:flex-row desk:items-start desk:justify-between desk:gap-4"
         >
           <div class="min-w-0">
             <div class="flex flex-wrap items-center gap-2">
@@ -212,7 +212,7 @@
             {/if}
           </div>
 
-          <div class="-ml-2 flex shrink-0 items-center gap-0.5 sm:ml-0">
+          <div class="-ml-2 flex shrink-0 items-center gap-0.5 desk:ml-0">
             <PluginActions {entry} {onOpenSettings} {onOpenHotkeys} />
 
             {#if showTrash}
@@ -223,19 +223,19 @@
                 use:tooltip={tUi('plugins.delete')}
                 onclick={() => void requestDelete(entry)}
               >
-                <Trash2 class="size-5 sm:size-4" />
+                <Trash2 class="size-5 desk:size-4" />
               </button>
             {/if}
 
             {#if entry.missing}
-              <span class="ml-auto text-xs text-muted-foreground sm:ml-0"
+              <span class="ml-auto text-xs text-muted-foreground desk:ml-0"
                 >{tUi('plugins.manage.missing')}</span
               >
             {:else if gated}
               <button
                 type="button"
                 onclick={() => void action(() => approvePluginAdmin(entry.id))}
-                class="ml-auto rounded-md bg-primary px-2.5 py-1 text-xs font-medium sm:ml-1 text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                class="ml-auto rounded-md bg-primary px-2.5 py-1 text-xs font-medium desk:ml-1 text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 {tUi('plugins.manage.approve')}
               </button>
@@ -249,13 +249,13 @@
                   void action(() =>
                     setPluginEnabledAdmin(entry.id, !entry.enabled)
                   )}
-                class="relative ml-auto inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors before:absolute before:-inset-2 before:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 sm:ml-1 sm:h-5 sm:w-9 sm:before:hidden {entry.enabled
+                class="relative ml-auto inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors before:absolute before:-inset-2 before:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 desk:ml-1 desk:h-5 desk:w-9 desk:before:hidden {entry.enabled
                   ? 'bg-accent-brand'
                   : 'bg-input'}"
               >
                 <span
-                  class="pointer-events-none block size-6 rounded-full shadow-sm ring-0 transition-transform sm:size-4 {entry.enabled
-                    ? 'translate-x-5.5 bg-white sm:translate-x-4.5'
+                  class="pointer-events-none block size-6 rounded-full shadow-sm ring-0 transition-transform desk:size-4 {entry.enabled
+                    ? 'translate-x-5.5 bg-white desk:translate-x-4.5'
                     : 'translate-x-0.5 bg-background'}"
                 ></span>
               </button>

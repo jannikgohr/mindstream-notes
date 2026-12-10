@@ -69,7 +69,7 @@
 
   // A full touch target on phones.
   const iconButton =
-    'flex size-11 shrink-0 items-center sm:size-8 justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
+    'flex size-11 shrink-0 items-center desk:size-8 justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 </script>
 
 {#if entry.documentation.length > 0}
@@ -80,7 +80,7 @@
     use:tooltip={tUi('plugins.docs.view')}
     onclick={() => (docsOpen = true)}
   >
-    <BookOpen class="size-5 sm:size-4" />
+    <BookOpen class="size-5 desk:size-4" />
   </button>
 {/if}
 
@@ -91,7 +91,7 @@
     aria-label={tUi('plugins.permissions.title')}
     onclick={() => (permsOpen = true)}
   >
-    <Shield class="size-5 sm:size-4" />
+    <Shield class="size-5 desk:size-4" />
   </button>
 {:else}
   <Popover.Root>
@@ -103,7 +103,7 @@
           aria-label={tUi('plugins.permissions.title')}
           use:tooltip={tUi('plugins.permissions.title')}
         >
-          <Shield class="size-5 sm:size-4" />
+          <Shield class="size-5 desk:size-4" />
         </button>
       {/snippet}
     </Popover.Trigger>
@@ -152,7 +152,7 @@
     use:tooltip={tUi('plugins.settings.open')}
     onclick={() => onOpenSettings?.(entry.id)}
   >
-    <SettingsIcon class="size-5 sm:size-4" />
+    <SettingsIcon class="size-5 desk:size-4" />
   </button>
 {/if}
 
@@ -164,7 +164,7 @@
     use:tooltip={tUi('plugins.hotkeys.open')}
     onclick={() => onOpenHotkeys?.(entry.id)}
   >
-    <Keyboard class="size-5 sm:size-4" />
+    <Keyboard class="size-5 desk:size-4" />
   </button>
 {/if}
 

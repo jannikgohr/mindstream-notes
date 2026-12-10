@@ -177,11 +177,11 @@
 <div
   class="grid items-start gap-x-4 {compact
     ? 'gap-y-1 py-2'
-    : 'gap-y-2 py-3'} {compact && setting.type !== 'toggle'
-    ? 'grid-cols-1'
-    : 'grid-cols-[1fr_auto]'} {setting.type !== 'toggle'
-    ? 'max-sm:grid-cols-1'
-    : ''}"
+    : 'gap-y-2 py-3'} {setting.type === 'toggle'
+    ? 'grid-cols-[1fr_auto]'
+    : compact
+      ? 'grid-cols-1'
+      : 'grid-cols-1 desk:grid-cols-[1fr_auto]'}"
 >
   <!-- Custom and segmented settings take the full row, so their control
        ends on the same right edge as the switches and pickers. -->
@@ -231,7 +231,7 @@
            is filled with a brand tint, so the choice reads as state in both
            themes rather than as a focus ring. -->
       <div
-        class="mt-2 flex w-full gap-0.5 rounded-md border border-border bg-muted p-0.5 sm:inline-flex sm:w-auto sm:flex-wrap"
+        class="mt-2 flex w-full gap-0.5 rounded-md border border-border bg-muted p-0.5 desk:inline-flex desk:w-auto desk:flex-wrap"
       >
         {#each visibleOptions as opt (opt)}
           <!--
@@ -244,7 +244,7 @@
             type="button"
             disabled={lockedBySession}
             aria-pressed={value === opt}
-            class="min-h-11 flex-auto rounded-[calc(var(--radius)-4px)] px-2.5 py-1.5 text-[13px] leading-tight transition-colors sm:min-h-0 sm:flex-none sm:whitespace-nowrap sm:px-3 sm:py-1 sm:text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60 {value ===
+            class="min-h-11 flex-auto rounded-[calc(var(--radius)-4px)] px-2.5 py-1.5 text-[13px] leading-tight transition-colors desk:min-h-0 desk:flex-none desk:whitespace-nowrap desk:px-3 desk:py-1 desk:text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60 {value ===
             opt
               ? 'bg-accent-brand/15 font-medium text-accent-brand shadow-sm'
               : 'text-muted-foreground hover:text-foreground'}"
@@ -322,14 +322,14 @@
         aria-label={label}
         disabled={pending}
         onclick={() => commit(!value)}
-        class="relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full before:absolute before:-inset-2 before:content-[''] sm:h-5 sm:w-9 sm:before:hidden border border-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-60 {value
+        class="relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full before:absolute before:-inset-2 before:content-[''] desk:h-5 desk:w-9 desk:before:hidden border border-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-60 {value
           ? 'bg-accent-brand'
           : 'bg-input'}"
       >
         <!-- On, the switch takes the accent like the sliders and segments. -->
         <span
-          class="pointer-events-none block size-6 rounded-full shadow-sm ring-0 transition-transform sm:size-4 {value
-            ? 'translate-x-5.5 bg-white sm:translate-x-4.5'
+          class="pointer-events-none block size-6 rounded-full shadow-sm ring-0 transition-transform desk:size-4 {value
+            ? 'translate-x-5.5 bg-white desk:translate-x-4.5'
             : 'translate-x-0.5 bg-background'}"
         ></span>
       </button>
@@ -340,10 +340,10 @@
       -->
       {@const saved =
         value === true || (typeof value === 'string' && value !== '')}
-      <div class="flex w-full items-center gap-1.5 sm:w-auto">
+      <div class="flex w-full items-center gap-1.5 desk:w-auto">
         <!-- Focus moving to the eye stays inside, so showing a draft does not save it. -->
         <div
-          class="relative min-w-0 flex-1 sm:flex-none"
+          class="relative min-w-0 flex-1 desk:flex-none"
           onfocusout={(e) => {
             if (!e.currentTarget.contains(e.relatedTarget as Node | null))
               saveSecret();
@@ -359,7 +359,7 @@
             autocomplete="off"
             spellcheck="false"
             aria-label={label}
-            class="h-11 w-full rounded-md border border-input bg-background pl-2 pr-9 text-sm sm:h-8 sm:w-44 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            class="h-11 w-full rounded-md border border-input bg-background pl-2 pr-9 text-sm desk:h-8 desk:w-44 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
           <!-- A pointer press would take focus from the field and save the draft. -->
           <button
@@ -397,7 +397,7 @@
         minlength={s.minLength}
         maxlength={s.maxLength}
         pattern={s.pattern}
-        class="h-11 w-full rounded-md border border-input bg-background px-2 text-sm sm:h-8 sm:w-56 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        class="h-11 w-full rounded-md border border-input bg-background px-2 text-sm desk:h-8 desk:w-56 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       />
     {:else if setting.type === 'number'}
       {@const s = setting as NumericSetting}
@@ -409,13 +409,13 @@
         min={s.min}
         max={s.max}
         step={s.step}
-        class="h-11 w-24 rounded-md border border-input bg-background px-2 text-sm tabular-nums sm:h-8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        class="h-11 w-24 rounded-md border border-input bg-background px-2 text-sm tabular-nums desk:h-8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       />
     {:else if setting.type === 'slider'}
       {@const s = setting as NumericSetting}
       {@const storeVal = (value as number | undefined) ?? s.min ?? 0}
       {@const display = sliderPreview ?? storeVal}
-      <div class="flex w-full items-center gap-2 sm:w-auto">
+      <div class="flex w-full items-center gap-2 desk:w-auto">
         <!--
           min/max/step come BEFORE value so the browser doesn't clamp the
           initial value against the default 0..100 range (which would pin
@@ -437,7 +437,11 @@
             sliderPreview = null;
             commit(v);
           }}
-          class="-my-3 h-11 min-w-0 flex-1 cursor-pointer appearance-none rounded-full bg-input bg-clip-content py-[19px] accent-accent-brand sm:my-0 sm:h-1.5 sm:w-44 sm:flex-none sm:py-0"
+          style:--fill="{(
+            ((display - (s.min ?? 0)) / ((s.max ?? 100) - (s.min ?? 0))) *
+            100
+          ).toFixed(1)}%"
+          class="setting-range -my-3 h-11 min-w-0 flex-1 cursor-pointer desk:my-0 desk:h-5 desk:w-44 desk:flex-none"
         />
         <span
           class="w-12 text-right text-xs tabular-nums text-muted-foreground"
@@ -453,7 +457,7 @@
         options={visibleOptions}
         onChange={commit}
         ariaLabel={label}
-        class="max-sm:h-11 max-sm:w-full"
+        class="h-11 w-full desk:h-8 desk:w-44"
       />
     {:else if setting.type === 'folder'}
       <PickerSelect
@@ -507,7 +511,7 @@
         placeholder={s.mode === 'directory'
           ? '/path/to/folder'
           : '/path/to/file'}
-        class="h-11 w-full rounded-md border border-input bg-background px-2 font-mono text-xs sm:h-8 sm:w-56 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        class="h-11 w-full rounded-md border border-input bg-background px-2 font-mono text-xs desk:h-8 desk:w-56 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       />
     {:else if setting.type === 'keybinding'}
       <input

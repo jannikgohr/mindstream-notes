@@ -20,6 +20,16 @@
  * ======================================================================== */
 
 @custom-variant dark (&:where(.dark, .dark *));
+/* Desktop-sized controls: a wide window outside the mobile shell. The
+ * mobile shell (phones and tablets, see platform.ts) keeps touch sizes at
+ * any width; MobileLayout marks the root with data-shell="mobile". */
+@custom-variant desk {
+  @media (width >= 40rem) {
+    &:where(:root:not([data-shell='mobile']) *) {
+      @slot;
+    }
+  }
+}
 
 :root {
   /* -- Elevation ---------------------------------------------------------
@@ -1023,6 +1033,67 @@ body.dv-tab-dragging
 .touch-targets :is(button, [role='button']) {
   min-width: 2.75rem;
   min-height: 2.75rem;
+}
+
+/* A bottom sheet on a tablet: centred at a readable width, as Material
+ * caps modal sheets on large screens. */
+.mobile-sheet {
+  margin-inline: auto;
+  max-width: 40rem;
+}
+
+/* A settings slider: a thin track filled up to the thumb. Styling the parts
+ * keeps a tall touch box from stretching the track into a lens shape. */
+.setting-range {
+  appearance: none;
+  background: transparent;
+}
+.setting-range::-webkit-slider-runnable-track {
+  height: 0.375rem;
+  border-radius: 9999px;
+  background: linear-gradient(
+    to right,
+    var(--accent-brand) var(--fill),
+    var(--input) var(--fill)
+  );
+}
+.setting-range::-moz-range-track {
+  height: 0.375rem;
+  border-radius: 9999px;
+  background: linear-gradient(
+    to right,
+    var(--accent-brand) var(--fill),
+    var(--input) var(--fill)
+  );
+}
+.setting-range::-webkit-slider-thumb {
+  appearance: none;
+  box-sizing: border-box;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin-top: -0.4375rem;
+  border: 2px solid var(--background);
+  border-radius: 9999px;
+  background: var(--accent-brand);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.25);
+}
+.setting-range::-moz-range-thumb {
+  box-sizing: border-box;
+  width: 1.25rem;
+  height: 1.25rem;
+  border: 2px solid var(--background);
+  border-radius: 9999px;
+  background: var(--accent-brand);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.25);
+}
+.setting-range:focus-visible {
+  outline: none;
+}
+.setting-range:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px var(--ring);
+}
+.setting-range:focus-visible::-moz-range-thumb {
+  box-shadow: 0 0 0 3px var(--ring);
 }
 
 /* The desktop's type tuning, scaled for a phone: headings in the body font

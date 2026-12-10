@@ -5,6 +5,7 @@
    * this is foreground. NoteEditor is shared with desktop — only the
    * surrounding chrome changes per platform.
    */
+  import type { Snippet } from 'svelte';
   import { ArrowLeft, Info, X } from '@lucide/svelte';
   import FavouriteStar from '$lib/components/FavouriteStar.svelte';
   import { Button } from '$lib/components/ui/button';
@@ -16,7 +17,18 @@
   import { tUi } from '$lib/settings/i18n.svelte';
   import { tree } from '$lib/stores/tree.svelte';
   import { ui } from '$lib/state.svelte';
-  import { isFavourite, navigateBack, toggleFavourite } from './state.svelte';
+  import {
+    isFavourite,
+    navigateBack,
+    toggleFavourite,
+    useNavOverlay
+  } from './state.svelte';
+
+  /** Shown beside the visible note list on a tablet, which stays usable. */
+  let {
+    inPane = false,
+    paneToggle
+  }: { inPane?: boolean; paneToggle?: Snippet } = $props();
 
   const noteId = $derived(ui.activeNoteId);
   const note = $derived(noteId ? tree.notesById[noteId] : null);
@@ -32,6 +44,10 @@
       (note.note_kind !== 'markdown' || viewModeControl?.value === 'source')
   );
   let metadataOpen = $state(false);
+  useNavOverlay(
+    () => metadataOpen,
+    () => (metadataOpen = false)
+  );
 
   function back() {
     // navigateBack pops the browser history entry pushed by openNote,
@@ -52,6 +68,7 @@
   <header
     class="touch-targets flex h-14 shrink-0 select-none items-center gap-1 border-b border-border bg-surface-0 px-1.5"
   >
+    {@render paneToggle?.()}
     <Button
       variant="ghost"
       size="icon"
@@ -133,12 +150,14 @@
     type="button"
     aria-label={tUi('close')}
     class="fixed inset-0 z-40 bg-scrim"
+    style:left="var(--detail-inset-left, 0px)"
     onclick={() => (metadataOpen = false)}
   ></button>
   <div
-    class="safe-bottom safe-x fixed inset-x-0 bottom-0 z-50 flex h-[85dvh] max-h-[85vh] min-h-[45vh] flex-col overflow-hidden rounded-t-2xl border border-border bg-surface-1 shadow-overlay"
+    style:left="var(--detail-inset-left, 0px)"
+    class="mobile-sheet safe-bottom safe-x fixed inset-x-0 bottom-0 z-50 flex h-[85dvh] max-h-[85vh] min-h-[45vh] flex-col overflow-hidden rounded-t-2xl border border-border bg-surface-1 shadow-overlay"
     role="dialog"
-    aria-modal="true"
+    aria-modal={!inPane}
     aria-labelledby="mobile-metadata-title"
   >
     <!-- The sheet's own header replaces the sidebar's, so it reads once. -->

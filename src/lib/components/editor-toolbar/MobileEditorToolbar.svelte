@@ -99,6 +99,7 @@
 <div
   aria-hidden="true"
   class="pointer-events-none fixed inset-x-0 bottom-0 z-20 bg-gradient-to-t from-editor-surface from-50% to-transparent"
+  style:left="var(--detail-inset-left, 0px)"
   style="height: calc({bottomOffset +
     toolbarHeight +
     FLOAT_GAP_PX * 2 +
@@ -106,6 +107,7 @@
 ></div>
 <div
   class="pointer-events-none fixed inset-x-0 z-30 flex justify-center px-3"
+  style:left="var(--detail-inset-left, 0px)"
   style="bottom: calc({bottomOffset +
     FLOAT_GAP_PX}px + env(safe-area-inset-bottom, 0px));"
 >

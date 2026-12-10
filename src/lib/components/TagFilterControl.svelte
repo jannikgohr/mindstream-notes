@@ -13,9 +13,6 @@
   } from '$lib/stores/tag-filter.svelte';
   import { tagsInUse } from '$lib/stores/tree.svelte';
 
-  /** `touch`: finger-sized targets, and no search focus raising the keyboard. */
-  let { touch = false }: { touch?: boolean } = $props();
-
   onMount(showTagFilterControl);
 
   let open = $state(false);
@@ -53,15 +50,14 @@
       <button
         {...props}
         type="button"
-        class="relative inline-flex shrink-0 items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring {touch
-          ? 'size-11'
-          : 'size-7'} {count > 0
+        class="relative inline-flex shrink-0 items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring size-7 {count >
+        0
           ? 'bg-accent-brand/10 text-accent-brand'
           : 'text-muted-foreground hover:bg-accent hover:text-foreground'}"
         use:tooltip={label}
         aria-label={label}
       >
-        <Tag class={touch ? 'size-4' : 'size-3.5'} />
+        <Tag class="size-3.5" />
         {#if count > 0}
           <span
             class="absolute -right-0.5 -top-0.5 grid h-3.5 min-w-3.5 place-items-center rounded-full bg-accent-brand px-0.5 text-[9px] font-semibold leading-none text-accent-brand-foreground"
@@ -77,12 +73,7 @@
       align="end"
       sideOffset={4}
       aria-label={tUi('tagFilter.label')}
-      onOpenAutoFocus={(e) => {
-        if (touch) e.preventDefault();
-      }}
-      class="z-[400] flex w-64 flex-col {touch
-        ? 'touch-targets'
-        : ''} rounded-lg border border-border bg-popover text-xs text-popover-foreground shadow-overlay focus:outline-none"
+      class="z-[400] flex w-64 flex-col rounded-lg border border-border bg-popover text-xs text-popover-foreground shadow-overlay focus:outline-none"
     >
       <div class="border-b border-border p-2">
         <input

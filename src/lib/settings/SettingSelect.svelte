@@ -17,6 +17,7 @@
   import { Check, ChevronDown } from '@lucide/svelte';
   import { cn } from '$lib/utils';
   import { tValue } from './i18n.svelte';
+  import { useNavOverlay } from '$lib/mobile/state.svelte';
 
   interface Props {
     settingId: string;
@@ -44,9 +45,16 @@
   }: Props = $props();
 
   const currentLabel = $derived(value ? labelFor(value) : '');
+
+  let open = $state(false);
+  useNavOverlay(
+    () => open,
+    () => (open = false)
+  );
 </script>
 
 <Select.Root
+  bind:open
   type="single"
   {disabled}
   value={value ?? ''}

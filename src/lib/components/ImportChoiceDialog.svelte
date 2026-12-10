@@ -6,6 +6,7 @@
    * `pickImportChoice()` from the sibling `.svelte.ts` file.
    */
 
+  import { useNavOverlay } from '$lib/mobile/state.svelte';
   import { AlertDialog } from 'bits-ui';
   import { Button } from '$lib/components/ui/button';
   import { importChoiceQueue } from './import-choice-dialog.svelte';
@@ -14,6 +15,11 @@
   import { formatBytes } from '$lib/utils';
 
   const current = $derived(importChoiceQueue.items[0] ?? null);
+
+  useNavOverlay(
+    () => current,
+    () => resolveWith('cancel')
+  );
 
   function resolveWith(choice: ImportChoice) {
     const item = importChoiceQueue.items[0];
