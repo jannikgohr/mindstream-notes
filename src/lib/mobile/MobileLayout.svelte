@@ -27,7 +27,7 @@
    * The shell wraps everything in safe-area padding so it doesn't paint
    * under the Android status bar or gesture bar with edge-to-edge on.
    */
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import { isTauri } from '$lib/api/core';
   import { nativeDeviceUi } from '$lib/native-device-ui.svelte';
@@ -63,7 +63,10 @@
   import MobileBreadcrumb from './MobileBreadcrumb.svelte';
   import MobileToolbar from './MobileToolbar.svelte';
   import MobileNoteList from './MobileNoteList.svelte';
-  import { mobileBatchSelection } from './state.svelte';
+  import {
+    clearMobileBatchSelection,
+    mobileBatchSelection
+  } from './state.svelte';
   import MobileFab from './MobileFab.svelte';
   import type { FabAction, FabSection } from './MobileFab.svelte';
   import MobileBottomNav from './MobileBottomNav.svelte';
@@ -160,22 +163,35 @@
   let lastPane: 'list' | 'detail' = 'list';
   let listPaneWidth = $state(0);
   const portrait = new MediaQuery('(orientation: portrait)', false);
+  const detailKey = $derived(
+    mobileState.screen === 'editor'
+      ? `note:${ui.activeNoteId}`
+      : mobileState.screen === 'view' && mobileState.tabView
+        ? `view:${mobileState.tabView.pluginId}:${mobileState.tabView.viewId}`
+        : null
+  );
   let listCollapsed = $state(false);
-  // Rotating resets the list to the orientation's default.
+  // Rotating resets the list to the orientation's default. In portrait,
+  // whatever opens next in the detail pane hides it again.
   $effect(() => {
     listCollapsed = portrait.current;
   });
-  const detailOpen = $derived(
-    mobileState.screen === 'editor' ||
-      (mobileState.screen === 'view' && !!mobileState.tabView)
-  );
+  $effect(() => {
+    void detailKey;
+    if (untrack(() => portrait.current)) listCollapsed = true;
+  });
   // With nothing open beside it, the list always shows.
-  const listHidden = $derived(twoPane.current && listCollapsed && detailOpen);
+  const listHidden = $derived(
+    twoPane.current && listCollapsed && detailKey !== null
+  );
+  // The hidden list is unmounted, which closes its menus; a selection
+  // lives in shared state and would keep an invisible Back level.
+  $effect(() => {
+    if (listHidden) clearMobileBatchSelection();
+  });
 
   function openNote(id: string, fromList = lastPane === 'list') {
-    const replace = twoPane.current && fromList;
-    if (replace && portrait.current) listCollapsed = true;
-    navigateToEditor(id, { replace });
+    navigateToEditor(id, { replace: twoPane.current && fromList });
   }
 
   const createTarget = $derived(
@@ -387,22 +403,22 @@
   class="safe-x flex h-full w-full {twoPane.current ? 'flex-row' : 'flex-col'}"
 >
   {#if twoPane.current}
-    <div
-      bind:clientWidth={listPaneWidth}
-      class="h-full w-80 shrink-0 flex-col border-r border-border lg:w-96 {listHidden
-        ? 'hidden'
-        : 'flex'}"
-      onpointerdowncapture={() => (lastPane = 'list')}
-      onfocusincapture={() => (lastPane = 'list')}
-    >
-      {#if mobileState.sideView}
-        <div class="safe-top safe-bottom flex h-full flex-col">
-          <MobileSideView {...mobileState.sideView} />
-        </div>
-      {:else}
-        {@render home()}
-      {/if}
-    </div>
+    {#if !listHidden}
+      <div
+        bind:clientWidth={listPaneWidth}
+        class="flex h-full w-80 shrink-0 flex-col border-r border-border lg:w-96"
+        onpointerdowncapture={() => (lastPane = 'list')}
+        onfocusincapture={() => (lastPane = 'list')}
+      >
+        {#if mobileState.sideView}
+          <div class="safe-top safe-bottom flex h-full flex-col">
+            <MobileSideView {...mobileState.sideView} />
+          </div>
+        {:else}
+          {@render home()}
+        {/if}
+      </div>
+    {/if}
     <!-- The editor's floating toolbar and details sheet are fixed to the
          window; the inset keeps them over this pane rather than the list.
          `isolate` keeps them below the shell's own sheets and menus. -->

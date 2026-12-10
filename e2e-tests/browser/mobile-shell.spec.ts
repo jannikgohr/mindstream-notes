@@ -306,5 +306,15 @@ test.describe('on a tablet', () => {
     await page.goBack();
     await expect(page.getByText('Open a note from the list.')).toBeVisible();
     await expect(list).toBeVisible();
+
+    // A plugin view opened from the list's toolbar hides it too.
+    await page.setViewportSize({ width: 800, height: 1280 });
+    await list.getByRole('button', { name: 'Personal' }).click();
+    await list.getByRole('button', { name: /Ideas/ }).first().click();
+    await expect(list).toBeHidden();
+    await page.getByRole('button', { name: 'Show note list' }).click();
+    await page.getByRole('button', { name: 'Graph', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Graph' })).toBeVisible();
+    await expect(list).toBeHidden();
   });
 });
