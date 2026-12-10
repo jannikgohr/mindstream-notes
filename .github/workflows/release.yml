@@ -170,7 +170,7 @@ jobs:
           # finisher's platform discoverable to the updater. The
           # publish-updater-manifest job below builds one merged manifest
           # from the .sig assets after all platforms finish.
-          includeUpdaterJson: false
+          uploadUpdaterJson: false
 
   android:
     name: Android bundle (AAB + APK)
@@ -266,7 +266,7 @@ jobs:
   # latest.json listing only its single platform. They all upload to the
   # same release-asset filename, so the last finisher overwrites the
   # others and only one platform ends up update-able. tauri-action's
-  # `includeUpdaterJson: false` (above) suppresses those per-platform
+  # `uploadUpdaterJson: false` (above) suppresses those per-platform
   # uploads; this job walks the resulting .sig assets and produces one
   # merged manifest covering all three desktops.
   #
