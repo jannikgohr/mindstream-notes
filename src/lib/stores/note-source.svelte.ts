@@ -349,17 +349,31 @@ function trashRow(
   return item.kind === 'note' ? notesById[item.id] : collectionsById[item.id];
 }
 
-/** Whether this account may restore or delete `item` from the trash: its
- *  space is not one shared with it read-only. Goes by the row's own space,
- *  as the backend does, not by the folder it is shown in. */
+/** Whether this account may restore or delete `item` from the trash: neither
+ *  its own space nor that of a folder above it is shared with it read-only,
+ *  as `sharing::ensure_note_writable` checks. Goes by each row's space, not
+ *  by the share the folder it is shown in sits under. */
 export function trashItemWritable(
   item: TreeItemRef,
   notesById: Record<string, NoteSummary>,
   collectionsById: Record<string, Collection>
 ): boolean {
-  const space = trashRow(item, notesById, collectionsById)?.space_id;
-  const top = space ? spaceTops(collectionsById).get(space) : undefined;
-  return !(top?.shared_role === 'read_only' && top.shared_by_me !== true);
+  const tops = spaceTops(collectionsById);
+  const readOnly = (row: NoteSummary | Collection | undefined) => {
+    const top = row?.space_id ? tops.get(row.space_id) : undefined;
+    return top?.shared_role === 'read_only' && top.shared_by_me !== true;
+  };
+  const row = trashRow(item, notesById, collectionsById);
+  if (readOnly(row)) return false;
+  const seen = new Set<string>();
+  let current = row?.parent_collection_id ?? null;
+  while (current && !seen.has(current)) {
+    seen.add(current);
+    const folder = collectionsById[current];
+    if (readOnly(folder)) return false;
+    current = folder?.parent_collection_id ?? null;
+  }
+  return true;
 }
 
 /** How many notes in the trash sharing the folder `folderId` takes along:

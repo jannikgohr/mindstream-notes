@@ -535,6 +535,15 @@ describe('trashItemWritable', () => {
       trashItemWritable({ kind: 'note', id: 'movedOut' }, notesById, cols)
     ).toBe(false);
   });
+
+  it('is false under a folder of a space shared read-only, as the backend checks', () => {
+    const notesById = {
+      kept: note('kept', 'viewed', { trashed: true, space_id: 'vault' })
+    };
+    expect(
+      trashItemWritable({ kind: 'note', id: 'kept' }, notesById, cols)
+    ).toBe(false);
+  });
 });
 
 describe('sharedRootIdFor', () => {
