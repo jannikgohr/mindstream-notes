@@ -21,6 +21,7 @@ mod quarantine;
 mod space_format;
 mod stable_assets;
 mod stale_body;
+mod stop_sharing;
 
 thread_local! {
     /// Item types this thread's syncs act as if they did not know, as an

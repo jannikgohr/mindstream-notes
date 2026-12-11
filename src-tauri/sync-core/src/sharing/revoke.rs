@@ -505,42 +505,32 @@ pub async fn stop_sharing_synced(session: &Session<'_>, collection_id: &str) -> 
         crate::sync::scopes::pull_shared_folder(db, &cm, scope, Some(username)).await?;
     }
 
-    // Locally first, so the owner has their content whatever the server
-    // call below does.
-    db.with_conn(|conn| detach_owner_share(conn, collection_id))?;
-
-    // Then the collection. A failure leaves the others with access until
-    // it is retried, and is not allowed to undo the local step.
-    if let Some(uid) = scope.as_deref().or(share_id.as_deref()) {
-        match open_space(&cm, uid).await {
-            Ok(Some(collection)) => {
-                if delete_best_effort(&cm, collection).await {
-                    db.with_conn(|conn| forget_deleted_scope(conn, uid))?;
-                }
-            }
-            Ok(None) => db.with_conn(|conn| forget_deleted_scope(conn, uid))?,
-            Err(e) => log::warn!("[sharing] fetch {uid} to stop sharing: {e}"),
+    // The collection first: deleting it is what takes the members' access
+    // away. If that fails, nothing changes here and the folder still shows
+    // as shared, so the owner sees the error and can try again. If the
+    // local step fails after it, the next sync finds the collection gone
+    // and gives the folder back to the vault all the same.
+    let uid = scope.as_deref().or(share_id.as_deref());
+    if let Some(uid) = uid {
+        if let Some(mut collection) = open_space(&cm, uid).await? {
+            collection
+                .delete()
+                .map_err(|e| AppError::InvalidArg(format!("mark {uid} deleted: {e}")))?;
+            cm.upload(&collection, None)
+                .await
+                .map_err(|e| crate::error::from_server(format_args!("delete {uid}"), e))?;
         }
     }
 
-    Ok(())
-}
-
-/// Delete a shared collection. Failing is logged and no more. Returns
-/// whether it is gone.
-#[maybe_async::maybe_async]
-async fn delete_best_effort(cm: &CollectionManager, mut collection: Collection) -> bool {
-    if let Err(e) = collection.delete() {
-        log::warn!("[sharing] mark {} deleted: {e}", collection.uid());
-        return false;
-    }
-    match cm.upload(&collection, None).await {
-        Ok(()) => true,
-        Err(e) => {
-            log::warn!("[sharing] upload delete of {}: {e}", collection.uid());
-            false
+    db.with_conn_mut(|conn| {
+        let tx = conn.transaction()?;
+        detach_owner_share(&tx, collection_id)?;
+        if let Some(uid) = uid {
+            forget_deleted_scope(&tx, uid)?;
         }
-    }
+        tx.commit()?;
+        Ok(())
+    })
 }
 
 /// The deletes queued for a shared collection that is gone, and the space
