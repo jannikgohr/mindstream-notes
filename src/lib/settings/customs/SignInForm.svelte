@@ -398,12 +398,19 @@
     busy = true;
     error = null;
     try {
-      await etebaseLogout();
-      notify(
-        'signout',
-        tUi('account.notify.signedOut.title'),
-        tUi('account.notify.signedOut.message')
-      );
+      // A notification, since the form may give way to another panel now.
+      if (await etebaseLogout())
+        notify(
+          'signout',
+          tUi('account.notify.signOutIncomplete.title'),
+          tUi('account.notify.signOutIncomplete.message')
+        );
+      else
+        notify(
+          'signout',
+          tUi('account.notify.signedOut.title'),
+          tUi('account.notify.signedOut.message')
+        );
       lastReport = null;
     } catch (err) {
       error = describeRefusal(err);

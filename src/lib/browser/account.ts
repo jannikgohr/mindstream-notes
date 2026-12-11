@@ -79,10 +79,15 @@ export const browserAccount = {
     return result.session;
   },
 
-  async logout(): Promise<void> {
-    if (!pageMayBeHosted()) return;
-    await invokeRemote('logout');
+  /** True when the saved sign-in could not be removed, so the next visit
+   *  may sign in again. */
+  async logout(): Promise<boolean> {
+    if (!pageMayBeHosted()) return false;
+    const result = (await invokeRemote('logout')) as {
+      savedSessionKept?: boolean;
+    } | null;
     setSessionHeldByTab(false);
+    return result?.savedSessionKept === true;
   },
 
   async serverInfo(): Promise<unknown> {

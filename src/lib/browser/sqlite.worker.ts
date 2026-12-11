@@ -1,10 +1,6 @@
 import { packBackup, unpackBackup, type BackupParts } from './backup-archive';
-import {
-  forgetSession,
-  recallSession,
-  rememberSession,
-  sessionVault
-} from './credentials';
+import { sessionVault } from './credentials';
+import { createSavedSessions } from './saved-sessions';
 import { browserDeviceName } from './device-name';
 import { PickedFiles } from './picked-files';
 import { vaultNamespace, type VaultTarget } from './namespace';
@@ -74,6 +70,8 @@ let language: string | undefined;
 let releaseOwnership: (() => void) | undefined;
 /** Remote calls under way. Closing the vault waits for them. */
 const remoteCalls = new Set<Promise<unknown>>();
+/** Every saved sign-in read and write, in the order they were asked for. */
+const savedSessions = createSavedSessions();
 /** The vault is closing: remote calls already running end, new ones are
  *  refused. */
 let closing = false;
@@ -158,7 +156,12 @@ async function open(reset = false) {
         : target.vaultId
           ? wasm.BrowserDatabase.open_named_vault(target.vaultId)
           : wasm.BrowserDatabase.open_vault());
-    if (scope === 'vault') await restoreSession(database);
+    if (scope === 'vault') {
+      const opened = database;
+      await savedSessions.restore(vaultId(), (saved) =>
+        opened.remote({ command: 'restore', args: saved })
+      );
+    }
   } catch (error) {
     releaseOwnership?.();
     releaseOwnership = undefined;
@@ -166,79 +169,49 @@ async function open(reset = false) {
   }
 }
 
-/** Sign back in with the session this vault kept, if it kept one. */
-async function restoreSession(opened: WasmDatabase) {
-  let saved;
-  try {
-    saved = await recallSession(vaultId());
-  } catch (error) {
-    console.warn('[auth] the saved sign-in could not be read', error);
-    return;
-  }
-  if (!saved) return;
-  try {
-    await opened.remote({ command: 'restore', args: saved });
-  } catch (error) {
-    console.warn('[auth] the saved sign-in does not open any more', error);
-    await forgetSaved();
-  }
-}
-
-/** Drop the saved sign-in. A browser that cannot was unable to save one
- *  either, so the session still ends. */
-async function forgetSaved() {
-  try {
-    await forgetSession(vaultId());
-  } catch (error) {
-    console.warn('[auth] the saved sign-in could not be removed', error);
-  }
-}
-
 /** A request for the sync server, with the saved sign-in kept or dropped as
  *  its outcome says. The session's key never leaves the worker. */
 async function remote(args: RemoteArgs): Promise<unknown> {
-  if (!database || scope !== 'vault' || closing)
+  const opened = database;
+  if (!opened || scope !== 'vault' || closing)
     throw { code: 'closed', message: 'Vault storage has not been opened' };
   const { command, remember } = args;
-  // Signing out here comes first; telling the server is best effort.
-  if (command === 'logout') await forgetSaved();
-  const result = await database.remote(
-    args.args ? { command, args: args.args } : { command }
-  );
-  if (command === 'login' || command === 'signup' || command === 'recover') {
-    const opened = result as {
-      session: { username: string; server_url: string };
-      saved: { blob: string; secret: string };
-      recovery_key?: string;
-    };
-    let remembered = false;
-    try {
-      if (remember) {
-        await rememberSession(vaultId(), {
-          username: opened.session.username,
-          serverUrl: opened.session.server_url,
-          ...opened.saved
-        });
-        remembered = true;
-      } else {
-        await forgetSession(vaultId());
-      }
-    } catch (error) {
-      // The session holds in this tab, and a new recovery key must reach
-      // the user whatever happened here.
-      console.warn('[auth] the sign-in could not be saved', error);
-    }
+  const call = () =>
+    opened.remote(args.args ? { command, args: args.args } : { command });
+  if (command === 'logout')
     return {
-      session: opened.session,
-      recovery_key: opened.recovery_key,
+      savedSessionKept: !(await savedSessions.signOut(vaultId(), call))
+    };
+  if (command === 'login' || command === 'signup' || command === 'recover') {
+    const { result, remembered } = await savedSessions.signIn(
+      vaultId(),
+      call as () => Promise<{
+        session: { username: string; server_url: string };
+        saved: { blob: string; secret: string };
+        recovery_key?: string;
+      }>,
+      (answer) => ({
+        username: answer.session.username,
+        serverUrl: answer.session.server_url,
+        ...answer.saved
+      }),
+      remember === true
+    );
+    return {
+      session: result.session,
+      recovery_key: result.recovery_key,
       remembered
     };
   }
+  if (command !== 'sync') return await call();
+  const mark = await savedSessions.mark();
+  const result = await call();
   if (
-    command === 'sync' &&
-    (result as { outcome?: string } | null)?.outcome === 'sessionEnded'
+    (result as { outcome?: string } | null)?.outcome === 'sessionEnded' &&
+    !(await savedSessions.ended(vaultId(), mark))
   )
-    await forgetSaved();
+    // Not the page's current session, so the page must not end it.
+    throw new Error('The account changed while this sync ran');
   return result;
 }
 
