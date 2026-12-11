@@ -132,6 +132,24 @@ describe('callouts', () => {
     );
   });
 
+  it('saves a quote that starts with formatting, a link, a list or a table', async () => {
+    const markdown = [
+      '> **Note:** read this',
+      '',
+      '> [a link](https://example.com) here',
+      '',
+      '> - one',
+      '> - two',
+      '',
+      '> | a | b |',
+      '> | - | - |',
+      '> | 1 | 2 |',
+      ''
+    ].join('\n');
+    const { crepe } = await editor(true, markdown);
+    expect(crepe.getMarkdown()).toBe(`${markdown}\n`);
+  });
+
   it('leaves a marker in inline code or run into formatting alone', async () => {
     const { crepe, host } = await editor(
       true,

@@ -110,7 +110,10 @@ export const calloutBlockquoteHandler: Handle = (node, parent, state, info) => {
     !next ||
     next.type === 'break' ||
     (next.type === 'text' && next.value?.startsWith('\n'));
-  const lineGoesOn = marker?.length === text?.value.length && !lineEnds;
+  // Only a text run can hold a marker. Other first children (bold, a link,
+  // a list) have no `value` to measure.
+  const lineGoesOn =
+    marker !== undefined && marker.length === text?.value.length && !lineEnds;
   if (!paragraph || !text || !marker || lineGoesOn) {
     return defaultHandlers.blockquote(node as never, parent, state, info);
   }
