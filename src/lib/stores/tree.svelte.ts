@@ -33,7 +33,7 @@ import {
 import { ancestorIsTrash } from '$lib/editor/trash';
 import { flushPendingEditorSaves } from '$lib/editor/suspend-flush';
 import { tUi } from '$lib/settings/i18n.svelte';
-import { tagsForNewNote } from './tag-filter.svelte';
+import { keepCreatedFolder, tagsForNewNote } from './tag-filter.svelte';
 
 class TreeState {
   // Raw: replaced whole on every change, never patched in place. A deep
@@ -410,6 +410,7 @@ export async function createCollectionIn(
     parent_collection_id: parentId
   });
   tree.collectionsById[c.id] = c;
+  keepCreatedFolder(c.id);
   await finishLocalChange();
   return c.id;
 }

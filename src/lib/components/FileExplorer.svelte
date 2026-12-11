@@ -222,7 +222,12 @@
     )
   );
   const sourceNodes = $derived(
-    filterNodesByTags(allSourceNodes, tree.notesById, tagFilter.tags)
+    filterNodesByTags(
+      allSourceNodes,
+      tree.notesById,
+      tagFilter.tags,
+      tagFilter.created
+    )
   );
 
   // Folders open while a tag filter is on, so its matches show. A folder

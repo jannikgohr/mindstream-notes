@@ -3,16 +3,28 @@ import { compareLabels } from '$lib/utils';
 
 // In memory on purpose: a filter that survived a restart would hide notes
 // with nothing on screen to explain why.
-export const tagFilter = $state<{ tags: string[] }>({ tags: [] });
+// `created` holds folders made while the filter is on: they have nothing
+// to match yet, but must not vanish the moment they are made.
+export const tagFilter = $state<{ tags: string[]; created: string[] }>({
+  tags: [],
+  created: []
+});
 
 export function toggleTagFilter(tag: string) {
   tagFilter.tags = tagFilter.tags.includes(tag)
     ? tagFilter.tags.filter((t) => t !== tag)
     : [...tagFilter.tags, tag];
+  tagFilter.created = [];
 }
 
 export function clearTagFilter() {
   tagFilter.tags = [];
+  tagFilter.created = [];
+}
+
+/** Keep the folder `id`, just made, in view until the filter changes. */
+export function keepCreatedFolder(id: string) {
+  if (tagFilter.tags.length > 0) tagFilter.created = [...tagFilter.created, id];
 }
 
 // Mounted filter controls. A plugin view such as Journal, or a collapsed
@@ -45,11 +57,13 @@ export function noteHasTags(
   );
 }
 
-/** Keeps matching notes and the folders that lead to them. */
+/** Keeps matching notes, the folders in `keep`, and the folders that lead
+ *  to them. */
 export function filterNodesByTags(
   nodes: TreeNode[],
   notesById: Record<string, NoteSummary>,
-  selected: readonly string[]
+  selected: readonly string[],
+  keep: readonly string[] = []
 ): TreeNode[] {
   if (selected.length === 0) return nodes;
   const out: TreeNode[] = [];
@@ -59,8 +73,14 @@ export function filterNodesByTags(
       if (note && noteHasTags(note.tags, selected)) out.push(node);
       continue;
     }
-    const children = filterNodesByTags(node.children, notesById, selected);
-    if (children.length > 0) out.push({ ...node, children });
+    const children = filterNodesByTags(
+      node.children,
+      notesById,
+      selected,
+      keep
+    );
+    if (children.length > 0 || keep.includes(node.id))
+      out.push({ ...node, children });
   }
   return out;
 }

@@ -200,7 +200,7 @@
   // desktop share the Rust-backed scorer). The list itself stays a plain
   // tree view; the top-bar's search pill opens the dialog.
   const visible = $derived<TreeNode[]>(
-    filterNodesByTags(nodes, tree.notesById, tagFilter.tags)
+    filterNodesByTags(nodes, tree.notesById, tagFilter.tags, tagFilter.created)
   );
   const filtering = $derived(tagFilter.tags.length > 0);
   // A selection must not carry rows the filter hides into a batch action.
