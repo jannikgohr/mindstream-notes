@@ -134,8 +134,7 @@ setting is off):
   unbinds the editor inside that transaction, then switches to the read-only
   state. The document is saved as state without a body, since a body rendered
   here would lack the new content. That keeps typing from before the switch and
-  stores what the live room brought. Source-pane typing still
-  inside its debounce goes into a local history version.
+  stores what the live room brought.
 - Unknown attributes also count. Keeping them through an edit would mean
   patching y-prosemirror's `updateYFragment`, so they make the note read-only
   like the rest.

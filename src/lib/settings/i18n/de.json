@@ -1589,7 +1589,7 @@
     "onboarding.appearance.comfort": "Weitere Optionen für Lesbarkeit und Bewegung",
     "onboarding.appearance.previewHint": "Probiere die Werkzeugleiste, das Suchfeld und die Notizliste aus. Das Beispiel verändert deine Notizen nicht.",
     "onboarding.editing.title": "Schreibe, wie du es gewohnt bist",
-    "onboarding.editing.description": "Wähle vertraute Tastenkürzel. Probiere sie vor dem Fortfahren in der Übungsnotiz aus.",
+    "onboarding.editing.description": "Probiere den Editor vor dem Fortfahren in der Übungsnotiz aus. Mit einer Tastatur kannst du auch vertraute Tastenkürzel wählen.",
     "onboarding.shortcuts": "Tastenkürzel",
     "onboarding.shortcutsHint": "Vorlagen gelten für unterstützte Editorbefehle. Eigene Tastenkürzel haben Vorrang. Einzelne Belegungen kannst du in den Einstellungen ändern.",
     "onboarding.shortcutConflict": "Das Tastenkürzel {binding} steht mit einer vorhandenen Belegung in Konflikt. Passe sie vor dem Vorlagenwechsel in den Einstellungen an.",

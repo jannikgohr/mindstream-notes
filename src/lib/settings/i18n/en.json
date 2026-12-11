@@ -1589,7 +1589,7 @@
     "onboarding.appearance.comfort": "More reading and motion options",
     "onboarding.appearance.previewHint": "Try the toolbar, search field, and note list. This sample does not change your notes.",
     "onboarding.editing.title": "Write the way you know",
-    "onboarding.editing.description": "Choose familiar shortcuts. Try them in the practice note before you continue.",
+    "onboarding.editing.description": "Try the editor in the practice note before you continue. With a keyboard, you can also pick familiar shortcuts.",
     "onboarding.shortcuts": "Keyboard shortcuts",
     "onboarding.shortcutsHint": "Presets cover supported editing commands. Your custom shortcuts take priority, and you can change individual bindings in Settings.",
     "onboarding.shortcutConflict": "The shortcut {binding} conflicts with an existing binding. Adjust it in Settings before switching presets.",

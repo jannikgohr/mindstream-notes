@@ -39,5 +39,5 @@ Types ignore case, so GitHub's `[!WARNING]` works too.
 
 - Callouts don't fold. A `+` or `-` after the type (`[!tip]-`) stays in the
   note for other apps.
-- Only the Markdown editor draws callouts. The source view, version history and
-  exports show the blockquote as written.
+- Only the Markdown editor draws callouts. Version history and exports show
+  the blockquote as written.

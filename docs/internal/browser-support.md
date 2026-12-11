@@ -378,11 +378,10 @@ The app permits one owning tab per vault, browser profile, and origin. A second 
 shows the vault picker (see [Vaults](#vaults)), where the owned vault is marked
 open in another tab and becomes available once that tab closes. Browser editors synchronously copy pending content
 into a localStorage recovery journal before their save debounce. The next owner
-replays that content into SQLite before reading the vault. Source-view typing
-reaches the note's CRDT state only after a short debounce, so the journal keeps
-that text beside the state. When the note next opens, the editor applies it if
-the note still holds the content it was typed over, and otherwise keeps it as a
-retained copy. Recovery never relies on unload handlers: Firefox stops the page's
+replays that content into SQLite before reading the vault. Up to 0.5.0, Markdown
+notes had a Source view whose typing the journal kept under its own key; the
+next owner turns such a copy into a history version of its note, or keeps it as
+a retained copy when that fails. Recovery never relies on unload handlers: Firefox stops the page's
 script when its reload command starts, so a `pagehide` save can die halfway.
 Successful saves remove only their own recovery copy, preserving edits made while a save waits.
 Editor saves carry a token that SQLite commits in the same transaction as the
