@@ -173,15 +173,17 @@ export function adoptSession(session: SessionInfo): void {
   else emitSessionChange();
 }
 
-export async function etebaseLogout(): Promise<void> {
+/** True when a browser could not remove its saved sign-in, which the next
+ *  visit would restore. */
+export async function etebaseLogout(): Promise<boolean> {
   if (!isTauri()) {
     const { browserAccount } = await import('../browser/account');
     await flushPendingEditorSaves();
-    await browserAccount.logout();
+    const savedSessionKept = await browserAccount.logout();
     authSession.current = null;
     authSession.initialised = true;
     emitSessionChange();
-    return;
+    return savedSessionKept;
   }
   await flushPendingEditorSaves();
   assertVoid(
@@ -191,6 +193,7 @@ export async function etebaseLogout(): Promise<void> {
   authSession.current = null;
   authSession.initialised = true;
   window.location.reload();
+  return false;
 }
 
 export async function etebaseSession(): Promise<SessionInfo | null> {

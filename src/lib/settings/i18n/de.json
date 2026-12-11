@@ -1498,6 +1498,7 @@
     "account.notify.signedIn.message": "Verbunden mit {server}",
     "account.notify.signedOut.title": "Abgemeldet",
     "account.notify.signedOut.message": "Deine lokale Sitzung wurde gelöscht.",
+    "account.notify.signedOut.savedSessionKept": "In diesem Tab abgemeldet, aber dieser Browser konnte die gespeicherte Anmeldung nicht vergessen. Nach dem Neuladen bist du womöglich wieder angemeldet. Lösche die Daten dieser Website im Browser, um sie zu entfernen.",
     "account.sync.pulled": "Notizen empfangen: {notes}, Ordner: {folders}",
     "account.sync.pushed": "Notizen gesendet: {notes}, Ordner: {folders}",
     "account.sync.conflicts": "Zusammengeführte Konflikte: {count}",

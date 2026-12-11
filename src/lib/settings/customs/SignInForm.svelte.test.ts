@@ -17,6 +17,12 @@ import { CommandErrorCode } from '$lib/api/core';
 import type { ServerCheckResult } from '$lib/api/auth.svelte';
 
 const etebaseLogin = vi.fn();
+const etebaseLogout = vi.fn();
+const upsertNotification = vi.fn();
+const auth = vi.hoisted(() => ({
+  initialised: true,
+  current: null as null | { username: string; server_url: string }
+}));
 const adoptSession = vi.fn();
 const accountSignup = vi.fn();
 const accountRecover = vi.fn();
@@ -26,11 +32,11 @@ const settings = new SvelteMap<string, unknown>();
 
 vi.mock('$lib/api/auth.svelte', () => ({
   MANAGED_SERVER_URL: 'https://managed.example.test/',
-  authSession: { initialised: true, current: null },
+  authSession: auth,
   adoptSession: (session: unknown) => adoptSession(session),
   checkEtebaseServerUrl: (url: string) => checkEtebaseServerUrl(url),
   etebaseLogin: (input: unknown) => etebaseLogin(input),
-  etebaseLogout: vi.fn(),
+  etebaseLogout: () => etebaseLogout(),
   refreshAuthSession: vi.fn(async () => {})
 }));
 
@@ -44,7 +50,7 @@ vi.mock('$lib/sync/runner', () => ({ runSync: vi.fn() }));
 
 vi.mock('$lib/notifications/store.svelte', () => ({
   clearNotificationsByKind: vi.fn(),
-  upsertNotification: vi.fn()
+  upsertNotification: (...args: unknown[]) => upsertNotification(...args)
 }));
 
 vi.mock('../store.svelte', () => ({
@@ -92,6 +98,9 @@ beforeEach(() => {
     version: '0.1.0'
   });
   pendingReveal.current = null;
+  auth.current = null;
+  etebaseLogout.mockReset();
+  upsertNotification.mockReset();
 });
 
 afterEach(cleanup);
@@ -590,5 +599,19 @@ describe('recovering', () => {
       ''
     );
     expect(screen.queryByLabelText('Recovery key')).toBeNull();
+  });
+});
+
+describe('signing out', () => {
+  it('says so when the browser kept the saved sign-in', async () => {
+    auth.current = SESSION;
+    etebaseLogout.mockResolvedValue(true);
+    render(SignInForm);
+    // Sync now, then Sign out.
+    await fireEvent.click(screen.getAllByRole('button')[1]);
+    expect(
+      await screen.findByText(/could not forget the saved sign-in/)
+    ).toBeTruthy();
+    expect(upsertNotification).not.toHaveBeenCalled();
   });
 });

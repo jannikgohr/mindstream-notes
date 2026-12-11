@@ -241,7 +241,11 @@ created with `extractable: false` and stores both in IndexedDB
 sees the secret. **Remember on this device** is checked by default. Unchecked,
 nothing is stored and the session lives in the worker, so it ends with the tab
 and a reload. Sign-out, a session the server ended, and clearing site data
-remove it. The room keys a sync keeps are sealed under a key derived from the
+remove it. The worker reads and writes the saved session in the order the
+commands were issued (`saved-sessions.ts`), so a sign-out started while a
+sign-in is still saving removes what that sign-in saved. If IndexedDB refuses
+the removal, the account panel says the sign-out is incomplete and a reload
+may sign in again. The room keys a sync keeps are sealed under a key derived from the
 secret, as in the app.
 
 **Around a sync.** `src/lib/browser/account.ts` takes the place of the app's

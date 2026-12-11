@@ -398,12 +398,14 @@
     busy = true;
     error = null;
     try {
-      await etebaseLogout();
-      notify(
-        'signout',
-        tUi('account.notify.signedOut.title'),
-        tUi('account.notify.signedOut.message')
-      );
+      if (await etebaseLogout())
+        error = tUi('account.notify.signedOut.savedSessionKept');
+      else
+        notify(
+          'signout',
+          tUi('account.notify.signedOut.title'),
+          tUi('account.notify.signedOut.message')
+        );
       lastReport = null;
     } catch (err) {
       error = describeRefusal(err);

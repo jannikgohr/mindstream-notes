@@ -1498,6 +1498,7 @@
     "account.notify.signedIn.message": "Connected to {server}",
     "account.notify.signedOut.title": "Signed out",
     "account.notify.signedOut.message": "Your local session was cleared.",
+    "account.notify.signedOut.savedSessionKept": "Signed out in this tab, but this browser could not forget the saved sign-in. Reloading may sign you in again. Clear this site's data in the browser to remove it.",
     "account.sync.pulled": "Notes pulled: {notes}, folders: {folders}",
     "account.sync.pushed": "Notes pushed: {notes}, folders: {folders}",
     "account.sync.conflicts": "Conflicts merged: {count}",
