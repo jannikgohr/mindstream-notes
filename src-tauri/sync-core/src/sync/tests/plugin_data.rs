@@ -270,6 +270,33 @@ fn a_pull_takes_the_name_and_place_over_unsent_plugin_data_only() {
     }
 }
 
+/// A note no editor has opened here meets a version an editor wrote
+/// elsewhere. Its only unsent change is plugin data, which merges, so its
+/// text needs no copy.
+#[test]
+fn a_body_only_note_with_unsent_plugin_data_takes_an_edited_version_without_a_copy() {
+    let db = open_memory_for_tests();
+    synced_note(&db, "n");
+    write(&db, "n", P, &[set("day", "\"2026-12-08\"")]);
+    let mut remote = remote_note("n", None, None);
+    remote.yrs_state = yrs_doc::editor_state_for_tests("Edited elsewhere");
+    remote.body = "Edited elsewhere\n".into();
+    apply_note_payload(&db, &remote, "uid", "etag_new", None, true).unwrap();
+
+    let (notes, body): (i64, String) = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT (SELECT count(*) FROM notes), body FROM notes WHERE id = 'n'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(notes, 1, "no conflict copy");
+    assert_eq!(body, "Edited elsewhere\n");
+    assert_eq!(note(&db, "n").2, vec![pair("day", "\"2026-12-08\"")]);
+}
+
 #[test]
 #[ignore = "needs a development sync server with open signup"]
 fn a_data_write_on_one_device_keeps_a_rename_and_a_trash_from_the_other() {
