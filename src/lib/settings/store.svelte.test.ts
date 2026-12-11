@@ -7,6 +7,7 @@ import {
   flushSettingsWrites,
   getSettingValue,
   hasSettingValue,
+  hydrateSettings,
   isCategoryVisible,
   isModified,
   isSectionVisible,
@@ -671,9 +672,26 @@ describe('other browser tabs', () => {
     access.markVaultLost();
     // mode-watcher writes its key itself, past the storage gate.
     await setSettingValue('appearance.mode', 'dark');
+    const { SETTING_BINDINGS } = await import('./registry.svelte');
+    const read = vi.spyOn(SETTING_BINDINGS['appearance.mode'], 'get');
     otherTabSaves('mode-watcher-mode', 'light');
+    await read.mock.results[0].value;
+    read.mockRestore();
     access.markVaultReady();
     expect(localStorage.getItem('mode-watcher-mode')).toBe('light');
+    expect(getSettingValue('appearance.mode')).toBe('light');
+  });
+
+  it('keeps a language edit that is not saved yet when Settings opens', async () => {
+    const access = await import('$lib/storage/vault-access.svelte');
+    access.markVaultLost();
+    await setSettingValue('language.code', 'de');
+    access.markVaultUnavailable('busy');
+    localStorage.setItem('notes-app:language', 'en');
+    await hydrateSettings('all');
+    access.markVaultReady();
+    expect(getSettingValue('language.code')).toBe('de');
+    expect(localStorage.getItem('notes-app:language')).toBe('de');
   });
 
   it('keeps a language edit that is not saved yet when another tab changes it', async () => {

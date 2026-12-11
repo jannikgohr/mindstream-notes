@@ -59,21 +59,19 @@ export interface Binding {
 }
 
 function applyMode(value: unknown): void {
-  if (!isDesktopThemeMode(value)) return;
-  writeChanged('mode-watcher-mode', value);
-  setMode(value);
+  // mode-watcher saves its own key.
+  if (isDesktopThemeMode(value)) setMode(value);
 }
 
 function applyLanguage(value: unknown): void {
   const code = String(value ?? 'en');
-  if (typeof localStorage !== 'undefined')
-    writeChanged('notes-app:language', code);
+  // A tab that follows another tab's change has nothing to save.
+  if (
+    typeof localStorage !== 'undefined' &&
+    readAppStorage('notes-app:language') !== code
+  )
+    writeAppStorage('notes-app:language', code);
   setLanguage(code);
-}
-
-/** A tab that follows another tab's change has nothing to save. */
-function writeChanged(key: string, value: string): void {
-  if (readAppStorage(key) !== value) writeAppStorage(key, value);
 }
 
 /**

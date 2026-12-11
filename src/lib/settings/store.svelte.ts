@@ -350,8 +350,7 @@ if (!isTauri() && typeof window !== 'undefined')
   window.addEventListener('storage', (event) => {
     if (event.storageArea !== localStorage) return;
     for (const [id, binding] of Object.entries(SETTING_BINDINGS))
-      if (binding.storageKey === event.key && !browserEdited.has(id))
-        void refreshSetting(id);
+      if (binding.storageKey === event.key) void refreshSetting(id);
     if (event.key !== DEVICE_STORAGE_KEY) return;
     const device = pickScoped(readStorage(DEVICE_STORAGE_KEY), 'D');
     const theirs = (id: string) =>
@@ -604,7 +603,8 @@ export async function hydrateSettings(
  */
 export async function refreshSetting(id: string): Promise<void> {
   const binding = SETTING_BINDINGS[id];
-  if (!binding || bindingPending.has(id)) return;
+  // An edit whose write was dropped stays until the vault is back.
+  if (!binding || bindingPending.has(id) || browserEdited.has(id)) return;
   const version = bindingVersions.get(id);
   const read = (bindingReads.get(id) ?? 0) + 1;
   bindingReads.set(id, read);
