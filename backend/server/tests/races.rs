@@ -13,6 +13,7 @@ use common::keyed::{new_key, public, refused, Extra, Person};
 use common::raw::{Device, Frame, ADMIN, JOINED, READ_WRITE, UPDATE};
 use common::wait_until_blocked;
 use mindstream_server::admin;
+use mindstream_server::limits::Entitlements;
 use reqwest::Method;
 use serde::Deserialize;
 
@@ -649,4 +650,47 @@ async fn revoking_a_link_takes_the_collection_first() {
             .0
     };
     waits_for_the_collection_first(&pool, &collection, "invite_links", &link, step).await;
+}
+
+/// Of two vaults made at once on a plan with room for one more collection,
+/// the second waits for the first and is told that the vault exists, not
+/// that the plan is full, so the device that made it uses the vault there.
+#[tokio::test]
+async fn second_vault_made_at_once_on_a_full_plan_finds_the_first() {
+    let _turn = ONE_AT_A_TIME.lock().await;
+    let device = Device::signup(common::server(), "vault-capped").await;
+    let plan = Entitlements {
+        plan: "one".into(),
+        storage_limit_bytes: None,
+        max_spaces: Some(1),
+        max_members_per_space: None,
+        max_item_bytes: None,
+        read_only: false,
+    };
+    let state = common::admin_state().await;
+    assert!(admin::set_entitlements(&state, &device.name, Some(&plan))
+        .await
+        .unwrap());
+
+    // Hold the first create after it has counted, until the second one is
+    // waiting too.
+    let pool = pool().await;
+    let mut hold = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE members IN EXCLUSIVE MODE")
+        .execute(&mut *hold)
+        .await
+        .unwrap();
+    let first = device.create_collection_as(true);
+    let second = async {
+        wait_until_blocked(&pool, "INSERT INTO members").await;
+        let release = async {
+            wait_until_blocked(&pool, "INSERT INTO collections").await;
+            hold.commit().await.unwrap();
+        };
+        tokio::join!(device.create_collection_as(true), release).0
+    };
+    let ((_, first, _), (_, status, body)) = tokio::join!(first, second);
+    assert_eq!(first, 201);
+    assert_eq!(status, 409, "{body:?}");
+    assert_eq!(body["code"].as_str(), Some("vault_exists"), "{body:?}");
 }

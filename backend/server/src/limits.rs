@@ -193,10 +193,10 @@ impl WriteLimits {
     }
 }
 
-/// Refuse when the account already owns as many collections as it may.
-/// When there is a cap, the count and the insert that follows it take the
-/// account's budget lock, so two creates cannot both see room for the last
-/// one.
+/// Refuse when the account owns more collections than it may, counting the
+/// one the transaction just inserted. When there is a cap, the count takes
+/// the account's budget lock, so of two creates the second counts the
+/// first once it commits.
 pub async fn check_new_space(conn: &mut PgConnection, account_id: i64) -> ApiResult<()> {
     let Some(max) = entitlements(conn, account_id)
         .await?
@@ -209,7 +209,7 @@ pub async fn check_new_space(conn: &mut PgConnection, account_id: i64) -> ApiRes
         .bind(account_id)
         .fetch_one(conn)
         .await?;
-    if owned >= i64::from(max) {
+    if owned > i64::from(max) {
         return Err(refuse(
             "space_limit",
             format!("This plan allows {max} collections and they are all in use."),

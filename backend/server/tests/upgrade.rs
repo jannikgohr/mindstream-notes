@@ -424,3 +424,60 @@ async fn a_fresh_database_refuses_the_empty_directory_of_another() {
     drop_schema(&second, second_pool).await;
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// A vault deleted before deleting one cleared its flag stops counting as
+/// the account's vault, so the account can make another.
+#[tokio::test]
+async fn a_vault_deleted_before_stops_counting_as_the_vault() {
+    let (schema, pool) = empty_schema().await;
+    let (before, copied) = migrations_up_to(14).await;
+    before.run(&pool).await.unwrap();
+    sqlx::query("CREATE TABLE data_generation (generation integer NOT NULL)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO data_generation (generation) VALUES ($1)")
+        .bind(DATA_GENERATION)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        r"
+INSERT INTO accounts (username, username_key, email, version, salt, login_pubkey, pubkey,
+                      encrypted_content)
+SELECT name, name, name || '@test.local', 1, '\x00'::bytea, '\x00'::bytea, '\x00'::bytea,
+       '\x00'::bytea
+FROM unnest(ARRAY['deleted', 'kept']) AS name;
+
+INSERT INTO collections (uid, owner_id, stoken, bytes_used, format, vault)
+SELECT username, id, 9, 1, 1, TRUE FROM accounts;
+
+INSERT INTO items (collection_id, uid, version, encryption_key, is_main, revision_uid, stoken)
+SELECT id, uid, 1, NULL, TRUE, 'rev-' || uid, 9 FROM collections;
+
+INSERT INTO revisions (item_id, uid, meta, deleted, chunk_ids, stoken)
+SELECT i.id, i.revision_uid, '\x00'::bytea, c.uid = 'deleted', ARRAY[]::bigint[], 9
+FROM items i JOIN collections c ON c.id = i.collection_id;
+",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    start(&schema)
+        .await
+        .expect("a start that applies the migration");
+    let vaults: Vec<(String, bool)> =
+        sqlx::query_as("SELECT uid, vault FROM collections ORDER BY uid")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        vaults,
+        [("deleted".to_owned(), false), ("kept".to_owned(), true)]
+    );
+
+    drop_schema(&schema, pool).await;
+    std::fs::remove_dir_all(copied).unwrap();
+    std::fs::remove_dir_all(blob_dir(&schema)).unwrap();
+}
