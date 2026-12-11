@@ -117,16 +117,33 @@ describe('saved sign-in', () => {
       kept.set(vault, value);
     };
     const saved = createSavedSessions(store);
-    const mark = saved.mark();
+    const mark = await saved.mark();
     await saved.signIn(
       'v',
       async () => session,
       (s) => s,
       true
     );
-    await saved.ended('v', mark);
+    expect(await saved.ended('v', mark)).toBe(false);
     expect(kept.get('v')).toEqual(session);
-    await saved.ended('v', saved.mark());
+    expect(await saved.ended('v', await saved.mark())).toBe(true);
+    expect(kept.has('v')).toBe(false);
+  });
+
+  it('starts a sync with the session of a sign-in asked for before it', async () => {
+    const { store, kept, writing } = fakeStore();
+    const saved = createSavedSessions(store);
+    const signedIn = saved.signIn(
+      'v',
+      async () => session,
+      (s) => s,
+      true
+    );
+    const mark = saved.mark();
+    (await writing)();
+    await signedIn;
+    // The sync ran with that sign-in's session, which the server then ended.
+    expect(await saved.ended('v', await mark)).toBe(true);
     expect(kept.has('v')).toBe(false);
   });
 });

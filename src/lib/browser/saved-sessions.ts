@@ -85,16 +85,20 @@ export function createSavedSessions(store = browserStore) {
       });
     },
 
-    /** Mark taken when a sync starts, for `ended`. */
-    mark(): number {
-      return changes;
+    /** Taken before a sync starts, once the sign-ins and sign-outs asked
+     *  for before it are done, so the sync runs with their session. */
+    mark(): Promise<number> {
+      return inOrder(async () => changes);
     },
 
     /** The server ended the session a sync started with. Drop the saved
-     *  sign-in, unless a sign-in or sign-out came after `mark`. */
-    ended(vault: string, mark: number): Promise<void> {
+     *  sign-in and say true, unless a sign-in or sign-out came after `mark`:
+     *  then the session that ended is not the current one. */
+    ended(vault: string, mark: number): Promise<boolean> {
       return inOrder(async () => {
-        if (changes === mark) await forgetNow(vault);
+        if (changes !== mark) return false;
+        await forgetNow(vault);
+        return true;
       });
     },
 

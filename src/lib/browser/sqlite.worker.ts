@@ -203,13 +203,15 @@ async function remote(args: RemoteArgs): Promise<unknown> {
       remembered
     };
   }
-  const mark = savedSessions.mark();
+  if (command !== 'sync') return await call();
+  const mark = await savedSessions.mark();
   const result = await call();
   if (
-    command === 'sync' &&
-    (result as { outcome?: string } | null)?.outcome === 'sessionEnded'
+    (result as { outcome?: string } | null)?.outcome === 'sessionEnded' &&
+    !(await savedSessions.ended(vaultId(), mark))
   )
-    await savedSessions.ended(vaultId(), mark);
+    // Not the page's current session, so the page must not end it.
+    throw new Error('The account changed while this sync ran');
   return result;
 }
 
