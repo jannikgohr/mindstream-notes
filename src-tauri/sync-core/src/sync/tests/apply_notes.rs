@@ -718,8 +718,10 @@ fn home_of(db: &Db, id: &str) -> (Option<String>, Option<String>, Option<String>
     .unwrap()
 }
 
-#[test]
-fn a_moved_note_takes_in_the_edit_it_never_pulled() {
+/// A note moved into a shared folder, and a revision of the item it left,
+/// edited elsewhere after this device last pulled, that shows an
+/// attachment of the vault.
+fn moved_note_and_unseen_revision() -> (Db, Vec<u8>, NotePayload) {
     let db = open_memory_for_tests();
     db.with_conn(|c| {
         mindstream_storage_core::spaces::add_shared(c, "scope_1")?;
@@ -760,6 +762,12 @@ fn a_moved_note_takes_in_the_edit_it_never_pulled() {
     theirs.yrs_state = yrs_doc::append_editor_block_for_tests(&base, 7, line, None);
     theirs.body = format!("Draft\n\n{line}");
 
+    (db, base, theirs)
+}
+
+#[test]
+fn a_moved_note_takes_in_the_edit_it_never_pulled() {
+    let (db, _, theirs) = moved_note_and_unseen_revision();
     assert!(absorb_unseen_note(&db, &theirs, "uid_x").unwrap());
 
     let (_, state) = body_state(&db, "note_x");
@@ -773,6 +781,34 @@ fn a_moved_note_takes_in_the_edit_it_never_pulled() {
         (Some("shared".into()), Some("scope_1".into()), None, 1),
         "it stays where the move put it and still goes up from there"
     );
+}
+
+#[test]
+fn a_moved_note_takes_in_nothing_of_a_revision_it_could_not_take_whole() {
+    let (db, base, theirs) = moved_note_and_unseen_revision();
+    let rev = |db: &Db| -> i64 {
+        db.with_conn(|c| {
+            Ok(
+                c.query_row("SELECT rev FROM notes WHERE id = 'note_x'", [], |r| {
+                    r.get(0)
+                })?,
+            )
+        })
+        .unwrap()
+    };
+    let before = rev(&db);
+    db.with_conn(|c| {
+        c.execute_batch(
+            "CREATE TRIGGER refuse_asset BEFORE INSERT ON assets
+             BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+
+    assert!(absorb_unseen_note(&db, &theirs, "uid_x").is_err());
+    assert_eq!(body_state(&db, "note_x").1, base);
+    assert_eq!(rev(&db), before);
 }
 
 #[test]
@@ -1147,6 +1183,52 @@ fn a_pull_over_an_edit_made_here_leaves_the_version_to_this_device() {
         history_of(&db),
         [(VersionAction::Created, VersionOrigin::Remote)]
     );
+}
+
+/// A save that lands while the pull fetches is this device's edit, not the
+/// pull's.
+#[test]
+fn a_save_between_the_look_at_history_and_the_pull_is_no_remote_change() {
+    let base = yrs_doc::editor_state_for_tests("Draft");
+    let mine = yrs_doc::append_editor_block_for_tests(&base, 501, "Mine", None);
+    let theirs = yrs_doc::append_editor_block_for_tests(&base, 502, "Theirs", None);
+    let db = open_memory_for_tests();
+    pull_with_history(&db, &base, "Draft", "etag_1");
+
+    // After the two looks at the note and its history, before the pull's
+    // own lock.
+    crate::db::cut_in::after(2, move |c| {
+        c.execute(
+            "UPDATE notes SET body = 'Draft\n\nMine', yrs_state = ?1 WHERE id = 'note_x'",
+            params![mine],
+        )
+        .unwrap();
+    });
+    pull_with_history(&db, &theirs, "Draft\n\nTheirs", "etag_2");
+
+    assert_eq!(
+        history_of(&db),
+        [(VersionAction::Created, VersionOrigin::Remote)]
+    );
+}
+
+/// A failed version can take the whole commit with it, as a full disk does.
+#[test]
+fn a_pulled_note_is_kept_when_its_history_cannot_be() {
+    let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        c.execute_batch(
+            "CREATE TRIGGER refuse_version BEFORE INSERT ON note_versions
+             BEGIN SELECT RAISE(ROLLBACK, 'simulated full disk'); END;",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let state = yrs_doc::editor_state_for_tests("Draft");
+    pull_with_history(&db, &state, "Draft", "etag_1");
+
+    assert_eq!(body_state(&db, "note_x").1, state);
+    assert!(history_of(&db).is_empty());
 }
 
 #[test]
