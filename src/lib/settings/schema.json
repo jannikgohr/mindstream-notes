@@ -313,13 +313,6 @@
           "id": "editor.input",
           "settings": [
             {
-              "id": "editor.defaultMode",
-              "scope": "V",
-              "type": "radio",
-              "default": "wysiwyg",
-              "options": ["wysiwyg", "source", "split"]
-            },
-            {
               "id": "editor.tabSize",
               "scope": "V",
               "type": "number",

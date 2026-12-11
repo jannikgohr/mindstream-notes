@@ -75,7 +75,10 @@
     type EditorViewMode
   } from '$lib/editor/source/view-mode';
   import { splitAvailable } from '$lib/editor/source/split-available.svelte';
-  import { SOURCE_ACTIONS } from '$lib/editor/source/source-actions';
+  import {
+    redoSource,
+    undoSource
+  } from '$lib/editor/source/plugin-source-actions';
   import {
     APP_REDO_COMMAND,
     APP_UNDO_COMMAND,
@@ -639,9 +642,8 @@
       onCommand: (id) => {
         if (id !== APP_UNDO_COMMAND && id !== APP_REDO_COMMAND) return false;
         const view = sourceEditor?.getView() ?? null;
-        const action = view ? SOURCE_ACTIONS[id] : undefined;
-        if (!view || !action) return false;
-        action(view);
+        if (!view) return false;
+        (id === APP_UNDO_COMMAND ? undoSource : redoSource)(view);
         return true;
       }
     };

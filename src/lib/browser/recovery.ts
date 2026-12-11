@@ -90,15 +90,11 @@ function parseRecord(raw: string, key: string): DraftRecord {
   };
 }
 
-/** Record edits synchronously before either editor debounce can lose them.
- * `typed` is source-view text the note's state does not hold yet. It cannot
- * wait for an unload handler: Firefox stops the page's script when a reload
- * starts, so one may die halfway. A checkpoint without it holds that text. */
-export function checkpointBrowserNote(
-  snapshot: () => Draft | null,
-  typed?: () => string
-): void {
-  const { draft: PREFIX, source: SOURCE } = browserRecoveryNamespace();
+/** Record edits synchronously before the editor's save debounce can lose
+ * them. It cannot wait for an unload handler: Firefox stops the page's script
+ * when a reload starts, so one may die halfway. */
+export function checkpointBrowserNote(snapshot: () => Draft | null): void {
+  const { draft: PREFIX } = browserRecoveryNamespace();
   if (!enabled()) return;
   const draft = snapshot();
   if (!draft) return;
@@ -127,56 +123,9 @@ export function checkpointBrowserNote(
       ...new Set([...parents, ...(active?.base === base ? [active.token] : [])])
     ].slice(-16);
     localStorage.setItem(PREFIX + draft.id, JSON.stringify(record));
-    if (typed === undefined) localStorage.removeItem(SOURCE + draft.id);
-    else if (draft.body !== undefined)
-      localStorage.setItem(
-        SOURCE + draft.id,
-        JSON.stringify({ id: draft.id, typed: typed(), over: draft.body })
-      );
   } catch (error) {
     recoveryStatus.unavailable = true;
     throw error;
-  }
-}
-
-/** Source-view text typed over `body` that a reload kept from the state.
- * Text typed over content that has changed since is set aside as a copy. */
-export function browserSourceTypedOver(
-  id: string,
-  body: () => string | undefined
-): string | null {
-  const { source: SOURCE } = browserRecoveryNamespace();
-  if (!enabled()) return null;
-  let raw: string | null;
-  try {
-    raw = localStorage.getItem(SOURCE + id);
-  } catch {
-    return null;
-  }
-  if (raw === null) return null;
-  let record: { id?: unknown; typed?: unknown; over?: unknown } | null = null;
-  try {
-    record = JSON.parse(raw);
-  } catch {
-    /* Kept below as an unreadable copy. */
-  }
-  if (
-    record?.id === id &&
-    typeof record.typed === 'string' &&
-    record.over === body()
-  )
-    return record.typed;
-  retain(SOURCE + id, raw, record ? 'conflict' : 'invalid');
-  return null;
-}
-
-export function clearBrowserSource(id: string): void {
-  const { source: SOURCE } = browserRecoveryNamespace();
-  if (!enabled()) return;
-  try {
-    localStorage.removeItem(SOURCE + id);
-  } catch {
-    recoveryStatus.unavailable = true;
   }
 }
 
@@ -294,7 +243,11 @@ function retain(key: string, raw: string, reason: string): void {
 export async function recoverBrowserNotes(
   connection: Pick<BrowserStorageClient, 'request'>
 ): Promise<void> {
-  const { draft: PREFIX, archive: ARCHIVE } = browserRecoveryNamespace();
+  const {
+    draft: PREFIX,
+    source: SOURCE,
+    archive: ARCHIVE
+  } = browserRecoveryNamespace();
   let keys: string[];
   try {
     keys = Object.keys(localStorage);
@@ -388,6 +341,55 @@ export async function recoverBrowserNotes(
         localStorage.removeItem(key);
         protectedDrafts.delete(key);
       }
+    } catch (error) {
+      const code = (error as { code?: string })?.code;
+      if (code === 'worker' || code === 'timeout' || code === 'closed')
+        throw error;
+      retain(key, raw, code ?? 'invalid');
+    }
+  }
+  await drainSourceCopies(connection, SOURCE, keys);
+}
+
+/**
+ * Up to 0.5.0, Markdown notes had a Source view whose typing the debounce had
+ * not applied yet was kept under its own key. Markdown notes have no Source
+ * view since, so each such copy becomes a history version of its note. Remove
+ * this once no supported version can have left one behind.
+ */
+async function drainSourceCopies(
+  connection: Pick<BrowserStorageClient, 'request'>,
+  SOURCE: string,
+  keys: string[]
+): Promise<void> {
+  for (const key of keys.filter((key) => key.startsWith(SOURCE))) {
+    let raw: string | null;
+    try {
+      raw = localStorage.getItem(key);
+    } catch {
+      recoveryStatus.unavailable = true;
+      continue;
+    }
+    if (raw === null) continue;
+    try {
+      const record = JSON.parse(raw) as { id?: unknown; typed?: unknown };
+      if (
+        typeof record?.id !== 'string' ||
+        key !== SOURCE + record.id ||
+        typeof record.typed !== 'string'
+      )
+        throw new Error('Invalid browser source copy');
+      await connection.request('invoke', {
+        command: 'capture_note_version',
+        args: {
+          noteId: record.id,
+          noteKind: 'markdown',
+          action: 'edited',
+          refVersionId: null,
+          markdown: record.typed
+        }
+      });
+      if (localStorage.getItem(key) === raw) localStorage.removeItem(key);
     } catch (error) {
       const code = (error as { code?: string })?.code;
       if (code === 'worker' || code === 'timeout' || code === 'closed')

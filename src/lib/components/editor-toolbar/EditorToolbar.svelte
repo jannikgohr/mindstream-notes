@@ -38,25 +38,10 @@
     type ToolbarLeaf,
     type ToolbarGroup
   } from './commands';
-  import type { SourceHistoryState } from '$lib/editor/source/source-actions';
   import ToolbarMenu, { type MenuEntry } from './ToolbarMenu.svelte';
 
   interface Props {
     crepe: Crepe | null;
-    /**
-     * Which editor surface the buttons act on. When `'source'` the note is
-     * showing raw markdown: commands route through the bus to the source
-     * editor's text transforms (nothing to change here), but the ProseMirror
-     * mark active-state is meaningless, so we skip computing it and never fall
-     * back to `crepe.editor.action` (which would mutate the hidden WYSIWYG doc).
-     */
-    activeSurface?: 'wysiwyg' | 'source';
-    /**
-     * Undo/redo availability of the source editor, which keeps its own
-     * history. Read only while `activeSurface` is `'source'`; without it the
-     * history buttons stay enabled there.
-     */
-    sourceHistory?: SourceHistoryState | null;
     menuPlacement?: 'top' | 'bottom';
     /** Extra classes merged onto the outer bar (e.g. the desktop variant
      *  adds `border-b border-border bg-background`; the mobile variant
@@ -86,8 +71,6 @@
   }
   let {
     crepe,
-    activeSurface = 'wysiwyg',
-    sourceHistory = null,
     menuPlacement = 'bottom',
     class: className = '',
     fitContent = false,
@@ -218,12 +201,7 @@
           item.hotkeyId
         );
     }
-    // Never run the ProseMirror action directly while the source surface is
-    // active — the bus already routed (or intentionally dropped) the command
-    // for the raw-markdown editor; falling back here would mutate the hidden
-    // WYSIWYG doc out from under the user.
-    if (!handled && activeSurface !== 'source')
-      crepe.editor.action(item.action);
+    if (!handled) crepe.editor.action(item.action);
     // Recompute manually as well as via the listener. Mark toggles on an
     // empty selection only mutate `state.storedMarks` — doc and selection
     // are unchanged — so neither selectionUpdated nor updated would fire,
@@ -250,14 +228,6 @@
 
   function recomputeButtonState() {
     if (!crepe) return;
-    // Source surface: ProseMirror marks and history don't reflect the
-    // raw-text editor, so there's no meaningful state to read from it.
-    // `leafEnabled` answers from `sourceHistory` there instead.
-    if (activeSurface === 'source') {
-      activeMap = {};
-      enabledMap = {};
-      return;
-    }
     crepe.editor.action((ctx) => {
       const nextActive: Record<string, boolean> = {};
       const nextEnabled: Record<string, boolean> = {};
@@ -297,10 +267,6 @@
   }
 
   function leafEnabled(leaf: ToolbarLeaf): boolean {
-    if (activeSurface === 'source') {
-      if (!leaf.isEnabledInSource || !sourceHistory) return true;
-      return leaf.isEnabledInSource(sourceHistory);
-    }
     return enabledMap[leaf.id] !== false;
   }
 
@@ -325,14 +291,6 @@
     return () => {
       cancelled = true;
     };
-  });
-
-  // Recompute when the active surface flips (source clears the toggled state;
-  // returning to WYSIWYG restores it) — the listener subscription above only
-  // fires on editor transactions, which a surface switch isn't.
-  $effect(() => {
-    void activeSurface;
-    recomputeButtonState();
   });
 
   function toggleGroup(item: ToolbarGroup, btn: HTMLElement | null) {

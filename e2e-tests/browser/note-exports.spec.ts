@@ -49,14 +49,6 @@ test.beforeEach(async ({ page }) => {
 test('downloads standalone Markdown, HTML, a readable PDF and a Word document', async ({
   page
 }) => {
-  const mode = page.getByRole('button', { name: /^Editor view mode:/ });
-  for (
-    let index = 0;
-    index < 4 &&
-    (await mode.getAttribute('aria-label')) !== 'Editor view mode: Source';
-    index++
-  )
-    await mode.click();
   const image = await page.evaluate(() => {
     const canvas = document.createElement('canvas');
     canvas.width = 32;
@@ -66,12 +58,22 @@ test('downloads standalone Markdown, HTML, a readable PDF and a Word document', 
     context.fillRect(0, 0, 32, 24);
     return canvas.toDataURL('image/png');
   });
-  const source = page.locator('.cm-content');
-  await source.click();
+  const editor = page.locator('.ProseMirror').first();
+  await editor.click();
   await page.keyboard.press('ControlOrMeta+a');
-  await page.keyboard.insertText(
-    `# Export check\n\nFresh **bold** text.\n\n![Red image](${image})\n\n| Name | Value |\n| --- | --- |\n| Test | 42 |\n`
-  );
+  // Pasted plain text is read as Markdown.
+  await editor.evaluate((element, text) => {
+    const data = new DataTransfer();
+    data.setData('text/plain', text);
+    element.dispatchEvent(
+      new ClipboardEvent('paste', {
+        clipboardData: data,
+        bubbles: true,
+        cancelable: true
+      })
+    );
+  }, `# Export check\n\nFresh **bold** text.\n\n![Red image](${image})\n\n| Name | Value |\n| --- | --- |\n| Test | 42 |\n`);
+  await expect(editor).toContainText('Fresh bold text.');
   const markdown = await exportNote(page, 'Welcome', 'Markdown');
   expect(markdown.name).toBe('Welcome.md');
   expect(markdown.bytes.toString()).toContain('title: Welcome');

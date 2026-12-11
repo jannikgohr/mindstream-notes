@@ -1,9 +1,9 @@
 /**
  * "Is this position inside code?" for the source surface.
  *
- * Both source plugins suppress themselves inside code, for the same reason
- * their WYSIWYG counterparts do: brackets and `@` are usually literal there,
- * so a phantom closer or an autocomplete popup is noise at best. The WYSIWYG
+ * Source auto-pair suppresses itself inside code, for the same reason its
+ * WYSIWYG counterpart does: brackets are usually literal there, so a phantom
+ * closer is noise at best. The WYSIWYG
  * plugins answer this by checking the ProseMirror parent node type (plus the
  * `code` mark); over raw markdown there are no nodes, so we ask the Lezer
  * markdown tree that `@codemirror/lang-markdown` already maintains for

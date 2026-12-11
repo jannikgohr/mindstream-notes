@@ -79,7 +79,6 @@ import {
   Workflow
 } from '@lucide/svelte';
 import type { Component } from 'svelte';
-import type { SourceHistoryState } from '$lib/editor/source/source-actions';
 
 export interface ToolbarLeaf {
   kind: 'leaf';
@@ -94,12 +93,6 @@ export interface ToolbarLeaf {
    * in the same pass as `isActive`. Omitted = always enabled.
    */
   isEnabled?: (ctx: Ctx) => boolean;
-  /**
-   * The same question while the source surface is active. There the buttons
-   * run plain text transforms that always apply, so only the history
-   * buttons need it. Omitted = always enabled.
-   */
-  isEnabledInSource?: (history: SourceHistoryState) => boolean;
   /**
    * Optional predicate: true means the button should render in its
    * "toggled" state. Used for bold/italic so the icon stays highlighted
@@ -690,7 +683,6 @@ export const TOOLBAR_ITEMS: ToolbarItem[] = [
     icon: Undo2,
     action: undo,
     isEnabled: canUndo,
-    isEnabledInSource: (history) => history.canUndo,
     hotkeyId: 'global.undo'
   },
   {
@@ -700,7 +692,6 @@ export const TOOLBAR_ITEMS: ToolbarItem[] = [
     icon: Redo2,
     action: redo,
     isEnabled: canRedo,
-    isEnabledInSource: (history) => history.canRedo,
     hotkeyId: 'global.redo'
   },
   {

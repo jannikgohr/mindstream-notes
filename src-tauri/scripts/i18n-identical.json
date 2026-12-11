@@ -43,7 +43,7 @@
     "sections.about.version.label": "Version",
     "settings.editor.wikilinks.label": "Wikilinks [[...]]",
     "values.account.syncInterval.live": "Live",
-    "values.editor.defaultMode.wysiwyg": "WYSIWYG",
+    "ui.editor.mode.wysiwyg": "WYSIWYG",
     "values.language.code.en": "English",
     "values.language.code.de": "Deutsch",
     "ui.account.reveal.file.server": "Server: {server}"

@@ -34,12 +34,10 @@ import {
   closeSettingsIfOpen,
   dictionaryDir,
   insertText,
-  isVisibleInPage,
   pressElementKey,
   restartApp,
   setElementValue,
   textInPage,
-  typeText,
   waitForSaved,
   waitForShell,
   waitForTextInPage,
@@ -86,9 +84,7 @@ async function createRootNote(title: string): Promise<void> {
 /**
  * The words currently carrying a spelling squiggle, in document order.
  *
- * Matched on the class both surfaces emit: the ProseMirror decoration also
- * carries `data-diagnostic-source`, the CodeMirror one does not, and the class
- * is the contract the shared stylesheet is written against.
+ * Matched on the class the shared stylesheet is written against.
  */
 async function flaggedWords(selector = '.ProseMirror'): Promise<string[]> {
   return browser.execute((root: string) => {
@@ -271,36 +267,6 @@ describe('T3 spellchecking', function () {
     });
   });
 
-  describe('flow 5.6 — syntax-aware checking in the source editor', () => {
-    it('checks prose and skips what the markdown syntax masks', async () => {
-      await createRootNote(`Source spellcheck ${Date.now()}`);
-      await switchToSourceView();
-
-      // `Helo` sits inside a code span, which the markdown scanner masks —
-      // code is not prose, and flagging it is the false-positive flood the
-      // scanners exist to stop. `Wrogn` is ordinary prose.
-      //
-      // Typed through the keyboard rather than execCommand: CodeMirror builds
-      // its document from key input, and the browser-tier source specs drive
-      // it the same way. `typeText` sends one key per call and reads the
-      // document back, because a single `browser.keys` drops repeated
-      // characters here and `hello` arrived as `helo`.
-      //
-      // Everything around the target is in the fixture dictionary — with six
-      // known words, an ordinary sentence would be flagged end to end and the
-      // assertion would prove nothing about masking.
-      await typeText('.cm-content', 'hello `Helo` world Wrogn');
-
-      await waitForFlagged(['Wrogn'], '.cm-editor');
-    });
-
-    it('offers the same popover on the source surface', async () => {
-      await openPopoverOnFirstSquiggle('.cm-editor');
-      await waitForTextInPage($('[data-diagnostic-popover]'), 'Wrogn');
-      await browser.keys('Escape');
-    });
-  });
-
   describe('flow 5.5 — removing a dictionary', () => {
     it('takes effect immediately and stays removed after a restart', async () => {
       await openSpellingSettings();
@@ -331,19 +297,3 @@ describe('T3 spellchecking', function () {
     });
   });
 });
-
-/**
- * Cycle the editor's view-mode button until the CodeMirror pane is up. The
- * label is localised and the cycle order differs by viewport width, so the
- * pane itself is the condition rather than the mode name.
- */
-async function switchToSourceView(): Promise<void> {
-  const viewMode = 'button[aria-label^="Editor view mode:"]';
-  await waitUntilVisible(viewMode);
-  for (let attempt = 0; attempt < 3; attempt++) {
-    if (await isVisibleInPage($('.cm-content'))) return;
-    await clickElement($(viewMode));
-    await browser.pause(250);
-  }
-  await waitUntilVisible('.cm-content');
-}

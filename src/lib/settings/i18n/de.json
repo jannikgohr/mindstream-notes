@@ -683,7 +683,6 @@
     "hotkeys.command.editor.markdown.table": "Tabelle",
     "hotkeys.command.editor.markdown.math": "Mathematik",
     "hotkeys.command.editor.markdown.mermaidDiagram": "Mermaid-Diagramm",
-    "hotkeys.command.editor.markdown.cycleViewMode": "Editor-Ansichtsmodus wechseln",
     "hotkeys.command.editor.ink.pen": "Stift",
     "hotkeys.command.editor.ink.eraser": "Radierer",
     "hotkeys.command.editor.ink.lasso": "Lasso-Auswahl",
@@ -707,6 +706,9 @@
     "hotkeys.command.editor.pdf.zoomIn": "Vergrößern",
     "editor.toolbar.label": "Formatierung",
     "editor.mode.label": "Editor-Ansichtsmodus",
+    "editor.mode.wysiwyg": "WYSIWYG",
+    "editor.mode.source": "Quelltext",
+    "editor.mode.split": "Geteilt",
     "editor.inlineTitle.label": "Notiztitel",
     "editor.toolbar.undo": "Rückgängig",
     "editor.toolbar.redo": "Wiederholen",
@@ -1587,8 +1589,7 @@
     "onboarding.appearance.comfort": "Weitere Optionen für Lesbarkeit und Bewegung",
     "onboarding.appearance.previewHint": "Probiere die Werkzeugleiste, das Suchfeld und die Notizliste aus. Das Beispiel verändert deine Notizen nicht.",
     "onboarding.editing.title": "Schreibe, wie du es gewohnt bist",
-    "onboarding.editing.description": "Wähle eine Editoransicht und vertraute Tastenkürzel. Probiere sie vor dem Fortfahren in der Übungsnotiz aus.",
-    "onboarding.editing.mode": "Standardansicht des Editors",
+    "onboarding.editing.description": "Wähle vertraute Tastenkürzel. Probiere sie vor dem Fortfahren in der Übungsnotiz aus.",
     "onboarding.shortcuts": "Tastenkürzel",
     "onboarding.shortcutsHint": "Vorlagen gelten für unterstützte Editorbefehle. Eigene Tastenkürzel haben Vorrang. Einzelne Belegungen kannst du in den Einstellungen ändern.",
     "onboarding.shortcutConflict": "Das Tastenkürzel {binding} steht mit einer vorhandenen Belegung in Konflikt. Passe sie vor dem Vorlagenwechsel in den Einstellungen an.",
@@ -1637,7 +1638,6 @@
     "onboarding.preview.ideaBody": "Schaffe Platz für dein nächstes Projekt. Beginne mit einer kleinen Idee und sieh, wohin sie dich führt.",
     "onboarding.preview.task": "Zeit zum Schreiben nehmen",
     "onboarding.preview.saved": "Deine Notizen in einem Stil, der zu dir passt.",
-    "onboarding.practice.source": "Markdown-Quelltext zum Üben",
     "data.exportVault.chip.boards.one": "Kanban-Board",
     "data.exportVault.chip.boards.other": "Kanban-Boards",
     "data.exportVault.chip.boards.status": "Als Markdown und JSON gespeichert",
@@ -1845,9 +1845,6 @@
     "appearance.sidebar.links": {
       "label": "Links anzeigen"
     },
-    "editor.defaultMode": {
-      "label": "Standard-Editor"
-    },
     "editor.tabSize": {
       "label": "Tab-Breite"
     },
@@ -2053,9 +2050,6 @@
     "appearance.sortStrategy.created": "Zuletzt erstellt",
     "language.code.en": "English",
     "language.code.de": "Deutsch",
-    "editor.defaultMode.wysiwyg": "WYSIWYG",
-    "editor.defaultMode.source": "Quelltext",
-    "editor.defaultMode.split": "Geteilt",
     "editor.freeform.penMode.auto": "Automatisch erkennen (empfohlen)",
     "editor.freeform.penMode.always": "Immer aktiv",
     "editor.freeform.penMode.off": "Aus",

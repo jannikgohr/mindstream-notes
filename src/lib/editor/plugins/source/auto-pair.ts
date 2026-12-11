@@ -25,8 +25,7 @@
  * Suppressed inside code — see `./code-context`.
  *
  * The decision logic is exported as pure functions over `EditorState` so it
- * can be tested without a DOM, matching the `../../source/source-actions.ts`
- * pattern; `sourceAutoPair` is just the wiring.
+ * can be tested without a DOM; `sourceAutoPair` is just the wiring.
  */
 
 import { EditorView, keymap } from '@codemirror/view';

@@ -218,8 +218,13 @@ function pickScoped(
 }
 
 /** Settings that no longer exist. Values saved by older builds are dropped on load.
- *  `editor.autoSave`: saving is always on. */
-const RETIRED_SETTINGS = ['appearance.accent', 'editor.autoSave'];
+ *  `editor.autoSave`: saving is always on. `editor.defaultMode`: Markdown
+ *  notes have no Source or Split view. */
+const RETIRED_SETTINGS = [
+  'appearance.accent',
+  'editor.autoSave',
+  'editor.defaultMode'
+];
 
 function loadRaw(vaultId = activeSettingsVaultId): Record<string, unknown> {
   const deviceRaw = readStorage(DEVICE_STORAGE_KEY);

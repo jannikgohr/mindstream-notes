@@ -1,9 +1,7 @@
 <script lang="ts">
   import {
-    browserSourceTypedOver,
     checkpointBrowserNote,
-    captureBrowserAcknowledgement,
-    clearBrowserSource
+    captureBrowserAcknowledgement
   } from '$lib/browser/recovery';
   import { registerNoteOutline } from '$lib/stores/note-outline.svelte';
   import { ancestorIsTrash } from '$lib/editor/trash';
@@ -47,10 +45,6 @@
     setNoteStatus,
     clearNoteStatus
   } from '$lib/stores/note-status.svelte';
-  import {
-    setNoteViewMode,
-    clearNoteViewMode
-  } from '$lib/stores/note-view-mode.svelte';
   import { getSettingValue, settings } from '$lib/settings/store.svelte';
   import { markdownExtensionEnabled } from '$lib/plugins/registry.svelte';
   import {
@@ -103,8 +97,7 @@
     createUserMentionBridge,
     refreshCallouts,
     refreshMentionDecorations,
-    refreshWikilinkDecorations,
-    type MentionUser
+    refreshWikilinkDecorations
   } from '$lib/editor/plugins';
   import {
     IMAGE_ACCEPT,
@@ -116,25 +109,6 @@
     replayFileDrop
   } from '$lib/file-drop';
   import { MARKDOWN_ACTIONS } from '$lib/hotkeys/markdown-actions';
-  import SourceEditor from '$lib/editor/source/SourceEditor.svelte';
-  import EditorModeToggle from '$lib/editor/source/EditorModeToggle.svelte';
-  import {
-    SOURCE_ACTIONS,
-    insertSourceMarkdown,
-    type SourceHistoryState
-  } from '$lib/editor/source/source-actions';
-  import {
-    coerceViewMode,
-    nextViewMode,
-    type EditorViewMode
-  } from '$lib/editor/source/view-mode';
-  import { splitAvailable } from '$lib/editor/source/split-available.svelte';
-  import {
-    blockLineStarts,
-    computeSourcePresence
-  } from '$lib/editor/source/source-presence';
-  import type { PeerPresence } from '$lib/editor/source/source-presence-extension';
-  import type { EditorView as CmEditorView } from '@codemirror/view';
   import { Selection as ProseSelection } from '@milkdown/kit/prose/state';
   import { isEditorEndClick } from '$lib/editor/end-click';
   import {
@@ -220,10 +194,6 @@
   const userMentionsEnabled = $derived(
     (getSettingValue('editor.userMentions') as boolean | undefined) ?? true
   );
-  const sourceTabSize = $derived.by(() => {
-    const v = Number(getSettingValue('editor.tabSize'));
-    return Number.isFinite(v) && v > 0 ? Math.min(8, v) : 2;
-  });
 
   // Per-editor bridge between the wikilink trigger plugin and the
   // WikilinkMenu popup. Created up-front (cheap; just a $state object)
@@ -237,17 +207,6 @@
   // this note" — is resolved asynchronously below and written to
   // `userMentionBridge.state.users`.
   const userMentionBridge = createUserMentionBridge();
-
-  // The same two bridges again, for the SOURCE pane's copies of those plugins.
-  //
-  // Per-surface rather than shared because a bridge holds exactly ONE set of
-  // commit handlers, wired by whichever plugin attached last — and in Split
-  // mode both editors are live at once, so a shared bridge would let the
-  // source pane's plugin steal the WYSIWYG pane's commits (or vice versa).
-  // Two bridges keeps each pane's menu wired to the pane it belongs to; only
-  // the focused surface ever opens one, so the user still sees a single menu.
-  const sourceWikilinkBridge = createWikilinkBridge();
-  const sourceUserMentionBridge = createUserMentionBridge();
 
   // Per-editor find & replace bridge. The search prose plugin (registered
   // in crepe-setup) reports match counts through `searchBridge.state`; the
@@ -310,50 +269,10 @@
   const showInlineTitle = $derived(
     !sameTitle(leadingHeading, tree.notesById[noteId]?.title ?? '')
   );
-  // --- View mode (WYSIWYG / Source / Split) ---------------------------------
-  // Seeded from the editor.defaultMode setting in onMount. All three modes are
-  // available on every platform; only Split carries a constraint, and it's a
-  // viewport-width one rather than a mobile one (see view-mode.ts). Crepe stays
-  // mounted as the Yjs authority in every mode; the source editor is a
-  // CodeMirror reflection kept in sync below.
-  let viewMode = $state<EditorViewMode>('wysiwyg');
-  // Which surface last had focus — drives toolbar/hotkey routing (WYSIWYG runs
-  // ProseMirror commands, Source runs markdown text transforms). In Split it
-  // tracks the pane the user last interacted with.
-  let activeSurface = $state<'wysiwyg' | 'source'>('wysiwyg');
-  // Undo/redo availability of the source editor's own history, reported by
-  // SourceEditor. The toolbar reads it while that surface is active, where
-  // ProseMirror's history says nothing about what Undo would do.
-  let sourceHistory = $state<SourceHistoryState>({
-    canUndo: false,
-    canRedo: false
-  });
-  // Wrapper around BOTH panes, registered as the command-bus listener host so
-  // the hotkey manager treats the source editor's contenteditable as part of
-  // this editor (otherwise its keystrokes would be filtered as blocked input).
+  // Registered as the command-bus listener host, so the hotkey manager treats
+  // keystrokes inside it as this editor's.
   let editorRegionEl: HTMLDivElement | null = $state(null);
   let wysiwygPaneEl: HTMLDivElement | null = $state(null);
-  // Imperative handle to the source editor (null unless the source pane is up).
-  let sourceEditor = $state<{
-    setText: (text: string) => void;
-    setPresence: (presence: PeerPresence[]) => void;
-    flush: () => void;
-    hasPendingInput: () => boolean;
-    focus: () => void;
-    getView: () => CmEditorView | null;
-  } | null>(null);
-  let sourceSyncTimer: ReturnType<typeof setTimeout> | null = null;
-  // Tracks the previous active surface so we can detect a source→WYSIWYG
-  // hand-off and reconcile the source view to the canonical document then.
-  let prevActiveSurface: 'wysiwyg' | 'source' = 'wysiwyg';
-  // --- Source presence (Phase 2) --------------------------------------------
-  // Peers' cursors are decoded to source lines and pushed into the source
-  // editor. The block→line table is cached against the PM doc identity so
-  // awareness-only changes (peers moving) don't re-serialize the whole doc.
-  let presenceTimer: ReturnType<typeof setTimeout> | null = null;
-  let presenceCacheDoc: unknown = null;
-  let presenceLineStarts: number[] = [];
-  let awarenessChangeHandler: (() => void) | null = null;
   let yDoc: Y.Doc | null = null;
   let awareness: Awareness | null = null;
   let provider: CollabProvider | null = null;
@@ -488,14 +407,6 @@
     isTrashed || isReadOnlyScope || unknownContent !== null
   );
 
-  /** Candidates are a property of the note, not of a surface — both panes'
-   *  mention menus offer the same people, so every resolution path feeds both
-   *  bridges. */
-  function setMentionCandidates(users: MentionUser[]) {
-    userMentionBridge.state.users = users;
-    sourceUserMentionBridge.state.users = users;
-  }
-
   // Resolve "who can view this note" for the mention dropdown (see
   // `$lib/notes/share-users`): yourself, plus — when the note lives in a shared
   // scope — the scope's owner and members. The share state is an async backend
@@ -513,7 +424,7 @@
       me
     ).then((users) => {
       if (cancelled) return;
-      setMentionCandidates(users);
+      userMentionBridge.state.users = users;
       if (crepe) {
         try {
           crepe.editor.action((ctx) =>
@@ -563,11 +474,6 @@
     const retainedUndo = takeRetainedUndo<ProseMirrorUndoJSON>(undoKey);
     try {
       mobile = isMobile();
-      viewMode = coerceViewMode(
-        getSettingValue('editor.defaultMode'),
-        splitAvailable()
-      );
-      activeSurface = 'wysiwyg';
       const note = await loadNote(noteId);
       if (!host) return; // unmounted while awaiting
       storedRevision = { id: note.id, revision: note.revision };
@@ -701,32 +607,8 @@
               openSearch();
               return true;
             }
-            // Cycle the editor surface. Handled before the source branch so it
-            // works from either pane.
-            if (id === 'editor.markdown.cycleViewMode') {
-              cycleViewMode();
-              return true;
-            }
             // Commands dispatch straight to the view, past setReadonly.
             if (isReadOnly) return false;
-            // Source surface active → run the markdown *text* transform on the
-            // CodeMirror view instead of the ProseMirror command. The same
-            // command ids drive both surfaces (see SOURCE_ACTIONS), so the
-            // shared toolbar and hotkeys "just work" against the raw source.
-            if (activeSurface === 'source') {
-              const view = sourceEditor?.getView() ?? null;
-              const srcAction = view ? SOURCE_ACTIONS[id] : undefined;
-              if (view && srcAction) {
-                try {
-                  srcAction(view);
-                  return true;
-                } catch (err) {
-                  console.error('[NoteEditor] source command threw', id, err);
-                  return false;
-                }
-              }
-              return false;
-            }
             const action = MARKDOWN_ACTIONS[id];
             // A missing markdown action for an `editor.markdown.*` id is
             // catalogue drift (a hotkey command registered without a
@@ -749,21 +631,8 @@
             }
           },
           // Drop a markdown snippet (e.g. a template body) at the caret.
-          // Routes to whichever surface is active: raw text into CodeMirror
-          // when Source is showing, parsed blocks into ProseMirror otherwise.
           insertMarkdown: (markdown: string) => {
             if (isReadOnly) return false;
-            if (activeSurface === 'source') {
-              const view = sourceEditor?.getView() ?? null;
-              if (!view) return false;
-              try {
-                insertSourceMarkdown(view, markdown);
-                return true;
-              } catch (err) {
-                console.error('[NoteEditor] source insert threw', err);
-                return false;
-              }
-            }
             try {
               activeCrepe.editor.action((ctx) =>
                 insertMarkdownAtSelection(ctx, markdown)
@@ -868,37 +737,9 @@
           scheduleHistoryCapture(
             peerUpdate || origin === REMOTE_SYNC_ORIGIN ? 'remote' : 'local'
           );
-        // Mirror the doc into the source editor when it's visible — but
-        // ORIGIN-GATED. While the user is editing the source pane, we must not
-        // push our OWN edit's normalized round-trip back over their text
-        // (Milkdown reformats in-progress markdown — e.g. empty list items —
-        // and that would fight the caret). Remote peers' edits (applied by the
-        // CollabProvider or a background-sync merge) ARE still pushed, so the
-        // source stays convergent — which is also what keeps the next
-        // source→doc overwrite from clobbering those remote changes.
-        if (viewMode !== 'wysiwyg') {
-          const isRemote =
-            (provider !== null && origin === provider) ||
-            origin === REMOTE_SYNC_ORIGIN;
-          if (isRemote || activeSurface !== 'source') scheduleSourceSync();
-        }
-        // Positions and the block→line table shift with the doc, so remote
-        // presence markers need re-mapping.
-        scheduleSourcePresence();
       };
       localYDoc.on('update', yDocUpdateHandler);
       saveReady = true;
-      const typed = browserSourceTypedOver(
-        noteId,
-        () => currentNoteSaveInput()?.body
-      );
-      if (typed !== null && applyMarkdown(typed) && !saveScheduler.pending)
-        clearBrowserSource(noteId);
-      // If the note opened directly in Source/Split, the source editor mounted
-      // before Crepe bound (getMarkdown was null then) — seed it now.
-      if (viewMode !== 'wysiwyg' && sourceEditor && getMarkdown) {
-        sourceEditor.setText(getMarkdown());
-      }
 
       const savedUndo = await retainedUndo;
       if (!host || !crepe) return;
@@ -913,13 +754,6 @@
           captureProseMirrorUndo(ctx.get(editorViewCtx).state)
         )
       );
-
-      // Refresh source presence whenever a peer's cursor moves / they join or
-      // leave. The refresh self-gates on the active surface and clears markers
-      // when the source pane isn't in use.
-      awarenessChangeHandler = () => scheduleSourcePresence();
-      localAwareness.on('change', awarenessChangeHandler);
-      scheduleSourcePresence();
 
       // Live collab is opt-in: a relay URL must be configured AND the
       // user has to have a live etebase session AND the note has to
@@ -976,10 +810,9 @@
       // its timeline (the backend promotes the first version to 'created' and
       // dedups, so reopening unchanged content is a no-op). This does NOT mark
       // the session dirty — it's the loaded state, not a user edit. The
-      // stored body is taken when there is one and no recovered typing went
-      // over it: the editor's own rendering of it can differ in whitespace,
-      // which would read as an edit made here.
-      if (note.body && !unknownContent && typed === null)
+      // stored body is taken when there is one: the editor's own rendering of
+      // it can differ in whitespace, which would read as an edit made here.
+      if (note.body && !unknownContent)
         void captureHistoryMarkdown('edited', note.body);
       else void captureHistoryVersion('edited');
     } catch (err) {
@@ -1033,9 +866,6 @@
       view.dispatch(tr);
       readLeadingHeading(view.state.doc);
     });
-    // The Source pane shows the stored text as it is.
-    getMarkdown = () => markdown;
-    sourceEditor?.setText(markdown);
   }
 
   /**
@@ -1043,19 +873,9 @@
    * been unbound. Typing in the rich-text pane is in the document already, so
    * the document's state is saved without a body: a body rendered here would
    * lack the new content. The same save stores content the live room brought,
-   * which a sync has not stored yet. Source-pane typing the debounce has not
-   * applied yet goes into a local history version instead.
+   * which a sync has not stored yet.
    */
   function keepTypingFromBeforeUnknownContent(origin: unknown) {
-    if (sourceEditor?.hasPendingInput()) {
-      const typed = sourceEditor.getView()?.state.doc.toString();
-      if (typed !== undefined)
-        void captureNoteVersion(noteId, 'markdown', 'edited', typed)
-          .then((created) => created && bumpNoteHistory(noteId))
-          .catch((err: unknown) =>
-            console.error('[NoteEditor] recovery copy failed', err)
-          );
-    }
     const writable = !isTrashed && !isReadOnlyScope;
     if (
       writable &&
@@ -1280,13 +1100,6 @@
     if (!editorRegionEl || !editorListener) return;
     const region = editorRegionEl;
     const listener = editorListener;
-    const surfaceForTarget = (target: EventTarget | null) => {
-      const node = target as Node | null;
-      const sourceDom = sourceEditor?.getView()?.dom ?? null;
-      if (sourceDom && node && sourceDom.contains(node)) return 'source';
-      if (viewMode === 'source') return 'source';
-      return 'wysiwyg';
-    };
     const isWysiwygEndClick = (e: PointerEvent) => {
       const dom = crepe
         ? (() => {
@@ -1308,20 +1121,14 @@
         e.clientY
       );
     };
-    const onFocusIn = (e: FocusEvent) => {
+    const onFocusIn = () => {
       // registerEditor is the "re-promote" path too: if the listener
       // is already registered it gets moved to the top of the stack.
       registerEditor(listener);
-      // Track which pane the user is in so the shared toolbar and hotkeys
-      // target it. The region wraps both panes; anything inside the Crepe
-      // host is the WYSIWYG surface, everything else is the source editor.
-      activeSurface = surfaceForTarget(e.target);
     };
     const onPointerDown = (e: PointerEvent) => {
       registerEditor(listener);
-      const surface = surfaceForTarget(e.target);
-      activeSurface = surface;
-      if (surface === 'wysiwyg' && isWysiwygEndClick(e)) {
+      if (isWysiwygEndClick(e)) {
         e.preventDefault();
         queueMicrotask(() => focusEditorEnd());
       }
@@ -1347,19 +1154,6 @@
       historyTimer = null;
     }
     if (historyDirty) void captureHistoryVersion('edited');
-    if (sourceSyncTimer) {
-      clearTimeout(sourceSyncTimer);
-      sourceSyncTimer = null;
-    }
-    if (presenceTimer) {
-      clearTimeout(presenceTimer);
-      presenceTimer = null;
-    }
-    if (awareness && awarenessChangeHandler) {
-      awareness.off('change', awarenessChangeHandler);
-    }
-    awarenessChangeHandler = null;
-    presenceCacheDoc = null;
     unregisterHistory?.();
     unregisterHistory = null;
     if (editorListener) {
@@ -1373,7 +1167,6 @@
     // Drop our row from the global status store so the dockview
     // header doesn't keep showing stale icons after the panel closes.
     clearNoteStatus(noteId);
-    clearNoteViewMode(noteId);
     saveReady = false;
     if (yDoc && yDocUpdateHandler) {
       yDoc.off('update', yDocUpdateHandler);
@@ -1431,52 +1224,15 @@
     crepe.setReadonly(isReadOnly);
   });
 
-  // The viewport shrank under an open Split pane (window resized, tablet
-  // rotated to portrait). Fall back to the pane the user was last in, so their
-  // work stays in front of them instead of jumping to the other surface. Only
-  // the live view mode changes — `editor.defaultMode` is vault-scoped and
-  // writing to it here would clobber the preference on the user's other
-  // devices.
-  $effect(() => {
-    if (viewMode === 'split' && !splitAvailable()) {
-      selectViewMode(activeSurface);
-    }
-  });
-
-  // React to the active surface / view mode changing.
-  $effect(() => {
-    const surface = activeSurface;
-    const mode = viewMode;
-    void crepeReady;
-    // Source → WYSIWYG hand-off (Split): reconcile the source view to the
-    // canonical document now. Per the "only overwrite source on WYSIWYG
-    // interaction / close" rule, we don't overwrite the source pane while it's
-    // the active surface; leaving it is when we resync. Flush any pending
-    // source edit first so trailing keystrokes reach the doc before we
-    // re-serialize it back.
-    if (
-      mode === 'split' &&
-      surface === 'wysiwyg' &&
-      prevActiveSurface === 'source'
-    ) {
-      sourceEditor?.flush();
-      scheduleSourceSync();
-    }
-    prevActiveSurface = surface;
-    // Only the surface being used renders peer markers.
-    scheduleSourcePresence();
-  });
-
   /**
    * Apply `markdown` to the live document as collaborative edits, touching only
    * what actually changed.
    *
    * Deliberately NOT `collabService.applyTemplate`: that deletes the entire
    * XmlFragment and merges a freshly-built throwaway Y.Doc, so every call
-   * tombstones the whole document and appends a complete new copy. The source
-   * editor calls this on every debounce tick, which would balloon the
-   * append-only `yrs_state` (and the bytes we broadcast) by a full copy per
-   * keystroke, and would wipe any concurrent peer edit. `minimalDocDiff` gives
+   * tombstones the whole document and appends a complete new copy, which
+   * would balloon the append-only `yrs_state` (and the bytes we broadcast)
+   * and wipe any concurrent peer edit. `minimalDocDiff` gives
    * us one small step instead, which y-prosemirror turns into Yjs ops
    * proportional to the real edit — and an unchanged document produces NO
    * transaction at all, so a no-op sync costs nothing.
@@ -1515,12 +1271,10 @@
   }
 
   function currentMarkdownSnapshot(): string {
-    sourceEditor?.flush();
     return getMarkdown ? getMarkdown() : '';
   }
 
   async function captureMarkdownRestoreCheckpoint() {
-    withHistoryAutoCaptureSuppressed(() => sourceEditor?.flush());
     const body = getMarkdown ? getMarkdown() : '';
     // Started first: it reads whether a peer or a sync made the pending edits.
     const capture = captureHistoryMarkdown('edited', body);
@@ -1530,124 +1284,8 @@
   }
 
   function restoreMarkdownSnapshot(markdown: string) {
-    withHistoryAutoCaptureSuppressed(() => {
-      sourceEditor?.flush();
-      applyMarkdown(markdown);
-    });
+    withHistoryAutoCaptureSuppressed(() => applyMarkdown(markdown));
     clearPendingHistoryCapture(getMarkdown ? getMarkdown() : markdown);
-    if (viewMode !== 'wysiwyg' && sourceEditor && getMarkdown) {
-      sourceEditor.setText(getMarkdown());
-    }
-  }
-
-  /**
-   * Switch this note's editor surface. WYSIWYG/Source set the active surface
-   * directly; Split keeps whatever pane was last used. Focus follows the new
-   * surface after the DOM updates.
-   *
-   * On a viewport too narrow for Split the cycle is just WYSIWYG ↔ Source —
-   * `nextViewMode` drops it, so the toggle never lands on a mode the user
-   * can't use.
-   */
-  function cycleViewMode() {
-    selectViewMode(nextViewMode(viewMode, splitAvailable()));
-  }
-
-  function selectViewMode(mode: EditorViewMode) {
-    if (mode === viewMode) return;
-    viewMode = mode;
-    if (mode === 'wysiwyg') activeSurface = 'wysiwyg';
-    else if (mode === 'source') activeSurface = 'source';
-    void tick().then(() => {
-      if (mode === 'wysiwyg') focusEditorView();
-      else if (mode === 'source') sourceEditor?.focus();
-      // Split: leave focus where the user put it.
-    });
-  }
-
-  /**
-   * A genuine edit in the raw-source editor. Feed it into the live doc through
-   * the same collab applyTemplate path history-restore uses. The doc update this
-   * triggers is local-origin, so the origin gate in yDocUpdateHandler skips the
-   * echo back into the source editor (it would fight the caret) while still
-   * echoing remote peers' edits.
-   */
-  function handleSourceInput(markdown: string) {
-    if (isReadOnly) return;
-    // A change clears the source copy with the checkpoint that holds it.
-    if (applyMarkdown(markdown) && !saveScheduler.pending)
-      clearBrowserSource(noteId);
-  }
-
-  /** Debounced doc → source refresh: serialize the live doc and push it into
-   *  the source editor (a no-op when the text is unchanged). */
-  function scheduleSourceSync() {
-    if (sourceSyncTimer) clearTimeout(sourceSyncTimer);
-    sourceSyncTimer = setTimeout(() => {
-      sourceSyncTimer = null;
-      if (getMarkdown && sourceEditor) sourceEditor.setText(getMarkdown());
-    }, 120);
-  }
-
-  /** Coalesced trigger for a source-presence refresh — awareness 'change'
-   *  events can fire rapidly while peers type. */
-  function scheduleSourcePresence() {
-    if (presenceTimer) return;
-    presenceTimer = setTimeout(() => {
-      presenceTimer = null;
-      refreshSourcePresence();
-    }, 80);
-  }
-
-  /**
-   * Decode peers' cursors to source lines and push them into the source editor.
-   * Only the active source surface shows markers (per the one-side-at-a-time
-   * decision); every other state clears them. The block→line table is rebuilt
-   * only when the ProseMirror doc identity changes.
-   */
-  function refreshSourcePresence() {
-    const editor = sourceEditor;
-    if (!editor) return;
-    if (
-      !crepe ||
-      viewMode === 'wysiwyg' ||
-      activeSurface !== 'source' ||
-      !awareness
-    ) {
-      editor.setPresence([]);
-      return;
-    }
-    const aware = awareness;
-    try {
-      crepe.editor.action((ctx) => {
-        const view = ctx.get(editorViewCtx);
-        if (view.state.doc !== presenceCacheDoc) {
-          const serializer = ctx.get(serializerCtx);
-          const schema = ctx.get(schemaCtx);
-          const blocks: string[] = [];
-          view.state.doc.forEach((block) => {
-            try {
-              // Trim the serializer's trailing newline so each block's line
-              // count reflects only its own content (blockLineStarts adds the
-              // blank separator between blocks itself).
-              const md = serializer(
-                schema.topNodeType.create(null, block)
-              ).replace(/\n+$/, '');
-              blocks.push(md);
-            } catch {
-              blocks.push('');
-            }
-          });
-          presenceLineStarts = blockLineStarts(blocks);
-          presenceCacheDoc = view.state.doc;
-        }
-        editor.setPresence(
-          computeSourcePresence(view, aware, presenceLineStarts)
-        );
-      });
-    } catch (err) {
-      console.debug('[NoteEditor] source presence refresh failed', err);
-    }
   }
 
   /**
@@ -1661,7 +1299,6 @@
       clearTimeout(historyTimer);
       historyTimer = null;
     }
-    sourceEditor?.flush();
     await captureHistoryVersion('edited');
   }
 
@@ -1780,11 +1417,7 @@
 
   const saveScheduler = createSaveScheduler({
     canSave: () => !isReadOnly,
-    beforeFlush: () => sourceEditor?.flush(),
-    checkpoint: () => {
-      if (!sourceEditor?.hasPendingInput())
-        checkpointBrowserNote(currentNoteSaveInput);
-    },
+    checkpoint: () => checkpointBrowserNote(currentNoteSaveInput),
     capture: captureCurrentNoteSave,
     delayMs: () => saveDebounceMs,
     onError: (error) => {
@@ -1988,27 +1621,6 @@
   );
   const showMobileToolbar = $derived(mobile && crepeReady && !isReadOnly);
 
-  // The editor header (mode toggle + optional desktop toolbar) shows for
-  // editable notes. Read-only notes keep the mode toggle inline with their
-  // explanatory banner instead.
-  //
-  // Desktop only. On mobile formatting lives in the floating pill, so this
-  // header would be a full-width row holding the toggle alone. The toggle goes
-  // to the note header instead (see the effect below), which already carries
-  // the title, status icons and favourite star.
-  const showEditorHeader = $derived(!mobile && crepeReady && !isReadOnly);
-  const showInlineModeToggle = $derived(!mobile && crepeReady);
-
-  // Mobile: publish the mode toggle for MobileEditor's header. Read-only notes
-  // publish it too, so the toggle sits in one place whatever the note's state.
-  $effect(() => {
-    if (!mobile || !crepeReady) {
-      clearNoteViewMode(noteId);
-      return;
-    }
-    setNoteViewMode(noteId, { value: viewMode, onCycle: cycleViewMode });
-  });
-
   // Mirror our reactive status into the global per-note store so the
   // dockview right-header (NoteStatusIcons.svelte) can render the
   // icons next to the popout button. Re-runs whenever any of the
@@ -2024,37 +1636,28 @@
     });
   });
   $effect(() => {
-    if (mobile || !crepeReady || !host || viewMode === 'source') return;
+    if (mobile || !crepeReady || !host) return;
     return registerNoteOutline(noteId, host);
   });
 </script>
 
 <div class="note-editor flex h-full w-full flex-col" data-note-editor={noteId}>
-  {#if showEditorHeader}
+  {#if showDesktopToolbar}
     <div
       class="desktop-editor-header flex min-h-9 items-center gap-1 border-b border-border bg-background px-2"
     >
       <div class="min-w-0 flex-1">
-        {#if showDesktopToolbar}
-          <EditorToolbar
-            {crepe}
-            {activeSurface}
-            {sourceHistory}
-            menuPlacement="bottom"
-            dense
-            class="bg-background"
-          />
-        {/if}
+        <EditorToolbar
+          {crepe}
+          menuPlacement="bottom"
+          dense
+          class="bg-background"
+        />
       </div>
-      <EditorModeToggle value={viewMode} onCycle={cycleViewMode} />
     </div>
   {/if}
   {#if isTrashed}
-    <TrashBanner {noteId}>
-      {#if showInlineModeToggle}
-        <EditorModeToggle value={viewMode} onCycle={cycleViewMode} />
-      {/if}
-    </TrashBanner>
+    <TrashBanner {noteId} />
   {:else if unknownContent}
     <ViewOnlyBanner
       message={tUi(
@@ -2062,17 +1665,9 @@
           ? 'editor.unknownContent.mathBanner'
           : 'editor.unknownContent.banner'
       )}
-    >
-      {#if showInlineModeToggle}
-        <EditorModeToggle value={viewMode} onCycle={cycleViewMode} />
-      {/if}
-    </ViewOnlyBanner>
+    />
   {:else if isReadOnlyScope}
-    <ViewOnlyBanner>
-      {#if showInlineModeToggle}
-        <EditorModeToggle value={viewMode} onCycle={cycleViewMode} />
-      {/if}
-    </ViewOnlyBanner>
+    <ViewOnlyBanner />
   {/if}
   {#if searchOpen}
     <!--
@@ -2115,8 +1710,6 @@
   <div
     bind:this={editorRegionEl}
     class="relative min-h-0 w-full flex-1 overflow-hidden"
-    class:source-surface-active={activeSurface === 'source' &&
-      viewMode !== 'wysiwyg'}
   >
     {#if loading}
       <p
@@ -2131,57 +1724,6 @@
     {/if}
     <div class="flex h-full w-full">
       <!--
-        Source pane: raw-markdown CodeMirror mirror of the same doc. On the
-        LEFT in Split (convention: source left, rendered right).
-      -->
-      {#if viewMode !== 'wysiwyg'}
-        <div
-          class="h-full overflow-hidden {viewMode === 'split'
-            ? 'w-1/2 border-r border-border'
-            : 'w-full'}"
-        >
-          <SourceEditor
-            bind:this={sourceEditor}
-            getInitialText={() => (getMarkdown ? getMarkdown() : '')}
-            readonly={isReadOnly}
-            tabSize={sourceTabSize}
-            onInput={handleSourceInput}
-            onCheckpoint={(typed) => {
-              if (!isReadOnly) {
-                try {
-                  // The source editor writes through the live doc, so the
-                  // checkpoint takes the doc's state: a Markdown note is
-                  // never saved by its body alone. The typing it lacks until
-                  // the debounce applies it is kept beside it.
-                  checkpointBrowserNote(currentNoteSaveInput, typed);
-                } catch (error) {
-                  savingState = 'error';
-                  console.error(
-                    '[NoteEditor] recovery checkpoint failed',
-                    error
-                  );
-                }
-              }
-            }}
-            onHistoryChange={(history) => (sourceHistory = history)}
-            {autoPairEnabled}
-            {wikilinksEnabled}
-            wikilinkBridge={sourceWikilinkBridge}
-            {userMentionsEnabled}
-            userMentionBridge={sourceUserMentionBridge}
-            diagnosticsCheck={checkSegments}
-            diagnosticsEnabled={spellcheckEnabled}
-            browserSpellcheck={usesBrowserSpellcheck()}
-            {subscribeDiagnosticsInvalidated}
-            onDiagnosticMenu={handleDiagnosticMenu}
-            onDiagnosticMenuDismiss={closeDiagnosticPopover}
-          />
-        </div>
-      {/if}
-      <!--
-        WYSIWYG pane: always mounted — Crepe is the Yjs authority in every mode.
-        Hidden in Source-only mode, half-width (right) in Split.
-
         Dropped images belong to Crepe's upload plugin (see $lib/file-drop);
         a read-only editor ignores drops, so it doesn't claim them. The pane
         is wider and taller than the text, so it passes on a drop that missed.
@@ -2189,9 +1731,7 @@
       <div
         bind:this={wysiwygPaneEl}
         data-file-drop-accept={isReadOnly ? undefined : IMAGE_ACCEPT}
-        class="themed-scrollbar h-full overflow-y-auto {viewMode === 'source'
-          ? 'hidden'
-          : ''} {viewMode === 'split' ? 'w-1/2' : 'w-full'}"
+        class="themed-scrollbar h-full w-full overflow-y-auto"
       >
         {#if showInlineTitle}
           <div class="mx-auto max-w-3xl" class:mobile-inline-title={mobile}>
@@ -2216,11 +1756,7 @@
 </div>
 
 {#if showMobileToolbar}
-  <!-- activeSurface routes the buttons to the surface the user is actually in:
-       in Source the same command ids run the markdown text transforms via the
-       bus. Without it the pill would run ProseMirror commands against the
-       hidden WYSIWYG doc while the user edits raw markdown. -->
-  <MobileEditorToolbar {crepe} {activeSurface} {sourceHistory} />
+  <MobileEditorToolbar {crepe} />
 {/if}
 
 <!--
@@ -2238,13 +1774,3 @@
   likewise gated by `bridge.state.open` so it costs ~0 when mentions are off.
 -->
 <UserMentionMenu bridge={userMentionBridge} />
-
-<!--
-  The same two popups again for the Source pane, on its own bridges (see the
-  `sourceWikilinkBridge` declaration for why the surfaces can't share one).
-  Only the focused pane's plugin ever opens its menu, so even in Split — where
-  all four of these are mounted — the user sees at most one at a time. Each
-  costs ~0 while closed, same as the WYSIWYG pair.
--->
-<WikilinkMenu bridge={sourceWikilinkBridge} />
-<UserMentionMenu bridge={sourceUserMentionBridge} />

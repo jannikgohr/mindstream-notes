@@ -12,8 +12,6 @@
   import NoteStatusIcons from '$lib/desktop/NoteStatusIcons.svelte';
   import LazyNoteSidebar from '$lib/components/LazyNoteSidebar.svelte';
   import NoteKindRenderer from '$lib/components/NoteKindRenderer.svelte';
-  import EditorModeToggle from '$lib/editor/source/EditorModeToggle.svelte';
-  import { getNoteViewMode } from '$lib/stores/note-view-mode.svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
   import { tree } from '$lib/stores/tree.svelte';
   import { ui } from '$lib/state.svelte';
@@ -33,16 +31,9 @@
   const noteId = $derived(ui.activeNoteId);
   const note = $derived(noteId ? tree.notesById[noteId] : null);
   const fav = $derived(noteId ? isFavourite(noteId) : false);
-  // Published by the note's editor once it is ready; null for note kinds
-  // without view modes, which then render no toggle.
-  const viewModeControl = $derived(getNoteViewMode(noteId));
   // Markdown notes show their title as the heading above the body. Other
-  // kinds have no such heading, and Source mode hides it, so the header
-  // carries the title for those.
-  const headerShowsTitle = $derived(
-    !!note &&
-      (note.note_kind !== 'markdown' || viewModeControl?.value === 'source')
-  );
+  // kinds have no such heading, so the header carries the title for those.
+  const headerShowsTitle = $derived(!!note && note.note_kind !== 'markdown');
   let metadataOpen = $state(false);
   useNavOverlay(
     () => metadataOpen,
@@ -97,12 +88,6 @@
       {@const currentNoteId = noteId}
       <NoteStatusIcons {noteId} />
       <span class="mx-1 h-5 w-px shrink-0 bg-border" aria-hidden="true"></span>
-      {#if viewModeControl}
-        <EditorModeToggle
-          value={viewModeControl.value}
-          onCycle={viewModeControl.onCycle}
-        />
-      {/if}
       <Button
         variant="ghost"
         size="icon"

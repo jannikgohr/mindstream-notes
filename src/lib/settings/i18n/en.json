@@ -845,7 +845,6 @@
     "hotkeys.command.editor.markdown.table": "Table",
     "hotkeys.command.editor.markdown.math": "Math",
     "hotkeys.command.editor.markdown.mermaidDiagram": "Mermaid diagram",
-    "hotkeys.command.editor.markdown.cycleViewMode": "Cycle editor view mode",
     "hotkeys.command.editor.ink.pen": "Pen",
     "hotkeys.command.editor.ink.eraser": "Eraser",
     "hotkeys.command.editor.ink.lasso": "Lasso select",
@@ -869,6 +868,9 @@
     "hotkeys.command.editor.pdf.zoomIn": "Zoom in",
     "editor.toolbar.label": "Formatting",
     "editor.mode.label": "Editor view mode",
+    "editor.mode.wysiwyg": "WYSIWYG",
+    "editor.mode.source": "Source",
+    "editor.mode.split": "Split",
     "editor.inlineTitle.label": "Note title",
     "editor.toolbar.undo": "Undo",
     "editor.toolbar.redo": "Redo",
@@ -1587,8 +1589,7 @@
     "onboarding.appearance.comfort": "More reading and motion options",
     "onboarding.appearance.previewHint": "Try the toolbar, search field, and note list. This sample does not change your notes.",
     "onboarding.editing.title": "Write the way you know",
-    "onboarding.editing.description": "Choose an editor view and familiar shortcuts. Try them in the practice note before you continue.",
-    "onboarding.editing.mode": "Default editor view",
+    "onboarding.editing.description": "Choose familiar shortcuts. Try them in the practice note before you continue.",
     "onboarding.shortcuts": "Keyboard shortcuts",
     "onboarding.shortcutsHint": "Presets cover supported editing commands. Your custom shortcuts take priority, and you can change individual bindings in Settings.",
     "onboarding.shortcutConflict": "The shortcut {binding} conflicts with an existing binding. Adjust it in Settings before switching presets.",
@@ -1637,7 +1638,6 @@
     "onboarding.preview.ideaBody": "Make space for your next project. Start with one small idea and see where it takes you.",
     "onboarding.preview.task": "Make time to write",
     "onboarding.preview.saved": "Your notes, in a style that works for you.",
-    "onboarding.practice.source": "Practice Markdown source",
     "data.exportVault.chip.boards.one": "Kanban board",
     "data.exportVault.chip.boards.other": "Kanban boards",
     "data.exportVault.chip.boards.status": "Saved as Markdown and JSON",
@@ -1851,9 +1851,6 @@
     "appearance.sidebar.links": {
       "label": "Show links"
     },
-    "editor.defaultMode": {
-      "label": "Default mode"
-    },
     "editor.tabSize": {
       "label": "Tab size"
     },
@@ -2059,9 +2056,6 @@
     "appearance.sortStrategy.alphabetical": "Alphabetical",
     "appearance.sortStrategy.modified": "Recently modified",
     "appearance.sortStrategy.created": "Recently created",
-    "editor.defaultMode.wysiwyg": "WYSIWYG",
-    "editor.defaultMode.source": "Source",
-    "editor.defaultMode.split": "Split",
     "editor.freeform.penMode.auto": "Auto-detect (recommended)",
     "editor.freeform.penMode.always": "Always on",
     "editor.freeform.penMode.off": "Off",

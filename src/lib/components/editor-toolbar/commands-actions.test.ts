@@ -201,23 +201,6 @@ describe('enabled state', () => {
     expect(leaf('redo').isEnabled?.(undone.ctx)).toBe(true);
   });
 
-  it('undo / redo read the source editor history on the source surface', () => {
-    const history = { canUndo: true, canRedo: false };
-    expect(leaf('undo').isEnabledInSource?.(history)).toBe(true);
-    expect(leaf('redo').isEnabledInSource?.(history)).toBe(false);
-  });
-
-  it('only the history buttons depend on the source history', () => {
-    const dependent: string[] = [];
-    for (const item of TOOLBAR_ITEMS) {
-      const leaves = item.kind === 'leaf' ? [item] : item.items;
-      for (const entry of leaves) {
-        if (entry.isEnabledInSource) dependent.push(entry.id);
-      }
-    }
-    expect(dependent).toEqual(['undo', 'redo']);
-  });
-
   it('bold / italic are disabled where the mark cannot apply', () => {
     // A code block allows no marks; a paragraph allows both.
     const inCode = makeCtx({ state: { allowedMarks: [] } });

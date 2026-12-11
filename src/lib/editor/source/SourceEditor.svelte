@@ -1,19 +1,13 @@
 <script lang="ts">
   /**
-   * Raw-markdown source editor — a CodeMirror 6 view that reflects and edits
-   * the note's live document. It is NOT the source of truth: NoteEditor keeps
-   * the Crepe/ProseMirror editor as the Yjs authority and drives this editor in
-   * both directions:
+   * Source editor for plugin note kinds (Typst and the like), where the source
+   * text is the document. A CodeMirror 6 view:
    *
-   *   - doc → source: `setText()` pushes freshly-serialized markdown in,
-   *     tagged with the `External` annotation so the update listener knows the
-   *     change came from the document (not the user) and does NOT echo it back.
-   *   - source → doc: genuine user edits fire the debounced `onInput`, which
-   *     NoteEditor feeds through the collab `applyTemplate` path.
+   *   - `setText()` pushes text in from outside (a merge, a restore), tagged
+   *     with the `External` annotation so it is not reported back as input.
+   *   - genuine user edits fire the debounced `onInput`.
    *
-   * CodeMirror's own history backs undo/redo (the shared toolbar/hotkeys route
-   * `app.undo`/`app.redo` to it via SOURCE_ACTIONS), so the source surface feels
-   * like a normal text editor.
+   * Markdown notes have no source view: they are edited in Crepe only.
    */
   import { onDestroy, onMount } from 'svelte';
   import {
@@ -32,9 +26,7 @@
     defaultKeymap,
     history,
     historyKeymap,
-    indentWithTab,
-    redoDepth,
-    undoDepth
+    indentWithTab
   } from '@codemirror/commands';
   import {
     HighlightStyle,
@@ -42,25 +34,8 @@
     syntaxHighlighting
   } from '@codemirror/language';
   import { tags as t } from '@lezer/highlight';
-  import {
-    refreshNoteLinkTargets,
-    sourceAutoPair,
-    sourceDiagnostics,
-    sourceNoteLinkTargets,
-    sourceUserMention,
-    sourceWikilink
-  } from '$lib/editor/plugins';
-  import { tree } from '$lib/stores/tree.svelte';
-  import { deletedNotes } from '$lib/stores/deleted-notes.svelte';
+  import { sourceAutoPair, sourceDiagnostics } from '$lib/editor/plugins';
   import type { SourceDiagnosticsOptions } from '$lib/editor/plugins';
-  import type { WikilinkBridge } from '$lib/editor/plugins/wikilink-bridge.svelte';
-  import type { UserMentionBridge } from '$lib/editor/plugins/user-mention-bridge.svelte';
-  import type { SourceHistoryState } from './source-actions';
-  import {
-    sourcePresence,
-    setSourcePresence,
-    type PeerPresence
-  } from './source-presence-extension';
   import {
     sourceLanguageDiagnosticSyntax,
     sourceLanguageExtensions
@@ -75,35 +50,15 @@
     tabSize?: number;
     /** Placeholder shown when the document is empty. */
     placeholderText?: string;
-    /** Language mode. Markdown notes get Markdown parsing; plugin languages
-     *  fall back to the shared plain-text editor until they contribute a
-     *  language service. */
+    /** Language mode. Plugin languages fall back to the shared plain-text
+     *  editor until they contribute a language service. */
     language?: string;
     /** Fired (debounced) on genuine user edits with the full document text. */
     onInput: (text: string) => void;
-    /** Synchronous recovery copy before the source-to-document debounce. */
+    /** Synchronous recovery copy before the input debounce. */
     onCheckpoint?: (text: () => string) => void;
-    /** Fired when the source editor gains focus — NoteEditor uses it to mark
-     *  the source pane as the active surface for toolbar/hotkey routing. */
-    onFocusSurface?: () => void;
-    /** Fired on mount and whenever undo or redo becomes available or runs
-     *  out, so the toolbar can disable the button that has nothing to do. */
-    onHistoryChange?: (history: SourceHistoryState) => void;
     /** `editor.autoPair` — auto-close brackets. Reactive. */
     autoPairEnabled?: boolean;
-    /**
-     * `editor.wikilinks` — the `[[` note picker. Reactive. Enabling it
-     * requires `wikilinkBridge`: that's what carries the menu state the popup
-     * component reads. It MUST be this pane's own bridge, distinct from the
-     * WYSIWYG editor's — in Split mode both surfaces are live and a bridge
-     * holds one set of commit handlers (see `$lib/editor/plugins/source/typeahead`).
-     */
-    wikilinksEnabled?: boolean;
-    wikilinkBridge?: WikilinkBridge | null;
-    /** `editor.userMentions` — the `@` user picker. Same bridge contract as
-     *  wikilinks above. Reactive. */
-    userMentionsEnabled?: boolean;
-    userMentionBridge?: UserMentionBridge | null;
     /**
      * `language.spellcheck.enabled`, as a PREDICATE read per check so the
      * setting applies to notes that are already open. Mirrors the WYSIWYG
@@ -128,14 +83,8 @@
     placeholderText = '',
     onInput,
     onCheckpoint,
-    onFocusSurface,
-    onHistoryChange = undefined,
     language = 'markdown',
     autoPairEnabled = false,
-    wikilinksEnabled = false,
-    wikilinkBridge = null,
-    userMentionsEnabled = false,
-    userMentionBridge = null,
     diagnosticsEnabled = null,
     subscribeDiagnosticsInvalidated = undefined,
     diagnosticsCheck = null,
@@ -147,8 +96,8 @@
   let host: HTMLDivElement | null = $state(null);
   let view: EditorView | null = null;
 
-  /** Marks a `setText` dispatch as document-originated so the update listener
-   *  doesn't feed it back to NoteEditor as a user edit (which would loop). */
+  /** Marks a `setText` dispatch as outside-originated so the update listener
+   *  doesn't report it back as a user edit (which would loop). */
   const External = Annotation.define<boolean>();
 
   const readonlyComp = new Compartment();
@@ -161,27 +110,10 @@
   const INPUT_DEBOUNCE_MS = 150;
   const INPUT_MAX_WAIT_MS = 1000;
 
-  let reportedHistory: SourceHistoryState | null = null;
-
-  /** Report undo/redo availability, but only when it flips: this runs on
-   *  every view update, and the answer changes on very few of them. */
-  function reportHistory(state: EditorState) {
-    const canUndo = undoDepth(state) > 0;
-    const canRedo = redoDepth(state) > 0;
-    if (
-      reportedHistory?.canUndo === canUndo &&
-      reportedHistory.canRedo === canRedo
-    ) {
-      return;
-    }
-    reportedHistory = { canUndo, canRedo };
-    onHistoryChange?.(reportedHistory);
-  }
-
   function scheduleInput() {
     if (view) onCheckpoint?.(() => view?.state.doc.toString() ?? '');
-    // Steady typing would hold the debounce off for good, and the live
-    // document, which saves and recovery copies are taken from, with it.
+    // Steady typing would hold the debounce off for good, and the saves
+    // taken from the input with it.
     if (inputTimer && Date.now() - inputPendingSince >= INPUT_MAX_WAIT_MS) {
       flush();
       return;
@@ -372,12 +304,6 @@
   function featureExtensions(): Extension[] {
     const ext: Extension[] = [];
     if (autoPairEnabled) ext.push(sourceAutoPair());
-    if (wikilinksEnabled && wikilinkBridge) {
-      ext.push(sourceWikilink(wikilinkBridge), sourceNoteLinkTargets());
-    }
-    if (userMentionsEnabled && userMentionBridge) {
-      ext.push(sourceUserMention(userMentionBridge));
-    }
     // Registered unconditionally, like the WYSIWYG pane, so both surfaces
     // answer the same question the same way — but only for a language whose
     // prose the app knows how to find. Resolved from the same `language` that
@@ -431,20 +357,12 @@
         EditorState.tabSize.of(tabSize)
       ]),
       featureComp.of(featureExtensions()),
-      sourcePresence(),
       EditorView.updateListener.of((u) => {
         if (!u.docChanged) return;
-        // Skip document-originated (External) syncs — only real user edits
-        // should propagate back to the Yjs doc.
+        // Skip outside-originated (External) changes — only real user edits
+        // are input.
         if (u.transactions.some((tr) => tr.annotation(External))) return;
         scheduleInput();
-      }),
-      EditorView.updateListener.of((u) => reportHistory(u.state)),
-      EditorView.domEventHandlers({
-        focus: () => {
-          onFocusSurface?.();
-          return false;
-        }
       })
     ];
   }
@@ -458,7 +376,6 @@
         extensions: baseExtensions()
       })
     });
-    reportHistory(view.state);
   });
 
   onDestroy(() => {
@@ -492,21 +409,8 @@
       effects: languageComp.reconfigure(sourceLanguageExtensions(language))
     });
   });
-  // A linked note can go to the trash, come back, or be deleted for good
-  // while this note is open. The tree is replaced whole when that happens,
-  // and whether a missing note was deleted is answered after the links ask.
-  $effect(() => {
-    void tree.notesById;
-    void tree.collectionsById;
-    void deletedNotes.version;
-    view?.dispatch({ effects: refreshNoteLinkTargets.of(null) });
-  });
   $effect(() => {
     void autoPairEnabled;
-    void wikilinksEnabled;
-    void wikilinkBridge;
-    void userMentionsEnabled;
-    void userMentionBridge;
     // Also the language: it decides whether diagnostics run at all, and a
     // plugin note kind can change it under an editor that stays mounted.
     void language;
@@ -556,18 +460,7 @@
     });
   }
 
-  /** Replace the remote-collaborator presence markers (from NoteEditor, which
-   *  decodes the awareness cursors to source lines). */
-  export function setPresence(presence: PeerPresence[]): void {
-    view?.dispatch({ effects: setSourcePresence.of(presence) });
-  }
-
-  /** Whether raw source edits have not reached the live document yet. */
-  export function hasPendingInput(): boolean {
-    return inputTimer !== null;
-  }
-
-  /** Immediately flush a pending debounced edit to the live document. */
+  /** Immediately fire a pending debounced `onInput`. */
   export function flush(): void {
     if (!inputTimer) return;
     clearTimeout(inputTimer);

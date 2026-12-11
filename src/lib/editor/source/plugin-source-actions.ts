@@ -1,4 +1,5 @@
 import type { EditorView } from '@codemirror/view';
+import { redo, undo } from '@codemirror/commands';
 import type { PluginSourceEditAction } from '$lib/plugins/types';
 
 function clampOffset(offset: unknown, fallback: number, max: number): number {
@@ -35,5 +36,15 @@ export function applyPluginSourceEdit(
     changes: { from: selection.from, to: selection.to, insert },
     selection: { anchor: innerStart, head: innerEnd }
   });
+  view.focus();
+}
+
+export function undoSource(view: EditorView): void {
+  undo(view);
+  view.focus();
+}
+
+export function redoSource(view: EditorView): void {
+  redo(view);
   view.focus();
 }

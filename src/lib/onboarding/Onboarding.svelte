@@ -49,8 +49,6 @@
   } from '$lib/api/onboarding';
   import { toErrorMessage } from '$lib/api/errors';
   import { isMobile } from '$lib/platform';
-  import { coerceViewMode } from '$lib/editor/source/view-mode';
-  import { splitAvailable } from '$lib/editor/source/split-available.svelte';
   import { getBinding } from '$lib/hotkeys/store.svelte';
   import { displayBinding } from '$lib/hotkeys/format';
   import { loadTree } from '$lib/stores/tree.svelte';
@@ -406,27 +404,6 @@
       {:else if step === 'editing'}
         <div class="editing-grid">
           <div class="space-y-6">
-            <fieldset disabled={busy}>
-              <legend class="mb-3 text-sm font-medium"
-                >{tUi('onboarding.editing.mode')}</legend
-              >
-              <div class="flex flex-col gap-2">
-                {#each ['wysiwyg', 'source', 'split'] as mode (mode)}
-                  {#if mode !== 'split' || splitAvailable()}
-                    <Button
-                      class="justify-start"
-                      variant={getSettingValue('editor.defaultMode') === mode
-                        ? 'secondary'
-                        : 'outline'}
-                      aria-pressed={getSettingValue('editor.defaultMode') ===
-                        mode}
-                      onclick={() => write('editor.defaultMode', mode)}
-                      >{tValue('editor.defaultMode', mode)}</Button
-                    >
-                  {/if}
-                {/each}
-              </div>
-            </fieldset>
             {#if !isMobile()}
               <div>
                 <p class="mb-3 text-sm font-medium">
@@ -465,12 +442,7 @@
             <h2 class="mb-3 text-sm font-medium">
               {tUi('onboarding.practice.title')}
             </h2>
-            <PracticeEditor
-              mode={coerceViewMode(
-                getSettingValue('editor.defaultMode'),
-                splitAvailable()
-              )}
-            />
+            <PracticeEditor />
             <p class="mt-3 text-xs leading-relaxed text-muted-foreground">
               {tUi('onboarding.practice.hint')}
             </p>

@@ -595,8 +595,8 @@ app. Web builds hand spelling to the browser instead; see
   → edit the paragraph above → assert the squiggle tracks its word.
 - **Proves:** rebased offsets land on the right characters, and masked syntax
   never reaches the dictionary.
-- **Covered, in part:** `single/spellcheck.e2e.ts` on the markdown source
-  surface. Typst and Split view are open.
+- **Open.** Markdown notes have no source surface since 0.5.1, which took
+  the Markdown half of this check with it; Typst and Split view are open.
 
 ---
 

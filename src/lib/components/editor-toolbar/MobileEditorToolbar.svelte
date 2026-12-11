@@ -26,21 +26,11 @@
   import type { Crepe } from '@milkdown/crepe';
   import { keyboardInset } from '$lib/layout/app-height';
   import EditorToolbar from './EditorToolbar.svelte';
-  import type { SourceHistoryState } from '$lib/editor/source/source-actions';
 
   interface Props {
     crepe: Crepe | null;
-    /** Which surface the buttons act on — forwarded to EditorToolbar, which
-     *  skips ProseMirror mark state (and the crepe fallback) for 'source'. */
-    activeSurface?: 'wysiwyg' | 'source';
-    /** Source-editor undo/redo availability — forwarded to EditorToolbar. */
-    sourceHistory?: SourceHistoryState | null;
   }
-  let {
-    crepe,
-    activeSurface = 'wysiwyg',
-    sourceHistory = null
-  }: Props = $props();
+  let { crepe }: Props = $props();
 
   /** Gap between the pill and the keyboard (or screen edge). */
   const FLOAT_GAP_PX = 12;
@@ -114,8 +104,6 @@
   <div bind:this={host} class="touch-targets max-w-full">
     <EditorToolbar
       {crepe}
-      {activeSurface}
-      {sourceHistory}
       menuPlacement="top"
       fitContent
       class="pointer-events-auto overflow-hidden rounded-full border border-border bg-popover/95 shadow-lg backdrop-blur"
