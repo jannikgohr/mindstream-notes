@@ -346,8 +346,7 @@ the app uses. `src/lib/browser/vaults.ts` holds the list in localStorage
   another tab owns; opening one of those is refused with the switcher's
   message. The tiles follow other tabs every 3 seconds. Choosing or creating
   a vault loads the page on it, with the invite link the tab was opened with,
-  as native keeps one while its picker is up. A damaged list still opens the first vault,
-  and two tabs that start at once can both pass the check, so the second
+  as native keeps one while its picker is up. Two tabs that start at once can both pass the check, so the second
   still reports the vault busy and reloads once it is free. The picker
   always opens in its own tab, so the "Vault opening" setting stays hidden.
 - **Per-vault state follows the app.** Vault settings, the tab layout, sort
@@ -365,14 +364,24 @@ the app uses. `src/lib/browser/vaults.ts` holds the list in localStorage
   With more than one vault the tab title starts with the vault's name.
 - **Deleting** asks first, refuses the tab's own vault and the last one, and
   takes the list's Web Lock and then the vault's lock without waiting, so a
-  vault another tab owns cannot be deleted. It drops the list entry, then
-  removes the directory, the recovery journal and every localStorage key
+  vault another tab owns cannot be deleted. It removes the directory, then
+  the list entry, then the recovery journal and every localStorage key
   ending in `:vault:<id>` (`forgetVaultState`). Name anything else kept per
   vault, such as its sign-in, that way or forget it there. Setup left running
   in the deleted vault is released, so another vault can start it. Opening a vault
   checks the list under
-  the same lock, so a vault deleted meanwhile is not recreated. A tab closed
-  partway through a deletion leaves unused files behind.
+  the same lock, so a vault deleted meanwhile is not recreated.
+- **The list is brought in line with storage** (`reconcileVaults`) under the
+  list's lock each time a tab loads, and before a change to a list that does
+  not read cleanly. Entries without a usable id are dropped, and one without
+  a name is named after its id. A vault directory with no entry is listed
+  again under its id: notes nobody can reach are worse than a vault the user
+  deletes a second time. The keys and recovery journal of an id with neither
+  an entry nor a directory are forgotten. An entry without a directory stays,
+  since a vault gets its directory when it first opens. So a tab closed
+  partway through a deletion leaves either a listed vault to delete again or
+  keys the next load forgets. An origin without a list keeps none, and test
+  vault directories are left alone.
 - QA test vaults and the Pages demo keep their one isolated vault, show
   only its name and never show the picker.
 

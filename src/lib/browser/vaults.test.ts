@@ -61,6 +61,9 @@ async function load(search = '') {
 }
 
 let removed: string[];
+/** The OPFS root's directories, and its files. */
+let directories: string[];
+let files: string[];
 let locks: ReturnType<typeof fakeLocks>;
 
 beforeEach(() => {
@@ -69,6 +72,8 @@ beforeEach(() => {
   vi.stubEnv('VITE_BROWSER_MOCKS', '0');
   vi.stubEnv('VITE_BROWSER_TEST_VAULT', '');
   removed = [];
+  directories = [];
+  files = [];
   locks = fakeLocks();
   vi.stubGlobal('navigator', {
     ...navigator,
@@ -77,6 +82,11 @@ beforeEach(() => {
       getDirectory: async () => ({
         removeEntry: async (name: string) => {
           removed.push(name);
+          directories = directories.filter((entry) => entry !== name);
+        },
+        async *values() {
+          for (const name of directories) yield { kind: 'directory', name };
+          for (const name of files) yield { kind: 'file', name };
         }
       })
     }
@@ -110,13 +120,13 @@ describe('which vault a tab opens', () => {
     expect((await load('?vault=gone')).vaults.browserTabVaultId()).toBe('work');
   });
 
-  it('opens the first vault when the list is damaged', async () => {
-    localStorage.setItem(INDEX_KEY, '{"last":"x","vaults":[]}');
-    const loaded = await load('?vault=x');
-    const manage = await loaded.manage;
-    expect(loaded.vaults.browserTabVaultId()).toBe('default');
-    await expect(manage.createBrowserVault('New')).rejects.toThrow(/damaged/);
-    expect(localStorage.getItem(INDEX_KEY)).toBe('{"last":"x","vaults":[]}');
+  it('opens the vaults a damaged list still names', async () => {
+    setIndex({
+      last: 'gone',
+      vaults: [vault('default'), { id: '../x' }, { id: 'work', name: ' ' }]
+    });
+    expect((await load('?vault=work')).vaults.browserTabVaultId()).toBe('work');
+    expect((await load()).vaults.browserTabVaultId()).toBe('default');
   });
 
   it('keeps a QA or demo build on its own vault', async () => {
@@ -231,6 +241,21 @@ describe('managing vaults', () => {
     });
   });
 
+  it('keeps a vault listed when its notes could not be removed', async () => {
+    setIndex({ last: 'default', vaults: [vault('default'), vault('work')] });
+    localStorage.setItem('notes-app:settings:v1:vault:work', '{}');
+    const manage = await (await load()).manage;
+    const root = await navigator.storage.getDirectory();
+    root.removeEntry = async () => {
+      throw new DOMException('busy', 'NoModificationAllowedError');
+    };
+    vi.spyOn(navigator.storage, 'getDirectory').mockResolvedValue(root);
+
+    await expect(manage.deleteBrowserVault('work')).rejects.toThrow('busy');
+    expect(manage.listBrowserVaults().profiles).toHaveLength(2);
+    expect(localStorage.getItem('notes-app:settings:v1:vault:work')).toBe('{}');
+  });
+
   it('refuses to delete a vault that is open, or the last one', async () => {
     setIndex({ last: 'default', vaults: [vault('default'), vault('work')] });
     const manage = await (await load()).manage;
@@ -249,5 +274,110 @@ describe('managing vaults', () => {
 
     setIndex({ last: 'work', vaults: [vault('work')] });
     await expect(manage.deleteBrowserVault('work')).rejects.toThrow(/last/);
+  });
+});
+
+describe('bringing the list in line with storage', () => {
+  const dir = (id: string) => vaultNamespace({ vaultId: id }).directory;
+
+  it('keeps good entries, lists unlisted vaults and forgets what has neither', async () => {
+    localStorage.setItem(
+      INDEX_KEY,
+      JSON.stringify({
+        last: 'work',
+        vaults: [vault('default', 'Default'), vault('work', 'Work'), 42]
+      })
+    );
+    directories = [
+      vaultNamespace().directory,
+      dir('work'),
+      dir('orphan'),
+      vaultNamespace('qa').directory,
+      '.mindstream-sqlite-proof'
+    ];
+    files = [dir('file')];
+    const gone = vaultNamespace({ vaultId: 'gone' });
+    const kept = {
+      'notes-app:settings:v1:vault:work': '{}',
+      'notes-app:settings:v1:vault:orphan': '{}',
+      'notes-app:settings:v1:vault:default': '{}',
+      'notes-app:settings:v1': '{}',
+      // Drafts of live vaults, whatever their note ids end in.
+      [`${vaultNamespace().draft}n:vault:gone`]: '1',
+      [`${vaultNamespace({ vaultId: 'work' }).draft}n:vault:gone`]: '1',
+      [`${vaultNamespace('qa').draft}n:vault:gone`]: '1'
+    };
+    const forgotten = {
+      'notes-app:settings:v1:vault:gone': '{}',
+      'notes-app:dock-layout:v1:vault:gone': '{}',
+      [`${gone.draft}n1`]: '1'
+    };
+    for (const [key, value] of Object.entries({ ...kept, ...forgotten }))
+      localStorage.setItem(key, value);
+
+    const { vaults } = await load();
+    await vaults.reconcileVaults();
+
+    expect(JSON.parse(localStorage.getItem(INDEX_KEY)!)).toEqual({
+      last: 'work',
+      vaults: [
+        vault('default', 'Default'),
+        vault('work', 'Work'),
+        vault('orphan')
+      ]
+    });
+    for (const key of Object.keys(kept))
+      expect(localStorage.getItem(key)).not.toBeNull();
+    for (const key of Object.keys(forgotten))
+      expect(localStorage.getItem(key)).toBeNull();
+  });
+
+  it('rebuilds an unreadable list from the vaults in storage', async () => {
+    localStorage.setItem(INDEX_KEY, '{"last":');
+    directories = [vaultNamespace().directory, dir('work')];
+    localStorage.setItem('notes-app:settings:v1:vault:work', '{}');
+
+    const { vaults } = await load();
+    expect(vaults.browserTabVaultId()).toBe('default');
+    await vaults.reconcileVaults();
+
+    expect(JSON.parse(localStorage.getItem(INDEX_KEY)!)).toEqual({
+      last: 'default',
+      vaults: [vault('default', 'Default'), vault('work')]
+    });
+    expect(localStorage.getItem('notes-app:settings:v1:vault:work')).toBe('{}');
+  });
+
+  it('does not bring back a deleted first vault when the list is unreadable', async () => {
+    localStorage.setItem(INDEX_KEY, 'not json');
+    directories = [dir('work')];
+    localStorage.setItem('notes-app:settings:v1:vault:default', '{}');
+    await (await load()).vaults.reconcileVaults();
+    expect(JSON.parse(localStorage.getItem(INDEX_KEY)!)).toEqual({
+      last: 'work',
+      vaults: [vault('work')]
+    });
+    expect(localStorage.getItem('notes-app:settings:v1:vault:default')).toBe(
+      null
+    );
+  });
+
+  it('leaves an origin without a list as it is', async () => {
+    directories = [vaultNamespace().directory, dir('work')];
+    localStorage.setItem('notes-app:settings:v1:vault:default', '{}');
+    await (await load()).vaults.reconcileVaults();
+    expect(localStorage.getItem(INDEX_KEY)).toBeNull();
+    expect(localStorage.getItem('notes-app:settings:v1:vault:default')).toBe(
+      '{}'
+    );
+  });
+
+  it('lets a vault be created after the list was damaged', async () => {
+    localStorage.setItem(INDEX_KEY, '{"last":"x","vaults":[]}');
+    const manage = await (await load()).manage;
+    await manage.createBrowserVault('New');
+    expect(
+      manage.listBrowserVaults().profiles.map((entry) => entry.name)
+    ).toEqual(['Default', 'New']);
   });
 });

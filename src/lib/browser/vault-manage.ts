@@ -22,6 +22,7 @@ import {
   browserTabVaultId,
   browserVaultUrl,
   FIRST_VAULT_ID,
+  forgetVaultState,
   heldLocks,
   readVaultIndex,
   withVaultIndex,
@@ -198,24 +199,6 @@ async function removeDirectory(name: string): Promise<void> {
 }
 
 /**
- * Everything the browser keeps for one vault outside its OPFS directory: its
- * recovery journal and every key ending in `:vault:<id>` (settings, layout,
- * preferences, plugin switches). Name new per-vault keys that way, or forget
- * them here. Its saved sign-in goes before the vault leaves the list.
- */
-function forgetVaultState(id: string): void {
-  const { draft, source, archive } = namespaceOf(id);
-  for (const key of Object.keys(localStorage))
-    if (
-      key.endsWith(`:vault:${id}`) ||
-      key.startsWith(draft) ||
-      key.startsWith(source) ||
-      key.startsWith(archive)
-    )
-      localStorage.removeItem(key);
-}
-
-/**
  * Takes the vault's lock first, so no tab has it open or opens it meanwhile;
  * opening checks the list under the list's lock, which this holds throughout.
  */
@@ -243,8 +226,10 @@ export async function deleteBrowserVault(id: string): Promise<void> {
         } catch (error) {
           console.warn('[vaults] saved sign-in left as it was', error);
         }
-        // Out of the list first: a tab closed halfway leaves unused files,
-        // never a listed vault without its notes.
+        // Notes first: a tab closed halfway leaves a listed vault to delete
+        // again, never notes no list names. `reconcileVaults` forgets the
+        // keys of a vault with neither.
+        await removeDirectory(names.directory);
         writeVaultIndex({
           last: index.last === id ? browserTabVaultId() : index.last,
           vaults: index.vaults.filter((entry) => entry.id !== id)
@@ -254,7 +239,6 @@ export async function deleteBrowserVault(id: string): Promise<void> {
         } catch (error) {
           console.warn('[vaults] setup record left as it was', error);
         }
-        await removeDirectory(names.directory);
         forgetVaultState(id);
       }
     );
