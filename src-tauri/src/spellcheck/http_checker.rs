@@ -148,15 +148,24 @@ fn base_url(endpoint: &str, trim_suffix: Option<&str>) -> String {
     }
 }
 
-/// The client for requests to `base`. They carry note text and the API key,
-/// so the sync server's rule holds: plain http only to this device or a
-/// private network, and no redirects, which could send them on anywhere.
-fn client_for(base: &str) -> AppResult<reqwest::Client> {
-    mindstream_sync_core::server::parse_server_url(base)?;
-    reqwest::Client::builder()
+/// A request to `path` on the server at `base`. Requests carry note text and
+/// the API key, so the sync server's rule holds: plain http only to this
+/// device or a private network, and no redirects, which could send them on
+/// anywhere. The plugin's path may not lead to another server either.
+fn request(method: reqwest::Method, base: &str, path: &str) -> AppResult<reqwest::RequestBuilder> {
+    use mindstream_sync_core::server::parse_server_url;
+    let server = parse_server_url(base)?;
+    let url = parse_server_url(&format!("{base}{path}"))?;
+    if url.origin() != server.origin() {
+        return Err(AppError::InvalidArg(format!(
+            "checker path {path:?} leaves the server"
+        )));
+    }
+    let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
-        .map_err(|err| AppError::InvalidArg(format!("checker client: {err}")))
+        .map_err(|err| AppError::InvalidArg(format!("checker client: {err}")))?;
+    Ok(client.request(method, url))
 }
 
 /// The language value meaning "let the server decide".
@@ -348,10 +357,9 @@ async fn check_once(
     preferred_variants: &[String],
 ) -> AppResult<Value> {
     let base = base_url(input.endpoint, protocol.trim_endpoint_suffix.as_deref());
-    let url = format!("{base}{}", protocol.check.path);
     let fields = build_fields(input, &protocol.check, language, preferred_variants);
 
-    let request = client_for(&base)?.post(&url);
+    let request = request(reqwest::Method::POST, &base, &protocol.check.path)?;
     let request = match protocol.check.encoding {
         Encoding::Form => request.form(&fields),
         Encoding::Json => {
@@ -425,8 +433,12 @@ pub async fn test_connection(
     protocol: &CheckerProtocol,
 ) -> TestConnectionResult {
     let base = base_url(endpoint, protocol.trim_endpoint_suffix.as_deref());
-    let client = match client_for(&base) {
-        Ok(client) => client,
+
+    let Some(probe) = &protocol.probe else {
+        return probe_with_check(endpoint, api_key, username, protocol).await;
+    };
+    let probe_request = match request(reqwest::Method::GET, &base, &probe.path) {
+        Ok(request) => request,
         Err(err) => {
             return TestConnectionResult {
                 ok: false,
@@ -436,11 +448,7 @@ pub async fn test_connection(
         }
     };
 
-    let Some(probe) = &protocol.probe else {
-        return probe_with_check(endpoint, api_key, username, protocol).await;
-    };
-
-    let offered: Vec<String> = match client.get(format!("{base}{}", probe.path)).send().await {
+    let offered: Vec<String> = match probe_request.send().await {
         Ok(response) if response.status().is_success() => match response.json::<Value>().await {
             Ok(body) => language_codes(&body, probe),
             Err(err) => {
@@ -1246,10 +1254,10 @@ mod tests {
     fn follows_no_redirect() {
         // Note text and key must not go on to an address the user never
         // entered, which may be plain http to anywhere.
-        let elsewhere = serve(vec![ok(sample()), ok(r#"[{"longCode":"de-DE"}]"#)]);
+        let elsewhere = dead_endpoint();
         let server = serve(vec![
-            moved_to(format!("{}/v2/check", elsewhere.base)),
-            moved_to(format!("{}/v2/languages", elsewhere.base)),
+            moved_to(format!("{elsewhere}/v2/check")),
+            moved_to(format!("{elsewhere}/v2/languages")),
         ]);
 
         let err = block_on(check(input(&server.base, "de-DE"), &languagetool())).unwrap_err();
@@ -1266,7 +1274,29 @@ mod tests {
         assert!(!result.ok);
         assert!(result.detail.contains("307"), "{}", result.detail);
         server.next();
-        assert!(elsewhere.is_done(), "a redirect was followed");
+    }
+
+    #[test]
+    fn keeps_the_plugin_path_on_the_users_server() {
+        let mut protocol = languagetool();
+        protocol.check.path = "@203.0.113.7/v2/check".to_string();
+        let err = block_on(check(input("https://127.0.0.1:8081", "de-DE"), &protocol)).unwrap_err();
+        assert!(format!("{err}").contains("leaves the server"), "{err}");
+
+        let mut protocol = languagetool();
+        protocol.probe.as_mut().unwrap().path = "@203.0.113.7/v2/languages".to_string();
+        let result = block_on(test_connection(
+            "https://127.0.0.1:8081",
+            None,
+            None,
+            &[],
+            &protocol,
+        ));
+        assert!(
+            result.detail.contains("leaves the server"),
+            "{}",
+            result.detail
+        );
     }
 
     #[test]
