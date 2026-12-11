@@ -20,6 +20,12 @@ opts=(
   -o Acquire::https::Timeout=30
   -o DPkg::Lock::Timeout=120
 )
+
+# Nothing installed here comes from Microsoft's source, and when it answers
+# 403 the whole update fails. The runner images ship it for their own tools.
+{ grep -rlF packages.microsoft.com /etc/apt/sources.list.d 2>/dev/null || true; } \
+  | xargs -r sudo rm -f
+
 sudo apt-get "${opts[@]}" update
 
 if [ -n "${APT_DEB_CACHE:-}" ]; then
