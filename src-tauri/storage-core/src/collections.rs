@@ -22,6 +22,9 @@ pub struct Collection {
     pub shared_by_me: bool,
     /// The folder itself is in the trash. What is in it is too.
     pub trashed: bool,
+    /// The space the folder belongs to, see `NoteSummary::space_id`.
+    #[serde(default)]
+    pub space_id: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -47,7 +50,7 @@ pub struct UpdateCollection {
 /// What a folder shows of its share comes from its space, and only the top
 /// folder of a shared folder shows it.
 pub const COLUMNS: &str = "c.id, c.parent_collection_id, c.name, c.position, c.created,
-    c.modified, c.trashed_at,
+    c.modified, c.trashed_at, c.space_id,
     CASE WHEN c.anchor = 1 THEN c.space_id END AS share_id,
     CASE WHEN c.anchor = 1 THEN s.role END AS shared_role,
     CASE WHEN c.anchor = 1 THEN s.owner END AS shared_owner,
@@ -67,6 +70,7 @@ pub fn row_to_collection(row: &rusqlite::Row<'_>) -> rusqlite::Result<Collection
         shared_owner: row.get("shared_owner")?,
         shared_by_me: row.get::<_, i64>("shared_by_me")? != 0,
         trashed: row.get::<_, Option<i64>>("trashed_at")?.is_some(),
+        space_id: row.get("space_id")?,
     })
 }
 

@@ -129,6 +129,10 @@ export interface NoteSummary {
   modified: string;
   tags: string[];
   trashed: boolean;
+  /** The space the note belongs to: `vault`, or a shared folder's id (the
+   *  `share_id` of that folder's top). Who may restore or purge the note
+   *  goes by it, not by the folder the note is in. */
+  space_id?: string;
   favourite: boolean;
   /**
    * True once the note has been pushed to the remote at least once
@@ -429,6 +433,7 @@ export function parseNoteSummary(value: unknown): NoteSummary {
     modified: assertString(raw.modified, 'NoteSummary.modified'),
     tags: assertStringArray(raw.tags, 'NoteSummary.tags'),
     trashed: assertBoolean(raw.trashed, 'NoteSummary.trashed'),
+    ...(typeof raw.space_id === 'string' ? { space_id: raw.space_id } : {}),
     favourite: assertBoolean(raw.favourite, 'NoteSummary.favourite'),
     pushed: assertBoolean(raw.pushed, 'NoteSummary.pushed'),
     note_kind: assertNoteKind(raw.note_kind, 'NoteSummary.note_kind')

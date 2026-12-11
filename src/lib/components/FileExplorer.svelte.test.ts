@@ -1,5 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { trashCounts } from '$lib/api';
 import type { Collection, NoteSummary, TreeItemRef } from '$lib/api';
 import { composeTree } from '$lib/api/tree';
 import { moveRefusalMessage } from '$lib/stores/move-rules';
@@ -7,6 +9,10 @@ import { moveManyTo, tree } from '$lib/stores/tree.svelte';
 import { toasts } from './toast.svelte';
 import FileExplorer from './FileExplorer.svelte';
 
+vi.mock('$lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/api')>()),
+  trashCounts: vi.fn(async () => ({ notes: 0, folders: 0 }))
+}));
 vi.mock('$lib/stores/tree.svelte', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/stores/tree.svelte')>()),
   moveManyTo: vi.fn(async () => ({ moved: 0, skipped: 0 }))
@@ -31,8 +37,18 @@ const folder = (
     ...meta
   }) as Collection;
 
-const note = (id: string, parent: string): NoteSummary =>
-  ({ id, title: id, parent_collection_id: parent, position: 0 }) as NoteSummary;
+const note = (
+  id: string,
+  parent: string,
+  meta: Partial<NoteSummary> = {}
+): NoteSummary =>
+  ({
+    id,
+    title: id,
+    parent_collection_id: parent,
+    position: 0,
+    ...meta
+  }) as NoteSummary;
 
 function seed(collections: Collection[], notes: NoteSummary[]) {
   tree.collectionsById = Object.fromEntries(collections.map((c) => [c.id, c]));
@@ -58,20 +74,25 @@ const errors = () =>
 beforeEach(() => {
   toasts.items.length = 0;
   vi.mocked(moveManyTo).mockClear();
-  seed(
-    [
-      folder('Read only', null, { share_id: 'ro', shared_role: 'read_only' }),
-      folder('Writable', null, { share_id: 'rw', shared_role: 'admin' }),
-      folder('Drafts', 'Writable')
-    ],
-    [note('Kept', 'Read only'), note('Idea', 'Drafts')]
-  );
-  render(FileExplorer, { props: { source: 'shared', onOpenNote: () => {} } });
 });
 
 afterEach(cleanup);
 
 describe('FileExplorer Shared view, drag from another window', () => {
+  beforeEach(() => {
+    seed(
+      [
+        folder('Read only', null, { share_id: 'ro', shared_role: 'read_only' }),
+        folder('Writable', null, { share_id: 'rw', shared_role: 'admin' }),
+        folder('Drafts', 'Writable')
+      ],
+      [note('Kept', 'Read only'), note('Idea', 'Drafts')]
+    );
+    render(FileExplorer, {
+      props: { source: 'shared', onOpenNote: () => {} }
+    });
+  });
+
   it('refuses a drop into a read-only share and says why', async () => {
     const { accepted } = await foreignDrop(row('Read only'), [
       { kind: 'note', id: 'Idea' }
@@ -95,5 +116,29 @@ describe('FileExplorer Shared view, drag from another window', () => {
       [{ kind: 'note', id: 'Idea' }],
       'Writable'
     );
+  });
+});
+
+describe('FileExplorer Trash view', () => {
+  it('counts Empty trash as the purge does', async () => {
+    // A trashed folder holding a received share stays, but the note trashed
+    // inside it on its own goes.
+    vi.mocked(trashCounts).mockResolvedValue({ notes: 1, folders: 0 });
+    seed(
+      [
+        folder('Holder', null, { trashed: true, space_id: 'vault' }),
+        folder('Theirs', 'Holder', {
+          share_id: 'rw',
+          shared_role: 'read_write',
+          space_id: 'rw'
+        })
+      ],
+      [note('Loose', 'Holder', { trashed: true, space_id: 'vault' })]
+    );
+    render(FileExplorer, { props: { source: 'trash', onOpenNote: () => {} } });
+    await vi.mocked(trashCounts).mock.results[0]?.value;
+    await tick();
+    const button = screen.getByRole('button', { name: 'Empty trash' });
+    expect((button as HTMLButtonElement).disabled).toBe(false);
   });
 });

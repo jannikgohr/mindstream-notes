@@ -44,13 +44,13 @@
   import { sortTree } from '$lib/sort';
   import {
     nodesForDesktopSource,
-    purgeableTrash,
     sharedBatchIsEditable,
     trashItemWritable,
     trashView,
     type DesktopNoteSource
   } from '$lib/stores/note-source.svelte';
   import { itemsMoveRefusal } from '$lib/stores/move-rules';
+  import { trashPurgeCount } from '$lib/stores/trash-count.svelte';
   import TrashScopeTabs from '$lib/components/TrashScopeTabs.svelte';
   import {
     clearTagFilter,
@@ -260,10 +260,9 @@
   const showTrashRootActions = $derived(
     mobileState.view === 'trash' && mobileState.currentFolderId === null
   );
+  const trashPurge = trashPurgeCount(() => showTrashRootActions);
   const trashRootItemCount = $derived(
-    showTrashRootActions
-      ? purgeableTrash(nodes, tree.notesById, tree.collectionsById).length
-      : 0
+    showTrashRootActions ? trashPurge.count : 0
   );
   const trashRootEmpty = $derived(trashRootItemCount === 0);
 
