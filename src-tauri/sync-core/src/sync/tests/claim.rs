@@ -799,14 +799,15 @@ fn of_two_moves_into_one_space_the_later_places_the_row() {
     }
 }
 
-/// A folder carried into `F` with a note in it, whose item a later delete
-/// for good took while the note was still there.
-fn doomed_folder() -> Db {
+/// A folder carried into `F` with a note in it, both changed after a later
+/// delete for good took the folder's item: the device that carried it hears
+/// of the delete after making the carry.
+fn carried_folder_deleted() -> Db {
     let db = device();
     db.with_conn(|c| {
         c.execute(
             "INSERT INTO collections (id, name, created, modified, pushed_rev, moved_at)
-             VALUES ('q', 'Q', 1, 1, 1, 10)",
+             VALUES ('q', 'Q', 1, 3000, 1, 10)",
             [],
         )?;
         mindstream_storage_core::sync_items::live_for_tests(c, "collections", "q", "uid_q", "etag");
@@ -817,12 +818,6 @@ fn doomed_folder() -> Db {
         )?;
         mindstream_storage_core::sync_items::live_for_tests(c, "notes", "inside", "uid_i", "etag");
         mindstream_storage_core::sharing::rehome_folder_subtree(c, "q", Some("F"))?;
-        // A carry by a folder further up, made before the delete.
-        c.execute(
-            "UPDATE collections SET moved_at = 10, carry_gen = 1, carry_depth = 1,
-                    carried_at = 20 WHERE id = 'q'",
-            [],
-        )?;
         Ok(())
     })
     .unwrap();
@@ -854,84 +849,178 @@ fn folder_q(db: &Db) -> (bool, i64) {
     .unwrap()
 }
 
+fn note_parent(db: &Db, id: &str) -> Option<Option<String>> {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT parent_collection_id FROM notes WHERE id = ?1",
+            params![id],
+            |r| r.get(0),
+        )
+        .optional()?)
+    })
+    .unwrap()
+}
+
+/// The deleting device synced first.
 #[test]
-fn a_carried_folder_deleted_for_good_goes_once_what_was_in_it_did() {
-    let db = doomed_folder();
-    deleted(&db, "uid_i", None, &gone_for_good());
-    db.with_conn_mut(drop_emptied_folders).unwrap();
+fn a_carried_folder_deleted_for_good_goes_at_once_even_when_changed_after() {
+    let db = carried_folder_deleted();
     assert_eq!(folder_q(&db), (false, 0));
-    assert!(queued(&db).is_empty());
+    assert_eq!(note_parent(&db, "inside"), Some(Some("F".into())));
+    deleted(&db, "uid_i", None, &gone_for_good());
+    assert_eq!(note_parent(&db, "inside"), None, "its own delete takes it");
 }
 
 #[test]
-fn a_carried_folder_deleted_for_good_goes_when_what_was_in_it_goes_a_sync_later() {
-    let db = doomed_folder();
-    db.with_conn_mut(drop_emptied_folders).unwrap();
-    assert_eq!(folder_q(&db), (true, 1), "the note keeps it, for now");
+fn a_note_changed_after_its_carried_folder_was_deleted_stays_at_the_top() {
+    let db = carried_folder_deleted();
+    db.with_conn(|c| {
+        c.execute("UPDATE notes SET modified = 3000 WHERE id = 'inside'", [])?;
+        Ok(())
+    })
+    .unwrap();
     deleted(&db, "uid_i", None, &gone_for_good());
-    db.with_conn_mut(drop_emptied_folders).unwrap();
+    assert_eq!(note_parent(&db, "inside"), Some(Some("F".into())));
     assert_eq!(folder_q(&db), (false, 0));
 }
 
-/// A pull whose cursor was held back brings the folder's delete again.
+/// The device that kept a note in a folder another device deleted synced
+/// first: the deleting device sends no delete of the note, and nothing goes
+/// up for it. The note's item lives on with a folder nobody has.
 #[test]
-fn a_carried_folder_deleted_for_good_keeps_its_marker_when_the_delete_comes_again() {
-    let db = doomed_folder();
-    db.with_conn_mut(drop_emptied_folders).unwrap();
-    db.with_conn(|c| apply_remote_delete(c, "collections", "uid_q", None, &gone_for_good()))
+fn a_clean_note_whose_item_lives_on_stays_when_its_folder_is_deleted_for_good() {
+    let db = device();
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO collections (id, parent_collection_id, name, created, modified,
+                 space_id, pushed_rev)
+             VALUES ('k', 'F', 'k', 1, 1, 'F', 1)",
+            [],
+        )?;
+        mindstream_storage_core::sync_items::live_for_tests(c, "collections", "k", "f_k", "e");
+        Ok(())
+    })
+    .unwrap();
+    note(&db, "kept", Some("F"), Some("f_n"), false, key(10));
+    db.with_conn(|c| {
+        c.execute("UPDATE notes SET parent_collection_id = 'k'", [])?;
+        c.execute("UPDATE notes SET pushed_rev = rev", [])?;
+        apply_remote_delete(c, "collections", "f_k", Some("F"), &for_good("k"))
+    })
+    .unwrap();
+    assert_eq!(state(&db, "kept"), home(Some("F"), Some("f_n")));
+    assert_eq!(note_parent(&db, "kept"), Some(Some("F".into())));
+    let unsent: bool = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT rev > pushed_rev FROM notes WHERE id = 'kept'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
         .unwrap();
-    deleted(&db, "uid_i", None, &gone_for_good());
-    db.with_conn_mut(drop_emptied_folders).unwrap();
-    assert_eq!(folder_q(&db), (false, 0));
-}
-
-/// The item was written again and deleted for good once more, after the
-/// folder changed here.
-#[test]
-fn a_carried_folder_goes_by_the_later_of_two_deletes_for_good() {
-    let db = doomed_folder();
-    db.with_conn_mut(drop_emptied_folders).unwrap();
-    db.with_conn(|c| {
-        c.execute("UPDATE collections SET modified = 2500 WHERE id = 'q'", [])?;
-        Ok(())
-    })
-    .unwrap();
-    let later = Fate {
-        order: Some(key(3000)),
-        ..gone_for_good()
-    };
-    db.with_conn(|c| apply_remote_delete(c, "collections", "uid_q", None, &later))
+    assert!(!unsent, "nothing goes up for it");
+    let k: bool = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM collections WHERE id = 'k')",
+                [],
+                |r| r.get(0),
+            )?)
+        })
         .unwrap();
-    deleted(&db, "uid_i", None, &gone_for_good());
-    db.with_conn_mut(drop_emptied_folders).unwrap();
-    assert_eq!(folder_q(&db), (false, 0));
+    assert!(!k);
 }
 
-#[test]
-fn a_carried_folder_changed_after_its_delete_for_good_stays() {
-    let db = doomed_folder();
-    db.with_conn_mut(drop_emptied_folders).unwrap();
+fn clean_rows(db: &Db) -> i64 {
     db.with_conn(|c| {
-        c.execute("UPDATE collections SET modified = 3000 WHERE id = 'q'", [])?;
+        Ok(c.query_row(
+            "SELECT (SELECT count(*) FROM notes WHERE rev > pushed_rev)
+                  + (SELECT count(*) FROM collections WHERE rev > pushed_rev)",
+            [],
+            |r| r.get(0),
+        )?)
+    })
+    .unwrap()
+}
+
+fn folder_parent(db: &Db, id: &str) -> Option<Option<String>> {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT parent_collection_id FROM collections WHERE id = ?1",
+            params![id],
+            |r| r.get(0),
+        )
+        .optional()?)
+    })
+    .unwrap()
+}
+
+/// A vault folder `p` holds a subfolder the deleting device never knew of,
+/// with a note in it, and the top of the share `F`, with a note of `F`.
+/// What the delete did not name stays, at the top; what it named goes, the
+/// note of `F` too.
+#[test]
+fn a_folder_deleted_for_good_leaves_what_its_delete_did_not_name_at_the_top() {
+    let db = device();
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO collections (id, parent_collection_id, name, created, modified, pushed_rev)
+             VALUES ('p', NULL, 'p', 1, 1, 1), ('s', 'p', 's', 1, 1, 1)",
+            [],
+        )?;
+        sync_items::live_for_tests(c, "collections", "p", "uid_p", "e");
+        sync_items::live_for_tests(c, "collections", "s", "uid_s", "e");
+        c.execute(
+            "UPDATE collections SET parent_collection_id = 'p' WHERE id = 'F'",
+            [],
+        )?;
         Ok(())
     })
     .unwrap();
-    deleted(&db, "uid_i", None, &gone_for_good());
-    db.with_conn_mut(drop_emptied_folders).unwrap();
-    assert_eq!(folder_q(&db), (true, 0));
+    note(&db, "n", None, Some("uid_n"), false, key(10));
+    note(&db, "shared", Some("F"), Some("f_n"), false, key(10));
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE notes SET parent_collection_id = 's' WHERE id = 'n'",
+            [],
+        )?;
+        c.execute("UPDATE notes SET pushed_rev = rev", [])?;
+        c.execute("UPDATE collections SET pushed_rev = rev", [])?;
+        apply_remote_delete(c, "collections", "uid_p", None, &for_good("p"))?;
+        apply_remote_delete(c, "notes", "f_n", Some("F"), &for_good("shared"))
+    })
+    .unwrap();
+    assert_eq!(folder_parent(&db, "p"), None);
+    assert_eq!(folder_parent(&db, "s"), Some(None));
+    assert_eq!(folder_parent(&db, "F"), Some(None));
+    assert_eq!(note_parent(&db, "n"), Some(Some("s".into())));
+    assert_eq!(state(&db, "shared"), None, "its own delete takes it");
+    assert_eq!(clean_rows(&db), 0, "nothing goes up");
 }
 
+/// The top of a share has no top to go to: deleted for good, it goes up
+/// again while it holds unsent changes, as before.
 #[test]
-fn a_carried_folder_that_went_up_stays_once_emptied() {
-    let db = doomed_folder();
-    db.with_conn_mut(drop_emptied_folders).unwrap();
+fn the_top_of_a_share_deleted_for_good_stays_while_it_holds_unsent_changes() {
+    let db = device();
     db.with_conn(|c| {
-        mindstream_storage_core::sync_items::live_for_tests(c, "collections", "q", "f_q", "etag");
+        sync_items::live_for_tests(c, "collections", "G", "uid_g", "e");
         Ok(())
     })
     .unwrap();
-    db.with_conn_mut(drop_emptied_folders).unwrap();
-    assert_eq!(folder_q(&db), (true, 0));
+    note(&db, "edited", Some("G"), Some("g_e"), true, key(10));
+    db.with_conn(|c| apply_remote_delete(c, "collections", "uid_g", Some("G"), &for_good("G")))
+        .unwrap();
+    assert_eq!(folder_parent(&db, "G"), Some(None));
+    assert_eq!(note_parent(&db, "edited"), Some(Some("G".into())));
+    deleted(&db, "g_e", Some("G"), &for_good("edited"));
+    assert_eq!(
+        state(&db, "edited"),
+        home(Some("G"), None),
+        "the edit keeps its id"
+    );
+    assert!(replaced(&db).is_empty());
 }
 
 #[test]
@@ -984,7 +1073,7 @@ fn a_row_moved_out_and_back_while_signed_out_keeps_its_item() {
 }
 
 #[test]
-fn a_folder_copy_whose_contents_are_deleted_later_in_the_pull_goes_too() {
+fn a_folder_copy_goes_at_once_and_what_was_in_it_with_its_own_delete() {
     let db = device();
     db.with_conn(|c| {
         c.execute(
@@ -1017,6 +1106,7 @@ fn a_folder_copy_whose_contents_are_deleted_later_in_the_pull_goes_too() {
     };
     db.with_conn(|c| apply_remote_delete(c, "collections", "uid_q", None, &carried))
         .unwrap();
+    assert_eq!(note_parent(&db, "inside"), Some(Some("F".into())));
     deleted(
         &db,
         "f_i",
@@ -1028,13 +1118,12 @@ fn a_folder_copy_whose_contents_are_deleted_later_in_the_pull_goes_too() {
             row: Some("inside".into()),
         },
     );
-    db.with_conn_mut(drop_emptied_folders).unwrap();
     let (left, queued_q): (i64, i64) = db
         .with_conn(|c| {
             Ok(c.query_row(
                 "SELECT (SELECT count(*) FROM collections WHERE id = 'q'),
                         (SELECT count(*) FROM sync_items
-                          WHERE state = 'retiring' AND uid = 'f_q' AND held = 0)",
+                          WHERE state = 'retiring' AND uid = 'f_q' AND etag = 'etag_f')",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )?)
@@ -1045,119 +1134,13 @@ fn a_folder_copy_whose_contents_are_deleted_later_in_the_pull_goes_too() {
         (0, 1),
         "the copy goes and its item with it"
     );
-}
-
-/// A copy that holds rows waits for `drop_emptied_folders` with its item
-/// queued for deletion (`resolve_pending`).
-fn deferred_folder_copy() -> Db {
-    let db = device();
-    db.with_conn(|c| {
-        c.execute(
-            "INSERT INTO collections (id, name, created, modified, pushed_rev, moved_at)
-             VALUES ('q', 'Q', 1, 1, 1, 10)",
-            [],
-        )?;
-        mindstream_storage_core::sync_items::live_for_tests(c, "collections", "q", "uid_q", "etag");
-        mindstream_storage_core::moves::deleted(c, "collections", "q")?;
-        c.execute("DELETE FROM collections WHERE id = 'q'", [])?;
-        c.execute(
-            "INSERT INTO collections (id, name, created, modified, space_id, pushed_rev)
-             VALUES ('q', 'Q', 1, 1, 'F', 1)",
-            [],
-        )?;
-        mindstream_storage_core::sync_items::live_for_tests(c, "collections", "q", "f_q", "etag_f");
-        c.execute(
-            "INSERT INTO notes (id, parent_collection_id, title, created, modified, space_id,
-                                pushed_rev)
-             VALUES ('inside', 'q', 'inside', 1, 1, 'F', 1)",
-            [],
-        )?;
-        mindstream_storage_core::sync_items::live_for_tests(c, "notes", "inside", "f_i", "etag");
-        Ok(())
-    })
-    .unwrap();
-    let carried = Fate {
-        row: Some("q".into()),
-        ..moved_to("F", "f_q", carry(10, 1, 20))
-    };
-    db.with_conn(|c| apply_remote_delete(c, "collections", "uid_q", None, &carried))
-        .unwrap();
-    db
-}
-
-#[test]
-fn a_deferred_folder_copy_still_meets_its_own_delete() {
-    let db = deferred_folder_copy();
-    let gone = Fate {
-        came_from: None,
-        moved_to: None,
-        order: Some(key(3000)),
-        row: Some("q".into()),
-    };
-    db.with_conn(|c| apply_remote_delete(c, "collections", "f_q", Some("F"), &gone))
-        .unwrap();
-    let left: i64 = db
-        .with_conn(|c| {
-            Ok(
-                c.query_row("SELECT count(*) FROM collections WHERE id = 'q'", [], |r| {
-                    r.get(0)
-                })?,
-            )
-        })
-        .unwrap();
-    assert_eq!(left, 0, "a clean folder deleted for good goes");
-}
-
-#[test]
-fn a_deferred_folder_copy_is_told_apart_from_an_unconfirmed_delete() {
-    let db = deferred_folder_copy();
-    db.with_conn(|c| {
-        c.execute(
-            "INSERT INTO sync_items (space_id, uid, kind, state, row_id, deleted_at)
-             VALUES ('F', 'unseen', 'folder', 'retiring', 'q', 2000)",
-            [],
-        )?;
-        Ok(())
-    })
-    .unwrap();
-    db.with_conn_mut(drop_emptied_folders).unwrap();
-    let (item, unseen): (Option<String>, i64) = db
-        .with_conn(|c| {
-            Ok((
-                sync_items::live_uid(c, "folder", "q")?,
-                c.query_row(
-                    "SELECT count(*) FROM sync_items WHERE uid = 'unseen'",
-                    [],
-                    |r| r.get(0),
-                )?,
-            ))
-        })
-        .unwrap();
-    assert_eq!(
-        item.as_deref(),
-        Some("f_q"),
-        "the copy holds a note and keeps its item"
-    );
-    assert_eq!(unseen, 1);
-    // Nor does the next sync take the delete for a marker.
-    db.with_conn_mut(drop_emptied_folders).unwrap();
-    let unseen: i64 = db
-        .with_conn(|c| {
-            Ok(c.query_row(
-                "SELECT count(*) FROM sync_items WHERE uid = 'unseen'",
-                [],
-                |r| r.get(0),
-            )?)
-        })
-        .unwrap();
-    assert_eq!(unseen, 1);
+    assert_eq!(note_parent(&db, "inside"), None);
 }
 
 /// A folder deleted for good offline and then put back by a backup merge
-/// has its old item queued for deletion in its own space. It is no copy
-/// waiting to go.
+/// has its old item queued for deletion in its own space.
 #[test]
-fn a_restored_folder_is_no_deferred_copy() {
+fn a_restored_folder_takes_nothing_from_its_old_item() {
     let db = device();
     db.with_conn(|c| {
         c.execute(
@@ -1179,7 +1162,6 @@ fn a_restored_folder_is_no_deferred_copy() {
         Ok(())
     })
     .unwrap();
-    db.with_conn_mut(drop_emptied_folders).unwrap();
     // A revision of the old item that comes now gives the folder nothing.
     let stale = FolderPayload {
         modified: 1,
@@ -1197,29 +1179,6 @@ fn a_restored_folder_is_no_deferred_copy() {
         .unwrap();
     assert_eq!(left, 1);
     assert_eq!(unknown_from_column(kept).len(), 1);
-}
-
-#[test]
-fn a_deferred_folder_copy_that_took_another_item_keeps_it() {
-    let db = deferred_folder_copy();
-    let mut payload = remote_folder("q", None, "Q");
-    payload.order = carry(10, 1, 20);
-    apply_folder_payload(&db, payload, "f_q2", "etag_2", Some("F"), true).unwrap();
-    db.with_conn_mut(drop_emptied_folders).unwrap();
-    let (item, queued): (Option<String>, i64) = db
-        .with_conn(|c| {
-            Ok((
-                sync_items::live_uid(c, "folder", "q")?,
-                c.query_row(
-                    "SELECT count(*) FROM sync_items WHERE state = 'retiring' AND uid = 'f_q'",
-                    [],
-                    |r| r.get(0),
-                )?,
-            ))
-        })
-        .unwrap();
-    assert_eq!(item.as_deref(), Some("f_q2"));
-    assert_eq!(queued, 1, "the old item still goes");
 }
 
 #[test]
@@ -1404,47 +1363,65 @@ fn a_note_never_sent_stays_with_its_id_when_its_folder_goes_where_it_cannot() {
 }
 
 /// Deleting a folder sends a delete for good for it and for each note in
-/// it. A member's edited note keeps its id, and so does the folder it is in.
+/// it. A member's edited note keeps its id, at the top of the share; the
+/// folder stays deleted.
 #[test]
-fn a_member_keeps_a_deleted_folder_and_its_edited_note_under_their_ids() {
-    let db = device();
-    db.with_conn(|c| {
-        c.execute(
-            "INSERT INTO collections (id, parent_collection_id, name, created, modified,
-                 space_id, pushed_rev)
-             VALUES ('k', 'G', 'k', 1, 1, 'G', 1)",
-            [],
-        )?;
-        mindstream_storage_core::sync_items::live_for_tests(c, "collections", "k", "uid_k", "e");
-        Ok(())
-    })
-    .unwrap();
-    note(&db, "edited", Some("G"), Some("uid_e"), true, key(10));
-    note(&db, "clean", Some("G"), Some("uid_c"), false, key(10));
-    db.with_conn(|c| {
-        c.execute("UPDATE notes SET parent_collection_id = 'k'", [])?;
-        c.execute("UPDATE notes SET pushed_rev = rev WHERE id = 'clean'", [])?;
-        apply_remote_delete(c, "collections", "uid_k", Some("G"), &for_good("k"))?;
-        apply_remote_delete(c, "notes", "uid_e", Some("G"), &for_good("edited"))?;
-        apply_remote_delete(c, "notes", "uid_c", Some("G"), &for_good("clean"))?;
-        Ok(())
-    })
-    .unwrap();
-    assert_eq!(state(&db, "edited"), home(Some("G"), None));
-    assert_eq!(state(&db, "clean"), None);
-    let folder: Option<(String, i64)> = db
-        .with_conn(|c| {
-            Ok(c.query_row(
-                "SELECT space_id, rev > pushed_rev FROM collections WHERE id = 'k'",
+fn a_member_keeps_its_edited_note_of_a_deleted_folder_at_the_top() {
+    for folder_first in [true, false] {
+        let db = device();
+        db.with_conn(|c| {
+            c.execute(
+                "INSERT INTO collections (id, parent_collection_id, name, created, modified,
+                     space_id, pushed_rev)
+                 VALUES ('k', 'G', 'k', 1, 1, 'G', 1)",
                 [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?)
+            )?;
+            mindstream_storage_core::sync_items::live_for_tests(
+                c,
+                "collections",
+                "k",
+                "uid_k",
+                "e",
+            );
+            Ok(())
         })
         .unwrap();
-    assert_eq!(folder, Some(("G".to_string(), 1)));
-    assert!(notes_in(&db, None).is_empty(), "nothing went to the vault");
-    assert!(replaced(&db).is_empty());
+        note(&db, "edited", Some("G"), Some("uid_e"), true, key(10));
+        note(&db, "clean", Some("G"), Some("uid_c"), false, key(10));
+        db.with_conn(|c| {
+            c.execute("UPDATE notes SET parent_collection_id = 'k'", [])?;
+            c.execute("UPDATE notes SET pushed_rev = rev WHERE id = 'clean'", [])?;
+            if folder_first {
+                apply_remote_delete(c, "collections", "uid_k", Some("G"), &for_good("k"))?;
+            }
+            apply_remote_delete(c, "notes", "uid_e", Some("G"), &for_good("edited"))?;
+            apply_remote_delete(c, "notes", "uid_c", Some("G"), &for_good("clean"))?;
+            if !folder_first {
+                apply_remote_delete(c, "collections", "uid_k", Some("G"), &for_good("k"))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            state(&db, "edited"),
+            home(Some("G"), None),
+            "{folder_first}"
+        );
+        assert_eq!(note_parent(&db, "edited"), Some(Some("G".into())));
+        assert_eq!(state(&db, "clean"), None);
+        let folder: bool = db
+            .with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM collections WHERE id = 'k')",
+                    [],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        assert!(!folder, "{folder_first}");
+        assert!(notes_in(&db, None).is_empty(), "nothing went to the vault");
+        assert!(replaced(&db).is_empty());
+    }
 }
 
 /// Two devices kept the same text of a drawing as a copy, with different

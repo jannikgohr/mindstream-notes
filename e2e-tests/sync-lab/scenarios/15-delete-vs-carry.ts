@@ -9,14 +9,18 @@
 //   Q, an empty subfolder deleted for good: stays deleted.
 //   T, a subfolder with the note deep, trashed: both stay in the trash and
 //   in the vault, T at its top.
-//   K, in P only, a subfolder deleted for good with the note held in it,
-//     which a2 edits afterwards: both go with the folder, and no queued
-//     delete of K is left behind. In R's order K is lost today and the note
-//     lands at the top of F: a1 retires K's copy before the note arrives.
+//   K, a subfolder deleted for good with the note held in it, which a2
+//     edits afterwards: a deleted folder stays deleted, in both orders. The
+//     note goes to the top of the space it is in, the top of F, and no
+//     queued delete of K is left behind.
+//   D, a vault folder a2 does not move, deleted for good while a2 edits a
+//     note in it and makes a new one there: D stays deleted, both notes go
+//     to the top of the vault.
 import {
   accept,
   append,
   createFolder,
+  createNote,
   moveFolder,
   purge,
   seededNotes,
@@ -52,8 +56,14 @@ await scenario(
         )
       );
     }
-    const held = await createFolder(a1, 'SL PK', folder.P);
-    Object.assign(ids, await seededNotes(a1, held, ['Pheld']));
+    const held: Record<string, string> = {};
+    const dropped: Record<string, string> = {};
+    for (const { key } of sets) {
+      held[key] = await createFolder(a1, `SL ${key}K`, folder[key]);
+      Object.assign(ids, await seededNotes(a1, held[key], [`${key}held`]));
+      dropped[key] = await createFolder(a1, `SL ${key}D`, null);
+      Object.assign(ids, await seededNotes(a1, dropped[key], [`${key}dedit`]));
+    }
     await step(a1);
     await share(a1, f, accounts.member.username);
     await step(a1);
@@ -68,20 +78,25 @@ await scenario(
       await purge(a1, ids[`${key}kept`]);
       await purge(a1, empty[key], 'folder');
       await trash(a1, binned[key], 'folder');
-      if (key === 'P') await purge(a1, held, 'folder');
+      await purge(a1, held[key], 'folder');
+      await purge(a1, dropped[key], 'folder');
       await later();
       await moveFolder(a2, folder[key], f);
       await append(a2, ids[`${key}kept`], `A2-${key}kept`);
-      if (key === 'P') await append(a2, ids.Pheld, 'A2-Pheld');
+      await append(a2, ids[`${key}held`], `A2-${key}held`);
+      await append(a2, ids[`${key}dedit`], `A2-${key}dedit`);
+      ids[`${key}dnew`] = await createNote(a2, `SL ${key}dnew`, dropped[key]);
       await steps(order);
       await steps([a1, a2, m], 3);
     }
     for (const d of devices) {
       for (const { key } of sets) {
         const left = d.query(
-          'SELECT id FROM notes WHERE id = ? UNION ALL SELECT id FROM collections WHERE id = ?',
+          'SELECT id FROM notes WHERE id = ? UNION ALL SELECT id FROM collections WHERE id IN (?, ?, ?)',
           ids[`${key}gone`],
-          empty[key]
+          empty[key],
+          held[key],
+          dropped[key]
         );
         if (left.length)
           problems.push(`${d.name}: ${key} still has a deleted row`);
@@ -118,16 +133,25 @@ await scenario(
           at: `S:/SL F/SL ${key}`,
           marks: [`SEED-${key}kept`, `A2-${key}kept`]
         },
-        ...(key === 'P'
-          ? [
-              {
-                title: 'SL Pheld',
-                id: ids.Pheld,
-                at: 'S:/SL F/SL P/SL PK',
-                marks: ['SEED-Pheld', 'A2-Pheld']
-              }
-            ]
-          : []),
+        {
+          title: `SL ${key}held`,
+          id: ids[`${key}held`],
+          at: 'S:/SL F',
+          marks: [`SEED-${key}held`, `A2-${key}held`]
+        },
+        {
+          title: `SL ${key}dedit`,
+          id: ids[`${key}dedit`],
+          at: '/',
+          seen: owners,
+          marks: [`SEED-${key}dedit`, `A2-${key}dedit`]
+        },
+        {
+          title: `SL ${key}dnew`,
+          id: ids[`${key}dnew`],
+          at: '/',
+          seen: owners
+        },
         {
           title: `SL ${key}stay`,
           id: ids[`${key}stay`],
@@ -137,7 +161,6 @@ await scenario(
       ]),
       folders: [
         { name: 'SL F', at: 'S:/SL F' },
-        { name: 'SL PK', at: 'S:/SL F/SL P/SL PK' },
         ...sets.flatMap(({ key }) => [
           { name: `SL ${key}`, at: `S:/SL F/SL ${key}` },
           { name: `SL ${key}T`, at: `/SL ${key}T [trashed]`, seen: owners }

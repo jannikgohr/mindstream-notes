@@ -294,14 +294,21 @@ pub(super) enum Lost {
 
 /// The row `id` lost its item, and holds what was not sent.
 ///
-/// Deleted for good, it goes up again under its id, in every space: an edit
-/// wins over a delete. Moved where this device cannot follow, the id went
+/// Deleted for good, a note goes up again under its id, in every space: an
+/// edit wins over a delete. A folder stays deleted, see [`drop_folder`],
+/// except the top of a share, which goes up again with what it holds. Moved where this device cannot follow, the id went
 /// with the item. Under it here the row would be one id in two spaces, which
 /// the devices that followed the move refuse. So a note's unsent changes stay
 /// as a copy with an id of its own, see [`keep_as_copy`]. A folder of a
 /// space shared with this account sends its changed notes to the vault, see
 /// [`crate::sharing::keep_unpushed_notes`].
 fn give_up(conn: &Connection, table: &str, id: &str, lost: Lost) -> AppResult<()> {
+    if table == "collections"
+        && lost == Lost::Deleted
+        && !mindstream_storage_core::sharing::is_share_anchor(conn, id)?
+    {
+        return drop_folder(conn, id);
+    }
     let Some(row) = row(conn, table, id)? else {
         return Ok(());
     };
@@ -342,6 +349,30 @@ fn give_up(conn: &Connection, table: &str, id: &str, lost: Lost) -> AppResult<()
         params![id],
     )?;
     Ok(())
+}
+
+/// The folder `id` was deleted for good: it goes, whatever it holds. What
+/// is directly in it goes to the top of its own space first, as it is, and
+/// meets its own delete there: the deleting device sends one for every row
+/// in the folder that it knew. A row with unsent changes goes up from the
+/// top, and one nobody deleted stays there, as it does on a device that
+/// never had the folder.
+///
+/// Not the top of a share, which has no top to go to, see [`give_up`].
+fn drop_folder(conn: &Connection, id: &str) -> AppResult<()> {
+    for table in ["notes", "collections"] {
+        conn.execute(
+            &format!(
+                "UPDATE {table} SET {UNCHANGED}, parent_collection_id =
+                        (SELECT r.id FROM collections r
+                          WHERE r.space_id = {table}.space_id AND r.anchor = 1
+                            AND r.id NOT IN (?1, {table}.id))
+                  WHERE parent_collection_id = ?1"
+            ),
+            params![id],
+        )?;
+    }
+    delete_unsent(conn, "collections", id)
 }
 
 // ---------- deletes ----------
@@ -388,9 +419,9 @@ impl Fate {
 ///
 /// A row whose item was moved goes, if this device has nothing of it to
 /// send: the item it was moved to makes it again. One that holds unsent
-/// changes waits for that item, see [`wait_for`]. A row deleted for good
+/// changes waits for that item, see [`wait_for`]. A note deleted for good
 /// goes, unless it holds unsent changes: an edit wins over a delete, see
-/// [`give_up`].
+/// [`give_up`]. A folder deleted for good goes, see [`drop_folder`].
 ///
 /// A move this device has queued from the same item meets the other one,
 /// see [`resolve_pending`]. A delete nothing here was waiting for is kept
@@ -490,27 +521,13 @@ fn deleted_item(
     scope: Option<&str>,
     fate: &Fate,
 ) -> AppResult<bool> {
-    // A folder copy whose item waits for `drop_emptied_folders` is still
-    // that item's row.
-    let deferred: Option<String> = conn
-        .query_row(
-            &format!(
-                "SELECT t.row_id FROM sync_items t JOIN {table} r ON r.id = t.row_id
-                  WHERE t.space_id = ?1 AND t.uid = ?2 AND t.kind = ?3 AND t.state = 'retiring'
-                    AND t.held = 1 AND r.space_id = t.space_id AND NOT {}",
-                has_live_sql(kind_of(table), "r.id")
-            ),
-            params![spaces::id(scope), uid, kind_of(table)],
-            |r| r.get(0),
-        )
-        .optional()?;
     let mut matched = resolve_pending(conn, table, uid, scope, fate)?;
     let here = Link {
         space: wire_space(conn, scope)?,
         uid: uid.to_string(),
     };
 
-    let home = sync_items::row_of(conn, kind_of(table), spaces::id(scope), uid)?.or(deferred);
+    let home = sync_items::row_of(conn, kind_of(table), spaces::id(scope), uid)?;
     // A row that missed a move out of its own item, whose delete does not
     // read, and this delete says it was that row and went on: it follows
     // from here, see `quarantine`.
@@ -523,7 +540,10 @@ fn deleted_item(
     if let Some(id) = home {
         matched = true;
         // What is not of this space has no say in whether the folder goes.
-        if table == "collections" {
+        if table == "collections"
+            && (fate.moved_to.is_some()
+                || mindstream_storage_core::sharing::is_share_anchor(conn, &id)?)
+        {
             keep_other_spaces(conn, &id)?;
         }
         let unsent = holds_unsent(conn, table, &id)?;
@@ -540,7 +560,7 @@ fn deleted_item(
             {
                 wait_for(conn, table, &id, &here, to)?
             }
-            None if unsent => give_up(conn, table, &id, Lost::Deleted)?,
+            None if unsent || table == "collections" => give_up(conn, table, &id, Lost::Deleted)?,
             _ => {
                 conn.execute(&format!("DELETE FROM {table} WHERE id = ?1"), params![id])?;
             }
@@ -603,14 +623,15 @@ fn keep_other_spaces(conn: &Connection, id: &str) -> AppResult<()> {
 ///   that is the other, the row waits for its item, see [`wait_for`]. When
 ///   it is this one, it goes on from that item: the delete queued here now
 ///   names it, and the push deletes it.
-/// - the other one deleted the row for good. A later delete wins over the
-///   move and the row goes, unless it was changed after the delete, or is a
-///   folder something is still in. The move otherwise stands, as a new item
-///   where it went.
+/// - the other one deleted the row for good. A folder goes, see
+///   [`drop_folder`]. A later delete wins over the move of a note and the
+///   note goes, unless it was changed after the delete. The move otherwise
+///   stands, as a new item where it went.
 ///
 /// For a delete for good this device made, against a move made without
-/// knowing of it: the later stands. When that is the delete, the copy the
-/// move made is deleted too.
+/// knowing of it: a folder's delete stands, and the later of the two for a
+/// note. When that is the delete, the copy the move made is deleted too,
+/// unless it is a note changed after the delete.
 fn resolve_pending(
     conn: &Connection,
     table: &str,
@@ -651,27 +672,6 @@ fn resolve_pending(
                 .filter(|row| row.scope.as_deref() != scope && row.uid.is_none()),
             None => None,
         };
-        // A delete for good, pulled again, of a folder it left here because
-        // something was still in it: that is still for
-        // [`drop_emptied_folders`] to decide, by the later of the two.
-        if table == "collections"
-            && moving.is_some()
-            && deleted_at.is_some()
-            && seen.is_none()
-            && fate.moved_to.is_none()
-        {
-            conn.execute(
-                "UPDATE sync_items SET deleted_at = MAX(deleted_at, ?4)
-                  WHERE kind = ?1 AND uid = ?2 AND space_id = ?3 AND state = 'retiring'",
-                params![
-                    kind,
-                    uid,
-                    spaces::id(scope),
-                    fate.order.map_or(i64::MAX, |order| order.moved_at)
-                ],
-            )?;
-            continue;
-        }
         // Queued on the word of a delete that named this item, and never
         // confirmed by it: only its own delete saying it was the row counts.
         if seen.is_none() && fate.row != row_id {
@@ -690,34 +690,18 @@ fn resolve_pending(
                     }
                     // This move goes on from where the other put the row.
                     Some(to) => go_on_from(conn, table, &id, to)?,
+                    // A folder shared since stays, as the share.
+                    None if table == "collections" => {
+                        if !mindstream_storage_core::sharing::is_share_anchor(conn, &id)? {
+                            drop_folder(conn, &id)?;
+                        }
+                    }
                     None if fate.beats(&row.key) => {
                         let edited_after = fate
                             .order
                             .is_some_and(|order| row.modified > order.moved_at);
-                        let holds_rows = table == "collections"
-                            && conn.query_row(
-                                "SELECT EXISTS(SELECT 1 FROM notes WHERE parent_collection_id = ?1)
-                                     OR EXISTS(SELECT 1 FROM collections
-                                                WHERE parent_collection_id = ?1)",
-                                params![id],
-                                |r| r.get::<_, bool>(0),
-                            )?;
-                        if !edited_after && !holds_rows {
+                        if !edited_after {
                             delete_unsent(conn, table, &id)?;
-                        } else if !edited_after {
-                            // What is in it may be deleted later in this
-                            // pull, see [`drop_emptied_folders`].
-                            conn.execute(
-                                "INSERT OR REPLACE INTO sync_items
-                                    (space_id, uid, kind, state, row_id, deleted_at)
-                                 VALUES (?1, ?2, 'folder', 'retiring', ?3, ?4)",
-                                params![
-                                    spaces::id(scope),
-                                    uid,
-                                    id,
-                                    fate.order.map_or(i64::MAX, |order| order.moved_at)
-                                ],
-                            )?;
                         }
                     }
                     None => {}
@@ -736,7 +720,8 @@ fn resolve_pending(
                     moved_at: deleted_at,
                     ..MoveKey::default()
                 };
-                if fate.beats(&ours) {
+                // A folder deleted for good stays deleted.
+                if table == "notes" && fate.beats(&ours) {
                     continue;
                 }
                 // The copy goes too, once its item says it is that row: the
@@ -753,34 +738,25 @@ fn resolve_pending(
                     .optional()?;
                 let seen = match copy {
                     Some((copy, etag)) if copy == row_id => {
-                        // Not one changed after the delete, nor a folder
-                        // something is still in.
-                        let (edited, holds): (bool, bool) = conn.query_row(
-                            &format!(
-                                "SELECT modified > ?2,
-                                        EXISTS(SELECT 1 FROM notes WHERE parent_collection_id = ?1)
-                                     OR EXISTS(SELECT 1 FROM collections
-                                                WHERE parent_collection_id = ?1)
-                                   FROM {table} WHERE id = ?1"
-                            ),
-                            params![copy, deleted_at],
-                            |r| Ok((r.get(0)?, r.get(1)?)),
-                        )?;
-                        if edited {
-                            continue;
-                        }
-                        if holds {
-                            // What is in it may go later in this pull, see
-                            // [`drop_emptied_folders`].
-                            conn.execute(
-                                "UPDATE sync_items
-                                    SET state = 'retiring', deleted_at = ?3, held = 1
-                                  WHERE space_id = ?1 AND uid = ?2",
-                                params![there, to.uid, deleted_at],
+                        if table == "collections" {
+                            // A folder the other device shared stays, as
+                            // the share.
+                            if mindstream_storage_core::sharing::is_share_anchor(conn, &copy)? {
+                                continue;
+                            }
+                            drop_folder(conn, &copy)?;
+                        } else {
+                            // A note changed after the delete stays.
+                            let edited: bool = conn.query_row(
+                                "SELECT modified > ?2 FROM notes WHERE id = ?1",
+                                params![copy, deleted_at],
+                                |r| r.get(0),
                             )?;
-                            continue;
+                            if edited {
+                                continue;
+                            }
+                            conn.execute("DELETE FROM notes WHERE id = ?1", params![copy])?;
                         }
-                        conn.execute(&format!("DELETE FROM {table} WHERE id = ?1"), params![copy])?;
                         etag
                     }
                     Some(_) => continue,
@@ -808,7 +784,7 @@ fn go_on_from(conn: &Connection, table: &str, id: &str, to: &Link) -> AppResult<
         "INSERT INTO sync_items (space_id, uid, kind, state, row_id)
          VALUES (?1, ?2, ?3, 'retiring', ?4)
          ON CONFLICT (space_id, uid) DO UPDATE SET
-            state = 'retiring', deleted_at = NULL, held = 0,
+            state = 'retiring', deleted_at = NULL,
             etag = CASE WHEN row_id IS excluded.row_id THEN etag END,
             row_id = excluded.row_id
           WHERE state = 'retiring' OR (kind = excluded.kind AND row_id IS excluded.row_id)",
@@ -1090,8 +1066,8 @@ pub(super) fn may_write(
 /// A pulled item that a delete queued here names, or that came from where
 /// a move this device has not sent yet starts. `None` when neither.
 ///
-/// * A delete for good of the item: it is retired, unless it was changed
-///   after the delete. Then the edit wins and the delete goes.
+/// * A delete for good of the item: it is retired, unless it is a note
+///   changed after the delete. Then the edit wins and the delete goes.
 /// * The first half of a move of the row: the item changed in place since
 ///   the move. When that was a move of the row too (trashed, filed
 ///   elsewhere) and the later one, the row goes back to it and the move is
@@ -1126,8 +1102,9 @@ fn pending_source(
         .optional()?;
     if let Some((row_id, deleted_at)) = queued {
         if let Some(deleted_at) = deleted_at {
-            // The copy of a row this device deleted, if it says it is.
-            if modified <= deleted_at && row_id.as_deref() == Some(id) {
+            // The copy of a row this device deleted, if it says it is. A
+            // note changed after the delete is the one exception.
+            if (table == "collections" || modified <= deleted_at) && row_id.as_deref() == Some(id) {
                 conn.execute(
                     "UPDATE sync_items SET etag = ?3 WHERE space_id = ?1 AND uid = ?2",
                     params![spaces::id(scope), uid, etag],
@@ -1247,93 +1224,6 @@ pub(super) fn finish_waiting(conn: &mut Connection) -> AppResult<()> {
             [],
         )?;
     }
-    tx.commit()?;
-    Ok(())
-}
-
-/// A folder this device carried off that was deleted for good, later, while
-/// something was still in it: once every space has been pulled, the delete
-/// may have taken what was in it too. A folder that is empty now goes, the
-/// ones inside first. One that still holds something stays where the carry
-/// put it, and is asked again after every sync until it empties, is changed
-/// after the delete or goes up as the carry's new item.
-pub(super) fn drop_emptied_folders(conn: &mut Connection) -> AppResult<()> {
-    let tx = conn.transaction()?;
-    let marked = "FROM sync_items t JOIN collections c ON c.id = t.row_id
-          WHERE t.kind = 'folder' AND t.state = 'retiring' AND t.deleted_at IS NOT NULL";
-    let doomed = format!(
-        "SELECT t.row_id {marked} AND c.space_id != t.space_id AND NOT {}",
-        has_live_sql("folder", "c.id")
-    );
-    loop {
-        let empty: Vec<String> = {
-            let mut stmt = tx.prepare(&format!(
-                "{doomed} AND c.modified <= t.deleted_at
-                   AND NOT EXISTS(SELECT 1 FROM notes n WHERE n.parent_collection_id = c.id)
-                   AND NOT EXISTS(SELECT 1 FROM collections k WHERE k.parent_collection_id = c.id)"
-            ))?;
-            let rows = stmt.query_map([], |r| r.get(0))?;
-            rows.collect::<rusqlite::Result<_>>()?
-        };
-        if empty.is_empty() {
-            break;
-        }
-        for id in empty {
-            delete_unsent(&tx, "collections", &id)?;
-        }
-    }
-    // What is left of them keeps only its marker, while it was not changed
-    // after the delete. A marker goes once its folder went up as a new item.
-    tx.execute(
-        &format!(
-            "DELETE FROM sync_items WHERE (space_id, uid) IN (
-                SELECT o.space_id, o.uid FROM sync_items o JOIN collections c ON c.id = o.row_id
-                 WHERE o.kind = 'folder' AND o.state = 'retiring' AND o.row_id IN ({doomed})
-                   AND NOT (o.etag IS NULL AND o.deleted_at IS NOT NULL
-                            AND c.space_id != o.space_id AND c.modified <= o.deleted_at)
-                UNION
-                SELECT t.space_id, t.uid {marked} AND t.etag IS NULL
-                   AND c.space_id != t.space_id AND {})",
-            has_live_sql("folder", "c.id")
-        ),
-        [],
-    )?;
-    // The same for a copy such a carry made that a pull brought here, whose
-    // item is queued for deletion: it goes with its item if it is empty now,
-    // and keeps the item otherwise.
-    let copies = format!(
-        "SELECT t.row_id FROM sync_items t JOIN collections c ON c.id = t.row_id
-          WHERE t.kind = 'folder' AND t.held = 1 AND c.space_id = t.space_id AND NOT {}",
-        has_live_sql("folder", "c.id")
-    );
-    loop {
-        let empty: Vec<String> = {
-            let mut stmt = tx.prepare(&format!(
-                "{copies} AND c.modified <= t.deleted_at
-                   AND NOT EXISTS(SELECT 1 FROM notes n WHERE n.parent_collection_id = c.id)
-                   AND NOT EXISTS(SELECT 1 FROM collections k WHERE k.parent_collection_id = c.id)"
-            ))?;
-            let rows = stmt.query_map([], |r| r.get(0))?;
-            rows.collect::<rusqlite::Result<_>>()?
-        };
-        if empty.is_empty() {
-            break;
-        }
-        for id in empty {
-            tx.execute("DELETE FROM collections WHERE id = ?1", params![id])?;
-        }
-    }
-    tx.execute(
-        &format!(
-            "UPDATE sync_items SET state = 'live', deleted_at = NULL, held = 0
-              WHERE kind = 'folder' AND held = 1 AND row_id IN ({copies})
-                AND space_id = (SELECT space_id FROM collections WHERE id = sync_items.row_id)"
-        ),
-        [],
-    )?;
-    // The copies that went leave their item's delete queued, and nothing
-    // held any more.
-    tx.execute("UPDATE sync_items SET held = 0 WHERE held = 1", [])?;
     tx.commit()?;
     Ok(())
 }
