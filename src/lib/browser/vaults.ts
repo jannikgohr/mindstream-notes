@@ -35,53 +35,155 @@ export function browserVaultsEnabled(): boolean {
   );
 }
 
-function parseVault(value: unknown): Profile {
-  if (
-    !isRecord(value) ||
-    !isTestVaultId(value.id) ||
-    typeof value.name !== 'string' ||
-    !value.name.trim() ||
-    typeof value.created_at !== 'string' ||
-    (value.color !== undefined && typeof value.color !== 'string')
-  )
-    throw new Error('The browser vault list is damaged');
+/** An entry with a usable id, named after it if its name is gone. */
+function parseVault(value: unknown): Profile | undefined {
+  if (!isRecord(value) || !isTestVaultId(value.id)) return undefined;
+  const name =
+    typeof value.name === 'string' && value.name.trim() ? value.name : value.id;
   return {
     id: value.id,
-    name: value.name,
-    created_at: value.created_at,
-    ...(value.color === undefined ? {} : { color: value.color })
+    name,
+    created_at: typeof value.created_at === 'string' ? value.created_at : '',
+    ...(typeof value.color === 'string' ? { color: value.color } : {})
   };
 }
 
-export function parseVaultIndex(raw: string): BrowserVaultIndex {
-  const value: unknown = JSON.parse(raw);
-  if (!isRecord(value) || !Array.isArray(value.vaults))
-    throw new Error('The browser vault list is damaged');
-  const vaults = value.vaults.map(parseVault);
-  const ids = new Set(vaults.map((vault) => vault.id));
-  if (
-    vaults.length === 0 ||
-    ids.size !== vaults.length ||
-    typeof value.last !== 'string' ||
-    !ids.has(value.last)
-  )
-    throw new Error('The browser vault list is damaged');
-  return { last: value.last, vaults };
+const FIRST_VAULT: Profile = {
+  id: FIRST_VAULT_ID,
+  name: 'Default',
+  created_at: ''
+};
+
+/** The entries it can read, which may be none, and the vault it names last. */
+function readEntries(raw: string): { last: unknown; vaults: Profile[] } {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    value = undefined;
+  }
+  const entries =
+    isRecord(value) && Array.isArray(value.vaults) ? value.vaults : [];
+  const vaults: Profile[] = [];
+  for (const entry of entries) {
+    const vault = parseVault(entry);
+    if (vault && !vaults.some((other) => other.id === vault.id))
+      vaults.push(vault);
+  }
+  return { last: isRecord(value) ? value.last : undefined, vaults };
 }
 
-/** Throws on a damaged list, which nothing may then save over. */
+function toIndex(last: unknown, vaults: Profile[]): BrowserVaultIndex {
+  if (vaults.length === 0) vaults = [{ ...FIRST_VAULT }];
+  return {
+    last: vaults.some((vault) => vault.id === last)
+      ? (last as string)
+      : vaults[0].id,
+    vaults
+  };
+}
+
+/** Every entry it can read. A list with none names the first vault, as an
+ *  origin without a list does. */
+export function parseVaultIndex(raw: string): BrowserVaultIndex {
+  const { last, vaults } = readEntries(raw);
+  return toIndex(last, vaults);
+}
+
 export function readVaultIndex(): BrowserVaultIndex {
   const raw = localStorage.getItem(INDEX_KEY);
   if (raw === null)
-    return {
-      last: FIRST_VAULT_ID,
-      vaults: [{ id: FIRST_VAULT_ID, name: 'Default', created_at: '' }]
-    };
+    return { last: FIRST_VAULT_ID, vaults: [{ ...FIRST_VAULT }] };
   return parseVaultIndex(raw);
 }
 
 export function writeVaultIndex(index: BrowserVaultIndex): void {
   localStorage.setItem(INDEX_KEY, JSON.stringify(index));
+}
+
+function vaultDirectory(id: string): string {
+  return vaultNamespace(id === FIRST_VAULT_ID ? {} : { vaultId: id }).directory;
+}
+
+const VAULT_ID = '[a-z0-9][a-z0-9-]{0,47}';
+const NAMED_DIRECTORY = new RegExp(
+  `^\\.mindstream-browser-vault-(${VAULT_ID})$`
+);
+const RECOVERY_KEY = new RegExp(
+  `^mindstream:browser-vault:(?:(${VAULT_ID}):)?(?:draft|source|recovery):v1:`
+);
+const VAULT_KEY = new RegExp(`:vault:(${VAULT_ID})$`);
+
+/** The vault a key belongs to. A recovery key names its vault up front, and
+ *  the note id after that may end in anything. */
+function keyOwner(key: string): string | undefined {
+  const recovery = RECOVERY_KEY.exec(key);
+  if (recovery) return recovery[1] ?? FIRST_VAULT_ID;
+  if (key.startsWith('mindstream:browser-')) return undefined;
+  return VAULT_KEY.exec(key)?.[1];
+}
+
+/**
+ * Everything the browser keeps for one vault outside its OPFS directory: its
+ * recovery journal and every key ending in `:vault:<id>` (settings, layout,
+ * preferences, plugin switches). Name new per-vault keys that way, or forget
+ * them here.
+ */
+export function forgetVaultState(id: string): void {
+  for (const key of Object.keys(localStorage))
+    if (keyOwner(key) === id) localStorage.removeItem(key);
+}
+
+/** The ids of the vaults with a directory in OPFS. */
+async function storedVaults(): Promise<Set<string>> {
+  const root = await navigator.storage.getDirectory();
+  const ids = new Set<string>();
+  for await (const { kind, name } of (
+    root as unknown as { values(): AsyncIterable<FileSystemHandle> }
+  ).values()) {
+    if (kind !== 'directory') continue;
+    if (name === vaultDirectory(FIRST_VAULT_ID)) ids.add(FIRST_VAULT_ID);
+    const named = NAMED_DIRECTORY.exec(name);
+    if (named) ids.add(named[1]);
+  }
+  return ids;
+}
+
+/**
+ * Bring the list in line with what is stored, holding the list's lock. A
+ * vault with a directory and no entry is listed again, named after its id:
+ * better than notes nobody can reach. The keys of a vault with neither are
+ * forgotten. Entries without a directory stay, since a vault gets one only
+ * when it first opens. An origin without a list keeps none.
+ */
+async function reconcileHeld(): Promise<void> {
+  const raw = localStorage.getItem(INDEX_KEY);
+  if (raw === null) return;
+  const read = readEntries(raw);
+  const stored = await storedVaults();
+  const vaults = [...read.vaults];
+  for (const id of stored)
+    if (!vaults.some((vault) => vault.id === id))
+      vaults.push(
+        id === FIRST_VAULT_ID
+          ? { ...FIRST_VAULT }
+          : { id, name: id, created_at: '' }
+      );
+  const next = toIndex(read.last, vaults);
+  if (JSON.stringify(next) !== raw) writeVaultIndex(next);
+  const ids = new Set<string>();
+  for (const key of Object.keys(localStorage)) {
+    const owner = keyOwner(key);
+    if (owner) ids.add(owner);
+  }
+  for (const id of ids)
+    if (!next.vaults.some((vault) => vault.id === id)) forgetVaultState(id);
+}
+
+/** Run once as a tab opens: see `reconcileHeld`. */
+export async function reconcileVaults(): Promise<void> {
+  if (!browserVaultsEnabled() || !navigator.locks) return;
+  await navigator.locks.request(INDEX_LOCK, reconcileHeld);
 }
 
 let tabVault: string | undefined;
@@ -90,29 +192,17 @@ let tabVault: string | undefined;
 export function browserTabVaultId(): string {
   if (tabVault) return tabVault;
   if (!browserVaultsEnabled()) return FIRST_VAULT_ID;
-  let index: BrowserVaultIndex;
-  try {
-    index = readVaultIndex();
-  } catch (error) {
-    // The URL's vault can't be checked against the list, and opening an
-    // unlisted one would create it.
-    console.error('[vaults] opening the first vault', error);
-    return (tabVault = FIRST_VAULT_ID);
-  }
+  const index = readVaultIndex();
   const listed = (id: string | null) =>
     id !== null && index.vaults.some((vault) => vault.id === id);
   const requested = new URL(location.href).searchParams.get(VAULT_URL_PARAM);
+  // An unlisted vault is never opened, which would create it.
   tabVault = listed(requested) ? requested! : index.last;
   return tabVault;
 }
 
 export function browserVaultListed(id: string): boolean {
-  try {
-    return readVaultIndex().vaults.some((vault) => vault.id === id);
-  } catch {
-    // A damaged list sends tabs to the first vault, which stays usable.
-    return id === FIRST_VAULT_ID;
-  }
+  return readVaultIndex().vaults.some((vault) => vault.id === id);
 }
 
 /** False once another tab deleted this tab's vault. */
@@ -139,13 +229,17 @@ export function browserVaultUrl(id: string): string {
   return url.href;
 }
 
-/** Run a read-modify-write of the list while no other tab changes it. */
+/** Run a read-modify-write of the list while no other tab changes it. A
+ *  damaged list is brought in line first, so the write keeps every vault. */
 export async function withVaultIndex<T>(
   change: (index: BrowserVaultIndex) => T | Promise<T>
 ): Promise<T> {
-  return await navigator.locks.request(INDEX_LOCK, () =>
-    change(readVaultIndex())
-  );
+  return await navigator.locks.request(INDEX_LOCK, async () => {
+    const raw = localStorage.getItem(INDEX_KEY);
+    if (raw !== null && JSON.stringify(parseVaultIndex(raw)) !== raw)
+      await reconcileHeld();
+    return await change(readVaultIndex());
+  });
 }
 
 /** New tabs without `?vault=` open this tab's vault from now on. */
@@ -189,17 +283,20 @@ async function vaultFree(lock: string): Promise<boolean> {
 }
 
 async function checkPickerReason(): Promise<BrowserPickerReason | undefined> {
-  let index: BrowserVaultIndex;
   try {
-    index = readVaultIndex();
-  } catch {
-    // A damaged list opens the first vault, which reports it.
-    return undefined;
+    await reconcileVaults();
+  } catch (error) {
+    console.warn('[vaults] could not check the list against storage', error);
   }
-  const requested = new URL(location.href).searchParams.get(VAULT_URL_PARAM);
-  if (requested !== null && !index.vaults.some((v) => v.id === requested))
-    return { kind: 'missing' };
+  const index = readVaultIndex();
   const id = browserTabVaultId();
+  const requested = new URL(location.href).searchParams.get(VAULT_URL_PARAM);
+  // This page chose its vault before the list was brought in line.
+  if (
+    !index.vaults.some((vault) => vault.id === id) ||
+    (requested !== null && requested !== id)
+  )
+    return { kind: 'missing' };
   const lock = vaultNamespace(
     id === FIRST_VAULT_ID ? {} : { vaultId: id }
   ).lock;

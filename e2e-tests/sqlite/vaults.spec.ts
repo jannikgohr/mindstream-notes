@@ -370,3 +370,56 @@ test("a tab on another vault follows this tab's language", async ({
   // The tab on Work changes language without a reload.
   await expect(page.getByRole('group', { name: 'Dateibaum' })).toBeVisible();
 });
+
+test('a damaged vault list is repaired from what is stored', async ({
+  page
+}) => {
+  await open(page);
+  await vaultMenu(page);
+  await page.getByText('Create vault', { exact: true }).click();
+  await page.getByPlaceholder('Vault name').fill('Work');
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await expectVault(page, 'Work');
+  const work = vaultParam(page)!;
+  await createNote(page, 'Work plan');
+  await (await vaultMenu(page))
+    .row('Default')
+    .getByRole('button', { name: 'Open in this tab: Default' })
+    .click();
+  await expectVault(page, 'Default');
+
+  // The list loses Work's entry and gains ones nothing can read, and a
+  // deleted vault left its keys behind.
+  await page.evaluate(() => {
+    localStorage.setItem(
+      'mindstream:browser-vaults:v1',
+      JSON.stringify({
+        last: 'default',
+        vaults: [
+          { id: 'default', name: 'Default', created_at: '' },
+          42,
+          { id: '../x' }
+        ]
+      })
+    );
+    localStorage.setItem('notes-app:settings:v1:vault:gone', '{}');
+  });
+  await page.reload();
+  // The app loads once the list is in line.
+  await expectVault(page, 'Default');
+  expect(
+    await page.evaluate(() =>
+      localStorage.getItem('notes-app:settings:v1:vault:gone')
+    )
+  ).toBeNull();
+
+  // Work is listed again under its id, with its notes.
+  await (
+    await vaultMenu(page)
+  )
+    .row(work)
+    .getByRole('button', { name: `Open in this tab: ${work}` })
+    .click();
+  await expectVault(page, work);
+  await expect(note(page, 'Work plan')).toBeVisible();
+});
