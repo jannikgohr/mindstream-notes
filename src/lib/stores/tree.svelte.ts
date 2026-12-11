@@ -47,6 +47,29 @@ class TreeState {
   unsupported = $state(false);
   /** Has loadTree() ever resolved? Used by Layout to gate the dock setup. */
   ready = $state(false);
+  /** Folders in the trash, themselves or through a folder above. */
+  #trashedFolders = $derived(
+    new Set(
+      Object.keys(this.collectionsById).filter((id) =>
+        ancestorIsTrash(id, this.collectionsById)
+      )
+    )
+  );
+
+  /** Whether the note or folder `id` exists and is out of the trash. */
+  isLive(id: string): boolean {
+    const note = this.notesById[id];
+    if (note) {
+      return (
+        !note.trashed &&
+        !(
+          note.parent_collection_id &&
+          this.#trashedFolders.has(note.parent_collection_id)
+        )
+      );
+    }
+    return id in this.collectionsById && !this.#trashedFolders.has(id);
+  }
 }
 
 export const tree = new TreeState();

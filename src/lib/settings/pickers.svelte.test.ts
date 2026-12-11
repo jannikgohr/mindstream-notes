@@ -24,7 +24,21 @@ const {
         trashed: boolean;
         parent_collection_id: string | null;
       }
-    >
+    >,
+    // The store's rule: the row, or a folder above it, is in the trash.
+    isLive(id: string): boolean {
+      const note = this.notesById[id];
+      if (note?.trashed) return false;
+      let current = note ? note.parent_collection_id : id;
+      if (!note && !(id in this.collectionsById)) return false;
+      while (current) {
+        const folder = this.collectionsById[current];
+        if (!folder) return true;
+        if (folder.trashed) return false;
+        current = folder.parent_collection_id;
+      }
+      return true;
+    }
   },
   allTagsInUse: vi.fn(() => [] as string[]),
   ALL_SETTINGS: [] as unknown[],

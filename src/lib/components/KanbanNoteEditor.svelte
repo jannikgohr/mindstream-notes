@@ -3,7 +3,6 @@
     checkpointBrowserNote,
     captureBrowserAcknowledgement
   } from '$lib/browser/recovery';
-  import { ancestorIsTrash } from '$lib/editor/trash';
   import {
     createSaveScheduler,
     SAVE_DEBOUNCE_MS
@@ -264,10 +263,7 @@
   // ---- Trash detection (mirrors NoteEditor / FreeformNoteEditor) ----
   const isTrashed = $derived.by(() => {
     if (!tree.ready) return false;
-    const n = tree.notesById[noteId];
-    if (!n) return true;
-    if (n.trashed === true) return true;
-    return ancestorIsTrash(n.parent_collection_id, tree.collectionsById);
+    return !tree.isLive(noteId);
   });
 
   const saveDebounceMs = $derived.by(() => {
@@ -279,7 +275,7 @@
   let userOptions = $state<{ id: string; label: string }[]>([]);
   const noteOptions = $derived.by<KanbanNoteOption[]>(() => {
     const all = Object.values(tree.notesById).filter(
-      (n) => n.id !== noteId && !n.trashed
+      (n) => n.id !== noteId && tree.isLive(n.id)
     );
     const titleCounts = new Map<string, number>();
     for (const n of all) {

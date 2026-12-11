@@ -11,9 +11,7 @@
 import { allTagsInUse, tree } from '$lib/stores/tree.svelte';
 import { ALL_SETTINGS, getSettingValue, setSettingValue } from './store.svelte';
 import { pluginSettingsSections } from '$lib/plugins/registry.svelte';
-import { ancestorIsTrash } from '$lib/editor/trash';
 import { folderPathLabel } from '$lib/notes/folder-path';
-import { noteIsUnderTrash } from '$lib/stores/note-source.svelte';
 import type { Setting } from './types';
 import { tUi } from '$lib/settings/i18n.svelte';
 
@@ -34,11 +32,6 @@ function pathItem(value: string, parent: string, name: string): PickerItem {
   };
 }
 
-/** True when the folder `id` is in the trash, itself or through a folder above. */
-function isUnderTrash(id: string): boolean {
-  return ancestorIsTrash(id, tree.collectionsById);
-}
-
 /**
  * Ids of folders a picker may select: they exist and aren't trashed. A folder
  * moved to Trash counts as deleted, so it drops out of the picker and any
@@ -46,7 +39,7 @@ function isUnderTrash(id: string): boolean {
  */
 function liveFolderIds(): Set<string> {
   return new Set(
-    Object.keys(tree.collectionsById).filter((id) => !isUnderTrash(id))
+    Object.keys(tree.collectionsById).filter((id) => tree.isLive(id))
   );
 }
 
@@ -72,7 +65,7 @@ export function folderOptions(): PickerItem[] {
 export function noteOptions(): PickerItem[] {
   const byId = tree.collectionsById;
   return Object.values(tree.notesById)
-    .filter((note) => !noteIsUnderTrash(note, byId))
+    .filter((note) => tree.isLive(note.id))
     .map((note) => {
       const title = note.title.trim() || tUi('fileTree.fallback.noteTitle');
       const folder = note.parent_collection_id
@@ -143,8 +136,7 @@ export function startPickerSettingPruning(): () => void {
         if (kind === 'folder') {
           orphaned = !(folders ??= liveFolderIds()).has(value);
         } else {
-          const note = tree.notesById[value];
-          orphaned = !note || noteIsUnderTrash(note, tree.collectionsById);
+          orphaned = !tree.notesById[value] || !tree.isLive(value);
         }
         if (orphaned) void setSettingValue(id, '').catch(() => {});
       }

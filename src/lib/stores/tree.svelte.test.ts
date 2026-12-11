@@ -295,6 +295,40 @@ describe('saving open editors before the trash', () => {
   });
 });
 
+describe('tree.isLive', () => {
+  it('is false for what is in the trash, itself or through a folder above', () => {
+    const folder = (id: string, parent: string | null, trashed = false) => ({
+      id,
+      parent_collection_id: parent,
+      name: id,
+      position: 0,
+      created: 'now',
+      modified: 'now',
+      trashed
+    });
+    tree.collectionsById = {
+      binned: folder('binned', null, true),
+      inner: folder('inner', 'binned'),
+      live: folder('live', null)
+    };
+    tree.notesById = {
+      deep: seedNote({ id: 'deep', parent_collection_id: 'inner' }),
+      own: seedNote({ id: 'own', parent_collection_id: 'live', trashed: true }),
+      kept: seedNote({ id: 'kept', parent_collection_id: 'live' })
+    };
+    const live = [
+      'binned',
+      'inner',
+      'live',
+      'deep',
+      'own',
+      'kept',
+      'gone'
+    ].filter((id) => tree.isLive(id));
+    expect(live).toEqual(['live', 'kept']);
+  });
+});
+
 describe('trash actions', () => {
   it('restoreNote restores the note where it was deleted from', async () => {
     await restoreNote('note_1');
