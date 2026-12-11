@@ -179,7 +179,8 @@ person you removed, with another account.
 
 **Stop sharing…** removes everyone at once, and you keep the folder. It syncs
 first, so it needs the server. What the others wrote reaches you before they
-lose access. Someone you shared with can choose **Leave shared folder…**.
+lose access. If it fails, the folder stays shared and you can try again.
+Someone you shared with can choose **Leave shared folder…**.
 
 When a folder is taken off someone's devices because they were removed,
 sharing stopped or the folder was deleted, notes with changes that had not
