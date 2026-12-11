@@ -24,6 +24,9 @@ use yrs::{
     XmlFragment, XmlOut,
 };
 
+mod markdown;
+pub use markdown::markdown_body;
+
 const TEXT_KEY: &str = "body";
 
 /// All page assets, including tombstoned pages retained for undo/history.
