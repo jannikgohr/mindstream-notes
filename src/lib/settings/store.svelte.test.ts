@@ -656,9 +656,40 @@ describe('other browser tabs', () => {
 
   it("follows another tab's language", async () => {
     const { i18n } = await import('./i18n.svelte');
+    const { SETTING_BINDINGS } = await import('./registry.svelte');
+    const read = vi.spyOn(SETTING_BINDINGS['language.code'], 'get');
     otherTabSaves('notes-app:language', 'de');
-    await vi.waitFor(() => expect(i18n.language).toBe('de'));
+    // The store's continuation after this read runs before the test's.
+    await read.mock.results[0].value;
+    read.mockRestore();
+    expect(i18n.language).toBe('de');
     expect(getSettingValue('language.code')).toBe('de');
+  });
+
+  it('does not replay a mode edit that was saved at once', async () => {
+    const access = await import('$lib/storage/vault-access.svelte');
+    access.markVaultLost();
+    // mode-watcher writes its key itself, past the storage gate.
+    await setSettingValue('appearance.mode', 'dark');
+    otherTabSaves('mode-watcher-mode', 'light');
+    access.markVaultReady();
+    expect(localStorage.getItem('mode-watcher-mode')).toBe('light');
+  });
+
+  it('keeps a language edit that is not saved yet when another tab changes it', async () => {
+    const access = await import('$lib/storage/vault-access.svelte');
+    access.markVaultLost();
+    await setSettingValue('language.code', 'de');
+    // The reconnect fails, which drops the held write.
+    access.markVaultUnavailable('busy');
+    const { SETTING_BINDINGS } = await import('./registry.svelte');
+    const read = vi.spyOn(SETTING_BINDINGS['language.code'], 'get');
+    otherTabSaves('notes-app:language', 'en');
+    await read.mock.results[0]?.value;
+    read.mockRestore();
+    access.markVaultReady();
+    expect(getSettingValue('language.code')).toBe('de');
+    expect(localStorage.getItem('notes-app:language')).toBe('de');
   });
 
   it('keeps edits made while the vault reconnects', async () => {

@@ -350,7 +350,7 @@ if (!isTauri() && typeof window !== 'undefined')
   window.addEventListener('storage', (event) => {
     if (event.storageArea !== localStorage) return;
     for (const [id, binding] of Object.entries(SETTING_BINDINGS))
-      if (binding.storageKey && binding.storageKey === event.key)
+      if (binding.storageKey === event.key && !browserEdited.has(id))
         void refreshSetting(id);
     if (event.key !== DEVICE_STORAGE_KEY) return;
     const device = pickScoped(readStorage(DEVICE_STORAGE_KEY), 'D');
@@ -684,7 +684,12 @@ async function persistSettingValue(id: string, value: unknown): Promise<void> {
     settings.values[id] = value;
     updatePending(id);
     binding.apply?.(value);
-    if (!isTauri() && binding.storageKey && !canWriteStorage())
+    // Held until the vault is ready, and dropped if it was lost meanwhile.
+    if (
+      !isTauri() &&
+      binding.storageKey &&
+      localStorage.getItem(binding.storageKey) !== String(value)
+    )
       browserEdited.add(id);
     const previous = bindingQueues.get(id) ?? Promise.resolve();
     const task = previous.then(async () => {
