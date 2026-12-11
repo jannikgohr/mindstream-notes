@@ -38,8 +38,7 @@ vi.mock('./registry.svelte', () => ({
   },
   CUSTOM_COMPONENT_LOADERS: {},
   SETTING_ACTIONS: {},
-  INFO_VALUES: {},
-  SETTING_OPTION_FILTERS: {}
+  INFO_VALUES: {}
 }));
 
 async function load() {

@@ -14,6 +14,6 @@ Type `[[` and choose a note to insert a link. Links keep pointing to the same no
 
 ## Write your way
 
-Try headings, lists, quotes, and code blocks. Choose the visual editor, Markdown source, or a split view in Settings to suit how you write. You can also change the theme, text size, and line spacing there.
+Try headings, lists, quotes, and code blocks. In Settings you can change the theme, text size, and line spacing.
 
 To revisit the setup choices and practice editor, open **Settings > General > Run setup again**.

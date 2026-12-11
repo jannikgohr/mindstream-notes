@@ -229,8 +229,7 @@ Traps:
   takes it back when it mounts. Yjs undo needs the deleted content the stored
   note has collected, so `yjs-undo-snapshot` carries the editor's document too.
   Excalidraw's history cannot be exported, so a freeform tab loses its undo,
-  and a note left in Source view comes back in the default view without its
-  source-pane history, as a switch to WYSIWYG already does.
+  and so does the source editor of a plugin note such as Typst.
 
 ### A browser tab
 

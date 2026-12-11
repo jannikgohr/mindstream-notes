@@ -20,8 +20,7 @@
   import {
     CUSTOM_COMPONENT_LOADERS,
     INFO_VALUES,
-    SETTING_ACTIONS,
-    SETTING_OPTION_FILTERS
+    SETTING_ACTIONS
   } from './registry.svelte';
   import { tDescription, tLabel, tUi, tValue } from './i18n.svelte';
   import SettingSelect from './SettingSelect.svelte';
@@ -75,23 +74,10 @@
     setting.type === 'text' ? (setting.warning?.(value) ?? null) : null
   );
 
-  /**
-   * The choices to render for a select/radio/multi-select, minus any the
-   * feature has withheld for the current runtime state (see
-   * SETTING_OPTION_FILTERS). `$derived` so a predicate reading reactive state
-   * — e.g. viewport width gating the editor's Split mode — re-renders the row
-   * when that changes.
-   *
-   * A withheld option that is nonetheless the stored value stays stored and
-   * simply renders unselected: the filter governs what you can PICK here, not
-   * what the setting is. That matters for vault-scoped settings, where
-   * silently rewriting the value would clobber the choice on another device.
-   */
+  /** The choices to render for a select/radio/multi-select. */
   const visibleOptions = $derived.by<string[]>(() => {
     const opts = (setting as SelectSetting).options;
-    if (!Array.isArray(opts)) return [];
-    const filter = SETTING_OPTION_FILTERS[setting.id];
-    return filter ? opts.filter(filter) : opts;
+    return Array.isArray(opts) ? opts : [];
   });
 
   /** Lock the server-type radio while a session is live. Changing the

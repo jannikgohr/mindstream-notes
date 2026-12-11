@@ -8,7 +8,7 @@ import { restoreEmptyTaskItems, type MdastNode } from './task-list';
  * bullet reading "[ ]" in WYSIWYG, and get escaped to `- \[ ]` on the next
  * resync. The serialize half (`taskListItemHandler`) and the full loop through
  * the real Milkdown parser are covered by
- * e2e-tests/browser/markdown-roundtrip.spec.ts.
+ * src/lib/editor/markdown-roundtrip.test.ts.
  */
 
 /** A list item whose sole paragraph holds `text`, starting at `offset`. */

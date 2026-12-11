@@ -42,5 +42,5 @@ also auch.
 
 - Callouts lassen sich nicht einklappen. Ein `+` oder `-` nach dem Typ
   (`[!tip]-`) bleibt für andere Apps in der Notiz erhalten.
-- Nur der Markdown-Editor zeigt Callouts. Quelltextansicht, Versionsverlauf und
-  Exporte zeigen das Zitat so, wie es geschrieben ist.
+- Nur der Markdown-Editor zeigt Callouts. Versionsverlauf und Exporte zeigen
+  das Zitat so, wie es geschrieben ist.

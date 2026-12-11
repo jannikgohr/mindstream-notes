@@ -3,32 +3,24 @@
  * editors this app ships, adding features they don't come with (or where
  * we want notes-app-specific behaviour).
  *
- * The app has TWO editing surfaces over the same document, and a plugin
- * generally has to exist twice — once per surface's extension API:
+ * Two editor families use them:
  *
- *   - `prose/`  — Milkdown/ProseMirror plugins for the WYSIWYG surface.
- *     Each is a `$prose` (or `$useKeymap`, `$inputRule`, …) factory from
+ *   - `prose/`  — Milkdown/ProseMirror plugins for Markdown notes. Each is
+ *     a `$prose` (or `$useKeymap`, `$inputRule`, …) factory from
  *     `@milkdown/kit/utils` so it plugs into `crepe.editor.use(...)` like
  *     any other Milkdown plugin.
- *   - `source/` — CodeMirror 6 extensions for the raw-markdown surface.
- *     Each exports an `Extension` (or a factory returning one) so it drops
- *     into the source editor's extension list.
+ *   - `source/` — CodeMirror 6 extensions for the source editor of plugin
+ *     note kinds (Typst and the like). Markdown notes have no source view.
  *
- * Features spanning both surfaces (wikilinks, user mentions) keep their
- * shared, surface-agnostic pieces HERE at the root — currently the
- * bridges, which carry the autocomplete-menu state the popup components
- * read. Neither surface's plugin knows the other exists; they meet only
- * through the bridge contract, and the host creates one bridge per
- * surface so the two panes can't fight over a single popup in Split mode.
+ * The wikilink and user-mention bridges at the root carry the
+ * autocomplete-menu state the popup components read.
  *
  * Keep the plugins self-contained — no Svelte stores, no app-state
  * imports — so they can be unit-tested against a bare ProseMirror view /
  * CodeMirror state and re-used by the mobile / freeform shells too.
  *
  * Registration happens in `$lib/editor/crepe-setup.ts` (prose) and
- * `$lib/editor/source/SourceEditor.svelte` (source), so each setting
- * gates its plugin on both surfaces in one place per surface rather than
- * scattering the toggles across feature files.
+ * `$lib/editor/source/SourceEditor.svelte` (source).
  */
 
 /* --- Shared (surface-agnostic) -------------------------------------------- */
@@ -96,12 +88,6 @@ export {
 /* --- Source (CodeMirror) --------------------------------------------------- */
 
 export { sourceAutoPair } from './source/auto-pair';
-export { sourceWikilink } from './source/wikilink';
-export {
-  refreshNoteLinkTargets,
-  sourceNoteLinkTargets
-} from './source/note-link-target';
-export { sourceUserMention } from './source/user-mention';
 export {
   setDiagnostics,
   sourceDiagnostics,

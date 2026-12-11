@@ -3,8 +3,7 @@ import {
   CUSTOM_COMPONENT_LOADERS,
   INFO_VALUES,
   SETTING_ACTIONS,
-  SETTING_BINDINGS,
-  SETTING_OPTION_FILTERS
+  SETTING_BINDINGS
 } from './registry.svelte';
 import schema from './schema.json';
 import {
@@ -29,7 +28,6 @@ import { isTauri } from '$lib/api/core';
 
 const dataAction = vi.hoisted(() => vi.fn());
 const checkForUpdatesInteractively = vi.hoisted(() => vi.fn());
-const splitAvailable = vi.hoisted(() => vi.fn());
 
 vi.mock('$lib/api/core', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/api/core')>()),
@@ -64,9 +62,6 @@ vi.mock('./actions/data', () => ({
   }
 }));
 vi.mock('$lib/updater', () => ({ checkForUpdatesInteractively }));
-vi.mock('$lib/editor/source/split-available.svelte', () => ({
-  splitAvailable
-}));
 // The custom panels are heavy Svelte components pulling live stores; stub them
 // so the lazy loaders resolve to a placeholder without mounting anything.
 vi.mock('./customs/SignInForm.svelte', () => ({
@@ -355,19 +350,5 @@ describe('CUSTOM_COMPONENT_LOADERS', () => {
     expect(await CUSTOM_COMPONENT_LOADERS['account-security']()).toEqual({
       placeholder: 'account-security'
     });
-  });
-});
-
-describe('SETTING_OPTION_FILTERS', () => {
-  it('offers the split editor mode only when the viewport allows it', () => {
-    const filter = SETTING_OPTION_FILTERS['editor.defaultMode'];
-
-    splitAvailable.mockReturnValue(false);
-    expect(filter('split')).toBe(false);
-    // Non-split options are never gated on width.
-    expect(filter('wysiwyg')).toBe(true);
-
-    splitAvailable.mockReturnValue(true);
-    expect(filter('split')).toBe(true);
   });
 });

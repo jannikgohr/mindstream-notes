@@ -7,9 +7,7 @@ import { openDetailsPanel } from './details-panel';
 test.use({ viewport: { width: 1600, height: 1000 }, reducedMotion: 'reduce' });
 
 type EditorKind =
-  | 'markdown-wysiwyg'
-  | 'markdown-source'
-  | 'markdown-split'
+  | 'markdown'
   | 'freeform'
   | 'ink'
   | 'pdf-reader'
@@ -83,16 +81,8 @@ async function openEditor(
   // The details panel starts closed; the right-sidebar steps resize it.
   await openDetailsPanel(page);
 
-  if (kind.startsWith('markdown-')) {
-    const mode = kind.replace('markdown-', '');
-    const modeButton = panel.getByRole('button', {
-      name: /^Editor view mode:/
-    });
-    if (mode !== 'wysiwyg') await modeButton.click();
-    if (mode === 'split') await modeButton.click();
-    const source = panel.locator('.cm-content');
-    const rich = panel.locator('.ProseMirror');
-    const editor = mode === 'wysiwyg' ? rich : source;
+  if (kind === 'markdown') {
+    const editor = panel.locator('.ProseMirror');
     await editor.click();
     await page.keyboard.press('ControlOrMeta+a');
     await page.keyboard.insertText(
@@ -101,12 +91,8 @@ async function openEditor(
       )
     );
     await expect(editor).toContainText('Stability line 80');
-    const surfaces = mode === 'split' ? [source, rich] : [editor];
-    const scrollbars = [
-      mode === 'wysiwyg'
-        ? panel.locator('.themed-scrollbar:has(.ProseMirror)')
-        : panel.locator('.cm-scroller')
-    ];
+    const surfaces = [editor];
+    const scrollbars = [panel.locator('.themed-scrollbar:has(.ProseMirror)')];
     for (const scrollbar of scrollbars) {
       await scrollbar.evaluate((el) => {
         el.scrollTop = el.scrollHeight;
@@ -381,9 +367,7 @@ async function refreshPluginRegistry(page: Page) {
 }
 
 for (const kind of [
-  'markdown-wysiwyg',
-  'markdown-source',
-  'markdown-split',
+  'markdown',
   'freeform',
   'ink',
   'pdf-reader',

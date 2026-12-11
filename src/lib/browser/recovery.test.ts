@@ -1,8 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  browserSourceTypedOver,
   checkpointBrowserNote,
-  clearBrowserSource,
   captureBrowserAcknowledgement,
   recoverBrowserNotes,
   rememberBrowserNote,
@@ -72,55 +70,58 @@ describe('browser pending note recovery', () => {
     expect(raw()).toBeNull();
   });
 
-  it('keeps source-view typing the state lacks until the reopened editor takes it', async () => {
-    checkpointBrowserNote(
-      () => ({ id: 'note', body: 'Before', yrs_state: [1, 2] }),
-      () => 'Before and typed'
+  it('turns a source-view copy into a history version of its note', async () => {
+    const key = 'mindstream:browser-vault:source:v1:note';
+    localStorage.setItem(
+      key,
+      JSON.stringify({ id: 'note', typed: 'Before and typed', over: 'Before' })
     );
-    const request = requestWith();
+    const request = vi.fn().mockResolvedValue({ id: 'version' });
     await recoverBrowserNotes(connection(request));
-    expect(raw()).toBeNull();
-    expect(browserSourceTypedOver('note', () => 'Before')).toBe(
-      'Before and typed'
-    );
-    clearBrowserSource('note');
-    expect(browserSourceTypedOver('note', () => 'Before')).toBeNull();
-    expect(Object.keys(localStorage)).toEqual([]);
-  });
-
-  it('drops source-view typing only once a checkpoint of the state holding it is written', () => {
-    const typed = () => ({ id: 'note', body: 'Before', yrs_state: [1, 2] });
-    const applied = () => ({ id: 'note', body: 'Typed', yrs_state: [1, 3] });
-    checkpointBrowserNote(typed, () => 'Typed');
-    const setItem = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
-      throw new Error('quota');
+    expect(request).toHaveBeenCalledWith('invoke', {
+      command: 'capture_note_version',
+      args: {
+        noteId: 'note',
+        noteKind: 'markdown',
+        action: 'edited',
+        refVersionId: null,
+        markdown: 'Before and typed'
+      }
     });
-    expect(() => checkpointBrowserNote(applied)).toThrow('quota');
-    setItem.mockRestore();
-    expect(browserSourceTypedOver('note', () => 'Before')).toBe('Typed');
-    checkpointBrowserNote(applied);
-    expect(browserSourceTypedOver('note', () => 'Before')).toBeNull();
+    expect(localStorage.getItem(key)).toBeNull();
     expect(recoveryStatus.copies).toEqual([]);
   });
 
-  it('keeps source-view typing over since-changed content as a recovery copy', () => {
-    checkpointBrowserNote(
-      () => ({ id: 'note', body: 'Before', yrs_state: [1, 2] }),
-      () => 'Before and typed'
+  it('keeps a source-view copy it cannot store as a recovery copy', async () => {
+    const key = 'mindstream:browser-vault:source:v1:note';
+    localStorage.setItem(
+      key,
+      JSON.stringify({ id: 'note', typed: 'Typed', over: 'Before' })
     );
-    expect(
-      browserSourceTypedOver('note', () => 'Changed elsewhere')
-    ).toBeNull();
+    localStorage.setItem(key + '-bad', '{');
+    const request = vi
+      .fn()
+      .mockRejectedValue(
+        Object.assign(new Error('gone'), { code: 'notFound' })
+      );
+    await recoverBrowserNotes(connection(request));
+    expect(localStorage.getItem(key)).toBeNull();
     expect(recoveryStatus.copies).toEqual([
       {
         key: expect.stringMatching(
           /^mindstream:browser-vault:recovery:v1:note:/
         ),
-        raw: expect.stringContaining('Before and typed'),
-        reason: 'conflict'
+        raw: expect.stringContaining('Typed'),
+        reason: 'notFound'
+      },
+      {
+        key: expect.stringMatching(
+          /^mindstream:browser-vault:recovery:v1:note-bad:/
+        ),
+        raw: '{',
+        reason: 'invalid'
       }
     ]);
-    expect(browserSourceTypedOver('note', () => 'Before')).toBeNull();
   });
 
   it('rebases newer typing onto an acknowledged save without clearing it', async () => {

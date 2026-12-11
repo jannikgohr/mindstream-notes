@@ -1,7 +1,7 @@
 /**
  * The mark a note link gets when its note is not there to open: in the
- * trash, deleted for good, or unknown to this device. Shared by the WYSIWYG
- * and source surfaces.
+ * trash, deleted for good, or unknown to this device. Shared by the editor
+ * and Kanban cards.
  */
 
 import { tooltip } from '$lib/actions/tooltip';

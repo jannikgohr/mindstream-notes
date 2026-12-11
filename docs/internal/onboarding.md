@@ -12,8 +12,7 @@ unavailable until a working service is configured.
 Preset, mode, UI size, editor size and line spacing update the sample
 workspace immediately. While dragging UI font size only the sample scales; the
 rest of the app applies the size on release, so the slider stays under the
-pointer. The editing step uses a temporary Milkdown editor, Markdown source and
-a split preview. Practice changes do not create or modify real notes.
+pointer. The editing step uses a temporary Milkdown editor. Practice changes do not create or modify real notes.
 
 ## Development
 

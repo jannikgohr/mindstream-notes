@@ -13,9 +13,11 @@
   } from '$lib/components/editor-toolbar/ToolbarMenu.svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
   import { pluginToolbarButtons } from '$lib/plugins/registry.svelte';
-  import { applyPluginSourceEdit } from '$lib/editor/source/plugin-source-actions';
-  import { SOURCE_ACTIONS } from '$lib/editor/source/source-actions';
-  import { APP_REDO_COMMAND, APP_UNDO_COMMAND } from '$lib/hotkeys/bus.svelte';
+  import {
+    applyPluginSourceEdit,
+    redoSource,
+    undoSource
+  } from '$lib/editor/source/plugin-source-actions';
   import type { PluginSourceEditAction } from '$lib/plugins/types';
 
   interface Props {
@@ -90,9 +92,9 @@
     const action = sourceActionFor(item.id);
     if (!action) return;
     if (action === 'undo') {
-      SOURCE_ACTIONS[APP_UNDO_COMMAND]?.(view);
+      undoSource(view);
     } else if (action === 'redo') {
-      SOURCE_ACTIONS[APP_REDO_COMMAND]?.(view);
+      redoSource(view);
     } else {
       applyPluginSourceEdit(view, action);
     }

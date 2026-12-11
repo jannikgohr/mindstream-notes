@@ -36,10 +36,9 @@ sync.
 
 ## Features
 
-- **Several kinds of note.** Markdown notes with WYSIWYG, source and split
-  views, handwritten notes, drawing canvases, Kanban boards, and PDFs you can
-  highlight, comment on, draw on and sign. The Typst plugin adds Typst
-  documents with a preview.
+- **Several kinds of note.** Markdown notes in a rich-text editor, handwritten
+  notes, drawing canvases, Kanban boards, and PDFs you can highlight, comment
+  on, draw on and sign. The Typst plugin adds Typst documents with a preview.
 - **Links between notes.** `[[wikilinks]]`, backlinks, tags, search, an outline
   of every note and a graph of how they link.
 - **History and backups.** Each device keeps earlier versions of every note,

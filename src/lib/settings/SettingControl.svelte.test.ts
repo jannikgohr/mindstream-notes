@@ -13,8 +13,7 @@ vi.mock('$lib/api/auth.svelte', () => ({ authSession: { current: null } }));
 vi.mock('./registry.svelte', () => ({
   CUSTOM_COMPONENT_LOADERS: {},
   INFO_VALUES: {},
-  SETTING_ACTIONS: {},
-  SETTING_OPTION_FILTERS: {}
+  SETTING_ACTIONS: {}
 }));
 // bits-ui's select does not compile in this test environment, and the
 // rows under test are radio buttons that never render it.

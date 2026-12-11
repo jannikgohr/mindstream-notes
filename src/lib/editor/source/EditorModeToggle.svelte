@@ -1,14 +1,13 @@
 <script lang="ts">
   /**
-   * Single button that cycles the note's editor surface
-   * WYSIWYG → Source → Split → WYSIWYG. It shows the CURRENT mode's icon (like
-   * the theme toggle) and advances on click. NoteEditor owns the state; the
-   * same cycle is also reachable via the `editor.markdown.cycleViewMode` hotkey.
+   * Single button that cycles a plugin note's editor surface
+   * Preview → Source → Split → Preview. It shows the CURRENT mode's icon (like
+   * the theme toggle) and advances on click. The note's editor owns the state.
    */
   import { BookText, FileText, Code, Columns2 } from '@lucide/svelte';
   import type { Component } from 'svelte';
   import { ToolbarButton } from '$lib/components/ui/toolbar';
-  import { tUi, tValue } from '$lib/settings/i18n.svelte';
+  import { tUi } from '$lib/settings/i18n.svelte';
   import type { EditorViewMode } from './view-mode';
 
   interface Props {
@@ -35,9 +34,7 @@
     split: Columns2
   });
   const Icon = $derived(icons[value]);
-  const modeLabel = $derived(
-    modeLabels[value] ?? tValue('editor.defaultMode', value)
-  );
+  const modeLabel = $derived(modeLabels[value] ?? tUi(`editor.mode.${value}`));
   // e.g. "Editor view mode: Split" — current state; clicking advances.
   const title = $derived(`${tUi('editor.mode.label')}: ${modeLabel}`);
 </script>

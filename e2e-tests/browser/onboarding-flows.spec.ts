@@ -130,33 +130,11 @@ for (const width of [1280, 375]) {
           'aria-busy',
           'false'
         );
-        await page.getByRole('button', { name: 'Source', exact: true }).click();
-        const source = page.getByRole('textbox', {
-          name: 'Practice Markdown source',
-          exact: true
-        });
-        await source.fill(
-          '# Temporary practice only\n\nDo not put this in my notes.'
-        );
-        if (width === 1280) {
-          await page
-            .getByRole('button', { name: 'Split', exact: true })
-            .click();
-          await expect(source).toHaveValue(/Temporary practice only/);
-          await expect(
-            page
-              .getByTestId('onboarding-practice')
-              .getByRole('heading', { name: 'Temporary practice only' })
-          ).toBeVisible();
-        }
-        await page
-          .getByRole('button', { name: 'WYSIWYG', exact: true })
-          .click();
-        await expect(
-          page
-            .getByTestId('onboarding-practice')
-            .getByRole('heading', { name: 'Temporary practice only' })
-        ).toBeVisible();
+        const practice = page
+          .getByTestId('onboarding-practice')
+          .locator('.ProseMirror');
+        await practice.fill('Temporary practice only');
+        await expect(practice).toHaveText('Temporary practice only');
         await page
           .getByRole('button', { name: 'Continue', exact: true })
           .click();

@@ -15,7 +15,7 @@ import {
  * paragraph; every blank line beyond the first becomes one. The serialize half
  * (the `join` hook in crepe-setup.ts) is the inverse, and the full loop through
  * the real Milkdown serializer is covered by
- * e2e-tests/browser/markdown-roundtrip.spec.ts.
+ * src/lib/editor/markdown-roundtrip.test.ts.
  */
 
 /** A paragraph occupying a single source line. */

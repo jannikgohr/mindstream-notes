@@ -157,7 +157,7 @@ const withoutUnloadHandlers = test.extend({
   }
 });
 
-for (const action of ['reload', 'close', 'source reload'] as const) {
+for (const action of ['reload', 'close'] as const) {
   withoutUnloadHandlers(
     `edits survive immediate ${action} without waiting for autosave`,
     async ({ page, context }) => {
@@ -179,24 +179,7 @@ for (const action of ['reload', 'close', 'source reload'] as const) {
       const id = notes.find((note) => note.title === title)!.id;
       // Configure reload before editing. No save polling or debounce wait here.
       await page.route('**/*', (route) => route.continue());
-      if (action === 'source reload') {
-        const mode = page.getByRole('button', { name: /^Editor view mode:/ });
-        for (
-          let i = 0;
-          i < 3 &&
-          (await mode.getAttribute('aria-label')) !==
-            'Editor view mode: Source';
-          i++
-        )
-          await mode.click();
-        const source = page
-          .locator('.cm-content[contenteditable="true"]')
-          .first();
-        await expect(source).toBeVisible();
-        await source.fill(body);
-      } else {
-        await page.locator('.ProseMirror').first().fill(body);
-      }
+      await page.locator('.ProseMirror').first().fill(body);
       let reopened = page;
       if (action === 'close') {
         await page.close();
@@ -219,10 +202,8 @@ for (const action of ['reload', 'close', 'source reload'] as const) {
       await expect
         .poll(() =>
           reopened.evaluate(() =>
-            Object.keys(localStorage).filter(
-              (key) =>
-                key.startsWith('mindstream:browser-vault:draft:v1:') ||
-                key.startsWith('mindstream:browser-vault:source:v1:')
+            Object.keys(localStorage).filter((key) =>
+              key.startsWith('mindstream:browser-vault:draft:v1:')
             )
           )
         )
@@ -230,6 +211,44 @@ for (const action of ['reload', 'close', 'source reload'] as const) {
     }
   );
 }
+
+// 0.5.0 kept Source-view typing of a Markdown note under its own key until
+// the debounce applied it. Markdown notes have no Source view since.
+test('a source-view copy left by 0.5.0 becomes a history version', async ({
+  page
+}) => {
+  const title = 'Left in the source view';
+  await clickFileTreeCreateAction(page, 'New note');
+  const draft = page.getByRole('textbox', { name: 'New note', exact: true });
+  await draft.fill(title);
+  await draft.press('Enter');
+  const notes = await rpc(page, 'list_notes', {});
+  const id = notes.find((note) => note.title === title)!.id;
+  const typed = 'Typed in Source just before the reload';
+  const key = `mindstream:browser-vault:source:v1:${id}`;
+  await page.evaluate(
+    ({ key, id, typed }) =>
+      localStorage.setItem(key, JSON.stringify({ id, typed, over: '' })),
+    { key, id, typed }
+  );
+  await page.reload();
+  await expect(
+    page
+      .getByRole('group', { name: 'File tree' })
+      .getByRole('button', { name: title, exact: true })
+  ).toBeVisible();
+  expect(
+    await page.evaluate((key) => localStorage.getItem(key), key)
+  ).toBeNull();
+  const versions = await rpc(page, 'list_note_versions', { noteId: id });
+  const bodies = await Promise.all(
+    versions.map(
+      async (version) =>
+        (await rpc(page, 'load_note_version', { versionId: version.id })).body
+    )
+  );
+  expect(bodies).toContain(typed);
+});
 
 test('handwritten strokes persist through normal saves and an immediate reload', async ({
   page

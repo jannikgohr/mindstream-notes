@@ -34,8 +34,13 @@ The editor writes `body` in these places only:
   (`notes::update` in `src-tauri/storage-core/src/notes.rs`).
 - **Version history.** Markdown note versions hold the serialized Markdown
   (`captureHistoryMarkdown`), not Yjs bytes.
-- **Source mode.** The CodeMirror mirror is filled from the serializer and
-  written back through `applyTemplate` (`src/lib/editor/source/`).
+
+Markdown notes have no Source or Split view since 0.5.1. It was a second live
+editor that crossed back into the document through a debounced Markdown parse
+on every edit, and each save, find, merge and reload path had to remember to
+flush it first. The ones that forgot lost or reordered text. The Folio plan
+makes the same call for its notes. Plugin note kinds such as Typst keep
+`SourceEditor.svelte`, because their source text is the document.
 
 Nothing re-renders `body` after a pull. When `sync-completed` reports a pulled
 note that is open, `handleSyncCompleted` merges the new state into the live
@@ -61,7 +66,8 @@ Each of these parses Markdown with the editor's own parser:
   front. They are ordinary notes, each with an id and a document of its own.
 - **Inserting a snippet** at the caret (`src/lib/editor/insert-markdown.ts`):
   the command palette's **Insert template into note** and plugin effects.
-- **Restoring a version** and leaving source mode go through `applyTemplate`.
+- **Restoring a version** goes through `applyMarkdown` in `NoteEditor.svelte`,
+  which applies only the difference (`minimalDocDiff`) as one transaction.
 
 Rust cannot build a fragment. A save that sends a body without `yrs_state`
 writes only the body of a Markdown note that has no state yet, and is refused
@@ -128,8 +134,7 @@ setting is off):
   unbinds the editor inside that transaction, then switches to the read-only
   state. The document is saved as state without a body, since a body rendered
   here would lack the new content. That keeps typing from before the switch and
-  stores what the live room brought. Source-pane typing still
-  inside its debounce goes into a local history version.
+  stores what the live room brought.
 - Unknown attributes also count. Keeping them through an edit would mean
   patching y-prosemirror's `updateYFragment`, so they make the note read-only
   like the rest.
