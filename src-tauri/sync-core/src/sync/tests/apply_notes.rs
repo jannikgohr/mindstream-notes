@@ -676,6 +676,30 @@ fn apply_note_copies_a_plugin_document_both_devices_edited() {
     }
 }
 
+/// A note no editor has opened arrives as its body. It is stored without a
+/// state, as it was written, both when it is new here and when it comes again.
+#[test]
+fn a_pulled_body_only_note_is_stored_without_a_state() {
+    let db = open_memory_for_tests();
+    let mut remote = remote_note("note_x", None, None);
+    remote.body = "just a body".into();
+    let state_is_null = |db: &Db| {
+        db.with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT yrs_state IS NULL FROM notes WHERE id = 'note_x'",
+                [],
+                |r| r.get::<_, bool>(0),
+            )?)
+        })
+        .unwrap()
+    };
+    apply_note_payload(&db, &remote, "uid_x", "etag_1", None, true).unwrap();
+    assert!(state_is_null(&db), "inserted");
+    remote.body = "just a body, edited".into();
+    apply_note_payload(&db, &remote, "uid_x", "etag_2", None, true).unwrap();
+    assert!(state_is_null(&db), "updated");
+}
+
 /// A synced Markdown note in the vault, as the editor saved it.
 fn insert_synced_note(db: &Db, state: &[u8]) {
     db.with_conn(|c| {
