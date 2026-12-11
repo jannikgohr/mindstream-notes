@@ -214,6 +214,43 @@ for (const action of ['reload', 'close'] as const) {
 
 // 0.5.0 kept Source-view typing of a Markdown note under its own key until
 // the debounce applied it. Markdown notes have no Source view since.
+test('a quote that starts with formatting, a link, a list or a table saves', async ({
+  page
+}) => {
+  const title = 'Quotes that open with markup';
+  await clickFileTreeCreateAction(page, 'New note');
+  const draft = page.getByRole('textbox', { name: 'New note', exact: true });
+  await draft.fill(title);
+  await draft.press('Enter');
+  const item = page
+    .getByRole('group', { name: 'File tree' })
+    .getByRole('button', { name: title, exact: true });
+  await item.click();
+  const editor = page.locator('.ProseMirror').first();
+  await expect(editor).toBeVisible();
+  await editor.evaluate((element, text) => {
+    // Firefox ignores `clipboardData` given to the constructor.
+    const paste = new ClipboardEvent('paste', {
+      clipboardData: new DataTransfer(),
+      bubbles: true,
+      cancelable: true
+    });
+    paste.clipboardData?.setData('text/plain', text);
+    element.dispatchEvent(paste);
+  }, '> **Note:** bold first\n\n> [a link](https://example.com) first\n\n> - list first\n\n> | table | first |\n> | - | - |\n> | 1 | 2 |\n');
+  await expect(editor).toContainText('list first');
+  await expect(page.getByLabel('Saved', { exact: true })).toBeVisible();
+  const notes = await rpc(page, 'list_notes', {});
+  const id = notes.find((note) => note.title === title)!.id;
+  expect((await rpc(page, 'load_note', { id })).body).toContain(
+    '> **Note:** bold first'
+  );
+  await hardReload(page);
+  await item.click();
+  for (const text of ['bold first', 'a link', 'list first', 'table'])
+    await expect(page.locator('.ProseMirror').first()).toContainText(text);
+});
+
 test('a source-view copy left by 0.5.0 becomes a history version', async ({
   page
 }) => {
