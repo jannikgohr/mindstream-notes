@@ -47,8 +47,9 @@ pub(super) fn wire_time(ms: i64) -> Option<i64> {
 /// `note_kind` names the shape of `yrs_state`: the editor's y-prosemirror
 /// fragment for Markdown, a Y.Text `body` for plugin documents. Empty for a
 /// Markdown note no editor has opened yet; its `body` is then the note.
-/// `body` is the rendered markdown snapshot, which Rust cannot render from
-/// the fragment. `crypto_key` is the AES-GCM secret of the live collab room.
+/// `body` is the rendered Markdown snapshot. A pull writes it again from the
+/// merged fragment (`yrs_doc::markdown_body`) and keeps a sent one only when
+/// it cannot render the fragment. `crypto_key` is the AES-GCM secret of the live collab room.
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) struct NotePayload {
     pub(super) id: String,

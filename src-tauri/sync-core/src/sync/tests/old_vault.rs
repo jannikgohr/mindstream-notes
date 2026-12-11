@@ -1347,7 +1347,7 @@ fn a_member_s_addition_to_an_editor_document_stays_in_its_text() {
         .with_conn(|c| mindstream_storage_core::notes::load(c, "edited"))
         .unwrap();
     assert!(yrs_doc::live_strings(&note.yrs_state).contains("MINE"));
-    assert_eq!(note.body, mine);
+    assert_eq!(note.body, format!("{mine}\n"), "as the editor writes it");
     std::fs::remove_dir_all(&dir).ok();
 }
 

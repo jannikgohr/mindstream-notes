@@ -103,20 +103,26 @@ None of these open the editor. They all trust `body`:
 | Attachment references                    | `register_body_refs` and the sweep in `src-tauri/storage-core/src/assets.rs` |
 | Sync upload                              | `push.rs` sends `body` beside `yrs_state` in every note payload              |
 
-## Sync and a lagging `body`
+## Sync and `body`
 
-A pull merges `yrs_state` but takes one device's `body`; it does not render
-the merged fragment yet (`apply_note_payload` in
-`src-tauri/sync-core/src/sync/apply/notes.rs`). A row with unpushed content keeps its own
-rendering, and every other row takes the incoming one. Whether a row with
-changes to push really has unpushed content is checked with
-`yrs_doc::contains_state`, because another account signing in marks every row
-for a push (`sync_items::forget_account`).
+A pull merges `yrs_state` and writes `body` from the merged state
+(`yrs_doc::markdown_body` in `apply_note_payload`,
+`src-tauri/sync-core/src/sync/apply/notes.rs`), whichever device's rendering
+came along. Edits two devices made offline both show in search and previews
+right after the pull, and a stale body an older app sent with a merged state is
+made whole. A rendering alone never queues a push: a body goes up only with an
+edit.
 
-When two devices both edited a note offline, neither rendering matches the
-merged document, and `body` stays behind until an editor saves the note. The
-editor itself shows the merged content. [limitations.md](limitations.md) lists
-this as a known limitation.
+When the merged state cannot be rendered (content this app does not know, or a
+note no editor has opened), a row with unpushed content keeps its own body and
+every other row takes the incoming one. Whether a row with changes to push
+really has unpushed content is checked with `yrs_doc::contains_state`, because
+another account signing in marks every row for a push
+(`sync_items::forget_account`).
+
+A device with `editor.math` or `editor.trimTrailing` off saves another spelling
+of the same document. After a merge it holds the default spelling until its
+next own save, and sends nothing because of it.
 
 A lagging `body` must never decide that an attachment is unused. Anything that
 does also reads the live Yjs content (`yrs_doc::live_strings`), and a remote

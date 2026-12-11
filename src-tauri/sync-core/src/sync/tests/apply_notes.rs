@@ -436,7 +436,7 @@ fn apply_note_keeps_an_unopened_note_s_edit_as_a_copy_when_a_fragment_arrives() 
     insert_dirty_local_note(&db, "local edit");
     let fragment = yrs_doc::editor_state_for_tests("converted");
     let mut remote = remote_note("note_x", None, None);
-    remote.body = "converted".into();
+    remote.body = "converted\n".into();
     remote.yrs_state = fragment.clone();
     apply_note_payload(&db, &remote, "uid_x", "etag_new", None, true).unwrap();
     // A later pull of the same version copies nothing again.
@@ -444,7 +444,7 @@ fn apply_note_keeps_an_unopened_note_s_edit_as_a_copy_when_a_fragment_arrives() 
 
     assert_eq!(
         body_state(&db, "note_x"),
-        ("converted".to_string(), fragment)
+        ("converted\n".to_string(), fragment)
     );
 
     type Copy = (String, String, Option<Vec<u8>>, i64, Option<String>);
@@ -1094,33 +1094,33 @@ fn a_pull_sends_back_an_edit_the_server_lost() {
     // The server went back to the state before the edit.
     let db = open_memory_for_tests();
     insert_synced_note(&db, &mine);
-    sent(&db, "Draft\n\nMine");
-    pull(&db, &base, "Draft", "etag_2");
+    sent(&db, "Draft\n\nMine\n");
+    pull(&db, &base, "Draft\n", "etag_2");
     assert!(unsent(&db));
     assert_eq!(
         body_state(&db, "note_x"),
-        ("Draft\n\nMine".into(), mine.clone())
+        ("Draft\n\nMine\n".into(), mine.clone())
     );
 
     // The server holds another device's edit instead.
     let db = open_memory_for_tests();
     insert_synced_note(&db, &mine);
-    sent(&db, "Draft\n\nMine");
-    pull(&db, &theirs, "Draft\n\nTheirs", "etag_2");
+    sent(&db, "Draft\n\nMine\n");
+    pull(&db, &theirs, "Draft\n\nTheirs\n", "etag_2");
     assert!(unsent(&db));
     let merged = body_state(&db, "note_x").1;
     let text = yrs_doc::live_strings(&merged);
     assert!(text.contains("Mine") && text.contains("Theirs"), "{text}");
 
     // Once that is up, its own push coming back sends nothing again.
-    sent(&db, "Draft\n\nMine\n\nTheirs");
-    pull(&db, &merged, "Draft\n\nMine\n\nTheirs", "etag_3");
+    sent(&db, "Draft\n\nMine\n\nTheirs\n");
+    pull(&db, &merged, "Draft\n\nMine\n\nTheirs\n", "etag_3");
     assert!(!unsent(&db));
 
     // Nor does a device that holds less than the server.
     let db = open_memory_for_tests();
     insert_synced_note(&db, &base);
-    pull(&db, &merged, "Draft\n\nMine\n\nTheirs", "etag_3");
+    pull(&db, &merged, "Draft\n\nMine\n\nTheirs\n", "etag_3");
     assert!(!unsent(&db));
 }
 
@@ -1182,6 +1182,37 @@ fn a_pull_over_an_edit_made_here_leaves_the_version_to_this_device() {
     assert_eq!(
         history_of(&db),
         [(VersionAction::Created, VersionOrigin::Remote)]
+    );
+}
+
+/// An edit kept in history here and not yet pushed: what the pull merges into
+/// it is the other device's change, and it shows as one.
+#[test]
+fn a_pull_merged_into_an_unpushed_edit_shows_as_a_remote_version() {
+    let base = yrs_doc::editor_state_for_tests("Draft");
+    let mine = yrs_doc::append_editor_block_for_tests(&base, 501, "Mine", None);
+    let theirs = yrs_doc::append_editor_block_for_tests(&base, 502, "Theirs", None);
+    let db = open_memory_for_tests();
+    pull_with_history(&db, &base, "Draft\n", "etag_1");
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE notes SET body = 'Draft\n\nMine\n', yrs_state = ?1, rev = rev + 1
+              WHERE id = 'note_x'",
+            params![mine],
+        )?;
+        crate::history::capture(c, "note_x", "markdown", "edited", None, "Draft\n\nMine\n")?;
+        Ok(())
+    })
+    .unwrap();
+
+    pull_with_history(&db, &theirs, "Draft\n\nTheirs\n", "etag_2");
+    assert_eq!(
+        history_of(&db),
+        [
+            (VersionAction::Edited, VersionOrigin::Remote),
+            (VersionAction::Edited, VersionOrigin::Local),
+            (VersionAction::Created, VersionOrigin::Remote),
+        ]
     );
 }
 

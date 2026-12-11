@@ -753,49 +753,27 @@ fn apply_at(
                     && mergeable
                     && !crate::notes::is_valid_plugin_note_kind(&local.note_kind)
             });
-        // Both sides hold the same CRDT but different renderings of it. One
-        // of them is the stale body a device pushed after merging edits it
-        // could not render, the other an editor's later save of that state.
-        // The stale one was rendered before some of the state's text existed,
-        // so it holds less of it; the fuller rendering wins, and an editor's
-        // repair is not undone by the pull that follows it. Timestamps cannot
-        // tell them apart: a rename or a move also moves `modified`.
-        let local_renders_more = existing.as_ref().is_some_and(|local| {
-            !local_adds_content
-                && mergeable
-                && local.body != payload.body
-                && yrs_doc::contains_state(&local.yrs_state, &payload.yrs_state)
-                && {
-                    let live = yrs_doc::live_strings(&payload.yrs_state);
-                    rendered_share(&live, &local.body) > rendered_share(&live, &payload.body)
-                }
-        });
-        // The remote ships the rendered markdown alongside the prosemirror
-        // state — Rust can't render markdown from XmlFragment. If this row has unpushed local *content*, keep the local rendered
-        // body through the pull-before-push cycle; otherwise the next push
-        // would upload the stale remote body even though the merged Yjs state
-        // still contains the local edit. An unsent row with nothing to add takes
-        // the remote rendering: it is the rendering of the merged state, and
-        // keeping the local one would push an older text over every device's
-        // newer one (how a second device logging into a new server rolled a
-        // note's body back by weeks).
-        //
-        // Still open: when BOTH sides carry edits, neither rendering matches
-        // the merged state, and the local one is kept until an editor saves
-        // the note again. That save leaves the states equal, and
-        // `local_renders_more` keeps it through the next pull.
-        // A local body cannot stand next to a state it was not merged with.
-        // A copy the import made keeps its rendering of what it adds too,
-        // though it takes the shared folder's name and place.
+        // A Markdown note's body is the rendering of its merged document,
+        // whichever device's rendering came along: two devices' offline edits
+        // both show, and a stale body an older app pushed is made whole.
+        // Without a rendering (content this app does not know, or a note no
+        // editor has opened) a row with unpushed content keeps its own body
+        // through the pull-before-push cycle, or the next push would upload
+        // the remote one although the state still holds the local edit. A row
+        // with nothing to add takes the remote body. A local body cannot stand
+        // next to a state it was not merged with. A copy the import made keeps
+        // its rendering of what it adds too, though it takes the shared
+        // folder's name and place.
         let local_body = unsent_here || (reshared && preserve_local_edits) || lost_on_server;
-        let body = if local_body && mergeable && (local_adds_content || local_renders_more) {
-            existing
-                .as_ref()
-                .map(|local| local.body.clone())
-                .unwrap_or_else(|| payload.body.clone())
-        } else {
-            payload.body.clone()
-        };
+        let markdown = payload.note_kind == crate::notes::NoteKind::Markdown.as_str()
+            || existing.as_ref().is_some_and(is_markdown);
+        let body = markdown
+            .then(|| yrs_doc::markdown_body(&merged_state))
+            .flatten()
+            .unwrap_or_else(|| match &existing {
+                Some(local) if local_body && mergeable && local_adds_content => local.body.clone(),
+                _ => payload.body.clone(),
+            });
         // payload.crypto_key has no column here. `apply_note` hands it on
         // and the sync keeps it sealed in a table of its own, see
         // `room_keys`.
@@ -1105,7 +1083,10 @@ fn holds_nothing_new(
     Ok(space == spaces::id(scope)
         && parent == payload.parent_folder_id
         && title == payload.title
-        && body == payload.body
+        // A rendering of the state adds nothing the state does not hold.
+        && (body == payload.body
+            || (kind == crate::notes::NoteKind::Markdown.as_str()
+                && yrs_doc::markdown_body(&state).is_some_and(|b| b == body)))
         && position == payload.position
         && times == (payload.created, payload.modified, payload.trashed_at)
         && kind == payload.note_kind
@@ -1223,15 +1204,4 @@ fn both_edited_plugin_document(
 
 fn is_markdown(local: &LocalNoteState) -> bool {
     local.note_kind == crate::notes::NoteKind::Markdown.as_str()
-}
-
-/// How many of the state's live strings (one per line, see
-/// [`yrs_doc::live_strings`]) appear in `body`. Formatting and escaping can
-/// keep a string from appearing verbatim, but they do so for every rendering
-/// of the same state alike.
-fn rendered_share(live: &str, body: &str) -> usize {
-    live.lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && body.contains(line))
-        .count()
 }
