@@ -342,3 +342,31 @@ test('a tab whose vault another tab owns chooses one in the picker', async ({
   await expect(dialog.getByLabel('Invite link')).toHaveValue(invite);
   await expect(third).not.toHaveURL(/#join=/);
 });
+
+test("a tab on another vault follows this tab's language", async ({
+  page,
+  context
+}) => {
+  await open(page);
+  await vaultMenu(page);
+  await page.getByText('Create vault', { exact: true }).click();
+  await page.getByPlaceholder('Vault name').fill('Work');
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await expectVault(page, 'Work');
+  const opened = context.waitForEvent('page');
+  await (await vaultMenu(page))
+    .row('Default')
+    .getByRole('button', { name: 'Open in new tab: Default' })
+    .click();
+  const other = await opened;
+  await expectVault(other, 'Default');
+
+  await other.getByRole('button', { name: 'Settings' }).first().click();
+  await other.getByRole('button', { name: 'Language', exact: true }).click();
+  await other.getByRole('button', { name: 'Display language' }).click();
+  await other.getByRole('option', { name: 'Deutsch' }).click();
+  await expect(other.getByRole('group', { name: 'Dateibaum' })).toBeVisible();
+
+  // The tab on Work changes language without a reload.
+  await expect(page.getByRole('group', { name: 'Dateibaum' })).toBeVisible();
+});
