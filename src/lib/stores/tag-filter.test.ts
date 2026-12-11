@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { NoteSummary, TreeNode } from '$lib/api';
-import { filterNodesByTags, tagFilterOptions } from './tag-filter.svelte';
+import {
+  clearTagFilter,
+  filterNodesByTags,
+  keepCreatedFolder,
+  tagFilter,
+  tagFilterOptions,
+  toggleTagFilter
+} from './tag-filter.svelte';
 
 const note = (id: string): TreeNode => ({
   kind: 'note',
@@ -50,6 +57,20 @@ describe('filterNodesByTags', () => {
     expect(ids(filterNodesByTags(tree, byId, ['work', 'home']))).toEqual([
       { f1: ['a'] }
     ]);
+  });
+
+  it('keeps a folder created while filtering until the filter changes', () => {
+    clearTagFilter();
+    toggleTagFilter('work');
+    keepCreatedFolder('fresh');
+    const withFresh = [...tree, folder('fresh', [])];
+    expect(
+      ids(filterNodesByTags(withFresh, byId, tagFilter.tags, tagFilter.created))
+    ).toEqual([{ f1: ['a'] }, 'b', { fresh: [] }]);
+
+    toggleTagFilter('home');
+    expect(tagFilter.created).toEqual([]);
+    clearTagFilter();
   });
 
   it('returns the tree untouched without a filter', () => {

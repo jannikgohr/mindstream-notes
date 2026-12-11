@@ -528,6 +528,18 @@ describe('collection mutations', () => {
     expect(id).toBe('coll_new');
   });
 
+  it('createCollectionIn keeps the folder in a filtered view', async () => {
+    tagFilter.tags = ['work'];
+    tagFilter.created = [];
+    try {
+      const id = await createCollectionIn(null, 'New folder');
+      expect(tagFilter.created).toEqual([id]);
+    } finally {
+      tagFilter.tags = [];
+      tagFilter.created = [];
+    }
+  });
+
   it('trashCollection trashes the folder where it is', async () => {
     await trashCollection('coll_1');
     expect(trashManyMock).toHaveBeenCalledWith([
