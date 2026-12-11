@@ -148,6 +148,32 @@ fn base_url(endpoint: &str, trim_suffix: Option<&str>) -> String {
     }
 }
 
+/// A request to `path` under `base`, which is `endpoint` as the protocol
+/// trims it. Requests carry note text and the API key, so the sync server's
+/// rule holds: plain http only to this device or a private network, and no
+/// redirects, which could send them on anywhere. What the plugin declares may
+/// not lead away from the server the user entered either.
+fn request(
+    method: reqwest::Method,
+    endpoint: &str,
+    base: &str,
+    path: &str,
+) -> AppResult<reqwest::RequestBuilder> {
+    use mindstream_sync_core::server::parse_server_url;
+    let server = parse_server_url(endpoint.trim())?;
+    let url = parse_server_url(&format!("{base}{path}"))?;
+    if url.origin() != server.origin() {
+        return Err(AppError::InvalidArg(format!(
+            "checker path {path:?} leaves the server"
+        )));
+    }
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|err| AppError::InvalidArg(format!("checker client: {err}")))?;
+    Ok(client.request(method, url))
+}
+
 /// The language value meaning "let the server decide".
 const AUTO_LANGUAGE: &str = "auto";
 
@@ -337,10 +363,14 @@ async fn check_once(
     preferred_variants: &[String],
 ) -> AppResult<Value> {
     let base = base_url(input.endpoint, protocol.trim_endpoint_suffix.as_deref());
-    let url = format!("{base}{}", protocol.check.path);
     let fields = build_fields(input, &protocol.check, language, preferred_variants);
 
-    let request = reqwest::Client::new().post(&url);
+    let request = request(
+        reqwest::Method::POST,
+        input.endpoint,
+        &base,
+        &protocol.check.path,
+    )?;
     let request = match protocol.check.encoding {
         Encoding::Form => request.form(&fields),
         Encoding::Json => {
@@ -414,13 +444,22 @@ pub async fn test_connection(
     protocol: &CheckerProtocol,
 ) -> TestConnectionResult {
     let base = base_url(endpoint, protocol.trim_endpoint_suffix.as_deref());
-    let client = reqwest::Client::new();
 
     let Some(probe) = &protocol.probe else {
         return probe_with_check(endpoint, api_key, username, protocol).await;
     };
+    let probe_request = match request(reqwest::Method::GET, endpoint, &base, &probe.path) {
+        Ok(request) => request,
+        Err(err) => {
+            return TestConnectionResult {
+                ok: false,
+                detail: format!("{err}"),
+                missing_languages: Vec::new(),
+            }
+        }
+    };
 
-    let offered: Vec<String> = match client.get(format!("{base}{}", probe.path)).send().await {
+    let offered: Vec<String> = match probe_request.send().await {
         Ok(response) if response.status().is_success() => match response.json::<Value>().await {
             Ok(body) => language_codes(&body, probe),
             Err(err) => {
@@ -1020,12 +1059,22 @@ mod tests {
     struct Reply {
         status: u16,
         body: String,
+        location: Option<String>,
     }
 
     fn ok(body: &str) -> Reply {
         Reply {
             status: 200,
             body: body.to_string(),
+            location: None,
+        }
+    }
+
+    fn moved_to(location: String) -> Reply {
+        Reply {
+            status: 307,
+            body: String::new(),
+            location: Some(location),
         }
     }
 
@@ -1068,8 +1117,12 @@ mod tests {
                 };
                 let recorded = read_request(&mut stream);
                 let _ = tx.send(recorded);
+                let location = reply
+                    .location
+                    .map(|to| format!("location: {to}\r\n"))
+                    .unwrap_or_default();
                 let response = format!(
-                    "HTTP/1.1 {} STATUS\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                    "HTTP/1.1 {} STATUS\r\n{location}content-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
                     reply.status,
                     reply.body.len(),
                     reply.body
@@ -1175,6 +1228,7 @@ mod tests {
         let server = serve(vec![Reply {
             status: 500,
             body: "boom".to_string(),
+            location: None,
         }]);
         let err = block_on(check(input(&server.base, "de-DE"), &languagetool())).unwrap_err();
         assert!(format!("{err}").contains("500"), "{err}");
@@ -1192,6 +1246,73 @@ mod tests {
         let endpoint = dead_endpoint();
         let err = block_on(check(input(&endpoint, "de-DE"), &languagetool())).unwrap_err();
         assert!(format!("{err}").contains("request failed"), "{err}");
+    }
+
+    #[test]
+    fn refuses_plain_http_to_a_public_host() {
+        // The request carries the note text and the API key.
+        for endpoint in ["http://203.0.113.7:8081", "http://languagetool.example.com"] {
+            let err = block_on(check(input(endpoint, "de-DE"), &languagetool())).unwrap_err();
+            assert!(format!("{err}").contains("https://"), "{endpoint}: {err}");
+
+            let result = block_on(test_connection(endpoint, None, None, &[], &languagetool()));
+            assert!(!result.ok);
+            assert!(result.detail.contains("https://"), "{}", result.detail);
+        }
+    }
+
+    #[test]
+    fn follows_no_redirect() {
+        // Note text and key must not go on to an address the user never
+        // entered, which may be plain http to anywhere.
+        let elsewhere = dead_endpoint();
+        let server = serve(vec![
+            moved_to(format!("{elsewhere}/v2/check")),
+            moved_to(format!("{elsewhere}/v2/languages")),
+        ]);
+
+        let err = block_on(check(input(&server.base, "de-DE"), &languagetool())).unwrap_err();
+        assert!(format!("{err}").contains("307"), "{err}");
+        server.next();
+
+        let result = block_on(test_connection(
+            &server.base,
+            None,
+            None,
+            &[],
+            &languagetool(),
+        ));
+        assert!(!result.ok);
+        assert!(result.detail.contains("307"), "{}", result.detail);
+        server.next();
+    }
+
+    #[test]
+    fn keeps_the_plugin_path_on_the_users_server() {
+        let mut protocol = languagetool();
+        protocol.check.path = "@203.0.113.7/v2/check".to_string();
+        let err = block_on(check(input("https://127.0.0.1:8081", "de-DE"), &protocol)).unwrap_err();
+        assert!(format!("{err}").contains("leaves the server"), "{err}");
+
+        let mut protocol = languagetool();
+        protocol.probe.as_mut().unwrap().path = "@203.0.113.7/v2/languages".to_string();
+        let result = block_on(test_connection(
+            "https://127.0.0.1:8081",
+            None,
+            None,
+            &[],
+            &protocol,
+        ));
+        assert!(
+            result.detail.contains("leaves the server"),
+            "{}",
+            result.detail
+        );
+
+        let mut protocol = languagetool();
+        protocol.trim_endpoint_suffix = Some(".example.com".to_string());
+        let err = block_on(check(input("https://lt.example.com", "de-DE"), &protocol)).unwrap_err();
+        assert!(format!("{err}").contains("leaves the server"), "{err}");
     }
 
     #[test]
@@ -1424,6 +1545,7 @@ mod tests {
         let server = serve(vec![Reply {
             status: 404,
             body: "nope".to_string(),
+            location: None,
         }]);
 
         let result = block_on(test_connection(
@@ -1504,6 +1626,7 @@ mod tests {
             Reply {
                 status: 403,
                 body: "denied".to_string(),
+                location: None,
             },
         ]);
 

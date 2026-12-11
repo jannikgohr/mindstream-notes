@@ -97,7 +97,9 @@ server sends no CORS headers, so a WebView `fetch` to the usual setup is refused
 before it leaves; Chromium gates page-to-LAN requests through Private Network
 Access; and where the app is served from a custom scheme treated as secure, a
 plain-`http://` server is blocked as mixed content. `reqwest` in the backend is
-subject to none of the three.
+subject to none of the three. The requests carry note text and the API key, so
+they keep the sync server's rule: plain `http://` only to this device or a
+private network, and no redirects.
 
 **Why the text-checker protocol is declarative.** It replaced a host-owned list
 of supported protocols that had exactly one entry, which meant a second service
