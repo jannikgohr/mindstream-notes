@@ -36,7 +36,7 @@ FROM rust:1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99
 COPY --from=node:22-trixie-slim@sha256:f0960f8dc047f358e3fb428f36ccba21732194fa5f0cac849f401e63e62fb9e6 /usr/local/bin/node /usr/local/bin/node
 COPY --from=node:22-trixie-slim@sha256:f0960f8dc047f358e3fb428f36ccba21732194fa5f0cac849f401e63e62fb9e6 /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN apt-get update \
- && apt-get install -y --no-install-recommends clang lld llvm \
+ && apt-get install -y --no-install-recommends clang lld llvm brotli \
  && rm -rf /var/lib/apt/lists/* \
  && ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
  && npm install -g pnpm@10.34.7 \
@@ -51,6 +51,12 @@ ENV HUSKY=0 NODE_OPTIONS=--max-old-space-size=6144
 RUN pnpm install --frozen-lockfile && pnpm build:browser \
  && mv .output/build /web \
  && cd / && rm -rf /src /root/.local/share/pnpm /root/.cache /usr/local/cargo/registry
+# A brotli and a gzip copy beside each text file, which the server sends to
+# browsers that take them: the first load shrinks to about a quarter.
+RUN find /web -type f -size +1k \( -name '*.html' -o -name '*.js' -o -name '*.mjs' \
+      -o -name '*.css' -o -name '*.json' -o -name '*.svg' -o -name '*.wasm' -o -name '*.txt' \
+      -o -name '*.webmanifest' \) -print0 \
+ | xargs -0 -P"$(nproc)" -n 16 sh -c 'for file; do gzip -9 -k "$file" && brotli -q 11 -k "$file" || exit 1; done' sh
 
 # Pinned by digest so a rebuild builds what was reviewed. Refresh the pins
 # when the base images move, and rebuild for their security updates.

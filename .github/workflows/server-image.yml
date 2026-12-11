@@ -137,6 +137,8 @@ jobs:
           curl -fsS http://127.0.0.1:3735/api/v1/mindstream/info/
           echo
           curl -fsS http://127.0.0.1:3735/ | grep -q '/_app/immutable/'
+          curl -fsS -o /dev/null -D - -H 'Accept-Encoding: br' http://127.0.0.1:3735/ \
+            | grep -qi '^content-encoding: br'
 
       - name: Server log
         if: failure()
