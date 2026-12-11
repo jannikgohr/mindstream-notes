@@ -147,3 +147,44 @@ describe('saved sign-in', () => {
     expect(kept.has('v')).toBe(false);
   });
 });
+
+describe('restoring and tab-only sign-ins', () => {
+  function memoryStore() {
+    const kept = new Map<string, SavedSession>();
+    const store: SessionStore = {
+      remember: async (vault, value) => void kept.set(vault, value),
+      recall: async (vault) => kept.get(vault) ?? null,
+      forget: async (vault) => void kept.delete(vault)
+    };
+    return { store, kept };
+  }
+
+  it('drops a kept session when signing in for this tab only', async () => {
+    const { store, kept } = memoryStore();
+    kept.set('v', session);
+    const saved = createSavedSessions(store);
+    const { remembered } = await saved.signIn(
+      'v',
+      async () => session,
+      (s) => s,
+      false
+    );
+    expect(remembered).toBe(false);
+    expect(kept.has('v')).toBe(false);
+  });
+
+  it('restores a kept session, and forgets one that no longer opens', async () => {
+    const { store, kept } = memoryStore();
+    kept.set('v', session);
+    const saved = createSavedSessions(store);
+    const opened: SavedSession[] = [];
+    await saved.restore('v', async (s) => opened.push(s));
+    expect(opened).toEqual([session]);
+    expect(kept.has('v')).toBe(true);
+
+    await saved.restore('v', async () => {
+      throw new Error('expired');
+    });
+    expect(kept.has('v')).toBe(false);
+  });
+});
