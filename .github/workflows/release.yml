@@ -1,5 +1,16 @@
-# Release pipeline — triggered by pushing a `v*.*.*` tag, or manually from
-# the Actions tab. Produces:
+# Release pipeline. A pushed `v*.*.*` tag publishes; every other run is a dry
+# run that builds and signs the same bundles and publishes nothing:
+#
+#   - pull requests that change this file, the app's bundle settings, the
+#     Android project or the compatibility check. Dependabot's action bumps
+#     touch this file, so they run the release path before they merge.
+#   - a weekly run on main, and a manual run from the Actions tab.
+#
+# A dry run signs with a throwaway updater key and Android keystore made in
+# the job, so it needs no secrets and runs on Dependabot and fork PRs too.
+# Nothing it builds leaves the run.
+#
+# A tag produces:
 #
 #   - Desktop bundles for Windows (.msi + .exe), Linux (.deb + .AppImage),
 #     and macOS (universal .dmg + .app), all signed with the Tauri updater
@@ -31,10 +42,28 @@ name: Release
 on:
   push:
     tags: ['v*.*.*']
+  pull_request:
+    paths:
+      - '.github/workflows/release.yml'
+      - 'src-tauri/tauri.conf.json'
+      - 'src-tauri/gen/android/**'
+      - 'scripts/release-compatibility.sh'
+  schedule:
+    - cron: '17 3 * * 1'
   workflow_dispatch:
 
 permissions:
-  contents: write # needed to create the release + upload assets
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  # A publish is never cut off halfway.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Repeated in the publish-updater-manifest job's `if`, where env is not
+  # available.
+  PUBLISH: ${{ github.event_name == 'push' && github.repository == 'jannikgohr/mindstream-notes' }}
 
 jobs:
   # Single job that creates the draft release so the matrix builds below
@@ -42,8 +71,11 @@ jobs:
   # tauri-action runs race each other creating the same release.
   create-release:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     outputs:
       release_id: ${{ steps.create.outputs.result }}
+      tag: ${{ steps.version.outputs.tag }}
       compatibility: ${{ steps.compatibility.outputs.json }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -57,7 +89,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             echo "tag=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
           else
-            # Manual dispatch — fall back to package.json's version.
+            # A dry run checks the version package.json names.
             v=$(node -p "require('./package.json').version")
             echo "tag=v$v" >> "$GITHUB_OUTPUT"
           fi
@@ -75,6 +107,7 @@ jobs:
 
       - name: Create draft release
         id: create
+        if: env.PUBLISH == 'true'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
@@ -94,6 +127,8 @@ jobs:
     name: Desktop bundle (${{ matrix.os }})
     needs: create-release
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -150,6 +185,13 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      - name: Make a throwaway updater key
+        if: env.PUBLISH != 'true'
+        shell: bash
+        run: |
+          pnpm tauri signer generate --ci -p dry-run -w "$RUNNER_TEMP/updater.key"
+          echo "DRY_RUN_UPDATER_KEY=$(cat "$RUNNER_TEMP/updater.key")" >> "$GITHUB_ENV"
+
       - name: Build, sign, and upload
         uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
         env:
@@ -160,9 +202,10 @@ jobs:
           # Updater signing — see Settings → Secrets above. tauri-action
           # injects these into `tauri build` automatically; the pubkey
           # in tauri.conf.json must be the matching .pub file.
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ env.PUBLISH == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY || env.DRY_RUN_UPDATER_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ env.PUBLISH == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || 'dry-run' }}
         with:
+          # Empty on a dry run, which makes tauri-action skip every upload.
           releaseId: ${{ needs.create-release.outputs.release_id }}
           args: ${{ matrix.args }}
           # Each matrix job's latest.json would only list its own platform
@@ -176,6 +219,8 @@ jobs:
     name: Android bundle (AAB + APK)
     needs: create-release
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -222,17 +267,23 @@ jobs:
       # Decode the keystore + write keystore.properties so gradle's
       # signingConfigs.release block in app/build.gradle.kts picks it up.
       # Keystore lives under $RUNNER_TEMP so it's wiped automatically and
-      # doesn't end up in any uploaded artifact.
+      # doesn't end up in any uploaded artifact. The release build fails
+      # without keystore.properties, so a dry run makes a throwaway keystore.
       - name: Provision Android signing
         env:
-          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEYSTORE_B64: ${{ env.PUBLISH == 'true' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
+          KEY_ALIAS: ${{ env.PUBLISH == 'true' && secrets.ANDROID_KEY_ALIAS || 'dry-run' }}
+          KEY_PASSWORD: ${{ env.PUBLISH == 'true' && secrets.ANDROID_KEY_PASSWORD || 'dry-run' }}
         run: |
           set -euo pipefail
           KEYSTORE_PATH="$RUNNER_TEMP/upload-keystore.jks"
-          echo "$KEYSTORE_B64" | base64 -d > "$KEYSTORE_PATH"
+          if [[ $PUBLISH == true ]]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$KEYSTORE_PATH"
+          else
+            keytool -genkeypair -noprompt -keystore "$KEYSTORE_PATH" \
+              -alias "$KEY_ALIAS" -storepass "$KEY_PASSWORD" -keypass "$KEY_PASSWORD" \
+              -keyalg RSA -keysize 2048 -validity 1 -dname CN=dry-run
+          fi
           # NOTE: the gradle script (see app/build.gradle.kts) reads a
           # single `password=` for both store + key passwords. If your
           # keystore uses different passwords, split the property into
@@ -246,11 +297,12 @@ jobs:
 
       - name: Build APK + AAB
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ env.PUBLISH == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ env.PUBLISH == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
         run: pnpm tauri android build --apk --aab
 
       - name: Upload Android artefacts to release
+        if: env.PUBLISH == 'true'
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           tag_name: ${{ github.ref_name }}
@@ -279,24 +331,15 @@ jobs:
   publish-updater-manifest:
     name: Build + upload latest.json
     needs: [create-release, desktop]
+    if: github.event_name == 'push' && github.repository == 'jannikgohr/mindstream-notes'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - name: Resolve tag
-        id: tag
-        run: |
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            echo "tag=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
-          else
-            # Manual dispatch — read version from package.json. Must match
-            # the tag used by create-release above.
-            v=$(curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/${GITHUB_SHA}/package.json" | jq -r .version)
-            echo "tag=v$v" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Assemble latest.json from release assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.tag.outputs.tag }}
+          TAG: ${{ needs.create-release.outputs.tag }}
           REPO: ${{ github.repository }}
           COMPATIBILITY: ${{ needs.create-release.outputs.compatibility }}
         run: |
@@ -415,7 +458,7 @@ jobs:
       - name: Upload latest.json to release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.tag.outputs.tag }}
+          TAG: ${{ needs.create-release.outputs.tag }}
           REPO: ${{ github.repository }}
         # --clobber so re-runs of this job (e.g. after a Windows-only
         # retry) refresh the manifest in place instead of failing on

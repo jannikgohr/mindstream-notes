@@ -62,9 +62,11 @@ Use `pnpm test:demo` after building to test the production files under the Pages
 subpath. To preview manually, run
 `BROWSER_BASE_PATH=/mindstream-notes pnpm preview`.
 
-`.github/workflows/pages.yml` runs only when a release is published. It checks
+`.github/workflows/pages.yml` deploys when a release is published. It checks
 out that release tag, builds and tests the demo, then publishes the tested
-artifact to GitHub Pages. Set the repository's Pages source
+artifact to GitHub Pages. Pull requests that change the demo's own files, and a
+weekly run on `main`, build and test it without deploying. The build compiles
+Typst to Wasm, so the workflow leaves other pull requests alone. Set the repository's Pages source
 to GitHub Actions once. The workflow runs on the release tag, so the
 `github-pages` environment must allow tags matching `v*` as well as `main`
 (Settings → Environments → github-pages → Deployment branches and tags), or the
