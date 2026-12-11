@@ -56,6 +56,14 @@ impl BlobStore {
     pub async fn open(root: impl Into<PathBuf>) -> io::Result<Self> {
         let root = root.into();
         tokio::fs::create_dir_all(&root).await?;
+        Self::open_existing(root).await
+    }
+
+    /// [`Self::open`] for a directory that must exist already. Never
+    /// creates it.
+    pub async fn open_existing(root: impl Into<PathBuf>) -> io::Result<Self> {
+        let root = root.into();
+        tokio::fs::metadata(&root).await?;
         let local = LocalFileSystem::new_with_prefix(&root)
             .map_err(failed)?
             // A chunk row that commits must never outlive the bytes it

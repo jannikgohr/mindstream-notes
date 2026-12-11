@@ -34,8 +34,8 @@ impl Vault {
     }
 
     /// The key from configuration when one is given there, otherwise from
-    /// the key file, which is created with a fresh key on first start.
-    pub async fn load(configured: Option<&str>, file: &Path) -> io::Result<Self> {
+    /// the key file, which is created with a fresh key when `create` is set.
+    pub async fn load(configured: Option<&str>, file: &Path, create: bool) -> io::Result<Self> {
         let invalid = |what: &str| io::Error::new(io::ErrorKind::InvalidData, what.to_owned());
         let decode = |text: &str| -> io::Result<[u8; 32]> {
             URL_SAFE_NO_PAD
@@ -49,7 +49,7 @@ impl Vault {
         }
         match tokio::fs::read_to_string(file).await {
             Ok(existing) => Ok(Self::from_key(&decode(&existing)?)),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            Err(err) if err.kind() == io::ErrorKind::NotFound && create => {
                 let file = file.to_owned();
                 let created = tokio::task::spawn_blocking(move || create_key_file(&file))
                     .await
@@ -202,16 +202,16 @@ mod tests {
             URL_SAFE_NO_PAD.encode(random_bytes::<8>())
         ));
         let file = dir.join("secret.key");
-        let first = Vault::load(None, &file).await.unwrap();
+        let first = Vault::load(None, &file, true).await.unwrap();
         let sealed = first.seal(b"x");
-        let second = Vault::load(None, &file).await.unwrap();
+        let second = Vault::load(None, &file, true).await.unwrap();
         assert_eq!(second.open(&sealed).as_deref(), Some(&b"x"[..]));
 
         // A configured key takes precedence over the file.
         let configured = URL_SAFE_NO_PAD.encode([9u8; 32]);
-        let third = Vault::load(Some(&configured), &file).await.unwrap();
+        let third = Vault::load(Some(&configured), &file, true).await.unwrap();
         assert_eq!(third.open(&sealed), None);
-        assert!(Vault::load(Some("too-short"), &file).await.is_err());
+        assert!(Vault::load(Some("too-short"), &file, true).await.is_err());
 
         std::fs::remove_dir_all(&dir).unwrap();
     }

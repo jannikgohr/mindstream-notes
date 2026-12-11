@@ -7,7 +7,7 @@ mod common;
 
 use std::path::{Path, PathBuf};
 
-use mindstream_server::{AppState, Config, StartError, DATA_GENERATION};
+use mindstream_server::{AppState, Config, Role, StartError, DATA_GENERATION};
 use sqlx::migrate::Migrator;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::PgPool;
@@ -47,28 +47,23 @@ fn blob_dir(name: &str) -> PathBuf {
     std::env::temp_dir().join(format!("mindstream-upgrade-blobs-{name}"))
 }
 
+/// A server's start, without what a serving server runs in the background,
+/// so that nothing of it is left to touch the schema or blob directory.
 async fn start_with(schema: &str, blob_dir: &Path) -> Result<AppState, StartError> {
     let config = Config::for_tests(
-        format!(
-            "{}?options=-c%20search_path%3D{schema}",
-            common::database_url()
-        ),
+        common::database_url_with(&format!("options=-c%20search_path%3D{schema}")),
         blob_dir.to_owned(),
     );
-    AppState::connect(config).await
+    AppState::open(config, Role::Serve).await
 }
 
 /// Put a blob into `dir` where the server would have, written long enough
 /// ago that the sweep for unused blobs takes it for its own.
 fn old_blob(dir: &Path) -> PathBuf {
-    blob_written(dir, std::time::Duration::from_secs(7 * 24 * 3600))
-}
-
-fn blob_written(dir: &Path, ago: std::time::Duration) -> PathBuf {
     let blob = dir.join("Ab/AbCdEf/AAAAAAAAAAAAAAAAAAAAAA");
     std::fs::create_dir_all(blob.parent().unwrap()).unwrap();
     std::fs::write(&blob, b"attachment bytes").unwrap();
-    let long_ago = std::time::SystemTime::now() - ago;
+    let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(7 * 24 * 3600);
     std::fs::File::options()
         .write(true)
         .open(&blob)
@@ -390,8 +385,7 @@ async fn a_database_from_before_the_check_keeps_its_blob_directory() {
     .execute(&pool)
     .await
     .unwrap();
-    // Written just now, so the sweep that follows the start leaves it.
-    let blob = blob_written(&dir, std::time::Duration::ZERO);
+    let blob = old_blob(&dir);
 
     start_with(&schema, &dir).await.expect("paired as it was");
     let id: String = sqlx::query_scalar("SELECT id FROM blob_directory")

@@ -6,7 +6,11 @@ Running a sync server once it is up. To set one up, follow the
 
 Run the commands below from the directory that holds `compose.yml`.
 `docker compose exec` runs them inside the server container, with the server's
-settings. Run the binary elsewhere only with the same settings.
+settings. The account and signup-code commands use the blob directory and
+secret key the server made on its first start. They refuse to run, and change
+nothing, when they find no blob directory, one without the database's
+`database.id`, or no secret key: a run outside the container, or before the
+server first started.
 
 ## Accounts
 
@@ -311,7 +315,9 @@ directory and the database, when:
 
 To get going, point `MINDSTREAM_BLOB_DIR` at an empty directory to start
 without that data. Or point the server at the database the directory was used
-with, restored from a backup if need be.
+with, restored from a backup if need be. The server's start gives an empty
+directory without `database.id` the database's id; the account and signup-code
+commands never do.
 
 ## What the server does not protect against
 

@@ -1052,9 +1052,9 @@ impl<C: Clock, K: Clone + Eq + Hash> RateLimiter<C, K> {
 const FORGET_IDLE_EVERY: Duration = Duration::from_secs(60);
 
 /// Keep what the limiters remember to the callers they are holding back,
-/// for as long as the process runs.
-pub fn forget_idle_callers(state: AppState) {
-    tokio::spawn(async move {
+/// for as long as `tasks` runs.
+pub fn forget_idle_callers(tasks: &mut tokio::task::JoinSet<()>, state: AppState) {
+    tasks.spawn(async move {
         let mut tick = tokio::time::interval(FORGET_IDLE_EVERY);
         loop {
             tick.tick().await;

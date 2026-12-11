@@ -5,7 +5,7 @@ mod common;
 use common::keyed::{enrol, refused, Extra, Person};
 use common::{admin_state, new_collection, signup, COLLECTION_TYPE};
 use etebase::error::Error;
-use mindstream_server::{admin, AppState};
+use mindstream_server::{admin, AppState, Config, Role};
 
 /// Run an admin operation the way the command line does: on its own
 /// connection to the same database the server uses.
@@ -152,4 +152,56 @@ async fn second_factor_reset_lets_the_owner_back_in_with_the_password() {
     assert!(!admin::reset_second_factor(&state, "no-such-account")
         .await
         .unwrap());
+}
+
+/// Run outside the server's container, an admin command finds no blob
+/// directory or key a server made, and refuses instead of making its own.
+#[tokio::test]
+async fn admin_commands_refuse_a_blob_directory_and_key_no_server_made() {
+    let dir =
+        std::env::temp_dir().join(format!("mindstream-server-test-stray-{}", common::unique()));
+    let config = Config::for_tests(common::database_url(), dir.clone());
+    let refused = async || {
+        let refusal = AppState::open(config.clone(), Role::Admin)
+            .await
+            .err()
+            .expect("an admin command is refused")
+            .to_string();
+        assert!(refusal.contains("docker compose exec"), "{refusal}");
+        refusal
+    };
+    let serve = async || {
+        AppState::open(config.clone(), Role::Serve)
+            .await
+            .expect("a server's start");
+    };
+
+    refused().await;
+    assert!(!dir.exists());
+
+    // A server's first start, so that the database has an id to pair with.
+    serve().await;
+    std::fs::remove_file(dir.join("database.id")).unwrap();
+    let unpaired = refused().await;
+    assert!(unpaired.contains("database.id"), "{unpaired}");
+    assert!(!dir.join("database.id").exists());
+
+    let blob = dir.join("Ab/AbCdEf/AAAAAAAAAAAAAAAAAAAAAA");
+    std::fs::create_dir_all(blob.parent().unwrap()).unwrap();
+    std::fs::write(&blob, b"attachment bytes").unwrap();
+    refused().await;
+    assert!(!dir.join("database.id").exists());
+
+    std::fs::remove_dir_all(&dir).unwrap();
+    serve().await;
+    std::fs::remove_file(dir.join("secret.key")).unwrap();
+    let keyless = refused().await;
+    assert!(keyless.contains("secret key"), "{keyless}");
+    assert!(!dir.join("secret.key").exists());
+
+    serve().await;
+    AppState::open(config, Role::Admin)
+        .await
+        .expect("what the server made");
+    std::fs::remove_dir_all(dir).unwrap();
 }

@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use sqlx::postgres::PgListener;
 use sqlx::PgConnection;
+use tokio::task::JoinSet;
 
 use crate::auth;
 use crate::hub::{FeedNews, Hub, CLOSE_UNAVAILABLE};
@@ -246,10 +247,10 @@ impl Watch {
     }
 }
 
-/// Listen for events for as long as the process runs.
-pub fn listen(state: AppState) {
+/// Listen for events for as long as `tasks` runs.
+pub fn listen(tasks: &mut JoinSet<()>, state: AppState) {
     let periodic = state.clone();
-    tokio::spawn(async move {
+    tasks.spawn(async move {
         let mut tick = tokio::time::interval(RECHECK_EVERY);
         tick.tick().await;
         loop {
@@ -274,7 +275,7 @@ pub fn listen(state: AppState) {
         }
     });
 
-    tokio::spawn(async move {
+    tasks.spawn(async move {
         let mut watch = Watch::default();
         loop {
             let mut listener = match PgListener::connect_with(&state.pool).await {
