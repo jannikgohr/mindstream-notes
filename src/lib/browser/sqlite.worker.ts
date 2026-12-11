@@ -172,46 +172,44 @@ async function open(reset = false) {
 /** A request for the sync server, with the saved sign-in kept or dropped as
  *  its outcome says. The session's key never leaves the worker. */
 async function remote(args: RemoteArgs): Promise<unknown> {
-  if (!database || scope !== 'vault' || closing)
+  const opened = database;
+  if (!opened || scope !== 'vault' || closing)
     throw { code: 'closed', message: 'Vault storage has not been opened' };
   const { command, remember } = args;
-  if (command === 'logout') {
-    // Signing out here comes first; telling the server is best effort.
-    const forgotten = await savedSessions.forget(vaultId());
-    await database.remote({ command });
-    return { savedSessionKept: !forgotten };
-  }
-  const call = database.remote(
-    args.args ? { command, args: args.args } : { command }
-  );
+  const call = () =>
+    opened.remote(args.args ? { command, args: args.args } : { command });
+  if (command === 'logout')
+    return {
+      savedSessionKept: !(await savedSessions.signOut(vaultId(), call))
+    };
   if (command === 'login' || command === 'signup' || command === 'recover') {
-    const answer = call as Promise<{
-      session: { username: string; server_url: string };
-      saved: { blob: string; secret: string };
-      recovery_key?: string;
-    }>;
-    const remembered = savedSessions.keep(
+    const { result, remembered } = await savedSessions.signIn(
       vaultId(),
-      answer.then((opened) => ({
-        username: opened.session.username,
-        serverUrl: opened.session.server_url,
-        ...opened.saved
-      })),
+      call as () => Promise<{
+        session: { username: string; server_url: string };
+        saved: { blob: string; secret: string };
+        recovery_key?: string;
+      }>,
+      (answer) => ({
+        username: answer.session.username,
+        serverUrl: answer.session.server_url,
+        ...answer.saved
+      }),
       remember === true
     );
-    const opened = await answer;
     return {
-      session: opened.session,
-      recovery_key: opened.recovery_key,
-      remembered: await remembered
+      session: result.session,
+      recovery_key: result.recovery_key,
+      remembered
     };
   }
-  const result = await call;
+  const mark = savedSessions.mark();
+  const result = await call();
   if (
     command === 'sync' &&
     (result as { outcome?: string } | null)?.outcome === 'sessionEnded'
   )
-    await savedSessions.forget(vaultId());
+    await savedSessions.ended(vaultId(), mark);
   return result;
 }
 

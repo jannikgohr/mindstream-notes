@@ -398,8 +398,13 @@
     busy = true;
     error = null;
     try {
+      // A notification, since the form may give way to another panel now.
       if (await etebaseLogout())
-        error = tUi('account.notify.signedOut.savedSessionKept');
+        notify(
+          'signout',
+          tUi('account.notify.signOutIncomplete.title'),
+          tUi('account.notify.signOutIncomplete.message')
+        );
       else
         notify(
           'signout',

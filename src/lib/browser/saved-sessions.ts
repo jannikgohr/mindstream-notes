@@ -1,8 +1,9 @@
 /**
- * The worker's saved sign-in, written in the order the commands that change
- * it were issued. A sign-in saves its session only once the server answered,
- * so a sign-out issued meanwhile would otherwise remove nothing and leave the
- * session for the next visit to restore.
+ * The worker's saved sign-in, kept in step with the session. Signing in,
+ * signing out and restoring each run their server command and their saved
+ * session change as one step, one after the other, so a sign-out started
+ * while a sign-in is still saving removes what it saved, and neither reaches
+ * the server out of order.
  */
 import {
   forgetSession,
@@ -25,6 +26,9 @@ const browserStore: SessionStore = {
 
 export function createSavedSessions(store = browserStore) {
   let queue: Promise<unknown> = Promise.resolve();
+  /** Counts sign-ins and sign-outs, so a sync can tell one came after it. */
+  let changes = 0;
+
   function inOrder<T>(work: () => Promise<T>): Promise<T> {
     const step = queue.then(work);
     queue = step.catch(() => {});
@@ -42,39 +46,56 @@ export function createSavedSessions(store = browserStore) {
   }
 
   return {
-    /** Once `opened` answers, keep its session for `vault`, or with
-     *  `remember` off drop any kept before. True when it was kept. */
-    keep(
+    /** Sign in with `call`, then keep its session for `vault`, or with
+     *  `remember` off drop any kept before. */
+    signIn<T>(
       vault: string,
-      opened: Promise<SavedSession>,
+      call: () => Promise<T>,
+      saved: (result: T) => SavedSession,
       remember: boolean
-    ): Promise<boolean> {
+    ): Promise<{ result: T; remembered: boolean }> {
       return inOrder(async () => {
-        let session: SavedSession;
-        try {
-          session = await opened;
-        } catch {
-          return false;
-        }
+        const result = await call();
+        changes++;
         try {
           if (!remember) {
             await store.forget(vault);
-            return false;
+            return { result, remembered: false };
           }
-          await store.remember(vault, session);
-          return true;
+          await store.remember(vault, saved(result));
+          return { result, remembered: true };
         } catch (error) {
           // The session holds in this tab, and a new recovery key must reach
           // the user whatever happened here.
           console.warn('[auth] the sign-in could not be saved', error);
-          return false;
+          return { result, remembered: false };
         }
       });
     },
 
-    /** Drop the saved sign-in. False when it may still be there. */
-    forget(vault: string): Promise<boolean> {
-      return inOrder(() => forgetNow(vault));
+    /** Drop the saved sign-in, then sign out with `call`. False when the
+     *  saved sign-in may still be there. */
+    signOut(vault: string, call: () => Promise<unknown>): Promise<boolean> {
+      return inOrder(async () => {
+        changes++;
+        // Signing out here comes first; telling the server is best effort.
+        const forgotten = await forgetNow(vault);
+        await call();
+        return forgotten;
+      });
+    },
+
+    /** Mark taken when a sync starts, for `ended`. */
+    mark(): number {
+      return changes;
+    },
+
+    /** The server ended the session a sync started with. Drop the saved
+     *  sign-in, unless a sign-in or sign-out came after `mark`. */
+    ended(vault: string, mark: number): Promise<void> {
+      return inOrder(async () => {
+        if (changes === mark) await forgetNow(vault);
+      });
     },
 
     /** Sign back in with the session `vault` kept, if it kept one that

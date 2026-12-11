@@ -11,17 +11,17 @@ const session: SavedSession = {
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
+  const promise = new Promise<T>((res) => {
     resolve = res;
-    reject = rej;
   });
-  return { promise, resolve, reject };
+  return { promise, resolve };
 }
 
-/** A session store whose first write waits until the test lets it through. */
+/** A session store whose first write waits until the test lets it through,
+ *  and a log of what reached the store and the server. */
 function fakeStore() {
   const kept = new Map<string, SavedSession>();
+  const log: string[] = [];
   const writing = deferred<() => void>();
   const store: SessionStore = {
     async remember(vault, value) {
@@ -29,49 +29,60 @@ function fakeStore() {
       writing.resolve(() => gate.resolve());
       await gate.promise;
       kept.set(vault, value);
+      log.push('remember');
     },
     async recall(vault) {
       return kept.get(vault) ?? null;
     },
     async forget(vault) {
       kept.delete(vault);
+      log.push('forget');
     }
   };
-  return { store, kept, writing: writing.promise };
+  const server = (command: string) => async () => {
+    log.push(command);
+    return session;
+  };
+  return { store, kept, log, server, writing: writing.promise };
 }
 
 describe('saved sign-in', () => {
   it('keeps no session when sign-out starts while sign-in is still saving it', async () => {
-    const { store, kept, writing } = fakeStore();
+    const { store, kept, log, server, writing } = fakeStore();
     const saved = createSavedSessions(store);
-    const remembered = saved.keep('v', Promise.resolve(session), true);
+    const signedIn = saved.signIn('v', server('login'), (s) => s, true);
     const finishWrite = await writing;
-    const forgotten = saved.forget('v');
+    const forgotten = saved.signOut('v', server('logout'));
     finishWrite();
-    expect(await remembered).toBe(true);
+    expect((await signedIn).remembered).toBe(true);
     expect(await forgotten).toBe(true);
     expect(kept.has('v')).toBe(false);
+    expect(log).toEqual(['login', 'remember', 'forget', 'logout']);
   });
 
-  it('applies a sign-out issued before the sign-in answered, then the sign-in', async () => {
-    const { store, kept, writing } = fakeStore();
+  it('reaches the server in the order the commands were issued', async () => {
+    const { store, log, server } = fakeStore();
+    store.forget = async () => {
+      log.push('forget');
+    };
+    store.remember = async () => {
+      log.push('remember');
+    };
     const saved = createSavedSessions(store);
-    const answer = deferred<SavedSession>();
-    const remembered = saved.keep('v', answer.promise, true);
-    const forgotten = saved.forget('v');
-    answer.resolve(session);
-    (await writing)();
-    expect(await remembered).toBe(true);
-    expect(await forgotten).toBe(true);
-    expect(kept.has('v')).toBe(false);
+    const out = saved.signOut('v', server('logout'));
+    const back = saved.signIn('v', server('login'), (s) => s, true);
+    await Promise.all([out, back]);
+    expect(log).toEqual(['forget', 'logout', 'login', 'remember']);
   });
 
   it('says so when the saved sign-in could not be removed', async () => {
-    const { store } = fakeStore();
+    const { store, server } = fakeStore();
     store.forget = async () => {
       throw new DOMException('quota', 'UnknownError');
     };
-    expect(await createSavedSessions(store).forget('v')).toBe(false);
+    expect(
+      await createSavedSessions(store).signOut('v', server('logout'))
+    ).toBe(false);
   });
 
   it('saves nothing for a sign-in that failed, and goes on with the next', async () => {
@@ -80,10 +91,42 @@ describe('saved sign-in', () => {
       kept.set(vault, value);
     };
     const saved = createSavedSessions(store);
-    expect(await saved.keep('v', Promise.reject(new Error('no')), true)).toBe(
-      false
+    await expect(
+      saved.signIn(
+        'v',
+        async () => {
+          throw new Error('no');
+        },
+        () => session,
+        true
+      )
+    ).rejects.toThrow('no');
+    expect(kept.has('v')).toBe(false);
+    await saved.signIn(
+      'v',
+      async () => session,
+      (s) => s,
+      true
     );
-    expect(await saved.keep('v', Promise.resolve(session), true)).toBe(true);
     expect(kept.get('v')).toEqual(session);
+  });
+
+  it('keeps a newer sign-in when an older sync finds its session ended', async () => {
+    const { store, kept } = fakeStore();
+    store.remember = async (vault, value) => {
+      kept.set(vault, value);
+    };
+    const saved = createSavedSessions(store);
+    const mark = saved.mark();
+    await saved.signIn(
+      'v',
+      async () => session,
+      (s) => s,
+      true
+    );
+    await saved.ended('v', mark);
+    expect(kept.get('v')).toEqual(session);
+    await saved.ended('v', saved.mark());
+    expect(kept.has('v')).toBe(false);
   });
 });

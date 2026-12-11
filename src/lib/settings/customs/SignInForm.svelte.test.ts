@@ -605,13 +605,18 @@ describe('recovering', () => {
 describe('signing out', () => {
   it('says so when the browser kept the saved sign-in', async () => {
     auth.current = SESSION;
-    etebaseLogout.mockResolvedValue(true);
+    etebaseLogout.mockImplementation(async () => {
+      auth.current = null;
+      return true;
+    });
     render(SignInForm);
     // Sync now, then Sign out.
     await fireEvent.click(screen.getAllByRole('button')[1]);
-    expect(
-      await screen.findByText(/could not forget the saved sign-in/)
-    ).toBeTruthy();
-    expect(upsertNotification).not.toHaveBeenCalled();
+    // The form's continuation after this call runs before the test's.
+    await etebaseLogout.mock.results[0].value;
+    expect(upsertNotification).toHaveBeenCalledOnce();
+    expect(upsertNotification.mock.calls[0][0]).toMatchObject({
+      data: { title: 'Sign-out incomplete' }
+    });
   });
 });
