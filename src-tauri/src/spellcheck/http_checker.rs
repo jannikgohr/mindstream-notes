@@ -148,13 +148,19 @@ fn base_url(endpoint: &str, trim_suffix: Option<&str>) -> String {
     }
 }
 
-/// A request to `path` on the server at `base`. Requests carry note text and
-/// the API key, so the sync server's rule holds: plain http only to this
-/// device or a private network, and no redirects, which could send them on
-/// anywhere. The plugin's path may not lead to another server either.
-fn request(method: reqwest::Method, base: &str, path: &str) -> AppResult<reqwest::RequestBuilder> {
+/// A request to `path` under `base`, which is `endpoint` as the protocol
+/// trims it. Requests carry note text and the API key, so the sync server's
+/// rule holds: plain http only to this device or a private network, and no
+/// redirects, which could send them on anywhere. What the plugin declares may
+/// not lead away from the server the user entered either.
+fn request(
+    method: reqwest::Method,
+    endpoint: &str,
+    base: &str,
+    path: &str,
+) -> AppResult<reqwest::RequestBuilder> {
     use mindstream_sync_core::server::parse_server_url;
-    let server = parse_server_url(base)?;
+    let server = parse_server_url(endpoint.trim())?;
     let url = parse_server_url(&format!("{base}{path}"))?;
     if url.origin() != server.origin() {
         return Err(AppError::InvalidArg(format!(
@@ -359,7 +365,12 @@ async fn check_once(
     let base = base_url(input.endpoint, protocol.trim_endpoint_suffix.as_deref());
     let fields = build_fields(input, &protocol.check, language, preferred_variants);
 
-    let request = request(reqwest::Method::POST, &base, &protocol.check.path)?;
+    let request = request(
+        reqwest::Method::POST,
+        input.endpoint,
+        &base,
+        &protocol.check.path,
+    )?;
     let request = match protocol.check.encoding {
         Encoding::Form => request.form(&fields),
         Encoding::Json => {
@@ -437,7 +448,7 @@ pub async fn test_connection(
     let Some(probe) = &protocol.probe else {
         return probe_with_check(endpoint, api_key, username, protocol).await;
     };
-    let probe_request = match request(reqwest::Method::GET, &base, &probe.path) {
+    let probe_request = match request(reqwest::Method::GET, endpoint, &base, &probe.path) {
         Ok(request) => request,
         Err(err) => {
             return TestConnectionResult {
@@ -1297,6 +1308,11 @@ mod tests {
             "{}",
             result.detail
         );
+
+        let mut protocol = languagetool();
+        protocol.trim_endpoint_suffix = Some(".example.com".to_string());
+        let err = block_on(check(input("https://lt.example.com", "de-DE"), &protocol)).unwrap_err();
+        assert!(format!("{err}").contains("leaves the server"), "{err}");
     }
 
     #[test]
