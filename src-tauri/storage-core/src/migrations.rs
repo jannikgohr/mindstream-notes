@@ -704,6 +704,17 @@ const MIGRATIONS: &[Migration] = &[
             CHECK (data_rev >= 0);
     "#,
     },
+    Migration {
+        to: 3,
+        sql: r#"
+        -- A summary reads the note's space too (`notes::NoteSummary`).
+        DROP INDEX idx_notes_summary;
+        CREATE INDEX idx_notes_summary ON notes(
+            parent_collection_id, position, title, id, created, modified,
+            trashed_at, space_id, note_kind
+        );
+    "#,
+    },
 ];
 
 /// What a database file is to this app.

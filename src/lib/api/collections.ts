@@ -27,6 +27,8 @@ export interface Collection {
   shared_by_me?: boolean;
   /** The folder itself is in the trash, and what is in it with it. */
   trashed?: boolean;
+  /** The space the folder belongs to, see `NoteSummary.space_id`. */
+  space_id?: string;
 }
 
 export interface CreateCollectionInput {
@@ -97,7 +99,8 @@ export function parseCollection(value: unknown): Collection {
     shared_role: optionalString(raw.shared_role, 'collection.shared_role'),
     shared_owner: optionalString(raw.shared_owner, 'collection.shared_owner'),
     shared_by_me: assertBoolean(raw.shared_by_me, 'collection.shared_by_me'),
-    trashed: assertBoolean(raw.trashed, 'collection.trashed')
+    trashed: assertBoolean(raw.trashed, 'collection.trashed'),
+    ...(typeof raw.space_id === 'string' ? { space_id: raw.space_id } : {})
   };
 }
 

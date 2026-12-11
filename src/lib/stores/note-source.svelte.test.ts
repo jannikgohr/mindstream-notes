@@ -13,7 +13,6 @@ import {
   noteIsUnderShared,
   noteIsUnderTrash,
   nodesForDesktopSource,
-  purgeableTrash,
   sharedFolderIsEditable,
   sharedRootIdFor,
   trashedNotesIn,
@@ -26,6 +25,7 @@ type SharedMeta = {
   shared_role?: string | null;
   share_id?: string | null;
   shared_by_me?: boolean;
+  space_id?: string;
   trashed?: boolean;
 };
 
@@ -433,12 +433,24 @@ describe('nodesForDesktopSource', () => {
     ).toEqual(['held']);
   });
 
-  it('trash splits own rows from rows in folders shared with this account', () => {
+  it('trash splits rows by their space: own ones from those of a share received', () => {
     const cols = byId([
-      collection('theirs', null, { shared_role: 'read_write' }),
-      collection('binnedShared', 'theirs', { trashed: true }),
-      collection('mine', null, { share_id: 's', shared_by_me: true }),
-      collection('nestedMine', 'theirs', { share_id: 'n', shared_by_me: true })
+      collection('theirs', null, {
+        share_id: 't',
+        shared_role: 'read_write',
+        space_id: 't'
+      }),
+      collection('binnedShared', 'theirs', { trashed: true, space_id: 't' }),
+      collection('mine', null, {
+        share_id: 's',
+        shared_by_me: true,
+        space_id: 's'
+      }),
+      collection('nestedMine', 'theirs', {
+        share_id: 'n',
+        shared_by_me: true,
+        space_id: 'n'
+      })
     ]);
     const tree = [
       folderNode('theirs', [
@@ -451,20 +463,26 @@ describe('nodesForDesktopSource', () => {
         noteNode('member', 'theirs')
       ]),
       folderNode('mine', [noteNode('owned', 'mine')]),
-      noteNode('vault')
+      noteNode('vault'),
+      noteNode('movedOut')
     ];
     const notesById = {
-      member: note('member', 'theirs', { trashed: true }),
-      owned: note('owned', 'mine', { trashed: true }),
-      nestedOwned: note('nestedOwned', 'nestedMine', { trashed: true }),
-      vault: note('vault', null, { trashed: true })
+      member: note('member', 'theirs', { trashed: true, space_id: 't' }),
+      owned: note('owned', 'mine', { trashed: true, space_id: 's' }),
+      nestedOwned: note('nestedOwned', 'nestedMine', {
+        trashed: true,
+        space_id: 'n'
+      }),
+      vault: note('vault', null, { trashed: true, space_id: 'vault' }),
+      // Shown at the vault root, but still in the space shared with us.
+      movedOut: note('movedOut', null, { trashed: true, space_id: 't' })
     };
     const ids = (scope: 'vault' | 'shared') =>
       nodesForDesktopSource('trash', tree, notesById, cols, scope).map(
         (n) => n.id
       );
     expect(ids('vault')).toEqual(['nestedOwned', 'owned', 'vault']);
-    expect(ids('shared')).toEqual(['binnedShared', 'member']);
+    expect(ids('shared')).toEqual(['binnedShared', 'member', 'movedOut']);
   });
 });
 
@@ -488,14 +506,19 @@ describe('trashedNotesIn', () => {
 });
 
 describe('trashItemWritable', () => {
-  it('is false in a folder shared with this account read-only', () => {
-    const cols = byId([
-      collection('viewed', null, { shared_role: 'read_only' }),
-      collection('mine')
-    ]);
+  const cols = byId([
+    collection('viewed', null, {
+      share_id: 'ro',
+      shared_role: 'read_only',
+      space_id: 'ro'
+    }),
+    collection('mine', null, { space_id: 'vault' })
+  ]);
+
+  it('is false for a row of a space shared with this account read-only', () => {
     const notesById = {
-      seen: note('seen', 'viewed', { trashed: true }),
-      own: note('own', 'mine', { trashed: true })
+      seen: note('seen', 'viewed', { trashed: true, space_id: 'ro' }),
+      own: note('own', 'mine', { trashed: true, space_id: 'vault' })
     };
     const writable = (item: TreeItemRef) =>
       trashItemWritable(item, notesById, cols);
@@ -503,29 +526,23 @@ describe('trashItemWritable', () => {
     expect(writable({ kind: 'folder', id: 'viewed' })).toBe(false);
     expect(writable({ kind: 'note', id: 'own' })).toBe(true);
   });
-});
 
-describe('purgeableTrash', () => {
-  it('leaves out what is in a folder shared with this account', () => {
-    const cols = byId([
-      collection('theirs', null, { shared_role: 'read_write' }),
-      collection('mine', null, { share_id: 's', shared_by_me: true })
-    ]);
+  it('goes by the space of the row, not the folder it is shown in', () => {
     const notesById = {
-      vault: note('vault', null, { trashed: true }),
-      owned: note('owned', 'mine', { trashed: true }),
-      member: note('member', 'theirs', { trashed: true })
+      movedOut: note('movedOut', 'mine', { trashed: true, space_id: 'ro' })
     };
-    const roots = [
-      noteNode('vault'),
-      noteNode('owned', 'mine'),
-      noteNode('member', 'theirs'),
-      folderNode('holder', [folderNode('theirs', [], 'holder')])
-    ];
-    expect(purgeableTrash(roots, notesById, cols).map((n) => n.id)).toEqual([
-      'vault',
-      'owned'
-    ]);
+    expect(
+      trashItemWritable({ kind: 'note', id: 'movedOut' }, notesById, cols)
+    ).toBe(false);
+  });
+
+  it('is false under a folder of a space shared read-only, as the backend checks', () => {
+    const notesById = {
+      kept: note('kept', 'viewed', { trashed: true, space_id: 'vault' })
+    };
+    expect(
+      trashItemWritable({ kind: 'note', id: 'kept' }, notesById, cols)
+    ).toBe(false);
   });
 });
 

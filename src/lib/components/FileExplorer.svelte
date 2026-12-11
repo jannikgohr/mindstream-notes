@@ -92,11 +92,11 @@
     collectionIsSharedByMe,
     nodesForDesktopSource,
     noteIsUnderTrash,
-    purgeableTrash,
     sharedFolderIsEditable,
     trashView,
     type DesktopNoteSource
   } from '$lib/stores/note-source.svelte';
+  import { trashPurgeCount } from '$lib/stores/trash-count.svelte';
   import TrashScopeTabs from './TrashScopeTabs.svelte';
   import { isBrowserDemo } from '$lib/browser/demo';
   import { pushToast } from './toast.svelte';
@@ -278,12 +278,8 @@
   const fileDropAccept = $derived(canCreate ? PDF_ACCEPT : undefined);
   // Emptying the trash removes everything in it this account may purge,
   // filtered out or not.
-  const trashItemCount = $derived(
-    source === 'trash'
-      ? purgeableTrash(allSourceNodes, tree.notesById, tree.collectionsById)
-          .length
-      : 0
-  );
+  const trashPurge = trashPurgeCount(() => source === 'trash');
+  const trashItemCount = $derived(source === 'trash' ? trashPurge.count : 0);
 
   // ---------- Per-scope edit capabilities (Shared view) ----------
   // In Home everything is editable. The Shared view's rules live in

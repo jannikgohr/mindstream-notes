@@ -499,8 +499,10 @@ the same text see the same ids throughout.
   trashed notes along, and the share dialog says how many.
 - **The trash has two tabs.** Mine holds the vault's rows and those in
   folders this account shares; Shared holds rows in folders others share with
-  it and has no Empty Trash. A row goes by its nearest shared folder, as the
-  purge does.
+  it and has no Empty Trash. A row goes by its own space (`space_id` on the
+  tree's summaries), as the purge does, not by the folder it is shown in. The
+  same space decides whether Restore and Delete Permanently are offered, and
+  the Empty Trash count comes from the backend (`trash_counts`).
 
 ### A link tells a deleted note from one it cannot see — _by design_
 

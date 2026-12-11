@@ -146,6 +146,10 @@ pub struct NoteSummary {
     pub modified: String,
     pub tags: Vec<String>,
     pub trashed: bool,
+    /// The space the note belongs to, `vault` or a shared folder's uid. It
+    /// decides who may restore or purge the note, not the folder it is in.
+    #[serde(default)]
+    pub space_id: String,
     /// Marked by this account, see `favourites`.
     pub favourite: bool,
     /// True while the note has an item in its space (`sync_items`), from its
@@ -247,6 +251,7 @@ pub(crate) fn row_to_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<NoteSu
         modified: crate::time::column(row, "modified")?,
         tags: Vec::new(),
         trashed: trashed_at.is_some(),
+        space_id: row.get("space_id")?,
         favourite: row.get("favourite")?,
         pushed: row.get("pushed")?,
         note_kind: row.get("note_kind")?,
@@ -280,7 +285,7 @@ fn load_all_tags(conn: &Connection) -> AppResult<HashMap<String, Vec<String>>> {
 }
 
 const LIST_ALL_SQL: &str = "SELECT id, parent_collection_id, title, position, created, modified,
-        trashed_at, EXISTS(SELECT 1 FROM favourites f WHERE f.id = notes.id) AS favourite,
+        trashed_at, space_id, EXISTS(SELECT 1 FROM favourites f WHERE f.id = notes.id) AS favourite,
         note_kind,
         EXISTS(SELECT 1 FROM sync_items s
                 WHERE s.kind = 'note' AND s.row_id = notes.id AND s.state = 'live') AS pushed
@@ -292,7 +297,7 @@ pub fn list(conn: &Connection, include_trashed: bool) -> AppResult<Vec<NoteSumma
         LIST_ALL_SQL
     } else {
         "SELECT id, parent_collection_id, title, position, created, modified,
-                trashed_at,
+                trashed_at, space_id,
                 EXISTS(SELECT 1 FROM favourites f WHERE f.id = active_notes.id) AS favourite,
                 note_kind,
                 EXISTS(SELECT 1 FROM sync_items s
@@ -355,7 +360,7 @@ fn derived_uuid(parts: &[&str]) -> uuid::Uuid {
 pub fn load(conn: &Connection, id: &str) -> AppResult<Note> {
     let mut stmt = conn.prepare(
         "SELECT id, parent_collection_id, title, position, created, modified,
-                trashed_at,
+                trashed_at, space_id,
                 EXISTS(SELECT 1 FROM favourites f WHERE f.id = notes.id) AS favourite,
                 note_kind,
                 EXISTS(SELECT 1 FROM sync_items s

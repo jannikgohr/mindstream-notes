@@ -644,6 +644,47 @@ mod tests {
     }
 
     #[test]
+    fn load_tree_gives_each_row_its_own_space() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::migrations::run(&mut conn).unwrap();
+        let folder = call(
+            &mut conn,
+            "create_collection",
+            json!({"input":{"name":"Mine"}}),
+        )
+        .unwrap();
+        let folder_id = folder["id"].as_str().unwrap().to_string();
+        let note = call(
+            &mut conn,
+            "create_note",
+            json!({"input":{"title":"Seen","parent_collection_id":folder_id}}),
+        )
+        .unwrap();
+        let note_id = note["id"].as_str().unwrap().to_string();
+        crate::spaces::share_for_tests(&conn, "shared", Some("read_only"), Some("o"), false)
+            .unwrap();
+        conn.execute(
+            "UPDATE notes SET space_id = 'shared' WHERE id = ?1",
+            rusqlite::params![note_id],
+        )
+        .unwrap();
+
+        let tree = call(&mut conn, "load_tree", json!({})).unwrap();
+        let space = |rows: &str, id: &str| {
+            tree[rows]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["id"] == id)
+                .unwrap()["space_id"]
+                .clone()
+        };
+        assert_eq!(space("collections", &folder_id), "vault");
+        assert_eq!(space("notes", &note_id), "shared");
+        assert!(crate::sharing::ensure_note_writable(&conn, &note_id).is_err());
+    }
+
+    #[test]
     fn update_collection_rolls_back_rename_when_move_is_refused() {
         let mut conn = Connection::open_in_memory().unwrap();
         crate::migrations::run(&mut conn).unwrap();
