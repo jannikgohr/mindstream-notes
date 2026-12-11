@@ -615,12 +615,22 @@ fn apply_at(
                     && both_edited_plugin_document(local, local.unsent || reshared, payload);
                 same_shape && !both_edited
             });
+        let unsent_here =
+            preserve_local_edits && !reshared && existing.as_ref().is_some_and(|l| l.unsent);
+        let data_only = unsent_here
+            && tx.query_row(
+                "SELECT rev = data_rev FROM notes WHERE id = ?1",
+                params![payload.id],
+                |r| r.get(0),
+            )?;
         // Unpushed edits that cannot be merged with the pulled state go into
         // a copy next to the note, which takes the remote version, instead of
-        // being dropped.
+        // being dropped. Plugin data merges, so a row whose only unpushed
+        // change is plugin data has nothing to copy.
         let conflict_copy = existing.as_ref().filter(|local| {
             preserve_local_edits
                 && (local.unsent || reshared)
+                && !data_only
                 && !mergeable
                 && if is_markdown(local) {
                     !local.body.trim().is_empty() && local.body != payload.body
@@ -645,14 +655,6 @@ fn apply_at(
         // A row whose only changes since it was sent are plugin data writes
         // has no metadata of its own to keep. The pull leaves it the pulled
         // metadata, so it stays such a row (`data_rev`).
-        let unsent_here =
-            preserve_local_edits && !reshared && existing.as_ref().is_some_and(|l| l.unsent);
-        let data_only = unsent_here
-            && tx.query_row(
-                "SELECT rev = data_rev FROM notes WHERE id = ?1",
-                params![payload.id],
-                |r| r.get(0),
-            )?;
         // What the import brought is a version of the row, not an edit to
         // it: a later version on the server stands, as for a body-only note.
         // A move made here since keeps the row where it put it, and the rest
