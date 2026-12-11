@@ -173,7 +173,10 @@ jobs:
           - os: macos-15
             args: '--target universal-apple-darwin'
             rust-targets: 'aarch64-apple-darwin,x86_64-apple-darwin'
-          - os: ubuntu-latest
+          # The runner's glibc is the oldest the .deb and AppImage run on, so
+          # it moves only on purpose. 26.04 runners also fail apt-get update
+          # on a Microsoft source that answers 403.
+          - os: ubuntu-24.04
             args: ''
             rust-targets: ''
           - os: windows-latest
