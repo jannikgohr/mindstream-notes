@@ -354,7 +354,11 @@ the app uses. `src/lib/browser/vaults.ts` holds the list in localStorage
   order, open sidebars and plugin switches belong to the vault. Device
   settings, sidebar widths, theme presets and onboarding are shared by the
   origin. Tabs take in device settings, widths and vault list changes another
-  tab saves, because each saves its whole copy. Until the first vault saves
+  tab saves. A tab saves only the settings it changed since its last save,
+  over what is stored now, and keeps those when another tab's save arrives,
+  so the last tab to change a setting wins it. A tab whose worker reconnects
+  reads settings again and puts its unsaved changes back on top. Language and
+  light/dark mode follow another tab's change. Until the first vault saves
   its own settings bucket it reads them from the device key, so another
   vault's first save copies them out first. A setting with no definition left,
   such as a disabled plugin's, stays in the vault bucket it was saved to.

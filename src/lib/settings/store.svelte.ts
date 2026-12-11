@@ -31,6 +31,7 @@ import { isTauri } from '$lib/api/core';
 import { readAppStorage, writeAppStorage } from '$lib/storage/app-storage';
 import {
   assertVaultNotUnavailable,
+  canWriteStorage,
   onVaultAccessChange
 } from '$lib/storage/vault-access.svelte';
 import { createPersistenceDrain } from '$lib/persistence/drain';
@@ -302,11 +303,25 @@ export const settings = $state<SettingsState>({
   pending: new SvelteSet<string>()
 });
 
+/**
+ * Browser ids edited in this tab since its last save. A save writes these over
+ * what is stored now, and nothing read from storage replaces them, so another
+ * tab's save keeps this tab's edits and this tab's save keeps the other's.
+ */
+// Bookkeeping, never rendered.
+// eslint-disable-next-line svelte/prefer-svelte-reactivity
+const browserEdited = new Set<string>();
+
+function browserEdit(id: string): void {
+  browserEdited.add(id);
+  persist();
+}
+
 // A tab that could not open its vault kept the settings it read at startup,
 // and another tab may have saved newer ones since. When this tab gets its
-// vault after all, read them again before anything here is saved over them.
-// The same goes for a tab whose worker stopped: another tab may have owned
-// the vault until this one reconnected.
+// vault after all, read them again and put its own edits back on top. The
+// same goes for a tab whose worker stopped: another tab may have owned the
+// vault until this one reconnected.
 let settingsMayBeStale = false;
 onVaultAccessChange((status, previous) => {
   if (isTauri()) return;
@@ -314,30 +329,37 @@ onVaultAccessChange((status, previous) => {
   if (status !== 'ready') return;
   const stale = settingsMayBeStale || previous === 'unavailable';
   settingsMayBeStale = false;
-  if (!stale) return;
-  if (persistTimer) {
-    clearTimeout(persistTimer);
-    persistTimer = null;
+  if (stale) {
+    const edits = settings.values;
+    const values = loadRaw(activeSettingsVaultId);
+    for (const id of Object.keys(edits))
+      if (id in SETTING_BINDINGS) values[id] = edits[id];
+    for (const id of browserEdited) {
+      if (id in edits) values[id] = edits[id];
+      else delete values[id];
+    }
+    settings.values = values;
   }
-  settings.values = loadRaw(activeSettingsVaultId);
+  // A binding's held write was dropped too, so it is made again.
+  for (const id of browserEdited)
+    SETTING_BINDINGS[id]?.apply?.(settings.values[id]);
+  if (browserEdited.size) persistNow();
 });
 
-// Tabs on different vaults run at once and save the whole device bucket, so
-// each takes in what the others save before it saves over it.
 if (!isTauri() && typeof window !== 'undefined')
   window.addEventListener('storage', (event) => {
-    if (event.key !== DEVICE_STORAGE_KEY || event.storageArea !== localStorage)
-      return;
+    if (event.storageArea !== localStorage) return;
+    for (const [id, binding] of Object.entries(SETTING_BINDINGS))
+      if (binding.storageKey === event.key) void refreshSetting(id);
+    if (event.key !== DEVICE_STORAGE_KEY) return;
     const device = pickScoped(readStorage(DEVICE_STORAGE_KEY), 'D');
+    const theirs = (id: string) =>
+      !(id in SETTING_BINDINGS) && !browserEdited.has(id);
     for (const id of Object.keys(settings.values))
-      if (
-        settingDef(id)?.scope === 'D' &&
-        !(id in device) &&
-        !(id in SETTING_BINDINGS)
-      )
+      if (settingDef(id)?.scope === 'D' && !(id in device) && theirs(id))
         delete settings.values[id];
     for (const [id, value] of Object.entries(device))
-      if (!(id in SETTING_BINDINGS)) settings.values[id] = value;
+      if (theirs(id)) settings.values[id] = value;
   });
 
 let nativeReady: Promise<void> | null = null;
@@ -581,7 +603,8 @@ export async function hydrateSettings(
  */
 export async function refreshSetting(id: string): Promise<void> {
   const binding = SETTING_BINDINGS[id];
-  if (!binding || bindingPending.has(id)) return;
+  // An edit whose write was dropped stays until the vault is back.
+  if (!binding || bindingPending.has(id) || browserEdited.has(id)) return;
   const version = bindingVersions.get(id);
   const read = (bindingReads.get(id) ?? 0) + 1;
   bindingReads.set(id, read);
@@ -661,6 +684,13 @@ async function persistSettingValue(id: string, value: unknown): Promise<void> {
     settings.values[id] = value;
     updatePending(id);
     binding.apply?.(value);
+    // Held until the vault is ready, and dropped if it was lost meanwhile.
+    if (
+      !isTauri() &&
+      binding.storageKey &&
+      localStorage.getItem(binding.storageKey) !== String(value)
+    )
+      browserEdited.add(id);
     const previous = bindingQueues.get(id) ?? Promise.resolve();
     const task = previous.then(async () => {
       await binding.set(value);
@@ -712,7 +742,7 @@ async function persistSettingValue(id: string, value: unknown): Promise<void> {
     return;
   }
   settings.values[id] = value;
-  persist();
+  browserEdit(id);
 }
 
 export function resetSettingValue(id: string): Promise<void> {
@@ -742,6 +772,13 @@ async function persistResetSettingValue(id: string): Promise<void> {
     return;
   }
   delete settings.values[id];
+  browserEdit(id);
+}
+
+/** Save ids a migration rewrote in memory, as if the user had edited them. */
+export function saveMigratedSettings(ids: string[]): void {
+  if (isTauri() || ids.length === 0) return;
+  for (const id of ids) browserEdited.add(id);
   persist();
 }
 
@@ -793,19 +830,29 @@ function persistNow() {
     persistTimer = null;
   }
   try {
-    // Don't persist binding-backed values — their source is canonical and
-    // we'd just be shadowing it with a stale snapshot.
-    const device: Record<string, unknown> = {};
-    const vault: Record<string, unknown> = {};
     const saved = readStorage(vaultStorageKey(activeSettingsVaultId)) ?? {};
-    for (const [id, value] of Object.entries(settings.values)) {
-      if (id in SETTING_BINDINGS) continue;
-      // A setting whose definition is gone, such as a disabled plugin's,
-      // stays in the vault it was saved to.
-      if (scopeForId(id) === 'V' || (!settingDef(id) && id in saved))
-        vault[id] = value;
-      else device[id] = value;
+    // Binding-backed values are not stored: their source is canonical. A
+    // setting whose definition is gone, such as a disabled plugin's, stays in
+    // the vault it was saved to.
+    const inDevice = (id: string) =>
+      !(id in SETTING_BINDINGS) &&
+      scopeForId(id) === 'D' &&
+      (Boolean(settingDef(id)) || !(id in saved));
+    // Other tabs save the device bucket too, so only this tab's edits go over
+    // what is stored. One tab owns a vault, so its bucket is saved whole.
+    const device: Record<string, unknown> = {};
+    for (const [id, value] of Object.entries(
+      readStorage(DEVICE_STORAGE_KEY) ?? {}
+    ))
+      if (inDevice(id)) device[id] = value;
+    for (const id of browserEdited) {
+      if (!inDevice(id)) continue;
+      if (id in settings.values) device[id] = settings.values[id];
+      else delete device[id];
     }
+    const vault: Record<string, unknown> = {};
+    for (const [id, value] of Object.entries(settings.values))
+      if (!(id in SETTING_BINDINGS) && !inDevice(id)) vault[id] = value;
     keepFirstVaultSettings();
     archiveBrowserAppearance(activeSettingsVaultId);
     writeAppStorage(DEVICE_STORAGE_KEY, JSON.stringify(device));
@@ -813,6 +860,9 @@ function persistNow() {
       vaultStorageKey(activeSettingsVaultId),
       JSON.stringify(vault)
     );
+    // A tab waiting for its vault only holds the write, and drops it if the
+    // vault was lost meanwhile. Its edits stay marked until they land.
+    if (canWriteStorage()) browserEdited.clear();
   } catch (err) {
     console.warn('[settings] save failed', err);
   }

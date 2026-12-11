@@ -4,8 +4,10 @@ import {
   BY_ID,
   closeSettings,
   defaultForSetting,
+  flushSettingsWrites,
   getSettingValue,
   hasSettingValue,
+  hydrateSettings,
   isCategoryVisible,
   isModified,
   isSectionVisible,
@@ -304,8 +306,8 @@ describe('setSettingValue / resetSettingValue', () => {
     );
     await setSettingValue('appearance.reduceMotion', 'on');
     // A shortcut is the device's, so a later change reaches every vault.
-    settings.values['hotkey.newNote'] = 'Ctrl+J';
-    settings.values[deviceOption] = true;
+    await setSettingValue('hotkey.newNote', 'Ctrl+J');
+    await setSettingValue(deviceOption, true);
     await setSettingValue('appearance.reduceMotion', 'off');
 
     setSettingsVaultId('default');
@@ -598,5 +600,133 @@ describe('vault access', () => {
     settings.values[id] = 'in memory';
     access.markVaultReady();
     expect(getSettingValue(id)).toBe('in memory');
+  });
+});
+
+describe('other browser tabs', () => {
+  const deviceKey = 'notes-app:settings:v1';
+  const otherTabSaves = (key: string, value: string) => {
+    localStorage.setItem(key, value);
+    window.dispatchEvent(
+      new StorageEvent('storage', {
+        key,
+        newValue: value,
+        storageArea: localStorage
+      })
+    );
+  };
+  const stored = () => JSON.parse(localStorage.getItem(deviceKey) ?? '{}');
+
+  beforeEach(async () => {
+    const access = await import('$lib/storage/vault-access.svelte');
+    const storage = await import('$lib/storage/app-storage');
+    access.resetVaultAccessForTests('ready');
+    storage.resetAppStorageForTests();
+  });
+
+  it('keeps an edit that is not saved yet when another tab saves', async () => {
+    await setSettingValue('appearance.reduceMotion', 'on');
+    otherTabSaves(
+      deviceKey,
+      JSON.stringify({
+        'appearance.reduceMotion': 'off',
+        'hotkey.newNote': 'Ctrl+M'
+      })
+    );
+    expect(getSettingValue('appearance.reduceMotion')).toBe('on');
+    expect(getSettingValue('hotkey.newNote')).toBe('Ctrl+M');
+
+    await flushSettingsWrites();
+    expect(stored()).toEqual({
+      'appearance.reduceMotion': 'on',
+      'hotkey.newNote': 'Ctrl+M'
+    });
+  });
+
+  it('saves only its own edits over what another tab saved', async () => {
+    await setSettingValue('appearance.reduceMotion', 'on');
+    // Saved after this tab read the device bucket, with no event yet.
+    localStorage.setItem(deviceKey, JSON.stringify({ 'hotkey.newNote': 'X' }));
+
+    await flushSettingsWrites();
+    expect(stored()).toEqual({
+      'appearance.reduceMotion': 'on',
+      'hotkey.newNote': 'X'
+    });
+  });
+
+  it("follows another tab's language", async () => {
+    const { i18n } = await import('./i18n.svelte');
+    const { SETTING_BINDINGS } = await import('./registry.svelte');
+    const read = vi.spyOn(SETTING_BINDINGS['language.code'], 'get');
+    otherTabSaves('notes-app:language', 'de');
+    // The store's continuation after this read runs before the test's.
+    await read.mock.results[0].value;
+    read.mockRestore();
+    expect(i18n.language).toBe('de');
+    expect(getSettingValue('language.code')).toBe('de');
+  });
+
+  it('does not replay a mode edit that was saved at once', async () => {
+    const access = await import('$lib/storage/vault-access.svelte');
+    access.markVaultLost();
+    // mode-watcher writes its key itself, past the storage gate.
+    await setSettingValue('appearance.mode', 'dark');
+    const { SETTING_BINDINGS } = await import('./registry.svelte');
+    const read = vi.spyOn(SETTING_BINDINGS['appearance.mode'], 'get');
+    otherTabSaves('mode-watcher-mode', 'light');
+    await read.mock.results[0].value;
+    read.mockRestore();
+    access.markVaultReady();
+    expect(localStorage.getItem('mode-watcher-mode')).toBe('light');
+    expect(getSettingValue('appearance.mode')).toBe('light');
+  });
+
+  it('keeps a language edit that is not saved yet when Settings opens', async () => {
+    const access = await import('$lib/storage/vault-access.svelte');
+    access.markVaultLost();
+    await setSettingValue('language.code', 'de');
+    access.markVaultUnavailable('busy');
+    localStorage.setItem('notes-app:language', 'en');
+    await hydrateSettings('all');
+    access.markVaultReady();
+    expect(getSettingValue('language.code')).toBe('de');
+    expect(localStorage.getItem('notes-app:language')).toBe('de');
+  });
+
+  it('keeps a language edit that is not saved yet when another tab changes it', async () => {
+    const access = await import('$lib/storage/vault-access.svelte');
+    access.markVaultLost();
+    await setSettingValue('language.code', 'de');
+    // The reconnect fails, which drops the held write.
+    access.markVaultUnavailable('busy');
+    const { SETTING_BINDINGS } = await import('./registry.svelte');
+    const read = vi.spyOn(SETTING_BINDINGS['language.code'], 'get');
+    otherTabSaves('notes-app:language', 'en');
+    await read.mock.results[0]?.value;
+    read.mockRestore();
+    access.markVaultReady();
+    expect(getSettingValue('language.code')).toBe('de');
+    expect(localStorage.getItem('notes-app:language')).toBe('de');
+  });
+
+  it('keeps edits made while the vault reconnects', async () => {
+    const access = await import('$lib/storage/vault-access.svelte');
+    access.markVaultLost();
+    await setSettingValue('appearance.reduceMotion', 'on');
+    await setSettingValue('language.code', 'de');
+    // The tab tries to save, but holds the writes until it has the vault.
+    await flushSettingsWrites();
+    // Another tab saved meanwhile.
+    localStorage.setItem(deviceKey, JSON.stringify({ 'hotkey.newNote': 'X' }));
+    access.markVaultReady();
+
+    expect(getSettingValue('appearance.reduceMotion')).toBe('on');
+    expect(getSettingValue('hotkey.newNote')).toBe('X');
+    expect(stored()).toEqual({
+      'appearance.reduceMotion': 'on',
+      'hotkey.newNote': 'X'
+    });
+    expect(localStorage.getItem('notes-app:language')).toBe('de');
   });
 });

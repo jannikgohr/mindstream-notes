@@ -54,19 +54,23 @@ export interface Binding {
   document?: 'desktop';
   /** Apply only after the store has accepted a current read or local edit. */
   apply?: (value: unknown) => void;
+  /** The localStorage key a browser tab keeps it in, read again when another tab writes it. */
+  storageKey?: string;
 }
 
 function applyMode(value: unknown): void {
-  if (!isDesktopThemeMode(value)) return;
-  writeAppStorage('mode-watcher-mode', value);
-  setMode(value);
+  // mode-watcher saves its own key.
+  if (isDesktopThemeMode(value)) setMode(value);
 }
 
 function applyLanguage(value: unknown): void {
   const code = String(value ?? 'en');
-  if (typeof localStorage !== 'undefined') {
+  // A tab that follows another tab's change has nothing to save.
+  if (
+    typeof localStorage !== 'undefined' &&
+    readAppStorage('notes-app:language') !== code
+  )
     writeAppStorage('notes-app:language', code);
-  }
   setLanguage(code);
 }
 
@@ -134,6 +138,7 @@ export const SETTING_BINDINGS: Record<string, Binding> = {
   'appearance.mode': {
     document: 'desktop',
     apply: applyMode,
+    storageKey: 'mode-watcher-mode',
     get: async () => {
       if (isTauri() && !isMobile()) {
         return await getDesktopThemeMode();
@@ -169,6 +174,7 @@ export const SETTING_BINDINGS: Record<string, Binding> = {
   'language.code': {
     document: 'desktop',
     apply: applyLanguage,
+    storageKey: 'notes-app:language',
     get: async () => {
       let code =
         typeof localStorage === 'undefined'
