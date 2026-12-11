@@ -574,7 +574,10 @@ So `Note.revision` (the row's `change_seq`) goes back with the save as
 
 - **A state is merged** with the stored one (`yrs_doc::merge_remote`). The
   response carries the merged state, and the Markdown editor applies it before
-  it counts its document as made from the new revision.
+  it counts its document as made from the new revision. When the stored state
+  held something the save lacked, the body is rendered from the merged state
+  (`yrs_doc::markdown_body`). Content the renderer does not know leaves the
+  stored body, which has it.
 - **A body alone is refused** with the reason `stale_note`. The plugin document
   editor loads the note, puts its unsaved edits back on top
   (`rebaseText` in `src/lib/notes/remote-change.ts`) and saves again.
