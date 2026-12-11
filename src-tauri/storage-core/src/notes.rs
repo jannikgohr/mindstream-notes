@@ -574,23 +574,32 @@ pub fn update(conn: &mut Connection, input: UpdateNote) -> AppResult<Note> {
     }
     if let Some(new_body) = &input.body {
         if let Some(supplied_state) = &input.yrs_state {
-            match stored_state(&tx)? {
-                // Stale, and a sync stored content this save lacks: the stored
-                // body holds it and this one does not. Keep it until the
-                // editor saves a body made from the merged state.
-                stored if !yrs_doc::contains_state(supplied_state, &stored) => tx.execute(
-                    "UPDATE notes SET yrs_state = ?1, modified = ?2 WHERE id = ?3",
-                    params![
-                        yrs_doc::merge_remote(&stored, supplied_state),
-                        now,
-                        input.id
-                    ],
-                )?,
-                _ => tx.execute(
-                    "UPDATE notes SET body = ?1, yrs_state = ?2, modified = ?3 WHERE id = ?4",
-                    params![new_body, supplied_state, now, input.id],
-                )?,
+            let rendered = match stored_state(&tx)? {
+                // Stale, and a sync stored content this save lacks. The body
+                // comes from the merged document. When it cannot be rendered,
+                // the stored body stays: it holds what arrived, and the next
+                // save from an editor that has it writes a full one.
+                stored if !yrs_doc::contains_state(supplied_state, &stored) => {
+                    let merged = yrs_doc::merge_remote(&stored, supplied_state);
+                    let body = yrs_doc::markdown_body(&merged);
+                    tx.execute(
+                        "UPDATE notes SET body = COALESCE(?1, body), yrs_state = ?2, modified = ?3
+                         WHERE id = ?4",
+                        params![body, merged, now, input.id],
+                    )?;
+                    body
+                }
+                _ => {
+                    tx.execute(
+                        "UPDATE notes SET body = ?1, yrs_state = ?2, modified = ?3 WHERE id = ?4",
+                        params![new_body, supplied_state, now, input.id],
+                    )?;
+                    None
+                }
             };
+            if let Some(body) = rendered {
+                crate::assets::register_body_refs(&tx, &input.id, &body)?;
+            }
         } else {
             let (old_body, old_state, kind) = tx.query_row(
                 "SELECT body, yrs_state, note_kind FROM notes WHERE id = ?1",
@@ -870,12 +879,9 @@ mod update_tests {
         .unwrap()
     }
 
-    #[test]
-    fn a_stale_editor_save_keeps_the_newer_stored_body() {
-        let mut conn = Connection::open_in_memory().unwrap();
-        crate::migrations::run(&mut conn).unwrap();
-        let id = create(
-            &conn,
+    fn draft(conn: &mut Connection) -> String {
+        create(
+            conn,
             CreateNote {
                 title: Some("Draft".into()),
                 body: None,
@@ -887,14 +893,21 @@ mod update_tests {
         )
         .unwrap()
         .summary
-        .id;
+        .id
+    }
+
+    #[test]
+    fn a_stale_editor_save_stores_the_body_of_the_merged_document() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::migrations::run(&mut conn).unwrap();
+        let id = draft(&mut conn);
         let base = yrs_doc::editor_state_for_tests("Draft");
-        let opened = save(&mut conn, &id, "Draft", base.clone(), None);
+        let opened = save(&mut conn, &id, "Draft\n", base.clone(), None);
         // A sync stores another device's paragraph while the editor is open.
         let theirs = yrs_doc::append_editor_block_for_tests(&base, 7, "Their line", None);
         conn.execute(
             "UPDATE notes SET body = ?1, yrs_state = ?2 WHERE id = ?3",
-            params!["Draft\n\nTheir line", theirs, id],
+            params!["Draft\n\nTheir line\n", theirs, id],
         )
         .unwrap();
 
@@ -902,19 +915,58 @@ mod update_tests {
         let saved = save(
             &mut conn,
             &id,
-            "Draft\n\nMy line",
+            "Draft\n\nMy line\n",
             mine,
             Some(opened.revision),
         );
 
-        let live = yrs_doc::live_strings(&saved.yrs_state);
         assert!(
-            live.contains("Their line") && live.contains("My line"),
-            "{live}"
+            saved.body.contains("Their line") && saved.body.contains("My line"),
+            "{}",
+            saved.body
         );
-        // The stale body lacks what arrived. The editor writes a body from the
-        // merged document with its next save.
-        assert_eq!(saved.body, "Draft\n\nTheir line");
+        assert_eq!(Some(saved.body), yrs_doc::markdown_body(&saved.yrs_state));
+    }
+
+    #[test]
+    fn a_stale_save_keeps_the_stored_body_when_the_merge_cannot_be_rendered() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::migrations::run(&mut conn).unwrap();
+        let id = draft(&mut conn);
+        let base = yrs_doc::editor_state_for_tests("Draft");
+        let opened = save(&mut conn, &id, "Draft\n", base.clone(), None);
+        // A newer app stores a node this one does not know.
+        let theirs = {
+            use yrs::updates::decoder::Decode;
+            use yrs::{ReadTxn, Transact, Update, XmlElementPrelim, XmlFragment};
+            let doc = yrs::Doc::with_client_id(7);
+            doc.transact_mut()
+                .apply_update(Update::decode_v1(&base).unwrap())
+                .unwrap();
+            let fragment = doc.get_or_insert_xml_fragment("prosemirror");
+            fragment.push_back(&mut doc.transact_mut(), XmlElementPrelim::empty("spoiler"));
+            let state = doc
+                .transact()
+                .encode_state_as_update_v1(&yrs::StateVector::default());
+            state
+        };
+        conn.execute(
+            "UPDATE notes SET body = ?1, yrs_state = ?2 WHERE id = ?3",
+            params!["Draft\n\n>! hidden\n", theirs, id],
+        )
+        .unwrap();
+
+        let mine = yrs_doc::append_editor_block_for_tests(&base, 9, "My line", None);
+        let saved = save(
+            &mut conn,
+            &id,
+            "Draft\n\nMy line\n",
+            mine,
+            Some(opened.revision),
+        );
+
+        assert!(yrs_doc::live_strings(&saved.yrs_state).contains("My line"));
+        assert_eq!(saved.body, "Draft\n\n>! hidden\n");
     }
 
     #[test]

@@ -33,8 +33,11 @@ runs every case through the real editor, and storage-core's tests run them
 through the port. An update of Milkdown or the remark packages that changes the
 editor's spelling fails the Vitest. Change the port and the cases together.
 
-Nothing writes `body` from the port yet, so `body` is only as fresh as the last
-save from an open editor.
+A save from an editor that missed a sync's update is merged in storage-core,
+which writes the body from the merged state, or keeps the stored body when it
+cannot render it (see
+[limitations](limitations.md#a-save-names-the-revision-it-was-made-from--by-design)).
+Every other save stores the editor's own body.
 
 ## Where Yjs becomes Markdown
 
@@ -102,8 +105,8 @@ None of these open the editor. They all trust `body`:
 
 ## Sync and a lagging `body`
 
-A pull merges `yrs_state` but has to take one device's `body`, because nothing
-on the receiving side can render the merged fragment (`apply_note_payload` in
+A pull merges `yrs_state` but takes one device's `body`; it does not render
+the merged fragment yet (`apply_note_payload` in
 `src-tauri/sync-core/src/sync/apply/notes.rs`). A row with unpushed content keeps its own
 rendering, and every other row takes the incoming one. Whether a row with
 changes to push really has unpushed content is checked with
