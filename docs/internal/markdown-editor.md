@@ -20,10 +20,21 @@ A Markdown note's `yrs_state` is always the editor's fragment, or nothing for
 a note no editor has opened yet. Other kinds keep other shapes; see
 [limitations](limitations.md#edits-that-cant-merge-go-into-a-conflict-copy--by-design).
 
-**Only a live Milkdown instance can turn the fragment into Markdown.**
-Rust has no renderer for the fragment. The editor does it with Milkdown's
-serializer (`getMarkdown` in `NoteEditor.svelte`, from `serializerCtx`). So
-`body` is only as fresh as the last save from an open editor.
+The editor renders the fragment with Milkdown's serializer (`getMarkdown` in
+`NoteEditor.svelte`, from `serializerCtx`). storage-core has a port of that
+serializer for the schema the app ships (`markdown_body` in
+`src-tauri/storage-core/src/yrs_doc/markdown.rs`), with the editor's default
+settings: math on, trailing spaces trimmed. It returns nothing for content it
+does not know and for an empty fragment.
+
+The two must agree byte for byte, or devices rewrite each other's bodies.
+`yrs_doc/markdown_cases.json` pins them: `src/lib/editor/markdown-body.test.ts`
+runs every case through the real editor, and storage-core's tests run them
+through the port. An update of Milkdown or the remark packages that changes the
+editor's spelling fails the Vitest. Change the port and the cases together.
+
+Nothing writes `body` from the port yet, so `body` is only as fresh as the last
+save from an open editor.
 
 ## Where Yjs becomes Markdown
 
