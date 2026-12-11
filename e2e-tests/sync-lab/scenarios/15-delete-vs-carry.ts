@@ -9,6 +9,10 @@
 //   Q, an empty subfolder deleted for good: stays deleted.
 //   T, a subfolder with the note deep, trashed: both stay in the trash and
 //   in the vault, T at its top.
+//   K, in P only, a subfolder deleted for good with the note held in it,
+//     which a2 edits afterwards: both go with the folder, and no queued
+//     delete of K is left behind. In R's order K is lost today and the note
+//     lands at the top of F: a1 retires K's copy before the note arrives.
 import {
   accept,
   append,
@@ -48,6 +52,8 @@ await scenario(
         )
       );
     }
+    const held = await createFolder(a1, 'SL PK', folder.P);
+    Object.assign(ids, await seededNotes(a1, held, ['Pheld']));
     await step(a1);
     await share(a1, f, accounts.member.username);
     await step(a1);
@@ -62,9 +68,11 @@ await scenario(
       await purge(a1, ids[`${key}kept`]);
       await purge(a1, empty[key], 'folder');
       await trash(a1, binned[key], 'folder');
+      if (key === 'P') await purge(a1, held, 'folder');
       await later();
       await moveFolder(a2, folder[key], f);
       await append(a2, ids[`${key}kept`], `A2-${key}kept`);
+      if (key === 'P') await append(a2, ids.Pheld, 'A2-Pheld');
       await steps(order);
       await steps([a1, a2, m], 3);
     }
@@ -78,6 +86,13 @@ await scenario(
         if (left.length)
           problems.push(`${d.name}: ${key} still has a deleted row`);
       }
+      const queued = d.query(
+        "SELECT uid FROM sync_items WHERE kind = 'folder' AND state = 'retiring'"
+      );
+      if (queued.length)
+        problems.push(
+          `${d.name}: ${queued.length} folder deletes still queued`
+        );
     }
 
     const owners = ['a1', 'a2'];
@@ -103,6 +118,16 @@ await scenario(
           at: `S:/SL F/SL ${key}`,
           marks: [`SEED-${key}kept`, `A2-${key}kept`]
         },
+        ...(key === 'P'
+          ? [
+              {
+                title: 'SL Pheld',
+                id: ids.Pheld,
+                at: 'S:/SL F/SL P/SL PK',
+                marks: ['SEED-Pheld', 'A2-Pheld']
+              }
+            ]
+          : []),
         {
           title: `SL ${key}stay`,
           id: ids[`${key}stay`],
@@ -112,6 +137,7 @@ await scenario(
       ]),
       folders: [
         { name: 'SL F', at: 'S:/SL F' },
+        { name: 'SL PK', at: 'S:/SL F/SL P/SL PK' },
         ...sets.flatMap(({ key }) => [
           { name: `SL ${key}`, at: `S:/SL F/SL ${key}` },
           { name: `SL ${key}T`, at: `/SL ${key}T [trashed]`, seen: owners }

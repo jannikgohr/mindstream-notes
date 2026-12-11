@@ -646,17 +646,38 @@ fn resolve_pending(
         Ok(())
     };
     for (row_id, deleted_at, seen) in queued {
+        let moving = match row_id.as_deref() {
+            Some(id) => row(conn, table, id)?
+                .filter(|row| row.scope.as_deref() != scope && row.uid.is_none()),
+            None => None,
+        };
+        // A delete for good, pulled again, of a folder it left here because
+        // something was still in it: that is still for
+        // [`drop_emptied_folders`] to decide, by the later of the two.
+        if table == "collections"
+            && moving.is_some()
+            && deleted_at.is_some()
+            && seen.is_none()
+            && fate.moved_to.is_none()
+        {
+            conn.execute(
+                "UPDATE sync_items SET deleted_at = MAX(deleted_at, ?4)
+                  WHERE kind = ?1 AND uid = ?2 AND space_id = ?3 AND state = 'retiring'",
+                params![
+                    kind,
+                    uid,
+                    spaces::id(scope),
+                    fate.order.map_or(i64::MAX, |order| order.moved_at)
+                ],
+            )?;
+            continue;
+        }
         // Queued on the word of a delete that named this item, and never
         // confirmed by it: only its own delete saying it was the row counts.
         if seen.is_none() && fate.row != row_id {
             drop_queued()?;
             continue;
         }
-        let moving = match row_id.as_deref() {
-            Some(id) => row(conn, table, id)?
-                .filter(|row| row.scope.as_deref() != scope && row.uid.is_none()),
-            None => None,
-        };
         match (moving, row_id) {
             (Some(row), Some(id)) if deleted_at.is_none() => {
                 drop_queued()?;
@@ -1234,13 +1255,14 @@ pub(super) fn finish_waiting(conn: &mut Connection) -> AppResult<()> {
 /// something was still in it: once every space has been pulled, the delete
 /// may have taken what was in it too. A folder that is empty now goes, the
 /// ones inside first. One that still holds something stays where the carry
-/// put it, as a folder an edit kept.
+/// put it, and is asked again after every sync until it empties, is changed
+/// after the delete or goes up as the carry's new item.
 pub(super) fn drop_emptied_folders(conn: &mut Connection) -> AppResult<()> {
     let tx = conn.transaction()?;
+    let marked = "FROM sync_items t JOIN collections c ON c.id = t.row_id
+          WHERE t.kind = 'folder' AND t.state = 'retiring' AND t.deleted_at IS NOT NULL";
     let doomed = format!(
-        "SELECT t.row_id FROM sync_items t JOIN collections c ON c.id = t.row_id
-          WHERE t.kind = 'folder' AND t.state = 'retiring' AND t.deleted_at IS NOT NULL
-            AND NOT {} AND c.space_id != t.space_id",
+        "SELECT t.row_id {marked} AND c.space_id != t.space_id AND NOT {}",
         has_live_sql("folder", "c.id")
     );
     loop {
@@ -1260,10 +1282,19 @@ pub(super) fn drop_emptied_folders(conn: &mut Connection) -> AppResult<()> {
             delete_unsent(&tx, "collections", &id)?;
         }
     }
+    // What is left of them keeps only its marker, while it was not changed
+    // after the delete. A marker goes once its folder went up as a new item.
     tx.execute(
         &format!(
-            "DELETE FROM sync_items
-              WHERE kind = 'folder' AND state = 'retiring' AND row_id IN ({doomed})"
+            "DELETE FROM sync_items WHERE (space_id, uid) IN (
+                SELECT o.space_id, o.uid FROM sync_items o JOIN collections c ON c.id = o.row_id
+                 WHERE o.kind = 'folder' AND o.state = 'retiring' AND o.row_id IN ({doomed})
+                   AND NOT (o.etag IS NULL AND o.deleted_at IS NOT NULL
+                            AND c.space_id != o.space_id AND c.modified <= o.deleted_at)
+                UNION
+                SELECT t.space_id, t.uid {marked} AND t.etag IS NULL
+                   AND c.space_id != t.space_id AND {})",
+            has_live_sql("folder", "c.id")
         ),
         [],
     )?;

@@ -232,7 +232,8 @@ a note it names gets nothing.
     did not know of it, and the copy that carry made is deleted too, by the
     device that deleted it. A note changed after the delete, by the two
     devices' clocks, stays where the carry put it, and a folder stays while
-    something is in it.
+    something is in it. It goes once that has gone, in a later sync too,
+    unless it was changed after the delete or has gone up where it went.
   - A note that only one device knew was in the folder goes along when the
     folder's item takes the folder over here.
 - **The account's vault is believed on its own.** A shared folder that was

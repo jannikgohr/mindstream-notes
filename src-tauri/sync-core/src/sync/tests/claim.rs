@@ -799,8 +799,9 @@ fn of_two_moves_into_one_space_the_later_places_the_row() {
     }
 }
 
-#[test]
-fn a_carried_folder_deleted_for_good_goes_once_what_was_in_it_did() {
+/// A folder carried into `F` with a note in it, whose item a later delete
+/// for good took while the note was still there.
+fn doomed_folder() -> Db {
     let db = device();
     db.with_conn(|c| {
         c.execute(
@@ -825,27 +826,112 @@ fn a_carried_folder_deleted_for_good_goes_once_what_was_in_it_did() {
         Ok(())
     })
     .unwrap();
-    let gone = Fate {
+    db.with_conn(|c| apply_remote_delete(c, "collections", "uid_q", None, &gone_for_good()))
+        .unwrap();
+    db
+}
+
+fn gone_for_good() -> Fate {
+    Fate {
         came_from: None,
         moved_to: None,
         order: Some(key(2000)),
         row: None,
-    };
-    db.with_conn(|c| apply_remote_delete(c, "collections", "uid_q", None, &gone))
-        .unwrap();
-    deleted(&db, "uid_i", None, &gone);
+    }
+}
+
+/// Whether the folder `q` is here, and how many queued deletes name it.
+fn folder_q(db: &Db) -> (bool, i64) {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM collections WHERE id = 'q'),
+                    (SELECT count(*) FROM sync_items
+                      WHERE kind = 'folder' AND state = 'retiring' AND row_id = 'q')",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?)
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_carried_folder_deleted_for_good_goes_once_what_was_in_it_did() {
+    let db = doomed_folder();
+    deleted(&db, "uid_i", None, &gone_for_good());
     db.with_conn_mut(drop_emptied_folders).unwrap();
-    let left: i64 = db
-        .with_conn(|c| {
-            Ok(
-                c.query_row("SELECT count(*) FROM collections WHERE id = 'q'", [], |r| {
-                    r.get(0)
-                })?,
-            )
-        })
-        .unwrap();
-    assert_eq!(left, 0);
+    assert_eq!(folder_q(&db), (false, 0));
     assert!(queued(&db).is_empty());
+}
+
+#[test]
+fn a_carried_folder_deleted_for_good_goes_when_what_was_in_it_goes_a_sync_later() {
+    let db = doomed_folder();
+    db.with_conn_mut(drop_emptied_folders).unwrap();
+    assert_eq!(folder_q(&db), (true, 1), "the note keeps it, for now");
+    deleted(&db, "uid_i", None, &gone_for_good());
+    db.with_conn_mut(drop_emptied_folders).unwrap();
+    assert_eq!(folder_q(&db), (false, 0));
+}
+
+/// A pull whose cursor was held back brings the folder's delete again.
+#[test]
+fn a_carried_folder_deleted_for_good_keeps_its_marker_when_the_delete_comes_again() {
+    let db = doomed_folder();
+    db.with_conn_mut(drop_emptied_folders).unwrap();
+    db.with_conn(|c| apply_remote_delete(c, "collections", "uid_q", None, &gone_for_good()))
+        .unwrap();
+    deleted(&db, "uid_i", None, &gone_for_good());
+    db.with_conn_mut(drop_emptied_folders).unwrap();
+    assert_eq!(folder_q(&db), (false, 0));
+}
+
+/// The item was written again and deleted for good once more, after the
+/// folder changed here.
+#[test]
+fn a_carried_folder_goes_by_the_later_of_two_deletes_for_good() {
+    let db = doomed_folder();
+    db.with_conn_mut(drop_emptied_folders).unwrap();
+    db.with_conn(|c| {
+        c.execute("UPDATE collections SET modified = 2500 WHERE id = 'q'", [])?;
+        Ok(())
+    })
+    .unwrap();
+    let later = Fate {
+        order: Some(key(3000)),
+        ..gone_for_good()
+    };
+    db.with_conn(|c| apply_remote_delete(c, "collections", "uid_q", None, &later))
+        .unwrap();
+    deleted(&db, "uid_i", None, &gone_for_good());
+    db.with_conn_mut(drop_emptied_folders).unwrap();
+    assert_eq!(folder_q(&db), (false, 0));
+}
+
+#[test]
+fn a_carried_folder_changed_after_its_delete_for_good_stays() {
+    let db = doomed_folder();
+    db.with_conn_mut(drop_emptied_folders).unwrap();
+    db.with_conn(|c| {
+        c.execute("UPDATE collections SET modified = 3000 WHERE id = 'q'", [])?;
+        Ok(())
+    })
+    .unwrap();
+    deleted(&db, "uid_i", None, &gone_for_good());
+    db.with_conn_mut(drop_emptied_folders).unwrap();
+    assert_eq!(folder_q(&db), (true, 0));
+}
+
+#[test]
+fn a_carried_folder_that_went_up_stays_once_emptied() {
+    let db = doomed_folder();
+    db.with_conn_mut(drop_emptied_folders).unwrap();
+    db.with_conn(|c| {
+        mindstream_storage_core::sync_items::live_for_tests(c, "collections", "q", "f_q", "etag");
+        Ok(())
+    })
+    .unwrap();
+    db.with_conn_mut(drop_emptied_folders).unwrap();
+    assert_eq!(folder_q(&db), (true, 0));
 }
 
 #[test]
@@ -1052,6 +1138,18 @@ fn a_deferred_folder_copy_is_told_apart_from_an_unconfirmed_delete() {
         Some("f_q"),
         "the copy holds a note and keeps its item"
     );
+    assert_eq!(unseen, 1);
+    // Nor does the next sync take the delete for a marker.
+    db.with_conn_mut(drop_emptied_folders).unwrap();
+    let unseen: i64 = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT count(*) FROM sync_items WHERE uid = 'unseen'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
     assert_eq!(unseen, 1);
 }
 
