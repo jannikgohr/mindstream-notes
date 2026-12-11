@@ -58,6 +58,20 @@ async fn of_vaults_made_at_once_one_is_kept() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_vault_makes_room_for_a_new_one() {
+    let device = Device::signup(server(), "vault-deleted").await;
+    let (first, status, _) = device.create_collection_as(true).await;
+    assert_eq!(status, 201);
+    device.delete_item(&first, &first).await;
+
+    let (_, status, body) = device.create_collection_as(true).await;
+    assert_eq!(status, 201, "{body:?}");
+    let (_, status, body) = device.create_collection_as(true).await;
+    assert_eq!(status, 409, "{body:?}");
+    assert_eq!(body["code"].as_str(), Some("vault_exists"), "{body:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn no_collection_is_named_like_the_apps_vault() {
     let device = Device::signup(server(), "vault-named").await;
     for vault in [false, true] {

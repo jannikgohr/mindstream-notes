@@ -88,9 +88,10 @@ An account has one vault. The server cannot read a collection's type, so the
 client says it is making the vault (`vault` in the create body,
 `CollectionManager::upload_vault` in the fork), and a unique index on the
 owner refuses a second one with 409 `vault_exists`, also when two devices
-make theirs at the same moment. The device that is refused lists the vault
-that exists and uses it. A deleted vault still holds the index, so an account
-whose vault was deleted cannot make another; the app never deletes it. No
+make theirs at the same moment. The insert comes before the plan's count of
+collections, so a second vault gets `vault_exists` on a full plan too. The
+device that is refused lists the vault that exists and uses it. Deleting a
+vault clears its `vault` flag, so the account can make another. No
 collection may have the uid `vault` (400 `reserved_uid`): that is the app's
 local id for the vault space, and a shared folder's id is its uid.
 

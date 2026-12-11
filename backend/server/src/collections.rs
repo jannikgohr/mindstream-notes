@@ -588,9 +588,9 @@ pub async fn create_collection(
     }
 
     let mut tx = state.pool.begin().await?;
-    limits::check_new_space(&mut tx, user.account_id).await?;
-    // A second vault waits here for the first one's transaction, and finds
-    // it once that commits.
+    // Before the plan's count: a second vault waits here for the first
+    // one's transaction, and finds it once that commits, whatever room the
+    // plan has left.
     let id: Option<i64> = sqlx::query_scalar(
         "INSERT INTO collections (uid, owner_id, stoken, format, vault) VALUES ($1, $2, 0, $3, $4)
          ON CONFLICT DO NOTHING RETURNING id",
@@ -613,6 +613,7 @@ pub async fn create_collection(
             ApiError::conflict("vault_exists", "This account has a vault already")
         });
     };
+    limits::check_new_space(&mut tx, user.account_id).await?;
     let collection = Membership {
         id,
         uid: collection_uid,
@@ -1609,6 +1610,11 @@ async fn write_in(
     if deletes_collection {
         sharing::end_share(tx, &collection).await?;
         freed_blobs.extend(drop_content(tx, collection.id).await?);
+        // A deleted vault does not keep the account from making another.
+        sqlx::query("UPDATE collections SET vault = FALSE WHERE id = $1")
+            .bind(collection.id)
+            .execute(&mut *tx)
+            .await?;
         // Close the rooms from the in-memory hub directly. ItemsDeleted
         // above only closes them after a database round-trip, so a transient
         // database failure would leave deleted rooms lingering.
