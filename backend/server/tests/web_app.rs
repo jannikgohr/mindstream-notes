@@ -132,6 +132,65 @@ async fn app_is_served_around_the_servers_own_routes() {
     assert!(header(&headers, "content-security-policy").starts_with("default-src 'none'"));
 }
 
+/// The image puts a brotli and a gzip copy beside each text file. A browser
+/// that takes one gets it, with the type and caching of the file itself.
+#[tokio::test]
+async fn compressed_copies_go_to_browsers_that_take_them() {
+    let dir = web_build();
+    let script = dir.join("_app/immutable/entry/app.abc.js");
+    std::fs::write(script.with_extension("js.br"), "script as brotli").unwrap();
+    std::fs::write(script.with_extension("js.gz"), "script as gzip").unwrap();
+    std::fs::write(dir.join("index.html.br"), "page as brotli").unwrap();
+    let url = common::start_server(move |config| config.web_dir = Some(dir));
+
+    let fetch = async |path: &str, accepted: &str| {
+        let response = common::http()
+            .get(format!("{url}{path}"))
+            .header("accept-encoding", accepted)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200, "{path} {accepted}");
+        let headers = response.headers().clone();
+        assert_eq!(header(&headers, "vary"), "accept-encoding", "{path}");
+        let body = response.text().await.unwrap();
+        (
+            header(&headers, "content-encoding").to_owned(),
+            headers,
+            body,
+        )
+    };
+
+    let script = "/_app/immutable/entry/app.abc.js";
+    for (accepted, encoding, body) in [
+        ("gzip, deflate, br", "br", "script as brotli"),
+        ("gzip", "gzip", "script as gzip"),
+        ("identity", "", "export {};"),
+    ] {
+        let (sent, headers, got) = fetch(script, accepted).await;
+        assert_eq!(
+            (sent.as_str(), got.as_str()),
+            (encoding, body),
+            "{accepted}"
+        );
+        assert!(header(&headers, "content-type").contains("javascript"));
+        assert_eq!(
+            header(&headers, "cache-control"),
+            "public, max-age=31536000, immutable"
+        );
+    }
+
+    // A file without copies goes out as it is.
+    let (sent, _, got) = fetch("/service-worker.js", "gzip, br").await;
+    assert_eq!((sent.as_str(), got.as_str()), ("", "self;"));
+
+    // The page a client route falls back to, too.
+    let (sent, headers, got) = fetch("/notes/some-id", "br").await;
+    assert_eq!((sent.as_str(), got.as_str()), ("br", "page as brotli"));
+    assert!(header(&headers, "content-type").starts_with("text/html"));
+    assert_eq!(header(&headers, "cache-control"), "no-cache");
+}
+
 #[tokio::test]
 async fn switching_the_app_off_serves_nothing_in_its_place() {
     let dir = web_build();

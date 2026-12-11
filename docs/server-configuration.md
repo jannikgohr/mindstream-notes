@@ -252,13 +252,19 @@ cross-origin requests, so a browser app hosted elsewhere can't sync with it.
 Files under `/_app/immutable/` may be cached for a year. Everything
 else is sent as `no-cache`. A cache or CDN in front has to respect that.
 
+The image keeps a brotli and a gzip copy of each of the app's text and Wasm
+files over 1 KiB, and the server sends one to a browser that accepts it, so the
+reverse proxy does not need to compress the app.
+
 After an upgrade, an open tab fetches the new version in the background. It
 switches on a later load, or by itself once the tab is hidden and nothing is
 pending, so the first reload may still show the old version.
 
 To run the binary without Docker, point `MINDSTREAM_WEB_DIR` at the output of
 `pnpm build:browser` (`.output/build`) from the same checkout. The server
-refuses to start when that directory has no `index.html`.
+refuses to start when that directory has no `index.html`. That build has no
+compressed copies, so the server sends it uncompressed unless the reverse proxy
+compresses it.
 
 ## What is on disk
 

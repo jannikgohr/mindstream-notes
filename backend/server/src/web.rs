@@ -156,12 +156,15 @@ pub async fn serve(State(state): State<AppState>, request: Request) -> Response 
     if belongs_to_server(&path) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let files = ServeDir::new(&web.dir);
+    // The image puts a brotli and a gzip copy beside each text file.
+    let files = ServeDir::new(&web.dir)
+        .precompressed_br()
+        .precompressed_gzip();
     let result = if is_page(&path) && !path.starts_with(IMMUTABLE_PREFIX) {
-        files
-            .fallback(ServeFile::new(&web.index))
-            .oneshot(request)
-            .await
+        let index = ServeFile::new(&web.index)
+            .precompressed_br()
+            .precompressed_gzip();
+        files.fallback(index).oneshot(request).await
     } else {
         files.oneshot(request).await
     };
@@ -180,6 +183,7 @@ pub async fn serve(State(state): State<AppState>, request: Request) -> Response 
     let headers = response.headers_mut();
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
     headers.insert(header::CONTENT_SECURITY_POLICY, web.policy.clone());
+    headers.insert(header::VARY, HeaderValue::from_static("accept-encoding"));
     response
 }
 
