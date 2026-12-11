@@ -446,8 +446,7 @@
   }
 
   function pickInitialNote(): string | null {
-    const ids = Object.keys(tree.notesById);
-    return ids[0] ?? null;
+    return Object.keys(tree.notesById).find((id) => tree.isLive(id)) ?? null;
   }
 
   function tryRestoreLayout(): boolean {
