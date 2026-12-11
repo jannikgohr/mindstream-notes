@@ -174,6 +174,67 @@ fn a_dirty_row_with_its_own_edits_keeps_its_rendering() {
     assert_eq!(dirty, 1);
 }
 
+#[test]
+fn edits_from_both_devices_are_both_in_the_body_after_the_pull() {
+    let base = yrs_doc::editor_state_for_tests("Heyo Ichi");
+    let phone_state =
+        yrs_doc::append_editor_block_for_tests(&base, 202, "typed on the phone", None);
+    let phone = open_memory_for_tests();
+    phone
+        .with_conn(|c| {
+            insert_note(
+                c,
+                "note_ichi",
+                "Heyo Ichi\n\ntyped on the phone\n",
+                &phone_state,
+                Some("uid"),
+                1,
+            );
+            Ok(())
+        })
+        .unwrap();
+
+    let mut remote = remote_note("note_ichi", None, None);
+    remote.body = format!(
+        "Heyo Ichi\n\nFor the year and a bit\n\n![1.00]({})\n",
+        gif_link()
+    );
+    remote.yrs_state = desktop_state(&base);
+    apply_note_payload(&phone, &remote, "uid", "etag_2", None, true).unwrap();
+
+    let (body, dirty) = body_and_dirty(&phone, "note_ichi");
+    for text in ["typed on the phone", "For the year and a bit", GIF] {
+        assert!(body.contains(text), "{text} missing from {body}");
+    }
+    assert_eq!(dirty, 1, "the merged note still goes up");
+}
+
+#[test]
+fn a_stale_body_pushed_with_a_merged_state_is_rendered_again() {
+    // An older app merged both edits but could only send its own rendering.
+    let base = yrs_doc::editor_state_for_tests("Heyo Ichi");
+    let merged = yrs_doc::append_editor_block_for_tests(
+        &desktop_state(&base),
+        202,
+        "typed on the phone",
+        None,
+    );
+    let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        insert_note(c, "note_ichi", "Heyo Ichi\n", &base, Some("uid"), 0);
+        Ok(())
+    })
+    .unwrap();
+
+    let mut remote = remote_note("note_ichi", None, None);
+    remote.body = "Heyo Ichi\n\ntyped on the phone\n".into();
+    remote.yrs_state = merged;
+    apply_note_payload(&db, &remote, "uid", "etag_2", None, true).unwrap();
+
+    let (body, _) = body_and_dirty(&db, "note_ichi");
+    assert!(body.contains("For the year and a bit"), "{body}");
+}
+
 const FULL_BODY: &str = "Heyo Ichi\n\nFor the year and a bit\n";
 const STALE_BODY: &str = "Heyo Ichi\n";
 
@@ -187,10 +248,14 @@ fn same_state_note(
 ) -> NotePayload {
     let state = desktop_state(&yrs_doc::editor_state_for_tests("Heyo Ichi"));
     db.with_conn(|c| {
-        insert_note(c, "note_ichi", local_body, &state, Some("uid"), 1);
+        insert_note(c, "note_ichi", local_body, &state, Some("uid"), 0);
         c.execute(
             "UPDATE notes SET modified = ?1 WHERE id = 'note_ichi'",
             params![at(local_modified)],
+        )?;
+        c.execute(
+            "UPDATE notes SET pushed_rev = rev WHERE id = 'note_ichi'",
+            [],
         )?;
         Ok(())
     })
@@ -203,29 +268,23 @@ fn same_state_note(
 }
 
 #[test]
-fn an_editor_repair_of_the_same_state_survives_the_next_pull() {
-    // The remote is the newer copy by its stamp, as after a rename there.
-    let db = open_memory_for_tests();
-    let remote = same_state_note(&db, FULL_BODY, "2026-04-01T08:00:00+00:00", STALE_BODY);
-    apply_note_payload(&db, &remote, "uid", "etag_2", None, true).unwrap();
+fn a_body_that_lags_the_shared_state_is_rendered_again_on_either_side() {
+    for (local, remote) in [(FULL_BODY, STALE_BODY), (STALE_BODY, FULL_BODY)] {
+        let db = open_memory_for_tests();
+        let payload = same_state_note(&db, local, "2026-04-01T08:00:00+00:00", remote);
+        apply_note_payload(&db, &payload, "uid", "etag_2", None, true).unwrap();
 
-    let (body, dirty) = body_and_dirty(&db, "note_ichi");
-    assert_eq!(
-        body, FULL_BODY,
-        "the full rendering goes up, not the stale one"
-    );
-    assert_eq!(dirty, 1);
-}
-
-#[test]
-fn a_stale_local_rendering_takes_the_repaired_remote_one() {
-    // The stale side renamed the note after the repair, so its stamp is newer.
-    let db = open_memory_for_tests();
-    let remote = same_state_note(&db, STALE_BODY, "2026-05-03T08:00:00+00:00", FULL_BODY);
-    apply_note_payload(&db, &remote, "uid", "etag_2", None, true).unwrap();
-
-    let (body, _) = body_and_dirty(&db, "note_ichi");
-    assert_eq!(body, FULL_BODY);
+        let (body, dirty) = body_and_dirty(&db, "note_ichi");
+        assert_eq!(
+            Some(body.clone()),
+            yrs_doc::markdown_body(&payload.yrs_state)
+        );
+        assert_eq!(dirty, 0, "a rendering alone sends nothing");
+        assert!(
+            body.contains("For the year and a bit") && body.contains(GIF),
+            "{body}"
+        );
+    }
 }
 
 fn insert_asset(conn: &Connection, scope: Option<&str>) {

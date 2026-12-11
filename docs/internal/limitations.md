@@ -75,11 +75,7 @@ changed as a `remote` version (`history::before_pull`/`after_pull`), in the
 commit that writes the note, but only when the note had nothing saved since its
 last version, nor while the pull was under way (`change_seq`); otherwise the
 editor's next capture takes the change along as `local`. A version that cannot
-be written does not keep the note out: the pull writes it without one. The same happens when a pull
-keeps a Markdown note's local body over a merged state (both sides edited, the
-local side unpushed): nothing renders the merge until an editor saves the
-note again, so the pull records nothing and the merge lands in the next
-`local` version. Editors mark a capture
+be written does not keep the note out: the pull writes it without one. Editors mark a capture
 `remote` only when every change since the last one came from a peer or a
 sync merge. Drawing canvases take live peer edits through Excalidraw's own
 scene, which reaches the Yjs doc as a local write, so those count as `local`.
@@ -595,13 +591,13 @@ apply. Where both sides changed the same line, both versions are kept, so a
 concurrent edit of one line shows up twice and is never dropped. The same
 happens to a line one side deleted next to a line the other side changed.
 
-### A note's rendered body can lag its content after concurrent edits — _known limitation_
+### A note's body can lag content this version cannot render — _known limitation_
 
-When two devices edit a Markdown note offline, the merged Yjs state is right but
-`notes.body` keeps one device's rendering until an editor saves the note again.
+A pull, and a save that missed one, write a Markdown note's body from the merged
+Yjs state. Content a newer app added can't be rendered here, so the body keeps
+one device's rendering until an editor that knows the content saves the note.
 Search and previews read `body`; attachment checks also read the live Yjs state.
-The rules and why Rust can't re-render are in
-[markdown-editor.md](markdown-editor.md#sync-and-a-lagging-body).
+The rules are in [markdown-editor.md](markdown-editor.md#sync-and-body).
 
 ### Edits that can't merge go into a conflict copy — _by design_
 
