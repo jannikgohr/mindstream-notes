@@ -569,14 +569,23 @@ pub fn update(conn: &mut Connection, input: UpdateNote) -> AppResult<Note> {
     }
     if let Some(new_body) = &input.body {
         if let Some(supplied_state) = &input.yrs_state {
-            let supplied_state = match stored_state(&tx)? {
-                stored if !stored.is_empty() => yrs_doc::merge_remote(&stored, supplied_state),
-                _ => supplied_state.clone(),
+            match stored_state(&tx)? {
+                // Stale, and a sync stored content this save lacks: the stored
+                // body holds it and this one does not. Keep it until the
+                // editor saves a body made from the merged state.
+                stored if !yrs_doc::contains_state(supplied_state, &stored) => tx.execute(
+                    "UPDATE notes SET yrs_state = ?1, modified = ?2 WHERE id = ?3",
+                    params![
+                        yrs_doc::merge_remote(&stored, supplied_state),
+                        now,
+                        input.id
+                    ],
+                )?,
+                _ => tx.execute(
+                    "UPDATE notes SET body = ?1, yrs_state = ?2, modified = ?3 WHERE id = ?4",
+                    params![new_body, supplied_state, now, input.id],
+                )?,
             };
-            tx.execute(
-                "UPDATE notes SET body = ?1, yrs_state = ?2, modified = ?3 WHERE id = ?4",
-                params![new_body, supplied_state, now, input.id],
-            )?;
         } else {
             let (old_body, old_state, kind) = tx.query_row(
                 "SELECT body, yrs_state, note_kind FROM notes WHERE id = ?1",
@@ -825,5 +834,129 @@ mod create_tests {
             .unwrap();
         assert_eq!(rev, 1, "the note is pushed as one revision, already tagged");
         assert_eq!(tags_crdt::tags(&tags_state), ["meeting", "work"]);
+    }
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::*;
+    use crate::yrs_doc;
+
+    fn save(
+        conn: &mut Connection,
+        id: &str,
+        body: &str,
+        state: Vec<u8>,
+        base_revision: Option<i64>,
+    ) -> Note {
+        update(
+            conn,
+            UpdateNote {
+                id: id.into(),
+                title: None,
+                body: Some(body.into()),
+                parent_collection_id: None,
+                position: None,
+                tags: None,
+                yrs_state: Some(state),
+                base_revision,
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_stale_editor_save_keeps_the_newer_stored_body() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::migrations::run(&mut conn).unwrap();
+        let id = create(
+            &conn,
+            CreateNote {
+                title: Some("Draft".into()),
+                body: None,
+                parent_collection_id: None,
+                note_kind: None,
+                tags: Vec::new(),
+                plugin_data: None,
+            },
+        )
+        .unwrap()
+        .summary
+        .id;
+        let base = yrs_doc::editor_state_for_tests("Draft");
+        let opened = save(&mut conn, &id, "Draft", base.clone(), None);
+        // A sync stores another device's paragraph while the editor is open.
+        let theirs = yrs_doc::append_editor_block_for_tests(&base, 7, "Their line", None);
+        conn.execute(
+            "UPDATE notes SET body = ?1, yrs_state = ?2 WHERE id = ?3",
+            params!["Draft\n\nTheir line", theirs, id],
+        )
+        .unwrap();
+
+        let mine = yrs_doc::append_editor_block_for_tests(&base, 9, "My line", None);
+        let saved = save(
+            &mut conn,
+            &id,
+            "Draft\n\nMy line",
+            mine,
+            Some(opened.revision),
+        );
+
+        let live = yrs_doc::live_strings(&saved.yrs_state);
+        assert!(
+            live.contains("Their line") && live.contains("My line"),
+            "{live}"
+        );
+        // The stale body lacks what arrived. The editor writes a body from the
+        // merged document with its next save.
+        assert_eq!(saved.body, "Draft\n\nTheir line");
+    }
+
+    #[test]
+    fn a_save_after_a_rename_writes_its_body() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::migrations::run(&mut conn).unwrap();
+        let id = create(
+            &conn,
+            CreateNote {
+                title: Some("Draft".into()),
+                body: None,
+                parent_collection_id: None,
+                note_kind: None,
+                tags: Vec::new(),
+                plugin_data: None,
+            },
+        )
+        .unwrap()
+        .summary
+        .id;
+        let base = yrs_doc::editor_state_for_tests("Draft");
+        let opened = save(&mut conn, &id, "Draft", base.clone(), None);
+        // A rename moves the revision on without touching the document.
+        update(
+            &mut conn,
+            UpdateNote {
+                id: id.clone(),
+                title: Some("Renamed".into()),
+                body: None,
+                parent_collection_id: None,
+                position: None,
+                tags: None,
+                yrs_state: None,
+                base_revision: None,
+            },
+        )
+        .unwrap();
+
+        let mine = yrs_doc::append_editor_block_for_tests(&base, 9, "My line", None);
+        let saved = save(
+            &mut conn,
+            &id,
+            "Draft\n\nMy line",
+            mine,
+            Some(opened.revision),
+        );
+
+        assert_eq!(saved.body, "Draft\n\nMy line");
     }
 }
