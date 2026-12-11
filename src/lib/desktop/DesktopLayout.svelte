@@ -72,7 +72,6 @@
   import { tUi } from '$lib/settings/i18n.svelte';
   import {
     desktopNoteSource,
-    noteIsUnderTrash,
     setDesktopNoteSource
   } from '$lib/stores/note-source.svelte';
   import { subscribeOpenNoteRequest } from '$lib/stores/open-note-intent.svelte';
@@ -447,8 +446,7 @@
   }
 
   function pickInitialNote(): string | null {
-    const ids = Object.keys(tree.notesById);
-    return ids[0] ?? null;
+    return Object.keys(tree.notesById).find((id) => tree.isLive(id)) ?? null;
   }
 
   function tryRestoreLayout(): boolean {
@@ -461,7 +459,7 @@
         saved.dock,
         (noteId) => {
           const note = tree.notesById[noteId];
-          if (!note) return null;
+          if (!note || !tree.isLive(noteId)) return null;
           return {
             component: componentForNoteKind(note.note_kind),
             title: note.title
@@ -1095,7 +1093,7 @@
   /** The last edited notes, offered on the empty workspace. */
   const recentNotes = $derived(
     Object.values(tree.notesById)
-      .filter((note) => !note.trashed)
+      .filter((note) => tree.isLive(note.id))
       .sort((a, b) => b.modified.localeCompare(a.modified))
       .slice(0, 6)
   );
@@ -1214,7 +1212,7 @@
         stale.push({ noteId, panel });
         continue;
       }
-      if (!noteIsUnderTrash(note, tree.collectionsById)) {
+      if (tree.isLive(noteId)) {
         openedOutsideTrash.add(noteId);
       } else if (openedOutsideTrash.has(noteId)) {
         openedOutsideTrash.delete(noteId);

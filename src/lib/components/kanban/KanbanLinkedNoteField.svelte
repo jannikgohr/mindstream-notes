@@ -54,7 +54,7 @@
     value ? options.find((option) => option.id === value) : undefined
   );
   // Why the linked note cannot be opened as it is. The picker leaves out
-  // only notes trashed themselves, so this asks the note, not the picker.
+  // notes in the trash, so this asks the note, not the picker.
   const missing = $derived.by(() => {
     if (!value) return null;
     const target = noteLinkTarget(value);

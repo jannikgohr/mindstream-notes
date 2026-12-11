@@ -24,7 +24,11 @@ const {
         trashed: boolean;
         parent_collection_id: string | null;
       }
-    >
+    >,
+    live: new Set<string>(),
+    isLive(id: string): boolean {
+      return this.live.has(id);
+    }
   },
   allTagsInUse: vi.fn(() => [] as string[]),
   ALL_SETTINGS: [] as unknown[],
@@ -54,6 +58,7 @@ import {
 beforeEach(() => {
   tree.ready = true;
   tree.error = null;
+  tree.live = new Set(['root', 'child', 'live']);
   tree.collectionsById = {
     root: { name: 'Root', parent_collection_id: null },
     child: { name: 'Child', parent_collection_id: 'root' },
