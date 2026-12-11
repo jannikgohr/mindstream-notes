@@ -138,8 +138,9 @@ of the row:
   limitation_. Deleted revisions already carry `came_from` in their
   metadata (`ItemMeta`) for a later version to close this. Nothing reads it
   yet.
-- **Deleted for good**: the edit wins over the delete, in every space. The
-  row goes up again under its id (`give_up` with `Lost::Deleted`).
+- **Deleted for good**: for a note, the edit wins over the delete, in every
+  space. The note goes up again under its id (`give_up` with
+  `Lost::Deleted`). A folder stays deleted, see below.
 - **Moved where this device cannot follow**: into a folder this account can
   only read, under `grace` for a sync, or `awaiting` for three syncs with no
   item coming. The id went with the item, so a note is kept as a conflict
@@ -230,12 +231,12 @@ a note it names gets nothing.
     it there, as the move would have had the row been here: a member's note
     filed into a folder in the few seconds while its owner takes it out of
     the share goes along — _known limitation_.
-  - A delete for good is a move that ends nowhere. It wins over a carry that
-    did not know of it, and the copy that carry made is deleted too, by the
-    device that deleted it. A note changed after the delete, by the two
-    devices' clocks, stays where the carry put it, and a folder stays while
-    something is in it. It goes once that has gone, in a later sync too,
-    unless it was changed after the delete or has gone up where it went.
+  - A delete for good is a move that ends nowhere. A folder's always wins
+    over a carry, in either sync order, and the copy that carry made is
+    deleted too, by whichever device sees both. A note's wins over a carry
+    that did not know of it, unless the note was changed after the delete,
+    by the two devices' clocks: it stays in the space the carry took it to,
+    at the top if its folder went.
   - A note that only one device knew was in the folder goes along when the
     folder's item takes the folder over here.
 - **The account's vault is believed on its own.** A shared folder that was
@@ -469,16 +470,26 @@ the same text see the same ids throughout.
   came back. A kept note holds the whole note, the owner's text included: the
   member could already read it. Leaving a folder keeps nothing, and neither does a
   downgrade to Can view, which still discards the member's unpushed edits.
-- **A deleted folder does not take unpushed notes with it.** Deleting a
-  folder's row deletes the rows in it, so a pulled folder delete first moves
-  the notes with changes to push in its subtree out (`keep_unpushed_notes_under`).
-  A delete for good keeps the folder under its id with them, in every space.
-  A move out of reach of a folder shared with this account sends them to
-  the vault as above. If the delete was half of a move, the folder's
-  copy in the other space claims the row, and what was made in it and never
-  went up follows it there (`apply_folder_payload`). If no space has claimed
-  it by the end of the pull, it was a delete, and the folder goes up again
-  with those notes in it (`reupload_unclaimed_folders`).
+- **A deleted folder stays deleted, and takes no note with it.** A folder
+  deleted for good goes on every device, whatever this one did to it or in
+  it since: nothing revives it, puts it up again or keeps it for later.
+  Deleting a folder's row deletes the rows in it, so what is directly in it
+  first goes to the top of its own space, as it is (`claim::drop_folder`),
+  and meets its own delete there: the deleting device sends one for every
+  row in the folder that it knew. A note with changes to push goes up from
+  the top. A row nobody deleted, such as a subfolder made elsewhere after
+  the deleting device last synced, or a note kept for an edit made after
+  the delete, stays at the top, where a device that never had the folder
+  puts it too. A folder rename not sent yet goes with the folder. The top
+  of a share is the exception, having no top to go to: deleted for good
+  while it holds changes to push, it goes up again with them. A folder
+  shared on one device while another deleted it for good stays as the share
+  when the sharing device syncs second, or when the deleting device pulls
+  the share before the vault's delete. Otherwise the delete wins and the
+  share's top goes — _known limitation_. A move out of reach of a folder shared with
+  this account sends its changed notes to the vault, as below. If the delete was half of a move, the folder's copy in the other
+  space claims the row, and what was made in it and never went up follows
+  it there (`apply_folder_payload`).
 
 ### The trash is a mark on the row — _by design_
 

@@ -555,7 +555,7 @@ pub(in crate::sync) fn resolve_parent_id(
             "SELECT space_id,
                     EXISTS(SELECT 1 FROM sync_items
                             WHERE kind = 'folder' AND row_id = ?1 AND space_id = ?2
-                              AND state = 'retiring' AND held = 0 AND deleted_at IS NULL)
+                              AND state = 'retiring' AND deleted_at IS NULL)
                FROM collections WHERE id = ?1",
             params![p, space],
             |r| Ok((r.get(0)?, r.get(1)?)),

@@ -457,7 +457,6 @@ pub async fn run(
     for open in &shared.open {
         db.with_conn(|c| mindstream_storage_core::old_vault::settle_share(c, open.scope()))?;
     }
-    db.with_conn_mut(drop_emptied_folders)?;
     db.with_conn_mut(follow_parent_space)?;
     db.with_conn_mut(finish_waiting)?;
     if !holds_remain(db)? {

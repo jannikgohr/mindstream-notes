@@ -53,6 +53,13 @@ same name and with links to it working, for everyone in its folder. The app
 never throws away edits that have not reached the server. Delete the note
 again once both devices are in sync.
 
+A deleted folder doesn't come back. Notes in it with changes that had not
+synced yet are kept at the top of your notes, or of the shared folder they
+were in, and the folder and everything else in it stays deleted. That holds
+even when the other device moved the folder somewhere else meanwhile. A
+subfolder or note added on another device after yours last synced is kept at
+the top too.
+
 If someone moved the note to a place your device can't follow, such as their
 own notes or a folder you can only view, it stays where they put it. Your edit
 is kept as a copy where the note used to be, named `<title> (conflict, <date>)`.
