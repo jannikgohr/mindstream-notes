@@ -20,7 +20,8 @@ import {
   resetBinding,
   setBinding
 } from './store.svelte';
-import { settings } from '$lib/settings/store.svelte';
+import { flushSettingsWrites, settings } from '$lib/settings/store.svelte';
+import { readAppStorage } from '$lib/storage/app-storage';
 import { COMMAND_BY_ID } from './catalogue';
 
 const BOLD = 'editor.markdown.bold';
@@ -376,6 +377,19 @@ describe('store.hydrateBindingsFromSettings', () => {
     expect(getBinding(GLOBAL_UNDO)).toBe('mod+j');
     expect(settings.values['hotkey.editor.ink.undo']).toBeUndefined();
     expect(settings.values['hotkey.editor.pdf.undo']).toBeUndefined();
+  });
+
+  it('saves the moved undo binding, so a reset does not bring it back', async () => {
+    localStorage.setItem(
+      'notes-app:settings:v1',
+      JSON.stringify({ 'hotkey.editor.ink.undo': 'mod+j' })
+    );
+    settings.values['hotkey.editor.ink.undo'] = 'mod+j';
+    hydrateBindingsFromSettings();
+    await flushSettingsWrites();
+    expect(JSON.parse(readAppStorage('notes-app:settings:v1') ?? '{}')).toEqual(
+      { 'hotkey.global.undo': 'mod+j' }
+    );
   });
 
   it('migrates old per-editor redo bindings to the shared app binding', () => {

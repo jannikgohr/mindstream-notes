@@ -45,6 +45,7 @@
 import {
   getSettingValue,
   resetSettingValue,
+  saveMigratedSettings,
   setSettingValue,
   settings
 } from '$lib/settings/store.svelte';
@@ -67,7 +68,11 @@ function settingKey(commandId: string): string {
   return `hotkey.${commandId}`;
 }
 
-function migrateSharedUndoRedoBindings(values: Record<string, unknown>): void {
+/** Returns the keys it changed. */
+function migrateSharedUndoRedoBindings(
+  values: Record<string, unknown>
+): string[] {
+  const changed: string[] = [];
   const groups: Array<{ target: string; sources: string[] }> = [
     {
       target: 'global.undo',
@@ -86,14 +91,19 @@ function migrateSharedUndoRedoBindings(values: Record<string, unknown>): void {
         const sourceKey = settingKey(source);
         if (sourceKey in values) {
           values[targetKey] = values[sourceKey];
+          changed.push(targetKey);
           break;
         }
       }
     }
     for (const source of sources) {
-      delete values[settingKey(source)];
+      const sourceKey = settingKey(source);
+      if (!(sourceKey in values)) continue;
+      delete values[sourceKey];
+      changed.push(sourceKey);
     }
   }
+  return changed;
 }
 
 /**
@@ -138,7 +148,7 @@ export function hydrateBindingsFromSettings(): void {
   // we'd rather skip than throw "not iterable".
   if (!Array.isArray(HOTKEY_COMMANDS)) return;
 
-  migrateSharedUndoRedoBindings(settings.values);
+  saveMigratedSettings(migrateSharedUndoRedoBindings(settings.values));
 
   // Walk the rename table BEFORE the main hydrate so renamed
   // commands inherit their old `settings.values` entry. Without

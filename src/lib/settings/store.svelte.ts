@@ -332,12 +332,17 @@ onVaultAccessChange((status, previous) => {
   if (stale) {
     const edits = settings.values;
     const values = loadRaw(activeSettingsVaultId);
+    for (const id of Object.keys(edits))
+      if (id in SETTING_BINDINGS) values[id] = edits[id];
     for (const id of browserEdited) {
       if (id in edits) values[id] = edits[id];
       else delete values[id];
     }
     settings.values = values;
   }
+  // A binding's held write was dropped too, so it is made again.
+  for (const id of browserEdited)
+    SETTING_BINDINGS[id]?.apply?.(settings.values[id]);
   if (browserEdited.size) persistNow();
 });
 
@@ -679,6 +684,8 @@ async function persistSettingValue(id: string, value: unknown): Promise<void> {
     settings.values[id] = value;
     updatePending(id);
     binding.apply?.(value);
+    if (!isTauri() && binding.storageKey && !canWriteStorage())
+      browserEdited.add(id);
     const previous = bindingQueues.get(id) ?? Promise.resolve();
     const task = previous.then(async () => {
       await binding.set(value);
@@ -761,6 +768,13 @@ async function persistResetSettingValue(id: string): Promise<void> {
   }
   delete settings.values[id];
   browserEdit(id);
+}
+
+/** Save ids a migration rewrote in memory, as if the user had edited them. */
+export function saveMigratedSettings(ids: string[]): void {
+  if (isTauri() || ids.length === 0) return;
+  for (const id of ids) browserEdited.add(id);
+  persist();
 }
 
 let persistTimer: ReturnType<typeof setTimeout> | null = null;

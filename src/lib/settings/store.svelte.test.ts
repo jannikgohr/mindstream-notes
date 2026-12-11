@@ -665,16 +665,19 @@ describe('other browser tabs', () => {
     const access = await import('$lib/storage/vault-access.svelte');
     access.markVaultLost();
     await setSettingValue('appearance.reduceMotion', 'on');
+    await setSettingValue('language.code', 'de');
+    // The tab tries to save, but holds the writes until it has the vault.
+    await flushSettingsWrites();
     // Another tab saved meanwhile.
     localStorage.setItem(deviceKey, JSON.stringify({ 'hotkey.newNote': 'X' }));
     access.markVaultReady();
 
     expect(getSettingValue('appearance.reduceMotion')).toBe('on');
     expect(getSettingValue('hotkey.newNote')).toBe('X');
-    await flushSettingsWrites();
     expect(stored()).toEqual({
       'appearance.reduceMotion': 'on',
       'hotkey.newNote': 'X'
     });
+    expect(localStorage.getItem('notes-app:language')).toBe('de');
   });
 });
