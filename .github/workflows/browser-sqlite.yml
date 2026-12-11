@@ -46,9 +46,11 @@ permissions:
   contents: read
 
 # Time limits follow the rule in test.yml: about 2-3x the p95 of green runs.
+# Both jobs stay on Ubuntu 24.04 until we move on purpose: on 26.04 runners
+# apt-get update fails on a Microsoft source that answers 403.
 jobs:
   sqlite:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -99,7 +101,7 @@ jobs:
   # server that hosts the build, with a native client made from the same
   # engine on the other side. See docs/internal/browser-support.md.
   browser-sync:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     services:
       postgres:

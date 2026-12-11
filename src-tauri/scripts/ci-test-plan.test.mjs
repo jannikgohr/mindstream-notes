@@ -93,7 +93,7 @@ const systems = (files, extra = {}) =>
 test('PRs without platform code run on Linux only', () => {
   assert.deepEqual(
     systems(['src-tauri/src/sync/pull.rs', 'src-tauri/src/removed.rs']),
-    ['ubuntu-latest']
+    ['ubuntu-24.04']
   );
 });
 

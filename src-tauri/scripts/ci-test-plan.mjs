@@ -5,8 +5,10 @@ import { fileURLToPath } from 'node:url';
 /** Labels that rerun the checks when added. Any other label is ignored. */
 export const RERUN_LABELS = ['ci:app-e2e', 'ci:all-os'];
 
-const LINUX = ['ubuntu-latest'];
-const ALL_SYSTEMS = ['ubuntu-latest', 'windows-latest', 'macos-latest'];
+// Linux stays on 24.04 until we move on purpose: on 26.04 runners apt-get
+// update fails on a Microsoft source that answers 403.
+const LINUX = ['ubuntu-24.04'];
+const ALL_SYSTEMS = ['ubuntu-24.04', 'windows-latest', 'macos-latest'];
 
 // Changes that can act differently per system without naming one: dependency
 // and build configuration, the plugin runtime, whose interpreter budgets are
