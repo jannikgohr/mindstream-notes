@@ -35,7 +35,8 @@ vi.mock('$lib/stores/tree.svelte', () => ({
     collectionsById: {
       f1: { id: 'f1', name: 'Work', parent_collection_id: null }
     },
-    notesById: { n1: { note_kind: 'kanban' } }
+    notesById: { n1: { note_kind: 'kanban' } },
+    isLive: (id: string) => id === 'f1'
   }
 }));
 vi.mock('$lib/stores/open-note-intent.svelte', () => ({

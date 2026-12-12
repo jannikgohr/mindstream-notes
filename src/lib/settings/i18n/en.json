@@ -1104,6 +1104,8 @@
     "plugins.manage.error": "Plugin operation failed",
     "plugins.tabViewUnavailable": "This view opens as a tab, and this window has no tabs.",
     "plugins.tabViewMissing": "This view's plugin is off or not installed.",
+    "plugins.folderSettingUnavailable": "“{setting}” in the {section} settings names a folder that is not available. Choose another folder there.",
+    "plugins.folderUnavailable": "The folder for this note is not available.",
     "plugins.manage.title": "Installed plugins",
     "plugins.manage.empty": "No plugins installed.",
     "plugins.manage.toggle": "Enable in this vault",

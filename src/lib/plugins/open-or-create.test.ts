@@ -7,7 +7,8 @@ const {
   renderUserTemplateBody,
   templatesEnabled,
   noteDataLookup,
-  ensureNoteLoaded
+  ensureNoteLoaded,
+  settingValues
 } = vi.hoisted(() => ({
   createNoteIn: vi.fn(),
   createCollectionIn: vi.fn(),
@@ -15,7 +16,8 @@ const {
   renderUserTemplateBody: vi.fn(),
   templatesEnabled: { value: true },
   noteDataLookup: vi.fn(),
-  ensureNoteLoaded: vi.fn()
+  ensureNoteLoaded: vi.fn(),
+  settingValues: {} as Record<string, unknown>
 }));
 vi.mock('$lib/api/plugin-note-data', () => ({ noteDataLookup }));
 
@@ -31,9 +33,37 @@ vi.mock('$lib/templates/user-templates', () => ({
   templateTags: (id: string) => (id === 'tpl' ? ['daily'] : ['unexpected']),
   TEMPLATES_PLUGIN_ID: 'templates'
 }));
+const journal = {
+  sectionId: 'journal',
+  titleKey: 'settings.title',
+  settings: [
+    { id: 'folder', labelKey: 'settings.folder', type: 'folder' },
+    { id: 'title', labelKey: 'settings.title', type: 'text' }
+  ]
+};
 vi.mock('./registry.svelte', () => ({
   pluginById: (id: string) =>
-    id === 'templates' ? { enabled: templatesEnabled.value } : undefined
+    id === 'templates'
+      ? { enabled: templatesEnabled.value }
+      : id === 'p'
+        ? {
+            manifest: {
+              contributes: {
+                i18n: {
+                  en: {
+                    'settings.title': 'Journal',
+                    'settings.folder': 'Daily notes folder'
+                  }
+                }
+              }
+            }
+          }
+        : undefined,
+  pluginSettingsSections: () => [{ pluginId: 'p', contribution: journal }]
+}));
+vi.mock('$lib/settings/store.svelte', async (original) => ({
+  ...(await original<typeof import('$lib/settings/store.svelte')>()),
+  getSettingValue: (id: string) => settingValues[id]
 }));
 
 import { tree } from '$lib/stores/tree.svelte';
@@ -62,6 +92,7 @@ function note(
 }
 
 beforeEach(() => {
+  for (const id of Object.keys(settingValues)) delete settingValues[id];
   state.notesById = {};
   state.collectionsById = { journal: { id: 'journal' } };
   createNoteIn.mockReset().mockResolvedValue('new-note');
@@ -392,5 +423,31 @@ describe('openOrCreateNote', () => {
     });
     expect(createCollectionIn).toHaveBeenCalledWith(null, '2026');
     expect(createNoteIn.mock.calls[0][0]).toBe('null/2026');
+  });
+
+  // A folder deleted for good on another device leaves no record here, so
+  // its setting stays chosen and reads as not available.
+  it('names the folder setting to fix when its folder is not available', async () => {
+    settingValues['plugins.p.folder'] = 'gone';
+    const day = openOrCreateNote({
+      pluginId: 'p',
+      title: '2026-12-12',
+      parentId: 'gone',
+      data: { day: '2026-12-12' },
+      match: 'day',
+      folders: ['2026']
+    });
+
+    await expect(day).rejects.toThrow(/Daily notes folder.*Journal settings/);
+    expect(createCollectionIn).not.toHaveBeenCalled();
+    expect(createNoteIn).not.toHaveBeenCalled();
+  });
+
+  it('says the folder is not available when no folder setting names it', async () => {
+    settingValues['plugins.p.title'] = 'gone';
+    await expect(
+      openOrCreateNote({ pluginId: 'p', title: 'Day', parentId: 'gone' })
+    ).rejects.toThrow('The folder for this note is not available.');
+    expect(createNoteIn).not.toHaveBeenCalled();
   });
 });
