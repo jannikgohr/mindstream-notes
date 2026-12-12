@@ -27,7 +27,7 @@ const CHALLENGE_TTL_SECS: u64 = 300;
 /// Covers ordinary skew; anything more is a clock that jumped backwards.
 const CHALLENGE_SKEW_SECS: u64 = 60;
 const ROOM_TICKET_BODY_LEN: usize = 48;
-const GRANT_BODY_LEN: usize = 16;
+const GRANT_BODY_LEN: usize = 24;
 const GRANT_TAG_LEN: usize = 32;
 /// How long a user has to choose a new password once the recovery key has
 /// been accepted.
@@ -274,15 +274,22 @@ impl Keys {
     }
 
     /// Proof that an account's recovery key and second factor were just
-    /// accepted, good for long enough to choose a new password.
-    pub fn recovery_grant(&self, account_id: i64) -> String {
-        self.recovery_grant_expiring(account_id, now_secs() + RECOVERY_GRANT_TTL_SECS)
+    /// accepted, good for long enough to choose a new password. It names
+    /// the second factor the account had, see `security::second_factor_id`,
+    /// so a grant from before that changed is no good.
+    pub fn recovery_grant(&self, account_id: i64, second_factor: i64) -> String {
+        self.recovery_grant_expiring(
+            account_id,
+            second_factor,
+            now_secs() + RECOVERY_GRANT_TTL_SECS,
+        )
     }
 
-    fn recovery_grant_expiring(&self, account_id: i64, expires: u64) -> String {
+    fn recovery_grant_expiring(&self, account_id: i64, second_factor: i64, expires: u64) -> String {
         let mut out = Vec::with_capacity(GRANT_BODY_LEN + GRANT_TAG_LEN);
         out.extend_from_slice(&expires.to_be_bytes());
         out.extend_from_slice(&account_id.to_be_bytes());
+        out.extend_from_slice(&second_factor.to_be_bytes());
         let mut mac =
             HmacSha256::new_from_slice(&self.recovery_grant).expect("any key length works");
         mac.update(&out);
@@ -290,8 +297,9 @@ impl Keys {
         to_base64(&out)
     }
 
-    /// The account a recovery grant is for, if it is ours and still valid.
-    pub fn verify_recovery_grant(&self, token: &str) -> Option<i64> {
+    /// The account a recovery grant is for and the second factor it had, if
+    /// the grant is ours and still valid.
+    pub fn verify_recovery_grant(&self, token: &str) -> Option<(i64, i64)> {
         let bytes = URL_SAFE_NO_PAD.decode(token).ok()?;
         if bytes.len() != GRANT_BODY_LEN + GRANT_TAG_LEN {
             return None;
@@ -304,7 +312,10 @@ impl Keys {
         if u64::from_be_bytes(body[..8].try_into().expect("8 bytes")) < now_secs() {
             return None;
         }
-        Some(i64::from_be_bytes(body[8..].try_into().expect("8 bytes")))
+        let field = |index: usize| -> i64 {
+            i64::from_be_bytes(body[index * 8..(index + 1) * 8].try_into().expect("8 bytes"))
+        };
+        Some((field(1), field(2)))
     }
 }
 
@@ -429,13 +440,13 @@ mod tests {
     #[test]
     fn recovery_grant_names_its_account_and_expires() {
         let keys = Keys::from_secret(b"one");
-        let grant = keys.recovery_grant(12);
-        assert_eq!(keys.verify_recovery_grant(&grant), Some(12));
+        let grant = keys.recovery_grant(12, 7);
+        assert_eq!(keys.verify_recovery_grant(&grant), Some((12, 7)));
         assert_eq!(
             Keys::from_secret(b"two").verify_recovery_grant(&grant),
             None
         );
-        let expired = keys.recovery_grant_expiring(12, now_secs() - 1);
+        let expired = keys.recovery_grant_expiring(12, 7, now_secs() - 1);
         assert_eq!(keys.verify_recovery_grant(&expired), None);
         // A room ticket is not a grant, though the same server made both.
         let ticket = keys.room_ticket(RoomTicket {

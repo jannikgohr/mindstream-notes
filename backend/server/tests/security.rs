@@ -762,6 +762,62 @@ async fn recovery_key_sets_a_new_password_and_takes_the_second_factor_too() {
 }
 
 #[tokio::test]
+async fn turning_on_a_second_factor_voids_a_recovery_already_opened() {
+    let ann = Person::signup(url(), "ann", true).await;
+    let recovery = ann.recovery.clone().unwrap();
+    let open = "/authentication/recover/";
+    let complete = "/authentication/recover/complete/";
+
+    // Opened while the recovery key alone was enough.
+    let reply = signed(url(), &ann.name, &recovery, open, "recover", &Extra::none()).await;
+    assert_eq!(reply.status, 200);
+    let opened: RecoveryOpened = reply.decode();
+
+    // The owner then sets up an authenticator. The grant from before must
+    // not reset the account around it.
+    let (_, backup) = enrol(&ann).await;
+    let keys = Extra::password(&new_key())
+        .with_recovery(&new_key())
+        .with_grant(&opened.grant);
+    let reply = signed(
+        url(),
+        &ann.name,
+        &recovery,
+        complete,
+        "recoverComplete",
+        &keys,
+    )
+    .await;
+    assert_eq!(reply.outcome(), refused(401, "recovery_expired"));
+    assert!(ann.signed_in().await, "a refused reset changed something");
+
+    // Started again, the recovery asks for the second factor.
+    let reply = signed(url(), &ann.name, &recovery, open, "recover", &Extra::none()).await;
+    assert_eq!(reply.outcome(), refused(401, "totp_required"));
+    let reply = signed(
+        url(),
+        &ann.name,
+        &recovery,
+        open,
+        "recover",
+        &Extra::code(&backup[0]),
+    )
+    .await;
+    assert_eq!(reply.status, 200);
+    let opened: RecoveryOpened = reply.decode();
+    let reply = signed(
+        url(),
+        &ann.name,
+        &recovery,
+        complete,
+        "recoverComplete",
+        &keys.with_grant(&opened.grant),
+    )
+    .await;
+    assert_eq!(reply.status, 200);
+}
+
+#[tokio::test]
 async fn account_without_a_recovery_key_cannot_be_recovered() {
     let ann = Person::signup(url(), "ann", false).await;
     // It answers the way an account with one answers a wrong key, so asking
