@@ -1538,21 +1538,24 @@ fn a_revision_back_to_a_known_version_is_taken_whole() {
 /// An emptied note is an edit too: across versions it is kept as a copy.
 #[test]
 fn a_note_emptied_here_meeting_another_version_is_kept_as_a_copy() {
-    let db = open_memory_for_tests();
-    insert_synced_note(&db, &yrs_doc::init_with_markdown("Draft"));
-    db.with_conn(|c| {
-        Ok(c.execute(
-            "UPDATE notes SET body = '', yrs_state = ?1 WHERE id = 'note_x'",
-            params![yrs_doc::init_with_markdown("")],
-        )?)
-    })
-    .unwrap();
+    // In the editor, and as a body alone in a note no editor opened.
+    for state in [Some(yrs_doc::init_with_markdown("")), None] {
+        let db = open_memory_for_tests();
+        insert_synced_note(&db, &yrs_doc::init_with_markdown("Draft"));
+        db.with_conn(|c| {
+            Ok(c.execute(
+                "UPDATE notes SET body = '', yrs_state = ?1 WHERE id = 'note_x'",
+                params![state],
+            )?)
+        })
+        .unwrap();
 
-    apply_note_payload(&db, &converted(), "uid_x", "etag_2", None, true).unwrap();
+        apply_note_payload(&db, &converted(), "uid_x", "etag_2", None, true).unwrap();
 
-    let copies = copies(&db);
-    assert_eq!(copies.len(), 1, "{copies:?}");
-    assert_eq!((copies[0].1.as_str(), copies[0].2), ("", None));
+        let copies = copies(&db);
+        assert_eq!(copies.len(), 1, "{copies:?}");
+        assert_eq!((copies[0].1.as_str(), copies[0].2), ("", None));
+    }
 }
 
 /// A plugin document with nothing to push takes a revision of another

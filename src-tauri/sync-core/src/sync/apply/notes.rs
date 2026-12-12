@@ -382,10 +382,10 @@ fn apply_at(
                 && ((local.unsent && !data_only) || apart)
                 && !mergeable
                 && !(opaque && local.payload_schema == payload.payload_schema)
-                // Across versions there is nothing to compare with: any
-                // content here is kept, an emptied note too.
+                // Across versions there is nothing to compare with: what is
+                // here is kept, an emptied note too.
                 && if version_changes {
-                    !(local.body.trim().is_empty() && local.yrs_state.is_empty())
+                    true
                 } else if is_markdown(local) {
                     !local.body.trim().is_empty() && local.body != payload.body
                 } else if apart {
