@@ -69,6 +69,7 @@ export function testPlan({
   skip,
   code,
   server,
+  syncServer,
   collab
 }) {
   const idle =
@@ -82,6 +83,11 @@ export function testPlan({
   return {
     code: !idle && (force || code),
     server: !idle && (event === 'workflow_dispatch' || server),
+    syncServer:
+      !idle &&
+      (event === 'workflow_dispatch' ||
+        (event === 'push' && code) ||
+        syncServer),
     suites
   };
 }
@@ -100,11 +106,12 @@ if (
     skip: env.SKIP === 'true',
     code: env.CODE === 'true',
     server: env.SERVER === 'true',
+    syncServer: env.SYNC_SERVER === 'true',
     collab: env.COLLAB === 'true'
   });
   appendFileSync(
     env.GITHUB_OUTPUT,
-    `code=${plan.code}\nserver=${plan.server}\nlist=${JSON.stringify(plan.suites)}\n`
+    `code=${plan.code}\nserver=${plan.server}\nsync_server=${plan.syncServer}\nlist=${JSON.stringify(plan.suites)}\n`
   );
   const systems = desktopSystems({
     event: env.EVENT,

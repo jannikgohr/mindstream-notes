@@ -106,6 +106,16 @@ pnpm test:coverage:rust     # desktop Rust, enforces 80%
 pnpm test:coverage:server   # sync server, enforces the floor in its script
 ```
 
+The sync engine's tests that need a live server are ignored in a plain
+`cargo test`. CI runs them against the test stack when a change touches sync,
+storage, the server or the client library. To run them yourself, start a server
+with open signup and no sign-in limit (`pnpm backend:test:up` gives one on port
+18080):
+
+```sh
+cd src-tauri && MINDSTREAM_TEST_SERVER_URL=http://127.0.0.1:18080 cargo test -p mindstream-sync-core -- --ignored
+```
+
 An optional, ignored test checks the LanguageTool wire format against a real
 server; its file header says how to run it:
 

@@ -1,4 +1,4 @@
-# CI for every push / PR. Five parallel job groups:
+# CI for every push / PR. Parallel job groups:
 #   - format   : `prettier --check` on the web + docs sources
 #                (pnpm format:web:check), the theme guardrail
 #                (pnpm lint:theme), `eslint .` and the i18n bundle-parity
@@ -12,6 +12,10 @@
 #   - server   : the sync server's own crate, on Linux against a Postgres
 #                service. Its tests run once, under llvm-cov, and that report
 #                goes to Codecov as the `server` flag.
+#   - sync-server : the sync engine's tests that need a live server (ignored
+#                in a plain `cargo test`), against the disposable test stack,
+#                for sync, storage, server and client-library changes and on
+#                main.
 #   - e2e      : Playwright drives the SvelteKit SPA (browser-fallback mode,
 #                mock store) on Linux to cover the Svelte components unit tests
 #                can't reach.
@@ -83,6 +87,7 @@ jobs:
       suites: ${{ steps.decide.outputs.list }}
       os: ${{ steps.decide.outputs.os }}
       server: ${{ steps.decide.outputs.server }}
+      sync_server: ${{ steps.decide.outputs.sync_server }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -113,6 +118,12 @@ jobs:
               - 'backend/server/**'
               - 'vendor/etebase-rs/**'
               - 'compatibility.json'
+              - '.github/workflows/test.yml'
+            sync_server:
+              - 'src-tauri/sync-core/**'
+              - 'src-tauri/storage-core/**'
+              - 'backend/**'
+              - 'vendor/etebase-rs/**'
               - '.github/workflows/test.yml'
             # The surfaces the two-client suites actually exercise. This is a
             # heuristic, not a proof: the Yjs/editor code they also depend on
@@ -154,6 +165,7 @@ jobs:
           SKIP: ${{ steps.pr.outputs.skip }}
           CODE: ${{ steps.filter.outputs.code }}
           SERVER: ${{ steps.filter.outputs.server }}
+          SYNC_SERVER: ${{ steps.filter.outputs.sync_server }}
           COLLAB: ${{ steps.filter.outputs.collab }}
           FILES: ${{ steps.filter.outputs.code_files }}
           # Through the environment, not string-interpolated into the script:
@@ -592,6 +604,55 @@ jobs:
           fail_ci_if_error: false
           token: ${{ env.CODECOV_TOKEN }}
 
+  # The sync engine's tests marked `#[ignore = "needs a development sync
+  # server ..."]`, among them the proofs that a push and a pull do not undo
+  # each other's writes. They run against the same disposable test stack as
+  # the collaboration suites, built from this commit. Every test signs up its
+  # own account, so they share the one server in parallel.
+  sync-server:
+    name: Sync engine against the server
+    runs-on: ubuntu-24.04
+    needs: changes
+    if: needs.changes.outputs.sync_server == 'true'
+    timeout-minutes: 10
+    env:
+      MINDSTREAM_DOCKER_NO_SUDO: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The image builds while the tests compile.
+      - name: Start disposable sync server
+        run: scripts/ci-background.sh start backend 10m node backend/scripts/test-stack.mjs up
+
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+          shared-key: sync-server
+
+      - name: Build the sync engine's tests
+        working-directory: src-tauri
+        run: cargo test --locked -p mindstream-sync-core --no-run
+
+      # `up` returns once the containers start, before the server listens.
+      - name: Wait for disposable sync server
+        timeout-minutes: 12
+        run: |
+          scripts/ci-background.sh wait backend
+          curl -fsS --retry 30 --retry-delay 2 --retry-all-errors http://127.0.0.1:18080/healthz
+
+      - name: cargo test (server-backed)
+        working-directory: src-tauri
+        env:
+          MINDSTREAM_TEST_SERVER_URL: http://127.0.0.1:18080
+        run: cargo test --locked -p mindstream-sync-core -- --ignored
+
+      - name: Server log
+        if: failure()
+        run: node backend/scripts/test-stack.mjs logs --no-color server
+
   # End-to-end: Playwright builds the SvelteKit SPA and drives it through
   # `vite preview` in browser-fallback mode (no Tauri, no Rust — the
   # in-memory mock store backs every API call). Linux-only; the suite is
@@ -805,8 +866,8 @@ jobs:
       matrix:
         suite: ${{ fromJSON(needs.changes.outputs.suites) }}
     env:
-      MINDSTREAM_DOCKER_NO_SUDO: '1'
-      WEBKIT_DISABLE_DMABUF_RENDERER: '1'
+      MINDSTREAM_DOCKER_NO_SUDO: "1"
+      WEBKIT_DISABLE_DMABUF_RENDERER: "1"
       NODE_OPTIONS: --max-old-space-size=4096
       # Built by app-e2e-build; this job has no Rust toolchain to build it.
       MINDSTREAM_E2E_PLUGIN_COMPONENT: .output/plugin-fixtures/conformance-rust.wasm
@@ -871,10 +932,10 @@ jobs:
       - name: Run packaged app suite
         env:
           APP_SUITE: ${{ matrix.suite }}
-          MINDSTREAM_E2E_MULTI_WORKERS: '2'
+          MINDSTREAM_E2E_MULTI_WORKERS: "2"
           # The binary came from app-e2e-build. preflight still verifies it
           # carries `e2e-data-dir` before trusting it.
-          MINDSTREAM_E2E_SKIP_BUILD: '1'
+          MINDSTREAM_E2E_SKIP_BUILD: "1"
         run: |
           # The two-client suite runs as two jobs: the sharing specs alone
           # take as long as all the others together.
@@ -930,10 +991,11 @@ jobs:
         bundled-plugins,
         plugin-runtime,
         server,
+        sync-server,
         e2e,
         format,
         app-e2e-build,
-        app-e2e
+        app-e2e,
       ]
     steps:
       # Plain expressions, no jq or node: this job is the one that must never
