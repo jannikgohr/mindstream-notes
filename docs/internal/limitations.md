@@ -120,29 +120,25 @@ When a pull delivers the delete of an item whose row here has unpushed edits
 depends on what the deleted revision says, in its encrypted metadata, became
 of the row:
 
-- **Moved** to an item of a space this device has and may write: the row
-  waits for that item (`claim = 'awaiting'`) and is taken over by it, its
-  edits merged into the note. A clean row is deleted instead, and the item
-  makes it again.
-- **Moved** to a space this device does not have, such as the owner's vault:
-  the row waits one sync (`claim = 'grace'`), for the move to be carried on
-  into a space it has. An item that came from the one the row waits for
-  takes it over. Otherwise the row gives up as a move (below). That includes
-  a move carried on and then deleted for good before this device saw it:
-  the delete does not tie itself to the item the row waits for, so the edit
-  is kept as a copy even when the delete came after it — _known
-  limitation_. Deleted revisions already carry `came_from` in their
-  metadata (`ItemMeta`) for a later version to close this. Nothing reads it
-  yet.
+- **Moved** to an item of another space: the row waits for that item
+  (`claim = 'awaiting'`) and is taken over by it, its edits merged into the
+  note. A clean row is deleted instead, and the item makes it again. A
+  move is followed one step only: if the awaited item moves on before it
+  comes, the row gives up as a move (below). So does a row whose item went
+  to a space this device still cannot write to a sync later, such as the
+  owner's vault: a folder shared since the last sync is pulled after the
+  vault, or by the next sync. If the awaited item is deleted for good
+  instead, by its own delete, the row is deleted for good (below).
 - **Deleted for good**: for a note, the edit wins over the delete, in every
   space. The note goes up again under its id (`give_up` with
   `Lost::Deleted`). A folder stays deleted, see below.
 - **Moved where this device cannot follow**: into a folder this account can
-  only read, under `grace` for a sync, or `awaiting` for three syncs with no
-  item coming. The id went with the item, so a note is kept as a conflict
-  copy (below). A folder goes up again in the vault and in a folder this
-  account shares. In one shared with this account, its changed notes go to
-  the vault.
+  only read or a space it does not have, on from the item it waited for, or
+  `awaiting` for three syncs with no item coming. The id went with the
+  item, so a note is kept as a conflict copy (below). A folder goes, and
+  what is directly in it stays at the top of its own space, as for a
+  folder deleted for good. In one shared with this account, its changed
+  notes go to the vault instead.
 
 While a row waits, nothing of it and nothing under it is sent.
 
@@ -249,9 +245,10 @@ a note it names gets nothing.
 - A member who moves a note out of a shared folder into its own vault while
   the owner moved it somewhere the member cannot see keeps a copy of its own
   — _known limitation_. Both are the note under the same id in two accounts.
-- A move that went where a device cannot see and is carried on more than
-  one space further before that device syncs is not followed. The device's
-  edit is kept as a copy — _known limitation_.
+- A move is followed one step: a note moved twice across spaces before a
+  device with unsent changes to it syncs keeps those changes as a copy on
+  that device. A move out and back into the space the row is in is no
+  second step: the item there takes it over, as any item of its own space.
 
 ### An item that does not read is set aside — _by design_
 
@@ -377,8 +374,8 @@ old id do not follow, and read as unknown here (see below).
 
 Which of the two happened is read from the deleted item's metadata: a move
 names where the row went (`ItemMeta::moved_to`), a delete for good does not.
-When a device cannot tell (`grace` or `awaiting` ran out, or the awaited
-item's delete names another row) it is treated as a move: reviving an id
+When a device cannot tell (`awaiting` ran out, or the awaited item went on
+or was deleted) it is treated as a move: reviving an id
 that lives elsewhere is the worse mistake. A reader that wants to tell
 "deleted here" from "moved out of this space" for an id has the same
 evidence: the space's deleted item with `row` = the id, and `moved_to` set

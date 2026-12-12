@@ -3,7 +3,8 @@
 // syncs only after the owner's devices have settled.
 //   Q4: a1 → G, later a2 → R.     Expect R; m's edit as a conflict copy in F.
 //   Q5: a1 → G, later a2 → H.     Expect vault H; m's edit as a conflict copy in F.
-//   Q6: a1 → vault, later a2 → G. Expect G with m's edit merged.
+//   Q6: a1 → vault, later a2 → G. A move is followed one step: expect G
+//     without m's edit, and m's edit as a conflict copy in F.
 // Then m moves a note and a folder from A to B, both inside F. Everyone
 // agrees, the note in the folder comes along, and nothing is left to send.
 import {
@@ -111,7 +112,15 @@ await scenario(
           title: 'SL Q6',
           id: ids.Q6,
           at: 'S:/SL G',
-          marks: [...owner('Q6'), 'M-Q6']
+          marks: owner('Q6'),
+          absent: ['M-Q6']
+        },
+        {
+          title: 'SL Q6',
+          copy: true,
+          notId: ids.Q6,
+          at: 'S:/SL F',
+          marks: ['M-Q6']
         },
         {
           title: 'SL mv',

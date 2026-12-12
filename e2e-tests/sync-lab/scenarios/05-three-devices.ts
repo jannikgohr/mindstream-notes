@@ -2,6 +2,8 @@
 // only after a1 and a2 have settled. Each row ends where its latest move put
 // it. a1 moves to A, a2 to B, a3 to the vault.
 //   abc … cba: six notes in `source`, one per order of the three moves.
+//     A move is followed one step: in cab a3's edit waits for a1's item,
+//     which a2 moved on to B, so a3 keeps it as a copy at the vault's top.
 //   XS{XN} in source: a1 → A, a2 → B, a3 → vault root last.     Expect vault.
 //   chain: a1 source → A, both sync, a2 A → B, both sync; a3, which saw
 //          neither, moves it source → vault last.               Expect vault.
@@ -104,8 +106,16 @@ await scenario(
           title: `SL ${order}`,
           id: ids[order],
           at: by[order[2] as keyof typeof by].at,
-          marks: edits
+          marks: order === 'cab' ? edits.slice(0, 3) : edits,
+          absent: order === 'cab' ? ['EDIT-c'] : []
         })),
+        {
+          title: 'SL cab',
+          copy: true,
+          notId: ids.cab,
+          at: '/',
+          marks: ['EDIT-c']
+        },
         { title: 'SL XN', id: ids.XN, at: '/SL XS', marks: edits },
         {
           title: 'SL chain',
