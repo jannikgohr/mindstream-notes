@@ -185,9 +185,10 @@ Someone you shared with can choose **Leave shared folder…**.
 When a folder is taken off someone's devices because they were removed,
 sharing stopped or the folder was deleted, notes with changes that had not
 synced yet stay as their own notes at the top of **Home**, named
-`<title> (unsynced, from <folder>)`. Leaving a folder yourself keeps nothing.
-Changing someone from **Can edit** to **Can view** discards their unsynced
-changes in it.
+`<title> (unsynced, from <folder>)`. The same happens when someone is changed
+from **Can edit** to **Can view**: their unsynced changes stay as such notes,
+and the folder shows the shared version again. Leaving a folder yourself
+keeps nothing.
 
 ### Invite links
 

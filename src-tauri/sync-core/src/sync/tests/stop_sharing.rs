@@ -119,3 +119,86 @@ fn stopping_a_share_deletes_the_collection_and_keeps_the_folder() {
         .unwrap();
     assert!(!known, "the space is forgotten");
 }
+
+/// sharing-import-2#1: a member who could edit is set to Can view while an
+/// edit of theirs is still unsent. Their next sync keeps the edit as a note
+/// of their own in the vault, as losing the folder does, and the shared
+/// note shows the owner's version again.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_downgrade_to_can_view_keeps_the_member_s_unsent_edit() {
+    let (owner, owner_name) = signup("downgrade-owner");
+    let (member, member_name) = signup("downgrade-member");
+    let owner_db = open_memory_for_tests();
+    let scope = shared_space(&owner_db, &owner, &owner_name, "top");
+    owner_db
+        .with_conn(|c| {
+            c.execute(
+                "INSERT INTO notes (id, parent_collection_id, title, body, position, created,
+                                    modified, pushed_rev, space_id)
+                 VALUES ('n', 'top', 'N', 'owner', 0, 1, 1, 0, ?1)",
+                params![scope],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    sync(&owner_db, &owner, &owner_name).unwrap();
+
+    let cm = owner.collection_manager().unwrap();
+    let collection = cm.fetch(&scope, None).unwrap();
+    let invitations = owner.invitation_manager().unwrap();
+    let profile = invitations.fetch_user_profile(&member_name).unwrap();
+    invitations
+        .invite(
+            &collection,
+            &member_name,
+            profile.pubkey(),
+            CollectionAccessLevel::ReadWrite,
+        )
+        .unwrap();
+    let incoming = member.invitation_manager().unwrap();
+    let invitation = incoming
+        .list_incoming(None)
+        .unwrap()
+        .data()
+        .first()
+        .cloned()
+        .unwrap();
+    incoming.accept(&invitation).unwrap();
+    let db = open_memory_for_tests();
+    sync(&db, &member, &member_name).unwrap();
+    let body = |id: &str| -> Option<(String, String)> {
+        db.with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT body, space_id FROM notes WHERE id = ?1",
+                params![id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
+        })
+        .unwrap()
+    };
+    assert_eq!(body("n"), Some(("owner".into(), scope.clone())));
+
+    db.with_conn(|c| {
+        c.execute("UPDATE notes SET body = 'member' WHERE id = 'n'", [])?;
+        Ok(())
+    })
+    .unwrap();
+    cm.member_manager(&collection)
+        .unwrap()
+        .modify_access_level(&member_name, CollectionAccessLevel::ReadOnly)
+        .unwrap();
+    sync(&db, &member, &member_name).unwrap();
+
+    assert_eq!(body("n"), Some(("owner".into(), scope.clone())));
+    let kept: Vec<(String, String)> = db
+        .with_conn(|c| {
+            let mut stmt =
+                c.prepare("SELECT title, body FROM notes WHERE space_id = 'vault' AND id != 'n'")?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+        .unwrap();
+    assert_eq!(kept, [("N (unsynced, from top)".into(), "member".into())]);
+}

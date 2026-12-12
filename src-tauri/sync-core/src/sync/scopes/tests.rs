@@ -117,57 +117,49 @@ fn discard_read_only_scope_edits_removes_local_rows_and_rewinds_stokens() {
 
     assert_eq!(repair.folders_discarded, 1);
     assert_eq!(repair.folders_reset, 1);
-    assert_eq!(repair.notes_discarded, 1);
-    assert_eq!(repair.notes_reset, 1);
+    // A member who could edit and now only reads keeps the notes with
+    // unpushed changes in the vault, as one who loses the folder does.
+    assert_eq!(repair.notes_kept, 1);
+    assert_eq!(repair.notes_discarded, 0);
+    assert_eq!(repair.notes_reset, 0);
     assert_eq!(repair.assets_discarded, 1);
-    assert_eq!(repair.assets_reset, 1);
     assert_eq!(repair.deletes_discarded, 3);
-    assert_eq!(repair.total(), 9);
-
-    let (remote_folder_dirty, remote_note_dirty, remote_asset_dirty): (i64, i64, i64) = db
+    let kept: Vec<(String, String)> = db
         .with_conn(|c| {
-            Ok((
-                c.query_row(
-                    "SELECT (rev > pushed_rev) FROM collections WHERE id = 'remote_folder'",
-                    [],
-                    |r| r.get(0),
-                )?,
-                c.query_row(
-                    "SELECT (rev > pushed_rev) FROM notes WHERE id = 'remote_note'",
-                    [],
-                    |r| r.get(0),
-                )?,
-                c.query_row(
-                    "SELECT (rev > pushed_rev) FROM assets WHERE id = 'remote_asset'",
-                    [],
-                    |r| r.get(0),
-                )?,
-            ))
+            let mut stmt =
+                c.prepare("SELECT id, body FROM notes WHERE space_id = 'vault' ORDER BY title")?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
         })
         .unwrap();
-    assert_eq!(remote_folder_dirty, 0);
-    assert_eq!(remote_note_dirty, 0);
-    assert_eq!(remote_asset_dirty, 0);
+    assert_eq!(kept.len(), 2, "{kept:?}");
+    assert_eq!(kept[0], ("local_note".to_string(), String::new()));
+    assert_eq!(kept[1].1, "local body");
+    let replaced = db.with_conn(crate::sync::take_replaced).unwrap();
+    assert_eq!(replaced.len(), 1);
+    assert_eq!(
+        (replaced[0].old_id.as_str(), replaced[0].new_id.as_str()),
+        ("remote_note", kept[1].0.as_str())
+    );
 
-    let (yrs_state, tags_state): (Option<Vec<u8>>, Option<Vec<u8>>) = db
+    let remote_folder_dirty: bool = db
         .with_conn(|c| {
             Ok(c.query_row(
-                "SELECT yrs_state, tags_state FROM notes WHERE id = 'remote_note'",
+                "SELECT rev > pushed_rev FROM collections WHERE id = 'remote_folder'",
                 [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| r.get(0),
             )?)
         })
         .unwrap();
-    assert!(yrs_state.is_none());
-    assert!(tags_state.is_none());
+    assert!(!remote_folder_dirty);
 
     let local_count: i64 = db
         .with_conn(|c| {
             Ok(c.query_row(
                 "SELECT
                     (SELECT COUNT(*) FROM collections WHERE id = 'local_folder') +
-                    (SELECT COUNT(*) FROM notes WHERE id = 'local_note') +
-                    (SELECT COUNT(*) FROM assets WHERE id = 'local_asset') +
+                    (SELECT COUNT(*) FROM notes WHERE space_id = 'scope_1') +
+                    (SELECT COUNT(*) FROM assets WHERE id = 'local_asset' AND space_id = 'scope_1') +
                     (SELECT COUNT(*) FROM sync_items WHERE state = 'retiring' AND space_id = 'scope_1')",
                 [],
                 |r| r.get(0),

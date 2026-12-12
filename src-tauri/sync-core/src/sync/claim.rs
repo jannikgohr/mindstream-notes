@@ -1512,7 +1512,7 @@ pub struct NoteReplaced {
 
 /// Note the copy `new` of `old` for the end of the sync. A temporary table
 /// of the one connection, so a sync that rolls back reports nothing.
-fn record_replaced(conn: &Connection, old: &str, new: &str) -> AppResult<()> {
+pub(super) fn record_replaced(conn: &Connection, old: &str, new: &str) -> AppResult<()> {
     conn.execute(
         "CREATE TEMP TABLE IF NOT EXISTS replaced_notes (old_id TEXT PRIMARY KEY, new_id TEXT)",
         [],
