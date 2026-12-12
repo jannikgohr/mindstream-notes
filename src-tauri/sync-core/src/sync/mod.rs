@@ -510,11 +510,15 @@ async fn push_vault(
 ) -> AppResult<()> {
     // Folders first, so that no device ever pulls a note whose folder the
     // server has not been told about.
-    push_folders(db, im, delta, None, sources).await?;
-    push_notes(db, im, delta, None, sources, seal).await?;
-    push_assets(db, im, delta, None).await?;
-    push_signatures(db, im, delta).await?;
-    push_favourites(db, im, delta).await
+    // A kind that did not get through leaves the rest for the next sync.
+    if push_folders(db, im, delta, None, sources).await?
+        && push_notes(db, im, delta, None, sources, seal).await?
+        && push_assets(db, im, delta, None).await?
+        && push_signatures(db, im, delta).await?
+    {
+        push_favourites(db, im, delta).await?;
+    }
+    Ok(())
 }
 
 fn now_unix_ms() -> i64 {

@@ -423,9 +423,12 @@ async fn push_one_scope(
     let scope = open.scope();
     // Folders first, so nobody pulls a note whose folder the server has not
     // been told about.
-    push_folders(db, &open.im, delta, Some(scope), sources).await?;
-    push_notes(db, &open.im, delta, Some(scope), sources, seal).await?;
-    push_assets(db, &open.im, delta, Some(scope)).await?;
+    // A kind that did not get through leaves the rest for the next sync.
+    if push_folders(db, &open.im, delta, Some(scope), sources).await?
+        && push_notes(db, &open.im, delta, Some(scope), sources, seal).await?
+    {
+        push_assets(db, &open.im, delta, Some(scope)).await?;
+    }
 
     // An invitation shows the collection's name, so it follows the root
     // folder's. Only an admin may change it.

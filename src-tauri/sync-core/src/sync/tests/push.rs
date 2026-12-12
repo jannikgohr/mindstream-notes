@@ -716,6 +716,7 @@ fn a_push_keeps_a_revision_put_up_after_the_pull() {
     let mut delta = SyncDelta::default();
     push_notes(&db, &im, &mut delta, None, &Sources::default(), None).unwrap();
     assert_eq!(delta.report.notes_pushed, 2);
+    delta.notes_pulled_ids.sort();
     assert_eq!(delta.notes_pulled_ids, ["n", "plain"].map(String::from));
     let pushed = im.fetch(item.uid(), None).unwrap().content().unwrap();
     assert_eq!(field(&pushed, "colour"), Some("blue".into()));
@@ -971,27 +972,9 @@ fn a_note_push_keeps_a_move_put_up_after_the_pull() {
         (Some("b"), true),
         "the other device's later move and trash stand"
     );
-}
 
-/// The device that moved and trashed the notes takes the push of
-/// [`a_note_push_keeps_a_move_put_up_after_the_pull`] in on its next sync,
-/// and its move and trash still stand.
-#[test]
-#[ignore = "needs a development sync server with open signup"]
-fn a_note_push_over_an_unseen_move_keeps_it_on_the_moving_device() {
-    use super::quarantine::{sync, vault_items};
-    let (account, username, here, there) = notes_changed_on_both("unseen-note-move-back");
-    sync(&there, &account, &username).unwrap();
-    let im = vault_items(&here, &account);
-    push_notes(
-        &here,
-        &im,
-        &mut SyncDelta::default(),
-        None,
-        &Sources::default(),
-        None,
-    )
-    .unwrap();
+    // The moving device takes that push in on its next sync, and its move
+    // and trash still stand.
     sync(&there, &account, &username).unwrap();
     let row = |id: &str| -> (Option<String>, bool, String, String) {
         there
@@ -1008,8 +991,7 @@ fn a_note_push_over_an_unseen_move_keeps_it_on_the_moving_device() {
     assert_eq!(row("renamed").2, "renamed");
     assert_eq!(
         (row("moved").0.as_deref(), row("trashed").1),
-        (Some("b"), true),
-        "the move and trash made here stand"
+        (Some("b"), true)
     );
     assert_eq!(row("moved").3, "edited here");
 }
@@ -1140,8 +1122,8 @@ fn a_folder_push_retried_after_a_conflict_keeps_a_later_move() {
 }
 
 /// sync-3#21: another device rewrites the folder before every transaction
-/// this push sends. The push stops after a few passes and leaves the row for
-/// the next sync, which sends it.
+/// this push sends. The push stops after a few passes and leaves the rows,
+/// and the notes that wait for them, for the next sync, which sends them.
 #[test]
 #[ignore = "needs a development sync server with open signup"]
 fn a_push_stops_starting_over_while_another_device_keeps_rewriting() {
@@ -1151,6 +1133,18 @@ fn a_push_stops_starting_over_while_another_device_keeps_rewriting() {
     let im = vault_items(&here, &account);
     let uid = live_uid(&here, "folder", "f");
     change_folder(&here, Some("F here"), None);
+    // A new folder with a note in it goes up in the same pass, and the note
+    // must not go up without it.
+    here.with_conn(|c| {
+        c.execute_batch(
+            "INSERT INTO collections (id, name, created, modified) VALUES ('g', 'G', 1, 1);
+             INSERT INTO notes (id, parent_collection_id, title, body, position, created,
+                                modified, pushed_rev)
+                 VALUES ('n', 'g', 'N', 'body', 0, 1, 1, 0);",
+        )?;
+        Ok(())
+    })
+    .unwrap();
 
     struct Other {
         db: Db,
@@ -1191,8 +1185,11 @@ fn a_push_stops_starting_over_while_another_device_keeps_rewriting() {
     });
 
     let mut delta = SyncDelta::default();
-    push_folders(&here, &im, &mut delta, None, &Sources::default()).unwrap();
-    assert_eq!(delta.report.folders_pushed, 0);
+    push_vault(&here, &im, &mut delta, &Sources::default(), None).unwrap();
+    assert_eq!(
+        (delta.report.folders_pushed, delta.report.notes_pushed),
+        (0, 0)
+    );
     assert_eq!(rewrites.get(), 2, "every other pass takes a rewrite in");
     let unsent: bool = here
         .with_conn(|c| {
@@ -1207,8 +1204,11 @@ fn a_push_stops_starting_over_while_another_device_keeps_rewriting() {
 
     on.set(false);
     let mut delta = SyncDelta::default();
-    push_folders(&here, &im, &mut delta, None, &Sources::default()).unwrap();
-    assert_eq!(delta.report.folders_pushed, 1);
+    push_vault(&here, &im, &mut delta, &Sources::default(), None).unwrap();
+    assert_eq!(
+        (delta.report.folders_pushed, delta.report.notes_pushed),
+        (2, 1)
+    );
     let pushed: FolderPayload =
         rmp_serde::from_slice(&im.fetch(&uid, None).unwrap().content().unwrap()).unwrap();
     assert_eq!(pushed.name, "F here");

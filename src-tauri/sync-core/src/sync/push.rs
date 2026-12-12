@@ -188,6 +188,9 @@ enum Pass {
     Again,
 }
 
+/// Each `push_*` says whether it got through its rows. One that did not
+/// leaves the rest of its space's push for the next sync too: a note must
+/// not go up before its folder, nor an attachment before its note.
 fn passes_spent(kind: &str, scope: Option<&str>) {
     log::info!(
         "[sync] {kind} of space {}: changed on the server on every pass; the rest waits for the next sync",
@@ -751,14 +754,16 @@ pub(super) async fn push_folders(
     delta: &mut SyncDelta,
     scope: Option<&str>,
     sources: &Sources<'_>,
-) -> AppResult<()> {
+) -> AppResult<bool> {
     for _ in 0..PASSES {
         if folders_pass(db, im, delta, scope, sources).await? == Pass::Done {
-            return drain_retiring(db, im, "folder", scope).await;
+            drain_retiring(db, im, "folder", scope).await?;
+            return Ok(true);
         }
     }
     passes_spent("folders", scope);
-    drain_retiring(db, im, "folder", scope).await
+    drain_retiring(db, im, "folder", scope).await?;
+    Ok(false)
 }
 
 #[maybe_async::maybe_async]
@@ -879,14 +884,16 @@ pub(super) async fn push_notes(
     scope: Option<&str>,
     sources: &Sources<'_>,
     seal: Option<&room_keys::Seal>,
-) -> AppResult<()> {
+) -> AppResult<bool> {
     for _ in 0..PASSES {
         if notes_pass(db, im, delta, scope, sources, seal).await? == Pass::Done {
-            return drain_retiring(db, im, "note", scope).await;
+            drain_retiring(db, im, "note", scope).await?;
+            return Ok(true);
         }
     }
     passes_spent("notes", scope);
-    drain_retiring(db, im, "note", scope).await
+    drain_retiring(db, im, "note", scope).await?;
+    Ok(false)
 }
 
 #[maybe_async::maybe_async]
@@ -908,28 +915,11 @@ async fn notes_pass(
         Existing::Revision,
     )
     .await?;
-    let unseen = pull_unseen(db, im, ItemKind::Note, scope, &existing, delta).await?;
-    if unseen.applied {
-        return Ok(Pass::Again);
-    }
-    let rows = unseen.keep(rows, |row| row.etebase_uid.as_deref());
-    if rows.is_empty() {
-        return Ok(Pass::Done);
-    }
-    let target_space = db.with_conn(|c| wire_space(c, scope))?;
-    let new: Vec<(usize, &str)> = rows
-        .iter()
-        .enumerate()
-        .filter(|(_, row)| row.etebase_uid.is_none())
-        .map(|(index, row)| (index, row.id.as_str()))
-        .collect();
-    let (mut origins, skip) = origins(db, sources, "notes", &new).await?;
-
     // The revision is enough when the key learned from that exact revision
     // is still here. Prefer this sync's pull, then the sealed cache. A miss
     // fetches the content as before; a stale key must never be pushed over
     // a newer one. The transaction's etag handles changes after this read.
-    let room_keys = &mut delta.room_keys;
+    let room_keys = &delta.room_keys;
     let mut cached = db.with_conn(|conn| {
         let mut cached = HashMap::new();
         for row in &rows {
@@ -961,6 +951,24 @@ async fn notes_pass(
         .collect();
     let fetched = fetch_existing(im, &missing, Existing::Content).await?;
     existing.extend(fetched);
+    // After every fetch: a revision put up between two of them is taken in
+    // too, before anything is built on it.
+    let unseen = pull_unseen(db, im, ItemKind::Note, scope, &existing, delta).await?;
+    if unseen.applied {
+        return Ok(Pass::Again);
+    }
+    let rows = unseen.keep(rows, |row| row.etebase_uid.as_deref());
+    if rows.is_empty() {
+        return Ok(Pass::Done);
+    }
+    let target_space = db.with_conn(|c| wire_space(c, scope))?;
+    let new: Vec<(usize, &str)> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row.etebase_uid.is_none())
+        .map(|(index, row)| (index, row.id.as_str()))
+        .collect();
+    let (mut origins, skip) = origins(db, sources, "notes", &new).await?;
     let mut prepared: Vec<(usize, Item)> = Vec::with_capacity(rows.len());
     // The key each note goes up with: carried over, or made here for a note
     // that is new to the server.
@@ -1042,7 +1050,9 @@ async fn notes_pass(
     // made keys nobody will ever see.
     for (index, item) in &sent {
         if let Some(key) = keys.get(index) {
-            room_keys.note(&rows[*index].id, key, item.uid(), item.etag());
+            delta
+                .room_keys
+                .note(&rows[*index].id, key, item.uid(), item.etag());
         }
     }
 
@@ -1090,14 +1100,16 @@ pub(super) async fn push_assets(
     im: &ItemManager,
     delta: &mut SyncDelta,
     scope: Option<&str>,
-) -> AppResult<()> {
+) -> AppResult<bool> {
     for _ in 0..PASSES {
         if assets_pass(db, im, delta, scope).await? == Pass::Done {
-            return drain_retiring(db, im, "asset", scope).await;
+            drain_retiring(db, im, "asset", scope).await?;
+            return Ok(true);
         }
     }
     passes_spent("attachments", scope);
-    drain_retiring(db, im, "asset", scope).await
+    drain_retiring(db, im, "asset", scope).await?;
+    Ok(false)
 }
 
 #[maybe_async::maybe_async]
@@ -1208,14 +1220,16 @@ pub(super) async fn push_signatures(
     db: &Db,
     im: &ItemManager,
     delta: &mut SyncDelta,
-) -> AppResult<()> {
+) -> AppResult<bool> {
     for _ in 0..PASSES {
         if signatures_pass(db, im, delta).await? == Pass::Done {
-            return drain_retiring(db, im, "signature", None).await;
+            drain_retiring(db, im, "signature", None).await?;
+            return Ok(true);
         }
     }
     passes_spent("signatures", None);
-    drain_retiring(db, im, "signature", None).await
+    drain_retiring(db, im, "signature", None).await?;
+    Ok(false)
 }
 
 #[maybe_async::maybe_async]
@@ -1308,17 +1322,19 @@ pub(super) async fn push_favourites(
     db: &Db,
     im: &ItemManager,
     delta: &mut SyncDelta,
-) -> AppResult<()> {
+) -> AppResult<bool> {
     // Also queued since the early delete phase: a note marked again names
     // its next item only once the old one is deleted.
     drain_retiring(db, im, "favourite", None).await?;
     for _ in 0..PASSES {
         if favourites_pass(db, im, delta).await? == Pass::Done {
-            return drain_retiring(db, im, "favourite", None).await;
+            drain_retiring(db, im, "favourite", None).await?;
+            return Ok(true);
         }
     }
     passes_spent("favourites", None);
-    drain_retiring(db, im, "favourite", None).await
+    drain_retiring(db, im, "favourite", None).await?;
+    Ok(false)
 }
 
 #[maybe_async::maybe_async]
