@@ -452,11 +452,6 @@ pub async fn run(
     settle_held(db, held, &mut delta)?;
     refile(db, &delta.unfiled)?;
     quarantine::arrive_where_awaited(db)?;
-    // 0.5.x only: before the carry below takes what the shared folder never
-    // had out of the user's vault.
-    for open in &shared.open {
-        db.with_conn(|c| mindstream_storage_core::old_vault::settle_share(c, open.scope()))?;
-    }
     db.with_conn_mut(follow_parent_space)?;
     db.with_conn_mut(|c| finish_waiting(c, shared.complete))?;
     if !holds_remain(db)? {

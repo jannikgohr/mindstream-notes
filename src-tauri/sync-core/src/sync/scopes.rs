@@ -309,11 +309,7 @@ async fn pull_one_scope(
         waits_for_owner,
     };
     let scope = open.scope();
-    db.with_conn(|c| {
-        mindstream_storage_core::spaces::add_shared(c, scope)?;
-        // 0.5.x only: a folder the 0.4 import brought from a share.
-        mindstream_storage_core::old_vault::share_met(c, scope, &manifest.root_folder_id)
-    })?;
+    db.with_conn(|c| mindstream_storage_core::spaces::add_shared(c, scope))?;
 
     // In a folder that is read-only here, an unsent row is a bug or what is
     // left of one. Drop those edits, rewind the cursor, and let the pull

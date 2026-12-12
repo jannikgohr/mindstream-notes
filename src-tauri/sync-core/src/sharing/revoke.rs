@@ -126,9 +126,9 @@ fn purge_lost_scope(db: &Db, scope: &str) -> AppResult<()> {
 }
 
 fn purge_scope_rows(tx: &Connection, scope: &str) -> AppResult<()> {
-    // A row of another space can sit in one of these folders for a while,
-    // such as a member's copy from the 0.4 import whose shared folder has not
-    // settled. It goes to the top of its own space, not with the folder.
+    // A row of another space can sit in one of these folders until the
+    // carry takes it along. It goes to the top of its own space, not with
+    // the folder.
     for table in ["notes", "collections"] {
         tx.execute(
             &format!(

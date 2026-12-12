@@ -7,7 +7,6 @@
 
 use super::*;
 use mindstream_storage_core::moves::{read_key, MoveKey, KEY_COLUMNS};
-use mindstream_storage_core::old_vault;
 
 /// Apply a decoded folder payload if its space may write the row it names,
 /// see [`crate::sync::claim`].
@@ -56,20 +55,6 @@ pub(in crate::sync) fn claim_folder_in(
             payload.modified,
             etag,
         )?;
-        let claim = match claim {
-            Claim::Reshared
-                if !take_reshared(
-                    &tx,
-                    "collections",
-                    &payload.id,
-                    payload.parent_folder_id.as_deref(),
-                    scope,
-                )? =>
-            {
-                Claim::Refuse
-            }
-            claim => claim,
-        };
         let pulled = match claim {
             Claim::Refuse => Pulled::Refused,
             // The move that left it stands. A folder has nothing to merge
@@ -98,20 +83,11 @@ pub(in crate::sync) fn claim_folder_in(
                 )?;
                 Pulled::Done(None)
             }
-            Claim::Write | Claim::Take | Claim::Reshared => {
+            Claim::Write | Claim::Take => {
                 let id = payload.id.clone();
                 let came_from = payload.came_from.clone();
-                let reshared = claim == Claim::Reshared;
-                let applied = apply_folder_at(
-                    &tx,
-                    payload,
-                    uid,
-                    etag,
-                    scope,
-                    root,
-                    preserve_local_edits,
-                    reshared,
-                )?;
+                let applied =
+                    apply_folder_at(&tx, payload, uid, etag, scope, root, preserve_local_edits)?;
                 arrived(&tx, "collections", &id, came_from.as_ref())?;
                 Pulled::Done(applied)
             }
@@ -136,16 +112,7 @@ pub(in crate::sync) fn apply_folder_payload(
     // between reading the row and writing over it.
     db.with_conn_mut(|c| {
         let tx = c.transaction()?;
-        let applied = apply_folder_at(
-            &tx,
-            payload,
-            uid,
-            etag,
-            scope,
-            None,
-            preserve_local_edits,
-            false,
-        )?;
+        let applied = apply_folder_at(&tx, payload, uid, etag, scope, None, preserve_local_edits)?;
         tx.commit()?;
         Ok(applied)
     })
@@ -160,7 +127,6 @@ fn apply_folder_at(
     scope: Option<&str>,
     root: Option<ShareTop<'_>>,
     preserve_local_edits: bool,
-    reshared: bool,
 ) -> AppResult<Option<FolderPayload>> {
     let space = spaces::id(scope);
     // Whether the folder is the top of its share, and if so whether the
@@ -187,79 +153,22 @@ fn apply_folder_at(
     // offline rename / move / reorder silently reverts. Mirrors the note
     // metadata-preservation path in `apply_note_payload`.
     type Existing = (bool, i64, i64, Option<String>, MoveKey);
-    let existing: Option<(Existing, String, old_vault::Place)> = c
+    let existing: Option<Existing> = c
         .query_row(
             &format!(
-                "SELECT rev > pushed_rev, created, modified, space_id, {KEY_COLUMNS},
-                        name, parent_collection_id, position, trashed_at
+                "SELECT rev > pushed_rev, created, modified, space_id, {KEY_COLUMNS}
                    FROM collections WHERE id = ?1"
             ),
             params![payload.id],
-            |r| {
-                Ok((
-                    (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, read_key(r, 4)?),
-                    r.get(8)?,
-                    old_vault::Place {
-                        parent: r.get(9)?,
-                        position: r.get(10)?,
-                        trashed_at: r.get(11)?,
-                    },
-                ))
-            },
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, read_key(r, 4)?)),
         )
         .optional()?;
-    let (existing, local_version) = match existing {
-        Some((row, name, place)) => (Some(row), Some((name, place))),
-        None => (None, None),
-    };
     // A row another space takes over lands where that space has it, as a
     // note does (`apply_note_payload`). Its old parent belongs to the space
     // it left. A name changed here is still kept.
     let changes_space = existing
         .as_ref()
         .is_some_and(|(_, _, _, local_space, _)| local_space.as_deref() != Some(space));
-    // A copy the 0.4 import made takes the shared folder's name and place,
-    // see `Claim::Reshared`.
-    let unsent_here = preserve_local_edits && !reshared && matches!(existing, Some((true, ..)));
-    // 0.5.x only, goes with the 0.4 import, as for notes (`apply_at`).
-    let imported_unmet =
-        unsent_here && mindstream_storage_core::old_vault::unmet(c, "folder", &payload.id)?;
-    let server_later = imported_unmet
-        && existing.as_ref().is_some_and(|(_, _, modified, ..)| {
-            wire_time(payload.modified).is_some_and(|remote| remote > *modified)
-        });
-    let moved_here_later = existing
-        .as_ref()
-        .is_some_and(|(.., order)| order.is_later_than(&payload.order));
-    let keep_local_meta = unsent_here && !(server_later && !moved_here_later);
-    // What stays of this device's name and place, judged by what each side
-    // changed since the import, as for notes (`apply_at`).
-    let kept = match (&existing, local_version) {
-        (Some((.., modified, _, order)), Some((name, place))) if imported_unmet => {
-            old_vault::baseline(c, "folder", &payload.id)?.map(|base| {
-                old_vault::kept_at_meeting(
-                    &base,
-                    &old_vault::Version {
-                        name: &name,
-                        place,
-                        modified: *modified,
-                        order: *order,
-                    },
-                    &old_vault::Version {
-                        name: &payload.name,
-                        place: old_vault::Place {
-                            parent: payload.parent_folder_id.clone(),
-                            position: payload.position,
-                            trashed_at: payload.trashed_at,
-                        },
-                        modified: payload.modified,
-                        order: payload.order,
-                    },
-                )
-            })
-        }
-        _ => None,
-    };
     let remote_created = wire_time(payload.created).unwrap_or(now);
     let remote_modified = wire_time(payload.modified).unwrap_or_else(|| {
         existing
@@ -273,10 +182,7 @@ fn apply_folder_at(
     let moved_later = existing
         .as_ref()
         .is_some_and(|(.., local)| payload.order.is_later_than(local));
-    let (take_name, take_place, keep_local_meta) = match kept {
-        Some(kept) => (!kept.name, !kept.place, kept.any()),
-        None => (server_later, moved_later, keep_local_meta),
-    };
+    let keep_local_meta = preserve_local_edits && matches!(existing, Some((true, ..)));
     // The later of the two orders, unless the row changes space: then the
     // item's move is the one that stands.
     let order = match &existing {
@@ -302,20 +208,13 @@ fn apply_folder_at(
                 // and scope, keeping it unsent so the next push reconciles. This
                 // is what makes an offline rename survive a re-home: the row is
                 // reclaimed into its scope without losing the local name.
-                // An imported row keeps what it changed since the import and
-                // takes the rest from the server. Both sides' changes make it
-                // the later version.
                 c.execute(
                     "UPDATE collections
                      SET rev = rev + 1, space_id = ?1,
-                         name = CASE WHEN ?12 THEN ?13 ELSE name END,
-                         created = CASE WHEN ?12 THEN ?14 ELSE created END,
-                         modified = CASE WHEN ?17 THEN MAX(modified, ?15)
-                                         WHEN ?12 THEN ?15 ELSE modified END,
                          anchor = CASE WHEN ?3 THEN 0 ELSE anchor END,
                          parent_collection_id =
                              CASE WHEN ?3 OR ?10 THEN ?4 ELSE parent_collection_id END,
-                         position = CASE WHEN ?3 OR ?10 THEN ?16 ELSE position END,
+                         position = CASE WHEN ?3 OR ?10 THEN ?12 ELSE position END,
                          trashed_at = CASE WHEN ?3 OR ?10 THEN ?5 ELSE trashed_at END,
                          moved_at = ?6, carry_gen = ?7, carry_depth = ?8, carried_at = ?9,
                          unknown_fields = ?11
@@ -330,22 +229,11 @@ fn apply_folder_at(
                         order.carry_gen,
                         order.carry_depth,
                         order.carried_at,
-                        take_place,
+                        moved_later,
                         unknown,
-                        take_name,
-                        payload.name,
-                        remote_created,
-                        remote_modified,
                         payload.position,
-                        kept.is_some(),
                     ],
                 )?;
-                if imported_unmet && holds_nothing_new(c, &payload, space)? {
-                    c.execute(
-                        "UPDATE collections SET pushed_rev = rev WHERE id = ?1",
-                        params![payload.id],
-                    )?;
-                }
             }
             Some(_) => {
                 c.execute(
@@ -413,10 +301,7 @@ fn apply_folder_at(
                 params![payload.id, space],
             )?;
         }
-        // A copy the 0.4 import made is not carried: what the shared folder
-        // has comes by its own items, and the rest stays in the vault
-        // (`old_vault::settle_share`).
-        if changes_space && !reshared {
+        if changes_space {
             let left = existing
                 .as_ref()
                 .and_then(|(_, _, _, left, _)| left.clone());
@@ -481,51 +366,11 @@ fn apply_folder_at(
     // When we preserved local metadata, the local parent is authoritative —
     // return None so `repair_folder_parents` won't reattach it from the remote
     // payload (a folder moved to root offline must stay at root).
-    if keep_local_meta && !changes_space && !take_place {
+    if keep_local_meta && !changes_space && !moved_later {
         Ok(None)
     } else {
         Ok(Some(payload))
     }
-}
-
-/// Whether the folder's row, as the pull of `payload` left it, would push
-/// nothing the item lacks.
-fn holds_nothing_new(c: &Connection, payload: &FolderPayload, space: &str) -> AppResult<bool> {
-    type Row = (
-        Option<String>,
-        Option<String>,
-        String,
-        i64,
-        (i64, i64, Option<i64>),
-        MoveKey,
-    );
-    let row: Row = c.query_row(
-        &format!(
-            "SELECT space_id, parent_collection_id, name, position,
-                    created, modified, trashed_at, {KEY_COLUMNS}
-               FROM collections WHERE id = ?1"
-        ),
-        params![payload.id],
-        |r| {
-            Ok((
-                r.get(0)?,
-                r.get(1)?,
-                r.get(2)?,
-                r.get(3)?,
-                (r.get(4)?, r.get(5)?, r.get(6)?),
-                read_key(r, 7)?,
-            ))
-        },
-    )?;
-    Ok(row
-        == (
-            Some(space.to_string()),
-            payload.parent_folder_id.clone(),
-            payload.name.clone(),
-            payload.position,
-            (payload.created, payload.modified, payload.trashed_at),
-            payload.order,
-        ))
 }
 
 /// The folder a pulled row of the space `space` goes into: `parent`, when
