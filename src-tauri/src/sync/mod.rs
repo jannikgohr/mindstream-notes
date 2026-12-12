@@ -70,6 +70,7 @@ pub(crate) fn run_session(
     app: &AppHandle,
     db: &Db,
     account: &Account,
+    started: &auth::SignIn,
     self_username: Option<&str>,
 ) -> Result<Option<SyncDelta>, CommandError> {
     let info = auth::read_session_info(app)
@@ -101,7 +102,7 @@ pub(crate) fn run_session(
         Err(RunError::Failed(err)) => {
             if is_auth_error(&err) {
                 log::warn!("[sync] the server rejected this device's session: {err}");
-                auth::end_session_locally(app);
+                auth::end_session_locally(app, started);
             }
             Err(describe_run_error(err).into())
         }
@@ -210,7 +211,7 @@ pub async fn sync_now(app: AppHandle) -> CommandResult<SyncReport> {
     let delta = tauri::async_runtime::spawn_blocking(move || {
         let _job = blocking_job;
         catch_blocking_panic("sync", || {
-            let account = auth::try_restore(&app_for_blocking)
+            let (account, sign_in) = auth::try_restore_signed_in(&app_for_blocking)
                 .map_err(|e| format!("restore session: {e}"))?
                 .ok_or_else(|| "not signed in".to_string())?;
             let self_username = auth::read_session_info(&app_for_blocking)
@@ -222,6 +223,7 @@ pub async fn sync_now(app: AppHandle) -> CommandResult<SyncReport> {
                 &app_for_blocking,
                 &db,
                 &account,
+                &sign_in,
                 self_username.as_deref(),
             ))
         })

@@ -16,6 +16,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use etebase::utils::{from_base64, randombytes, to_base64};
@@ -169,18 +170,40 @@ fn read_stored(path: &Path) -> AppResult<Option<StoredSession>> {
     Ok(Some(stored))
 }
 
+/// Which sign-in a session is. The key its file is sealed under is new with
+/// every sign-in and kept across a password change, so it tells a later
+/// sign-in apart from the one a request was made with.
+pub struct SignIn(String);
+
+fn read_session_key(keyring_account: &CredentialIdentity) -> AppResult<String> {
+    keyring_entry(keyring_account)?
+        .get_password()
+        .map_err(|e| AppError::InvalidArg(format!("keyring read: {e}")))
+}
+
 fn restore_account(
     stored: &StoredSession,
     keyring_account: &CredentialIdentity,
 ) -> AppResult<Account> {
-    let key_b64 = keyring_entry(keyring_account)?
-        .get_password()
-        .map_err(|e| AppError::InvalidArg(format!("keyring read: {e}")))?;
+    restore_with_key(stored, &read_session_key(keyring_account)?)
+}
+
+fn restore_with_key(stored: &StoredSession, key_b64: &str) -> AppResult<Account> {
     let key =
-        from_base64(&key_b64).map_err(|e| AppError::InvalidArg(format!("keyring decode: {e}")))?;
+        from_base64(key_b64).map_err(|e| AppError::InvalidArg(format!("keyring decode: {e}")))?;
     let client = client_for(&stored.server_url)?;
     Account::restore(client, &stored.blob, Some(&key))
         .map_err(|e| AppError::InvalidArg(format!("etebase restore: {e}")))
+}
+
+/// Held while a session is written or ended here, so a sign-in cannot land
+/// between [`end_if_signed_in`] finding the sign-in it ends and removing it.
+static SESSION_FILES: Mutex<()> = Mutex::new(());
+
+fn session_files() -> MutexGuard<'static, ()> {
+    SESSION_FILES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Keep a freshly opened session: the account goes to disk encrypted under
@@ -198,27 +221,29 @@ fn store_session(
         .save(Some(&key))
         .map_err(|e| AppError::InvalidArg(format!("save session: {e}")))?;
     let key_b64 = to_base64(&key).map_err(|e| AppError::InvalidArg(format!("encode key: {e}")))?;
-    keyring_entry(keyring_account)?
-        .set_password(&key_b64)
-        .map_err(|e| AppError::InvalidArg(format!("keyring write: {e}")))?;
-
     let stored = StoredSession {
         username: username.to_string(),
         server_url: server_url.to_string(),
         blob,
     };
-    let bytes = serde_json::to_vec(&stored).map_err(|e| AppError::InvalidArg(e.to_string()))?;
-    if let Err(e) = fs::write(path, bytes) {
-        // Roll back the keyring write so we don't leave half a session behind.
-        if let Ok(entry) = keyring_entry(keyring_account) {
-            let _ = entry.delete_credential();
-        }
-        return Err(AppError::InvalidArg(format!("write session: {e}")));
-    }
+    write_session(path, &keyring_entry(keyring_account)?, &key_b64, &stored)?;
     Ok(SessionInfo {
         username: stored.username,
         server_url: stored.server_url,
     })
+}
+
+fn write_session(path: &Path, key: &Entry, key_b64: &str, stored: &StoredSession) -> AppResult<()> {
+    let bytes = serde_json::to_vec(stored).map_err(|e| AppError::InvalidArg(e.to_string()))?;
+    let _files = session_files();
+    key.set_password(key_b64)
+        .map_err(|e| AppError::InvalidArg(format!("keyring write: {e}")))?;
+    if let Err(e) = fs::write(path, bytes) {
+        // Roll back the keyring write so we don't leave half a session behind.
+        let _ = key.delete_credential();
+        return Err(AppError::InvalidArg(format!("write session: {e}")));
+    }
+    Ok(())
 }
 
 /// Write an account that changed, after a new password, over the session
@@ -264,6 +289,19 @@ fn clear_local_state(path: &Path, keyring_account: &CredentialIdentity) {
     }
 }
 
+/// Remove the session in `path` and `key`, if it is still the sign-in
+/// `ended`. What it returns keeps a new sign-in out until the caller has
+/// finished ending this one.
+fn end_if_signed_in(path: &Path, key: &Entry, ended: &SignIn) -> Option<MutexGuard<'static, ()>> {
+    let files = session_files();
+    if key.get_password().ok().as_deref() != Some(ended.0.as_str()) {
+        return None;
+    }
+    let _ = fs::remove_file(path);
+    let _ = key.delete_credential();
+    Some(files)
+}
+
 /// Re-hydrate the Etebase `Account` from the on-disk session blob and the
 /// OS-keystore-held encryption key. Cheap (no Argon2id) — sync calls this
 /// on every cycle rather than caching the live Account, which would
@@ -303,20 +341,28 @@ pub fn read_session_info(app: &AppHandle) -> AppResult<Option<SessionInfo>> {
 /// things above, and it would step around a second factor. Signing in is
 /// now always something a person does.
 ///
-/// Does nothing when the device is already signed out.
-pub fn end_session_locally(app: &AppHandle) {
+/// `ended` is the sign-in the refused request was made with. Does nothing
+/// when the device is already signed out, or signed in again since.
+pub fn end_session_locally(app: &AppHandle, ended: &SignIn) {
     let Ok(path) = session_path(app) else {
         return;
     };
     let Ok(Some(info)) = read_session_info(app) else {
         return;
     };
-    clear_local_state(&path, &active_keyring_account(app));
+    let Ok(key) = keyring_entry(&active_keyring_account(app)) else {
+        return;
+    };
+    let Some(files) = end_if_signed_in(&path, &key, ended) else {
+        log::info!("[auth] a refusal for an earlier sign-in came back; the current one stays");
+        return;
+    };
     if let Some(db) = app.try_state::<Db>() {
         if let Err(err) = mindstream_sync_core::session::reset_sync_cursors(db.inner()) {
             log::warn!("[auth] reset_sync_cursors after the session ended: {err}");
         }
     }
+    drop(files);
     log::warn!(
         "[auth] {} ended this device's session; signed out locally",
         info.server_url
@@ -338,12 +384,19 @@ pub fn check_session_server(app: &AppHandle) -> AppResult<()> {
 }
 
 pub fn try_restore(app: &AppHandle) -> AppResult<Option<Account>> {
+    Ok(try_restore_signed_in(app)?.map(|(account, _)| account))
+}
+
+/// [`try_restore`], with the sign-in to hand [`end_session_locally`] if the
+/// server refuses it.
+pub fn try_restore_signed_in(app: &AppHandle) -> AppResult<Option<(Account, SignIn)>> {
     let path = session_path(app)?;
     let Some(stored) = read_stored(&path)? else {
         return Ok(None);
     };
-    let account = active_keyring_account(app);
-    Ok(Some(restore_account(&stored, &account)?))
+    let key = read_session_key(&active_keyring_account(app))?;
+    let account = restore_with_key(&stored, &key)?;
+    Ok(Some((account, SignIn(key))))
 }
 
 /// Cheap presence check: true iff both halves of a session — the on-disk
@@ -518,6 +571,7 @@ pub async fn check_etebase_server_url(server_url: String) -> CommandResult<Serve
 #[cfg(test)]
 mod tests {
     use super::*;
+    use keyring_core::api::CredentialApi;
 
     /// A small HTTP fixture, including the paths requested by the actual command.
     fn serve_url_check(
@@ -636,6 +690,78 @@ mod tests {
         assert!(!result.ok);
         assert_eq!(result.status, 301);
         assert_eq!(server.join().unwrap(), ["/nested/healthz"]);
+    }
+
+    /// A keystore entry that fails a test touching it without holding
+    /// [`SESSION_FILES`].
+    struct LockedOnly(keyring_core::mock::Cred);
+
+    impl LockedOnly {
+        fn check() {
+            assert!(
+                SESSION_FILES.try_lock().is_err(),
+                "the keystore was touched without the session lock"
+            );
+        }
+    }
+
+    impl CredentialApi for LockedOnly {
+        fn set_secret(&self, secret: &[u8]) -> keyring_core::Result<()> {
+            Self::check();
+            self.0.set_secret(secret)
+        }
+        fn get_secret(&self) -> keyring_core::Result<Vec<u8>> {
+            Self::check();
+            self.0.get_secret()
+        }
+        fn delete_credential(&self) -> keyring_core::Result<()> {
+            Self::check();
+            self.0.delete_credential()
+        }
+        fn get_credential(
+            &self,
+        ) -> keyring_core::Result<Option<std::sync::Arc<keyring_core::Credential>>> {
+            Ok(None)
+        }
+        fn get_specifiers(&self) -> Option<(String, String)> {
+            self.0.get_specifiers()
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+
+    #[test]
+    fn a_refusal_ends_only_the_sign_in_it_was_for() {
+        let dir = std::env::temp_dir().join(format!("ms-session-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(SESSION_FILENAME);
+        let keystore = std::sync::Arc::new(LockedOnly(keyring_core::mock::Cred {
+            specifiers: ("disposable-service".into(), KEYRING_ACCOUNT.into()),
+            inner: std::sync::Mutex::new(std::cell::RefCell::new(Default::default())),
+        }));
+        let key = Entry::new_with_credential(keystore.clone());
+        let first = SignIn("first".into());
+
+        // Signed out and in again while a request of the first sign-in was
+        // out, and that request comes back refused.
+        let stored = StoredSession {
+            username: "ann".into(),
+            server_url: "https://notes.example.com".into(),
+            blob: "second session".into(),
+        };
+        write_session(&path, &key, "second", &stored).unwrap();
+        assert!(end_if_signed_in(&path, &key, &first).is_none());
+        assert!(path.exists());
+        assert_eq!(keystore.0.get_password().unwrap(), "second");
+
+        let second = SignIn("second".into());
+        let ending = end_if_signed_in(&path, &key, &second);
+        assert!(ending.is_some());
+        drop(ending);
+        assert!(!path.exists());
+        assert!(keystore.0.get_password().is_err());
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

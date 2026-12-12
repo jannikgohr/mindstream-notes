@@ -23,7 +23,7 @@ use crate::error::{CommandError, CommandErrorCode, CommandResult};
 
 use super::{
     active_keyring_account, client_for, end_session_locally, persist_account, resolve_server_url,
-    session_path, store_session, try_restore, SessionInfo,
+    session_path, store_session, try_restore_signed_in, SessionInfo,
 };
 
 /// What was typed is not a recovery key: too short, or a typing mistake.
@@ -71,11 +71,11 @@ async fn with_account<T: Send + 'static>(
     let job = app.state::<crate::vault_jobs::Jobs>().enter()?;
     tauri::async_runtime::spawn_blocking(move || {
         let _job = job;
-        let mut account = try_restore(&app)?
+        let (mut account, sign_in) = try_restore_signed_in(&app)?
             .ok_or_else(|| CommandError::refused(REASON_NOT_SIGNED_IN, "not signed in"))?;
         task(&mut account).map_err(|err| {
             if session_is_over(&err) {
-                end_session_locally(&app);
+                end_session_locally(&app, &sign_in);
             }
             refusal(doing, err)
         })

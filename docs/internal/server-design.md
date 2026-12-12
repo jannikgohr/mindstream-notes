@@ -576,7 +576,9 @@ again with the stored main key: the key is equivalent to the password, so
 that path would bypass a second factor. A sync that meets a rejected token
 signs the device out, keeps its notes, and says so in a notification. That is
 `run_session` in [sync/mod.rs](../../src-tauri/src/sync/mod.rs) and
-`end_session_locally` in [auth/mod.rs](../../src-tauri/src/auth/mod.rs). The
+`end_session_locally` in [auth/mod.rs](../../src-tauri/src/auth/mod.rs). It
+signs out only the sign-in the refused request was made with: someone who
+signed in again while it was out stays signed in. The
 change feed asks for that sync the moment the server closes its socket, so the
 device notices within a second.
 
