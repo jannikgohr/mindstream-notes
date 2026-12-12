@@ -463,10 +463,9 @@ ordinary notes. Emptying an existing vault does not seed it again.
 
 A database from before the schema baseline has no `application_id` and is never
 opened as a vault. The worker renames it to `obsolete-<time>-notes.sqlite3` in
-the same pool and starts a fresh one, which imports it once (`old_vault`). The
-import opens the old file read-only under the same pool VFS. The file stays
-because deleting a vault is not the worker's call, and it goes when the site
-data is cleared. A database written by a newer build is refused
+the same pool and starts a fresh one. Nothing reads the old file again. It
+stays because deleting a vault is not the worker's call, and it goes when the
+site data is cleared. A database written by a newer build is refused
 and left in place.
 Browser storage belongs to the origin, so changing hostname, scheme, or port
 selects different storage. Clearing site data deletes it. For eviction see

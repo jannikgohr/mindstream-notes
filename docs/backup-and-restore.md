@@ -92,9 +92,10 @@ The app checks the whole backup before it changes anything. It refuses:
   read.
 
 To bring over the notes in a backup from before 0.5, restore it in the version
-that made it. The next time this version starts, it brings the 0.4 vault over
-(see [Moving to 0.5](moving-to-0.5.md)). Or export the notes in the old version
-and [import](import.md) them here.
+that made it, then start 0.5.1 once, which brings the 0.4 vault over (see
+[Moving to 0.5](https://github.com/jannikgohr/mindstream-notes/blob/v0.5.0/docs/moving-to-0.5.md)), and update from there. Later versions no longer read
+0.4 data. Or export the notes in the old version and [import](import.md) them
+here.
 
 If the app closes or crashes during the restart that applies a restore, it
 finishes the restore the next time it starts, before it opens the vault. If it

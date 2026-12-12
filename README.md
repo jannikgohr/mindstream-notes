@@ -63,9 +63,10 @@ Download the app from the
 sync between devices, set up the server with the
 [self-hosting quick start](docs/self-hosting.md).
 
-If you used 0.4 and sync or share folders, read
-[Moving to 0.5](docs/moving-to-0.5.md) before you update. 0.4 and 0.5 can't
-sync with each other.
+If you used 0.4, update to 0.5.1 first and start it once: it brings your
+notes over, and later versions no longer read 0.4 data.
+[Moving to 0.5](https://github.com/jannikgohr/mindstream-notes/blob/v0.5.0/docs/moving-to-0.5.md) says how, with your devices, shared folders and
+server. 0.4 and 0.5 can't sync with each other.
 
 ## Documentation
 

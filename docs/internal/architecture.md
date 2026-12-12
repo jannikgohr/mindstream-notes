@@ -144,11 +144,9 @@ The schema starts from one baseline at `user_version` 1, marked with a fixed
 `application_id`. Later changes append to the migration list. Opening a vault
 moves a `mindstream.db` without that id to `mindstream-obsolete-<time>-<uuid>.db`
 next to it and starts a fresh database, since nothing can upgrade a file from
-before the baseline. Until 0.5.x is over, the fresh database is made first and
-names the old file. The desktop coordinator imports every vault's file before
-it opens a window; a vault it could not reach imports on its first open behind
-a screen
-(`storage-core/src/old_vault.rs`, see [Moving to 0.5](../moving-to-0.5.md)). A database with a higher `user_version` than the app knows
+before the baseline. Nothing reads the old file: 0.5.0 and 0.5.1 imported a
+0.4 vault from it, and 0.5.2 removed that import. A database with a higher
+`user_version` than the app knows
 is refused with a message to update the app, and stays where it is.
 
 Every time column holds integer milliseconds since the Unix epoch, and so does
@@ -268,7 +266,9 @@ reaches the server stays out of closures: pages are walked with
   server's body stands there. A sign-out
   keeps `sync_items`, and another account signing in drops it
   (`sync::changes::sign_in`). `moves_seen` stays apart: it holds deletes other
-  devices made, not items this device has.
+  devices made, not items this device has. The `held` column of `sync_items`
+  is unused: nothing sets it since deleted folders stay deleted (#341), and
+  dropping it means rebuilding the table, whose `CHECK` names it.
 - **Live collaboration.** The collab providers exchange encrypted Yjs updates
   through the note's room on the server (above), separate from at-rest sync.
 
