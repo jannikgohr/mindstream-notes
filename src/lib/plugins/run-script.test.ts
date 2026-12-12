@@ -19,12 +19,14 @@ vi.mock('$lib/api/plugin-note-data', async (importOriginal) => ({
 // The compiler itself is Wasm the unit tests do not build; this engine
 // stands in for it behind the real argument handling.
 const compile = vi.hoisted(() =>
-  vi.fn((source: string, format: string, page?: number) => ({
-    status: source.includes('#bad') ? 1 : 0,
-    output: new TextEncoder().encode(`${format}:${page ?? ''}`),
-    stderr: source.includes('#bad') ? 'error: unknown variable: bad\n' : '',
-    free() {}
-  }))
+  vi.fn(
+    (source: string, format: string, page?: number, _deadline?: number) => ({
+      status: source.includes('#bad') ? 1 : 0,
+      output: new TextEncoder().encode(`${format}:${page ?? ''}`),
+      stderr: source.includes('#bad') ? 'error: unknown variable: bad\n' : '',
+      free() {}
+    })
+  )
 );
 vi.mock('./browser-tools', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./browser-tools')>();
@@ -140,8 +142,10 @@ it("starts a call's deadline only after the call before it is done", async () =>
   ]);
   expect(posted.map((message) => Object.keys(message)[1])).toEqual([
     'started',
+    'ended',
     'output',
     'started',
+    'ended',
     'output'
   ]);
 });
@@ -279,7 +283,12 @@ describe('Typst', () => {
         preview: { mime: 'application/pdf', dataBase64: btoa('pdf:') },
         diagnostics: []
       });
-      expect(compile).toHaveBeenLastCalledWith('= Hi', 'pdf', undefined);
+      expect(compile).toHaveBeenLastCalledWith(
+        '= Hi',
+        'pdf',
+        undefined,
+        expect.any(Number)
+      );
       expect(
         await runPluginScript(TYPST, 'exportDocument', {
           format: 'svg',
@@ -300,6 +309,30 @@ describe('Typst', () => {
       vi.unstubAllEnvs();
     }
     expect(browserNativeToolStatus(TYPST, 'typst').available).toBe(false);
+  });
+
+  it('reports a compile that runs past its own limit as a timeout', async () => {
+    vi.stubEnv('VITE_TYPST_COMPILER', '/typst/abc/');
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      // The plugin asks for 30 s, which its 5 s + 30 s ceiling leaves it.
+      compile.mockImplementationOnce((_source, _format, _page, deadline) => {
+        expect(deadline).toBe(Date.now() + 30_000);
+        vi.setSystemTime(deadline!);
+        throw new WebAssembly.RuntimeError('unreachable');
+      });
+      expect(
+        await runPluginScript(TYPST, 'renderDocument', { body: '= Hi' })
+      ).toEqual({
+        preview: { mime: 'application/pdf', dataBase64: '' },
+        diagnostics: [
+          { severity: 'error', message: 'Typst timed out while compiling.' }
+        ]
+      });
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    }
   });
 
   it('exports its source', async () => {

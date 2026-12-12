@@ -6,7 +6,8 @@
  *
  * Host calls are synchronous and OPFS is not. A call therefore works on a copy
  * of the plugin's files read before it starts, and its changes are written
- * back in order once it returns. Paths, refusals and listing order follow
+ * back in order once it returns. Each change is also reported as it happens,
+ * so the page can write back a call it had to end. Paths, refusals and listing order follow
  * `storage_*` in `src-tauri/plugin-runtime/src/host.rs` and `paths.rs`.
  */
 
@@ -67,7 +68,15 @@ export type StorageChange =
 export class PluginFiles {
   readonly changes: StorageChange[] = [];
 
-  constructor(private readonly root: Dir = new Map()) {}
+  constructor(
+    private readonly root: Dir = new Map(),
+    private readonly onChange?: (change: StorageChange) => void
+  ) {}
+
+  private record(change: StorageChange): void {
+    this.changes.push(change);
+    this.onChange?.(change);
+  }
 
   private find(path: string[]): Node | undefined {
     let node: Node | undefined = this.root;
@@ -116,7 +125,7 @@ export class PluginFiles {
     const name = path[path.length - 1];
     if (isDir(dir.get(name))) refuse('failed', `'${rel}' is a directory`);
     dir.set(name, { text: contents, bytes: utf8Length(contents) });
-    this.changes.push({ kind: 'write', path, text: contents });
+    this.record({ kind: 'write', path, text: contents });
   }
 
   /** `storage_delete`: removes a file or a tree. Nothing there succeeds. */
@@ -126,7 +135,7 @@ export class PluginFiles {
     const name = path[path.length - 1];
     if (!isDir(parent) || !parent.has(name)) return;
     parent.delete(name);
-    this.changes.push({ kind: 'delete', path });
+    this.record({ kind: 'delete', path });
   }
 }
 
@@ -190,11 +199,12 @@ async function readDirectory(handle: FileSystemDirectoryHandle): Promise<Dir> {
 /** The plugin's files in the vault at `directory`, as they are now. */
 export async function loadPluginFiles(
   directory: string,
-  pluginId: string
+  pluginId: string,
+  onChange?: (change: StorageChange) => void
 ): Promise<PluginFiles> {
   const root = await navigator.storage.getDirectory();
   const dir = await openDirectory(root, location(directory, pluginId), false);
-  return new PluginFiles(dir ? await readDirectory(dir) : undefined);
+  return new PluginFiles(dir ? await readDirectory(dir) : undefined, onChange);
 }
 
 interface SyncAccessHandle {
