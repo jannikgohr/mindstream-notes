@@ -17,6 +17,7 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 reqwest = { version = "0.12", default-features = false }
 log = "0.4"
 rusqlite = "=0.39.0"
+sha2 = "0.10"
 chrono = { version = "0.4", default-features = false }
 js-sys = "0.3"
 serde = { version = "1", features = ["derive"] }
