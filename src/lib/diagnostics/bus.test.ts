@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { DiagnosticBus, isAbortError, resolveOverlaps } from './bus';
 import type {
   Diagnostic,
@@ -790,28 +790,37 @@ describe('owner grace', () => {
   it('draws the fallback once the grace expires', async () => {
     // A service that hangs rather than failing must not take spellchecking
     // down with it.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const bus = new DiagnosticBus();
     const owner = slowOwner('lt', 'teh');
     bus.register(owner.provider);
     bus.register(dictionary);
 
     const partials: string[][] = [];
+    let drawn: (sources: string[]) => void = () => {};
+    const firstPartial = new Promise<string[]>((resolve) => (drawn = resolve));
     const done = bus.check(segments(['teh cat', 0]), {
       languages: ['en'],
       owners: { spelling: 'lt' },
-      ownerGraceMs: 5,
-      onPartial: (d) => partials.push(d.map((x) => x.source))
+      ownerGraceMs: 1000,
+      onPartial: (d) => {
+        partials.push(d.map((x) => x.source));
+        drawn(partials[0]);
+      }
     });
 
     // Nothing yet: the owner is still working, and the dictionary is not
     // asked while that is true.
-    await settle();
+    await vi.advanceTimersByTimeAsync(999);
     expect(partials).toEqual([]);
 
     // The grace expiring is what asks it — for an owner that hangs rather
     // than failing, this is the only thing that ever does.
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(partials.at(-1)).toEqual(['spell']);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await firstPartial).toEqual(['spell']);
 
     // And the owner's answer still replaces it when it finally lands.
     owner.release();
@@ -926,6 +935,10 @@ describe('owner grace', () => {
   it('stops the grace timer when the check is over', async () => {
     // A timer that outlived its check would publish a composition of a
     // document the editor has already moved on from.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const bus = new DiagnosticBus();
     bus.register(dictionary);
     bus.register({
@@ -938,12 +951,10 @@ describe('owner grace', () => {
     await bus.check(segments(['teh cat', 0]), {
       languages: ['en'],
       owners: { spelling: 'lt' },
-      ownerGraceMs: 5,
+      ownerGraceMs: 1000,
       onPartial: (d) => partials.push(d.map((x) => x.source))
     });
-    const seen = partials.length;
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(partials.length).toBe(seen);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
 

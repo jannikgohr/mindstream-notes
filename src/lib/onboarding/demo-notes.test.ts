@@ -6,7 +6,7 @@
  * These run the editor the app runs, on every file under `./demo-notes/`.
  */
 
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { DemoNote } from '$lib/api/onboarding';
 import {
   editorViewCtx,
@@ -51,6 +51,16 @@ const PLAIN_NODES = new Set([
   'table_header',
   'table_cell'
 ]);
+
+// Every Milkdown editor leaves a 3 s timeout per startup step that nothing
+// clears. Fired after this file's environment is gone, it throws, and the
+// run fails with every test green. Fake ones are dropped unfired.
+beforeAll(() => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+});
+afterAll(() => {
+  vi.useRealTimers();
+});
 
 function nodeNames(state: number[]): Set<string> {
   const doc = new Y.Doc();
@@ -106,10 +116,12 @@ async function open(
     const collab = ctx.get(collabServiceCtx);
     collab.bindDoc(doc);
     collab.connect();
+    // connect() renders the note, and the plugins answer that render, but
+    // y-prosemirror writes their answers back only on the next transaction,
+    // whatever the user does first.
+    const view = ctx.get(editorViewCtx);
+    view.dispatch(view.state.tr);
   });
-  // y-prosemirror renders on a zero-delay timer, and the plugins answer
-  // that render.
-  await new Promise((resolve) => setTimeout(resolve, 50));
   const markdown = crepe.editor.action((ctx) =>
     ctx.get(serializerCtx)(ctx.get(editorViewCtx).state.doc)
   );
