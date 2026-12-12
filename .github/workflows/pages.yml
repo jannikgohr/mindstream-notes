@@ -10,7 +10,10 @@
 name: Web demo
 
 on:
+  # Default types plus ready_for_review: a draft skips the jobs below, and
+  # marking it ready runs them.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - '.github/workflows/pages.yml'
       - 'e2e-tests/demo/**'
@@ -40,6 +43,7 @@ concurrency:
 
 jobs:
   build:
+    if: github.event.pull_request.draft != true
     # 26.04 runners fail apt-get update on a Microsoft source that answers 403.
     runs-on: ubuntu-24.04
     timeout-minutes: 20

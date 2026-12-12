@@ -148,6 +148,11 @@ first is not decided yet. See
 one runs. What the end-to-end suites cover is in
 [docs/internal/e2e/flows.md](docs/internal/e2e/flows.md).
 
+A draft pull request runs only change detection and the formatting check, in
+every workflow. Open one as a draft while you work, test locally, and mark it
+ready when it is finished and rebased: that runs everything else once. A push
+to a ready pull request runs it all again.
+
 Workflows and composite actions reference every action, `actions/*` included,
 by full commit SHA with the version in a trailing comment. Dependabot
 ([`.github/dependabot.yml`](.github/dependabot.yml)) moves them forward in one

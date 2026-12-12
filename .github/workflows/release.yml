@@ -43,7 +43,10 @@ name: Release
 on:
   push:
     tags: ['v*.*.*']
+  # Default types plus ready_for_review: a draft skips the jobs below, and
+  # marking it ready runs them.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - '.github/workflows/release.yml'
       - 'src-tauri/tauri.conf.json'
@@ -71,6 +74,7 @@ jobs:
   # can all upload into the same `releaseId`. Without this, parallel
   # tauri-action runs race each other creating the same release.
   create-release:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -32,7 +32,10 @@
 name: Server image
 
 on:
+  # Default types plus ready_for_review: a draft skips the jobs below, and
+  # marking it ready runs them.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       # What Dockerfile.dockerignore lets into the build, and the compose
       # file the image is tried under.
@@ -81,6 +84,7 @@ env:
 jobs:
   build:
     name: Build (${{ matrix.arch }})
+    if: github.event.pull_request.draft != true
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 20
     strategy:

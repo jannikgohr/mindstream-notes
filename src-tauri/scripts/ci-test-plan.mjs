@@ -54,7 +54,12 @@ function readChanged(file) {
   }
 }
 
-/** Select checks without starting browsers or building the app. */
+/**
+ * Select checks without starting browsers or building the app.
+ *
+ * A draft PR runs none of them, whatever its labels say: the ready_for_review
+ * event runs them once, with the labels the PR has by then.
+ */
 export function testPlan({
   event,
   action,
@@ -62,20 +67,22 @@ export function testPlan({
   labels = [],
   draft,
   code,
+  server,
   collab
 }) {
-  const ignoredLabel =
+  const skip =
     event === 'pull_request' &&
-    action === 'labeled' &&
-    !RERUN_LABELS.includes(label);
+    (draft || (action === 'labeled' && !RERUN_LABELS.includes(label)));
   const force = event === 'workflow_dispatch' || labels.includes('ci:app-e2e');
-  const runCode = !ignoredLabel && (force || code);
-  const e2e = runCode && (event !== 'pull_request' || !draft || force);
   const suites = ['single'];
   if (force || event === 'push' || collab) {
     suites.push('multi', 'multi-sharing', 'multi-a2');
   }
-  return { code: runCode, e2e, suites };
+  return {
+    code: !skip && (force || code),
+    server: !skip && (event === 'workflow_dispatch' || server),
+    suites
+  };
 }
 
 if (
@@ -91,11 +98,12 @@ if (
     labels,
     draft: env.DRAFT === 'true',
     code: env.CODE === 'true',
+    server: env.SERVER === 'true',
     collab: env.COLLAB === 'true'
   });
   appendFileSync(
     env.GITHUB_OUTPUT,
-    `code=${plan.code}\ne2e=${plan.e2e}\nlist=${JSON.stringify(plan.suites)}\n`
+    `code=${plan.code}\nserver=${plan.server}\nlist=${JSON.stringify(plan.suites)}\n`
   );
   const systems = desktopSystems({
     event: env.EVENT,
