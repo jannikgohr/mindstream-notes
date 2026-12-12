@@ -884,6 +884,278 @@ fn a_folder_push_keeps_a_move_put_up_after_the_pull() {
     );
 }
 
+/// Three notes this device and another both had. The other moves one into a
+/// folder, trashes one and renames one; this device edits the text of all
+/// three. What a pull here would leave of the other's changes, see
+/// docs/internal/limitations.md: the later move places the row and brings
+/// its trash state, while an unsent body edit keeps the local name.
+fn notes_changed_on_both(name: &str) -> (Account, String, Db, Db) {
+    use super::quarantine::{new_note, signup, sync};
+    let (account, username) = signup(name);
+    let here = open_memory_for_tests();
+    for id in ["moved", "trashed", "renamed"] {
+        new_note(&here, id);
+    }
+    here.with_conn(|c| {
+        c.execute(
+            "INSERT INTO collections (id, name, created, modified) VALUES ('b', 'B', 1, 1)",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    sync(&here, &account, &username).unwrap();
+    let there = open_memory_for_tests();
+    sync(&there, &account, &username).unwrap();
+    let update =
+        |db: &Db, id: &str, title: Option<&str>, body: Option<&str>, parent: Option<&str>| {
+            db.with_conn_mut(|c| {
+                mindstream_storage_core::notes::update(
+                    c,
+                    mindstream_storage_core::notes::UpdateNote {
+                        id: id.into(),
+                        title: title.map(str::to_string),
+                        body: body.map(str::to_string),
+                        parent_collection_id: parent.map(|p| Some(p.to_string())),
+                        position: None,
+                        tags: None,
+                        yrs_state: None,
+                        base_revision: None,
+                    },
+                )
+            })
+            .unwrap();
+        };
+    for id in ["moved", "trashed", "renamed"] {
+        update(&here, id, None, Some("edited here"), None);
+    }
+    update(&there, "moved", None, None, Some("b"));
+    there
+        .with_conn(|c| mindstream_storage_core::notes::trash(c, "trashed"))
+        .unwrap();
+    update(&there, "renamed", Some("renamed there"), None, None);
+    (account, username, here, there)
+}
+
+/// What the server holds of the notes from [`notes_changed_on_both`]: the
+/// moved note's folder, whether the trashed one is in the trash, the
+/// renamed one's name, and each body.
+fn notes_on_server(im: &ItemManager, here: &Db) -> (Option<String>, bool, String, [String; 3]) {
+    let payload = |id: &str| -> NotePayload {
+        let uid = live_uid(here, "note", id);
+        rmp_serde::from_slice(&im.fetch(&uid, None).unwrap().content().unwrap()).unwrap()
+    };
+    let (moved, trashed, renamed) = (payload("moved"), payload("trashed"), payload("renamed"));
+    (
+        moved.parent_folder_id,
+        trashed.trashed_at.is_some(),
+        renamed.title,
+        [moved.body, trashed.body, renamed.body],
+    )
+}
+
+/// sync-3#13: the push takes in a note revision put up after this device's
+/// pull (`unseen` in `push_notes`) as a pull would. Known failure: it merges
+/// the text and sends this device's folder and trash state, so the other
+/// device's move and trash are undone on the server.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_note_push_keeps_a_move_put_up_after_the_pull() {
+    use super::quarantine::{sync, vault_items};
+    let (account, username, here, there) = notes_changed_on_both("unseen-note-move");
+    sync(&there, &account, &username).unwrap();
+    let im = vault_items(&here, &account);
+    let (folder, in_trash, name, _) = notes_on_server(&im, &here);
+    assert_eq!(
+        (folder.as_deref(), in_trash, name.as_str()),
+        (Some("b"), true, "renamed there")
+    );
+
+    let mut report = SyncReport::default();
+    push_notes(
+        &here,
+        &im,
+        &mut report,
+        None,
+        &Sources::default(),
+        &mut room_keys::Learned::default(),
+        None,
+    )
+    .unwrap();
+    assert_eq!((report.notes_pushed, report.conflicts_resolved), (3, 3));
+    let (folder, in_trash, name, bodies) = notes_on_server(&im, &here);
+    assert_eq!(
+        bodies,
+        ["edited here", "edited here", "edited here"].map(String::from)
+    );
+    assert_eq!(name, "renamed", "an unsent body edit keeps the local name");
+    assert_eq!(
+        (folder.as_deref(), in_trash),
+        (Some("b"), true),
+        "the other device's later move and trash stand"
+    );
+}
+
+/// The device that moved and trashed the notes takes the push of
+/// [`a_note_push_keeps_a_move_put_up_after_the_pull`] in on its next sync:
+/// what it lost there, it loses here too.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_note_push_over_an_unseen_move_undoes_it_on_the_moving_device() {
+    use super::quarantine::{sync, vault_items};
+    let (account, username, here, there) = notes_changed_on_both("unseen-note-move-back");
+    sync(&there, &account, &username).unwrap();
+    let im = vault_items(&here, &account);
+    push_notes(
+        &here,
+        &im,
+        &mut SyncReport::default(),
+        None,
+        &Sources::default(),
+        &mut room_keys::Learned::default(),
+        None,
+    )
+    .unwrap();
+    sync(&there, &account, &username).unwrap();
+    let row = |id: &str| -> (Option<String>, bool, String) {
+        there
+            .with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT parent_collection_id, trashed_at IS NOT NULL, title FROM notes
+                     WHERE id = ?1",
+                    params![id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )?)
+            })
+            .unwrap()
+    };
+    assert_eq!(row("renamed").2, "renamed");
+    assert_eq!(
+        (row("moved").0.as_deref(), row("trashed").1),
+        (Some("b"), true),
+        "the move and trash made here stand"
+    );
+}
+
+/// Control for the tests above: the same notes taken in by a pull before
+/// the push keep the other device's move and trash, and the local name.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_pull_before_the_push_keeps_a_move_and_the_local_name() {
+    use super::quarantine::{sync, vault_items};
+    let (account, username, here, there) = notes_changed_on_both("pulled-note-move");
+    sync(&there, &account, &username).unwrap();
+    sync(&here, &account, &username).unwrap();
+    let im = vault_items(&here, &account);
+    let (folder, in_trash, name, bodies) = notes_on_server(&im, &here);
+    assert_eq!(
+        bodies,
+        ["edited here", "edited here", "edited here"].map(String::from)
+    );
+    assert_eq!(
+        (folder.as_deref(), in_trash, name.as_str()),
+        (Some("b"), true, "renamed")
+    );
+}
+
+/// sync-3#13 on the transaction's retry: the revision went up after the
+/// push fetched the note, the transaction fails with a conflict and
+/// `transact_or_resolve` merges onto the server's revision. Known failure,
+/// as in [`a_note_push_keeps_a_move_put_up_after_the_pull`].
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_note_push_retried_after_a_conflict_keeps_a_later_move() {
+    use super::quarantine::{sync, vault_items};
+    let (account, username, here, there) = notes_changed_on_both("conflict-note-move");
+    let im = vault_items(&here, &account);
+    // What this device's push fetched and built, before the other device's
+    // revisions went up: the pulled revision with this device's text.
+    let mut stale: Vec<Item> = ["moved", "trashed", "renamed"]
+        .iter()
+        .map(|id| {
+            let mut item = im.fetch(&live_uid(&here, "note", id), None).unwrap();
+            let content = with_field(&item.content().unwrap(), "body", "edited here".into());
+            item.set_content(&content).unwrap();
+            item
+        })
+        .collect();
+    sync(&there, &account, &username).unwrap();
+    let (folder, in_trash, name, _) = notes_on_server(&im, &here);
+    assert_eq!(
+        (folder.as_deref(), in_trash, name.as_str()),
+        (Some("b"), true, "renamed there")
+    );
+
+    let mut conflicts = 0;
+    transact_or_resolve(&im, &mut stale, &mut conflicts).unwrap();
+    assert_eq!(conflicts, 1);
+    let (folder, in_trash, name, bodies) = notes_on_server(&im, &here);
+    assert_eq!(
+        bodies,
+        ["edited here", "edited here", "edited here"].map(String::from)
+    );
+    assert_eq!(name, "renamed", "an unsent body edit keeps the local name");
+    assert_eq!(
+        (folder.as_deref(), in_trash),
+        (Some("b"), true),
+        "the other device's later move and trash stand"
+    );
+}
+
+/// sync-3#5: a folder renamed here goes up in a transaction that fails
+/// because another device moved the folder after this push fetched it. The
+/// retry rides the server's etag with this device's payload. A pull would
+/// let the later move place the folder.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_folder_push_retried_after_a_conflict_keeps_a_later_move() {
+    use super::quarantine::{signup, sync, vault_items};
+    use mindstream_storage_core::collections::{update, UpdateCollection};
+    let (account, username) = signup("conflict-folder-move");
+    let here = open_memory_for_tests();
+    here.with_conn(|c| {
+        c.execute_batch(
+            "INSERT INTO collections (id, name, created, modified) VALUES ('b', 'B', 1, 1);
+             INSERT INTO collections (id, name, created, modified) VALUES ('f', 'F', 1, 1);",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    sync(&here, &account, &username).unwrap();
+    let there = open_memory_for_tests();
+    sync(&there, &account, &username).unwrap();
+    let im = vault_items(&here, &account);
+    let uid = live_uid(&here, "folder", "f");
+    let mut stale = vec![im.fetch(&uid, None).unwrap()];
+    let content = with_field(&stale[0].content().unwrap(), "name", "F here".into());
+    stale[0].set_content(&content).unwrap();
+    there
+        .with_conn(|c| {
+            update(
+                c,
+                UpdateCollection {
+                    id: "f".into(),
+                    name: None,
+                    parent_collection_id: Some(Some("b".into())),
+                    position: None,
+                },
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    sync(&there, &account, &username).unwrap();
+
+    let mut conflicts = 0;
+    transact_or_resolve(&im, &mut stale, &mut conflicts).unwrap();
+    assert_eq!(conflicts, 1);
+    let pushed: FolderPayload =
+        rmp_serde::from_slice(&im.fetch(&uid, None).unwrap().content().unwrap()).unwrap();
+    assert_eq!(
+        (pushed.name.as_str(), pushed.parent_folder_id.as_deref()),
+        ("F here", Some("b"))
+    );
+}
+
 /// An attachment and a signature changed here and, after this device's
 /// pull, by a later version on another device. A pull of that revision
 /// takes it whole, so the push leaves it standing.
