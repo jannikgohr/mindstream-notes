@@ -570,7 +570,7 @@ const PERM_NOTES_WATCH: &str = "notes.watch";
 const MAX_ARTIFACT_BYTES: u64 = 512 * 1024 * 1024;
 
 fn sha256_hex(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    hex::encode(Sha256::digest(bytes))
 }
 
 fn require_enabled(record: &PluginRecord) -> AppResult<()> {

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::discovery::{self, DiscoveredPlugin, PluginFiles};
@@ -85,6 +86,7 @@ fn parse(raw: &[u8]) -> AppResult<Catalog> {
 }
 
 fn load(root: &Path) -> AppResult<Catalog> {
+    let canonical_root = root.canonicalize()?;
     for name in [
         "plugins",
         "plugin-packages",
@@ -94,7 +96,7 @@ fn load(root: &Path) -> AppResult<Catalog> {
         "plugin-artifacts",
     ] {
         let path = root.join(name);
-        if path.exists() && !path.canonicalize()?.starts_with(root.canonicalize()?) {
+        if path.exists() && !path.canonicalize()?.starts_with(&canonical_root) {
             return Err(AppError::InvalidArg(format!(
                 "plugin directory escapes app root: {name}"
             )));
@@ -139,15 +141,63 @@ fn package_path(root: &Path, hash: &str) -> PathBuf {
     root.join("plugin-packages").join(hash)
 }
 
-fn storage_hash(plugin: &DiscoveredPlugin) -> AppResult<String> {
-    let mut files = plugin.files.collect()?;
-    files.sort_by(|a, b| a.0.cmp(&b.0));
-    let raw = serde_json::to_vec(&files).map_err(|e| AppError::InvalidArg(e.to_string()))?;
-    Ok(super::sha256_hex(&raw))
+/// SHA-256 of `serde_json::to_vec` of the path-sorted `(path, bytes)` list.
+/// Catalogs store these digests, so the hashed bytes must never change. They
+/// are streamed because a JSON integer array is about four times the file.
+fn storage_hash(files: &[(String, Vec<u8>)]) -> AppResult<String> {
+    const CHUNK: usize = 1 << 16;
+    let mut sorted: Vec<_> = files.iter().collect();
+    sorted.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut hasher = Sha256::new();
+    let mut buf = Vec::with_capacity(CHUNK + 64);
+    buf.push(b'[');
+    for (i, (path, bytes)) in sorted.into_iter().enumerate() {
+        if i > 0 {
+            buf.push(b',');
+        }
+        buf.push(b'[');
+        serde_json::to_writer(&mut buf, path).map_err(|e| AppError::InvalidArg(e.to_string()))?;
+        buf.extend_from_slice(b",[");
+        for (j, &byte) in bytes.iter().enumerate() {
+            if j > 0 {
+                buf.push(b',');
+            }
+            if byte >= 100 {
+                buf.push(b'0' + byte / 100);
+            }
+            if byte >= 10 {
+                buf.push(b'0' + byte / 10 % 10);
+            }
+            buf.push(b'0' + byte % 10);
+            if buf.len() >= CHUNK {
+                hasher.update(&buf);
+                buf.clear();
+            }
+        }
+        buf.extend_from_slice(b"]]");
+    }
+    buf.push(b']');
+    hasher.update(&buf);
+    Ok(hex::encode(hasher.finalize()))
+}
+
+fn plugin_hash(plugin: &DiscoveredPlugin) -> AppResult<String> {
+    storage_hash(&plugin.files.collect()?)
+}
+
+/// One read of a package directory serves its storage hash and its plugin.
+fn read_package(path: PathBuf) -> AppResult<(DiscoveredPlugin, String)> {
+    let files = PluginFiles::Fs(path);
+    let all = files.collect()?;
+    let hash = storage_hash(&all)?;
+    Ok((
+        discovery::read_collected(files, &all, super::SOURCE_INSTALLED)?,
+        hash,
+    ))
 }
 
 pub(super) fn publish(root: &Path, plugin: &DiscoveredPlugin) -> AppResult<String> {
-    let digest = storage_hash(plugin)?;
+    let digest = plugin_hash(plugin)?;
     let destination = package_path(root, &digest);
     if fs::symlink_metadata(&destination).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
         return Err(AppError::InvalidArg(
@@ -155,9 +205,8 @@ pub(super) fn publish(root: &Path, plugin: &DiscoveredPlugin) -> AppResult<Strin
         ));
     }
     if destination.exists() {
-        let existing =
-            discovery::read_plugin(PluginFiles::Fs(destination), super::SOURCE_INSTALLED)?;
-        if storage_hash(&existing)? != digest
+        let (existing, existing_hash) = read_package(destination)?;
+        if existing_hash != digest
             || existing.id != plugin.id
             || existing.checksum != plugin.checksum
             || existing.signer != plugin.signer
@@ -176,8 +225,8 @@ pub(super) fn publish(root: &Path, plugin: &DiscoveredPlugin) -> AppResult<Strin
     for (rel, bytes) in plugin.files.collect()? {
         crate::atomic_file::write(&staging.join(rel), &bytes)?;
     }
-    let copied = discovery::read_plugin(PluginFiles::Fs(staging.clone()), super::SOURCE_INSTALLED)?;
-    if storage_hash(&copied)? != digest
+    let (copied, copied_hash) = read_package(staging.clone())?;
+    if copied_hash != digest
         || copied.id != plugin.id
         || copied.checksum != plugin.checksum
         || copied.signer != plugin.signer
@@ -217,7 +266,7 @@ pub fn prepare(root: &Path, selected: &Path) -> AppResult<bool> {
             if builtin_ids.contains(&plugin.id) {
                 continue;
             }
-            let mut digest = storage_hash(&plugin)?;
+            let mut digest = plugin_hash(&plugin)?;
             let receipt = input_receipt(source, &plugin.id)?;
             if catalog.imported.get(&receipt) == Some(&digest) {
                 continue;
@@ -367,7 +416,7 @@ fn install_with_policy(root: &Path, source: &Path, missing_only: bool) -> AppRes
         // imported. An immediate remove must not race its next discovery.
         catalog
             .imported
-            .insert(input_receipt(parent, &plugin.id)?, storage_hash(&plugin)?);
+            .insert(input_receipt(parent, &plugin.id)?, plugin_hash(&plugin)?);
     }
     save(root, &catalog)?;
     collect_retired(root, &catalog)?;
@@ -403,18 +452,15 @@ pub fn discover(directory: &Path, id: Option<&str>) -> AppResult<Vec<DiscoveredP
         let lease = lease_file(root, &hash)?;
         crate::file_lock::try_lock_shared(&lease)
             .map_err(|e| AppError::InvalidArg(format!("package busy: {e}")))?;
-        let mut plugin = match discovery::read_plugin(
-            PluginFiles::Fs(package_path(root, &hash)),
-            super::SOURCE_INSTALLED,
-        ) {
-            Ok(plugin) => plugin,
+        let (mut plugin, stored_hash) = match read_package(package_path(root, &hash)) {
+            Ok(read) => read,
             Err(e) if id.is_none() => {
                 log::warn!("[plugins] skipping package {plugin_id}: {e}");
                 continue;
             }
             Err(e) => return Err(e),
         };
-        if plugin.id != plugin_id || storage_hash(&plugin)? != hash {
+        if plugin.id != plugin_id || stored_hash != hash {
             if id.is_none() {
                 log::warn!("[plugins] package {plugin_id} failed integrity verification");
                 continue;
@@ -639,4 +685,27 @@ pub fn require_generation(conn: &rusqlite::Connection, plugin: &DiscoveredPlugin
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn storage_hash_keeps_the_digest_catalogs_store() {
+        let files = vec![
+            (
+                "z/plugin.wasm".to_string(),
+                (0..=255).cycle().take(70_000).collect(),
+            ),
+            ("manifest.json".to_string(), b"{}".to_vec()),
+            ("empty".to_string(), Vec::new()),
+            (
+                "a \"q\" \\ \n\u{1}é.txt".to_string(),
+                vec![0, 9, 10, 99, 100, 255],
+            ),
+        ];
+        let mut sorted = files.clone();
+        sorted.sort_by(|a, b| a.0.cmp(&b.0));
+        let expected = super::super::sha256_hex(&serde_json::to_vec(&sorted).unwrap());
+        assert_eq!(super::storage_hash(&files).unwrap(), expected);
+    }
 }
