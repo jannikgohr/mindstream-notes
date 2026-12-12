@@ -458,7 +458,7 @@ pub async fn run(
         db.with_conn(|c| mindstream_storage_core::old_vault::settle_share(c, open.scope()))?;
     }
     db.with_conn_mut(follow_parent_space)?;
-    db.with_conn_mut(finish_waiting)?;
+    db.with_conn_mut(|c| finish_waiting(c, shared.complete))?;
     if !holds_remain(db)? {
         db.with_conn(forget_moves_seen)?;
     }

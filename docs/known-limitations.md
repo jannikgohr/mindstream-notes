@@ -65,7 +65,8 @@ own notes or a folder you can only view, it stays where they put it. Your edit
 is kept as a copy where the note used to be, named `<title> (conflict, <date>)`.
 A note you have open moves to the copy with a short notice. If the note, or
 its folder, moved to another shared folder you can edit, your edit goes into
-the moved note instead.
+the moved note instead. If it moved more than once across shared folders
+before your device synced, your edit is kept as a copy.
 
 ### Renames and moves don't merge
 

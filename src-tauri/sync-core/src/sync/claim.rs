@@ -19,10 +19,11 @@
 //! believed when it came from where a move this device has not sent yet
 //! starts, see [`resolve_pending`].
 //!
-//! A row whose item was moved away waits for the item to come, `awaiting`
-//! it, or under `grace` while it went to a space this device does not have:
-//! another space may still carry the move on to one it has. A row that was
-//! clean is not kept waiting. It goes, and the item makes it again.
+//! A row whose item was moved away waits for that item to come (`awaiting`
+//! it), one step only: a row whose item went where this device cannot
+//! follow, or whose awaited item moved on or was deleted before it came,
+//! keeps what it holds as a copy, see [`give_up`]. A row that was clean is
+//! not kept waiting. It goes, and the item makes it again.
 //!
 //! Two moves of one row made while apart both start from the same item, and
 //! the second device to sync finds it gone or changed. It decides by the
@@ -34,10 +35,9 @@ use super::*;
 use mindstream_storage_core::deleted_notes;
 use mindstream_storage_core::moves::{read_key, MoveKey, KEY_COLUMNS};
 
-/// How many syncs a row waits for an item of a space it can see, or one of
-/// a space it cannot see under `grace`, before it stays where it is.
+/// How many syncs a row waits for an item of a space it may write to before
+/// it gives up: a pull of that space that failed or was paused, say.
 const AWAITS: i64 = 3;
-const GRACE: i64 = 1;
 
 /// What becomes of a pulled item.
 pub(super) enum Pulled<T> {
@@ -254,9 +254,12 @@ pub(super) fn follow_missed_move(
 
 /// Let the row `id` wait for the item `to`, having been the item `from`.
 fn wait_for(conn: &Connection, table: &str, id: &str, from: &Link, to: &Link) -> AppResult<()> {
-    let claim = match reach(conn, &to.space)? {
-        Reach::Writable => "awaiting",
-        Reach::Unseen => "grace",
+    // A space not seen yet may still be pulled in this sync, as one shared
+    // since the last: [`finish_waiting`] asks again once every space has
+    // been.
+    let writable = match reach(conn, &to.space)? {
+        Reach::Writable => true,
+        Reach::Unseen => false,
         // That folder would keep nothing of what the row holds.
         Reach::ReadOnly => return give_up(conn, table, id, Lost::Moved),
     };
@@ -264,13 +267,13 @@ fn wait_for(conn: &Connection, table: &str, id: &str, from: &Link, to: &Link) ->
     conn.execute(
         &format!(
             "UPDATE {table}
-                SET claim = ?2, waited = 0,
-                    from_space = ?3, from_uid = ?4, awaits_space = ?5, awaits_uid = ?6
+                SET claim = 'awaiting', waited = 0,
+                    from_space = ?2, from_uid = ?3, awaits_space = ?4, awaits_uid = ?5
               WHERE id = ?1"
         ),
-        params![id, claim, from.space, from.uid, to.space, to.uid],
+        params![id, from.space, from.uid, to.space, to.uid],
     )?;
-    if table == "notes" && claim == "awaiting" {
+    if table == "notes" && writable {
         let target = scope_of_space(conn, &to.space)?;
         mindstream_storage_core::sharing::rehome_assets_for_notes(
             conn,
@@ -334,6 +337,10 @@ fn give_up(conn: &Connection, table: &str, id: &str, lost: Lost) -> AppResult<()
                 }
                 conn.execute("DELETE FROM collections WHERE id = ?1", params![id])?;
                 return Ok(());
+            }
+            // Its id went with the item: what is in it stays, at the top.
+            "collections" if !mindstream_storage_core::sharing::is_share_anchor(conn, id)? => {
+                return drop_folder(conn, id);
             }
             _ => {}
         }
@@ -575,19 +582,17 @@ fn deleted_item(
         let rows = stmt.query_map(params![here.space, here.uid], |r| r.get(0))?;
         rows.collect::<rusqlite::Result<_>>()?
     };
+    // The item it waits for went before it came. Moved on: a move is
+    // followed one step only. Deleted for good, by its own delete: the id
+    // lives nowhere, and the edit wins.
     for id in waiting {
         matched = true;
-        // The item it waits for was never seen: its own delete has to say
-        // it was this row.
-        if fate.row.as_deref() != Some(id.as_str()) {
-            give_up(conn, table, &id, Lost::Moved)?;
-            continue;
-        }
-        match &fate.moved_to {
-            Some(to) => wait_for(conn, table, &id, &here, to)?,
-            // Moved, then deleted for good where it went.
-            None => give_up(conn, table, &id, Lost::Deleted)?,
-        }
+        let lost = if fate.moved_to.is_none() && fate.row.as_deref() == Some(id.as_str()) {
+            Lost::Deleted
+        } else {
+            Lost::Moved
+        };
+        give_up(conn, table, &id, lost)?;
     }
     Ok(matched)
 }
@@ -984,9 +989,7 @@ pub(super) enum Claim {
 ///   do with one id is that space's business, as it always was. A row that
 ///   waited is home again.
 /// * The row waits for exactly this item, which came from the item the row
-///   was let go from: take it over. Under `grace` an item that came from the
-///   one the row waits for carries the move on, from a space this device
-///   cannot see, and takes it over too.
+///   was let go from: take it over.
 /// * The item is one a move of this device starts from, see
 ///   [`pending_source`].
 /// * The row came from the 0.4 import, from a folder that this space shares
@@ -1014,21 +1017,19 @@ pub(super) fn may_write(
     let Some(row) = row(conn, table, id)? else {
         return Ok(Claim::Write);
     };
+    // Two moves into one space: the one item stands for both, once the
+    // space the move here leaves says so (`resolve_pending`), not on this
+    // item's word. Until then the move here still goes up as its own.
     if row.scope.as_deref() == scope {
-        // Two moves into one space: the one item stands for both, and the
-        // delete queued here went with the other.
-        if let Some(came_from) = came_from {
-            conn.execute(
-                "DELETE FROM sync_items
-                  WHERE kind = ?1 AND row_id = ?2 AND uid = ?3 AND space_id = ?4
-                    AND state = 'retiring'",
-                params![
-                    kind_of(table),
-                    id,
-                    came_from.uid,
-                    spaces::id(scope_of_space(conn, &came_from.space)?.as_deref())
-                ],
-            )?;
+        let leaving: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sync_items
+              WHERE kind = ?1 AND row_id = ?2 AND state = 'retiring'
+                AND deleted_at IS NULL AND space_id != ?3)",
+            params![kind_of(table), id, spaces::id(scope)],
+            |r| r.get(0),
+        )?;
+        if leaving && row.uid.is_none() {
+            return Ok(Claim::Refuse);
         }
         return Ok(Claim::Write);
     }
@@ -1037,9 +1038,7 @@ pub(super) fn may_write(
         uid: uid.to_string(),
     };
     let awaited = row.awaits.as_ref() == Some(&this) && came_from == row.from.as_ref();
-    let carried_on =
-        row.claim == "grace" && came_from.is_some() && came_from == row.awaits.as_ref();
-    if row.claim != "home" && (awaited || carried_on) {
+    if row.claim != "home" && awaited {
         return Ok(Claim::Write);
     }
     // The delete where the row was does not read. The item that says it
@@ -1198,26 +1197,36 @@ pub(super) fn arrived(
 
 // ---------- after the pulls ----------
 
-/// Rows that wait count one more sync. One that has waited long enough
-/// gives up, see [`give_up`]: under `grace` after one sync, which is when a
-/// move carried on elsewhere would have come; otherwise after a few, when
-/// the item it waited for is not coming after all. Either way the row was
-/// moved, and where it went this device cannot tell.
+/// Rows that wait count one more sync. Once every space has been pulled
+/// (`pulled_all`), one that has waited a sync for an item of a space this
+/// device still cannot write to gives up, see [`give_up`]: the move went
+/// where it cannot follow. One that has waited a few syncs gives up too: the item is not
+/// coming after all. Either way the row was moved, and where it went this
+/// device cannot tell.
 ///
 /// Folders first: a folder's changed notes go with it.
-pub(super) fn finish_waiting(conn: &mut Connection) -> AppResult<()> {
+pub(super) fn finish_waiting(conn: &mut Connection, pulled_all: bool) -> AppResult<()> {
     let tx = conn.transaction()?;
     for table in ["collections", "notes"] {
-        let over: Vec<String> = {
+        let waiting: Vec<(String, i64, Option<String>)> = {
             let mut stmt = tx.prepare(&format!(
-                "SELECT id FROM {table}
-                  WHERE (claim = 'grace' AND waited >= ?1) OR (claim = 'awaiting' AND waited >= ?2)"
+                "SELECT id, waited, awaits_space FROM {table} WHERE claim != 'home'"
             ))?;
-            let rows = stmt.query_map(params![GRACE, AWAITS], |r| r.get(0))?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
             rows.collect::<rusqlite::Result<_>>()?
         };
-        for id in over {
-            give_up(&tx, table, &id, Lost::Moved)?;
+        for (id, waited, space) in waiting {
+            // A sync later: a folder shared after this sync listed the
+            // spaces is only seen by the next.
+            let out_of_sight = pulled_all
+                && waited >= 1
+                && match &space {
+                    Some(space) => reach(&tx, space)? != Reach::Writable,
+                    None => true,
+                };
+            if out_of_sight || waited >= AWAITS {
+                give_up(&tx, table, &id, Lost::Moved)?;
+            }
         }
         tx.execute(
             &format!("UPDATE {table} SET waited = waited + 1 WHERE claim != 'home'"),

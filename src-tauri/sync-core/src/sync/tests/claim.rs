@@ -210,6 +210,22 @@ fn an_item_that_only_says_it_came_from_a_row_takes_nothing() {
     assert_eq!(state(&db, "mine_edited"), home(Some("F"), Some("real")));
 }
 
+/// This device moved a vault note into `F` and has not sent it. A member of
+/// `F` who knows the note's id and its vault item writes an item there that
+/// says it came from that item: the delete of the vault item stays queued,
+/// as only the vault's own delete can say the move went up elsewhere, and
+/// the item waits for that.
+#[test]
+fn an_item_of_the_space_a_move_goes_to_does_not_drop_its_queued_delete() {
+    let db = device();
+    note(&db, "mine", None, Some("uid_v"), true, key(10));
+    move_here(&db, "mine", Some("F"), key(20));
+    let forged = item("mine", Some("F"), Some(at(VAULT, "uid_v")), key(30));
+    assert!(!pull(&db, &forged, "forged", Some("F")));
+    let left: Vec<String> = queued(&db).into_iter().map(|q| q.1).collect();
+    assert_eq!(left, vec!["uid_v".to_string()]);
+}
+
 #[test]
 fn a_clean_note_whose_item_moved_waits_and_its_attachments_go_ahead() {
     let db = device();
@@ -276,32 +292,83 @@ fn a_clean_note_whose_item_moved_waits_and_its_attachments_go_ahead() {
     note(&db, "lost", None, Some("uid_l"), false, key(10));
     deleted(&db, "uid_l", None, &moved_to("F", "uid_fl", key(20)));
     for _ in 0..4 {
-        db.with_conn_mut(finish_waiting).unwrap();
+        db.with_conn_mut(|c| finish_waiting(c, true)).unwrap();
     }
     assert_eq!(state(&db, "lost"), None);
 }
 
+/// A move is followed one step: the item a row waits for moved on before
+/// it came, so the row keeps its edit as a copy. In either order.
+/// A vault folder with an unsent rename, moved to F and on to G before this
+/// device synced: its id went with the item, so the folder goes here and
+/// what is in it stays at the top, nothing under the folder's id goes up.
 #[test]
-fn a_move_seen_before_the_one_it_carries_on_is_followed_later() {
+fn a_folder_whose_awaited_item_moved_on_goes_and_leaves_what_it_held() {
     let db = device();
-    note(&db, "n", None, Some("uid_v"), true, key(10));
-    // F is pulled first: the note went through it to G.
-    deleted(
-        &db,
-        "uid_f",
-        Some("F"),
-        &Fate {
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO collections (id, name, created, modified, pushed_rev)
+             VALUES ('d', 'renamed', 1, 1, 0)",
+            [],
+        )?;
+        sync_items::live_for_tests(c, "collections", "d", "uid_d", "e");
+        Ok(())
+    })
+    .unwrap();
+    note(&db, "made_here", None, None, true, key(10));
+    db.with_conn(|c| {
+        c.execute("UPDATE notes SET parent_collection_id = 'd'", [])?;
+        apply_remote_delete(
+            c,
+            "collections",
+            "uid_d",
+            None,
+            &Fate {
+                row: Some("d".into()),
+                ..moved_to("F", "f_d", key(20))
+            },
+        )?;
+        apply_remote_delete(
+            c,
+            "collections",
+            "f_d",
+            Some("F"),
+            &Fate {
+                row: Some("d".into()),
+                ..moved_to("G", "g_d", key(30))
+            },
+        )
+    })
+    .unwrap();
+    assert_eq!(folder_parent(&db, "d"), None);
+    assert_eq!(note_parent(&db, "made_here"), Some(None));
+}
+
+#[test]
+fn a_row_whose_awaited_item_moved_on_keeps_its_edit_as_a_copy() {
+    for onward_first in [true, false] {
+        let db = device();
+        note(&db, "n", None, Some("uid_v"), true, key(10));
+        let onward = Fate {
             row: Some("n".into()),
             ..moved_to("G", "uid_g", key(30))
-        },
-    );
-    deleted(&db, "uid_v", None, &moved_to("F", "uid_f", key(20)));
-    let state_now = state(&db, "n").unwrap();
-    assert_eq!(state_now.2, "awaiting");
-
-    let there = item("n", Some("G"), Some(at("F", "uid_f")), key(30));
-    assert!(pull(&db, &there, "uid_g", Some("G")));
-    assert_eq!(state(&db, "n"), home(Some("G"), Some("uid_g")));
+        };
+        if onward_first {
+            // F is pulled first: the note went through it to G.
+            deleted(&db, "uid_f", Some("F"), &onward);
+        }
+        deleted(&db, "uid_v", None, &moved_to("F", "uid_f", key(20)));
+        if !onward_first {
+            assert_eq!(state(&db, "n").unwrap().2, "awaiting");
+            deleted(&db, "uid_f", Some("F"), &onward);
+        }
+        assert_eq!(state(&db, "n"), None, "{onward_first}");
+        assert_eq!(replaced(&db).len(), 1);
+        // The item where it went makes the note again, without the edit.
+        let there = item("n", Some("G"), Some(at("F", "uid_f")), key(30));
+        assert!(pull(&db, &there, "uid_g", Some("G")));
+        assert_eq!(state(&db, "n"), home(Some("G"), Some("uid_g")));
+    }
 }
 
 // ---------- which move stands ----------
@@ -561,9 +628,9 @@ fn for_good(row: &str) -> Fate {
 
 #[test]
 fn a_member_keeps_its_edit_of_a_note_the_owner_took_where_it_cannot_follow() {
-    // To the owner's vault, which this device cannot see: it waits a sync
-    // for the move to carry on somewhere it can, then keeps its edit as a
-    // conflict copy in G. Every device with the same text makes the same one.
+    // To the owner's vault, which this device cannot see: a sync later it
+    // keeps its edit as a conflict copy in G. Every
+    // device with the same text makes the same one.
     let copies: Vec<Vec<(String, String)>> = (0..2)
         .map(|_| {
             let db = device();
@@ -574,10 +641,12 @@ fn a_member_keeps_its_edit_of_a_note_the_owner_took_where_it_cannot_follow() {
                 Some("G"),
                 &moved_to("owner_vault", "x", key(20)),
             );
-            assert_eq!(state(&db, "away").unwrap().2, "grace");
-            for _ in 0..2 {
-                db.with_conn_mut(finish_waiting).unwrap();
-            }
+            assert_eq!(state(&db, "away").unwrap().2, "awaiting");
+            // A folder shared after this sync listed the spaces is only
+            // seen by the next: it waits that one.
+            db.with_conn_mut(|c| finish_waiting(c, true)).unwrap();
+            assert_eq!(state(&db, "away").unwrap().2, "awaiting");
+            db.with_conn_mut(|c| finish_waiting(c, true)).unwrap();
             assert_eq!(state(&db, "away"), None);
             let kept = notes_in(&db, Some("G"));
             assert_eq!(kept.len(), 1, "one copy in G");
@@ -590,7 +659,8 @@ fn a_member_keeps_its_edit_of_a_note_the_owner_took_where_it_cannot_follow() {
         .collect();
     assert_eq!(copies[0], copies[1]);
 
-    // Carried on into F from there: that item takes it over.
+    // Carried on into F from there: a second step, not followed. The edit
+    // is a copy, and the item makes the note again in F.
     let db = device();
     note(&db, "back", Some("G"), Some("uid_b"), true, key(10));
     deleted(
@@ -600,8 +670,32 @@ fn a_member_keeps_its_edit_of_a_note_the_owner_took_where_it_cannot_follow() {
         &moved_to("owner_vault", "y", key(20)),
     );
     let on = item("back", Some("F"), Some(at("owner_vault", "y")), key(30));
+    assert!(!pull(&db, &on, "uid_fb", Some("F")));
+    for _ in 0..2 {
+        db.with_conn_mut(|c| finish_waiting(c, true)).unwrap();
+    }
+    assert_eq!(replaced(&db).len(), 1);
     assert!(pull(&db, &on, "uid_fb", Some("F")));
     assert_eq!(state(&db, "back"), home(Some("F"), Some("uid_fb")));
+
+    // A folder shared since the last sync is pulled after the vault: the row
+    // waits for it within the sync, and its item takes the row over.
+    note(&db, "fresh", None, Some("uid_n"), true, key(10));
+    deleted(&db, "uid_n", None, &moved_to("NEW", "uid_new", key(20)));
+    db.with_conn(|c| spaces::share_for_tests(c, "NEW", Some("admin"), None, true))
+        .unwrap();
+    let shared = item("fresh", Some("NEW"), Some(at(VAULT, "uid_n")), key(20));
+    assert!(pull(&db, &shared, "uid_new", Some("NEW")));
+    assert_eq!(state(&db, "fresh"), home(Some("NEW"), Some("uid_new")));
+
+    // While not every space could be pulled, one not seen yet may still be.
+    note(&db, "later", None, Some("uid_l"), true, key(10));
+    deleted(&db, "uid_l", None, &moved_to("UNSEEN", "uid_u", key(20)));
+    db.with_conn_mut(|c| finish_waiting(c, false)).unwrap();
+    assert_eq!(state(&db, "later").unwrap().2, "awaiting");
+    db.with_conn_mut(|c| finish_waiting(c, true)).unwrap();
+    assert_eq!(state(&db, "later"), None);
+    assert_eq!(replaced(&db).len(), 1);
 
     // Into a folder it can only read: kept as a copy at once, and the item
     // there makes the note without the edit.
@@ -701,13 +795,17 @@ fn a_move_that_went_up_without_this_device_hearing_back_is_its_own() {
     assert!(pull(&db, &mine, "uid_f", Some("F")));
     assert_eq!(state(&db, "n"), home(Some("F"), Some("uid_f")));
 
-    // Or the new item comes first.
+    // Or the new item comes first: the delete of the vault item stays
+    // queued until the vault says the move went up.
     note(&db, "m", None, Some("uid_vm"), false, key(10));
     move_here(&db, "m", Some("F"), key(20));
     let mine = item("m", Some("F"), Some(at(VAULT, "uid_vm")), key(20));
+    assert!(!pull(&db, &mine, "uid_fm", Some("F")));
+    assert_eq!(queued(&db).len(), 1);
+    deleted(&db, "uid_vm", None, &moved_to("F", "uid_fm", key(20)));
+    assert!(queued(&db).is_empty());
     assert!(pull(&db, &mine, "uid_fm", Some("F")));
     assert_eq!(state(&db, "m"), home(Some("F"), Some("uid_fm")));
-    assert!(queued(&db).is_empty());
 }
 
 fn seen_of(db: &Db, uid: &str) -> Option<Option<String>> {
@@ -1481,7 +1579,7 @@ fn a_copy_takes_the_attachments_that_went_ahead() {
     deleted(&db, "uid_a", Some("G"), &moved_to("F", "uid_fa", key(20)));
     assert_eq!(state(&db, "a").unwrap().2, "awaiting");
     for _ in 0..4 {
-        db.with_conn_mut(finish_waiting).unwrap();
+        db.with_conn_mut(|c| finish_waiting(c, true)).unwrap();
     }
     let copy = notes_in(&db, Some("G")).remove(0).0;
     let rows: Vec<(String, String, Option<String>)> = db
