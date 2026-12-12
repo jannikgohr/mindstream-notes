@@ -30,14 +30,14 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::db::Db;
 use crate::error::{AppError, AppResult};
 use crate::sharing::{
-    decode_manifest, open_space, purge_lost_shares, reconcile_revoked_shares, rename_space,
-    share_access_level_to_db, ShareAccessLevel,
+    decode_manifest, keep_unpushed_notes, open_space, purge_lost_shares, reconcile_revoked_shares,
+    rename_space, share_access_level_to_db, ShareAccessLevel,
 };
 
 use super::format::{self, FormatHold, Standing};
 use super::{
-    drain_retiring_absorbing, pull_space, push_assets, push_folders, push_notes, room_keys,
-    save_cursor, scopes_to_fetch, scopes_with_local_work, Changes, Held, LimitReached, ShareTop,
+    drain_retiring_absorbing, pull_space, push_assets, push_folders, push_notes, record_replaced,
+    room_keys, scopes_to_fetch, scopes_with_local_work, Changes, Held, LimitReached, ShareTop,
     Sources, SpacePull, SyncDelta,
 };
 
@@ -317,7 +317,6 @@ async fn pull_one_scope(
     if !open.writable() {
         let repair = discard_read_only_scope_edits(db, scope)?;
         if repair.total() > 0 {
-            save_cursor(db, Some(scope), None)?;
             log::warn!(
                 "[sync] discarded {} local edit(s) from read-only shared folder {scope}; pulling it afresh",
                 repair.total()
@@ -455,6 +454,9 @@ fn local_root_name(db: &Db, root_folder_id: &str) -> AppResult<Option<String>> {
 struct ReadOnlyScopeRepair {
     folders_discarded: usize,
     folders_reset: usize,
+    /// Notes with unpushed changes that went to the vault as copies; the
+    /// pull brings the shared note back.
+    notes_kept: usize,
     notes_discarded: usize,
     notes_reset: usize,
     assets_discarded: usize,
@@ -466,6 +468,7 @@ impl ReadOnlyScopeRepair {
     fn total(self) -> usize {
         self.folders_discarded
             + self.folders_reset
+            + self.notes_kept
             + self.notes_discarded
             + self.notes_reset
             + self.assets_discarded
@@ -477,6 +480,26 @@ impl ReadOnlyScopeRepair {
 fn discard_read_only_scope_edits(db: &Db, scope: &str) -> AppResult<ReadOnlyScopeRepair> {
     db.with_conn_mut(|conn| {
         let tx = conn.transaction()?;
+
+        // A member who could edit and now only reads keeps the notes that
+        // never synced, as one who loses the folder does. Not when this
+        // account knows nothing of the space: its rows are another account's,
+        // all marked unsent when this one signed in, which drops what the
+        // device knew of the server (`sync_items::forget_account`). A
+        // sign-out keeps that.
+        let pulled_before: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sync_items WHERE space_id = ?1)",
+            params![scope],
+            |r| r.get(0),
+        )?;
+        let kept = if pulled_before {
+            keep_unpushed_notes(&tx, scope, None)?
+        } else {
+            Vec::new()
+        };
+        for (old, new) in &kept {
+            record_replaced(&tx, old, new)?;
+        }
 
         let deletes_discarded = tx.execute(
             "DELETE FROM sync_items WHERE space_id = ?1 AND state = 'retiring'",
@@ -532,16 +555,26 @@ fn discard_read_only_scope_edits(db: &Db, scope: &str) -> AppResult<ReadOnlyScop
             params![scope],
         )?;
 
-        tx.commit()?;
-        Ok(ReadOnlyScopeRepair {
+        let repair = ReadOnlyScopeRepair {
             folders_discarded,
             folders_reset,
+            notes_kept: kept.len(),
             notes_discarded,
             notes_reset,
             assets_discarded,
             assets_reset,
             deletes_discarded,
-        })
+        };
+        // The pull starts over and puts the server's rows back, in the same
+        // commit so that a sync cut off after it still does.
+        if repair.total() > 0 {
+            tx.execute(
+                "UPDATE spaces SET stoken = NULL WHERE id = ?1",
+                params![scope],
+            )?;
+        }
+        tx.commit()?;
+        Ok(repair)
     })
 }
 

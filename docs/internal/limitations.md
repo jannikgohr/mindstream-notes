@@ -399,7 +399,8 @@ which comes first.
   has their ids, so they keep them, at the top of their own space
   (`claim::stay_behind`).
 - **Read-only members** hold no unsent changes: a pull of a folder they can
-  only read first drops what is unsent there
+  only read first moves the notes with unsent changes to the vault, as
+  losing the folder does, and drops the rest of what is unsent there
   (`discard_read_only_scope_edits`).
 - **Placement follows the space.** A note or folder that another space takes
   over gets its parent from the incoming item, even with unpushed changes,
@@ -466,8 +467,9 @@ the same text see the same ids throughout.
   top of the member's vault before the purge (`keep_unpushed_notes`), as new
   rows: under its old id a kept note would block the shared one if the folder
   came back. A kept note holds the whole note, the owner's text included: the
-  member could already read it. Leaving a folder keeps nothing, and neither does a
-  downgrade to Can view, which still discards the member's unpushed edits.
+  member could already read it. A downgrade to Can view keeps them the same
+  way, and the shared note comes back as the folder has it. Leaving a folder
+  keeps nothing.
 - **A deleted folder stays deleted, and takes no note with it.** A folder
   deleted for good goes on every device, whatever this one did to it or in
   it since: nothing revives it, puts it up again or keeps it for later.
