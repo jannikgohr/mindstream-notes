@@ -8,9 +8,11 @@
   interface Props {
     noteId: string;
     noteKind: string | null | undefined;
+    /** What a caller that loaded the note itself read of its version. */
+    newerVersion?: boolean;
   }
 
-  let { noteId, noteKind }: Props = $props();
+  let { noteId, noteKind, newerVersion: loadedNewer = false }: Props = $props();
 
   let LoadedComponent = $state<any | null>(null);
   let loadError = $state<string | null>(null);
@@ -34,7 +36,9 @@
   // A note of a newer version, whatever its kind, opens in the Markdown
   // editor read-only, showing its body. A sync that converts an open note
   // remounts it.
-  const newerVersion = $derived(tree.notesById[noteId]?.newer_version ?? false);
+  const newerVersion = $derived(
+    loadedNewer || (tree.notesById[noteId]?.newer_version ?? false)
+  );
   // The same applies to the plugin registry. Every device-settings change
   // re-registers each plugin with a fresh object, and resolving any kind —
   // markdown included — scans all of them. Reduce that to the plugin owning

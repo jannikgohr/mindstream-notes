@@ -836,6 +836,19 @@
    * Show `markdown` in the unbound editor. Only for a note with unknown
    * content: nothing here reaches the Yjs document.
    */
+  /** Leave the document and the room, and show `body` read-only. */
+  function showNewerVersion(body: string) {
+    crepe?.editor.action((ctx) => ctx.get(collabServiceCtx).disconnect());
+    stopUnknownWatch?.();
+    stopUnknownWatch = null;
+    collabSession.disconnect();
+    collabOnline = false;
+    collabConfigured = false;
+    unknownContent = { nodes: [], marks: [], attributes: [] };
+    unknownContentIsMath = false;
+    showReadOnlyMarkdown(body);
+  }
+
   function showReadOnlyMarkdown(markdown: string) {
     crepe?.editor.action((ctx) => {
       const view = ctx.get(editorViewCtx);
@@ -1009,6 +1022,12 @@
     if (notesPulledIds.includes(noteId) && yDoc) {
       try {
         const fresh = await loadNote(noteId);
+        // Converted to a version this app cannot write: nothing of it goes
+        // into the document or to the room, see showNewerVersion.
+        if (fresh.newer_version) {
+          showNewerVersion(fresh.body);
+          return;
+        }
         if (fresh.id === storedRevision.id) {
           storedRevision = { id: fresh.id, revision: fresh.revision };
         }
@@ -1655,7 +1674,8 @@
   {/if}
   {#if isTrashed}
     <TrashBanner {noteId} />
-  {:else if unknownContent}
+  {/if}
+  {#if unknownContent}
     <ViewOnlyBanner
       message={tUi(
         unknownContentIsMath
@@ -1663,7 +1683,7 @@
           : 'editor.unknownContent.banner'
       )}
     />
-  {:else if isReadOnlyScope}
+  {:else if isReadOnlyScope && !isTrashed}
     <ViewOnlyBanner />
   {/if}
   {#if searchOpen}
@@ -1734,7 +1754,7 @@
           <div class="mx-auto max-w-3xl" class:mobile-inline-title={mobile}>
             <NoteInlineTitle
               {noteId}
-              readonly={isReadOnly}
+              readonly={isTrashed || isReadOnlyScope}
               compact={mobile}
               onEnter={focusBodyStart}
             />

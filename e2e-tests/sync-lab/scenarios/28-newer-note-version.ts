@@ -152,7 +152,7 @@ await scenario(
         timeoutMsg: 'r did not save its offline edit'
       }
     );
-    await openNote(r, n3);
+    // N2 stays open in the editor while the conversion arrives.
     await step(w);
     writeAsNewer(w, n2, ['CONVERTED-LINE']);
     await step(w);
@@ -163,6 +163,23 @@ await scenario(
         `r: N2 is ${JSON.stringify(converted.body)} at version ${converted.version}`
       );
     }
+    // The open editor left the document and shows the conversion read-only.
+    await waitInPage(
+      r,
+      'the open N2 did not turn read-only',
+      () =>
+        document.body.innerText.includes(
+          'A newer version of Mindstream made this note'
+        ) &&
+        document
+          .querySelector('.ProseMirror')
+          ?.getAttribute('contenteditable') === 'false' &&
+        Boolean(
+          document
+            .querySelector('.ProseMirror')
+            ?.textContent?.includes('CONVERTED-LINE')
+        )
+    );
     const copies = r.query<{ version: number | null }>(
       "SELECT payload_schema AS version FROM notes WHERE title LIKE 'SL Convert (conflict,%'"
     );
