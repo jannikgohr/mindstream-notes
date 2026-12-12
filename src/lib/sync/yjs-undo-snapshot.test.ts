@@ -27,7 +27,7 @@ function stored(doc: Y.Doc): Uint8Array {
 /** The window is unloaded and built again from the stored note. */
 function reopen(saved: YjsUndoJSON | null, state: Uint8Array) {
   const doc = new Y.Doc();
-  const finish = saved ? loadRetainedYjsUndo(doc, saved) : null;
+  const finish = saved ? loadRetainedYjsUndo(doc, saved, state) : null;
   Y.applyUpdate(doc, state);
   const after = board(doc);
   finish?.(after.undo);
@@ -81,6 +81,33 @@ describe('Yjs undo across an unload', () => {
     const after = reopen(saved, stored(peer));
     after.undo.undo();
     expect(after.cards.toArray()).toEqual(['theirs']);
+  });
+
+  describe('when sync replaced the stored note while unloaded', () => {
+    // A member changed to Can view: the note's local state is dropped and
+    // the owner's comes back from the server, without the member's edits.
+    function replaced(edit: (cards: Y.Array<string>) => void) {
+      const owner = new Y.Doc();
+      owner.getArray<string>('cards').push(['a']);
+      const member = board(new Y.Doc());
+      Y.applyUpdate(member.cards.doc!, stored(owner));
+      member.cards.doc!.transact(() => edit(member.cards), LOCAL);
+      return { saved: captureYjsUndo(member.undo)!, state: stored(owner) };
+    }
+
+    it('does not bring back an added card', () => {
+      const { saved, state } = replaced((cards) => cards.push(['mine']));
+      const after = reopen(saved, state);
+      expect(after.cards.toArray()).toEqual(['a']);
+      expect(after.undo.undoStack).toHaveLength(0);
+    });
+
+    it('does not bring back a deletion', () => {
+      const { saved, state } = replaced((cards) => cards.delete(0, 1));
+      const after = reopen(saved, state);
+      expect(after.cards.toArray()).toEqual(['a']);
+      expect(after.undo.undoStack).toHaveLength(0);
+    });
   });
 
   it('has nothing to keep when nothing was done', () => {
