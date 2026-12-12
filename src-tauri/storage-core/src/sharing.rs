@@ -207,13 +207,10 @@ pub fn rehome_note_subtree(
 
 /// Give the space `target_scope` the attachments that the notes
 /// `moving_notes` show or made, under the same ids, before the notes move
-/// there from the space each is in now. Nothing in the notes changes.
-///
-/// One the target has already stays as it is. Otherwise it is copied there.
-/// When the notes `leave` their space now, an attachment no other note there
-/// shows does not stay behind: it moves, or goes if the target had it. A note
-/// that waits for its new space to send it (`sync::claim`) does not leave
-/// yet, and keeps showing what it has where it is.
+/// there from the space each is in now, see [`carry_attachment`]. Nothing in
+/// the notes changes. A note that waits for its new space to send it
+/// (`sync::claim`) does not `leave` yet, and keeps showing what it has where
+/// it is.
 pub fn rehome_assets_for_notes(
     conn: &Connection,
     moving_notes: &[String],
@@ -238,9 +235,40 @@ pub fn rehome_assets_for_notes(
             attached.entry(key?).or_insert_with(|| note_id.clone());
         }
     }
-    let now = crate::time::now_ms();
     for ((space, id), mover) in attached {
-        let staying: Option<String> = {
+        carry_attachment(conn, &space, &id, target, &mover, &moving, leave)?;
+    }
+    take_back_left_assets(conn)
+}
+
+/// The one rule for an attachment crossing spaces: the notes `leaving`, of
+/// which `mover` shows or made the attachment `id`, go or went from `space`
+/// to `target`, and it comes along under the same id.
+///
+/// One the target has already stays as it is. Otherwise it is copied there.
+/// When the notes `leave`, one no other note in `space` shows does not stay
+/// behind: it moves, or goes if the target had it. Where it stays and its
+/// owner left, a note that stays owns it, so the item it goes up as names a
+/// note of its space.
+pub fn carry_attachment(
+    conn: &Connection,
+    space: &str,
+    id: &str,
+    target: &str,
+    mover: &str,
+    leaving: &HashSet<&str>,
+    leave: bool,
+) -> AppResult<()> {
+    let now = crate::time::now_ms();
+    // A note there that shows it now comes first, with a reference row so
+    // the sweep sees its claim: a link only its live CRDT holds, or a
+    // drawing's file, has none yet. A reference row alone still keeps it.
+    let staying = match crate::assets::notes_showing(conn, id, space, false, leaving)? {
+        Some(note) => {
+            crate::assets::add_ref(conn, id, &note)?;
+            Some(note)
+        }
+        None => {
             let mut stmt = conn.prepare(
                 "SELECT r.note_id FROM asset_refs r JOIN notes n ON n.id = r.note_id
                   WHERE r.asset_id = ?1 AND n.space_id = ?2 ORDER BY r.note_id",
@@ -249,100 +277,109 @@ pub fn rehome_assets_for_notes(
             let mut staying = None;
             for note in rows {
                 let note = note?;
-                if !moving.contains(note.as_str()) {
+                if !leaving.contains(note.as_str()) {
                     staying = Some(note);
                     break;
                 }
             }
             staying
-        };
-        let in_target: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM assets WHERE space_id = ?1 AND id = ?2)",
-            params![target, id],
-            |r| r.get(0),
-        )?;
-        if leave && staying.is_none() {
-            if in_target {
-                crate::assets::delete_asset(conn, &space, &id)?;
-            } else {
-                crate::sync_items::retire_asset(conn, &space, &id)?;
-                conn.execute(
-                    "UPDATE assets SET space_id = ?3, owning_note_id = ?4, modified = ?5,
-                            rev = rev + 1
-                      WHERE space_id = ?1 AND id = ?2",
-                    params![space, id, target, mover, now],
-                )?;
-            }
-            continue;
         }
-        if !in_target {
+    };
+    let in_target: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM assets WHERE space_id = ?1 AND id = ?2)",
+        params![target, id],
+        |r| r.get(0),
+    )?;
+    if leave && staying.is_none() {
+        if in_target {
+            crate::assets::delete_asset(conn, space, id)?;
+        } else {
+            crate::sync_items::retire_asset(conn, space, id)?;
             conn.execute(
-                "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created,
-                                    modified, space_id, content_hash, unknown_fields)
-                 SELECT id, ?3, mime_type, bytes, size, created, ?4, ?5, content_hash,
-                        unknown_fields
-                   FROM assets WHERE space_id = ?1 AND id = ?2",
-                params![space, id, mover, now, target],
+                "UPDATE assets SET space_id = ?3, owning_note_id = ?4, modified = ?5,
+                        rev = rev + 1
+                  WHERE space_id = ?1 AND id = ?2",
+                params![space, id, target, mover, now],
             )?;
         }
-        // The note that made it leaves: one that stays is its owner now, so
-        // the item it goes up as names a note of its space.
-        let owner: Option<String> = conn.query_row(
-            "SELECT owning_note_id FROM assets WHERE space_id = ?1 AND id = ?2",
-            params![space, id],
-            |r| r.get(0),
+        return Ok(());
+    }
+    if !in_target {
+        conn.execute(
+            "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created,
+                                modified, space_id, content_hash, unknown_fields)
+             SELECT id, ?3, mime_type, bytes, size, created, ?4, ?5, content_hash,
+                    unknown_fields
+               FROM assets WHERE space_id = ?1 AND id = ?2",
+            params![space, id, mover, now, target],
         )?;
-        if let (true, Some(staying)) = (leave, staying) {
-            if owner.as_deref().is_none_or(|owner| moving.contains(owner)) {
-                conn.execute(
-                    "UPDATE assets SET owning_note_id = ?3, modified = ?4, rev = rev + 1
-                      WHERE space_id = ?1 AND id = ?2",
-                    params![space, id, staying, now],
-                )?;
-            }
+    }
+    let owner: Option<String> = conn.query_row(
+        "SELECT owning_note_id FROM assets WHERE space_id = ?1 AND id = ?2",
+        params![space, id],
+        |r| r.get(0),
+    )?;
+    if let Some(staying) = staying {
+        let gone = match owner.as_deref() {
+            None => true,
+            Some(owner) => leave && leaving.contains(owner) || !note_in(conn, owner, space)?,
+        };
+        if gone {
+            conn.execute(
+                "UPDATE assets SET owning_note_id = ?3, modified = ?4, rev = rev + 1
+                  WHERE space_id = ?1 AND id = ?2",
+                params![space, id, staying, now],
+            )?;
         }
+    }
+    Ok(())
+}
+
+/// Copy into the space of the note `note_id` what it shows now and the
+/// space `from`, which it left, has, as [`carry_attachment`] does for a note
+/// that waits: `from` keeps its own until the device that put it up there
+/// learns of the move and lets it go. For a revision of the note that came
+/// from `from` after the note had left it.
+pub fn bring_shown_assets(conn: &Connection, note_id: &str, from: &str) -> AppResult<()> {
+    for id in crate::assets::shown_by(conn, note_id)? {
+        bring_shown_asset(conn, note_id, from, &id)?;
     }
     take_back_left_assets(conn)
 }
 
-/// Copy into the space of the note `note_id` what it shows now and only the
-/// space `from` has, under the same ids. For a revision of the note that
-/// came from `from` after the note had left it.
-pub fn bring_shown_assets(conn: &Connection, note_id: &str, from: &str) -> AppResult<()> {
-    let (body, state): (String, Option<Vec<u8>>) = conn.query_row(
-        "SELECT body, yrs_state FROM notes WHERE id = ?1",
-        params![note_id],
-        |r| Ok((r.get(0)?, r.get(1)?)),
+/// [`bring_shown_assets`] for the one attachment `id`, as its bytes reach
+/// `from` after the note left.
+pub fn bring_shown_asset(conn: &Connection, note_id: &str, from: &str, id: &str) -> AppResult<()> {
+    let space: Option<String> = conn
+        .query_row(
+            "SELECT n.space_id FROM notes n
+              WHERE n.id = ?1 AND n.space_id != ?2
+                AND EXISTS(SELECT 1 FROM assets WHERE space_id = ?2 AND id = ?3)",
+            params![note_id, from, id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(space) = space else {
+        return Ok(());
+    };
+    carry_attachment(
+        conn,
+        from,
+        id,
+        &space,
+        note_id,
+        &HashSet::from([note_id]),
+        false,
     )?;
-    let mut shown = std::collections::HashMap::new();
-    crate::assets::count_asset_refs(&body, &mut shown);
-    if let Some(state) = state.filter(|s| !s.is_empty()) {
-        crate::assets::count_asset_refs(&crate::yrs_doc::live_strings(&state), &mut shown);
-        let drawn = crate::yrs_doc::drawing_asset_ids(&state);
-        for id in crate::yrs_doc::ink_asset_ids(&state)
-            .into_iter()
-            .chain(drawn)
-        {
-            shown.insert(id, 1);
-        }
-    }
-    let now = crate::time::now_ms();
-    for id in shown.keys() {
-        let copied = conn.execute(
-            "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created,
-                                modified, space_id, content_hash, unknown_fields)
-             SELECT a.id, ?2, a.mime_type, a.bytes, a.size, a.created, ?4, n.space_id,
-                    a.content_hash, a.unknown_fields
-               FROM assets a JOIN notes n ON n.id = ?2
-              WHERE a.space_id = ?3 AND a.id = ?1 AND n.space_id != ?3
-             ON CONFLICT (space_id, id) DO NOTHING",
-            params![id, note_id, from, now],
-        )?;
-        if copied > 0 {
-            crate::assets::add_ref(conn, id, note_id)?;
-        }
-    }
-    Ok(())
+    crate::assets::add_ref(conn, id, note_id)
+}
+
+fn note_in(conn: &Connection, id: &str, space: &str) -> AppResult<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM notes WHERE id = ?1 AND space_id = ?2)",
+        params![id, space],
+        |r| r.get(0),
+    )?)
 }
 
 /// [`take_back_left_items`] for attachments, whose items are per space.

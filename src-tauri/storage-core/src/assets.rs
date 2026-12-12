@@ -34,11 +34,12 @@
 //! An attachment is keyed by its space and its id, and its id never changes.
 //! A note finds an attachment in its own space only ([`load_for_note`]). A
 //! note moved to another space takes a copy of every attachment it shows
-//! there, under the same id ([`crate::sharing::rehome_assets_for_notes`]), so
+//! there, under the same id ([`crate::sharing::carry_attachment`]), so
 //! nothing in the note, its editor state or its history is rewritten. The
 //! same id in two spaces is two rows and two server items, each encrypted for
 //! its own space. A note that names an id its space does not have shows
-//! nothing: what one space holds never reaches another except by a move.
+//! nothing: what one space holds reaches another only with a note that shows
+//! it and came from there.
 //!
 //! # Deduplication
 //!
@@ -455,14 +456,34 @@ pub fn live_note_referencing_asset(
     asset_id: &str,
     scope: Option<&str>,
 ) -> AppResult<Option<String>> {
+    notes_showing(
+        conn,
+        asset_id,
+        crate::spaces::id(scope),
+        true,
+        &HashSet::new(),
+    )
+}
+
+/// The first note of the space `space_id`, other than those `except`, that
+/// shows `asset_id` now ([`shown_in`]). `home_only` leaves out notes that
+/// wait for the space they were moved to.
+pub fn notes_showing(
+    conn: &Connection,
+    asset_id: &str,
+    space_id: &str,
+    home_only: bool,
+    except: &HashSet<&str>,
+) -> AppResult<Option<String>> {
     // instr() narrows the scan to rows whose bytes mention the id at all;
     // only those get their CRDT decoded to tell live from deleted content.
     let mut stmt = conn.prepare(
         "SELECT id, body, yrs_state FROM notes
-         WHERE space_id = ?2 AND claim = 'home'
-           AND (instr(body, ?1) > 0 OR instr(yrs_state, CAST(?1 AS BLOB)) > 0)",
+         WHERE space_id = ?2 AND (claim = 'home' OR NOT ?3)
+           AND (instr(body, ?1) > 0 OR instr(yrs_state, CAST(?1 AS BLOB)) > 0)
+         ORDER BY id",
     )?;
-    let rows = stmt.query_map(params![asset_id, crate::spaces::id(scope)], |r| {
+    let rows = stmt.query_map(params![asset_id, space_id, home_only], |r| {
         Ok((
             r.get::<_, String>(0)?,
             r.get::<_, String>(1)?,
@@ -471,16 +492,42 @@ pub fn live_note_referencing_asset(
     })?;
     for row in rows {
         let (id, body, state) = row?;
-        if body.contains(asset_id) {
+        if !except.contains(id.as_str()) && shown_in(&body, state.as_deref()).contains(asset_id) {
             return Ok(Some(id));
-        }
-        if let Some(state) = state {
-            if crate::yrs_doc::live_strings(&state).contains(asset_id) {
-                return Ok(Some(id));
-            }
         }
     }
     Ok(None)
+}
+
+/// The attachments a note shows now: the links in its body and in the live
+/// part of its CRDT, and the files its drawing or ink pages name by bare id.
+/// An id merely written in the text is not shown.
+pub fn shown_in(body: &str, state: Option<&[u8]>) -> HashSet<String> {
+    let mut counts = HashMap::new();
+    count_asset_refs(body, &mut counts);
+    let mut shown: HashSet<String> = counts.into_keys().collect();
+    if let Some(state) = state.filter(|s| !s.is_empty()) {
+        let mut counts = HashMap::new();
+        count_asset_refs(&crate::yrs_doc::live_strings(state), &mut counts);
+        shown.extend(counts.into_keys());
+        shown.extend(crate::yrs_doc::drawing_asset_ids(state));
+        shown.extend(crate::yrs_doc::ink_asset_ids(state));
+    }
+    shown
+}
+
+/// [`shown_in`] for the note `note_id`, empty when there is no such note.
+pub fn shown_by(conn: &Connection, note_id: &str) -> AppResult<HashSet<String>> {
+    let row: Option<(String, Option<Vec<u8>>)> = conn
+        .query_row(
+            "SELECT body, yrs_state FROM notes WHERE id = ?1",
+            params![note_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    Ok(row
+        .map(|(body, state)| shown_in(&body, state.as_deref()))
+        .unwrap_or_default())
 }
 
 /// Delete the attachment `asset_id` of the space `space_id`, queueing a

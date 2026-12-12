@@ -564,36 +564,28 @@ fn an_image_added_to_a_note_this_device_moved_arrives_where_the_note_is() {
 
     assert_eq!(unresolved(&db, "n"), Vec::<String>::new());
     assert_eq!(owner(&db, "F", Y).as_deref(), Some("n"));
+    // Copied ahead, as for a note that waits: the vault's copy and its item
+    // stay until no note there claims them.
+    assert!(asset_items(&db).contains(&("vault".into(), "uid_y".into(), "live".into())));
 }
 
-/// Case 5: the same, with the move put up between the revision and the
-/// bytes, so no delete waits in the vault any more.
+/// An attachment that names a note of another space, which never was in its
+/// own, is somebody attaching things to a note that is not theirs: it stays
+/// out, even when the note shows its id.
 #[test]
-fn an_image_whose_bytes_come_after_the_move_went_up_arrives_where_the_note_is() {
-    let original = yrs_doc::init_with_markdown(&body());
-    let db = device(&original);
-    db.with_conn(|c| mindstream_storage_core::sharing::rehome_note_subtree(c, "n", Some("F")))
-        .unwrap();
-    absorb_retired_note(&db, &revision_adding_y(&original), "uid_n", "etag2", None).unwrap();
-    db.with_conn(|c| {
-        c.execute(
-            "DELETE FROM sync_items WHERE kind = 'note' AND uid = 'uid_n'",
-            [],
-        )?;
-        c.execute(
-            "UPDATE notes SET from_space = ?1, from_uid = 'uid_n', pushed_rev = rev
-              WHERE id = 'n'",
-            params![VAULT],
-        )?;
-        mindstream_storage_core::sync_items::set_live(c, "note", "n", "F", "uid_fn", "etag")?;
-        Ok(())
-    })
-    .unwrap();
+fn an_attachment_naming_a_note_that_never_left_its_space_stays_out() {
+    let db = device(&yrs_doc::init_with_markdown(&body()));
+    let mut shown = remote_note("g", Some("G"), None);
+    shown.body = format!("![look](asset:mindstream/{Y})");
+    apply_note_payload(&db, &shown, "uid_g", "etag", Some("G"), true).unwrap();
+    let mut item = y_item();
+    item.owning_note_id = "g".into();
 
-    apply_asset_payload(&db, &y_item(), "uid_y", "etag", None).unwrap();
+    let outcome = apply_asset_payload(&db, &item, "uid_y", "etag", None).unwrap();
 
-    assert_eq!(unresolved(&db, "n"), Vec::<String>::new());
-    assert_eq!(owner(&db, "F", Y).as_deref(), Some("n"));
+    assert!(matches!(outcome, ApplyAssetOutcome::Orphaned));
+    assert_eq!(owner(&db, "vault", Y), None);
+    assert_eq!(owner(&db, "G", Y), None);
 }
 
 /// Case 6: a note that names an attachment's id in its text and shows it
@@ -631,4 +623,174 @@ fn a_bare_id_in_the_text_does_not_keep_a_deleted_attachment() {
     })
     .unwrap();
     assert_eq!(attachments(&db), vec![]);
+}
+
+/// `n` moved to `F`, took in the revision that adds `Y`, and `Y`'s bytes come.
+fn y_arrives_after_the_move(db: &Db, original: &[u8]) -> ApplyAssetOutcome {
+    absorb_retired_note(db, &revision_adding_y(original), "uid_n", "etag2", None).unwrap();
+    apply_asset_payload(db, &y_item(), "uid_y", "etag", None).unwrap()
+}
+
+/// A drawing `d` in the vault that draws `Y`, with no reference row for it.
+fn drawing_of_y(db: &Db) {
+    use yrs::{Map, Transact};
+    let doc = yrs::Doc::new();
+    {
+        let files = doc.get_or_insert_map("excalidraw:files");
+        let mut txn = doc.transact_mut();
+        files.insert(
+            &mut txn,
+            "file_1",
+            yrs::Any::from(std::collections::HashMap::from([(
+                "assetId".to_string(),
+                yrs::Any::from(Y),
+            )])),
+        );
+    }
+    let state =
+        yrs::ReadTxn::encode_state_as_update_v1(&doc.transact(), &yrs::StateVector::default());
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO notes (id, title, body, yrs_state, note_kind, created, modified)
+             VALUES ('d', 'd', '', ?1, 'freeform', 1, 1)",
+            params![state],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+}
+
+fn has_ref(db: &Db, asset: &str, note: &str) -> bool {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM asset_refs WHERE asset_id = ?1 AND note_id = ?2)",
+            params![asset, note],
+            |r| r.get(0),
+        )?)
+    })
+    .unwrap()
+}
+
+/// `F` had `Y` already, put up by a device that followed the move, and a
+/// drawing in the vault draws it too. The vault's copy passes to the
+/// drawing, so its item names a note of its space.
+#[test]
+fn a_late_image_a_drawing_left_behind_still_draws_passes_to_the_drawing() {
+    let original = yrs_doc::init_with_markdown(&body());
+    let db = device(&original);
+    drawing_of_y(&db);
+    db.with_conn(|c| mindstream_storage_core::sharing::rehome_note_subtree(c, "n", Some("F")))
+        .unwrap();
+    let mut there = y_item();
+    there.owning_note_id = "n".into();
+    apply_asset_payload(&db, &there, "uid_fy", "etag", Some("F")).unwrap();
+
+    y_arrives_after_the_move(&db, &original);
+
+    assert_eq!(owner(&db, "F", Y).as_deref(), Some("n"));
+    assert_eq!(owner(&db, "vault", Y).as_deref(), Some("d"));
+    assert!(
+        has_ref(&db, Y, "d"),
+        "the drawing's claim keeps it from the sweep"
+    );
+}
+
+/// A drawing in the vault shows `Y` with no reference row for it when its
+/// note moves: the vault keeps its copy, and the drawing owns it.
+#[test]
+fn a_move_leaves_behind_what_a_drawing_there_still_draws() {
+    let db = device(&yrs_doc::init_with_markdown(&body()));
+    drawing_of_y(&db);
+    db.with_conn(|c| {
+        let mut item = y_item();
+        item.owning_note_id = "n".into();
+        c.execute(
+            "INSERT INTO assets (id, owning_note_id, mime_type, bytes, size, content_hash,
+                                 created, modified, pushed_rev)
+             VALUES (?1, 'n', 'image/png', ?2, 7, 'h', 1, 1, 1)",
+            params![Y, item.bytes],
+        )?;
+        crate::assets::add_ref(c, Y, "n")?;
+        mindstream_storage_core::sharing::rehome_note_subtree(c, "n", Some("F"))
+    })
+    .unwrap();
+
+    assert_eq!(owner(&db, "F", Y).as_deref(), Some("n"));
+    assert_eq!(owner(&db, "vault", Y).as_deref(), Some("d"));
+    assert!(has_ref(&db, Y, "d"));
+}
+
+/// `n` is in a folder this account can only read. The late bytes stay out:
+/// this device could not put them up there, and must not take them from
+/// where they are.
+#[test]
+fn a_late_image_does_not_follow_into_a_folder_this_account_can_only_read() {
+    let original = yrs_doc::init_with_markdown(&body());
+    let db = device(&original);
+    db.with_conn(|c| {
+        spaces::share_for_tests(c, "R", Some("read_only"), None, false)?;
+        mindstream_storage_core::sharing::rehome_note_subtree(c, "n", Some("R"))
+    })
+    .unwrap();
+
+    let outcome = y_arrives_after_the_move(&db, &original);
+
+    assert!(matches!(outcome, ApplyAssetOutcome::Orphaned));
+    assert_eq!(owner(&db, "R", Y), None);
+}
+
+/// Once the move went up, the item `n` is now says it came from the vault,
+/// and that is not enough: whoever writes in `F` names where it came from.
+/// The late bytes wait for the device that added them to learn of the move.
+#[test]
+fn a_late_image_after_the_move_went_up_waits_for_the_device_that_added_it() {
+    let original = yrs_doc::init_with_markdown(&body());
+    let db = device(&original);
+    db.with_conn(|c| mindstream_storage_core::sharing::rehome_note_subtree(c, "n", Some("F")))
+        .unwrap();
+    absorb_retired_note(&db, &revision_adding_y(&original), "uid_n", "etag2", None).unwrap();
+    db.with_conn(|c| {
+        c.execute(
+            "DELETE FROM sync_items WHERE kind = 'note' AND uid = 'uid_n'",
+            [],
+        )?;
+        c.execute(
+            "UPDATE notes SET from_space = ?1, from_uid = 'uid_n' WHERE id = 'n'",
+            params![VAULT],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+
+    let outcome = apply_asset_payload(&db, &y_item(), "uid_y", "etag", None).unwrap();
+
+    assert!(matches!(outcome, ApplyAssetOutcome::Orphaned));
+    assert_eq!(owner(&db, "F", Y), None);
+}
+
+/// A delete for good of `n`'s vault item waits to go up, and a pull has put
+/// a note under the same id in `F` since. That is no move of this device's:
+/// the late bytes stay out.
+#[test]
+fn a_queued_delete_for_good_is_no_move_a_late_image_follows() {
+    let original = yrs_doc::init_with_markdown(&body());
+    let db = device(&original);
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE sync_items SET state = 'retiring', deleted_at = 5
+              WHERE kind = 'note' AND uid = 'uid_n'",
+            [],
+        )?;
+        c.execute(
+            "UPDATE notes SET space_id = 'F', body = ?1, yrs_state = NULL WHERE id = 'n'",
+            params![format!("![new](asset:mindstream/{Y})")],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+
+    let outcome = apply_asset_payload(&db, &y_item(), "uid_y", "etag", None).unwrap();
+
+    assert!(matches!(outcome, ApplyAssetOutcome::Orphaned));
+    assert_eq!(owner(&db, "F", Y), None);
 }
