@@ -1508,6 +1508,8 @@
           input.body,
           here?.tags ?? []
         );
+        // The browser's draft of this edit is kept now, as after a save.
+        acknowledge();
         return;
       }
       if (yDoc && noteId === saved.id && storedRevision.id === saved.id) {

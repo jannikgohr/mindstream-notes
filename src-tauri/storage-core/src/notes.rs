@@ -523,6 +523,8 @@ pub fn create_as(
         stmt.execute(params![id, tag])?;
     }
     drop(stmt);
+    // What the body shows is the note's too, as after a save.
+    crate::assets::register_body_refs(conn, &id, &body)?;
     if plugin_data_state.is_some() {
         crate::plugin_data::settle(conn)?;
     }
@@ -829,6 +831,36 @@ mod list_tests {
 #[cfg(test)]
 mod create_tests {
     use super::*;
+
+    /// A note made with a body that shows another note's image, such as a
+    /// copy of an edit, keeps that image when the other note goes.
+    #[test]
+    fn a_note_created_with_a_body_keeps_the_images_it_shows() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::migrations::run(&mut conn).unwrap();
+        let input = |body: Option<String>| CreateNote {
+            title: None,
+            body,
+            parent_collection_id: None,
+            note_kind: None,
+            tags: Vec::new(),
+            plugin_data: None,
+        };
+        let first = create(&conn, input(None)).unwrap().summary.id;
+        let image = crate::assets::store_deduped(&conn, &first, "image/png", &[1, 2, 3])
+            .unwrap()
+            .id;
+        let copy = create(
+            &conn,
+            input(Some(format!("![pic](asset:mindstream/{image})"))),
+        )
+        .unwrap()
+        .summary
+        .id;
+        purge(&conn, &first).unwrap();
+        let space = crate::spaces::id(None);
+        assert!(crate::assets::load(&conn, space, &image).is_ok(), "{copy}");
+    }
 
     #[test]
     fn a_note_is_created_with_its_tags_in_one_write() {

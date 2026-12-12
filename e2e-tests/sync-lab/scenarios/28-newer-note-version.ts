@@ -184,10 +184,17 @@ await scenario(
         )
     );
     // As many copies as edits the pull and the refused save each kept, all of
-    // this app's version, the last word in one of them.
-    const copies = r.query<{ version: number | null; body: string }>(
-      "SELECT payload_schema AS version, body FROM notes WHERE title LIKE 'SL Convert (conflict,%'"
+    // this app's version, the last word in one of them. The refused save's
+    // copy is written after the editor turned read-only.
+    const copiesOf = () =>
+      r.query<{ version: number | null; body: string }>(
+        "SELECT payload_schema AS version, body FROM notes WHERE title LIKE 'SL Convert (conflict,%'"
+      );
+    await r.client.waitUntil(
+      async () => copiesOf().some((c) => c.body.includes('PENDING-EDIT')),
+      { timeout: 20_000, timeoutMsg: 'r: no copy holds PENDING-EDIT' }
     );
+    const copies = copiesOf();
     say(`r: copies of N2 ${JSON.stringify(copies)}`);
     if (
       !copies.length ||
