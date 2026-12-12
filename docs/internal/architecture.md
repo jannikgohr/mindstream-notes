@@ -205,8 +205,8 @@ A note's kind names the shape of its state. A Markdown note's is the editor's
 `prosemirror` XML fragment, saved through `y-prosemirror`, and only the editor
 writes it: a save with a body and no state is refused once a note has one
 (`storage-core/src/notes.rs`). Plugin documents keep a single `body` Y.Text.
-A body-only save to one diffs old against new with `similar` and replays the
-edits on the Y.Text.
+A body-only save to one diffs the Y.Text against the new body with `similar`
+and replays the edits on it, and a pull writes the body from the merged text.
 
 ## Sync
 
@@ -260,8 +260,7 @@ reaches the server stays out of closures: pages are walked with
   or the trigger counts it as an edit and the pull is pushed back. One pull
   does mark a sent note for a push: when its CRDT holds what the pulled
   revision lacks, another device's push wrote over the edit, and the edit
-  goes up again. Not a plugin document, which is edited as its body: the
-  server's body stands there. A sign-out
+  goes up again. A sign-out
   keeps `sync_items`, and another account signing in drops it
   (`sync::changes::sign_in`). `moves_seen` stays apart: it holds deletes other
   devices made, not items this device has. The `held` column of `sync_items`

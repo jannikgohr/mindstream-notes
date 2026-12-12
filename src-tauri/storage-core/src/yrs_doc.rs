@@ -535,6 +535,25 @@ pub fn to_markdown(state: &[u8]) -> String {
     text.get_string(&txn)
 }
 
+/// The `body` Y.Text of a state that has one. A plugin document's body is
+/// this text.
+pub fn text(state: &[u8]) -> Option<String> {
+    let doc = load(state);
+    let txn = doc.transact();
+    txn.get_text(TEXT_KEY).map(|text| text.get_string(&txn))
+}
+
+/// Whether two states hold operations of one client, so that what they hold
+/// grew from a shared start. Two texts each side started on its own share
+/// none.
+pub fn share_history(a: &[u8], b: &[u8]) -> bool {
+    let state_vector = |state: &[u8]| load(state).transact().state_vector();
+    let b = state_vector(b);
+    state_vector(a)
+        .iter()
+        .any(|(client, clock)| *clock > 0 && b.get(client) > 0)
+}
+
 fn load(state: &[u8]) -> Doc {
     let doc = Doc::new();
     if state.is_empty() {
@@ -968,6 +987,17 @@ mod divergence_tests {
         assert!(!contains_state(&desktop, &phone));
         assert!(!contains_state(&phone, &desktop));
         assert!(!contains_state(&desktop, b"not an update"));
+    }
+
+    #[test]
+    fn only_texts_grown_from_one_start_share_history() {
+        let base = init_with_markdown("base");
+        let ours = apply_local_edit(&base, "base", "base\nours");
+        let theirs = apply_local_edit(&base, "base", "base\ntheirs");
+        assert!(share_history(&ours, &theirs));
+        let started_apart = init_with_markdown("base");
+        assert!(!share_history(&ours, &started_apart));
+        assert!(!share_history(&ours, &[]));
     }
 
     #[test]

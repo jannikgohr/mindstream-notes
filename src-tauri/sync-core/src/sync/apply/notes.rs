@@ -335,6 +335,10 @@ fn apply_at(
                 !local.yrs_state.is_empty()
                     && yrs_doc::contains_state(&local.yrs_state, &payload.yrs_state)
             });
+        let apart = preserve_local_edits
+            && existing
+                .as_ref()
+                .is_some_and(|local| plugin_texts_apart(local, payload));
         // A Markdown note without a state has not been opened in an editor
         // yet, and its body is all there is of it. That body cannot be merged
         // with an editor's fragment.
@@ -342,9 +346,7 @@ fn apply_at(
             || existing.as_ref().is_some_and(|local| {
                 let same_shape = !is_markdown(local)
                     || local.yrs_state.is_empty() == payload.yrs_state.is_empty();
-                let both_edited = preserve_local_edits
-                    && both_edited_plugin_document(local, local.unsent, payload);
-                same_shape && !both_edited
+                same_shape && !apart
             });
         let unsent_here = preserve_local_edits && existing.as_ref().is_some_and(|l| l.unsent);
         let data_only = unsent_here
@@ -356,14 +358,16 @@ fn apply_at(
         // Unpushed edits that cannot be merged with the pulled state go into
         // a copy next to the note, which takes the remote version, instead of
         // being dropped. Plugin data merges, so a row whose only unpushed
-        // change is plugin data has nothing to copy.
+        // change is plugin data has nothing to copy. A text started apart
+        // cannot go up again either once it was sent and written over.
         let conflict_copy = existing.as_ref().filter(|local| {
             preserve_local_edits
-                && local.unsent
-                && !data_only
+                && ((local.unsent && !data_only) || apart)
                 && !mergeable
                 && if is_markdown(local) {
                     !local.body.trim().is_empty() && local.body != payload.body
+                } else if apart {
+                    plugin_text(local) != yrs_doc::text(&payload.yrs_state)
                 } else {
                     local.yrs_state != payload.yrs_state
                         && !yrs_doc::contains_state(&payload.yrs_state, &local.yrs_state)
@@ -446,16 +450,11 @@ fn apply_at(
         // A row this device sent whose CRDT still holds more than the
         // server's: another device's push wrote over the edit. It goes up
         // again. Its own push coming back holds nothing more, so this ends.
-        // Not a plugin document: it is edited as its body, and its state
-        // keeps what a merge hid from that body.
         let lost_on_server = preserve_local_edits
             && local_adds_content
-            && existing.as_ref().is_some_and(|local| {
-                !local.unsent
-                    && !local.yrs_state.is_empty()
-                    && mergeable
-                    && !crate::notes::is_valid_plugin_note_kind(&local.note_kind)
-            });
+            && existing
+                .as_ref()
+                .is_some_and(|local| !local.unsent && !local.yrs_state.is_empty() && mergeable);
         // A Markdown note's body is the rendering of its merged document,
         // whichever device's rendering came along: two devices' offline edits
         // both show, and a stale body an older app pushed is made whole.
@@ -468,9 +467,21 @@ fn apply_at(
         let local_body = unsent_here || lost_on_server;
         let markdown = payload.note_kind == crate::notes::NoteKind::Markdown.as_str()
             || existing.as_ref().is_some_and(is_markdown);
+        // A plugin document is edited as its body, so its body is its text:
+        // what a merge brought, here or in an older app's push, is in view,
+        // and the next save does not delete it.
+        let plugin_document = crate::notes::is_valid_plugin_note_kind(&payload.note_kind)
+            || existing
+                .as_ref()
+                .is_some_and(|local| crate::notes::is_valid_plugin_note_kind(&local.note_kind));
         let body = markdown
             .then(|| yrs_doc::markdown_body(&merged_state))
             .flatten()
+            .or_else(|| {
+                plugin_document
+                    .then(|| yrs_doc::text(&merged_state))
+                    .flatten()
+            })
             .unwrap_or_else(|| match &existing {
                 Some(local) if local_body && mergeable && local_adds_content => local.body.clone(),
                 _ => payload.body.clone(),
@@ -725,6 +736,7 @@ fn keep_conflict_copy(
     );
     let now = now.timestamp_millis();
     let state = (!local.yrs_state.is_empty()).then_some(&local.yrs_state);
+    let body = plugin_text(local).unwrap_or_else(|| local.body.clone());
     tx.execute(
         "INSERT INTO notes (id, parent_collection_id, title, body, position, created,
                             modified, trashed_at, yrs_state,
@@ -734,7 +746,7 @@ fn keep_conflict_copy(
             id,
             parent,
             title,
-            local.body,
+            body,
             local.position,
             now,
             now,
@@ -748,23 +760,26 @@ fn keep_conflict_copy(
     for tag in tags {
         stmt.execute(params![id, tag])?;
     }
-    crate::assets::register_body_refs(tx, &id, &local.body)?;
+    crate::assets::register_body_refs(tx, &id, &body)?;
     Ok(())
 }
 
-/// A plugin document is edited as its body, and its state only mirrors the
-/// body. A merge of two sides that both changed would show one body and hide
-/// the other side's text in the state, so they cannot be merged.
-fn both_edited_plugin_document(
-    local: &LocalNoteState,
-    edited: bool,
-    payload: &NotePayload,
-) -> bool {
+/// A plugin document's text, which its body mirrors. An older app could
+/// leave the body behind it.
+fn plugin_text(local: &LocalNoteState) -> Option<String> {
     crate::notes::is_valid_plugin_note_kind(&local.note_kind)
-        && edited
-        && local.body != payload.body
+        .then(|| yrs_doc::text(&local.yrs_state))
+        .flatten()
+}
+
+/// A plugin document's text that each side started on its own, as two
+/// devices do that both save a note they pulled as a body alone. Merged, the
+/// text would show twice, whatever the bodies say.
+fn plugin_texts_apart(local: &LocalNoteState, payload: &NotePayload) -> bool {
+    crate::notes::is_valid_plugin_note_kind(&local.note_kind)
         && !yrs_doc::contains_state(&payload.yrs_state, &local.yrs_state)
         && !yrs_doc::contains_state(&local.yrs_state, &payload.yrs_state)
+        && !yrs_doc::share_history(&local.yrs_state, &payload.yrs_state)
 }
 
 fn is_markdown(local: &LocalNoteState) -> bool {
