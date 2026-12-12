@@ -24,8 +24,14 @@ export function upsertNotification(notification: AppNotification): void {
     (item) => item.id === notification.id
   );
   if (index >= 0) {
-    const { dismissed } = notificationState.items[index];
-    notificationState.items[index] = { ...notification, dismissed };
+    const before = notificationState.items[index];
+    const grew =
+      notification.entries?.some((entry) => !before.entries?.includes(entry)) ??
+      false;
+    notificationState.items[index] = {
+      ...notification,
+      dismissed: before.dismissed && !grew
+    };
     return;
   }
   notificationState.items = [notification, ...notificationState.items];
@@ -39,7 +45,8 @@ export function shownNotifications(): AppNotification[] {
 /**
  * Hide a notification the user is done with. Its source reports it again on
  * every scan or sync while it holds, so it stays in the list, hidden, until
- * the source takes it back. Only then can it come back.
+ * the source takes it back or, for a notice with `entries`, reports one it
+ * did not before.
  */
 export function dismissNotification(id: string): void {
   const item = notificationState.items.find((item) => item.id === id);
