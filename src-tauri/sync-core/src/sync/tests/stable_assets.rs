@@ -373,3 +373,262 @@ fn a_revision_of_a_drawing_brings_the_files_it_draws() {
         .unwrap();
     assert_eq!(drawn.bytes, PNG);
 }
+
+// ---- Where an attachment goes when the notes that show it part ----
+
+/// Every attachment item, as (space, uid, state).
+fn asset_items(db: &Db) -> Vec<(String, String, String)> {
+    db.with_conn(|c| {
+        let mut stmt = c.prepare(
+            "SELECT space_id, uid, state FROM sync_items WHERE kind = 'asset'
+              ORDER BY space_id, uid",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    })
+    .unwrap()
+}
+
+/// The owner of the attachment `id` in `space`.
+fn owner(db: &Db, space: &str, id: &str) -> Option<String> {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT owning_note_id FROM assets WHERE space_id = ?1 AND id = ?2",
+            params![space, id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten())
+    })
+    .unwrap()
+}
+
+/// The note `id` moves to `to`, and the sync after puts its attachments up
+/// in `to` as the item `uid`.
+fn move_and_push(db: &Db, id: &str, to: Option<&str>, uid: &str) {
+    db.with_conn(|c| {
+        mindstream_storage_core::sharing::rehome_note_subtree(c, id, to)?;
+        let space = spaces::id(to);
+        c.execute(
+            "UPDATE assets SET pushed_rev = rev WHERE space_id = ?1",
+            params![space],
+        )?;
+        c.execute(
+            "DELETE FROM sync_items WHERE kind = 'asset' AND state = 'retiring'",
+            [],
+        )?;
+        let has_item: bool = c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sync_items WHERE kind = 'asset' AND space_id = ?1)",
+            params![space],
+            |r| r.get(0),
+        )?;
+        if !has_item {
+            mindstream_storage_core::sync_items::set_live(c, "asset", X, space, uid, "etag")?;
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// Case 2: `n` goes to the shared folder and comes back. The copy it took
+/// along goes, and the vault's is as it was.
+#[test]
+fn a_note_moved_into_a_share_and_back_leaves_no_copy_there() {
+    let db = device(&yrs_doc::init_with_markdown(&body()));
+    move_and_push(&db, "n", Some("F"), "uid_fx");
+    db.with_conn(|c| mindstream_storage_core::sharing::rehome_note_subtree(c, "n", None))
+        .unwrap();
+
+    assert_eq!(
+        asset_items(&db),
+        vec![
+            ("F".into(), "uid_fx".into(), "retiring".into()),
+            ("vault".into(), "uid_x".into(), "live".into()),
+        ]
+    );
+    assert_eq!(owner(&db, "F", X), None);
+    assert_eq!(owner(&db, "vault", X).as_deref(), Some("stay"));
+    assert_eq!(unresolved(&db, "n"), Vec::<String>::new());
+    assert_eq!(unresolved(&db, "stay"), Vec::<String>::new());
+}
+
+/// Case 2: `stay` follows `n` into the shared folder. Nothing shows the
+/// vault's copy any more, and it goes.
+#[test]
+fn the_second_note_to_follow_into_a_share_takes_the_last_vault_copy_away() {
+    let db = device(&yrs_doc::init_with_markdown(&body()));
+    move_and_push(&db, "n", Some("F"), "uid_fx");
+    db.with_conn(|c| mindstream_storage_core::sharing::rehome_note_subtree(c, "stay", Some("F")))
+        .unwrap();
+
+    assert_eq!(
+        asset_items(&db),
+        vec![
+            ("F".into(), "uid_fx".into(), "live".into()),
+            ("vault".into(), "uid_x".into(), "retiring".into()),
+        ]
+    );
+    assert_eq!(owner(&db, "vault", X), None);
+    assert_eq!(owner(&db, "F", X).as_deref(), Some("n"));
+    assert_eq!(unresolved(&db, "n"), Vec::<String>::new());
+    assert_eq!(unresolved(&db, "stay"), Vec::<String>::new());
+}
+
+/// Case 3: both notes are in the shared folder `G`. One moves to another
+/// share, the other out to the vault: each takes a copy along, and the last
+/// to leave takes `G`'s away.
+#[test]
+fn notes_that_leave_a_share_one_by_one_each_take_the_attachment_along() {
+    let db = device(&yrs_doc::init_with_markdown(&body()));
+    move_and_push(&db, "n", Some("G"), "uid_gx");
+    move_and_push(&db, "stay", Some("G"), "uid_gx");
+    assert_eq!(
+        asset_items(&db),
+        vec![("G".into(), "uid_gx".into(), "live".into())]
+    );
+
+    move_and_push(&db, "n", Some("F"), "uid_fx");
+    assert_eq!(owner(&db, "G", X).as_deref(), Some("stay"));
+    assert_eq!(owner(&db, "F", X).as_deref(), Some("n"));
+    db.with_conn(|c| mindstream_storage_core::sharing::rehome_note_subtree(c, "stay", None))
+        .unwrap();
+
+    assert_eq!(
+        asset_items(&db),
+        vec![
+            ("F".into(), "uid_fx".into(), "live".into()),
+            ("G".into(), "uid_gx".into(), "retiring".into()),
+        ]
+    );
+    assert_eq!(owner(&db, "vault", X).as_deref(), Some("stay"));
+    assert_eq!(unresolved(&db, "n"), Vec::<String>::new());
+    assert_eq!(unresolved(&db, "stay"), Vec::<String>::new());
+}
+
+/// Case 4: `n` is kept as a conflict copy, then `stay`, which made the
+/// attachment, is deleted for good. The copy keeps it and owns it; once the
+/// copy goes too, so does the attachment.
+#[test]
+fn a_conflict_copy_keeps_the_attachment_when_the_note_that_made_it_goes() {
+    let db = device(&yrs_doc::init_with_markdown(&body()));
+    let copy = db
+        .with_conn(|c| crate::sync::claim::keep_as_copy(c, "n"))
+        .unwrap();
+    db.with_conn(|c| mindstream_storage_core::notes::purge(c, "stay"))
+        .unwrap();
+
+    assert_eq!(unresolved(&db, &copy), Vec::<String>::new());
+    assert_eq!(owner(&db, "vault", X).as_deref(), Some(copy.as_str()));
+    db.with_conn(|c| mindstream_storage_core::notes::purge(c, &copy))
+        .unwrap();
+    assert_eq!(attachments(&db), vec![]);
+    assert_eq!(
+        asset_items(&db),
+        vec![("vault".into(), "uid_x".into(), "retiring".into())]
+    );
+}
+
+const Y: &str = "asset_y";
+
+/// A revision of `n` from the vault, made on a device that had not seen the
+/// move, that adds the picture `Y`.
+fn revision_adding_y(original: &[u8]) -> NotePayload {
+    let edited = format!("{}\n\n![new](asset:mindstream/{Y})", body());
+    let mut note = remote_note("n", None, None);
+    note.body = edited.clone();
+    note.yrs_state = yrs_doc::apply_local_edit(original, &body(), &edited);
+    note.modified = 2000;
+    note
+}
+
+fn y_item() -> AssetPayload {
+    let mut item = asset_item("n");
+    item.id = Y.into();
+    item.bytes = b"y bytes".to_vec();
+    item.size = 7;
+    item
+}
+
+/// Case 5 (sync-3#11): this device moved `n` to `F` and has not synced. A
+/// device that had not seen the move adds `Y` to `n` in the vault. The pull
+/// brings the revision first and `Y`'s bytes after it.
+#[test]
+fn an_image_added_to_a_note_this_device_moved_arrives_where_the_note_is() {
+    let original = yrs_doc::init_with_markdown(&body());
+    let db = device(&original);
+    db.with_conn(|c| mindstream_storage_core::sharing::rehome_note_subtree(c, "n", Some("F")))
+        .unwrap();
+
+    absorb_retired_note(&db, &revision_adding_y(&original), "uid_n", "etag2", None).unwrap();
+    apply_asset_payload(&db, &y_item(), "uid_y", "etag", None).unwrap();
+
+    assert_eq!(unresolved(&db, "n"), Vec::<String>::new());
+    assert_eq!(owner(&db, "F", Y).as_deref(), Some("n"));
+}
+
+/// Case 5: the same, with the move put up between the revision and the
+/// bytes, so no delete waits in the vault any more.
+#[test]
+fn an_image_whose_bytes_come_after_the_move_went_up_arrives_where_the_note_is() {
+    let original = yrs_doc::init_with_markdown(&body());
+    let db = device(&original);
+    db.with_conn(|c| mindstream_storage_core::sharing::rehome_note_subtree(c, "n", Some("F")))
+        .unwrap();
+    absorb_retired_note(&db, &revision_adding_y(&original), "uid_n", "etag2", None).unwrap();
+    db.with_conn(|c| {
+        c.execute(
+            "DELETE FROM sync_items WHERE kind = 'note' AND uid = 'uid_n'",
+            [],
+        )?;
+        c.execute(
+            "UPDATE notes SET from_space = ?1, from_uid = 'uid_n', pushed_rev = rev
+              WHERE id = 'n'",
+            params![VAULT],
+        )?;
+        mindstream_storage_core::sync_items::set_live(c, "note", "n", "F", "uid_fn", "etag")?;
+        Ok(())
+    })
+    .unwrap();
+
+    apply_asset_payload(&db, &y_item(), "uid_y", "etag", None).unwrap();
+
+    assert_eq!(unresolved(&db, "n"), Vec::<String>::new());
+    assert_eq!(owner(&db, "F", Y).as_deref(), Some("n"));
+}
+
+/// Case 6: a note that names an attachment's id in its text and shows it
+/// nowhere does not take it along when it moves.
+#[test]
+fn a_bare_id_in_the_text_does_not_take_the_attachment_along() {
+    let db = device(&yrs_doc::init_with_markdown(&body()));
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE notes SET body = ?1, yrs_state = NULL WHERE id = 'n'",
+            params![format!("the id was {X}")],
+        )?;
+        c.execute("DELETE FROM asset_refs WHERE note_id = 'n'", [])?;
+        mindstream_storage_core::sharing::rehome_note_subtree(c, "n", Some("F"))
+    })
+    .unwrap();
+    assert_eq!(owner(&db, "F", X), None);
+}
+
+/// Case 6 (sync-1#24): a delete of the attachment arrives. The only note
+/// that names it does so by bare id and shows nothing, so it goes.
+#[test]
+fn a_bare_id_in_the_text_does_not_keep_a_deleted_attachment() {
+    let db = device(&yrs_doc::init_with_markdown(&body()));
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE notes SET body = ?1, yrs_state = NULL WHERE id = 'n'",
+            params![format!("the id was {X}")],
+        )?;
+        c.execute(
+            "UPDATE notes SET body = 'nothing', yrs_state = NULL WHERE id = 'stay'",
+            [],
+        )?;
+        apply_remote_delete(c, "assets", "uid_x", None, &Fate::for_good())
+    })
+    .unwrap();
+    assert_eq!(attachments(&db), vec![]);
+}
