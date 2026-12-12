@@ -3,7 +3,8 @@
 // by writing its own rows the way that app would push them. r runs this one.
 //   N1: r renames and moves it without opening it. Both stand, and its
 //   content and version stay as the newer app wrote them.
-//   N3: r opens it and types. Nothing r types is stored or pushed.
+//   N3: r opens it: read-only, with a request to update. Nothing r types
+//   lands, is stored or is pushed.
 //   N2: a note of this version that r edits offline while the newer app
 //   converts it. r takes the conversion whole and keeps its edit as a
 //   conflict copy of its own version.
@@ -106,17 +107,24 @@ await scenario(
           ?.textContent?.includes('OPEN-ONE')
       )
     );
-    await typeAtEnd(r, ' TYPED-ON-READER');
-    await waitInPage(r, 'the typing did not reach N3', () =>
-      Boolean(
+    // Read-only, with the request to update: typing does not land.
+    await waitInPage(
+      r,
+      'N3 opened without the update notice or editable',
+      () =>
+        document.body.innerText.includes(
+          'A newer version of Mindstream made this note'
+        ) &&
         document
           .querySelector('.ProseMirror')
-          ?.textContent?.includes('TYPED-ON-READER')
-      )
+          ?.getAttribute('contenteditable') === 'false'
     );
-    await waitInPage(r, 'the save of N3 was not refused', () =>
-      Boolean(document.querySelector('[aria-label="Save failed"]'))
+    await typeAtEnd(r, ' TYPED-ON-READER');
+    const shown = await r.client.execute(
+      () => document.querySelector('.ProseMirror')?.textContent ?? ''
     );
+    if (shown.includes('TYPED-ON-READER'))
+      problems.push('r: typing landed in N3');
     const typed = contentOf(r, n3);
     say(
       `r: N3 after typing: ${JSON.stringify(typed.body)}, version ${typed.version}`

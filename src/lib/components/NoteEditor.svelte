@@ -498,7 +498,7 @@
       // wipe the doc, broadcasting the wipe to peers via collab. So we
       // only fall back to applyTemplate when the fragment is truly empty.
       let hydratedFragment = false;
-      if (note.yrs_state.length > 0) {
+      if (note.yrs_state.length > 0 && !note.newer_version) {
         try {
           Y.applyUpdate(localYDoc, new Uint8Array(note.yrs_state));
           hydratedFragment = localYDoc.getXmlFragment('prosemirror').length > 0;
@@ -555,14 +555,15 @@
         unknownContent = found;
         unknownContentIsMath =
           !openedWithMath &&
+          found.nodes.length > 0 &&
           found.marks.length === 0 &&
           found.attributes.length === 0 &&
           found.nodes.every((name) => name === MATH_NODE);
       };
-      const foundOnOpen = findUnknownContent(
-        localYDoc.getXmlFragment(EDITOR_FRAGMENT),
-        schema
-      );
+      // A note of a newer version is not read at all, only its body shown.
+      const foundOnOpen = note.newer_version
+        ? { nodes: [], marks: [], attributes: [] }
+        : findUnknownContent(localYDoc.getXmlFragment(EDITOR_FRAGMENT), schema);
       if (foundOnOpen) noteUnknownContent(foundOnOpen);
 
       // Keep the block-drag drop indicator aligned with the cursor. The

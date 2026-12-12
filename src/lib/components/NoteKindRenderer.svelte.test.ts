@@ -25,6 +25,8 @@ vi.mock('./note-editor/lazy-components', async (importOriginal) => {
 });
 
 import NoteKindRenderer from './NoteKindRenderer.svelte';
+import { tree } from '$lib/stores/tree.svelte';
+import type { NoteSummary } from '$lib/api';
 
 const PLUGIN_KIND = 'plugin.com.example.kinds.document';
 
@@ -56,9 +58,37 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   resetPluginRegistry();
+  tree.notesById = {};
 });
 
+function summary(newer: boolean): NoteSummary {
+  return {
+    id: 'n1',
+    parent_collection_id: null,
+    title: 'N',
+    position: 0,
+    created: '2026-12-12T00:00:00Z',
+    modified: '2026-12-12T00:00:00Z',
+    tags: [],
+    trashed: false,
+    favourite: false,
+    pushed: true,
+    note_kind: 'freeform',
+    ...(newer ? { newer_version: true } : {})
+  };
+}
+
 describe('NoteKindRenderer', () => {
+  it('opens a note of a newer version in the Markdown editor, and again when a sync changes that', () => {
+    tree.notesById = { n1: summary(true) };
+    render(NoteKindRenderer, { noteId: 'n1', noteKind: 'freeform' });
+    expect(loadNoteKindComponent).toHaveBeenLastCalledWith('markdown');
+
+    tree.notesById = { n1: summary(false) };
+    flushSync();
+    expect(loadNoteKindComponent).toHaveBeenLastCalledWith('freeform');
+  });
+
   it('keeps a markdown editor mounted when the plugin registry refreshes', () => {
     registerPlugin(kindManifest());
     render(NoteKindRenderer, { noteId: 'n1', noteKind: 'markdown' });

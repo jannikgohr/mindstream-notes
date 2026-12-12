@@ -736,6 +736,18 @@ const MIGRATIONS: &[Migration] = &[
             CHECK (payload_schema >= 0);
     "#,
     },
+    Migration {
+        to: 6,
+        sql: r#"
+        -- A summary says whether the note is of a version this app cannot
+        -- write (`notes::NoteSummary::newer_version`).
+        DROP INDEX idx_notes_summary;
+        CREATE INDEX idx_notes_summary ON notes(
+            parent_collection_id, position, title, id, created, modified,
+            trashed_at, space_id, note_kind, payload_schema
+        );
+    "#,
+    },
 ];
 
 /// What a database file is to this app.
