@@ -27,14 +27,17 @@ pub(crate) fn try_lock_shared(file: &File) -> Result<(), TryLockError> {
     }
 }
 
-/// Retry the exclusive lock until `timeout`. Returns false if another owner kept it.
+/// Retry the exclusive lock until `timeout`, backing off from 1 ms to
+/// `interval`. Returns false if another owner kept it.
 pub(crate) fn lock_within(file: &File, timeout: Duration, interval: Duration) -> AppResult<bool> {
     let deadline = Instant::now() + timeout;
+    let mut wait = interval.min(Duration::from_millis(1));
     loop {
         match try_lock_exclusive(file) {
             Ok(()) => return Ok(true),
             Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
-                std::thread::sleep(interval);
+                std::thread::sleep(wait);
+                wait = (wait * 2).min(interval);
             }
             Err(TryLockError::WouldBlock) => return Ok(false),
             Err(TryLockError::Error(err)) => return Err(err.into()),
