@@ -46,6 +46,16 @@ export function isStaleNote(error: unknown): boolean {
   );
 }
 
+/** A save was refused because the note is now of a version this app cannot
+ *  write: a newer app converted it. */
+export function isNewerVersionRefusal(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as CommandError).reason === 'note_schema_unknown'
+  );
+}
+
 /** The revision of the note an editor last loaded, saved or merged in. */
 export interface StoredRevision {
   id: string;

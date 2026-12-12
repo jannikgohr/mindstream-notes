@@ -18,7 +18,11 @@
   import { collabServiceCtx } from '@milkdown/plugin-collab';
   import type { Node as ProseMirrorNode } from '@milkdown/kit/prose/model';
   import * as Y from 'yjs';
-  import { takeInSaved, type StoredRevision } from '$lib/notes/remote-change';
+  import {
+    isNewerVersionRefusal,
+    takeInSaved,
+    type StoredRevision
+  } from '$lib/notes/remote-change';
   import { Awareness } from 'y-protocols/awareness';
   import {
     loadNote,
@@ -836,24 +840,11 @@
    * Show `markdown` in the unbound editor. Only for a note with unknown
    * content: nothing here reaches the Yjs document.
    */
-  /** Leave the document and the room, and show `body` read-only. An edit not
-   *  saved yet can no longer go into the note, so it becomes a note of its
-   *  own, as a pull keeps unsent edits. */
+  /** Leave the document and the room, and show `body` read-only. */
   function showNewerVersion(body: string) {
-    if (saveScheduler.pending && getMarkdown) {
-      const markdown = getMarkdown();
-      const here = tree.notesById[noteId];
-      saveScheduler.cancel();
-      void createNoteIn(
-        here?.parent_collection_id ?? null,
-        `${here?.title ?? 'Untitled'} (conflict, ${new Date().toISOString().slice(0, 10)})`,
-        'markdown',
-        markdown,
-        here?.tags ?? []
-      ).catch((err: unknown) =>
-        console.error('[NoteEditor] could not keep the unsaved edit', err)
-      );
-    }
+    // Captured now, refused by the storage, and kept as a copy (see
+    // captureCurrentNoteSave).
+    void saveScheduler.flush().catch(() => {});
     crepe?.editor.action((ctx) => ctx.get(collabServiceCtx).disconnect());
     stopUnknownWatch?.();
     stopUnknownWatch = null;
@@ -1495,14 +1486,30 @@
     const updateStatus = opts.updateStatus ?? true;
     const capturedNoteId = input.id;
     const acknowledge = captureBrowserAcknowledgement(capturedNoteId);
+    const here = tree.notesById[capturedNoteId];
     return async () => {
       // Captured before the note turned out to hold unknown content: its body
       // would replace the stored one, which shows that content.
       const { body: _body, ...stateOnly } = input;
-      const saved = await apiSaveNote(
-        unknownContent ? stateOnly : input,
-        acknowledge.token
-      );
+      let saved;
+      try {
+        saved = await apiSaveNote(
+          unknownContent ? stateOnly : input,
+          acknowledge.token
+        );
+      } catch (err) {
+        // A newer app converted the note before this edit was stored. The
+        // edit is kept as a note of its own, as a pull keeps unsent edits.
+        if (!isNewerVersionRefusal(err) || input.body === undefined) throw err;
+        await createNoteIn(
+          here?.parent_collection_id ?? null,
+          `${here?.title ?? 'Untitled'} (conflict, ${new Date().toISOString().slice(0, 10)})`,
+          'markdown',
+          input.body,
+          here?.tags ?? []
+        );
+        return;
+      }
       if (yDoc && noteId === saved.id && storedRevision.id === saved.id) {
         storedRevision = takeInSaved(
           yDoc,

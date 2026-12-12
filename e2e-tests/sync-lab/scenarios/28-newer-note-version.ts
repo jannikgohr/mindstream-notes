@@ -156,6 +156,9 @@ await scenario(
     await step(w);
     writeAsNewer(w, n2, ['CONVERTED-LINE']);
     await step(w);
+    // Typed just before the pull: still waiting for its autosave, or stored
+    // as an unsent edit by then. Either way it is kept.
+    await typeAtEnd(r, ' PENDING-EDIT');
     say(`r pulls the conversion: ${JSON.stringify(await step(r))}`);
     const converted = contentOf(r, n2);
     if (converted.version !== 3 || converted.body !== 'CONVERTED-LINE') {
@@ -180,10 +183,17 @@ await scenario(
             ?.textContent?.includes('CONVERTED-LINE')
         )
     );
-    const copies = r.query<{ version: number | null }>(
-      "SELECT payload_schema AS version FROM notes WHERE title LIKE 'SL Convert (conflict,%'"
+    // As many copies as edits the pull and the refused save each kept, all of
+    // this app's version, the last word in one of them.
+    const copies = r.query<{ version: number | null; body: string }>(
+      "SELECT payload_schema AS version, body FROM notes WHERE title LIKE 'SL Convert (conflict,%'"
     );
-    if (copies.length !== 1 || copies[0].version !== null) {
+    say(`r: copies of N2 ${JSON.stringify(copies)}`);
+    if (
+      !copies.length ||
+      copies.some((c) => c.version !== null) ||
+      !copies.some((c) => c.body.includes('PENDING-EDIT'))
+    ) {
       problems.push(`r: conflict copies of N2 ${JSON.stringify(copies)}`);
     }
     await step(r);
