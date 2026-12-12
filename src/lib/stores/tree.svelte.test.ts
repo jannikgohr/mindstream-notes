@@ -74,6 +74,7 @@ import {
   createCollectionIn,
   createNoteIn,
   emptyTrash,
+  ensureNoteLoaded,
   ensureTreeLoaded,
   importPdfIn,
   leaveSharedCollection,
@@ -292,6 +293,22 @@ describe('saving open editors before the trash', () => {
     folders();
     await moveCollectionTo('binned', 'live');
     expect(saveEditorsMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('ensureNoteLoaded', () => {
+  it('reloads the tree for a note it does not have yet', async () => {
+    tree.ready = true;
+    loadTreeMock.mockResolvedValueOnce({
+      tree: [],
+      notesById: { pulled: { id: 'pulled' } },
+      collectionsById: {}
+    });
+    expect(await ensureNoteLoaded('pulled')).toBe(true);
+    expect(loadTreeMock).toHaveBeenCalledTimes(1);
+    expect(await ensureNoteLoaded('pulled')).toBe(true);
+    expect(await ensureNoteLoaded('missing')).toBe(false);
+    expect(loadTreeMock).toHaveBeenCalledTimes(2);
   });
 });
 

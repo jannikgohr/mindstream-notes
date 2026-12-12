@@ -111,6 +111,15 @@ export function ensureTreeLoaded(): Promise<void> {
   return inFlight ?? loadTree();
 }
 
+/**
+ * Whether the tree has note `id`, reloading it first when it does not: a sync
+ * or another window can make a note the last load has not seen.
+ */
+export async function ensureNoteLoaded(id: string): Promise<boolean> {
+  if (!tree.notesById[id]) await loadTree();
+  return id in tree.notesById;
+}
+
 async function doLoadTree(): Promise<void> {
   tree.error = null;
   try {

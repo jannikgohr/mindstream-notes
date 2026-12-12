@@ -13,8 +13,10 @@ import { requestOpenNote } from '$lib/stores/open-note-intent.svelte';
 import {
   createCollectionIn,
   createNoteIn,
+  ensureNoteLoaded,
   tree
 } from '$lib/stores/tree.svelte';
+import { tUi } from '$lib/settings/i18n.svelte';
 import {
   renderUserTemplateBody,
   templateTags,
@@ -115,7 +117,13 @@ export async function openOrCreateNote(
       : JSON.stringify([parentId, title]);
   const findOrCreate = async () => {
     const found = await find();
-    if (found) return found;
+    if (found) {
+      // The data lookup reads the database, which a sync may have written
+      // since the tree last loaded.
+      if (marker !== undefined && !(await ensureNoteLoaded(found)))
+        throw new Error(tUi('editor.noteLink.unknown'));
+      return found;
+    }
     // A lookup leaves out folders shared with this account, so a note made
     // there would never be found again, and every request would make another.
     if (

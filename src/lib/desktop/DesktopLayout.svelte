@@ -66,7 +66,12 @@
     toggleRightSidebar,
     rightSidebarShown
   } from '$lib/state.svelte';
-  import { ensureTreeLoaded, loadTree, tree } from '$lib/stores/tree.svelte';
+  import {
+    ensureNoteLoaded,
+    ensureTreeLoaded,
+    loadTree,
+    tree
+  } from '$lib/stores/tree.svelte';
   import { prefersReducedMotion } from '$lib/reduce-motion.svelte';
   import { loadProfiles, profilesState } from '$lib/stores/profiles.svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
@@ -585,8 +590,14 @@
 
   export async function openNote(id: string, opts: OpenNoteOptions = {}) {
     if (!dock) return;
-    const note = tree.notesById[id];
-    if (!note) return;
+    // A sync or another window may have made it since the tree last loaded.
+    const note =
+      tree.notesById[id] ??
+      ((await ensureNoteLoaded(id)) ? tree.notesById[id] : undefined);
+    if (!note) {
+      pushToast(tUi('editor.noteLink.unknown'));
+      return;
+    }
 
     // Stop if note is already open
     const existing = openPanels.get(id);

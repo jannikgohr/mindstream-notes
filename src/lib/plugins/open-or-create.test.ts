@@ -6,21 +6,24 @@ const {
   requestOpenNote,
   renderUserTemplateBody,
   templatesEnabled,
-  noteDataLookup
+  noteDataLookup,
+  ensureNoteLoaded
 } = vi.hoisted(() => ({
   createNoteIn: vi.fn(),
   createCollectionIn: vi.fn(),
   requestOpenNote: vi.fn(),
   renderUserTemplateBody: vi.fn(),
   templatesEnabled: { value: true },
-  noteDataLookup: vi.fn()
+  noteDataLookup: vi.fn(),
+  ensureNoteLoaded: vi.fn()
 }));
 vi.mock('$lib/api/plugin-note-data', () => ({ noteDataLookup }));
 
 vi.mock('$lib/stores/tree.svelte', async (original) => ({
   ...(await original<typeof import('$lib/stores/tree.svelte')>()),
   createNoteIn,
-  createCollectionIn
+  createCollectionIn,
+  ensureNoteLoaded
 }));
 vi.mock('$lib/stores/open-note-intent.svelte', () => ({ requestOpenNote }));
 vi.mock('$lib/templates/user-templates', () => ({
@@ -66,6 +69,7 @@ beforeEach(() => {
   renderUserTemplateBody.mockReset();
   templatesEnabled.value = true;
   noteDataLookup.mockReset().mockResolvedValue(null);
+  ensureNoteLoaded.mockReset().mockResolvedValue(true);
   createCollectionIn
     .mockReset()
     .mockImplementation(async (parent: string | null, name: string) => {
@@ -208,6 +212,49 @@ describe('openOrCreateNote', () => {
       '"2026-12-08"'
     );
     expect(createNoteIn).not.toHaveBeenCalled();
+  });
+
+  it('waits for the tree to have a marked note before opening it', async () => {
+    // A sync brought the note in and the tree has not reloaded yet.
+    noteDataLookup.mockResolvedValue('pulled');
+    let loaded = (_: boolean) => {};
+    let reached = () => {};
+    const reloading = new Promise<void>((resolve) => (reached = resolve));
+    ensureNoteLoaded.mockImplementation(() => {
+      reached();
+      return new Promise<boolean>((resolve) => (loaded = resolve));
+    });
+
+    const opening = openOrCreateNote({
+      pluginId: 'journal-plugin',
+      title: 'Day',
+      parentId: 'journal',
+      data: { day: '2026-12-08' },
+      match: 'day'
+    });
+    await reloading;
+    expect(ensureNoteLoaded).toHaveBeenCalledWith('pulled');
+    expect(requestOpenNote).not.toHaveBeenCalled();
+    loaded(true);
+    await opening;
+
+    expect(requestOpenNote).toHaveBeenCalledWith('pulled');
+  });
+
+  it('says so when a marked note is still not in the tree', async () => {
+    noteDataLookup.mockResolvedValue('unreachable');
+    ensureNoteLoaded.mockResolvedValue(false);
+
+    await expect(
+      openOrCreateNote({
+        pluginId: 'journal-plugin',
+        title: 'Day',
+        parentId: 'journal',
+        data: { day: '2026-12-08' },
+        match: 'day'
+      })
+    ).rejects.toThrow("This note isn't available to you.");
+    expect(requestOpenNote).not.toHaveBeenCalled();
   });
 
   it('creates the note with its data when no note is marked', async () => {
