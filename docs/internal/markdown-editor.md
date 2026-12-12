@@ -163,6 +163,35 @@ Nothing else rewrites the fragment. Rust only merges states
 (`yrs_doc::merge_remote`), plugin data lives in a column of its own, and a body-only
 save of a Markdown note that has a state is refused.
 
+## What makes a blockquote a callout
+
+A callout is a blockquote whose first text is the marker: `[!type]`, an
+optional `+` or `-`, then a space or the line end (`CALLOUT_MARKER` in
+`src/lib/editor/plugins/prose/callouts.ts`). The note keeps the plain
+blockquote; the plugin only draws it. Jannik's rule (2026-12-12):
+
+- Text before the marker makes a plain quote: `> test [!warning]` is not a
+  callout, and typing between `>` and `[!type]` turns a callout into one. That
+  is intended.
+- Text directly after the marker, with no space, makes a plain quote too:
+  `> [!tip]X` is not a callout, and its save escapes the bracket
+  (`> \[!tip]X`).
+- An escaped marker, `> \[!tip] x`, is a callout here. Milkdown's parser drops
+  the backslash, so the editor can't tell it from `> [!tip] x`, and a save
+  writes it unescaped.
+- An empty title, `> [!tip]` alone on its line, shows the type as the title.
+
+While the caret is elsewhere the marker is hidden behind the type's icon, so
+the editor keeps the caret from landing next to it by accident:
+
+- A click on a header whose marker was hidden goes into the title: at its left
+  edge, after the marker and its space; to the right of the title line, at the
+  title's end instead of on the next line.
+- In a callout with no title, End on the title line goes to the title.
+- In a callout with no title, a character typed right after the marker gets a
+  space in front, so it starts the title instead of ending the callout. A `+`
+  or `-` typed there becomes the fold sign, if the marker has none yet.
+
 ## Other Milkdown instances
 
 These render Markdown without being the note editor. A rework has to keep their
