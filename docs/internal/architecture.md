@@ -246,8 +246,9 @@ reaches the server stays out of closures: pages are walked with
   way. A later move or trash so stands, and the push never builds a
   revision from anything but the local rows. A delete, or a move into a
   folder this device does not have yet, keeps its row back for the next pull.
-  Each kind gets four passes; past them the rest waits for the next sync, so
-  a device that keeps rewriting an item cannot keep another pushing.
+  Each kind gets four passes; past them the rest of that space's push waits
+  for the next sync (a note never goes up before its folder), so a device
+  that keeps rewriting an item cannot keep another pushing.
 - **Sync bookkeeping — `sync_items` and `rev`.** What this device knows of the
   server's items is one `sync_items` row per item of a space: `live` for the
   local row it is, `retiring` for a delete still to send. A row needs pushing
