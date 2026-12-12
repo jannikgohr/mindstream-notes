@@ -180,10 +180,7 @@ async function openVault(): Promise<BrowserStorageClient> {
       }
     } else {
       await openListedVault(connection);
-      // Drafts name notes a pending 0.4 import brings back; see
-      // importOldBrowserVault.
-      if (!(await connection.request('oldVaultPending', undefined)))
-        await recoverBrowserNotes(connection);
+      await recoverBrowserNotes(connection);
     }
   } catch (error) {
     connection?.dispose();
@@ -296,30 +293,6 @@ export async function restoreBrowserBackup(
   );
   askToPersistAfterReload();
   return restored;
-}
-
-export async function browserOldVaultPending(): Promise<boolean> {
-  const connection = await connect();
-  return connection.request('oldVaultPending', undefined);
-}
-
-export async function importOldBrowserVault(): Promise<unknown> {
-  const connection = await connect();
-  try {
-    const imported = await connection.request(
-      'importOldVault',
-      undefined,
-      BACKUP_TIMEOUT_MS
-    );
-    askToPersistAfterWrite();
-    return imported;
-  } finally {
-    // Also after a failed import: the notes made until the next attempt have
-    // drafts too. One for a note still to import is kept as an archived copy.
-    await recoverBrowserNotes(connection).catch((error: unknown) =>
-      console.warn('[old-vault] draft recovery after import failed', error)
-    );
-  }
 }
 
 export async function discardBrowserBackup(token: string): Promise<void> {

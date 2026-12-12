@@ -5,13 +5,7 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import {
-  copyFileSync,
-  createWriteStream,
-  mkdirSync,
-  readdirSync,
-  statSync
-} from 'node:fs';
+import { createWriteStream, mkdirSync, readdirSync, statSync } from 'node:fs';
 import net from 'node:net';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -107,22 +101,7 @@ function findDb(dir: string): string | undefined {
   return undefined;
 }
 
-/** Wait out the 0.4 import screen and leave it with Continue. */
-async function passImport(client: WebdriverIO.Browser) {
-  await client.waitUntil(
-    () =>
-      client.execute(() => {
-        const button = Array.from(document.querySelectorAll('button')).find(
-          (b) => b.textContent?.trim() === 'Continue'
-        );
-        button?.click();
-        return !!button;
-      }),
-    { timeout: 180_000, interval: 200 }
-  );
-}
-
-async function session(port: number, imports = false) {
+async function session(port: number) {
   const client = await remote({
     hostname: '127.0.0.1',
     port,
@@ -133,27 +112,23 @@ async function session(port: number, imports = false) {
       'tauri:options': { application: APP }
     } as WebdriverIO.Capabilities
   });
-  if (imports) await passImport(client);
   await waitForClientReady(client, `start:${port}`);
   return client;
 }
 
 /**
  * Launch one device. Slot `i` takes ports PORT_BASE + 10*i to +2 (driver,
- * native driver, proxy). Its profile lives in `runDir/<name>`. With
- * `database`, it starts on a copy of that file, which a 0.4 build wrote.
+ * native driver, proxy). Its profile lives in `runDir/<name>`.
  */
 export async function startDevice(
   name: string,
   slot: number,
-  runDir: string,
-  database?: string
+  runDir: string
 ): Promise<Device> {
   await startTestKeyring();
   const port = PORT_BASE + 10 * slot;
   const profileDir = join(runDir, name);
   mkdirSync(join(profileDir, 'dict'), { recursive: true });
-  if (database) copyFileSync(database, join(profileDir, 'mindstream.db'));
   const env = {
     ...process.env,
     MINDSTREAM_PROFILE_DIR: profileDir,
@@ -182,7 +157,7 @@ export async function startDevice(
   };
   started.push(entry);
 
-  let client = await session(port, !!database);
+  let client = await session(port);
   let db: DatabaseSync | undefined;
   const closeDb = () => {
     db?.close();

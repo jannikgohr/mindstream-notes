@@ -2,7 +2,6 @@
   import '../app.css';
   import { base } from '$app/paths';
   import { onMount, type Component, type Snippet } from 'svelte';
-  import OldVaultImport from '$lib/components/OldVaultImport.svelte';
   import {
     browserPickerReason,
     type BrowserPickerReason
@@ -57,9 +56,7 @@
 {:else if TabPicker}
   <TabPicker reason={pickerReason} />
 {:else if AppLayout}
-  <OldVaultImport>
-    <AppLayout>{@render children()}</AppLayout>
-  </OldVaultImport>
+  <AppLayout>{@render children()}</AppLayout>
 {:else if failed}
   <div
     class="flex h-screen items-center justify-center bg-background text-foreground"

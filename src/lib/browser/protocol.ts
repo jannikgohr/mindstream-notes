@@ -75,8 +75,6 @@ export interface StorageMethods {
     result: boolean;
   };
   importCleanup: { args: { token: string }; result: void };
-  oldVaultPending: { args: undefined; result: boolean };
-  importOldVault: { args: undefined; result: unknown };
   notesDetect: { args: { source: PickedSource }; result: unknown };
   notesImport: {
     args: { source: PickedSource; options: Record<string, unknown> };
@@ -105,8 +103,6 @@ export const STORAGE_METHOD_SCOPE = {
   importMerge: 'vault',
   importRestore: 'vault',
   importCleanup: 'vault',
-  oldVaultPending: 'vault',
-  importOldVault: 'vault',
   notesDetect: 'vault',
   notesImport: 'vault',
   prepareInterruptedWrite: 'proof',
@@ -350,7 +346,6 @@ export function parseResult<K extends StorageMethod>(
     method === 'remote' ||
     method === 'importBegin' ||
     method === 'importMerge' ||
-    method === 'importOldVault' ||
     method === 'notesDetect' ||
     method === 'notesImport'
   )
@@ -373,9 +368,6 @@ export function parseResult<K extends StorageMethod>(
       throw new Error('Invalid interrupted-write report');
   } else if (method === 'importRestore') {
     if (typeof value !== 'boolean') throw new Error('Invalid restore response');
-  } else if (method === 'oldVaultPending') {
-    if (typeof value !== 'boolean')
-      throw new Error('Invalid old vault response');
   } else if (method === 'backup') {
     const backup = value as Partial<BrowserBackup> | null;
     if (

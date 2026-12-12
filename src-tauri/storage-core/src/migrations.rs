@@ -715,6 +715,18 @@ const MIGRATIONS: &[Migration] = &[
         );
     "#,
     },
+    Migration {
+        to: 4,
+        sql: r#"
+        -- The 0.4 import made these when it ran; nothing reads them since
+        -- the import was removed in 0.5.2.
+        DROP TABLE IF EXISTS old_vault_import;
+        DROP TABLE IF EXISTS old_vault_rows;
+        DROP TABLE IF EXISTS old_vault_baseline;
+        DROP TABLE IF EXISTS old_vault_shared;
+        DROP TABLE IF EXISTS old_vault_body_only;
+    "#,
+    },
 ];
 
 /// What a database file is to this app.
@@ -964,6 +976,43 @@ mod lineage_tests {
         assert!(message.contains("Update the app"), "{message}");
         assert_eq!(refusal(&mut conn), REASON_DATABASE_NEWER);
         assert_eq!(schema(&conn), before);
+    }
+
+    /// A 0.5.1 database the 0.4 import ran in keeps its notes and loses
+    /// the import's tables.
+    #[test]
+    fn the_import_tables_go_and_the_rows_stay() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        run(&mut conn).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE old_vault_import (id INTEGER PRIMARY KEY, source TEXT NOT NULL) STRICT;
+             CREATE TABLE old_vault_rows (kind TEXT, row_id TEXT, PRIMARY KEY (kind, row_id)) STRICT;
+             CREATE TABLE old_vault_baseline (kind TEXT, row_id TEXT, name TEXT) STRICT;
+             CREATE TABLE old_vault_shared (kind TEXT, row_id TEXT, root_id TEXT) STRICT;
+             CREATE TABLE old_vault_body_only (
+                 note_id TEXT PRIMARY KEY REFERENCES notes (id) ON DELETE CASCADE,
+                 copy_rev INTEGER
+             ) STRICT;
+             INSERT INTO notes (id, title, created, modified) VALUES ('n', 'Kept', 1, 1);
+             INSERT INTO old_vault_rows VALUES ('note', 'n');
+             INSERT INTO old_vault_body_only VALUES ('n', NULL);
+             PRAGMA user_version = 3;",
+        )
+        .unwrap();
+
+        assert!(!run(&mut conn).unwrap());
+        let left: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'old_vault%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(left, 0);
+        let notes: i64 = conn
+            .query_row("SELECT COUNT(*) FROM notes", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(notes, 1);
     }
 
     #[test]

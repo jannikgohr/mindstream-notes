@@ -8,9 +8,7 @@ mod remote;
 
 use mindstream_storage_core::error::AppError;
 use mindstream_storage_core::import::{self, ImportFiles, ImportSourceKind};
-use mindstream_storage_core::{
-    asset_hash, backup, demo_notes, migrations, old_vault, proof, vault_api,
-};
+use mindstream_storage_core::{asset_hash, backup, demo_notes, migrations, proof, vault_api};
 use picked_files::{BrowserFiles, PickedFiles};
 use rusqlite::backup::{Backup, StepResult};
 use rusqlite::Connection;
@@ -54,25 +52,12 @@ fn delete_scratch(pool: &OpfsSAHPoolUtil, name: &str) {
 }
 
 /// Give a database from before the baseline another name, so that a fresh one
-/// is started in its place, which imports its content on the first start
-/// (`old_vault`). The fresh database is made first and names the old one, so
-/// that a tab closed at any step leaves either the old database in place or
-/// a fresh one that still knows what to import. A database of a newer app
-/// stays, and opening it fails.
+/// is started in its place. Nothing reads the old one again. A database of a
+/// newer app stays, and opening it fails.
 fn set_aside_obsolete(
     pool: &OpfsSAHPoolUtil,
     name: &str,
 ) -> Result<(), mindstream_storage_core::error::AppError> {
-    let staged = format!("{name}.new");
-    let failed = |err| AppError::InvalidArg(format!("set the old database aside: {err}"));
-    if pool.exists(&staged).unwrap_or(false) {
-        if pool.exists(name).unwrap_or(false) {
-            delete_scratch(pool, &staged);
-        } else {
-            pool.rename_db(&staged, name).map_err(failed)?;
-            return Ok(());
-        }
-    }
     if !pool.exists(name).unwrap_or(false) {
         return Ok(());
     }
@@ -83,12 +68,8 @@ fn set_aside_obsolete(
     }
     conn.close().map_err(|(_, err)| err)?;
     let aside = format!("obsolete-{}-{name}", chrono::Utc::now().timestamp_millis());
-    let mut fresh = Connection::open(&staged)?;
-    migrations::run(&mut fresh)?;
-    old_vault::mark_pending(&fresh, &aside)?;
-    fresh.close().map_err(|(_, err)| err)?;
-    pool.rename_db(name, &aside).map_err(failed)?;
-    pool.rename_db(&staged, name).map_err(failed)?;
+    pool.rename_db(name, &aside)
+        .map_err(|err| AppError::InvalidArg(format!("set the old database aside: {err}")))?;
     Ok(())
 }
 
@@ -298,32 +279,6 @@ impl BrowserDatabase {
 
     pub fn read(&mut self) -> Result<Option<String>, JsValue> {
         proof::read_marker(&*self.connection()?).map_err(error)
-    }
-
-    pub fn old_vault_pending(&mut self) -> Result<bool, JsValue> {
-        Ok(old_vault::pending(&*self.connection()?)
-            .map_err(command_error)?
-            .is_some())
-    }
-
-    /// Import the database a 0.4 build left, if this one waits for it. See
-    /// `old_vault`; remove after 0.5.x.
-    pub fn import_old_vault(&mut self) -> Result<JsValue, JsValue> {
-        let pool = &self.pool;
-        let mut conn = self.connection()?;
-        let outcome = old_vault::run(&mut conn, |name| {
-            if !pool.exists(name).unwrap_or(false) {
-                return Err(AppError::NotFound(name.to_string()));
-            }
-            Ok(Connection::open_with_flags(
-                name,
-                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-            )?)
-        })
-        .map_err(command_error)?;
-        outcome
-            .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
-            .map_err(error)
     }
 
     /// A snapshot and manifest in the native backup format. A snapshot left

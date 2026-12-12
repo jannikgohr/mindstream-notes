@@ -21,8 +21,6 @@ export interface Spec {
   /** After the audit, sign a new device into this account and audit it too.
    *  Its first sync's time and the database it leaves are logged. */
   fresh?: string;
-  /** Device name → a database from 0.4 it starts on. */
-  databases?: Record<string, string>;
   /** Tells apart the runs of a file that runs its scenario more than once. */
   variant?: string;
 }
@@ -81,12 +79,7 @@ export async function scenario(
       spec.devices
     ).entries()) {
       say(`starting ${deviceName}`);
-      d[deviceName] = await startDevice(
-        deviceName,
-        slot,
-        runDir,
-        spec.databases?.[deviceName]
-      );
+      d[deviceName] = await startDevice(deviceName, slot, runDir);
       if (tag) await signIn(d[deviceName], accounts[tag]);
       else d[deviceName].offline();
     }
