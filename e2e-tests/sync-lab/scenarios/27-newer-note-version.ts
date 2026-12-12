@@ -99,7 +99,22 @@ await scenario(
     await reload(r);
     const opened = contentOf(r, n3);
     await openNote(r, n3);
+    await waitInPage(r, 'N3 did not show in the editor', () =>
+      Boolean(
+        document
+          .querySelector('.ProseMirror')
+          ?.textContent?.includes('OPEN-ONE')
+      )
+    );
     await typeAtEnd(r, ' TYPED-ON-READER');
+    // Typed into the editor; the editor saves within a second or two.
+    await waitInPage(r, 'the typing did not reach N3', () =>
+      Boolean(
+        document
+          .querySelector('.ProseMirror')
+          ?.textContent?.includes('TYPED-ON-READER')
+      )
+    );
     await pause(4_000);
     const typed = contentOf(r, n3);
     say(

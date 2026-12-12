@@ -1534,3 +1534,53 @@ fn a_revision_back_to_a_known_version_is_taken_whole() {
     assert_eq!(copies.len(), 1, "{copies:?}");
     assert_eq!((copies[0].1.as_str(), copies[0].2), ("Draft", Some(3)));
 }
+
+/// An emptied note is an edit too: across versions it is kept as a copy.
+#[test]
+fn a_note_emptied_here_meeting_another_version_is_kept_as_a_copy() {
+    let db = open_memory_for_tests();
+    insert_synced_note(&db, &yrs_doc::init_with_markdown("Draft"));
+    db.with_conn(|c| {
+        Ok(c.execute(
+            "UPDATE notes SET body = '', yrs_state = ?1 WHERE id = 'note_x'",
+            params![yrs_doc::init_with_markdown("")],
+        )?)
+    })
+    .unwrap();
+
+    apply_note_payload(&db, &converted(), "uid_x", "etag_2", None, true).unwrap();
+
+    let copies = copies(&db);
+    assert_eq!(copies.len(), 1, "{copies:?}");
+    assert_eq!((copies[0].1.as_str(), copies[0].2), ("", None));
+}
+
+/// A plugin document with nothing to push takes a revision of another
+/// version whole, although the two states share no history.
+#[test]
+fn a_plugin_document_with_nothing_unsent_takes_another_version_without_a_copy() {
+    let db = open_memory_for_tests();
+    let id = create_note_of_kind(&db, "plugin.acme.board.doc");
+    db.with_conn(|c| {
+        mindstream_storage_core::sync_items::live_for_tests(c, "notes", &id, "uid_x", "etag_1");
+        mindstream_storage_core::note_schema::write_pulled(c, [id.as_str()], || {
+            Ok(c.execute(
+                "UPDATE notes SET yrs_state = X'0909', payload_schema = 3, pushed_rev = rev
+                  WHERE id = ?1",
+                params![id],
+            )?)
+        })
+    })
+    .unwrap();
+    let back = NotePayload {
+        note_kind: "plugin.acme.board.doc".into(),
+        yrs_state: yrs_doc::init_with_markdown("back"),
+        body: "back".into(),
+        ..remote_note(&id, None, None)
+    };
+
+    apply_note_payload(&db, &back, "uid_x", "etag_2", None, true).unwrap();
+
+    assert_eq!(note_ids(&db), vec![id.clone()]);
+    assert_eq!(body_state(&db, &id).0, "back");
+}

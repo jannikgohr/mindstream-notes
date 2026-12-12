@@ -1590,19 +1590,20 @@ fn a_copy_made_elsewhere_takes_in_what_this_device_holds_beyond_its_text() {
     assert!(yrs_doc::contains_state(&state, &theirs));
 }
 
-/// Nothing here could have edited a copy of a newer app's version, so
-/// nothing goes into it.
+/// A copy of another version made elsewhere from the same text is not
+/// added to: this device's note becomes a copy of its own.
 #[test]
 fn a_copy_of_a_newer_version_made_elsewhere_is_left_as_it_came() {
     use mindstream_storage_core::yrs_doc;
     let db = device();
     let theirs = yrs_doc::init_with_markdown("theirs");
+    let ours = yrs_doc::init_with_markdown("ours");
     note(&db, "d", Some("G"), Some("uid_d"), true, key(10));
     let copy = mindstream_storage_core::notes::copy_id("d", "");
     db.with_conn(|c| {
         c.execute(
             "UPDATE notes SET yrs_state = ?1 WHERE id = 'd'",
-            params![yrs_doc::init_with_markdown("ours")],
+            params![ours],
         )?;
         c.execute(
             "INSERT INTO notes (id, parent_collection_id, title, created, modified, space_id,
@@ -1624,6 +1625,19 @@ fn a_copy_of_a_newer_version_made_elsewhere_is_left_as_it_came() {
         })
         .unwrap();
     assert_eq!(state, theirs);
+    let kept = replaced(&db);
+    assert_eq!(kept.len(), 1);
+    assert_ne!(kept[0].1, copy);
+    let (state, version): (Vec<u8>, Option<i64>) = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT yrs_state, payload_schema FROM notes WHERE id = ?1",
+                params![kept[0].1],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        })
+        .unwrap();
+    assert_eq!((state, version), (ours, None));
 }
 
 /// A note that waited for a space it could see had its attachments go

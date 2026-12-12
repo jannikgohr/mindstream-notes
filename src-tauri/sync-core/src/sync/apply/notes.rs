@@ -351,6 +351,7 @@ fn apply_at(
             });
         let apart = preserve_local_edits
             && !opaque
+            && !version_changes
             && existing
                 .as_ref()
                 .is_some_and(|local| plugin_texts_apart(local, payload));
@@ -381,7 +382,11 @@ fn apply_at(
                 && ((local.unsent && !data_only) || apart)
                 && !mergeable
                 && !(opaque && local.payload_schema == payload.payload_schema)
-                && if is_markdown(local) {
+                // Across versions there is nothing to compare with: any
+                // content here is kept, an emptied note too.
+                && if version_changes {
+                    !(local.body.trim().is_empty() && local.yrs_state.is_empty())
+                } else if is_markdown(local) {
                     !local.body.trim().is_empty() && local.body != payload.body
                 } else if apart {
                     plugin_text(local) != yrs_doc::text(&payload.yrs_state)
