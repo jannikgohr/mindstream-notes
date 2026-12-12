@@ -2020,3 +2020,108 @@ fn a_queued_delete_that_meets_a_newer_revision_goes_again() {
         .unwrap();
     assert_eq!(left, 0, "deleted for good stays deleted");
 }
+
+/// Another device rewrites an item of one space right before every
+/// transaction a push sends: a folder of a shared folder, whose batch goes
+/// up whole, or a note of the vault this device deleted for good. Only that
+/// space's push waits. The other spaces' go up in the same sync.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn an_item_that_keeps_changing_holds_back_no_other_space() {
+    use super::quarantine::{new_note, shared_space, signup, sync};
+    use std::{cell::Cell, rc::Rc};
+    for hot_in_vault in [false, true] {
+        let (account, username) = signup("hot-space");
+        let account = Rc::new(account);
+        let here = open_memory_for_tests();
+        let a = shared_space(&here, &account, &username, "a-root");
+        let b = shared_space(&here, &account, &username, "b-root");
+        new_note(&here, "gone");
+        here.with_conn(|c| {
+            c.execute(
+                "INSERT INTO collections (id, name, created, modified, pushed_rev, space_id,
+                                          parent_collection_id)
+                 VALUES ('af', 'AF', 1, 1, 0, ?1, 'a-root')",
+                params![a],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        sync(&here, &account, &username).unwrap();
+        let there = open_memory_for_tests();
+        sync(&there, &account, &username).unwrap();
+        sync(&there, &account, &username).unwrap();
+
+        // Here: a new note in the vault and in `b`, and either the folder in
+        // `a` renamed or the vault's note deleted for good.
+        new_note(&here, "v-note");
+        here.with_conn(|c| {
+            c.execute(
+                "INSERT INTO notes (id, title, body, position, created, modified, pushed_rev,
+                                    space_id, parent_collection_id)
+                 VALUES ('b-note', 'B', 'body', 0, 1, 1, 0, ?1, 'b-root')",
+                params![b],
+            )?;
+            if hot_in_vault {
+                mindstream_storage_core::notes::purge(c, "gone")?;
+            } else {
+                c.execute(
+                    "UPDATE collections SET name = 'AF here', rev = rev + 1 WHERE id = 'af'",
+                    [],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+
+        let (on, rewrites) = (Rc::new(Cell::new(true)), Rc::new(Cell::new(0)));
+        let (other, count) = (account.clone(), rewrites.clone());
+        let other_name = username.clone();
+        before_every_commit(
+            on.clone(),
+            Rc::new(move || {
+                count.set(count.get() + 1);
+                let n = i64::try_from(count.get()).unwrap();
+                there
+                    .with_conn(|c| {
+                        if hot_in_vault {
+                            c.execute(
+                                "UPDATE notes SET title = ?1, rev = rev + 1 WHERE id = 'gone'",
+                                params![format!("there {n}")],
+                            )?;
+                        } else {
+                            c.execute(
+                                "UPDATE collections SET position = ?1, rev = rev + 1
+                                  WHERE id = 'af'",
+                                params![n],
+                            )?;
+                        }
+                        Ok(())
+                    })
+                    .unwrap();
+                sync(&there, &other, &other_name).unwrap();
+            }),
+        );
+        sync(&here, &account, &username).unwrap();
+        on.set(false);
+        assert!(rewrites.get() >= 2, "the item met every attempt");
+
+        assert_eq!(unsent_notes(&here), Vec::<String>::new(), "{hot_in_vault}");
+        let (folder_unsent, delete_queued): (bool, bool) = here
+            .with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT (SELECT rev > pushed_rev FROM collections WHERE id = 'af'),
+                            EXISTS(SELECT 1 FROM sync_items
+                                    WHERE row_id = 'gone' AND state = 'retiring')",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(
+            (folder_unsent, delete_queued),
+            (!hot_in_vault, hot_in_vault),
+            "only the hot item waits"
+        );
+    }
+}
