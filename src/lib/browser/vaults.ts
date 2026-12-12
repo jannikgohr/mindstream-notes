@@ -266,19 +266,65 @@ export type BrowserPickerReason =
  * moment later. Only a real owner makes the picker wait this long. */
 const RELEASE_GRACE_MS = 1500;
 
-async function vaultFree(lock: string): Promise<boolean> {
-  if (!(await heldLocks()).has(lock)) return true;
+/** The vault lock and Web Locks client of the worker this tab ended last. An
+ * ended worker holds the lock about 2 s longer, past the grace. */
+const ENDED_WORKER_KEY = 'mindstream:browser-vault:ended-worker';
+
+export function rememberEndedWorker(lock: string, clientId: string): void {
   try {
-    await navigator.locks.request(
-      lock,
-      { signal: AbortSignal.timeout(RELEASE_GRACE_MS) },
-      () => {}
+    sessionStorage.setItem(
+      ENDED_WORKER_KEY,
+      JSON.stringify({ lock, clientId })
     );
-    return true;
-  } catch (error) {
-    if (error instanceof DOMException && error.name === 'TimeoutError')
+  } catch {
+    // The picker then waits the grace only.
+  }
+}
+
+function endedWorker(): { lock?: unknown; clientId?: unknown } {
+  try {
+    return JSON.parse(sessionStorage.getItem(ENDED_WORKER_KEY) ?? '{}');
+  } catch {
+    return {};
+  }
+}
+
+function forgetEndedWorker(): void {
+  try {
+    sessionStorage.removeItem(ENDED_WORKER_KEY);
+  } catch {
+    // Its worker is gone either way.
+  }
+}
+
+/** Free once the lock is: right away, within the grace, or for as long as
+ * the worker this tab ended still holds it. */
+async function vaultFree(lock: string): Promise<boolean> {
+  const ended = endedWorker();
+  for (;;) {
+    try {
+      await navigator.locks.request(
+        lock,
+        { signal: AbortSignal.timeout(RELEASE_GRACE_MS) },
+        () => {}
+      );
+      forgetEndedWorker();
+      return true;
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === 'TimeoutError'))
+        throw error;
+    }
+    const { held = [] } = await navigator.locks.query();
+    const holder = held.find((entry) => entry.name === lock);
+    if (
+      holder &&
+      (holder.clientId === undefined ||
+        ended.lock !== lock ||
+        ended.clientId !== holder.clientId)
+    ) {
+      forgetEndedWorker();
       return false;
-    throw error;
+    }
   }
 }
 
