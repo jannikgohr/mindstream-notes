@@ -57,7 +57,6 @@ import type { Chord } from './types';
  * `format.ts` — and the matcher in `manager.svelte.ts`.
  */
 const KEY_ALIASES: Record<string, string> = {
-  ' ': 'space',
   spacebar: 'space',
   esc: 'escape',
   return: 'enter',
@@ -138,8 +137,9 @@ function blankChord(): Chord {
  * input returns `null` so the caller can reject the whole binding.
  */
 export function normalizeKey(raw: string): string | null {
-  // The space bar's `event.key` is a bare space, which trimming would drop.
-  if (raw === ' ') return KEY_ALIASES[' '];
+  // The space bar's `event.key` is whitespace that trimming would drop: a
+  // bare space, or a no-break space on some layouts.
+  if (raw === ' ' || raw === '\u00a0') return 'space';
   const t = raw.trim().toLowerCase();
   if (t.length === 0) return null;
   if (KEY_ALIASES[t]) return KEY_ALIASES[t];
@@ -204,6 +204,15 @@ export function parseBinding(input: string): Chord | null {
   if (!anyModifier && !NON_PRINTABLE_KEYS.has(chord.key)) return null;
 
   return chord;
+}
+
+/**
+ * Whether the chord may fire while the focus is in a text field or an
+ * editor. Without Ctrl, Alt or Meta a key types or edits there (Shift+A,
+ * Shift+Arrow, Enter), so only function keys stay bound.
+ */
+export function firesWhileTyping(chord: Chord): boolean {
+  return chord.mod || chord.ctrl || chord.alt || /^f\d+$/.test(chord.key);
 }
 
 /**

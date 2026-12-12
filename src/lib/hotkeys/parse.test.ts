@@ -13,6 +13,7 @@ import {
   bindingsConflict,
   canonicalize,
   formatChord,
+  normalizeKey,
   parseBinding
 } from './parse';
 
@@ -85,6 +86,10 @@ describe('parseBinding', () => {
   it('aliases space and arrows', () => {
     expect(parseBinding('mod+space')?.key).toBe('space');
     expect(parseBinding('mod+up')?.key).toBe('arrowup');
+  });
+
+  it('reads a no-break space as the space bar, as some layouts report it', () => {
+    expect(normalizeKey('\u00a0')).toBe('space');
   });
 
   it('rejects unknown tokens cleanly', () => {

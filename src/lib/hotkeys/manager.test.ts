@@ -69,6 +69,14 @@ function registerEditorListener(
   return host;
 }
 
+/** happy-dom never reports `isContentEditable`, so set it by hand. */
+function editableIn(host: HTMLElement): HTMLElement {
+  const text = document.createElement('div');
+  Object.defineProperty(text, 'isContentEditable', { value: true });
+  host.appendChild(text);
+  return text;
+}
+
 /** A keydown event that is inspected rather than dispatched. */
 function keyEvent(init: KeyboardEventInit): KeyboardEvent {
   return new KeyboardEvent('keydown', {
@@ -257,6 +265,19 @@ describe('initHotkeys — match and dispatch', () => {
     expect(event.defaultPrevented).toBe(true);
   });
 
+  it('fires a space bar binding on layouts that report a no-break space', () => {
+    forceWindowsModKey();
+    const onCommand = vi.fn(() => true);
+    registerMarkdownListener(onCommand);
+    teardownHotkeys = initHotkeys();
+    hotkeys.bindings['editor.markdown.bold'] = 'mod+space';
+
+    const event = press({ key: '\u00a0', code: 'Space', ctrlKey: true });
+
+    expect(onCommand).toHaveBeenCalledWith('editor.markdown.bold');
+    expect(event.defaultPrevented).toBe(true);
+  });
+
   it('does not dispatch global-shortcut-only commands inside the webview', () => {
     forceWindowsModKey();
     teardownHotkeys = initHotkeys();
@@ -302,6 +323,47 @@ describe('initHotkeys — fall-through cases', () => {
     expect(onCommand).not.toHaveBeenCalled();
     expect(event.defaultPrevented).toBe(false);
     input.remove();
+  });
+
+  it('leaves a binding without Ctrl, Alt or Meta to typing in the editor', () => {
+    forceWindowsModKey();
+    const onCommand = vi.fn(() => true);
+    const host = registerMarkdownListener(onCommand);
+    const text = editableIn(host);
+    teardownHotkeys = initHotkeys();
+    hotkeys.bindings['editor.markdown.bold'] = 'shift+a';
+    hotkeys.bindings['editor.markdown.italic'] = 'shift+arrowleft';
+
+    const letter = press({ key: 'A', code: 'KeyA', shiftKey: true }, text);
+    const select = press(
+      { key: 'ArrowLeft', code: 'ArrowLeft', shiftKey: true },
+      text
+    );
+
+    expect(onCommand).not.toHaveBeenCalled();
+    expect(letter.defaultPrevented).toBe(false);
+    expect(select.defaultPrevented).toBe(false);
+
+    const outside = press({ key: 'A', code: 'KeyA', shiftKey: true }, host);
+    expect(onCommand).toHaveBeenCalledWith('editor.markdown.bold');
+    expect(outside.defaultPrevented).toBe(true);
+  });
+
+  it('still fires modified chords and function keys in the editor', () => {
+    forceWindowsModKey();
+    const onCommand = vi.fn(() => true);
+    const host = registerMarkdownListener(onCommand);
+    const text = editableIn(host);
+    teardownHotkeys = initHotkeys();
+    hotkeys.bindings['editor.markdown.italic'] = 'f2';
+
+    press({ key: 'b', code: 'KeyB', ctrlKey: true }, text);
+    press({ key: 'F2', code: 'F2' }, text);
+
+    expect(onCommand.mock.calls).toEqual([
+      ['editor.markdown.bold'],
+      ['editor.markdown.italic']
+    ]);
   });
 
   it('does not fire when no editor of the right kind is active', () => {
@@ -581,6 +643,15 @@ describe('bindingFromEvent', () => {
     expect(
       bindingFromEvent(keyEvent({ key: ' ', code: 'Space', ctrlKey: true }))
     ).toBe('mod+space');
+  });
+
+  it('records the space bar on layouts that report a no-break space', () => {
+    forceWindowsModKey();
+    expect(
+      bindingFromEvent(
+        keyEvent({ key: '\u00a0', code: 'Space', shiftKey: true })
+      )
+    ).toBe('shift+space');
   });
 
   it('accepts an unmodified function key', () => {
