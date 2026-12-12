@@ -7,18 +7,49 @@ const INDEX_KEY = 'mindstream:browser-vaults:v1';
 /** Web Locks as one tab sees them; `held` stands for other tabs' locks too. */
 function fakeLocks(held = new Set<string>()) {
   const queues = new Map<string, Promise<unknown>>();
+  const clients = new Map<string, string>();
   return {
     held,
+    /** Another client takes `name` until the returned function lets go. */
+    holdAs(name: string, clientId: string): () => void {
+      let release = () => {};
+      const run = (queues.get(name) ?? Promise.resolve()).then(
+        () =>
+          new Promise<void>((resolve) => {
+            held.add(name);
+            clients.set(name, clientId);
+            release = () => {
+              held.delete(name);
+              clients.delete(name);
+              resolve();
+            };
+          })
+      );
+      queues.set(name, run);
+      return () => release();
+    },
     async request(
       name: string,
       ...rest: [unknown, unknown?]
     ): Promise<unknown> {
       const [options, callback] = (
         rest.length === 1 ? [{}, rest[0]] : rest
-      ) as [{ ifAvailable?: boolean }, (lock: unknown) => unknown];
+      ) as [
+        { ifAvailable?: boolean; signal?: AbortSignal },
+        (lock: unknown) => unknown
+      ];
       if (options.ifAvailable && held.has(name)) return callback(null);
       const before = queues.get(name) ?? Promise.resolve();
-      const run = before.then(async () => {
+      const { signal } = options;
+      const waited = signal
+        ? Promise.race([
+            before,
+            new Promise((_, reject) =>
+              signal.addEventListener('abort', () => reject(signal.reason))
+            )
+          ])
+        : before;
+      const run = waited.then(async () => {
         held.add(name);
         try {
           return await callback({ name });
@@ -26,14 +57,17 @@ function fakeLocks(held = new Set<string>()) {
           held.delete(name);
         }
       });
+      // An aborted request leaves the lock to whoever held it.
       queues.set(
         name,
-        run.catch(() => {})
+        run.catch(() => before)
       );
       return run;
     },
     async query() {
-      return { held: [...held].map((name) => ({ name })) };
+      return {
+        held: [...held].map((name) => ({ name, clientId: clients.get(name) }))
+      };
     }
   };
 }
@@ -135,6 +169,74 @@ describe('which vault a tab opens', () => {
     const { vaults } = await load('?vault=work');
     expect(vaults.browserVaultsEnabled()).toBe(false);
     expect(vaults.browserVaultTarget()).toEqual({ testId: 'qa' });
+  });
+});
+
+describe('a tab that reloads while a vault lock is held', () => {
+  const lock = vaultNamespace().lock;
+  /** The picker's grace on the lock, which the test ends by hand. */
+  let grace: AbortController;
+  /** Settles once the picker has asked for the vault lock `count` times. */
+  let asked: (count?: number) => Promise<void>;
+
+  beforeEach(() => {
+    sessionStorage.clear();
+    setIndex({ last: 'default', vaults: [vault('default')] });
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation(
+      () => (grace = new AbortController()).signal
+    );
+    const request = locks.request;
+    let requests = 0;
+    const waiting: { count: number; resolve: () => void }[] = [];
+    asked = (count = 1) =>
+      new Promise((resolve) => {
+        waiting.push({ count, resolve });
+        if (requests >= count) resolve();
+      });
+    vi.spyOn(locks, 'request').mockImplementation((name, ...rest) => {
+      if (name === lock) {
+        requests++;
+        for (const wait of waiting) if (requests >= wait.count) wait.resolve();
+      }
+      return request(name, ...rest);
+    });
+  });
+  afterEach(() => vi.restoreAllMocks());
+  const graceEnds = () =>
+    grace.abort(new DOMException('Timed out', 'TimeoutError'));
+
+  it('waits for the worker it ended to let go of the vault', async () => {
+    const release = locks.holdAs(lock, 'ended-worker');
+    (await load()).vaults.rememberEndedWorker(lock, 'ended-worker');
+    const reason = (await load()).vaults.browserPickerReason();
+    await asked();
+    // Past the grace, the ended worker still holds the vault.
+    graceEnds();
+    await asked(2);
+    release();
+    expect(await reason).toBeUndefined();
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it('stops waiting when a live tab takes the vault from the ended worker', async () => {
+    locks.holdAs(lock, 'ended-worker');
+    (await load()).vaults.rememberEndedWorker(lock, 'ended-worker');
+    vi.spyOn(locks, 'query').mockResolvedValueOnce({
+      held: [{ name: lock, clientId: 'other-tab' }]
+    });
+    const reason = (await load()).vaults.browserPickerReason();
+    await asked();
+    graceEnds();
+    expect(await reason).toEqual({ kind: 'otherTab', id: 'default' });
+  });
+
+  it('still shows the picker when another tab owns the vault', async () => {
+    locks.holdAs(lock, 'other-tab');
+    (await load()).vaults.rememberEndedWorker(lock, 'ended-worker');
+    const reason = (await load()).vaults.browserPickerReason();
+    await asked();
+    graceEnds();
+    expect(await reason).toEqual({ kind: 'otherTab', id: 'default' });
   });
 });
 

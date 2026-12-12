@@ -20,7 +20,8 @@ import {
   browserVaultsEnabled,
   browserVaultTarget,
   INDEX_LOCK,
-  rememberBrowserVault
+  rememberBrowserVault,
+  rememberEndedWorker
 } from './vaults';
 import {
   storageError,
@@ -92,9 +93,14 @@ function reloadWhenVaultFree(lock: string): void {
 
 /**
  * Open while holding the vault list's lock, so a vault another tab deletes
- * meanwhile is not created again: deletion takes the same lock first.
+ * meanwhile is not created again: deletion takes the same lock first. Says
+ * which Web Locks client holds the vault: every open takes the list's lock,
+ * so it is this tab's worker.
  */
-async function openListedVault(connection: BrowserStorageClient) {
+async function openListedVault(
+  connection: BrowserStorageClient,
+  vaultLock: string
+): Promise<string | undefined> {
   const target = browserVaultTarget();
   const open = () =>
     connection.request('open', {
@@ -104,14 +110,21 @@ async function openListedVault(connection: BrowserStorageClient) {
     });
   // Without Web Locks the worker refuses as `unsupported`, which the app
   // shows as such.
-  if (!browserVaultsEnabled() || !navigator.locks) return open();
-  await navigator.locks.request(INDEX_LOCK, async () => {
+  if (!browserVaultsEnabled() || !navigator.locks) {
+    await open();
+    return undefined;
+  }
+  return await navigator.locks.request(INDEX_LOCK, async () => {
     if (!browserTabVaultListed())
       throw {
         code: 'notFound',
         message: tUi('browser.vaultDeleted')
       };
     await open();
+    return navigator.locks.query().then(
+      ({ held = [] }) => held.find((lock) => lock.name === vaultLock)?.clientId,
+      () => undefined
+    );
   });
 }
 
@@ -159,9 +172,19 @@ async function openVault(): Promise<BrowserStorageClient> {
     throw { code: 'refused', message: 'This tab is choosing a vault' };
   if (client?.isClosed) await waitForTerminatedWorker(namespace.lock);
   let connection: BrowserStorageClient | undefined;
+  let lockClient: string | undefined;
   try {
     // Constructor failures participate in the same startup reset gate.
     connection = new BrowserStorageClient();
+    // The vault lock goes with the worker, and another tab may take it at
+    // once. Writes from this window wait from then on, not from its next
+    // call. A reload after the worker ends waits for its lock
+    // (`browserPickerReason`).
+    const opened = connection;
+    opened.onClose = () => {
+      if (client === opened) markVaultLost();
+      if (lockClient) rememberEndedWorker(namespace.lock, lockClient);
+    };
     if (reset && testId && resetKey) {
       await connection.request('resetTestVault', {
         testId,
@@ -179,7 +202,9 @@ async function openVault(): Promise<BrowserStorageClient> {
         return new Promise<never>(() => {});
       }
     } else {
-      await openListedVault(connection);
+      lockClient = await openListedVault(connection, namespace.lock);
+      if (connection.isClosed && lockClient)
+        rememberEndedWorker(namespace.lock, lockClient);
       await recoverBrowserNotes(connection);
     }
   } catch (error) {
@@ -198,12 +223,6 @@ async function openVault(): Promise<BrowserStorageClient> {
   client = connection;
   rememberLastVault();
   askIfCarriedOverReload();
-  // The vault lock goes with the worker, and another tab may take it at
-  // once. Writes from this window wait from now on, not from its next call.
-  const opened = connection;
-  opened.onClose = () => {
-    if (client === opened) markVaultLost();
-  };
   return connection;
 }
 

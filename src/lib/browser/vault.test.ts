@@ -292,7 +292,10 @@ describe('vault connection recovery', () => {
           free = () => done(callback());
         })
     );
-    vi.stubGlobal('navigator', { ...navigator, locks: { request } });
+    vi.stubGlobal('navigator', {
+      ...navigator,
+      locks: { request, query: async () => ({ held: [] }) }
+    });
     const reload = vi.fn();
     vi.stubGlobal(
       'location',
@@ -400,7 +403,10 @@ describe('backup import', () => {
 
 describe('reconnecting after a terminated worker', () => {
   function stubLocks(request: LockManager['request']) {
-    vi.stubGlobal('navigator', { ...navigator, locks: { request } });
+    vi.stubGlobal('navigator', {
+      ...navigator,
+      locks: { request, query: async () => ({ held: [] }) }
+    });
   }
 
   it('waits for the old worker to give up the vault lock', async () => {
