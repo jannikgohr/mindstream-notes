@@ -311,3 +311,21 @@ fn admin_interface_needs_its_token_and_reports_usage() {
     let other = signup("bystander");
     new_collection(&other, "free");
 }
+
+/// A push bigger than the server takes is told so. The client reads the
+/// server's answer instead of failing on the connection the server closed.
+#[test]
+fn push_over_the_body_limit_is_refused_as_too_large() {
+    let url = common::start_server(|config| config.max_body_bytes = MIB as usize);
+    let owner = signup_at(&url, "big-push");
+    let collection = new_collection(&owner, "big");
+    let items = owner
+        .collection_manager()
+        .unwrap()
+        .item_manager(&collection)
+        .unwrap();
+    let content: Vec<u8> = (0..8).flat_map(megabyte).collect();
+    let big = items.create(&named("big"), &content).unwrap();
+    let err = items.batch(iter::once(&big), None).unwrap_err();
+    assert!(matches!(err, Error::Refused { status: 413, .. }), "{err:?}");
+}

@@ -233,12 +233,25 @@ struct BodyRoom {
     permit: Mutex<Permit>,
     /// Whether the body ran out of room and was cut off.
     refused: AtomicBool,
+    /// The rest of a body its handler began reading and stopped short of
+    /// the end, for [`drain`].
+    unread: Mutex<Option<Body>>,
 }
 
 /// A request body that takes room for each part as it arrives.
 struct Counted {
     body: Body,
     room: Arc<BodyRoom>,
+    started: bool,
+}
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        if self.started && !self.body.is_end_stream() {
+            let mut unread = self.room.unread.lock().unwrap_or_else(|e| e.into_inner());
+            *unread = Some(std::mem::take(&mut self.body));
+        }
+    }
 }
 
 impl http_body::Body for Counted {
@@ -250,6 +263,7 @@ impl http_body::Body for Counted {
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, BoxError>>> {
         let this = self.get_mut();
+        this.started = true;
         let frame = match Pin::new(&mut this.body).poll_frame(cx) {
             Poll::Ready(Some(frame)) => frame?,
             Poll::Ready(None) => return Poll::Ready(None),
@@ -305,12 +319,23 @@ pub async fn hold_body_room(
     let room = Arc::new(BodyRoom {
         permit: Mutex::new(state.bodies.holding_nothing(address)),
         refused: AtomicBool::new(false),
+        unread: Mutex::new(None),
     });
     let body = Body::new(Counted {
         body,
         room: Arc::clone(&room),
+        started: false,
     });
     let response = next.run(Request::from_parts(parts, body)).await;
+    let unread = room.unread.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some(unread) = unread {
+        {
+            let mut permit = room.permit.lock().unwrap_or_else(|e| e.into_inner());
+            let places = permit.places;
+            permit.give_back(places);
+        }
+        drain(unread).await;
+    }
     if room.refused.load(Ordering::Relaxed) {
         return ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -320,6 +345,26 @@ pub async fn hold_body_room(
         .into_response();
     }
     response
+}
+
+/// Most of a body [`drain`] reads before it gives up and lets the
+/// connection close on the rest.
+const DRAIN_AT_MOST: u64 = 1024 * 1024 * 1024;
+
+/// Read the rest of a body and throw it away, so the answer goes out on a
+/// connection the client is done writing to. A server that closes a
+/// connection with a request still coming in resets it, and a client still
+/// writing the body loses the answer, a 413 for one, to the reset.
+async fn drain(mut body: Body) {
+    let mut read = 0u64;
+    while read < DRAIN_AT_MOST {
+        match std::future::poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await {
+            Some(Ok(frame)) => {
+                read += frame.data_ref().map_or(0, |data| data.len() as u64);
+            }
+            Some(Err(_)) | None => return,
+        }
+    }
 }
 
 /// A response this small is in the connection's own buffers as soon as it
