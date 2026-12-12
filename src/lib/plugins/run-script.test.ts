@@ -1,16 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// Runs the shipped `plugins/*/plugin.wasm` through the browser host. The tree,
-// the settings and the Worker are stand-ins; everything from the context merge
+// Runs the shipped `plugins/*/plugin.wasm` through the browser host. The
+// settings and the Worker are stand-ins; everything from the context merge
 // down is real.
-const { tree, settings } = vi.hoisted(() => ({
-  tree: {
-    notesById: {} as Record<string, unknown>,
-    collectionsById: {} as Record<string, unknown>
-  },
+const { settings } = vi.hoisted(() => ({
   settings: {} as Record<string, unknown>
 }));
-vi.mock('$lib/stores/tree.svelte', () => ({ tree }));
 vi.mock('$lib/settings/store.svelte', () => ({
   getSettingValue: (id: string) => settings[id]
 }));
@@ -56,6 +51,13 @@ import {
   setPluginEnabled
 } from './registry.svelte';
 import { browserNativeToolStatus, runPluginScript } from './run-script';
+import { tree as liveTree } from '$lib/stores/tree.svelte';
+
+// The real store; the rows here carry only the fields the host reads.
+const tree = liveTree as unknown as {
+  notesById: Record<string, unknown>;
+  collectionsById: Record<string, unknown>;
+};
 
 const JOURNAL = 'com.mindstream.journal';
 const TEMPLATES = 'com.mindstream.templates.core';

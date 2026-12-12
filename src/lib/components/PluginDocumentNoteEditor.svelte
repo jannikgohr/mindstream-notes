@@ -43,10 +43,7 @@
     setNoteStatus,
     type SavingState
   } from '$lib/stores/note-status.svelte';
-  import {
-    collectionScopeIsReadOnly,
-    noteIsUnderTrash
-  } from '$lib/stores/note-source.svelte';
+  import { collectionScopeIsReadOnly } from '$lib/stores/note-source.svelte';
   import { pluginById, pluginNoteKind } from '$lib/plugins/registry.svelte';
   import { resolvePluginStringOptional } from '$lib/plugins/plugin-i18n';
   import { readPluginFile } from '$lib/plugins/plugin-files';
@@ -270,9 +267,7 @@
   // it as trashed rather than let edits race a save that will fail.
   const isTrashed = $derived.by(() => {
     if (!tree.ready) return false;
-    const note = tree.notesById[noteId];
-    if (!note) return true;
-    return noteIsUnderTrash(note, tree.collectionsById);
+    return !tree.isLive(noteId);
   });
   const isReadOnlyScope = $derived.by(() => {
     if (!tree.ready) return false;

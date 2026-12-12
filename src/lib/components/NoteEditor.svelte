@@ -4,7 +4,6 @@
     captureBrowserAcknowledgement
   } from '$lib/browser/recovery';
   import { registerNoteOutline } from '$lib/stores/note-outline.svelte';
-  import { ancestorIsTrash } from '$lib/editor/trash';
   import { createSaveScheduler } from '$lib/editor/save-scheduler';
   import { createCollabSession } from '$lib/editor/collab-session';
   import { onDestroy, onMount, tick } from 'svelte';
@@ -368,10 +367,7 @@
   // window between editor mount and the initial tree hydration.
   const isTrashed = $derived.by(() => {
     if (!tree.ready) return false;
-    const n = tree.notesById[noteId];
-    if (!n) return true;
-    if (n.trashed === true) return true;
-    return ancestorIsTrash(n.parent_collection_id, tree.collectionsById);
+    return !tree.isLive(noteId);
   });
 
   // The note sits in a folder shared *with* this user at read-only access.

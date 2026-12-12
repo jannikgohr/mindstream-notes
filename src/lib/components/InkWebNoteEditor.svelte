@@ -15,7 +15,6 @@
   } from '$lib/ink/pdf-backgrounds';
   import { INK_PAGES, INK_META, INK_SCHEMA } from '$lib/ink/page-document';
   import { DEFAULT_PAGE, type InkPage } from '$lib/ink/page';
-  import { ancestorIsTrash } from '$lib/editor/trash';
   import { createCanvasResizeLifecycle } from '$lib/ink/canvas-resize-lifecycle';
   import { liveInkStyle } from '$lib/ink/live-ink';
   import {
@@ -408,10 +407,7 @@
 
   const isTrashed = $derived.by(() => {
     if (!tree.ready) return false;
-    const n = tree.notesById[noteId];
-    if (!n) return true;
-    if (n.trashed === true) return true;
-    return ancestorIsTrash(n.parent_collection_id, tree.collectionsById);
+    return !tree.isLive(noteId);
   });
 
   $effect(() => {

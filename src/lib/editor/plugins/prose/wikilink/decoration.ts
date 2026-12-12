@@ -559,11 +559,7 @@ export function wikilinkDecorationPlugin(
             requestOpenNote(noteId, { preview: true });
           return true;
         }
-        if (
-          noteId &&
-          tree.notesById[noteId] &&
-          !tree.notesById[noteId].trashed
-        ) {
+        if (noteId && tree.isLive(noteId)) {
           event.preventDefault();
           bridge.cancel();
           requestOpenNote(noteId, { preview: true });

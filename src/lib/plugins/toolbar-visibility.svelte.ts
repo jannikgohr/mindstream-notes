@@ -1,8 +1,5 @@
 import { tree } from '$lib/stores/tree.svelte';
-import {
-  collectionIsUnder,
-  noteIsUnderTrash
-} from '$lib/stores/note-source.svelte';
+import { collectionIsUnder } from '$lib/stores/note-source.svelte';
 import { pluginById, pluginToolbarButtons } from './registry.svelte';
 import { getSettingValue } from '$lib/settings/store.svelte';
 import { pluginSettingId } from './settings-store.svelte';
@@ -29,7 +26,7 @@ export function pluginToolbarButtonIsVisible(
   if (!folder && !tag) return false;
   return Object.values(tree.notesById).some(
     (note) =>
-      !noteIsUnderTrash(note, tree.collectionsById) &&
+      tree.isLive(note.id) &&
       ((tag !== undefined && note.tags.includes(tag)) ||
         (folder !== undefined &&
           collectionIsUnder(

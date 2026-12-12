@@ -8,11 +8,7 @@
 
 import type { CreateNoteInput, NoteKind } from '$lib/api';
 import { noteDataLookup } from '$lib/api/plugin-note-data';
-import {
-  collectionIsSharedOrUnderShared,
-  collectionIsUnderTrash,
-  noteIsUnderTrash
-} from '$lib/stores/note-source.svelte';
+import { collectionIsSharedOrUnderShared } from '$lib/stores/note-source.svelte';
 import { requestOpenNote } from '$lib/stores/open-note-intent.svelte';
 import {
   createCollectionIn,
@@ -56,7 +52,7 @@ async function folderIn(
     (folder) =>
       folder.parent_collection_id === parentId &&
       folder.name === name &&
-      !collectionIsUnderTrash(folder.id, tree.collectionsById) &&
+      tree.isLive(folder.id) &&
       !collectionIsSharedOrUnderShared(folder.id, tree.collectionsById)
   );
   if (existing) return existing.id;
@@ -77,7 +73,7 @@ function findNote(parentId: string | null, title: string): string | undefined {
     (note) =>
       note.parent_collection_id === parentId &&
       note.title === title &&
-      !noteIsUnderTrash(note, tree.collectionsById)
+      tree.isLive(note.id)
   )?.id;
 }
 
@@ -153,12 +149,7 @@ async function createNote(
   const source = template ? tree.notesById[template.sourceNoteId] : undefined;
   // Templates renders the template; with it disabled the note starts blank.
   const renders = pluginById(TEMPLATES_PLUGIN_ID)?.enabled === true;
-  if (
-    !template ||
-    !source ||
-    !renders ||
-    noteIsUnderTrash(source, tree.collectionsById)
-  ) {
+  if (!template || !source || !renders || !tree.isLive(source.id)) {
     return createNoteIn(parentId, title, 'markdown', undefined, [], data);
   }
   const body = await renderUserTemplateBody(

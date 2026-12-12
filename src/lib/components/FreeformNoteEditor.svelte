@@ -3,7 +3,6 @@
     checkpointBrowserNote,
     captureBrowserAcknowledgement
   } from '$lib/browser/recovery';
-  import { ancestorIsTrash } from '$lib/editor/trash';
 
   import { createSaveScheduler } from '$lib/editor/save-scheduler';
   /**
@@ -173,10 +172,7 @@
 
   const isTrashed = $derived.by(() => {
     if (!tree.ready) return false;
-    const n = tree.notesById[noteId];
-    if (!n) return true;
-    if (n.trashed === true) return true;
-    return ancestorIsTrash(n.parent_collection_id, tree.collectionsById);
+    return !tree.isLive(noteId);
   });
 
   /** Stylus / pen-mode preference, sourced from settings and re-evaluated
