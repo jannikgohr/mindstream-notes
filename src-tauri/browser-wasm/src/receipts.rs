@@ -1,5 +1,75 @@
 //! Browser save receipts participate in the note's own SQLite transaction.
+use mindstream_storage_core::error::AppResult;
+use mindstream_storage_core::migrations::{self, Lineage};
 use rusqlite::{Connection, OptionalExtension};
+use sha2::{Digest, Sha256};
+
+/// Bring the vault to the latest schema; say whether it was empty before.
+pub fn migrate(conn: &mut Connection) -> AppResult<bool> {
+    migrate_with(conn, migrations::run)
+}
+
+/// Migrations write notes before this connection's trigger exists. The
+/// receipts wait outside the table meanwhile, so a migration that removes a
+/// note fails no foreign key check, and an interrupted open loses them rather
+/// than vouching for content a migration rewrote. Each comes back if its
+/// note's content is as it was.
+fn migrate_with(
+    conn: &mut Connection,
+    run: impl FnOnce(&mut Connection) -> AppResult<bool>,
+) -> AppResult<bool> {
+    let version: u32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    let held = if migrations::lineage(conn)? == Lineage::Current
+        && version < migrations::latest_version()
+        && conn.table_exists(None, "browser_write_receipts")?
+    {
+        let held = conn
+            .prepare("SELECT note_id, token FROM browser_write_receipts")?
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .into_iter()
+            .map(|(id, token)| Ok((content(conn, &id)?, id, token)))
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        conn.execute("DELETE FROM browser_write_receipts", [])?;
+        held
+    } else {
+        Vec::new()
+    };
+    let fresh = run(conn)?;
+    let tx = conn.transaction()?;
+    for (before, id, token) in held {
+        if before.is_some() && content(&tx, &id)? == before {
+            tx.execute(
+                "INSERT INTO browser_write_receipts (note_id, token) VALUES (?1, ?2)",
+                [&id, &token],
+            )?;
+        }
+    }
+    tx.commit()?;
+    Ok(fresh)
+}
+
+fn content(conn: &Connection, id: &str) -> rusqlite::Result<Option<[u8; 32]>> {
+    conn.query_row(
+        "SELECT body, yrs_state FROM notes WHERE id = ?1",
+        [id],
+        |row| {
+            let body = row.get_ref(0)?.as_str()?;
+            let state = row.get_ref(1)?.as_blob_or_null()?;
+            let mut hash = Sha256::new();
+            hash.update((body.len() as u64).to_le_bytes());
+            hash.update(body);
+            if let Some(state) = state {
+                hash.update([1]);
+                hash.update(state);
+            }
+            Ok(hash.finalize().into())
+        },
+    )
+    .optional()
+}
 
 pub fn install(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
@@ -71,6 +141,71 @@ mod tests {
             .unwrap();
         install(&conn).unwrap();
         assert_eq!(read(&conn, "note").unwrap().as_deref(), Some("write-one"));
+    }
+
+    /// A vault whose notes were last written by editor saves, reopened by a
+    /// new connection with the last migration still to run.
+    fn vault_with_receipts() -> Connection {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrations::run(&mut conn).unwrap();
+        conn.execute(
+            "INSERT INTO notes (id, body, yrs_state, created, modified)
+             VALUES ('note', 'original', X'01', 1, 1), ('other', 'other', X'01', 1, 1),
+                    ('gone', 'gone', X'01', 1, 1)",
+            [],
+        )
+        .unwrap();
+        install(&conn).unwrap();
+        context(&conn, Some(("note", "write-one"))).unwrap();
+        conn.execute("UPDATE notes SET body = 'saved' WHERE id = 'note'", [])
+            .unwrap();
+        context(&conn, Some(("other", "write-two"))).unwrap();
+        conn.execute("UPDATE notes SET body = 'saved' WHERE id = 'other'", [])
+            .unwrap();
+        context(&conn, Some(("gone", "write-three"))).unwrap();
+        conn.execute("UPDATE notes SET body = 'saved' WHERE id = 'gone'", [])
+            .unwrap();
+        conn.execute_batch(&format!(
+            "DROP TRIGGER browser_note_receipt; DROP TABLE browser_write_context;
+             PRAGMA user_version = {};",
+            migrations::latest_version() - 1
+        ))
+        .unwrap();
+        conn
+    }
+
+    #[test]
+    fn an_appended_migration_keeps_the_receipts_of_notes_it_leaves_alone() {
+        let mut conn = vault_with_receipts();
+        assert!(!migrate(&mut conn).unwrap());
+        install(&conn).unwrap();
+        assert_eq!(read(&conn, "note").unwrap().as_deref(), Some("write-one"));
+    }
+
+    #[test]
+    fn a_migration_that_rewrites_or_removes_a_note_drops_only_its_receipt() {
+        let mut conn = vault_with_receipts();
+        migrate_with(&mut conn, |conn| {
+            conn.execute_batch(&format!(
+                "PRAGMA foreign_keys = OFF;
+                 UPDATE notes SET yrs_state = X'02' WHERE id = 'other';
+                 DELETE FROM notes WHERE id = 'gone';
+                 PRAGMA user_version = {};",
+                migrations::latest_version()
+            ))?;
+            // What `migrations::run` checks before it reports success.
+            let orphans: i64 =
+                conn.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
+                    r.get(0)
+                })?;
+            assert_eq!(orphans, 0);
+            Ok(false)
+        })
+        .unwrap();
+        install(&conn).unwrap();
+        assert_eq!(read(&conn, "note").unwrap().as_deref(), Some("write-one"));
+        assert_eq!(read(&conn, "other").unwrap(), None);
+        assert_eq!(read(&conn, "gone").unwrap(), None);
     }
 
     #[test]

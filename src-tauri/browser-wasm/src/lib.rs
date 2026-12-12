@@ -486,8 +486,11 @@ impl BrowserDatabase {
             let mut conn = Connection::open(name)?;
             // First, so that a database of a newer app is refused before a
             // pragma writes to it.
-            let before: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-            let fresh = migrations::run(&mut conn)?;
+            let fresh = if is_proof {
+                migrations::run(&mut conn)?
+            } else {
+                receipts::migrate(&mut conn)?
+            };
             // SAH pools do not coordinate shared-memory WAL. Use durable
             // rollback journals, with all access serialized by one worker.
             conn.pragma_update(None, "journal_mode", "DELETE")?;
@@ -503,12 +506,6 @@ impl BrowserDatabase {
             }
             if !is_proof {
                 receipts::install(&conn)?;
-                let after: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-                // Migration content rewrites predate this connection's TEMP
-                // trigger. They must not retain a previous editor's receipt.
-                if before != after {
-                    conn.execute("DELETE FROM browser_write_receipts", [])?;
-                }
             }
             Ok::<_, mindstream_storage_core::error::AppError>(conn)
         })();
