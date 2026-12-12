@@ -498,6 +498,8 @@ describe('batch menu', () => {
       kind: 'note',
       id: 'n1'
     });
+    const moveToRoot = item(items, 'Move to root');
+    expect(moveToRoot).toBeDefined();
     // While the menu is open, the folder becomes a share from someone else:
     // its notes can no longer leave it for Home.
     tree.collectionsById.p = folder({
@@ -506,7 +508,7 @@ describe('batch menu', () => {
       shared_role: 'read_write'
     });
 
-    item(items, 'Move to root')?.onSelect?.();
+    moveToRoot?.onSelect?.();
 
     expect(moveNoteTo).not.toHaveBeenCalled();
   });

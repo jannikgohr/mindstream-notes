@@ -5,7 +5,11 @@
  */
 import type { Collection, NoteSummary, TreeItemRef } from '$lib/api';
 import { moveRefusal, type MoveRefusal } from './move-rules';
-import { itemSharedRootId, sharedRootIdFor } from './note-source.svelte';
+import {
+  collectionIsUnder,
+  itemSharedRootId,
+  sharedRootIdFor
+} from './note-source.svelte';
 
 export type DestinationRefusal = MoveRefusal | 'already_here';
 
@@ -25,7 +29,7 @@ export interface MoveDestination {
  * Every destination in the place `items` are in (Home, or the one folder
  * shared with you that holds them), in tree order with folders sorted by
  * name. Trashed folders are left out with what is in them. A destination
- * that holds every item already is refused as `already_here`.
+ * that holds every item a move would touch is refused as `already_here`.
  */
 export function moveDestinations(
   items: TreeItemRef[],
@@ -48,11 +52,16 @@ export function moveDestinations(
     );
   }
 
-  const parents = items.map(
-    (item) =>
-      (item.kind === 'note' ? notesById : collectionsById)[item.id]
-        ?.parent_collection_id ?? null
-  );
+  const parentOf = (item: TreeItemRef) =>
+    (item.kind === 'note' ? notesById : collectionsById)[item.id]
+      ?.parent_collection_id ?? null;
+  // A batch move skips what a selected folder already carries along.
+  const folders = items.filter((i) => i.kind === 'folder').map((i) => i.id);
+  const parents = items
+    .map(parentOf)
+    .filter(
+      (p) => !folders.some((f) => collectionIsUnder(p, f, collectionsById))
+    );
   const refusal = (id: string | null): DestinationRefusal | null =>
     parents.every((p) => p === id)
       ? 'already_here'
