@@ -180,10 +180,7 @@ fn push_preserves_keys_with_a_current_stale_missing_or_unreadable_cache() {
                 ..SyncDelta::default()
             };
             push_notes(&db, &im, &mut delta, None, &Sources::default(), Some(&seal)).unwrap();
-            assert_eq!(
-                delta.report.conflicts_resolved, 2,
-                "the conflict and the take-in"
-            );
+            assert_eq!(delta.report.conflicts_resolved, 1);
             let merged = im.fetch(item.uid(), None).unwrap();
             let merged: NotePayload = rmp_serde::from_slice(&merged.content().unwrap()).unwrap();
             assert_eq!(merged.body, "local conflict edit");
@@ -1044,7 +1041,7 @@ fn a_note_push_retried_after_a_conflict_keeps_a_later_move() {
             report.notes_pushed,
             report.conflicts_resolved
         ),
-        (3, 3, 4),
+        (3, 3, 3),
         "one transaction met them, the next pass took the three in"
     );
     let (folder, in_trash, name, bodies) = notes_on_server(&im, &here);
@@ -1112,7 +1109,7 @@ fn a_folder_push_retried_after_a_conflict_keeps_a_later_move() {
 
     let mut delta = SyncDelta::default();
     push_folders(&here, &im, &mut delta, None, &Sources::default()).unwrap();
-    assert_eq!(delta.report.conflicts_resolved, 2);
+    assert_eq!(delta.report.conflicts_resolved, 1);
     let pushed: FolderPayload =
         rmp_serde::from_slice(&im.fetch(&uid, None).unwrap().content().unwrap()).unwrap();
     assert_eq!(

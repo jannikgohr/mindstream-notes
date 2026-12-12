@@ -203,19 +203,13 @@ fn passes_spent(kind: &str, scope: Option<&str>) {
 /// starts over and takes that revision in first. Etebase does not say which
 /// item it was.
 #[maybe_async::maybe_async]
-async fn commit(
-    im: &ItemManager,
-    items: &[Item],
-    conflicts: &mut usize,
-    doing: &str,
-) -> AppResult<bool> {
+async fn commit(im: &ItemManager, items: &[Item], doing: &str) -> AppResult<bool> {
     #[cfg(test)]
     tests::committing();
     match im.transaction(items.iter(), None).await {
         Ok(()) => Ok(true),
         Err(EtebaseError::Conflict(msg)) => {
             log::warn!("[sync] {doing} met a newer revision; pushing again: {msg}");
-            *conflicts += 1;
             Ok(false)
         }
         Err(e) => Err(crate::error::from_server(doing, e)),
@@ -710,7 +704,7 @@ async fn send(
         }
     }
     let plain: Vec<Item> = items.iter().map(|(_, item)| item.clone()).collect();
-    if !commit(im, &plain, conflicts, "transaction").await? {
+    if !commit(im, &plain, "transaction").await? {
         return Ok(None);
     }
     Ok(Some(
@@ -1178,14 +1172,7 @@ async fn assets_pass(
     let report = &mut delta.report;
     // An attachment another device put up first under the same name fails
     // the transaction too. The next pass leaves it to the pull (`first_uploads`).
-    if !commit(
-        im,
-        &items,
-        &mut report.conflicts_resolved,
-        "transaction assets",
-    )
-    .await?
-    {
+    if !commit(im, &items, "transaction assets").await? {
         return Ok(Pass::Again);
     }
     let pushed = items.len();
@@ -1279,14 +1266,7 @@ async fn signatures_pass(db: &Db, im: &ItemManager, delta: &mut SyncDelta) -> Ap
 
     let items: Vec<Item> = prepared.into_iter().map(|(i, _)| i).collect();
     let report = &mut delta.report;
-    if !commit(
-        im,
-        &items,
-        &mut report.conflicts_resolved,
-        "transaction signatures",
-    )
-    .await?
-    {
+    if !commit(im, &items, "transaction signatures").await? {
         return Ok(Pass::Again);
     }
     let pushed = items.len();
@@ -1383,14 +1363,7 @@ async fn favourites_pass(db: &Db, im: &ItemManager, delta: &mut SyncDelta) -> Ap
     }
 
     let report = &mut delta.report;
-    if !commit(
-        im,
-        &items,
-        &mut report.conflicts_resolved,
-        "transaction favourites",
-    )
-    .await?
-    {
+    if !commit(im, &items, "transaction favourites").await? {
         return Ok(Pass::Again);
     }
     let pushed = items.len();

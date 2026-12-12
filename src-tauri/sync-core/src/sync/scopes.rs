@@ -424,15 +424,14 @@ async fn push_one_scope(
     // Folders first, so nobody pulls a note whose folder the server has not
     // been told about.
     // A kind that did not get through leaves the rest for the next sync.
-    if push_folders(db, &open.im, delta, Some(scope), sources).await?
-        && push_notes(db, &open.im, delta, Some(scope), sources, seal).await?
-    {
+    let folders_done = push_folders(db, &open.im, delta, Some(scope), sources).await?;
+    if folders_done && push_notes(db, &open.im, delta, Some(scope), sources, seal).await? {
         push_assets(db, &open.im, delta, Some(scope)).await?;
     }
 
     // An invitation shows the collection's name, so it follows the root
     // folder's. Only an admin may change it.
-    if matches!(open.access, CollectionAccessLevel::Admin) {
+    if folders_done && matches!(open.access, CollectionAccessLevel::Admin) {
         if let Some(name) = local_root_name(db, &open.root_folder_id)? {
             rename_space(cm, &open.collection, &name).await?;
         }
