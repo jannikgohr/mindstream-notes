@@ -143,9 +143,11 @@ of the row:
 While a row waits, nothing of it and nothing under it is sent.
 
 A **clean** row, one with nothing to push, is still a real delete, with one
-exception: a clean **asset** that a note on this device still shows, from its
-body or the live part of its Yjs state, is kept and re-uploaded the same way
-(`delete_asset` in `src-tauri/sync-core/src/sync/claim.rs`). That note becomes its owner: other devices skip
+exception: a clean **asset** that a note on this device still shows, as a
+link in its body or the live part of its Yjs state or as a file its drawing or
+ink pages name (`assets::shown_in`), is kept and re-uploaded the same way
+(`delete_asset` in `src-tauri/sync-core/src/sync/claim.rs`). An id merely
+written in the text does not count. That note becomes its owner: other devices skip
 an asset whose owner they do not have, and the note that created it may be
 deleted later. The device that sent the delete judged from its
 own copy of the note, which can lag. History doesn't count as a reference here:
@@ -420,14 +422,16 @@ the same text see the same ids throughout.
   `mindstream://localhost/<note id>/<asset id>` (`serve_asset_bytes`), and
   every command that reads one takes the note (`assets::load_for_note`). An
   id the note's space does not have shows nothing, and gets no `asset_refs`
-  row. Only a move copies anything across spaces. Before this, a member of a
+  row. Only a note that came from another space brings anything from there.
+  Before this, a member of a
   shared folder who knew the id of one of your vault attachments could write
   it into a shared note: the pull added the reference, and on unreleased
   0.5 `bring_attachments_along` then copied the vault blob into the share. In
   0.4 the same reference copied it when you moved that note into another
   shared folder.
-- **A move takes its attachments along** (`sharing::rehome_assets_for_notes`),
-  before the notes change space. One the target has already stays as it is.
+- **A move takes its attachments along** (`sharing::carry_attachment`, the
+  one rule every path below uses), before the notes change space. One the
+  target has already stays as it is.
   One that no note staying behind shows moves, or goes if the target had it;
   otherwise it is copied under the same id. A note that waits for its new
   space's item (`claim`) copies its attachments ahead and keeps its own until
@@ -442,11 +446,16 @@ the same text see the same ids throughout.
   attachment that has two items anyway (put up before it was named) keeps the
   smaller uid on every device, and the other is deleted
   (`apply_asset_payload`).
-- **A revision of a note this device already moved** brings what it shows
-  from the space it came from (`bring_shown_assets`). An image that revision
-  added whose bytes arrive after it is skipped here, as before: its note is
-  no longer in that space. It shows once the device that added it learns of
-  the move and puts it up in the note's new space — _known limitation_.
+- **A revision of a note this device already moved** copies what it shows
+  from the space it came from (`bring_shown_assets`), as a note that waits
+  does: it starts out in both spaces, and the sweep retires the old space's
+  copy once no note there claims it. An image that revision added, whose bytes arrive after it, is
+  copied when they do (`apply_asset_payload`), while this device's delete of
+  the note's old item is still queued. Once the move has gone up, the new
+  item's word on where it came from is not enough, since whoever writes in
+  the new space writes it: such bytes wait for the device that added them to
+  learn of the move and put them up in the note's new space — _known
+  limitation_. An attachment that names a note of another space stays out.
 - Dedup by content hash stays inside one space (`find_asset_in_scope`), and
   `pdf_page_text` is per space too.
 

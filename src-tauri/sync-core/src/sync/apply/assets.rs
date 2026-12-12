@@ -60,16 +60,29 @@ pub(in crate::sync) fn apply_asset_payload(
         //
         // The note has to be in the asset's own space. An attachment lives
         // where its note does, and an asset that names a note elsewhere is
-        // somebody attaching things to a note that is not theirs.
-        let note_exists: bool = tx
+        // somebody attaching things to a note that is not theirs. Unless
+        // this device moved the note out of this space and it shows it: it
+        // was added before the move was seen, and follows the note. Not
+        // into a folder this account can only read, as with a move.
+        let home: Option<(String, bool)> = tx
             .query_row(
-                "SELECT 1 FROM notes WHERE id = ?1 AND space_id = ?2",
-                params![payload.owning_note_id, space],
-                |_| Ok(true),
+                &format!(
+                    "SELECT space_id, {} FROM notes n WHERE id = ?1",
+                    mindstream_storage_core::spaces::read_only_sql("n.space_id")
+                ),
+                params![payload.owning_note_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
-            .optional()?
-            .unwrap_or(false);
-        if !note_exists {
+            .optional()?;
+        let follows = match &home {
+            Some((home, _)) if home == space => false,
+            Some((_, false)) => {
+                left_space(&tx, &payload.owning_note_id, scope)?
+                    && crate::assets::shown_by(&tx, &payload.owning_note_id)?.contains(&payload.id)
+            }
+            _ => false,
+        };
+        if home.as_ref().map(|(home, _)| home.as_str()) != Some(space) && !follows {
             log::debug!(
                 "[sync] asset {} references missing note {}; deferring",
                 payload.id,
@@ -193,7 +206,28 @@ pub(in crate::sync) fn apply_asset_payload(
         for (note_id, body) in candidate_notes {
             crate::assets::register_body_refs(&tx, &note_id, &body)?;
         }
+        if follows {
+            mindstream_storage_core::sharing::bring_shown_asset(
+                &tx,
+                &payload.owning_note_id,
+                space,
+                &payload.id,
+            )?;
+        }
         tx.commit()?;
         Ok(ApplyAssetOutcome::Applied(payload.id.clone()))
     })
+}
+
+/// Whether this device moved the note `id` out of the space `scope` and its
+/// delete there waits to go up. The item of the note's new space cannot
+/// vouch for it: whoever writes there names where it came from.
+fn left_space(conn: &Connection, id: &str, scope: Option<&str>) -> AppResult<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sync_items
+                        WHERE kind = 'note' AND row_id = ?1 AND space_id = ?2
+                          AND state = 'retiring' AND deleted_at IS NULL)",
+        params![id, spaces::id(scope)],
+        |r| r.get(0),
+    )?)
 }
