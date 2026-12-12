@@ -8,7 +8,7 @@
    * default is suppressed in step 3.
    */
   import { useNavOverlay } from '$lib/mobile/state.svelte';
-  import { onMount } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { ChevronRight } from '@lucide/svelte';
   import { getSettingValue } from '$lib/settings/store.svelte';
   import PluginIcon from '$lib/plugins/PluginIcon.svelte';
@@ -20,6 +20,13 @@
     type AimPoint
   } from './submenu-aim';
   import type { MenuItem } from './context-menu-types';
+  import {
+    MENU_INSET,
+    placeMenu,
+    placeSubmenu,
+    type Placement,
+    type Size
+  } from './menu-placement';
 
   interface Props {
     /** Cursor X / Y in client coords (e.g. event.clientX). */
@@ -97,15 +104,21 @@
     };
     window.addEventListener('keydown', onKey);
     window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('resize', onResize);
     // Defer one tick so the click that opened us doesn't immediately close us.
     queueMicrotask(() => window.addEventListener('pointerdown', onClickAway));
     return () => {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('pointerdown', onClickAway);
       window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('resize', onResize);
       clearAim();
     };
   });
+
+  function onResize() {
+    void layout();
+  }
 
   function clearAim() {
     if (aimTimer) clearTimeout(aimTimer);
@@ -114,7 +127,7 @@
   }
 
   function aimingAtSubmenu(): boolean {
-    if (submenuInline || !submenuEl || pointerTrail.length < 2) return false;
+    if (!flyout || !submenuEl || pointerTrail.length < 2) return false;
     return isAimingAtSubmenu(
       pointerTrail[0],
       pointerTrail[pointerTrail.length - 1],
@@ -175,60 +188,70 @@
     activeSubmenu = next;
   }
 
-  // Keep the menu inside the viewport. Labels can make it wider than its
-  // minimum, so position it by its rendered size once it has one.
-  const viewportInset = 8;
-  const minMenuWidth = 200;
-  const submenuWidth = minMenuWidth + 4;
-  let menuHeight = $state(0);
-  let menuWidth = $state(0);
+  // Every menu box is placed by its rendered size: the root menu at the
+  // pointer, a submenu beside its row, or inline when neither side has room.
+  // A box taller than the window scrolls.
+  let viewport = $state<Size>({ width: 0, height: 0 });
+  let rootPlace = $state<Placement>(untrack(() => ({ left: x, top: y })));
+  // null while the submenu is measured off-screen.
+  let submenuPlace = $state<
+    (Placement & { opensLeft: boolean }) | 'inline' | null
+  >(null);
+  const submenuInline = $derived(submenuPlace === 'inline');
+  const flyout = $derived(submenuPlace === 'inline' ? null : submenuPlace);
+  const submenuOpensLeft = $derived(flyout?.opensLeft ?? false);
+  const boxLimit = $derived(
+    viewport.width
+      ? `max-width: ${viewport.width - 2 * MENU_INSET}px; max-height: ${viewport.height - 2 * MENU_INSET}px;`
+      : ''
+  );
+
+  function placeRoot() {
+    if (!menuEl) return;
+    rootPlace = placeMenu(
+      { x, y },
+      { width: menuEl.offsetWidth, height: menuEl.offsetHeight },
+      viewport,
+      placement
+    );
+  }
+
+  function placeFlyout() {
+    const el = submenuEl;
+    const row = el?.parentElement;
+    if (!el || !row) return;
+    submenuPlace = placeSubmenu(
+      row.getBoundingClientRect(),
+      { width: el.offsetWidth, height: el.offsetHeight },
+      viewport
+    );
+  }
+
+  let layoutRun = 0;
+  async function layout() {
+    const run = ++layoutRun;
+    viewport = { width: window.innerWidth, height: window.innerHeight };
+    submenuPlace = null;
+    await tick();
+    if (run !== layoutRun) return;
+    placeRoot();
+    await tick();
+    if (run !== layoutRun) return;
+    placeFlyout();
+    if (submenuPlace !== 'inline') return;
+    await tick();
+    if (run !== layoutRun) return;
+    placeRoot();
+    submenuEl?.scrollIntoView?.({ block: 'nearest' });
+  }
+
   $effect(() => {
     void items;
     void activeSubmenu;
-    menuHeight = menuEl?.offsetHeight ?? 0;
-    menuWidth = menuEl?.offsetWidth ?? 0;
-  });
-  let width = $derived(Math.max(menuWidth, minMenuWidth));
-  let safeX = $derived.by(() => {
-    if (typeof window === 'undefined') return x;
-    return Math.max(
-      viewportInset,
-      Math.min(x, window.innerWidth - width - viewportInset)
-    );
-  });
-  let safeY = $derived.by(() => {
-    if (typeof window === 'undefined') return y;
-    const height = menuHeight || items.length * 32;
-    const top = placement === 'above' ? y - height : y;
-    return Math.max(
-      viewportInset,
-      Math.min(top, window.innerHeight - height - viewportInset)
-    );
-  });
-  let roomRight = $derived(
-    typeof window === 'undefined' ? Infinity : window.innerWidth - safeX - width
-  );
-  let submenuOpensLeft = $derived(roomRight < 240 && safeX >= submenuWidth);
-  // On a phone there is no room beside the menu, so a submenu expands in place.
-  let submenuInline = $derived(
-    roomRight < submenuWidth && safeX < submenuWidth
-  );
-
-  // A submenu with no room below its row moves up, and one taller than the
-  // window scrolls.
-  const submenuMaxHeight = `calc(100vh - ${2 * viewportInset}px)`;
-  let submenuShift = $state(0);
-  $effect(() => {
-    const el = submenuEl;
-    const row = el?.parentElement;
-    if (!el || !row || submenuInline) {
-      submenuShift = 0;
-      return;
-    }
-    const top = row.getBoundingClientRect().top + el.offsetTop;
-    const overflow =
-      top + el.offsetHeight - (window.innerHeight - viewportInset);
-    submenuShift = Math.max(0, Math.min(overflow, top - viewportInset));
+    void x;
+    void y;
+    void placement;
+    void layout();
   });
 
   function invoke(item: MenuItem) {
@@ -242,8 +265,14 @@
 <div
   bind:this={menuEl}
   role="menu"
-  class="fixed {layerClass} min-w-[200px] rounded-md border border-border bg-popover py-1 text-sm text-popover-foreground shadow-lg"
-  style="left: {safeX}px; top: {safeY}px;"
+  class="fixed {layerClass} w-max min-w-[200px] overflow-y-auto rounded-md border border-border bg-popover py-1 text-sm text-popover-foreground shadow-lg"
+  style="left: {rootPlace.left}px; top: {rootPlace.top}px; {boxLimit}"
+  onscroll={() => {
+    // A flyout would stay put while its row scrolls away.
+    if (!flyout) return;
+    clearAim();
+    activeSubmenu = null;
+  }}
 >
   {#each items as item, i (i)}
     {#if item === 'separator'}
@@ -313,12 +342,12 @@
             role="menu"
             class={submenuInline
               ? 'pl-6'
-              : `absolute -top-1 ${layerClass} min-w-[200px] overflow-y-auto rounded-md border border-border bg-popover py-1 text-sm text-popover-foreground shadow-lg ${
-                  submenuOpensLeft ? 'right-full mr-1' : 'left-full ml-1'
+              : `fixed ${layerClass} w-max min-w-[200px] overflow-y-auto rounded-md border border-border bg-popover py-1 text-sm text-popover-foreground shadow-lg ${
+                  flyout ? '' : 'invisible'
                 }`}
             style={submenuInline
               ? undefined
-              : `max-height: ${submenuMaxHeight}; transform: translateY(-${submenuShift}px);`}
+              : `left: ${flyout?.left ?? 0}px; top: ${flyout?.top ?? 0}px; ${boxLimit}`}
           >
             {#each item.children as child, childIndex (child.id ?? child.label ?? childIndex)}
               {@const ChildIcon = showIcons ? (child.icon ?? null) : null}
