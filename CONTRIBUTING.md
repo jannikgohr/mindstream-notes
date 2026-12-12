@@ -147,6 +147,14 @@ file that comes from somewhere else, or a folder under another licence, needs
 an entry in `REUSE.toml`, and the text in `LICENSES/` if the licence is new
 here. CI runs `reuse lint`, which fails when a file has no answer.
 
+`LICENSES/` and `REUSE.toml` cover the files in this repository.
+[`static/THIRD-PARTY-NOTICES.txt`](static/THIRD-PARTY-NOTICES.txt) covers what
+the builds carry from others: the fonts, data and compiled C and Wasm that come
+with KaTeX, Excalidraw (and the HarfBuzz and WOFF2 Wasm it bundles), pdfmake,
+pdf-lib, pica, Typst (with typst-assets and hypher) and SQLite. Every
+build ships the file at its root. Check it when one of those packages changes
+version, or when a build starts to carry a font or Wasm module it did not.
+
 Whether a contribution to `backend/server/` from outside needs an agreement
 first is not decided yet. See
 [the design](docs/internal/server-design.md#licensing-and-layout).

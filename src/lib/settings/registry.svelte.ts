@@ -31,6 +31,7 @@ import {
   TrayIconStyle
 } from '$lib/api/desktop-settings';
 import { isTauri } from '$lib/api/core';
+import { openExternalUrl } from '$lib/api/external-url';
 import { getPlatform, isMobile } from '$lib/platform';
 import {
   setLeftSidebarWidth,
@@ -252,8 +253,23 @@ export const SETTING_ACTIONS: Record<string, () => void | Promise<void>> = {
   'check-updates': async () => {
     const { checkForUpdatesInteractively } = await import('$lib/updater');
     await checkForUpdatesInteractively();
-  }
+  },
+  // Not lazy: a browser blocks the tab unless it opens within the click.
+  'open-third-party-notices': () => openExternalUrl(thirdPartyNoticesUrl())
 };
+
+/**
+ * The licence notices for what the build carries. The web app serves its own
+ * copy; a native app's copy is inside its bundle, so it links to its release.
+ */
+export function thirdPartyNoticesUrl(): string {
+  const file = 'THIRD-PARTY-NOTICES.txt';
+  if (isTauri()) {
+    return `https://github.com/jannikgohr/mindstream-notes/blob/v${pkg.version}/static/${file}`;
+  }
+  const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+  return `${window.location.origin}${base}/${file}`;
+}
 
 /** Read-only display values for type='info' settings. */
 export const INFO_VALUES: Record<string, () => string> = {

@@ -764,6 +764,12 @@
               "scope": "D",
               "type": "button",
               "actionId": "check-updates"
+            },
+            {
+              "id": "about.thirdPartyNotices",
+              "scope": "D",
+              "type": "button",
+              "actionId": "open-third-party-notices"
             }
           ]
         }

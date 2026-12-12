@@ -1981,6 +1981,9 @@
     "about.checkUpdates": {
       "label": "Auf Updates prüfen"
     },
+    "about.thirdPartyNotices": {
+      "label": "Lizenzen von Drittanbietern"
+    },
     "editor.noteTypes.freeform": {
       "label": "Zeichenflächen"
     },
