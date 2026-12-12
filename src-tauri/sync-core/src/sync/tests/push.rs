@@ -45,7 +45,7 @@ fn push_preserves_keys_with_a_current_stale_missing_or_unreadable_cache() {
         .unwrap_or_else(|_| "http://127.0.0.1:13735".into());
     let username = format!("push-{}", uuid::Uuid::new_v4());
     let account = Account::signup_key(
-        etebase::Client::new("push-cache-test", &url).unwrap(),
+        crate::server::client_for(&url, "push-cache-test").unwrap(),
         &etebase::User::new(&username, "test@example.com"),
         &randombytes(32),
     )

@@ -665,10 +665,36 @@ pull of the same version merges and copies nothing.
 - **Read-only shares make no copy.** The server copy is the only one kept.
 - **The copy is an ordinary note** (`note_<uuid>`), so a copy of a demo note can
   be shared. Its title suffix is English whatever the app's language.
-- **A newer app's payloads never reach this one.** Items carry no format of
-  their own. Each space has one on the server, an app older than a space stops
-  syncing that space, and the server refuses its writes there
-  ([server-design.md](server-design.md#formats)).
+- **A space of a newer format never reaches this app.** Items carry no
+  format of their own. Each space has one on the server, an app older than a
+  space stops syncing that space, and the server refuses its writes there
+  ([server-design.md](server-design.md#formats)). Within a format, a note can
+  come in a newer version (`payload_schema`), which the next point covers.
+- **Two versions of a note never merge.** A pull that brings a note of
+  another version than the row's (`payload_schema`) takes it whole, and
+  unsent content goes into a copy of the row's own version. Rows keep no
+  synced base, so an unsent rename alone also makes a copy then (accepted).
+  An unsent change to plugin data alone is lost then, as copies never carry
+  plugin data.
+
+### A note of a version this app does not know is read-only — _by design_
+
+`storage-core/src/note_schema.rs` lists the versions of each note kind this
+app writes. A connection-scoped trigger, installed by `migrations::run` and on
+the import's own connection, refuses any write that names the body, state or
+plugin data of a note of another version, and any change of a note's version.
+The pull and the reset of a read-only share go through
+`note_schema::write_pulled`, the one way past it. A pulled note of an unknown
+version keeps its content as it came: it is never merged or rendered here.
+
+The app opens such a note, whatever its kind, in the Markdown editor's
+read-only mode with an update notice, showing the body the newer app wrote,
+and gives it no live room. Name, place, tags and trash stay writable. When a
+sync converts a note open in the Markdown editor, the editor leaves the
+document and the room first, and a save the storage then refuses is kept as a
+note of its own. The other kinds' editors do not do that yet: no app writes a
+newer version of those kinds, and a release that versions one needs the same
+guard in that editor.
 
 ### Demo and seed notes are separate on every device — _by design_
 

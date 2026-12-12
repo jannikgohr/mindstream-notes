@@ -116,6 +116,18 @@ a shared folder's owner upgrades it. Until the owner has updated, a member
 with a newer app sees the folder's changes, but their own changes wait on the
 device, and a notification says so.
 
+0.5.2 is such a version. Once one of your devices with 0.5.2 has synced, your
+devices on 0.5.0 or 0.5.1 stop syncing your notes and the folders you share
+until you update them. Folders others share with you follow their owner's
+version: while the owner still uses 0.5.0 or 0.5.1, your changes there wait
+until they update.
+
+A newer version of the app can also make a note in a shape your version
+can't edit. Such a note opens read-only with a notice asking you to update.
+You can still rename, move, tag or trash it. If you had unsaved or unsynced
+changes to a note when it changed, they're kept in a note next to it, named
+`<title> (conflict, …)`.
+
 ### Items sync can't read
 
 Sometimes the server holds an item this app can't read, for example one

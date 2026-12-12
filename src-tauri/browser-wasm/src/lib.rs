@@ -495,6 +495,11 @@ impl BrowserDatabase {
             // rollback journals, with all access serialized by one worker.
             conn.pragma_update(None, "journal_mode", "DELETE")?;
             conn.pragma_update(None, "synchronous", "FULL")?;
+            // The first sync of a run asks the server about everything, as
+            // in the native app: it raises every space this account owns.
+            if !is_proof {
+                mindstream_sync_core::sync::forget_account_cursor(&conn)?;
+            }
             // A vault the user creates starts empty, as in the released app.
             if fresh && !matches!(store, Store::Proof | Store::Named(_)) {
                 let tx = conn.transaction()?;

@@ -263,17 +263,16 @@ async fn visit_scope(
             return;
         }
     };
-    if standing != Standing::Current {
-        let root = decode_manifest(&collection)
-            .ok()
-            .map(|manifest| manifest.root_folder_id);
-        delta
-            .formats
-            .extend(FormatHold::new(db, standing, root.as_deref()));
-    }
+    let root = (standing != Standing::Current)
+        .then(|| decode_manifest(&collection).ok())
+        .flatten()
+        .map(|manifest| manifest.root_folder_id);
     // Left alone until the app is updated. Its cursor stays where it is, so
     // the update pulls what came meanwhile.
     if standing == Standing::AppTooOld {
+        delta
+            .formats
+            .extend(FormatHold::new(db, standing, root.as_deref()));
         return;
     }
     let waits = standing == Standing::WaitingForOwner;
@@ -283,6 +282,13 @@ async fn visit_scope(
             log::warn!("[sync] shared folder {uid} pull failed: {e}");
             pulled.complete = false;
         }
+    }
+    // After the pull, which brings the folder's name and owner on the first
+    // sync of a share.
+    if waits {
+        delta
+            .formats
+            .extend(FormatHold::new(db, standing, root.as_deref()));
     }
 }
 

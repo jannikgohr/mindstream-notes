@@ -22,7 +22,12 @@ use crate::db::Db;
 use crate::error::{AppError, AppResult};
 
 /// The format of the spaces this app reads and writes.
-pub const SPACE_FORMAT: u32 = 1;
+///
+/// 2: every app honours a note's version (`note_schema`) and leaves a note
+/// of a version it does not know as it is. 0.5.0 and 0.5.1 do not, and would
+/// write over such a note, so they have to stay out of a space that holds
+/// one. Items keep the shape of format 1.
+pub const SPACE_FORMAT: u32 = 2;
 
 /// The oldest format this app still reads and upgrades.
 const OLDEST_FORMAT: u32 = 1;
@@ -33,7 +38,12 @@ const OLDEST_FORMAT: u32 = 1;
 /// push (`rev = rev + 1`), so that the push after the raise rewrites them. Until the raise, the pull
 /// reads the space's items in their old shape.
 type Upgrade = fn(&Db, Option<&str>) -> AppResult<()>;
-const UPGRADES: [Upgrade; (SPACE_FORMAT - OLDEST_FORMAT) as usize] = [];
+const UPGRADES: [Upgrade; (SPACE_FORMAT - OLDEST_FORMAT) as usize] = [same_shape];
+
+/// 1 to 2: nothing this device holds changes shape.
+fn same_shape(_: &Db, _: Option<&str>) -> AppResult<()> {
+    Ok(())
+}
 
 /// How a sync treats one space.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
