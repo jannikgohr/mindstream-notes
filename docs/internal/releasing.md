@@ -5,11 +5,12 @@ pushed `v*.*.*` tag. It builds every platform into a draft GitHub release and
 writes `latest.json`, the manifest the in-app updater reads from the latest
 published release. The draft's text comes from `docs/releases/vX.Y.Z.md`, and
 it carries the server's `compose.yml` and `.env.example`, the latter as
-`env.example` because GitHub renames asset names that start with a dot. Try
-the bundles, then publish the draft. From that moment AppImage, Windows and
-macOS apps offer to install the update, and .deb, .rpm and sideloaded Android
-apps send users to the release page. Apps installed from Google Play get it
-only from the Play listing.
+`env.example` because GitHub renames asset names that start with a dot. The
+[self-hosting guide](../self-hosting.md#1-install-the-server) downloads both
+from the latest release by those names. Try the bundles, then publish the
+draft. From that moment AppImage, Windows and macOS apps offer to install the
+update, and .deb, .rpm and sideloaded Android apps send users to the release
+page. Apps installed from Google Play get it only from the Play listing.
 
 Every other run of the workflow is a dry run: it checks `compatibility.json` and
 the release notes, builds and signs every bundle as a tag would, with a
@@ -56,12 +57,6 @@ a published release or a manual run deploys it.
    `latest` when GitHub marks the release latest, and then sets the Docker Hub
    overview from `backend/server/DOCKERHUB.md`. Check that it passed. Without
    the `DOCKERHUB_OVERVIEW_TOKEN` secret it skips the overview with a warning.
-7. Once only: when 0.5.1 is published, check that
-   `https://github.com/jannikgohr/mindstream-notes/releases/latest/download/compose.yml`
-   and `.../env.example` download, then point the two `curl` lines in
-   [the self-hosting guide](../self-hosting.md#1-install-the-server) there and
-   delete this step. From then on the guide describes the latest release's
-   files, not `main`'s.
 
 ## Breaking releases
 

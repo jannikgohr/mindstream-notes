@@ -14,13 +14,13 @@ You need a Linux host with Docker Engine and the Docker Compose plugin
 
 The server runs from the published image
 [`jannikgohr/mindstream-server`](https://hub.docker.com/r/jannikgohr/mindstream-server),
-for amd64 and arm64. Download the Compose file and its settings into a
-directory of their own:
+for amd64 and arm64. Download the latest release's Compose file and its
+settings into a directory of their own:
 
 ```sh
 mkdir mindstream && cd mindstream
-curl -fLO https://raw.githubusercontent.com/jannikgohr/mindstream-notes/main/backend/server/compose.yml
-curl -fL -o .env https://raw.githubusercontent.com/jannikgohr/mindstream-notes/main/backend/server/.env.example
+curl -fLO https://github.com/jannikgohr/mindstream-notes/releases/latest/download/compose.yml
+curl -fL -o .env https://github.com/jannikgohr/mindstream-notes/releases/latest/download/env.example
 ```
 
 Generate a database password:
