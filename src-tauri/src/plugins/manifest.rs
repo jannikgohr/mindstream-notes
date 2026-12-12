@@ -423,7 +423,7 @@ pub struct SettingDecl {
     pub id: String,
     pub kind: String,
     pub device: bool,
-    pub has_default: bool,
+    pub default: Option<serde_json::Value>,
 }
 
 fn default_true() -> bool {
@@ -514,6 +514,12 @@ impl Manifest {
     /// contributes something it did not ask permission for. What is here is
     /// what the backend would otherwise have had to assume.
     pub fn parse(bytes: &[u8]) -> Result<Self, ManifestError> {
+        Self::parse_with_raw(bytes).map(|(manifest, _)| manifest)
+    }
+
+    /// Parse and validate a manifest, returning both the typed backend view and
+    /// the raw JSON value.
+    pub fn parse_with_raw(bytes: &[u8]) -> Result<(Self, serde_json::Value), ManifestError> {
         let mut manifest: Manifest = serde_json::from_slice(bytes)?;
         let raw: serde_json::Value = serde_json::from_slice(bytes)?;
         manifest.setting_decls = raw["contributes"]["settings"]
@@ -526,7 +532,7 @@ impl Manifest {
                     id: setting["id"].as_str()?.to_string(),
                     kind: setting["type"].as_str().unwrap_or_default().to_string(),
                     device: setting["scope"] == "D",
-                    has_default: setting.get("default").is_some(),
+                    default: setting.get("default").cloned(),
                 })
             })
             .collect();
@@ -608,7 +614,7 @@ impl Manifest {
                     None => Some("names no setting"),
                     Some(s) if s.kind != "text" => Some("the setting must be a text setting"),
                     Some(s) if !s.device => Some("the setting needs scope \"D\""),
-                    Some(s) if s.has_default => Some("the setting must have no default"),
+                    Some(s) if s.default.is_some() => Some("the setting must have no default"),
                     _ => None,
                 }
             };
@@ -616,7 +622,7 @@ impl Manifest {
                 return Err(ManifestError::BadDestination { index, reason });
             }
         }
-        Ok(manifest)
+        Ok((manifest, raw))
     }
 
     /// The setting whose origin job requests go to, if any.
