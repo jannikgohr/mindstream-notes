@@ -37,8 +37,8 @@ use crate::sharing::{
 use super::format::{self, FormatHold, Standing};
 use super::{
     drain_retiring_absorbing, pull_space, push_assets, push_folders, push_notes, record_replaced,
-    room_keys, save_cursor, scopes_to_fetch, scopes_with_local_work, Changes, Held, LimitReached,
-    ShareTop, Sources, SpacePull, SyncDelta,
+    room_keys, scopes_to_fetch, scopes_with_local_work, Changes, Held, LimitReached, ShareTop,
+    Sources, SpacePull, SyncDelta,
 };
 
 /// A shared folder this sync has pulled, and may have to push to.
@@ -317,7 +317,6 @@ async fn pull_one_scope(
     if !open.writable() {
         let repair = discard_read_only_scope_edits(db, scope)?;
         if repair.total() > 0 {
-            save_cursor(db, Some(scope), None)?;
             log::warn!(
                 "[sync] discarded {} local edit(s) from read-only shared folder {scope}; pulling it afresh",
                 repair.total()
@@ -483,8 +482,19 @@ fn discard_read_only_scope_edits(db: &Db, scope: &str) -> AppResult<ReadOnlyScop
         let tx = conn.transaction()?;
 
         // A member who could edit and now only reads keeps the notes that
-        // never synced, as one who loses the folder does.
-        let kept = keep_unpushed_notes(&tx, scope, None)?;
+        // never synced, as one who loses the folder does. Not in a space this
+        // account never pulled: its rows are another account's, all marked
+        // unsent when this one signed in (`sync_items::forget_account`).
+        let pulled_before: bool = tx.query_row(
+            "SELECT stoken IS NOT NULL FROM spaces WHERE id = ?1",
+            params![scope],
+            |r| r.get(0),
+        )?;
+        let kept = if pulled_before {
+            keep_unpushed_notes(&tx, scope, None)?
+        } else {
+            Vec::new()
+        };
         for (old, new) in &kept {
             record_replaced(&tx, old, new)?;
         }
@@ -543,8 +553,7 @@ fn discard_read_only_scope_edits(db: &Db, scope: &str) -> AppResult<ReadOnlyScop
             params![scope],
         )?;
 
-        tx.commit()?;
-        Ok(ReadOnlyScopeRepair {
+        let repair = ReadOnlyScopeRepair {
             folders_discarded,
             folders_reset,
             notes_kept: kept.len(),
@@ -553,7 +562,17 @@ fn discard_read_only_scope_edits(db: &Db, scope: &str) -> AppResult<ReadOnlyScop
             assets_discarded,
             assets_reset,
             deletes_discarded,
-        })
+        };
+        // The pull starts over and puts the server's rows back, in the same
+        // commit so that a sync cut off after it still does.
+        if repair.total() > 0 {
+            tx.execute(
+                "UPDATE spaces SET stoken = NULL WHERE id = ?1",
+                params![scope],
+            )?;
+        }
+        tx.commit()?;
+        Ok(repair)
     })
 }
 

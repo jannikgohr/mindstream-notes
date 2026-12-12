@@ -112,8 +112,15 @@ fn discard_read_only_scope_edits_removes_local_rows_and_rewinds_stokens() {
     })
     .unwrap();
 
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE notes SET plugin_data_state = x'0506' WHERE id = 'remote_note'",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
     let repair = discard_read_only_scope_edits(&db, "scope_1").unwrap();
-    save_cursor(&db, Some("scope_1"), None).unwrap();
 
     assert_eq!(repair.folders_discarded, 1);
     assert_eq!(repair.folders_reset, 1);
@@ -124,17 +131,22 @@ fn discard_read_only_scope_edits_removes_local_rows_and_rewinds_stokens() {
     assert_eq!(repair.notes_reset, 0);
     assert_eq!(repair.assets_discarded, 1);
     assert_eq!(repair.deletes_discarded, 3);
-    let kept: Vec<(String, String)> = db
+    let kept: Vec<(String, String, Option<Vec<u8>>)> = db
         .with_conn(|c| {
-            let mut stmt =
-                c.prepare("SELECT id, body FROM notes WHERE space_id = 'vault' ORDER BY title")?;
-            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let mut stmt = c.prepare(
+                "SELECT id, body, plugin_data_state FROM notes WHERE space_id = 'vault'
+                  ORDER BY title",
+            )?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
         })
         .unwrap();
     assert_eq!(kept.len(), 2, "{kept:?}");
-    assert_eq!(kept[0], ("local_note".to_string(), String::new()));
-    assert_eq!(kept[1].1, "local body");
+    assert_eq!(kept[0].0, "local_note");
+    assert_eq!(
+        (kept[1].1.as_str(), kept[1].2.as_deref()),
+        ("local body", Some(&[5u8, 6][..]))
+    );
     let replaced = db.with_conn(crate::sync::take_replaced).unwrap();
     assert_eq!(replaced.len(), 1);
     assert_eq!(
@@ -168,6 +180,43 @@ fn discard_read_only_scope_edits_removes_local_rows_and_rewinds_stokens() {
         .unwrap();
     assert_eq!(local_count, 0);
     assert_eq!(load_cursor(&db, Some("scope_1")).unwrap(), None);
+}
+
+/// Another account signed in on this device: every row is marked unsent
+/// (`forget_account`) and the space was never pulled under the new one.
+/// None of it is an edit of this account, and none goes to its vault.
+#[test]
+fn discard_read_only_scope_edits_keeps_nothing_of_another_account() {
+    let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        mindstream_storage_core::spaces::share_for_tests(
+            c,
+            "scope_1",
+            Some("read_only"),
+            Some("alice"),
+            false,
+        )?;
+        c.execute(
+            "INSERT INTO notes (id, title, body, position, created, modified, pushed_rev,
+                                space_id)
+             VALUES ('n', 'N', 'body', 0, 1, 1, 0, 'scope_1')",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let repair = discard_read_only_scope_edits(&db, "scope_1").unwrap();
+    assert_eq!((repair.notes_kept, repair.notes_discarded), (0, 1));
+    let in_vault: i64 = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT COUNT(*) FROM notes WHERE space_id = 'vault'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(in_vault, 0);
 }
 
 #[test]

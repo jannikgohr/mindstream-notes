@@ -305,10 +305,10 @@ pub(crate) fn keep_unpushed_notes(
             conn.execute(
                 "INSERT INTO notes (id, parent_collection_id, title, body, position, created,
                                     modified, trashed_at, yrs_state,
-                                    note_kind, tags_state)
+                                    note_kind, tags_state, plugin_data_state)
                  SELECT ?2, NULL, title || ' (unsynced, from ' || ?3 || ')', body, position,
                         created, modified, trashed_at, yrs_state,
-                        note_kind, tags_state
+                        note_kind, tags_state, plugin_data_state
                    FROM notes WHERE id = ?1",
                 params![old, kept, folder],
             )?;
@@ -346,6 +346,10 @@ pub(crate) fn keep_unpushed_notes(
         conn.execute(
             "INSERT OR IGNORE INTO asset_refs(asset_id, note_id)
              SELECT asset_id, ?2 FROM asset_refs WHERE note_id = ?1",
+            params![old, kept],
+        )?;
+        conn.execute(
+            "UPDATE note_versions SET note_id = ?2 WHERE note_id = ?1",
             params![old, kept],
         )?;
         conn.execute("DELETE FROM notes WHERE id = ?1", params![old])?;
