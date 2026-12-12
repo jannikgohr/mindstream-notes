@@ -17,7 +17,9 @@ for (const [path, mod] of Object.entries(bundles)) {
 }
 
 export const AVAILABLE_LANGUAGES = Object.keys(byLang).sort();
-const FALLBACK = byLang['en'] ?? Object.values(byLang)[0];
+export const DEFAULT_LANGUAGE = 'en';
+export const LANGUAGE_STORAGE_KEY = 'notes-app:language';
+const FALLBACK = byLang[DEFAULT_LANGUAGE] ?? Object.values(byLang)[0];
 
 interface I18nState {
   language: string;
@@ -25,7 +27,7 @@ interface I18nState {
 }
 
 export const i18n = $state<I18nState>({
-  language: 'en',
+  language: DEFAULT_LANGUAGE,
   bundle: FALLBACK
 });
 
@@ -58,14 +60,14 @@ export function registerSettingsLabelResolver(
 }
 
 export function setLanguage(code: string) {
+  let language = code;
   if (!byLang[code]) {
     console.warn('[i18n] unknown language', code, '— falling back to en');
-    i18n.language = 'en';
-    i18n.bundle = FALLBACK;
-    return;
+    language = DEFAULT_LANGUAGE;
   }
-  i18n.language = code;
-  i18n.bundle = byLang[code];
+  i18n.language = language;
+  i18n.bundle = byLang[language] ?? FALLBACK;
+  if (typeof document !== 'undefined') document.documentElement.lang = language;
 }
 
 /** Look up a label by id from the active bundle, with English fallback. */
@@ -135,9 +137,6 @@ export function tUiFormat(
 
 // Initialize language from localStorage on first load (browser-only).
 if (typeof localStorage !== 'undefined') {
-  const stored = localStorage.getItem('notes-app:language');
-  if (stored && byLang[stored]) {
-    i18n.language = stored;
-    i18n.bundle = byLang[stored];
-  }
+  const stored = localStorage.getItem(LANGUAGE_STORAGE_KEY);
+  if (stored && byLang[stored]) setLanguage(stored);
 }

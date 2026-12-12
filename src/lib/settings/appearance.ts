@@ -1,3 +1,7 @@
+import { modeStorageKey, setMode, userPrefersMode } from 'mode-watcher';
+import { get } from 'svelte/store';
+import { isDesktopThemeMode } from '$lib/api/desktop-settings';
+
 /**
  * Apply the user's typography / density appearance settings by writing CSS
  * custom properties (and one data attribute) onto `document.documentElement`,
@@ -54,4 +58,14 @@ export function applyEditorTypography(px: unknown, lineHeight: unknown): void {
       `${clamp(lineHeight, 1.2, 2, 1.6)}`
     );
   }
+}
+
+/** mode-watcher saves its own key, even for the mode it already has. */
+export function applyMode(value: unknown): void {
+  if (!isDesktopThemeMode(value)) return;
+  const stored =
+    typeof localStorage === 'undefined'
+      ? value
+      : localStorage.getItem(get(modeStorageKey));
+  if (get(userPrefersMode) !== value || stored !== value) setMode(value);
 }

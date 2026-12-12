@@ -5,12 +5,13 @@
    * when its vault is open in another tab or no longer exists.
    */
   import { onMount } from 'svelte';
-  import { ModeWatcher, setMode, mode } from 'mode-watcher';
+  import { ModeWatcher, mode } from 'mode-watcher';
   import {
     getThemeAppearance,
     type ThemeAppearance
   } from '$lib/api/theme-presets';
   import { applyThemeAppearance } from '$lib/settings/theme-presets';
+  import { applyMode } from '$lib/settings/appearance';
   import { listen, TauriEventName } from '$lib/api/events';
   import {
     getVaultPickerState,
@@ -48,8 +49,7 @@
   async function refreshAppearance() {
     try {
       appearance = await getThemeAppearance();
-      localStorage.setItem('mode-watcher-mode', appearance.mode);
-      setMode(appearance.mode);
+      applyMode(appearance.mode);
     } catch (cause) {
       error = toErrorMessage(cause);
     }
@@ -73,9 +73,7 @@
       // A poll mustn't save over a theme another tab has chosen since.
       if (!quiet) {
         setLanguage(state.languageCode);
-        document.documentElement.lang = state.languageCode;
-        localStorage.setItem('mode-watcher-mode', state.themeMode);
-        setMode(state.themeMode);
+        applyMode(state.themeMode);
       }
       vaults = state.vaults;
     } catch (cause) {
