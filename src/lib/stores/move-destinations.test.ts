@@ -73,6 +73,19 @@ describe('moveDestinations', () => {
     expect(list.find((d) => d.id === 'b')?.refusal).toBeNull();
   });
 
+  it('ignores items that move with a selected folder', () => {
+    const notes = byId([note('n', 'a')]);
+    const list = moveDestinations(
+      [
+        { kind: 'folder', id: 'a' },
+        { kind: 'note', id: 'n' }
+      ],
+      notes,
+      folders
+    );
+    expect(list.find((d) => d.id === null)?.refusal).toBe('already_here');
+  });
+
   it("gives a selection inside a share that share's folders", () => {
     const notes = byId([note('n1', 'club'), note('n2', 'club')]);
     const list = moveDestinations(
