@@ -374,6 +374,34 @@ const calloutsKey = new PluginKey<CalloutState>('mindstream-callouts');
 const sameShown = (a: boolean[], b: boolean[]) =>
   a.length === b.length && a.every((v, i) => v === b[i]);
 
+const hides = (h: Header) => Object.hasOwn(ICONS, h.type);
+
+const modified = (event: MouseEvent | KeyboardEvent) =>
+  event.shiftKey || event.ctrlKey || event.metaKey || event.altKey;
+
+/**
+ * Where a click on a header whose marker was hidden puts the caret, or null
+ * to leave it. The user aimed at the title they saw: a click at its left edge
+ * lands right after the marker, where a typed letter would end the callout,
+ * and one to the right of a title can land on the next line.
+ */
+function titleCaret(
+  view: EditorView,
+  h: Header,
+  pos: number,
+  event: MouseEvent
+): number | null {
+  // A title always starts with the space the marker needs.
+  if (pos >= h.start && pos <= h.markerEnd) {
+    return h.hasTitle ? h.markerEnd + 1 : h.markerEnd;
+  }
+  if (pos > h.lineEnd && pos < h.quoteTo) {
+    const line = view.coordsAtPos(h.lineEnd, -1);
+    if (event.clientY < line.bottom) return h.lineEnd;
+  }
+  return null;
+}
+
 /**
  * Draws `> [!type]` blockquotes as callouts while `enabled()` holds. Plugins
  * register after an editor may already be open, so call
@@ -386,6 +414,17 @@ export const callouts = (enabled: () => boolean) =>
       const shown = revealed(headers, selection);
       return { headers, shown, set: draw(doc, headers, shown) };
     };
+    // Headers whose marker was hidden when the mouse went down. By the click
+    // the press has moved the caret into the header and shown the marker.
+    let pressed: number[] = [];
+    const headerAt = (view: EditorView, pos: number) =>
+      calloutsKey
+        .getState(view.state)
+        ?.headers.find((h) => pos >= h.start && pos <= h.lineEnd);
+    const moveTo = (view: EditorView, pos: number) =>
+      view.dispatch(
+        view.state.tr.setSelection(TextSelection.create(view.state.doc, pos))
+      );
     return new Plugin<CalloutState>({
       key: calloutsKey,
       state: {
@@ -401,7 +440,61 @@ export const callouts = (enabled: () => boolean) =>
         }
       },
       props: {
-        decorations: (state) => calloutsKey.getState(state)?.set
+        decorations: (state) => calloutsKey.getState(state)?.set,
+        handleDOMEvents: {
+          mousedown: (view) => {
+            const state = calloutsKey.getState(view.state);
+            pressed = (state?.headers ?? [])
+              .filter((h, i) => hides(h) && !state?.shown[i])
+              .map((h) => h.start);
+            return false;
+          }
+        },
+        handleClick: (view, pos, event) => {
+          const hidden = pressed;
+          pressed = [];
+          if (event.button !== 0 || modified(event)) return false;
+          for (const h of calloutsKey.getState(view.state)?.headers ?? []) {
+            if (!hidden.includes(h.start)) continue;
+            const caret = titleCaret(view, h, pos, event);
+            if (caret === null) continue;
+            moveTo(view, caret);
+            return true;
+          }
+          return false;
+        },
+        // With no title the line is the marker alone, and the browser's End
+        // goes past the default title to the next line.
+        handleKeyDown: (view, event) => {
+          const { empty, from } = view.state.selection;
+          if (event.key !== 'End' || modified(event) || !empty) return false;
+          const h = headerAt(view, from);
+          if (!h || h.hasTitle) return false;
+          if (from !== h.lineEnd) moveTo(view, h.lineEnd);
+          return true;
+        },
+        // A letter typed right after a marker with no title starts the title,
+        // instead of running into the marker and ending the callout. The
+        // text then goes to the other handlers, such as auto-pair, which
+        // register after this plugin.
+        handleTextInput: (view, from, to, text) => {
+          const h = headerAt(view, from);
+          if (!h || h.hasTitle || from !== to || from !== h.markerEnd) {
+            return false;
+          }
+          if (/^\s/.test(text)) return false;
+          // A fold sign belongs to the marker, if it has none yet.
+          const unfolded = view.state.doc.textBetween(from - 1, from) === ']';
+          if (unfolded && /^[+-]$/.test(text)) return false;
+          view.dispatch(view.state.tr.insertText(' ', from));
+          const at = from + 1;
+          const insert = () => view.state.tr.insertText(text, at);
+          const handled = view.someProp('handleTextInput', (f) =>
+            f(view, at, at, text, insert)
+          );
+          if (!handled) view.dispatch(insert());
+          return true;
+        }
       }
     });
   });

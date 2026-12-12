@@ -304,6 +304,25 @@ describe('callouts', () => {
     expect(hidden(host)).toEqual([true]);
   });
 
+  it('puts a space before text typed right after a marker with no title, but not before a fold sign', async () => {
+    const type = (view: EditorView, text: string) => {
+      const { from, to } = view.state.selection;
+      const handled = view.someProp('handleTextInput', (f) =>
+        f(view, from, to, text, () => view.state.tr.insertText(text, from, to))
+      );
+      if (!handled) view.dispatch(view.state.tr.insertText(text, from, to));
+    };
+    const { crepe, view } = await editor(true, '> [!tip]\n> body\n');
+    select(view, ']');
+    const at = view.state.selection.from + 1;
+    view.dispatch(
+      view.state.tr.setSelection(TextSelection.create(view.state.doc, at))
+    );
+    type(view, '-');
+    type(view, 'N');
+    expect(crepe.getMarkdown()).toBe('> [!tip]- N\n> body\n\n');
+  });
+
   it('leaves blockquotes plain when the plugin is off', async () => {
     const { host } = await editor(false, NOTE);
     expect(host.querySelector('.callout')).toBeNull();

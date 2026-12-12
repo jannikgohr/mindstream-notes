@@ -403,8 +403,9 @@ export function buildCrepe(opts: CrepeSetupOptions): Crepe {
       crepe.editor.use(p);
     }
   }
-  if (opts.autoPairEnabled) crepe.editor.use(autoPair);
+  // Before auto-pair: callouts put a space ahead of a title's first character.
   if (opts.calloutsEnabled) crepe.editor.use(callouts(opts.calloutsEnabled));
+  if (opts.autoPairEnabled) crepe.editor.use(autoPair);
 
   // Diagnostics last: it only decorates and never handles input, so it
   // cannot shadow the plugins above. Registered unconditionally — see
