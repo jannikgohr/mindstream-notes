@@ -86,7 +86,7 @@ function proxyTo(target: URL, port: number) {
   };
 }
 
-function findDb(dir: string): string | undefined {
+export function findDb(dir: string): string | undefined {
   for (const entry of readdirSync(dir)) {
     const path = join(dir, entry);
     const stat = statSync(path, { throwIfNoEntry: false });

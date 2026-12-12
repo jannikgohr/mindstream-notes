@@ -334,17 +334,24 @@ fn apply_at(
         // is stored as it came, and nothing here can have edited it.
         let opaque =
             !note_schema::is_known(&payload.note_kind, payload.payload_schema.map(i64::from));
+        // Notes of two versions are never merged: the pulled one is taken
+        // whole, and unsent edits here go into a conflict copy.
+        let version_changes = existing
+            .as_ref()
+            .is_some_and(|local| local.payload_schema != payload.payload_schema);
         // This device already holds every update the pull brings, as when its
         // own earlier push comes back after a later save. There is nothing to
         // take: it keeps its state.
         let holds_remote = preserve_local_edits
             && !opaque
+            && !version_changes
             && existing.as_ref().is_some_and(|local| {
                 !local.yrs_state.is_empty()
                     && yrs_doc::contains_state(&local.yrs_state, &payload.yrs_state)
             });
         let apart = preserve_local_edits
             && !opaque
+            && !version_changes
             && existing
                 .as_ref()
                 .is_some_and(|local| plugin_texts_apart(local, payload));
@@ -352,11 +359,12 @@ fn apply_at(
         // yet, and its body is all there is of it. That body cannot be merged
         // with an editor's fragment.
         let mergeable = holds_remote
-            || existing.as_ref().is_some_and(|local| {
-                let same_shape = !is_markdown(local)
-                    || local.yrs_state.is_empty() == payload.yrs_state.is_empty();
-                same_shape && !apart
-            });
+            || !version_changes
+                && existing.as_ref().is_some_and(|local| {
+                    let same_shape = !is_markdown(local)
+                        || local.yrs_state.is_empty() == payload.yrs_state.is_empty();
+                    same_shape && !apart
+                });
         let unsent_here = preserve_local_edits && existing.as_ref().is_some_and(|l| l.unsent);
         let data_only = unsent_here
             && tx.query_row(
@@ -374,7 +382,11 @@ fn apply_at(
                 && ((local.unsent && !data_only) || apart)
                 && !mergeable
                 && !(opaque && local.payload_schema == payload.payload_schema)
-                && if is_markdown(local) {
+                // Across versions there is nothing to compare with: what is
+                // here is kept, an emptied note too.
+                && if version_changes {
+                    true
+                } else if is_markdown(local) {
                     !local.body.trim().is_empty() && local.body != payload.body
                 } else if apart {
                     plugin_text(local) != yrs_doc::text(&payload.yrs_state)
@@ -452,7 +464,7 @@ fn apply_at(
         // unmergeable states, or without a local state, there is nothing to
         // compare, so the local side is assumed to carry edits.
         let local_adds_content = match &existing {
-            _ if opaque => false,
+            _ if opaque || version_changes => false,
             Some(local) if !local.yrs_state.is_empty() && mergeable => {
                 !yrs_doc::contains_state(&payload.yrs_state, &local.yrs_state)
             }
@@ -581,7 +593,7 @@ fn apply_at(
             _ => (payload.tags_state.clone(), remote_tags.clone()),
         };
         let final_plugin_data_state = match &existing {
-            Some(local) if !remote_authoritative && !opaque => {
+            Some(local) if !remote_authoritative && !opaque && !version_changes => {
                 mindstream_storage_core::plugin_data::merge(
                     &local.plugin_data_state,
                     &payload.plugin_data_state,

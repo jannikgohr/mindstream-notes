@@ -1418,3 +1418,172 @@ fn a_pulled_plugin_document_keeps_its_source_in_history() {
         .unwrap();
     assert_eq!(version.body, "= Plan");
 }
+
+/// A note's content, version and whether it has changes to push.
+fn content_of(db: &Db, id: &str) -> (String, Vec<u8>, Option<i64>, bool) {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT body, COALESCE(yrs_state, X''), payload_schema, rev > pushed_rev
+               FROM notes WHERE id = ?1",
+            params![id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?)
+    })
+    .unwrap()
+}
+
+/// The notes besides `note_x`: title, body, version.
+fn copies(db: &Db) -> Vec<(String, String, Option<i64>)> {
+    db.with_conn(|c| {
+        let mut stmt =
+            c.prepare("SELECT title, body, payload_schema FROM notes WHERE id != 'note_x'")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    })
+    .unwrap()
+}
+
+/// `note_x` as a newer app converted it: another version, other content.
+fn converted() -> NotePayload {
+    NotePayload {
+        title: "Plan".into(),
+        payload_schema: Some(3),
+        yrs_state: vec![1, 2, 3],
+        body: "Converted line".into(),
+        ..remote_note("note_x", None, None)
+    }
+}
+
+/// An offline edit here meets a revision of another version: the revision
+/// is taken whole, and the edit is kept as a conflict copy, of its own
+/// version.
+#[test]
+fn an_unsent_edit_meeting_another_version_is_kept_as_a_copy() {
+    let db = open_memory_for_tests();
+    insert_synced_note(&db, &yrs_doc::init_with_markdown("Draft"));
+    db.with_conn(|c| {
+        Ok(c.execute(
+            "UPDATE notes SET body = 'Draft offline-edit', yrs_state = ?1 WHERE id = 'note_x'",
+            params![yrs_doc::init_with_markdown("Draft offline-edit")],
+        )?)
+    })
+    .unwrap();
+
+    apply_note_payload(&db, &converted(), "uid_x", "etag_2", None, true).unwrap();
+
+    let (body, state, version, _) = content_of(&db, "note_x");
+    assert_eq!(
+        (body.as_str(), state, version),
+        ("Converted line", vec![1, 2, 3], Some(3))
+    );
+    let copies = copies(&db);
+    assert_eq!(copies.len(), 1, "{copies:?}");
+    assert!(copies[0].0.starts_with("Plan (conflict"), "{copies:?}");
+    assert_eq!(
+        (copies[0].1.as_str(), copies[0].2),
+        ("Draft offline-edit", None)
+    );
+}
+
+#[test]
+fn a_note_with_nothing_unsent_takes_another_version_whole() {
+    let db = open_memory_for_tests();
+    insert_synced_note(&db, &yrs_doc::init_with_markdown("Draft"));
+
+    apply_note_payload(&db, &converted(), "uid_x", "etag_2", None, true).unwrap();
+
+    assert_eq!(
+        content_of(&db, "note_x"),
+        ("Converted line".into(), vec![1, 2, 3], Some(3), false)
+    );
+    assert!(copies(&db).is_empty());
+}
+
+/// The other way, from a newer version back to this app's: nothing here can
+/// have edited the content, but rows keep no base to compare with, so an
+/// unsent rename makes a copy too. It keeps its version and stays read-only.
+#[test]
+fn a_revision_back_to_a_known_version_is_taken_whole() {
+    let db = open_memory_for_tests();
+    insert_synced_note(&db, &[9, 9]);
+    db.with_conn(|c| {
+        mindstream_storage_core::note_schema::write_pulled(c, ["note_x"], || {
+            Ok(c.execute(
+                "UPDATE notes SET payload_schema = 3, pushed_rev = rev WHERE id = 'note_x'",
+                [],
+            )?)
+        })?;
+        Ok(c.execute("UPDATE notes SET title = 'Renamed' WHERE id = 'note_x'", [])?)
+    })
+    .unwrap();
+    let back = NotePayload {
+        title: "Plan".into(),
+        yrs_state: yrs_doc::init_with_markdown("Back"),
+        body: "Back".into(),
+        ..remote_note("note_x", None, None)
+    };
+
+    apply_note_payload(&db, &back, "uid_x", "etag_2", None, true).unwrap();
+
+    let (body, state, version, unsent) = content_of(&db, "note_x");
+    assert_eq!(
+        (body.as_str(), state, version, unsent),
+        ("Back", back.yrs_state.clone(), None, true)
+    );
+    let copies = copies(&db);
+    assert_eq!(copies.len(), 1, "{copies:?}");
+    assert_eq!((copies[0].1.as_str(), copies[0].2), ("Draft", Some(3)));
+}
+
+/// An emptied note is an edit too: across versions it is kept as a copy.
+#[test]
+fn a_note_emptied_here_meeting_another_version_is_kept_as_a_copy() {
+    // In the editor, and as a body alone in a note no editor opened.
+    for state in [Some(yrs_doc::init_with_markdown("")), None] {
+        let db = open_memory_for_tests();
+        insert_synced_note(&db, &yrs_doc::init_with_markdown("Draft"));
+        db.with_conn(|c| {
+            Ok(c.execute(
+                "UPDATE notes SET body = '', yrs_state = ?1 WHERE id = 'note_x'",
+                params![state],
+            )?)
+        })
+        .unwrap();
+
+        apply_note_payload(&db, &converted(), "uid_x", "etag_2", None, true).unwrap();
+
+        let copies = copies(&db);
+        assert_eq!(copies.len(), 1, "{copies:?}");
+        assert_eq!((copies[0].1.as_str(), copies[0].2), ("", None));
+    }
+}
+
+/// A plugin document with nothing to push takes a revision of another
+/// version whole, although the two states share no history.
+#[test]
+fn a_plugin_document_with_nothing_unsent_takes_another_version_without_a_copy() {
+    let db = open_memory_for_tests();
+    let id = create_note_of_kind(&db, "plugin.acme.board.doc");
+    db.with_conn(|c| {
+        mindstream_storage_core::sync_items::live_for_tests(c, "notes", &id, "uid_x", "etag_1");
+        mindstream_storage_core::note_schema::write_pulled(c, [id.as_str()], || {
+            Ok(c.execute(
+                "UPDATE notes SET yrs_state = X'0909', payload_schema = 3, pushed_rev = rev
+                  WHERE id = ?1",
+                params![id],
+            )?)
+        })
+    })
+    .unwrap();
+    let back = NotePayload {
+        note_kind: "plugin.acme.board.doc".into(),
+        yrs_state: yrs_doc::init_with_markdown("back"),
+        body: "back".into(),
+        ..remote_note(&id, None, None)
+    };
+
+    apply_note_payload(&db, &back, "uid_x", "etag_2", None, true).unwrap();
+
+    assert_eq!(note_ids(&db), vec![id.clone()]);
+    assert_eq!(body_state(&db, &id).0, "back");
+}

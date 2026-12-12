@@ -1342,19 +1342,22 @@ pub(super) fn keep_as_copy(tx: &Connection, id: &str) -> AppResult<String> {
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
     let mut new = mindstream_storage_core::notes::copy_id(id, &body);
-    // A copy of the same text that was moved to another space since is no
-    // longer this one's to add to.
+    // A copy of the same text that was moved to another space since, or
+    // that is of another version, is no longer this one's to add to.
     loop {
         let elsewhere: Option<String> = tx
             .query_row(
-                "SELECT o.space_id FROM notes c, notes o
-                  WHERE c.id = ?1 AND o.id = ?2 AND c.space_id != o.space_id",
+                "SELECT CASE WHEN c.space_id != o.space_id THEN o.space_id
+                             ELSE 'version ' || COALESCE(o.payload_schema, 'none') END
+                   FROM notes c, notes o
+                  WHERE c.id = ?1 AND o.id = ?2
+                    AND (c.space_id != o.space_id OR c.payload_schema IS NOT o.payload_schema)",
                 params![new, id],
                 |r| r.get(0),
             )
             .optional()?;
-        let Some(space) = elsewhere else { break };
-        new = mindstream_storage_core::notes::copy_id(&new, &space);
+        let Some(apart) = elsewhere else { break };
+        new = mindstream_storage_core::notes::copy_id(&new, &apart);
     }
     let date = chrono::DateTime::from_timestamp_millis(modified)
         .unwrap_or_default()
@@ -1387,9 +1390,16 @@ pub(super) fn keep_as_copy(tx: &Connection, id: &str) -> AppResult<String> {
 /// The copy `new` was here already, made from the same text. A drawing or
 /// another kind whose text does not show all of it may still hold more here:
 /// it goes into the copy, merged as a pull merges it. Not into a copy of a
-/// version this app does not know: nothing here could have edited it.
+/// version this app does not know, which nothing here could have edited, nor
+/// across versions.
 fn merge_into_copy(tx: &Connection, id: &str, new: &str) -> AppResult<()> {
-    if !mindstream_storage_core::note_schema::content_writable(tx, new)? {
+    let (ours, theirs): (Option<i64>, Option<i64>) = tx.query_row(
+        "SELECT o.payload_schema, c.payload_schema FROM notes o, notes c
+          WHERE o.id = ?1 AND c.id = ?2",
+        params![id, new],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if ours != theirs || !mindstream_storage_core::note_schema::content_writable(tx, new)? {
         return Ok(());
     }
     let (ours, theirs): (Option<Vec<u8>>, Option<Vec<u8>>) = tx.query_row(
