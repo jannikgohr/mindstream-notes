@@ -501,6 +501,12 @@ fn collect_retired(root: &Path, catalog: &Catalog) -> AppResult<()> {
             .chain(previous.entries.values())
             .any(|entry| !revoked(root, entry.generation) && entry.hash.as_deref() == Some(&name))
         {
+            // A digest can be published again after retirement. A stale marker
+            // would send every lease drop to the reaper, which takes RootLock.
+            match fs::remove_file(root.join("plugin-retired").join(&name)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
             continue;
         }
         crate::atomic_file::write(&root.join("plugin-retired").join(&name), b"retired")?;
