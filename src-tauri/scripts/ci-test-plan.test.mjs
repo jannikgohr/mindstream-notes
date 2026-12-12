@@ -6,7 +6,7 @@ const pr = {
   event: 'pull_request',
   code: true,
   server: true,
-  draft: false,
+  skip: false,
   labels: []
 };
 
@@ -16,7 +16,7 @@ test('drafts run no checks, whatever their labels, until marked ready', () => {
     { action: 'labeled', label: 'ci:app-e2e', labels: ['ci:app-e2e'] },
     { action: 'labeled', label: 'ci:all-os', labels: ['ci:all-os'] }
   ]) {
-    const draft = testPlan({ ...pr, draft: true, collab: true, ...extra });
+    const draft = testPlan({ ...pr, skip: true, collab: true, ...extra });
     assert.equal(draft.code, false);
     assert.equal(draft.server, false);
   }

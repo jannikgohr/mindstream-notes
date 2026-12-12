@@ -57,30 +57,31 @@ function readChanged(file) {
 /**
  * Select checks without starting browsers or building the app.
  *
- * A draft PR runs none of them, whatever its labels say: the ready_for_review
- * event runs them once, with the labels the PR has by then.
+ * `skip` is set for a PR that is a draft now, or whose head has moved past
+ * this run. A draft runs none of the checks, whatever its labels say: marking
+ * it ready runs them once, with the labels the PR has by then.
  */
 export function testPlan({
   event,
   action,
   label,
   labels = [],
-  draft,
+  skip,
   code,
   server,
   collab
 }) {
-  const skip =
+  const idle =
     event === 'pull_request' &&
-    (draft || (action === 'labeled' && !RERUN_LABELS.includes(label)));
+    (skip || (action === 'labeled' && !RERUN_LABELS.includes(label)));
   const force = event === 'workflow_dispatch' || labels.includes('ci:app-e2e');
   const suites = ['single'];
   if (force || event === 'push' || collab) {
     suites.push('multi', 'multi-sharing', 'multi-a2');
   }
   return {
-    code: !skip && (force || code),
-    server: !skip && (event === 'workflow_dispatch' || server),
+    code: !idle && (force || code),
+    server: !idle && (event === 'workflow_dispatch' || server),
     suites
   };
 }
@@ -96,7 +97,7 @@ if (
     action: env.ACTION,
     label: env.LABEL,
     labels,
-    draft: env.DRAFT === 'true',
+    skip: env.SKIP === 'true',
     code: env.CODE === 'true',
     server: env.SERVER === 'true',
     collab: env.COLLAB === 'true'

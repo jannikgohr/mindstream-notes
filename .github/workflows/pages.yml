@@ -42,8 +42,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Whether this run tests anything: not for a draft, nor for a head the PR
+  # has left. Asked of the API; see "Read the PR's current state" in test.yml.
+  pr:
+    name: PR state
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      skip: ${{ steps.state.outputs.skip }}
+    steps:
+      - id: state
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '"skip=\(.draft or .head.sha != env.HEAD)"' >> "$GITHUB_OUTPUT"
+
   build:
-    if: github.event.pull_request.draft != true
+    needs: pr
+    if: needs.pr.outputs.skip != 'true'
     # 26.04 runners fail apt-get update on a Microsoft source that answers 403.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
