@@ -1117,6 +1117,8 @@
     "plugins.manage.error": "Plugin-Aktion fehlgeschlagen",
     "plugins.tabViewUnavailable": "Diese Ansicht öffnet sich als Tab, und dieses Fenster hat keine Tabs.",
     "plugins.tabViewMissing": "Das Plugin dieser Ansicht ist ausgeschaltet oder nicht installiert.",
+    "plugins.folderSettingUnavailable": "„{setting}“ in den Einstellungen von {section} nennt einen Ordner, der nicht verfügbar ist. Wähle dort einen anderen Ordner.",
+    "plugins.folderUnavailable": "Der Ordner für diese Notiz ist nicht verfügbar.",
     "plugins.manage.title": "Installierte Plugins",
     "plugins.manage.empty": "Keine Plugins installiert.",
     "plugins.manage.toggle": "In diesem Tresor aktivieren",

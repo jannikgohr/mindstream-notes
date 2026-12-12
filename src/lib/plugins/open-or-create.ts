@@ -16,13 +16,15 @@ import {
   ensureNoteLoaded,
   tree
 } from '$lib/stores/tree.svelte';
-import { tUi } from '$lib/settings/i18n.svelte';
+import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
+import { getSettingValue } from '$lib/settings/store.svelte';
 import {
   renderUserTemplateBody,
   templateTags,
   TEMPLATES_PLUGIN_ID
 } from '$lib/templates/user-templates';
-import { pluginById } from './registry.svelte';
+import { resolvePluginString } from './plugin-i18n';
+import { pluginById, pluginSettingsSections } from './registry.svelte';
 
 export interface OpenOrCreateRequest {
   /** The plugin asking, whose data `data` and `match` are. */
@@ -68,6 +70,30 @@ async function folderIn(
     makingFolders.set(key, pending);
   }
   return pending;
+}
+
+/**
+ * Why a note cannot go in `folderId`, naming the plugin's folder setting that
+ * holds it. A folder deleted for good on another device leaves no record
+ * here, so the setting stays chosen until the user picks another.
+ */
+function folderUnavailable(pluginId: string | undefined, folderId: string) {
+  for (const { pluginId: owner, contribution } of pluginSettingsSections()) {
+    if (owner !== pluginId) continue;
+    const setting = contribution.settings.find(
+      (s) =>
+        s.type === 'folder' &&
+        getSettingValue(`plugins.${owner}.${s.id}`) === folderId
+    );
+    if (setting)
+      return new Error(
+        tUiFormat('plugins.folderSettingUnavailable', {
+          setting: resolvePluginString(owner, setting.labelKey),
+          section: resolvePluginString(owner, contribution.titleKey)
+        })
+      );
+  }
+  return new Error(tUi('plugins.folderUnavailable'));
 }
 
 function findNote(parentId: string | null, title: string): string | undefined {
@@ -133,6 +159,8 @@ export async function openOrCreateNote(
       throw new Error(
         'A note found by its data cannot be created in a folder shared with you'
       );
+    if (parentId !== null && !tree.isLive(parentId))
+      throw folderUnavailable(request.pluginId, parentId);
     let parent = parentId;
     for (const name of request.folders ?? [])
       parent = await folderIn(parent, name);
