@@ -211,14 +211,12 @@ fn open_secret(state: &AppState, sealed: &[u8]) -> ApiResult<Vec<u8>> {
     })
 }
 
-/// Whether the account has a second factor in use.
-pub(crate) async fn enrolled(
-    conn: &mut PgConnection,
-    account_id: i64,
-) -> Result<bool, sqlx::Error> {
+/// The second factor the account has in use, 0 for none. Turning one on,
+/// replacing it or taking it off changes the answer.
+async fn second_factor_id(conn: &mut PgConnection, account_id: i64) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM second_factors
-                        WHERE account_id = $1 AND confirmed_at IS NOT NULL)",
+        "SELECT COALESCE(max(id), 0) FROM second_factors
+         WHERE account_id = $1 AND confirmed_at IS NOT NULL",
     )
     .bind(account_id)
     .fetch_one(conn)
@@ -706,6 +704,7 @@ pub async fn recover(
         )
         .await?;
         check_second_factor(&state, &mut tx, account.id, body.totp.as_deref()).await?;
+        let second_factor = second_factor_id(&mut tx, account.id).await?;
         let content = account.recovery_encrypted_content.ok_or_else(|| {
             ApiError::internal("an account has a recovery key and no recovery copy")
         })?;
@@ -713,7 +712,7 @@ pub async fn recover(
         tx.commit().await?;
         Ok(Msgpack(RecoveryOpened {
             recovery_encrypted_content: ByteBuf::from(content),
-            grant: state.keys.recovery_grant(account.id),
+            grant: state.keys.recovery_grant(account.id, second_factor),
         }))
     })
     .await
@@ -750,7 +749,9 @@ async fn finish_recovery(
         .grant
         .as_deref()
         .and_then(|grant| state.keys.verify_recovery_grant(grant));
-    if granted != Some(account.id) {
+    // The account's row lock, taken above, holds the second factor still.
+    let second_factor = second_factor_id(&mut tx, account.id).await?;
+    if granted != Some((account.id, second_factor)) {
         return Err(ApiError::unauthorized(
             "recovery_expired",
             "This recovery took too long. Start it again.",
@@ -801,9 +802,8 @@ async fn finish_recovery(
     close_sessions(&mut tx, account.id, None).await?;
     // The second factor was proven in the first half; the grant vouches for
     // it here.
-    let second_factor = enrolled(&mut tx, account.id).await?;
     account.encrypted_content = encrypted_content.into_vec();
-    let response = auth::open_session(&mut tx, account, &headers, second_factor).await?;
+    let response = auth::open_session(&mut tx, account, &headers, second_factor != 0).await?;
     tx.commit().await?;
     Ok(Msgpack(response))
 }

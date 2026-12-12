@@ -47,6 +47,18 @@ The three that matter:
   deadlines still apply, but it costs inbound bandwidth. The routes that read
   a body before anyone is signed in close on the rest instead, so a stranger
   cannot make the server read for them.
+- **A recovery grant lasts ten minutes.** Once the recovery key, and the
+  second factor if there is one, are accepted, the server hands out a grant
+  for setting the new password. Whoever holds the grant and the recovery key
+  can finish the reset in that time, as long as the account still has the
+  second factor it had when the grant was issued. Turning one on, replacing
+  it or removing it stops grants issued before; turning one on and off again
+  in those minutes leaves the account as it was, and the grant good. A new
+  recovery key ends it too, because finishing takes a signature from the
+  current one. A new password does not, since the reset replaces it anyway.
+  Test:
+  `turning_on_a_second_factor_voids_a_recovery_already_opened` in
+  `backend/server/tests/security.rs`.
 - **An invite link grants access to whoever holds it**, until it is used up or
   expires.
 - **A managed account can be locked out for good.** With the authenticator

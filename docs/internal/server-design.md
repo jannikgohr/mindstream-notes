@@ -635,7 +635,8 @@ it can wrap the account keys under a new password. The first proves the
 recovery key and the second factor and returns the copy with a grant good for
 ten minutes. The second carries the grant, the new keys and a new recovery
 key. The grant exists because a code works once, so the second request could
-not show it again. The server then revokes every session and refuses to keep a
+not show it again. It names the second factor the account had, and the reset
+goes through only while the account still has that one. The server then revokes every session and refuses to keep a
 recovery key that has been used.
 
 The app sends the recovery key in the signup request itself, so an account it
