@@ -242,13 +242,21 @@ reaches the server stays out of closures: pages are walked with
   merged (the `etag` of its `live` item), another device put it up after this
   sync's pull: the push applies it as the pull would (`push::pull_unseen`)
   and that kind's push starts over from its rows. A transaction that fails
-  with `Conflict` met one put up after the fetch, and starts over the same
-  way. A later move or trash so stands, and the push never builds a
-  revision from anything but the local rows. A delete, or a move into a
-  folder this device does not have yet, keeps its row back for the next pull.
-  Each kind gets four passes; past them the rest of that space's push waits
-  for the next sync (a note never goes up before its folder), so a device
-  that keeps rewriting an item cannot keep another pushing.
+  with `Conflict` met one put up after the fetch. The server stores nothing
+  then, and names the items it refused (`wrong_etag`): the push holds those
+  back, sends the rest again at once, and the next pass takes in the held
+  ones and starts over with them alone. Queued deletes split the same way.
+  Folders do not: a batch can swap two folders' places, so it goes up whole
+  or not at all, as do a move's two halves. A later move or trash so
+  stands, and the push never builds a revision from anything but the local
+  rows. A delete, or a move into a folder this device does not have yet,
+  keeps its row back for the next pull. Each kind gets four passes; past
+  them what is left waits for the next sync, and so do the later kinds of
+  that space's push (a note never goes up before its folder). Queued
+  deletes left over hold nothing back. A device that keeps rewriting a note
+  so delays that note and the later kinds of its space; the rest of the
+  batch goes up. One that keeps rewriting a folder delays its space's push.
+  Neither delays another space.
 - **Sync bookkeeping — `sync_items` and `rev`.** What this device knows of the
   server's items is one `sync_items` row per item of a space: `live` for the
   local row it is, `retiring` for a delete still to send. A row needs pushing

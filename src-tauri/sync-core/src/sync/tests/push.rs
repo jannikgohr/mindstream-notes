@@ -1891,3 +1891,132 @@ fn two_devices_keeping_the_same_leftover_put_up_one_copy() {
         );
     }
 }
+
+/// Run `change` right before every transaction a push sends, while `on`.
+fn before_every_commit(on: std::rc::Rc<std::cell::Cell<bool>>, change: std::rc::Rc<dyn Fn()>) {
+    before_next_commit(move || {
+        if !on.get() {
+            return;
+        }
+        change();
+        before_every_commit(on, change);
+    });
+}
+
+fn edit_note(db: &Db, id: &str, title: Option<String>, body: Option<&str>) {
+    db.with_conn_mut(|c| {
+        mindstream_storage_core::notes::update(
+            c,
+            mindstream_storage_core::notes::UpdateNote {
+                id: id.into(),
+                title,
+                body: body.map(str::to_string),
+                parent_collection_id: None,
+                position: None,
+                tags: None,
+                yrs_state: None,
+                base_revision: None,
+            },
+        )
+    })
+    .unwrap();
+}
+
+fn unsent_notes(db: &Db) -> Vec<String> {
+    db.with_conn(|c| {
+        let mut stmt = c.prepare("SELECT id FROM notes WHERE rev > pushed_rev ORDER BY id")?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    })
+    .unwrap()
+}
+
+/// 1212-conf#0: another device rewrites one note right before every
+/// transaction this push sends. That note waits for the next sync, and
+/// every other note of the batch goes up in this one.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_note_another_device_keeps_rewriting_holds_back_only_itself() {
+    use super::quarantine::{new_note, signup, sync, vault_items};
+    use std::{cell::Cell, rc::Rc};
+    let (account, username) = signup("hot-note");
+    let account = Rc::new(account);
+    let here = open_memory_for_tests();
+    let calm: Vec<String> = (0..20).map(|n| format!("n{n:02}")).collect();
+    for id in calm.iter().map(String::as_str).chain(["hot"]) {
+        new_note(&here, id);
+    }
+    sync(&here, &account, &username).unwrap();
+    let there = open_memory_for_tests();
+    sync(&there, &account, &username).unwrap();
+    for id in calm.iter().map(String::as_str).chain(["hot"]) {
+        edit_note(&here, id, None, Some("edited here"));
+    }
+
+    let (on, rewrites) = (Rc::new(Cell::new(true)), Rc::new(Cell::new(0)));
+    let (other, count) = (account.clone(), rewrites.clone());
+    let other_name = username.clone();
+    before_every_commit(
+        on.clone(),
+        Rc::new(move || {
+            count.set(count.get() + 1);
+            edit_note(&there, "hot", Some(format!("there {}", count.get())), None);
+            sync(&there, &other, &other_name).unwrap();
+        }),
+    );
+    let delta = sync(&here, &account, &username).unwrap();
+    assert!(rewrites.get() >= 2, "the hot note met every attempt");
+    assert_eq!(delta.report.notes_pushed, calm.len());
+    assert_eq!(unsent_notes(&here), ["hot"]);
+    let im = vault_items(&here, &account);
+    let body = |id: &str| -> String {
+        let uid = live_uid(&here, "note", id);
+        let payload: NotePayload =
+            rmp_serde::from_slice(&im.fetch(&uid, None).unwrap().content().unwrap()).unwrap();
+        payload.body
+    };
+    for id in &calm {
+        assert_eq!(body(id), "edited here", "{id}");
+    }
+
+    on.set(false);
+    sync(&here, &account, &username).unwrap();
+    assert!(unsent_notes(&here).is_empty());
+    assert_eq!(body("hot"), "edited here");
+}
+
+/// 1212-conf#1: another device rewrites a note this one deleted for good,
+/// between the fetch of the queued delete and its transaction. The sync
+/// does not fail: the delete goes again, and stands on both devices.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_queued_delete_that_meets_a_newer_revision_goes_again() {
+    use super::quarantine::{new_note, signup, sync, vault_items};
+    let (account, username) = signup("hot-delete");
+    let account = std::rc::Rc::new(account);
+    let here = open_memory_for_tests();
+    new_note(&here, "n");
+    sync(&here, &account, &username).unwrap();
+    let there = std::rc::Rc::new(open_memory_for_tests());
+    sync(&there, &account, &username).unwrap();
+    let uid = live_uid(&here, "note", "n");
+    here.with_conn(|c| mindstream_storage_core::notes::purge(c, "n"))
+        .unwrap();
+
+    let (other, other_name) = (account.clone(), username.clone());
+    let device = there.clone();
+    before_next_commit(move || {
+        edit_note(&device, "n", Some("there".into()), None);
+        sync(&device, &other, &other_name).unwrap();
+    });
+    sync(&here, &account, &username).expect("a conflict is not a failed sync");
+    assert!(vault_items(&here, &account)
+        .fetch(&uid, None)
+        .unwrap()
+        .is_deleted());
+    sync(&there, &account, &username).unwrap();
+    let left: i64 = there
+        .with_conn(|c| Ok(c.query_row("SELECT COUNT(*) FROM notes", [], |r| r.get(0))?))
+        .unwrap();
+    assert_eq!(left, 0, "deleted for good stays deleted");
+}

@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-use crate::error::{Error, Result};
+use crate::error::{Conflict, Error, Result};
 
 impl From<reqwest::Error> for Error {
     fn from(err: reqwest::Error) -> Error {
@@ -87,9 +87,10 @@ impl Response {
             404 if content.code.is_some() => {
                 Error::NotFound(content.detail.unwrap_or("NotFound").to_string())
             }
-            409 if content.code.is_some() => {
-                Error::Conflict(content.detail.unwrap_or("Conflict").to_string())
-            }
+            409 if content.code.is_some() => Error::Conflict(Conflict {
+                detail: content.detail.unwrap_or("Conflict").to_string(),
+                items: self.conflicting_items(),
+            }),
             502..=504 => Error::TemporaryServerError(
                 content
                     .detail
@@ -121,6 +122,29 @@ impl Response {
                 content.detail.unwrap_or("null")
             )),
         })
+    }
+
+    /// The items a conflict answer names as changed since the request read
+    /// them. Read apart from the rest, so that a server that words them
+    /// otherwise still gives a conflict, one that names none.
+    fn conflicting_items(&self) -> Vec<String> {
+        #[derive(Deserialize)]
+        struct Field {
+            field: Option<String>,
+            code: Option<String>,
+        }
+        #[derive(Deserialize)]
+        struct Named {
+            errors: Option<Vec<Field>>,
+        }
+        rmp_serde::from_slice::<Named>(self.bytes())
+            .ok()
+            .and_then(|named| named.errors)
+            .into_iter()
+            .flatten()
+            .filter(|e| e.code.as_deref() == Some("wrong_etag"))
+            .filter_map(|e| e.field)
+            .collect()
     }
 
     /// Converts the object to a [`Result`]
@@ -162,5 +186,62 @@ mod tests {
                 .unwrap_err();
             assert!(matches!(bare, Error::Http(_)), "{status}: {bare:?}");
         }
+    }
+
+    #[test]
+    fn a_conflict_keeps_the_items_the_server_named() {
+        #[derive(serde::Serialize)]
+        struct Field<'a> {
+            field: &'a str,
+            code: &'a str,
+            detail: &'a str,
+        }
+        #[derive(serde::Serialize)]
+        struct Body<'a> {
+            code: &'a str,
+            detail: &'a str,
+            errors: Option<Vec<Field<'a>>>,
+        }
+        let answer = |errors| {
+            let body = Body {
+                code: "item_failed",
+                detail: "Items failed to validate",
+                errors,
+            };
+            Response::new(rmp_serde::to_vec_named(&body).unwrap(), 409).error_for_status()
+        };
+        let field = |field, code| Field {
+            field,
+            code,
+            detail: "Wrong etag",
+        };
+        let Err(Error::Conflict(named)) =
+            answer(Some(vec![field("a", "wrong_etag"), field("b", "other")]))
+        else {
+            panic!("not a conflict");
+        };
+        assert_eq!(named.items, ["a"]);
+        assert_eq!(named.to_string(), "Items failed to validate (a)");
+        let Err(Error::Conflict(unnamed)) = answer(None) else {
+            panic!("not a conflict");
+        };
+        assert!(unnamed.items.is_empty());
+
+        #[derive(serde::Serialize)]
+        struct Foreign<'a> {
+            code: &'a str,
+            detail: &'a str,
+            errors: &'a str,
+        }
+        let foreign = Foreign {
+            code: "item_failed",
+            detail: "Items failed to validate",
+            errors: "worded otherwise",
+        };
+        let answer = Response::new(rmp_serde::to_vec_named(&foreign).unwrap(), 409);
+        let Err(Error::Conflict(unnamed)) = answer.error_for_status() else {
+            panic!("not a conflict");
+        };
+        assert!(unnamed.items.is_empty());
     }
 }

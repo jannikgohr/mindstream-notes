@@ -29,7 +29,7 @@ pub enum Error {
     /// An authorization issue from the server
     Unauthorized(String),
     /// A conflict issue returned from the server, e.g. if a transaction failed
-    Conflict(String),
+    Conflict(Conflict),
     /// The operation was not allowed due to permissions
     PermissionDenied(String),
     /// The requested resource was not found
@@ -57,6 +57,36 @@ pub enum Error {
         /// The same in words, for a person
         detail: String,
     },
+}
+
+/// What the server said of a conflict.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Conflict {
+    /// The server's words
+    pub detail: String,
+    /// The items whose revision on the server is not the one the request
+    /// named. Empty when the server did not say, and nothing was stored
+    /// either way.
+    pub items: Vec<String>,
+}
+
+impl fmt::Display for Conflict {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        self.detail.fmt(f)?;
+        if !self.items.is_empty() {
+            write!(f, " ({})", self.items.join(", "))?;
+        }
+        Ok(())
+    }
+}
+
+impl From<&str> for Conflict {
+    fn from(detail: &str) -> Self {
+        Self {
+            detail: detail.to_string(),
+            items: Vec::new(),
+        }
+    }
 }
 
 impl fmt::Display for Error {
