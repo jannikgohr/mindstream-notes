@@ -75,6 +75,9 @@ jobs:
     name: Detect changes
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       code: ${{ steps.decide.outputs.code }}
       suites: ${{ steps.decide.outputs.list }}
@@ -129,13 +132,26 @@ jobs:
               - 'e2e-tests/app/helpers/**'
               - '.github/workflows/test.yml'
 
+      # The event's own `draft` can be out of date: a push and "ready for
+      # review" a second apart gave a synchronize event that still said
+      # draft, and no ready_for_review run. A run whose head the PR has left
+      # skips too: the push that moved it started a newer run.
+      - name: Read the PR's current state
+        id: pr
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '"skip=\(.draft or .head.sha != env.HEAD)"' >> "$GITHUB_OUTPUT"
+
       - name: Decide what runs
         id: decide
         env:
           EVENT: ${{ github.event_name }}
           ACTION: ${{ github.event.action }}
           LABEL: ${{ github.event.label.name }}
-          DRAFT: ${{ github.event.pull_request.draft }}
+          SKIP: ${{ steps.pr.outputs.skip }}
           CODE: ${{ steps.filter.outputs.code }}
           SERVER: ${{ steps.filter.outputs.server }}
           COLLAB: ${{ steps.filter.outputs.collab }}

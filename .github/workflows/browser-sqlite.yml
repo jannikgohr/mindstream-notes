@@ -48,12 +48,38 @@ on:
 permissions:
   contents: read
 
+# The PR state job reads the live draft state, so a draft's run that starts
+# after the PR is marked ready runs everything too. The ready run cancels it.
+concurrency:
+  group: browser-sqlite-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 # Time limits follow the rule in test.yml: about 2-3x the p95 of green runs.
 # Both jobs stay on Ubuntu 24.04 until we move on purpose: on 26.04 runners
 # apt-get update fails on a Microsoft source that answers 403.
 jobs:
+  # Whether this run tests anything: not for a draft, nor for a head the PR
+  # has left. Asked of the API; see "Read the PR's current state" in test.yml.
+  pr:
+    name: PR state
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      skip: ${{ steps.state.outputs.skip }}
+    steps:
+      - id: state
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '"skip=\(.draft or .head.sha != env.HEAD)"' >> "$GITHUB_OUTPUT"
+
   sqlite:
-    if: github.event.pull_request.draft != true
+    needs: pr
+    if: needs.pr.outputs.skip != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -105,7 +131,8 @@ jobs:
   # server that hosts the build, with a native client made from the same
   # engine on the other side. See docs/internal/browser-support.md.
   browser-sync:
-    if: github.event.pull_request.draft != true
+    needs: pr
+    if: needs.pr.outputs.skip != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     services:

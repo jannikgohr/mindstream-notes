@@ -151,7 +151,9 @@ one runs. What the end-to-end suites cover is in
 A draft pull request runs only change detection and the formatting check, in
 every workflow. Open one as a draft while you work, test locally, and mark it
 ready when it is finished and rebased: that runs everything else once. A push
-to a ready pull request runs it all again.
+to a ready pull request runs it all again. Each run asks GitHub whether the pull
+request is a draft when it starts, because the event can be out of date: a push
+and marking ready back to back still get the full run.
 
 Workflows and composite actions reference every action, `actions/*` included,
 by full commit SHA with the version in a trailing comment. Dependabot
