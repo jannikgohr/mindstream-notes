@@ -28,6 +28,7 @@
     "ui.editor.status.short.live": "Live",
     "ui.editor.status.short.offline": "Offline",
     "ui.updater.dismiss": "OK",
+    "ui.dialog.ok": "OK",
     "ui.plugins.version": "Version",
     "ui.editor.kanban.labels": "Labels",
     "ui.editor.kanban.searchResults": "{count}/{total}",

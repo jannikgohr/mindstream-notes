@@ -27,6 +27,15 @@ describe('setLanguage', () => {
     expect(i18n.bundle.language).toBeTruthy();
   });
 
+  it('sets the document language', () => {
+    setLanguage('de');
+    expect(document.documentElement.lang).toBe('de');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    setLanguage('xx');
+    expect(document.documentElement.lang).toBe('en');
+    warn.mockRestore();
+  });
+
   it('falls back to english for an unknown code', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     setLanguage('xx');
