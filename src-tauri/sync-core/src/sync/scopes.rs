@@ -482,11 +482,13 @@ fn discard_read_only_scope_edits(db: &Db, scope: &str) -> AppResult<ReadOnlyScop
         let tx = conn.transaction()?;
 
         // A member who could edit and now only reads keeps the notes that
-        // never synced, as one who loses the folder does. Not in a space this
-        // account never pulled: its rows are another account's, all marked
-        // unsent when this one signed in (`sync_items::forget_account`).
+        // never synced, as one who loses the folder does. Not when this
+        // account knows nothing of the space: its rows are another account's,
+        // all marked unsent when this one signed in, which drops what the
+        // device knew of the server (`sync_items::forget_account`). A
+        // sign-out keeps that.
         let pulled_before: bool = tx.query_row(
-            "SELECT stoken IS NOT NULL FROM spaces WHERE id = ?1",
+            "SELECT EXISTS(SELECT 1 FROM sync_items WHERE space_id = ?1)",
             params![scope],
             |r| r.get(0),
         )?;

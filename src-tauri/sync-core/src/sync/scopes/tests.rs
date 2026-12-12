@@ -28,10 +28,9 @@ fn discard_read_only_scope_edits_removes_local_rows_and_rewinds_stokens() {
             Some("alice"),
             false,
         )?;
-        c.execute(
-            "UPDATE spaces SET stoken = 'old-stoken' WHERE id = 'scope_1'",
-            [],
-        )?;
+        // As after a sign-out: no cursor, and what the device knew of the
+        // server is still here.
+        c.execute("UPDATE spaces SET stoken = NULL WHERE id = 'scope_1'", [])?;
         c.execute(
             "INSERT INTO collections (id, parent_collection_id, name, position, created, modified,
                  pushed_rev, space_id)
