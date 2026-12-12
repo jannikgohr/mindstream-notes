@@ -302,7 +302,7 @@ pub(super) enum Lost {
 /// except the top of a share, which goes up again with what it holds. Moved where this device cannot follow, the id went
 /// with the item. Under it here the row would be one id in two spaces, which
 /// the devices that followed the move refuse. So a note's unsent changes stay
-/// as a copy with an id of its own, see [`keep_as_copy`]. A folder of a
+/// as a copy with an id of its own, see [`keep_copy`]. A folder of a
 /// space shared with this account sends its changed notes to the vault, see
 /// [`crate::sharing::keep_unpushed_notes`].
 fn give_up(conn: &Connection, table: &str, id: &str, lost: Lost) -> AppResult<()> {
@@ -323,7 +323,7 @@ fn give_up(conn: &Connection, table: &str, id: &str, lost: Lost) -> AppResult<()
     if lost == Lost::Moved {
         match table {
             "notes" => {
-                keep_as_copy(conn, id)?;
+                keep_copy(conn, id, CopyPlace::Instead)?;
                 return Ok(());
             }
             "collections" if shared_with_me(conn, row.scope.as_deref())? => {
@@ -1327,72 +1327,158 @@ pub(super) fn file_at_top(conn: &Connection) -> AppResult<()> {
     Ok(())
 }
 
-/// Keep what this device holds of the note `id`, which was moved where this
-/// device cannot follow, as a conflict copy where the note was. The copy's
-/// id comes from the note's id and text, so every device that holds the same
-/// leftover makes the same copy. It shows the note's attachments under their
-/// ids, as the note did. Returns the copy's id.
+/// Where [`keep_copy`] puts the copy of a note.
+pub(super) enum CopyPlace<'a> {
+    /// The note was moved where this device cannot follow and goes from
+    /// here. The copy takes its place, its history and its star, and an
+    /// editor open on the note carries on in the copy
+    /// (`SyncCompletedEvent::notes_replaced`).
+    Instead,
+    /// The note stays and takes a version its unsent work cannot merge
+    /// with. The copy goes into the folder `parent` of the space `scope`,
+    /// next to where the note is then. The note keeps its history and star.
+    Beside {
+        parent: Option<&'a str>,
+        scope: Option<&'a str>,
+    },
+}
+
+/// Keep the unsent work this device holds of the note `id` as a conflict
+/// copy, and return the copy's id. The one maker of conflict copies.
 ///
-/// An editor open on the note carries on in the copy: the sync reports both
-/// ids (`SyncCompletedEvent::notes_replaced`).
-pub(super) fn keep_as_copy(tx: &Connection, id: &str) -> AppResult<String> {
-    let (title, body, modified): (String, String, i64) = tx.query_row(
-        "SELECT title, body, modified FROM notes WHERE id = ?1",
+/// The copy's id comes from the note's id and text, and its name from the
+/// note's name and when it was last changed, so every device that holds the
+/// same leftover makes the same copy, and it goes up as one item (`push`).
+/// When the copy is here already, made here or by another device, the
+/// leftover is merged into it as a pull merges: the later name, the tags,
+/// and the content. The copy shows the note's attachments under their ids.
+///
+/// It carries no plugin data (Jannik, 2026-12-08): two notes would hold the
+/// same Journal day. What the note held of it stays with the note, or with
+/// the note that moved.
+pub(super) fn keep_copy(tx: &Connection, id: &str, place: CopyPlace) -> AppResult<String> {
+    let (title, body, kind, version, state, modified, space): (
+        String,
+        String,
+        String,
+        Option<i64>,
+        Option<Vec<u8>>,
+        i64,
+        String,
+    ) = tx.query_row(
+        "SELECT title, body, note_kind, payload_schema, yrs_state, modified, space_id
+           FROM notes WHERE id = ?1",
         params![id],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+            ))
+        },
     )?;
-    let mut new = mindstream_storage_core::notes::copy_id(id, &body);
+    // A plugin document's text is what its body mirrors; an older app could
+    // leave the body behind it. Not of a version this app cannot read.
+    let text = (crate::notes::is_valid_plugin_note_kind(&kind)
+        && mindstream_storage_core::note_schema::is_known(&kind, version))
+    .then(|| yrs_doc::text(state.as_deref().unwrap_or_default()))
+    .flatten()
+    .unwrap_or(body);
+    let (parent, space) = match place {
+        CopyPlace::Instead => (None, space),
+        CopyPlace::Beside { parent, scope } => (parent, spaces::id(scope).to_string()),
+    };
+    let mut new = mindstream_storage_core::notes::copy_id(id, &text);
     // A copy of the same text that was moved to another space since, or
     // that is of another version, is no longer this one's to add to.
     loop {
         let elsewhere: Option<String> = tx
             .query_row(
-                "SELECT CASE WHEN c.space_id != o.space_id THEN o.space_id
+                "SELECT CASE WHEN c.space_id != ?3 THEN ?3
                              ELSE 'version ' || COALESCE(o.payload_schema, 'none') END
                    FROM notes c, notes o
                   WHERE c.id = ?1 AND o.id = ?2
-                    AND (c.space_id != o.space_id OR c.payload_schema IS NOT o.payload_schema)",
-                params![new, id],
+                    AND (c.space_id != ?3 OR c.payload_schema IS NOT o.payload_schema)",
+                params![new, id, space],
                 |r| r.get(0),
             )
             .optional()?;
         let Some(apart) = elsewhere else { break };
         new = mindstream_storage_core::notes::copy_id(&new, &apart);
     }
-    let date = chrono::DateTime::from_timestamp_millis(modified)
-        .unwrap_or_default()
-        .format("%Y-%m-%d");
+    let instead = matches!(place, CopyPlace::Instead);
     let made = tx.execute(
         "INSERT INTO notes
                 (id, parent_collection_id, title, body, position, created, modified,
-                 trashed_at, yrs_state, note_kind,
-                 tags_state, space_id, payload_schema)
-         SELECT ?2, parent_collection_id, ?3, body, position, created, modified, trashed_at,
-                yrs_state, note_kind, tags_state,
-                space_id, payload_schema
+                 trashed_at, yrs_state, note_kind, tags_state, space_id, payload_schema)
+         SELECT ?2, CASE WHEN ?6 THEN parent_collection_id ELSE ?4 END, ?3, ?5, position,
+                created, modified, trashed_at, yrs_state, note_kind, tags_state, ?7,
+                payload_schema
            FROM notes WHERE id = ?1
          ON CONFLICT (id) DO NOTHING",
-        params![id, new, format!("{title} (conflict, {date})")],
+        params![
+            id,
+            new,
+            copy_title(&title, modified),
+            parent,
+            text,
+            instead,
+            space
+        ],
     )? > 0;
     if made {
-        copy_contents(tx, id, &new)?;
+        copy_contents(tx, id, &new, instead)?;
     } else {
         merge_into_copy(tx, id, &new)?;
     }
-    copy_attachments(tx, id, &new)?;
-    mindstream_storage_core::favourites::carry(tx, id, &new)?;
-    tx.execute("DELETE FROM notes WHERE id = ?1", params![id])?;
-    record_replaced(tx, id, &new)?;
+    copy_attachments(tx, id, &new, instead)?;
+    if instead {
+        tx.execute(
+            "UPDATE note_versions SET note_id = ?2 WHERE note_id = ?1",
+            params![id, new],
+        )?;
+        mindstream_storage_core::favourites::carry(tx, id, &new)?;
+        tx.execute("DELETE FROM notes WHERE id = ?1", params![id])?;
+        record_replaced(tx, id, &new)?;
+    }
     log::info!("[sync] kept the unsent changes of note {id} as its copy {new}");
     Ok(new)
 }
 
-/// The copy `new` was here already, made from the same text. A drawing or
-/// another kind whose text does not show all of it may still hold more here:
-/// it goes into the copy, merged as a pull merges it. Not into a copy of a
-/// version this app does not know, which nothing here could have edited, nor
-/// across versions.
+/// The name of a copy of the note named `title`, last changed at
+/// `modified`. Every device gives it alike, so it names no device.
+fn copy_title(title: &str, modified: i64) -> String {
+    let date = chrono::DateTime::from_timestamp_millis(modified)
+        .unwrap_or_default()
+        .format("%Y-%m-%d");
+    format!("{title} (conflict, {date})")
+}
+
+/// The copy `new` was here already, made from the same text, here or by
+/// another device. What the note `id` holds goes into it as a pull merges
+/// it: the later name of the two, the tags, and its content. A drawing or
+/// another kind whose text does not show all of it may hold more here. Not
+/// the content of a copy of a version this app does not know, which nothing
+/// here could have edited, nor across versions.
 fn merge_into_copy(tx: &Connection, id: &str, new: &str) -> AppResult<()> {
+    let (title, modified, theirs): (String, i64, i64) = tx.query_row(
+        "SELECT o.title, o.modified, c.modified FROM notes o, notes c
+          WHERE o.id = ?1 AND c.id = ?2",
+        params![id, new],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    if modified > theirs {
+        tx.execute(
+            "UPDATE notes SET title = ?2, modified = ?3, rev = rev + 1 WHERE id = ?1",
+            params![new, copy_title(&title, modified), modified],
+        )?;
+    }
+    merge_tags_into(tx, id, new)?;
+
     let (ours, theirs): (Option<i64>, Option<i64>) = tx.query_row(
         "SELECT o.payload_schema, c.payload_schema FROM notes o, notes c
           WHERE o.id = ?1 AND c.id = ?2",
@@ -1409,24 +1495,92 @@ fn merge_into_copy(tx: &Connection, id: &str, new: &str) -> AppResult<()> {
     )?;
     let ours = ours.unwrap_or_default();
     let theirs = theirs.unwrap_or_default();
-    if ours.is_empty() || mindstream_storage_core::yrs_doc::contains_state(&theirs, &ours) {
+    if ours.is_empty() || yrs_doc::contains_state(&theirs, &ours) {
+        return Ok(());
+    }
+    let kind: String = tx.query_row(
+        "SELECT note_kind FROM notes WHERE id = ?1",
+        params![new],
+        |r| r.get(0),
+    )?;
+    let markdown = kind == crate::notes::NoteKind::Markdown.as_str();
+    let plugin_text = crate::notes::is_valid_plugin_note_kind(&kind);
+    // Two texts of the same words started apart, as two devices' copies of
+    // a note no editor had opened: merged, the text would show twice. The
+    // copy has the words already. A drawing's or ink's parts merge by key.
+    if (markdown || plugin_text) && !theirs.is_empty() && !yrs_doc::share_history(&theirs, &ours) {
         return Ok(());
     }
     let merged = if theirs.is_empty() {
         ours
     } else {
-        mindstream_storage_core::yrs_doc::merge_remote(&theirs, &ours)
+        yrs_doc::merge_remote(&theirs, &ours)
+    };
+    // Its body shows the merged state, as after a pull.
+    let body = if markdown {
+        yrs_doc::markdown_body(&merged)
+    } else if plugin_text {
+        yrs_doc::text(&merged)
+    } else {
+        None
     };
     tx.execute(
-        "UPDATE notes SET yrs_state = ?2, rev = rev + 1 WHERE id = ?1",
-        params![new, merged],
+        "UPDATE notes SET yrs_state = ?2, body = COALESCE(?3, body), rev = rev + 1
+          WHERE id = ?1",
+        params![new, merged, body],
     )?;
     Ok(())
 }
 
-/// What [`keep_as_copy`] gives the copy `new` of the note `id` it made,
-/// besides its row: its place, tags and history.
-fn copy_contents(tx: &Connection, id: &str, new: &str) -> AppResult<()> {
+/// Merge the tags of the note `id` into those of its copy `new`, as a pull
+/// merges two devices' tags.
+fn merge_tags_into(tx: &Connection, id: &str, new: &str) -> AppResult<()> {
+    let state_of = |note: &str| -> AppResult<Vec<u8>> {
+        let state: Option<Vec<u8>> = tx.query_row(
+            "SELECT tags_state FROM notes WHERE id = ?1",
+            params![note],
+            |r| r.get(0),
+        )?;
+        // Tags without a state are only in `note_tags`.
+        Ok(match state.filter(|s| !s.is_empty()) {
+            Some(state) => state,
+            None => tags_crdt::init(&load_tags_for_note(tx, note)?),
+        })
+    };
+    let theirs = state_of(new)?;
+    let merged = tags_crdt::merge(&theirs, &state_of(id)?);
+    // A removal can change the state and not the tags shown.
+    if merged != theirs {
+        tx.execute(
+            "UPDATE notes SET tags_state = ?2, rev = rev + 1 WHERE id = ?1",
+            params![new, merged],
+        )?;
+    }
+    let tags = tags_crdt::tags(&merged);
+    if tags == load_tags_for_note(tx, new)? {
+        return Ok(());
+    }
+    tx.execute("DELETE FROM note_tags WHERE note_id = ?1", params![new])?;
+    for tag in &tags {
+        tx.execute(
+            "INSERT INTO note_tags(note_id, tag) VALUES (?1, ?2)",
+            params![new, tag],
+        )?;
+    }
+    Ok(())
+}
+
+/// What [`keep_copy`] gives the copy `new` of the note `id` it made,
+/// besides its row: its tags, and when it takes the note's place, a place
+/// in its own space.
+fn copy_contents(tx: &Connection, id: &str, new: &str, instead: bool) -> AppResult<()> {
+    tx.execute(
+        "INSERT INTO note_tags(note_id, tag) SELECT ?2, tag FROM note_tags WHERE note_id = ?1",
+        params![id, new],
+    )?;
+    if !instead {
+        return Ok(());
+    }
     // Its folder may have left for a space the note could not follow to.
     // It then goes to the top of the space it is in.
     tx.execute(
@@ -1439,21 +1593,15 @@ fn copy_contents(tx: &Connection, id: &str, new: &str) -> AppResult<()> {
                           AND p.space_id != notes.space_id)",
         params![new],
     )?;
-    tx.execute(
-        "INSERT INTO note_tags(note_id, tag) SELECT ?2, tag FROM note_tags WHERE note_id = ?1",
-        params![id, new],
-    )?;
-    tx.execute(
-        "UPDATE note_versions SET note_id = ?2 WHERE note_id = ?1",
-        params![id, new],
-    )?;
     Ok(())
 }
 
-/// The attachments of the note `id`, for its copy `new` in the same space,
-/// which shows them under the same ids. One that went ahead to where the
-/// note was moved and is gone from here comes back from there.
-fn copy_attachments(tx: &Connection, id: &str, new: &str) -> AppResult<()> {
+/// The attachments of the note `id`, for its copy `new`, which shows them
+/// under the same ids. One that is not in the copy's space, as when it went
+/// ahead to where the note was moved and is gone from here, comes from
+/// where the note has it. The copy owns those the note owned when it takes
+/// the note's place (`instead`).
+fn copy_attachments(tx: &Connection, id: &str, new: &str, instead: bool) -> AppResult<()> {
     let now = mindstream_storage_core::time::now_ms();
     let space: String = tx.query_row(
         "SELECT space_id FROM notes WHERE id = ?1",
@@ -1488,12 +1636,14 @@ fn copy_attachments(tx: &Connection, id: &str, new: &str) -> AppResult<()> {
             continue;
         }
         // Its item names a note of its space: the copy, once the note goes.
-        tx.execute(
-            "UPDATE assets SET owning_note_id = ?3
-              WHERE space_id = ?1 AND id = ?2
-                AND (owning_note_id IS NULL OR owning_note_id = ?4)",
-            params![space, asset, new, id],
-        )?;
+        if instead {
+            tx.execute(
+                "UPDATE assets SET owning_note_id = ?3
+                  WHERE space_id = ?1 AND id = ?2
+                    AND (owning_note_id IS NULL OR owning_note_id = ?4)",
+                params![space, asset, new, id],
+            )?;
+        }
         mindstream_storage_core::assets::add_ref(tx, &asset, new)?;
     }
     Ok(())

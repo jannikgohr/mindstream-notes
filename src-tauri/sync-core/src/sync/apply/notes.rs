@@ -429,12 +429,20 @@ fn apply_at(
             None
         };
         if let Some(local) = conflict_copy {
-            let parent = if changes_space {
-                &remote_parent
-            } else {
+            // Next to where the note is after the pull.
+            let parent = if keep_local_place {
                 &local.parent_collection_id
+            } else {
+                &remote_parent
             };
-            keep_conflict_copy(tx, local, parent.as_deref(), &local_tags, scope)?;
+            keep_copy(
+                tx,
+                &payload.id,
+                CopyPlace::Beside {
+                    parent: parent.as_deref(),
+                    scope,
+                },
+            )?;
         }
         let (merged_state, unsent_after) = match &existing {
             // View-only/read-only shares must discard any local state. Those
@@ -745,54 +753,6 @@ fn apply_at(
         crate::assets::register_body_refs(tx, &payload.id, &body)?;
         Ok(Some(payload.id.clone()))
     }
-}
-
-/// Keep a local version of a note that cannot be merged with the pulled
-/// one as a note of its own, next to it and marked as a conflict.
-fn keep_conflict_copy(
-    tx: &Connection,
-    local: &LocalNoteState,
-    parent: Option<&str>,
-    tags: &[String],
-    scope: Option<&str>,
-) -> AppResult<()> {
-    let id = format!("note_{}", uuid::Uuid::new_v4());
-    let now = Utc::now();
-    let title = format!(
-        "{} (conflict, {}, {})",
-        local.title,
-        crate::device::name(),
-        now.format("%Y-%m-%d")
-    );
-    let now = now.timestamp_millis();
-    let state = (!local.yrs_state.is_empty()).then_some(&local.yrs_state);
-    let body = plugin_text(local).unwrap_or_else(|| local.body.clone());
-    tx.execute(
-        "INSERT INTO notes (id, parent_collection_id, title, body, position, created,
-                            modified, trashed_at, yrs_state,
-                            note_kind, space_id, payload_schema)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-        params![
-            id,
-            parent,
-            title,
-            body,
-            local.position,
-            now,
-            now,
-            local.trashed_at,
-            state,
-            local.note_kind,
-            spaces::id(scope),
-            local.payload_schema,
-        ],
-    )?;
-    let mut stmt = tx.prepare("INSERT INTO note_tags(note_id, tag) VALUES (?1, ?2)")?;
-    for tag in tags {
-        stmt.execute(params![id, tag])?;
-    }
-    crate::assets::register_body_refs(tx, &id, &body)?;
-    Ok(())
 }
 
 /// A plugin document's text, which its body mirrors. An older app could

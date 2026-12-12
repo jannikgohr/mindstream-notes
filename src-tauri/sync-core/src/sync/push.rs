@@ -962,7 +962,27 @@ async fn notes_pass(
         .filter(|(_, row)| row.etebase_uid.is_none())
         .map(|(index, row)| (index, row.id.as_str()))
         .collect();
-    let (mut origins, skip) = origins(db, sources, "notes", &new).await?;
+    let (mut origins, mut skip) = origins(db, sources, "notes", &new).await?;
+    // A conflict copy that is no move goes up under a name: every device that
+    // made the same copy names the same item (`claim::keep_copy`).
+    let copies: Vec<(usize, &str)> = new
+        .iter()
+        .copied()
+        .filter(|(index, id)| {
+            !origins.contains_key(index)
+                && !skip.contains(index)
+                && rows[*index].came_from.is_none()
+                && mindstream_storage_core::notes::is_copy_id(id)
+        })
+        .collect();
+    let (_, named) = first_uploads(im, "note", copies.clone(), |(_, id)| (*id, None)).await?;
+    // The rest another device put up first: the next pull brings them.
+    skip.extend(
+        copies
+            .iter()
+            .filter(|(_, id)| !named.contains_key(*id))
+            .map(|(index, _)| *index),
+    );
     let mut prepared: Vec<(usize, Item)> = Vec::with_capacity(rows.len());
     // The key each note goes up with: carried over, or made here for a note
     // that is new to the server.
@@ -1028,7 +1048,7 @@ async fn notes_pass(
                 came_from,
                 left.map(|(_, item)| item),
             );
-            create_revision(im, None, &meta, &bytes, "note")?
+            create_revision(im, named.get(&row.id), &meta, &bytes, "note")?
         };
         if let Some(origin) = origins.get_mut(&index) {
             deletion_for(origin, &item, &target_space, row.order, &row.id)?;

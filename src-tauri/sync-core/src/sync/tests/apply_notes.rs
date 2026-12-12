@@ -470,6 +470,113 @@ fn apply_note_keeps_an_unopened_note_s_edit_as_a_copy_when_a_fragment_arrives() 
     );
 }
 
+/// The copy a pull makes has the id every device gives the same leftover,
+/// and its name says when the leftover was written, not which device kept it.
+#[test]
+fn a_pull_s_copy_has_the_id_and_name_every_device_gives_it() {
+    let db = open_memory_for_tests();
+    insert_dirty_local_note(&db, "local edit");
+    let mut remote = remote_note("note_x", None, None);
+    remote.body = "converted\n".into();
+    remote.yrs_state = yrs_doc::editor_state_for_tests("converted");
+    apply_note_payload(&db, &remote, "uid_x", "etag_new", None, true).unwrap();
+
+    let copy = mindstream_storage_core::notes::copy_id("note_x", "local edit");
+    let (title, modified): (String, i64) = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT title, modified FROM notes WHERE id = ?1",
+                params![copy],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(
+        (title.as_str(), modified),
+        ("Plan (conflict, 1970-01-01)", 1)
+    );
+}
+
+/// Another device kept the same leftover first and its copy came here. This
+/// device's leftover goes into that copy, as a pull would merge it: a later
+/// rename and the tags come along, and nothing makes a second copy.
+#[test]
+fn a_pull_s_copy_made_elsewhere_takes_a_later_rename_and_the_tags() {
+    let db = open_memory_for_tests();
+    insert_dirty_local_note(&db, "local edit");
+    let copy = mindstream_storage_core::notes::copy_id("note_x", "local edit");
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE notes SET title = 'Renamed', modified = 5000 WHERE id = 'note_x'",
+            [],
+        )?;
+        c.execute(
+            "INSERT INTO note_tags(note_id, tag) VALUES ('note_x', 'here')",
+            [],
+        )?;
+        c.execute(
+            "INSERT INTO notes (id, title, body, created, modified, pushed_rev)
+             VALUES (?1, 'Plan (conflict, 1970-01-01)', 'local edit', 1, 1, 1)",
+            params![copy],
+        )?;
+        mindstream_storage_core::sync_items::live_for_tests(c, "notes", &copy, "uid_c", "e");
+        Ok(())
+    })
+    .unwrap();
+    let mut remote = remote_note("note_x", None, None);
+    remote.body = "converted\n".into();
+    remote.yrs_state = yrs_doc::editor_state_for_tests("converted");
+    apply_note_payload(&db, &remote, "uid_x", "etag_new", None, true).unwrap();
+
+    assert_eq!(note_ids(&db).len(), 2, "no second copy");
+    let (title, unsent): (String, bool) = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT title, rev > pushed_rev FROM notes WHERE id = ?1",
+                params![copy],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(
+        (title.as_str(), unsent),
+        ("Renamed (conflict, 1970-01-01)", true)
+    );
+    let tags = db
+        .with_conn(|c| crate::sync::local_rows::load_tags_for_note(c, &copy))
+        .unwrap();
+    assert_eq!(tags, ["here"]);
+}
+
+/// The pulled version moved the note later, to another folder: the copy
+/// goes next to the note, there.
+#[test]
+fn a_pull_s_copy_goes_where_a_later_move_puts_the_note() {
+    let db = open_memory_for_tests();
+    insert_dirty_local_note(&db, "local edit");
+    db.with_conn(|c| {
+        Ok(c.execute(
+            "INSERT INTO collections (id, name, position, created, modified, pushed_rev)
+             VALUES ('f', 'F', 0, 1, 1, 1)",
+            [],
+        )?)
+    })
+    .unwrap();
+    let mut remote = remote_note("note_x", Some("f"), None);
+    remote.body = "converted\n".into();
+    remote.yrs_state = yrs_doc::editor_state_for_tests("converted");
+    remote.order = mindstream_storage_core::moves::MoveKey {
+        moved_at: 10,
+        ..Default::default()
+    };
+    apply_note_payload(&db, &remote, "uid_x", "etag_new", None, true).unwrap();
+
+    let copy = mindstream_storage_core::notes::copy_id("note_x", "local edit");
+    for id in ["note_x", copy.as_str()] {
+        assert_eq!(home_of(&db, id).0.as_deref(), Some("f"), "{id}");
+    }
+}
+
 #[test]
 fn apply_note_makes_no_copy_when_the_local_text_is_already_remote() {
     let db = open_memory_for_tests();
@@ -714,6 +821,38 @@ fn started_apart(phone_body: &str, desktop_body: &str) -> (Db, String, NotePaylo
     let from_phone = push_overtaken_by_an_edit(&phone, &id);
     save_body(&desktop, &id, desktop_body);
     (desktop, id, from_phone)
+}
+
+/// Two devices kept the same text of a plugin document, each started on its
+/// own, as copies: the leftover goes into the copy without showing twice.
+#[test]
+fn a_copy_of_a_text_started_apart_shows_it_once() {
+    let (desktop, id, from_phone) = started_apart("base\nsame", "base\nsame");
+    let copy = mindstream_storage_core::notes::copy_id(&id, "base\nsame");
+    desktop
+        .with_conn(|c| {
+            c.execute(
+                "INSERT INTO notes (id, title, body, created, modified, pushed_rev, note_kind,
+                     yrs_state)
+                 VALUES (?1, 'c', 'base\nsame', 1, 1, 1, 'plugin.acme.board.doc', ?2)",
+                params![copy, from_phone.yrs_state],
+            )?;
+            crate::sync::claim::keep_copy(
+                c,
+                &id,
+                crate::sync::claim::CopyPlace::Beside {
+                    parent: None,
+                    scope: None,
+                },
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let (body, state) = body_state(&desktop, &copy);
+    assert_eq!(
+        (body.as_str(), yrs_doc::text(&state).as_deref()),
+        ("base\nsame", Some("base\nsame"))
+    );
 }
 
 /// Two texts started apart hold nothing in common. Merged, the text would

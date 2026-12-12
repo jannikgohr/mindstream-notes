@@ -370,14 +370,11 @@ item; the delete names no live item there, so the note stays.
 A note moved where this device cannot follow is not pulled back by an
 unsent edit. Under its id the row would go up as an item that the devices of
 whoever moved it refuse, one id in two spaces. So the edit is kept as a
-conflict copy where the note was (`claim::keep_as_copy`), titled
-`<title> (conflict, <date of the edit>)`, at the top of its space if its
-folder left. The copy's id is derived from the note's id and body
-(`notes::copy_id`), so two devices holding the same leftover make the same
-copy, and a device that sees it later finds it. Its attachments keep their
-ids, in the copy's space. Each device still uploads its own item for it, which one
-row takes in turn — _known limitation_, as for import copies. Links to the
-old id do not follow, and read as unknown here (see below).
+conflict copy where the note was (`claim::keep_copy`), at the top of its
+space if its folder left. The copy takes the note's history and star. Copies
+are made as described in
+[Edits that can't merge go into a conflict copy](#edits-that-cant-merge-go-into-a-conflict-copy--by-design).
+Links to the old id do not follow, and read as unknown here (see below).
 
 Which of the two happened is read from the deleted item's metadata: a move
 names where the row went (`ItemMeta::moved_to`), a delete for good does not.
@@ -630,10 +627,32 @@ Markdown ([markdown-editor.md](markdown-editor.md)), a Y.Text `body` for plugin
 documents, the editor's own document for the other kinds. A pull can't merge a
 Markdown row with unsent edits and no state yet with a fragment, or a plugin
 document whose text each side started on its own. `apply_note_payload` then
-copies the row into a new note
-(`keep_conflict_copy`, in the pull's transaction) and the original takes the
-remote state and body. The original's label becomes the remote one, so a later
-pull of the same version merges and copies nothing.
+copies the row into a new note next to it (`claim::keep_copy`, in the pull's
+transaction) and the original takes the remote state and body. The original's
+label becomes the remote one, so a later pull of the same version merges and
+copies nothing. The original keeps its history and star.
+
+`claim::keep_copy` makes every conflict copy, for this case and for a note
+moved out of reach (above):
+
+- **Every device makes the same copy of the same leftover.** Its id comes
+  from the note's id and text (`notes::copy_id`), and its title,
+  `<title> (conflict, <date of the edit>)`, from the note's title and
+  `modified`, with no device name. Its first item has a uid named after its
+  id (`push::first_uploads`; a copy id is a version 8 uuid,
+  `notes::is_copy_id`), so two devices put up one item: the server takes the
+  first, and the other device takes it in from the next pull.
+- **A leftover merges into a copy that is here already**, made here or
+  pulled: the later title by `modified`, the tags as a pull merges them, and
+  the content when both are of the same version this app writes.
+- **A copy carries no plugin data** (decided 2026-12-08), or two notes would
+  hold the same Journal day. Where the copy is made next to the note, the
+  note keeps the data, merged with the pulled one's. An unsent change to
+  plugin data alone is lost when the note was moved out of reach, or when a
+  pull brings another version of the note (below) — _known limitation_.
+- **A note kept from a folder this account lost** (`keep_unpushed_notes`) is
+  not a conflict copy: it is the account's only copy of the note, carries
+  its plugin data and gets a random id.
 
 - **A Markdown note without a state is its body.** No editor has opened it yet
   (a new or imported note). Its body cannot be merged with another device's
@@ -663,8 +682,9 @@ pull of the same version merges and copies nothing.
   every update of the pulled one (`holds_remote`), as when a device's own
   earlier push comes back after a later save, the row keeps its state.
 - **Read-only shares make no copy.** The server copy is the only one kept.
-- **The copy is an ordinary note** (`note_<uuid>`), so a copy of a demo note can
-  be shared. Its title suffix is English whatever the app's language.
+- **The copy is an ordinary note**, so a copy of a demo note can be shared.
+  Its title suffix is English whatever the app's language: every device
+  gives the copy the same title, whatever language it runs in.
 - **A space of a newer format never reaches this app.** Items carry no
   format of their own. Each space has one on the server, an app older than a
   space stops syncing that space, and the server refuses its writes there
@@ -674,8 +694,8 @@ pull of the same version merges and copies nothing.
   another version than the row's (`payload_schema`) takes it whole, and
   unsent content goes into a copy of the row's own version. Rows keep no
   synced base, so an unsent rename alone also makes a copy then (accepted).
-  An unsent change to plugin data alone is lost then, as copies never carry
-  plugin data.
+  An unsent change to plugin data alone is lost then: plugin data belongs to
+  the version and does not merge across versions, and copies carry none.
 
 ### A note of a version this app does not know is read-only — _by design_
 

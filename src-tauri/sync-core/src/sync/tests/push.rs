@@ -1821,3 +1821,73 @@ fn a_pull_moves_a_subfolder_out_before_its_old_parent_goes() {
         .unwrap();
     assert_eq!(kept, (None, 1));
 }
+
+/// Two devices that keep the same unsent text of a note as a copy make one
+/// copy, under one item. The second device to push finds the first one's
+/// item and takes it in.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn two_devices_keeping_the_same_leftover_put_up_one_copy() {
+    use super::quarantine::{new_note, signup, sync, vault_items};
+    let (account, username) = signup("same-copy");
+    let first = open_memory_for_tests();
+    new_note(&first, "n");
+    sync(&first, &account, &username).unwrap();
+    let devices = [open_memory_for_tests(), open_memory_for_tests()];
+    for device in &devices {
+        sync(device, &account, &username).unwrap();
+    }
+
+    // One device edits the note in an editor. The other two change its text
+    // alike, with no editor, so neither can merge the edit.
+    first
+        .with_conn(|c| {
+            c.execute(
+                "UPDATE notes SET body = 'Edited', yrs_state = ?1, rev = rev + 1",
+                params![yrs_doc::editor_state_for_tests("Edited")],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    sync(&first, &account, &username).unwrap();
+    for device in &devices {
+        device
+            .with_conn(|c| {
+                c.execute("UPDATE notes SET body = 'Kept', rev = rev + 1", [])?;
+                Ok(())
+            })
+            .unwrap();
+        sync(device, &account, &username).unwrap();
+    }
+    for device in devices.iter().chain([&first]) {
+        sync(device, &account, &username).unwrap();
+    }
+
+    let copy = mindstream_storage_core::notes::copy_id("n", "Kept");
+    let ids: Vec<String> = vault_items(&first, &account)
+        .list(None)
+        .unwrap()
+        .data()
+        .iter()
+        .filter(|item| !item.is_deleted())
+        .filter_map(|item| NotePayload::pulled(&item.content().ok()?).ok())
+        .map(|note| note.id)
+        .collect();
+    assert_eq!(ids.iter().filter(|id| **id == copy).count(), 1, "{ids:?}");
+    assert_eq!(ids.len(), 2, "{ids:?}");
+    for device in devices.iter().chain([&first]) {
+        let notes: Vec<(String, bool)> = device
+            .with_conn(|c| {
+                let mut stmt =
+                    c.prepare("SELECT id, rev > pushed_rev FROM notes ORDER BY id = 'n'")?;
+                let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+            })
+            .unwrap();
+        assert_eq!(
+            notes,
+            [(copy.clone(), false), ("n".to_string(), false)],
+            "every device has the note and the one copy, sent"
+        );
+    }
+}

@@ -297,6 +297,80 @@ fn a_body_only_note_with_unsent_plugin_data_takes_an_edited_version_without_a_co
     assert_eq!(note(&db, "n").2, vec![pair("day", "\"2026-12-08\"")]);
 }
 
+fn data_of(db: &Db, id: &str) -> Vec<u8> {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT COALESCE(plugin_data_state, X'') FROM notes WHERE id = ?1",
+            params![id],
+            |r| r.get(0),
+        )?)
+    })
+    .unwrap()
+}
+
+/// Jannik, 2026-12-08: a copy carries no plugin data, or two notes could
+/// hold the same Journal day. A pull's copy loses nothing by it: the note
+/// keeps its data, merged with the pulled one's.
+#[test]
+fn a_pull_s_copy_carries_no_plugin_data_and_the_note_keeps_it() {
+    let db = open_memory_for_tests();
+    synced_note(&db, "n");
+    write(&db, "n", P, &[set("day", "\"2026-12-08\"")]);
+    db.with_conn(|c| {
+        Ok(c.execute(
+            "UPDATE notes SET body = 'local edit', rev = rev + 1 WHERE id = 'n'",
+            [],
+        )?)
+    })
+    .unwrap();
+    let mut remote = remote_note("n", None, None);
+    remote.yrs_state = yrs_doc::editor_state_for_tests("Edited elsewhere");
+    remote.body = "Edited elsewhere\n".into();
+    apply_note_payload(&db, &remote, "uid", "etag_new", None, true).unwrap();
+
+    let copy = mindstream_storage_core::notes::copy_id("n", "local edit");
+    assert!(data_of(&db, &copy).is_empty());
+    assert_eq!(note(&db, "n").2, vec![pair("day", "\"2026-12-08\"")]);
+}
+
+/// The copy a lost move leaves carries no plugin data either. The note that
+/// moved has what was sent; an unsent write here is lost (limitations.md).
+#[test]
+fn a_lost_move_s_copy_carries_no_plugin_data() {
+    let db = open_memory_for_tests();
+    synced_note(&db, "n");
+    write(&db, "n", P, &[set("day", "\"2026-12-08\"")]);
+    let copy = db
+        .with_conn(|c| {
+            crate::sync::claim::keep_copy(c, "n", crate::sync::claim::CopyPlace::Instead)
+        })
+        .unwrap();
+    assert!(data_of(&db, &copy).is_empty());
+}
+
+/// Plugin data is of the note's version, so it does not merge across
+/// versions. An unsent write here that meets another version is lost, with
+/// no copy to keep it (limitations.md).
+#[test]
+fn an_unsent_plugin_data_write_meeting_another_version_is_lost() {
+    let db = open_memory_for_tests();
+    synced_note(&db, "n");
+    write(&db, "n", P, &[set("day", "\"2026-12-08\"")]);
+    let remote = NotePayload {
+        payload_schema: Some(3),
+        yrs_state: vec![1, 2, 3],
+        body: "Converted".into(),
+        ..remote_note("n", None, None)
+    };
+    apply_note_payload(&db, &remote, "uid", "etag_new", None, true).unwrap();
+
+    let notes: i64 = db
+        .with_conn(|c| Ok(c.query_row("SELECT count(*) FROM notes", [], |r| r.get(0))?))
+        .unwrap();
+    assert_eq!(notes, 1, "no copy");
+    assert!(data_of(&db, "n").is_empty());
+}
+
 #[test]
 #[ignore = "needs a development sync server with open signup"]
 fn a_data_write_on_one_device_keeps_a_rename_and_a_trash_from_the_other() {
