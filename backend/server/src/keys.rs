@@ -313,7 +313,11 @@ impl Keys {
             return None;
         }
         let field = |index: usize| -> i64 {
-            i64::from_be_bytes(body[index * 8..(index + 1) * 8].try_into().expect("8 bytes"))
+            i64::from_be_bytes(
+                body[index * 8..(index + 1) * 8]
+                    .try_into()
+                    .expect("8 bytes"),
+            )
         };
         Some((field(1), field(2)))
     }
