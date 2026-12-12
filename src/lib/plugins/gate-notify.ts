@@ -66,6 +66,7 @@ function report(list: GatedPlugin[], cfg: CategoryConfig): void {
     kind: cfg.kind,
     widgetType: 'generic',
     createdAt: Date.now(),
+    entries: list.map((g) => g.id),
     data: {
       title: tUi(cfg.titleKey),
       message: tUi(cfg.messageKey).replace('{plugins}', names)

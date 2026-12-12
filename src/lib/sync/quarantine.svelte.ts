@@ -56,6 +56,7 @@ export function reportQuarantine(items: readonly QuarantinedItem[]): void {
     kind: QUARANTINE_KIND,
     widgetType: 'generic',
     createdAt: shown?.createdAt ?? Date.now(),
+    entries: items.map((item) => `${item.space ?? ''}/${item.uid}`),
     data: {
       title:
         items.length === 1

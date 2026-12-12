@@ -62,6 +62,28 @@ describe('dismissNotification', () => {
     upsertNotification(notif('a', 'sync-limit'));
     expect(shownNotifications().map((n) => n.id)).toEqual(['a']);
   });
+
+  it('brings a notice for a list back when the list gains an entry', () => {
+    const quarantine = (entries: string[]) =>
+      notif('q', 'sync-quarantine', { entries });
+    upsertNotification(quarantine(['x', 'y']));
+    dismissNotification('q');
+    // Fewer entries, or the same ones again, say nothing new.
+    upsertNotification(quarantine(['y']));
+    upsertNotification(quarantine(['y']));
+    expect(shownNotifications()).toEqual([]);
+
+    // One the user has not seen since dismissing brings it back.
+    upsertNotification(quarantine(['y', 'z']));
+    expect(shownNotifications().map((n) => n.id)).toEqual(['q']);
+
+    // Dismissed again, it stays hidden until the next new entry.
+    dismissNotification('q');
+    upsertNotification(quarantine(['y', 'z']));
+    expect(shownNotifications()).toEqual([]);
+    upsertNotification(quarantine(['x', 'y', 'z']));
+    expect(shownNotifications().map((n) => n.id)).toEqual(['q']);
+  });
 });
 
 describe('removeNotification', () => {

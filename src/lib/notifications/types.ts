@@ -25,6 +25,12 @@ export interface AppNotification<TData = unknown> {
   onOpen?: () => void | Promise<void>;
   /** The user dismissed it. Set only through `dismissNotification`. */
   dismissed?: boolean;
+  /**
+   * For a notice that stands for a list, a key for each thing on it. A
+   * dismissed notice comes back when a report names a key the one before
+   * did not.
+   */
+  entries?: readonly string[];
 }
 
 export interface UpdateNotificationData {

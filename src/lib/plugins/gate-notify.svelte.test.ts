@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { notificationState } from '$lib/notifications/store.svelte';
+import {
+  dismissNotification,
+  notificationState,
+  shownNotifications
+} from '$lib/notifications/store.svelte';
 import { settingsDialog } from '$lib/settings/store.svelte';
 import { reportGatedPlugins, type GatedPlugin } from './gate-notify';
 
@@ -49,6 +53,15 @@ describe('reportGatedPlugins', () => {
     expect(
       notificationState.items.filter((i) => i.kind === 'plugin-new')
     ).toHaveLength(1);
+  });
+
+  it('shows a dismissed notice again when another plugin waits', () => {
+    reportGatedPlugins([fresh('com.a', 'A')]);
+    dismissNotification('plugin-new');
+    reportGatedPlugins([fresh('com.a', 'A')]);
+    expect(shownNotifications()).toEqual([]);
+    reportGatedPlugins([fresh('com.a', 'A'), fresh('com.b', 'B')]);
+    expect(shownNotifications().map((n) => n.id)).toEqual(['plugin-new']);
   });
 
   it('clears each category independently', () => {
