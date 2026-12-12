@@ -89,14 +89,18 @@ describe('NoteKindRenderer', () => {
     expect(loadNoteKindComponent).toHaveBeenLastCalledWith('freeform');
   });
 
-  it('takes the version a caller loaded when the tree has not caught up', () => {
-    tree.notesById = { n1: summary(false) };
+  it('takes the version a caller loaded until the tree has the note', () => {
     render(NoteKindRenderer, {
       noteId: 'n1',
       noteKind: 'freeform',
       newerVersion: true
     });
     expect(loadNoteKindComponent).toHaveBeenLastCalledWith('markdown');
+
+    // A later pull brought a revision this app can write.
+    tree.notesById = { n1: summary(false) };
+    flushSync();
+    expect(loadNoteKindComponent).toHaveBeenLastCalledWith('freeform');
   });
 
   it('keeps a markdown editor mounted when the plugin registry refreshes', () => {

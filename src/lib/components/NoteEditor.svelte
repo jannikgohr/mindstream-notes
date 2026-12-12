@@ -32,7 +32,7 @@
     type VersionOrigin,
     type VersionSummary
   } from '$lib/api';
-  import { markNoteSaved, tree } from '$lib/stores/tree.svelte';
+  import { createNoteIn, markNoteSaved, tree } from '$lib/stores/tree.svelte';
   import { deletedNotes } from '$lib/stores/deleted-notes.svelte';
   import { collectionScopeIsReadOnly } from '$lib/stores/note-source.svelte';
   import { resolveShareScopeUsers } from '$lib/notes/share-users';
@@ -836,8 +836,24 @@
    * Show `markdown` in the unbound editor. Only for a note with unknown
    * content: nothing here reaches the Yjs document.
    */
-  /** Leave the document and the room, and show `body` read-only. */
+  /** Leave the document and the room, and show `body` read-only. An edit not
+   *  saved yet can no longer go into the note, so it becomes a note of its
+   *  own, as a pull keeps unsent edits. */
   function showNewerVersion(body: string) {
+    if (saveScheduler.pending && getMarkdown) {
+      const markdown = getMarkdown();
+      const here = tree.notesById[noteId];
+      saveScheduler.cancel();
+      void createNoteIn(
+        here?.parent_collection_id ?? null,
+        `${here?.title ?? 'Untitled'} (conflict, ${new Date().toISOString().slice(0, 10)})`,
+        'markdown',
+        markdown,
+        here?.tags ?? []
+      ).catch((err: unknown) =>
+        console.error('[NoteEditor] could not keep the unsaved edit', err)
+      );
+    }
     crepe?.editor.action((ctx) => ctx.get(collabServiceCtx).disconnect());
     stopUnknownWatch?.();
     stopUnknownWatch = null;

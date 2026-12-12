@@ -37,7 +37,9 @@
   // editor read-only, showing its body. A sync that converts an open note
   // remounts it.
   const newerVersion = $derived(
-    loadedNewer || (tree.notesById[noteId]?.newer_version ?? false)
+    tree.notesById[noteId]
+      ? (tree.notesById[noteId].newer_version ?? false)
+      : loadedNewer
   );
   // The same applies to the plugin registry. Every device-settings change
   // re-registers each plugin with a fresh object, and resolving any kind —
