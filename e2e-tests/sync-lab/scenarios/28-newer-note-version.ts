@@ -221,7 +221,25 @@ await scenario(
           marks: ['CONVERTED-LINE'],
           absent: ['OFFLINE-EDIT']
         },
-        { title: 'SL Convert', copy: true, at: '/', marks: ['OFFLINE-EDIT'] }
+        // The pending edit's copy, from the refused save, comes first by
+        // title; the pull's copy of the stored edit follows. When the
+        // autosave beat the pull, the pull's copy holds both.
+        {
+          title: 'SL Convert',
+          copy: true,
+          at: '/',
+          marks: ['OFFLINE-EDIT', 'PENDING-EDIT']
+        },
+        ...(copies.length > 1
+          ? [
+              {
+                title: 'SL Convert',
+                copy: true,
+                at: '/',
+                marks: ['OFFLINE-EDIT']
+              }
+            ]
+          : [])
       ],
       folders: [{ name: 'SL Target', at: '/SL Target' }]
     };
