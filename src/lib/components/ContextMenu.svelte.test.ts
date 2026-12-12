@@ -1,4 +1,5 @@
 import { cleanup, render } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import ContextMenu from './ContextMenu.svelte';
 import type { MenuItem } from './context-menu-types';
@@ -14,6 +15,85 @@ function menuButton(label: string): HTMLButtonElement | undefined {
   return Array.from(
     document.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')
   ).find((b) => b.textContent?.trim().startsWith(label));
+}
+
+async function settle() {
+  for (let i = 0; i < 5; i++) await tick();
+}
+
+async function openSubmenu(label: string) {
+  menuButton(label)!.click();
+  await settle();
+}
+
+function submenu(): HTMLElement | undefined {
+  return document.querySelectorAll<HTMLElement>('[role="menu"]')[1];
+}
+
+/**
+ * happy-dom has no layout. Give the root menu and its submenu fixed sizes,
+ * and make every row report the root's left, right and top edges.
+ */
+function stubLayout({
+  viewportWidth = 1280,
+  viewportHeight = 800,
+  rootWidth = 200,
+  rootHeight = 100,
+  submenuWidth = 200,
+  submenuHeight = 100
+}) {
+  const saved = {
+    width: window.innerWidth,
+    height: window.innerHeight,
+    offsetWidth: Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      'offsetWidth'
+    ),
+    offsetHeight: Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      'offsetHeight'
+    ),
+    rect: HTMLElement.prototype.getBoundingClientRect
+  };
+  window.innerWidth = viewportWidth;
+  window.innerHeight = viewportHeight;
+  const isSubmenu = (el: HTMLElement) =>
+    !!el.parentElement?.closest('[role="menu"]');
+  Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return isSubmenu(this) ? submenuWidth : rootWidth;
+    }
+  });
+  Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return isSubmenu(this) ? submenuHeight : rootHeight;
+    }
+  });
+  HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+    const root = this.closest<HTMLElement>('[role="menu"]')!;
+    const left = parseFloat(root.style.left);
+    const top = parseFloat(root.style.top);
+    return { left, right: left + rootWidth, top, bottom: top + 32 } as DOMRect;
+  };
+  return () => {
+    window.innerWidth = saved.width;
+    window.innerHeight = saved.height;
+    if (saved.offsetWidth)
+      Object.defineProperty(
+        HTMLElement.prototype,
+        'offsetWidth',
+        saved.offsetWidth
+      );
+    if (saved.offsetHeight)
+      Object.defineProperty(
+        HTMLElement.prototype,
+        'offsetHeight',
+        saved.offsetHeight
+      );
+    HTMLElement.prototype.getBoundingClientRect = saved.rect;
+  };
 }
 
 describe('ContextMenu layering', () => {
@@ -73,84 +153,58 @@ describe('ContextMenu submenu', () => {
     expect(menuButton('Share folder…')).toBeDefined();
   });
 
-  it('offsets submenu padding so its first row aligns with the parent row', async () => {
-    render(ContextMenu, {
-      props: { x: 10, y: 10, items: parentItems, onClose: vi.fn() }
-    });
-
-    menuButton('Sharing')!.click();
-    await Promise.resolve();
-
-    const menus = document.querySelectorAll<HTMLElement>('[role="menu"]');
-    expect(menus[1]?.className).toContain('-top-1');
-  });
-
-  it('expands the submenu in place when neither side has room', async () => {
-    const width = window.innerWidth;
-    window.innerWidth = 360;
+  it('opens the submenu on the side its measured width fits', async () => {
+    const restore = stubLayout({ submenuWidth: 300 });
     try {
       render(ContextMenu, {
-        props: { x: 150, y: 10, items: parentItems, onClose: vi.fn() }
+        props: { x: 900, y: 100, items: parentItems, onClose: vi.fn() }
       });
+      await openSubmenu('Sharing');
 
-      menuButton('Sharing')!.click();
-      await Promise.resolve();
+      // The row ends at 1100, so 300px no longer fit on the right.
+      expect(submenu()?.style.left).toBe('596px');
+      expect(submenu()?.style.top).toBe('95px');
+      expect(submenu()?.className).not.toContain('invisible');
+    } finally {
+      restore();
+    }
+  });
 
-      const menus = document.querySelectorAll<HTMLElement>('[role="menu"]');
-      expect(menus[1]?.className).not.toContain('absolute');
+  it('expands a submenu with a wide label in place when neither side fits', async () => {
+    const restore = stubLayout({ viewportWidth: 700, submenuWidth: 240 });
+    try {
+      render(ContextMenu, {
+        props: { x: 250, y: 100, items: parentItems, onClose: vi.fn() }
+      });
+      await openSubmenu('Sharing');
+
+      expect(submenu()?.className).toBe('pl-6');
       expect(menuButton('Share folder…')).toBeDefined();
     } finally {
-      window.innerWidth = width;
+      restore();
     }
   });
 
-  it('opens the submenu to the right when the left side has no room', async () => {
-    const width = window.innerWidth;
-    window.innerWidth = 430;
+  it('moves the open menu back inside the window when the window shrinks', async () => {
+    const restore = stubLayout({});
     try {
       render(ContextMenu, {
-        props: { x: 8, y: 10, items: parentItems, onClose: vi.fn() }
+        props: { x: 900, y: 600, items: parentItems, onClose: vi.fn() }
       });
+      await settle();
+      const root = document.querySelector<HTMLElement>('[role="menu"]')!;
+      expect(root.style.left).toBe('900px');
 
-      menuButton('Sharing')!.click();
-      await Promise.resolve();
+      window.innerWidth = 400;
+      window.innerHeight = 300;
+      window.dispatchEvent(new Event('resize'));
+      await settle();
 
-      const menus = document.querySelectorAll<HTMLElement>('[role="menu"]');
-      expect(menus[1]?.className).toContain('left-full');
+      expect(root.style.left).toBe('192px');
+      expect(root.style.top).toBe('192px');
+      expect(root.style.maxHeight).toBe('284px');
     } finally {
-      window.innerWidth = width;
-    }
-  });
-
-  it('expands in place when a wide menu leaves no room on the right', async () => {
-    const width = window.innerWidth;
-    const offsetWidth = Object.getOwnPropertyDescriptor(
-      HTMLElement.prototype,
-      'offsetWidth'
-    );
-    window.innerWidth = 412;
-    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
-      configurable: true,
-      get: () => 230
-    });
-    try {
-      render(ContextMenu, {
-        props: { x: 8, y: 10, items: parentItems, onClose: vi.fn() }
-      });
-
-      menuButton('Sharing')!.click();
-      await Promise.resolve();
-
-      const menus = document.querySelectorAll<HTMLElement>('[role="menu"]');
-      expect(menus[1]?.className).not.toContain('absolute');
-    } finally {
-      window.innerWidth = width;
-      if (offsetWidth)
-        Object.defineProperty(
-          HTMLElement.prototype,
-          'offsetWidth',
-          offsetWidth
-        );
+      restore();
     }
   });
 
