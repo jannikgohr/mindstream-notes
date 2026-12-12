@@ -6,10 +6,39 @@
 
 import { expect } from '@wdio/globals';
 import {
+  byName,
   clickElement,
+  clickMenuItem,
+  clickName,
   restartApp,
   waitForShell
 } from '../../helpers/harness.js';
+import { invokeTauri } from '../../helpers/tauri.js';
+
+/** The vault's UI settings as the app last wrote them to disk. */
+async function savedUiSettings(): Promise<Record<string, unknown>> {
+  const { active } = await invokeTauri<{ active: string }>(
+    browser,
+    'list_profiles'
+  );
+  const snapshot = await invokeTauri<{ values: Record<string, unknown> }>(
+    browser,
+    'load_ui_settings',
+    { expectedVaultId: active }
+  );
+  return snapshot.values;
+}
+
+/** Where the left sidebar's resize handle sits, in CSS pixels. */
+function leftSidebarEdge(): Promise<number> {
+  return browser.execute(() =>
+    Math.round(
+      document
+        .querySelector('[aria-label="Resize left sidebar"]')!
+        .getBoundingClientRect().left
+    )
+  );
+}
 
 /** The theme mode on disk: `get_desktop_theme_mode` reads the settings file. */
 function savedThemeMode(): Promise<unknown> {
@@ -54,8 +83,77 @@ describe('T3 settings persistence', function () {
     expect(persisted).toBe(after);
   });
 
-  // TODO (needs the Settings dialog selectors): extend to language = German and
-  // "close to tray" per flow 3.1, and sidebar collapse / sort strategy per flow
-  // 3.2 (preferences.ts debounced save → rehydrate). Drive Settings → Account /
-  // Appearance and assert each survives `restartApp()`.
+  // TODO: language = German and "close to tray" for flow 3.1.
+
+  it('remembers the sidebar and the sort order across a restart (3.2)', async () => {
+    // Drag the left sidebar 80px wider. WebKitWebDriver takes no native
+    // input, and a synthetic pointer cannot be captured, so skip the capture.
+    const before = await leftSidebarEdge();
+    await browser.execute(() => {
+      const handle = document.querySelector<HTMLElement>(
+        '[aria-label="Resize left sidebar"]'
+      )!;
+      handle.setPointerCapture = () => {};
+      handle.releasePointerCapture = () => {};
+      const x = handle.getBoundingClientRect().left;
+      const at = (clientX: number) => ({
+        bubbles: true,
+        pointerId: 1,
+        button: 0,
+        clientX,
+        clientY: 200
+      });
+      handle.dispatchEvent(new PointerEvent('pointerdown', at(x)));
+      handle.dispatchEvent(new PointerEvent('pointermove', at(x + 80)));
+      handle.dispatchEvent(new PointerEvent('pointerup', at(x + 80)));
+    });
+    const widened = await leftSidebarEdge();
+    expect(widened).toBe(before + 80);
+
+    await clickName('Choose how to sort');
+    await clickMenuItem('Recently modified');
+    await clickName('Choose how to sort');
+    await clickMenuItem('Sort descending');
+    await clickName('Toggle left sidebar');
+    await expect(byName('Toggle left sidebar')).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    );
+
+    // Each change is its own write. Restart only once all four are on disk.
+    await browser.waitUntil(
+      async () => {
+        const saved = await savedUiSettings();
+        return (
+          saved['ui.leftSidebarOpen'] === false &&
+          typeof saved['appearance.leftSidebarWidth'] === 'number' &&
+          saved['appearance.sortStrategy'] === 'modified' &&
+          saved['ui.sortDirection'] === 'desc'
+        );
+      },
+      { timeout: 10_000, timeoutMsg: 'the UI preferences were not saved' }
+    );
+
+    await restartApp();
+    await expect(byName('Toggle left sidebar')).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    );
+    await clickName('Toggle left sidebar');
+    await waitForShell();
+    expect(await leftSidebarEdge()).toBe(widened);
+
+    // The menu marks the current strategy and offers the other direction.
+    await clickName('Choose how to sort');
+    await expect(
+      $(
+        '//button[@role="menuitem" and .//*[normalize-space(text())="✓ Recently modified"]]'
+      )
+    ).toBeDisplayed();
+    await expect(
+      $(
+        '//button[@role="menuitem" and .//*[normalize-space(text())="Sort ascending"]]'
+      )
+    ).toBeDisplayed();
+  });
 });
