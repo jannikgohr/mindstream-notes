@@ -1387,9 +1387,16 @@ pub(super) fn keep_as_copy(tx: &Connection, id: &str) -> AppResult<String> {
 /// The copy `new` was here already, made from the same text. A drawing or
 /// another kind whose text does not show all of it may still hold more here:
 /// it goes into the copy, merged as a pull merges it. Not into a copy of a
-/// version this app does not know: nothing here could have edited it.
+/// version this app does not know, which nothing here could have edited, nor
+/// across versions.
 fn merge_into_copy(tx: &Connection, id: &str, new: &str) -> AppResult<()> {
-    if !mindstream_storage_core::note_schema::content_writable(tx, new)? {
+    let (ours, theirs): (Option<i64>, Option<i64>) = tx.query_row(
+        "SELECT o.payload_schema, c.payload_schema FROM notes o, notes c
+          WHERE o.id = ?1 AND c.id = ?2",
+        params![id, new],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if ours != theirs || !mindstream_storage_core::note_schema::content_writable(tx, new)? {
         return Ok(());
     }
     let (ours, theirs): (Option<Vec<u8>>, Option<Vec<u8>>) = tx.query_row(
