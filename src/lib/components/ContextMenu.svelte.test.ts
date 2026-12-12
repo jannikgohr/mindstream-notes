@@ -185,6 +185,26 @@ describe('ContextMenu submenu', () => {
     }
   });
 
+  it('closes a flyout when the menu scrolls', async () => {
+    const restore = stubLayout({});
+    try {
+      render(ContextMenu, {
+        props: { x: 100, y: 100, items: parentItems, onClose: vi.fn() }
+      });
+      await openSubmenu('Sharing');
+      expect(submenu()).toBeDefined();
+
+      document
+        .querySelector('[role="menu"]')!
+        .dispatchEvent(new Event('scroll'));
+      await settle();
+
+      expect(submenu()).toBeUndefined();
+    } finally {
+      restore();
+    }
+  });
+
   it('moves the open menu back inside the window when the window shrinks', async () => {
     const restore = stubLayout({});
     try {

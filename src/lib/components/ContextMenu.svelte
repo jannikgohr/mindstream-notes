@@ -219,7 +219,7 @@
   function placeFlyout() {
     const el = submenuEl;
     const row = el?.parentElement;
-    if (!el || !row || submenuPlace === 'inline') return;
+    if (!el || !row) return;
     submenuPlace = placeSubmenu(
       row.getBoundingClientRect(),
       { width: el.offsetWidth, height: el.offsetHeight },
@@ -265,9 +265,12 @@
 <div
   bind:this={menuEl}
   role="menu"
-  class="fixed {layerClass} min-w-[200px] overflow-y-auto rounded-md border border-border bg-popover py-1 text-sm text-popover-foreground shadow-lg"
+  class="fixed {layerClass} w-max min-w-[200px] overflow-y-auto rounded-md border border-border bg-popover py-1 text-sm text-popover-foreground shadow-lg"
   style="left: {rootPlace.left}px; top: {rootPlace.top}px; {boxLimit}"
-  onscroll={placeFlyout}
+  onscroll={() => {
+    // A flyout would stay put while its row scrolls away.
+    if (flyout) activeSubmenu = null;
+  }}
 >
   {#each items as item, i (i)}
     {#if item === 'separator'}
@@ -337,7 +340,7 @@
             role="menu"
             class={submenuInline
               ? 'pl-6'
-              : `fixed ${layerClass} min-w-[200px] overflow-y-auto rounded-md border border-border bg-popover py-1 text-sm text-popover-foreground shadow-lg ${
+              : `fixed ${layerClass} w-max min-w-[200px] overflow-y-auto rounded-md border border-border bg-popover py-1 text-sm text-popover-foreground shadow-lg ${
                   flyout ? '' : 'invisible'
                 }`}
             style={submenuInline
