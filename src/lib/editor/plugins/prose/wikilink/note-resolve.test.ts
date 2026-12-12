@@ -12,7 +12,7 @@ vi.mock('$lib/api', async (original) => ({
 const { tree } = await import('$lib/stores/tree.svelte');
 const { deletedNotesAnswered } =
   await import('$lib/stores/deleted-notes.svelte');
-const { noteLinkTarget } = await import('./note-resolve');
+const { noteLinkTarget, resolveNoteIdByTitle } = await import('./note-resolve');
 const { followMissingNoteLink } = await import('../../note-link-target');
 const { toasts } = await import('$lib/components/toast.svelte');
 const { subscribeOpenNoteRequest } =
@@ -124,5 +124,28 @@ describe('noteLinkTarget', () => {
     await Promise.resolve();
     stop();
     expect(opened).toEqual(['arriving']);
+  });
+});
+
+describe('resolveNoteIdByTitle', () => {
+  it('passes over a note in a trashed folder for a live one', () => {
+    tree.collectionsById = {
+      binned: {
+        id: 'binned',
+        parent_collection_id: null,
+        trashed: true
+      } as Collection
+    };
+    tree.notesById = {
+      live: note('live', { title: 'Plan' }),
+      binned: note('binned', {
+        title: 'Plan',
+        parent_collection_id: 'binned',
+        modified: '2026-02-01T00:00:00Z'
+      })
+    };
+    expect(resolveNoteIdByTitle('plan')).toBe('live');
+    delete tree.notesById.live;
+    expect(resolveNoteIdByTitle('plan')).toBeNull();
   });
 });

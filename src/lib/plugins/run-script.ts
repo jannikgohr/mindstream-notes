@@ -21,7 +21,6 @@ import {
 } from '$lib/api/plugins';
 import { getSettingValue } from '$lib/settings/store.svelte';
 import { tree } from '$lib/stores/tree.svelte';
-import { ancestorIsTrash } from '$lib/editor/trash';
 import { inkActiveRecognizer, inkSubject } from '$lib/api/plugin-jobs';
 import { noteDataIndex, noteDataSubject } from '$lib/api/plugin-note-data';
 import type {
@@ -100,29 +99,25 @@ function folderPath(folderId: string | null): string {
 function browserNotes(pluginId: string): HostNote[] {
   if (!granted(pluginId, 'notes.read')) return [];
   // Worked out once per folder: a vault has far fewer folders than notes.
-  const folders = new Map<string | null, { path: string; trashed: boolean }>();
-  const folderOf = (id: string | null) => {
-    let folder = folders.get(id);
-    if (!folder) {
-      folder = {
-        path: folderPath(id),
-        trashed: ancestorIsTrash(id, tree.collectionsById)
-      };
-      folders.set(id, folder);
+  const paths = new Map<string | null, string>();
+  const pathOf = (id: string | null) => {
+    let path = paths.get(id);
+    if (path === undefined) {
+      path = folderPath(id);
+      paths.set(id, path);
     }
-    return folder;
+    return path;
   };
   const notes: HostNote[] = [];
   for (const note of Object.values(tree.notesById)) {
-    const folder = folderOf(note.parent_collection_id);
-    if (note.trashed || folder.trashed) continue;
+    if (!tree.isLive(note.id)) continue;
     notes.push({
       id: note.id,
       title: note.title,
       tags: [...note.tags],
       kind: note.note_kind,
       folderId: note.parent_collection_id ?? undefined,
-      folderPath: folder.path,
+      folderPath: pathOf(note.parent_collection_id),
       created: note.created,
       modified: note.modified
     });

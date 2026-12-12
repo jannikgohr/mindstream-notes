@@ -18,10 +18,7 @@
   import { getSettingValue } from '$lib/settings/store.svelte';
   import { ui } from '$lib/state.svelte';
   import { tree } from '$lib/stores/tree.svelte';
-  import {
-    noteIsUnderShared,
-    noteIsUnderTrash
-  } from '$lib/stores/note-source.svelte';
+  import { noteIsUnderShared } from '$lib/stores/note-source.svelte';
   import { parsePluginEffect, runPluginEffect } from './effects';
   import { buildPluginContext } from './plugin-ctx';
   import PluginIcon from './PluginIcon.svelte';
@@ -227,7 +224,7 @@
       {#each n.items as item, i (i)}
         {@const note = rowNote(item)}
         {#if note && notes}
-          {@const inTrash = noteIsUnderTrash(note, tree.collectionsById)}
+          {@const inTrash = !tree.isLive(note.id)}
           <li
             class="group flex items-center gap-0.5 rounded-md pr-1 hover:bg-accent has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring"
             class:bg-accent={notes.selected(note.id)}

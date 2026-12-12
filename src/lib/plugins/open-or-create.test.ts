@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const {
-  state,
   createNoteIn,
   createCollectionIn,
   requestOpenNote,
@@ -9,10 +8,6 @@ const {
   templatesEnabled,
   noteDataLookup
 } = vi.hoisted(() => ({
-  state: {
-    notesById: {} as Record<string, unknown>,
-    collectionsById: {} as Record<string, unknown>
-  },
   createNoteIn: vi.fn(),
   createCollectionIn: vi.fn(),
   requestOpenNote: vi.fn(),
@@ -22,8 +17,8 @@ const {
 }));
 vi.mock('$lib/api/plugin-note-data', () => ({ noteDataLookup }));
 
-vi.mock('$lib/stores/tree.svelte', () => ({
-  tree: state,
+vi.mock('$lib/stores/tree.svelte', async (original) => ({
+  ...(await original<typeof import('$lib/stores/tree.svelte')>()),
   createNoteIn,
   createCollectionIn
 }));
@@ -38,7 +33,15 @@ vi.mock('./registry.svelte', () => ({
     id === 'templates' ? { enabled: templatesEnabled.value } : undefined
 }));
 
+import { tree } from '$lib/stores/tree.svelte';
 import { openOrCreateNote } from './open-or-create';
+
+// The real store, so liveness reads as it does in the app; the rows here
+// carry only the fields this module reads.
+const state = tree as unknown as {
+  notesById: Record<string, unknown>;
+  collectionsById: Record<string, unknown>;
+};
 
 function note(
   id: string,

@@ -6,7 +6,6 @@
  * which is why both directions live here.
  */
 
-import { ancestorIsTrash } from '$lib/editor/trash';
 import { isDeletedNote } from '$lib/stores/deleted-notes.svelte';
 import { tree } from '$lib/stores/tree.svelte';
 
@@ -28,12 +27,7 @@ export function noteLinkTarget(id: string): NoteLinkTarget {
   // Before the tree loads every link would read as unknown.
   if (!tree.ready) return 'note';
   const note = tree.notesById[id];
-  if (note) {
-    return note.trashed ||
-      ancestorIsTrash(note.parent_collection_id, tree.collectionsById)
-      ? 'trashed'
-      : 'note';
-  }
+  if (note) return tree.isLive(id) ? 'note' : 'trashed';
   const deleted = isDeletedNote(id);
   // Until the answer comes, as for a tree not loaded yet.
   if (deleted === null) return 'note';
@@ -58,7 +52,7 @@ export function resolveNoteIdByTitle(title: string): string | null {
   if (!wanted) return null;
   let best: { id: string; modified: string } | null = null;
   for (const note of Object.values(tree.notesById)) {
-    if (note.trashed) continue;
+    if (!tree.isLive(note.id)) continue;
     if (note.title.trim().toLowerCase() !== wanted) continue;
     if (!best || note.modified > best.modified) {
       best = { id: note.id, modified: note.modified };
