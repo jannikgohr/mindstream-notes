@@ -614,7 +614,7 @@ jobs:
     runs-on: ubuntu-24.04
     needs: changes
     if: needs.changes.outputs.sync_server == 'true'
-    timeout-minutes: 20
+    timeout-minutes: 10
     env:
       MINDSTREAM_DOCKER_NO_SUDO: "1"
     steps:
