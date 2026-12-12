@@ -89,7 +89,16 @@ These are not breaking:
 - An appended migration. Only a downgraded app meets the newer schema, and the
   updater never downgrades.
 - A raised `SPACE_FORMAT`. The app upgrades its spaces itself, and an older app
-  pauses the raised space and tells the user to update.
+  pauses the raised space and tells the user to update. The raise is per
+  account: once one device of an account has the new app, the account's
+  older devices pause everywhere, and in a shared folder whose owner has an
+  older app, a member with the new app keeps its changes on the device until
+  the owner updates.
+- A new version of a note kind (`payload_schema`). From 0.5.2 on, an app
+  opens a note of a version it does not know read-only, refuses to write its
+  content in the database, and keeps its own unsent edits as a conflict copy
+  when a pull brings another version. 0.5.2 raised `SPACE_FORMAT` to 2 to keep
+  0.5.0 and 0.5.1, which do none of that, away from such notes.
 - A new server data generation on its own (`DATA_GENERATION`). It stops a server
   downgrade, and apps only notice it when the protocol level moves too.
 - A new node, mark or attribute in the Markdown editor's schema. From 0.5.0 on,

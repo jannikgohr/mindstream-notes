@@ -248,7 +248,12 @@ is a write.
 
 Each collection has one integer format, the shape of the items in it, in the
 `format` column and in every collection the server lists. It rises only for
-changes an older app cannot read. Format 1 is the first.
+changes an older app cannot read. Format 1 is the first. Format 2 (0.5.2)
+keeps the items' shape. Every app at format 2 honours a note's version
+(`payload_schema`, see `storage-core/src/note_schema.rs`): it shows a note of
+a version it does not know read-only and never writes that note's content.
+0.5.0 and 0.5.1 do not, and would write over such a note, so the raise keeps
+them out of every space a newer app owns.
 
 - **An older app keeps what it does not know.** Every payload and every
   item's metadata is a msgpack map. The app keeps the keys it does not know
@@ -274,7 +279,9 @@ changes an older app cannot read. Format 1 is the first.
   without a word and pulls the space from the start once it learns the type
   (`sync::later_kinds`). An
   existing item never changes its type: an older app would go on writing it
-  as the row it had.
+  as the row it had. A new version of a note's shape (`payload_schema`) needs
+  no raise from format 2 on: an older app opens such a note read-only, and a
+  pull that brings it never merges it with an edit of another version.
 - **A raise is needed** to change what an existing key means or holds, make
   a new key required, change the encoding, or rely on an older app to update
   a field when it changes the item.

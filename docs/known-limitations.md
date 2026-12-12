@@ -90,12 +90,27 @@ merge.
 ### Some edits are kept in a conflict copy
 
 _By design._ Most edits merge, including those to a Typst document or another
-plugin's document. One case doesn't: a plugin's document that reached two
-devices before anyone had edited it, and that both then change before either
-syncs. The note keeps the version on the server, and a device whose version
-differs puts its own in a new note next to it, named
-`<title> (conflict, <device name>, <date>)`. Compare the two and delete the one
+plugin's document. Two cases don't:
+
+- A plugin's document that reached two devices before anyone had edited it,
+  and that both then change before either syncs.
+- A note that a newer version of the app changed to a shape your version
+  can't edit, while your device had changes to it that hadn't synced. A
+  rename alone counts too.
+
+The note keeps the version on the server, and a device whose version differs
+puts its own in a new note next to it, named
+`<title> (conflict, <device name>, <date>)`, or `<title> (conflict, <date>)`
+for an edit that hadn't been saved yet. Compare the two and delete the one
 you don't need.
+
+### Your changes to a shared folder wait for its owner to update
+
+_By design._ When you use a newer version of the app than the owner of a
+folder shared with you, you see the folder's changes, but your own changes to
+it stay on your device until the owner updates. A notification says so. When
+you use an older version than the owner, your app stops syncing that folder
+until you update; your other notes keep syncing.
 
 ### An item sync can't read is set aside
 
