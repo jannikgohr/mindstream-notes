@@ -619,8 +619,9 @@ The rules are in [markdown-editor.md](markdown-editor.md#sync-and-body).
 A note's kind names the shape of its state: the editor's fragment for
 Markdown ([markdown-editor.md](markdown-editor.md)), a Y.Text `body` for plugin
 documents, the editor's own document for the other kinds. A pull can't merge a
-Markdown row with unsent edits and no state yet with a fragment, or a plugin document
-both sides changed. `apply_note_payload` then copies the row into a new note
+Markdown row with unsent edits and no state yet with a fragment, or a plugin
+document whose text each side started on its own. `apply_note_payload` then
+copies the row into a new note
 (`keep_conflict_copy`, in the pull's transaction) and the original takes the
 remote state and body. The original's label becomes the remote one, so a later
 pull of the same version merges and copies nothing.
@@ -634,11 +635,18 @@ pull of the same version merges and copies nothing.
   refuses it with `markdown_state_required`. A body-only save used to write a
   Y.Text next to the fragment, and after the next push the editor opened the
   fragment's older text over the saved body.
-- **Plugin documents that both sides changed are copied.** Their editor shows
-  only the body, and the state mirrors it, so a merge would hide one side's
-  text in the state until the next save deleted it. Both states must hold
-  updates the other lacks (`both_edited_plugin_document`). A device's own push
-  coming back fails that test and merges.
+- **A plugin document's body is its text.** Its editor shows and saves only
+  the body, so every pull writes the body from the merged Y.Text
+  (`yrs_doc::text`). Two devices' edits both show, and so does what an older
+  app's push merged into the state under its own body; with that body, the
+  next save would delete the other side's edit from the text.
+- **Plugin texts started apart are copied.** A plugin document that reached
+  two devices as a body alone, and that both then saved, holds two texts with
+  no client in common (`plugin_texts_apart`, `yrs_doc::share_history`).
+  Merged, its text would show twice, so they never merge: the note takes the
+  pulled text, and a copy keeps this device's when the bodies differ, also
+  when it had been sent and the other device's push wrote over it. Texts
+  that say the same make no copy.
 - **A pull that brings nothing new copies nothing.** When the local state holds
   every update of the pulled one (`holds_remote`), as when a device's own
   earlier push comes back after a later save, the row keeps its state.

@@ -1213,8 +1213,8 @@ fn a_push_stops_starting_over_while_another_device_keeps_rewriting() {
 
 /// 1211-md#4: a plugin document edited on two devices. The phone's edit goes
 /// up after the desktop's pull, and the desktop's push meets it. The push
-/// takes it in as a pull would: the desktop's edit becomes a conflict copy,
-/// and nothing goes up whose body hides the phone's edit.
+/// takes it in as a pull would: the texts merge, and the body that goes up
+/// shows both edits.
 #[test]
 #[ignore = "needs a development sync server with open signup"]
 fn a_push_over_a_plugin_document_edit_keeps_both_edits_in_view() {
@@ -1228,7 +1228,7 @@ fn a_push_over_a_plugin_document_edit_keeps_both_edits_in_view() {
     let phone = open_memory_for_tests();
     sync(&phone, &account, &username).unwrap();
     save_body(&phone, &id, "base\nfrom phone");
-    save_body(&desktop, &id, "base\nfrom desktop");
+    save_body(&desktop, &id, "from desktop\nbase");
     sync(&phone, &account, &username).unwrap();
 
     let im = vault_items(&desktop, &account);
@@ -1251,10 +1251,76 @@ fn a_push_over_a_plugin_document_edit_keeps_both_edits_in_view() {
         .unwrap()
     };
     let on_phone = bodies(&phone);
-    assert_eq!(on_phone.len(), 2, "{on_phone:?}");
-    assert_eq!(on_phone[0], (id.clone(), "base\nfrom phone".to_string()));
-    assert_eq!(on_phone[1].1, "base\nfrom desktop");
+    assert_eq!(
+        on_phone,
+        [(id.clone(), "from desktop\nbase\nfrom phone".to_string())]
+    );
     assert_eq!(bodies(&desktop), on_phone);
+}
+
+/// A plugin document that two devices pulled as a body alone and then both
+/// saved holds two texts started apart. The desktop's push meets the phone's:
+/// the desktop's text goes into a copy, and no device shows a text twice.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_push_over_a_plugin_document_started_apart_copies_it() {
+    use super::apply_notes::save_body;
+    use super::quarantine::{signup, sync, vault_items};
+    let (account, username) = signup("plugin-document-apart");
+    let desktop = open_memory_for_tests();
+    let id = desktop
+        .with_conn(|c| {
+            Ok(crate::notes::create(
+                c,
+                crate::notes::CreateNote {
+                    title: Some("Plan".into()),
+                    body: Some("base".into()),
+                    parent_collection_id: None,
+                    note_kind: Some("plugin.acme.board.doc".parse().unwrap()),
+                    tags: Vec::new(),
+                    plugin_data: None,
+                },
+            )?
+            .summary
+            .id)
+        })
+        .unwrap();
+    sync(&desktop, &account, &username).unwrap();
+    let phone = open_memory_for_tests();
+    sync(&phone, &account, &username).unwrap();
+    save_body(&phone, &id, "base\nfrom phone");
+    save_body(&desktop, &id, "base\nfrom desktop");
+    sync(&phone, &account, &username).unwrap();
+
+    let im = vault_items(&desktop, &account);
+    push_notes(
+        &desktop,
+        &im,
+        &mut SyncDelta::default(),
+        None,
+        &Sources::default(),
+        None,
+    )
+    .unwrap();
+    sync(&desktop, &account, &username).unwrap();
+    sync(&phone, &account, &username).unwrap();
+    let notes = |db: &Db| -> Vec<(String, String)> {
+        db.with_conn(|c| {
+            let mut stmt = c.prepare("SELECT body, yrs_state FROM notes ORDER BY body")?;
+            let rows = stmt.query_map([], |r| {
+                Ok((r.get(0)?, yrs_doc::to_markdown(&r.get::<_, Vec<u8>>(1)?)))
+            })?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+        .unwrap()
+    };
+    let on_phone = notes(&phone);
+    let both = |body: &str| (body.to_string(), body.to_string());
+    assert_eq!(
+        on_phone,
+        [both("base\nfrom desktop"), both("base\nfrom phone")]
+    );
+    assert_eq!(notes(&desktop), on_phone);
 }
 
 /// An attachment and a signature changed here and, after this device's

@@ -626,54 +626,140 @@ fn apply_note_keeps_strokes_drawn_while_the_first_push_was_out() {
     );
 }
 
-/// When the desktop's edit had gone up and the phone's push wrote over it,
-/// the phone's stands and nothing is sent again: every device that pulled
-/// the desktop's edit would copy it out.
+fn mark_sent(db: &Db, id: &str) {
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE notes SET pushed_rev = rev WHERE id = ?1",
+            params![id],
+        )?;
+        Ok(())
+    })
+    .unwrap()
+}
+
+/// Two devices edited one plugin document: their texts merge, as a Markdown
+/// note's do, and the body is the merged text. When the desktop's edit had
+/// gone up and the phone's push wrote over it, the merge goes up again.
 #[test]
-fn apply_note_copies_a_plugin_document_both_devices_edited() {
+fn apply_note_merges_a_plugin_document_both_devices_edited() {
     for sent in [false, true] {
         let desktop = open_memory_for_tests();
         let id = create_note_of_kind(&desktop, "plugin.acme.board.doc");
         save_body(&desktop, &id, "base");
         let base = push_overtaken_by_an_edit(&desktop, &id);
-        let mark_sent = |db: &Db| {
-            db.with_conn(|c| {
-                c.execute(
-                    "UPDATE notes SET pushed_rev = rev WHERE id = ?1",
-                    params![id],
-                )?;
-                Ok(())
-            })
-            .unwrap()
-        };
-        mark_sent(&desktop);
+        mark_sent(&desktop, &id);
         let phone = open_memory_for_tests();
         apply_note_payload(&phone, &base, "uid_x", "etag_1", None, true).unwrap();
         save_body(&phone, &id, "base\nfrom phone");
         let from_phone = push_overtaken_by_an_edit(&phone, &id);
-        save_body(&desktop, &id, "base\nfrom desktop");
+        save_body(&desktop, &id, "from desktop\nbase");
         if sent {
-            mark_sent(&desktop);
+            mark_sent(&desktop, &id);
         }
 
         apply_note_payload(&desktop, &from_phone, "uid_x", "etag_2", None, true).unwrap();
 
-        assert_eq!(body_state(&desktop, &id).0, "base\nfrom phone");
-        let ids = note_ids(&desktop);
-        if sent {
-            assert_eq!(ids, std::slice::from_ref(&id));
-            assert_eq!(home_of(&desktop, &id).3, 0);
-            // A full pull brings the same revision again.
-            apply_note_payload(&desktop, &from_phone, "uid_x", "etag_2", None, true).unwrap();
-            assert_eq!(home_of(&desktop, &id).3, 0);
-            continue;
-        }
-        // The editor shows only the body, so a merged state would hide one
-        // side.
-        let mut bodies: Vec<String> = ids.iter().map(|id| body_state(&desktop, id).0).collect();
-        bodies.sort();
-        assert_eq!(bodies, ["base\nfrom desktop", "base\nfrom phone"]);
+        assert_eq!(note_ids(&desktop), std::slice::from_ref(&id), "no copy");
+        let (body, state) = body_state(&desktop, &id);
+        assert_eq!(body, "from desktop\nbase\nfrom phone");
+        assert_eq!(yrs_doc::to_markdown(&state), body, "the body is the text");
+        assert_eq!(home_of(&desktop, &id).3, 1, "the merge goes up");
     }
+}
+
+/// 1211-md#4: an older app's push that met a newer revision merged the
+/// states and sent its own body. The other device shows the merged text, so
+/// its own edit stays in view and its next save keeps it.
+#[test]
+fn a_plugin_document_shows_the_text_an_older_app_merged_into_its_push() {
+    let desktop = open_memory_for_tests();
+    let id = create_note_of_kind(&desktop, "plugin.acme.board.doc");
+    save_body(&desktop, &id, "base");
+    let base = push_overtaken_by_an_edit(&desktop, &id);
+    mark_sent(&desktop, &id);
+    let phone = open_memory_for_tests();
+    apply_note_payload(&phone, &base, "uid_x", "etag_1", None, true).unwrap();
+    save_body(&phone, &id, "base\nfrom phone");
+    let from_phone = push_overtaken_by_an_edit(&phone, &id);
+    mark_sent(&phone, &id);
+    save_body(&desktop, &id, "from desktop\nbase");
+    let mut pushed = push_overtaken_by_an_edit(&desktop, &id);
+    pushed.yrs_state = yrs_doc::merge_remote(&pushed.yrs_state, &from_phone.yrs_state);
+
+    apply_note_payload(&phone, &pushed, "uid_x", "etag_2", None, true).unwrap();
+
+    let (body, _) = body_state(&phone, &id);
+    assert_eq!(body, "from desktop\nbase\nfrom phone");
+    save_body(&phone, &id, &format!("{body}\nmore"));
+    let (_, state) = body_state(&phone, &id);
+    assert_eq!(
+        yrs_doc::to_markdown(&state),
+        "from desktop\nbase\nfrom phone\nmore"
+    );
+}
+
+/// A plugin document that reached two devices as a body alone, and that
+/// both then saved: each save started a text of its own.
+fn started_apart(phone_body: &str, desktop_body: &str) -> (Db, String, NotePayload) {
+    let id = "note_plan".to_string();
+    let mut body_only = remote_note(&id, None, None);
+    body_only.note_kind = "plugin.acme.board.doc".into();
+    body_only.body = "base".into();
+    let desktop = open_memory_for_tests();
+    let phone = open_memory_for_tests();
+    apply_note_payload(&phone, &body_only, "uid_x", "etag_1", None, true).unwrap();
+    apply_note_payload(&desktop, &body_only, "uid_x", "etag_1", None, true).unwrap();
+    save_body(&phone, &id, phone_body);
+    let from_phone = push_overtaken_by_an_edit(&phone, &id);
+    save_body(&desktop, &id, desktop_body);
+    (desktop, id, from_phone)
+}
+
+/// Two texts started apart hold nothing in common. Merged, the text would
+/// show twice, so the note takes the pulled one and the desktop's goes into a
+/// copy. Also when the desktop's had gone up and the phone's push wrote over
+/// it: it cannot go up again.
+#[test]
+fn apply_note_copies_a_plugin_document_whose_texts_started_apart() {
+    for sent in [false, true] {
+        let (desktop, id, from_phone) = started_apart("base\nfrom phone", "base\nfrom desktop");
+        if sent {
+            mark_sent(&desktop, &id);
+        }
+
+        apply_note_payload(&desktop, &from_phone, "uid_x", "etag_2", None, true).unwrap();
+
+        let (body, state) = body_state(&desktop, &id);
+        assert_eq!(body, "base\nfrom phone");
+        assert_eq!(yrs_doc::to_markdown(&state), body, "sent: {sent}");
+        if sent {
+            assert_eq!(home_of(&desktop, &id).3, 0, "nothing goes up");
+        }
+        let bodies = |db: &Db| {
+            let mut bodies: Vec<String> =
+                note_ids(db).iter().map(|id| body_state(db, id).0).collect();
+            bodies.sort();
+            bodies
+        };
+        assert_eq!(bodies(&desktop), ["base\nfrom desktop", "base\nfrom phone"]);
+        // A full pull brings the same revision again.
+        apply_note_payload(&desktop, &from_phone, "uid_x", "etag_2", None, true).unwrap();
+        assert_eq!(bodies(&desktop).len(), 2);
+    }
+}
+
+/// Two texts started apart that say the same: the note shows it once, and
+/// there is nothing to copy.
+#[test]
+fn a_plugin_document_both_devices_started_alike_shows_its_text_once() {
+    let (desktop, id, from_phone) = started_apart("base\nsame", "base\nsame");
+
+    apply_note_payload(&desktop, &from_phone, "uid_x", "etag_2", None, true).unwrap();
+
+    assert_eq!(note_ids(&desktop), std::slice::from_ref(&id), "no copy");
+    let (body, state) = body_state(&desktop, &id);
+    assert_eq!(body, "base\nsame");
+    assert_eq!(yrs_doc::to_markdown(&state), body);
 }
 
 /// A note no editor has opened arrives as its body. It is stored without a
