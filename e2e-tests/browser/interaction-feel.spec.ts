@@ -4,7 +4,8 @@ import { clickFileTreeCreateAction } from './file-tree-toolbar';
 
 /**
  * Interaction details that only show up in a real browser: Excalidraw's laser
- * trail stays inside its canvas, a context submenu survives a diagonal reach
+ * trail stays inside its canvas, the app's undo and redo chords reach a
+ * drawing, a context submenu survives a diagonal reach
  * across its siblings, tooltips skip their delay once one has shown, and a
  * flick on a mobile Kanban card keeps coasting after the finger lifts.
  */
@@ -70,6 +71,46 @@ test('laser trail stays inside the canvas', async ({ page }) => {
   );
   expect(counts.inside).toBeGreaterThan(20);
   expect(counts.outside).toBe(0);
+});
+
+test('keyboard undo and both redo chords reach a drawing', async ({ page }) => {
+  await boot(page);
+  await createNote(page, 'New drawing canvas', 'Redo chords');
+  const canvas = page.locator('canvas.interactive');
+  await canvas.click({ position: { x: 600, y: 300 } });
+  const box = (await canvas.boundingBox())!;
+  for (const at of [500, 700]) {
+    await page.keyboard.press('r');
+    await page.mouse.move(box.x + at, box.y + 200);
+    await page.mouse.down();
+    await page.mouse.move(box.x + at + 100, box.y + 300, { steps: 4 });
+    await page.mouse.up();
+  }
+  const undo = page.getByTestId('button-undo');
+  const redo = page.getByTestId('button-redo');
+  await expect(undo).toBeEnabled();
+  await expect(redo).toBeDisabled();
+
+  await page.keyboard.press('Control+z');
+  await expect(redo).toBeEnabled();
+  await page.keyboard.press('Control+y');
+  await expect(redo).toBeDisabled();
+
+  // One press redoes one step, not two.
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+Shift+z');
+  await expect(undo).toBeEnabled();
+  await expect(redo).toBeEnabled();
+  await page.keyboard.press('Control+Shift+z');
+  await expect(redo).toBeDisabled();
+
+  // While a text element is being edited, Ctrl+Z undoes the typing.
+  await page.mouse.dblclick(box.x + 300, box.y + 450);
+  const text = page.locator('textarea.excalidraw-wysiwyg');
+  await text.pressSequentially('hi');
+  await page.keyboard.press('Control+z');
+  await expect(text).toHaveValue('');
 });
 
 test('export submenu survives a diagonal reach', async ({ page }) => {

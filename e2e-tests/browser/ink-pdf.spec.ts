@@ -509,3 +509,29 @@ test('switching handwriting tools and restoring focus preserve the scrolled canv
     expect(await pixels()).toBe(scrolled);
   }
 });
+
+test('keyboard undo and both redo chords reach the PDF reader', async ({
+  page
+}) => {
+  await openPdf(page, await fixture());
+  await page.getByRole('button', { name: 'Highlight', exact: true }).click();
+  const word = page.locator('.textLayer span', { hasText: 'kiwi' });
+  const box = (await word.boundingBox())!;
+  await page.mouse.move(box.x + 1, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width - 1, box.y + box.height / 2, {
+    steps: 5
+  });
+  await page.mouse.up();
+  const highlights = page.locator('[data-annotation-id]');
+  await expect(highlights).not.toHaveCount(0);
+
+  await page.keyboard.press('Control+z');
+  await expect(highlights).toHaveCount(0);
+  await page.keyboard.press('Control+y');
+  await expect(highlights).not.toHaveCount(0);
+  await page.keyboard.press('Control+z');
+  await expect(highlights).toHaveCount(0);
+  await page.keyboard.press('Control+Shift+z');
+  await expect(highlights).not.toHaveCount(0);
+});
