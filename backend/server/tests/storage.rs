@@ -226,18 +226,16 @@ async fn concurrent_writes_to_different_collections_share_one_budget() {
     );
 }
 
-/// A chunk upload bigger than any chunk may be is refused before it is
-/// buffered, not after the whole body is in memory.
+/// A chunk upload bigger than any chunk may be is refused, and a client that
+/// sends all of it still reads the refusal.
 #[tokio::test]
-async fn oversized_chunk_upload_is_refused_up_front() {
+async fn oversized_chunk_upload_is_refused_after_the_client_sent_it_all() {
     const MIB: usize = 1024 * 1024;
     let device = Device::signup(common::server(), "chunk-cap").await;
     let collection = device.create_collection().await;
     // The server reads a chunk upload up to twice the largest chunk. This
-    // sends one byte past that of a body that says it is larger still, and
-    // nothing after it, so the answer cannot have waited for the rest. A
-    // client that went on sending would race the server closing the
-    // connection, and could fail writing before it read the answer.
+    // body is far past that, and past what the sockets buffer, so a server
+    // that closed the connection on the rest would fail the write.
     let mut stream = TcpStream::connect(device.url.trim_start_matches("http://"))
         .await
         .unwrap();
@@ -247,10 +245,10 @@ async fn oversized_chunk_upload_is_refused_up_front() {
         new_uid(),
         new_uid(),
         device.token,
-        3 * MIB
+        64 * MIB
     );
     stream.write_all(head.as_bytes()).await.unwrap();
-    stream.write_all(&vec![7u8; 2 * MIB + 1]).await.unwrap();
+    stream.write_all(&vec![7u8; 64 * MIB]).await.unwrap();
     let mut status = [0u8; 12];
     stream.read_exact(&mut status).await.unwrap();
     assert_eq!(&status[9..12], b"413");

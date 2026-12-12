@@ -39,6 +39,14 @@ The three that matter:
 - **Storage limits leave out collection uids and Postgres's per-row
   overhead.** Both are small and bounded by the collection limit, unlike the
   keys and names a client chooses, which are counted.
+- **A refused upload is read to its end, up to 1 GiB a request.** Once a
+  handler has begun reading a body and stops short, over the size limit for
+  one, the server reads the rest and throws it away before it answers.
+  Otherwise the client, still writing, loses the answer to the reset of a
+  closed connection. Nothing is kept in memory and the slow-body deadlines
+  still apply, but it costs inbound bandwidth. The sign-in routes read their
+  body before anyone is signed in, so a stranger can have the server read up
+  to 1 GiB there per request, which they also have to send.
 - **An invite link grants access to whoever holds it**, until it is used up or
   expires.
 - **A managed account can be locked out for good.** With the authenticator
