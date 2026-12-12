@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/svelte';
+import { cleanup, render } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Note } from '$lib/api';
@@ -23,6 +23,7 @@ const note = (): Note => ({
 });
 let loaded: () => void = () => {};
 let answerSave: () => void = () => {};
+let savedFrom: number | undefined;
 
 vi.mock('$lib/api', async (original) => ({
   ...(await original<typeof import('$lib/api')>()),
@@ -36,7 +37,13 @@ vi.mock('$lib/stores/tree.svelte', async (original) => ({
   ...(await original<typeof import('$lib/stores/tree.svelte')>()),
   // The save is stored at once and answered later, as when the answer waits
   // behind a tree load.
-  setNoteBody: (_id: string, body: string) => {
+  setNoteBody: (
+    _id: string,
+    body: string,
+    _token?: string,
+    baseRevision?: number
+  ) => {
+    savedFrom = baseRevision;
     stored.body = body;
     stored.revision += 1;
     const saved = note();
@@ -94,5 +101,12 @@ it('does not put a save back on top of a pull that already holds it', async () =
 
   expect(sourceProbe.text).toBe('Plan mine theirs\n');
   expect(stored.body).toBe('Plan mine theirs\n');
-  expect(screen.queryByText(/save failed/i)).toBeNull();
+  // The next edit is made from the pulled revision.
+  const pulledRevision = stored.revision;
+  sourceProbe.type('Plan mine theirs\nmore\n');
+  vi.advanceTimersByTime(1000);
+  await settle();
+  expect(savedFrom).toBe(pulledRevision);
+  answerSave();
+  await settle();
 });

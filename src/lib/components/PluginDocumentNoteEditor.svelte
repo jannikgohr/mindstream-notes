@@ -800,7 +800,6 @@
           // there now and save that. It finishes here: the editor may be
           // closing, with nothing left to schedule another save.
           const fresh = await loadNote(capturedNoteId);
-          heldBack = undefined;
           showFresh(fresh);
           const theirs = fresh.body ?? '';
           text = rebaseText(base.body, text, theirs);
@@ -858,8 +857,10 @@
    * edits made here since the last save put back on top of it.
    */
   function takeIn(fresh: Note): void {
-    if (saving) heldBack = fresh;
-    else showFresh(fresh);
+    if (!saving) showFresh(fresh);
+    // Loads can finish out of order.
+    else if ((fresh.revision ?? 0) >= (heldBack?.revision ?? 0))
+      heldBack = fresh;
   }
 
   function showFresh(fresh: Note): void {
