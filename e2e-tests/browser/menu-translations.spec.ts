@@ -37,7 +37,9 @@ test.describe('desktop file tree', () => {
 
   test('translates the note menu and keeps every icon', async ({ page }) => {
     await page.goto('/');
-    await treeItem(page, 'Welcome').click({ button: 'right' });
+    // A note in a folder, so Move to root applies.
+    await treeItem(page, 'Personal').click();
+    await treeItem(page, 'Ideas').click({ button: 'right' });
 
     // Whitespace-tolerant: the row's text includes the gap around its icon,
     // and rows that advertise a shortcut carry its key cap after the label.
@@ -75,9 +77,10 @@ test.describe('desktop file tree', () => {
     await expect(items.filter({ hasText: 'Ordner umbenennen…' })).toHaveCount(
       1
     );
+    // It is at the root already.
     await expect(
       items.filter({ hasText: 'In den Stamm verschieben' })
-    ).toHaveCount(1);
+    ).toHaveCount(0);
     await expect(items.last()).toHaveText(/^\s*Löschen/);
     await expectIconOnEveryItem(items);
   });
@@ -145,8 +148,12 @@ test.describe('mobile note list', () => {
     await expect(
       sheet.getByRole('button', { name: 'Personal', exact: true })
     ).toHaveAttribute('title', 'Nach „Personal“ verschieben');
+    // Welcome is at the root already, so the root says why it is disabled.
     await expect(
       sheet.getByRole('button', { name: 'Stamm', exact: true })
-    ).toHaveAttribute('title', 'In den Stamm verschieben');
+    ).toBeDisabled();
+    await expect(
+      sheet.getByText('Befindet sich bereits in diesem Ordner', { exact: true })
+    ).toBeVisible();
   });
 });
