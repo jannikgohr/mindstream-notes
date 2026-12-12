@@ -91,7 +91,6 @@
   import {
     collectionIsSharedByMe,
     nodesForDesktopSource,
-    noteIsUnderTrash,
     sharedFolderIsEditable,
     trashView,
     type DesktopNoteSource
@@ -1515,8 +1514,7 @@
       rename && rename.kind === 'note' && rename.id === node.id}
     {@const note = tree.notesById[node.id]}
     {@const inTrash =
-      source === 'trash' ||
-      (note ? noteIsUnderTrash(note, tree.collectionsById) : false)}
+      source === 'trash' || (note ? !tree.isLive(node.id) : false)}
     {@const canDelete = !inTrash && itemEditable({ kind: 'note', id: node.id })}
     {@const kind = note?.note_kind}
     <!-- Row uses a flex container so the favourite-toggle button can

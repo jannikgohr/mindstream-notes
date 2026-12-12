@@ -39,7 +39,6 @@ const h = vi.hoisted(() => ({
   trashMany: vi.fn(() => Promise.resolve()),
   moveManyTo: vi.fn(() => Promise.resolve()),
   collectionIsUnderTrash: vi.fn(() => false),
-  noteIsUnderTrash: vi.fn(() => false),
   noteIsUnderShared: vi.fn(() => false),
   sharedFolderIsEditable: vi.fn(() => true),
   collectionUserCanManageSharing: vi.fn(() => true),
@@ -83,7 +82,6 @@ vi.mock('$lib/stores/tree.svelte', async (orig) => ({
 vi.mock('$lib/stores/note-source.svelte', async (orig) => ({
   ...(await orig<typeof import('$lib/stores/note-source.svelte')>()),
   collectionIsUnderTrash: h.collectionIsUnderTrash,
-  noteIsUnderTrash: h.noteIsUnderTrash,
   noteIsUnderShared: h.noteIsUnderShared,
   sharedFolderIsEditable: h.sharedFolderIsEditable,
   collectionUserCanManageSharing: h.collectionUserCanManageSharing,
@@ -177,7 +175,6 @@ beforeEach(() => {
   h.exportersForNote.mockReturnValue([]);
   h.pluginTemplateEntries.mockReturnValue([]);
   h.collectionIsUnderTrash.mockReturnValue(false);
-  h.noteIsUnderTrash.mockReturnValue(false);
   h.noteIsUnderShared.mockReturnValue(false);
   h.sharedFolderIsEditable.mockReturnValue(true);
 });

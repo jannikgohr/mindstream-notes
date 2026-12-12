@@ -52,7 +52,6 @@ import {
   collectionIsUnderTrash,
   itemSharedRootId,
   noteIsUnderShared,
-  noteIsUnderTrash,
   sharedBatchIsEditable,
   sharedFolderIsEditable,
   trashItemWritable,
@@ -538,10 +537,7 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
       const note = tree.notesById[id];
 
       // Notes inside the trash get a stripped-down menu.
-      if (
-        ctx.source === 'trash' ||
-        (note && noteIsUnderTrash(note, tree.collectionsById))
-      ) {
+      if (ctx.source === 'trash' || (note && !tree.isLive(id))) {
         const onOpenNote = ctx.onOpenNote;
         const open: MenuItem[] = onOpenNote
           ? [
