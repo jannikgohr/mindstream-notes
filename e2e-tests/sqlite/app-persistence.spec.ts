@@ -259,6 +259,11 @@ test('a source-view copy left by 0.5.0 becomes a history version', async ({
   const draft = page.getByRole('textbox', { name: 'New note', exact: true });
   await draft.fill(title);
   await draft.press('Enter');
+  // The row shows once the note is created.
+  const row = page
+    .getByRole('group', { name: 'File tree' })
+    .getByRole('button', { name: title, exact: true });
+  await expect(row).toBeVisible();
   const notes = await rpc(page, 'list_notes', {});
   const id = notes.find((note) => note.title === title)!.id;
   const typed = 'Typed in Source just before the reload';
@@ -269,11 +274,7 @@ test('a source-view copy left by 0.5.0 becomes a history version', async ({
     { key, id, typed }
   );
   await page.reload();
-  await expect(
-    page
-      .getByRole('group', { name: 'File tree' })
-      .getByRole('button', { name: title, exact: true })
-  ).toBeVisible();
+  await expect(row).toBeVisible();
   expect(
     await page.evaluate((key) => localStorage.getItem(key), key)
   ).toBeNull();
@@ -1131,24 +1132,60 @@ test('a folder of notes imports with its links and attachments', async ({
   }
 });
 
+// Runs inside the vault worker, before its own module. The worker stops in a
+// busy loop right after its first progress ping of an import, so the import
+// is still running whenever Stop lands, however fast the browser is.
+function holdImportAfterFirstBatch() {
+  const post = self.postMessage.bind(self);
+  self.postMessage = (message: unknown, ...rest: unknown[]) => {
+    (post as (...args: unknown[]) => void)(message, ...rest);
+    const progress = (message as { progress?: { phase?: string } })?.progress;
+    if (progress?.phase === 'importing') for (;;);
+  };
+}
+
 test('stopping an import keeps nothing of it and the vault stays usable', async ({
   page
 }) => {
   // File selection, the first written batch, and reopening after worker
   // termination each need their own wait budget on a loaded runner.
   test.setTimeout(90_000);
+  await page.addInitScript(
+    ({ hold }) => {
+      const Observed = window.Worker;
+      window.Worker = class extends Observed {
+        constructor(url: string | URL, options?: WorkerOptions) {
+          const href = new URL(url, location.href).href;
+          if (!href.includes('sqlite.worker')) {
+            super(url, options);
+            return;
+          }
+          const module = (source: string) =>
+            URL.createObjectURL(
+              new Blob([source], { type: 'text/javascript' })
+            );
+          const holder = module(`(${hold})();`);
+          super(
+            module(
+              `import ${JSON.stringify(holder)};\nimport ${JSON.stringify(href)};`
+            ),
+            options
+          );
+        }
+      };
+    },
+    { hold: holdImportAfterFirstBatch.toString() }
+  );
+  await hardReload(page);
   const notesBefore = (await noteTitles(page)).length;
   const foldersBefore = (await rpc(page, 'list_collections', {})).length;
-  // Large enough that Stop lands before the run ends, even in a fast browser.
-  // Indexing the bodies for search is most of the run: with one-line notes
-  // it ended a few seconds after the first progress ping.
-  const total = 5_000;
-  const body = 'lorem ipsum dolor sit amet '.repeat(150);
+  // Two batches, so the first one's progress ping comes before the end.
+  const total = 1_000;
   const vault = await mkdtemp(join(tmpdir(), 'large-vault-'));
   try {
     await Promise.all(
       Array.from({ length: total }, (_, index) =>
-        writeFile(join(vault, `Note ${index}.md`), `Body ${index} ${body}`)
+        writeFile(join(vault, `Note ${index}.md`), `Body ${index}`)
       )
     );
     const settings = await openDataSettings(page);
@@ -1164,7 +1201,7 @@ test('stopping an import keeps nothing of it and the vault stays usable', async 
     await dialog.getByRole('button', { name: 'Import', exact: true }).click();
 
     // The first progress ping comes after the first 500 notes are written.
-    await expect(dialog).toContainText(/Imported \d+ of 5000/, {
+    await expect(dialog).toContainText(/Imported \d+ of 1000/, {
       timeout: 30_000
     });
     const stoppedWorker = await page.evaluateHandle(
