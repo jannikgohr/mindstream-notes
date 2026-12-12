@@ -2696,8 +2696,7 @@ pub(crate) fn update_failed(app: &AppHandle, operation_id: Uuid, source: Uuid, e
     for (launch_id, endpoint) in targets.iter().filter(|(id, _)| *id != source) {
         if let Ok(request) = request(&WorkerCommand::UpdateFailed {
             launch_id: *launch_id,
-            message: native_text(app, "nativeDialog.update.failedDetail")
-                .replace("{error}", &error.to_string()),
+            message: native_text(app, "updater.installFailed.message"),
         }) {
             let _ = endpoint.retry_call(&request);
         }

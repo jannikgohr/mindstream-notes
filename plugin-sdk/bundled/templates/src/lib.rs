@@ -6,6 +6,15 @@ wit_bindgen::generate!({ path: "../../wit", world: "mindstream:plugin/plugin" })
 use mindstream::plugin::clock;
 use mindstream::plugin::{notes, runtime};
 
+/// The host's words for why a call failed, as a person reads them.
+fn host_error(e: mindstream::plugin::types::Error) -> String {
+    use mindstream::plugin::types::Error;
+    match e {
+        Error::Denied(permission) => format!("permission {permission} was not granted"),
+        Error::Invalid(message) | Error::Unavailable(message) | Error::Failed(message) => message,
+    }
+}
+
 fn trim(value: &str) -> &str {
     value.trim_matches(['\t', '\n', '\u{b}', '\u{c}', '\r', ' '])
 }
@@ -113,10 +122,10 @@ fn resolve(inner: &str, input: &Value, vars: &Value) -> Result<String, String> {
                 b'm' => clock::TimeUnit::Minute,
                 _ => clock::TimeUnit::Second,
             };
-            time = clock::add(&time, count, unit).map_err(|e| format!("{e:?}"))?;
+            time = clock::add(&time, count, unit).map_err(host_error)?;
         }
         clock::format(&time, format.unwrap_or(default), input["locale"].as_str())
-            .map_err(|e| format!("{e:?}"))?
+            .map_err(host_error)?
     } else {
         js_string(&vars[base])
     };
@@ -182,7 +191,7 @@ fn menu(input: &Value) -> Result<Value, String> {
         .filter_map(|f| Some((f["id"].as_str()?, f["parentId"].as_str())))
         .collect();
     let mut items: Vec<Value> = notes::all()
-        .map_err(|e| format!("{e:?}"))?
+        .map_err(host_error)?
         .iter()
         .filter(|n| {
             tag.is_some_and(|tag| n.tags.iter().any(|t| t == tag))

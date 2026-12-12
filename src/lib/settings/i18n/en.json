@@ -55,7 +55,6 @@
     "nativeDialog.recovery.failed": "Startup recovery could not finish. Your vaults are unchanged and can be opened normally.\n\n{error}",
     "nativeDialog.update.title": "Update failed",
     "nativeDialog.update.message": "The update could not finish. Your recovery information has been retained.\n\n{error}",
-    "nativeDialog.update.failedDetail": "Update failed: {error}",
     "vault.waitingForTasks": "Preparing to close vault…",
     "vault.savingChanges": "Saving changes…",
     "vault.backgroundBusy": "Pending work did not finish in time. The vault remains open. Try closing it again when that work finishes.",

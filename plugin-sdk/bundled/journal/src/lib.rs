@@ -25,7 +25,11 @@ const MAX_DAYS: u64 = 62;
 const MAX_LISTED: usize = 100;
 
 fn host<T>(result: Result<T, mindstream::plugin::types::Error>) -> Result<T, String> {
-    result.map_err(|e| format!("{e:?}"))
+    use mindstream::plugin::types::Error;
+    result.map_err(|e| match e {
+        Error::Denied(permission) => format!("permission {permission} was not granted"),
+        Error::Invalid(message) | Error::Unavailable(message) | Error::Failed(message) => message,
+    })
 }
 
 /// `YYYY-MM-DD`, checked by shape; the host clock rejects impossible dates.

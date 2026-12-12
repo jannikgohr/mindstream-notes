@@ -55,7 +55,6 @@
     "nativeDialog.recovery.failed": "Die Wiederherstellung beim Start konnte nicht abgeschlossen werden. Deine Tresore sind unverändert und lassen sich normal öffnen.\n\n{error}",
     "nativeDialog.update.title": "Update fehlgeschlagen",
     "nativeDialog.update.message": "Das Update konnte nicht abgeschlossen werden. Deine Wiederherstellungsdaten bleiben erhalten.\n\n{error}",
-    "nativeDialog.update.failedDetail": "Update fehlgeschlagen: {error}",
     "vault.waitingForTasks": "Tresor wird zum Schließen vorbereitet…",
     "vault.savingChanges": "Änderungen werden gespeichert…",
     "vault.backgroundBusy": "Ausstehende Aufgaben wurden nicht rechtzeitig abgeschlossen. Der Tresor bleibt geöffnet. Versuche ihn erneut zu schließen, wenn diese Aufgaben fertig sind.",

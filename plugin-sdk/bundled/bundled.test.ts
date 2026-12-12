@@ -129,7 +129,7 @@ describe.each(['Rust', 'TypeScript'])(
             settings: { 'source-tag': 'template' }
           })
         ).call('newFromTemplate')
-      ).rejects.toThrow(/notes.read/);
+      ).rejects.toThrow(/^permission notes\.read was not granted$/);
     });
   }
 );

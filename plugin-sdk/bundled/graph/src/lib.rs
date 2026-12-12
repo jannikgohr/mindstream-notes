@@ -18,7 +18,11 @@ const TAG_PREFIX: &str = "tag:";
 const TAB_VIEW: &str = "graph";
 
 fn host<T>(result: Result<T, mindstream::plugin::types::Error>) -> Result<T, String> {
-    result.map_err(|e| format!("{e:?}"))
+    use mindstream::plugin::types::Error;
+    result.map_err(|e| match e {
+        Error::Denied(permission) => format!("permission {permission} was not granted"),
+        Error::Invalid(message) | Error::Unavailable(message) | Error::Failed(message) => message,
+    })
 }
 
 /// Where a view is drawn: the sidebar shows what is near the open note, the

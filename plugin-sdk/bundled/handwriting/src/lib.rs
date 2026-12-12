@@ -25,7 +25,11 @@ fn configured(input: &Value) -> bool {
 }
 
 fn host<T>(result: Result<T, mindstream::plugin::types::Error>) -> Result<T, String> {
-    result.map_err(|e| format!("{e:?}"))
+    use mindstream::plugin::types::Error;
+    result.map_err(|e| match e {
+        Error::Denied(permission) => format!("permission {permission} was not granted"),
+        Error::Invalid(message) | Error::Unavailable(message) | Error::Failed(message) => message,
+    })
 }
 
 /// Whether a page has strokes that its stored text was not read from.
@@ -187,7 +191,10 @@ fn recognized(input: &Value) -> Result<Value, String> {
         Err(ink::WriteError::Stale)
         | Err(ink::WriteError::NotActiveRecognizer)
         | Err(ink::WriteError::ReadOnly) => Ok(Value::Null),
-        Err(e) => Err(format!("{e:?}")),
+        Err(ink::WriteError::Denied(permission)) => {
+            Err(format!("permission {permission} was not granted"))
+        }
+        Err(ink::WriteError::Invalid(message)) => Err(message),
     }
 }
 
