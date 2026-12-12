@@ -191,12 +191,13 @@ pub(in crate::sync) fn apply_asset_payload(
         // normally pulled first, so every already-present body that names this
         // asset must gain its reference now. The LIKE probe avoids parsing
         // every note for every blob; register_body_refs performs the exact
-        // markdown/PDF parse and harmlessly rejects false candidates.
+        // parse and harmlessly rejects false candidates. A drawing, ink or PDF
+        // names it in its state, which the probe cannot see.
         let candidate_notes = {
             let pattern = format!("%{}%", payload.id);
             let mut stmt = tx.prepare(
                 "SELECT id, body FROM notes
-                 WHERE (body LIKE ?1 OR note_kind IN ('ink', 'pdf')) AND space_id = ?2",
+                 WHERE (body LIKE ?1 OR note_kind IN ('ink', 'pdf', 'freeform')) AND space_id = ?2",
             )?;
             let rows = stmt.query_map(params![pattern, space], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))

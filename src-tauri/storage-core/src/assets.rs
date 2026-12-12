@@ -330,10 +330,12 @@ pub fn add_ref(conn: &Connection, asset_id: &str, note_id: &str) -> AppResult<()
 ///
 /// Purely additive, and deliberately so: this runs on every note save, where
 /// the authoritative alternative — also diffing the note's history snapshots
-/// — would mean decompressing every version on every save. Stale rows are
-/// cleaned up by the reconciliation sweep, which is also the only place
-/// assets are actually deleted, so an over-broad ref set costs nothing but a
-/// row.
+/// — would mean decompressing every version on every save. The
+/// reconciliation sweep cleans up a Markdown note's stale rows; a drawing's,
+/// ink's or PDF's stay until the note goes, as the images it owns do.
+///
+/// A drawing, ink or PDF note names its attachments in its state, which
+/// [`shown_in`] reads, whether the note was saved here or pulled.
 ///
 /// Ids the note's space has no attachment for (a body pasted in from another
 /// vault or another space) are skipped rather than failing the save.
@@ -342,14 +344,15 @@ pub fn register_body_refs(conn: &Connection, note_id: &str, body: &str) -> AppRe
     count_asset_refs(body, &mut counts);
     let state: Option<Vec<u8>> = conn
         .query_row(
-            "SELECT yrs_state FROM notes WHERE id = ?1 AND note_kind IN ('ink', 'pdf')",
+            "SELECT yrs_state FROM notes
+              WHERE id = ?1 AND note_kind IN ('ink', 'pdf', 'freeform')",
             params![note_id],
             |row| row.get(0),
         )
         .optional()?
         .flatten();
     if let Some(state) = &state {
-        for id in crate::yrs_doc::ink_asset_ids(state) {
+        for id in shown_in("", Some(state)) {
             counts.entry(id).or_insert(1);
         }
         let signature = crate::yrs_doc::ink_background_signature(state);
@@ -406,6 +409,7 @@ pub fn release_note_assets(conn: &Connection, note_id: &str) -> AppResult<usize>
     )?;
 
     let mut removed = 0usize;
+    let mut drawings = Drawings::except(note_id);
     for asset_id in candidates {
         let survivor: Option<String> = conn
             .query_row(
@@ -415,6 +419,10 @@ pub fn release_note_assets(conn: &Connection, note_id: &str) -> AppResult<usize>
                 |r| r.get(0),
             )
             .optional()?;
+        let survivor = match survivor {
+            Some(other) => Some(other),
+            None => drawings.claim(conn, &space, &asset_id)?,
+        };
         match survivor {
             // Still referenced. Re-anchor if we were the creator so the sync
             // payload keeps a live owning_note_id.
@@ -431,6 +439,56 @@ pub fn release_note_assets(conn: &Connection, note_id: &str) -> AppResult<usize>
         }
     }
     Ok(removed)
+}
+
+/// The drawings of each space but the note `except`, read once, and what
+/// they show ([`shown_in`]). A drawing saved or pulled before drawings got
+/// reference rows (`register_body_refs`) has none for what it shows.
+struct Drawings<'a> {
+    except: &'a str,
+    showing: HashMap<String, HashMap<String, String>>,
+}
+
+impl<'a> Drawings<'a> {
+    fn except(except: &'a str) -> Self {
+        Self {
+            except,
+            showing: HashMap::new(),
+        }
+    }
+
+    /// A drawing of the space `space_id` that shows `asset_id`. It gets the
+    /// reference row it lacked.
+    fn claim(
+        &mut self,
+        conn: &Connection,
+        space_id: &str,
+        asset_id: &str,
+    ) -> AppResult<Option<String>> {
+        if !self.showing.contains_key(space_id) {
+            let mut stmt = conn.prepare(
+                "SELECT id, body, yrs_state FROM notes
+                  WHERE space_id = ?1 AND note_kind = 'freeform' AND id != ?2
+                  ORDER BY id",
+            )?;
+            let mut rows = stmt.query(params![space_id, self.except])?;
+            let mut showing = HashMap::new();
+            while let Some(row) = rows.next()? {
+                let id: String = row.get(0)?;
+                let body: String = row.get(1)?;
+                let state: Option<Vec<u8>> = row.get(2)?;
+                for asset in shown_in(&body, state.as_deref()) {
+                    showing.entry(asset).or_insert_with(|| id.clone());
+                }
+            }
+            self.showing.insert(space_id.to_string(), showing);
+        }
+        let note = self.showing[space_id].get(asset_id).cloned();
+        if let Some(note) = &note {
+            add_ref(conn, asset_id, note)?;
+        }
+        Ok(note)
+    }
 }
 
 /// Whether a note of space `scope` (trashed ones included) references
@@ -906,6 +964,7 @@ impl Sweep {
     /// rebuilt, one pass over the vault per round, and the check repeats.
     fn delete_unclaimed(&mut self, conn: &Connection, candidates: Vec<Key>) -> AppResult<usize> {
         let mut removed = 0usize;
+        let mut drawings = Drawings::except("");
         let mut candidates: HashSet<Key> = candidates.into_iter().collect();
         while !candidates.is_empty() {
             let mut unclaimed = HashSet::new();
@@ -924,7 +983,9 @@ impl Sweep {
                 candidates.extend(self.rebuild(conn, note_id)?);
             }
             for (space, asset_id) in unclaimed {
-                if !is_referenced(conn, &space, &asset_id)? {
+                if !is_referenced(conn, &space, &asset_id)?
+                    && drawings.claim(conn, &space, &asset_id)?.is_none()
+                {
                     removed += delete_asset(conn, &space, &asset_id)?;
                 }
             }
