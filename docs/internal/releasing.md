@@ -89,11 +89,12 @@ These are not breaking:
 - An appended migration. Only a downgraded app meets the newer schema, and the
   updater never downgrades.
 - A raised `SPACE_FORMAT`. The app upgrades its spaces itself, and an older app
-  pauses the raised space and tells the user to update. The raise is per
-  account: once one device of an account has the new app, the account's
-  older devices pause everywhere, and in a shared folder whose owner has an
-  older app, a member with the new app keeps its changes on the device until
-  the owner updates.
+  pauses the raised space and tells the user to update. An owner's app raises
+  every space the account owns, so once one device of an account has synced
+  with the new app, the account's older devices pause on its vault and on
+  the folders it shares. A shared folder follows its owner's app: while the
+  owner has an older one, a member with the new app keeps its changes to the
+  folder on the device until the owner updates.
 - A new version of a note kind (`payload_schema`). From 0.5.2 on, an app
   opens a note of a version it does not know read-only, refuses to write its
   content in the database, and keeps its own unsent edits as a conflict copy

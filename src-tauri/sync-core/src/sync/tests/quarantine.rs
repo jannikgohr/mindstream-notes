@@ -386,7 +386,7 @@ fn note_title(db: &Db, id: &str) -> Option<String> {
 pub(super) fn signup(name: &str) -> (Account, String) {
     let username = format!("{name}-{}", uuid::Uuid::new_v4());
     let account = Account::signup_key(
-        etebase::Client::new("quarantine-test", &server_url()).unwrap(),
+        crate::server::client_for(&server_url(), "quarantine-test").unwrap(),
         &etebase::User::new(&username, "test@example.com"),
         &randombytes(32),
     )

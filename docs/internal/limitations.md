@@ -665,10 +665,11 @@ pull of the same version merges and copies nothing.
 - **Read-only shares make no copy.** The server copy is the only one kept.
 - **The copy is an ordinary note** (`note_<uuid>`), so a copy of a demo note can
   be shared. Its title suffix is English whatever the app's language.
-- **A newer app's payloads never reach this one.** Items carry no format of
-  their own. Each space has one on the server, an app older than a space stops
-  syncing that space, and the server refuses its writes there
-  ([server-design.md](server-design.md#formats)).
+- **A space of a newer format never reaches this app.** Items carry no
+  format of their own. Each space has one on the server, an app older than a
+  space stops syncing that space, and the server refuses its writes there
+  ([server-design.md](server-design.md#formats)). Within a format, a note can
+  come in a newer version (`payload_schema`), which the next point covers.
 - **Two versions of a note never merge.** A pull that brings a note of
   another version than the row's (`payload_schema`) takes it whole, and
   unsent content goes into a copy of the row's own version. Rows keep no

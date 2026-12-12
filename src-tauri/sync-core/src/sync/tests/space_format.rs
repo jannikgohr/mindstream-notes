@@ -141,3 +141,45 @@ fn a_space_raised_past_this_app_pauses_alone() {
         other => panic!("an older app wrote into the raised vault: {other:?}"),
     }
 }
+
+/// A vault an app of format 1 made is raised by this app's first sync, and
+/// what this device holds goes up into it.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_vault_of_format_1_is_raised_by_this_apps_first_sync() {
+    let url = server_url();
+    let username = format!("raise-{}", uuid::Uuid::new_v4());
+    let key = randombytes(32);
+    let older = Account::signup_key(
+        etebase::Client::new_with_format("format-older", &url, 1).unwrap(),
+        &etebase::User::new(&username, "test@example.com"),
+        &key,
+    )
+    .unwrap();
+    let old_device = open_memory_for_tests();
+    new_note(&old_device, "from-older", None, None);
+    run_ok(&old_device, &older, &username);
+    let vault_uid = old_device
+        .with_conn(spaces::vault_collection)
+        .unwrap()
+        .unwrap();
+    let cm = older.collection_manager().unwrap();
+    assert_eq!(cm.fetch(&vault_uid, None).unwrap().format(), Some(1));
+
+    let account = Account::login_key(
+        crate::server::client_for(&url, "format-current").unwrap(),
+        &username,
+        &key,
+    )
+    .unwrap();
+    let db = open_memory_for_tests();
+    new_note(&db, "from-current", None, None);
+    let delta = run_ok(&db, &account, &username);
+    assert!(delta.formats.is_empty(), "{:?}", delta.formats);
+    assert!(!dirty(&db, "from-current"), "the edit did not go up");
+    let cm = account.collection_manager().unwrap();
+    assert_eq!(
+        cm.fetch(&vault_uid, None).unwrap().format(),
+        Some(format::SPACE_FORMAT)
+    );
+}
