@@ -1363,10 +1363,10 @@ pub(super) fn keep_as_copy(tx: &Connection, id: &str) -> AppResult<String> {
         "INSERT INTO notes
                 (id, parent_collection_id, title, body, position, created, modified,
                  trashed_at, yrs_state, note_kind,
-                 tags_state, space_id)
+                 tags_state, space_id, payload_schema)
          SELECT ?2, parent_collection_id, ?3, body, position, created, modified, trashed_at,
                 yrs_state, note_kind, tags_state,
-                space_id
+                space_id, payload_schema
            FROM notes WHERE id = ?1
          ON CONFLICT (id) DO NOTHING",
         params![id, new, format!("{title} (conflict, {date})")],
@@ -1386,8 +1386,12 @@ pub(super) fn keep_as_copy(tx: &Connection, id: &str) -> AppResult<String> {
 
 /// The copy `new` was here already, made from the same text. A drawing or
 /// another kind whose text does not show all of it may still hold more here:
-/// it goes into the copy, merged as a pull merges it.
+/// it goes into the copy, merged as a pull merges it. Not into a copy of a
+/// version this app does not know: nothing here could have edited it.
 fn merge_into_copy(tx: &Connection, id: &str, new: &str) -> AppResult<()> {
+    if !mindstream_storage_core::note_schema::content_writable(tx, new)? {
+        return Ok(());
+    }
     let (ours, theirs): (Option<Vec<u8>>, Option<Vec<u8>>) = tx.query_row(
         "SELECT o.yrs_state, c.yrs_state FROM notes o, notes c WHERE o.id = ?1 AND c.id = ?2",
         params![id, new],

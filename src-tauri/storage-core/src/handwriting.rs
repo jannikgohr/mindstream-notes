@@ -57,10 +57,6 @@ fn ink_state(conn: &Connection, note_id: &str) -> AppResult<Option<Vec<u8>>> {
         .map(Option::unwrap_or_default))
 }
 
-fn editable(conn: &Connection, note_id: &str) -> bool {
-    crate::sharing::ensure_note_writable(conn, note_id).is_ok()
-}
-
 fn page_infos(state: &[u8]) -> (Vec<yrs_doc::InkPage>, Vec<PageInfo>) {
     let pages = yrs_doc::ink_pages(state);
     let mut recognized = yrs_doc::ink_recognized(state);
@@ -100,7 +96,7 @@ pub fn subject(
         });
     Ok(Some(Subject {
         note_id: note_id.into(),
-        editable: editable(conn, note_id),
+        editable: crate::plugin_data::editable(conn, note_id),
         active: active_recognizer(conn)?.as_deref() == Some(plugin_id),
         pages: infos,
         render,
@@ -141,7 +137,7 @@ pub fn set_recognized_text(
     let Some(state) = ink_state(&tx, note_id)? else {
         return Ok(WriteOutcome::Stale);
     };
-    if !editable(&tx, note_id) {
+    if !crate::plugin_data::editable(&tx, note_id) {
         return Ok(WriteOutcome::ReadOnly);
     }
     let (_, pages) = page_infos(&state);
@@ -262,7 +258,7 @@ pub fn remove_all(conn: &mut Connection, apply: bool) -> AppResult<Removal> {
         if pages.is_empty() {
             continue;
         }
-        if !editable(&tx, &id) {
+        if !crate::plugin_data::editable(&tx, &id) {
             removal.read_only += 1;
             continue;
         }

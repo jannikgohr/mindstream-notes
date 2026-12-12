@@ -116,6 +116,13 @@ fn discard_read_only_scope_edits_removes_local_rows_and_rewinds_stokens() {
             "UPDATE notes SET plugin_data_state = x'0506' WHERE id = 'remote_note'",
             [],
         )?;
+        // Pulled from a newer app: the copy stays of its version.
+        mindstream_storage_core::note_schema::write_pulled(c, ["remote_note"], || {
+            Ok(c.execute(
+                "UPDATE notes SET payload_schema = 3 WHERE id = 'remote_note'",
+                [],
+            )?)
+        })?;
         Ok(())
     })
     .unwrap();
@@ -130,21 +137,22 @@ fn discard_read_only_scope_edits_removes_local_rows_and_rewinds_stokens() {
     assert_eq!(repair.notes_reset, 0);
     assert_eq!(repair.assets_discarded, 1);
     assert_eq!(repair.deletes_discarded, 3);
-    let kept: Vec<(String, String, Option<Vec<u8>>)> = db
+    type Kept = (String, String, Option<Vec<u8>>, Option<i64>);
+    let kept: Vec<Kept> = db
         .with_conn(|c| {
             let mut stmt = c.prepare(
-                "SELECT id, body, plugin_data_state FROM notes WHERE space_id = 'vault'
-                  ORDER BY title",
+                "SELECT id, body, plugin_data_state, payload_schema FROM notes
+                  WHERE space_id = 'vault' ORDER BY title",
             )?;
-            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
         })
         .unwrap();
     assert_eq!(kept.len(), 2, "{kept:?}");
     assert_eq!(kept[0].0, "local_note");
     assert_eq!(
-        (kept[1].1.as_str(), kept[1].2.as_deref()),
-        ("local body", Some(&[5u8, 6][..]))
+        (kept[1].1.as_str(), kept[1].2.as_deref(), kept[1].3),
+        ("local body", Some(&[5u8, 6][..]), Some(3))
     );
     let replaced = db.with_conn(crate::sync::take_replaced).unwrap();
     assert_eq!(replaced.len(), 1);

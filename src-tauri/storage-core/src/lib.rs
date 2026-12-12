@@ -17,6 +17,7 @@ pub mod move_rules;
 pub mod moves;
 pub mod note_events;
 pub mod note_links;
+pub mod note_schema;
 pub mod notes;
 pub mod pdf_text;
 pub mod plugin_data;

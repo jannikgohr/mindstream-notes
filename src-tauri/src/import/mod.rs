@@ -99,6 +99,18 @@ fn open_source(kind: ImportSourceKind, root: PathBuf) -> AppResult<Box<dyn sourc
     Ok(build_source(kind, files, &file_name))
 }
 
+/// The import's own connection to the vault at `path`, under the same rules
+/// as the app's.
+fn import_connection(path: &std::path::Path) -> AppResult<rusqlite::Connection> {
+    let conn = rusqlite::Connection::open(path)?;
+    conn.pragma_update(None, "foreign_keys", "ON")?;
+    mindstream_storage_core::note_schema::install(&conn)?;
+    // A save on the app's connection may hold the write lock for a moment
+    // when the import starts.
+    conn.busy_timeout(std::time::Duration::from_secs(10))?;
+    Ok(conn)
+}
+
 /// Run an import to completion (or to cancellation) and report what landed.
 /// Run an import as one transaction: all of it lands, or a cancel, a failure
 /// or a crash leaves none of it.
@@ -137,11 +149,7 @@ pub fn run_import(
             )?)
         });
     };
-    let mut conn = rusqlite::Connection::open(path)?;
-    conn.pragma_update(None, "foreign_keys", "ON")?;
-    // A save on the app's connection may hold the write lock for a moment
-    // when the import starts.
-    conn.busy_timeout(std::time::Duration::from_secs(10))?;
+    let mut conn = import_connection(&path)?;
     Ok(run_import_in_one_transaction(
         &mut conn,
         source.as_mut(),

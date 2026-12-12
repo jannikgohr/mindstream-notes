@@ -9,6 +9,7 @@
 
 use super::*;
 use mindstream_storage_core::moves::{read_key, MoveKey, KEY_COLUMNS};
+use mindstream_storage_core::note_schema;
 
 /// Local note fields read before applying a pulled item: yrs_state and
 /// note_kind drive the CRDT body merge, and the rest is the last-write-wins metadata we
@@ -28,6 +29,7 @@ pub(in crate::sync) struct LocalNoteState {
     pub(super) note_kind: String,
     pub(super) tags_state: Vec<u8>,
     pub(super) plugin_data_state: Vec<u8>,
+    pub(super) payload_schema: Option<u32>,
     pub(super) scope: Option<String>,
     pub(super) order: MoveKey,
 }
@@ -297,7 +299,7 @@ fn apply_at(
                     "SELECT yrs_state, rev > pushed_rev, created, modified,
                             parent_collection_id, trashed_at, title, body, position,
                             note_kind, tags_state, space_id, {KEY_COLUMNS},
-                            plugin_data_state
+                            plugin_data_state, payload_schema
                      FROM notes WHERE id = ?1"
                 ),
                 params![payload.id],
@@ -317,6 +319,7 @@ fn apply_at(
                         scope: spaces::scope(r.get(11)?),
                         order: read_key(r, 12)?,
                         plugin_data_state: r.get::<_, Option<Vec<u8>>>(16)?.unwrap_or_default(),
+                        payload_schema: r.get(17)?,
                     })
                 },
             )
@@ -327,15 +330,21 @@ fn apply_at(
             Vec::new()
         };
         let remote_authoritative = !preserve_local_edits;
+        // Content of a version this app does not know is not read here: it
+        // is stored as it came, and nothing here can have edited it.
+        let opaque =
+            !note_schema::is_known(&payload.note_kind, payload.payload_schema.map(i64::from));
         // This device already holds every update the pull brings, as when its
         // own earlier push comes back after a later save. There is nothing to
         // take: it keeps its state.
         let holds_remote = preserve_local_edits
+            && !opaque
             && existing.as_ref().is_some_and(|local| {
                 !local.yrs_state.is_empty()
                     && yrs_doc::contains_state(&local.yrs_state, &payload.yrs_state)
             });
         let apart = preserve_local_edits
+            && !opaque
             && existing
                 .as_ref()
                 .is_some_and(|local| plugin_texts_apart(local, payload));
@@ -364,6 +373,7 @@ fn apply_at(
             preserve_local_edits
                 && ((local.unsent && !data_only) || apart)
                 && !mergeable
+                && !(opaque && local.payload_schema == payload.payload_schema)
                 && if is_markdown(local) {
                     !local.body.trim().is_empty() && local.body != payload.body
                 } else if apart {
@@ -418,7 +428,7 @@ fn apply_at(
             // View-only/read-only shares must discard any local state. Those
             // local edits should be impossible in the UI; if they appear, the
             // server copy is the only source we are allowed to keep.
-            Some(_) if remote_authoritative => (payload.yrs_state.clone(), false),
+            Some(_) if remote_authoritative || opaque => (payload.yrs_state.clone(), false),
             // Nothing to take, so the bytes stay as they are. A state this
             // app cannot read would not survive a merge.
             Some(local) if holds_remote => (local.yrs_state.clone(), local.unsent),
@@ -442,6 +452,7 @@ fn apply_at(
         // unmergeable states, or without a local state, there is nothing to
         // compare, so the local side is assumed to carry edits.
         let local_adds_content = match &existing {
+            _ if opaque => false,
             Some(local) if !local.yrs_state.is_empty() && mergeable => {
                 !yrs_doc::contains_state(&payload.yrs_state, &local.yrs_state)
             }
@@ -474,11 +485,11 @@ fn apply_at(
             || existing
                 .as_ref()
                 .is_some_and(|local| crate::notes::is_valid_plugin_note_kind(&local.note_kind));
-        let body = markdown
+        let body = (markdown && !opaque)
             .then(|| yrs_doc::markdown_body(&merged_state))
             .flatten()
             .or_else(|| {
-                plugin_document
+                (plugin_document && !opaque)
                     .then(|| yrs_doc::text(&merged_state))
                     .flatten()
             })
@@ -570,10 +581,12 @@ fn apply_at(
             _ => (payload.tags_state.clone(), remote_tags.clone()),
         };
         let final_plugin_data_state = match &existing {
-            Some(local) if !remote_authoritative => mindstream_storage_core::plugin_data::merge(
-                &local.plugin_data_state,
-                &payload.plugin_data_state,
-            ),
+            Some(local) if !remote_authoritative && !opaque => {
+                mindstream_storage_core::plugin_data::merge(
+                    &local.plugin_data_state,
+                    &payload.plugin_data_state,
+                )
+            }
             _ => payload.plugin_data_state.clone(),
         };
         // Keep it unsent when we preserved local metadata so the next push
@@ -624,8 +637,9 @@ fn apply_at(
             )?;
         }
         if exists {
-            tx.execute(
-                "UPDATE notes
+            note_schema::write_pulled(tx, [payload.id.as_str()], || {
+                Ok(tx.execute(
+                    "UPDATE notes
                  SET parent_collection_id = ?1, title = ?2, body = ?3, position = ?4,
                      created = ?5, modified = ?6, trashed_at = ?7, yrs_state = ?8,
                      rev = rev + 1,
@@ -633,31 +647,34 @@ fn apply_at(
                      note_kind = ?10, tags_state = ?11, space_id = ?12,
                      moved_at = ?14, carry_gen = ?15, carry_depth = ?16, carried_at = ?17,
                      unknown_fields = ?18, plugin_data_state = ?19,
-                     data_rev = CASE WHEN ?20 THEN rev + 1 ELSE data_rev END
+                     data_rev = CASE WHEN ?20 THEN rev + 1 ELSE data_rev END,
+                     payload_schema = ?21
                  WHERE id = ?13",
-                params![
-                    final_parent,
-                    final_title,
-                    body,
-                    final_position,
-                    final_created,
-                    final_modified,
-                    final_trashed_at,
-                    stored_state,
-                    final_unsent,
-                    final_note_kind,
-                    final_tags_state,
-                    spaces::id(scope),
-                    payload.id,
-                    order.moved_at,
-                    order.carry_gen,
-                    order.carry_depth,
-                    order.carried_at,
-                    unknown,
-                    final_plugin_data_state,
-                    data_only,
-                ],
-            )?;
+                    params![
+                        final_parent,
+                        final_title,
+                        body,
+                        final_position,
+                        final_created,
+                        final_modified,
+                        final_trashed_at,
+                        stored_state,
+                        final_unsent,
+                        final_note_kind,
+                        final_tags_state,
+                        spaces::id(scope),
+                        payload.id,
+                        order.moved_at,
+                        order.carry_gen,
+                        order.carry_depth,
+                        order.carried_at,
+                        unknown,
+                        final_plugin_data_state,
+                        data_only,
+                        payload.payload_schema,
+                    ],
+                )?)
+            })?;
         } else {
             tx.execute(
                 "INSERT INTO notes (id, parent_collection_id, title, body, position,
@@ -665,10 +682,10 @@ fn apply_at(
                                     rev, pushed_rev,
                                     note_kind, tags_state, space_id,
                                     moved_at, carry_gen, carry_depth, carried_at,
-                                    unknown_fields, plugin_data_state)
+                                    unknown_fields, plugin_data_state, payload_schema)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1,
                          CASE WHEN ?10 THEN 0 ELSE 1 END, ?11, ?12, ?13,
-                         ?14, ?15, ?16, ?17, ?18, ?19)",
+                         ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
                 params![
                     payload.id,
                     final_parent,
@@ -689,6 +706,7 @@ fn apply_at(
                     order.carried_at,
                     unknown,
                     final_plugin_data_state,
+                    payload.payload_schema,
                 ],
             )?;
         }
@@ -740,8 +758,8 @@ fn keep_conflict_copy(
     tx.execute(
         "INSERT INTO notes (id, parent_collection_id, title, body, position, created,
                             modified, trashed_at, yrs_state,
-                            note_kind, space_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                            note_kind, space_id, payload_schema)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         params![
             id,
             parent,
@@ -754,6 +772,7 @@ fn keep_conflict_copy(
             state,
             local.note_kind,
             spaces::id(scope),
+            local.payload_schema,
         ],
     )?;
     let mut stmt = tx.prepare("INSERT INTO note_tags(note_id, tag) VALUES (?1, ?2)")?;

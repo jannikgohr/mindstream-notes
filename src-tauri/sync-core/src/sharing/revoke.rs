@@ -305,10 +305,10 @@ pub(crate) fn keep_unpushed_notes(
             conn.execute(
                 "INSERT INTO notes (id, parent_collection_id, title, body, position, created,
                                     modified, trashed_at, yrs_state,
-                                    note_kind, tags_state, plugin_data_state)
+                                    note_kind, tags_state, plugin_data_state, payload_schema)
                  SELECT ?2, NULL, title || ' (unsynced, from ' || ?3 || ')', body, position,
                         created, modified, trashed_at, yrs_state,
-                        note_kind, tags_state, plugin_data_state
+                        note_kind, tags_state, plugin_data_state, payload_schema
                    FROM notes WHERE id = ?1",
                 params![old, kept, folder],
             )?;

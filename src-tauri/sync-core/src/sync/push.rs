@@ -1009,6 +1009,7 @@ async fn notes_pass(
             body: row.body.clone(),
             crypto_key: key_for_payload.clone(),
             note_kind: row.note_kind.clone(),
+            payload_schema: row.payload_schema,
             order: row.order,
             came_from: came_from.clone(),
             unknown: row.unknown.clone(),

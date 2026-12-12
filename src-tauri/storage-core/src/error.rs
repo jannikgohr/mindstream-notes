@@ -12,7 +12,7 @@ pub enum AppError {
     #[error("not found: {0}")]
     NotFound(String),
     #[error("database error: {0}")]
-    Db(#[from] rusqlite::Error),
+    Db(#[source] rusqlite::Error),
     #[error("invalid argument: {0}")]
     InvalidArg(String),
     /// The sync server took nothing because a limit of the plan that pays
@@ -33,6 +33,12 @@ impl AppError {
             Self::OverLimit { reason, .. } => Some(reason),
             _ => None,
         }
+    }
+}
+
+impl From<rusqlite::Error> for AppError {
+    fn from(err: rusqlite::Error) -> Self {
+        crate::note_schema::refusal(&err).unwrap_or(Self::Db(err))
     }
 }
 

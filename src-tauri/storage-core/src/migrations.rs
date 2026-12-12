@@ -727,6 +727,15 @@ const MIGRATIONS: &[Migration] = &[
         DROP TABLE IF EXISTS old_vault_body_only;
     "#,
     },
+    Migration {
+        to: 5,
+        sql: r#"
+        -- The version of the note's shape, NULL for none (`note_schema`).
+        -- A pull and a push carry it as the payload's `payload_schema`.
+        ALTER TABLE notes ADD COLUMN payload_schema INTEGER
+            CHECK (payload_schema >= 0);
+    "#,
+    },
 ];
 
 /// What a database file is to this app.
@@ -761,7 +770,8 @@ pub fn lineage(conn: &Connection) -> AppResult<Lineage> {
     })
 }
 
-/// Bring a database to the latest schema, and say whether it was empty
+/// Bring a database to the latest schema, put this app's rule for note
+/// versions on the connection (`note_schema`), and say whether it was empty
 /// before. One that is not of this lineage, or that a newer app wrote, is
 /// refused and left untouched: what to do with such a file is the caller's
 /// decision.
@@ -811,6 +821,7 @@ pub fn run(conn: &mut Connection) -> AppResult<bool> {
     // Surface integrity violations early instead of letting them bite at
     // the next CRUD call.
     check_foreign_keys(conn)?;
+    crate::note_schema::install(conn)?;
     Ok(created)
 }
 
@@ -983,7 +994,11 @@ mod lineage_tests {
     #[test]
     fn the_import_tables_go_and_the_rows_stay() {
         let mut conn = Connection::open_in_memory().unwrap();
-        run(&mut conn).unwrap();
+        for m in MIGRATIONS.iter().filter(|m| m.to <= 3) {
+            conn.execute_batch(m.sql).unwrap();
+        }
+        conn.pragma_update(None, "application_id", APPLICATION_ID)
+            .unwrap();
         conn.execute_batch(
             "CREATE TABLE old_vault_import (id INTEGER PRIMARY KEY, source TEXT NOT NULL) STRICT;
              CREATE TABLE old_vault_rows (kind TEXT, row_id TEXT, PRIMARY KEY (kind, row_id)) STRICT;

@@ -464,7 +464,7 @@ fn note_as_it_is(conn: &Connection, id: &str, parent: Option<String>) -> AppResu
         &format!(
             "SELECT title, position, created, modified, tags_state, trashed_at, yrs_state, body,
                     note_kind, from_space, from_uid, {KEY_COLUMNS}, unknown_fields,
-                    plugin_data_state
+                    plugin_data_state, payload_schema
                FROM notes WHERE id = ?1"
         ),
         params![id],
@@ -483,6 +483,7 @@ fn note_as_it_is(conn: &Connection, id: &str, parent: Option<String>) -> AppResu
                 body: r.get(7)?,
                 crypto_key: Vec::new(),
                 note_kind: r.get(8)?,
+                payload_schema: r.get(17)?,
                 came_from: row_link(r, 9)?,
                 order: read_key(r, 11)?,
                 unknown: unknown_from_column(r.get(15)?),
@@ -1007,6 +1008,7 @@ pub fn e2e_write_filed(
                 body: String::new(),
                 crypto_key: Vec::new(),
                 note_kind: "markdown".into(),
+                payload_schema: None,
                 order: Default::default(),
                 came_from: None,
                 unknown: Default::default(),

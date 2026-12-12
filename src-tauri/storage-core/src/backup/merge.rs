@@ -104,7 +104,7 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
     let mut stmt = backup.prepare(
         "SELECT id, parent_collection_id, title, body, position, created, modified,
                 trashed_at, yrs_state, note_kind, tags_state, unknown_fields,
-                plugin_data_state
+                plugin_data_state, payload_schema
          FROM notes",
     )?;
     let note_rows = stmt
@@ -123,6 +123,7 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
                 r.get::<_, Option<Vec<u8>>>(10)?,
                 r.get::<_, Option<Vec<u8>>>(11)?,
                 r.get::<_, Option<Vec<u8>>>(12)?,
+                r.get::<_, Option<i64>>(13)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -144,6 +145,7 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
         tags_state,
         unknown,
         plugin_data_state,
+        payload_schema,
     ) in &note_rows
     {
         let exists: Option<i64> = tx
@@ -179,8 +181,8 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
             "INSERT INTO notes(id, parent_collection_id, title, body, position,
                                 created, modified, note_kind, trashed_at,
                                 yrs_state, tags_state, unknown_fields,
-                                plugin_data_state)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                                plugin_data_state, payload_schema)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 id,
                 resolved_parent,
@@ -195,6 +197,7 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
                 tags_state,
                 unknown,
                 plugin_data_state,
+                payload_schema,
             ],
         )?;
         notes_added += 1;

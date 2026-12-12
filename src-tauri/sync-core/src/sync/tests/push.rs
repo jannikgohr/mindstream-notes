@@ -436,6 +436,98 @@ fn fields_a_later_version_adds_go_back_out_as_they_came() {
     });
 }
 
+/// A newer app's version comes in with its note and goes back out with it,
+/// each later revision's content is stored as it came, and a note without
+/// one goes out in the bytes of an app that does not know the field.
+#[test]
+fn a_notes_version_comes_in_and_goes_back_out() {
+    let db = open_memory_for_tests();
+    let mut newer = remote_note("newer", None, None);
+    newer.payload_schema = Some(3);
+    // Neither a Yjs update nor anything else this app reads.
+    let revision = |newer: &mut NotePayload, body: &str, bytes: &[u8]| {
+        newer.body = body.into();
+        newer.yrs_state = bytes.to_vec();
+        newer.plugin_data_state = bytes.to_vec();
+    };
+    revision(&mut newer, "first", &[9, 9, 9]);
+    apply_note_payload(&db, &newer, "uid_newer", "e1", None, true).unwrap();
+    revision(&mut newer, "edited there", &[8, 8]);
+    apply_note_payload(&db, &newer, "uid_newer", "e2", None, true).unwrap();
+    let stored = |db: &Db| -> (String, Vec<u8>, Vec<u8>, bool) {
+        db.with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT title, yrs_state, plugin_data_state, rev > pushed_rev
+                   FROM notes WHERE id = 'newer'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )?)
+        })
+        .unwrap()
+    };
+    assert_eq!(
+        stored(&db),
+        ("Remote Title".into(), vec![8, 8], vec![8, 8], false)
+    );
+    apply_note_payload(
+        &db,
+        &remote_note("classic", None, None),
+        "uid_c",
+        "e1",
+        None,
+        true,
+    )
+    .unwrap();
+    db.with_conn(|c| Ok(c.execute("UPDATE notes SET title = 'renamed here'", [])?))
+        .unwrap();
+
+    let notes = load_unpushed_notes(&db, None).unwrap();
+    let pushed = |id: &str| notes.iter().find(|n| n.id == id).unwrap();
+    assert_eq!(pushed("newer").body, "edited there");
+    assert_eq!(pushed("newer").payload_schema, Some(3));
+    assert_eq!(pushed("classic").payload_schema, None);
+
+    let keys = |payload: &NotePayload| -> Vec<String> {
+        let bytes = rmp_serde::to_vec_named(payload).unwrap();
+        let value: rmpv::Value = rmp_serde::from_slice(&bytes).unwrap();
+        value
+            .as_map()
+            .unwrap()
+            .iter()
+            .map(|(k, _)| k.as_str().unwrap().to_string())
+            .collect()
+    };
+    assert!(!keys(&remote_note("classic", None, None)).contains(&"payload_schema".to_string()));
+    assert!(keys(&newer).contains(&"payload_schema".to_string()));
+
+    // A later revision over the rename here: the name stays, the content
+    // is the pulled one.
+    revision(&mut newer, "again", &[5]);
+    apply_note_payload(&db, &newer, "uid_newer", "e3", None, true).unwrap();
+    assert_eq!(stored(&db), ("renamed here".into(), vec![5], vec![5], true));
+
+    // A plugin document whose body moved on: nothing here edited it, so
+    // the rename makes no conflict copy.
+    let mut board = remote_note("board", None, None);
+    board.note_kind = "plugin.com.example.board".into();
+    board.payload_schema = Some(3);
+    revision(&mut board, "board one", &[4, 4]);
+    apply_note_payload(&db, &board, "uid_board", "e1", None, true).unwrap();
+    db.with_conn(|c| {
+        Ok(c.execute(
+            "UPDATE notes SET title = 'board here' WHERE id = 'board'",
+            [],
+        )?)
+    })
+    .unwrap();
+    revision(&mut board, "board two", &[3]);
+    apply_note_payload(&db, &board, "uid_board", "e2", None, true).unwrap();
+    let count: i64 = db
+        .with_conn(|c| Ok(c.query_row("SELECT count(*) FROM notes", [], |r| r.get(0))?))
+        .unwrap();
+    assert_eq!(count, 3, "no conflict copy");
+}
+
 #[test]
 fn a_pulled_row_keeps_what_it_does_not_know_through_an_edit() {
     let db = open_memory_for_tests();
