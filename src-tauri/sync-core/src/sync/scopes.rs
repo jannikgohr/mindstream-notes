@@ -423,25 +423,9 @@ async fn push_one_scope(
     let scope = open.scope();
     // Folders first, so nobody pulls a note whose folder the server has not
     // been told about.
-    push_folders(db, &open.im, &mut delta.report, Some(scope), sources).await?;
-    push_notes(
-        db,
-        &open.im,
-        &mut delta.report,
-        Some(scope),
-        sources,
-        &mut delta.room_keys,
-        seal,
-    )
-    .await?;
-    push_assets(
-        db,
-        &open.im,
-        &mut delta.report,
-        Some(scope),
-        &mut delta.assets_pulled_ids,
-    )
-    .await?;
+    push_folders(db, &open.im, delta, Some(scope), sources).await?;
+    push_notes(db, &open.im, delta, Some(scope), sources, seal).await?;
+    push_assets(db, &open.im, delta, Some(scope)).await?;
 
     // An invitation shows the collection's name, so it follows the root
     // folder's. Only an admin may change it.

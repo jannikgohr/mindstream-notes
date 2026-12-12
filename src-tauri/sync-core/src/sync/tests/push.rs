@@ -128,14 +128,16 @@ fn push_preserves_keys_with_a_current_stale_missing_or_unreadable_cache() {
             im.batch([&item].into_iter(), None).unwrap();
         }
 
-        let mut report = SyncReport::default();
+        let mut delta = SyncDelta {
+            room_keys: std::mem::take(&mut learned),
+            ..SyncDelta::default()
+        };
         push_notes(
             &db,
             &im,
-            &mut report,
+            &mut delta,
             None,
             &Sources::default(),
-            &mut learned,
             Some(if mode == "unreadable" {
                 &wrong_seal
             } else {
@@ -143,7 +145,8 @@ fn push_preserves_keys_with_a_current_stale_missing_or_unreadable_cache() {
             }),
         )
         .unwrap();
-        assert_eq!(report.notes_pushed, 1, "{mode}");
+        learned = std::mem::take(&mut delta.room_keys);
+        assert_eq!(delta.report.notes_pushed, 1, "{mode}");
         let pushed = im.fetch(item.uid(), None).unwrap();
         let actual: NotePayload = rmp_serde::from_slice(&pushed.content().unwrap()).unwrap();
         assert_eq!(actual.crypto_key, payload.crypto_key, "{mode}");
@@ -154,37 +157,37 @@ fn push_preserves_keys_with_a_current_stale_missing_or_unreadable_cache() {
             "{mode}"
         );
         if mode == "current" {
-            // A writer changed the item after our read. Retrying must ride
-            // its revision while keeping our edit and the room key.
-            let mut local = pushed.clone();
-            let mut remote = pushed;
-            let mut local_payload = actual;
-            local_payload.body = "local conflict edit".into();
-            local
-                .set_content(&rmp_serde::to_vec_named(&local_payload).unwrap())
-                .unwrap();
-            let came_from = Some(Link {
-                space: "S".into(),
-                uid: "uid_s".into(),
-            });
-            ItemMeta {
-                came_from: came_from.clone(),
-                ..ItemMeta::of(&local)
-            }
-            .set_on(&mut local)
+            // A writer changes the item between this push's fetch and its
+            // transaction. The push takes that revision in and goes up
+            // again, with this device's edit and the room key.
+            db.with_conn(|c| {
+                c.execute(
+                    "UPDATE notes SET body = 'local conflict edit', rev = rev + 1 WHERE id = ?1",
+                    params![mode],
+                )?;
+                Ok(())
+            })
             .unwrap();
+            let mut remote = pushed;
             remote
                 .set_content(&rmp_serde::to_vec_named(&payload).unwrap())
                 .unwrap();
-            im.batch([&remote].into_iter(), None).unwrap();
-            let mut conflicts = 0;
-            transact_or_resolve(&im, std::slice::from_mut(&mut local), &mut conflicts).unwrap();
-            assert_eq!(conflicts, 1);
-            let merged = im.fetch(local.uid(), None).unwrap();
-            assert_eq!(ItemMeta::of(&merged).came_from, came_from);
+            let collection = cm.fetch(collection.uid(), None).unwrap();
+            let other = cm.item_manager(&collection).unwrap();
+            before_next_commit(move || other.batch([&remote].into_iter(), None).unwrap());
+            let mut delta = SyncDelta {
+                room_keys: std::mem::take(&mut learned),
+                ..SyncDelta::default()
+            };
+            push_notes(&db, &im, &mut delta, None, &Sources::default(), Some(&seal)).unwrap();
+            assert_eq!(
+                delta.report.conflicts_resolved, 2,
+                "the conflict and the take-in"
+            );
+            let merged = im.fetch(item.uid(), None).unwrap();
             let merged: NotePayload = rmp_serde::from_slice(&merged.content().unwrap()).unwrap();
-            assert_eq!(merged.body, local_payload.body);
-            assert_eq!(merged.crypto_key, local_payload.crypto_key);
+            assert_eq!(merged.body, "local conflict edit");
+            assert_eq!(merged.crypto_key, payload.crypto_key);
         }
     }
 }
@@ -313,10 +316,9 @@ fn a_delete_for_good_says_where_the_item_came_from() {
     push_notes(
         &db,
         &im,
-        &mut SyncReport::default(),
+        &mut SyncDelta::default(),
         None,
         &Sources::default(),
-        &mut room_keys::Learned::default(),
         None,
     )
     .unwrap();
@@ -524,20 +526,7 @@ fn fields_a_later_version_adds_survive_a_pull_an_edit_and_a_push() {
 
     // A later version writes every item with fields this one does not know,
     // in its content and in its metadata.
-    let later = |colour: &str| {
-        let items: Vec<Item> = uids
-            .iter()
-            .map(|uid| {
-                let mut item = im.fetch(uid, None).unwrap();
-                let content = from_a_later_version(&item.content().unwrap(), colour);
-                let meta = from_a_later_version(&item.meta_raw().unwrap(), colour);
-                item.set_content(&content).unwrap();
-                item.set_meta_raw(&meta).unwrap();
-                item
-            })
-            .collect();
-        im.batch(items.iter(), None).unwrap();
-    };
+    let later = |colour: &str| write_as_later_version(&im, &uids, colour);
     later("teal");
 
     // This version pulls them, changes each and sends it back.
@@ -586,28 +575,20 @@ fn fields_a_later_version_adds_survive_a_pull_an_edit_and_a_push() {
     let (folder, _) = on_server(&uids[1]);
     assert_eq!(field(&folder, "name"), Some("again".into()));
 
-    // A push that meets a revision it has not seen is merged onto it: this
-    // version's edit, the later version's fields.
-    let mut stale: Vec<Item> = uids
-        .iter()
-        .map(|uid| {
-            let mut item = im.fetch(uid, None).unwrap();
-            let content = with_field(&item.content().unwrap(), "position", 9.into());
-            item.set_content(&content).unwrap();
-            item
-        })
-        .collect();
-    later("blue");
-    let mut conflicts = 0;
-    transact_or_resolve(&im, &mut stale, &mut conflicts).unwrap();
-    assert_eq!(conflicts, 1);
+    // The later version writes them again between this push's fetch and
+    // its transaction. The push takes those revisions in and keeps both:
+    // this version's edit, the later version's fields.
+    edit("third");
+    let (other, owned) = (vault_items(&first, &account), uids.clone());
+    before_next_commit(move || write_as_later_version(&other, &owned, "blue"));
+    sync(&second, &account, &username).unwrap();
     for uid in &uids {
         let (content, meta) = on_server(uid);
         assert_eq!(field(&content, "colour"), Some("blue".into()), "{uid}");
         assert_eq!(field(&meta, "colour"), Some("blue".into()), "{uid}");
     }
     let (folder, _) = on_server(&uids[1]);
-    assert_eq!(field(&folder, "position"), Some(9.into()));
+    assert_eq!(field(&folder, "name"), Some("third".into()));
 
     // A delete keeps them too.
     second
@@ -620,6 +601,23 @@ fn fields_a_later_version_adds_survive_a_pull_an_edit_and_a_push() {
         field(&gone.meta_raw().unwrap(), "colour"),
         Some("blue".into())
     );
+}
+
+/// Write `uids` again as a later version of the app does, with fields this
+/// one does not know in their content and their metadata.
+fn write_as_later_version(im: &ItemManager, uids: &[String], colour: &str) {
+    let items: Vec<Item> = uids
+        .iter()
+        .map(|uid| {
+            let mut item = im.fetch(uid, None).unwrap();
+            let content = from_a_later_version(&item.content().unwrap(), colour);
+            let meta = from_a_later_version(&item.meta_raw().unwrap(), colour);
+            item.set_content(&content).unwrap();
+            item.set_meta_raw(&meta).unwrap();
+            item
+        })
+        .collect();
+    im.batch(items.iter(), None).unwrap();
 }
 
 /// Another device put a revision up after this device's pull. This push
@@ -715,19 +713,10 @@ fn a_push_keeps_a_revision_put_up_after_the_pull() {
         .unwrap();
     im.batch([&item, &plain].into_iter(), None).unwrap();
 
-    let mut report = SyncReport::default();
-    let mut learned = room_keys::Learned::default();
-    push_notes(
-        &db,
-        &im,
-        &mut report,
-        None,
-        &Sources::default(),
-        &mut learned,
-        None,
-    )
-    .unwrap();
-    assert_eq!(report.notes_pushed, 2);
+    let mut delta = SyncDelta::default();
+    push_notes(&db, &im, &mut delta, None, &Sources::default(), None).unwrap();
+    assert_eq!(delta.report.notes_pushed, 2);
+    assert_eq!(delta.notes_pulled_ids, ["n", "plain"].map(String::from));
     let pushed = im.fetch(item.uid(), None).unwrap().content().unwrap();
     assert_eq!(field(&pushed, "colour"), Some("blue".into()));
     let pushed: NotePayload = rmp_serde::from_slice(&pushed).unwrap();
@@ -744,17 +733,7 @@ fn a_push_keeps_a_revision_put_up_after_the_pull() {
     assert!(plain.yrs_state.is_empty());
     assert_eq!(plain.body, "PLAIN HERE");
 
-    // The row did not take the other edit in when it went up. The next
-    // pull brings it, though this device put that revision up itself.
-    let seal = room_keys::Seal::from_session_secret(&[7; 32]).unwrap();
-    room_keys::keep(&db, Some(&seal), learned).unwrap();
-    let vault = SpacePull {
-        scope: None,
-        preserve_local_edits: true,
-        root: None,
-        seal: Some(&seal),
-    };
-    pull::pull_space(&db, &im, &vault, &mut SyncDelta::default()).unwrap();
+    // The row took the other edit in before it went up, as a pull does.
     let state: Vec<u8> = db
         .with_conn(|c| {
             Ok(
@@ -848,9 +827,9 @@ fn a_folder_push_keeps_a_move_put_up_after_the_pull() {
     let uid = live_uid(&here, "folder", "f");
     rewrite_as_later_version(&im, &uid, |content| content.to_vec());
 
-    let mut report = SyncReport::default();
-    push_folders(&here, &im, &mut report, None, &Sources::default()).unwrap();
-    assert_eq!(report.folders_pushed, 1);
+    let mut delta = SyncDelta::default();
+    push_folders(&here, &im, &mut delta, None, &Sources::default()).unwrap();
+    assert_eq!(delta.report.folders_pushed, 1);
     let pushed = im.fetch(&uid, None).unwrap().content().unwrap();
     assert_eq!(field(&pushed, "colour"), Some("blue".into()));
     let pushed: FolderPayload = rmp_serde::from_slice(&pushed).unwrap();
@@ -955,9 +934,8 @@ fn notes_on_server(im: &ItemManager, here: &Db) -> (Option<String>, bool, String
 }
 
 /// sync-3#13: the push takes in a note revision put up after this device's
-/// pull (`unseen` in `push_notes`) as a pull would. Known failure: it merges
-/// the text and sends this device's folder and trash state, so the other
-/// device's move and trash are undone on the server.
+/// pull as a pull would, and goes up again from the row: the other device's
+/// move and trash stand.
 #[test]
 #[ignore = "needs a development sync server with open signup"]
 fn a_note_push_keeps_a_move_put_up_after_the_pull() {
@@ -971,18 +949,17 @@ fn a_note_push_keeps_a_move_put_up_after_the_pull() {
         (Some("b"), true, "renamed there")
     );
 
-    let mut report = SyncReport::default();
-    push_notes(
-        &here,
-        &im,
-        &mut report,
-        None,
-        &Sources::default(),
-        &mut room_keys::Learned::default(),
-        None,
-    )
-    .unwrap();
-    assert_eq!((report.notes_pushed, report.conflicts_resolved), (3, 3));
+    let mut delta = SyncDelta::default();
+    push_notes(&here, &im, &mut delta, None, &Sources::default(), None).unwrap();
+    let report = &delta.report;
+    assert_eq!(
+        (
+            report.notes_pulled,
+            report.notes_pushed,
+            report.conflicts_resolved
+        ),
+        (3, 3, 3)
+    );
     let (folder, in_trash, name, bodies) = notes_on_server(&im, &here);
     assert_eq!(
         bodies,
@@ -997,11 +974,11 @@ fn a_note_push_keeps_a_move_put_up_after_the_pull() {
 }
 
 /// The device that moved and trashed the notes takes the push of
-/// [`a_note_push_keeps_a_move_put_up_after_the_pull`] in on its next sync:
-/// what it lost there, it loses here too.
+/// [`a_note_push_keeps_a_move_put_up_after_the_pull`] in on its next sync,
+/// and its move and trash still stand.
 #[test]
 #[ignore = "needs a development sync server with open signup"]
-fn a_note_push_over_an_unseen_move_undoes_it_on_the_moving_device() {
+fn a_note_push_over_an_unseen_move_keeps_it_on_the_moving_device() {
     use super::quarantine::{sync, vault_items};
     let (account, username, here, there) = notes_changed_on_both("unseen-note-move-back");
     sync(&there, &account, &username).unwrap();
@@ -1009,22 +986,21 @@ fn a_note_push_over_an_unseen_move_undoes_it_on_the_moving_device() {
     push_notes(
         &here,
         &im,
-        &mut SyncReport::default(),
+        &mut SyncDelta::default(),
         None,
         &Sources::default(),
-        &mut room_keys::Learned::default(),
         None,
     )
     .unwrap();
     sync(&there, &account, &username).unwrap();
-    let row = |id: &str| -> (Option<String>, bool, String) {
+    let row = |id: &str| -> (Option<String>, bool, String, String) {
         there
             .with_conn(|c| {
                 Ok(c.query_row(
-                    "SELECT parent_collection_id, trashed_at IS NOT NULL, title FROM notes
+                    "SELECT parent_collection_id, trashed_at IS NOT NULL, title, body FROM notes
                      WHERE id = ?1",
                     params![id],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
                 )?)
             })
             .unwrap()
@@ -1035,6 +1011,7 @@ fn a_note_push_over_an_unseen_move_undoes_it_on_the_moving_device() {
         (Some("b"), true),
         "the move and trash made here stand"
     );
+    assert_eq!(row("moved").3, "edited here");
 }
 
 /// Control for the tests above: the same notes taken in by a pull before
@@ -1058,37 +1035,36 @@ fn a_pull_before_the_push_keeps_a_move_and_the_local_name() {
     );
 }
 
-/// sync-3#13 on the transaction's retry: the revision went up after the
-/// push fetched the note, the transaction fails with a conflict and
-/// `transact_or_resolve` merges onto the server's revision. Known failure,
-/// as in [`a_note_push_keeps_a_move_put_up_after_the_pull`].
+/// `there` syncs right before the next transaction a push sends.
+fn sync_before_next_commit(there: Db, account: Account, username: String) {
+    before_next_commit(move || {
+        super::quarantine::sync(&there, &account, &username).unwrap();
+    });
+}
+
+/// sync-3#13 on the transaction's conflict: the other device's revisions go
+/// up between this push's fetch and its transaction. The push starts over,
+/// takes them in as a pull would, and the move and trash stand.
 #[test]
 #[ignore = "needs a development sync server with open signup"]
 fn a_note_push_retried_after_a_conflict_keeps_a_later_move() {
-    use super::quarantine::{sync, vault_items};
+    use super::quarantine::vault_items;
     let (account, username, here, there) = notes_changed_on_both("conflict-note-move");
     let im = vault_items(&here, &account);
-    // What this device's push fetched and built, before the other device's
-    // revisions went up: the pulled revision with this device's text.
-    let mut stale: Vec<Item> = ["moved", "trashed", "renamed"]
-        .iter()
-        .map(|id| {
-            let mut item = im.fetch(&live_uid(&here, "note", id), None).unwrap();
-            let content = with_field(&item.content().unwrap(), "body", "edited here".into());
-            item.set_content(&content).unwrap();
-            item
-        })
-        .collect();
-    sync(&there, &account, &username).unwrap();
-    let (folder, in_trash, name, _) = notes_on_server(&im, &here);
-    assert_eq!(
-        (folder.as_deref(), in_trash, name.as_str()),
-        (Some("b"), true, "renamed there")
-    );
+    sync_before_next_commit(there, account, username);
 
-    let mut conflicts = 0;
-    transact_or_resolve(&im, &mut stale, &mut conflicts).unwrap();
-    assert_eq!(conflicts, 1);
+    let mut delta = SyncDelta::default();
+    push_notes(&here, &im, &mut delta, None, &Sources::default(), None).unwrap();
+    let report = &delta.report;
+    assert_eq!(
+        (
+            report.notes_pulled,
+            report.notes_pushed,
+            report.conflicts_resolved
+        ),
+        (3, 3, 4),
+        "one transaction met them, the next pass took the three in"
+    );
     let (folder, in_trash, name, bodies) = notes_on_server(&im, &here);
     assert_eq!(
         bodies,
@@ -1102,16 +1078,10 @@ fn a_note_push_retried_after_a_conflict_keeps_a_later_move() {
     );
 }
 
-/// sync-3#5: a folder renamed here goes up in a transaction that fails
-/// because another device moved the folder after this push fetched it. The
-/// retry rides the server's etag with this device's payload. A pull would
-/// let the later move place the folder.
-#[test]
-#[ignore = "needs a development sync server with open signup"]
-fn a_folder_push_retried_after_a_conflict_keeps_a_later_move() {
-    use super::quarantine::{signup, sync, vault_items};
-    use mindstream_storage_core::collections::{update, UpdateCollection};
-    let (account, username) = signup("conflict-folder-move");
+/// Two devices that have the folders `b` and `f`, synced.
+fn folders_on_both(name: &str) -> (Account, String, Db, Db) {
+    use super::quarantine::{signup, sync};
+    let (account, username) = signup(name);
     let here = open_memory_for_tests();
     here.with_conn(|c| {
         c.execute_batch(
@@ -1124,36 +1094,170 @@ fn a_folder_push_retried_after_a_conflict_keeps_a_later_move() {
     sync(&here, &account, &username).unwrap();
     let there = open_memory_for_tests();
     sync(&there, &account, &username).unwrap();
+    (account, username, here, there)
+}
+
+fn change_folder(db: &Db, name: Option<&str>, parent: Option<&str>) {
+    use mindstream_storage_core::collections::{update, UpdateCollection};
+    db.with_conn(|c| {
+        update(
+            c,
+            UpdateCollection {
+                id: "f".into(),
+                name: name.map(str::to_string),
+                parent_collection_id: parent.map(|p| Some(p.to_string())),
+                position: None,
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// sync-3#5: a folder renamed here goes up in a transaction that fails
+/// because another device moved the folder after this push fetched it. The
+/// push starts over and takes the move in as a pull would.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_folder_push_retried_after_a_conflict_keeps_a_later_move() {
+    use super::quarantine::vault_items;
+    let (account, username, here, there) = folders_on_both("conflict-folder-move");
     let im = vault_items(&here, &account);
     let uid = live_uid(&here, "folder", "f");
-    let mut stale = vec![im.fetch(&uid, None).unwrap()];
-    let content = with_field(&stale[0].content().unwrap(), "name", "F here".into());
-    stale[0].set_content(&content).unwrap();
-    there
-        .with_conn(|c| {
-            update(
-                c,
-                UpdateCollection {
-                    id: "f".into(),
-                    name: None,
-                    parent_collection_id: Some(Some("b".into())),
-                    position: None,
-                },
-            )?;
-            Ok(())
-        })
-        .unwrap();
-    sync(&there, &account, &username).unwrap();
+    change_folder(&here, Some("F here"), None);
+    change_folder(&there, None, Some("b"));
+    sync_before_next_commit(there, account, username);
 
-    let mut conflicts = 0;
-    transact_or_resolve(&im, &mut stale, &mut conflicts).unwrap();
-    assert_eq!(conflicts, 1);
+    let mut delta = SyncDelta::default();
+    push_folders(&here, &im, &mut delta, None, &Sources::default()).unwrap();
+    assert_eq!(delta.report.conflicts_resolved, 2);
     let pushed: FolderPayload =
         rmp_serde::from_slice(&im.fetch(&uid, None).unwrap().content().unwrap()).unwrap();
     assert_eq!(
         (pushed.name.as_str(), pushed.parent_folder_id.as_deref()),
         ("F here", Some("b"))
     );
+}
+
+/// sync-3#21: another device rewrites the folder before every transaction
+/// this push sends. The push stops after a few passes and leaves the row for
+/// the next sync, which sends it.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_push_stops_starting_over_while_another_device_keeps_rewriting() {
+    use super::quarantine::vault_items;
+    use std::{cell::Cell, rc::Rc};
+    let (account, username, here, there) = folders_on_both("rewritten-folder");
+    let im = vault_items(&here, &account);
+    let uid = live_uid(&here, "folder", "f");
+    change_folder(&here, Some("F here"), None);
+
+    struct Other {
+        db: Db,
+        account: Account,
+        username: String,
+        rewrites: Rc<Cell<usize>>,
+        on: Rc<Cell<bool>>,
+    }
+    fn rewrite_before_every_commit(other: Other) {
+        before_next_commit(move || {
+            if !other.on.get() {
+                return;
+            }
+            let n = other.rewrites.get() + 1;
+            other.rewrites.set(n);
+            let position = i64::try_from(n).unwrap();
+            other
+                .db
+                .with_conn(|c| {
+                    c.execute(
+                        "UPDATE collections SET position = ?1, rev = rev + 1 WHERE id = 'f'",
+                        params![position],
+                    )?;
+                    Ok(())
+                })
+                .unwrap();
+            super::quarantine::sync(&other.db, &other.account, &other.username).unwrap();
+            rewrite_before_every_commit(other);
+        });
+    }
+    let (rewrites, on) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(true)));
+    rewrite_before_every_commit(Other {
+        db: there,
+        account,
+        username,
+        rewrites: rewrites.clone(),
+        on: on.clone(),
+    });
+
+    let mut delta = SyncDelta::default();
+    push_folders(&here, &im, &mut delta, None, &Sources::default()).unwrap();
+    assert_eq!(delta.report.folders_pushed, 0);
+    assert_eq!(rewrites.get(), 2, "every other pass takes a rewrite in");
+    let unsent: bool = here
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT rev > pushed_rev FROM collections WHERE id = 'f'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert!(unsent);
+
+    on.set(false);
+    let mut delta = SyncDelta::default();
+    push_folders(&here, &im, &mut delta, None, &Sources::default()).unwrap();
+    assert_eq!(delta.report.folders_pushed, 1);
+    let pushed: FolderPayload =
+        rmp_serde::from_slice(&im.fetch(&uid, None).unwrap().content().unwrap()).unwrap();
+    assert_eq!(pushed.name, "F here");
+}
+
+/// 1211-md#4: a plugin document edited on two devices. The phone's edit goes
+/// up after the desktop's pull, and the desktop's push meets it. The push
+/// takes it in as a pull would: the desktop's edit becomes a conflict copy,
+/// and nothing goes up whose body hides the phone's edit.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_push_over_a_plugin_document_edit_keeps_both_edits_in_view() {
+    use super::apply_notes::{create_note_of_kind, save_body};
+    use super::quarantine::{signup, sync, vault_items};
+    let (account, username) = signup("plugin-document-push");
+    let desktop = open_memory_for_tests();
+    let id = create_note_of_kind(&desktop, "plugin.acme.board.doc");
+    save_body(&desktop, &id, "base");
+    sync(&desktop, &account, &username).unwrap();
+    let phone = open_memory_for_tests();
+    sync(&phone, &account, &username).unwrap();
+    save_body(&phone, &id, "base\nfrom phone");
+    save_body(&desktop, &id, "base\nfrom desktop");
+    sync(&phone, &account, &username).unwrap();
+
+    let im = vault_items(&desktop, &account);
+    push_notes(
+        &desktop,
+        &im,
+        &mut SyncDelta::default(),
+        None,
+        &Sources::default(),
+        None,
+    )
+    .unwrap();
+    sync(&phone, &account, &username).unwrap();
+    let bodies = |db: &Db| -> Vec<(String, String)> {
+        db.with_conn(|c| {
+            let mut stmt = c.prepare("SELECT id, body FROM notes ORDER BY created")?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+        .unwrap()
+    };
+    let on_phone = bodies(&phone);
+    assert_eq!(on_phone.len(), 2, "{on_phone:?}");
+    assert_eq!(on_phone[0], (id.clone(), "base\nfrom phone".to_string()));
+    assert_eq!(on_phone[1].1, "base\nfrom desktop");
+    assert_eq!(bodies(&desktop), on_phone);
 }
 
 /// An attachment and a signature changed here and, after this device's
@@ -1208,12 +1312,12 @@ fn an_attachment_or_signature_push_keeps_a_revision_put_up_after_the_pull() {
     item.delete().unwrap();
     im.batch([&item].into_iter(), None).unwrap();
 
-    let mut report = SyncReport::default();
-    let mut pulled = Vec::new();
-    push_assets(&here, &im, &mut report, None, &mut pulled).unwrap();
-    push_signatures(&here, &im, &mut report).unwrap();
+    let mut delta = SyncDelta::default();
+    push_assets(&here, &im, &mut delta, None).unwrap();
+    push_signatures(&here, &im, &mut delta).unwrap();
+    let report = &delta.report;
     assert_eq!((report.assets_pushed, report.signatures_pushed), (0, 0));
-    assert_eq!(pulled, ["a"]);
+    assert_eq!(delta.assets_pulled_ids, ["a"]);
     for uid in &uids {
         let content = im.fetch(uid, None).unwrap().content().unwrap();
         assert_eq!(field(&content, "colour"), Some("blue".into()), "{uid}");

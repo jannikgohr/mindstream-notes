@@ -2,9 +2,9 @@
 // third; a2 adds a line to all three. a1's sync starts first and a2's a few
 // ms later, so a1's revisions go up after a2's pull and before a2's push is
 // through: a2's push meets them as unseen, or its transaction fails, and it
-// merges onto them (`conflicts_resolved` in its report). A pull of them
-// would let the later move place the row and bring its trash state, and keep
-// a2's name (docs/internal/limitations.md), so the move and the trash must
+// takes them in as a pull would (`conflicts_resolved` in its report). The
+// later move places the row and brings its trash state, and a2 keeps its
+// name (docs/internal/limitations.md), so the move and the trash must
 // stand on both devices and both lines must be there. The rename is only
 // logged and must agree on both devices: under the pull's rule a2's unsent
 // edit keeps its name or not depending on which sync goes first.
