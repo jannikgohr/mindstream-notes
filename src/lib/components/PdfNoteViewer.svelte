@@ -1599,7 +1599,12 @@
       const localYDoc = new Y.Doc();
       yDoc = localYDoc;
       const restoreUndo =
-        savedUndo && loadRetainedYjsUndo(localYDoc, savedUndo);
+        savedUndo &&
+        loadRetainedYjsUndo(
+          localYDoc,
+          savedUndo,
+          new Uint8Array(note.yrs_state)
+        );
       if (note.yrs_state.length > 0) {
         try {
           Y.applyUpdate(localYDoc, new Uint8Array(note.yrs_state));
