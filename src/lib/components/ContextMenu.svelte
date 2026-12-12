@@ -269,7 +269,9 @@
   style="left: {rootPlace.left}px; top: {rootPlace.top}px; {boxLimit}"
   onscroll={() => {
     // A flyout would stay put while its row scrolls away.
-    if (flyout) activeSubmenu = null;
+    if (!flyout) return;
+    clearAim();
+    activeSubmenu = null;
   }}
 >
   {#each items as item, i (i)}
