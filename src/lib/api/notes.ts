@@ -147,6 +147,9 @@ export interface NoteSummary {
    * body. Defaults to 'markdown' for old data that pre-dates the column.
    */
   note_kind: NoteKind;
+  /** Made by a newer version of the app in a shape this one cannot write:
+   *  it opens read-only, with a request to update. */
+  newer_version?: boolean;
 }
 
 export interface Note extends NoteSummary {
@@ -436,7 +439,8 @@ export function parseNoteSummary(value: unknown): NoteSummary {
     ...(typeof raw.space_id === 'string' ? { space_id: raw.space_id } : {}),
     favourite: assertBoolean(raw.favourite, 'NoteSummary.favourite'),
     pushed: assertBoolean(raw.pushed, 'NoteSummary.pushed'),
-    note_kind: assertNoteKind(raw.note_kind, 'NoteSummary.note_kind')
+    note_kind: assertNoteKind(raw.note_kind, 'NoteSummary.note_kind'),
+    ...(raw.newer_version === true ? { newer_version: true } : {})
   };
 }
 

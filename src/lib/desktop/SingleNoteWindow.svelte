@@ -57,6 +57,7 @@
   // the user (the editor itself merges incoming yrs_state — its kind
   // is immutable for the panel's lifetime).
   let noteKind = $state<NoteKind | string | null>(null);
+  let newerVersion = $state(false);
   const metadataToggleBinding = $derived(
     getBinding('global.toggleNoteMetadata')
   );
@@ -92,6 +93,7 @@
         if (cancelled) return;
         loadedTitle = note.title;
         noteKind = note.note_kind;
+        newerVersion = note.newer_version ?? false;
         exists = true;
       } catch (err) {
         if (cancelled) return;
@@ -247,7 +249,7 @@
             <code class="mx-1 rounded bg-muted px-1.5 py-0.5">{noteId}</code>
           </div>
         {:else}
-          <NoteKindRenderer {noteId} {noteKind} />
+          <NoteKindRenderer {noteId} {noteKind} {newerVersion} />
         {/if}
       </section>
 

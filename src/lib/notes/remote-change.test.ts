@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { rebaseText } from './remote-change';
+import {
+  isNewerVersionRefusal,
+  isStaleNote,
+  rebaseText
+} from './remote-change';
 
 describe('rebaseText', () => {
   const base = 'one\ntwo\nthree\n';
@@ -58,5 +62,17 @@ describe('rebaseText', () => {
     expect(merged).toContain('mine\n');
     expect(merged).toContain('theirs\n');
     expect(merged.startsWith(base)).toBe(true);
+  });
+});
+
+describe('save refusals', () => {
+  it('tells a note a newer app converted from a stale save and other errors', () => {
+    const newer = { code: 'refused', reason: 'note_schema_unknown' };
+    const stale = { code: 'refused', reason: 'stale_note' };
+    expect(isNewerVersionRefusal(newer)).toBe(true);
+    expect(isNewerVersionRefusal(stale)).toBe(false);
+    expect(isStaleNote(newer)).toBe(false);
+    for (const other of [null, 'note_schema_unknown', new Error('x')])
+      expect(isNewerVersionRefusal(other)).toBe(false);
   });
 });

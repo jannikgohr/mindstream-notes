@@ -18,7 +18,11 @@
   import { collabServiceCtx } from '@milkdown/plugin-collab';
   import type { Node as ProseMirrorNode } from '@milkdown/kit/prose/model';
   import * as Y from 'yjs';
-  import { takeInSaved, type StoredRevision } from '$lib/notes/remote-change';
+  import {
+    isNewerVersionRefusal,
+    takeInSaved,
+    type StoredRevision
+  } from '$lib/notes/remote-change';
   import { Awareness } from 'y-protocols/awareness';
   import {
     loadNote,
@@ -32,7 +36,7 @@
     type VersionOrigin,
     type VersionSummary
   } from '$lib/api';
-  import { markNoteSaved, tree } from '$lib/stores/tree.svelte';
+  import { createNoteIn, markNoteSaved, tree } from '$lib/stores/tree.svelte';
   import { deletedNotes } from '$lib/stores/deleted-notes.svelte';
   import { collectionScopeIsReadOnly } from '$lib/stores/note-source.svelte';
   import { resolveShareScopeUsers } from '$lib/notes/share-users';
@@ -498,7 +502,7 @@
       // wipe the doc, broadcasting the wipe to peers via collab. So we
       // only fall back to applyTemplate when the fragment is truly empty.
       let hydratedFragment = false;
-      if (note.yrs_state.length > 0) {
+      if (note.yrs_state.length > 0 && !note.newer_version) {
         try {
           Y.applyUpdate(localYDoc, new Uint8Array(note.yrs_state));
           hydratedFragment = localYDoc.getXmlFragment('prosemirror').length > 0;
@@ -555,14 +559,15 @@
         unknownContent = found;
         unknownContentIsMath =
           !openedWithMath &&
+          found.nodes.length > 0 &&
           found.marks.length === 0 &&
           found.attributes.length === 0 &&
           found.nodes.every((name) => name === MATH_NODE);
       };
-      const foundOnOpen = findUnknownContent(
-        localYDoc.getXmlFragment(EDITOR_FRAGMENT),
-        schema
-      );
+      // A note of a newer version is not read at all, only its body shown.
+      const foundOnOpen = note.newer_version
+        ? { nodes: [], marks: [], attributes: [] }
+        : findUnknownContent(localYDoc.getXmlFragment(EDITOR_FRAGMENT), schema);
       if (foundOnOpen) noteUnknownContent(foundOnOpen);
 
       // Keep the block-drag drop indicator aligned with the cursor. The
@@ -835,6 +840,22 @@
    * Show `markdown` in the unbound editor. Only for a note with unknown
    * content: nothing here reaches the Yjs document.
    */
+  /** Leave the document and the room, and show `body` read-only. */
+  function showNewerVersion(body: string) {
+    // Captured now, refused by the storage, and kept as a copy (see
+    // captureCurrentNoteSave).
+    void saveScheduler.flush().catch(() => {});
+    crepe?.editor.action((ctx) => ctx.get(collabServiceCtx).disconnect());
+    stopUnknownWatch?.();
+    stopUnknownWatch = null;
+    collabSession.disconnect();
+    collabOnline = false;
+    collabConfigured = false;
+    unknownContent = { nodes: [], marks: [], attributes: [] };
+    unknownContentIsMath = false;
+    showReadOnlyMarkdown(body);
+  }
+
   function showReadOnlyMarkdown(markdown: string) {
     crepe?.editor.action((ctx) => {
       const view = ctx.get(editorViewCtx);
@@ -1008,6 +1029,12 @@
     if (notesPulledIds.includes(noteId) && yDoc) {
       try {
         const fresh = await loadNote(noteId);
+        // Converted to a version this app cannot write: nothing of it goes
+        // into the document or to the room, see showNewerVersion.
+        if (fresh.newer_version) {
+          showNewerVersion(fresh.body);
+          return;
+        }
         if (fresh.id === storedRevision.id) {
           storedRevision = { id: fresh.id, revision: fresh.revision };
         }
@@ -1459,14 +1486,32 @@
     const updateStatus = opts.updateStatus ?? true;
     const capturedNoteId = input.id;
     const acknowledge = captureBrowserAcknowledgement(capturedNoteId);
+    const here = tree.notesById[capturedNoteId];
     return async () => {
       // Captured before the note turned out to hold unknown content: its body
       // would replace the stored one, which shows that content.
       const { body: _body, ...stateOnly } = input;
-      const saved = await apiSaveNote(
-        unknownContent ? stateOnly : input,
-        acknowledge.token
-      );
+      let saved;
+      try {
+        saved = await apiSaveNote(
+          unknownContent ? stateOnly : input,
+          acknowledge.token
+        );
+      } catch (err) {
+        // A newer app converted the note before this edit was stored. The
+        // edit is kept as a note of its own, as a pull keeps unsent edits.
+        if (!isNewerVersionRefusal(err) || input.body === undefined) throw err;
+        await createNoteIn(
+          here?.parent_collection_id ?? null,
+          `${here?.title ?? 'Untitled'} (conflict, ${new Date().toISOString().slice(0, 10)})`,
+          'markdown',
+          input.body,
+          here?.tags ?? []
+        );
+        // The browser's draft of this edit is kept now, as after a save.
+        acknowledge();
+        return;
+      }
       if (yDoc && noteId === saved.id && storedRevision.id === saved.id) {
         storedRevision = takeInSaved(
           yDoc,
@@ -1654,7 +1699,8 @@
   {/if}
   {#if isTrashed}
     <TrashBanner {noteId} />
-  {:else if unknownContent}
+  {/if}
+  {#if unknownContent}
     <ViewOnlyBanner
       message={tUi(
         unknownContentIsMath
@@ -1662,7 +1708,7 @@
           : 'editor.unknownContent.banner'
       )}
     />
-  {:else if isReadOnlyScope}
+  {:else if isReadOnlyScope && !isTrashed}
     <ViewOnlyBanner />
   {/if}
   {#if searchOpen}
@@ -1733,7 +1779,7 @@
           <div class="mx-auto max-w-3xl" class:mobile-inline-title={mobile}>
             <NoteInlineTitle
               {noteId}
-              readonly={isReadOnly}
+              readonly={isTrashed || isReadOnlyScope}
               compact={mobile}
               onEnter={focusBodyStart}
             />

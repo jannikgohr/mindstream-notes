@@ -138,9 +138,13 @@ async fn fetch_note_key(
 }
 
 /// Where the note `id` lives on the server: its item uid and the
-/// collection it is an item of. `None` when it has not been pushed.
+/// collection it is an item of. `None` when it has not been pushed, and for a
+/// note of a version this app cannot write, whose room it must not join.
 pub fn room_of(db: &Db, id: &str) -> AppResult<Option<(String, String)>> {
     db.with_conn(|c| {
+        if !mindstream_storage_core::note_schema::content_writable(c, id)? {
+            return Ok(None);
+        }
         let note_lookup: Option<(Option<String>, Option<String>)> = c
             .query_row(
                 &format!(

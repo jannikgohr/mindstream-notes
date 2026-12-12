@@ -3,7 +3,8 @@
 // by writing its own rows the way that app would push them. r runs this one.
 //   N1: r renames and moves it without opening it. Both stand, and its
 //   content and version stay as the newer app wrote them.
-//   N3: r opens it and types. Nothing r types is stored or pushed.
+//   N3: r opens it: read-only, with a request to update. Nothing r types
+//   lands, is stored or is pushed.
 //   N2: a note of this version that r edits offline while the newer app
 //   converts it. r takes the conversion whole and keeps its edit as a
 //   conflict copy of its own version.
@@ -106,17 +107,24 @@ await scenario(
           ?.textContent?.includes('OPEN-ONE')
       )
     );
-    await typeAtEnd(r, ' TYPED-ON-READER');
-    await waitInPage(r, 'the typing did not reach N3', () =>
-      Boolean(
+    // Read-only, with the request to update: typing does not land.
+    await waitInPage(
+      r,
+      'N3 opened without the update notice or editable',
+      () =>
+        document.body.innerText.includes(
+          'A newer version of Mindstream made this note'
+        ) &&
         document
           .querySelector('.ProseMirror')
-          ?.textContent?.includes('TYPED-ON-READER')
-      )
+          ?.getAttribute('contenteditable') === 'false'
     );
-    await waitInPage(r, 'the save of N3 was not refused', () =>
-      Boolean(document.querySelector('[aria-label="Save failed"]'))
+    await typeAtEnd(r, ' TYPED-ON-READER');
+    const shown = await r.client.execute(
+      () => document.querySelector('.ProseMirror')?.textContent ?? ''
     );
+    if (shown.includes('TYPED-ON-READER'))
+      problems.push('r: typing landed in N3');
     const typed = contentOf(r, n3);
     say(
       `r: N3 after typing: ${JSON.stringify(typed.body)}, version ${typed.version}`
@@ -144,10 +152,13 @@ await scenario(
         timeoutMsg: 'r did not save its offline edit'
       }
     );
-    await openNote(r, n3);
+    // N2 stays open in the editor while the conversion arrives.
     await step(w);
     writeAsNewer(w, n2, ['CONVERTED-LINE']);
     await step(w);
+    // Typed just before the pull: still waiting for its autosave, or stored
+    // as an unsent edit by then. Either way it is kept.
+    await typeAtEnd(r, ' PENDING-EDIT');
     say(`r pulls the conversion: ${JSON.stringify(await step(r))}`);
     const converted = contentOf(r, n2);
     if (converted.version !== 3 || converted.body !== 'CONVERTED-LINE') {
@@ -155,10 +166,41 @@ await scenario(
         `r: N2 is ${JSON.stringify(converted.body)} at version ${converted.version}`
       );
     }
-    const copies = r.query<{ version: number | null }>(
-      "SELECT payload_schema AS version FROM notes WHERE title LIKE 'SL Convert (conflict,%'"
+    // The open editor left the document and shows the conversion read-only.
+    await waitInPage(
+      r,
+      'the open N2 did not turn read-only',
+      () =>
+        document.body.innerText.includes(
+          'A newer version of Mindstream made this note'
+        ) &&
+        document
+          .querySelector('.ProseMirror')
+          ?.getAttribute('contenteditable') === 'false' &&
+        Boolean(
+          document
+            .querySelector('.ProseMirror')
+            ?.textContent?.includes('CONVERTED-LINE')
+        )
     );
-    if (copies.length !== 1 || copies[0].version !== null) {
+    // As many copies as edits the pull and the refused save each kept, all of
+    // this app's version, the last word in one of them. The refused save's
+    // copy is written after the editor turned read-only.
+    const copiesOf = () =>
+      r.query<{ version: number | null; body: string }>(
+        "SELECT payload_schema AS version, body FROM notes WHERE title LIKE 'SL Convert (conflict,%'"
+      );
+    await r.client.waitUntil(
+      async () => copiesOf().some((c) => c.body.includes('PENDING-EDIT')),
+      { timeout: 20_000, timeoutMsg: 'r: no copy holds PENDING-EDIT' }
+    );
+    const copies = copiesOf();
+    say(`r: copies of N2 ${JSON.stringify(copies)}`);
+    if (
+      !copies.length ||
+      copies.some((c) => c.version !== null) ||
+      !copies.some((c) => c.body.includes('PENDING-EDIT'))
+    ) {
       problems.push(`r: conflict copies of N2 ${JSON.stringify(copies)}`);
     }
     await step(r);
@@ -186,7 +228,25 @@ await scenario(
           marks: ['CONVERTED-LINE'],
           absent: ['OFFLINE-EDIT']
         },
-        { title: 'SL Convert', copy: true, at: '/', marks: ['OFFLINE-EDIT'] }
+        // The pending edit's copy, from the refused save, comes first by
+        // title; the pull's copy of the stored edit follows. When the
+        // autosave beat the pull, the pull's copy holds both.
+        {
+          title: 'SL Convert',
+          copy: true,
+          at: '/',
+          marks: ['OFFLINE-EDIT', 'PENDING-EDIT']
+        },
+        ...(copies.length > 1
+          ? [
+              {
+                title: 'SL Convert',
+                copy: true,
+                at: '/',
+                marks: ['OFFLINE-EDIT']
+              }
+            ]
+          : [])
       ],
       folders: [{ name: 'SL Target', at: '/SL Target' }]
     };

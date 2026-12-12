@@ -323,3 +323,17 @@ fn a_vault_whose_connection_cannot_take_the_rule_is_not_opened() {
     drop(conn);
     let _ = std::fs::remove_file(&path);
 }
+
+/// What the tree and the editors read to show the note read-only.
+#[test]
+fn a_note_of_an_unknown_version_says_so_in_its_summary() {
+    let conn = vault();
+    let newer = note(&conn, NoteKind::Markdown, Some(NEWER));
+    let classic = note(&conn, NoteKind::Markdown, Some(2));
+    assert!(notes::load(&conn, &newer).unwrap().summary.newer_version);
+    assert!(!notes::load(&conn, &classic).unwrap().summary.newer_version);
+    let listed = notes::list(&conn, true).unwrap();
+    let flag = |id: &str| listed.iter().find(|n| n.id == id).unwrap().newer_version;
+    assert!(flag(&newer));
+    assert!(!flag(&classic));
+}

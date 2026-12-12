@@ -164,6 +164,10 @@ pub struct NoteSummary {
     /// as valid typed data.
     #[serde(default = "default_note_kind")]
     pub note_kind: NoteKind,
+    /// Of a version this app cannot write (`note_schema`): shown read-only,
+    /// with a request to update.
+    #[serde(default)]
+    pub newer_version: bool,
 }
 
 pub fn default_note_kind() -> NoteKind {
@@ -254,6 +258,10 @@ pub(crate) fn row_to_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<NoteSu
         space_id: row.get("space_id")?,
         favourite: row.get("favourite")?,
         pushed: row.get("pushed")?,
+        newer_version: !crate::note_schema::is_known(
+            &row.get::<_, String>("note_kind")?,
+            row.get("payload_schema")?,
+        ),
         note_kind: row.get("note_kind")?,
     })
 }
@@ -286,7 +294,7 @@ fn load_all_tags(conn: &Connection) -> AppResult<HashMap<String, Vec<String>>> {
 
 const LIST_ALL_SQL: &str = "SELECT id, parent_collection_id, title, position, created, modified,
         trashed_at, space_id, EXISTS(SELECT 1 FROM favourites f WHERE f.id = notes.id) AS favourite,
-        note_kind,
+        note_kind, payload_schema,
         EXISTS(SELECT 1 FROM sync_items s
                 WHERE s.kind = 'note' AND s.row_id = notes.id AND s.state = 'live') AS pushed
  FROM notes
@@ -299,7 +307,7 @@ pub fn list(conn: &Connection, include_trashed: bool) -> AppResult<Vec<NoteSumma
         "SELECT id, parent_collection_id, title, position, created, modified,
                 trashed_at, space_id,
                 EXISTS(SELECT 1 FROM favourites f WHERE f.id = active_notes.id) AS favourite,
-                note_kind,
+                note_kind, payload_schema,
                 EXISTS(SELECT 1 FROM sync_items s
                         WHERE s.kind = 'note' AND s.row_id = active_notes.id
                           AND s.state = 'live') AS pushed
@@ -362,7 +370,7 @@ pub fn load(conn: &Connection, id: &str) -> AppResult<Note> {
         "SELECT id, parent_collection_id, title, position, created, modified,
                 trashed_at, space_id,
                 EXISTS(SELECT 1 FROM favourites f WHERE f.id = notes.id) AS favourite,
-                note_kind,
+                note_kind, payload_schema,
                 EXISTS(SELECT 1 FROM sync_items s
                         WHERE s.kind = 'note' AND s.row_id = notes.id AND s.state = 'live')
                     AS pushed,
@@ -462,7 +470,8 @@ pub fn create_as(
     input: CreateNote,
     yrs_state: Option<Vec<u8>>,
 ) -> AppResult<Note> {
-    if (!input.tags.is_empty() || input.plugin_data.is_some()) && conn.is_autocommit() {
+    // Tags, plugin data and the attachments the body shows go in with the row.
+    if conn.is_autocommit() {
         let tx = conn.unchecked_transaction()?;
         let note = create_as(&tx, id, input, yrs_state)?;
         tx.commit()?;
@@ -515,6 +524,8 @@ pub fn create_as(
         stmt.execute(params![id, tag])?;
     }
     drop(stmt);
+    // What the body shows is the note's too, as after a save.
+    crate::assets::register_body_refs(conn, &id, &body)?;
     if plugin_data_state.is_some() {
         crate::plugin_data::settle(conn)?;
     }
@@ -821,6 +832,36 @@ mod list_tests {
 #[cfg(test)]
 mod create_tests {
     use super::*;
+
+    /// A note made with a body that shows another note's image, such as a
+    /// copy of an edit, keeps that image when the other note goes.
+    #[test]
+    fn a_note_created_with_a_body_keeps_the_images_it_shows() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::migrations::run(&mut conn).unwrap();
+        let input = |body: Option<String>| CreateNote {
+            title: None,
+            body,
+            parent_collection_id: None,
+            note_kind: None,
+            tags: Vec::new(),
+            plugin_data: None,
+        };
+        let first = create(&conn, input(None)).unwrap().summary.id;
+        let image = crate::assets::store_deduped(&conn, &first, "image/png", &[1, 2, 3])
+            .unwrap()
+            .id;
+        let copy = create(
+            &conn,
+            input(Some(format!("![pic](asset:mindstream/{image})"))),
+        )
+        .unwrap()
+        .summary
+        .id;
+        purge(&conn, &first).unwrap();
+        let space = crate::spaces::id(None);
+        assert!(crate::assets::load(&conn, space, &image).is_ok(), "{copy}");
+    }
 
     #[test]
     fn a_note_is_created_with_its_tags_in_one_write() {

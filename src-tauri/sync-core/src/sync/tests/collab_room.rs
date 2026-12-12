@@ -58,3 +58,34 @@ fn only_a_refusal_ends_the_attempts_to_enter_a_room() {
         assert!(!room_entry_refused(&transient), "{transient}");
     }
 }
+
+/// A note of a version this app cannot write has no room here: an editor in
+/// it could send edits the storage refuses.
+#[test]
+fn a_note_of_an_unknown_version_has_no_room() {
+    let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE spaces SET collection_uid = 'col_vault' WHERE id = 'vault'",
+            [],
+        )?;
+        c.execute(
+            "INSERT INTO notes (id, title, created, modified) VALUES ('n', 'N', 1, 1)",
+            [],
+        )?;
+        mindstream_storage_core::sync_items::live_for_tests(c, "notes", "n", "uid_n", "e");
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        room_of(&db, "n").unwrap(),
+        Some(("col_vault".to_string(), "uid_n".to_string()))
+    );
+    db.with_conn(|c| {
+        mindstream_storage_core::note_schema::write_pulled(c, ["n"], || {
+            Ok(c.execute("UPDATE notes SET payload_schema = 3 WHERE id = 'n'", [])?)
+        })
+    })
+    .unwrap();
+    assert_eq!(room_of(&db, "n").unwrap(), None);
+}

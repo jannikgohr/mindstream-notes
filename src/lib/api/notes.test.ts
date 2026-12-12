@@ -163,6 +163,13 @@ describe('notes api (Tauri parse path)', () => {
     });
   });
 
+  it('a note of a newer version says so after parsing', async () => {
+    invoke.mockResolvedValue({ ...NOTE, newer_version: true });
+    expect((await loadNote('n1')).newer_version).toBe(true);
+    invoke.mockResolvedValue({ ...NOTE, newer_version: false });
+    expect((await loadNote('n1')).newer_version).toBeUndefined();
+  });
+
   it('parseNoteSummary rejects an unsupported note kind', async () => {
     invoke.mockResolvedValue({ ...NOTE, note_kind: 'bogus' });
     await expect(loadNote('n1')).rejects.toThrow(/not a supported note kind/);
