@@ -10,7 +10,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import * as Y from 'yjs';
 import { append, createFolder, createNote, moveNote } from '../helpers/data.js';
-import { pause, say } from '../helpers/log.js';
+import { say } from '../helpers/log.js';
 import { scenario } from '../helpers/scenario.js';
 import { step } from '../helpers/sync.js';
 import { openNote, reload, typeAtEnd, waitInPage } from '../helpers/ui.js';
@@ -107,7 +107,6 @@ await scenario(
       )
     );
     await typeAtEnd(r, ' TYPED-ON-READER');
-    // Typed into the editor; the editor saves within a second or two.
     await waitInPage(r, 'the typing did not reach N3', () =>
       Boolean(
         document
@@ -115,7 +114,9 @@ await scenario(
           ?.textContent?.includes('TYPED-ON-READER')
       )
     );
-    await pause(4_000);
+    await waitInPage(r, 'the save of N3 was not refused', () =>
+      Boolean(document.querySelector('[aria-label="Save failed"]'))
+    );
     const typed = contentOf(r, n3);
     say(
       `r: N3 after typing: ${JSON.stringify(typed.body)}, version ${typed.version}`
