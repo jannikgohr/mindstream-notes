@@ -1,7 +1,10 @@
 name: Browser SQLite
 
 on:
+  # Default types plus ready_for_review: a draft skips the jobs below, and
+  # marking it ready runs them.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'src-tauri/storage-core/**'
       - 'src-tauri/sync-core/**'
@@ -50,6 +53,7 @@ permissions:
 # apt-get update fails on a Microsoft source that answers 403.
 jobs:
   sqlite:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -101,6 +105,7 @@ jobs:
   # server that hosts the build, with a native client made from the same
   # engine on the other side. See docs/internal/browser-support.md.
   browser-sync:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     services:

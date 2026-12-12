@@ -45,11 +45,12 @@ Code changes run T1 on Linux, where its tests also measure coverage. Windows
 and macOS join for pushes to `main`, manual runs, the `ci:all-os` label, and PRs
 that change platform code: a changed file that names a system in a `cfg`,
 `process.platform` or its file name, or a change to dependencies, build
-configuration or the plugin runtime. Ready code PRs also run T2
-and T3; draft PRs skip both. T4 runs for collaboration changes, pushes to
-`main` and overrides. The `ci:app-e2e` label or a manual workflow run enables
-every suite, drafts and docs-only changes included. Other labels don't rerun
-the tests. `src-tauri/scripts/ci-test-plan.mjs` makes these decisions.
+configuration or the plugin runtime. Code changes also run T2 and T3. T4 runs
+for collaboration changes, pushes to `main` and overrides. The `ci:app-e2e`
+label or a manual workflow run enables every suite, docs-only changes included.
+Other labels don't rerun the tests. A draft PR runs none of the tiers, labels
+or not; marking it ready runs them once.
+`src-tauri/scripts/ci-test-plan.mjs` makes these decisions.
 
 ## Android is not a tier yet
 

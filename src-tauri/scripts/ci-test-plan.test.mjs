@@ -2,13 +2,32 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { desktopSystems, testPlan } from './ci-test-plan.mjs';
 
-const pr = { event: 'pull_request', code: true, draft: false, labels: [] };
+const pr = {
+  event: 'pull_request',
+  code: true,
+  server: true,
+  draft: false,
+  labels: []
+};
 
-test('drafts keep code checks but defer E2E until ready', () => {
-  const draft = testPlan({ ...pr, draft: true, collab: true });
-  assert.equal(draft.code, true);
-  assert.equal(draft.e2e, false);
-  assert.equal(testPlan({ ...pr, action: 'ready_for_review' }).e2e, true);
+test('drafts run no checks, whatever their labels, until marked ready', () => {
+  for (const extra of [
+    {},
+    { action: 'labeled', label: 'ci:app-e2e', labels: ['ci:app-e2e'] },
+    { action: 'labeled', label: 'ci:all-os', labels: ['ci:all-os'] }
+  ]) {
+    const draft = testPlan({ ...pr, draft: true, collab: true, ...extra });
+    assert.equal(draft.code, false);
+    assert.equal(draft.server, false);
+  }
+  const ready = testPlan({ ...pr, action: 'ready_for_review' });
+  assert.equal(ready.code, true);
+  assert.equal(ready.server, true);
+});
+
+test('server checks follow server changes', () => {
+  assert.equal(testPlan({ ...pr, server: false }).server, false);
+  assert.equal(testPlan({ ...pr, event: 'push' }).server, true);
 });
 
 test('ordinary PRs only run the single-client suite', () => {
@@ -25,24 +44,27 @@ test('collaboration changes run each suite once', () => {
   ]);
 });
 
-test('docs-only changes skip E2E on PRs and main', () => {
+test('docs-only changes skip the code checks on PRs and main', () => {
   for (const event of ['pull_request', 'push']) {
-    const plan = testPlan({ ...pr, event, code: false });
-    assert.equal(plan.code, false);
-    assert.equal(plan.e2e, false);
+    assert.equal(testPlan({ ...pr, event, code: false }).code, false);
   }
 });
 
-test('manual and labeled runs override draft and docs gates', () => {
+test('manual runs and the app-e2e label override the docs gate', () => {
   for (const override of [
     { event: 'workflow_dispatch' },
     { action: 'labeled', label: 'ci:app-e2e', labels: ['ci:app-e2e'] }
   ]) {
-    const plan = testPlan({ ...pr, draft: true, code: false, ...override });
+    const plan = testPlan({ ...pr, code: false, ...override });
     assert.equal(plan.code, true);
-    assert.equal(plan.e2e, true);
     assert.equal(plan.suites.length, 4);
   }
+});
+
+test('a manual run, which has no path filter, tests the server too', () => {
+  const plan = testPlan({ event: 'workflow_dispatch' });
+  assert.equal(plan.code, true);
+  assert.equal(plan.server, true);
 });
 
 test('unrelated labels do not rerun checks even with an existing override label', () => {
@@ -53,12 +75,12 @@ test('unrelated labels do not rerun checks even with an existing override label'
     labels: ['ci:app-e2e', 'bug']
   });
   assert.equal(plan.code, false);
-  assert.equal(plan.e2e, false);
+  assert.equal(plan.server, false);
 });
 
 test('main code pushes run every suite', () => {
   const plan = testPlan({ ...pr, event: 'push' });
-  assert.equal(plan.e2e, true);
+  assert.equal(plan.code, true);
   assert.equal(plan.suites.length, 4);
 });
 

@@ -32,8 +32,8 @@ For a Bits UI, Svelte, or supporting dependency update:
    if another process owns port 1440 rather than testing an unknown build.
 4. Run the packaged-app tests in Linux CI. Playwright WebKit helps catch
    engine differences, but does not reproduce the WebKitGTK/native IPC
-   environment completely. Ready PRs enable E2E; for a draft use the existing
-   `ci:app-e2e` label or dispatch Test manually.
+   environment completely. Ready PRs enable E2E; for a draft, dispatch Test
+   manually on its branch.
 5. Remove a patch only when these behavior tests pass without it, including
    genuine close and reopen behavior.
 

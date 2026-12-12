@@ -1,7 +1,10 @@
 name: Build performance
 
 on:
+  # Default types plus ready_for_review: a draft skips the jobs below, and
+  # marking it ready runs them.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'src-tauri/Cargo.*'
       - 'src-tauri/build.rs'
@@ -26,6 +29,7 @@ concurrency:
 
 jobs:
   development:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
