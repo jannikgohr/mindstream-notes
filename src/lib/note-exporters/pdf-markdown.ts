@@ -1,5 +1,5 @@
 import { markdownLine as plainLine } from '$lib/notes-export/markdown';
-import workerUrl from 'pdfjs-dist/build/pdf.worker.mjs?url';
+import { loadPdfjs } from '$lib/pdf/pdfjs';
 import type { PdfAnnotation } from '$lib/pdf/types';
 
 export async function annotationsMarkdown(
@@ -7,8 +7,7 @@ export async function annotationsMarkdown(
   bytes: Uint8Array,
   annotations: PdfAnnotation[]
 ): Promise<string> {
-  const pdfjs = await import('pdfjs-dist');
-  pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+  const pdfjs = await loadPdfjs();
   const task = pdfjs.getDocument({ data: bytes.slice() });
   const lines = [`# ${plainLine(title)}`, ''];
   try {

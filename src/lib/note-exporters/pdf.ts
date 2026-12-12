@@ -1,5 +1,5 @@
 import * as Y from 'yjs';
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.mjs?url';
+import { loadPdfjs } from '$lib/pdf/pdfjs';
 import { fetchAssetBytes, loadNote, type Note } from '$lib/api';
 import { exportAnnotatedPdf } from '$lib/pdf/export-annotated-pdf';
 import {
@@ -62,8 +62,7 @@ async function applyFormValuesToPdf(
 ): Promise<Uint8Array> {
   if (formValues.size === 0) return pdfBytes;
 
-  const pdfjs = await import('pdfjs-dist');
-  pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+  const pdfjs = await loadPdfjs();
   const task = pdfjs.getDocument({ data: new Uint8Array(pdfBytes) });
   const doc = await task.promise;
   try {

@@ -9,18 +9,7 @@
    */
   import { onDestroy } from 'svelte';
   import { AlertTriangle, Loader2 } from '@lucide/svelte';
-  import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.mjs?url';
-
-  type PdfJs = typeof import('pdfjs-dist');
-
-  let pdfjsPromise: Promise<PdfJs> | null = null;
-  function loadPdfJs(): Promise<PdfJs> {
-    pdfjsPromise ??= import('pdfjs-dist').then((pdfjs) => {
-      pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
-      return pdfjs;
-    });
-    return pdfjsPromise;
-  }
+  import { loadPdfjs } from '$lib/pdf/pdfjs';
 
   interface Props {
     bytes: Uint8Array;
@@ -56,7 +45,7 @@
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let task: any = null;
     try {
-      const pdfjs = await loadPdfJs();
+      const pdfjs = await loadPdfjs();
       // pdf.js takes ownership of the buffer it's given; hand it a copy so the
       // caller's bytes (and any concurrent re-render) stay valid.
       task = pdfjs.getDocument({ data: data.slice() });

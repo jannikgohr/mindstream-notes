@@ -1,16 +1,4 @@
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.mjs?url';
-
-type PdfJs = typeof import('pdfjs-dist');
-
-let pdfjsPromise: Promise<PdfJs> | null = null;
-
-async function loadPdfJs(): Promise<PdfJs> {
-  pdfjsPromise ??= import('pdfjs-dist').then((pdfjs) => {
-    pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
-    return pdfjs;
-  });
-  return pdfjsPromise;
-}
+import { loadPdfjs } from './pdfjs';
 
 /**
  * Minimal shape of a loaded pdf.js document we need for text extraction.
@@ -51,7 +39,7 @@ export async function extractTextFromDocument(
 
 /** Extract all text from raw PDF bytes, opening (and disposing) a document. */
 export async function extractPdfText(bytes: Uint8Array): Promise<string> {
-  const pdfjs = await loadPdfJs();
+  const pdfjs = await loadPdfjs();
   const task = pdfjs.getDocument({ data: bytes.slice() });
   const doc = await task.promise;
   try {
