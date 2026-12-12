@@ -132,10 +132,15 @@ impl Drop for Slot<'_> {
 }
 
 impl Slots {
-    fn acquire(&self, max: usize, wait: Duration) -> HostResult<Slot<'_>> {
-        let deadline = Instant::now() + wait;
+    /// `None` waits for a slot for good.
+    fn acquire(&self, max: usize, wait: Option<Duration>) -> HostResult<Slot<'_>> {
+        let deadline = wait.map(|wait| Instant::now() + wait);
         let mut used = self.used.lock().unwrap_or_else(|e| e.into_inner());
         while *used >= max {
+            let Some(deadline) = deadline else {
+                used = self.freed.wait(used).unwrap_or_else(|e| e.into_inner());
+                continue;
+            };
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return Err(HostError::Unavailable(
@@ -162,6 +167,7 @@ pub struct WasmRuntime {
     ticker: ticker::Ticker,
     slots: Slots,
     max_concurrent: usize,
+    slot_wait: Option<Duration>,
 }
 
 static GLOBAL: OnceLock<Result<WasmRuntime, String>> = OnceLock::new();
@@ -194,6 +200,7 @@ impl WasmRuntime {
             ticker,
             slots: Slots::default(),
             max_concurrent: MAX_CONCURRENT,
+            slot_wait: Some(SLOT_WAIT),
         })
     }
 
@@ -394,7 +401,7 @@ impl WasmRuntime {
         let fail = |detail: String| HostError::Invalid(format!("wasm ({plugin_id}): {detail}"));
 
         let started = Instant::now();
-        let _slot = self.slots.acquire(self.max_concurrent, SLOT_WAIT)?;
+        let _slot = self.slots.acquire(self.max_concurrent, self.slot_wait)?;
         let (prepared, source) =
             self.prepare_verified(call.component, verified, bundled, call.cache_dir)?;
         let prepare = started.elapsed();
@@ -426,6 +433,8 @@ impl WasmRuntime {
         });
         store.set_epoch_deadline(1);
         store.epoch_deadline_callback(|ctx| {
+            #[cfg(test)]
+            tests::guest_reached_a_tick();
             ctx.data().host.check().map_err(wasmtime::Error::new)?;
             Ok(UpdateDeadline::Continue(1))
         });
