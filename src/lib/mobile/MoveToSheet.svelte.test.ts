@@ -1,6 +1,7 @@
 import { cleanup, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { Collection } from '$lib/api';
+import type { Collection, NoteSummary } from '$lib/api';
+import { tick } from 'svelte';
 import { tree } from '$lib/stores/tree.svelte';
 import MoveToSheet, { type MoveTarget } from './MoveToSheet.svelte';
 
@@ -60,5 +61,25 @@ describe('MoveToSheet', () => {
     expect(document.getElementById(describedBy)?.textContent?.trim()).toBe(
       reason
     );
+  });
+
+  it('disables the root for a note already there', () => {
+    seed([folder('Projects', null)]);
+    tree.notesById = {
+      n1: { id: 'n1', parent_collection_id: null } as NoteSummary
+    };
+    show({ kind: 'note', id: 'n1', currentParent: null });
+    expect(target('Root')?.disabled).toBe(true);
+    expect(screen.getByText('Already in this folder')).toBeTruthy();
+    expect(target('Projects')?.disabled).toBe(false);
+  });
+
+  it("shows a folder's subfolders once it is expanded", async () => {
+    seed([folder('Projects', null), folder('Inner', 'Projects')]);
+    show({ kind: 'folder', id: 'missing', currentParent: null });
+    expect(target('Inner')).toBeNull();
+    screen.getByRole('button', { name: 'Expand folder' }).click();
+    await tick();
+    expect(target('Inner')).not.toBeNull();
   });
 });

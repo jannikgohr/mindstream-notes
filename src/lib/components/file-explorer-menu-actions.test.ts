@@ -247,7 +247,8 @@ describe('note actions (home)', () => {
   });
 
   it('wires open / export / rename / move / delete', async () => {
-    tree.notesById = { n1: note() };
+    tree.notesById = { n1: note({ parent_collection_id: 'p' }) };
+    tree.collectionsById = { p: folder({ id: 'p' }) };
     const runExport = vi.fn();
     h.exportersForNote.mockReturnValue([
       { id: 'md', label: 'Markdown', run: runExport }
@@ -352,7 +353,10 @@ describe('note actions (editable shared scope)', () => {
 
 describe('folder actions (home)', () => {
   it('wires create-inside, rename, move, sharing and delete', async () => {
-    tree.collectionsById = { f1: folder() };
+    tree.collectionsById = {
+      p: folder({ id: 'p' }),
+      f1: folder({ parent_collection_id: 'p' })
+    };
     authSession.current = { server_type: 'etebase' } as never;
     const ctx = context();
     const { menuItemsForTarget } = createMenuBuilder(ctx);
@@ -449,6 +453,11 @@ describe('batch actions', () => {
   ];
 
   it('home batch moves to root and deletes (with confirm)', async () => {
+    tree.notesById = {
+      n1: note({ parent_collection_id: 'p' }),
+      n2: note({ id: 'n2' })
+    };
+    tree.collectionsById = { p: folder({ id: 'p' }) };
     const { menuItemsForBatch } = createMenuBuilder(context());
     const items = await menuItemsForBatch(refs);
 
