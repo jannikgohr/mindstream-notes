@@ -4,6 +4,15 @@ use serde_json::{json, Value};
 wit_bindgen::generate!({ path: "../../wit", world: "mindstream:plugin/plugin" });
 use mindstream::plugin::{native_tools, runtime};
 
+/// The host's words for why a call failed, as a person reads them.
+fn host_error(e: mindstream::plugin::types::Error) -> String {
+    use mindstream::plugin::types::Error;
+    match e {
+        Error::Denied(permission) => format!("permission {permission} was not granted"),
+        Error::Invalid(message) | Error::Unavailable(message) | Error::Failed(message) => message,
+    }
+}
+
 fn ascii_space(c: char) -> bool {
     matches!(c, '\t'..='\r' | ' ')
 }
@@ -44,7 +53,7 @@ fn diagnostics(stderr: &str) -> Vec<Value> {
 
 fn render(input: &Value) -> Result<Value, String> {
     if !runtime::has_permission("nativeTools.runDeclared")
-        || !native_tools::available("typst").map_err(|e| format!("{e:?}"))?
+        || !native_tools::available("typst").map_err(host_error)?
     {
         return Ok(json!({"sourceOnly": true, "diagnostics": []}));
     }
@@ -60,7 +69,7 @@ fn render(input: &Value) -> Result<Value, String> {
             output_base64: true,
         },
     )
-    .map_err(|e| format!("{e:?}"))?;
+    .map_err(host_error)?;
     Ok(if result.timed_out {
         json!({
             "preview": {"mime": "application/pdf", "dataBase64": ""},
@@ -107,7 +116,7 @@ fn export_document(input: &Value) -> Result<Value, String> {
             output_base64: true,
         },
     )
-    .map_err(|e| format!("{e:?}"))?;
+    .map_err(host_error)?;
     if result.timed_out {
         return Err(format!("Typst timed out while exporting page {page}"));
     }
