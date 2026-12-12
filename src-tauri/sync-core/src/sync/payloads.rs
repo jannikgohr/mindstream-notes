@@ -153,31 +153,6 @@ pub(super) struct FavouritePayload {
     pub(super) unknown: Unknown,
 }
 
-/// A payload that keeps the fields this version does not know.
-pub(super) trait CarriesUnknown {
-    fn unknown(&mut self) -> &mut Unknown;
-    fn into_unknown(self) -> Unknown;
-}
-
-macro_rules! carries_unknown {
-    ($($payload:ty),*) => {$(
-        impl CarriesUnknown for $payload {
-            fn unknown(&mut self) -> &mut Unknown {
-                &mut self.unknown
-            }
-            fn into_unknown(self) -> Unknown {
-                self.unknown
-            }
-        }
-    )*};
-}
-carries_unknown!(
-    FolderPayload,
-    AssetPayload,
-    SignaturePayload,
-    FavouritePayload
-);
-
 impl NotePayload {
     /// A note as another device sent it, its move order bounded, see
     /// [`MoveKey::pulled`].

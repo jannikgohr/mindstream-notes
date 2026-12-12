@@ -162,7 +162,12 @@ whose only unsent changes are data writes takes the name and place a pull
 brings (`notes.data_rev`). Any other unsent change, a body edit included, keeps
 the local name and place over a rename pulled meanwhile. A later move pulled
 meanwhile still places the row: it takes that move's folder, position and
-trash state together, as trashing is a move.
+trash state together, as trashing is a move. A push follows the same rules:
+a revision another device put up after this device's pull is applied as a
+pull applies it before anything goes up (`push::pull_unseen`). Apps before
+0.5.2 merged it into their push instead and sent their own name, folder and
+trash state, so a push from one of them can still undo a move or trash
+made on another device in that window.
 
 ### Moves between spaces are linked end to end — _by design_
 
@@ -280,8 +285,8 @@ own `encryption_key` is derived and cannot fail.
 - **The row stays as it was.** Nothing is written to it, and it is not marked
   for a push. A local edit goes up as usual: a push builds on the server's
   current revision (`fetch_existing`), so it writes over the one that does not
-  read, and `acknowledge_push` ends the entry. `refetch_and_remerge` treats a
-  revision that does not read like a deleted one on a conflict.
+  read, and `acknowledge_push` ends the entry. A push that meets one on a
+  conflict starts over and writes over it the same way.
 - **A later revision is read again.** It comes with the next pull because the
   server lists it past the cursor. One that reads ends the entry, one that
   does not updates it. Nothing retries an unchanged item: a newer app that

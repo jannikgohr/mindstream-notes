@@ -1,8 +1,9 @@
 //! Push half of the sync loop: send the local rows that changed to Etebase.
 //!
 //! Every `push_*` builds items from the rows `local_rows` hands it and
-//! commits them through [`transact_or_resolve`], which retries a
-//! conflicting transaction after re-merging the server's copy. A note or
+//! commits them in one transaction. The push never merges: a revision it
+//! did not build on is applied by the pull's rules first ([`pull_unseen`]),
+//! and the push starts over from the rows as they then are. A note or
 //! folder that moved here from another space goes up in one request with
 //! the delete of the item it left, each naming the other (see `claim`).
 
@@ -172,23 +173,46 @@ async fn first_uploads<R>(
     Ok((rows, named))
 }
 
-/// The reason a push gives when an item it meant to create under a named
-/// uid was created by another device first. Pushing that kind again leaves
-/// those rows to the next pull, and the refused item is one fewer to race
-/// for each time.
-const TAKEN_FIRST: &str = "taken_first";
+/// How many times a push of one kind goes through its rows. Each pass after
+/// the first follows one that found another device's revision of a row and
+/// took it in. Past the last, the rows left wait for the next sync, so a
+/// device that keeps rewriting an item cannot keep this one pushing.
+const PASSES: usize = 4;
 
-fn taken_first(err: &AppError) -> bool {
-    matches!(err, AppError::Refused { reason, .. } if *reason == TAKEN_FIRST)
+/// How one pass of a push ended.
+#[derive(PartialEq, Eq)]
+enum Pass {
+    Done,
+    /// It took in another device's revision, or the transaction met one:
+    /// the push starts over from the rows as they now are.
+    Again,
 }
 
-fn server_error(doing: &str, err: EtebaseError) -> AppError {
-    match &err {
-        EtebaseError::Conflict(message) if message.starts_with(TAKEN_FIRST) => AppError::Refused {
-            reason: TAKEN_FIRST,
-            message: format!("{doing}: {err}"),
-        },
-        _ => crate::error::from_server(doing, err),
+/// Each `push_*` says whether it got through its rows. One that did not
+/// leaves the rest of its space's push for the next sync too: a note must
+/// not go up before its folder, nor an attachment before its note.
+fn passes_spent(kind: &str, scope: Option<&str>) {
+    log::info!(
+        "[sync] {kind} of space {}: changed on the server on every pass; the rest waits for the next sync",
+        spaces::id(scope)
+    );
+}
+
+/// Send `items` in one transaction. `false` when the server has a revision
+/// of one of them this push did not build on: nothing went up, and the push
+/// starts over and takes that revision in first. Etebase does not say which
+/// item it was.
+#[maybe_async::maybe_async]
+async fn commit(im: &ItemManager, items: &[Item], doing: &str) -> AppResult<bool> {
+    #[cfg(test)]
+    tests::committing();
+    match im.transaction(items.iter(), None).await {
+        Ok(()) => Ok(true),
+        Err(EtebaseError::Conflict(msg)) => {
+            log::warn!("[sync] {doing} met a newer revision; pushing again: {msg}");
+            Ok(false)
+        }
+        Err(e) => Err(crate::error::from_server(doing, e)),
     }
 }
 
@@ -236,8 +260,7 @@ async fn pull_unseen(
     kind: ItemKind,
     scope: Option<&str>,
     existing: &HashMap<String, Item>,
-    report: &mut SyncReport,
-    mut assets_pulled: Option<&mut Vec<String>>,
+    delta: &mut SyncDelta,
 ) -> AppResult<Unseen> {
     let space = spaces::id(scope);
     let mut found = Unseen {
@@ -277,6 +300,26 @@ async fn pull_unseen(
     if wanted.is_empty() {
         return Ok(found);
     }
+    // A move into a folder this device does not have yet: the next pull
+    // brings both. Only for the row the item is, which that pull is sure to
+    // write. A parent this device has goes by the pull's own rule, here as
+    // there.
+    let into_missing = |uid: &str, id: &str, parent: Option<&str>| -> AppResult<bool> {
+        let Some(parent) = parent.filter(|_| unseen[uid] == id) else {
+            return Ok(false);
+        };
+        db.with_conn(|c| {
+            let here = c
+                .query_row(
+                    "SELECT 1 FROM collections WHERE id = ?1",
+                    params![parent],
+                    |_| Ok(()),
+                )
+                .optional()?;
+            Ok(here.is_none())
+        })
+    };
+    let report = &mut delta.report;
     let mut folders = Vec::new();
     for item in fetch_existing(im, &wanted, Existing::Content)
         .await?
@@ -289,66 +332,67 @@ async fn pull_unseen(
             continue;
         }
         let (uid, etag) = (item.uid(), item.etag());
-        match body {
+        let applied = match body {
             Body::Deleted => {
                 found.waiting.insert(uid.to_string());
+                false
             }
-            Body::Folder(payload) => {
-                // A move into a folder this device does not have yet: the
-                // next pull brings both. Only for the row it is, which that
-                // pull is sure to write. A parent this device has goes by the
-                // pull's own rule, here as there.
-                let missing = |parent: &str| {
-                    db.with_conn(|c| {
-                        let here = c
-                            .query_row(
-                                "SELECT 1 FROM collections WHERE id = ?1",
-                                params![parent],
-                                |_| Ok(()),
-                            )
-                            .optional()?;
-                        Ok(here.is_none())
-                    })
-                };
-                if payload.id == unseen[uid]
-                    && match payload.parent_folder_id.as_deref() {
-                        Some(parent) => missing(parent)?,
-                        None => false,
-                    }
-                {
-                    found.waiting.insert(uid.to_string());
-                    continue;
-                }
-                if let Pulled::Done(payload) = claim_folder(db, payload, uid, etag, scope, true)? {
+            Body::Folder(payload)
+                if into_missing(uid, &payload.id, payload.parent_folder_id.as_deref())? =>
+            {
+                found.waiting.insert(uid.to_string());
+                false
+            }
+            Body::Folder(payload) => match claim_folder(db, payload, uid, etag, scope, true)? {
+                Pulled::Done(payload) => {
                     folders.extend(payload);
                     report.folders_pulled += 1;
-                    found.applied = true;
+                    true
                 }
+                Pulled::Refused => false,
+            },
+            Body::Note(payload)
+                if into_missing(uid, &payload.id, payload.parent_folder_id.as_deref())? =>
+            {
+                found.waiting.insert(uid.to_string());
+                false
             }
-            Body::Asset(payload) => {
-                if let ApplyAssetOutcome::Applied(id) =
-                    apply_asset_payload(db, &payload, uid, etag, scope)?
-                {
-                    report.assets_pulled += 1;
-                    if let Some(pulled) = assets_pulled.as_deref_mut() {
-                        pulled.push(id);
+            Body::Note(payload) => match claim_pulled_note(db, &payload, uid, etag, scope, true)? {
+                Pulled::Done(written) => {
+                    if let Some(id) = written {
+                        delta.room_keys.note(&id, &payload.crypto_key, uid, etag);
+                        delta.notes_pulled_ids.push(id);
                     }
-                    found.applied = true;
+                    report.notes_pulled += 1;
+                    true
                 }
-            }
+                Pulled::Refused => false,
+            },
+            Body::Asset(payload) => match apply_asset_payload(db, &payload, uid, etag, scope)? {
+                ApplyAssetOutcome::Applied(id) => {
+                    report.assets_pulled += 1;
+                    delta.assets_pulled_ids.push(id);
+                    true
+                }
+                _ => false,
+            },
             Body::Signature(payload) => {
-                if db.with_conn_mut(|c| apply_signature_payload(c, &payload, uid, etag))? {
-                    report.signatures_pulled += 1;
-                    found.applied = true;
-                }
+                let applied =
+                    db.with_conn_mut(|c| apply_signature_payload(c, &payload, uid, etag))?;
+                report.signatures_pulled += usize::from(applied);
+                applied
             }
             Body::Favourite(payload) => {
-                if db.with_conn_mut(|c| apply_favourite_payload(c, &payload, uid, etag))? {
-                    report.favourites_pulled += 1;
-                    found.applied = true;
-                }
+                let applied =
+                    db.with_conn_mut(|c| apply_favourite_payload(c, &payload, uid, etag))?;
+                report.favourites_pulled += usize::from(applied);
+                applied
             }
-            Body::Missing | Body::Note(_) => {}
+            Body::Missing => false,
+        };
+        if applied {
+            report.conflicts_resolved += 1;
+            found.applied = true;
         }
     }
     repair_folder_parents(db, &folders)?;
@@ -614,8 +658,10 @@ fn deletion_for(
 }
 
 /// Send `items`, with the deletes the moves among them finish. Returns the
-/// indexes of the rows that went up. On a conflict the moves wait for the
-/// next sync, whose pull sees what changed, and the rest goes up.
+/// indexes of the rows that went up. When a move meets a change, the moves
+/// wait for the next sync, whose pull sees what changed, and the rest goes
+/// up. `None` when the rest met a revision this push did not build on, see
+/// [`commit`].
 #[maybe_async::maybe_async]
 async fn send(
     db: &Db,
@@ -623,7 +669,7 @@ async fn send(
     mut items: Vec<(usize, Item)>,
     origins: &HashMap<usize, Origin>,
     conflicts: &mut usize,
-) -> AppResult<Vec<(usize, Item)>> {
+) -> AppResult<Option<Vec<(usize, Item)>>> {
     let mut deletes: Vec<(String, Vec<&Item>)> = Vec::new();
     for (index, _) in &items {
         let Some((scope, item)) = origins.get(index).and_then(|o| o.source.as_ref()) else {
@@ -644,7 +690,7 @@ async fn send(
             .move_items(items.iter().map(|(_, item)| item), &sources)
             .await
         {
-            Ok(()) => return Ok(items),
+            Ok(()) => return Ok(Some(items)),
             Err(EtebaseError::Conflict(msg)) => {
                 log::warn!("[sync] a move met a change on the server; it waits a sync: {msg}");
                 *conflicts += 1;
@@ -657,15 +703,17 @@ async fn send(
             Err(e) => return Err(crate::error::from_server("transaction moves", e)),
         }
     }
-    let mut plain: Vec<Item> = items.iter().map(|(_, item)| item.clone()).collect();
-    transact_or_resolve(im, &mut plain, conflicts)
-        .await
-        .map_err(|e| server_error("transaction", e))?;
-    Ok(items
-        .into_iter()
-        .zip(plain)
-        .map(|((index, _), item)| (index, item))
-        .collect())
+    let plain: Vec<Item> = items.iter().map(|(_, item)| item.clone()).collect();
+    if !commit(im, &plain, "transaction").await? {
+        return Ok(None);
+    }
+    Ok(Some(
+        items
+            .into_iter()
+            .zip(plain)
+            .map(|((index, _), item)| (index, item))
+            .collect(),
+    ))
 }
 
 /// A row went up as a new item: what its move left behind is done, and
@@ -697,10 +745,29 @@ fn moved_up(conn: &Connection, table: &str, id: &str, came_from: Option<&Link>) 
 pub(super) async fn push_folders(
     db: &Db,
     im: &ItemManager,
-    report: &mut SyncReport,
+    delta: &mut SyncDelta,
     scope: Option<&str>,
     sources: &Sources<'_>,
-) -> AppResult<()> {
+) -> AppResult<bool> {
+    for _ in 0..PASSES {
+        if folders_pass(db, im, delta, scope, sources).await? == Pass::Done {
+            drain_retiring(db, im, "folder", scope).await?;
+            return Ok(true);
+        }
+    }
+    passes_spent("folders", scope);
+    drain_retiring(db, im, "folder", scope).await?;
+    Ok(false)
+}
+
+#[maybe_async::maybe_async]
+async fn folders_pass(
+    db: &Db,
+    im: &ItemManager,
+    delta: &mut SyncDelta,
+    scope: Option<&str>,
+    sources: &Sources<'_>,
+) -> AppResult<Pass> {
     let rows = load_unpushed_folders(db, scope)?;
     let mut existing = fetch_existing(
         im,
@@ -708,13 +775,13 @@ pub(super) async fn push_folders(
         Existing::Revision,
     )
     .await?;
-    let unseen = pull_unseen(db, im, ItemKind::Folder, scope, &existing, report, None).await?;
+    let unseen = pull_unseen(db, im, ItemKind::Folder, scope, &existing, delta).await?;
     if unseen.applied {
-        return again!(push_folders(db, im, report, scope, sources));
+        return Ok(Pass::Again);
     }
     let rows = unseen.keep(rows, |row| row.etebase_uid.as_deref());
     if rows.is_empty() {
-        return drain_retiring(db, im, "folder", scope).await;
+        return Ok(Pass::Done);
     }
     let target_space = db.with_conn(|c| wire_space(c, scope))?;
     let new: Vec<(usize, &str)> = rows
@@ -769,8 +836,10 @@ pub(super) async fn push_folders(
         prepared.push((index, item));
     }
 
-    let conflicts = report.conflicts_resolved;
-    let sent = send(db, im, prepared, &origins, &mut report.conflicts_resolved).await?;
+    let report = &mut delta.report;
+    let Some(sent) = send(db, im, prepared, &origins, &mut report.conflicts_resolved).await? else {
+        return Ok(Pass::Again);
+    };
     let pushed = sent.len();
     db.with_conn_mut(|c| {
         let tx = c.transaction()?;
@@ -787,7 +856,6 @@ pub(super) async fn push_folders(
                     uid: item.uid(),
                     etag: item.etag(),
                     tags_state: &[],
-                    merged: report.conflicts_resolved != conflicts,
                 },
             )?;
             if row.etebase_uid.is_none() {
@@ -799,43 +867,53 @@ pub(super) async fn push_folders(
         Ok(())
     })?;
     report.folders_pushed += pushed;
-
-    drain_retiring(db, im, "folder", scope).await
+    Ok(Pass::Done)
 }
 
 #[maybe_async::maybe_async]
 pub(super) async fn push_notes(
     db: &Db,
     im: &ItemManager,
-    report: &mut SyncReport,
+    delta: &mut SyncDelta,
     scope: Option<&str>,
     sources: &Sources<'_>,
-    room_keys: &mut room_keys::Learned,
     seal: Option<&room_keys::Seal>,
-) -> AppResult<()> {
+) -> AppResult<bool> {
+    for _ in 0..PASSES {
+        if notes_pass(db, im, delta, scope, sources, seal).await? == Pass::Done {
+            drain_retiring(db, im, "note", scope).await?;
+            return Ok(true);
+        }
+    }
+    passes_spent("notes", scope);
+    drain_retiring(db, im, "note", scope).await?;
+    Ok(false)
+}
+
+#[maybe_async::maybe_async]
+async fn notes_pass(
+    db: &Db,
+    im: &ItemManager,
+    delta: &mut SyncDelta,
+    scope: Option<&str>,
+    sources: &Sources<'_>,
+    seal: Option<&room_keys::Seal>,
+) -> AppResult<Pass> {
     let rows = load_unpushed_notes(db, scope)?;
     if rows.is_empty() {
-        return drain_retiring(db, im, "note", scope).await;
+        return Ok(Pass::Done);
     }
-    let target_space = db.with_conn(|c| wire_space(c, scope))?;
-    let new: Vec<(usize, &str)> = rows
-        .iter()
-        .enumerate()
-        .filter(|(_, row)| row.etebase_uid.is_none())
-        .map(|(index, row)| (index, row.id.as_str()))
-        .collect();
-    let (mut origins, skip) = origins(db, sources, "notes", &new).await?;
-
-    // The revision is enough when the key learned from that exact revision
-    // is still here. Prefer this sync's pull, then the sealed cache. A miss
-    // fetches the content as before; a stale key must never be pushed over
-    // a newer one. The transaction's etag handles changes after this read.
     let mut existing = fetch_existing(
         im,
         &uids_on_server(rows.iter().map(|row| &row.etebase_uid)),
         Existing::Revision,
     )
     .await?;
+    // The revision is enough when the key learned from that exact revision
+    // is still here. Prefer this sync's pull, then the sealed cache. A miss
+    // fetches the content as before; a stale key must never be pushed over
+    // a newer one. The transaction's etag handles changes after this read.
+    let room_keys = &delta.room_keys;
     let mut cached = db.with_conn(|conn| {
         let mut cached = HashMap::new();
         for row in &rows {
@@ -867,23 +945,24 @@ pub(super) async fn push_notes(
         .collect();
     let fetched = fetch_existing(im, &missing, Existing::Content).await?;
     existing.extend(fetched);
-    // The transaction only fails on a revision put up after these fetches.
-    // One put up between this sync's pull and here would be written over, so
-    // the push takes it in first, as it does on a failed transaction.
-    let unseen: HashSet<String> = db.with_conn(|conn| {
-        let mut unseen = HashSet::new();
-        for row in &rows {
-            let Some(item) = row.etebase_uid.as_ref().and_then(|uid| existing.get(uid)) else {
-                continue;
-            };
-            let seen = sync_items::live(conn, "note", &row.id)?.map(|(_, etag)| etag);
-            if !item.is_deleted() && seen.is_some_and(|seen| seen != item.etag()) {
-                unseen.insert(item.uid().to_string());
-            }
-        }
-        Ok(unseen)
-    })?;
-
+    // After every fetch: a revision put up between two of them is taken in
+    // too, before anything is built on it.
+    let unseen = pull_unseen(db, im, ItemKind::Note, scope, &existing, delta).await?;
+    if unseen.applied {
+        return Ok(Pass::Again);
+    }
+    let rows = unseen.keep(rows, |row| row.etebase_uid.as_deref());
+    if rows.is_empty() {
+        return Ok(Pass::Done);
+    }
+    let target_space = db.with_conn(|c| wire_space(c, scope))?;
+    let new: Vec<(usize, &str)> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row.etebase_uid.is_none())
+        .map(|(index, row)| (index, row.id.as_str()))
+        .collect();
+    let (mut origins, skip) = origins(db, sources, "notes", &new).await?;
     let mut prepared: Vec<(usize, Item)> = Vec::with_capacity(rows.len());
     // The key each note goes up with: carried over, or made here for a note
     // that is new to the server.
@@ -936,7 +1015,7 @@ pub(super) async fn push_notes(
         };
         let bytes = rmp_serde::to_vec_named(&payload)
             .map_err(|e| AppError::InvalidArg(format!("encode note: {e}")))?;
-        let mut item = if let Some(mut existing) = existing_item {
+        let item = if let Some(mut existing) = existing_item {
             let meta = ItemMeta::revision(ITEM_TYPE_NOTE, &row.title, came_from, Some(&existing));
             put_revision(&mut existing, &meta, &bytes, "note")?;
             existing
@@ -953,23 +1032,21 @@ pub(super) async fn push_notes(
         if let Some(origin) = origins.get_mut(&index) {
             deletion_for(origin, &item, &target_space, row.order, &row.id)?;
         }
-        if unseen.contains(item.uid()) {
-            refetch_and_remerge(im, std::slice::from_mut(&mut item))
-                .await
-                .map_err(|e| server_error("merge a newer note revision", e))?;
-            report.conflicts_resolved += 1;
-        }
         prepared.push((index, item));
         keys.insert(index, key_for_payload);
     }
 
-    let conflicts = report.conflicts_resolved;
-    let sent = send(db, im, prepared, &origins, &mut report.conflicts_resolved).await?;
+    let report = &mut delta.report;
+    let Some(sent) = send(db, im, prepared, &origins, &mut report.conflicts_resolved).await? else {
+        return Ok(Pass::Again);
+    };
     // Only now are these the keys the server has. A push that was refused
     // made keys nobody will ever see.
     for (index, item) in &sent {
         if let Some(key) = keys.get(index) {
-            room_keys.note(&rows[*index].id, key, item.uid(), item.etag());
+            delta
+                .room_keys
+                .note(&rows[*index].id, key, item.uid(), item.etag());
         }
     }
 
@@ -989,7 +1066,6 @@ pub(super) async fn push_notes(
                     uid: item.uid(),
                     etag: item.etag(),
                     tags_state: &row.tags_state,
-                    merged: unseen.contains(item.uid()) || report.conflicts_resolved != conflicts,
                 },
             )?;
             if row.etebase_uid.is_none() {
@@ -1001,8 +1077,7 @@ pub(super) async fn push_notes(
         Ok(())
     })?;
     report.notes_pushed += pushed;
-
-    drain_retiring(db, im, "note", scope).await
+    Ok(Pass::Done)
 }
 
 /// Upload the asset rows that changed to the assets Etebase collection.
@@ -1017,17 +1092,34 @@ pub(super) async fn push_notes(
 pub(super) async fn push_assets(
     db: &Db,
     im: &ItemManager,
-    report: &mut SyncReport,
+    delta: &mut SyncDelta,
     scope: Option<&str>,
-    pulled: &mut Vec<String>,
-) -> AppResult<()> {
+) -> AppResult<bool> {
+    for _ in 0..PASSES {
+        if assets_pass(db, im, delta, scope).await? == Pass::Done {
+            drain_retiring(db, im, "asset", scope).await?;
+            return Ok(true);
+        }
+    }
+    passes_spent("attachments", scope);
+    drain_retiring(db, im, "asset", scope).await?;
+    Ok(false)
+}
+
+#[maybe_async::maybe_async]
+async fn assets_pass(
+    db: &Db,
+    im: &ItemManager,
+    delta: &mut SyncDelta,
+    scope: Option<&str>,
+) -> AppResult<Pass> {
     let rows = load_unpushed_assets(db, scope)?;
     let (rows, named) = first_uploads(im, "asset", rows, |row| {
         (row.id.as_str(), row.etebase_uid.as_deref())
     })
     .await?;
     if rows.is_empty() {
-        return drain_retiring(db, im, "asset", scope).await;
+        return Ok(Pass::Done);
     }
 
     // The revision alone: an attachment's old bytes are of no use to the
@@ -1038,22 +1130,13 @@ pub(super) async fn push_assets(
         Existing::Revision,
     )
     .await?;
-    let unseen = pull_unseen(
-        db,
-        im,
-        ItemKind::Asset,
-        scope,
-        &existing,
-        report,
-        Some(&mut *pulled),
-    )
-    .await?;
+    let unseen = pull_unseen(db, im, ItemKind::Asset, scope, &existing, delta).await?;
     if unseen.applied {
-        return again!(push_assets(db, im, report, scope, pulled));
+        return Ok(Pass::Again);
     }
     let rows = unseen.keep(rows, |row| row.etebase_uid.as_deref());
     if rows.is_empty() {
-        return drain_retiring(db, im, "asset", scope).await;
+        return Ok(Pass::Done);
     }
 
     let mut prepared: Vec<(Item, String)> = Vec::with_capacity(rows.len());
@@ -1085,19 +1168,13 @@ pub(super) async fn push_assets(
         prepared.push((item, row.id.clone()));
     }
 
-    let mut items: Vec<Item> = prepared.into_iter().map(|(i, _)| i).collect();
-    let conflicts = report.conflicts_resolved;
-    if let Err(err) = transact_or_resolve(im, &mut items, &mut report.conflicts_resolved)
-        .await
-        .map_err(|e| server_error("transaction assets", e))
-    {
-        if taken_first(&err) {
-            log::info!("[sync] {err}; pushing the assets again");
-            return again!(push_assets(db, im, report, scope, pulled));
-        }
-        return Err(err);
+    let items: Vec<Item> = prepared.into_iter().map(|(i, _)| i).collect();
+    let report = &mut delta.report;
+    // An attachment another device put up first under the same name fails
+    // the transaction too. The next pass leaves it to the pull (`first_uploads`).
+    if !commit(im, &items, "transaction assets").await? {
+        return Ok(Pass::Again);
     }
-
     let pushed = items.len();
     db.with_conn_mut(|c| {
         let tx = c.transaction()?;
@@ -1113,7 +1190,6 @@ pub(super) async fn push_assets(
                     uid: item.uid(),
                     etag: item.etag(),
                     tags_state: &[],
-                    merged: report.conflicts_resolved != conflicts,
                 },
             )?;
         }
@@ -1121,23 +1197,33 @@ pub(super) async fn push_assets(
         Ok(())
     })?;
     report.assets_pushed += pushed;
-
-    drain_retiring(db, im, "asset", scope).await
+    Ok(Pass::Done)
 }
 
 /// Push changed signatures as per-signature items, then drain the queued
-/// signature deletes. Mirrors `push_assets` — the geometry blob is small but
-/// the lifecycle (create vs fetch+set_content, etag round-trip, conflict
-/// resolution) is identical.
+/// signature deletes. Mirrors `push_assets`.
 #[maybe_async::maybe_async]
 pub(super) async fn push_signatures(
     db: &Db,
     im: &ItemManager,
-    report: &mut SyncReport,
-) -> AppResult<()> {
+    delta: &mut SyncDelta,
+) -> AppResult<bool> {
+    for _ in 0..PASSES {
+        if signatures_pass(db, im, delta).await? == Pass::Done {
+            drain_retiring(db, im, "signature", None).await?;
+            return Ok(true);
+        }
+    }
+    passes_spent("signatures", None);
+    drain_retiring(db, im, "signature", None).await?;
+    Ok(false)
+}
+
+#[maybe_async::maybe_async]
+async fn signatures_pass(db: &Db, im: &ItemManager, delta: &mut SyncDelta) -> AppResult<Pass> {
     let rows = load_unpushed_signatures(db)?;
     if rows.is_empty() {
-        return drain_retiring(db, im, "signature", None).await;
+        return Ok(Pass::Done);
     }
 
     let mut existing = fetch_existing(
@@ -1146,13 +1232,13 @@ pub(super) async fn push_signatures(
         Existing::Revision,
     )
     .await?;
-    let unseen = pull_unseen(db, im, ItemKind::Signature, None, &existing, report, None).await?;
+    let unseen = pull_unseen(db, im, ItemKind::Signature, None, &existing, delta).await?;
     if unseen.applied {
-        return again!(push_signatures(db, im, report));
+        return Ok(Pass::Again);
     }
     let rows = unseen.keep(rows, |row| row.etebase_uid.as_deref());
     if rows.is_empty() {
-        return drain_retiring(db, im, "signature", None).await;
+        return Ok(Pass::Done);
     }
 
     let mut prepared: Vec<(Item, String)> = Vec::with_capacity(rows.len());
@@ -1178,12 +1264,11 @@ pub(super) async fn push_signatures(
         prepared.push((item, row.id.clone()));
     }
 
-    let mut items: Vec<Item> = prepared.into_iter().map(|(i, _)| i).collect();
-    let conflicts = report.conflicts_resolved;
-    transact_or_resolve(im, &mut items, &mut report.conflicts_resolved)
-        .await
-        .map_err(|e| server_error("transaction signatures", e))?;
-
+    let items: Vec<Item> = prepared.into_iter().map(|(i, _)| i).collect();
+    let report = &mut delta.report;
+    if !commit(im, &items, "transaction signatures").await? {
+        return Ok(Pass::Again);
+    }
     let pushed = items.len();
     db.with_conn_mut(|c| {
         let tx = c.transaction()?;
@@ -1199,7 +1284,6 @@ pub(super) async fn push_signatures(
                     uid: item.uid(),
                     etag: item.etag(),
                     tags_state: &[],
-                    merged: report.conflicts_resolved != conflicts,
                 },
             )?;
         }
@@ -1207,8 +1291,7 @@ pub(super) async fn push_signatures(
         Ok(())
     })?;
     report.signatures_pushed += pushed;
-
-    drain_retiring(db, im, "signature", None).await
+    Ok(Pass::Done)
 }
 
 /// Push new favourites as items of the vault, then drain the queued
@@ -1218,35 +1301,46 @@ pub(super) async fn push_signatures(
 pub(super) async fn push_favourites(
     db: &Db,
     im: &ItemManager,
-    report: &mut SyncReport,
-) -> AppResult<()> {
+    delta: &mut SyncDelta,
+) -> AppResult<bool> {
     // Also queued since the early delete phase: a note marked again names
     // its next item only once the old one is deleted.
     drain_retiring(db, im, "favourite", None).await?;
+    for _ in 0..PASSES {
+        if favourites_pass(db, im, delta).await? == Pass::Done {
+            drain_retiring(db, im, "favourite", None).await?;
+            return Ok(true);
+        }
+    }
+    passes_spent("favourites", None);
+    drain_retiring(db, im, "favourite", None).await?;
+    Ok(false)
+}
+
+#[maybe_async::maybe_async]
+async fn favourites_pass(db: &Db, im: &ItemManager, delta: &mut SyncDelta) -> AppResult<Pass> {
     let rows = load_unpushed_favourites(db)?;
     let (rows, named) = first_uploads(im, "favourite", rows, |row| {
         (row.id.as_str(), row.etebase_uid.as_deref())
     })
     .await?;
     if rows.is_empty() {
-        return drain_retiring(db, im, "favourite", None).await;
+        return Ok(Pass::Done);
     }
-
     let mut existing = fetch_existing(
         im,
         &uids_on_server(rows.iter().map(|row| &row.etebase_uid)),
         Existing::Revision,
     )
     .await?;
-    let unseen = pull_unseen(db, im, ItemKind::Favourite, None, &existing, report, None).await?;
+    let unseen = pull_unseen(db, im, ItemKind::Favourite, None, &existing, delta).await?;
     if unseen.applied {
-        return again!(push_favourites(db, im, report));
+        return Ok(Pass::Again);
     }
     let rows = unseen.keep(rows, |row| row.etebase_uid.as_deref());
     if rows.is_empty() {
-        return drain_retiring(db, im, "favourite", None).await;
+        return Ok(Pass::Done);
     }
-
     let mut items: Vec<Item> = Vec::with_capacity(rows.len());
     for row in &rows {
         let payload = FavouritePayload {
@@ -1268,18 +1362,10 @@ pub(super) async fn push_favourites(
         items.push(item);
     }
 
-    let conflicts = report.conflicts_resolved;
-    if let Err(err) = transact_or_resolve(im, &mut items, &mut report.conflicts_resolved)
-        .await
-        .map_err(|e| server_error("transaction favourites", e))
-    {
-        if taken_first(&err) {
-            log::info!("[sync] {err}; pushing the favourites again");
-            return again!(push_favourites(db, im, report));
-        }
-        return Err(err);
+    let report = &mut delta.report;
+    if !commit(im, &items, "transaction favourites").await? {
+        return Ok(Pass::Again);
     }
-
     let pushed = items.len();
     db.with_conn_mut(|c| {
         let tx = c.transaction()?;
@@ -1295,7 +1381,6 @@ pub(super) async fn push_favourites(
                     uid: item.uid(),
                     etag: item.etag(),
                     tags_state: &[],
-                    merged: report.conflicts_resolved != conflicts,
                 },
             )?;
         }
@@ -1303,162 +1388,7 @@ pub(super) async fn push_favourites(
         Ok(())
     })?;
     report.favourites_pushed += pushed;
-
-    drain_retiring(db, im, "favourite", None).await
-}
-
-/// Try a transaction; on `Error::Conflict`, refetch the colliding items,
-/// CRDT-merge any note bodies, and retry. Bounded retry count so a
-/// pathological case doesn't loop forever.
-#[maybe_async::maybe_async]
-pub(super) async fn transact_or_resolve(
-    im: &ItemManager,
-    items: &mut [Item],
-    conflicts: &mut usize,
-) -> Result<(), EtebaseError> {
-    const MAX_ATTEMPTS: usize = 5;
-    for attempt in 0..MAX_ATTEMPTS {
-        let result = im.transaction(items.iter(), None);
-        match result.await {
-            Ok(()) => return Ok(()),
-            Err(EtebaseError::Conflict(msg)) => {
-                log::warn!(
-                    "[sync] transaction conflict (attempt {}): {msg}",
-                    attempt + 1
-                );
-                *conflicts += 1;
-                refetch_and_remerge(im, items).await?;
-            }
-            Err(e) => return Err(e),
-        }
-    }
-    Err(EtebaseError::Conflict(
-        "exceeded retry budget for transaction".into(),
-    ))
-}
-
-#[maybe_async::maybe_async]
-pub(super) async fn refetch_and_remerge(
-    im: &ItemManager,
-    items: &mut [Item],
-) -> Result<(), EtebaseError> {
-    // Fetch the latest server copy of each item we tried to push; if
-    // it's a note, merge its yrs state into ours so neither side wins
-    // outright. For folders, last-write-wins on the metadata is fine —
-    // folders are placeholders, not user-editable content. The metadata is
-    // copied raw: `ItemMetadata` would drop this app's fields (`ItemMeta`).
-    for item in items.iter_mut() {
-        if item.is_new() {
-            // An item this push meant to create under a named uid that
-            // another device created first. Merging into it here would skip
-            // what a pull does when two devices first meet on a row; the
-            // next pull does it.
-            match im.fetch(item.uid(), None).await {
-                Ok(_) => {
-                    return Err(EtebaseError::Conflict(format!(
-                        "{TAKEN_FIRST}: item {} was put up by another device first",
-                        item.uid()
-                    )))
-                }
-                Err(EtebaseError::NotFound(_)) => continue,
-                Err(e) => return Err(e),
-            }
-        }
-        let server = im.fetch(item.uid(), None).await?;
-        if server.is_deleted() || server.is_missing_content() {
-            // Server has nothing newer than what we're pushing, but our
-            // etag was stale. Inherit the new etag and retry.
-            let bytes = item.content()?;
-            let meta = meta_over(item, &server)?;
-            *item = server;
-            item.set_meta_raw(&meta)?;
-            item.set_content(&bytes)?;
-            continue;
-        }
-
-        // A revision that does not read has nothing to merge, and goes
-        // under this one like a deleted one does.
-        let Ok(server_bytes) = server.content() else {
-            let bytes = item.content()?;
-            let meta = meta_over(item, &server)?;
-            *item = server;
-            item.set_meta_raw(&meta)?;
-            item.set_content(&bytes)?;
-            continue;
-        };
-        // Try note first; fall back to folder.
-        if let Ok(server_payload) = rmp_serde::from_slice::<NotePayload>(&server_bytes) {
-            let local_bytes = item.content()?;
-            if let Ok(mut local_payload) = rmp_serde::from_slice::<NotePayload>(&local_bytes) {
-                // A Markdown note saved only as its body has no state, and
-                // must not get an empty one.
-                if !local_payload.yrs_state.is_empty() || !server_payload.yrs_state.is_empty() {
-                    local_payload.yrs_state =
-                        yrs_doc::merge_remote(&local_payload.yrs_state, &server_payload.yrs_state);
-                }
-                local_payload.tags_state =
-                    tags_crdt::merge(&local_payload.tags_state, &server_payload.tags_state);
-                local_payload.plugin_data_state = mindstream_storage_core::plugin_data::merge(
-                    &local_payload.plugin_data_state,
-                    &server_payload.plugin_data_state,
-                );
-                local_payload.unknown = server_payload.unknown;
-                let merged = rmp_serde::to_vec_named(&local_payload)
-                    .map_err(|e| EtebaseError::Generic(format!("re-encode merged note: {e}")))?;
-                let local_meta = meta_over(item, &server)?;
-                *item = server;
-                item.set_meta_raw(&local_meta)?;
-                item.set_content(&merged)?;
-                continue;
-            }
-        }
-        // Anything else: take the local payload, ride the server etag.
-        let local_bytes = item.content()?;
-        let local_bytes = match ItemKind::from_item_type(ItemMeta::of(item).item_type.as_deref()) {
-            Some(ItemKind::Folder) => unknown_over::<FolderPayload>(&local_bytes, &server_bytes),
-            Some(ItemKind::Asset) => unknown_over::<AssetPayload>(&local_bytes, &server_bytes),
-            Some(ItemKind::Signature) => {
-                unknown_over::<SignaturePayload>(&local_bytes, &server_bytes)
-            }
-            Some(ItemKind::Favourite) => {
-                unknown_over::<FavouritePayload>(&local_bytes, &server_bytes)
-            }
-            _ => None,
-        }
-        .unwrap_or(local_bytes);
-        let local_meta = meta_over(item, &server)?;
-        *item = server;
-        item.set_meta_raw(&local_meta)?;
-        item.set_content(&local_bytes)?;
-    }
-    Ok(())
-}
-
-/// The local metadata of `item`, with the fields this version does not know
-/// taken from the server's revision: of two revisions that both carry them,
-/// the other side's stand.
-fn meta_over(item: &Item, server: &Item) -> Result<Vec<u8>, EtebaseError> {
-    let raw = item.meta_raw()?;
-    let Ok(mut meta) = rmp_serde::from_slice::<ItemMeta>(&raw) else {
-        return Ok(raw);
-    };
-    let server = server.meta_raw().ok();
-    if let Some(server) = server.and_then(|raw| rmp_serde::from_slice::<ItemMeta>(&raw).ok()) {
-        meta.unknown = server.unknown;
-    }
-    rmp_serde::to_vec_named(&meta)
-        .map_err(|e| EtebaseError::Generic(format!("re-encode item meta: {e}")))
-}
-
-/// [`meta_over`] for a payload. `None` when either side does not decode.
-fn unknown_over<T>(local: &[u8], server: &[u8]) -> Option<Vec<u8>>
-where
-    T: Serialize + serde::de::DeserializeOwned + payloads::CarriesUnknown,
-{
-    let mut payload: T = rmp_serde::from_slice(local).ok()?;
-    let server: T = rmp_serde::from_slice(server).ok()?;
-    *payload.unknown() = server.into_unknown();
-    rmp_serde::to_vec_named(&payload).ok()
+    Ok(Pass::Done)
 }
 
 /// Drain queued deletes for `kind` against the collection `im` is bound to.
@@ -1655,9 +1585,6 @@ struct PushReceipt<'a> {
     uid: &'a str,
     etag: &'a str,
     tags_state: &'a [u8],
-    /// The revision that went up merged in one from the server that the
-    /// row has not taken in. The next pull fetches it to bring that in.
-    merged: bool,
 }
 
 fn acknowledge_push(conn: &Connection, receipt: PushReceipt<'_>) -> AppResult<()> {
@@ -1721,9 +1648,8 @@ fn acknowledge_push(conn: &Connection, receipt: PushReceipt<'_>) -> AppResult<()
         return Ok(());
     }
     sync_items::set_live(conn, kind, receipt.id, space, receipt.uid, receipt.etag)?;
-    if !receipt.merged {
-        pull::own_push(&wire_space(conn, receipt.scope)?, receipt.uid, receipt.etag);
-    }
+    // Built from the row alone, so it holds nothing the row lacks.
+    pull::own_push(&wire_space(conn, receipt.scope)?, receipt.uid, receipt.etag);
     // A row that has an item again is nobody's to claim. The tags state the
     // push made goes in only if nothing changed since.
     let (home, tags) = match receipt.kind {
@@ -1782,7 +1708,6 @@ mod receipt_tests {
             uid,
             etag,
             tags_state: &row.tags_state,
-            merged: false,
         }
     }
 
@@ -1904,7 +1829,6 @@ mod receipt_tests {
                         uid,
                         etag: "etag",
                         tags_state: &[],
-                        merged: false,
                     },
                 )?;
             }

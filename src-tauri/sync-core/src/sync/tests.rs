@@ -51,3 +51,21 @@ pub(super) fn content_pulled(items: usize) {
 pub(super) fn take_content_pulled() -> usize {
     CONTENT_PULLED.with(|n| n.replace(0))
 }
+
+thread_local! {
+    /// Runs once, right before the next transaction a push sends.
+    static BEFORE_COMMIT: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        std::cell::RefCell::new(None);
+}
+
+/// Run `hook` right before the next transaction a push sends: another
+/// device's revision landing between the push's fetch and its commit.
+pub(super) fn before_next_commit(hook: impl FnOnce() + 'static) {
+    BEFORE_COMMIT.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+}
+
+pub(super) fn committing() {
+    if let Some(hook) = BEFORE_COMMIT.with(|slot| slot.borrow_mut().take()) {
+        hook();
+    }
+}

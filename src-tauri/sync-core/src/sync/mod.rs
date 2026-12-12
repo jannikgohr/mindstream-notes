@@ -17,26 +17,10 @@
 //! in, see [`pull`], then (3) push the rows that changed via
 //! `ItemManager::transaction`, folders first.
 //!
-//! Conflict handling: if `transaction` returns `Error::Conflict`, we
-//! refetch the colliding item, merge its yrs state into ours (or take
-//! its non-CRDT fields if the local row is metadata-only), and retry.
-//! This is the "stoken + transaction" optimistic-concurrency pattern
-//! Etebase exposes; the CRDT does the actual conflict-free merging.
-
-/// A call of an async fn from inside itself, as in "start the push over".
-/// On wasm, where the fn is async, the recursion needs a box.
-#[cfg(target_arch = "wasm32")]
-macro_rules! again {
-    ($call:expr) => {
-        Box::pin($call).await
-    };
-}
-#[cfg(not(target_arch = "wasm32"))]
-macro_rules! again {
-    ($call:expr) => {
-        $call
-    };
-}
+//! Conflict handling: the pull's apply is the only merge. A push that
+//! finds a revision it has not seen, before its transaction or through the
+//! transaction's `Error::Conflict`, applies it as a pull would and builds
+//! the push again from the rows (see [`push`]).
 
 mod apply;
 mod changes;
@@ -524,14 +508,17 @@ async fn push_vault(
     sources: &Sources<'_>,
     seal: Option<&room_keys::Seal>,
 ) -> AppResult<()> {
-    let report = &mut delta.report;
     // Folders first, so that no device ever pulls a note whose folder the
     // server has not been told about.
-    push_folders(db, im, report, None, sources).await?;
-    push_notes(db, im, report, None, sources, &mut delta.room_keys, seal).await?;
-    push_assets(db, im, report, None, &mut delta.assets_pulled_ids).await?;
-    push_signatures(db, im, report).await?;
-    push_favourites(db, im, report).await
+    // A kind that did not get through leaves the rest for the next sync.
+    if push_folders(db, im, delta, None, sources).await?
+        && push_notes(db, im, delta, None, sources, seal).await?
+        && push_assets(db, im, delta, None).await?
+        && push_signatures(db, im, delta).await?
+    {
+        push_favourites(db, im, delta).await?;
+    }
+    Ok(())
 }
 
 fn now_unix_ms() -> i64 {

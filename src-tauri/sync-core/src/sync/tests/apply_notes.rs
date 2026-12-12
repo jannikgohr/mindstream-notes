@@ -483,7 +483,7 @@ fn apply_note_makes_no_copy_when_the_local_text_is_already_remote() {
     assert_eq!(notes, 1);
 }
 
-fn create_note_of_kind(db: &Db, kind: &str) -> String {
+pub(super) fn create_note_of_kind(db: &Db, kind: &str) -> String {
     db.with_conn(|c| {
         Ok(crate::notes::create(
             c,
@@ -503,7 +503,7 @@ fn create_note_of_kind(db: &Db, kind: &str) -> String {
 }
 
 /// A save that sends only a body, as a plugin document does.
-fn save_body(db: &Db, id: &str, body: &str) {
+pub(super) fn save_body(db: &Db, id: &str, body: &str) {
     db.with_conn_mut(|c| {
         crate::notes::update(
             c,
