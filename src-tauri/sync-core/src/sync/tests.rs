@@ -14,7 +14,6 @@ mod collections;
 mod favourites;
 mod fixtures;
 mod foreign_parent;
-mod old_vault;
 mod plugin_data;
 mod push;
 mod quarantine;

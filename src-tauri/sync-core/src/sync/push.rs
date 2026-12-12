@@ -100,43 +100,27 @@ async fn fetch_existing(
     Ok(found)
 }
 
-/// The rows of `kind` among `rows` that go up for the first time and that
-/// another device may put up too get a uid every such device derives the
-/// same (`named`). A row whose item another device put up since this sync's
-/// pull is left out: the next pull brings that item. Two devices so make one
-/// item of each row instead of two.
+/// The rows of `kind` among `rows` that go up for the first time get a uid
+/// every device derives the same (`named`). A row whose item another device
+/// put up since this sync's pull is left out: the next pull brings that
+/// item. Two devices so make one item of each row instead of two.
 ///
-/// Those rows are every attachment, in every space: its id names one row of
-/// a space, and every device that follows a move copies it into the new
-/// space. Every favourite: two devices can mark the same note. In 0.5.x,
-/// also the rows the 0.4 import brought over, whose first syncs on two
-/// devices can overlap.
+/// For attachments, whose id names one row of a space, and every device
+/// that follows a move copies it into the new space. For favourites: two
+/// devices can mark the same note.
 #[maybe_async::maybe_async]
 async fn first_uploads<R>(
-    db: &Db,
     im: &ItemManager,
     kind: &str,
-    scope: Option<&str>,
     rows: Vec<R>,
     row: impl Fn(&R) -> (&str, Option<&str>),
 ) -> AppResult<(Vec<R>, HashMap<String, String>)> {
-    let every = kind == "asset" || kind == "favourite";
-    if scope.is_some() && !every {
-        return Ok((rows, HashMap::new()));
-    }
-    let listed = {
-        let new: Vec<&str> = rows
-            .iter()
-            .map(&row)
-            .filter(|(_, uid)| uid.is_none())
-            .map(|(id, _)| id)
-            .collect();
-        if every {
-            new.into_iter().map(str::to_string).collect()
-        } else {
-            db.with_conn(|c| mindstream_storage_core::old_vault::first_uploads(c, kind, &new))?
-        }
-    };
+    let listed: Vec<String> = rows
+        .iter()
+        .map(&row)
+        .filter(|(_, uid)| uid.is_none())
+        .map(|(id, _)| id.to_string())
+        .collect();
     if listed.is_empty() {
         return Ok((rows, HashMap::new()));
     }
@@ -205,20 +189,6 @@ fn server_error(doing: &str, err: EtebaseError) -> AppError {
             message: format!("{doing}: {err}"),
         },
         _ => crate::error::from_server(doing, err),
-    }
-}
-
-/// Create a new item, under the uid `named` holds for its row if any.
-fn create_item(
-    im: &ItemManager,
-    named: &HashMap<String, String>,
-    id: &str,
-    meta: &ItemMetadata,
-    bytes: &[u8],
-) -> Result<Item, EtebaseError> {
-    match named.get(id) {
-        Some(uid) => im.create_with_uid(uid, meta, bytes),
-        None => im.create(meta, bytes),
     }
 }
 
@@ -598,17 +568,21 @@ fn put_revision(item: &mut Item, meta: &ItemMeta, bytes: &[u8], what: &str) -> A
         .map_err(|e| AppError::InvalidArg(format!("set_content {what}: {e}")))
 }
 
-/// Create the item a row goes up as for the first time.
+/// Create the item a row goes up as for the first time, under the uid
+/// `named` when [`first_uploads`] gave it one.
 fn create_revision(
     im: &ItemManager,
-    named: &HashMap<String, String>,
-    id: &str,
+    named: Option<&String>,
     meta: &ItemMeta,
     bytes: &[u8],
     what: &str,
 ) -> AppResult<Item> {
-    let mut item = create_item(im, named, id, &ItemMetadata::new(), bytes)
-        .map_err(|e| AppError::InvalidArg(format!("create {what} item: {e}")))?;
+    let blank = ItemMetadata::new();
+    let mut item = match named {
+        Some(uid) => im.create_with_uid(uid, &blank, bytes),
+        None => im.create(&blank, bytes),
+    }
+    .map_err(|e| AppError::InvalidArg(format!("create {what} item: {e}")))?;
     meta.set_on(&mut item)?;
     Ok(item)
 }
@@ -728,10 +702,6 @@ pub(super) async fn push_folders(
     sources: &Sources<'_>,
 ) -> AppResult<()> {
     let rows = load_unpushed_folders(db, scope)?;
-    let (rows, named) = first_uploads(db, im, "folder", scope, rows, |row| {
-        (row.id.as_str(), row.etebase_uid.as_deref())
-    })
-    .await?;
     let mut existing = fetch_existing(
         im,
         &uids_on_server(rows.iter().map(|row| &row.etebase_uid)),
@@ -791,7 +761,7 @@ pub(super) async fn push_folders(
                 came_from,
                 left.map(|(_, item)| item),
             );
-            create_revision(im, &named, &row.id, &meta, &bytes, "folder")?
+            create_revision(im, None, &meta, &bytes, "folder")?
         };
         if let Some(origin) = origins.get_mut(&index) {
             deletion_for(origin, &item, &target_space, row.order, &row.id)?;
@@ -800,13 +770,7 @@ pub(super) async fn push_folders(
     }
 
     let conflicts = report.conflicts_resolved;
-    let sent = match send(db, im, prepared, &origins, &mut report.conflicts_resolved).await {
-        Err(err) if taken_first(&err) => {
-            log::info!("[sync] {err}; pushing the folders again");
-            return again!(push_folders(db, im, report, scope, sources));
-        }
-        sent => sent?,
-    };
+    let sent = send(db, im, prepared, &origins, &mut report.conflicts_resolved).await?;
     let pushed = sent.len();
     db.with_conn_mut(|c| {
         let tx = c.transaction()?;
@@ -850,10 +814,6 @@ pub(super) async fn push_notes(
     seal: Option<&room_keys::Seal>,
 ) -> AppResult<()> {
     let rows = load_unpushed_notes(db, scope)?;
-    let (rows, named) = first_uploads(db, im, "note", scope, rows, |row| {
-        (row.id.as_str(), row.etebase_uid.as_deref())
-    })
-    .await?;
     if rows.is_empty() {
         return drain_retiring(db, im, "note", scope).await;
     }
@@ -988,7 +948,7 @@ pub(super) async fn push_notes(
                 came_from,
                 left.map(|(_, item)| item),
             );
-            create_revision(im, &named, &row.id, &meta, &bytes, "note")?
+            create_revision(im, None, &meta, &bytes, "note")?
         };
         if let Some(origin) = origins.get_mut(&index) {
             deletion_for(origin, &item, &target_space, row.order, &row.id)?;
@@ -1004,13 +964,7 @@ pub(super) async fn push_notes(
     }
 
     let conflicts = report.conflicts_resolved;
-    let sent = match send(db, im, prepared, &origins, &mut report.conflicts_resolved).await {
-        Err(err) if taken_first(&err) => {
-            log::info!("[sync] {err}; pushing the notes again");
-            return again!(push_notes(db, im, report, scope, sources, room_keys, seal));
-        }
-        sent => sent?,
-    };
+    let sent = send(db, im, prepared, &origins, &mut report.conflicts_resolved).await?;
     // Only now are these the keys the server has. A push that was refused
     // made keys nobody will ever see.
     for (index, item) in &sent {
@@ -1068,7 +1022,7 @@ pub(super) async fn push_assets(
     pulled: &mut Vec<String>,
 ) -> AppResult<()> {
     let rows = load_unpushed_assets(db, scope)?;
-    let (rows, named) = first_uploads(db, im, "asset", scope, rows, |row| {
+    let (rows, named) = first_uploads(im, "asset", rows, |row| {
         (row.id.as_str(), row.etebase_uid.as_deref())
     })
     .await?;
@@ -1126,7 +1080,7 @@ pub(super) async fn push_assets(
             existing
         } else {
             let meta = ItemMeta::revision(ITEM_TYPE_ASSET, &row.id, None, None);
-            create_revision(im, &named, &row.id, &meta, &bytes, "asset")?
+            create_revision(im, named.get(&row.id), &meta, &bytes, "asset")?
         };
         prepared.push((item, row.id.clone()));
     }
@@ -1182,10 +1136,6 @@ pub(super) async fn push_signatures(
     report: &mut SyncReport,
 ) -> AppResult<()> {
     let rows = load_unpushed_signatures(db)?;
-    let (rows, named) = first_uploads(db, im, "signature", None, rows, |row| {
-        (row.id.as_str(), row.etebase_uid.as_deref())
-    })
-    .await?;
     if rows.is_empty() {
         return drain_retiring(db, im, "signature", None).await;
     }
@@ -1223,23 +1173,16 @@ pub(super) async fn push_signatures(
             existing
         } else {
             let meta = ItemMeta::revision(ITEM_TYPE_SIGNATURE, &row.id, None, None);
-            create_revision(im, &named, &row.id, &meta, &bytes, "signature")?
+            create_revision(im, None, &meta, &bytes, "signature")?
         };
         prepared.push((item, row.id.clone()));
     }
 
     let mut items: Vec<Item> = prepared.into_iter().map(|(i, _)| i).collect();
     let conflicts = report.conflicts_resolved;
-    if let Err(err) = transact_or_resolve(im, &mut items, &mut report.conflicts_resolved)
+    transact_or_resolve(im, &mut items, &mut report.conflicts_resolved)
         .await
-        .map_err(|e| server_error("transaction signatures", e))
-    {
-        if taken_first(&err) {
-            log::info!("[sync] {err}; pushing the signatures again");
-            return again!(push_signatures(db, im, report));
-        }
-        return Err(err);
-    }
+        .map_err(|e| server_error("transaction signatures", e))?;
 
     let pushed = items.len();
     db.with_conn_mut(|c| {
@@ -1281,7 +1224,7 @@ pub(super) async fn push_favourites(
     // its next item only once the old one is deleted.
     drain_retiring(db, im, "favourite", None).await?;
     let rows = load_unpushed_favourites(db)?;
-    let (rows, named) = first_uploads(db, im, "favourite", None, rows, |row| {
+    let (rows, named) = first_uploads(im, "favourite", rows, |row| {
         (row.id.as_str(), row.etebase_uid.as_deref())
     })
     .await?;
@@ -1320,7 +1263,7 @@ pub(super) async fn push_favourites(
             existing
         } else {
             let meta = ItemMeta::revision(ITEM_TYPE_FAVOURITE, &row.id, None, None);
-            create_revision(im, &named, &row.id, &meta, &bytes, "favourite")?
+            create_revision(im, named.get(&row.id), &meta, &bytes, "favourite")?
         };
         items.push(item);
     }
