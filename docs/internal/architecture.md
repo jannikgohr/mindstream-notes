@@ -225,8 +225,7 @@ library, so a function that reaches the server is written `async` and its
 `.await` still compiles natively, and on wasm it is a future that never
 runs, so CI lints the wasm32 build too. A closure cannot await, so code that
 reaches the server stays out of closures: pages are walked with
-`sharing::Pages`, and a push that starts over calls itself through
-`again!`, which boxes the future on wasm.
+`sharing::Pages`, and a push that starts over runs its next pass in a loop.
 
 - **Vault sync — [`sync/mod.rs`](../../src-tauri/sync-core/src/sync/mod.rs).** One Etebase
   collection, `mindstream.vault`, backs the local store. What an item is sits in
@@ -238,19 +237,18 @@ reaches the server stays out of closures: pages are walked with
   per account), pulls by its one `stoken` and applies what came kind by kind
   ([`sync/pull.rs`](../../src-tauri/sync-core/src/sync/pull.rs)), so a note's folder is in
   place before the note. It then pushes the rows that changed (below) via
-  `ItemManager::transaction`, folders first. On a `Conflict` it refetches
-  the item, merges the remote CRDT state into the local one (other kinds keep
-  their local fields and take the remote's unknown keys), and retries —
-  optimistic concurrency with the CRDT doing the actual conflict-free merge.
-  The transaction builds on the revision the push fetched, so it cannot see
-  one another device put up between this sync's pull and that fetch. Where the
-  fetched revision is not the one this device last merged (the `etag` of its
-  `live` item), a note gets the same merge before it goes up, and a folder,
-  attachment or signature is applied as the pull applies it
-  (`push::pull_unseen`), after which that kind's push starts over. A folder so
-  keeps another device's later move, and an attachment or signature takes the
-  other device's revision as a pull would. A delete, or a move into a folder
-  this device does not have yet, keeps its row back for the next pull.
+  `ItemManager::transaction`, folders first. The pull's apply is the only
+  merge. Where a revision the push fetched is not the one this device last
+  merged (the `etag` of its `live` item), another device put it up after this
+  sync's pull: the push applies it as the pull would (`push::pull_unseen`)
+  and that kind's push starts over from its rows. A transaction that fails
+  with `Conflict` met one put up after the fetch, and starts over the same
+  way. A later move or trash so stands, and the push never builds a
+  revision from anything but the local rows. A delete, or a move into a
+  folder this device does not have yet, keeps its row back for the next pull.
+  Each kind gets four passes; past them the rest of that space's push waits
+  for the next sync (a note never goes up before its folder), so a device
+  that keeps rewriting an item cannot keep another pushing.
 - **Sync bookkeeping — `sync_items` and `rev`.** What this device knows of the
   server's items is one `sync_items` row per item of a space: `live` for the
   local row it is, `retiring` for a delete still to send. A row needs pushing
