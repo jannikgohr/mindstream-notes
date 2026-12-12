@@ -14,14 +14,14 @@
  *   1. The handler runs in CAPTURE phase so it sees the event before
  *      ProseMirror's own keymap. We only intercept when a binding
  *      matches AND a listener handles it; everything else bubbles down
- *      to Crepe as usual. This means setting `Mod+B` = "bold" doesn't
- *      break the user's ability to type the letter "b" — only modified
- *      events are even checked.
+ *      to Crepe as usual.
  *
  *   2. We DO NOT fire when the keydown target is a non-editor input
  *      (the settings dialog's search field, the FileExplorer's rename
  *      input, …). The active editor's host element is exempted so the
- *      manager still wins inside the contenteditable.
+ *      manager still wins inside the contenteditable, but there only
+ *      chords that pass `firesWhileTyping` fire: a saved Shift+A must
+ *      not swallow the capital letter.
  *
  *   3. Editor-scoped commands fire ONLY when the bus's active editor's
  *      kind matches. The bus enforces this; the manager just calls
@@ -33,7 +33,12 @@
  *      to the browser / editor untouched.
  */
 
-import { formatChord, normalizeKey, parseBinding } from './parse';
+import {
+  firesWhileTyping,
+  formatChord,
+  normalizeKey,
+  parseBinding
+} from './parse';
 import {
   allHotkeyCommands,
   isGlobalShortcutOnlyCommand,
@@ -195,16 +200,17 @@ function chordMatchesEvent(binding: Chord, event: EventFlags): boolean {
  * where editor commands need to fire.
  */
 function targetIsBlockedInput(event: KeyboardEvent): boolean {
+  if (!targetIsEditable(event)) return false;
+  const active = activeEditor();
+  return !(active && active.host.contains(event.target as Node));
+}
+
+function targetIsEditable(event: KeyboardEvent): boolean {
   const target = event.target as HTMLElement | null;
   if (!target) return false;
-
-  const active = activeEditor();
-  if (active && active.host.contains(target)) return false;
-
   const tag = target.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
-  if (target.isContentEditable) return true;
-  return false;
+  return target.isContentEditable;
 }
 
 function targetIsHotkeyRecorder(event: KeyboardEvent): boolean {
@@ -310,7 +316,10 @@ function shouldSuppressCrepeNative(event: EventFlags): boolean {
  * — a binding the user just changed in the settings panel is
  * effective on the very next keypress.
  */
-function findMatchingCommand(event: EventFlags): CommandDefinition | null {
+function findMatchingCommand(
+  event: EventFlags,
+  typing: boolean
+): CommandDefinition | null {
   const active = activeEditor();
   let defaultMatch: CommandDefinition | null = null;
   for (const cmd of allHotkeyCommands()) {
@@ -320,6 +329,7 @@ function findMatchingCommand(event: EventFlags): CommandDefinition | null {
     if (!raw) continue;
     const parsed = parseBinding(raw);
     if (!parsed) continue;
+    if (typing && !firesWhileTyping(parsed)) continue;
     if (!chordMatchesEvent(parsed, event)) continue;
     if (cmd.id in hotkeys.bindings) return cmd;
     defaultMatch ??= cmd;
@@ -365,7 +375,7 @@ export function initHotkeys(): () => void {
     if (!flags) {
       return;
     }
-    const cmd = findMatchingCommand(flags);
+    const cmd = findMatchingCommand(flags, targetIsEditable(event));
     if (cmd) {
       const ownership = isGlobalShortcutCommand(cmd)
         ? nativeOwnsGlobalShortcut(cmd.id, getBinding(cmd.id))
