@@ -121,6 +121,18 @@ fn reinstall_identical_bytes_gates_unopened_and_unmigrated_vaults() {
         "retained source must not resurrect removed package"
     );
     install(&fixture.0, &input).unwrap();
+    let digest = fixture
+        .plugin()
+        .files
+        .fs_path()
+        .unwrap()
+        .file_name()
+        .unwrap()
+        .to_owned();
+    assert!(
+        !fixture.0.join("plugin-retired").join(digest).exists(),
+        "a live package must not send its lease drops to the reaper"
+    );
     for db in [migrated, legacy] {
         db.with_conn(|c| {
             assert!(super::load_runnable(c, &fixture.0.join("plugins"), ID, None).is_err());

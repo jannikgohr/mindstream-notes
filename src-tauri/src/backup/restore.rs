@@ -274,7 +274,7 @@ pub(super) fn restore_file_hash(path: &Path) -> AppResult<String> {
         }
         hash.update(&buffer[..count]);
     }
-    Ok(format!("{:x}", hash.finalize()))
+    Ok(hex::encode(hash.finalize()))
 }
 
 fn validate_restore_database(path: &Path) -> AppResult<()> {

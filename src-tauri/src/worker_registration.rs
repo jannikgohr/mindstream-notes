@@ -55,14 +55,13 @@ impl RuntimeContract {
         static CONTRACT: LazyLock<RuntimeContract> = LazyLock::new(|| RuntimeContract {
             protocol: 13,
             storage: 4,
-            settings_schema: format!(
-                "{:x}",
+            settings_schema: hex::encode(
                 Sha256::new()
                     .chain_update(include_bytes!("../../src/lib/settings/schema.json"))
                     .chain_update(include_bytes!(
                         "../../src/lib/hotkeys/global-shortcuts.json"
                     ))
-                    .finalize()
+                    .finalize(),
             ),
         });
         &CONTRACT

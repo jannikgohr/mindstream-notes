@@ -93,7 +93,8 @@ rmp-serde = "1"
 # push from this one sends them back (sync::payloads::Unknown).
 rmpv = { version = "1", features = ["with-serde"] }
 serde_bytes = "0.11"
-sha2 = "0.10"
+sha2 = "0.11"
+hex = "0.4"
 tokio = { version = "1.52.3", features = ["time", "sync", "macros"] }
 # The change feed: one socket to the sync server, opened by the Rust side
 # because it carries the session token.

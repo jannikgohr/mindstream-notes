@@ -35,7 +35,7 @@ impl Identity {
         let digest = digest.finalize();
         let mut store_identifier = [0u8; 16];
         store_identifier.copy_from_slice(&digest[..16]);
-        let directory = root.join("webview-stores").join(format!("{digest:x}"));
+        let directory = root.join("webview-stores").join(hex::encode(digest));
         fs::create_dir_all(&directory)?;
         Ok(Self {
             directory: webview_path(&directory),

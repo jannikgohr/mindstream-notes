@@ -256,7 +256,16 @@ fn collect_files_embedded(dir: &Dir<'static>) -> Vec<(String, Vec<u8>)> {
 /// [`signing::package_digest`] document, not just `manifest.json`.
 pub(crate) fn read_plugin(files: PluginFiles, source: &str) -> AppResult<DiscoveredPlugin> {
     let all = files.collect()?;
-    let digest = signing::package_digest(&all);
+    read_collected(files, &all, source)
+}
+
+/// [`read_plugin`] over files the caller already collected from `files`.
+pub(super) fn read_collected(
+    files: PluginFiles,
+    all: &[(String, Vec<u8>)],
+    source: &str,
+) -> AppResult<DiscoveredPlugin> {
+    let digest = signing::package_digest(all);
     let checksum = sha256_hex(&digest);
     // Signature is verified over the package digest. Absent → unsigned.
     let sig_json = files.read_bytes("signature.json")?;

@@ -152,7 +152,7 @@ fn credential_service(kind: Kind, root: &Path) -> String {
         return "mindstream-notes".into();
     }
     let hash = Sha256::digest(root.as_os_str().as_encoded_bytes());
-    format!("mindstream-notes-{kind:?}-{:x}", hash)
+    format!("mindstream-notes-{kind:?}-{}", hex::encode(hash))
 }
 
 #[cfg(test)]
