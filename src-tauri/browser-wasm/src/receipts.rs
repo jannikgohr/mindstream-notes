@@ -177,9 +177,32 @@ mod tests {
     #[test]
     fn an_appended_migration_keeps_the_receipts_of_notes_it_leaves_alone() {
         let mut conn = vault_with_receipts();
-        assert!(!migrate(&mut conn).unwrap());
+        let appended = |conn: &mut Connection| {
+            conn.execute_batch(&format!(
+                "CREATE TABLE appended (x INTEGER) STRICT; PRAGMA user_version = {};",
+                migrations::latest_version()
+            ))?;
+            Ok(false)
+        };
+        assert!(!migrate_with(&mut conn, appended).unwrap());
         install(&conn).unwrap();
         assert_eq!(read(&conn, "note").unwrap().as_deref(), Some("write-one"));
+    }
+
+    /// The browser vault's connection takes the note version rule with its
+    /// migrations (`note_schema`).
+    #[test]
+    fn a_migrated_vault_has_the_note_version_rule() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate(&mut conn).unwrap();
+        let rules: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM sqlite_temp_master WHERE name = 'note_schema_guard'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(rules, 1);
     }
 
     #[test]

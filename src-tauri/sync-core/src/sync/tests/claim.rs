@@ -737,11 +737,41 @@ fn an_edit_wins_over_a_delete_and_keeps_the_id_in_every_space() {
 fn a_vault_note_moved_where_this_device_cannot_follow_leaves_a_copy() {
     let db = device();
     note(&db, "v", None, Some("uid_v"), true, key(10));
+    plant_version(&db, "v", 3);
     deleted(&db, "uid_v", None, &moved_to("R", "uid_rv", key(20)));
     assert_eq!(state(&db, "v"), None);
     let kept = notes_in(&db, None);
     assert_eq!(kept.len(), 1);
     assert_eq!(replaced(&db), vec![("v".to_string(), kept[0].0.clone())]);
+    assert_eq!(
+        version_of(&db, &kept[0].0),
+        Some(3),
+        "the copy keeps its version"
+    );
+}
+
+/// As a pull of a newer app's note stores it.
+fn plant_version(db: &Db, id: &str, version: i64) {
+    db.with_conn(|c| {
+        mindstream_storage_core::note_schema::write_pulled(c, [id], || {
+            Ok(c.execute(
+                "UPDATE notes SET payload_schema = ?2 WHERE id = ?1",
+                params![id, version],
+            )?)
+        })
+    })
+    .unwrap();
+}
+
+fn version_of(db: &Db, id: &str) -> Option<i64> {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT payload_schema FROM notes WHERE id = ?1",
+            params![id],
+            |r| r.get(0),
+        )?)
+    })
+    .unwrap()
 }
 
 #[test]
@@ -1558,6 +1588,42 @@ fn a_copy_made_elsewhere_takes_in_what_this_device_holds_beyond_its_text() {
         .unwrap();
     assert!(yrs_doc::contains_state(&state, &ours));
     assert!(yrs_doc::contains_state(&state, &theirs));
+}
+
+/// Nothing here could have edited a copy of a newer app's version, so
+/// nothing goes into it.
+#[test]
+fn a_copy_of_a_newer_version_made_elsewhere_is_left_as_it_came() {
+    use mindstream_storage_core::yrs_doc;
+    let db = device();
+    let theirs = yrs_doc::init_with_markdown("theirs");
+    note(&db, "d", Some("G"), Some("uid_d"), true, key(10));
+    let copy = mindstream_storage_core::notes::copy_id("d", "");
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE notes SET yrs_state = ?1 WHERE id = 'd'",
+            params![yrs_doc::init_with_markdown("ours")],
+        )?;
+        c.execute(
+            "INSERT INTO notes (id, parent_collection_id, title, created, modified, space_id,
+                 pushed_rev, yrs_state, payload_schema)
+             VALUES (?1, 'G', 'd (conflict)', 1, 1000, 'G', 1, ?2, 3)",
+            params![copy, theirs],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    deleted(&db, "uid_d", Some("G"), &moved_to("R", "uid_rd", key(20)));
+    let state: Vec<u8> = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT yrs_state FROM notes WHERE id = ?1",
+                params![copy],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(state, theirs);
 }
 
 /// A note that waited for a space it could see had its attachments go

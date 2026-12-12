@@ -728,6 +728,24 @@ fn an_import_on_disk_leaves_the_app_connection_free_while_it_runs() {
     assert_eq!(note_count(&db), before + 1200);
 }
 
+/// The import writes through a connection of its own, which takes the
+/// app's rule for note versions as the app's does.
+#[test]
+fn the_imports_own_connection_has_the_note_version_rule() {
+    let dir = TempVault::new();
+    let path = dir.path().join("vault.sqlite3");
+    drop(Db::open(&path).expect("open vault"));
+    let conn = super::import_connection(&path).expect("import connection");
+    let rules: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM sqlite_temp_master WHERE name = 'note_schema_guard'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(rules, 1);
+}
+
 #[test]
 fn a_cancelled_import_on_disk_leaves_nothing() {
     let vault = TempVault::new();

@@ -24,8 +24,7 @@ pub fn drawing_save_ink_state(
     note_id: String,
     yrs_state: Vec<u8>,
 ) -> CommandResult<()> {
-    db.with_conn_mut(|c| crate::notes::save_yrs_state(c, &note_id, &yrs_state))
-        .map_err(|e| format!("drawing_save_ink_state: {e}"))?
+    db.with_conn_mut(|c| crate::notes::save_yrs_state(c, &note_id, &yrs_state))?
         .then_some(())
         .ok_or_else(|| {
             CommandError::new(

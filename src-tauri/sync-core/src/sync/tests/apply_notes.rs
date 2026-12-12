@@ -324,6 +324,7 @@ fn apply_note_read_only_pull_discards_local_crdt_edits() {
         body: "remote rendered".into(),
         crypto_key: vec![],
         note_kind: "markdown".into(),
+        payload_schema: None,
         order: Default::default(),
         came_from: None,
         unknown: Default::default(),

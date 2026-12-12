@@ -110,8 +110,11 @@ fn state(conn: &Connection, note_id: &str, table: &str) -> AppResult<Option<Vec<
         .map(Option::unwrap_or_default))
 }
 
-fn editable(conn: &Connection, note_id: &str) -> bool {
+/// Whether this app may write what plugins keep on the note: its share and
+/// its version allow it.
+pub(crate) fn editable(conn: &Connection, note_id: &str) -> bool {
     crate::sharing::ensure_note_writable(conn, note_id).is_ok()
+        && crate::note_schema::content_writable(conn, note_id).unwrap_or(false)
 }
 
 /// The snapshot behind `note-data.*` for one call, or `None` when the note

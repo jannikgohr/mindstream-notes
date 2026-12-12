@@ -179,6 +179,15 @@ mod tests {
                 .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
                 .unwrap();
             assert_eq!(fk, 1);
+            // The rule for note versions is on the connection.
+            let rules: i64 = c
+                .query_row(
+                    "SELECT count(*) FROM sqlite_temp_master WHERE name = 'note_schema_guard'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(rules, 1);
             Ok(())
         })
         .unwrap();

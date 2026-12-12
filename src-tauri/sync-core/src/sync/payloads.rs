@@ -75,6 +75,11 @@ pub(super) struct NotePayload {
     #[serde(with = "serde_bytes")]
     pub(super) crypto_key: Vec<u8>,
     pub(super) note_kind: String,
+    /// The version of the note's shape (`note_schema`). Absent for every
+    /// note this version writes, so the bytes of such a note are those of
+    /// an app that does not know the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) payload_schema: Option<u32>,
     pub(super) order: MoveKey,
     pub(super) came_from: Option<Link>,
     #[serde(flatten)]

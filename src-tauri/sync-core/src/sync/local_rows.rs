@@ -64,6 +64,7 @@ pub(super) struct UnpushedNote {
     /// markdown from the XmlFragment.
     pub(super) body: String,
     pub(super) note_kind: String,
+    pub(super) payload_schema: Option<u32>,
     pub(super) tags_state: Vec<u8>,
     pub(super) plugin_data_state: Vec<u8>,
     pub(super) order: MoveKey,
@@ -141,7 +142,7 @@ pub(super) fn load_unpushed_notes(db: &Db, scope: Option<&str>) -> AppResult<Vec
             "SELECT id, parent_collection_id, title, position, created, modified,
                     trashed_at, yrs_state, {}, body, note_kind,
                     tags_state, {KEY_COLUMNS}, from_space, from_uid, rev, unknown_fields,
-                    plugin_data_state
+                    plugin_data_state, payload_schema
              FROM notes WHERE rev > pushed_rev AND claim = 'home'
                AND NOT {}
                AND space_id = ?1",
@@ -168,6 +169,7 @@ pub(super) fn load_unpushed_notes(db: &Db, scope: Option<&str>) -> AppResult<Vec
                 came_from: stored_link(r.get(16)?, r.get(17)?),
                 unknown: unknown_from_column(r.get(19)?),
                 plugin_data_state: r.get::<_, Option<Vec<u8>>>(20)?.unwrap_or_default(),
+                payload_schema: r.get(21)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)

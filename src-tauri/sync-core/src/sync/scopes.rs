@@ -24,6 +24,7 @@ use std::collections::HashSet;
 
 use etebase::managers::{CollectionManager, ItemManager};
 use etebase::{Account, Collection, CollectionAccessLevel};
+use mindstream_storage_core::note_schema;
 use mindstream_storage_core::sync_items::UNCHANGED;
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -533,13 +534,22 @@ fn discard_read_only_scope_edits(db: &Db, scope: &str) -> AppResult<ReadOnlyScop
             params![scope],
         )?;
 
-        let notes_reset = tx.execute(
-            "UPDATE notes
-                SET pushed_rev = rev, yrs_state = NULL, tags_state = NULL,
-                    plugin_data_state = NULL
-              WHERE space_id = ?1 AND rev > pushed_rev AND claim = 'home'",
-            params![scope],
-        )?;
+        let reset: Vec<String> = tx
+            .prepare(
+                "SELECT id FROM notes
+                  WHERE space_id = ?1 AND rev > pushed_rev AND claim = 'home'",
+            )?
+            .query_map(params![scope], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let notes_reset = note_schema::write_pulled(&tx, reset.iter().map(String::as_str), || {
+            Ok(tx.execute(
+                "UPDATE notes
+                    SET pushed_rev = rev, yrs_state = NULL, tags_state = NULL,
+                        plugin_data_state = NULL
+                  WHERE space_id = ?1 AND rev > pushed_rev AND claim = 'home'",
+                params![scope],
+            )?)
+        })?;
         let folders_reset = tx.execute(
             "UPDATE collections
                 SET pushed_rev = rev
