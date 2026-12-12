@@ -250,7 +250,7 @@ Apps and server must both run 0.5 to sync. A 0.4 app can't sign in, create an
 account or sync with the new server, and a 0.5 app stops syncing with the old
 one. Either way the notes wait on each device, so you can update the server
 before or after the apps.
-[Moving to 0.5](moving-to-0.5.md#updating-a-household-or-team) tells your users
+[Moving to 0.5](https://github.com/jannikgohr/mindstream-notes/blob/v0.5.0/docs/moving-to-0.5.md#updating-a-household-or-team) tells your users
 what to do, and in which order.
 
 To go back, set `MINDSTREAM_IMAGE` to the version you ran before, and restore

@@ -106,7 +106,7 @@ These are not breaking:
 For a breaking release, edit `compatibility.json`:
 
 1. Set `last_breaking` to the version of the release, such as `"0.6.0"`.
-2. Write upgrade notes for users, like [Moving to 0.5](../moving-to-0.5.md), and
+2. Write upgrade notes for users, like [Moving to 0.5](https://github.com/jannikgohr/mindstream-notes/blob/v0.5.0/docs/moving-to-0.5.md), and
    set `upgrade_notes` to their link at the release tag:
    `https://github.com/jannikgohr/mindstream-notes/blob/v0.6.0/docs/...`. The
    tag link keeps working after `main` moves on.

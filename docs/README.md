@@ -15,8 +15,8 @@ What the app is and where to get it is in the [README](../README.md).
   that come with the app
 - [Known limitations](known-limitations.md): trade-offs and gaps to check
   before you report a bug about sync, history or an import
-- [Moving to 0.5](moving-to-0.5.md): updating from 0.4, with your devices,
-  shared folders and server
+- [Moving to 0.5](https://github.com/jannikgohr/mindstream-notes/blob/v0.5.0/docs/moving-to-0.5.md): updating from 0.4
+  through 0.5.1, with your devices, shared folders and server
 
 ## Running a sync server
 
