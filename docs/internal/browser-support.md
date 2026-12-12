@@ -561,8 +561,9 @@ a browser downloads a backup first, and asks the user to confirm it finished
 and was saved on their device. Cancelling that confirmation or a failed backup
 stops the restore before anything changes. SQLite's backup API then copies the staged database over the
 vault in one transaction and the page reloads. A tab that dies during the copy
-should roll back through the rollback journal, the recovery covered by the
-interrupted-write test. No test kills a tab during a restore itself.
+rolls back through the rollback journal. A sqlite test stops the worker after
+the copy's first page write to the vault file, terminates it, and checks that
+the vault reopens with its old notes.
 
 _Merge_ uses the same `merge_into` as the app and needs no reload.
 

@@ -903,6 +903,108 @@ test('a native backup replaces the vault after saving a copy of it', async ({
   expect(await noteTitles(page)).toContain('Portable note');
 });
 
+// Runs inside the vault worker, before its own module. Once a restore starts,
+// the second write to the vault file stops the worker in a busy loop and tells
+// the page, which terminates it there: some pages of the backup are in the
+// file, the rest are the old vault's, and the journal holds the old pages.
+function holdRestoreMidCopy() {
+  let restoring = false;
+  let writes = 0;
+  self.addEventListener('message', (event: MessageEvent) => {
+    if (event.data?.method === 'importRestore') restoring = true;
+  });
+  const handle = FileSystemSyncAccessHandle.prototype;
+  const { read, write } = handle;
+  // A SAH pool file starts with its SQLite file name, NUL-padded.
+  const name = (file: FileSystemSyncAccessHandle) => {
+    const header = new Uint8Array(512);
+    read.call(file, header, { at: 0 });
+    const end = header.indexOf(0);
+    return new TextDecoder().decode(header.subarray(0, end < 0 ? 512 : end));
+  };
+  handle.write = function (
+    this: FileSystemSyncAccessHandle,
+    buffer: AllowSharedBufferSource,
+    options?: FileSystemReadWriteOptions
+  ) {
+    if (
+      restoring &&
+      (options?.at ?? 0) >= 4096 &&
+      name(this).replace(/^\//, '') === 'notes.sqlite3' &&
+      ++writes === 2
+    ) {
+      self.postMessage({ restoreHeldAfterWrites: writes - 1 });
+      for (;;);
+    }
+    return write.call(this, buffer, options);
+  };
+}
+
+test('a tab that dies while a restore copies the backup reopens on the old vault', async ({
+  page
+}) => {
+  await page.addInitScript(
+    ({ hold }) => {
+      const Observed = window.Worker;
+      window.Worker = class extends Observed {
+        constructor(url: string | URL, options?: WorkerOptions) {
+          const href = new URL(url, location.href).href;
+          if (!href.includes('sqlite.worker')) {
+            super(url, options);
+            return;
+          }
+          const module = (source: string) =>
+            URL.createObjectURL(
+              new Blob([source], { type: 'text/javascript' })
+            );
+          const holder = module(`(${hold})();`);
+          super(
+            module(
+              `import ${JSON.stringify(holder)};\nimport ${JSON.stringify(href)};`
+            ),
+            options
+          );
+          this.addEventListener('message', (event: MessageEvent) => {
+            if (event.data?.restoreHeldAfterWrites === undefined) return;
+            this.terminate();
+            console.log(`restore held: ${event.data.restoreHeldAfterWrites}`);
+          });
+        }
+      };
+    },
+    { hold: holdRestoreMidCopy.toString() }
+  );
+  await hardReload(page);
+  await rpc(page, 'create_note', { input: { title: 'Before the restore' } });
+
+  await openDataSettings(page);
+  await chooseBackup(page, NATIVE_BACKUP);
+  const dialog = page.getByRole('alertdialog');
+  await dialog.getByRole('button', { name: 'Restore this vault' }).click();
+  await Promise.all([
+    page.waitForEvent('download'),
+    dialog.getByRole('button', { name: 'Replace vault' }).click()
+  ]);
+  await expect(dialog).toContainText('Check your safety backup');
+  const [held] = await Promise.all([
+    page.waitForEvent('console', (message) =>
+      message.text().startsWith('restore held')
+    ),
+    dialog.getByRole('button', { name: 'Backup saved, replace vault' }).click()
+  ]);
+  expect(held.text()).toBe('restore held: 1');
+  // A tab that dies frees the vault's lock with its process; a terminated
+  // worker frees it a moment later, after the picker would have given up.
+  await page.evaluate(() =>
+    navigator.locks.request('mindstream:sqlite-vault:pool', () => {})
+  );
+
+  // The wrapper stays on, but a worker that runs no restore never holds.
+  await hardReload(page);
+  expect(await noteTitles(page)).toContain('Before the restore');
+  expect(await noteTitles(page)).not.toContain('Portable note');
+});
+
 test('merging a native backup adds its notes and keeps the vault', async ({
   page
 }) => {
