@@ -103,7 +103,6 @@ pub fn set_live(
             AND NOT (space_id = ?3 AND uid = ?4)",
         params![kind, row_id, space_id, uid],
     )?;
-    crate::old_vault::met_server(conn, kind, row_id)?;
     conn.execute(
         "INSERT INTO sync_items (space_id, uid, kind, state, row_id, etag)
          VALUES (?1, ?2, ?3, 'live', ?4, ?5)
