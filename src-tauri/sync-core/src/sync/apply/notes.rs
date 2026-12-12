@@ -916,6 +916,10 @@ fn apply_at(
         };
 
         let exists = existing.is_some();
+        // A Markdown note no editor has opened has no state, and keeps none.
+        let stored_state = (!merged_state.is_empty()
+            || final_note_kind != crate::notes::NoteKind::Markdown.as_str())
+        .then_some(&merged_state);
         // The pulled revision's, whichever side's metadata stays. A
         // conflict copy is a note of its own and starts without any.
         let unknown = unknown_column(&payload.unknown)?;
@@ -950,7 +954,7 @@ fn apply_at(
                     final_created,
                     final_modified,
                     final_trashed_at,
-                    merged_state,
+                    stored_state,
                     final_unsent,
                     final_note_kind,
                     final_tags_state,
@@ -985,7 +989,7 @@ fn apply_at(
                     final_created,
                     final_modified,
                     final_trashed_at,
-                    merged_state,
+                    stored_state,
                     final_unsent,
                     final_note_kind,
                     final_tags_state,
