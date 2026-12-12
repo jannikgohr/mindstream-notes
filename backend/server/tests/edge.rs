@@ -265,9 +265,11 @@ async fn post_junk(url: &str, path: &str, headers: &str, size: usize) -> u16 {
 
 /// Nothing that takes a body from someone who has not shown who they are
 /// needs more than a few keys, and a body is buffered before a handler sees
-/// it.
+/// it. Nor does the server read the rest of a stranger's body past that to
+/// answer it, as it does for someone signed in, see `edge::drain`.
 #[tokio::test]
 async fn sign_in_routes_take_no_large_body() {
+    const MIB: usize = 1024 * 1024;
     let url = common::start_server(|_| {});
     for path in [
         "/authentication/signup/",
@@ -277,7 +279,21 @@ async fn sign_in_routes_take_no_large_body() {
         "/authentication/recover/complete/",
         "/mindstream/link/somelink/open/",
     ] {
-        assert_eq!(post_junk(&url, path, "", 1024 * 1024).await, 413, "{path}");
+        assert_eq!(post_junk(&url, path, "", MIB).await, 413, "{path}");
+        // Far past what the sockets buffer, so a server that stops reading
+        // fails the write.
+        let mut stream = TcpStream::connect(url.trim_start_matches("http://"))
+            .await
+            .unwrap();
+        let head = format!(
+            "POST /api/v1{path} HTTP/1.1\r\nHost: test\r\n{PROTOCOL}Content-Length: {}\r\n\r\n",
+            64 * MIB
+        );
+        let sent = async {
+            stream.write_all(head.as_bytes()).await?;
+            stream.write_all(&vec![0xc1u8; 64 * MIB]).await
+        };
+        assert!(sent.await.is_err(), "{path}: the whole body was read");
     }
 }
 

@@ -120,6 +120,9 @@ impl FromRequestParts<AppState> for AuthUser {
                 .await;
             });
         }
+        if let Some(signed_in) = parts.extensions.get::<crate::edge::SignedIn>() {
+            signed_in.set();
+        }
         Ok(Self {
             account_id,
             session_id,

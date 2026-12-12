@@ -236,6 +236,20 @@ struct BodyRoom {
     /// The rest of a body its handler began reading and stopped short of
     /// the end, for [`drain`].
     unread: Mutex<Option<Body>>,
+    signed_in: Arc<AtomicBool>,
+}
+
+/// Set once the request's session checked out, see `AuthUser`. Only then is
+/// a refused body read to its end: the routes that take a body from someone
+/// not signed in close on the rest, so a stranger cannot make the server
+/// read for them.
+#[derive(Clone)]
+pub struct SignedIn(Arc<AtomicBool>);
+
+impl SignedIn {
+    pub fn set(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
 }
 
 /// A request body that takes room for each part as it arrives.
@@ -320,7 +334,11 @@ pub async fn hold_body_room(
         permit: Mutex::new(state.bodies.holding_nothing(address)),
         refused: AtomicBool::new(false),
         unread: Mutex::new(None),
+        signed_in: Arc::default(),
     });
+    parts
+        .extensions
+        .insert(SignedIn(Arc::clone(&room.signed_in)));
     let body = Body::new(Counted {
         body,
         room: Arc::clone(&room),
@@ -328,7 +346,7 @@ pub async fn hold_body_room(
     });
     let response = next.run(Request::from_parts(parts, body)).await;
     let unread = room.unread.lock().unwrap_or_else(|e| e.into_inner()).take();
-    if let Some(unread) = unread {
+    if let Some(unread) = unread.filter(|_| room.signed_in.load(Ordering::Relaxed)) {
         {
             let mut permit = room.permit.lock().unwrap_or_else(|e| e.into_inner());
             let places = permit.places;
