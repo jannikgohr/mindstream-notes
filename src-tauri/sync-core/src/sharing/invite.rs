@@ -159,7 +159,7 @@ pub fn e2e_create_standalone_collection_invite(
         .create(collection_type, &meta, &[])
         .map_err(|e| AppError::InvalidArg(format!("create {collection_type}: {e}")))?;
     cm.upload(&collection, None)
-        .map_err(|e| AppError::InvalidArg(format!("upload {collection_type}: {e}")))?;
+        .map_err(|e| crate::error::from_server(format_args!("upload {collection_type}"), e))?;
     invitations
         .invite(
             &collection,
@@ -167,7 +167,7 @@ pub fn e2e_create_standalone_collection_invite(
             profile.pubkey(),
             input.access_level.into(),
         )
-        .map_err(|e| AppError::InvalidArg(format!("invite {recipient}: {e}")))?;
+        .map_err(|e| crate::error::from_server(format_args!("invite {recipient}"), e))?;
 
     Ok(E2eStandaloneInviteResult {
         collection_uid: collection.uid().to_string(),

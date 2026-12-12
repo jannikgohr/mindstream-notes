@@ -1081,10 +1081,10 @@ mod tests {
         );
         assert!(checked(&Response::new(vec![], 204)).is_ok());
         // An answer that is not this server's falls back to the status.
-        assert_eq!(
+        assert!(matches!(
             checked(&Response::new(b"<html>".to_vec(), 404)),
-            Err(Error::NotFound("NotFound".to_string()))
-        );
+            Err(Error::Http(_))
+        ));
     }
 
     #[test]

@@ -83,7 +83,7 @@ pub async fn set_collection_member_access(
         .map_err(|e| AppError::InvalidArg(format!("member_manager: {e}")))?
         .modify_access_level(&username, access_level.into())
         .await
-        .map_err(|e| AppError::InvalidArg(format!("change access for {username}: {e}")))?;
+        .map_err(|e| crate::error::from_server(format_args!("change access for {username}"), e))?;
     Ok(())
 }
 
@@ -114,7 +114,7 @@ pub async fn remove_collection_member(
         .map_err(|e| AppError::InvalidArg(format!("member_manager: {e}")))?
         .remove(&username)
         .await
-        .map_err(|e| AppError::InvalidArg(format!("remove {username}: {e}")))?;
+        .map_err(|e| crate::error::from_server(format_args!("remove {username}"), e))?;
     Ok(())
 }
 

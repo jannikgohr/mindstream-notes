@@ -31,9 +31,10 @@ pub(crate) async fn open_space(
         Ok(collection) if collection.is_deleted() => Ok(None),
         Ok(collection) => Ok(Some(collection)),
         Err(e) if fetch_says_gone(&e) => Ok(None),
-        Err(e) => Err(AppError::InvalidArg(format!(
-            "fetch shared folder {scope}: {e}"
-        ))),
+        Err(e) => Err(crate::error::from_server(
+            format_args!("fetch shared folder {scope}"),
+            e,
+        )),
     }
 }
 
@@ -109,7 +110,7 @@ pub(crate) async fn rename_space(
         .map_err(|e| AppError::InvalidArg(format!("rename shared folder: {e}")))?;
     cm.upload(&renamed, None)
         .await
-        .map_err(|e| AppError::InvalidArg(format!("upload shared folder name: {e}")))
+        .map_err(|e| crate::error::from_server("upload shared folder name", e))
 }
 
 pub(super) fn build_share_manifest(root_folder_id: &str) -> ShareManifest {
@@ -152,7 +153,7 @@ impl Pages {
         page: etebase::error::Result<etebase::IteratorListResponse<T>>,
         out: &mut Vec<T>,
     ) -> AppResult<()> {
-        let page = page.map_err(|e| AppError::InvalidArg(format!("list {what}: {e}")))?;
+        let page = page.map_err(|e| crate::error::from_server(format_args!("list {what}"), e))?;
         out.extend(page.data().iter().cloned());
         self.next = page.iterator().map(str::to_string);
         self.done = page.done() || self.next.is_none();
@@ -227,6 +228,6 @@ pub(super) fn profile_lookup_error(username: &str, err: &etebase::error::Error) 
             "No user named “{username}” was found. Check the spelling."
         ))
     } else {
-        AppError::InvalidArg(format!("fetch recipient profile: {err}"))
+        crate::error::from_server("fetch recipient profile", err.clone())
     }
 }

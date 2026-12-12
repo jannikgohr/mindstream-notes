@@ -12,25 +12,11 @@ use crate::error::{AppError, AppResult};
 pub const REASON_UNREACHABLE: &str = "unreachable";
 /// The address answers, and not the way this app's server does.
 pub const REASON_NOT_A_SERVER: &str = "not_a_mindstream_server";
+/// The server answered with a status it did not mean to send: a proxy in
+/// front of it, or its own failure.
+pub const REASON_SERVER_FAILED: &str = "server_failed";
 pub const REASON_SERVER_TOO_OLD: &str = "server_protocol_too_old";
 pub const REASON_SERVER_TOO_NEW: &str = "server_protocol_too_new";
-
-/// Turn the client library's error into one the UI can act on. `doing`
-/// names the attempt for the log and for a message nobody translated.
-pub fn refusal(doing: &str, err: etebase::error::Error) -> AppError {
-    use etebase::error::Error as ServerError;
-    match err {
-        ServerError::Refused { code, detail, .. } => AppError::ServerRefused {
-            reason: code,
-            message: format!("{doing}: {detail}"),
-        },
-        ServerError::Connection(detail) => AppError::Refused {
-            reason: REASON_UNREACHABLE,
-            message: format!("{doing}: {detail}"),
-        },
-        other => AppError::InvalidArg(format!("{doing}: {other}")),
-    }
-}
 
 /// A client for the server at `server_url`, which `client_name` names this
 /// device to, for spaces of the format this app writes.
