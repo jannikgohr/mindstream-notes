@@ -75,6 +75,7 @@
   import { prefersReducedMotion } from '$lib/reduce-motion.svelte';
   import { loadProfiles, profilesState } from '$lib/stores/profiles.svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
+  import { dockviewMessages } from './dockview-messages';
   import {
     desktopNoteSource,
     setDesktopNoteSource
@@ -348,6 +349,7 @@
         return tab;
       },
       theme: dockviewTheme,
+      messages: dockviewMessages(),
       disableFloatingGroups: false,
       disableDnd: false,
       // Pointer-driven tab drags avoid Chromium/Tauri's native HTML5 drag

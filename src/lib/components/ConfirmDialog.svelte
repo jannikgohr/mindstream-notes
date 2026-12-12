@@ -13,6 +13,7 @@
   import { Button } from '$lib/components/ui/button';
   import { openExternalUrl } from '$lib/api/external-url';
   import { confirmQueue } from './confirm-dialog.svelte';
+  import { tUi } from '$lib/settings/i18n.svelte';
 
   // The head of the queue is the dialog we render right now. When the
   // user dismisses it (resolves the promise), we slice it off and the
@@ -116,7 +117,7 @@
             <AlertDialog.Action onclick={() => resolveWith(true)}>
               {#snippet child({ props })}
                 <Button variant="default" {...props}>
-                  {current.confirmLabel ?? 'OK'}
+                  {current.confirmLabel ?? tUi('dialog.ok')}
                 </Button>
               {/snippet}
             </AlertDialog.Action>
@@ -124,7 +125,7 @@
             <AlertDialog.Cancel onclick={() => resolveWith(false)}>
               {#snippet child({ props })}
                 <Button variant="ghost" {...props}>
-                  {current.cancelLabel ?? 'Cancel'}
+                  {current.cancelLabel ?? tUi('dialog.cancel')}
                 </Button>
               {/snippet}
             </AlertDialog.Cancel>
@@ -139,8 +140,8 @@
                   disabled={countdown > 0}
                 >
                   {countdown > 0
-                    ? `${current.confirmLabel ?? 'Confirm'} (${countdown})`
-                    : (current.confirmLabel ?? 'Confirm')}
+                    ? `${current.confirmLabel ?? tUi('dialog.confirm')} (${countdown})`
+                    : (current.confirmLabel ?? tUi('dialog.confirm'))}
                 </Button>
               {/snippet}
             </AlertDialog.Action>

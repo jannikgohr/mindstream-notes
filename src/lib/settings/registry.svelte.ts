@@ -11,7 +11,6 @@
 
 import type { Component } from 'svelte';
 import { lazyComponent } from '$lib/components/lazy-component';
-import { setMode } from 'mode-watcher';
 import {
   getCloseToTray,
   getCustomWindowDecorations,
@@ -39,7 +38,13 @@ import {
   setSortStrategy,
   ui
 } from '$lib/state.svelte';
-import { setLanguage, tUi } from './i18n.svelte';
+import {
+  DEFAULT_LANGUAGE,
+  LANGUAGE_STORAGE_KEY,
+  setLanguage,
+  tUi
+} from './i18n.svelte';
+import { applyMode } from './appearance';
 import type { SortStrategy } from '$lib/sort';
 // Vite resolves JSON imports at build time (tsconfig has resolveJsonModule),
 // so the version values below get inlined into the bundle. No runtime cost,
@@ -58,19 +63,14 @@ export interface Binding {
   storageKey?: string;
 }
 
-function applyMode(value: unknown): void {
-  // mode-watcher saves its own key.
-  if (isDesktopThemeMode(value)) setMode(value);
-}
-
 function applyLanguage(value: unknown): void {
-  const code = String(value ?? 'en');
+  const code = String(value ?? DEFAULT_LANGUAGE);
   // A tab that follows another tab's change has nothing to save.
   if (
     typeof localStorage !== 'undefined' &&
-    readAppStorage('notes-app:language') !== code
+    readAppStorage(LANGUAGE_STORAGE_KEY) !== code
   )
-    writeAppStorage('notes-app:language', code);
+    writeAppStorage(LANGUAGE_STORAGE_KEY, code);
   setLanguage(code);
 }
 
@@ -174,16 +174,16 @@ export const SETTING_BINDINGS: Record<string, Binding> = {
   'language.code': {
     document: 'desktop',
     apply: applyLanguage,
-    storageKey: 'notes-app:language',
+    storageKey: LANGUAGE_STORAGE_KEY,
     get: async () => {
       let code =
         typeof localStorage === 'undefined'
-          ? 'en'
-          : readAppStorage('notes-app:language');
+          ? DEFAULT_LANGUAGE
+          : readAppStorage(LANGUAGE_STORAGE_KEY);
       if (isTauri() && !isMobile()) {
         code = await getDesktopLanguage();
       }
-      return code ?? 'en';
+      return code ?? DEFAULT_LANGUAGE;
     },
     set: async (v) => {
       const code = String(v);

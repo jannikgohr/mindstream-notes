@@ -220,6 +220,7 @@ export function buildCrepe(opts: CrepeSetupOptions): Crepe {
     defaultValue: '',
     features: Object.keys(features).length > 0 ? features : undefined,
     featureConfigs: {
+      [Crepe.Feature.Placeholder]: { text: tUi('editor.placeholder') },
       [Crepe.Feature.ImageBlock]: imageBlockConfig,
       ...blockEditConfig,
       ...(opts.mermaidEnabled

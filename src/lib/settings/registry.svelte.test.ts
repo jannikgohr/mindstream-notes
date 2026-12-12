@@ -122,6 +122,18 @@ describe('SETTING_BINDINGS — appearance', () => {
     expect(localStorage.getItem('mode-watcher-mode')).toBe('dark');
   });
 
+  it('applying the mode it already has writes nothing', () => {
+    const apply = SETTING_BINDINGS['appearance.mode'].apply!;
+    apply('dark');
+    const write = vi.spyOn(localStorage, 'setItem');
+    try {
+      apply('dark');
+      expect(write).not.toHaveBeenCalled();
+    } finally {
+      write.mockRestore();
+    }
+  });
+
   it('sortStrategy reads and writes app ui state', async () => {
     await SETTING_BINDINGS['appearance.sortStrategy'].set('alphabetical');
     expect(await SETTING_BINDINGS['appearance.sortStrategy'].get()).toBe(
