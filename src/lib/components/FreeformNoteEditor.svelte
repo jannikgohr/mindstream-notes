@@ -64,6 +64,8 @@
   import { acquireFullscreen, releaseFullscreen } from '$lib/window/fullscreen';
   import { isTauri } from '$lib/api';
   import {
+    APP_REDO_COMMAND,
+    APP_UNDO_COMMAND,
     registerEditor,
     unregisterEditor,
     type EditorListener
@@ -134,16 +136,13 @@
   let loadError = $state<string | null>(null);
 
   /**
-   * Command-bus listener for this freeform canvas. There aren't any
-   * freeform-scoped commands in the catalogue yet, so `onCommand`
-   * just reports "didn't handle" for every id it receives — but
-   * registering the listener still matters because it displaces any
-   * markdown listener above it on the stack. A Mod+B fired here is
-   * therefore routed to the freeform listener (which declines), the
-   * bus reports the command as unhandled, and the manager lets the
+   * Command-bus listener for this freeform canvas. It handles the app's
+   * undo and redo and declines everything else, but registering it also
+   * displaces any markdown listener above it on the stack. A Mod+B fired
+   * here is therefore routed to the freeform listener (which declines),
+   * the bus reports the command as unhandled, and the manager lets the
    * keystroke fall through to Excalidraw rather than secretly editing a
-   * markdown note the user can't see. Negative-space programming:
-   * refuse the bug, don't paper it over.
+   * markdown note the user can't see.
    *
    * `$state` so the focusin $effect picks up the null → object
    * transition — same rationale as NoteEditor's listener.
@@ -351,24 +350,14 @@
 
       loading = false;
 
-      // Register with the command bus. No commands to handle yet —
-      // the catalogue carries zero freeform commands — but installing
-      // the listener still matters: it displaces any markdown
-      // listener above it on the stack so editor-scoped commands
-      // don't accidentally route to a hidden markdown note while the
-      // user is in a freeform canvas. Returning `false` from
-      // `onCommand` tells the bus nothing was handled, so the manager
-      // lets the keystroke flow through to Excalidraw.
       if (mountEl) {
         editorListener = {
           kind: 'freeform',
           host: mountEl,
+          noteId,
           onCommand: (id: string) => {
-            // No freeform commands yet. The bus only routes ids
-            // whose `editorKind` is `'freeform'`, so reaching this
-            // means a future catalogue addition wasn't accompanied
-            // by an action here — log it.
-            console.warn('[FreeformNoteEditor] unhandled command', id);
+            if (id === APP_UNDO_COMMAND) return pressHistoryButton('undo');
+            if (id === APP_REDO_COMMAND) return pressHistoryButton('redo');
             return false;
           }
         };
@@ -386,6 +375,29 @@
       console.error('[FreeformNoteEditor] load failed', err);
     }
   });
+
+  /**
+   * Excalidraw has no undo or redo API, and its own keys redo with Ctrl+Y
+   * only on Windows, so the app's chords press its toolbar buttons. A text
+   * field in the canvas (a text element being edited) undoes its own typing.
+   */
+  function pressHistoryButton(action: 'undo' | 'redo'): boolean {
+    const focused = document.activeElement;
+    if (
+      focused instanceof HTMLElement &&
+      mountEl?.contains(focused) &&
+      (focused.tagName === 'INPUT' ||
+        focused.tagName === 'TEXTAREA' ||
+        focused.isContentEditable)
+    )
+      return false;
+    const button = mountEl?.querySelector<HTMLButtonElement>(
+      `[data-testid="button-${action}"]`
+    );
+    if (!button) return false;
+    button.click();
+    return true;
+  }
 
   /**
    * Re-promote on focusin — same rationale as NoteEditor: two open
