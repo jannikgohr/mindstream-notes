@@ -254,7 +254,9 @@ is the proof.
   direction → relaunch → assert the layout is restored.
 - **Proves:** the debounced save in `preferences.ts` and rehydration into `ui`
   state (`state.svelte.ts`).
-- **Open:** a TODO in `single/settings-persist.e2e.ts`.
+- **Covered:** `single/settings-persist.e2e.ts` drags the left sidebar wider,
+  picks Recently modified in descending order and closes the sidebar, then
+  checks all four after a restart.
 
 ### 3.3 Trash retention sweep on startup (P2)
 
@@ -643,7 +645,9 @@ the app does not sign itself back in.
 - **Steps:** sign in → create N notes and sync → sign out → sign into the
   **same** account → sync → assert the server holds N items, not 2N, and no
   duplicate titles appear.
-- **Open.**
+- **Covered:** `multi/same-account-sign-in.e2e.ts` counts the account's
+  server items with the Etebase SDK before the sign-out and after the second
+  sync, and checks that each note title appears once.
 
 ---
 

@@ -94,6 +94,38 @@ export async function signupAccount(
   await etebase.logout();
 }
 
+/** The live items in the account's vault collections, as the server holds them. */
+export async function vaultItemCount(
+  serverUrl: string,
+  account: TestAccount
+): Promise<number> {
+  await Etebase.ready;
+  const etebase = await Etebase.Account.login(
+    account.username,
+    account.password,
+    serverUrl
+  );
+  try {
+    const collections = etebase.getCollectionManager();
+    let count = 0;
+    for (const collection of (await collections.list('mindstream.vault'))
+      .data) {
+      if (collection.isDeleted) continue;
+      const items = collections.getItemManager(collection);
+      let stoken: string | null = null;
+      for (;;) {
+        const page = await items.list({ stoken });
+        count += page.data.filter((item) => !item.isDeleted).length;
+        if (page.done) break;
+        stoken = page.stoken;
+      }
+    }
+    return count;
+  } finally {
+    await etebase.logout();
+  }
+}
+
 /**
  * Optional on-disk cache of provisioned accounts, keyed by server URL, for
  * local iteration where speed matters more than isolation. The default is a

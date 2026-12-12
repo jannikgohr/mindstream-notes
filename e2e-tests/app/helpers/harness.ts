@@ -1076,6 +1076,19 @@ async function waitForAuthReload(
   await waitForClientReady(client, 'account reload');
 }
 
+/** Sign one client out through Settings → Account & Sync. */
+export async function signOutClient(
+  client: WebdriverIO.Browser
+): Promise<void> {
+  const h = clientHelpers(client);
+  await h.click('Open settings');
+  await h.click('Account & Sync');
+  await selectSelfHosted(client);
+  const previousDocument = await client.execute(() => performance.timeOrigin);
+  await h.click('Sign out');
+  await waitForAuthReload(client, previousDocument);
+}
+
 /** Run one manual sync through Settings → Account & Sync for a single client. */
 export async function syncClient(client: WebdriverIO.Browser): Promise<void> {
   const h = clientHelpers(client);
