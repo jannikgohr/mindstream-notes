@@ -136,10 +136,10 @@ pub fn list(conn: &Connection) -> AppResult<Vec<PluginRecord>> {
 }
 
 pub fn get(conn: &Connection, id: &str) -> AppResult<Option<PluginRecord>> {
-    let sql = format!("SELECT {SELECT_COLUMNS} FROM plugins WHERE id = ?1");
-    Ok(conn
-        .query_row(&sql, params![id], row_to_record)
-        .optional()?)
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {SELECT_COLUMNS} FROM plugins WHERE id = ?1"
+    ))?;
+    Ok(stmt.query_row(params![id], row_to_record).optional()?)
 }
 
 fn require(conn: &Connection, id: &str) -> AppResult<PluginRecord> {
@@ -640,7 +640,7 @@ fn load_runnable(
     if let Some(permission) = permission {
         require_permission(&record, permission)?;
     }
-    let plugin = discovery::find(third_party_dir, id)
+    let plugin = discovery::find_for_execution(third_party_dir, id)
         .ok_or_else(|| AppError::NotFound(format!("plugin {id} not found on disk")))?;
     packages::require_generation(conn, &plugin)?;
     require_approved(&record, &plugin)?;
@@ -999,6 +999,31 @@ pub fn run_plugin_script_with_effects(
 /// Everything the backend can build itself, it builds itself. What is left over
 /// is genuinely UI state — which note is on screen, which locale the window is
 /// showing — and stays the caller's to pass.
+fn folders_json(collections: &[crate::collections::Collection]) -> Vec<serde_json::Value> {
+    collections
+        .iter()
+        .map(|c| {
+            serde_json::json!({
+                "id": c.id,
+                "name": c.name,
+                "parentId": c.parent_collection_id,
+            })
+        })
+        .collect()
+}
+
+fn build_script_context(
+    settings: settings::PluginSettings,
+    folders: Vec<serde_json::Value>,
+) -> serde_json::Value {
+    serde_json::json!({
+        "settings": settings,
+        "folders": folders,
+        "now": Utc::now().to_rfc3339(),
+    })
+}
+
+#[cfg(test)]
 fn backend_script_context(
     conn: &Connection,
     plugin_id: &str,
@@ -1007,24 +1032,11 @@ fn backend_script_context(
     let settings = settings::all(conn, plugin_id)?;
     let folders = if granted.iter().any(|p| p == "notes.read") {
         let collections = crate::collections::list(conn)?;
-        collections
-            .into_iter()
-            .map(|c| {
-                serde_json::json!({
-                    "id": c.id,
-                    "name": c.name,
-                    "parentId": c.parent_collection_id,
-                })
-            })
-            .collect()
+        folders_json(&collections)
     } else {
         Vec::new()
     };
-    Ok(serde_json::json!({
-        "settings": settings,
-        "folders": folders,
-        "now": Utc::now().to_rfc3339(),
-    }))
+    Ok(build_script_context(settings, folders))
 }
 
 /// Merge the backend-owned context into the caller's input. Backend keys win:
@@ -1045,44 +1057,92 @@ fn merge_script_input(
 }
 
 /// Build the read-only note snapshot the notes host API reads. One `notes::list`
-/// plus a folder-path index over `collections::list`; excludes trashed notes.
+/// plus a folder-path index over `collections`; excludes trashed notes.
+#[cfg(test)]
 fn note_snapshot(conn: &Connection) -> AppResult<Vec<runtime::host::NoteMeta>> {
-    let folders = crate::collections::list(conn)?;
-    let by_id: std::collections::HashMap<String, (String, Option<String>)> = folders
-        .into_iter()
-        .map(|c| (c.id, (c.name, c.parent_collection_id)))
+    let collections = crate::collections::list(conn)?;
+    note_snapshot_with_collections(conn, &collections)
+}
+
+fn note_snapshot_with_collections(
+    conn: &Connection,
+    collections: &[crate::collections::Collection],
+) -> AppResult<Vec<runtime::host::NoteMeta>> {
+    let by_id: std::collections::HashMap<&str, (&str, Option<&str>)> = collections
+        .iter()
+        .map(|c| {
+            (
+                c.id.as_str(),
+                (c.name.as_str(), c.parent_collection_id.as_deref()),
+            )
+        })
         .collect();
-    let folder_path = |mut id: Option<String>| -> String {
-        let mut parts = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-        while let Some(cur) = id {
-            if !seen.insert(cur.clone()) {
-                break;
-            }
-            match by_id.get(&cur) {
-                Some((name, parent)) => {
-                    parts.push(name.clone());
-                    id = parent.clone();
-                }
-                None => break,
-            }
-        }
-        parts.reverse();
-        parts.join(" / ")
-    };
     Ok(crate::notes::list(conn, false)?
         .into_iter()
-        .map(|s| runtime::host::NoteMeta {
-            id: s.id,
-            title: s.title,
-            tags: s.tags,
-            kind: s.note_kind.as_str().to_string(),
-            folder_path: folder_path(s.parent_collection_id.clone()),
-            folder_id: s.parent_collection_id,
-            created: s.created,
-            modified: s.modified,
+        .map(|s| {
+            let mut parts: Vec<&str> = Vec::new();
+            let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+            let mut cur = s.parent_collection_id.as_deref();
+            while let Some(id) = cur {
+                if !seen.insert(id) {
+                    break;
+                }
+                match by_id.get(id) {
+                    Some(&(name, parent)) => {
+                        parts.push(name);
+                        cur = parent;
+                    }
+                    None => break,
+                }
+            }
+            parts.reverse();
+            let folder_path = parts.join(" / ");
+            runtime::host::NoteMeta {
+                id: s.id,
+                title: s.title,
+                tags: s.tags,
+                kind: s.note_kind.as_str().to_string(),
+                folder_path,
+                folder_id: s.parent_collection_id,
+                created: s.created,
+                modified: s.modified,
+            }
         })
         .collect())
+}
+
+fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
+    if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "panic".to_string()
+    }
+}
+
+/// Run a blocking plugin invocation with panic isolation.
+///
+/// On a multi-threaded tokio runtime this runs inline inside `block_in_place`
+/// with `catch_unwind`, avoiding the wake-up and return thread hops of
+/// `spawn_blocking` while still handing off the worker's async queue and
+/// catching host panics.
+async fn run_isolated_blocking<T, F>(f: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    let multi_thread = tokio::runtime::Handle::try_current()
+        .is_ok_and(|h| h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread);
+    if multi_thread {
+        tokio::task::block_in_place(|| {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).map_err(panic_message)
+        })
+    } else {
+        tauri::async_runtime::spawn_blocking(f)
+            .await
+            .map_err(|e| e.to_string())
+    }
 }
 
 /// Run one export of an enabled, approved plugin with the backend's context
@@ -1191,79 +1251,78 @@ pub(crate) async fn run_export_about(
     let (record, plugin) = db.with_conn(|c| load_runnable(c, &third_party_dir, &id, None))?;
 
     let granted = record.granted_permissions;
-    // Capture everything the script needs from the DB up front, so the blocking
-    // worker needs no DB access. The note snapshot is empty unless the plugin
-    // holds notes.read.
-    let notes = if granted.iter().any(|p| p == "notes.read") {
-        db.with_conn(note_snapshot)?
-    } else {
-        Vec::new()
-    };
-    let note_data = match &subject {
-        Some((note_id, _))
-            if granted.iter().any(|p| {
-                p == runtime::host::PERM_NOTE_DATA_READ || p == runtime::host::PERM_NOTE_DATA_WRITE
-            }) =>
-        {
-            Some(db.with_conn(|c| note_data_subject(c, &id, note_id.clone()))?)
-        }
-        _ => None,
-    };
-    let note_index = if granted
-        .iter()
-        .any(|p| p == runtime::host::PERM_NOTE_DATA_READ)
-    {
-        db.with_conn(|c| note_index(c, &id))?
-    } else {
-        Vec::new()
-    };
-    let ink = match subject {
-        Some(subject) if granted.iter().any(|p| p == runtime::host::PERM_INK_READ) => {
-            Some(db.with_conn(|c| ink_subject(c, &id, subject))?)
-        }
-        _ => None,
-    };
-    let active_recognizer = granted.iter().any(|p| p == runtime::host::PERM_INK_WRITE)
-        && db
-            .with_conn(|c| Ok(mindstream_storage_core::handwriting::active_recognizer(c)?))?
-            .as_deref()
-            == Some(id.as_str());
-    // Settings, folders and the clock are the backend's to supply — see
-    // `backend_script_context`. The caller's `input` carries only what is
-    // genuinely call-specific (which note, which format, which locale).
-    let mut backend_ctx = db.with_conn(|c| backend_script_context(c, &id, &granted))?;
-    backend_ctx["settings"] = serde_json::to_value(settings::with_defaults(
-        &plugin,
+    let root = crate::paths::app_data_root(app)?;
+    let vault = crate::paths::app_data_dir(app)?;
+    // Capture everything the script needs from the DB in one lock acquisition,
+    // so the worker needs no DB access and collections/settings are never read
+    // twice.
+    let (notes, folders, note_data, note_index, ink, active_recognizer, eff) =
         db.with_conn(|c| {
-            settings::effective(
-                &crate::paths::app_data_root(app)?,
-                &crate::paths::app_data_dir(app)?,
-                c,
-                &plugin,
-            )
-        })?,
-    ))
-    .map_err(|e| AppError::InvalidArg(e.to_string()))?;
+            let (notes, folders) = if granted.iter().any(|p| p == "notes.read") {
+                let collections = crate::collections::list(c)?;
+                let notes = note_snapshot_with_collections(c, &collections)?;
+                let folders = folders_json(&collections);
+                (notes, folders)
+            } else {
+                (Vec::new(), Vec::new())
+            };
+            let note_data = match &subject {
+                Some((note_id, _))
+                    if granted.iter().any(|p| {
+                        p == runtime::host::PERM_NOTE_DATA_READ
+                            || p == runtime::host::PERM_NOTE_DATA_WRITE
+                    }) =>
+                {
+                    Some(note_data_subject(c, &id, note_id.clone())?)
+                }
+                _ => None,
+            };
+            let note_index = if granted
+                .iter()
+                .any(|p| p == runtime::host::PERM_NOTE_DATA_READ)
+            {
+                note_index(c, &id)?
+            } else {
+                Vec::new()
+            };
+            let ink = match subject {
+                Some(subject) if granted.iter().any(|p| p == runtime::host::PERM_INK_READ) => {
+                    Some(ink_subject(c, &id, subject)?)
+                }
+                _ => None,
+            };
+            let active_recognizer = granted.iter().any(|p| p == runtime::host::PERM_INK_WRITE)
+                && mindstream_storage_core::handwriting::active_recognizer(c)?.as_deref()
+                    == Some(id.as_str());
+            let eff = settings::effective(&root, &vault, c, &plugin)?;
+            Ok((
+                notes,
+                folders,
+                note_data,
+                note_index,
+                ink,
+                active_recognizer,
+                eff,
+            ))
+        })?;
+    // Settings, folders and the clock are the backend's to supply.
+    let backend_ctx = build_script_context(settings::with_defaults(&plugin, eff), folders);
     let input = merge_script_input(input, backend_ctx);
     let lease = plugin.lease;
     let files = plugin.files;
     let manifest = plugin.manifest;
     let verified_entry = plugin.entry_bytes;
     // Compiled components are device-wide, like the packages they come from.
-    let cache_dir = crate::paths::app_data_root(app)
-        .ok()
-        .map(|root| root.join("plugin-cache").join("wasm"));
+    let cache_dir = Some(root.join("plugin-cache").join("wasm"));
     // The plugin's isolated data directory: the cwd for any native tool the
-    // plugin runs, and the root its storage reads and writes under. Resolved here (it needs the AppHandle) so the blocking
-    // worker stays Tauri-free.
+    // plugin runs, and the root its storage reads and writes under.
     let data_root = plugin_data_root(app, &id).ok();
-    // Run on a blocking worker: this isolates the guest so a hard crash can't
-    // abort the app. Guest *logic* errors come back as `Ok(Err(..))`
-    // and are just surfaced to the user; a `JoinError` means the host runtime
-    // itself panicked — a crash — so we disable the plugin before returning.
+    // Run with panic isolation: guest *logic* errors come back as `Ok(Err(..))`
+    // and are surfaced to the user; a panic in the host runtime disables the
+    // plugin instead of taking down the process.
     let export_label = export.clone();
     let blocking_job = job.clone();
-    let outcome = tauri::async_runtime::spawn_blocking(move || {
+    let outcome = run_isolated_blocking(move || {
         let _job = blocking_job;
         let _lease = lease;
         run_plugin_script_with_effects(
