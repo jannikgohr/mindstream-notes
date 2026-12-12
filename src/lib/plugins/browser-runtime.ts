@@ -68,7 +68,9 @@ export type PluginResponse =
   // A native tool's run starts and ends, so its time can be credited back.
   | { id: number; tool: 'start' | 'end'; at: number }
   | { id: number; storage: StorageChange }
-  | { id: number; ended: true }
+  | { id: number; ended: number }
+  // A native tool crashed and its memory cannot be freed short of the Worker.
+  | { id: number; retire: true }
   | { id: number; output: string; effects: HostEffects }
   | { id: number; error: string };
 
@@ -169,7 +171,9 @@ async function invoke(
     for (const [toolId, binaryName] of Object.entries(
       call.browserTools ?? {}
     )) {
-      const run = await loadBrowserTool(binaryName);
+      const run = await loadBrowserTool(binaryName, () =>
+        post({ id, retire: true })
+      );
       if (run)
         tools.set(toolId, (options) => {
           const timeoutMs = toolTimeoutMs(options.timeoutMs, ceiling);
@@ -199,7 +203,7 @@ async function invoke(
     );
     return instance.invoke(exportName, input);
   } finally {
-    post({ id, ended: true });
+    post({ id, ended: Date.now() });
     // Kept whether or not the call succeeds, as the app's writes are. The
     // page writes back the changes of a call it ends.
     if (files)

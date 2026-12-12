@@ -132,6 +132,24 @@ describe('runTypst with a time limit', () => {
     expect(broken).toHaveBeenCalled();
   });
 
+  it('reports a compile that returned past its deadline as timed out', () => {
+    const free = vi.fn();
+    const slow = {
+      compile: vi.fn(() => {
+        vi.setSystemTime(NOW + 300);
+        return { status: 0, output: new Uint8Array([1]), stderr: '', free };
+      })
+    };
+    const broken = vi.fn();
+    expect(runTypst(slow, options(250), broken)).toMatchObject({
+      statusCode: undefined,
+      stdoutBase64: '',
+      timedOut: true
+    });
+    expect(free).toHaveBeenCalled();
+    expect(broken).not.toHaveBeenCalled();
+  });
+
   it('reports a compiler that fails before its deadline as failed', () => {
     const typst = trapping(10);
     const broken = vi.fn();

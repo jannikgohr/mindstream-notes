@@ -27,6 +27,10 @@ interface Pending {
   start(at: number): void;
   /** A native tool started or ended. */
   tool(running: boolean, at: number): void;
+  /** The guest returned, at this time in the Worker. */
+  end(at: number): void;
+  /** The guest returned past its deadline, so the reply is a failure. */
+  late?: boolean;
   /** What the call wrote so far, to write back if the call is ended. */
   changes: StorageChange[];
   timer?: ReturnType<typeof setTimeout>;
@@ -41,6 +45,8 @@ function stopTimers(entry: Pending): void {
 interface Running {
   worker: Worker;
   pending: Map<number, Pending>;
+  /** Its native tool crashed: end it once it has nothing left to do. */
+  retire?: boolean;
 }
 
 const workers = new Map<string, Running>();
@@ -61,12 +67,17 @@ function spawn(pluginId: string): Running {
     if ('started' in data) return entry.start(data.started);
     if ('tool' in data) return entry.tool(data.tool === 'start', data.at);
     if ('storage' in data) return void entry.changes.push(data.storage);
-    if ('ended' in data) return stopTimers(entry);
+    if ('ended' in data) return entry.end(data.ended);
+    if ('retire' in data) return void (running.retire = true);
     running.pending.delete(data.id);
     stopTimers(entry);
-    if ('output' in data)
+    if (entry.late) entry.reject(new Error('script exceeded its time budget'));
+    else if ('output' in data)
       entry.resolve({ output: data.output, effects: data.effects });
     else entry.reject(new Error(data.error));
+    // A crashed compiler's memory stays with its Worker's module map.
+    if (running.retire && running.pending.size === 0)
+      kill(pluginId, 'plugin call was cancelled');
   };
   // A Worker that fails to load must not leave its callers waiting forever.
   running.worker.onerror = (event) =>
@@ -99,6 +110,7 @@ function saveChanges(call: HostCall, changes: StorageChange[]): void {
     reject: lost,
     start() {},
     tool() {},
+    end() {},
     changes: []
   });
   const request: PluginRequest = {
@@ -150,12 +162,14 @@ export async function runBundledPluginWithEffects(
       // The plugin's own time left, and when it last started counting.
       let left = timeout;
       let since = 0;
+      let ceiling = Infinity;
       const entry: Pending = {
         resolve,
         reject,
         changes: [],
         start(at) {
           since = at;
+          ceiling = at + timeout + NATIVE_ALLOWANCE_MS;
           entry.timer = after(at, left);
           entry.ceiling = after(at, timeout + NATIVE_ALLOWANCE_MS);
         },
@@ -163,10 +177,16 @@ export async function runBundledPluginWithEffects(
           clearTimeout(entry.timer);
           if (running) {
             left -= at - since;
+            if (left < 0) overrun();
             return;
           }
           since = at;
           entry.timer = after(at, left);
+        },
+        end(at) {
+          stopTimers(entry);
+          // The Worker may still be writing back storage, so it runs on.
+          entry.late = at - since > left || at > ceiling;
         }
       };
       pending.set(id, entry);

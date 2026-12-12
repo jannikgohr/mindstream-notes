@@ -149,6 +149,9 @@ export function runTypst(
     );
   }
   try {
+    // The compiler looks at the clock only now and then, so it can finish late.
+    if (deadline !== undefined && Date.now() >= deadline)
+      return output(undefined, new Uint8Array(), '', true);
     return output(compiled.status, compiled.output, compiled.stderr);
   } finally {
     compiled.free();
@@ -173,10 +176,11 @@ async function loadTypst(): Promise<TypstEngine> {
 /**
  * Load the tool once per Worker. A tool that fails to load, offline before
  * its first use for instance, is unavailable for this call and tried again
- * on the next.
+ * on the next. `crashed` hears of a run that left the compiler unusable.
  */
 export async function loadBrowserTool(
-  binaryName: string
+  binaryName: string,
+  crashed: () => void = () => {}
 ): Promise<ToolRunner | undefined> {
   if (!browserProvidesTool(binaryName)) return undefined;
   typst ??= loadTypst().catch((error) => {
@@ -191,5 +195,6 @@ export async function loadBrowserTool(
     runTypst(engine, options, () => {
       typst = undefined;
       instance++;
+      crashed();
     });
 }

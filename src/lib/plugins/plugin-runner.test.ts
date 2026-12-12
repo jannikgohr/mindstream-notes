@@ -167,7 +167,7 @@ it('stops the clock once the guest returns, while its writes are saved', async (
   const pending = runBundledPlugin('renderDocument', {}, call(TYPST));
   await vi.advanceTimersByTimeAsync(0);
   const worker = HangingWorker.instances[0];
-  worker.send({ id: worker.lastId, ended: true });
+  worker.send({ id: worker.lastId, ended: Date.now() });
   await vi.advanceTimersByTimeAsync(60_000);
   expect(worker.terminated).toBe(false);
   worker.send({
@@ -176,4 +176,50 @@ it('stops the clock once the guest returns, while its writes are saved', async (
     effects
   });
   expect(await pending).toBe(42);
+});
+
+it('fails a call whose guest returned past its deadline, keeping the Worker', async () => {
+  HangingWorker.delay = 3000;
+  const pending = runBundledPlugin('renderDocument', {}, call(TYPST));
+  const failure = expect(pending).rejects.toThrow(
+    'script exceeded its time budget'
+  );
+  await vi.advanceTimersByTimeAsync(3000);
+  const worker = HangingWorker.instances[0];
+  // The page is busy: the guest returned 6 s in, its message lands at 4 s.
+  worker.send({ id: worker.lastId, ended: Date.now() + 3000 });
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(worker.terminated).toBe(false);
+  worker.send({ id: worker.lastId, output: '1', effects });
+  await failure;
+});
+
+it('ends a call whose guest starts a tool with no time left', async () => {
+  HangingWorker.delay = 3000;
+  const pending = runBundledPlugin('renderDocument', {}, call(TYPST));
+  const failure = expect(pending).rejects.toThrow(
+    'script exceeded its time budget'
+  );
+  await vi.advanceTimersByTimeAsync(3000);
+  const worker = HangingWorker.instances[0];
+  worker.send({ id: worker.lastId, tool: 'start', at: Date.now() + 2500 });
+  await failure;
+  expect(worker.terminated).toBe(true);
+});
+
+it('retires a Worker whose tool crashed once its calls are done', async () => {
+  const first = runBundledPlugin('renderDocument', {}, call(TYPST));
+  const second = runBundledPlugin('renderDocument', {}, call(TYPST));
+  await vi.advanceTimersByTimeAsync(0);
+  const worker = HangingWorker.instances[0];
+  const [a, b] = worker.requests.map((request) => request.id);
+  worker.send({ id: a, retire: true });
+  worker.send({ id: a, output: '1', effects });
+  expect(await first).toBe(1);
+  expect(worker.terminated).toBe(false);
+  worker.send({ id: b, output: '2', effects });
+  expect(await second).toBe(2);
+  expect(worker.terminated).toBe(true);
+  void runBundledPlugin('renderDocument', {}, call(TYPST)).catch(() => {});
+  expect(HangingWorker.instances).toHaveLength(2);
 });

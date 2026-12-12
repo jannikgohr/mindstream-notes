@@ -629,11 +629,18 @@ suites set so they neither build nor use it. `build:browser`,
 
 As in the app, time spent in the tool is credited back to the call's deadline
 within a ceiling 30 s past it (`NATIVE_ALLOWANCE`): the Worker reports when a
-run starts and ends. A compile cannot be interrupted, so the tool's own
-`timeoutMs` is not applied; a compile that reaches the ceiling terminates the
-Worker and the call fails with the budget error, where the app reports
-`timedOut`. A Rust panic in the compiler gives a failed run, and the next run
-loads a fresh instance.
+run starts and ends. The tool's own `timeoutMs` is clamped as
+`native_timeout_ms` clamps it, so a run never passes the ceiling. The compile
+runs synchronously inside the guest's host call, and without cross-origin
+isolation nothing there can wait for another Worker, so the compiler stops
+itself: it takes the run's deadline, its allocator looks at the clock every
+1024 allocations and traps once the deadline has passed, and the run reports
+`timedOut` as a killed process does in the app. A phase that allocates little,
+rasterizing a PNG for instance, can run past the deadline; a compile that
+returns late still reports `timedOut`. A trap, from the deadline or a Rust
+panic, leaves the instance unusable and its memory held by the Worker's module
+map, so the next run loads a fresh instance and the page ends that Worker once
+it has no calls left.
 
 `batch` (`browser-batch.ts`) runs each command through the same scalar import
 a plugin would call, so permissions, paths and per-operation limits are the
@@ -644,9 +651,11 @@ deadline check between commands: an overrun terminates the Worker instead.
 Calls run in one module Worker per plugin (`plugin-runner.ts`), with a fresh
 instance each time. `limits.timeoutMs` is clamped like the app's
 `limits::WASM` policy, 1 s by default and 5 s at most, and an overrun
-terminates the Worker. A Worker runs one call at a time, and the deadline
-starts when it reports that call's component loaded, so neither a slow first
-download nor the call ahead of it counts.
+terminates the Worker. A Worker runs one call at a time. The guest's time runs
+from when the Worker starts it, component loaded, to when it returns, both
+timestamps taken in the Worker, so neither a slow first download, the call
+ahead of it, the write-back of storage nor a busy page counts. A guest that
+returns past its deadline fails with the budget error, as it would in the app.
 Calls queued behind an overrun are cancelled with it. Wasm memory is defined
 inside the component, so the page cannot cap it as Wasmtime does. That is
 acceptable only for components the app ships. A third-party plugin would also
@@ -666,9 +675,12 @@ memory, the call works on that copy, and its writes and deletes go back in
 order after it returns, failed or not, before the reply. One tab owns a vault,
 so nothing else writes there meanwhile. Paths, the 4 MiB file limit, listing
 order and refusals follow `host.rs`; a directory lists with size 0, and OPFS
-has no symlinks to refuse. Two differences from the app: a call that overruns
-its deadline loses all its writes, where the app keeps those made before it,
-and every call reads every file, which suits state files but not a large
+has no symlinks to refuse. The Worker also posts each write and delete to the
+page as it happens, and when the page ends an overrunning call, a fresh Worker
+writes back what the page received before it runs the next call, so the call
+keeps its writes as in the app. A write the Worker posted in the last moments
+before the deadline can still be in flight when the Worker is ended, and is
+lost. Every call reads every file, which suits state files but not a large
 store. Backups leave plugin data out (see **Back up now** above).
 `vite.config.ts` builds Workers as ES modules with the component plugin,
 because the plugin Worker imports components lazily.
