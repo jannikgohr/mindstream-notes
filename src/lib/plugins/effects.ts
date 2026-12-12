@@ -330,8 +330,7 @@ export async function runPluginEffect(
       return;
     case 'openNote':
       requireRead(pluginId);
-      if (tree.notesById[effect.noteId])
-        requestOpenNote(effect.noteId, { preview: effect.preview });
+      requestOpenNote(effect.noteId, { preview: effect.preview });
       return;
     case 'openTabView':
       if (!pluginTabView(pluginId, effect.viewId))

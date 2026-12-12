@@ -73,7 +73,12 @@
   import LazyMobileSettingsDialog from './LazyMobileSettingsDialog.svelte';
   import NameInputSheet from './NameInputSheet.svelte';
   import MobileSharedActions from './MobileSharedActions.svelte';
-  import { ensureTreeLoaded, loadTree, tree } from '$lib/stores/tree.svelte';
+  import {
+    ensureNoteLoaded,
+    ensureTreeLoaded,
+    loadTree,
+    tree
+  } from '$lib/stores/tree.svelte';
   import { ui } from '$lib/state.svelte';
   import {
     cancelCreate,
@@ -187,7 +192,18 @@
     if (listHidden) collapseFab();
   });
 
-  function openNote(id: string, fromList = lastPane === 'list') {
+  // Counts opens, so a pick made while an earlier one reloads the tree wins.
+  let opens = 0;
+
+  async function openNote(id: string, fromList = lastPane === 'list') {
+    const open = ++opens;
+    // A sync or another window may have made it since the tree last loaded.
+    const loaded = await ensureNoteLoaded(id);
+    if (open !== opens) return;
+    if (!loaded) {
+      pushToast(tUi('editor.noteLink.unknown'));
+      return;
+    }
     // A pick of the note already open changes no detail, so hide it here.
     if (twoPane.current && fromList && portrait.current) listCollapsed = true;
     navigateToEditor(id, { replace: twoPane.current && fromList });

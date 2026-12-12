@@ -297,6 +297,16 @@ describe('runPluginEffect', () => {
     ).rejects.toThrow(/noteData\.write/);
   });
 
+  // A sync or another window can make the note after the tree last loaded;
+  // the layout that opens it reloads the tree or says it is not available.
+  it('asks to open a note the tree has not loaded yet', async () => {
+    h.perms.p1 = ['notes.read'];
+    await runPluginEffect('p1', { effect: 'openNote', noteId: 'unseen' });
+    expect(h.requestOpenNote).toHaveBeenCalledWith('unseen', {
+      preview: undefined
+    });
+  });
+
   it('opens only a tab view the plugin itself contributes', async () => {
     expect(
       parsePluginEffect({ effect: 'openTabView', viewId: 'graph' })

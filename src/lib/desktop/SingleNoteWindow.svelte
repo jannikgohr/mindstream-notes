@@ -21,7 +21,11 @@
   import { loadNote, requestNoteWindow, type NoteKind } from '$lib/api';
   import { pushToast } from '$lib/components/toast.svelte';
   import { installFileDropRouter } from '$lib/file-drop';
-  import { ensureTreeLoaded, tree } from '$lib/stores/tree.svelte';
+  import {
+    ensureNoteLoaded,
+    ensureTreeLoaded,
+    tree
+  } from '$lib/stores/tree.svelte';
   import { subscribeOpenNoteRequest } from '$lib/stores/open-note-intent.svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
   import { onNotesReplaced } from '$lib/sync/replaced-notes';
@@ -107,13 +111,14 @@
   // go to the main window, which decides where the note opens: it is
   // the only window that can see the note's tab, if it has one.
   onMount(() => {
-    return subscribeOpenNoteRequest((id) => {
+    return subscribeOpenNoteRequest(async (id) => {
       if (id === noteId) return;
-      const target = tree.notesById[id];
-      void requestNoteWindow(
-        id,
-        target?.title ?? tUi('fileTree.fallback.noteTitle')
-      );
+      // A sync or another window may have made it since this tree loaded.
+      if (!(await ensureNoteLoaded(id))) {
+        pushToast(tUi('editor.noteLink.unknown'));
+        return;
+      }
+      void requestNoteWindow(id, tree.notesById[id].title);
     });
   });
 
