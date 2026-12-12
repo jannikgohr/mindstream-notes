@@ -1,0 +1,112 @@
+import { cleanup, render } from '@testing-library/svelte';
+import { tick } from 'svelte';
+import { afterEach, expect, it, vi } from 'vitest';
+import type { Note } from '$lib/api';
+import { sourceProbe } from './note-editor/__tests__/source-editor-probe';
+
+const stored = { body: '', revision: 0 };
+const note = (): Note => ({
+  id: 'n',
+  parent_collection_id: null,
+  title: 'Plan',
+  position: 0,
+  created: '1',
+  modified: '1',
+  tags: [],
+  trashed: false,
+  favourite: false,
+  pushed: true,
+  note_kind: 'plugin.acme.board.doc',
+  body: stored.body,
+  yrs_state: [],
+  revision: stored.revision
+});
+let loaded: () => void = () => {};
+let answerSave: () => void = () => {};
+let savedFrom: number | undefined;
+
+vi.mock('$lib/api', async (original) => ({
+  ...(await original<typeof import('$lib/api')>()),
+  loadNote: async () => {
+    const fresh = note();
+    queueMicrotask(loaded);
+    return fresh;
+  }
+}));
+vi.mock('$lib/stores/tree.svelte', async (original) => ({
+  ...(await original<typeof import('$lib/stores/tree.svelte')>()),
+  // The save is stored at once and answered later, as when the answer waits
+  // behind a tree load.
+  setNoteBody: (
+    _id: string,
+    body: string,
+    _token?: string,
+    baseRevision?: number
+  ) => {
+    savedFrom = baseRevision;
+    stored.body = body;
+    stored.revision += 1;
+    const saved = note();
+    return new Promise<Note>((resolve) => (answerSave = () => resolve(saved)));
+  }
+}));
+vi.mock('$lib/editor/source/SourceEditor.svelte', async () => ({
+  default: (await import('./note-editor/__tests__/SourceEditorProbe.svelte'))
+    .default
+}));
+
+import { emit, TauriEventName, type TauriEvents } from '$lib/api/events';
+import PluginDocumentNoteEditor from './PluginDocumentNoteEditor.svelte';
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+const settle = async () => {
+  for (let i = 0; i < 5; i++) await tick();
+};
+
+/** 1212-md#1: a pull that holds a save on its way arrives before the save's answer. */
+it('does not put a save back on top of a pull that already holds it', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  stored.body = 'Plan\n';
+  stored.revision = 1;
+  const opened = new Promise<void>((resolve) => (loaded = resolve));
+  render(PluginDocumentNoteEditor, {
+    noteId: 'n',
+    noteKind: 'plugin.acme.board.doc'
+  });
+  await opened;
+  await settle();
+
+  sourceProbe.type('Plan mine\n');
+  vi.advanceTimersByTime(1000);
+  await settle();
+  expect(stored.body).toBe('Plan mine\n');
+
+  // Another device edits the same line after it has the save.
+  stored.body = 'Plan mine theirs\n';
+  stored.revision += 1;
+  const pulled = new Promise<void>((resolve) => (loaded = resolve));
+  await emit(TauriEventName.SyncCompleted, {
+    notes_pulled_ids: ['n']
+  } as TauriEvents['sync-completed']);
+  await pulled;
+  await settle();
+  answerSave();
+  await settle();
+  vi.advanceTimersByTime(1000);
+  await settle();
+
+  expect(sourceProbe.text).toBe('Plan mine theirs\n');
+  expect(stored.body).toBe('Plan mine theirs\n');
+  // The next edit is made from the pulled revision.
+  const pulledRevision = stored.revision;
+  sourceProbe.type('Plan mine theirs\nmore\n');
+  vi.advanceTimersByTime(1000);
+  await settle();
+  expect(savedFrom).toBe(pulledRevision);
+  answerSave();
+  await settle();
+});

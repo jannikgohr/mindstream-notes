@@ -755,8 +755,7 @@
         : undefined;
     const capturedFrom = base?.revision;
     let text = capturedSource;
-    return async () => {
-      savingState = 'saving';
+    async function persist() {
       // A save captured while an earlier one was on its way was typed on
       // top of that one's text. Its own edits are what it added since, and
       // they go on top of what the earlier save stored.
@@ -801,16 +800,36 @@
           // there now and save that. It finishes here: the editor may be
           // closing, with nothing left to schedule another save.
           const fresh = await loadNote(capturedNoteId);
-          takeIn(fresh);
+          showFresh(fresh);
           const theirs = fresh.body ?? '';
           text = rebaseText(base.body, text, theirs);
           base = { body: theirs, revision: fresh.revision };
         }
       }
+    }
+    return async () => {
+      savingState = 'saving';
+      saving += 1;
+      try {
+        await persist();
+      } finally {
+        saving -= 1;
+        const held = heldBack;
+        heldBack = undefined;
+        if (held && !saving) takeIn(held);
+      }
       acknowledge();
       savingState = 'saved';
     };
   }
+
+  /**
+   * Saves of this editor on their way. A pull can hold one before its answer
+   * comes, so what a pull brings meanwhile waits for that answer, which says
+   * what was stored.
+   */
+  let saving = 0;
+  let heldBack: Note | undefined;
 
   /**
    * This editor's latest save: the revision its text was captured at, that
@@ -838,8 +857,20 @@
    * edits made here since the last save put back on top of it.
    */
   function takeIn(fresh: Note): void {
+    if (!saving) showFresh(fresh);
+    // Loads can finish out of order.
+    else if ((fresh.revision ?? 0) >= (heldBack?.revision ?? 0))
+      heldBack = fresh;
+  }
+
+  function showFresh(fresh: Note): void {
     if (fresh.id !== noteId || stored.id !== noteId) return;
-    if (fresh.revision === stored.revision) return;
+    if (
+      fresh.revision !== undefined &&
+      stored.revision !== undefined &&
+      fresh.revision <= stored.revision
+    )
+      return;
     sourceEditor?.flush();
     const theirs = fresh.body ?? '';
     const merged = rebaseText(stored.body, source, theirs);
