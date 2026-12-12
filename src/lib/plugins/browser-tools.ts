@@ -4,6 +4,11 @@
  * Typst plugin's `native-tools.run("typst", ...)` works unchanged. Only the
  * arguments that plugin sends are understood.
  *
+ * The compile runs synchronously inside the guest's host call, and nothing
+ * can wait for another Worker there without cross-origin isolation. So the
+ * compiler takes the run's deadline and traps itself once it has passed,
+ * which reads here as a timed-out run, as a killed process does in the app.
+ *
  * Runs in the plugin Worker. It must import nothing that touches the DOM,
  * Svelte or app state.
  */
@@ -29,10 +34,12 @@ export type ToolRunner = (options: ToolRunOptions) => ToolRunOutput;
 
 /** What `src-tauri/typst-wasm` exports, through its wasm-bindgen glue. */
 export interface TypstEngine {
+  /** `deadline` is a `Date.now()` time; the compile traps once it passes. */
   compile(
     source: string,
     format: string,
-    page: number | undefined
+    page: number | undefined,
+    deadline: number | undefined
   ): { status: number; output: Uint8Array; stderr: string; free(): void };
 }
 
@@ -86,15 +93,20 @@ function base64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-/** A run of `typst` as the app's process runner reports one. */
+/**
+ * A run of `typst` as the app's process runner reports one. A compile that
+ * traps leaves `engine` unsafe to use again, and calls `broken`.
+ */
 export function runTypst(
   engine: TypstEngine,
-  options: ToolRunOptions
+  options: ToolRunOptions,
+  broken: () => void = () => {}
 ): ToolRunOutput {
   const output = (
     statusCode: number | undefined,
     bytes: Uint8Array,
-    stderr: string
+    stderr: string,
+    timedOut = false
   ) =>
     options.outputBase64
       ? {
@@ -102,26 +114,47 @@ export function runTypst(
           stdout: '',
           stdoutBase64: base64(bytes),
           stderr,
-          timedOut: false
+          timedOut
         }
       : {
           statusCode,
           stdout: new TextDecoder().decode(bytes),
           stderr,
-          timedOut: false
+          timedOut
         };
   const parsed = typstArgs(options.args);
   if (typeof parsed === 'string')
     return output(2, new Uint8Array(), `error: ${parsed}\n`);
-  const compiled = engine.compile(
-    options.stdin ?? '',
-    parsed.format,
-    parsed.page
-  );
+  const deadline =
+    options.timeoutMs === undefined
+      ? undefined
+      : Date.now() + options.timeoutMs;
   try {
-    return output(compiled.status, compiled.output, compiled.stderr);
-  } finally {
-    compiled.free();
+    const compiled = engine.compile(
+      options.stdin ?? '',
+      parsed.format,
+      parsed.page,
+      deadline
+    );
+    try {
+      // The compiler looks at the clock only now and then, so it can finish
+      // late. Reading the result enters the compiler too.
+      if (deadline !== undefined && Date.now() >= deadline)
+        return output(undefined, new Uint8Array(), '', true);
+      return output(compiled.status, compiled.output, compiled.stderr);
+    } finally {
+      compiled.free();
+    }
+  } catch (error) {
+    broken();
+    if (deadline !== undefined && Date.now() >= deadline)
+      return output(undefined, new Uint8Array(), '', true);
+    const message = error instanceof Error ? error.message : String(error);
+    return output(
+      undefined,
+      new Uint8Array(),
+      `error: the Typst compiler failed: ${message}\n`
+    );
   }
 }
 
@@ -143,10 +176,11 @@ async function loadTypst(): Promise<TypstEngine> {
 /**
  * Load the tool once per Worker. A tool that fails to load, offline before
  * its first use for instance, is unavailable for this call and tried again
- * on the next.
+ * on the next. `crashed` hears of a run that left the compiler unusable.
  */
 export async function loadBrowserTool(
-  binaryName: string
+  binaryName: string,
+  crashed: () => void = () => {}
 ): Promise<ToolRunner | undefined> {
   if (!browserProvidesTool(binaryName)) return undefined;
   typst ??= loadTypst().catch((error) => {
@@ -157,20 +191,10 @@ export async function loadBrowserTool(
   });
   const engine = await typst;
   if (!engine) return undefined;
-  return (options) => {
-    try {
-      return runTypst(engine, options);
-    } catch (error) {
-      // A Rust panic traps, and the instance is not safe to use again.
+  return (options) =>
+    runTypst(engine, options, () => {
       typst = undefined;
       instance++;
-      return {
-        statusCode: undefined,
-        stdout: '',
-        stdoutBase64: options.outputBase64 ? '' : undefined,
-        stderr: `error: the Typst compiler failed: ${error instanceof Error ? error.message : String(error)}\n`,
-        timedOut: false
-      };
-    }
-  };
+      crashed();
+    });
 }

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   browserProvidesTool,
   runTypst,
@@ -66,7 +66,7 @@ describe('runTypst', () => {
       stderr: '',
       timedOut: false
     });
-    expect(compile).toHaveBeenCalledWith('= Hi', 'pdf', undefined);
+    expect(compile).toHaveBeenCalledWith('= Hi', 'pdf', undefined, undefined);
     expect(free).toHaveBeenCalled();
     expect(
       runTypst(typst, {
@@ -74,7 +74,7 @@ describe('runTypst', () => {
         outputBase64: false
       })
     ).toMatchObject({ statusCode: 0, stdout: '%PDF' });
-    expect(compile).toHaveBeenLastCalledWith('', 'svg', 2);
+    expect(compile).toHaveBeenLastCalledWith('', 'svg', 2, undefined);
   });
 
   it('passes a failed compile on and refuses unknown arguments', () => {
@@ -92,6 +92,93 @@ describe('runTypst', () => {
       statusCode: 2,
       stdout: '',
       stderr: "error: unsupported command 'query'\n",
+      timedOut: false
+    });
+  });
+});
+
+describe('runTypst with a time limit', () => {
+  const NOW = 1_000_000;
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+  });
+  afterEach(() => vi.useRealTimers());
+
+  /** An engine whose compile traps once `ms` of fake time have passed. */
+  const trapping = (ms: number) => ({
+    compile: vi.fn(() => {
+      vi.setSystemTime(NOW + ms);
+      throw new WebAssembly.RuntimeError('unreachable');
+    })
+  });
+  const options = (timeoutMs?: number) => ({
+    args: ['compile', '--format', 'png', '-', '-'],
+    timeoutMs,
+    outputBase64: true
+  });
+
+  it('gives the compiler its deadline and reports a compile that ran past it as timed out', () => {
+    const typst = trapping(250);
+    const broken = vi.fn();
+    expect(runTypst(typst, options(250), broken)).toEqual({
+      statusCode: undefined,
+      stdout: '',
+      stdoutBase64: '',
+      stderr: '',
+      timedOut: true
+    });
+    expect(typst.compile).toHaveBeenCalledWith('', 'png', undefined, NOW + 250);
+    expect(broken).toHaveBeenCalled();
+  });
+
+  it('reports a compile that returned past its deadline as timed out', () => {
+    const free = vi.fn();
+    const slow = {
+      compile: vi.fn(() => {
+        vi.setSystemTime(NOW + 300);
+        return { status: 0, output: new Uint8Array([1]), stderr: '', free };
+      })
+    };
+    const broken = vi.fn();
+    expect(runTypst(slow, options(250), broken)).toMatchObject({
+      statusCode: undefined,
+      stdoutBase64: '',
+      timedOut: true
+    });
+    expect(free).toHaveBeenCalled();
+    expect(broken).not.toHaveBeenCalled();
+  });
+
+  it('treats a trap while reading the result as a crash', () => {
+    const broken = vi.fn();
+    const typst = {
+      compile: () => ({
+        status: 0,
+        get output(): Uint8Array {
+          throw new WebAssembly.RuntimeError('unreachable');
+        },
+        stderr: '',
+        free() {}
+      })
+    };
+    expect(runTypst(typst, options(250), broken)).toMatchObject({
+      stderr: 'error: the Typst compiler failed: unreachable\n',
+      timedOut: false
+    });
+    expect(broken).toHaveBeenCalled();
+  });
+
+  it('reports a compiler that fails before its deadline as failed', () => {
+    const typst = trapping(10);
+    const broken = vi.fn();
+    expect(runTypst(typst, options(250), broken)).toMatchObject({
+      statusCode: undefined,
+      stderr: 'error: the Typst compiler failed: unreachable\n',
+      timedOut: false
+    });
+    expect(broken).toHaveBeenCalled();
+    expect(runTypst(trapping(10), options(), vi.fn())).toMatchObject({
       timedOut: false
     });
   });

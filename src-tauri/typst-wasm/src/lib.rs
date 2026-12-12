@@ -3,6 +3,8 @@
 //! bundles and nothing else: no system fonts, no files and no packages.
 #![cfg(target_arch = "wasm32")]
 
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::OnceLock;
 
 use typst::diag::{FileError, FileResult, Severity, SourceDiagnostic};
@@ -13,6 +15,53 @@ use typst::utils::LazyHash;
 use typst::{Library, LibraryExt, World, WorldExt};
 use typst_layout::PagedDocument;
 use wasm_bindgen::prelude::*;
+
+/// When the running compile has to stop, as `Date.now()` bits; 0 for never.
+static DEADLINE: AtomicU64 = AtomicU64::new(0);
+static ALLOCATIONS: AtomicU32 = AtomicU32::new(0);
+
+/// Typst has no way to cancel a compile, but it allocates all the time, so
+/// the allocator looks at the clock now and then and traps once the deadline
+/// has passed. A trap needs no allocation; the caller drops the instance.
+struct Watchdog;
+
+impl Watchdog {
+    fn check() {
+        let deadline = f64::from_bits(DEADLINE.load(Ordering::Relaxed));
+        if deadline > 0.0
+            && ALLOCATIONS
+                .fetch_add(1, Ordering::Relaxed)
+                .is_multiple_of(1024)
+            && js_sys::Date::now() >= deadline
+        {
+            core::arch::wasm32::unreachable();
+        }
+    }
+}
+
+unsafe impl GlobalAlloc for Watchdog {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        Self::check();
+        System.alloc(layout)
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        Self::check();
+        System.alloc_zeroed(layout)
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        Self::check();
+        System.realloc(ptr, layout, new_size)
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        System.dealloc(ptr, layout)
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Watchdog = Watchdog;
 
 /// What the CLI calls standard input in its diagnostics.
 const STDIN: &str = "<stdin>";
@@ -153,10 +202,14 @@ pub struct Compiled {
 }
 
 /// Compile `source` to `format` (`pdf`, `png` or `svg`). PNG and SVG take
-/// the 1-based `page`, as `--pages` does for one page.
+/// the 1-based `page`, as `--pages` does for one page. Past `deadline`, a
+/// `Date.now()` time, the compile traps.
 #[wasm_bindgen]
-pub fn compile(source: &str, format: &str, page: Option<u32>) -> Compiled {
+pub fn compile(source: &str, format: &str, page: Option<u32>, deadline: Option<f64>) -> Compiled {
+    let deadline = deadline.filter(|ms| *ms > 0.0).unwrap_or(0.0);
+    DEADLINE.store(deadline.to_bits(), Ordering::Relaxed);
     let compiled = compile_once(source, format, page);
+    DEADLINE.store(0, Ordering::Relaxed);
     // The instance lives as long as the Worker, so drop what earlier
     // compiles memoized, as `typst watch` does between compiles.
     typst::comemo::evict(10);

@@ -5,28 +5,34 @@
  * A Wasm call cannot be interrupted from outside, so an overrun terminates the
  * plugin's Worker, the way Wasmtime's epoch deadline stops the guest in the
  * app. Calls queued behind it are cancelled with it, and the next call starts
- * a fresh Worker. The deadline starts when the Worker has the component
- * loaded, so a slow first download does not count against the plugin. Time
- * a native tool runs is credited back, within a fixed ceiling, as
- * `ExecutionBudget` does in `limits.rs`.
+ * a fresh Worker, which first writes back the storage changes the ended call
+ * made, as the app keeps them. The deadline counts the guest's own time as
+ * the Worker measures it. Time a native tool runs is credited back, within a
+ * fixed ceiling, as `ExecutionBudget` does in `limits.rs`.
  */
 
 import type { HostCall, HostEffects } from './browser-host';
 import {
   bundledTimeoutMs,
+  NATIVE_ALLOWANCE_MS,
   type PluginRequest,
   type PluginResponse
 } from './browser-runtime';
-
-/** `NATIVE_ALLOWANCE` in limits.rs: the most tool time a call gets back. */
-const NATIVE_ALLOWANCE_MS = 30_000;
+import type { StorageChange } from './browser-storage';
 
 interface Pending {
   resolve(result: { output: string; effects: HostEffects }): void;
   reject(error: Error): void;
-  start(): void;
+  /** The guest started, at this time in the Worker. */
+  start(at: number): void;
   /** A native tool started or ended. */
-  tool(running: boolean): void;
+  tool(running: boolean, at: number): void;
+  /** The guest returned, at this time in the Worker. */
+  end(at: number): void;
+  /** The guest returned past its deadline, so the reply is a failure. */
+  late?: boolean;
+  /** What the call wrote so far, to write back if the call is ended. */
+  changes: StorageChange[];
   timer?: ReturnType<typeof setTimeout>;
   ceiling?: ReturnType<typeof setTimeout>;
 }
@@ -39,6 +45,8 @@ function stopTimers(entry: Pending): void {
 interface Running {
   worker: Worker;
   pending: Map<number, Pending>;
+  /** Its native tool crashed: end it once it has nothing left to do. */
+  retire?: boolean;
 }
 
 const workers = new Map<string, Running>();
@@ -56,13 +64,20 @@ function spawn(pluginId: string): Running {
   running.worker.onmessage = ({ data }: MessageEvent<PluginResponse>) => {
     const entry = running.pending.get(data.id);
     if (!entry) return;
-    if ('started' in data) return entry.start();
-    if ('tool' in data) return entry.tool(data.tool === 'start');
+    if ('started' in data) return entry.start(data.started);
+    if ('tool' in data) return entry.tool(data.tool === 'start', data.at);
+    if ('storage' in data) return void entry.changes.push(data.storage);
+    if ('ended' in data) return entry.end(data.ended);
+    if ('retire' in data) return void (running.retire = true);
     running.pending.delete(data.id);
     stopTimers(entry);
-    if ('output' in data)
+    if (entry.late) entry.reject(new Error('script exceeded its time budget'));
+    else if ('output' in data)
       entry.resolve({ output: data.output, effects: data.effects });
     else entry.reject(new Error(data.error));
+    // A crashed compiler's memory stays with its Worker's module map.
+    if (running.retire && running.pending.size === 0)
+      kill(pluginId, 'plugin call was cancelled');
   };
   // A Worker that fails to load must not leave its callers waiting forever.
   running.worker.onerror = (event) =>
@@ -81,6 +96,32 @@ function kill(pluginId: string, reason: string): void {
     stopTimers(entry);
     entry.reject(new Error(reason));
   }
+}
+
+/** Write back the storage changes of a call whose Worker was ended. */
+function saveChanges(call: HostCall, changes: StorageChange[]): void {
+  if (call.dataDirectory === undefined || changes.length === 0) return;
+  const { worker, pending } = spawn(call.pluginId);
+  const id = nextId++;
+  const lost = (error: Error) =>
+    console.warn('[plugins] storage changes of an ended call were lost', error);
+  pending.set(id, {
+    resolve() {},
+    reject: lost,
+    start() {},
+    tool() {},
+    end() {},
+    changes: []
+  });
+  const request: PluginRequest = {
+    id,
+    save: {
+      dataDirectory: call.dataDirectory,
+      pluginId: call.pluginId,
+      changes
+    }
+  };
+  worker.postMessage(request);
 }
 
 /** Run one export of a bundled plugin with `input` and return its JSON result. */
@@ -114,26 +155,39 @@ export async function runBundledPluginWithEffects(
         stopTimers(entry);
         reject(new Error('script exceeded its time budget'));
         kill(call.pluginId, 'plugin call was cancelled');
+        saveChanges(call, entry.changes);
       };
+      const after = (at: number, ms: number) =>
+        setTimeout(overrun, Math.max(0, at + ms - Date.now()));
       // The plugin's own time left, and when it last started counting.
       let left = timeout;
       let since = 0;
+      let ceiling = Infinity;
       const entry: Pending = {
         resolve,
         reject,
-        start() {
-          since = Date.now();
-          entry.timer = setTimeout(overrun, left);
-          entry.ceiling = setTimeout(overrun, timeout + NATIVE_ALLOWANCE_MS);
+        changes: [],
+        start(at) {
+          since = at;
+          ceiling = at + timeout + NATIVE_ALLOWANCE_MS;
+          entry.timer = after(at, left);
+          entry.ceiling = after(at, timeout + NATIVE_ALLOWANCE_MS);
         },
-        tool(running) {
+        tool(running, at) {
           clearTimeout(entry.timer);
           if (running) {
-            left -= Date.now() - since;
+            left -= at - since;
+            if (left < 0) overrun();
             return;
           }
-          since = Date.now();
-          entry.timer = setTimeout(overrun, Math.max(0, left));
+          since = at;
+          entry.timer = after(at, left);
+        },
+        end(at) {
+          stopTimers(entry);
+          worker.postMessage({ id, ack: true } satisfies PluginRequest);
+          // The Worker may still be writing back storage, so it runs on.
+          entry.late = at - since > left || at > ceiling;
         }
       };
       pending.set(id, entry);
