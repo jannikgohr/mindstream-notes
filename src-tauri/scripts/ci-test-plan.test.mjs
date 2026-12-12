@@ -6,6 +6,7 @@ const pr = {
   event: 'pull_request',
   code: true,
   server: true,
+  syncServer: true,
   skip: false,
   labels: []
 };
@@ -19,15 +20,25 @@ test('drafts run no checks, whatever their labels, until marked ready', () => {
     const draft = testPlan({ ...pr, skip: true, collab: true, ...extra });
     assert.equal(draft.code, false);
     assert.equal(draft.server, false);
+    assert.equal(draft.syncServer, false);
   }
   const ready = testPlan({ ...pr, action: 'ready_for_review' });
   assert.equal(ready.code, true);
   assert.equal(ready.server, true);
+  assert.equal(ready.syncServer, true);
 });
 
 test('server checks follow server changes', () => {
   assert.equal(testPlan({ ...pr, server: false }).server, false);
   assert.equal(testPlan({ ...pr, event: 'push' }).server, true);
+});
+
+test('the server-backed sync tests follow sync changes and run on main', () => {
+  assert.equal(testPlan({ ...pr, syncServer: false }).syncServer, false);
+  const main = { ...pr, event: 'push', syncServer: false };
+  assert.equal(testPlan(main).syncServer, true);
+  assert.equal(testPlan({ ...main, code: false }).syncServer, false);
+  assert.equal(testPlan({ event: 'workflow_dispatch' }).syncServer, true);
 });
 
 test('ordinary PRs only run the single-client suite', () => {
@@ -76,6 +87,7 @@ test('unrelated labels do not rerun checks even with an existing override label'
   });
   assert.equal(plan.code, false);
   assert.equal(plan.server, false);
+  assert.equal(plan.syncServer, false);
 });
 
 test('main code pushes run every suite', () => {

@@ -74,9 +74,9 @@ test('a server-only change runs the server job and not the app jobs', () => {
   assert.equal(selectsCodeJobs('vendor/etebase-rs/src/service.rs'), true);
 });
 
-test('every collaboration pattern matches something in the tree', () => {
+test('every collaboration and sync-server pattern matches something in the tree', () => {
   // An entry pointing at a moved, renamed or deleted path stops selecting the
-  // two-client suites, and nothing says so. Checked against the real file list
+  // suites it gates, and nothing says so. Checked against the real file list
   // rather than a prefix, so a renamed spec is caught too.
   const tracked = execFileSync('git', ['ls-files'], {
     cwd: repoRoot,
@@ -85,11 +85,13 @@ test('every collaboration pattern matches something in the tree', () => {
     .split(/\r?\n/)
     .filter(Boolean);
 
-  for (const pattern of filterPatterns(workflow, 'collab')) {
-    const matches = picomatch(pattern, { dot: true });
-    assert.ok(
-      tracked.some((file) => matches(file)),
-      `the \`collab\` filter's \`${pattern}\` matches no tracked file`
-    );
+  for (const filter of ['collab', 'sync_server']) {
+    for (const pattern of filterPatterns(workflow, filter)) {
+      const matches = picomatch(pattern, { dot: true });
+      assert.ok(
+        tracked.some((file) => matches(file)),
+        `the \`${filter}\` filter's \`${pattern}\` matches no tracked file`
+      );
+    }
   }
 });
