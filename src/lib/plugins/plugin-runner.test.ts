@@ -24,6 +24,7 @@ class HangingWorker {
 
   postMessage(request: PluginRequest) {
     this.requests.push(request);
+    if ('ack' in request) return;
     if ('save' in request) {
       const reply = { id: request.id, output: 'null', effects };
       return queueMicrotask(() => this.send(reply));
@@ -168,6 +169,8 @@ it('stops the clock once the guest returns, while its writes are saved', async (
   await vi.advanceTimersByTimeAsync(0);
   const worker = HangingWorker.instances[0];
   worker.send({ id: worker.lastId, ended: Date.now() });
+  // The Worker writes back only once the page has stopped the clock.
+  expect(worker.requests.at(-1)).toEqual({ id: worker.lastId, ack: true });
   await vi.advanceTimersByTimeAsync(60_000);
   expect(worker.terminated).toBe(false);
   worker.send({

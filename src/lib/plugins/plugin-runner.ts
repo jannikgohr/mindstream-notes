@@ -185,6 +185,7 @@ export async function runBundledPluginWithEffects(
         },
         end(at) {
           stopTimers(entry);
+          worker.postMessage({ id, ack: true } satisfies PluginRequest);
           // The Worker may still be writing back storage, so it runs on.
           entry.late = at - since > left || at > ceiling;
         }

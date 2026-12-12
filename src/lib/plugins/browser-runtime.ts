@@ -56,7 +56,9 @@ export type PluginRequest =
         pluginId: string;
         changes: StorageChange[];
       };
-    };
+    }
+  // The page has seen `ended` and will not end this call's Worker.
+  | { id: number; ack: true };
 
 /**
  * The guest's time runs from `started` to `ended`, both taken in the Worker,
@@ -203,14 +205,22 @@ async function invoke(
     );
     return instance.invoke(exportName, input);
   } finally {
-    post({ id, ended: Date.now() });
     // Kept whether or not the call succeeds, as the app's writes are. The
-    // page writes back the changes of a call it ends.
-    if (files)
-      await savePluginFiles(call.dataDirectory!, call.pluginId, files.changes);
+    // page writes back the changes of a call it ends, so the Worker writes
+    // only once the page can no longer end it halfway through a file.
+    const acknowledged =
+      files && files.changes.length > 0
+        ? new Promise<void>((resolve) => acks.set(id, resolve))
+        : undefined;
+    post({ id, ended: Date.now() });
+    if (acknowledged) {
+      await acknowledged;
+      await savePluginFiles(call.dataDirectory!, call.pluginId, files!.changes);
+    }
   }
 }
 
+const acks = new Map<number, () => void>();
 let queue = Promise.resolve();
 
 /**
@@ -222,6 +232,11 @@ export function handlePluginRequest(
   request: PluginRequest,
   post: (response: PluginResponse) => void
 ): Promise<void> {
+  if ('ack' in request) {
+    acks.get(request.id)?.();
+    acks.delete(request.id);
+    return Promise.resolve();
+  }
   queue = queue.then(async () => {
     const effects: HostEffects = { jobs: [], texts: [] };
     try {

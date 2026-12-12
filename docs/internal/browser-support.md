@@ -630,14 +630,15 @@ suites set so they neither build nor use it. `build:browser`,
 As in the app, time spent in the tool is credited back to the call's deadline
 within a ceiling 30 s past it (`NATIVE_ALLOWANCE`): the Worker reports when a
 run starts and ends. The tool's own `timeoutMs` is clamped as
-`native_timeout_ms` clamps it, so a run never passes the ceiling. The compile
+`native_timeout_ms` clamps it, so the limit never reaches past the ceiling. The compile
 runs synchronously inside the guest's host call, and without cross-origin
 isolation nothing there can wait for another Worker, so the compiler stops
 itself: it takes the run's deadline, its allocator looks at the clock every
 1024 allocations and traps once the deadline has passed, and the run reports
 `timedOut` as a killed process does in the app. A phase that allocates little,
 rasterizing a PNG for instance, can run past the deadline; a compile that
-returns late still reports `timedOut`. A trap, from the deadline or a Rust
+returns late still reports `timedOut`, and one that reaches the ceiling has
+its Worker ended. A trap, from the deadline or a Rust
 panic, leaves the instance unusable and its memory held by the Worker's module
 map, so the next run loads a fresh instance and the page ends that Worker once
 it has no calls left.
@@ -656,7 +657,9 @@ from when the Worker starts it, component loaded, to when it returns, both
 timestamps taken in the Worker, so neither a slow first download, the call
 ahead of it, the write-back of storage nor a busy page counts. A guest that
 returns past its deadline fails with the budget error, as it would in the app.
-Calls queued behind an overrun are cancelled with it. Wasm memory is defined
+The page still decides on its own clock when to end a guest that has not
+returned, so a page blocked past the deadline can end a call whose `ended` was
+already on its way. Calls queued in an ended Worker are cancelled with it. Wasm memory is defined
 inside the component, so the page cannot cap it as Wasmtime does. That is
 acceptable only for components the app ships. A third-party plugin would also
 need install before it could run here.
@@ -678,9 +681,12 @@ order and refusals follow `host.rs`; a directory lists with size 0, and OPFS
 has no symlinks to refuse. The Worker also posts each write and delete to the
 page as it happens, and when the page ends an overrunning call, a fresh Worker
 writes back what the page received before it runs the next call, so the call
-keeps its writes as in the app. A write the Worker posted in the last moments
-before the deadline can still be in flight when the Worker is ended, and is
-lost. Every call reads every file, which suits state files but not a large
+keeps its writes as in the app. A call that returns writes back itself, but
+only after the page has acknowledged `ended`, so the page never ends a Worker
+halfway through a file. Changes still in flight when the page ends the Worker
+are lost: the last moments before the deadline, or more on a busy page.
+Closing that gap would take a synchronous OPFS journal opened before the
+guest starts, and a replay that waits out the lock a terminated Worker holds. Every call reads every file, which suits state files but not a large
 store. Backups leave plugin data out (see **Back up now** above).
 `vite.config.ts` builds Workers as ES modules with the component plugin,
 because the plugin Worker imports components lazily.

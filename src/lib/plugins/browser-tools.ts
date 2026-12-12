@@ -129,14 +129,22 @@ export function runTypst(
     options.timeoutMs === undefined
       ? undefined
       : Date.now() + options.timeoutMs;
-  let compiled: ReturnType<TypstEngine['compile']>;
   try {
-    compiled = engine.compile(
+    const compiled = engine.compile(
       options.stdin ?? '',
       parsed.format,
       parsed.page,
       deadline
     );
+    try {
+      // The compiler looks at the clock only now and then, so it can finish
+      // late. Reading the result enters the compiler too.
+      if (deadline !== undefined && Date.now() >= deadline)
+        return output(undefined, new Uint8Array(), '', true);
+      return output(compiled.status, compiled.output, compiled.stderr);
+    } finally {
+      compiled.free();
+    }
   } catch (error) {
     broken();
     if (deadline !== undefined && Date.now() >= deadline)
@@ -147,14 +155,6 @@ export function runTypst(
       new Uint8Array(),
       `error: the Typst compiler failed: ${message}\n`
     );
-  }
-  try {
-    // The compiler looks at the clock only now and then, so it can finish late.
-    if (deadline !== undefined && Date.now() >= deadline)
-      return output(undefined, new Uint8Array(), '', true);
-    return output(compiled.status, compiled.output, compiled.stderr);
-  } finally {
-    compiled.free();
   }
 }
 

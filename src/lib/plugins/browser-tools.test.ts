@@ -150,6 +150,25 @@ describe('runTypst with a time limit', () => {
     expect(broken).not.toHaveBeenCalled();
   });
 
+  it('treats a trap while reading the result as a crash', () => {
+    const broken = vi.fn();
+    const typst = {
+      compile: () => ({
+        status: 0,
+        get output(): Uint8Array {
+          throw new WebAssembly.RuntimeError('unreachable');
+        },
+        stderr: '',
+        free() {}
+      })
+    };
+    expect(runTypst(typst, options(250), broken)).toMatchObject({
+      stderr: 'error: the Typst compiler failed: unreachable\n',
+      timedOut: false
+    });
+    expect(broken).toHaveBeenCalled();
+  });
+
   it('reports a compiler that fails before its deadline as failed', () => {
     const typst = trapping(10);
     const broken = vi.fn();
