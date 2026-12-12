@@ -1610,3 +1610,29 @@ fn uninstalling_a_plugin_drops_its_settings() {
     })
     .unwrap();
 }
+
+#[test]
+fn run_isolated_blocking_catches_panics_on_both_runtime_flavors() {
+    let mt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .build()
+        .unwrap();
+    mt.block_on(async {
+        assert_eq!(run_isolated_blocking(|| 42usize).await.unwrap(), 42);
+        let err = run_isolated_blocking(|| -> usize { panic!("boom-mt") })
+            .await
+            .unwrap_err();
+        assert!(err.contains("boom-mt"), "unexpected error: {err}");
+    });
+
+    let ct = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    ct.block_on(async {
+        assert_eq!(run_isolated_blocking(|| 7usize).await.unwrap(), 7);
+        let err = run_isolated_blocking(|| -> usize { panic!("boom-ct") })
+            .await
+            .unwrap_err();
+        assert!(err.contains("boom-ct"), "unexpected error: {err}");
+    });
+}

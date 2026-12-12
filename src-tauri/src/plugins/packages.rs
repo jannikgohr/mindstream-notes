@@ -86,7 +86,6 @@ fn parse(raw: &[u8]) -> AppResult<Catalog> {
 }
 
 fn load(root: &Path) -> AppResult<Catalog> {
-    let canonical_root = root.canonicalize()?;
     for name in [
         "plugins",
         "plugin-packages",
@@ -95,29 +94,22 @@ fn load(root: &Path) -> AppResult<Catalog> {
         "plugin-revocations",
         "plugin-artifacts",
     ] {
-        let path = root.join(name);
-        if path.exists() && !path.canonicalize()?.starts_with(&canonical_root) {
-            return Err(AppError::InvalidArg(format!(
-                "plugin directory escapes app root: {name}"
-            )));
-        }
-        if fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
-            return Err(AppError::InvalidArg(format!(
-                "plugin directory is a symlink: {name}"
-            )));
+        // Each name is a single direct child of `root`: if it is not a symlink
+        // it cannot escape `root`. One `lstat` per child replaces canonicalize
+        // walks on every call.
+        match fs::symlink_metadata(root.join(name)) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Err(AppError::InvalidArg(format!(
+                    "plugin directory is a symlink: {name}"
+                )));
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
         }
     }
     let path = catalog_path(root);
-    crate::root_documents::recover(
-        &path,
-        |raw| parse(raw).map(|_| ()),
-        |raw| parse(raw).map(|_| ()),
-    )?;
-    match fs::read(path) {
-        Ok(raw) => parse(&raw),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Catalog::default()),
-        Err(e) => Err(e.into()),
-    }
+    Ok(crate::root_documents::recover_and_parse(&path, parse, parse)?.unwrap_or_default())
 }
 
 fn save(root: &Path, catalog: &Catalog) -> AppResult<()> {
@@ -128,56 +120,103 @@ fn save(root: &Path, catalog: &Catalog) -> AppResult<()> {
 
 fn lease_file(root: &Path, hash: &str) -> AppResult<File> {
     let dir = root.join("plugin-leases");
-    fs::create_dir_all(&dir)?;
-    Ok(OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(dir.join(format!("{hash}.lock")))?)
+    let path = dir.join(format!("{hash}.lock"));
+    let open = || {
+        OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&path)
+    };
+    match open() {
+        Ok(file) => Ok(file),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir_all(&dir)?;
+            Ok(open()?)
+        }
+        Err(e) => Err(e.into()),
+    }
 }
 
 fn package_path(root: &Path, hash: &str) -> PathBuf {
     root.join("plugin-packages").join(hash)
 }
 
+/// Precomputed `",0"`..`",255"` encodings: low 32 bits are the ASCII bytes in
+/// native-endian order, bits 32..40 are the byte length (2..=4).
+const DECIMAL_WITH_COMMA: [u64; 256] = {
+    let mut table = [0u64; 256];
+    let mut i = 0usize;
+    while i < 256 {
+        let (bytes, len): ([u8; 4], u64) = if i < 10 {
+            ([b',', b'0' + i as u8, 0, 0], 2)
+        } else if i < 100 {
+            ([b',', b'0' + (i / 10) as u8, b'0' + (i % 10) as u8, 0], 3)
+        } else {
+            (
+                [
+                    b',',
+                    b'0' + (i / 100) as u8,
+                    b'0' + ((i / 10) % 10) as u8,
+                    b'0' + (i % 10) as u8,
+                ],
+                4,
+            )
+        };
+        table[i] = (u32::from_ne_bytes(bytes) as u64) | (len << 32);
+        i += 1;
+    }
+    table
+};
+
 /// SHA-256 of `serde_json::to_vec` of the path-sorted `(path, bytes)` list.
 /// Catalogs store these digests, so the hashed bytes must never change. They
-/// are streamed because a JSON integer array is about four times the file.
+/// are streamed in L1-sized chunks through a lookup table because a JSON
+/// integer array is about four times the file.
 fn storage_hash(files: &[(String, Vec<u8>)]) -> AppResult<String> {
-    const CHUNK: usize = 1 << 16;
+    const INPUT_CHUNK: usize = 512;
     let mut sorted: Vec<_> = files.iter().collect();
     sorted.sort_by(|a, b| a.0.cmp(&b.0));
     let mut hasher = Sha256::new();
-    let mut buf = Vec::with_capacity(CHUNK + 64);
-    buf.push(b'[');
+    let mut header = Vec::with_capacity(256);
+    let mut chunk_buf = [0u8; INPUT_CHUNK * 4 + 4];
+    header.push(b'[');
     for (i, (path, bytes)) in sorted.into_iter().enumerate() {
         if i > 0 {
-            buf.push(b',');
+            header.push(b',');
         }
-        buf.push(b'[');
-        serde_json::to_writer(&mut buf, path).map_err(|e| AppError::InvalidArg(e.to_string()))?;
-        buf.extend_from_slice(b",[");
-        for (j, &byte) in bytes.iter().enumerate() {
-            if j > 0 {
-                buf.push(b',');
-            }
-            if byte >= 100 {
-                buf.push(b'0' + byte / 100);
-            }
-            if byte >= 10 {
-                buf.push(b'0' + byte / 10 % 10);
-            }
-            buf.push(b'0' + byte % 10);
-            if buf.len() >= CHUNK {
-                hasher.update(&buf);
-                buf.clear();
+        header.push(b'[');
+        serde_json::to_writer(&mut header, path)
+            .map_err(|e| AppError::InvalidArg(e.to_string()))?;
+        header.extend_from_slice(b",[");
+        if let Some((&first, rest)) = bytes.split_first() {
+            let entry = DECIMAL_WITH_COMMA[first as usize];
+            let digits = (entry as u32).to_ne_bytes();
+            let len = (entry >> 32) as usize;
+            header.extend_from_slice(&digits[1..len]);
+            hasher.update(&header);
+            header.clear();
+            for chunk in rest.chunks(INPUT_CHUNK) {
+                let mut pos = 0usize;
+                for &byte in chunk {
+                    let entry = DECIMAL_WITH_COMMA[byte as usize];
+                    let digits = (entry as u32).to_ne_bytes();
+                    if let Some(dst) = chunk_buf.get_mut(pos..pos + 4) {
+                        dst[0] = digits[0];
+                        dst[1] = digits[1];
+                        dst[2] = digits[2];
+                        dst[3] = digits[3];
+                    }
+                    pos += (entry >> 32) as usize;
+                }
+                hasher.update(&chunk_buf[..pos]);
             }
         }
-        buf.extend_from_slice(b"]]");
+        header.extend_from_slice(b"]]");
     }
-    buf.push(b']');
-    hasher.update(&buf);
+    header.push(b']');
+    hasher.update(&header);
     Ok(hex::encode(hasher.finalize()))
 }
 
@@ -186,12 +225,12 @@ fn plugin_hash(plugin: &DiscoveredPlugin) -> AppResult<String> {
 }
 
 /// One read of a package directory serves its storage hash and its plugin.
-fn read_package(path: PathBuf) -> AppResult<(DiscoveredPlugin, String)> {
+fn read_package(path: PathBuf, mode: discovery::ReadMode) -> AppResult<(DiscoveredPlugin, String)> {
     let files = PluginFiles::Fs(path);
     let all = files.collect()?;
     let hash = storage_hash(&all)?;
     Ok((
-        discovery::read_collected(files, &all, super::SOURCE_INSTALLED)?,
+        discovery::read_collected(files, all, super::SOURCE_INSTALLED, mode)?,
         hash,
     ))
 }
@@ -205,7 +244,7 @@ pub(super) fn publish(root: &Path, plugin: &DiscoveredPlugin) -> AppResult<Strin
         ));
     }
     if destination.exists() {
-        let (existing, existing_hash) = read_package(destination)?;
+        let (existing, existing_hash) = read_package(destination, discovery::ReadMode::Full)?;
         if existing_hash != digest
             || existing.id != plugin.id
             || existing.checksum != plugin.checksum
@@ -225,7 +264,7 @@ pub(super) fn publish(root: &Path, plugin: &DiscoveredPlugin) -> AppResult<Strin
     for (rel, bytes) in plugin.files.collect()? {
         crate::atomic_file::write(&staging.join(rel), &bytes)?;
     }
-    let (copied, copied_hash) = read_package(staging.clone())?;
+    let (copied, copied_hash) = read_package(staging.clone(), discovery::ReadMode::Full)?;
     if copied_hash != digest
         || copied.id != plugin.id
         || copied.checksum != plugin.checksum
@@ -433,6 +472,14 @@ pub fn is_global(directory: &Path) -> bool {
 
 /// Catalog lookup and lease acquisition share the root transaction with GC.
 pub fn discover(directory: &Path, id: Option<&str>) -> AppResult<Vec<DiscoveredPlugin>> {
+    discover_with_mode(directory, id, discovery::ReadMode::Full)
+}
+
+pub(super) fn discover_with_mode(
+    directory: &Path,
+    id: Option<&str>,
+    mode: discovery::ReadMode,
+) -> AppResult<Vec<DiscoveredPlugin>> {
     let root = directory
         .parent()
         .ok_or_else(|| AppError::InvalidArg("plugin root missing".into()))?;
@@ -452,7 +499,7 @@ pub fn discover(directory: &Path, id: Option<&str>) -> AppResult<Vec<DiscoveredP
         let lease = lease_file(root, &hash)?;
         crate::file_lock::try_lock_shared(&lease)
             .map_err(|e| AppError::InvalidArg(format!("package busy: {e}")))?;
-        let (mut plugin, stored_hash) = match read_package(package_path(root, &hash)) {
+        let (mut plugin, stored_hash) = match read_package(package_path(root, &hash), mode) {
             Ok(read) => read,
             Err(e) if id.is_none() => {
                 log::warn!("[plugins] skipping package {plugin_id}: {e}");
@@ -671,13 +718,9 @@ pub fn reconcile_generation(
 pub fn require_generation(conn: &rusqlite::Connection, plugin: &DiscoveredPlugin) -> AppResult<()> {
     use rusqlite::OptionalExtension;
     if let Some(generation) = &plugin.generation {
-        let accepted: Option<String> = conn
-            .query_row(
-                "SELECT generation FROM plugin_installations WHERE plugin_id = ?1",
-                [&plugin.id],
-                |row| row.get(0),
-            )
-            .optional()?;
+        let mut stmt = conn
+            .prepare_cached("SELECT generation FROM plugin_installations WHERE plugin_id = ?1")?;
+        let accepted: Option<String> = stmt.query_row([&plugin.id], |row| row.get(0)).optional()?;
         if accepted.as_ref() != Some(generation) {
             return Err(AppError::InvalidArg(
                 "plugin installation changed; discover and approve it again".into(),
@@ -707,5 +750,19 @@ mod tests {
         sorted.sort_by(|a, b| a.0.cmp(&b.0));
         let expected = super::super::sha256_hex(&serde_json::to_vec(&sorted).unwrap());
         assert_eq!(super::storage_hash(&files).unwrap(), expected);
+    }
+
+    #[test]
+    fn storage_hash_matches_serde_json_across_chunk_boundaries() {
+        for len in [0usize, 1, 2, 511, 512, 513, 1024, 1025] {
+            let bytes: Vec<u8> = (0..len).map(|i| (i % 256) as u8).collect();
+            let files = vec![("blob.bin".to_string(), bytes)];
+            let expected = super::super::sha256_hex(&serde_json::to_vec(&files).unwrap());
+            assert_eq!(
+                super::storage_hash(&files).unwrap(),
+                expected,
+                "mismatch at len={len}"
+            );
+        }
     }
 }

@@ -19,13 +19,33 @@ fn open_lock(directory: &Path, name: &str) -> AppResult<(PathBuf, File)> {
     Ok((directory, file))
 }
 
+fn open_root_lock(directory: &Path) -> AppResult<File> {
+    let path = directory.join(".root.lock");
+    let open = || {
+        OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+    };
+    match open() {
+        Ok(file) => Ok(file),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir_all(directory)?;
+            Ok(open()?)
+        }
+        Err(err) => Err(err.into()),
+    }
+}
+
 pub struct RootLock {
     _file: File,
 }
 
 impl RootLock {
     pub fn acquire(root: &Path) -> AppResult<Self> {
-        let (_, file) = open_lock(root, ".root.lock")?;
+        let file = open_root_lock(root)?;
         let timeout = Duration::from_secs(5);
         if !crate::file_lock::lock_within(&file, timeout, Duration::from_millis(20))? {
             return Err(AppError::InvalidArg(
@@ -220,6 +240,24 @@ mod tests {
         assert!(ready && rejected);
         drop(VaultLock::acquire(&root).unwrap());
         assert!(root.join(".vault.lock").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn root_lock_creates_missing_dir_and_excludes_aliased_paths() {
+        let root = std::env::temp_dir().join(format!("ms-root-lock-{}", uuid::Uuid::new_v4()));
+        assert!(!root.exists());
+        let first = RootLock::acquire(&root).unwrap();
+        assert!(root.join(".root.lock").exists());
+        let alias = open_root_lock(&root.join(".")).unwrap();
+        assert!(matches!(
+            crate::file_lock::try_lock_exclusive(&alias),
+            Err(TryLockError::WouldBlock)
+        ));
+        drop(first);
+        crate::file_lock::try_lock_exclusive(&alias).unwrap();
+        drop(alias);
+        drop(RootLock::acquire(&root).unwrap());
         fs::remove_dir_all(root).unwrap();
     }
 }

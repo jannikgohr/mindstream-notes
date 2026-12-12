@@ -87,10 +87,26 @@ fn fingerprint(public_key: &[u8]) -> String {
 /// constraint the manifest already puts on plugin filenames. Pure — the caller
 /// supplies `(relpath, bytes)` pairs read from disk.
 pub fn package_digest(files: &[(String, Vec<u8>)]) -> Vec<u8> {
+    package_digest_with_prehashed(files, None)
+}
+
+/// [`package_digest`], reusing an already-computed SHA-256 digest for one
+/// verified file (such as the Wasm entry moved into `VerifiedComponent`) so its
+/// bytes are not hashed twice.
+pub(super) fn package_digest_with_prehashed(
+    files: &[(String, Vec<u8>)],
+    prehashed: Option<(&str, [u8; 32])>,
+) -> Vec<u8> {
     let mut records: Vec<(&str, String)> = files
         .iter()
         .filter(|(path, _)| path != "signature.json")
-        .map(|(path, bytes)| (path.as_str(), sha256_hex(bytes)))
+        .map(|(path, bytes)| {
+            let digest = match prehashed {
+                Some((entry, hash)) if path == entry => hex::encode(hash),
+                _ => sha256_hex(bytes),
+            };
+            (path.as_str(), digest)
+        })
         .collect();
     records.sort_by(|a, b| a.0.cmp(b.0));
     let mut doc = String::new();
@@ -273,5 +289,18 @@ mod tests {
             sha256_hex(b"y")
         );
         assert_eq!(String::from_utf8(doc).unwrap(), expected);
+    }
+
+    #[test]
+    fn package_digest_with_prehashed_matches_full_digest() {
+        use sha2::{Digest, Sha256};
+        let wasm_bytes = b"\0asm\x0d\0\x01\0payload";
+        let full = files(&[("manifest.json", b"{}"), ("plugin.wasm", wasm_bytes)]);
+        let digest: [u8; 32] = Sha256::digest(wasm_bytes).into();
+        let moved = files(&[("manifest.json", b"{}"), ("plugin.wasm", b"")]);
+        assert_eq!(
+            package_digest_with_prehashed(&moved, Some(("plugin.wasm", digest))),
+            package_digest(&full)
+        );
     }
 }

@@ -28,16 +28,10 @@ fn parse_device(raw: &[u8]) -> AppResult<DeviceSettings> {
 
 fn read_device(root: &std::path::Path) -> AppResult<DeviceSettings> {
     let path = root.join("plugin-settings.json");
-    crate::root_documents::recover(
-        &path,
-        |raw| parse_device(raw).map(|_| ()),
-        |raw| parse_device(raw).map(|_| ()),
-    )?;
-    match std::fs::read(path) {
-        Ok(raw) => parse_device(&raw),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(DeviceSettings::default()),
-        Err(e) => Err(e.into()),
-    }
+    Ok(
+        crate::root_documents::recover_and_parse(&path, parse_device, parse_device)?
+            .unwrap_or_default(),
+    )
 }
 
 fn save_device(root: &std::path::Path, document: &DeviceSettings) -> AppResult<()> {
@@ -116,13 +110,12 @@ pub fn prepare(root: &std::path::Path, selected: &std::path::Path) -> AppResult<
 pub(crate) fn device_keys(
     plugin: &super::discovery::DiscoveredPlugin,
 ) -> std::collections::BTreeSet<String> {
-    plugin.manifest_json["contributes"]["settings"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .flat_map(|section| section["settings"].as_array().into_iter().flatten())
-        .filter(|setting| setting["scope"] == "D")
-        .filter_map(|setting| setting["id"].as_str().map(str::to_owned))
+    plugin
+        .manifest
+        .setting_decls
+        .iter()
+        .filter(|setting| setting.device)
+        .map(|setting| setting.id.clone())
         .collect()
 }
 
@@ -132,15 +125,11 @@ pub fn with_defaults(
     plugin: &super::discovery::DiscoveredPlugin,
     mut values: PluginSettings,
 ) -> PluginSettings {
-    for section in plugin.manifest_json["contributes"]["settings"]
-        .as_array()
-        .into_iter()
-        .flatten()
-    {
-        for setting in section["settings"].as_array().into_iter().flatten() {
-            if let (Some(id), Some(value)) = (setting["id"].as_str(), setting.get("default")) {
-                values.entry(id.into()).or_insert_with(|| value.clone());
-            }
+    for setting in &plugin.manifest.setting_decls {
+        if let Some(value) = &setting.default {
+            values
+                .entry(setting.id.clone())
+                .or_insert_with(|| value.clone());
         }
     }
     values
@@ -425,47 +414,69 @@ pub fn effective(
     plugin: &super::discovery::DiscoveredPlugin,
 ) -> AppResult<PluginSettings> {
     let mut values = all(conn, &plugin.id)?;
+    let mut secret_keys: Vec<&str> = Vec::new();
+    let mut plain_device_keys: Vec<&str> = Vec::new();
+    for setting in &plugin.manifest.setting_decls {
+        if setting.kind == "secret" {
+            secret_keys.push(setting.id.as_str());
+        } else if setting.device {
+            plain_device_keys.push(setting.id.as_str());
+        }
+    }
+    if secret_keys.is_empty() && plain_device_keys.is_empty() {
+        return Ok(values);
+    }
     let _lock = crate::storage_locks::RootLock::acquire(root)?;
-    let secret_keys: std::collections::BTreeSet<String> = plugin
-        .manifest
-        .secret_settings()
-        .map(str::to_owned)
-        .collect();
     if !secret_keys.is_empty() {
         let secrets = read_secrets(root)?;
         let stored = secrets.get(&plugin.id);
-        for key in &secret_keys {
+        for &key in &secret_keys {
             // A restored backup or a hand-edited file may carry one; only the
             // secrets file counts.
             values.remove(key);
             if stored.is_some_and(|values| values.contains_key(key)) {
-                values.insert(key.clone(), serde_json::Value::Bool(true));
+                values.insert(key.to_string(), serde_json::Value::Bool(true));
             }
         }
     }
+    if plain_device_keys.is_empty() {
+        return Ok(values);
+    }
     let mut document = read_device(root)?;
-    let owner = vault.canonicalize()?.to_string_lossy() == document.owner;
+    // Canonicalizing `vault` is only needed when migrating an unrecorded key.
+    let mut owner: Option<bool> = None;
     let mut changed = false;
-    for key in device_keys(plugin).difference(&secret_keys).cloned() {
-        let legacy = values.remove(&key);
+    for key in plain_device_keys {
+        let legacy = values.remove(key);
         let receipt = format!("{}:{key}", plugin.id);
-        if owner && document.migrated.insert(receipt) {
-            if let Some(value) = legacy {
-                document
-                    .values
-                    .entry(plugin.id.clone())
-                    .or_default()
-                    .entry(key.clone())
-                    .or_insert(value);
+        if !document.migrated.contains(&receipt) {
+            let is_owner = match owner {
+                Some(v) => v,
+                None => {
+                    let v = vault.canonicalize()?.to_string_lossy() == document.owner;
+                    owner = Some(v);
+                    v
+                }
+            };
+            if is_owner {
+                document.migrated.insert(receipt);
+                if let Some(value) = legacy {
+                    document
+                        .values
+                        .entry(plugin.id.clone())
+                        .or_default()
+                        .entry(key.to_string())
+                        .or_insert(value);
+                }
+                changed = true;
             }
-            changed = true;
         }
         if let Some(value) = document
             .values
             .get(&plugin.id)
-            .and_then(|settings| settings.get(&key))
+            .and_then(|settings| settings.get(key))
         {
-            values.insert(key, value.clone());
+            values.insert(key.to_string(), value.clone());
         }
     }
     if changed {
@@ -524,8 +535,9 @@ pub type PluginSettings = BTreeMap<String, serde_json::Value>;
 /// skipped rather than failing the read — one corrupt row should not stop a
 /// plugin from loading with the rest of its configuration.
 pub fn all(conn: &Connection, plugin_id: &str) -> AppResult<PluginSettings> {
-    let mut stmt =
-        conn.prepare("SELECT key, value FROM plugin_settings WHERE plugin_id = ?1 ORDER BY key")?;
+    let mut stmt = conn.prepare_cached(
+        "SELECT key, value FROM plugin_settings WHERE plugin_id = ?1 ORDER BY key",
+    )?;
     let rows = stmt.query_map(params![plugin_id], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
     })?;
@@ -833,5 +845,36 @@ mod tests {
             Ok(())
         })
         .unwrap();
+    }
+
+    #[test]
+    fn effective_skips_root_lock_when_plugin_has_no_device_or_secret_settings() {
+        let root = std::env::temp_dir().join(format!("ms-set-fast-{}", uuid::Uuid::new_v4()));
+        let missing_vault = root.join("does-not-exist");
+        let dir = root.join("plugin-src");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("manifest.json"),
+            r#"{"manifestVersion":2,"id":"com.a.vaultonly","name":"V","version":"1.0.0","runtime":"manifest-only","contributes":{"settings":[{"sectionId":"s","titleKey":"s","settings":[{"id":"vault-key","scope":"V","type":"text","labelKey":"k","default":"def"}]}]}}"#,
+        )
+        .unwrap();
+        let plugin = super::super::discovery::read_plugin(
+            super::super::discovery::PluginFiles::Fs(dir),
+            super::super::SOURCE_INSTALLED,
+        )
+        .unwrap();
+        let db = open_memory_for_tests();
+        db.with_conn(|c| {
+            set(c, &plugin.id, "vault-key", &serde_json::json!("stored"))?;
+            let values = effective(&root, &missing_vault, c, &plugin)?;
+            assert_eq!(values["vault-key"], serde_json::json!("stored"));
+            Ok(())
+        })
+        .unwrap();
+        assert!(
+            !root.join(".root.lock").exists(),
+            "plugins without device or secret settings should not acquire RootLock"
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

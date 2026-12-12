@@ -251,25 +251,34 @@ fn collect_files_embedded(dir: &Dir<'static>) -> Vec<(String, Vec<u8>)> {
     out
 }
 
+/// Controls how much metadata [`read_collected`] populates.
+///
+/// `Full` verifies `signature.json` and retains the raw `manifest_json` (needed
+/// by discovery, reconciliation, approval, and publication). `Execution` still
+/// computes the full package digest, checksum, and `VerifiedComponent`, and
+/// skips only Ed25519 signature verification and raw `manifest_json` retention,
+/// which `load_runnable` does not inspect.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ReadMode {
+    Full,
+    Execution,
+}
+
 /// Read one plugin directory into a [`DiscoveredPlugin`]. The integrity checksum
 /// and signature both cover the whole package (manifest + code + assets) via the
 /// [`signing::package_digest`] document, not just `manifest.json`.
 pub(crate) fn read_plugin(files: PluginFiles, source: &str) -> AppResult<DiscoveredPlugin> {
     let all = files.collect()?;
-    read_collected(files, &all, source)
+    read_collected(files, all, source, ReadMode::Full)
 }
 
 /// [`read_plugin`] over files the caller already collected from `files`.
 pub(super) fn read_collected(
     files: PluginFiles,
-    all: &[(String, Vec<u8>)],
+    mut all: Vec<(String, Vec<u8>)>,
     source: &str,
+    mode: ReadMode,
 ) -> AppResult<DiscoveredPlugin> {
-    let digest = signing::package_digest(all);
-    let checksum = sha256_hex(&digest);
-    // Signature is verified over the package digest. Absent → unsigned.
-    let sig_json = files.read_bytes("signature.json")?;
-    let verification = signing::verify(&digest, sig_json.as_deref());
     let manifest_bytes = all
         .iter()
         .find(|(path, _)| path == "manifest.json")
@@ -279,27 +288,57 @@ pub(super) fn read_collected(
     // whether to run a script, spawn a process, open a socket — reads the
     // result of this, so a malformed manifest stops here rather than being
     // re-guessed at each decision point.
-    let manifest = manifest::Manifest::parse(manifest_bytes)
-        .map_err(|e| AppError::InvalidArg(e.to_string()))?;
-    let manifest_json: serde_json::Value = serde_json::from_slice(manifest_bytes)
-        .map_err(|e| AppError::InvalidArg(format!("manifest.json: {e}")))?;
+    let (manifest, manifest_json) = match mode {
+        ReadMode::Full => manifest::Manifest::parse_with_raw(manifest_bytes)
+            .map_err(|e| AppError::InvalidArg(e.to_string()))?,
+        ReadMode::Execution => (
+            manifest::Manifest::parse(manifest_bytes)
+                .map_err(|e| AppError::InvalidArg(e.to_string()))?,
+            serde_json::Value::Null,
+        ),
+    };
+    let mut prehashed_entry: Option<(String, [u8; 32])> = None;
     let entry_bytes = match (manifest.runtime, manifest.entry.as_deref()) {
         (manifest::PluginRuntime::Wasm, Some(entry)) => {
             use super::runtime::wasm::precompiled::VerifiedComponent;
-            let (_, bytes) = all
+            let idx = all
                 .iter()
-                .find(|(path, _)| path == entry)
+                .position(|(path, _)| path == entry)
                 .ok_or_else(|| AppError::InvalidArg(format!("entry '{entry}' not found")))?;
-            Some(match &files {
+            let verified = match &files {
                 PluginFiles::Embedded(dir) => VerifiedComponent::from_static(
                     dir.get_file(dir.path().join(entry))
                         .expect("collected embedded entry")
                         .contents(),
                 ),
-                PluginFiles::Fs(_) => VerifiedComponent::new(bytes.clone()),
-            })
+                PluginFiles::Fs(_) => {
+                    let bytes = std::mem::take(&mut all[idx].1);
+                    VerifiedComponent::new(bytes)
+                }
+            };
+            prehashed_entry = Some((entry.to_string(), verified.digest()));
+            Some(verified)
         }
         _ => None,
+    };
+    let prehashed_ref = prehashed_entry
+        .as_ref()
+        .map(|(path, hash)| (path.as_str(), *hash));
+    let digest = signing::package_digest_with_prehashed(&all, prehashed_ref);
+    let checksum = sha256_hex(&digest);
+    let (signer, signature_status) = match mode {
+        ReadMode::Full => {
+            let sig_json = all
+                .iter()
+                .find(|(path, _)| path == "signature.json")
+                .map(|(_, bytes)| bytes.as_slice());
+            let verification = signing::verify(&digest, sig_json);
+            (
+                verification.signer,
+                verification.status.as_str().to_string(),
+            )
+        }
+        ReadMode::Execution => (None, String::new()),
     };
     Ok(DiscoveredPlugin {
         generation: None,
@@ -312,8 +351,8 @@ pub(super) fn read_collected(
         source: source.to_string(),
         files,
         checksum,
-        signer: verification.signer,
-        signature_status: verification.status.as_str().to_string(),
+        signer,
+        signature_status,
         manifest,
         manifest_json,
         entry_bytes,
@@ -345,13 +384,38 @@ pub fn discover_dir(root: &Path, source: &str) -> Vec<DiscoveredPlugin> {
     out
 }
 
+/// Cached embedded builtin plugins, read once per process.
+pub(super) fn builtins() -> &'static [DiscoveredPlugin] {
+    static BUILTINS: std::sync::OnceLock<Vec<DiscoveredPlugin>> = std::sync::OnceLock::new();
+    BUILTINS.get_or_init(read_builtins).as_slice()
+}
+
 /// Discover the binary-embedded builtin plugins: every subdirectory of the
 /// embedded `plugins/` tree that has a `manifest.json`. Authentic by
 /// construction (they ship inside the signed binary), so unlike third-party
 /// plugins they are never subject to the integrity gate.
 pub fn discover_builtins() -> Vec<DiscoveredPlugin> {
-    static BUILTINS: std::sync::OnceLock<Vec<DiscoveredPlugin>> = std::sync::OnceLock::new();
-    BUILTINS.get_or_init(read_builtins).clone()
+    builtins().to_vec()
+}
+
+fn clone_for_execution(plugin: &DiscoveredPlugin) -> DiscoveredPlugin {
+    DiscoveredPlugin {
+        generation: plugin.generation.clone(),
+        legacy_generation: plugin.legacy_generation.clone(),
+        lease: plugin.lease.clone(),
+        id: plugin.id.clone(),
+        version: plugin.version.clone(),
+        permissions: plugin.permissions.clone(),
+        enabled_by_default: plugin.enabled_by_default,
+        source: plugin.source.clone(),
+        files: plugin.files.clone(),
+        checksum: plugin.checksum.clone(),
+        signer: None,
+        signature_status: String::new(),
+        manifest: plugin.manifest.clone(),
+        manifest_json: serde_json::Value::Null,
+        entry_bytes: plugin.entry_bytes.clone(),
+    }
 }
 
 fn read_builtins() -> Vec<DiscoveredPlugin> {
@@ -428,15 +492,26 @@ fn declared_id(files: &PluginFiles) -> Option<String> {
 /// `plugins_run_script` on a render debounce while the user types, so that ran
 /// several times a second against the whole plugin corpus.
 pub fn find(third_party_dir: &Path, id: &str) -> Option<DiscoveredPlugin> {
+    find_with_mode(third_party_dir, id, ReadMode::Full)
+}
+
+/// [`find`] for execution (`load_runnable`): keeps full per-call package byte,
+/// catalog, digest, and generation checks while skipping unused Ed25519
+/// signature verification and raw `manifest_json` cloning.
+pub(super) fn find_for_execution(third_party_dir: &Path, id: &str) -> Option<DiscoveredPlugin> {
+    find_with_mode(third_party_dir, id, ReadMode::Execution)
+}
+
+fn find_with_mode(third_party_dir: &Path, id: &str, mode: ReadMode) -> Option<DiscoveredPlugin> {
     // Builtins win on a colliding id, exactly as in `discover`.
-    if let Some(plugin) = discover_builtins()
-        .into_iter()
-        .find(|plugin| plugin.id == id)
-    {
-        return Some(plugin);
+    if let Some(plugin) = builtins().iter().find(|plugin| plugin.id == id) {
+        return Some(match mode {
+            ReadMode::Full => plugin.clone(),
+            ReadMode::Execution => clone_for_execution(plugin),
+        });
     }
     if super::packages::is_global(third_party_dir) {
-        return super::packages::discover(third_party_dir, Some(id))
+        return super::packages::discover_with_mode(third_party_dir, Some(id), mode)
             .ok()?
             .pop();
     }
@@ -452,7 +527,8 @@ pub fn find(third_party_dir: &Path, id: &str) -> Option<DiscoveredPlugin> {
         if declared_id(&files).as_deref() != Some(id) {
             continue;
         }
-        return read_plugin(files, SOURCE_INSTALLED).ok();
+        let all = files.collect().ok()?;
+        return read_collected(files, all, SOURCE_INSTALLED, mode).ok();
     }
     None
 }
@@ -627,5 +703,37 @@ mod tests {
         std::fs::create_dir_all(root.join("not-a-plugin")).unwrap();
         assert!(find(&root, "com.example.missing").is_none());
         std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn find_for_execution_matches_checksum_and_component_digest() {
+        let root = tmp();
+        let dir = root.join("exec-plugin");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("manifest.json"),
+            r#"{"manifestVersion":2,"id":"com.a.exec","name":"Exec","version":"1.0.0","runtime":"wasm","entry":"plugin.wasm","permissions":[]}"#,
+        )
+        .unwrap();
+        fs::write(dir.join("plugin.wasm"), b"\0asm\x0d\0\x01\0body").unwrap();
+
+        let full = find(&root, "com.a.exec").expect("full find");
+        let exec = find_for_execution(&root, "com.a.exec").expect("exec find");
+        assert_eq!(exec.checksum, full.checksum);
+        assert_eq!(
+            exec.entry_bytes.as_ref().unwrap().digest(),
+            full.entry_bytes.as_ref().unwrap().digest()
+        );
+        assert_eq!(
+            exec.entry_bytes.as_ref().unwrap().as_slice(),
+            b"\0asm\x0d\0\x01\0body"
+        );
+        assert!(exec.manifest_json.is_null());
+
+        // Tampering with the wasm bytes must still change the checksum.
+        fs::write(dir.join("plugin.wasm"), b"\0asm\x0d\0\x01\0tampered").unwrap();
+        let tampered = find_for_execution(&root, "com.a.exec").expect("tampered find");
+        assert_ne!(tampered.checksum, full.checksum);
+        fs::remove_dir_all(&root).ok();
     }
 }
