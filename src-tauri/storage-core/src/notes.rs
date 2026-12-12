@@ -470,7 +470,8 @@ pub fn create_as(
     input: CreateNote,
     yrs_state: Option<Vec<u8>>,
 ) -> AppResult<Note> {
-    if (!input.tags.is_empty() || input.plugin_data.is_some()) && conn.is_autocommit() {
+    // Tags, plugin data and the attachments the body shows go in with the row.
+    if conn.is_autocommit() {
         let tx = conn.unchecked_transaction()?;
         let note = create_as(&tx, id, input, yrs_state)?;
         tx.commit()?;
