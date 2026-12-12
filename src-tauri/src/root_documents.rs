@@ -45,10 +45,20 @@ pub fn recover(
     validate_current: impl Fn(&[u8]) -> AppResult<()>,
     validate_previous: impl Fn(&[u8]) -> AppResult<()>,
 ) -> AppResult<()> {
+    recover_and_parse(path, validate_current, validate_previous).map(|_| ())
+}
+
+/// Recover a root document if needed and return the parsed value from the same
+/// read, avoiding a second read and parse on the healthy path.
+pub fn recover_and_parse<T>(
+    path: &Path,
+    parse_current: impl Fn(&[u8]) -> AppResult<T>,
+    parse_previous: impl Fn(&[u8]) -> AppResult<T>,
+) -> AppResult<Option<T>> {
     let current = read_optional(path)?;
     let current_error = match &current {
-        Some(raw) => match validate_current(raw) {
-            Ok(()) => return Ok(()),
+        Some(raw) => match parse_current(raw) {
+            Ok(parsed) => return Ok(Some(parsed)),
             Err(err) => Some(err),
         },
         None => None,
@@ -56,10 +66,10 @@ pub fn recover(
     let Some(previous) = read_optional(&previous_path(path)?)? else {
         return match current_error {
             Some(err) => Err(err),
-            None => Ok(()),
+            None => Ok(None),
         };
     };
-    validate_previous(&previous)?;
+    let parsed = parse_previous(&previous)?;
     if let Some(current) = current {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let quarantine = path.with_file_name(format!("{name}.corrupt-{}", uuid::Uuid::new_v4()));
@@ -70,7 +80,7 @@ pub fn recover(
         "[recovery] restored validated previous document: {}",
         path.display()
     );
-    Ok(())
+    Ok(Some(parsed))
 }
 
 /// Move a journal that can never be resumed out of its active name. Its bytes
@@ -154,6 +164,36 @@ mod tests {
         fs::remove_file(&path).unwrap();
         recover(&path, validate, validate).unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"{\"value\":1}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn recover_and_parse_parses_healthy_document_once_and_recovers_corrupt() {
+        let root = root();
+        let path = root.join("document.json");
+        let parse = |raw: &[u8]| -> AppResult<serde_json::Value> {
+            serde_json::from_slice(raw).map_err(|err| AppError::InvalidArg(err.to_string()))
+        };
+        assert_eq!(recover_and_parse(&path, parse, parse).unwrap(), None);
+
+        write(&path, b"{\"value\":1}", validate).unwrap();
+        write(&path, b"{\"value\":2}", validate).unwrap();
+        let calls = std::cell::Cell::new(0usize);
+        let value = recover_and_parse(
+            &path,
+            |raw| {
+                calls.set(calls.get() + 1);
+                parse(raw)
+            },
+            parse,
+        )
+        .unwrap();
+        assert_eq!(calls.get(), 1);
+        assert_eq!(value, Some(serde_json::json!({"value": 2})));
+
+        fs::write(&path, b"broken").unwrap();
+        let recovered = recover_and_parse(&path, parse, parse).unwrap();
+        assert_eq!(recovered, Some(serde_json::json!({"value": 1})));
         fs::remove_dir_all(root).unwrap();
     }
 }
