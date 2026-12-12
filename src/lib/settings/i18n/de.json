@@ -842,6 +842,7 @@
     "pdf.export.failed": "Export fehlgeschlagen",
     "pdf.export.annotatedFailed": "Export des annotierten PDFs fehlgeschlagen",
     "pdf.loading": "PDF wird geladen…",
+    "pdf.engineTooOld": "Diese Browser-Engine ist zu alt, um PDFs anzuzeigen. Aktualisiere deinen Browser oder, unter Android, Android System WebView.",
     "pdf.export.printReady.commentsHeading": "Kommentare",
     "pdf.export.printReady.formNotFlattened": "Das Formular dieses PDFs ließ sich nicht fest in die Seiten übernehmen. Seine Felder bleiben im druckfertigen PDF ausfüllbar, und Drucker, die Formularfelder überspringen, lassen sie leer.",
     "pdf.export.printReady.unsupportedCharacters": "Einige Zeichen in Kommentaren unterstützt die eingebaute PDF-Schrift nicht. Sie wurden ersetzt.",

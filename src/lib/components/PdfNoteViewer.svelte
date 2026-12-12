@@ -11,7 +11,7 @@
   import { createCollabSession } from '$lib/editor/collab-session';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { createHistoryCapture } from '$lib/history/capture-scheduler';
-  import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.mjs?url';
+  import { loadPdfjs, loadPdfViewer } from '$lib/pdf/pdfjs';
   import {
     AlertCircle,
     ChevronLeft,
@@ -1677,9 +1677,8 @@
 
       const bytes = await fetchAssetBytes(noteId, assetId, 'application/pdf');
 
-      const pdfjs = await import('pdfjs-dist');
-      const pdfViewer = await import('pdfjs-dist/web/pdf_viewer.mjs');
-      pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+      const pdfjs = await loadPdfjs();
+      const pdfViewer = await loadPdfViewer();
       pdfjsLib = pdfjs;
       pdfViewerLib = pdfViewer;
       const task = pdfjs.getDocument({ data: bytes });

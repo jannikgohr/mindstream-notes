@@ -1,4 +1,4 @@
-import workerUrl from 'pdfjs-dist/build/pdf.worker.mjs?url';
+import { loadPdfjs } from '$lib/pdf/pdfjs';
 import { exportFilename, type ExportFile } from './files';
 
 /** Render sequentially and release each canvas before moving to the next page. */
@@ -6,8 +6,7 @@ export async function pdfPngFiles(
   bytes: Uint8Array,
   title: string
 ): Promise<ExportFile[]> {
-  const pdfjs = await import('pdfjs-dist');
-  pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+  const pdfjs = await loadPdfjs();
   const task = pdfjs.getDocument({ data: bytes.slice() });
   try {
     const pdf = await task.promise;

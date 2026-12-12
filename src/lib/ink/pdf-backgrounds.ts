@@ -1,4 +1,4 @@
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.mjs?url';
+import { loadPdfjs } from '$lib/pdf/pdfjs';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { fetchAssetBytes } from '$lib/api/assets';
 import { loadNote } from '$lib/api/notes';
@@ -35,14 +35,8 @@ export function backgroundSignature(
   ]);
 }
 
-async function pdfLibrary() {
-  const pdfjs = await import('pdfjs-dist');
-  pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
-  return pdfjs;
-}
-
 export async function openPdf(bytes: Uint8Array) {
-  const pdfjs = await pdfLibrary();
+  const pdfjs = await loadPdfjs();
   const task = pdfjs.getDocument({ data: bytes.slice() });
   const doc = await task.promise;
   return Object.assign(doc, { destroy: () => task.destroy() });
@@ -68,7 +62,7 @@ async function pageMetadata(
 
 /** Keep the parsed file open between page selection and insertion. */
 export async function preparePdfImport(file: File) {
-  const pdfjs = await pdfLibrary();
+  const pdfjs = await loadPdfjs();
   const url = URL.createObjectURL(file);
   const task = pdfjs.getDocument({ url });
   try {

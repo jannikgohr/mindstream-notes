@@ -20,9 +20,8 @@ const source = vi.hoisted(() => ({
     }
   ]
 }));
-vi.mock('pdfjs-dist', () => ({
-  GlobalWorkerOptions: {},
-  getDocument: source.getDocument
+vi.mock('$lib/pdf/pdfjs', () => ({
+  loadPdfjs: async () => ({ getDocument: source.getDocument })
 }));
 import { annotationsMarkdown } from './pdf-markdown';
 import type { PdfAnnotation } from '$lib/pdf/types';

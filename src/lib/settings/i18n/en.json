@@ -1004,6 +1004,7 @@
     "pdf.export.failed": "Export failed",
     "pdf.export.annotatedFailed": "Annotated PDF export failed",
     "pdf.loading": "Loading PDF…",
+    "pdf.engineTooOld": "This browser engine is too old to show PDFs. Update your browser, or Android System WebView on Android.",
     "pdf.export.printReady.commentsHeading": "Comments",
     "pdf.export.printReady.formNotFlattened": "This PDF's form couldn't be flattened, so its fields stay fillable in the print-ready PDF. Printers that skip form fields will leave them blank.",
     "pdf.export.printReady.unsupportedCharacters": "Some characters in comments aren't supported by the built-in PDF font and were replaced.",

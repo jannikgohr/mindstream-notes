@@ -28,9 +28,8 @@ vi.mock('$lib/api/pdf-text', () => ({
   setPdfText: h.setText
 }));
 vi.mock('./page-images', () => ({ savePdfPageImages: h.images }));
-vi.mock('pdfjs-dist', () => ({
-  getDocument: h.getDocument,
-  GlobalWorkerOptions: { workerSrc: '' }
+vi.mock('$lib/pdf/pdfjs', () => ({
+  loadPdfjs: async () => ({ getDocument: h.getDocument })
 }));
 
 function deferred<T>() {

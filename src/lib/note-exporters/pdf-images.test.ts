@@ -1,11 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pdfPngFiles } from './pdf-images';
 
-const { getDocument, GlobalWorkerOptions } = vi.hoisted(() => ({
-  getDocument: vi.fn(),
-  GlobalWorkerOptions: { workerSrc: '' }
+const { getDocument } = vi.hoisted(() => ({ getDocument: vi.fn() }));
+vi.mock('$lib/pdf/pdfjs', () => ({
+  loadPdfjs: async () => ({ getDocument })
 }));
-vi.mock('pdfjs-dist', () => ({ getDocument, GlobalWorkerOptions }));
 
 function sourcePage(width = 595, height = 842) {
   return {
@@ -89,7 +88,6 @@ describe('PDF PNG page exports', () => {
     );
     expect(secondPage.cleanup).toHaveBeenCalledOnce();
     expect(destroy).toHaveBeenCalledOnce();
-    expect(GlobalWorkerOptions.workerSrc).toContain('pdf.worker.mjs');
     const input = getDocument.mock.calls[0][0].data;
     expect(input).toEqual(bytes);
     expect(input.buffer).not.toBe(bytes.buffer);
