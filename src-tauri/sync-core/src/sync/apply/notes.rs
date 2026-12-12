@@ -362,13 +362,12 @@ fn apply_at(
         // cannot go up again either once it was sent and written over.
         let conflict_copy = existing.as_ref().filter(|local| {
             preserve_local_edits
-                && (local.unsent || apart)
-                && !data_only
+                && ((local.unsent && !data_only) || apart)
                 && !mergeable
                 && if is_markdown(local) {
                     !local.body.trim().is_empty() && local.body != payload.body
                 } else if apart {
-                    local.body != payload.body
+                    plugin_text(local) != yrs_doc::text(&payload.yrs_state)
                 } else {
                     local.yrs_state != payload.yrs_state
                         && !yrs_doc::contains_state(&payload.yrs_state, &local.yrs_state)
@@ -737,6 +736,7 @@ fn keep_conflict_copy(
     );
     let now = now.timestamp_millis();
     let state = (!local.yrs_state.is_empty()).then_some(&local.yrs_state);
+    let body = plugin_text(local).unwrap_or_else(|| local.body.clone());
     tx.execute(
         "INSERT INTO notes (id, parent_collection_id, title, body, position, created,
                             modified, trashed_at, yrs_state,
@@ -746,7 +746,7 @@ fn keep_conflict_copy(
             id,
             parent,
             title,
-            local.body,
+            body,
             local.position,
             now,
             now,
@@ -760,8 +760,16 @@ fn keep_conflict_copy(
     for tag in tags {
         stmt.execute(params![id, tag])?;
     }
-    crate::assets::register_body_refs(tx, &id, &local.body)?;
+    crate::assets::register_body_refs(tx, &id, &body)?;
     Ok(())
+}
+
+/// A plugin document's text, which its body mirrors. An older app could
+/// leave the body behind it.
+fn plugin_text(local: &LocalNoteState) -> Option<String> {
+    crate::notes::is_valid_plugin_note_kind(&local.note_kind)
+        .then(|| yrs_doc::text(&local.yrs_state))
+        .flatten()
 }
 
 /// A plugin document's text that each side started on its own, as two

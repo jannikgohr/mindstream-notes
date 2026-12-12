@@ -92,8 +92,8 @@ merge.
 _By design._ Most edits merge, including those to a Typst document or another
 plugin's document. One case doesn't: a plugin's document that reached two
 devices before anyone had edited it, and that both then change before either
-syncs. The note takes the version that synced first. The device that syncs
-second puts its own edits in a new note next to it, named
+syncs. The note keeps the version on the server, and a device whose version
+differs puts its own in a new note next to it, named
 `<title> (conflict, <device name>, <date>)`. Compare the two and delete the one
 you don't need.
 

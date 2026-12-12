@@ -718,13 +718,23 @@ fn started_apart(phone_body: &str, desktop_body: &str) -> (Db, String, NotePaylo
 /// Two texts started apart hold nothing in common. Merged, the text would
 /// show twice, so the note takes the pulled one and the desktop's goes into a
 /// copy. Also when the desktop's had gone up and the phone's push wrote over
-/// it: it cannot go up again.
+/// it: it cannot go up again, even with plugin data still to send.
 #[test]
 fn apply_note_copies_a_plugin_document_whose_texts_started_apart() {
     for sent in [false, true] {
         let (desktop, id, from_phone) = started_apart("base\nfrom phone", "base\nfrom desktop");
         if sent {
             mark_sent(&desktop, &id);
+            desktop
+                .with_conn_mut(|c| {
+                    mindstream_storage_core::plugin_data::write(
+                        c,
+                        "acme",
+                        &id,
+                        &[("k".into(), Some("1".into()))],
+                    )
+                })
+                .unwrap();
         }
 
         apply_note_payload(&desktop, &from_phone, "uid_x", "etag_2", None, true).unwrap();
@@ -733,7 +743,7 @@ fn apply_note_copies_a_plugin_document_whose_texts_started_apart() {
         assert_eq!(body, "base\nfrom phone");
         assert_eq!(yrs_doc::to_markdown(&state), body, "sent: {sent}");
         if sent {
-            assert_eq!(home_of(&desktop, &id).3, 0, "nothing goes up");
+            assert_eq!(home_of(&desktop, &id).3, 1, "the plugin data goes up");
         }
         let bodies = |db: &Db| {
             let mut bodies: Vec<String> =

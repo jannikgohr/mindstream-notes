@@ -644,9 +644,12 @@ pull of the same version merges and copies nothing.
   two devices as a body alone, and that both then saved, holds two texts with
   no client in common (`plugin_texts_apart`, `yrs_doc::share_history`).
   Merged, its text would show twice, so they never merge: the note takes the
-  pulled text, and a copy keeps this device's when the bodies differ, also
+  pulled text, and a copy keeps this device's when the texts differ, also
   when it had been sent and the other device's push wrote over it. Texts
-  that say the same make no copy.
+  that say the same make no copy. A 0.5.0 or 0.5.1 app merged such texts in
+  its pull when the bodies matched and in its push retry, and kept its own
+  body over the doubled state. A state that reaches this app so shows its
+  text twice, and nothing in it is lost.
 - **A pull that brings nothing new copies nothing.** When the local state holds
   every update of the pulled one (`holds_remote`), as when a device's own
   earlier push comes back after a later save, the row keeps its state.
