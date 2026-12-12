@@ -122,6 +122,8 @@
     "picker.none": "Keine",
     "picker.search": "Ordner und Tags suchen…",
     "picker.empty": "Keine Treffer",
+    "picker.unavailableFolder": "Ordner nicht verfügbar",
+    "picker.unavailableNote": "Notiz nicht verfügbar",
     "account.managedUnavailable": "Noch nicht verfügbar — wähle \"Selbst gehostet\", um deinen eigenen Server zu nutzen.",
     "sort.label": "Sortierung",
     "sort.ascending": "Aufsteigend sortieren",

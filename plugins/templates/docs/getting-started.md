@@ -11,7 +11,10 @@ In **Settings → Plugins → Templates → Template sources**, set either or bo
 - **Template folder**: every note in this folder, at any depth, is a template.
 - **Template tag**: every note with this tag is a template.
 
-If you delete the folder or move it to the trash, the setting clears itself.
+If you move the folder to the trash, the setting clears itself, and restoring
+the folder does not set it again. While the folder is out of reach, such as
+in a share you lost for a while, the setting stays and reads **Folder not
+available**.
 The tag stays set even while no note has it.
 
 A template can be any kind of note, such as a Markdown note, a Kanban board or

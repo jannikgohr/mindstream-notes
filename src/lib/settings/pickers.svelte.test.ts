@@ -7,7 +7,8 @@ const {
   ALL_SETTINGS,
   getSettingValue,
   setSettingValue,
-  pluginSettingsSections
+  pluginSettingsSections,
+  isDeletedNote
 } = vi.hoisted(() => ({
   tree: {
     ready: true,
@@ -34,7 +35,8 @@ const {
   ALL_SETTINGS: [] as unknown[],
   getSettingValue: vi.fn(),
   setSettingValue: vi.fn(() => Promise.resolve()),
-  pluginSettingsSections: vi.fn(() => [] as unknown[])
+  pluginSettingsSections: vi.fn(() => [] as unknown[]),
+  isDeletedNote: vi.fn((_id: string): boolean | null => false)
 }));
 
 vi.mock('$lib/stores/tree.svelte', () => ({
@@ -47,6 +49,7 @@ vi.mock('./store.svelte', () => ({
   setSettingValue
 }));
 vi.mock('$lib/plugins/registry.svelte', () => ({ pluginSettingsSections }));
+vi.mock('$lib/stores/deleted-notes.svelte', () => ({ isDeletedNote }));
 
 import {
   folderOptions,
@@ -84,6 +87,7 @@ beforeEach(() => {
   getSettingValue.mockReset();
   setSettingValue.mockReset().mockResolvedValue(undefined);
   pluginSettingsSections.mockReset().mockReturnValue([]);
+  isDeletedNote.mockReset().mockReturnValue(false);
 });
 
 describe('folderOptions', () => {
@@ -105,6 +109,22 @@ describe('folderOptions', () => {
     expect(options.some((o) => o.value === 'gone')).toBe(false);
     // Sorted by path.
     expect(labels).toEqual([...labels].sort((a, b) => a.localeCompare(b)));
+  });
+});
+
+describe('chosen target not in the tree', () => {
+  it('is listed as unavailable, so the picker shows it is set', () => {
+    expect(folderOptions('elsewhere').at(-1)).toEqual({
+      value: 'elsewhere',
+      label: 'Folder not available'
+    });
+    expect(noteOptions('elsewhere').at(-1)).toEqual({
+      value: 'elsewhere',
+      label: 'Note not available'
+    });
+    expect(folderOptions('root')).toHaveLength(2);
+    expect(noteOptions('live')).toHaveLength(1);
+    expect(noteOptions('')).toHaveLength(1);
   });
 });
 
@@ -177,6 +197,40 @@ describe('startPickerSettingPruning', () => {
     flushSync();
     expect(setSettingValue).toHaveBeenCalledWith('binned-note', '');
     expect(setSettingValue).not.toHaveBeenCalledWith('live-note', '');
+    stop();
+  });
+
+  it('keeps a folder or note setting whose target is not in the tree', () => {
+    // A share lost for a while takes its rows out of the tree. They come back
+    // under the same ids when it returns, and the setting with them.
+    ALL_SETTINGS.push(
+      { id: 'default-folder', type: 'folder' },
+      { id: 'template', type: 'note' }
+    );
+    getSettingValue.mockImplementation((id: string) =>
+      id === 'default-folder' ? 'shared-folder' : 'shared-note'
+    );
+    const stop = startPickerSettingPruning();
+    flushSync();
+    expect(setSettingValue).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it('clears a note setting whose missing note is recorded as deleted', () => {
+    ALL_SETTINGS.push(
+      { id: 'deleted-note', type: 'note' },
+      { id: 'unknown-note', type: 'note' }
+    );
+    getSettingValue.mockImplementation((id: string) =>
+      id === 'deleted-note' ? 'purged' : 'unasked'
+    );
+    isDeletedNote.mockImplementation((id: string) =>
+      id === 'purged' ? true : null
+    );
+    const stop = startPickerSettingPruning();
+    flushSync();
+    expect(setSettingValue).toHaveBeenCalledWith('deleted-note', '');
+    expect(setSettingValue).not.toHaveBeenCalledWith('unknown-note', '');
     stop();
   });
 

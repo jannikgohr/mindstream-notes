@@ -19,8 +19,10 @@ eines oder beides fest:
   eine Vorlage.
 - **Vorlagen-Tag**: Jede Notiz mit diesem Tag ist eine Vorlage.
 
-Löschst du den Ordner oder legst ihn in den Papierkorb, setzt sich die
-Einstellung selbst zurück. Das Tag bleibt gewählt, auch solange keine Notiz es
+Legst du den Ordner in den Papierkorb, setzt sich die Einstellung selbst
+zurück, und Wiederherstellen setzt sie nicht wieder. Ist der Ordner eine Zeit
+lang nicht erreichbar, etwa in einer verlorenen Freigabe, bleibt die
+Einstellung und zeigt **Ordner nicht verfügbar**. Das Tag bleibt gewählt, auch solange keine Notiz es
 trägt.
 
 Eine Vorlage kann jede Art von Notiz sein, etwa eine Markdown-Notiz, ein

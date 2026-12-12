@@ -448,7 +448,7 @@
     {:else if setting.type === 'folder'}
       <PickerSelect
         value={(value as string | undefined) ?? ''}
-        items={folderOptions()}
+        items={folderOptions(typeof value === 'string' ? value : '')}
         onChange={commit}
         unsetLabel={tUi('picker.none')}
         searchLabel={tUi('picker.search')}
@@ -468,7 +468,7 @@
     {:else if setting.type === 'note'}
       <PickerSelect
         value={(value as string | undefined) ?? ''}
-        items={noteOptions()}
+        items={noteOptions(typeof value === 'string' ? value : '')}
         onChange={commit}
         unsetLabel={tUi('picker.none')}
         searchLabel={tUi('picker.search')}

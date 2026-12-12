@@ -122,6 +122,8 @@
     "picker.none": "None",
     "picker.search": "Search folders and tags…",
     "picker.empty": "No matches",
+    "picker.unavailableFolder": "Folder not available",
+    "picker.unavailableNote": "Note not available",
     "account.managedUnavailable": "Not available yet — pick \"Self-hosted\" to use your own server.",
     "data.openFolder.failed.title": "Couldn't open the data folder",
     "data.openFolder.failed.message": "{error}",
