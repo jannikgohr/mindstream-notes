@@ -3,7 +3,12 @@ import { createMenuBuilder, type MenuBuildContext } from './file-explorer-menu';
 import type { MenuItem } from './context-menu-types';
 import { authSession } from '$lib/api/auth.svelte';
 import type { Collection, NoteSummary } from '$lib/api';
-import { moveCollectionTo, moveNoteTo, tree } from '$lib/stores/tree.svelte';
+import {
+  moveCollectionTo,
+  moveManyTo,
+  moveNoteTo,
+  tree
+} from '$lib/stores/tree.svelte';
 import { closeJoinLinkDialog, joinLinkDialog } from './join-link-dialog.svelte';
 import {
   registerPlugin,
@@ -420,6 +425,8 @@ describe('batch menu', () => {
   });
 
   it('offers move and delete for a home multi-selection when reorganizing is allowed', async () => {
+    tree.notesById = { n1: note({ parent_collection_id: 'p' }) };
+    tree.collectionsById = { p: folder({ id: 'p' }), f1: folder() };
     const { menuItemsForBatch } = createMenuBuilder(context());
 
     const items = labels(
@@ -431,6 +438,79 @@ describe('batch menu', () => {
 
     expect(items).toContain('Move 2 items to root');
     expect(items).toContain('Delete 2 items');
+  });
+
+  it('offers no move to root for items already at the root', async () => {
+    tree.notesById = { n1: note(), n2: note({ id: 'n2' }) };
+    const { menuItemsForBatch, menuItemsForTarget } =
+      createMenuBuilder(context());
+
+    expect(
+      labels(await menuItemsForTarget({ kind: 'note', id: 'n1' }))
+    ).not.toContain('Move to root');
+    expect(
+      labels(
+        await menuItemsForBatch([
+          { kind: 'note', id: 'n1' },
+          { kind: 'note', id: 'n2' }
+        ])
+      )
+    ).toEqual(['Delete 2 items']);
+  });
+
+  it("moves a selection inside an editable share to that share's folders", async () => {
+    tree.notesById = {
+      n1: note({ id: 'n1', parent_collection_id: 'shared-a' }),
+      n2: note({ id: 'n2', parent_collection_id: 'shared-a' })
+    };
+    tree.collectionsById = {
+      'shared-a': folder({
+        id: 'shared-a',
+        name: 'Book club',
+        share_id: 'scope-a',
+        shared_role: 'read_write'
+      }),
+      sub: folder({ id: 'sub', name: 'Sub', parent_collection_id: 'shared-a' }),
+      home: folder({ id: 'home', name: 'Home folder' })
+    };
+    const refs = [
+      { kind: 'note' as const, id: 'n1' },
+      { kind: 'note' as const, id: 'n2' }
+    ];
+    const items = await createMenuBuilder(
+      context({ source: 'shared' })
+    ).menuItemsForBatch(refs);
+
+    expect(labels(items)).toEqual(['Move to', '---', 'Delete 2 items']);
+    const moveTo = item(items, 'Move to');
+    expect(moveTo?.children?.map((child) => child.label)).toEqual([
+      'Book club / Sub'
+    ]);
+    moveTo?.children?.[0].onSelect?.();
+    expect(moveManyTo).toHaveBeenCalledWith(refs, 'sub');
+  });
+
+  it('checks the move rules again when a move is chosen', async () => {
+    vi.mocked(moveNoteTo).mockClear();
+    tree.notesById = { n1: note({ parent_collection_id: 'p' }) };
+    tree.collectionsById = { p: folder({ id: 'p' }) };
+    const items = await createMenuBuilder(context()).menuItemsForTarget({
+      kind: 'note',
+      id: 'n1'
+    });
+    const moveToRoot = item(items, 'Move to root');
+    expect(moveToRoot).toBeDefined();
+    // While the menu is open, the folder becomes a share from someone else:
+    // its notes can no longer leave it for Home.
+    tree.collectionsById.p = folder({
+      id: 'p',
+      share_id: 'scope-a',
+      shared_role: 'read_write'
+    });
+
+    moveToRoot?.onSelect?.();
+
+    expect(moveNoteTo).not.toHaveBeenCalled();
   });
 
   it('hides shared batch actions across mixed or read-only scopes', async () => {
@@ -501,7 +581,10 @@ describe('batch menu', () => {
 
 describe('note menu', () => {
   it('offers normal note actions including split/open commands', async () => {
-    tree.notesById = { n1: note({ title: 'Draft' }) };
+    tree.notesById = {
+      n1: note({ title: 'Draft', parent_collection_id: 'p' })
+    };
+    tree.collectionsById = { p: folder({ id: 'p' }) };
     const opened: string[] = [];
     const renamed: string[] = [];
     const { menuItemsForTarget } = createMenuBuilder(

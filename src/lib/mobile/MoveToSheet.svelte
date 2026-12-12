@@ -1,17 +1,15 @@
 <script lang="ts">
   import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
   /**
-   * Folder picker rendered as a full-bleed bottom sheet. The collection
-   * tree is rendered recursively from a synthetic "Root" node so the
-   * top-level acts like any other parent. Folders that contain other
-   * folders get a chevron toggle; leaf folders show a fixed-width spacer
-   * so all rows align. Tapping the body of any folder picks it as the
-   * destination — the chevron is the only opt-in for expand/collapse.
+   * Folder picker rendered as a full-bleed bottom sheet, from the list in
+   * $lib/stores/move-destinations: the top of Home, then each folder under
+   * its parent. Folders that contain other folders get a chevron toggle;
+   * leaf folders show a fixed-width spacer so all rows align. Tapping the
+   * body of any folder picks it as the destination — the chevron is the
+   * only opt-in for expand/collapse.
    *
-   * It lists the folders of the place the items are in: Home, or the one
-   * folder shared with you that holds them. A folder there that can't take
-   * them (see $lib/stores/move-rules) is disabled with the reason, as is the
-   * folder they are in now. A phone can't hover, so the reason shows
+   * A destination that can't take the items, or holds them already, is
+   * disabled with the reason. A phone can't hover, so the reason shows
    * under the folder's name.
    */
   import {
@@ -22,13 +20,14 @@
     X
   } from '@lucide/svelte';
   import { Button } from '$lib/components/ui/button';
-  import type { Collection, TreeItemRef } from '$lib/api';
+  import type { TreeItemRef } from '$lib/api';
   import { tree } from '$lib/stores/tree.svelte';
+  import { moveRefusalMessage } from '$lib/stores/move-rules';
   import {
-    itemSharedRootId,
-    sharedRootIdFor
-  } from '$lib/stores/note-source.svelte';
-  import { moveRefusal, moveRefusalMessage } from '$lib/stores/move-rules';
+    moveDestinations,
+    type DestinationRefusal,
+    type MoveDestination
+  } from '$lib/stores/move-destinations';
   import { useNavOverlay, type MobileBatchItem } from './state.svelte';
   import { tooltip } from '$lib/actions/tooltip';
 
@@ -36,7 +35,7 @@
     | {
         kind: 'note' | 'folder';
         id: string;
-        /** Current parent id of the item being moved — disabled in the tree. */
+        /** Current parent of the item; the picker opens with it expanded. */
         currentParent: string | null;
       }
     | {
@@ -57,50 +56,14 @@
   );
   const uid = $props.id();
 
-  interface FolderNode {
-    id: string;
-    name: string;
-    children: FolderNode[];
-  }
-
   const items = $derived<TreeItemRef[]>(
     target.kind === 'batch'
       ? target.items
       : [{ kind: target.kind, id: target.id }]
   );
-  /** The shared-with-me folder the items are in, null for Home. */
-  const place = $derived(
-    itemSharedRootId(items[0], tree.notesById, tree.collectionsById)
+  const destinations = $derived(
+    moveDestinations(items, tree.notesById, tree.collectionsById)
   );
-
-  /**
-   * Build the folder hierarchy as a `FolderNode` tree, sorted by name
-   * at every level. Trashed folders are filtered out with what is in them:
-   * they aren't a legal destination from this dialog.
-   */
-  const forest = $derived.by<FolderNode[]>(() => {
-    const byParent = new Map<string | null, Collection[]>();
-    for (const c of Object.values(tree.collectionsById)) {
-      if (c.trashed) continue;
-      if (sharedRootIdFor(c.id, tree.collectionsById) !== place) continue;
-      const list = byParent.get(c.parent_collection_id) ?? [];
-      list.push(c);
-      byParent.set(c.parent_collection_id, list);
-    }
-    for (const list of byParent.values()) {
-      list.sort((a, b) =>
-        a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
-      );
-    }
-    function build(parent: string | null): FolderNode[] {
-      return (byParent.get(parent) ?? []).map((c) => ({
-        id: c.id,
-        name: c.name,
-        children: build(c.id)
-      }));
-    }
-    return build(null);
-  });
 
   /**
    * Per-folder open/closed state. Initialised to expand the chain
@@ -124,19 +87,26 @@
     expanded[id] = !expanded[id];
   }
 
-  function disabledReason(id: string | null): string | null {
-    // Root is always selectable — picking it when already at root is a
-    // harmless no-op and the alternative (greying it out) makes it look
-    // like a section header instead of a destination.
-    if (id !== null && target.currentParent === id)
-      return tUi('mobile.moveTo.alreadyHere');
-    const refusal = moveRefusal(
-      items,
-      id,
-      tree.notesById,
-      tree.collectionsById
-    );
-    return refusal && moveRefusalMessage(refusal);
+  /** The destinations whose folders above them are all open. */
+  const rows = $derived.by(() => {
+    const out: MoveDestination[] = [];
+    let closedDepth = Infinity;
+    for (const d of destinations) {
+      if (d.depth > closedDepth) continue;
+      closedDepth = Infinity;
+      out.push(d);
+      if (d.id !== null && d.hasChildren && !expanded[d.id]) {
+        closedDepth = d.depth;
+      }
+    }
+    return out;
+  });
+
+  function reasonText(refusal: DestinationRefusal | null): string | null {
+    if (!refusal) return null;
+    return refusal === 'already_here'
+      ? tUi('mobile.moveTo.alreadyHere')
+      : moveRefusalMessage(refusal);
   }
 
   function pick(destination: string | null) {
@@ -178,39 +148,19 @@
     role="tree"
     aria-label={tUi('mobile.moveTo.folders')}
   >
-    {#if place === null}
+    {#each rows as d (d.id ?? '')}
       {@render row({
-        id: null,
-        name: tUi('metadata.folder.root'),
-        depth: 0,
-        hasChildren: forest.length > 0,
-        isRoot: true,
-        open: true
+        id: d.id,
+        name: d.id === null ? tUi('metadata.folder.root') : d.name,
+        depth: d.depth,
+        hasChildren: d.hasChildren,
+        isRoot: d.id === null,
+        open: d.id === null || expanded[d.id] === true,
+        reason: reasonText(d.refusal)
       })}
-    {/if}
-
-    {#each forest as node (node.id)}
-      {@render folderTree(node, 1)}
     {/each}
   </div>
 </div>
-
-{#snippet folderTree(node: FolderNode, depth: number)}
-  {@const open = expanded[node.id] === true}
-  {@render row({
-    id: node.id,
-    name: node.name,
-    depth,
-    hasChildren: node.children.length > 0,
-    isRoot: false,
-    open
-  })}
-  {#if open && node.children.length > 0}
-    {#each node.children as child (child.id)}
-      {@render folderTree(child, depth + 1)}
-    {/each}
-  {/if}
-{/snippet}
 
 {#snippet row(args: {
   id: string | null;
@@ -219,8 +169,9 @@
   hasChildren: boolean;
   isRoot: boolean;
   open: boolean;
+  reason: string | null;
 })}
-  {@const reason = disabledReason(args.id)}
+  {@const reason = args.reason}
   {@const isDisabled = reason !== null}
   {@const reasonId = `${uid}-${args.id ?? 'root'}-reason`}
   {@const dim = isDisabled ? 'opacity-50' : ''}

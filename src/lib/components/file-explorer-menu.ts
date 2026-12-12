@@ -10,7 +10,6 @@
  */
 
 import type { MenuItem } from './context-menu-types';
-import type { Collection } from '$lib/api';
 import { noteTypeEnabled } from '$lib/notes/note-types';
 import {
   pluginTemplateEntries,
@@ -38,7 +37,13 @@ import {
 } from '$lib/stores/tree.svelte';
 import { trashWithUndo } from './trash-with-undo';
 import { toastRefusal } from '$lib/account/refusal';
-import { itemsMoveRefusal, moveRefusal } from '$lib/stores/move-rules';
+import { pushToast } from './toast.svelte';
+import {
+  itemsMoveRefusal,
+  moveRefusal,
+  moveRefusalMessage
+} from '$lib/stores/move-rules';
+import { moveDestinations } from '$lib/stores/move-destinations';
 import { authSession } from '$lib/api/auth.svelte';
 import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
 import {
@@ -99,7 +104,7 @@ export interface MenuBuildContext extends Partial<CreateCommands> {
   sharedItemEditable(item: TreeItemRef): boolean;
   convertPdfNote(id: string): Promise<void>;
   startRename(kind: 'note' | 'folder', id: string, current: string): void;
-  /** Pick a destination for the item. Without it, menus offer "Move to root". */
+  /** Pick a destination for the item. Without it, see `moveEntries`. */
   startMove?(item: TreeItemRef): void;
   startEmptyTrash(): Promise<void>;
   leaveShared(id: string): Promise<void>;
@@ -220,16 +225,16 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
       : null;
   }
 
-  /** Move to… with the folder picker. Without one, Move to root, or for
-   *  an item in a folder shared with you a submenu of that share's folders.
-   *  Left out where the item can't move (see $lib/stores/move-rules) and in
-   *  plugin views. */
+  /** Move to… with the folder picker. Without one, see `moveEntries`. Left
+   *  out where the item can't move (see $lib/stores/move-rules) and in plugin
+   *  views. */
   function moveItems(item: TreeItemRef): MenuItem[] {
     // A plugin view lists notes from all over the vault, out of their folders.
     if (ctx.source.startsWith('plugin:')) return [];
     const startMove = ctx.startMove;
-    const { notesById, collectionsById } = tree;
-    if (itemsMoveRefusal([item], notesById, collectionsById)) return [];
+    if (itemsMoveRefusal([item], tree.notesById, tree.collectionsById)) {
+      return [];
+    }
     if (startMove) {
       return [
         {
@@ -239,71 +244,66 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
         }
       ];
     }
-    const move = (target: string | null) =>
-      void (
-        item.kind === 'note'
-          ? moveNoteTo(item.id, target)
-          : moveCollectionTo(item.id, target)
-      ).catch(toastRefusal);
-    const share = itemSharedRootId(item, notesById, collectionsById);
-    if (share) {
-      const children = shareTargets(item, share).map(
-        ({ id, label }): MenuItem => ({
-          id: `move-to:${id}`,
-          label,
-          onSelect: () => move(id)
-        })
-      );
-      if (children.length === 0) return [];
-      return [
-        {
-          label: tUi('fileTree.menu.moveToFolder'),
-          icon: FolderInput,
-          children
-        }
-      ];
-    }
-    if (moveRefusal([item], null, notesById, collectionsById)) return [];
-    return [
-      {
-        label: tUi('fileTree.menu.moveToRoot'),
-        icon: FolderInput,
-        onSelect: () => move(null)
-      }
-    ];
+    return moveEntries([item], tUi('fileTree.menu.moveToRoot'), (target) =>
+      item.kind === 'note'
+        ? moveNoteTo(item.id, target)
+        : moveCollectionTo(item.id, target)
+    );
   }
 
-  /** The folders of `share` that can take `item`, labelled with their path
-   *  and in tree order, leaving out the one it is in now. */
-  function shareTargets(
-    item: TreeItemRef,
-    share: string
-  ): { id: string; label: string }[] {
+  /**
+   * The destinations `items` can move to without a picker. In a folder
+   * shared with you: a submenu of that share's folders. In Home: only its
+   * top, since desktop has no folder picker for Home yet.
+   */
+  function moveEntries(
+    items: TreeItemRef[],
+    rootLabel: string,
+    move: (target: string | null) => Promise<unknown>
+  ): MenuItem[] {
     const { notesById, collectionsById } = tree;
-    const current =
-      item.kind === 'note'
-        ? notesById[item.id]?.parent_collection_id
-        : collectionsById[item.id]?.parent_collection_id;
-    const folders = Object.values(collectionsById).filter((c) => !c.trashed);
-    const out: { id: string; label: string }[] = [];
-    function walk(folder: Collection, path: string) {
-      const label = path ? `${path} / ${folder.name}` : folder.name;
-      if (
-        folder.id !== current &&
-        !moveRefusal([item], folder.id, notesById, collectionsById)
-      ) {
-        out.push({ id: folder.id, label });
+    const open = moveDestinations(items, notesById, collectionsById).filter(
+      (d) => d.refusal === null
+    );
+    // The tree can change while the menu is open, so ask the rules again.
+    const moveTo = (target: string | null) => {
+      const refusal = moveRefusal(
+        items,
+        target,
+        tree.notesById,
+        tree.collectionsById
+      );
+      if (refusal) {
+        pushToast(moveRefusalMessage(refusal), { variant: 'error' });
+        return;
       }
-      folders
-        .filter((c) => c.parent_collection_id === folder.id)
-        .sort((a, b) =>
-          a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
-        )
-        .forEach((child) => walk(child, label));
+      void move(target).catch(toastRefusal);
+    };
+    if (itemSharedRootId(items[0], notesById, collectionsById) === null) {
+      return open[0]?.id === null
+        ? [
+            {
+              label: rootLabel,
+              icon: FolderInput,
+              onSelect: () => moveTo(null)
+            }
+          ]
+        : [];
     }
-    const root = collectionsById[share];
-    if (root && !root.trashed) walk(root, '');
-    return out;
+    if (open.length === 0) return [];
+    return [
+      {
+        label: tUi('fileTree.menu.moveToFolder'),
+        icon: FolderInput,
+        children: open.map(
+          (d): MenuItem => ({
+            id: `move-to:${d.id}`,
+            label: d.path,
+            onSelect: () => moveTo(d.id)
+          })
+        )
+      }
+    ];
   }
 
   function openNoteItems(id: string): MenuItem[] {
@@ -405,30 +405,27 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
       onSelect: () => void trashWithUndo(items)
     };
 
+    const move = moveEntries(
+      items,
+      tUiFormat('fileTree.menu.batch.moveToRoot', count),
+      (target) => moveManyTo(items, target)
+    );
+    const withMove = (): (MenuItem | 'separator')[] =>
+      move.length > 0
+        ? [...move, 'separator', deleteBatchItem]
+        : [deleteBatchItem];
+
     // Shared view: only offer a batch action when every selected item lives in
-    // one editable shared scope. Move-within-scope stays drag-only ("Move to
-    // root" would pull items out of the share), so just Delete here.
+    // one editable shared scope.
     if (ctx.source === 'shared') {
       if (!sharedBatchIsEditable(items, tree.notesById, tree.collectionsById)) {
         return [];
       }
-      return [deleteBatchItem];
+      return withMove();
     }
 
     if (!ctx.canReorganize) return [];
-    if (moveRefusal(items, null, tree.notesById, tree.collectionsById)) {
-      return [deleteBatchItem];
-    }
-
-    return [
-      {
-        label: tUiFormat('fileTree.menu.batch.moveToRoot', count),
-        icon: FolderInput,
-        onSelect: () => void moveManyTo(items, null).catch(toastRefusal)
-      },
-      'separator',
-      deleteBatchItem
-    ];
+    return withMove();
   }
 
   function builtInNoteCreateMenuItems(
