@@ -10,7 +10,7 @@ use etebase::{InviteLink, LinkInfo, LinkOptions};
 use url::Url;
 
 use super::*;
-use crate::server::refusal;
+use crate::error::from_server;
 
 /// The text is not an invite link, or leads to something that is not a
 /// shared folder.
@@ -169,7 +169,7 @@ async fn open_link(link: &InviteLink, client_name: &str) -> AppResult<etebase::L
     let preview = link
         .open(&client)
         .await
-        .map_err(|e| refusal("open the invite link", e))?;
+        .map_err(|e| from_server("open the invite link", e))?;
     // Only a shared folder is something this app joins, for the reason an
     // invitation to anything else is not shown: its maker would be putting a
     // collection of their choosing among the user's.
@@ -222,7 +222,7 @@ pub async fn create_share_link(
     let link = account
         .create_invite_link(&collection, input.access_level.into(), &options)
         .await
-        .map_err(|e| refusal("make an invite link", e))?;
+        .map_err(|e| from_server("make an invite link", e))?;
 
     Ok(CreatedShareLink {
         uid: link.uid().to_string(),
@@ -251,7 +251,7 @@ pub async fn list_share_links(
     let links = account
         .invite_links(&collection)
         .await
-        .map_err(|e| refusal("list invite links", e))?;
+        .map_err(|e| from_server("list invite links", e))?;
     Ok(links.iter().map(ShareLink::from).collect())
 }
 
@@ -262,7 +262,7 @@ pub async fn revoke_share_link(account: &Account, uid: &str) -> AppResult<()> {
     account
         .revoke_invite_link(uid)
         .await
-        .map_err(|e| refusal("remove the invite link", e))
+        .map_err(|e| from_server("remove the invite link", e))
 }
 
 /// Look at what a pasted link leads to. Joins nothing and needs no account.
@@ -330,5 +330,5 @@ pub async fn claim_share_link(
         .account
         .claim_invite_link(&link)
         .await
-        .map_err(|e| refusal("join by the invite link", e))
+        .map_err(|e| from_server("join by the invite link", e))
 }

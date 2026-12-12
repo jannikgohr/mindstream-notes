@@ -4,7 +4,7 @@ use crate::error::{Error, Result};
 
 impl From<reqwest::Error> for Error {
     fn from(err: reqwest::Error) -> Error {
-        if err.is_builder() || err.is_timeout() || err.is_redirect() {
+        if err.is_builder() || err.is_redirect() {
             Error::Generic(err.to_string())
         } else {
             Error::Connection(err.to_string())
@@ -74,14 +74,22 @@ impl Response {
         });
 
         Err(match self.status {
-            // FIXME: Use the detail too
-            300..=399 => Error::NotFound("Got a redirect - should never happen".to_string()),
-            401 => Error::Unauthorized(content.detail.unwrap_or("Unauthorized").to_string()),
-            403 => {
+            // These say the collection is gone, the session is over, or the
+            // write lost a race, so only the server's own answer may say
+            // them. It always has a code. A proxy's has none, and falls
+            // through to `Http`.
+            401 if content.code.is_some() => {
+                Error::Unauthorized(content.detail.unwrap_or("Unauthorized").to_string())
+            }
+            403 if content.code.is_some() => {
                 Error::PermissionDenied(content.detail.unwrap_or("PermissionDenied").to_string())
             }
-            404 => Error::NotFound(content.detail.unwrap_or("NotFound").to_string()),
-            409 => Error::Conflict(content.detail.unwrap_or("Conflict").to_string()),
+            404 if content.code.is_some() => {
+                Error::NotFound(content.detail.unwrap_or("NotFound").to_string())
+            }
+            409 if content.code.is_some() => {
+                Error::Conflict(content.detail.unwrap_or("Conflict").to_string())
+            }
             502..=504 => Error::TemporaryServerError(
                 content
                     .detail
@@ -120,6 +128,39 @@ impl Response {
         match self.err {
             Some(err) => Err(err),
             None => Ok(self),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_status_without_the_servers_code_is_not_its_answer() {
+        #[derive(serde::Serialize)]
+        struct Body<'a> {
+            code: &'a str,
+            detail: &'a str,
+        }
+        let gone = rmp_serde::to_vec_named(&Body {
+            code: "does_not_exist",
+            detail: "Collection matching query does not exist.",
+        })
+        .unwrap();
+        assert_eq!(
+            Response::new(gone, 404).error_for_status(),
+            Err(Error::NotFound(
+                "Collection matching query does not exist.".to_string()
+            ))
+        );
+        // A proxy in front of the server, refusing in its own words or
+        // sending the client elsewhere, which it never follows.
+        for status in [302, 401, 403, 404, 409] {
+            let bare = Response::new(b"<html>Forbidden</html>".to_vec(), status)
+                .error_for_status()
+                .unwrap_err();
+            assert!(matches!(bare, Error::Http(_)), "{status}: {bare:?}");
         }
     }
 }

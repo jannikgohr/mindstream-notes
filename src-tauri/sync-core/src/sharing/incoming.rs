@@ -168,7 +168,7 @@ pub async fn decline_share(session: &Session<'_>, invitation_id: &str) -> AppRes
         manager
             .reject(&invitation)
             .await
-            .map_err(|e| AppError::InvalidArg(format!("decline invitation: {e}")))?;
+            .map_err(|e| crate::error::from_server("decline invitation", e))?;
     }
     Ok(())
 }

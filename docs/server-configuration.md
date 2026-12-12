@@ -177,9 +177,12 @@ limit. With the defaults that is 3 GiB of the 4 GiB in `compose.yml`.
 
 The server holds a request body in memory until the request is done, and
 decoding it takes about as much again. `MINDSTREAM_MAX_BODY_BYTES` is the
-largest one body may be. `MINDSTREAM_MAX_BODY_BYTES_IN_FLIGHT` caps what the
-server holds at once, and `MINDSTREAM_MAX_BODY_BYTES_IN_FLIGHT_PER_ADDRESS` what
-one address may hold of that. Past either, the server answers `503` and the app
+largest one body may be. A larger one is answered `413`. When the app was
+pushing notes or attachments, it leaves them on the device and says they are
+too large to sync, as it does for an attachment over a plan's size limit.
+`MINDSTREAM_MAX_BODY_BYTES_IN_FLIGHT` caps what the server holds at once, and
+`MINDSTREAM_MAX_BODY_BYTES_IN_FLIGHT_PER_ADDRESS` what one address may hold of
+that. Past either, the server answers `503` and the app
 tries again later. Everyone behind a proxy that is not in
 `MINDSTREAM_TRUSTED_PROXIES` counts as one address. Signing in and signing up
 take 64 KiB at most, whatever these say.

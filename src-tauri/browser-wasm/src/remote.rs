@@ -319,7 +319,7 @@ async fn run(db: &Db, remote: &Remote, request: RemoteRequest) -> AppResult<JsVa
             let client = server::client_for(&server_url, &client_name)?;
             let account = Account::login_with_code(client, &username, &password, typed(&code))
                 .await
-                .map_err(|e| server::refusal("sign in", e))?;
+                .map_err(|e| mindstream_sync_core::error::from_server("sign in", e))?;
             json(&remote.open(username, server_url, account)?)
         }
         R::Signup {
@@ -360,7 +360,7 @@ async fn run(db: &Db, remote: &Remote, request: RemoteRequest) -> AppResult<JsVa
             }
             let (account, recovery_key) = Account::signup_with(client, &user, &password, &with)
                 .await
-                .map_err(|e| server::refusal("sign up", e))?;
+                .map_err(|e| mindstream_sync_core::error::from_server("sign up", e))?;
             // Joining is its own step, and a failure there must not undo a
             // signup that worked: the link can be pasted again.
             if let Some(link) = &link {
@@ -389,11 +389,11 @@ async fn run(db: &Db, remote: &Remote, request: RemoteRequest) -> AppResult<JsVa
             let username = username.trim().to_string();
             let recovery = Account::recover(client, &username, &key, typed(&code))
                 .await
-                .map_err(|e| server::refusal("recover", e))?;
+                .map_err(|e| mindstream_sync_core::error::from_server("recover", e))?;
             let (account, new_key) = recovery
                 .complete(&new_password)
                 .await
-                .map_err(|e| server::refusal("recover", e))?;
+                .map_err(|e| mindstream_sync_core::error::from_server("recover", e))?;
             let mut opened = remote.open(username, server_url, account)?;
             opened.recovery_key = Some(new_key.to_string());
             json(&opened)

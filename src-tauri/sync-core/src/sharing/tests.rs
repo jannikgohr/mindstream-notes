@@ -417,12 +417,14 @@ fn profile_lookup_error_is_friendly_for_missing_user() {
         "the server's wording should not leak: {message}"
     );
 
-    // Anything else keeps its detail, which is what there is to go on.
+    // Anything else is what any other server error would be.
     let unreachable = etebase::error::Error::Connection("network unreachable".into());
-    let AppError::InvalidArg(message) = profile_lookup_error("bob", &unreachable) else {
-        panic!("expected InvalidArg");
-    };
-    assert!(message.contains("network unreachable"), "{message}");
+    let err = profile_lookup_error("bob", &unreachable);
+    assert!(
+        matches!(&err, AppError::Refused { reason, .. } if *reason == crate::server::REASON_UNREACHABLE),
+        "{err:?}"
+    );
+    assert!(err.to_string().contains("network unreachable"), "{err}");
 }
 
 /// Purging a folder is decided on "the server says it is not there". An
