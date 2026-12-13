@@ -7,6 +7,7 @@ import { excalidrawFonts } from './src-tauri/scripts/excalidraw-fonts.mjs';
 import { pluginComponents } from './scripts/browser/plugin-components.mjs';
 import { precacheFiles } from './scripts/browser/precache-files.mjs';
 import { typstCompiler } from './scripts/browser/typst-compiler.mjs';
+import { bundledPackages } from './scripts/notices/bundled-packages.mjs';
 
 function isIgnorableWarning(message: string, filePath = ''): boolean {
   return (
@@ -93,6 +94,7 @@ const packageJsonPath = fileURLToPath(new URL('package.json', import.meta.url));
 const workspacePackagesPath = fileURLToPath(
   new URL('packages', import.meta.url)
 );
+const notices = bundledPackages();
 
 export default defineConfig({
   plugins: [
@@ -109,7 +111,8 @@ export default defineConfig({
     // (lazy-loaded when a drawing note is opened); leaving the include
     // narrow keeps the markdown editor and the rest of the SPA on the
     // Svelte-only path.
-    react({ include: /\.tsx$/ })
+    react({ include: /\.tsx$/ }),
+    ...notices.client
   ],
 
   resolve: {
@@ -246,7 +249,7 @@ export default defineConfig({
   // code-split ES bundle. Every Worker here is created with `type: 'module'`.
   worker: {
     format: 'es',
-    plugins: () => [pluginComponents()]
+    plugins: () => [pluginComponents(), notices.worker()]
   },
 
   // Make Tauri's env vars visible to the frontend.

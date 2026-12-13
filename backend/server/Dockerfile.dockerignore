@@ -5,6 +5,7 @@
 !backend/server/Cargo.lock
 !backend/server/migrations
 !backend/server/src
+!backend/server/THIRD-PARTY-NOTICES.txt
 !vendor/etebase-rs
 vendor/etebase-rs/target
 
@@ -20,6 +21,7 @@ vendor/etebase-rs/target
 !src
 !static
 !scripts/browser
+!scripts/notices/*.mjs
 !packages
 !plugins
 !plugin-sdk
