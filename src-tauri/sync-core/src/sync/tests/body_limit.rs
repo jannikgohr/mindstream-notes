@@ -239,3 +239,70 @@ fn a_conflict_in_one_part_holds_back_only_its_note() {
     assert_eq!(unsent(&here, "notes"), Vec::<String>::new(), "{bodies:?}");
     assert_eq!(delta.report.conflicts_resolved, 1, "{bodies:?}");
 }
+
+/// Sol S1: `b` was in `a`; here `b` moves to the top and then `a` into `b`.
+/// The two folders go up in two requests, and between them the server
+/// holds a tree: `b` goes first, so `a` never points at a `b` still inside
+/// it.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_folder_batch_cut_for_size_goes_up_parents_first() {
+    use std::rc::Rc;
+    let (account, username) = signup("body-limit-folders");
+    let account = Rc::new(account);
+    let here = Rc::new(open_memory_for_tests());
+    here.with_conn(|c| {
+        c.execute_batch(
+            "INSERT INTO collections (id, name, created, modified) VALUES ('a', 'A', 1, 1);
+             INSERT INTO collections (id, name, created, modified, parent_collection_id)
+             VALUES ('b', 'B', 1, 1, 'a');",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    sync(&here, &account, &username).unwrap();
+    here.with_conn(|c| {
+        c.execute_batch(
+            "UPDATE collections SET parent_collection_id = NULL WHERE id = 'b';
+             UPDATE collections SET parent_collection_id = 'b' WHERE id = 'a';",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+
+    // Right before the third request, the second part: what the server holds.
+    let parents = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let (db, other, seen) = (here.clone(), account.clone(), parents.clone());
+    before_next_commit(move || {
+        before_next_commit(move || {
+            before_next_commit(move || {
+                let im = super::quarantine::vault_items(&db, &other);
+                for id in ["a", "b"] {
+                    let uid: String = db
+                        .with_conn(|c| Ok(sync_items::live_uid(c, "folder", id)?.unwrap()))
+                        .unwrap();
+                    let item = im.fetch(&uid, None).unwrap();
+                    let folder: FolderPayload =
+                        rmp_serde::from_slice(&item.content().unwrap()).unwrap();
+                    seen.borrow_mut().push((id, folder.parent_folder_id));
+                }
+            });
+        });
+    });
+    // A folder revision weighs about 1.8 kB: one fits a request, two do not.
+    limit_bodies(Some((2_500, Refusal::Proxy)));
+    let delta = sync(&here, &account, &username).unwrap();
+    let bodies = take_bodies();
+    limit_bodies(None);
+    assert_eq!(delta.limits, Vec::new(), "{bodies:?}");
+    assert_eq!(
+        bodies[..3],
+        [(2, true), (1, false), (1, false)],
+        "{bodies:?}"
+    );
+    assert_eq!(
+        *parents.borrow(),
+        [("a", None), ("b", None)],
+        "after the first part: b at the top, a still there too, no cycle"
+    );
+}

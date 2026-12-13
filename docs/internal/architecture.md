@@ -258,10 +258,12 @@ reaches the server stays out of closures: pages are walked with
   half first, until the parts go up; a single item refused waits with the
   space's notice, and the rest of the push goes on. Once a request was
   refused for size, every later batch of the same sync goes in parts no
-  heavier than the heaviest that went up (`push::Room`, never stored). A
-  folder batch cut this way holds back the part that meets a conflict and
-  every part after it, and a folder too large on its own stops its space's
-  push as before. A later move or trash so
+  heavier than the heaviest that went up (`push::Room`, never stored).
+  Folders go up parents first, as they stand on the device, so the server
+  holds a tree after each part. A folder batch cut this way holds back the
+  part that meets a conflict and every part after it, a move that meets a
+  change holds back every later move of its batch, and a folder too large
+  on its own stops its space's push as before. A later move or trash so
   stands, and the push never builds a revision from anything but the local
   rows. A delete, or a move into a folder this device does not have yet,
   keeps its row back for the next pull. Each kind gets four passes; past

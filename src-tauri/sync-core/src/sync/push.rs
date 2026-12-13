@@ -227,9 +227,16 @@ pub(super) struct Room {
 
 impl Room {
     /// The most the items of one request weigh, once a request was refused
-    /// for size. Without one, a batch goes up whole.
+    /// for size: the heaviest that went up since, or half the refused one
+    /// until one did. Without a refusal, a batch goes up whole.
     fn cap(&self) -> Option<usize> {
-        self.refused.map(|refused| self.fits.max(refused / 2))
+        self.refused.map(|refused| {
+            if self.fits > 0 {
+                self.fits
+            } else {
+                refused / 2
+            }
+        })
     }
 
     fn went_up(&mut self, weight: usize) {
@@ -365,9 +372,12 @@ async fn commit(
         }
     };
     let mut held: HashSet<usize> = HashSet::new();
+    // Once a move met a change, every move of the batch waits: a folder must
+    // not move in after its parent stayed behind.
+    let mut moves_wait = false;
     'parts: while let Some(mut part) = queue.pop_front() {
         for _ in 0..PASSES {
-            part.retain(|i| !held.contains(i));
+            part.retain(|&i| !held.contains(&i) && !(moves_wait && source(i).is_some()));
             if part.is_empty() {
                 continue 'parts;
             }
@@ -392,15 +402,12 @@ async fn commit(
                     log::warn!(
                         "[sync] a move met a change on the server; it waits a sync: {conflict}"
                     );
-                    out.moves_wait = true;
-                    part.retain(|&i| source(i).is_none());
+                    moves_wait = true;
                 }
                 Err(EtebaseError::Conflict(conflict)) => {
                     log::warn!("[sync] {doing} met a newer revision: {conflict}");
                     out.held = true;
                     if batch == Batch::Whole {
-                        held.extend(part);
-                        held.extend(queue.drain(..).flatten());
                         break 'parts;
                     }
                     let named: Vec<usize> = part
@@ -441,6 +448,7 @@ async fn commit(
             out.held = true;
         }
     }
+    out.moves_wait = moves_wait;
     out
 }
 
@@ -1018,6 +1026,28 @@ pub(super) async fn push_folders(
     Ok(false)
 }
 
+/// `rows` with every folder after the folders above it here. A batch cut
+/// for size then leaves the server a tree after each part: a folder that
+/// goes up finds its new parents there already.
+fn parents_first(db: &Db, mut rows: Vec<UnpushedFolder>) -> AppResult<Vec<UnpushedFolder>> {
+    let parents: HashMap<String, Option<String>> = db.with_conn(|c| {
+        let mut stmt = c.prepare("SELECT id, parent_collection_id FROM collections")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    })?;
+    let depth = |id: &str| {
+        let mut depth = 0;
+        let mut at = parents.get(id).cloned().flatten();
+        while let Some(parent) = at.filter(|_| depth <= parents.len()) {
+            depth += 1;
+            at = parents.get(&parent).cloned().flatten();
+        }
+        depth
+    };
+    rows.sort_by_cached_key(|row| depth(&row.id));
+    Ok(rows)
+}
+
 #[maybe_async::maybe_async]
 async fn folders_pass(
     db: &Db,
@@ -1037,7 +1067,7 @@ async fn folders_pass(
     if unseen.applied {
         return Ok(Pass::Again);
     }
-    let rows = unseen.keep(rows, |row| row.etebase_uid.as_deref());
+    let rows = parents_first(db, unseen.keep(rows, |row| row.etebase_uid.as_deref()))?;
     if rows.is_empty() {
         return Ok(Pass::Done);
     }
