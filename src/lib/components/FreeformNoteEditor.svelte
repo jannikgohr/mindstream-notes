@@ -87,6 +87,7 @@
     allowedEmbedHosts
   } from '$lib/freeform/embed-allowed-hosts';
   import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
+  import { trackDrawingSelection } from '$lib/freeform/drawing-selection';
 
   interface Props {
     noteId: string;
@@ -111,6 +112,7 @@
 
   let yDoc: Y.Doc | null = null;
   let excalidrawApi: ExcalidrawImperativeAPI | null = null;
+  let untrackSelection: (() => void) | null = null;
 
   let collabOnline = $state(false);
   let collabConfigured = $state(false);
@@ -470,6 +472,12 @@
 
   function handleExcalidrawApi(api: ExcalidrawImperativeAPI | null): void {
     excalidrawApi = api;
+    untrackSelection?.();
+    untrackSelection = api
+      ? trackDrawingSelection(noteId, () =>
+          Object.keys(api.getAppState().selectedElementIds)
+        )
+      : null;
     if (api) {
       // The room client needs the live API to push remote scenes into
       // updateScene and to read local elements off getSceneElements.
@@ -549,6 +557,8 @@
     if (yDoc && yDocUpdateHandler) yDoc.off('update', yDocUpdateHandler);
     yDocUpdateHandler = null;
     collabSession.destroy();
+    untrackSelection?.();
+    untrackSelection = null;
     excalidrawApi = null;
     yDoc?.destroy();
     yDoc = null;

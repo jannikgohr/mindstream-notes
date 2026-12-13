@@ -7,7 +7,7 @@ import {
 } from '$lib/plugins/registry.svelte';
 
 function note(kind: NoteKind) {
-  return { note_kind: kind };
+  return { id: 'note', note_kind: kind };
 }
 
 afterEach(() => resetPluginRegistry());
@@ -35,7 +35,13 @@ describe('note exporters', () => {
       ['markdown.md', 'markdown.html', 'markdown.pdf', 'markdown.docx']
     );
     expect(exportersForNote(note('freeform')).map((entry) => entry.id)).toEqual(
-      ['freeform.excalidraw', 'freeform.png', 'freeform.svg']
+      [
+        'freeform.excalidraw',
+        'freeform.png',
+        'freeform.png.2x',
+        'freeform.png.3x',
+        'freeform.svg'
+      ]
     );
     expect(exportersForNote(note('kanban')).map((entry) => entry.id)).toEqual([
       'kanban.csv',

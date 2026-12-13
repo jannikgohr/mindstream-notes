@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ExcalidrawFile } from '$lib/notes-export/excalidraw';
-import { freeformExporters } from './freeform';
+import { trackDrawingSelection } from '$lib/freeform/drawing-selection';
+import {
+  freeformExporters,
+  freeformSelectionExporters,
+  imageExportArgs
+} from './freeform';
 
 const {
   loadNote,
@@ -80,17 +85,20 @@ describe('freeform exports', () => {
     async (format) => {
       await exporter(format).run('drawing');
       const renderer = format === 'png' ? exportToBlob : exportToSvg;
-      expect(renderer).toHaveBeenCalledWith({
-        elements: scene.elements.slice(0, 2),
-        appState: {
-          viewBackgroundColor: '#eeeeee',
-          exportWithDarkMode: false,
-          exportBackground: true,
-          exportEmbedScene: false
-        },
-        files: scene.files,
-        ...(format === 'png' ? { mimeType: 'image/png' } : {})
-      });
+      expect(renderer).toHaveBeenCalledWith(
+        expect.objectContaining({
+          elements: scene.elements.slice(0, 2),
+          exportingFrame: null,
+          appState: {
+            viewBackgroundColor: '#eeeeee',
+            exportWithDarkMode: false,
+            exportBackground: true,
+            exportEmbedScene: false,
+            exportScale: 1
+          },
+          files: scene.files
+        })
+      );
       expect(saveFileExport).toHaveBeenCalledOnce();
       expect(saveFileExport.mock.calls[0][0]).toMatchObject({
         suggestedName: `Sketch draft.${format}`,
@@ -105,6 +113,40 @@ describe('freeform exports', () => {
       expect(scene.appState.exportWithDarkMode).toBe(true);
     }
   );
+
+  it('offers PNG at 1x, 2x and 3x', () => {
+    expect(freeformExporters.map((entry) => [entry.id, entry.label])).toEqual([
+      ['freeform.excalidraw', 'Excalidraw'],
+      ['freeform.png', 'PNG'],
+      ['freeform.png.2x', 'PNG 2×'],
+      ['freeform.png.3x', 'PNG 3×'],
+      ['freeform.svg', 'SVG']
+    ]);
+  });
+
+  it('offers selection exports only while the open drawing has a selection', async () => {
+    expect(freeformSelectionExporters('drawing')).toEqual([]);
+    let selected: string[] = [];
+    const untrack = trackDrawingSelection('drawing', () => selected);
+    expect(freeformSelectionExporters('drawing')).toEqual([]);
+    selected = ['text'];
+    const entries = freeformSelectionExporters('drawing');
+    expect(entries.map((entry) => entry.label)).toEqual([
+      'Selection as PNG',
+      'Selection as PNG 2×',
+      'Selection as PNG 3×',
+      'Selection as SVG'
+    ]);
+    expect(freeformSelectionExporters('other')).toEqual([]);
+
+    // The selection seen when the menu opened is what gets exported.
+    selected = [];
+    await entries[1].run('drawing');
+    expect(exportToBlob.mock.calls[0][0].elements).toEqual([scene.elements[1]]);
+    untrack();
+    selected = ['text'];
+    expect(freeformSelectionExporters('drawing')).toEqual([]);
+  });
 
   it('writes a valid empty scene for a new drawing', async () => {
     buildExcalidrawFile.mockResolvedValue(null);
@@ -154,4 +196,72 @@ describe('freeform exports', () => {
       expect(saveFileExport).not.toHaveBeenCalled();
     }
   );
+});
+
+describe('image export arguments', () => {
+  const drawing = (elements: object[]): ExcalidrawFile => ({
+    type: 'excalidraw',
+    version: 2,
+    source: 'https://excalidraw.com',
+    elements,
+    appState: {},
+    files: {}
+  });
+  const ids = (args: { elements: readonly { id: string }[] }) =>
+    args.elements.map((element) => element.id);
+
+  it('scales a PNG through its dimensions and leaves SVG at its size', () => {
+    const png = imageExportArgs(drawing([]), { format: 'png', scale: 2 });
+    expect(png).toMatchObject({
+      mimeType: 'image/png',
+      appState: { exportScale: 2 }
+    });
+    expect('getDimensions' in png && png.getDimensions(300, 120)).toEqual({
+      width: 600,
+      height: 240,
+      scale: 2
+    });
+    const svg = imageExportArgs(drawing([]), { format: 'svg', scale: 1 });
+    expect(svg).not.toHaveProperty('getDimensions');
+    expect(svg.appState.exportScale).toBe(1);
+  });
+
+  it('keeps selected elements with their bound text, in scene order', () => {
+    const scene = drawing([
+      { id: 'label', type: 'text', containerId: 'box' },
+      { id: 'other', type: 'rectangle' },
+      { id: 'box', type: 'rectangle' },
+      { id: 'arrow', type: 'arrow', isDeleted: true }
+    ]);
+    const args = imageExportArgs(scene, {
+      format: 'png',
+      scale: 1,
+      selection: ['box', 'arrow']
+    });
+    expect(ids(args)).toEqual(['label', 'box']);
+    expect(args.exportingFrame).toBeNull();
+  });
+
+  it('clips to a frame selected alone and keeps its children', () => {
+    const scene = drawing([
+      { id: 'inside', type: 'ellipse', frameId: 'frame' },
+      { id: 'outside', type: 'ellipse' },
+      { id: 'frame', type: 'frame' }
+    ]);
+    const alone = imageExportArgs(scene, {
+      format: 'svg',
+      scale: 1,
+      selection: ['frame']
+    });
+    expect(ids(alone)).toEqual(['inside', 'frame']);
+    expect(alone.exportingFrame).toMatchObject({ id: 'frame' });
+
+    const withOther = imageExportArgs(scene, {
+      format: 'svg',
+      scale: 1,
+      selection: ['frame', 'outside']
+    });
+    expect(ids(withOther)).toEqual(['inside', 'outside', 'frame']);
+    expect(withOther.exportingFrame).toBeNull();
+  });
 });

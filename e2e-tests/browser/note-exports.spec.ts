@@ -26,6 +26,27 @@ async function exportNote(page: Page, title: string, format: string) {
   return { name: download.suggestedFilename(), bytes: await readFile(path!) };
 }
 
+async function exportMenu(page: Page, title: string) {
+  await page
+    .getByRole('button', { name: title, exact: true })
+    .click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Export', exact: true }).hover();
+  return page.getByRole('menu').last();
+}
+
+function pngSize(bytes: Buffer) {
+  return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
+}
+
+// The canvas rounds a fractional scene size down, so allow one pixel.
+function expectDoubled(
+  double: { width: number; height: number },
+  single: { width: number; height: number }
+) {
+  expect(Math.abs(double.width - single.width * 2)).toBeLessThanOrEqual(1);
+  expect(Math.abs(double.height - single.height * 2)).toBeLessThanOrEqual(1);
+}
+
 async function createNote(page: Page, action: string, title: string) {
   await clickFileTreeCreateAction(page, action);
   const draft = page.getByRole('textbox', {
@@ -124,6 +145,48 @@ test('exports a blank drawing to Excalidraw, PNG and SVG', async ({ page }) => {
   expect(svg.bytes.toString()).toContain('<svg');
   expect(svg.bytes.toString()).toContain('Offline export');
   expect(svg.bytes.toString()).toContain('data:font/woff2');
+
+  // A rectangle away from the text shows a selection export leaves the rest
+  // out.
+  const box = (await canvas.boundingBox())!;
+  await canvas.click({ position: { x: 700, y: 120 } });
+  await page.keyboard.press('r');
+  await page.mouse.move(box.x + 620, box.y + 440);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 720, box.y + 520, { steps: 5 });
+  await page.mouse.up();
+  await canvas.click({ position: { x: 700, y: 120 } });
+  const menu = await exportMenu(page, 'Export drawing');
+  await expect(
+    menu.getByRole('menuitem', { name: 'PNG 2×', exact: true })
+  ).toBeVisible();
+  await expect(
+    menu.getByRole('menuitem', { name: 'Selection as PNG', exact: true })
+  ).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  const whole = pngSize(
+    (await exportNote(page, 'Export drawing', 'PNG')).bytes
+  );
+  const double = pngSize(
+    (await exportNote(page, 'Export drawing', 'PNG 2×')).bytes
+  );
+  expectDoubled(double, whole);
+
+  await page.mouse.move(box.x + 370, box.y + 300);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 590, box.y + 410, { steps: 5 });
+  await page.mouse.up();
+  const selection = pngSize(
+    (await exportNote(page, 'Export drawing', 'Selection as PNG')).bytes
+  );
+  expect(selection.width).toBeLessThan(whole.width);
+  const selection2x = await exportNote(
+    page,
+    'Export drawing',
+    'Selection as PNG 2×'
+  );
+  expect(selection2x.name).toBe('Export drawing.png');
+  expectDoubled(pngSize(selection2x.bytes), selection);
 
   // Excalidraw's own image export saves past the app's save dialog, so the
   // note's Export menu above is the only way to an image file.
