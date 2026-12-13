@@ -633,8 +633,8 @@ fn y_arrives_after_the_move(db: &Db, original: &[u8]) -> ApplyAssetOutcome {
     apply_asset_payload(db, &y_item(), "uid_y", "etag", None).unwrap()
 }
 
-/// A drawing `d` in the vault that draws `Y`, with no reference row for it.
-fn drawing_of_y(db: &Db) {
+/// A drawing's state that draws the attachment `id`.
+fn drawing_state(id: &str) -> Vec<u8> {
     use yrs::{Map, Transact};
     let doc = yrs::Doc::new();
     {
@@ -645,12 +645,18 @@ fn drawing_of_y(db: &Db) {
             "file_1",
             yrs::Any::from(std::collections::HashMap::from([(
                 "assetId".to_string(),
-                yrs::Any::from(Y),
+                yrs::Any::from(id),
             )])),
         );
     }
     let state =
         yrs::ReadTxn::encode_state_as_update_v1(&doc.transact(), &yrs::StateVector::default());
+    state
+}
+
+/// A drawing `d` in the vault that draws `Y`, with no reference row for it.
+fn drawing_of_y(db: &Db) {
+    let state = drawing_state(Y);
     db.with_conn(|c| {
         c.execute(
             "INSERT INTO notes (id, title, body, yrs_state, note_kind, created, modified)
@@ -795,4 +801,85 @@ fn a_queued_delete_for_good_is_no_move_a_late_image_follows() {
 
     assert!(matches!(outcome, ApplyAssetOutcome::Orphaned));
     assert_eq!(owner(&db, "F", Y), None);
+}
+
+/// A drawing that arrives by sync, then the image it made. The sweep leaves
+/// the image to the drawing.
+#[test]
+fn a_pulled_drawing_keeps_its_image_through_the_sweep() {
+    let db = open_memory_for_tests();
+    let mut drawing = remote_note("d", None, None);
+    drawing.note_kind = "freeform".into();
+    drawing.yrs_state = drawing_state(X);
+    apply_note_payload(&db, &drawing, "uid_d", "e", None, true).unwrap();
+    apply_asset_payload(&db, &asset_item("d"), "uid_x", "e", None).unwrap();
+
+    db.with_conn(mindstream_storage_core::assets::sweep_unreferenced_markdown_assets_inner)
+        .unwrap();
+
+    assert_eq!(owner(&db, "vault", X).as_deref(), Some("d"));
+    assert!(has_ref(&db, X, "d"));
+}
+
+/// A drawing that arrives by sync and shows an image another drawing made,
+/// as a conflict copy of a drawing does. When the drawing that made it is
+/// deleted for good here, the image stays with the one that still shows it.
+#[test]
+fn a_pulled_drawing_keeps_an_image_another_note_made_when_that_note_goes() {
+    let db = open_memory_for_tests();
+    for id in ["m", "c"] {
+        let mut drawing = remote_note(id, None, None);
+        drawing.note_kind = "freeform".into();
+        drawing.yrs_state = drawing_state(X);
+        apply_note_payload(&db, &drawing, &format!("uid_{id}"), "e", None, true).unwrap();
+    }
+    apply_asset_payload(&db, &asset_item("m"), "uid_x", "e", None).unwrap();
+
+    db.with_conn(|c| mindstream_storage_core::notes::purge(c, "m"))
+        .unwrap();
+    db.with_conn(mindstream_storage_core::assets::sweep_unreferenced_markdown_assets_inner)
+        .unwrap();
+
+    assert_eq!(owner(&db, "vault", X).as_deref(), Some("c"));
+}
+
+/// Drawings saved or pulled before drawings got reference rows have none.
+/// The image one of them shows outlives the note that made it, and the
+/// sweep, and the drawing gets its row then.
+#[test]
+fn an_image_a_drawing_without_a_row_shows_is_never_freed() {
+    let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        for id in ["a", "c"] {
+            c.execute(
+                "INSERT INTO notes (id, title, body, yrs_state, note_kind, created, modified)
+                 VALUES (?1, ?1, '', ?2, 'freeform', 1, 1)",
+                params![id, drawing_state(X)],
+            )?;
+        }
+        c.execute(
+            "INSERT INTO assets (id, owning_note_id, mime_type, bytes, size, content_hash,
+                                 created, modified)
+             VALUES (?1, 'a', 'image/png', ?2, 9, 'h', 1, 1)",
+            params![X, PNG],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+
+    db.with_conn(|c| mindstream_storage_core::notes::purge(c, "a"))
+        .unwrap();
+    assert_eq!(owner(&db, "vault", X).as_deref(), Some("c"));
+    assert!(has_ref(&db, X, "c"));
+
+    // Its owner gone some other way, as with a folder delete.
+    db.with_conn(|c| {
+        c.execute("DELETE FROM asset_refs", [])?;
+        c.execute("UPDATE assets SET owning_note_id = NULL", [])?;
+        Ok(())
+    })
+    .unwrap();
+    db.with_conn(mindstream_storage_core::assets::sweep_unreferenced_markdown_assets_inner)
+        .unwrap();
+    assert!(has_ref(&db, X, "c"), "the sweep leaves it and adds the row");
 }
