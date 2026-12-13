@@ -568,7 +568,9 @@ const FIRST = { app: '3. RUST CRATES', server: '1. RUST CRATES' };
 
 function handPart(file) {
   const path = join(ROOT, FILES[file]);
-  const text = existsSync(path) ? readFileSync(path, 'utf8') : '';
+  const text = existsSync(path)
+    ? readFileSync(path, 'utf8').replace(/\r\n/g, '\n')
+    : '';
   const at = text.indexOf(`${RULE}\n${FIRST[file]}\n`);
   if (at < 0) {
     throw new Refusal(
@@ -601,24 +603,30 @@ function section(out, title) {
 }
 
 const COPYRIGHT = /^(copyright\b|\(c\)\s|©)/i;
-const PLACEHOLDER = /<[^>]*>|\[yyyy\]|\bYEAR\b|\[fullname\]/;
-const SKIP = /^(all rights reserved\.?|copyright and permission notice)$/i;
+// The blanks licence templates leave for the holder to fill in.
+const PLACEHOLDER =
+  /<(year|owner|copyright holders?|name of copyright owner)>|\[yyyy\]|\[name of copyright owner\]|\[fullname\]|\bYEAR\b.*\bAUTHOR\b/i;
+const RESERVED = /^all rights reserved\.?$/i;
+const SKIP = /^copyright and permission notice$/i;
 const TITLE =
   /^\W*(the\s+)?[\w.\- ]{0,30}licen[cs]e(\s+v?[\d.]+)?\W*(\([\w.\- ]+\))?\W*$/i;
-// Where the Apache License's terms end. What follows is advice on applying
-// it, often with the project's own copyright line filled in.
-const END_OF_TERMS = /^\s*END OF TERMS AND CONDITIONS\s*$/m;
+// The Apache License's advice on applying it, after its terms. Projects
+// often fill in their own copyright line there. Anything after it, such as
+// an exception or further licences, stays.
+const APACHE_APPENDIX =
+  /(END OF TERMS AND CONDITIONS\s*)(APPENDIX: How to apply the Apache License to your work\.[\s\S]*?limitations under the License\.)/;
 
 /**
  * A licence quoted from a source file's header: the leading comment, without
  * its markers or the code after it.
  */
 function uncomment(text) {
-  // Not doc comments (`//!`, `///`) or attributes (`#[`, `#!`): code.
-  const marker = /^\s*(\/\/(?![!/])|\/?\*+\/?|#(?![![]))\s?/;
+  // Not doc comments (`//!`, `///`), which are code. `#` is left alone: it
+  // starts Markdown headings in licence files.
+  const marker = /^\s*(\/\/(?![!/])|\/?\*+\/?)\s?/;
   const all = lines(text);
   const first = all.findIndex((line) => line.trim());
-  if (first < 0 || !marker.test(all[first])) return text;
+  if (first < 0 || !/^\s*(\/\/|\/\*)/.test(all[first])) return text;
   const head = [];
   for (const line of all.slice(first)) {
     if (line.trim() && !marker.test(line)) break;
@@ -635,13 +643,17 @@ export function splitHolders(text) {
   let rest = uncomment(text);
   const holders = [];
   const holder = (line) => {
-    if (COPYRIGHT.test(line) && !PLACEHOLDER.test(line)) holders.push(line);
+    if (RESERVED.test(line) && holders.length) {
+      holders[holders.length - 1] += ` ${line}`;
+    } else if (COPYRIGHT.test(line) && !PLACEHOLDER.test(line)) {
+      holders.push(line);
+    }
   };
-  const end = rest.match(END_OF_TERMS);
-  if (end) {
-    const cut = end.index + end[0].length;
-    for (const line of lines(rest.slice(cut))) holder(line.trim());
-    rest = rest.slice(0, cut);
+  const appendix = rest.match(APACHE_APPENDIX);
+  if (appendix) {
+    for (const line of lines(appendix[2])) holder(line.trim());
+    const after = rest.slice(appendix.index + appendix[0].length);
+    rest = `${rest.slice(0, appendix.index)}${appendix[1].trimEnd()}\n\n${after.replace(/^\s*\n/, '')}`;
   }
   const all = lines(rest).map((line) => line.trimEnd());
   let at = 0;
@@ -650,7 +662,7 @@ export function splitHolders(text) {
     if (!line || SKIP.test(line) || (line.length <= 40 && TITLE.test(line))) {
       continue;
     }
-    if (!COPYRIGHT.test(line)) break;
+    if (!COPYRIGHT.test(line) && !RESERVED.test(line)) break;
     holder(line);
   }
   return { holders, body: strip(all.slice(at).join('\n')) };
@@ -662,8 +674,11 @@ export function splitHolders(text) {
  */
 function libraryTexts(out, letter, crateBuilds, packages) {
   const texts = new Map();
-  const use = (id, text, kind, user, extra = []) => {
-    const { holders, body } = splitHolders(text);
+  // `own` false: a standard text whose copyright lines are not the user's.
+  const use = (id, text, kind, user, extra = [], own = true) => {
+    const split = splitHolders(text);
+    const holders = own ? split.holders : [];
+    const { body } = split;
     const key = body.replace(/\s+/g, ' ').trim();
     const entry = texts.get(key) ?? {
       id,
@@ -715,7 +730,7 @@ function libraryTexts(out, letter, crateBuilds, packages) {
     ];
     for (const id of ids) {
       const text = readFileSync(join(ROOT, 'LICENSES', `${id}.txt`), 'utf8');
-      use(id, text, 'npm', user, extra);
+      use(id, text, 'npm', user, extra, false);
     }
   }
 
@@ -893,7 +908,9 @@ async function main() {
       console.log(`${FILES[file]}: ${lines(text).length - 1} lines`);
       continue;
     }
-    const old = existsSync(path) ? readFileSync(path, 'utf8') : '';
+    const old = existsSync(path)
+      ? readFileSync(path, 'utf8').replace(/\r\n/g, '\n')
+      : '';
     if (old === text) continue;
     stale = true;
     const a = lines(old);

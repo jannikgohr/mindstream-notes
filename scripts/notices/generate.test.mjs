@@ -29,21 +29,26 @@ test('anything that is not an SPDX expression fails', () => {
 
 test('the copyright lines at the head of a text are lifted out', () => {
   const { holders, body } = splitHolders(
-    'MIT License\n\nCopyright (c) 2019 A\nCopyright (c) <year> <copyright holders>\nAll rights reserved.\n\nPermission is hereby granted.\nCopyright (c) in the body stays.\n'
+    'MIT License\n\nCopyright (c) 2019 A <a@example.org>\nAll rights reserved.\nCopyright (c) <year> <copyright holders>\n\nPermission is hereby granted.\nCopyright (c) in the body stays.\n'
   );
-  assert.deepEqual(holders, ['Copyright (c) 2019 A']);
+  assert.deepEqual(holders, [
+    'Copyright (c) 2019 A <a@example.org> All rights reserved.'
+  ]);
   assert.equal(
     body,
     'Permission is hereby granted.\nCopyright (c) in the body stays.'
   );
 });
 
-test('the Apache appendix goes, and its filled-in copyright line is kept', () => {
+test('the Apache appendix goes; its copyright line and what follows stay', () => {
   const { holders, body } = splitHolders(
-    'Apache License\nTerms.\n\nEND OF TERMS AND CONDITIONS\n\nAPPENDIX\n   Copyright [yyyy] [name of copyright owner]\n   Copyright 2020 B\n'
+    'Apache License\nTerms.\n\nEND OF TERMS AND CONDITIONS\n\nAPPENDIX: How to apply the Apache License to your work.\n   Copyright [yyyy] [name of copyright owner]\n   Copyright 2020 B\n   limitations under the License.\n\n--- LLVM Exceptions to the Apache 2.0 License ----\nAs an exception.\n'
   );
   assert.deepEqual(holders, ['Copyright 2020 B']);
-  assert.equal(body, 'Terms.\n\nEND OF TERMS AND CONDITIONS');
+  assert.equal(
+    body,
+    'Terms.\n\nEND OF TERMS AND CONDITIONS\n\n--- LLVM Exceptions to the Apache 2.0 License ----\nAs an exception.'
+  );
 });
 
 test('a licence quoted from a source header loses its markers and the code', () => {
@@ -52,4 +57,9 @@ test('a licence quoted from a source header loses its markers and the code', () 
   );
   assert.deepEqual(holders, ['Copyright 2018 C.']);
   assert.equal(body, 'Permission to use.');
+});
+
+test('a Markdown licence keeps its headings and terms', () => {
+  const text = '# Terms of use\n\n## Who\n\nYou may use it.\n';
+  assert.equal(splitHolders(text).body, text.trim());
 });
