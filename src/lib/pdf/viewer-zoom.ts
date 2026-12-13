@@ -17,6 +17,7 @@ import { tick } from 'svelte';
 import { PAGE_FIT_MARGIN } from '$lib/layout/page-layout';
 import {
   clampZoom,
+  pageFitsViewport,
   type ZoomAnchor,
   type ZoomMode
 } from '$lib/pdf/viewer-helpers';
@@ -52,7 +53,9 @@ export function createViewerZoom(ctx: ViewerZoomContext) {
   let zoomScrollToken = 0;
   let horizontalCenterFrame = 0;
   let initialHorizontalCenterDone = false;
-  let centredWithGutter = false;
+  // The page whose row gained its gutter, until a centring frame applies it.
+  // A later pass can replace the frame before it runs.
+  let gutterGainedOn: number | null = null;
 
   function setFixedZoom(value: number) {
     ctx.zoomMode = 'fixed';
@@ -125,19 +128,21 @@ export function createViewerZoom(ctx: ViewerZoomContext) {
 
   function pageFitsViewportWidth(pageHost: HTMLElement): boolean {
     if (!ctx.container) return false;
-    return (
-      pageHost.offsetWidth + PAGE_FIT_MARGIN * 2 <= ctx.container.clientWidth
+    // The layout decides with fractional widths; offsetWidth rounds.
+    return pageFitsViewport(
+      pageHost.getBoundingClientRect().width,
+      ctx.container.clientWidth
     );
   }
 
-  function centeredPageScrollLeft(
-    pageHost: HTMLElement,
-    pageOffset: { left: number }
-  ): number {
+  // Where every page wider than the viewport shows its left edge at the
+  // margin: each sits behind half a viewport of panning gutter. A page that
+  // fits stays centred at any scroll position (its row sticks to the
+  // viewport), so centring it means moving here, which lines the wide pages
+  // of the same PDF up with it.
+  function restingScrollLeft(): number {
     if (!ctx.container) return 0;
-    return (
-      pageOffset.left + pageHost.offsetWidth / 2 - ctx.container.clientWidth / 2
-    );
+    return ctx.container.clientWidth / 2 - PAGE_FIT_MARGIN;
   }
 
   // The scrollLeft that horizontally centers a page (or left-aligns it with a
@@ -148,10 +153,9 @@ export function createViewerZoom(ctx: ViewerZoomContext) {
     const figure = figureForPage(pageNumber);
     const pageHost = figure ? pageHostForFigure(figure) : null;
     if (!pageHost) return null;
-    const pageOffset = offsetInsideScroller(pageHost);
     const desired = pageFitsViewportWidth(pageHost)
-      ? centeredPageScrollLeft(pageHost, pageOffset)
-      : pageOffset.left - PAGE_FIT_MARGIN;
+      ? restingScrollLeft()
+      : offsetInsideScroller(pageHost).left - PAGE_FIT_MARGIN;
     const maxLeft = Math.max(
       0,
       ctx.container.scrollWidth - ctx.container.clientWidth
@@ -163,7 +167,8 @@ export function createViewerZoom(ctx: ViewerZoomContext) {
     if (!ctx.container) return false;
     const left = targetScrollLeftForPage(pageNumber);
     if (left == null) return false;
-    ctx.container.scrollLeft = left;
+    // Even an unchanged value aborts an in-flight smooth scroll.
+    if (left !== ctx.container.scrollLeft) ctx.container.scrollLeft = left;
     return true;
   }
 
@@ -230,7 +235,7 @@ export function createViewerZoom(ctx: ViewerZoomContext) {
       const pointerX = clientX - scrollerRect.left;
       const pointerY = clientY - scrollerRect.top;
       ctx.container.scrollLeft = pageFitsViewportWidth(pageHost)
-        ? centeredPageScrollLeft(pageHost, pageOffset)
+        ? restingScrollLeft()
         : pageOffset.left + anchor.xRatio * pageHost.offsetWidth - pointerX;
       ctx.container.scrollTop =
         pageOffset.top + anchor.yRatio * pageHost.offsetHeight - pointerY;
@@ -397,22 +402,23 @@ export function createViewerZoom(ctx: ViewerZoomContext) {
    * explicitly — reading it here would make a plain page change compete
    * with an in-flight smooth scroll from the toolbar.
    *
-   * `hasGutter` says whether the page column carries its panning gutter.
-   * The gutter arriving shifts the page right by half the viewport, so
-   * that transition always realigns.
+   * `gainedGutter` says the page stopped fitting the viewport in this change,
+   * so its row gained the panning gutter. That shifts the page right by half
+   * the viewport, so that transition always realigns.
    */
-  function recentreForLayoutChange(pageNumber: number, hasGutter: boolean) {
+  function recentreForLayoutChange(pageNumber: number, gainedGutter: boolean) {
     if (!ctx.container) return;
+    if (gainedGutter) gutterGainedOn = pageNumber;
     cancelAnimationFrame(horizontalCenterFrame);
     horizontalCenterFrame = requestAnimationFrame(() => {
-      const gutterAppeared = hasGutter && !centredWithGutter;
-      centredWithGutter = hasGutter;
+      const realign = gutterGainedOn === pageNumber;
+      gutterGainedOn = null;
       const figure = figureForPage(pageNumber);
       const pageHost = figure ? pageHostForFigure(figure) : null;
       const shouldCenter =
         ctx.zoomMode === 'fit-width' ||
         !initialHorizontalCenterDone ||
-        gutterAppeared ||
+        realign ||
         (pageHost ? pageFitsViewportWidth(pageHost) : false);
       if (shouldCenter && centerPageHorizontally(pageNumber)) {
         initialHorizontalCenterDone = true;

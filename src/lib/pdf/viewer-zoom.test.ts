@@ -168,7 +168,7 @@ describe('horizontal panning with a laid-out page', () => {
     const el = layOutPage({ pageWidth: 400, viewportWidth: 1000 });
     const { zoom } = harness(el);
 
-    // (400 / 2) - (1000 / 2) is negative, so it clamps to the left edge.
+    // Nothing is wider than the viewport, so there is nothing to scroll.
     expect(zoom.targetScrollLeftForPage(1)).toBe(0);
   });
 
@@ -379,8 +379,8 @@ describe('gesture-driven zoom', () => {
       await flush();
 
       expect(state.zoom).toBeGreaterThan(1);
-      // A page narrower than the viewport is centred (clamped to the left
-      // edge here since 300/2 − 1000/2 is negative) rather than anchored.
+      // A page narrower than the viewport is centred rather than anchored;
+      // with no wider page there is nothing to scroll.
       expect(container.scrollLeft).toBe(0);
       action.destroy();
     });
@@ -600,6 +600,24 @@ describe('gesture-driven zoom', () => {
       expect(container.scrollLeft).toBe(zoom.targetScrollLeftForPage(1));
     });
 
+    it('moves to where wide pages rest when centring a page that fits', () => {
+      // A page that fits sits in a row stuck to the viewport, so it is
+      // centred at any scroll position; the wider pages of the same PDF start
+      // half a viewport in, behind their panning gutter.
+      const { container } = buildScroller({
+        pageWidth: 300,
+        viewportWidth: 1000,
+        pageLeft: 1500
+      });
+      const { state, zoom } = harness(container);
+      state.zoomMode = 'fit-width';
+
+      zoom.recentreForLayoutChange(1, false);
+
+      // 1000 / 2 − PAGE_FIT_MARGIN (16) = 484.
+      expect(container.scrollLeft).toBe(484);
+    });
+
     it('left-aligns a wide page with a margin on the first layout', () => {
       const { container } = buildScroller({
         pageWidth: 2000,
@@ -609,7 +627,7 @@ describe('gesture-driven zoom', () => {
       const { zoom } = harness(container);
 
       // Not fit-width, but the first centring pass always runs.
-      zoom.recentreForLayoutChange(1, true);
+      zoom.recentreForLayoutChange(1, false);
 
       // pageLeft (120) − PAGE_FIT_MARGIN (16) = 104.
       expect(container.scrollLeft).toBe(104);
@@ -623,9 +641,9 @@ describe('gesture-driven zoom', () => {
       });
       const { zoom } = harness(container);
 
-      zoom.recentreForLayoutChange(1, true); // first pass sets scrollLeft to 104
+      zoom.recentreForLayoutChange(1, false); // first pass sets scrollLeft to 104
       container.scrollLeft = 999; // user scrolled away
-      zoom.recentreForLayoutChange(1, true); // wide page, fixed mode → left alone
+      zoom.recentreForLayoutChange(1, false); // wide page, fixed mode → left alone
 
       expect(container.scrollLeft).toBe(999);
     });
@@ -641,6 +659,37 @@ describe('gesture-driven zoom', () => {
       zoom.recentreForLayoutChange(1, false); // page still fit the viewport
       container.scrollLeft = 0; // the gutter's arrival shifted the page right
       zoom.recentreForLayoutChange(1, true);
+
+      expect(container.scrollLeft).toBe(104);
+    });
+
+    it('still re-aligns when another layout pass comes before the frame', () => {
+      const frames = new Map<number, FrameRequestCallback>();
+      let next = 0;
+      vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+        frames.set(++next, cb);
+        return next;
+      });
+      vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id));
+      const runFrames = () => {
+        for (const [id, cb] of [...frames]) {
+          frames.delete(id);
+          cb(0);
+        }
+      };
+      const { container } = buildScroller({
+        pageWidth: 2000,
+        viewportWidth: 500,
+        pageLeft: 120
+      });
+      const { zoom } = harness(container);
+
+      zoom.recentreForLayoutChange(1, false);
+      runFrames();
+      container.scrollLeft = 0; // the gutter's arrival shifted the page right
+      zoom.recentreForLayoutChange(1, true);
+      zoom.recentreForLayoutChange(1, false); // another page's size arrived
+      runFrames();
 
       expect(container.scrollLeft).toBe(104);
     });

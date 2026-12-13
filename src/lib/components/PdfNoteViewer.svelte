@@ -59,7 +59,6 @@
   import { otherPeerCount } from '$lib/editor/awareness-presence';
   import { pickCursorColor } from '$lib/editor/cursor-color';
   import {
-    PAGE_FIT_MARGIN,
     PAGE_SCROLL_PADDING_Y,
     PAGE_SCROLLER_CLASS,
     PAGE_SCROLLER_SCROLLBAR_CLASS,
@@ -123,14 +122,15 @@
   import {
     ANNOTATION_COLORS,
     buildPdfAnnotation,
-    clampZoom,
     clonePdfFormValue,
     COMMENT_COLOR,
+    fitWidthScale,
     HIGHLIGHT_COLOR,
     HISTORY_RESTORE_ORIGIN,
     INK_COLOR,
     isCommentLikeAnnotation,
     LOCAL_ORIGIN,
+    pageFitsViewport,
     pdfAssetIdFromBody,
     PDF_PAGE_COLUMN_CLASS,
     QUICK_ZOOMS,
@@ -1337,24 +1337,27 @@
 
   const fitWidthZoom = $derived.by(() => {
     if (containerWidth <= 0 || firstPageWidth <= 0) return 1;
-    return clampZoom((containerWidth - PAGE_FIT_MARGIN * 2) / firstPageWidth);
+    return fitWidthScale(firstPageWidth, containerWidth);
   });
 
   const effectiveZoom = $derived(
     zoomMode === 'fit-width' ? fitWidthZoom : zoom
   );
 
-  // Only a page wider than the viewport gets the panning gutter. Without it,
-  // a page that fits is centred by layout alone and can't sit off-centre
-  // when a scrollLeft write is missed or reset. The 1px slack absorbs
-  // fit-width rounding.
-  const pageOverflowsViewport = $derived.by(() => {
-    const widest = pageSizes.reduce(
-      (max, size) => Math.max(max, size.width),
-      firstPageWidth
-    );
-    return widest * effectiveZoom + PAGE_FIT_MARGIN * 2 > containerWidth + 1;
-  });
+  // Whether each page fits the viewport ('1') or gets its own panning gutter
+  // ('0'). A string, so a page size that arrives without flipping a row does
+  // not re-run the centring effect mid-scroll.
+  const rowFits = $derived(
+    pageNumbers
+      .map((pageNumber) =>
+        pageFitsViewport(placeholderSize(pageNumber).width, containerWidth)
+          ? '1'
+          : '0'
+      )
+      .join('')
+  );
+  // The row fits the last centring pass saw. Plain state: it only compares.
+  let lastRowFits = '';
 
   function isRendering(pageNumber: number): boolean {
     void renderWindowVersion;
@@ -1410,19 +1413,22 @@
   // canvas — the rendered PDFPageView fills the same box exactly when it
   // later mounts. Falls back to a square approximation while sizes are
   // still loading so the each-block doesn't collapse to zero height.
+  // Fit width fits each page on its own, as the renderer draws it.
   function placeholderSize(pageNumber: number): PageSize {
-    const size = pageSizes[pageNumber - 1];
-    const scale = effectiveZoom;
-    if (!size) {
-      // Letter-ish fallback so the scroll height is approximately right
-      // during the brief window between `pageNumbers` being populated and
-      // `pageSizes` finishing its pre-fetch.
-      const fallback = firstPageWidth || 612;
-      return {
-        width: fallback * scale,
-        height: fallback * 1.294 * scale
-      };
-    }
+    // Letter-ish fallback so the scroll height is approximately right
+    // during the brief window between `pageNumbers` being populated and
+    // `pageSizes` finishing its pre-fetch.
+    const fallback = firstPageWidth || 612;
+    const size = pageSizes[pageNumber - 1] ?? {
+      width: fallback,
+      height: fallback * 1.294
+    };
+    const scale =
+      zoomMode !== 'fit-width'
+        ? zoom
+        : containerWidth > 0
+          ? fitWidthScale(size.width, containerWidth)
+          : 1;
     return { width: size.width * scale, height: size.height * scale };
   }
   const zoomLabel = $derived(`${Math.round(effectiveZoom * 100)}%`);
@@ -1491,16 +1497,19 @@
     void pageSizes;
     void zoom;
     void zoomMode;
-    const hasGutter = pageOverflowsViewport;
+    const fits = rowFits;
     if (!container || pageNumbers.length === 0) return;
     // Reading activePageNumber via untrack keeps page changes (scroll-driven
     // or via the toolbar controls) from triggering a competing scrollLeft
     // write that would abort an in-flight smooth scroll — toolbar navigation
     // centers the page itself.
-    viewerZoom.recentreForLayoutChange(
-      untrack(() => activePageNumber),
-      hasGutter
-    );
+    const pageNumber = untrack(() => activePageNumber);
+    // A row that fitted on the last pass and no longer does (zoom, resize, or
+    // its real size arriving) has just gained its gutter.
+    const gainedGutter =
+      lastRowFits[pageNumber - 1] === '1' && fits[pageNumber - 1] === '0';
+    lastRowFits = fits;
+    viewerZoom.recentreForLayoutChange(pageNumber, gainedGutter);
   });
 
   $effect(() => {
@@ -2266,7 +2275,7 @@
         >
           <div
             class={PDF_PAGE_COLUMN_CLASS}
-            class:pdf-page-column-pannable={pageOverflowsViewport}
+            style:--pdf-viewport-width="{containerWidth}px"
           >
             {#each pageNumbers as pageNumber (pageNumber)}
               {@const size = placeholderSize(pageNumber)}
@@ -2275,36 +2284,41 @@
               {@const pageCaption = tUi('pdf.page.caption')
                 .replace('{page}', String(pageNumber))
                 .replace('{total}', String(pageNumbers.length))}
-              <figure
-                class="flex w-max flex-col items-center gap-1"
-                data-page-number={pageNumber}
+              <div
+                class="pdf-page-row"
+                class:pdf-page-row-fits={rowFits[pageNumber - 1] === '1'}
               >
-                <div
-                  use:renderPage={{
-                    pageNumber,
-                    version: renderVersion,
-                    zoom,
-                    zoomMode,
-                    width: size.width,
-                    height: size.height,
-                    annotationVersion,
-                    activeTool,
-                    areaMode,
-                    selectedAnnotationId,
-                    shouldRender,
-                    invalidation,
-                    searchVersion
-                  }}
-                  style="width:{size.width}px; height:{size.height}px"
-                  class="pdf-page-host pdfViewer {PAGE_SURFACE_CLASS}"
-                ></div>
-                <figcaption
-                  class="flex items-center gap-1 text-[10px] text-muted-foreground"
+                <figure
+                  class="flex w-max flex-col items-center gap-1"
+                  data-page-number={pageNumber}
                 >
-                  <FileText class="size-3" aria-hidden="true" />
-                  {pageCaption}
-                </figcaption>
-              </figure>
+                  <div
+                    use:renderPage={{
+                      pageNumber,
+                      version: renderVersion,
+                      zoom,
+                      zoomMode,
+                      width: size.width,
+                      height: size.height,
+                      annotationVersion,
+                      activeTool,
+                      areaMode,
+                      selectedAnnotationId,
+                      shouldRender,
+                      invalidation,
+                      searchVersion
+                    }}
+                    style="width:{size.width}px; height:{size.height}px"
+                    class="pdf-page-host pdfViewer {PAGE_SURFACE_CLASS}"
+                  ></div>
+                  <figcaption
+                    class="flex items-center gap-1 text-[10px] text-muted-foreground"
+                  >
+                    <FileText class="size-3" aria-hidden="true" />
+                    {pageCaption}
+                  </figcaption>
+                </figure>
+              </div>
             {/each}
           </div>
         </div>
@@ -2421,9 +2435,27 @@
     touch-action: pan-x pan-y;
   }
 
-  :global(.pdf-page-column.pdf-page-column-pannable) {
+  /* Each page sits in its own row, so a page's place never depends on how
+     wide the others are. A page that fits gets a row as wide as the viewport
+     that sticks to it while a wider page is panned. A wider page gets half a
+     viewport of gutter on each side, so any part of it can be panned to the
+     middle, and starts where every other wide page starts. */
+  :global(.pdf-page-column) {
+    align-items: flex-start;
+  }
+
+  :global(.pdf-page-row) {
+    display: flex;
+    justify-content: center;
     box-sizing: content-box;
-    padding-inline: 50%;
+    padding-inline: calc(var(--pdf-viewport-width) / 2);
+  }
+
+  :global(.pdf-page-row.pdf-page-row-fits) {
+    position: sticky;
+    left: 0;
+    width: var(--pdf-viewport-width);
+    padding-inline: 0;
   }
 
   :global(.pdf-page-host.pdf-page-previewing) {
