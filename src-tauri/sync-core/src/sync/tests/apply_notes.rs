@@ -806,8 +806,22 @@ fn a_plugin_document_shows_the_text_an_older_app_merged_into_its_push() {
     );
 }
 
+/// A save of a body-only plugin document as 0.5.0 and 0.5.1 made it: a text
+/// of a random client.
+fn save_as_0_5_1(db: &Db, id: &str, body: &str) {
+    let state = yrs_doc::apply_local_edit(&yrs_doc::init_with_markdown("base"), "base", body);
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE notes SET body = ?2, yrs_state = ?3 WHERE id = ?1",
+            params![id, body, state],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+}
+
 /// A plugin document that reached two devices as a body alone, and that
-/// both then saved: each save started a text of its own.
+/// both then saved in 0.5.0 or 0.5.1: each save started a text of its own.
 fn started_apart(phone_body: &str, desktop_body: &str) -> (Db, String, NotePayload) {
     let id = "note_plan".to_string();
     let mut body_only = remote_note(&id, None, None);
@@ -817,9 +831,9 @@ fn started_apart(phone_body: &str, desktop_body: &str) -> (Db, String, NotePaylo
     let phone = open_memory_for_tests();
     apply_note_payload(&phone, &body_only, "uid_x", "etag_1", None, true).unwrap();
     apply_note_payload(&desktop, &body_only, "uid_x", "etag_1", None, true).unwrap();
-    save_body(&phone, &id, phone_body);
+    save_as_0_5_1(&phone, &id, phone_body);
     let from_phone = push_overtaken_by_an_edit(&phone, &id);
-    save_body(&desktop, &id, desktop_body);
+    save_as_0_5_1(&desktop, &id, desktop_body);
     (desktop, id, from_phone)
 }
 

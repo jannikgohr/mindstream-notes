@@ -668,9 +668,13 @@ moved out of reach (above):
   (`yrs_doc::text`). Two devices' edits both show, and so does what an older
   app's push merged into the state under its own body; with that body, the
   next save would delete the other side's edit from the text.
-- **Plugin texts started apart are copied.** A plugin document that reached
-  two devices as a body alone, and that both then saved, holds two texts with
-  no client in common (`plugin_texts_apart`, `yrs_doc::share_history`).
+- **Plugin texts started apart are copied.** From 0.5.2 a plugin document is
+  seeded alike on every device that has the same body (`yrs_doc::seed`), and
+  none with a body goes up without its text, unless it is of a version this
+  app does not write. Texts still start apart when two devices
+  seeded different bodies of a note that reached them as a body alone, or
+  when 0.5.0 or 0.5.1 seeded it with a random client. They hold two texts
+  with no client in common (`plugin_texts_apart`, `yrs_doc::share_history`).
   Merged, its text would show twice, so they never merge: the note takes the
   pulled text, and a copy keeps this device's when the texts differ, also
   when it had been sent and the other device's push wrote over it. Texts

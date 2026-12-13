@@ -137,7 +137,7 @@ pub(super) fn load_unpushed_folders(
 }
 
 pub(super) fn load_unpushed_notes(db: &Db, scope: Option<&str>) -> AppResult<Vec<UnpushedNote>> {
-    let rows: Vec<UnpushedNote> = db.with_conn(|c| {
+    let mut rows: Vec<UnpushedNote> = db.with_conn(|c| {
         let mut stmt = c.prepare(&format!(
             "SELECT id, parent_collection_id, title, position, created, modified,
                     trashed_at, yrs_state, {}, body, note_kind,
@@ -177,6 +177,21 @@ pub(super) fn load_unpushed_notes(db: &Db, scope: Option<&str>) -> AppResult<Vec
 
     if rows.is_empty() {
         return Ok(rows);
+    }
+    // A plugin document goes up with its text history: one without a state,
+    // made or pulled body-only, gets the seed every device builds alike from
+    // the same body. The row keeps what it has, as nothing in it changed.
+    for row in &mut rows {
+        if row.yrs_state.is_empty()
+            && !row.body.is_empty()
+            && crate::notes::is_valid_plugin_note_kind(&row.note_kind)
+            && mindstream_storage_core::note_schema::is_known(
+                &row.note_kind,
+                row.payload_schema.map(i64::from),
+            )
+        {
+            row.yrs_state = yrs_doc::seed(&row.id, &row.body);
+        }
     }
 
     // Only the notes being pushed need tags. Walking the entire tag table

@@ -469,6 +469,27 @@ pub fn init_with_markdown(md: &str) -> Vec<u8> {
     encode_state(&doc)
 }
 
+/// The first state of a plugin document with `body`, the same on every
+/// device: the body inserted by a client named after the note and the body.
+/// Two devices that seed one body-only revision build one history, which
+/// merges once. Different bodies get different clients, and the texts stay
+/// apart (`share_history`). A same client and clock with different content
+/// would drop text. 32 bits, as a Yjs client id in JS.
+pub fn seed(note_id: &str, body: &str) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    let hash = Sha256::new()
+        .chain_update(b"mindstream seed\0")
+        .chain_update(note_id.as_bytes())
+        .chain_update(b"\0")
+        .chain_update(body.as_bytes())
+        .finalize();
+    let client = u32::from_le_bytes([hash[0], hash[1], hash[2], hash[3]]);
+    let doc = Doc::with_client_id(u64::from(client));
+    let text = doc.get_or_insert_text(TEXT_KEY);
+    text.insert(&mut doc.transact_mut(), 0, body);
+    encode_state(&doc)
+}
+
 /// Apply a "full body changed" local edit. We diff the doc's **current** body
 /// text → `new_md` at character granularity and replay each insert/delete
 /// against the Y.Text, which is what the editor would have produced if it had
@@ -763,6 +784,25 @@ mod tests {
         // We don't require byte-equality (encoding can differ), only that
         // the rendered text is identical.
         assert_eq!(to_markdown(&next), "same");
+    }
+
+    #[test]
+    fn one_body_seeds_one_history_and_another_body_another() {
+        let seeded = seed("n", "base");
+        assert_eq!(seeded, seed("n", "base"), "the same bytes on every device");
+        assert_eq!(text(&seeded).as_deref(), Some("base"));
+        for other in [seed("n", "other"), seed("m", "base")] {
+            assert!(!share_history(&seeded, &other));
+        }
+
+        // Two devices edit the same seeded body apart: both edits stay, once.
+        let here = apply_local_edit(&seed("n", "base"), "base", "here\nbase");
+        let there = apply_local_edit(&seed("n", "base"), "base", "base\nthere");
+        assert!(share_history(&here, &there));
+        assert_eq!(
+            to_markdown(&merge_remote(&here, &there)),
+            "here\nbase\nthere"
+        );
     }
 
     #[test]
