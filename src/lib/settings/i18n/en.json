@@ -1301,6 +1301,7 @@
     "editor.kanban.cardAssignees": "Users",
     "plugins.preview.live": "Live plugin preview",
     "plugins.preview.note": "Plugin note preview",
+    "plugins.preview.webviewUnsupported": "This preview is not supported on this device yet.",
     "mobile.back": "Back",
     "mobile.noNoteOpen": "Open a note from the list.",
     "mobile.showList": "Show note list",

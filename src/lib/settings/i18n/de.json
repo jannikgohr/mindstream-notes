@@ -1301,6 +1301,7 @@
     "editor.kanban.cardAssignees": "Benutzer",
     "plugins.preview.live": "Live-Plugin-Vorschau",
     "plugins.preview.note": "Plugin-Notizvorschau",
+    "plugins.preview.webviewUnsupported": "Diese Vorschau wird auf diesem Gerät noch nicht unterstützt.",
     "mobile.back": "Zurück",
     "mobile.noNoteOpen": "Öffne eine Notiz aus der Liste.",
     "mobile.showList": "Notizliste anzeigen",

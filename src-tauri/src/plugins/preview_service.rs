@@ -13,7 +13,6 @@
 //! the note closes and reaped on exit. Everything is gated on the
 //! `nativeServices.run` permission and is **desktop-only**.
 
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
@@ -25,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use serde::Serialize;
-use tauri::{AppHandle, Manager, Runtime, State};
+use tauri::{AppHandle, Manager, State};
 
 use crate::db::Db;
 use crate::error::{AppError, AppResult, CommandResult};
@@ -37,10 +36,6 @@ const PERM_NATIVE_SERVICES_RUN: &str = "nativeServices.run";
 /// How long we wait for the server to start accepting connections on its data port.
 const READY_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_PLUGIN_PREVIEW_CSS_BYTES: usize = 64 * 1024;
-
-/// The custom URI scheme our preview reverse-proxy is served under (see
-/// [`proxy_preview_html`]). Registered in `lib.rs`.
-pub const PREVIEW_SCHEME: &str = "msn-preview";
 
 /// CSP for the proxied preview document. Preview HTTP and WebSocket traffic
 /// stays on the gateway origin, whose session path authenticates each request.
@@ -98,7 +93,6 @@ impl Drop for Session {
 struct LoopbackPreviewProxy {
     port: u16,
     token: String,
-    styles: PreviewProxyStyles,
 }
 
 struct ProxyRoute {
@@ -212,18 +206,6 @@ impl PreviewServiceRegistry {
         if let Ok(mut sessions) = self.sessions.lock() {
             sessions.clear();
         }
-    }
-
-    /// The data port and styles for a themed proxy session, if any. Used by the
-    /// reverse proxy to validate that a request targets an opt-in themed session
-    /// rather than an arbitrary loopback port.
-    fn themed_proxy(&self, session_key: &str) -> Option<(u16, PreviewProxyStyles)> {
-        let sessions = self.sessions.lock().ok()?;
-        let session = sessions.get(session_key)?;
-        session
-            .proxy
-            .as_ref()
-            .map(|proxy| (session.data_port, proxy.styles.clone()))
     }
 }
 
@@ -381,17 +363,10 @@ fn start_loopback_proxy(
         .routes
         .lock()
         .map_err(|_| AppError::InvalidArg("preview gateway poisoned".into()))?
-        .insert(
-            token.clone(),
-            ProxyRoute {
-                data_port,
-                styles: styles.clone(),
-            },
-        );
+        .insert(token.clone(), ProxyRoute { data_port, styles });
     Ok(LoopbackPreviewProxy {
         port: gateway.port,
         token,
-        styles,
     })
 }
 
@@ -883,7 +858,7 @@ pub async fn plugins_preview_stop(
 
 // ---------- Reverse proxy (theme injection) -------------------------------
 
-fn query_param(query: Option<&str>, key: &str) -> Option<String> {
+pub(super) fn query_param(query: Option<&str>, key: &str) -> Option<String> {
     for pair in query?.split('&') {
         if let Some((k, v)) = pair.split_once('=') {
             if k == key {
@@ -902,7 +877,7 @@ fn query_param(query: Option<&str>, key: &str) -> Option<String> {
 /// Restrict a caller-supplied color to a tiny CSS-safe charset — it's injected
 /// into a `<style>`, so it must not be able to carry `<`, `;`, `{`, `}`, quotes,
 /// etc. and break out. Invalid input falls back to the app's dark background.
-fn sanitize_css_color(bg: &str) -> String {
+pub(super) fn sanitize_css_color(bg: &str) -> String {
     let ok = !bg.is_empty()
         && bg.len() <= 63
         && bg.chars().all(|c| {
@@ -1000,66 +975,6 @@ fn inject_head(
             format!("{}{}{}", &html[..insert_at], inject, &html[insert_at..])
         }
         None => format!("{inject}{html}"),
-    }
-}
-
-fn html_response(status: u16, body: String) -> tauri::http::Response<Cow<'static, [u8]>> {
-    tauri::http::Response::builder()
-        .status(status)
-        .header(
-            tauri::http::header::CONTENT_TYPE,
-            "text/html; charset=utf-8",
-        )
-        .header(tauri::http::header::CONTENT_SECURITY_POLICY, PROXY_CSP)
-        .header(tauri::http::header::CACHE_CONTROL, "no-store")
-        .body(Cow::Owned(body.into_bytes()))
-        .unwrap_or_else(|_| tauri::http::Response::new(Cow::Borrowed(&b""[..])))
-}
-
-/// Serve the tinymist preview frontend from *our* origin with an app-theme
-/// background injected. The frontend is a single self-contained file, but it
-/// derives its control-plane socket from `location.host`; the injected shim keeps
-/// that socket pointed at the validated loopback server while the document
-/// itself comes from our themed proxy origin. The requested `session` is
-/// validated against the running registry so this can't be pointed at an
-/// arbitrary loopback port.
-pub async fn proxy_preview_html<R: Runtime>(
-    app: AppHandle<R>,
-    request: tauri::http::Request<Vec<u8>>,
-) -> tauri::http::Response<Cow<'static, [u8]>> {
-    let query = request.uri().query().map(str::to_string);
-    let session = query_param(query.as_deref(), "session");
-    let bg = sanitize_css_color(&query_param(query.as_deref(), "bg").unwrap_or_default());
-    let fg = sanitize_css_color(&query_param(query.as_deref(), "fg").unwrap_or_default());
-    let gutter = sanitize_css_length(&query_param(query.as_deref(), "gutter").unwrap_or_default());
-    let scrollbar =
-        sanitize_css_color(&query_param(query.as_deref(), "scrollbar").unwrap_or_default());
-
-    let proxy = session
-        .as_deref()
-        .and_then(|s| app.state::<PreviewServiceRegistry>().themed_proxy(s));
-    let Some((data_port, styles)) = proxy else {
-        return html_response(
-            404,
-            "<!doctype html><title>unknown themed preview session</title>".into(),
-        );
-    };
-
-    match reqwest::get(format!("http://127.0.0.1:{data_port}/")).await {
-        Ok(resp) => match resp.text().await {
-            Ok(html) => html_response(
-                200,
-                inject_head(&html, &bg, &fg, &gutter, &scrollbar, &styles),
-            ),
-            Err(e) => html_response(
-                502,
-                format!("<!doctype html><title>preview read error: {e}</title>"),
-            ),
-        },
-        Err(e) => html_response(
-            502,
-            format!("<!doctype html><title>preview upstream error: {e}</title>"),
-        ),
     }
 }
 

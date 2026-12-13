@@ -216,6 +216,8 @@ windows = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
 libc = "0.2"
 # AppIndicator exports GtkImageMenuItem images and labels to the desktop tray.
 gtk = "0.18"
+# Turns WebRTC off in the webview (plugins/webview_preview.rs); wry's version.
+webkit2gtk = "2.0"
 muda = { version = "0.19", default-features = false, features = ["gtk"] }
 # Matches the v3 `sync-secret-service` feature we were using before.
 # crypto-rust avoids pulling in OpenSSL on Linux; vendored keeps the

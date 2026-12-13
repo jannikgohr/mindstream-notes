@@ -17,10 +17,12 @@ import {
   waitForQuotes
 } from '../../helpers/callouts.js';
 import {
+  clickElement,
   clickName,
   closeSettingsDialog,
   restartApp,
   setPluginEnabledByName,
+  treeItem,
   waitForShell
 } from '../../helpers/harness.js';
 import { repoRoot } from '../../helpers/preflight.js';
@@ -48,6 +50,31 @@ async function invoke<T>(
     command,
     args
   ) as Promise<T>;
+}
+
+/**
+ * The conformance component. CI builds it next to the app binary. Elsewhere
+ * it is built from source here, which needs the wasm32-unknown-unknown target.
+ */
+function conformanceComponent(work: string): string {
+  const prebuilt = process.env.MINDSTREAM_E2E_PLUGIN_COMPONENT;
+  if (prebuilt) return resolve(repoRoot, prebuilt);
+  execFileSync(process.execPath, [
+    join(repoRoot, 'plugin-sdk/fixtures.mjs'),
+    '--out',
+    work,
+    'conformance-rust'
+  ]);
+  return join(work, 'conformance-rust.wasm');
+}
+
+function signPackage(work: string, folder: string): void {
+  execFileSync(process.execPath, [
+    join(repoRoot, 'src-tauri/scripts/sign-plugin.mjs'),
+    folder,
+    '--generate',
+    join(work, 'test-key.pem')
+  ]);
 }
 
 interface ProbeState {
@@ -130,23 +157,7 @@ describe('signed Wasm plugin lifecycle in the packaged app', function () {
         copyFileSync(join(sharedFixture, file), join(folder, file));
       }
     } else {
-      // CI builds the component next to the app binary. Elsewhere it is
-      // built from source here, which needs the wasm32-unknown-unknown target.
-      const prebuilt = process.env.MINDSTREAM_E2E_PLUGIN_COMPONENT;
-      if (!prebuilt) {
-        execFileSync(process.execPath, [
-          join(repoRoot, 'plugin-sdk/fixtures.mjs'),
-          '--out',
-          work,
-          'conformance-rust'
-        ]);
-      }
-      copyFileSync(
-        prebuilt
-          ? resolve(repoRoot, prebuilt)
-          : join(work, 'conformance-rust.wasm'),
-        join(folder, 'plugin.wasm')
-      );
+      copyFileSync(conformanceComponent(work), join(folder, 'plugin.wasm'));
       writeFileSync(
         join(folder, 'manifest.json'),
         JSON.stringify({
@@ -164,12 +175,7 @@ describe('signed Wasm plugin lifecycle in the packaged app', function () {
           contributes: {}
         })
       );
-      execFileSync(process.execPath, [
-        join(repoRoot, 'src-tauri/scripts/sign-plugin.mjs'),
-        folder,
-        '--generate',
-        join(work, 'test-key.pem')
-      ]);
+      signPackage(work, folder);
     }
     assert.equal(await invoke('plugins_install', { sourcePath: folder }), id);
     await invoke('plugins_discover');
@@ -287,5 +293,133 @@ describe('a markdown plugin toggled with its note open', function () {
     await restartApp();
     await waitForShell();
     await waitForQuotes(callouts, 'the restored note shows no callouts');
+  });
+});
+
+// The frame's own report, returned as diagnostics so the app lists them.
+const WEBVIEW_PREVIEW = `
+export async function render(input, { root }) {
+  const blocked = new Promise((resolve) =>
+    addEventListener('securitypolicyviolation', (e) => resolve(e.violatedDirective), { once: true })
+  );
+  fetch('https://example.invalid/').catch(() => {});
+  let top = 'blocked';
+  try { top = parent.parent.document.title; } catch {}
+  return {
+    preview: { mime: 'text/html', text: '<p>' + input.body + '</p>' },
+    diagnostics: [
+      'webview ran: ' + input.body,
+      'root: ' + (root instanceof HTMLElement),
+      'ipc: ' + typeof window.__TAURI_INTERNALS__ + '/' + typeof window.ipc,
+      'origin: ' + self.origin,
+      'app document: ' + top,
+      'fetch: ' + (await blocked),
+      'webrtc: ' + typeof RTCPeerConnection
+    ].map((message) => ({ message, severity: 'info' }))
+  };
+}
+`;
+
+describe('a webview preview in the packaged app', function () {
+  const id = 'com.example.webview-preview';
+  let work: string;
+
+  before(async () => {
+    await waitForShell();
+    work = mkdtempSync(join(tmpdir(), 'mindstream-webview-preview-'));
+    const folder = join(work, 'package');
+    mkdirSync(folder);
+    copyFileSync(conformanceComponent(work), join(folder, 'plugin.wasm'));
+    writeFileSync(join(folder, 'preview.mjs'), WEBVIEW_PREVIEW);
+    writeFileSync(
+      join(folder, 'manifest.json'),
+      JSON.stringify({
+        manifestVersion: 2,
+        id,
+        name: 'Webview preview probe',
+        version: '1.0.0',
+        runtime: 'wasm',
+        entry: 'plugin.wasm',
+        permissions: [],
+        contributes: {
+          noteKinds: [
+            {
+              id: 'probe',
+              labelKey: 'kind.probe',
+              render: { export: 'echo', webview: { entry: 'preview.mjs' } }
+            }
+          ]
+        }
+      })
+    );
+    signPackage(work, folder);
+    assert.equal(await invoke('plugins_install', { sourcePath: folder }), id);
+    await invoke('plugins_approve', { id });
+    await invoke('plugins_enable', { id });
+    await invoke('plugins_discover');
+  });
+
+  after(async () => {
+    await invoke('plugins_remove', { id }).catch(() => {});
+    if (work) {
+      assert.ok(resolve(work).startsWith(resolve(tmpdir()) + sep));
+      assert.ok(work.includes('mindstream-webview-preview-'));
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
+
+  it('runs under its own policy, cut off from the app and the network', async () => {
+    await invoke('create_note', {
+      input: {
+        title: 'Webview probe',
+        body: 'hello-webview',
+        parent_collection_id: null,
+        note_kind: `plugin.${id}.probe`
+      }
+    });
+    // The tree and the plugin registry load at startup.
+    await browser.refresh();
+    await waitForShell();
+    await clickElement(treeItem('Webview probe'));
+    let report: string[] = [];
+    await browser
+      .waitUntil(
+        async () => {
+          report = await browser.execute(() =>
+            Array.from(document.querySelectorAll('li')).map(
+              (li) => li.textContent?.trim() ?? ''
+            )
+          );
+          return report.some((line) => line.startsWith('fetch: '));
+        },
+        { timeout: 30_000 }
+      )
+      .catch(() => {
+        throw new Error(
+          `the webview preview never reported back: ${JSON.stringify(report)}`
+        );
+      });
+    await browser.switchToFrame(await $('iframe[title="Plugin note preview"]'));
+    await browser.switchToFrame(0);
+    const shown = await browser.execute(
+      () => document.getElementById('plugin-preview-root')?.textContent ?? ''
+    );
+    await browser.switchToParentFrame();
+    await browser.switchToParentFrame();
+    assert.equal(shown, 'hello-webview');
+    for (const line of [
+      'webview ran: hello-webview',
+      'root: true',
+      'ipc: undefined/undefined',
+      'origin: null',
+      'app document: blocked',
+      'fetch: connect-src',
+      'webrtc: undefined'
+    ]) {
+      assert.ok(
+        report.includes(line),
+        `${line} not in ${JSON.stringify(report)}`
+      );
+    }
   });
 });

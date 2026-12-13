@@ -331,24 +331,16 @@ pub fn run() {
 
     #[cfg(target_os = "android")]
     let app_handle = app_handle.plugin(tauri_plugin_fs::init());
+    #[cfg(target_os = "linux")]
+    let app_handle = app_handle.plugin(plugins::webview_preview::without_webrtc());
 
     let app = app_handle
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .register_uri_scheme_protocol("mindstream", serve_asset_bytes)
-        // Reverse-proxy for plugin live previews (e.g. tinymist): serves the
-        // upstream frontend from our own origin with an app-theme background
-        // injected. Async because it does an HTTP fetch of the running server.
-        .register_asynchronous_uri_scheme_protocol(
-            plugins::preview_service::PREVIEW_SCHEME,
-            |ctx, request, responder| {
-                let app = ctx.app_handle().clone();
-                tauri::async_runtime::spawn(async move {
-                    responder
-                        .respond(plugins::preview_service::proxy_preview_html(app, request).await);
-                });
-            },
-        )
+        .register_uri_scheme_protocol(plugins::webview_preview::PREVIEW_SCHEME, |_, request| {
+            plugins::webview_preview::serve(request)
+        })
         .setup(|app| {
             let os_root = app.path().app_data_dir()?;
             let environment = environment::Environment::resolve(os_root)?;
