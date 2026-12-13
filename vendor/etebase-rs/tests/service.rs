@@ -1511,7 +1511,7 @@ fn login_and_password_change() -> Result<()> {
     let col = col_mgr2.create("some.coltype", &col_meta, col_content)?;
     col_mgr2.upload(&col, None)?;
 
-    etebase2.change_password(another_password)?;
+    etebase2.change_password(USER2.password, another_password, None)?;
 
     {
         // Verify we can still access the data
@@ -1536,7 +1536,7 @@ fn login_and_password_change() -> Result<()> {
         verify_collection(collections.data().first().unwrap(), &col_meta, col_content)?;
     }
 
-    etebase2.change_password(USER2.password)?;
+    etebase2.change_password(another_password, USER2.password, None)?;
 
     etebase2.logout()
 }

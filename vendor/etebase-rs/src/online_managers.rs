@@ -412,21 +412,6 @@ impl<'a> Authenticator<'a> {
     }
 
     #[maybe_async]
-    pub async fn change_password(&self, response: &[u8], signature: &[u8]) -> Result<()> {
-        let body_struct = LoginBody {
-            response,
-            signature,
-        };
-        let body = rmp_serde::to_vec_named(&body_struct)?;
-
-        let url = self.api_base.join("change_password/")?;
-        let res = self.client.post(url.as_str(), body).await?;
-        res.error_for_status()?;
-
-        Ok(())
-    }
-
-    #[maybe_async]
     pub async fn fetch_dashboard_url(&self) -> Result<String> {
         #[derive(Deserialize)]
         struct Ret {

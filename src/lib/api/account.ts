@@ -265,13 +265,16 @@ export async function accountNewRecoveryKey(
 }
 
 export async function accountChangePassword(
+  currentPassword: string,
   newPassword: string,
   code?: string
 ): Promise<void> {
   requireApp();
+  assertRequiredString(currentPassword, 'currentPassword');
   assertRequiredString(newPassword, 'newPassword');
   assertVoid(
     await invokeTauri<unknown>(TauriCommandName.AccountChangePassword, {
+      currentPassword,
       newPassword,
       code: orNull(code)
     }),

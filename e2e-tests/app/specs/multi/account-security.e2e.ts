@@ -212,6 +212,7 @@ describe('T4 account security', function () {
     });
 
     await invokeTauri(browserA, 'account_change_password', {
+      currentPassword: password,
       newPassword,
       code: nextBackupCode()
     });

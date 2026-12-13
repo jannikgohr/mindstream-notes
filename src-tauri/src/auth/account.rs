@@ -344,17 +344,19 @@ pub async fn account_new_recovery_key(
     .await
 }
 
-/// Set a new password. The server signs every other device out. This one
-/// stays signed in, with its stored session rewritten for the new password.
+/// Set a new password, given the current one. The server signs every other
+/// device out. This one stays signed in, with its stored session rewritten
+/// for the new password.
 #[tauri::command]
 pub async fn account_change_password(
+    current_password: String,
     new_password: String,
     code: Option<String>,
     app: AppHandle,
 ) -> CommandResult<()> {
     let app_for_save = app.clone();
     with_account(app, "change the password", move |account| {
-        account.change_password_with_code(&new_password, typed(code.as_deref()))?;
+        account.change_password(&current_password, &new_password, typed(code.as_deref()))?;
         // The server has the new password from here on. A session file
         // that could not be rewritten still holds a working session, so
         // this is worth a warning and not a failure the user would read

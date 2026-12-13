@@ -274,8 +274,9 @@ describe('account security', () => {
     });
 
     invoke.mockResolvedValueOnce(null);
-    await accountChangePassword('a new password', ' 123456 ');
+    await accountChangePassword('pw', 'a new password', ' 123456 ');
     expect(invoke).toHaveBeenLastCalledWith('account_change_password', {
+      currentPassword: 'pw',
       newPassword: 'a new password',
       code: '123456'
     });
@@ -285,7 +286,12 @@ describe('account security', () => {
     await expect(accountBeginAuthenticator('')).rejects.toThrow(/password/);
     await expect(accountRemoveAuthenticator('pw', ' ')).rejects.toThrow(/code/);
     await expect(accountConfirmAuthenticator('')).rejects.toThrow(/code/);
-    await expect(accountChangePassword('')).rejects.toThrow(/newPassword/);
+    await expect(accountChangePassword('', 'new')).rejects.toThrow(
+      /currentPassword/
+    );
+    await expect(accountChangePassword('pw', '')).rejects.toThrow(
+      /newPassword/
+    );
     expect(invoke).not.toHaveBeenCalled();
   });
 });

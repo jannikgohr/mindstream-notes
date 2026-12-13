@@ -58,8 +58,11 @@ out, and you get a new recovery key.
 new one at any time. It asks for your password, and the old key stops working.
 
 Without your password and your recovery key, devices that are still signed in
-keep working, but no other device can sign in. Once the last one is signed
-out, nobody can read the notes on the server again.
+keep working, but they can't set a new password and no other device can sign
+in. Once the last one is signed out, nobody can read the notes on the server
+again. Before that, [back up](backup-and-restore.md) the vault on a device that
+is still signed in and restore the backup in a vault signed in to a new
+account. The notes upload to the new account.
 
 ## Two-factor sign-in
 
@@ -82,9 +85,10 @@ in and when it was last used. Sign out one of them, or choose **Sign out all
 other devices**. A device you sign out keeps its notes and has to sign in
 again to sync.
 
-Changing your password or turning on an authenticator also signs every other
-device out. The server signs out a device nobody has used for 90 days, unless
-its administrator changed that.
+**Change password** under **Security** asks for your current password, and a
+code if you use two-factor sign-in. Changing your password or turning on an
+authenticator also signs every other device out. The server signs out a device
+nobody has used for 90 days, unless its administrator changed that.
 
 ## How sync works
 
