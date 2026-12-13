@@ -63,3 +63,18 @@ test('a Markdown licence keeps its headings and terms', () => {
   const text = '# Terms of use\n\n## Who\n\nYou may use it.\n';
   assert.equal(splitHolders(text).body, text.trim());
 });
+
+test('a reservation with no copyright line before it stays in the text', () => {
+  const { holders, body } = splitHolders(
+    'All rights reserved.\n\nRedistribution is permitted.\n'
+  );
+  assert.deepEqual(holders, []);
+  assert.equal(body, 'All rights reserved.\n\nRedistribution is permitted.');
+});
+
+test('template fields in braces are not holders', () => {
+  const { holders } = splitHolders(
+    'Copyright {yyyy} {name of copyright owner}\n\nTerms.\n'
+  );
+  assert.deepEqual(holders, []);
+});

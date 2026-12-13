@@ -167,15 +167,12 @@ const VENDORED = {
 // map names, and the copies in its own `copies` folder. Their licences come
 // from the copies installed here, or for those that are not installed from
 // scripts/notices/<bundle>-bundle/, copied from their npm packages at the
-// installed. `headers` names files whose leading comment gives a notice the
+// installed.
 // package's licence file does not.
 const PREBUILT = {
   pdfmake: {
     map: 'build/pdfmake.js.map',
     copies: 'src/3rd-party',
-    headers: {
-      brotli: { file: 'dec/decode.js', licence: 'MIT AND Apache-2.0' }
-    },
     notInstalled: {
       // The version the bundle names.
       'core-js': { version: '3.50.0', licence: 'MIT' },
@@ -183,6 +180,14 @@ const PREBUILT = {
       'file-saver': { version: '2.0.5', licence: 'MIT' }
     }
   }
+};
+
+// npm packages with code under another licence than their licence file
+// gives, stated only in a source file's header comment. The header goes
+// into the notices with the package, under the licence given here.
+const SOURCE_NOTICES = {
+  brotli: { file: 'dec/decode.js', licence: 'MIT AND Apache-2.0' },
+  pako: { file: 'lib/zlib/deflate.js', licence: 'MIT AND Zlib' }
 };
 
 // NOTICE files the hand-written sections already quote in full.
@@ -248,6 +253,15 @@ function vendoredText(krate) {
   return `${holders.join('\n')}\n\n${readFileSync(path, 'utf8')}`;
 }
 
+/** UTF-8, or Latin-1 for the older sources that are not. */
+function decode(bytes) {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return bytes.toString('latin1');
+  }
+}
+
 function copyrightLines(dir) {
   const found = new Set();
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -255,7 +269,7 @@ function copyrightLines(dir) {
     if (entry.isDirectory()) {
       for (const line of copyrightLines(path)) found.add(line);
     } else if (/\.(c|h)$/.test(entry.name)) {
-      for (const line of lines(readFileSync(path, 'latin1'))) {
+      for (const line of lines(decode(readFileSync(path)))) {
         const match = line.match(/^[\s/*#]*(Copyright\b.*?)[\s*/]*$/);
         if (match) found.add(match[1]);
       }
@@ -266,8 +280,57 @@ function copyrightLines(dir) {
 
 /** The leading comment of a source file. */
 function leadingComment(path) {
-  const match = readFileSync(path, 'utf8').match(/^\s*\/\*[\s\S]*?\*\//);
-  return match ? match[0].trim() : null;
+  const all = lines(readFileSync(path, 'utf8'));
+  let at = all.findIndex(
+    (line) => line.trim() && !/^\s*['"]use strict['"];?\s*$/.test(line)
+  );
+  if (at < 0) return null;
+  const head = [];
+  if (/^\s*\/\*/.test(all[at])) {
+    for (; at < all.length; at++) {
+      head.push(all[at]);
+      if (all[at].includes('*/')) break;
+    }
+  } else {
+    for (; at < all.length && /^\s*\/\//.test(all[at]); at++)
+      head.push(all[at]);
+  }
+  return head.length ? head.join('\n').trim() : null;
+}
+
+/** Where the copy of an npm package at this version is installed. */
+function installedDir(name, version) {
+  const found = [];
+  const look = (modules, depth) => {
+    const dir = join(modules, name);
+    if (existsSync(join(dir, 'package.json'))) found.push(dir);
+    if (depth === 0 || !existsSync(modules)) return;
+    for (const entry of readdirSync(modules, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const scoped = entry.name.startsWith('@')
+        ? readdirSync(join(modules, entry.name)).map((sub) =>
+            join(modules, entry.name, sub)
+          )
+        : [join(modules, entry.name)];
+      for (const pkg of scoped) look(join(pkg, 'node_modules'), depth - 1);
+    }
+  };
+  look(join(ROOT, 'node_modules'), 2);
+  return found.find(
+    (dir) =>
+      JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).version ===
+      version
+  );
+}
+
+/** The copyright a crate's LICENSE.spdx declares, if it has one. */
+function spdxCopyright(dir) {
+  const path = join(dir, 'LICENSE.spdx');
+  if (!existsSync(path)) return null;
+  const match = readFileSync(path, 'utf8').match(
+    /^PackageCopyrightText:\s*(?:<text>)?(.*?)(?:<\/text>)?\s*$/m
+  );
+  return match ? `Copyright ${match[1].replace(/^copyright\s+/i, '')}` : null;
 }
 
 /** Ours, not a dependency: a path crate outside a vendor/ folder. */
@@ -301,13 +364,21 @@ function summarize(report) {
   const crates = report.crates
     .map((entry) => entry.package)
     .filter((krate) => !own(krate))
-    .map((krate) => ({
-      name: krate.name,
-      version: krate.version,
-      licences: [...new Set(licences.get(`${krate.name} ${krate.version}`))],
-      notice: noticeOf(dirname(krate.manifest_path)),
-      vendored: vendoredText(krate)
-    }));
+    .map((krate) => {
+      // cargo-about reports `X WITH Y` as X, and when a crate ships no
+      // licence file it prints X's text alone.
+      const exception = krate.license?.match(/([\w.-]+) WITH ([\w.-]+)/);
+      return {
+        name: krate.name,
+        version: krate.version,
+        licences: [
+          ...new Set(licences.get(`${krate.name} ${krate.version}`))
+        ].map((id) => (exception && id === exception[1] ? exception[0] : id)),
+        notice: noticeOf(dirname(krate.manifest_path)),
+        vendored: vendoredText(krate),
+        spdxCopyright: spdxCopyright(dirname(krate.manifest_path))
+      };
+    });
   return { crates, texts };
 }
 
@@ -429,7 +500,7 @@ function prebuiltPackages(bundled) {
   const found = [];
   for (const [bundle, config] of Object.entries(PREBUILT)) {
     if (!bundled.some((entry) => entry.name === bundle)) continue;
-    const { map, copies, headers, notInstalled } = config;
+    const { map, copies, notInstalled } = config;
     const root = join(ROOT, 'node_modules', bundle);
     const sources = JSON.parse(readFileSync(join(root, map), 'utf8')).sources;
     const own = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
@@ -466,15 +537,12 @@ function prebuiltPackages(bundled) {
       ].find((candidate) => existsSync(join(candidate, 'package.json')));
       if (dir) {
         const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
-        const header = headers?.[name];
         found.push({
           name,
           version: pkg.version,
-          license: header?.licence ?? pkg.license ?? null,
+          license: pkg.license ?? null,
           licenseText: fileIn(dir, /^licen[cs]e/i),
-          noticeText: header
-            ? leadingComment(join(dir, header.file))
-            : fileIn(dir, /^notice/i),
+          noticeText: fileIn(dir, /^notice/i),
           author: personOf(pkg.author),
           inside: bundle
         });
@@ -512,8 +580,24 @@ function npmPackages(collected) {
     ...prebuiltPackages(collected.packages)
   ];
   const packages = entries.map((entry) => {
+    const source = SOURCE_NOTICES[entry.name];
+    let notice = entry.noticeText;
+    if (source) {
+      const dir = installedDir(entry.name, entry.version);
+      notice =
+        dir && existsSync(join(dir, source.file))
+          ? leadingComment(join(dir, source.file))
+          : null;
+      if (!notice) {
+        throw new Refusal(
+          `${entry.name}@${entry.version} has no ${source.file} header installed here. Find where its other licence is stated now and update SOURCE_NOTICES in scripts/notices/generate.mjs.`
+        );
+      }
+    }
     const licence =
-      CLARIFIED[`${entry.name}@${entry.version}`] ?? entry.license;
+      source?.licence ??
+      CLARIFIED[`${entry.name}@${entry.version}`] ??
+      entry.license;
     if (!licence || !accepts(licence)) {
       refused.push(
         `${entry.name}@${entry.version}: ${entry.license ?? 'no licence'}`
@@ -524,7 +608,7 @@ function npmPackages(collected) {
       version: entry.version,
       licence,
       text: entry.licenseText,
-      notice: entry.noticeText,
+      notice,
       author: entry.author,
       inside: entry.inside ?? null
     };
@@ -605,7 +689,7 @@ function section(out, title) {
 const COPYRIGHT = /^(copyright\b|\(c\)\s|©)/i;
 // The blanks licence templates leave for the holder to fill in.
 const PLACEHOLDER =
-  /<(year|owner|copyright holders?|name of copyright owner)>|\[yyyy\]|\[name of copyright owner\]|\[fullname\]|\bYEAR\b.*\bAUTHOR\b/i;
+  /<(year|owner|copyright holders?|name of copyright owner)>|[[{]yyyy[\]}]|[[{]name of copyright owner[\]}]|\[fullname\]|\bYEAR\b.*\bAUTHOR\b/i;
 const RESERVED = /^all rights reserved\.?$/i;
 const SKIP = /^copyright and permission notice$/i;
 const TITLE =
@@ -662,7 +746,9 @@ export function splitHolders(text) {
     if (!line || SKIP.test(line) || (line.length <= 40 && TITLE.test(line))) {
       continue;
     }
-    if (!COPYRIGHT.test(line) && !RESERVED.test(line)) break;
+    if (!COPYRIGHT.test(line) && !(RESERVED.test(line) && holders.length)) {
+      break;
+    }
     holder(line);
   }
   return { holders, body: strip(all.slice(at).join('\n')) };
@@ -691,9 +777,18 @@ function libraryTexts(out, letter, crateBuilds, packages) {
     ]);
     texts.set(key, entry);
   };
+  const crates = new Map();
+  for (const build of crateBuilds) {
+    for (const krate of build.crates) {
+      crates.set(`${krate.name} ${krate.version}`, krate);
+    }
+  }
   for (const build of crateBuilds) {
     for (const { id, text, users } of build.texts) {
-      for (const user of users) use(id, text, 'crates', user);
+      for (const user of users) {
+        const declared = crates.get(user)?.spdxCopyright;
+        use(id, text, 'crates', user, declared ? [declared] : []);
+      }
     }
     for (const krate of build.crates) {
       if (krate.vendored) {
@@ -733,6 +828,8 @@ function libraryTexts(out, letter, crateBuilds, packages) {
       use(id, text, 'npm', user, extra, false);
     }
   }
+
+  withLlvmException(texts, crates);
 
   section(out, `${letter}. LICENCES OF THE LIBRARIES`);
   out.push(
@@ -791,6 +888,39 @@ function libraryTexts(out, letter, crateBuilds, packages) {
       ),
       ''
     );
+  }
+}
+
+const LLVM_EXCEPTION = /LLVM Exceptions to the Apache 2\.0 License/;
+
+/**
+ * Crates under `Apache-2.0 WITH LLVM-exception` that ship no licence file
+ * get the Apache text alone from cargo-about. Move them to a text that
+ * carries the exception, which another crate ships.
+ */
+function withLlvmException(texts, crates) {
+  const full = [...texts.values()].find((entry) =>
+    LLVM_EXCEPTION.test(entry.body)
+  );
+  if (full) full.id = 'Apache-2.0 WITH LLVM-exception';
+  for (const entry of texts.values()) {
+    if (entry === full || LLVM_EXCEPTION.test(entry.body)) continue;
+    for (const [user, holders] of entry.crates) {
+      const licences = crates.get(user)?.licences ?? [];
+      if (!licences.includes('Apache-2.0 WITH LLVM-exception')) continue;
+      if (!full) {
+        throw new Refusal(
+          `${user} is under the LLVM exception, and no crate ships its text.`
+        );
+      }
+      full.crates.set(user, [
+        ...new Set([...(full.crates.get(user) ?? []), ...holders])
+      ]);
+      entry.crates.delete(user);
+    }
+  }
+  for (const [key, entry] of texts) {
+    if (!entry.crates.size && !entry.npm.size) texts.delete(key);
   }
 }
 
