@@ -12,7 +12,7 @@ import {
   isDeletedNote
 } from '$lib/stores/deleted-notes.svelte';
 import { requestOpenNote } from '$lib/stores/open-note-intent.svelte';
-import { tree } from '$lib/stores/tree.svelte';
+import { ensureNoteLoaded, tree } from '$lib/stores/tree.svelte';
 import {
   noteLinkTarget,
   type NoteLinkTarget
@@ -65,12 +65,15 @@ export function noteLinkTargetIcon(
  * false for a note that is there, which the caller opens its own way.
  */
 export function followMissingNoteLink(noteId: string): boolean {
+  return follow(noteId, false);
+}
+
+function follow(noteId: string, reloaded: boolean): boolean {
   // A click can come before the lookup has answered for a note that is not
   // here. It acts on the answer.
   if (tree.ready && !tree.notesById[noteId] && isDeletedNote(noteId) === null) {
     void deletedNotesAnswered().then(() => {
-      if (!followMissingNoteLink(noteId))
-        requestOpenNote(noteId, { preview: true });
+      if (!follow(noteId, reloaded)) requestOpenNote(noteId, { preview: true });
     });
     return true;
   }
@@ -78,6 +81,13 @@ export function followMissingNoteLink(noteId: string): boolean {
   if (target === 'note') return false;
   if (target === 'trashed') {
     requestOpenNote(noteId, { preview: true });
+    return true;
+  }
+  // A sync or another window may have made it since the tree last loaded.
+  if (target === 'unknown' && !reloaded) {
+    void ensureNoteLoaded(noteId).then(() => {
+      if (!follow(noteId, true)) requestOpenNote(noteId, { preview: true });
+    });
     return true;
   }
   pushToast(noteLinkTargetLabel(target));
