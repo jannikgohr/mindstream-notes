@@ -318,7 +318,10 @@ export default function ExcalidrawIsland({
             export: false,
             loadScene: false,
             saveToActiveFile: false,
-            saveAsImage: true,
+            // Excalidraw writes the image itself, past the app's save
+            // dialog, and offers no hook to take that over. The note's
+            // Export menu saves PNG and SVG the app's way.
+            saveAsImage: false,
             toggleTheme: false
           },
           tools: {
@@ -329,7 +332,6 @@ export default function ExcalidrawIsland({
         {/* Excalidraw's stock menu, minus its "Excalidraw links" group
             (GitHub, X, Discord), which has no place in a notes app. */}
         <MainMenu>
-          <MainMenu.DefaultItems.SaveAsImage />
           <MainMenu.DefaultItems.SearchMenu />
           <MainMenu.DefaultItems.Help />
           <MainMenu.DefaultItems.ClearCanvas />
