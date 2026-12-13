@@ -17,9 +17,9 @@ changes version, fetch the file again from the new version, rerun
 | `hypher/*.tex`              | The leading comment of each pattern file, up to the first line that is no comment | https://github.com/typst/hypher/tree/v0.1.8/patterns                                                                                                         |
 
 `pdfmake-bundle/` holds the licence files of the libraries pdfmake's prebuilt
-bundle carries that are not installed here: core-js 3.49.0, expose-loader
-5.0.1 and file-saver 2.0.5, from their npm packages, at the lowest version
-pdfmake 0.3.12's `devDependencies` allow.
+bundle carries that are not installed here, from their npm packages: core-js
+3.50.0, the version the bundle names, and expose-loader 5.0.1 and file-saver
+2.0.5, the lowest versions pdfmake 0.3.12's `devDependencies` allow.
 
 The typst-assets notice and the ICU data licence come from their crates, the
 pica licence and the PDF font metrics from their npm packages.

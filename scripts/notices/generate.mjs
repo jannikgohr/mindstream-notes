@@ -144,30 +144,40 @@ const PINNED = {
 };
 
 // Crates that compile in C code from another project, under that project's
-// licence, which cargo-about does not see. A crate update that moves the
-// file fails `crates`.
+// licence, which cargo-about does not see: its licence file, and the
+// copyright lines of the C sources. A crate update that moves them fails
+// `crates`.
 const VENDORED = {
   'libdbus-sys': {
     path: 'vendor/dbus/COPYING',
+    sources: 'vendor/dbus/dbus',
     what: 'the D-Bus library, compiled into the Linux app',
     licence: 'AFL-2.1 OR GPL-2.0-or-later'
   },
   'zstd-sys': {
     path: 'zstd/LICENSE',
+    sources: 'zstd/lib',
     what: 'the Zstandard library',
     licence: 'BSD-3-Clause'
   }
 };
 
 // npm packages the app imports as a prebuilt bundle, which carries libraries
-// the bundle plugin cannot see. The bundle's source map names them; their
-// licences come from the copies installed here, or from upstream/ for those
-// that are not installed.
+// the bundle plugin cannot see: its dependencies, the packages its source
+// map names, and the copies in its own `copies` folder. Their licences come
+// from the copies installed here, or from upstream/ for those that are not
+// installed. `headers` names files whose leading comment gives a notice the
+// package's licence file does not.
 const PREBUILT = {
   pdfmake: {
     map: 'build/pdfmake.js.map',
+    copies: 'src/3rd-party',
+    headers: {
+      brotli: { file: 'dec/decode.js', licence: 'MIT AND Apache-2.0' }
+    },
     notInstalled: {
-      'core-js': { version: '3.49.0', licence: 'MIT' },
+      // The version the bundle names.
+      'core-js': { version: '3.50.0', licence: 'MIT' },
       'expose-loader': { version: '5.0.1', licence: 'MIT' },
       'file-saver': { version: '2.0.5', licence: 'MIT' }
     }
@@ -230,7 +240,29 @@ function vendoredText(krate) {
       `${krate.name} ${krate.version} has no ${vendored.path}. Find the licence of the C code it compiles in and update VENDORED in scripts/notices/generate.mjs.`
     );
   }
-  return readFileSync(path, 'utf8');
+  return `${readFileSync(path, 'utf8').replace(/\n+$/, '')}\n\nThe copyright lines in its source files:\n\n${copyrightLines(join(dirname(krate.manifest_path), vendored.sources)).join('\n')}`;
+}
+
+function copyrightLines(dir) {
+  const found = new Set();
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      for (const line of copyrightLines(path)) found.add(line);
+    } else if (/\.(c|h)$/.test(entry.name)) {
+      for (const line of lines(readFileSync(path, 'latin1'))) {
+        const match = line.match(/^[\s/*#]*(Copyright\b.*?)[\s*/]*$/);
+        if (match) found.add(match[1]);
+      }
+    }
+  }
+  return [...found].sort();
+}
+
+/** The leading comment of a source file. */
+function leadingComment(path) {
+  const match = readFileSync(path, 'utf8').match(/^\s*\/\*[\s\S]*?\*\//);
+  return match ? match[0].trim() : null;
 }
 
 /** Ours, not a dependency: a path crate outside a vendor/ folder. */
@@ -390,15 +422,36 @@ function fileIn(dir, pattern) {
 /** The libraries inside the prebuilt bundles the build carries. */
 function prebuiltPackages(bundled) {
   const found = [];
-  for (const [bundle, { map, notInstalled }] of Object.entries(PREBUILT)) {
+  for (const [bundle, config] of Object.entries(PREBUILT)) {
     if (!bundled.some((entry) => entry.name === bundle)) continue;
-    const sources = JSON.parse(
-      readFileSync(join(ROOT, 'node_modules', bundle, map), 'utf8')
-    ).sources;
-    const names = new Set();
+    const { map, copies, headers, notInstalled } = config;
+    const root = join(ROOT, 'node_modules', bundle);
+    const sources = JSON.parse(readFileSync(join(root, map), 'utf8')).sources;
+    const own = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+    const names = new Set(Object.keys(own.dependencies ?? {}));
+    const copied = new Set();
     for (const source of sources) {
       const match = source.match(/node_modules\/((@[^/]+\/)?[^/]+)/);
       if (match) names.add(match[1]);
+      const copy = source.match(new RegExp(`/${copies}/([^/]+)/`));
+      if (copy) copied.add(copy[1]);
+    }
+    for (const name of [...copied].sort()) {
+      const text = fileIn(join(root, copies, name), /^licen[cs]e/i);
+      if (!text) {
+        throw new Refusal(
+          `${bundle} carries its own copy of ${name} with no licence file beside it. Find its licence and add it to PREBUILT in scripts/notices/generate.mjs.`
+        );
+      }
+      found.push({
+        name,
+        version: `copy in ${bundle} ${own.version}`,
+        license: /^(The )?MIT License/i.test(text.trim()) ? 'MIT' : null,
+        licenseText: text,
+        noticeText: null,
+        author: null,
+        inside: bundle
+      });
     }
     const missing = [];
     for (const name of [...names].sort()) {
@@ -408,12 +461,15 @@ function prebuiltPackages(bundled) {
       ].find((candidate) => existsSync(join(candidate, 'package.json')));
       if (dir) {
         const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
+        const header = headers?.[name];
         found.push({
           name,
           version: pkg.version,
-          license: pkg.license ?? null,
+          license: header?.licence ?? pkg.license ?? null,
           licenseText: fileIn(dir, /^licen[cs]e/i),
-          noticeText: fileIn(dir, /^notice/i),
+          noticeText: header
+            ? leadingComment(join(dir, header.file))
+            : fileIn(dir, /^notice/i),
           author: personOf(pkg.author),
           inside: bundle
         });
@@ -622,26 +678,34 @@ function libraryTexts(doc, letter, crateBuilds, packages) {
     }
   }
   for (const [licence, users] of bare) {
-    const path = join(ROOT, 'LICENSES', `${licence}.txt`);
-    if (!existsSync(path)) {
+    // Each licence the expression names that LICENSES/ has a text for.
+    const ids = licence
+      .split(/[\s()]+/)
+      .filter((id) => id && !['AND', 'OR', 'WITH'].includes(id))
+      .filter((id) => existsSync(join(ROOT, 'LICENSES', `${id}.txt`)));
+    if (ids.length === 0) {
       throw new Refusal(
         `${users.map((pkg) => pkg.name).join(', ')} ship no licence text, and LICENSES/ has none for ${licence}.`
       );
     }
-    // The standard text, without its placeholder copyright line: the
-    // holders are named with the packages.
-    const text = lines(readFileSync(path, 'utf8'))
-      .filter((line) => !/^Copyright.*<(year|owner)>/.test(line))
-      .join('\n');
-    for (const pkg of users) {
-      use(
-        `${licence}, the standard text: the package ships none`,
-        text,
-        'npm',
-        pkg.author
-          ? `${pkg.name} ${pkg.version} (${pkg.author})`
-          : `${pkg.name} ${pkg.version}`
-      );
+    for (const id of ids) {
+      // The standard text, without its placeholder copyright line: the
+      // holders are named with the packages.
+      const text = lines(
+        readFileSync(join(ROOT, 'LICENSES', `${id}.txt`), 'utf8')
+      )
+        .filter((line) => !/^Copyright.*<(year|owner)>/.test(line))
+        .join('\n');
+      for (const pkg of users) {
+        use(
+          `${id}, the standard text: the package ships none`,
+          text,
+          'npm',
+          pkg.author
+            ? `${pkg.name} ${pkg.version} (${pkg.author})`
+            : `${pkg.name} ${pkg.version}`
+        );
+      }
     }
   }
 
