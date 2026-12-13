@@ -50,6 +50,16 @@
                 "id": "account.serverType",
                 "notEquals": "local-only"
               }
+            },
+            {
+              "id": "account.securityInApp",
+              "scope": "V",
+              "browserOnly": true,
+              "type": "info",
+              "showIf": {
+                "id": "account.serverType",
+                "notEquals": "local-only"
+              }
             }
           ]
         },

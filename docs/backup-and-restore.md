@@ -67,18 +67,33 @@ note whose folder is missing lands at the root of the vault. Settings, plugin
 files and device preferences stay as they are, and the shared-device option does
 not apply. Merge needs no restart.
 
-### Restoring in the browser
+### In the browser
 
-The browser restores only the database part of a backup: notes, folders,
-attachments, plugin settings and dictionary words. It leaves the vault's
-settings, plugin files and device preferences alone, and refuses a backup whose
-database part is larger than 1 GB. Before it replaces the vault, it downloads a
-backup of your current notes. Check that the download finished, then choose
-**Backup saved, replace vault**. The page reloads with the restored vault.
+The web app keeps the vault's notes in a database, and its settings, plugin
+settings and device preferences in the site's storage. A backup made there
+holds the database only: notes, folders, attachments and the data plugins keep
+on notes, such as the day of a daily note. Plugin settings, such as the
+Journal's folder and title format, stay out, so set them again after a
+restore. Restoring a browser backup in the app leaves the vault's settings,
+plugin files and device preferences as they are.
 
-A backup made in the browser holds the same parts and nothing more. Restoring it
-in the app leaves the vault's settings, plugin files and device preferences as
-they are.
+A restore in the browser takes the same part of any backup and leaves the
+vault's settings, plugin settings, plugin files and device preferences as they
+are. Before it replaces the vault, it downloads a backup of your current
+notes. Check that the download finished, then choose **Backup saved, replace
+vault**. The page reloads with the restored vault.
+
+The browser backs up and restores a database of up to 1 GiB. It refuses a
+larger backup. It can't back up a larger vault either, so **Back up now**
+fails there, and so does **Restore this vault**, which backs the vault up
+first. **Merge missing items** still works. To keep a copy of such a vault,
+use **Export vault**, or sync it to the installed app and back it up there.
+
+In Chrome, Edge and other Chromium browsers, **Export vault** asks where to
+save the ZIP file and writes it there as it goes. Firefox and Safari have no
+such dialog, so the whole file is built in memory before it downloads, and a
+large vault needs that much free memory. The installed app writes the export
+to a folder and needs neither.
 
 ## When a restore fails
 

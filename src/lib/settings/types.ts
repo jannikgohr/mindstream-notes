@@ -63,6 +63,8 @@ interface SettingBase {
    * alongside `platforms`, which matches a browser by the OS it runs on.
    */
   nativeOnly?: boolean;
+  /** The reverse of `nativeOnly`: the native app hides it. */
+  browserOnly?: boolean;
   /**
    * Platform-specific defaults. Exact platform entries win over broad
    * groups, and `default` remains the fallback.

@@ -108,6 +108,7 @@
     "picker.unavailableFolder": "Ordner nicht verfügbar",
     "picker.unavailableNote": "Notiz nicht verfügbar",
     "account.managedUnavailable": "Noch nicht verfügbar — wähle \"Selbst gehostet\", um deinen eigenen Server zu nutzen.",
+    "account.securityInApp": "Zwei-Faktor-Anmeldung, Passwort, Wiederherstellungsschlüssel und Geräte verwaltest du in der installierten App.",
     "sort.label": "Sortierung",
     "sort.ascending": "Aufsteigend sortieren",
     "sort.descending": "Absteigend sortieren",
@@ -1787,6 +1788,9 @@
     },
     "account.signInForm": {
       "label": "Anmelden"
+    },
+    "account.securityInApp": {
+      "label": "Kontosicherheit"
     },
     "account.securityPanel": {
       "label": "Kontosicherheit",
