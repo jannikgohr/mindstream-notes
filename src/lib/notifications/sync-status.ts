@@ -105,7 +105,8 @@ const SYNC_LIMIT_KIND = 'sync-limit' as const;
 const LIMIT_SENTENCES: Record<string, string> = {
   storage_full: 'notifications.sync.limit.storageFull',
   plan_lapsed: 'notifications.sync.limit.planLapsed',
-  item_too_large: 'notifications.sync.limit.itemTooLarge'
+  item_too_large: 'notifications.sync.limit.itemTooLarge',
+  too_large_for_server: 'notifications.sync.limit.tooLargeForServer'
 };
 const OTHER_LIMIT = 'notifications.sync.limit.other';
 

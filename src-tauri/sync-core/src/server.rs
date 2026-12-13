@@ -15,6 +15,9 @@ pub const REASON_NOT_A_SERVER: &str = "not_a_mindstream_server";
 /// The server answered with a status it did not mean to send: a proxy in
 /// front of it, or its own failure.
 pub const REASON_SERVER_FAILED: &str = "server_failed";
+/// A request body past the server's limit, or a proxy's in front of it.
+/// Not a plan's limit, which the server names `item_too_large`.
+pub const REASON_TOO_LARGE_FOR_SERVER: &str = "too_large_for_server";
 pub const REASON_SERVER_TOO_OLD: &str = "server_protocol_too_old";
 pub const REASON_SERVER_TOO_NEW: &str = "server_protocol_too_new";
 

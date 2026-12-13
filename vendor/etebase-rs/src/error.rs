@@ -43,6 +43,9 @@ pub enum Error {
     ServerError(String),
     /// A generic error with the server request
     Http(String),
+    /// The request body was larger than something on the way takes, said
+    /// without the server's code: a proxy in front of it, most likely.
+    TooLarge(String),
     /// A Mindstream server refused, and gave its reason as a code a program
     /// can act on. The Mindstream calls return this for every refusal. The
     /// Etebase ones keep the variants above, except for a write that would
@@ -109,6 +112,7 @@ impl fmt::Display for Error {
             Error::TemporaryServerError(s) => s.fmt(f),
             Error::ServerError(s) => s.fmt(f),
             Error::Http(s) => s.fmt(f),
+            Error::TooLarge(s) => s.fmt(f),
             Error::Refused { detail, .. } => detail.fmt(f),
         }
     }

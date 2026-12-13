@@ -103,7 +103,8 @@ export interface SyncFormatHold {
  */
 export interface SyncLimitReached {
   /** The server's word for the limit: `storage_full`, `item_too_large` or
-   *  `plan_lapsed`. */
+   *  `plan_lapsed`, or `too_large_for_server` for a body past the server's
+   *  or a proxy's limit. */
   reason: string;
   /** The shared folder's root. Null for the vault. */
   folder_id: string | null;

@@ -22,7 +22,9 @@ use crate::db::Db;
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct LimitReached {
     /// The server's word for the limit: `storage_full`, `item_too_large` or
-    /// `plan_lapsed`. The UI has a sentence for each and one for any other.
+    /// `plan_lapsed`, or `too_large_for_server` for a body past the server's
+    /// or a proxy's limit. The UI has a sentence for each and one for any
+    /// other.
     pub reason: String,
     /// The shared folder's root. `None` for the vault.
     pub folder_id: Option<String>,

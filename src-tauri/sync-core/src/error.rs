@@ -5,21 +5,22 @@ use std::fmt;
 
 pub use mindstream_storage_core::error::{AppError, AppResult};
 
-use crate::server::{REASON_SERVER_FAILED, REASON_UNREACHABLE};
+use crate::server::{REASON_SERVER_FAILED, REASON_TOO_LARGE_FOR_SERVER, REASON_UNREACHABLE};
 
 /// A call to the sync server that failed, as an error the UI can act on.
 /// `doing` names the attempt for the log and for a message nobody
 /// translated. Every server error goes through here.
 ///
 /// The server's own refusal keeps its code. A limit of the plan becomes
-/// [`AppError::OverLimit`], and so does a body too large for the server to
-/// take, as `item_too_large`, so a push goes on without it. A status the
+/// [`AppError::OverLimit`], and so does a body too large for the server or
+/// a proxy in front of it to take, as `too_large_for_server`, so a push
+/// goes on without it. A status the
 /// server did not mean to send is `server_failed`, and not reaching it is
 /// `unreachable`. Anything else is prose for the log, the session ending
 /// among it, see `sync::is_auth_error`.
 pub fn from_server(doing: impl fmt::Display, err: etebase::error::Error) -> AppError {
     use etebase::error::Error;
-    use etebase::refusal::{limit, ITEM_TOO_LARGE};
+    use etebase::refusal::limit;
 
     let message = format!("{doing}: {err}");
     if let Some(reason) = limit(&err) {
@@ -32,7 +33,11 @@ pub fn from_server(doing: impl fmt::Display, err: etebase::error::Error) -> AppE
         Error::Refused {
             status: 413, code, ..
         } if code == "bad_request" => AppError::OverLimit {
-            reason: ITEM_TOO_LARGE.to_string(),
+            reason: REASON_TOO_LARGE_FOR_SERVER.to_string(),
+            message,
+        },
+        Error::TooLarge(_) => AppError::OverLimit {
+            reason: REASON_TOO_LARGE_FOR_SERVER.to_string(),
             message,
         },
         Error::Refused { code, .. } => AppError::ServerRefused {
@@ -68,10 +73,15 @@ mod tests {
 
     #[test]
     fn each_kind_of_server_failure_reaches_the_ui_as_its_own() {
-        // The server's 413 for a body past its limit: whatever it was, it is
-        // too large to go up, and the push goes on without it.
+        // A body past the server's limit, or a proxy's in front of it: too
+        // large to go up, and the push goes on without it. No plan's limit.
         let large = from_server("push notes", refused(413, "bad_request"));
-        assert_eq!(large.limit(), Some(etebase::refusal::ITEM_TOO_LARGE));
+        assert_eq!(large.limit(), Some(REASON_TOO_LARGE_FOR_SERVER));
+        let proxy = from_server("push notes", Error::TooLarge("413".into()));
+        assert_eq!(proxy.limit(), Some(REASON_TOO_LARGE_FOR_SERVER));
+        // A plan's limit on one item keeps its own word.
+        let plan = from_server("push notes", refused(402, etebase::refusal::ITEM_TOO_LARGE));
+        assert_eq!(plan.limit(), Some(etebase::refusal::ITEM_TOO_LARGE));
         // The server's own refusal keeps its code.
         let used = from_server("join by the invite link", refused(410, "link_used"));
         assert!(

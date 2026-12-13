@@ -36,6 +36,7 @@ const SENTENCES: Record<string, string> = {
   authentication_failed: 'account.refusal.sessionEnded',
   not_signed_in: 'account.refusal.sessionEnded',
   unreachable: 'account.refusal.unreachable',
+  server_failed: 'account.refusal.serverFailed',
   not_a_mindstream_server: 'account.refusal.notAServer',
   server_protocol_too_new: 'account.refusal.serverTooNew',
   server_protocol_too_old: 'account.refusal.serverTooOld',
@@ -53,6 +54,8 @@ const SENTENCES: Record<string, string> = {
   member_limit: 'account.refusal.memberLimit',
   storage_full: 'account.refusal.storageFull',
   item_too_large: 'account.refusal.itemTooLarge',
+  // Not a plan's: the server's own limit on a body, or a proxy's.
+  too_large_for_server: 'account.refusal.tooLargeForServer',
   plan_lapsed: 'account.refusal.planLapsed',
   // A move the store turns down, see move_rules.rs.
   ...MOVE_REFUSAL_KEYS
