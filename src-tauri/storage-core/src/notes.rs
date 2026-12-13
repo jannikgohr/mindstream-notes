@@ -498,6 +498,11 @@ pub fn create_as(
         Some(parent) => crate::sharing::collection_scope(conn, parent)?,
         None => None,
     };
+    // A plugin document goes up with its text history from the start.
+    let yrs_state = yrs_state.or_else(|| {
+        (matches!(note_kind, NoteKind::Plugin(_)) && !body.is_empty())
+            .then(|| yrs_doc::seed(&id, &body))
+    });
     let tags_state = (!input.tags.is_empty()).then(|| tags_crdt::init(&input.tags));
     let tags = tags_state
         .as_deref()
@@ -538,6 +543,39 @@ pub fn create_as(
         crate::plugin_data::settle(conn)?;
     }
     load(conn, &id)
+}
+
+/// Give each plugin document of `space_id` that waits to go up without a
+/// state the seed every device builds alike (`yrs_doc::seed`), so that none
+/// goes up body-only: one an older app made or pushed, or a restore brought
+/// back. A note of a version this app does not write keeps what it has.
+pub fn seed_unsent_documents(conn: &Connection, space_id: &str) -> AppResult<()> {
+    if conn.is_autocommit() {
+        let tx = conn.unchecked_transaction()?;
+        seed_unsent_documents(&tx, space_id)?;
+        tx.commit()?;
+        return Ok(());
+    }
+    let mut stmt = conn.prepare(
+        "SELECT id, body, note_kind, payload_schema FROM notes
+          WHERE space_id = ?1 AND rev > pushed_rev AND note_kind LIKE 'plugin.%'
+            AND body != '' AND (yrs_state IS NULL OR length(yrs_state) = 0)",
+    )?;
+    let rows = stmt.query_map(params![space_id], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            crate::note_schema::is_known(&r.get::<_, String>(2)?, r.get(3)?),
+        ))
+    })?;
+    let stateless = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    for (id, body, _) in stateless.into_iter().filter(|(.., known)| *known) {
+        conn.execute(
+            "UPDATE notes SET yrs_state = ?2 WHERE id = ?1",
+            params![id, yrs_doc::seed(&id, &body)],
+        )?;
+    }
+    Ok(())
 }
 
 pub fn update(conn: &mut Connection, input: UpdateNote) -> AppResult<Note> {
@@ -643,7 +681,7 @@ pub fn update(conn: &mut Connection, input: UpdateNote) -> AppResult<Note> {
                 None
             } else {
                 let base_state = if old_state.is_empty() {
-                    yrs_doc::init_with_markdown(&old_body)
+                    yrs_doc::seed(&input.id, &old_body)
                 } else {
                     old_state
                 };
@@ -1064,5 +1102,95 @@ mod update_tests {
         );
 
         assert_eq!(saved.body, "Draft\n\nMy line");
+    }
+}
+
+#[cfg(test)]
+mod seed_tests {
+    use super::*;
+    use crate::yrs_doc;
+
+    const KIND: &str = "plugin.acme.board.doc";
+
+    fn vault() -> Connection {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::migrations::run(&mut conn).unwrap();
+        conn
+    }
+
+    fn state(conn: &Connection, id: &str) -> Option<Vec<u8>> {
+        conn.query_row(
+            "SELECT yrs_state FROM notes WHERE id = ?1",
+            params![id],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+
+    fn new_note(conn: &Connection, kind: &str, body: &str) -> String {
+        create(
+            conn,
+            CreateNote {
+                title: None,
+                body: Some(body.into()),
+                parent_collection_id: None,
+                note_kind: Some(kind.parse().unwrap()),
+                tags: Vec::new(),
+                plugin_data: None,
+            },
+        )
+        .unwrap()
+        .summary
+        .id
+    }
+
+    #[test]
+    fn a_plugin_document_made_with_a_body_has_its_history_from_the_start() {
+        let conn = vault();
+        let id = new_note(&conn, KIND, "base");
+        assert_eq!(state(&conn, &id), Some(yrs_doc::seed(&id, "base")));
+        let empty = new_note(&conn, KIND, "");
+        assert_eq!(state(&conn, &empty), None);
+        let markdown = new_note(&conn, "markdown", "base");
+        assert_eq!(
+            state(&conn, &markdown),
+            None,
+            "only the editor builds that one"
+        );
+    }
+
+    #[test]
+    fn the_first_save_of_a_body_only_document_seeds_alike_everywhere() {
+        // A row another app pushed body-only, pulled by two devices.
+        let edit = |body: &str| {
+            let mut conn = vault();
+            conn.execute(
+                "INSERT INTO notes (id, title, body, created, modified, note_kind)
+                 VALUES ('n', 'N', 'base', 1, 1, ?1)",
+                params![KIND],
+            )
+            .unwrap();
+            update(
+                &mut conn,
+                UpdateNote {
+                    id: "n".into(),
+                    title: None,
+                    body: Some(body.into()),
+                    parent_collection_id: None,
+                    position: None,
+                    tags: None,
+                    yrs_state: None,
+                    base_revision: None,
+                },
+            )
+            .unwrap();
+            state(&conn, "n").unwrap()
+        };
+        let (here, there) = (edit("here\nbase"), edit("base\nthere"));
+        assert!(yrs_doc::share_history(&here, &there));
+        assert_eq!(
+            yrs_doc::to_markdown(&yrs_doc::merge_remote(&here, &there)),
+            "here\nbase\nthere"
+        );
     }
 }

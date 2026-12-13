@@ -1837,6 +1837,57 @@ mod receipt_tests {
         load_unpushed_notes(db, None).unwrap()
     }
 
+    /// A plugin document never goes up without its text history: a row that
+    /// has none, whatever wrote it, is seeded as every device seeds it. A note
+    /// of a version this app does not write keeps what it has.
+    #[test]
+    fn a_push_seeds_a_plugin_document_that_has_no_state() {
+        let db = crate::db::open_memory_for_tests();
+        db.with_conn(|conn| {
+            conn.execute_batch(
+                "INSERT INTO notes (id, title, body, created, modified, note_kind, pushed_rev,
+                                    payload_schema)
+                 VALUES ('doc', 'D', 'base', 1, 1, 'plugin.acme.board.doc', 0, NULL),
+                        ('newer', 'N', 'base', 1, 1, 'plugin.acme.board.doc', 0, 9),
+                        ('md', 'M', 'base', 1, 1, 'markdown', 0, NULL);",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let rows = unpushed(&db);
+        let state = |id: &str| {
+            rows.iter()
+                .find(|row| row.id == id)
+                .map(|row| row.yrs_state.clone())
+                .unwrap()
+        };
+        assert_eq!(state("doc"), yrs_doc::seed("doc", "base"));
+        assert!(state("newer").is_empty());
+        assert!(state("md").is_empty());
+
+        // What went up is what the row holds, so the push leaves nothing unsent.
+        db.with_conn(|c| {
+            let row = rows.iter().find(|row| row.id == "doc").unwrap();
+            acknowledge_push(
+                c,
+                PushReceipt {
+                    kind: PushedKind::Note,
+                    id: &row.id,
+                    rev: row.rev,
+                    previous_uid: None,
+                    scope: None,
+                    uid: "uid",
+                    etag: "etag",
+                    tags_state: &row.tags_state,
+                },
+            )
+        })
+        .unwrap();
+        let mut left: Vec<String> = unpushed(&db).into_iter().map(|row| row.id).collect();
+        left.sort();
+        assert_eq!(left, ["md", "newer"].map(String::from));
+    }
+
     #[test]
     fn a_push_over_an_item_that_did_not_read_ends_its_quarantine() {
         let db = crate::db::open_memory_for_tests();

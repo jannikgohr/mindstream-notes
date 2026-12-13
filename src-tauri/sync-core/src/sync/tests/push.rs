@@ -1350,15 +1350,138 @@ fn a_push_over_a_plugin_document_edit_keeps_both_edits_in_view() {
     assert_eq!(bodies(&desktop), on_phone);
 }
 
-/// A plugin document that two devices pulled as a body alone and then both
-/// saved holds two texts started apart. The desktop's push meets the phone's:
-/// the desktop's text goes into a copy, and no device shows a text twice.
+/// Put the plugin document `id` up as 0.5.0 and 0.5.1 do: its body without
+/// a state. Over `item` when given, as its next revision.
+fn put_up_body_only(im: &ItemManager, id: &str, body: &str, item: Option<Item>) -> Item {
+    let mut payload = super::fixtures::remote_note(id, None, None);
+    payload.note_kind = "plugin.acme.board.doc".into();
+    payload.body = body.into();
+    let bytes = rmp_serde::to_vec_named(&payload).unwrap();
+    let item = match item {
+        Some(mut item) => {
+            item.set_content(&bytes).unwrap();
+            item
+        }
+        None => {
+            let mut meta = ItemMetadata::new();
+            meta.set_item_type(Some(ITEM_TYPE_NOTE));
+            im.create(&meta, &bytes).unwrap()
+        }
+    };
+    im.batch([&item].into_iter(), None).unwrap();
+    im.fetch(item.uid(), None).unwrap()
+}
+
+/// Every note's (body, text of its state), by body.
+fn documents(db: &Db) -> Vec<(String, String)> {
+    db.with_conn(|c| {
+        let mut stmt = c.prepare("SELECT body, yrs_state FROM notes ORDER BY body")?;
+        let rows = stmt.query_map([], |r| {
+            let state: Option<Vec<u8>> = r.get(1)?;
+            Ok((r.get(0)?, yrs_doc::to_markdown(&state.unwrap_or_default())))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    })
+    .unwrap()
+}
+
+/// Two devices, each holding the plugin document `doc` as an older app put
+/// it up, body `base` and no state.
+fn body_only_on_two_devices(name: &str) -> (Account, String, Db, Db, Item) {
+    use super::quarantine::{signup, sync, vault_items};
+    let (account, username) = signup(name);
+    let desktop = open_memory_for_tests();
+    sync(&desktop, &account, &username).unwrap();
+    let item = put_up_body_only(&vault_items(&desktop, &account), "doc", "base", None);
+    let phone = open_memory_for_tests();
+    for db in [&desktop, &phone] {
+        sync(db, &account, &username).unwrap();
+        assert_eq!(documents(db), [("base".into(), String::new())]);
+    }
+    (account, username, desktop, phone, item)
+}
+
+/// A plugin document that two devices pulled as a body alone, then both
+/// edited apart: each seeds the same history from the body, so both edits
+/// merge into one note on every device.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_body_only_plugin_document_edited_on_two_devices_merges() {
+    use super::apply_notes::save_body;
+    use super::quarantine::sync;
+    let (account, username, desktop, phone, _) = body_only_on_two_devices("seed-merge");
+    save_body(&phone, "doc", "base\nfrom phone");
+    save_body(&desktop, "doc", "from desktop\nbase");
+    for db in [&phone, &desktop, &phone] {
+        sync(db, &account, &username).unwrap();
+    }
+    let both = "from desktop\nbase\nfrom phone".to_string();
+    assert_eq!(documents(&phone), [(both.clone(), both)]);
+    assert_eq!(documents(&desktop), documents(&phone));
+}
+
+/// The same, but each device holds another body-only revision: the texts
+/// started apart, and the desktop's goes into a copy.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn body_only_plugin_documents_of_two_bodies_stay_apart_and_copy() {
+    use super::apply_notes::save_body;
+    use super::quarantine::{sync, vault_items};
+    let (account, username, desktop, phone, item) = body_only_on_two_devices("seed-apart");
+    put_up_body_only(&vault_items(&phone, &account), "doc", "base v2", Some(item));
+    sync(&phone, &account, &username).unwrap();
+    save_body(&phone, "doc", "base v2\nfrom phone");
+    save_body(&desktop, "doc", "base\nfrom desktop");
+    for db in [&phone, &desktop, &phone] {
+        sync(db, &account, &username).unwrap();
+    }
+    let both = |body: &str| (body.to_string(), body.to_string());
+    assert_eq!(
+        documents(&phone),
+        [both("base\nfrom desktop"), both("base v2\nfrom phone")]
+    );
+    assert_eq!(documents(&desktop), documents(&phone));
+}
+
+/// Texts 0.5.0 and 0.5.1 seeded at random on two devices started apart.
+/// The desktop's push meets the phone's: the desktop's text goes into a
+/// copy, and no device shows a text twice.
 #[test]
 #[ignore = "needs a development sync server with open signup"]
 fn a_push_over_a_plugin_document_started_apart_copies_it() {
-    use super::apply_notes::save_body;
+    use super::quarantine::sync;
+    let (account, username, desktop, phone, _) = body_only_on_two_devices("plugin-document-apart");
+    // A save as those versions made it: a history of a random client.
+    let save_as_0_5_1 = |db: &Db, body: &str| {
+        let state = yrs_doc::apply_local_edit(&yrs_doc::init_with_markdown("base"), "base", body);
+        db.with_conn(|c| {
+            c.execute(
+                "UPDATE notes SET body = ?1, yrs_state = ?2 WHERE id = 'doc'",
+                params![body, state],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    };
+    save_as_0_5_1(&phone, "base\nfrom phone");
+    save_as_0_5_1(&desktop, "base\nfrom desktop");
+    for db in [&phone, &desktop, &phone] {
+        sync(db, &account, &username).unwrap();
+    }
+    let both = |body: &str| (body.to_string(), body.to_string());
+    assert_eq!(
+        documents(&phone),
+        [both("base\nfrom desktop"), both("base\nfrom phone")]
+    );
+    assert_eq!(documents(&desktop), documents(&phone));
+}
+
+/// A plugin document made here with a body goes up with its text history.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_plugin_document_made_with_a_body_goes_up_with_its_history() {
     use super::quarantine::{signup, sync, vault_items};
-    let (account, username) = signup("plugin-document-apart");
+    let (account, username) = signup("seed-create");
     let desktop = open_memory_for_tests();
     let id = desktop
         .with_conn(|c| {
@@ -1378,41 +1501,16 @@ fn a_push_over_a_plugin_document_started_apart_copies_it() {
         })
         .unwrap();
     sync(&desktop, &account, &username).unwrap();
-    let phone = open_memory_for_tests();
-    sync(&phone, &account, &username).unwrap();
-    save_body(&phone, &id, "base\nfrom phone");
-    save_body(&desktop, &id, "base\nfrom desktop");
-    sync(&phone, &account, &username).unwrap();
-
-    let im = vault_items(&desktop, &account);
-    push_notes(
-        &desktop,
-        &im,
-        &mut SyncDelta::default(),
-        None,
-        &Sources::default(),
-        None,
+    let uid = live_uid(&desktop, "note", &id);
+    let pushed: NotePayload = rmp_serde::from_slice(
+        &vault_items(&desktop, &account)
+            .fetch(&uid, None)
+            .unwrap()
+            .content()
+            .unwrap(),
     )
     .unwrap();
-    sync(&desktop, &account, &username).unwrap();
-    sync(&phone, &account, &username).unwrap();
-    let notes = |db: &Db| -> Vec<(String, String)> {
-        db.with_conn(|c| {
-            let mut stmt = c.prepare("SELECT body, yrs_state FROM notes ORDER BY body")?;
-            let rows = stmt.query_map([], |r| {
-                Ok((r.get(0)?, yrs_doc::to_markdown(&r.get::<_, Vec<u8>>(1)?)))
-            })?;
-            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-        })
-        .unwrap()
-    };
-    let on_phone = notes(&phone);
-    let both = |body: &str| (body.to_string(), body.to_string());
-    assert_eq!(
-        on_phone,
-        [both("base\nfrom desktop"), both("base\nfrom phone")]
-    );
-    assert_eq!(notes(&desktop), on_phone);
+    assert_eq!(pushed.yrs_state, yrs_doc::seed(&id, "base"));
 }
 
 /// An attachment and a signature changed here and, after this device's

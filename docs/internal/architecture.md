@@ -207,6 +207,10 @@ writes it: a save with a body and no state is refused once a note has one
 (`storage-core/src/notes.rs`). Plugin documents keep a single `body` Y.Text.
 A body-only save to one diffs the Y.Text against the new body with `similar`
 and replays the edits on it, and a pull writes the body from the merged text.
+A plugin document never goes up without that text: one made with a body, one
+saved for the first time and one the push finds without a state are seeded
+by `yrs_doc::seed`, whose client is named after the note and its body, so
+every device seeds the same body alike.
 
 ## Sync
 

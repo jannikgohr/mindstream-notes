@@ -137,6 +137,7 @@ pub(super) fn load_unpushed_folders(
 }
 
 pub(super) fn load_unpushed_notes(db: &Db, scope: Option<&str>) -> AppResult<Vec<UnpushedNote>> {
+    db.with_conn(|c| crate::notes::seed_unsent_documents(c, spaces::id(scope)))?;
     let rows: Vec<UnpushedNote> = db.with_conn(|c| {
         let mut stmt = c.prepare(&format!(
             "SELECT id, parent_collection_id, title, position, created, modified,
