@@ -437,8 +437,11 @@ pub fn run() {
             #[cfg(not(desktop))]
             let explicit_worker: Option<String> = None;
             let (active_id, ownership) = if let Some(id) = explicit_worker {
-                let ownership = profiles::resolve_worker(&app_data_root, &id)?;
-                (id, ownership)
+                let ownership = profiles::resolve_worker(&app_data_root, &id);
+                #[cfg(desktop)]
+                let ownership =
+                    vault_supervisor::report_setup_failure(app.handle(), &role, ownership);
+                (id, ownership?)
             } else {
                 let direct = match profiles::dir_override() {
                     Some((id, dir)) => (|| {
@@ -521,7 +524,10 @@ pub fn run() {
             let db_path = app_data.join("mindstream.db");
             log::info!("[boot] db path = {}", db_path.display());
 
-            let db = Db::open_owned(&db_path, ownership)?;
+            let db = Db::open_owned(&db_path, ownership);
+            #[cfg(desktop)]
+            let db = vault_supervisor::report_setup_failure(app.handle(), &role, db);
+            let db = db?;
 
             // First-run seed.
             if db.was_created()

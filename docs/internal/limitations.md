@@ -743,9 +743,13 @@ them in 0.4 and [import](../import.md) them. A 0.5.x device whose import never
 reached the server uploads the imported rows as new items once it runs 0.5.2.
 
 A vault written by a newer version is refused with a message to update the
-app. On the desktop the vault's window process exits with that message in its
-log, and the vault picker reports only that the vault did not open, as for any
-database that fails to open.
+app. On the desktop the vault's window process reports the refusal to the
+coordinator before it exits, and the vault picker says in the interface
+language that a newer version wrote the vault. Other setup failures it reports
+(the vault held by another process, a file that is not a database) appear in
+the picker as their English log message under the general sentence. A direct
+launch (`MINDSTREAM_PROFILE_DIR`, dev and e2e builds) still only prints the
+message to stderr.
 
 ### Single SQLite connection behind one mutex — _known limitation_
 
