@@ -21,10 +21,34 @@ export interface PickerVault {
   inOtherTab?: boolean;
 }
 
+/** Why the vault opened last failed, as its worker reported it. */
+export interface PickerFailure {
+  vaultId: string;
+  /** The fixed word of a refusal, which the picker translates. */
+  reason?: string;
+  /** English, for failures the picker has no sentence for. */
+  message: string;
+}
+
+export const REASON_DATABASE_NEWER = 'database_newer';
+
 export interface VaultPickerState {
   vaults: PickerVault[];
   languageCode: string;
   themeMode: DesktopThemeMode;
+  /** Native only. */
+  failure?: PickerFailure;
+}
+
+function pickerFailure(value: unknown): PickerFailure {
+  const raw = assertRecord(value, 'picker failure');
+  return {
+    vaultId: assertString(raw.vaultId, 'failed vault id'),
+    ...(raw.reason == null
+      ? {}
+      : { reason: assertString(raw.reason, 'failure reason') }),
+    message: assertString(raw.message, 'failure message')
+  };
 }
 
 export function getVaultPickerState(): Promise<VaultPickerState> {
@@ -59,7 +83,10 @@ export function getVaultPickerState(): Promise<VaultPickerState> {
       return {
         vaults,
         languageCode: assertString(state.languageCode, 'picker language'),
-        themeMode: state.themeMode
+        themeMode: state.themeMode,
+        ...(state.failure == null
+          ? {}
+          : { failure: pickerFailure(state.failure) })
       };
     }
   );

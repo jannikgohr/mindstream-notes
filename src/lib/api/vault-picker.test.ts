@@ -48,6 +48,39 @@ describe('isolated picker state', () => {
     }
   );
 
+  it('carries why the last vault failed to open', async () => {
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+    const failure = {
+      vaultId: 'target',
+      reason: 'database_newer',
+      message: 'This data was written by a newer version of Mindstream.'
+    };
+    invoke.mockResolvedValue({
+      vaults: [{ id: 'target', name: 'Target', available: true }],
+      languageCode: 'en',
+      themeMode: 'dark',
+      failure
+    });
+    expect((await getVaultPickerState()).failure).toEqual(failure);
+    invoke.mockResolvedValue({
+      vaults: [],
+      languageCode: 'en',
+      themeMode: 'dark',
+      failure: { ...failure, reason: null }
+    });
+    expect((await getVaultPickerState()).failure).toEqual({
+      vaultId: 'target',
+      message: failure.message
+    });
+    invoke.mockResolvedValue({
+      vaults: [],
+      languageCode: 'en',
+      themeMode: 'dark',
+      failure: { vaultId: 'target', reason: 4, message: 'x' }
+    });
+    await expect(getVaultPickerState()).rejects.toThrow();
+  });
+
   it('rejects a vault list that is not an array', async () => {
     (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
     invoke.mockResolvedValue({

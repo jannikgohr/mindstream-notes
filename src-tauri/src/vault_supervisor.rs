@@ -114,6 +114,9 @@ enum HostCommand {
     StartupFailed {
         vault_id: String,
         launch_id: Uuid,
+        /// The fixed word of an `AppError::Refused`, which the picker translates.
+        #[serde(default)]
+        reason: Option<String>,
         message: String,
     },
 }
@@ -211,6 +214,16 @@ struct Launch {
     adopted: bool,
     focused_window: Option<String>,
 }
+/// Why the latest launch failed, kept after its worker exits for the picker.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenFailure {
+    vault_id: String,
+    #[serde(skip)]
+    launch_id: Uuid,
+    reason: Option<String>,
+    message: String,
+}
 struct Operation {
     input: Value,
     reply: Value,
@@ -257,6 +270,7 @@ struct Book {
     handoff_failures: u32,
     handoff_failing_since: Option<Instant>,
     handoff_retry_at: Option<Instant>,
+    open_failure: Option<OpenFailure>,
 }
 
 enum Action {
@@ -414,9 +428,14 @@ impl Book {
         vault_id: &str,
         launch_id: Uuid,
     ) -> AppResult<Option<(Endpoint, Option<String>)>> {
-        let launch = self.workers.get(vault_id).ok_or_else(|| {
-            AppError::InvalidArg("vault worker exited before opening completed".into())
-        })?;
+        let Some(launch) = self.workers.get(vault_id) else {
+            return Err(AppError::InvalidArg(match &self.open_failure {
+                Some(failure) if failure.vault_id == vault_id && failure.launch_id == launch_id => {
+                    failure.message.clone()
+                }
+                _ => "vault worker exited before opening completed".into(),
+            }));
+        };
         if launch.id != launch_id {
             return Err(AppError::InvalidArg(
                 "vault worker changed during opening".into(),
@@ -883,6 +902,7 @@ impl Book {
             HostCommand::StartupFailed {
                 vault_id,
                 launch_id,
+                reason,
                 message,
             } => {
                 // Only a worker that never became ready may fail its launch.
@@ -892,10 +912,23 @@ impl Book {
                     || launch.ready
                     || message.is_empty()
                     || message.len() > STARTUP_FAILURE_MAX
+                    || reason.as_deref().is_some_and(|reason| {
+                        reason.is_empty()
+                            || reason.len() > 64
+                            || !reason.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+                    })
                 {
                     return Err(invalid());
                 }
-                launch.error.get_or_insert(message);
+                if launch.error.is_none() {
+                    launch.error = Some(message.clone());
+                    self.open_failure = Some(OpenFailure {
+                        vault_id,
+                        launch_id,
+                        reason,
+                        message,
+                    });
+                }
             }
             HostCommand::Ready {
                 vault_id,
@@ -1525,6 +1558,8 @@ pub struct PickerView {
     vaults: Vec<PickerVault>,
     language_code: String,
     theme_mode: crate::desktop_settings::DesktopThemeMode,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    failure: Option<OpenFailure>,
 }
 
 fn picker_preferences(
@@ -1586,10 +1621,18 @@ pub fn get_picker_vaults(app: AppHandle, window: WebviewWindow) -> CommandResult
             color: vault.color,
         })
         .collect();
+    let failure = app
+        .state::<Host>()
+        .book
+        .lock()
+        .map_err(|_| invalid())?
+        .open_failure
+        .clone();
     Ok(PickerView {
         vaults,
         language_code,
         theme_mode,
+        failure,
     })
 }
 
@@ -3585,6 +3628,7 @@ fn open_with_launch(
         return Ok(launch_id);
     }
     let launch_id = expected.unwrap_or_else(Uuid::new_v4);
+    book.open_failure = None;
     book.workers.insert(
         vault_id.into(),
         Launch {
@@ -4158,18 +4202,13 @@ fn fail_startup(app: &AppHandle, message: &str) -> AppResult<()> {
         return Ok(());
     }
     crate::vault_jobs::Pause::commit_all(vec![jobs, saves])?;
-    let mut message: String = message.chars().filter(|c| !c.is_control()).collect();
-    if message.is_empty() {
-        message = "the vault window could not start".into();
-    }
-    while message.len() > STARTUP_FAILURE_MAX {
-        message.pop();
-    }
+    let message = startup_failure_message(message);
     log::error!("[vaults] worker startup failed; releasing the vault: {message}");
     let host = worker.host.lock().map_err(|_| invalid())?.clone();
     let notice = request(&HostCommand::StartupFailed {
         vault_id: worker.vault_id.clone(),
         launch_id: worker.launch_id,
+        reason: None,
         message,
     })?;
     // The released lease is the authority. A lost notice only costs the host
@@ -4179,6 +4218,53 @@ fn fail_startup(app: &AppHandle, message: &str) -> AppResult<()> {
     }
     app.exit(1);
     Ok(())
+}
+
+fn startup_failure_message(message: &str) -> String {
+    let mut message: String = message.chars().filter(|c| !c.is_control()).collect();
+    if message.is_empty() {
+        message = "the vault window could not start".into();
+    }
+    while message.len() > STARTUP_FAILURE_MAX {
+        message.pop();
+    }
+    message
+}
+
+/// A worker whose setup fails tells the host why before it exits, so that
+/// the picker can say so. A lost notice costs the picker only the reason.
+pub fn report_setup_failure<T>(app: &AppHandle, role: &Role, result: AppResult<T>) -> AppResult<T> {
+    if let (
+        Err(error),
+        Role::Worker {
+            vault_id,
+            launch_id,
+            coordinator_id,
+        },
+    ) = (&result, role)
+    {
+        let notice = || {
+            let host = Endpoint::read(&crate::paths::app_data_root(app)?)?;
+            if host.instance() != *coordinator_id {
+                return Err(invalid());
+            }
+            let reason = match error {
+                AppError::Refused { reason, .. } => Some((*reason).to_owned()),
+                _ => None,
+            };
+            host.retry_call(&request(&HostCommand::StartupFailed {
+                vault_id: vault_id.clone(),
+                launch_id: *launch_id,
+                reason,
+                message: startup_failure_message(&error.to_string()),
+            })?)?
+            .map_err(AppError::InvalidArg)
+        };
+        if let Err(notice_error) = notice() {
+            log::warn!("[vaults] startup failure notification unavailable: {notice_error}");
+        }
+    }
+    result
 }
 
 /// The frontend gave up initializing this vault after its own retries.
@@ -5991,6 +6077,7 @@ mod tests {
             request(&HostCommand::StartupFailed {
                 vault_id: "default".into(),
                 launch_id,
+                reason: None,
                 message: message.into(),
             })
             .unwrap()
@@ -6033,12 +6120,65 @@ mod tests {
                 request(&HostCommand::StartupFailed {
                     vault_id: "other".into(),
                     launch_id: ready,
+                    reason: None,
                     message: "late".into(),
                 })
                 .unwrap()
             )
             .is_err());
         assert!(book.workers["other"].error.is_none());
+    }
+
+    #[test]
+    fn a_failed_startup_keeps_its_reason_for_the_picker_after_the_worker_exits() {
+        let instance = Uuid::new_v4();
+        let launch = Uuid::new_v4();
+        let mut book = Book {
+            initialized: true,
+            ..Book::default()
+        };
+        book.workers.insert("default".into(), pending(launch));
+        let failed = |reason: Option<&str>, message: &str| {
+            request(&HostCommand::StartupFailed {
+                vault_id: "default".into(),
+                launch_id: launch,
+                reason: reason.map(Into::into),
+                message: message.into(),
+            })
+            .unwrap()
+        };
+        for wrong in ["", "Database Newer", &"x".repeat(65)] {
+            assert!(book.accept(instance, failed(Some(wrong), "newer")).is_err());
+        }
+        assert!(book.open_failure.is_none());
+        book.accept(
+            instance,
+            failed(Some("database_newer"), "written by a newer version"),
+        )
+        .unwrap();
+        book.accept(instance, failed(None, "later")).unwrap();
+        book.remove_launch("default", launch);
+
+        assert!(book
+            .ready_endpoint("default", launch)
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("written by a newer version"));
+        assert!(book
+            .ready_endpoint("default", Uuid::new_v4())
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("exited before opening completed"));
+        assert_eq!(
+            serde_json::to_value(&book.open_failure).unwrap(),
+            json!({
+                "vaultId": "default",
+                "reason": "database_newer",
+                "message": "written by a newer version"
+            })
+        );
     }
 
     #[test]

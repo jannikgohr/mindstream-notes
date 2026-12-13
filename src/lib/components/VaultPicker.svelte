@@ -16,6 +16,8 @@
   import {
     getVaultPickerState,
     openPickerVault,
+    REASON_DATABASE_NEWER,
+    type PickerFailure,
     type PickerVault
   } from '$lib/api/vault-picker';
   import { createProfile } from '$lib/api/profiles';
@@ -29,14 +31,22 @@
   const native = isTauri();
 
   let vaults = $state<PickerVault[]>([]);
+  let failure = $state<PickerFailure>();
   let loading = $state(true);
   let busy = $state(false);
   let error = $state('');
   let name = $state('');
   let appearance = $state<ThemeAppearance | null>(null);
 
+  const newerVault = $derived(
+    failure?.reason === REASON_DATABASE_NEWER
+      ? vaults.find((entry) => entry.id === failure?.vaultId)
+      : undefined
+  );
   const message = $derived.by(() => {
     if (reason?.kind === 'missing') return tUi('vault.picker.missing');
+    if (newerVault)
+      return tUi('vault.picker.newer').replace('{name}', newerVault.name);
     if (reason?.kind !== 'otherTab') return tUi('vault.picker.message');
     const vault = vaults.find((entry) => entry.id === reason.id);
     if (!vault) return '';
@@ -76,6 +86,7 @@
         applyMode(state.themeMode);
       }
       vaults = state.vaults;
+      failure = state.failure;
     } catch (cause) {
       if (!quiet) error = toErrorMessage(cause);
     } finally {
@@ -89,7 +100,9 @@
     try {
       await openPickerVault(id);
     } catch (cause) {
-      error = toErrorMessage(cause);
+      await refresh(true);
+      // The message above names a failure the worker reported.
+      if (failure?.vaultId !== id) error = toErrorMessage(cause);
     } finally {
       busy = false;
     }
@@ -145,6 +158,9 @@
   <div class={['flex w-full max-w-lg flex-col', native && 'flex-1']}>
     <h1 class="text-xl font-semibold">{tUi('vault.picker.title')}</h1>
     <p class="mt-2 text-sm text-muted-foreground">{message}</p>
+    {#if failure && !newerVault}
+      <p class="mt-1 text-sm text-muted-foreground">{failure.message}</p>
+    {/if}
     {#if error}
       <p class="mt-3 text-sm text-destructive" role="alert">{error}</p>
       <button

@@ -1416,6 +1416,7 @@
     "vault.picker.title": "Choose a vault",
     "vault.picker.message": "The last-used vault could not be opened. Choose another vault or create a new one.",
     "vault.picker.otherTab": "“{name}” is open in another tab. Switch to that tab, or choose another vault here.",
+    "vault.picker.newer": "“{name}” was written by a newer version of Mindstream. Update the app to open it. The vault has not been changed.",
     "vault.picker.missing": "The vault this link opens no longer exists. Choose another vault or create a new one.",
     "vault.picker.choose": "Choose a vault to open, or create a new one.",
     "theme.select": "Theme preset",
