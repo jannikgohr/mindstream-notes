@@ -253,7 +253,15 @@ reaches the server stays out of closures: pages are walked with
   back, sends the rest again at once, and the next pass takes in the held
   ones and starts over with them alone. Queued deletes split the same way.
   Folders do not: a batch can swap two folders' places, so it goes up whole
-  or not at all, as do a move's two halves. A later move or trash so
+  or not at all, as do a move's two halves. A request the server or a proxy
+  refuses as too large (413, or a plan's `item_too_large`) is halved, first
+  half first, until the parts go up; a single item refused waits with the
+  space's notice, and the rest of the push goes on. Once a request was
+  refused for size, every later batch of the same sync goes in parts no
+  heavier than the heaviest that went up (`push::Room`, never stored). A
+  folder batch cut this way holds back the part that meets a conflict and
+  every part after it, and a folder too large on its own stops its space's
+  push as before. A later move or trash so
   stands, and the push never builds a revision from anything but the local
   rows. A delete, or a move into a folder this device does not have yet,
   keeps its row back for the next pull. Each kind gets four passes; past

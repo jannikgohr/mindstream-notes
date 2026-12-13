@@ -361,16 +361,14 @@ async fn pull_one_scope(
 /// to. Runs for every folder before anything new is pushed to any, see
 /// `sync::run`. A folder that fails is logged and the others go on.
 #[maybe_async::maybe_async]
-pub(super) async fn drain_scope_retiring(
-    db: &Db,
-    scopes: &[OpenScope],
-    absorbed: &mut Vec<String>,
-) {
+pub(super) async fn drain_scope_retiring(db: &Db, scopes: &[OpenScope], delta: &mut SyncDelta) {
     for open in scopes.iter().filter(|open| open.pushes()) {
         for kind in ["folder", "note", "asset"] {
             let scope = Some(open.scope());
+            let absorbed = Some(&mut delta.notes_pulled_ids);
+            let room = &mut delta.room;
             if let Err(e) =
-                drain_retiring_absorbing(db, &open.im, kind, scope, Some(&mut *absorbed)).await
+                drain_retiring_absorbing(db, &open.im, kind, scope, absorbed, room).await
             {
                 log::warn!(
                     "[sync] shared folder {}: deleting {kind}s failed: {e}",
@@ -378,6 +376,20 @@ pub(super) async fn drain_scope_retiring(
                 );
             }
         }
+        too_large_held(db, open, delta);
+    }
+}
+
+/// Tell the user an item of the shared folder was too large to go up.
+fn too_large_held(db: &Db, open: &OpenScope, delta: &mut SyncDelta) {
+    if let Some(reason) = delta
+        .room
+        .take_too_large()
+        .as_ref()
+        .and_then(AppError::limit)
+    {
+        let notice = LimitReached::in_folder(db, &open.root_folder_id, reason);
+        delta.limit_reached(notice);
     }
 }
 
@@ -406,11 +418,10 @@ pub(super) async fn push_scopes(
             // The one failure the user can do something about, or ask the
             // folder's owner to.
             if let Some(reason) = e.limit() {
-                delta
-                    .limits
-                    .push(LimitReached::in_folder(db, &open.root_folder_id, reason));
+                delta.limit_reached(LimitReached::in_folder(db, &open.root_folder_id, reason));
             }
         }
+        too_large_held(db, open, delta);
     }
 }
 

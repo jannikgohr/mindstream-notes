@@ -252,13 +252,13 @@ fn a_retiring_item_is_deleted_once_and_an_unconfirmed_one_waits() {
         .unwrap()
     };
 
-    drain_retiring(&db, &im, "note", None).unwrap();
+    drain_retiring(&db, &im, "note", None, &mut Room::default()).unwrap();
     let gone = im.fetch(confirmed.uid(), None).unwrap();
     assert!(gone.is_deleted());
     assert!(!im.fetch(unconfirmed.uid(), None).unwrap().is_deleted());
     assert_eq!(queued(&db), [unconfirmed.uid().to_string()]);
 
-    drain_retiring(&db, &im, "note", None).unwrap();
+    drain_retiring(&db, &im, "note", None, &mut Room::default()).unwrap();
     assert_eq!(
         im.fetch(confirmed.uid(), None).unwrap().etag(),
         gone.etag(),
@@ -340,7 +340,7 @@ fn a_delete_for_good_says_where_the_item_came_from() {
         Ok(())
     })
     .unwrap();
-    drain_retiring(&db, &im, "note", None).unwrap();
+    drain_retiring(&db, &im, "note", None, &mut Room::default()).unwrap();
     let gone = im.fetch(&uid, None).unwrap();
     assert!(gone.is_deleted());
     let meta = ItemMeta::of(&gone);

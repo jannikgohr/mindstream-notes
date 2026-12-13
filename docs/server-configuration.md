@@ -177,10 +177,11 @@ limit. With the defaults that is 3 GiB of the 4 GiB in `compose.yml`.
 
 The server holds a request body in memory until the request is done, and
 decoding it takes about as much again. `MINDSTREAM_MAX_BODY_BYTES` is the
-largest one body may be. A larger one is answered `413`. When the app was
-pushing notes or attachments, it leaves them on the device and says they are
-too large for the server. A reverse proxy's own `413` gets the same notice,
-which names the proxy's upload limit as the likely cause, see
+largest one body may be. A larger one is answered `413`, and so is one past a
+reverse proxy's upload limit. The app then sends the same changes in smaller
+requests, halving them until they go through. A single note or attachment
+larger than the limit stays on the device, and a notice says it is too large
+for the server and names the proxy's upload limit as the likely cause, see
 [Reverse proxy](#reverse-proxy).
 `MINDSTREAM_MAX_BODY_BYTES_IN_FLIGHT` caps what the server holds at once, and
 `MINDSTREAM_MAX_BODY_BYTES_IN_FLIGHT_PER_ADDRESS` what one address may hold of

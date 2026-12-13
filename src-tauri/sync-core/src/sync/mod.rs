@@ -291,9 +291,19 @@ pub struct SyncDelta {
     /// Pulled rows whose folder was not in their space when they came, see
     /// [`refile`].
     pub(crate) unfiled: Vec<Unfiled>,
+    /// What this sync learned of how large a request may be.
+    room: Room,
 }
 
 impl SyncDelta {
+    /// Tell the user a limit held back some of a space's push, once per
+    /// space.
+    fn limit_reached(&mut self, notice: LimitReached) {
+        if !self.limits.iter().any(|l| l.folder_id == notice.folder_id) {
+            self.limits.push(notice);
+        }
+    }
+
     /// What follows a sync that went through: the notes' keys it saw are
     /// kept for opening their rooms, and what the window has to reload is
     /// worked out. Not keeping the keys costs requests later and nothing
@@ -461,23 +471,30 @@ pub async fn run(
         // once the old one is deleted.
         for kind in ["folder", "note", "asset", "favourite"] {
             let absorbed = Some(&mut delta.notes_pulled_ids);
-            drain_retiring_absorbing(db, vault_im, kind, None, absorbed).await?;
+            drain_retiring_absorbing(db, vault_im, kind, None, absorbed, &mut delta.room).await?;
         }
     }
+    let vault_too_large = delta.room.take_too_large();
     scopes::add_sources(&shared.open, &mut sources);
-    scopes::drain_scope_retiring(db, &shared.open, &mut delta.notes_pulled_ids).await;
+    scopes::drain_scope_retiring(db, &shared.open, &mut delta).await;
     scopes::push_scopes(db, &cm, &shared.open, &mut delta, seal, &sources).await;
 
     if let Some(vault_im) = vault_push {
-        if let Err(err) = push_vault(db, vault_im, &mut delta, &sources, seal).await {
+        let pushed = push_vault(db, vault_im, &mut delta, &sources, seal).await;
+        // An item too large to go up waits, and the rest went up.
+        let held = match pushed {
+            Ok(()) => vault_too_large.or(delta.room.take_too_large()),
+            Err(err) => Some(err),
+        };
+        if let Some(err) = held {
             // A full vault is not a sync that failed. Everything was
             // pulled, the shared folders were pushed, and what could not go
             // up waits where it is. The user is told which limit it was.
             let Some(reason) = err.limit() else {
                 return Err(err.into());
             };
-            log::warn!("[sync] the server took nothing new for the vault: {err}");
-            delta.limits.push(LimitReached::in_vault(reason));
+            log::warn!("[sync] a limit held back some of the vault's push: {err}");
+            delta.limit_reached(LimitReached::in_vault(reason));
         }
     }
 
