@@ -545,39 +545,6 @@ pub fn create_as(
     load(conn, &id)
 }
 
-/// Give each plugin document of `space_id` that waits to go up without a
-/// state the seed every device builds alike (`yrs_doc::seed`), so that none
-/// goes up body-only: one an older app made or pushed, or a restore brought
-/// back. A note of a version this app does not write keeps what it has.
-pub fn seed_unsent_documents(conn: &Connection, space_id: &str) -> AppResult<()> {
-    if conn.is_autocommit() {
-        let tx = conn.unchecked_transaction()?;
-        seed_unsent_documents(&tx, space_id)?;
-        tx.commit()?;
-        return Ok(());
-    }
-    let mut stmt = conn.prepare(
-        "SELECT id, body, note_kind, payload_schema FROM notes
-          WHERE space_id = ?1 AND rev > pushed_rev AND note_kind LIKE 'plugin.%'
-            AND body != '' AND (yrs_state IS NULL OR length(yrs_state) = 0)",
-    )?;
-    let rows = stmt.query_map(params![space_id], |r| {
-        Ok((
-            r.get::<_, String>(0)?,
-            r.get::<_, String>(1)?,
-            crate::note_schema::is_known(&r.get::<_, String>(2)?, r.get(3)?),
-        ))
-    })?;
-    let stateless = rows.collect::<rusqlite::Result<Vec<_>>>()?;
-    for (id, body, _) in stateless.into_iter().filter(|(.., known)| *known) {
-        conn.execute(
-            "UPDATE notes SET yrs_state = ?2 WHERE id = ?1",
-            params![id, yrs_doc::seed(&id, &body)],
-        )?;
-    }
-    Ok(())
-}
-
 pub fn update(conn: &mut Connection, input: UpdateNote) -> AppResult<Note> {
     if let Some(parent) = &input.parent_collection_id {
         let note = [crate::tree_batch::TreeItemRef::Note {

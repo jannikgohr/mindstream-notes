@@ -670,7 +670,7 @@ moved out of reach (above):
   next save would delete the other side's edit from the text.
 - **Plugin texts started apart are copied.** From 0.5.2 a plugin document is
   seeded alike on every device that has the same body (`yrs_doc::seed`), and
-  none goes up without its text. Texts still start apart when two devices
+  none with a body goes up without its text. Texts still start apart when two devices
   seeded different bodies of a note that reached them as a body alone, or
   when 0.5.0 or 0.5.1 seeded it with a random client. They hold two texts
   with no client in common (`plugin_texts_apart`, `yrs_doc::share_history`).

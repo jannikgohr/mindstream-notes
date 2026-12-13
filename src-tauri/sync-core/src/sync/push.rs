@@ -1838,8 +1838,9 @@ mod receipt_tests {
     }
 
     /// A plugin document never goes up without its text history: a row that
-    /// has none, whatever wrote it, is seeded as every device seeds it. A note
-    /// of a version this app does not write keeps what it has.
+    /// has none, whatever wrote it, goes up with the seed every device builds
+    /// from its body, and keeps what it has. A note of a version this app does
+    /// not write goes up as it is.
     #[test]
     fn a_push_seeds_a_plugin_document_that_has_no_state() {
         let db = crate::db::open_memory_for_tests();
@@ -1864,8 +1865,17 @@ mod receipt_tests {
         assert_eq!(state("doc"), yrs_doc::seed("doc", "base"));
         assert!(state("newer").is_empty());
         assert!(state("md").is_empty());
+        let stored: Option<Vec<u8>> = db
+            .with_conn(|c| {
+                Ok(
+                    c.query_row("SELECT yrs_state FROM notes WHERE id = 'doc'", [], |r| {
+                        r.get(0)
+                    })?,
+                )
+            })
+            .unwrap();
+        assert_eq!(stored, None, "seeding is no edit of the row");
 
-        // What went up is what the row holds, so the push leaves nothing unsent.
         db.with_conn(|c| {
             let row = rows.iter().find(|row| row.id == "doc").unwrap();
             acknowledge_push(
