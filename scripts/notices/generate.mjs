@@ -29,8 +29,8 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const OUT = join(ROOT, '.output/notices');
 const UPSTREAM = join(ROOT, 'scripts/notices/upstream');
 
-/** Where a client build leaves the npm packages it bundled. */
-export const BUNDLED_PACKAGES = '.output/notices/web-packages.json';
+// Written by bundled-packages.mjs, which a production build runs.
+const BUNDLED_PACKAGES = '.output/notices/web-packages.json';
 
 const FILES = {
   app: 'static/THIRD-PARTY-NOTICES.txt',
@@ -53,6 +53,7 @@ const ACCEPTED = [
   'CC0-1.0',
   'CDLA-Permissive-2.0',
   'bzip2-1.0.6',
+  'BlueOak-1.0.0',
   // Weak copyleft: whoever gets a build must be able to get the source of
   // the files under it.
   'MPL-2.0'
@@ -63,6 +64,7 @@ const ACCEPTED = [
 const CLARIFIED = {
   'khroma@2.1.0': 'MIT',
   'svelte-toolbelt@0.10.6': 'MIT',
+  'png-js@2.0.0': 'MIT',
   // Its licence file waives every right and links CC0 1.0.
   'js-priority-queue@0.1.5': 'CC0-1.0'
 };
@@ -141,6 +143,37 @@ const PINNED = {
   }
 };
 
+// Crates that compile in C code from another project, under that project's
+// licence, which cargo-about does not see. A crate update that moves the
+// file fails `crates`.
+const VENDORED = {
+  'libdbus-sys': {
+    path: 'vendor/dbus/COPYING',
+    what: 'the D-Bus library, compiled into the Linux app',
+    licence: 'AFL-2.1 OR GPL-2.0-or-later'
+  },
+  'zstd-sys': {
+    path: 'zstd/LICENSE',
+    what: 'the Zstandard library',
+    licence: 'BSD-3-Clause'
+  }
+};
+
+// npm packages the app imports as a prebuilt bundle, which carries libraries
+// the bundle plugin cannot see. The bundle's source map names them; their
+// licences come from the copies installed here, or from upstream/ for those
+// that are not installed.
+const PREBUILT = {
+  pdfmake: {
+    map: 'build/pdfmake.js.map',
+    notInstalled: {
+      'core-js': { version: '3.49.0', licence: 'MIT' },
+      'expose-loader': { version: '5.0.1', licence: 'MIT' },
+      'file-saver': { version: '2.0.5', licence: 'MIT' }
+    }
+  }
+};
+
 // NOTICE files the hand-written sections already quote in full.
 const QUOTED_NOTICES = ['typst-assets'];
 
@@ -188,6 +221,18 @@ function noticeOf(dir) {
   return name ? readFileSync(join(dir, name), 'utf8') : null;
 }
 
+function vendoredText(krate) {
+  const vendored = VENDORED[krate.name];
+  if (!vendored) return null;
+  const path = join(dirname(krate.manifest_path), vendored.path);
+  if (!existsSync(path)) {
+    throw new Refusal(
+      `${krate.name} ${krate.version} has no ${vendored.path}. Find the licence of the C code it compiles in and update VENDORED in scripts/notices/generate.mjs.`
+    );
+  }
+  return readFileSync(path, 'utf8');
+}
+
 /** Ours, not a dependency: a path crate outside a vendor/ folder. */
 function own(krate) {
   return (
@@ -223,7 +268,8 @@ function summarize(report) {
       name: krate.name,
       version: krate.version,
       licences: [...new Set(licences.get(`${krate.name} ${krate.version}`))],
-      notice: noticeOf(dirname(krate.manifest_path))
+      notice: noticeOf(dirname(krate.manifest_path)),
+      vendored: vendoredText(krate)
     }));
   return { crates, texts };
 }
@@ -331,12 +377,82 @@ export function accepts(expression) {
 }
 
 /** @returns {Array<{name: string, version: string, licence: string, text: string | null, notice: string | null, author: string | null}>} */
+function personOf(author) {
+  if (!author) return null;
+  return typeof author === 'string' ? author : (author.name ?? null);
+}
+
+function fileIn(dir, pattern) {
+  const name = readdirSync(dir).find((file) => pattern.test(file));
+  return name ? readFileSync(join(dir, name), 'utf8') : null;
+}
+
+/** The libraries inside the prebuilt bundles the build carries. */
+function prebuiltPackages(bundled) {
+  const found = [];
+  for (const [bundle, { map, notInstalled }] of Object.entries(PREBUILT)) {
+    if (!bundled.some((entry) => entry.name === bundle)) continue;
+    const sources = JSON.parse(
+      readFileSync(join(ROOT, 'node_modules', bundle, map), 'utf8')
+    ).sources;
+    const names = new Set();
+    for (const source of sources) {
+      const match = source.match(/node_modules\/((@[^/]+\/)?[^/]+)/);
+      if (match) names.add(match[1]);
+    }
+    const missing = [];
+    for (const name of [...names].sort()) {
+      const dir = [
+        join(ROOT, 'node_modules', bundle, 'node_modules', name),
+        join(ROOT, 'node_modules', name)
+      ].find((candidate) => existsSync(join(candidate, 'package.json')));
+      if (dir) {
+        const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
+        found.push({
+          name,
+          version: pkg.version,
+          license: pkg.license ?? null,
+          licenseText: fileIn(dir, /^licen[cs]e/i),
+          noticeText: fileIn(dir, /^notice/i),
+          author: personOf(pkg.author),
+          inside: bundle
+        });
+      } else if (notInstalled[name]) {
+        const { version, licence } = notInstalled[name];
+        found.push({
+          name,
+          version,
+          license: licence,
+          licenseText: readFileSync(
+            join(UPSTREAM, `${bundle}-bundle`, name),
+            'utf8'
+          ),
+          noticeText: null,
+          author: null,
+          inside: bundle
+        });
+      } else {
+        missing.push(name);
+      }
+    }
+    if (missing.length > 0) {
+      throw new Refusal(
+        `${bundle}'s prebuilt bundle carries ${missing.join(', ')}, which are not installed here. Add each to notInstalled in PREBUILT, with its licence file in scripts/notices/upstream/${bundle}-bundle/.`
+      );
+    }
+  }
+  return found;
+}
+
 function npmPackages(collected) {
   const refused = [];
-  const packages = collected.packages.map((entry) => {
+  const entries = [
+    ...collected.packages,
+    ...prebuiltPackages(collected.packages)
+  ];
+  const packages = entries.map((entry) => {
     const licence =
-      CLARIFIED[`${entry.name}@${entry.version}`] ??
-      entry.license?.replace(/^\((.*)\)$/, '$1');
+      CLARIFIED[`${entry.name}@${entry.version}`] ?? entry.license;
     if (!licence || !accepts(licence)) {
       refused.push(
         `${entry.name}@${entry.version}: ${entry.license ?? 'no licence'}`
@@ -348,7 +464,8 @@ function npmPackages(collected) {
       licence,
       text: entry.licenseText,
       notice: entry.noticeText,
-      author: entry.author
+      author: entry.author,
+      inside: entry.inside ?? null
     };
   });
   if (refused.length > 0) {
@@ -484,6 +601,16 @@ function libraryTexts(doc, letter, crateBuilds, packages) {
     for (const { id, text, users } of build.texts) {
       for (const user of users) use(id, text, 'crates', user);
     }
+    for (const krate of build.crates) {
+      if (krate.vendored) {
+        use(
+          VENDORED[krate.name].licence,
+          krate.vendored,
+          'crates',
+          `${krate.name} ${krate.version} (${VENDORED[krate.name].what})`
+        );
+      }
+    }
   }
   const bare = new Map();
   for (const pkg of packages) {
@@ -585,8 +712,11 @@ function crateLists(doc, builds) {
       (a, b) =>
         a.name.localeCompare(b.name) || a.version.localeCompare(b.version)
     )) {
+      const vendored = krate.vendored
+        ? `; ${VENDORED[krate.name].what}: ${VENDORED[krate.name].licence}`
+        : '';
       doc.add(
-        `  ${krate.name} ${krate.version} (${krate.licences.join(' AND ')})`
+        `  ${krate.name} ${krate.version} (${krate.licences.join(' AND ')}${vendored})`
       );
     }
     doc.add('');
@@ -819,12 +949,20 @@ under. Section L gives their licence texts.
   add(
     wrap(`
 The npm packages bundled into the app's JavaScript, with the licence each
-states. Section L gives their licence texts.
+states. Section L gives their licence texts. A package that comes inside
+another's prebuilt bundle is named with it; its version is the one installed
+with the source, and the bundle may carry another.
 `)
   );
   add('');
-  for (const pkg of packages) {
-    add(`  ${pkg.name} ${pkg.version} (${pkg.licence})`);
+  for (const pkg of [...packages].sort(
+    (a, b) =>
+      a.name.localeCompare(b.name) ||
+      a.version.localeCompare(b.version) ||
+      (a.inside ?? '').localeCompare(b.inside ?? '')
+  )) {
+    const inside = pkg.inside ? `, inside ${pkg.inside}` : '';
+    add(`  ${pkg.name} ${pkg.version} (${pkg.licence}${inside})`);
   }
   add('');
 

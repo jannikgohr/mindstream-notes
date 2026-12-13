@@ -2,7 +2,9 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import license from 'rollup-plugin-license';
-import { BUNDLED_PACKAGES } from './generate.mjs';
+
+// generate.mjs reads it from here.
+const BUNDLED_PACKAGES = '.output/notices/web-packages.json';
 
 /** @type {Map<string, object>} */
 const found = new Map();
@@ -62,9 +64,9 @@ export function bundledPackages() {
           if (ssr) return;
           const file = join(root, BUNDLED_PACKAGES);
           mkdirSync(dirname(file), { recursive: true });
-          const packages = [...found.values()].sort((a, b) =>
-            `${a.name}@${a.version}`.localeCompare(`${b.name}@${b.version}`)
-          );
+          const packages = [...found]
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([, entry]) => entry);
           const lockfile = readFileSync(join(root, 'pnpm-lock.yaml'));
           writeFileSync(
             file,

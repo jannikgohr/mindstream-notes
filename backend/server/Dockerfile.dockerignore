@@ -21,7 +21,7 @@ vendor/etebase-rs/target
 !src
 !static
 !scripts/browser
-!scripts/notices/*.mjs
+!scripts/notices/bundled-packages.mjs
 !packages
 !plugins
 !plugin-sdk

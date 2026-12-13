@@ -12,6 +12,7 @@ test('a conjunction needs every part accepted', () => {
   assert.equal(accepts('MIT AND Zlib'), true);
   assert.equal(accepts('MIT AND GPL-3.0-only'), false);
   assert.equal(accepts('(MIT AND Zlib) OR GPL-3.0-only'), true);
+  assert.equal(accepts('(MIT) OR (Apache-2.0)'), true);
 });
 
 test('an exception must be accepted together with its licence', () => {

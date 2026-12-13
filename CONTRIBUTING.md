@@ -177,6 +177,10 @@ and commit what changed. CI checks both files against the lockfiles, in the
 - a crate or package has a licence the generator does not accept or cannot
   read (`ACCEPTED` and `CLARIFIED` in the script; add one only after reading
   the licence),
+- pdfmake's prebuilt bundle carries a library that is not installed and has
+  no licence file in `upstream/pdfmake-bundle/` (`PREBUILT`), or a crate that
+  compiles in C code from another project no longer has that project's licence
+  file where `VENDORED` expects it,
 - a part that sections 1 and 2 describe by hand moved to another version
   (`PINNED`). Read its entry again and refresh its upstream copy, see
   [`scripts/notices/upstream/README.md`](scripts/notices/upstream/README.md).
