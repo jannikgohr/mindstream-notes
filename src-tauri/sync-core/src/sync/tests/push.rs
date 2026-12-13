@@ -2081,7 +2081,7 @@ fn an_item_that_keeps_changing_holds_back_no_other_space() {
             on.clone(),
             Rc::new(move || {
                 count.set(count.get() + 1);
-                let n = i64::try_from(count.get()).unwrap();
+                let n = i64::from(count.get());
                 there
                     .with_conn(|c| {
                         if hot_in_vault {
