@@ -99,10 +99,15 @@ plugin's document. Two cases don't:
   rename alone counts too.
 
 The note keeps the version on the server, and a device whose version differs
-puts its own in a new note next to it, named
-`<title> (conflict, <device name>, <date>)`, or `<title> (conflict, <date>)`
-for an edit that hadn't been saved yet. Compare the two and delete the one
-you don't need.
+puts its own in a new note next to it, named `<title> (conflict, <date>)`.
+Two devices that hold the same changes make one such note. Compare the two
+and delete the one you don't need. The new note doesn't get the star, and
+data a plugin keeps on the note, such as the Journal's day, stays with the
+note only.
+
+Data a plugin wrote to a note on your device is lost if it hadn't synced when
+someone moved the note to a place your device can't follow, or when a newer
+version of the app changed the note.
 
 ### Your changes to a shared folder wait for its owner to update
 

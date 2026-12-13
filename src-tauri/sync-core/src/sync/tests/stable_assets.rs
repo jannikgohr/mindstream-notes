@@ -512,7 +512,9 @@ fn notes_that_leave_a_share_one_by_one_each_take_the_attachment_along() {
 fn a_conflict_copy_keeps_the_attachment_when_the_note_that_made_it_goes() {
     let db = device(&yrs_doc::init_with_markdown(&body()));
     let copy = db
-        .with_conn(|c| crate::sync::claim::keep_as_copy(c, "n"))
+        .with_conn(|c| {
+            crate::sync::claim::keep_copy(c, "n", crate::sync::claim::CopyPlace::Instead)
+        })
         .unwrap();
     db.with_conn(|c| mindstream_storage_core::notes::purge(c, "stay"))
         .unwrap();

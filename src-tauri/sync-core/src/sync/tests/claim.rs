@@ -1558,8 +1558,10 @@ fn a_member_keeps_its_edited_note_of_a_deleted_folder_at_the_top() {
 fn a_copy_made_elsewhere_takes_in_what_this_device_holds_beyond_its_text() {
     use mindstream_storage_core::yrs_doc;
     let db = device();
-    let theirs = yrs_doc::init_with_markdown("theirs");
-    let ours = yrs_doc::init_with_markdown("ours");
+    // Both grew from the note's state, as two devices that synced it.
+    let base = yrs_doc::editor_state_for_tests("base");
+    let theirs = yrs_doc::append_editor_block_for_tests(&base, 7, "theirs", None);
+    let ours = yrs_doc::append_editor_block_for_tests(&base, 8, "ours", None);
     note(&db, "d", Some("G"), Some("uid_d"), true, key(10));
     let copy = mindstream_storage_core::notes::copy_id("d", "");
     db.with_conn(|c| {
@@ -1571,6 +1573,128 @@ fn a_copy_made_elsewhere_takes_in_what_this_device_holds_beyond_its_text() {
             "INSERT INTO notes (id, parent_collection_id, title, created, modified, space_id,
                  pushed_rev, yrs_state)
              VALUES (?1, 'G', 'd (conflict)', 1, 1000, 'G', 1, ?2)",
+            params![copy, theirs],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    deleted(&db, "uid_d", Some("G"), &moved_to("R", "uid_rd", key(20)));
+    let state: Vec<u8> = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT yrs_state FROM notes WHERE id = ?1",
+                params![copy],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert!(yrs_doc::contains_state(&state, &ours));
+    assert!(yrs_doc::contains_state(&state, &theirs));
+}
+
+/// Another device kept the same text as a copy, and this device renamed and
+/// tagged the note later: the copy takes the later name and both tags.
+#[test]
+fn a_copy_made_elsewhere_takes_a_later_rename_and_the_tags() {
+    let db = device();
+    note(&db, "d", Some("G"), Some("uid_d"), true, key(10));
+    let copy = mindstream_storage_core::notes::copy_id("d", "");
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE notes SET title = 'Renamed', modified = 2000 WHERE id = 'd'",
+            [],
+        )?;
+        c.execute(
+            "INSERT INTO note_tags(note_id, tag) VALUES ('d', 'here')",
+            [],
+        )?;
+        c.execute(
+            "INSERT INTO note_versions (id, note_id, created, note_kind, body, size)
+             VALUES ('v', 'd', 1, 'markdown', x'00', 1)",
+            [],
+        )?;
+        c.execute(
+            "INSERT INTO notes (id, parent_collection_id, title, created, modified, space_id,
+                 pushed_rev, tags_state)
+             VALUES (?1, 'G', 'd (conflict, 1970-01-01)', 1, 1000, 'G', 1, ?2)",
+            params![copy, crate::sync::tags_crdt::init(&["there".into()])],
+        )?;
+        c.execute(
+            "INSERT INTO note_tags(note_id, tag) VALUES (?1, 'there')",
+            params![copy],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    deleted(&db, "uid_d", Some("G"), &moved_to("R", "uid_rd", key(20)));
+
+    assert_eq!(
+        notes_in(&db, Some("G")),
+        [(copy.clone(), "Renamed (conflict, 1970-01-01)".to_string())]
+    );
+    let tags = db
+        .with_conn(|c| crate::sync::local_rows::load_tags_for_note(c, &copy))
+        .unwrap();
+    assert_eq!(tags, ["here", "there"]);
+    let history: String = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT note_id FROM note_versions WHERE id = 'v'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(history, copy, "the copy takes the note's history");
+    // An earlier name here does not undo the other device's.
+    let db = device();
+    note(&db, "d", Some("G"), Some("uid_d"), true, key(10));
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO notes (id, parent_collection_id, title, created, modified, space_id,
+                 pushed_rev)
+             VALUES (?1, 'G', 'Theirs (conflict, 1970-01-01)', 1, 5000, 'G', 1)",
+            params![copy],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    deleted(&db, "uid_d", Some("G"), &moved_to("R", "uid_rd", key(20)));
+    assert_eq!(
+        notes_in(&db, Some("G")),
+        [(copy, "Theirs (conflict, 1970-01-01)".to_string())]
+    );
+}
+
+/// Two devices drew on a blank drawing before either synced, and both kept
+/// it as the same copy: the strokes of both are in it, though each started
+/// its own.
+#[test]
+fn a_copy_of_a_drawing_takes_strokes_started_apart() {
+    use mindstream_storage_core::yrs_doc;
+    use yrs::{Map, ReadTxn, StateVector, Transact};
+    let drawn = |key: &str| {
+        let doc = yrs::Doc::new();
+        let elements = doc.get_or_insert_map("excalidraw:elements");
+        elements.insert(&mut doc.transact_mut(), key, "stroke");
+        let state = doc
+            .transact()
+            .encode_state_as_update_v1(&StateVector::default());
+        state
+    };
+    let (theirs, ours) = (drawn("theirs"), drawn("ours"));
+    let db = device();
+    note(&db, "d", Some("G"), Some("uid_d"), true, key(10));
+    let copy = mindstream_storage_core::notes::copy_id("d", "");
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE notes SET yrs_state = ?1, note_kind = 'freeform' WHERE id = 'd'",
+            params![ours],
+        )?;
+        c.execute(
+            "INSERT INTO notes (id, parent_collection_id, title, created, modified, space_id,
+                 pushed_rev, yrs_state, note_kind)
+             VALUES (?1, 'G', 'd (conflict)', 1, 1000, 'G', 1, ?2, 'freeform')",
             params![copy, theirs],
         )?;
         Ok(())

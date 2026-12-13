@@ -350,6 +350,14 @@ pub fn copy_id(note_id: &str, body: &str) -> String {
     format!("note_{}", derived_uuid(&[note_id, body]))
 }
 
+/// Whether `id` is one [`copy_id`] gives: its uuid is the custom version 8,
+/// which no other note id has.
+pub fn is_copy_id(id: &str) -> bool {
+    id.strip_prefix("note_")
+        .and_then(|uuid| uuid::Uuid::parse_str(uuid).ok())
+        .is_some_and(|uuid| uuid.get_version_num() == 8)
+}
+
 fn derived_uuid(parts: &[&str]) -> uuid::Uuid {
     use sha2::{Digest, Sha256};
     let mut hash = Sha256::new();
