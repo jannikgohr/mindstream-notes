@@ -4,9 +4,11 @@ import type { Collection, NoteSummary } from '$lib/api';
 const lookup = vi.hoisted(() =>
   vi.fn(async (_ids: string[]) => ['gone', 'restored'])
 );
+const loadTree = vi.hoisted(() => vi.fn());
 vi.mock('$lib/api', async (original) => ({
   ...(await original<typeof import('$lib/api')>()),
-  deletedNotesAmong: lookup
+  deletedNotesAmong: lookup,
+  loadTree
 }));
 
 const { tree } = await import('$lib/stores/tree.svelte');
@@ -124,6 +126,26 @@ describe('noteLinkTarget', () => {
     await Promise.resolve();
     stop();
     expect(opened).toEqual(['arriving']);
+  });
+
+  it('reloads the tree before it calls a linked note unknown', async () => {
+    toasts.items.length = 0;
+    const known = tree.notesById;
+    loadTree.mockImplementation(async () => ({
+      tree: [],
+      notesById: { ...known, pulled: note('pulled') },
+      collectionsById: tree.collectionsById
+    }));
+    const opened = new Promise<string>((resolve) => {
+      const stop = subscribeOpenNoteRequest((id) => {
+        stop();
+        resolve(id);
+      });
+    });
+    expect(followMissingNoteLink('pulled')).toBe(true);
+    expect(await opened).toBe('pulled');
+    expect(toasts.items).toHaveLength(0);
+    loadTree.mockReset();
   });
 });
 
