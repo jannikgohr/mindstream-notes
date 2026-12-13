@@ -417,11 +417,21 @@ listed artifacts the first time the preview opens; load a `webScript` with
 
 The app replaces what is in `root` with the returned `text`, as HTML for
 `text/html` and `image/svg+xml` and as plain text otherwise. Returning `null`
-empties `root`, so return the output rather than drawing into `root`. The
-frame allows no network access and cannot reach the app. Load larger files, such as a Wasm
-engine, as [`artifacts`](#artifacts): each listed id arrives in `artifacts`
-with its bytes and a `blob:` URL. `allowEval: true` permits `eval`, which some
+empties `root`, so return the output rather than drawing into `root`.
+Scripts and event handlers in that HTML do not run.
+
+The frame allows no network access, cannot leave its page and cannot reach
+the app. Load larger files, such as a Wasm engine, as
+[`artifacts`](#artifacts): each listed id arrives in `artifacts` with its
+bytes and a `blob:` URL. `allowEval: true` permits `eval`, which some
 generated Wasm glue code needs.
+
+Where a webview preview runs:
+
+- Linux desktop app: the preview runs as described here.
+- Windows and macOS desktop apps, Android and the browser version: the
+  preview pane shows "This preview is not supported on this device yet."
+  The text editor works as usual.
 
 ### noteExporters
 

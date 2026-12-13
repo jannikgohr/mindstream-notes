@@ -42,6 +42,7 @@ mod preparation;
 pub mod preview_service;
 pub mod settings;
 pub mod signing;
+pub mod webview_preview;
 
 /// Where a plugin came from. Governs the integrity gate: builtins are trusted,
 /// installed plugins must keep a matching accepted hash.

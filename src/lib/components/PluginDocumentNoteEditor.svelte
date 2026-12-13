@@ -34,6 +34,10 @@
     previewProxyUrl,
     PREVIEW_PROXY_READY
   } from '$lib/plugins/preview-service';
+  import {
+    webviewPreviewsSupported,
+    webviewPreviewUrl
+  } from '$lib/plugins/webview-preview';
   import PluginPdfPreview from './PluginPdfPreview.svelte';
   import TrashBanner from './note-editor/TrashBanner.svelte';
   import ViewOnlyBanner from './note-editor/ViewOnlyBanner.svelte';
@@ -134,6 +138,8 @@
   } | null>(null);
   let editorListener: EditorListener | null = null;
   let webviewLoadToken = 0;
+  /** The current frame said `ready`: its document can take init. */
+  let webviewFrameReady = false;
   let webviewInitSent = false;
   let webviewInitialized = false;
   let webviewEntry = '';
@@ -222,8 +228,13 @@
   });
   const iframeSrcdoc = $derived(buildPreviewDocument(previewMime, previewText));
   const webviewPreview = $derived(contributionRef?.contribution.render.webview);
-  const previewSrcdoc = $derived(
-    webviewPreview ? buildWebviewPreviewDocument() : iframeSrcdoc
+  const webviewFrameSrc = $derived(
+    webviewPreview && webviewPreviewsSupported()
+      ? webviewPreviewUrl({
+          ...readPreviewTheme(),
+          allowEval: webviewPreview.allowEval === true
+        })
+      : null
   );
   const requiredToolId = $derived(
     contributionRef?.contribution.render.requiresNativeTool
@@ -661,7 +672,7 @@
     webviewInitialized = false;
     webviewEntry = '';
     webviewArtifacts = [];
-    if (!ref || !webview) return;
+    if (!ref || !webview || !webviewPreviewsSupported()) return;
     void (async () => {
       try {
         const entry = await readPluginFile(ref.pluginId, webview.entry);
@@ -685,20 +696,6 @@
         renderError = toErrorMessage(err);
       }
     })();
-  });
-
-  $effect(() => {
-    if (!webviewPreview) return;
-    const iframe = previewIframe;
-    if (!iframe) return;
-    webviewInitSent = false;
-    webviewInitialized = false;
-    const onLoad = () => {
-      sendWebviewInit();
-      scheduleRender(0);
-    };
-    iframe.addEventListener('load', onLoad);
-    return () => iframe.removeEventListener('load', onLoad);
   });
 
   function onSourceInput(value: string) {
@@ -997,7 +994,12 @@
   }
 
   function sendWebviewInit() {
-    if (!webviewPreview || !previewIframe?.contentWindow || !webviewEntry) {
+    if (
+      !webviewPreview ||
+      !webviewFrameReady ||
+      !previewIframe?.contentWindow ||
+      !webviewEntry
+    ) {
       return;
     }
     if (webviewInitSent || webviewInitialized) return;
@@ -1042,7 +1044,15 @@
     if (!raw || typeof raw !== 'object') return;
     const message = raw as Record<string, unknown>;
     if (message.type === 'mindstream-plugin-preview-ready') {
+      webviewFrameReady = true;
+      webviewInitSent = false;
+      webviewInitialized = false;
       sendWebviewInit();
+      return;
+    }
+    if (message.type === 'mindstream-plugin-preview-failed') {
+      rendering = false;
+      renderError = String(message.error);
       return;
     }
     if (message.type === 'mindstream-plugin-preview-initialized') {
@@ -1141,120 +1151,6 @@
     return `<!doctype html><html><body><pre>${escapeHtml(text)}</pre></body></html>`;
   }
 
-  function buildWebviewPreviewDocument(): string {
-    const previewDocumentTheme = readPreviewTheme();
-    const scriptSources = [
-      "'unsafe-inline'",
-      'blob:',
-      "'wasm-unsafe-eval'",
-      ...(webviewPreview?.allowEval ? ["'unsafe-eval'"] : [])
-    ].join(' ');
-    return [
-      '<!doctype html><html><head><meta charset="utf-8">',
-      '<meta name="viewport" content="width=device-width,initial-scale=1">',
-      `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${scriptSources}; style-src 'unsafe-inline'; img-src blob: data:; font-src blob: data:; worker-src blob:; connect-src 'none'">`,
-      /* The iframe is a separate document, so app.css tokens do not reach it —
-         the resolved values are read from the host and inlined instead. This
-         used to hardcode a light page (#fff on #111827), which left every
-         plugin webview preview stuck in light mode inside a dark app. */
-      `<style>html,body,#plugin-preview-root{height:100%;margin:0}body{background:${previewDocumentTheme.bg};color:${previewDocumentTheme.fg};font:15px/1.55 system-ui,sans-serif}</style>`,
-      '</head><body><div id="plugin-preview-root"></div>',
-      '<scr',
-      `ipt>${webviewBootstrapScript()}</scr`,
-      'ipt></body></html>'
-    ].join('');
-  }
-
-  function webviewBootstrapScript(): string {
-    return `
-const parentWindow = window.parent;
-let modulePromise = null;
-let pendingRender = null;
-let artifactUrls = new Map();
-function mimeForArtifact(artifact) {
-  if (artifact.kind === 'wasm') return 'application/wasm';
-  if (artifact.kind === 'webScript' || /\\.m?js$/i.test(artifact.fileName || '')) return 'text/javascript';
-  return 'application/octet-stream';
-}
-function renderPreview(preview) {
-  const root = document.getElementById('plugin-preview-root');
-  if (!root) return;
-  if (!preview) {
-    root.textContent = '';
-    return;
-  }
-  const mime = preview.mime || 'text/plain';
-  const text = typeof preview.text === 'string' ? preview.text : '';
-  if (mime === 'text/html' || mime === 'image/svg+xml') {
-    root.innerHTML = text;
-  } else {
-    root.textContent = text;
-  }
-}
-async function init(message) {
-  for (const url of artifactUrls.values()) URL.revokeObjectURL(url);
-  artifactUrls = new Map();
-  const artifacts = {};
-  for (const artifact of message.artifacts || []) {
-    const blob = new Blob([artifact.bytes], { type: mimeForArtifact(artifact) });
-    const url = URL.createObjectURL(blob);
-    artifactUrls.set(artifact.id, url);
-    artifacts[artifact.id] = {
-      id: artifact.id,
-      kind: artifact.kind,
-      fileName: artifact.fileName,
-      bytes: artifact.bytes,
-      url
-    };
-  }
-  const entryUrl = URL.createObjectURL(new Blob([message.entry], { type: 'text/javascript' }));
-  modulePromise = import(entryUrl).then((mod) => {
-    URL.revokeObjectURL(entryUrl);
-    return { mod, artifacts };
-  });
-  await modulePromise;
-  parentWindow.postMessage({ type: 'mindstream-plugin-preview-initialized' }, '*');
-  if (pendingRender) {
-    const next = pendingRender;
-    pendingRender = null;
-    void render(next);
-  }
-}
-async function render(message) {
-  if (!modulePromise) {
-    pendingRender = message;
-    return;
-  }
-  try {
-    const { mod, artifacts } = await modulePromise;
-    if (typeof mod.render !== 'function') throw new Error('Preview module must export render(input, ctx)');
-    const result = await mod.render(message.input, {
-      artifacts,
-      root: document.getElementById('plugin-preview-root')
-    });
-    renderPreview(result && result.preview ? result.preview : result);
-    parentWindow.postMessage({
-      type: 'mindstream-plugin-preview-result',
-      token: message.token,
-      diagnostics: result && Array.isArray(result.diagnostics) ? result.diagnostics : []
-    }, '*');
-  } catch (err) {
-    parentWindow.postMessage({
-      type: 'mindstream-plugin-preview-result',
-      token: message.token,
-      error: err instanceof Error ? err.message : String(err)
-    }, '*');
-  }
-}
-window.addEventListener('message', (event) => {
-  const message = event.data || {};
-  if (message.type === 'mindstream-plugin-preview-init') void init(message);
-  if (message.type === 'mindstream-plugin-preview-render') void render(message);
-});
-parentWindow.postMessage({ type: 'mindstream-plugin-preview-ready' }, '*');
-`;
-  }
-
   function escapeHtml(value: string): string {
     return value
       .replace(/&/g, '&amp;')
@@ -1277,6 +1173,13 @@ parentWindow.postMessage({ type: 'mindstream-plugin-preview-ready' }, '*');
       editorListener = null;
     }
     window.removeEventListener('message', onWebviewMessage);
+  });
+
+  $effect(() => {
+    void previewIframe;
+    webviewFrameReady = false;
+    webviewInitSent = false;
+    webviewInitialized = false;
   });
 
   $effect(() => {
@@ -1443,13 +1346,27 @@ parentWindow.postMessage({ type: 'mindstream-plugin-preview-ready' }, '*');
             {:else}
               <div class="min-h-0 flex-1 bg-muted/40"></div>
             {/if}
+          {:else if webviewFrameSrc}
+            <iframe
+              bind:this={previewIframe}
+              class="min-h-0 flex-1"
+              title={tUi('plugins.preview.note')}
+              sandbox="allow-scripts"
+              src={webviewFrameSrc}
+            ></iframe>
+          {:else if webviewPreview}
+            <div
+              class="flex min-h-0 flex-1 items-center justify-center p-6 text-center text-sm text-muted-foreground"
+            >
+              {tUi('plugins.preview.webviewUnsupported')}
+            </div>
           {:else}
             <iframe
               bind:this={previewIframe}
               class="min-h-0 flex-1 bg-white"
               title={tUi('plugins.preview.note')}
-              sandbox={webviewPreview ? 'allow-scripts' : ''}
-              srcdoc={previewSrcdoc}
+              sandbox=""
+              srcdoc={iframeSrcdoc}
             ></iframe>
           {/if}
         </section>
