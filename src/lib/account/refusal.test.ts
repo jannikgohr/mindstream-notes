@@ -87,11 +87,22 @@ describe('describeRefusal', () => {
     expect(describeRefusal(refused('space_limit'))).toMatch(
       /no more shared folders/
     );
-    for (const reason of ['storage_full', 'item_too_large', 'plan_lapsed']) {
+    for (const reason of [
+      'storage_full',
+      'item_too_large',
+      'too_large_for_server',
+      'plan_lapsed'
+    ]) {
       expect(describeRefusal(refused(reason)), reason).not.toBe(
         'in the words of the server'
       );
     }
+  });
+
+  it('has a sentence for a server that failed', () => {
+    expect(describeRefusal(refused('server_failed'))).not.toBe(
+      'in the words of the server'
+    );
   });
 
   it('passes on the message for a reason it has no sentence for', () => {

@@ -179,7 +179,9 @@ The server holds a request body in memory until the request is done, and
 decoding it takes about as much again. `MINDSTREAM_MAX_BODY_BYTES` is the
 largest one body may be. A larger one is answered `413`. When the app was
 pushing notes or attachments, it leaves them on the device and says they are
-too large to sync, as it does for an attachment over a plan's size limit.
+too large for the server. A reverse proxy's own `413` gets the same notice,
+which names the proxy's upload limit as the likely cause, see
+[Reverse proxy](#reverse-proxy).
 `MINDSTREAM_MAX_BODY_BYTES_IN_FLIGHT` caps what the server holds at once, and
 `MINDSTREAM_MAX_BODY_BYTES_IN_FLIGHT_PER_ADDRESS` what one address may hold of
 that. Past either, the server answers `503` and the app

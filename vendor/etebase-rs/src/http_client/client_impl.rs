@@ -115,6 +115,10 @@ impl Response {
                     detail: content.detail.unwrap_or(code).to_string(),
                 }
             }
+            413 => Error::TooLarge(format!(
+                "HTTP error 413! Detail: '{}'",
+                content.detail.unwrap_or("null")
+            )),
             status => Error::Http(format!(
                 "HTTP error {}! Code: '{}'. Detail: '{}'",
                 status,
@@ -186,6 +190,11 @@ mod tests {
                 .unwrap_err();
             assert!(matches!(bare, Error::Http(_)), "{status}: {bare:?}");
         }
+        // A proxy's own limit on a request body, nginx's 1 MiB by default.
+        let bare = Response::new(b"<html>413</html>".to_vec(), 413)
+            .error_for_status()
+            .unwrap_err();
+        assert!(matches!(bare, Error::TooLarge(_)), "{bare:?}");
     }
 
     #[test]

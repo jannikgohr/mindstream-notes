@@ -208,6 +208,21 @@ describe('reportSyncLimits', () => {
     expect(shown.every((n) => !/\{\w+\}/.test(n.message))).toBe(true);
   });
 
+  it('speaks of the server, not a plan, for a body too large for it', () => {
+    reportSyncLimits([
+      { ...VAULT_FULL, reason: 'too_large_for_server' },
+      { ...ADAS_FOLDER_FULL, reason: 'too_large_for_server' }
+    ]);
+    const shown = texts();
+    expect(shown).toHaveLength(2);
+    for (const { title, message } of shown) {
+      expect(title).toContain('too large');
+      expect(message).not.toMatch(/\bplan\b/);
+      expect(message).toMatch(/proxy/);
+      expect(message).not.toMatch(/\{\w+\}/);
+    }
+  });
+
   it('still says something for a limit it has no sentence for', () => {
     reportSyncLimits([{ ...ADAS_FOLDER_FULL, reason: 'a_new_limit' }]);
     const [{ title, message }] = texts();
