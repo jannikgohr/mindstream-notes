@@ -672,10 +672,10 @@ server.
   long as the limit holds. In a folder someone else shared it names the folder
   and its owner, because the person typing can only ask them.
 
-  Two things about this are rough. A device that is over a limit asks again
-  with every sync, which costs two requests each time. And a push is one
-  transaction for each kind of thing, so one attachment that is too large
-  holds back the other attachments in the same space until it is removed.
+  A device that is over a limit asks again with every sync, which costs two
+  requests each time. One note or attachment too large for the plan, the
+  server or a proxy waits on its own: the push halves the request it was in
+  until the rest goes up.
 
 - **Both sides of a share must be on the same server.** A managed account
   cannot share with a self-hosted one.

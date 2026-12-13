@@ -203,57 +203,296 @@ fn passes_spent(kind: &str, scope: Option<&str>) {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Batch {
     /// Not at all. A batch of folders can swap two folders' places, and
-    /// half of it would leave other devices a cycle.
+    /// half of it would leave other devices a cycle. A batch cut for size
+    /// holds back the part that met the revision, or the item too large on
+    /// its own, and every part after it.
     Whole,
     /// Without the items the server names. Every other item goes up at once.
     Split,
 }
 
-/// Send `items` in one transaction. Returns the uids of the items that did
-/// not go up because the server has a revision of them this push did not
-/// build on: the push takes that revision in first and goes again. Empty
-/// when everything went up.
+/// What this sync run learned of the largest request the server, and
+/// whatever is in front of it, takes. Never kept past the run: a proxy's
+/// limit can change, and nothing tells the app.
+#[derive(Debug, Default)]
+pub(super) struct Room {
+    /// The lightest request refused as too large.
+    refused: Option<usize>,
+    /// The heaviest request that went up after one was refused, lighter
+    /// than `refused`.
+    fits: usize,
+    /// An item too large to go up on its own, as the server or proxy said
+    /// it. Its space's push reports it once the rest went up.
+    too_large: Option<AppError>,
+}
+
+impl Room {
+    /// The most the items of one request weigh, once a request was refused
+    /// for size: the heaviest that went up since, or half the refused one
+    /// until one did. Without a refusal, a batch goes up whole.
+    fn cap(&self) -> Option<usize> {
+        self.refused.map(|refused| {
+            if self.fits > 0 {
+                self.fits
+            } else {
+                refused / 2
+            }
+        })
+    }
+
+    fn went_up(&mut self, weight: usize) {
+        if self.refused.is_some_and(|refused| weight < refused) {
+            self.fits = self.fits.max(weight);
+        }
+    }
+
+    fn refused(&mut self, weight: usize) {
+        let refused = self.refused.map_or(weight, |seen| seen.min(weight));
+        self.refused = Some(refused);
+        if self.fits >= refused {
+            self.fits = 0;
+        }
+    }
+
+    fn hold_too_large(&mut self, err: AppError) {
+        self.too_large.get_or_insert(err);
+    }
+
+    /// The item too large to go up held back since the last call, for the
+    /// space's notice.
+    pub(super) fn take_too_large(&mut self) -> Option<AppError> {
+        self.too_large.take()
+    }
+}
+
+/// Whether the server or a proxy in front of it refused a request for its
+/// size, so that less of it may go up.
+fn too_large(err: &AppError) -> bool {
+    err.limit().is_some_and(|reason| {
+        reason == crate::server::REASON_TOO_LARGE_FOR_SERVER
+            || reason == etebase::refusal::ITEM_TOO_LARGE
+    })
+}
+
+/// What [`commit`] got up of a batch.
+#[derive(Default)]
+struct Committed {
+    /// The uids of the items that went up.
+    up: HashSet<String>,
+    /// Some items met a revision this push did not build on: the push takes
+    /// it in first and goes again.
+    held: bool,
+    /// Some moves met a change on the server and wait for the next sync,
+    /// whose pull sees what changed.
+    moves_wait: bool,
+    /// An item too large to go up on its own, held back.
+    too_large: Option<AppError>,
+    /// A request failed otherwise. What went up before it is in `up`, and
+    /// is acknowledged before this is returned.
+    failed: Option<AppError>,
+}
+
+impl Committed {
+    fn went_up(&self, item: &Item) -> bool {
+        self.up.contains(item.uid())
+    }
+}
+
+/// How a pass ends once what went up of it is acknowledged: a failed
+/// request fails the push, an item too large waits with its space's notice,
+/// and items that met a revision go again.
+fn finish(committed: Committed, room: &mut Room) -> AppResult<Pass> {
+    if let Some(err) = committed.failed {
+        return Err(err);
+    }
+    if let Some(err) = committed.too_large {
+        room.hold_too_large(err);
+    }
+    Ok(if committed.held {
+        Pass::Again
+    } else {
+        Pass::Done
+    })
+}
+
+/// Send `items`, each with the delete its move finishes (`moves`, by
+/// index, with the collection it is in), in as few requests as go through.
 ///
-/// The server stores all or nothing, and names the items it refused. A
-/// `Split` batch goes again without them right away. An answer that names
-/// none of the items sent (an older or foreign server) holds them all.
+/// The server stores each request all or nothing. One it refuses as too
+/// large, its own limit's, a proxy's or a plan's on one item, is halved,
+/// first half first, until the parts go up: a single item refused is too
+/// large on its own and only it is held back, or in a `Whole` batch it and
+/// every part after it. After such a refusal the
+/// sync's later batches go in parts no heavier than what went up (`Room`).
+///
+/// A request that meets a revision this push did not build on is answered
+/// with the items it names. A `Split` batch goes again without them right
+/// away; an answer that names none of the items sent (an older or foreign
+/// server) holds the part back. A move that meets a change waits for the
+/// next sync, and the rest of its part goes again.
 #[maybe_async::maybe_async]
 async fn commit(
     im: &ItemManager,
     items: &[Item],
+    moves: &[Option<(&str, &Item)>],
     doing: &str,
     batch: Batch,
-) -> AppResult<HashSet<String>> {
-    let mut held = HashSet::new();
-    for _ in 0..PASSES {
-        let rest = || items.iter().filter(|item| !held.contains(item.uid()));
-        if rest().next().is_none() {
-            break;
-        }
-        #[cfg(test)]
-        tests::committing();
-        match im.transaction(rest(), None).await {
-            Ok(()) => return Ok(held),
-            Err(EtebaseError::Conflict(conflict)) => {
-                log::warn!("[sync] {doing} met a newer revision: {conflict}");
-                if batch == Batch::Whole {
-                    break;
+    room: &mut Room,
+) -> Committed {
+    let source = |i: usize| moves.get(i).copied().flatten();
+    let mut weights: Vec<Option<usize>> = vec![None; items.len()];
+    let mut weigh = |part: &[usize]| -> usize {
+        part.iter()
+            .map(|&i| {
+                *weights[i].get_or_insert_with(|| {
+                    let delete = source(i).map(|(_, item)| item);
+                    weight(im, [&items[i]].into_iter().chain(delete))
+                })
+            })
+            .sum()
+    };
+    let mut out = Committed::default();
+    let mut queue: std::collections::VecDeque<Vec<usize>> = match room.cap() {
+        None => [(0..items.len()).collect()].into(),
+        Some(cap) => {
+            let mut parts: std::collections::VecDeque<Vec<usize>> = Default::default();
+            let mut load = 0;
+            for i in 0..items.len() {
+                let w = weigh(&[i]);
+                match parts.back_mut() {
+                    Some(part) if load + w <= cap => {
+                        part.push(i);
+                        load += w;
+                    }
+                    _ => {
+                        parts.push_back(vec![i]);
+                        load = w;
+                    }
                 }
-                let named: Vec<&str> = conflict
-                    .items
-                    .iter()
-                    .map(String::as_str)
-                    .filter(|uid| rest().any(|item| item.uid() == *uid))
-                    .collect();
-                if named.is_empty() {
-                    break;
-                }
-                held.extend(named.into_iter().map(str::to_string));
             }
-            Err(e) => return Err(crate::error::from_server(doing, e)),
+            parts
+        }
+    };
+    let mut held: HashSet<usize> = HashSet::new();
+    // Once a move met a change, every move of the batch waits: a folder must
+    // not move in after its parent stayed behind.
+    let mut moves_wait = false;
+    'parts: while let Some(mut part) = queue.pop_front() {
+        for _ in 0..PASSES {
+            part.retain(|&i| !held.contains(&i) && !(moves_wait && source(i).is_some()));
+            if part.is_empty() {
+                continue 'parts;
+            }
+            let sent: Vec<&Item> = part.iter().map(|&i| &items[i]).collect();
+            let mut sources: Vec<(&str, Vec<&Item>)> = Vec::new();
+            for (space, item) in part.iter().filter_map(|&i| source(i)) {
+                match sources.iter_mut().find(|(of, _)| *of == space) {
+                    Some((_, list)) => list.push(item),
+                    None => sources.push((space, vec![item])),
+                }
+            }
+            match request(im, &sent, &sources).await {
+                Ok(()) => {
+                    if room.refused.is_some() {
+                        room.went_up(weigh(&part));
+                    }
+                    out.up
+                        .extend(sent.iter().map(|item| item.uid().to_string()));
+                    continue 'parts;
+                }
+                Err(EtebaseError::Conflict(conflict)) if !sources.is_empty() => {
+                    log::warn!(
+                        "[sync] a move met a change on the server; it waits a sync: {conflict}"
+                    );
+                    moves_wait = true;
+                }
+                Err(EtebaseError::Conflict(conflict)) => {
+                    log::warn!("[sync] {doing} met a newer revision: {conflict}");
+                    out.held = true;
+                    if batch == Batch::Whole {
+                        break 'parts;
+                    }
+                    let named: Vec<usize> = part
+                        .iter()
+                        .copied()
+                        .filter(|&i| conflict.items.iter().any(|uid| uid == items[i].uid()))
+                        .collect();
+                    if named.is_empty() {
+                        held.extend(part);
+                        continue 'parts;
+                    }
+                    held.extend(named);
+                }
+                Err(e) => {
+                    let err = crate::error::from_server(doing, e);
+                    if !too_large(&err) {
+                        out.failed = Some(err);
+                        break 'parts;
+                    }
+                    // A plan's limit is on one item, not on a request.
+                    if err.limit() == Some(crate::server::REASON_TOO_LARGE_FOR_SERVER) {
+                        room.refused(weigh(&part));
+                    }
+                    if part.len() > 1 {
+                        let rest = part.split_off(part.len() / 2);
+                        queue.push_front(rest);
+                        queue.push_front(part);
+                    } else {
+                        log::warn!("[sync] an item is too large to go up; it waits: {err}");
+                        out.too_large.get_or_insert(err);
+                        // The parts after it may move folders under it.
+                        if batch == Batch::Whole {
+                            break 'parts;
+                        }
+                    }
+                    continue 'parts;
+                }
+            }
+        }
+        // Past the last pass, what is left of the part waits a sync.
+        if !part.is_empty() {
+            out.held = true;
         }
     }
-    Ok(items.iter().map(|item| item.uid().to_string()).collect())
+    out.moves_wait = moves_wait;
+    out
+}
+
+/// Send `items` in one request, with the deletes `sources` pairs with the
+/// collections they are in when it is a move.
+#[maybe_async::maybe_async]
+async fn request(
+    im: &ItemManager,
+    items: &[&Item],
+    sources: &[(&str, Vec<&Item>)],
+) -> Result<(), EtebaseError> {
+    #[cfg(test)]
+    {
+        if sources.is_empty() {
+            tests::committing();
+        }
+        let deletes = sources.iter().flat_map(|(_, list)| list.iter().copied());
+        let all: Vec<&Item> = items.iter().copied().chain(deletes).collect();
+        if let Some(refused) = tests::sending(all.len(), || weight(im, all.iter().copied())) {
+            return Err(refused);
+        }
+    }
+    if sources.is_empty() {
+        im.transaction(items.iter().copied(), None).await
+    } else {
+        im.move_items(items.iter().copied(), sources).await
+    }
+}
+
+/// About what `items` weigh in a request: their content as it goes up,
+/// encrypted, and their metadata.
+fn weight<'a>(im: &ItemManager, items: impl Iterator<Item = &'a Item>) -> usize {
+    items
+        .map(|item| {
+            im.cache_save_with_content(item)
+                .map_or(0, |saved| saved.len())
+        })
+        .sum()
 }
 
 /// The uids of the rows that are on the server already.
@@ -704,68 +943,48 @@ struct Sent {
     /// Some rows met a revision this push did not build on, see [`commit`].
     /// The push takes it in and sends them again.
     held: bool,
+    /// See [`Committed`].
+    too_large: Option<AppError>,
+    failed: Option<AppError>,
 }
 
-/// Send `items`, with the deletes the moves among them finish. When a move
-/// meets a change, the moves wait for the next sync, whose pull sees what
-/// changed, and the rest goes up as [`commit`] sends it.
+/// Send `items`, with the deletes the moves among them finish, as
+/// [`commit`] does.
 #[maybe_async::maybe_async]
 async fn send(
     db: &Db,
     im: &ItemManager,
-    mut items: Vec<(usize, Item)>,
+    items: Vec<(usize, Item)>,
     origins: &HashMap<usize, Origin>,
     conflicts: &mut usize,
     batch: Batch,
+    room: &mut Room,
 ) -> AppResult<Sent> {
-    let mut deletes: Vec<(String, Vec<&Item>)> = Vec::new();
-    for (index, _) in &items {
-        let Some((scope, item)) = origins.get(index).and_then(|o| o.source.as_ref()) else {
-            continue;
-        };
-        let space = db.with_conn(|c| wire_space(c, scope.as_deref()))?;
-        match deletes.iter_mut().find(|(of, _)| *of == space) {
-            Some((_, list)) => list.push(item),
-            None => deletes.push((space, vec![item])),
-        }
+    let (indices, items): (Vec<usize>, Vec<Item>) = items.into_iter().unzip();
+    let mut sources: Vec<Option<(String, &Item)>> = Vec::with_capacity(items.len());
+    for index in &indices {
+        sources.push(match origins.get(index).and_then(|o| o.source.as_ref()) {
+            Some((scope, item)) => Some((db.with_conn(|c| wire_space(c, scope.as_deref()))?, item)),
+            None => None,
+        });
     }
-    if !deletes.is_empty() {
-        let sources: Vec<(&str, Vec<&Item>)> = deletes
-            .iter()
-            .map(|(space, list)| (space.as_str(), list.clone()))
-            .collect();
-        match im
-            .move_items(items.iter().map(|(_, item)| item), &sources)
-            .await
-        {
-            Ok(()) => {
-                return Ok(Sent {
-                    up: items,
-                    held: false,
-                })
-            }
-            Err(EtebaseError::Conflict(msg)) => {
-                log::warn!("[sync] a move met a change on the server; it waits a sync: {msg}");
-                *conflicts += 1;
-                items.retain(|(index, _)| {
-                    origins
-                        .get(index)
-                        .is_none_or(|origin| origin.source.is_none())
-                });
-            }
-            Err(e) => return Err(crate::error::from_server("transaction moves", e)),
-        }
+    let moves: Vec<Option<(&str, &Item)>> = sources
+        .iter()
+        .map(|source| source.as_ref().map(|(space, item)| (space.as_str(), *item)))
+        .collect();
+    let committed = commit(im, &items, &moves, "transaction", batch, room).await;
+    if committed.moves_wait {
+        *conflicts += 1;
     }
-    let plain: Vec<Item> = items.iter().map(|(_, item)| item.clone()).collect();
-    let held = commit(im, &plain, "transaction", batch).await?;
     Ok(Sent {
-        up: items
+        up: indices
             .into_iter()
-            .zip(plain)
-            .filter(|(_, item)| !held.contains(item.uid()))
-            .map(|((index, _), item)| (index, item))
+            .zip(items)
+            .filter(|(_, item)| committed.went_up(item))
             .collect(),
-        held: !held.is_empty(),
+        held: committed.held,
+        too_large: committed.too_large,
+        failed: committed.failed,
     })
 }
 
@@ -804,12 +1023,12 @@ pub(super) async fn push_folders(
 ) -> AppResult<bool> {
     for _ in 0..PASSES {
         if folders_pass(db, im, delta, scope, sources).await? == Pass::Done {
-            drain_retiring(db, im, "folder", scope).await?;
+            drain_retiring(db, im, "folder", scope, &mut delta.room).await?;
             return Ok(true);
         }
     }
     passes_spent("folders", scope);
-    drain_retiring(db, im, "folder", scope).await?;
+    drain_retiring(db, im, "folder", scope, &mut delta.room).await?;
     Ok(false)
 }
 
@@ -889,13 +1108,14 @@ async fn folders_pass(
         prepared.push((index, item));
     }
 
-    let report = &mut delta.report;
-    let conflicts = &mut report.conflicts_resolved;
-    let sent = send(db, im, prepared, &origins, conflicts, Batch::Whole).await?;
-    if sent.held {
-        return Ok(Pass::Again);
-    }
-    let sent = sent.up;
+    let conflicts = &mut delta.report.conflicts_resolved;
+    let room = &mut delta.room;
+    let Sent {
+        up: sent,
+        held,
+        too_large,
+        failed,
+    } = send(db, im, prepared, &origins, conflicts, Batch::Whole, room).await?;
     let pushed = sent.len();
     db.with_conn_mut(|c| {
         let tx = c.transaction()?;
@@ -922,8 +1142,13 @@ async fn folders_pass(
         tx.commit()?;
         Ok(())
     })?;
-    report.folders_pushed += pushed;
-    Ok(Pass::Done)
+    delta.report.folders_pushed += pushed;
+    // A folder that cannot go up stops its space's push: no note may go up
+    // before its folder.
+    if let Some(err) = failed.or(too_large) {
+        return Err(err);
+    }
+    Ok(if held { Pass::Again } else { Pass::Done })
 }
 
 #[maybe_async::maybe_async]
@@ -937,12 +1162,12 @@ pub(super) async fn push_notes(
 ) -> AppResult<bool> {
     for _ in 0..PASSES {
         if notes_pass(db, im, delta, scope, sources, seal).await? == Pass::Done {
-            drain_retiring(db, im, "note", scope).await?;
+            drain_retiring(db, im, "note", scope, &mut delta.room).await?;
             return Ok(true);
         }
     }
     passes_spent("notes", scope);
-    drain_retiring(db, im, "note", scope).await?;
+    drain_retiring(db, im, "note", scope, &mut delta.room).await?;
     Ok(false)
 }
 
@@ -1113,9 +1338,14 @@ async fn notes_pass(
         keys.insert(index, key_for_payload);
     }
 
-    let report = &mut delta.report;
-    let conflicts = &mut report.conflicts_resolved;
-    let Sent { up: sent, held } = send(db, im, prepared, &origins, conflicts, Batch::Split).await?;
+    let conflicts = &mut delta.report.conflicts_resolved;
+    let room = &mut delta.room;
+    let Sent {
+        up: sent,
+        held,
+        too_large,
+        failed,
+    } = send(db, im, prepared, &origins, conflicts, Batch::Split, room).await?;
     // Only now are these the keys the server has. A push that was refused
     // made keys nobody will ever see.
     for (index, item) in &sent {
@@ -1152,7 +1382,13 @@ async fn notes_pass(
         tx.commit()?;
         Ok(())
     })?;
-    report.notes_pushed += pushed;
+    delta.report.notes_pushed += pushed;
+    if let Some(err) = failed {
+        return Err(err);
+    }
+    if let Some(err) = too_large {
+        delta.room.hold_too_large(err);
+    }
     Ok(if held { Pass::Again } else { Pass::Done })
 }
 
@@ -1173,12 +1409,12 @@ pub(super) async fn push_assets(
 ) -> AppResult<bool> {
     for _ in 0..PASSES {
         if assets_pass(db, im, delta, scope).await? == Pass::Done {
-            drain_retiring(db, im, "asset", scope).await?;
+            drain_retiring(db, im, "asset", scope, &mut delta.room).await?;
             return Ok(true);
         }
     }
     passes_spent("attachments", scope);
-    drain_retiring(db, im, "asset", scope).await?;
+    drain_retiring(db, im, "asset", scope, &mut delta.room).await?;
     Ok(false)
 }
 
@@ -1245,15 +1481,22 @@ async fn assets_pass(
     }
 
     let items: Vec<Item> = prepared.into_iter().map(|(i, _)| i).collect();
-    let report = &mut delta.report;
     // An attachment another device put up first under the same name is held
     // too. The next pass leaves it to the pull (`first_uploads`).
-    let held = commit(im, &items, "transaction assets", Batch::Split).await?;
+    let committed = commit(
+        im,
+        &items,
+        &[],
+        "transaction assets",
+        Batch::Split,
+        &mut delta.room,
+    )
+    .await;
     let up = || {
         items
             .iter()
             .zip(&rows)
-            .filter(|(item, _)| !held.contains(item.uid()))
+            .filter(|(item, _)| committed.went_up(item))
     };
     let pushed = up().count();
     db.with_conn_mut(|c| {
@@ -1276,12 +1519,8 @@ async fn assets_pass(
         tx.commit()?;
         Ok(())
     })?;
-    report.assets_pushed += pushed;
-    Ok(if held.is_empty() {
-        Pass::Done
-    } else {
-        Pass::Again
-    })
+    delta.report.assets_pushed += pushed;
+    finish(committed, &mut delta.room)
 }
 
 /// Push changed signatures as per-signature items, then drain the queued
@@ -1294,12 +1533,12 @@ pub(super) async fn push_signatures(
 ) -> AppResult<bool> {
     for _ in 0..PASSES {
         if signatures_pass(db, im, delta).await? == Pass::Done {
-            drain_retiring(db, im, "signature", None).await?;
+            drain_retiring(db, im, "signature", None, &mut delta.room).await?;
             return Ok(true);
         }
     }
     passes_spent("signatures", None);
-    drain_retiring(db, im, "signature", None).await?;
+    drain_retiring(db, im, "signature", None, &mut delta.room).await?;
     Ok(false)
 }
 
@@ -1349,13 +1588,20 @@ async fn signatures_pass(db: &Db, im: &ItemManager, delta: &mut SyncDelta) -> Ap
     }
 
     let items: Vec<Item> = prepared.into_iter().map(|(i, _)| i).collect();
-    let report = &mut delta.report;
-    let held = commit(im, &items, "transaction signatures", Batch::Split).await?;
+    let committed = commit(
+        im,
+        &items,
+        &[],
+        "transaction signatures",
+        Batch::Split,
+        &mut delta.room,
+    )
+    .await;
     let up = || {
         items
             .iter()
             .zip(&rows)
-            .filter(|(item, _)| !held.contains(item.uid()))
+            .filter(|(item, _)| committed.went_up(item))
     };
     let pushed = up().count();
     db.with_conn_mut(|c| {
@@ -1378,12 +1624,8 @@ async fn signatures_pass(db: &Db, im: &ItemManager, delta: &mut SyncDelta) -> Ap
         tx.commit()?;
         Ok(())
     })?;
-    report.signatures_pushed += pushed;
-    Ok(if held.is_empty() {
-        Pass::Done
-    } else {
-        Pass::Again
-    })
+    delta.report.signatures_pushed += pushed;
+    finish(committed, &mut delta.room)
 }
 
 /// Push new favourites as items of the vault, then drain the queued
@@ -1397,15 +1639,15 @@ pub(super) async fn push_favourites(
 ) -> AppResult<bool> {
     // Also queued since the early delete phase: a note marked again names
     // its next item only once the old one is deleted.
-    drain_retiring(db, im, "favourite", None).await?;
+    drain_retiring(db, im, "favourite", None, &mut delta.room).await?;
     for _ in 0..PASSES {
         if favourites_pass(db, im, delta).await? == Pass::Done {
-            drain_retiring(db, im, "favourite", None).await?;
+            drain_retiring(db, im, "favourite", None, &mut delta.room).await?;
             return Ok(true);
         }
     }
     passes_spent("favourites", None);
-    drain_retiring(db, im, "favourite", None).await?;
+    drain_retiring(db, im, "favourite", None, &mut delta.room).await?;
     Ok(false)
 }
 
@@ -1454,13 +1696,20 @@ async fn favourites_pass(db: &Db, im: &ItemManager, delta: &mut SyncDelta) -> Ap
         items.push(item);
     }
 
-    let report = &mut delta.report;
-    let held = commit(im, &items, "transaction favourites", Batch::Split).await?;
+    let committed = commit(
+        im,
+        &items,
+        &[],
+        "transaction favourites",
+        Batch::Split,
+        &mut delta.room,
+    )
+    .await;
     let up = || {
         items
             .iter()
             .zip(&rows)
-            .filter(|(item, _)| !held.contains(item.uid()))
+            .filter(|(item, _)| committed.went_up(item))
     };
     let pushed = up().count();
     db.with_conn_mut(|c| {
@@ -1483,12 +1732,8 @@ async fn favourites_pass(db: &Db, im: &ItemManager, delta: &mut SyncDelta) -> Ap
         tx.commit()?;
         Ok(())
     })?;
-    report.favourites_pushed += pushed;
-    Ok(if held.is_empty() {
-        Pass::Done
-    } else {
-        Pass::Again
-    })
+    delta.report.favourites_pushed += pushed;
+    finish(committed, &mut delta.room)
 }
 
 /// Drain queued deletes for `kind` against the collection `im` is bound to.
@@ -1500,8 +1745,9 @@ pub(super) async fn drain_retiring(
     im: &ItemManager,
     kind: &str,
     scope: Option<&str>,
+    room: &mut Room,
 ) -> AppResult<()> {
-    drain_retiring_absorbing(db, im, kind, scope, None).await
+    drain_retiring_absorbing(db, im, kind, scope, None, room).await
 }
 
 /// A queued delete whose item the server has in a revision this device
@@ -1526,9 +1772,10 @@ pub(super) async fn drain_retiring_absorbing(
     kind: &str,
     scope: Option<&str>,
     mut absorbed: Option<&mut Vec<String>>,
+    room: &mut Room,
 ) -> AppResult<()> {
     for _ in 0..PASSES {
-        if drain_pass(db, im, kind, scope, absorbed.as_deref_mut()).await? == Pass::Done {
+        if drain_pass(db, im, kind, scope, absorbed.as_deref_mut(), room).await? == Pass::Done {
             return Ok(());
         }
     }
@@ -1543,6 +1790,7 @@ async fn drain_pass(
     kind: &str,
     scope: Option<&str>,
     absorbed: Option<&mut Vec<String>>,
+    room: &mut Room,
 ) -> AppResult<Pass> {
     type Queued = (String, Option<String>, Option<String>, Option<i64>);
     let queued: Vec<Queued> = db.with_conn(|c| {
@@ -1656,24 +1904,23 @@ async fn drain_pass(
     }
 
     let doing = format!("transaction delete {kind}s");
-    let held = commit(im, &items, &doing, Batch::Split).await?;
+    let committed = commit(im, &items, &[], &doing, Batch::Split, room).await;
     let collection = db.with_conn(|c| wire_space(c, scope))?;
-    for item in items.iter().filter(|item| !held.contains(item.uid())) {
+    for item in items.iter().filter(|item| committed.went_up(item)) {
         pull::own_push(&collection, item.uid(), item.etag());
     }
 
+    // A queued delete whose item the server does not have goes too.
+    let sent =
+        |uid: &str| committed.up.contains(uid) || !items.iter().any(|item| item.uid() == uid);
     db.with_conn(|c| {
         let mut stmt = c.prepare("DELETE FROM sync_items WHERE space_id = ?1 AND uid = ?2")?;
-        for uid in uids.iter().filter(|uid| !held.contains(**uid)) {
+        for uid in uids.iter().filter(|uid| sent(uid)) {
             stmt.execute(params![spaces::id(scope), uid])?;
         }
         Ok(())
     })?;
-    Ok(if held.is_empty() {
-        Pass::Done
-    } else {
-        Pass::Again
-    })
+    finish(committed, room)
 }
 
 /// The item type the rows of `kind` go up as.

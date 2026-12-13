@@ -7,6 +7,7 @@ use crate::db::open_memory_for_tests;
 mod apply_assets;
 mod apply_folders;
 mod apply_notes;
+mod body_limit;
 mod changes;
 mod claim;
 mod collab_room;
@@ -68,4 +69,56 @@ pub(super) fn committing() {
     if let Some(hook) = BEFORE_COMMIT.with(|slot| slot.borrow_mut().take()) {
         hook();
     }
+}
+
+/// How a body past the limit set with [`limit_bodies`] is refused.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Refusal {
+    /// A proxy in front of the server: a bare 413.
+    Proxy,
+    /// The server's own body limit.
+    Server,
+    /// A plan's limit on the size of one item.
+    Plan,
+}
+
+thread_local! {
+    /// The largest body this thread's pushes may send, see [`limit_bodies`].
+    static BODY_LIMIT: std::cell::Cell<Option<(usize, Refusal)>> = const { std::cell::Cell::new(None) };
+    /// What this thread's pushes sent since the last [`take_bodies`]: how
+    /// many items each request named, and whether it was refused for size.
+    static BODIES: std::cell::RefCell<Vec<(usize, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Refuse every push request whose items weigh more than `bytes`, as
+/// `refusal` would, until `None`.
+pub(super) fn limit_bodies(limit: Option<(usize, Refusal)>) {
+    BODY_LIMIT.with(|l| l.set(limit));
+    BODIES.with(|b| b.borrow_mut().clear());
+}
+
+/// A push is about to send `items` that weigh `bytes`: the refusal it gets
+/// instead, if any.
+pub(super) fn sending(items: usize, bytes: impl FnOnce() -> usize) -> Option<EtebaseError> {
+    let (limit, refusal) = BODY_LIMIT.with(|l| l.get())?;
+    let refused = bytes() > limit;
+    BODIES.with(|b| b.borrow_mut().push((items, refused)));
+    refused.then(|| match refusal {
+        Refusal::Proxy => EtebaseError::TooLarge("HTTP error 413! Detail: 'null'".into()),
+        Refusal::Server => EtebaseError::Refused {
+            status: 413,
+            code: "bad_request".into(),
+            detail: "length limit exceeded".into(),
+        },
+        Refusal::Plan => EtebaseError::Refused {
+            status: 402,
+            code: etebase::refusal::ITEM_TOO_LARGE.into(),
+            detail: "This is larger than the plan allows.".into(),
+        },
+    })
+}
+
+/// What the pushes sent since the last call, see [`sending`].
+pub(super) fn take_bodies() -> Vec<(usize, bool)> {
+    BODIES.with(|b| std::mem::take(&mut *b.borrow_mut()))
 }

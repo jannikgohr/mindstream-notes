@@ -132,8 +132,30 @@ pub(super) fn load_unpushed_folders(
                 unknown: unknown_from_column(r.get(15)?),
             })
         })?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        let mut rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        parents_first(c, &mut rows)?;
+        Ok(rows)
     })
+}
+
+/// Put every folder after the folders above it, as the tree stands when
+/// `rows` were read. A batch cut for size then leaves the server a tree
+/// after each part: a folder that goes up finds its new parents there.
+fn parents_first(c: &Connection, rows: &mut [UnpushedFolder]) -> AppResult<()> {
+    let mut stmt = c.prepare("SELECT id, parent_collection_id FROM collections")?;
+    let parents = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    let parents: HashMap<String, Option<String>> = parents.collect::<rusqlite::Result<_>>()?;
+    let depth = |id: &str| {
+        let mut depth = 0;
+        let mut at = parents.get(id).cloned().flatten();
+        while let Some(parent) = at.filter(|_| depth <= parents.len()) {
+            depth += 1;
+            at = parents.get(&parent).cloned().flatten();
+        }
+        depth
+    };
+    rows.sort_by_cached_key(|row| depth(&row.id));
+    Ok(())
 }
 
 pub(super) fn load_unpushed_notes(db: &Db, scope: Option<&str>) -> AppResult<Vec<UnpushedNote>> {

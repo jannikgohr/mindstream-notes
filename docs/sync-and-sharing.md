@@ -106,8 +106,8 @@ moves, deletes and version history follow the rules in
 A server can set storage limits for an account. In a shared folder, the
 owner's limits count. Changes that would go past a limit stay on the device, a
 notification names the limit, and the app sends them once there is room. A note
-or attachment larger than the limit for one item stays on the device, and
-other changes may wait behind it.
+or attachment larger than the limit for one item stays on the device, and your
+other changes still sync.
 
 A newer version of the app can upgrade your notes or a shared folder to a
 format older versions can't read. A device with an older version then stops
