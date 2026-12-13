@@ -240,17 +240,14 @@ fn a_conflict_in_one_part_holds_back_only_its_note() {
     assert_eq!(delta.report.conflicts_resolved, 1, "{bodies:?}");
 }
 
-/// Sol S1: `b` was in `a`; here `b` moves to the top and then `a` into `b`.
+/// `b` was in `a`; here `b` moves to the top and then `a` into `b`.
 /// The two folders go up in two requests, and between them the server
 /// holds a tree: `b` goes first, so `a` never points at a `b` still inside
 /// it.
-#[test]
-#[ignore = "needs a development sync server with open signup"]
-fn a_folder_batch_cut_for_size_goes_up_parents_first() {
-    use std::rc::Rc;
-    let (account, username) = signup("body-limit-folders");
-    let account = Rc::new(account);
-    let here = Rc::new(open_memory_for_tests());
+fn folders_swapped(name: &str) -> (std::rc::Rc<Account>, String, std::rc::Rc<Db>) {
+    let (account, username) = signup(name);
+    let account = std::rc::Rc::new(account);
+    let here = std::rc::Rc::new(open_memory_for_tests());
     here.with_conn(|c| {
         c.execute_batch(
             "INSERT INTO collections (id, name, created, modified) VALUES ('a', 'A', 1, 1);
@@ -269,6 +266,30 @@ fn a_folder_batch_cut_for_size_goes_up_parents_first() {
         Ok(())
     })
     .unwrap();
+    (account, username, here)
+}
+
+/// The parent each of `a` and `b` has on the server.
+fn server_parents(db: &Db, account: &Account) -> Vec<(&'static str, Option<String>)> {
+    let im = super::quarantine::vault_items(db, account);
+    ["a", "b"]
+        .into_iter()
+        .map(|id| {
+            let uid = db
+                .with_conn(|c| Ok(sync_items::live_uid(c, "folder", id)?.unwrap()))
+                .unwrap();
+            let item = im.fetch(&uid, None).unwrap();
+            let folder: FolderPayload = rmp_serde::from_slice(&item.content().unwrap()).unwrap();
+            (id, folder.parent_folder_id)
+        })
+        .collect()
+}
+
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_folder_batch_cut_for_size_goes_up_parents_first() {
+    use std::rc::Rc;
+    let (account, username, here) = folders_swapped("body-limit-folders");
 
     // Right before the third request, the second part: what the server holds.
     let parents = Rc::new(std::cell::RefCell::new(Vec::new()));
@@ -276,16 +297,7 @@ fn a_folder_batch_cut_for_size_goes_up_parents_first() {
     before_next_commit(move || {
         before_next_commit(move || {
             before_next_commit(move || {
-                let im = super::quarantine::vault_items(&db, &other);
-                for id in ["a", "b"] {
-                    let uid: String = db
-                        .with_conn(|c| Ok(sync_items::live_uid(c, "folder", id)?.unwrap()))
-                        .unwrap();
-                    let item = im.fetch(&uid, None).unwrap();
-                    let folder: FolderPayload =
-                        rmp_serde::from_slice(&item.content().unwrap()).unwrap();
-                    seen.borrow_mut().push((id, folder.parent_folder_id));
-                }
+                *seen.borrow_mut() = server_parents(&db, &other);
             });
         });
     });
@@ -304,5 +316,25 @@ fn a_folder_batch_cut_for_size_goes_up_parents_first() {
         *parents.borrow(),
         [("a", None), ("b", None)],
         "after the first part: b at the top, a still there too, no cycle"
+    );
+}
+
+/// A folder too large on its own stops its batch: `a` does not go up under
+/// a `b` the server still has inside `a`. The space's push waits, as before.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_folder_too_large_on_its_own_stops_its_batch() {
+    let (account, username, here) = folders_swapped("body-limit-folder-alone");
+    limit_bodies(Some((1_000, Refusal::Proxy)));
+    let delta = sync(&here, &account, &username).unwrap();
+    let bodies = take_bodies();
+    limit_bodies(None);
+    let reasons: Vec<&str> = delta.limits.iter().map(|l| l.reason.as_str()).collect();
+    assert_eq!(reasons, [crate::server::REASON_TOO_LARGE_FOR_SERVER]);
+    assert_eq!(bodies, [(2, true), (1, true)], "a was never sent");
+    assert_eq!(unsent(&here, "collections"), ["a", "b"]);
+    assert_eq!(
+        server_parents(&here, &account),
+        [("a", None), ("b", Some("a".to_string()))]
     );
 }

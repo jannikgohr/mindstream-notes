@@ -204,7 +204,8 @@ fn passes_spent(kind: &str, scope: Option<&str>) {
 enum Batch {
     /// Not at all. A batch of folders can swap two folders' places, and
     /// half of it would leave other devices a cycle. A batch cut for size
-    /// holds back the part that met the revision and every part after it.
+    /// holds back the part that met the revision, or the item too large on
+    /// its own, and every part after it.
     Whole,
     /// Without the items the server names. Every other item goes up at once.
     Split,
@@ -438,6 +439,10 @@ async fn commit(
                     } else {
                         log::warn!("[sync] an item is too large to go up; it waits: {err}");
                         out.too_large.get_or_insert(err);
+                        // The parts after it may move folders under it.
+                        if batch == Batch::Whole {
+                            break 'parts;
+                        }
                     }
                     continue 'parts;
                 }
@@ -1026,28 +1031,6 @@ pub(super) async fn push_folders(
     Ok(false)
 }
 
-/// `rows` with every folder after the folders above it here. A batch cut
-/// for size then leaves the server a tree after each part: a folder that
-/// goes up finds its new parents there already.
-fn parents_first(db: &Db, mut rows: Vec<UnpushedFolder>) -> AppResult<Vec<UnpushedFolder>> {
-    let parents: HashMap<String, Option<String>> = db.with_conn(|c| {
-        let mut stmt = c.prepare("SELECT id, parent_collection_id FROM collections")?;
-        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
-    })?;
-    let depth = |id: &str| {
-        let mut depth = 0;
-        let mut at = parents.get(id).cloned().flatten();
-        while let Some(parent) = at.filter(|_| depth <= parents.len()) {
-            depth += 1;
-            at = parents.get(&parent).cloned().flatten();
-        }
-        depth
-    };
-    rows.sort_by_cached_key(|row| depth(&row.id));
-    Ok(rows)
-}
-
 #[maybe_async::maybe_async]
 async fn folders_pass(
     db: &Db,
@@ -1067,7 +1050,7 @@ async fn folders_pass(
     if unseen.applied {
         return Ok(Pass::Again);
     }
-    let rows = parents_first(db, unseen.keep(rows, |row| row.etebase_uid.as_deref()))?;
+    let rows = unseen.keep(rows, |row| row.etebase_uid.as_deref());
     if rows.is_empty() {
         return Ok(Pass::Done);
     }
