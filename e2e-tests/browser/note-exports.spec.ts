@@ -124,6 +124,19 @@ test('exports a blank drawing to Excalidraw, PNG and SVG', async ({ page }) => {
   expect(svg.bytes.toString()).toContain('<svg');
   expect(svg.bytes.toString()).toContain('Offline export');
   expect(svg.bytes.toString()).toContain('data:font/woff2');
+
+  // Excalidraw's own image export saves past the app's save dialog, so the
+  // note's Export menu above is the only way to an image file.
+  await page.getByTestId('main-menu-trigger').click();
+  await expect(page.getByTestId('dropdown-menu')).toBeVisible();
+  await expect(page.getByTestId('image-export-button')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await canvas.click({ position: { x: 600, y: 500 } });
+  await page.keyboard.press('ControlOrMeta+Shift+E');
+  // A later key's effect shows the shortcut was handled by then.
+  await page.keyboard.press('r');
+  await expect(page.getByTestId('toolbar-rectangle')).toBeChecked();
+  await expect(page.locator('.ImageExportModal')).toHaveCount(0);
 });
 
 test('exports a handwritten note to PNG', async ({ page }) => {
