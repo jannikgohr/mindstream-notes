@@ -590,12 +590,20 @@
     panel.api.setActive();
   }
 
+  // Counts foreground opens, so a preview that waited on a tree reload or
+  // another window does not replace one picked after it.
+  let opens = 0;
+
   export async function openNote(id: string, opts: OpenNoteOptions = {}) {
     if (!dock) return;
+    const open = opts.background ? opens : ++opens;
+    const overtaken = () =>
+      !!opts.preview && previewTabsEnabled && open !== opens;
     // A sync or another window may have made it since the tree last loaded.
     const note =
       tree.notesById[id] ??
       ((await ensureNoteLoaded(id)) ? tree.notesById[id] : undefined);
+    if (overtaken()) return;
     if (!note) {
       pushToast(tUi('editor.noteLink.unknown'));
       return;
@@ -609,6 +617,7 @@
     }
 
     if (await focusExistingNoteWindow(id)) return;
+    if (overtaken()) return;
     const openedWhileChecking = openPanels.get(id);
     if (openedWhileChecking) {
       activateOpenNote(openedWhileChecking, opts);
