@@ -883,3 +883,111 @@ fn an_image_a_drawing_without_a_row_shows_is_never_freed() {
         .unwrap();
     assert!(has_ref(&db, X, "c"), "the sweep leaves it and adds the row");
 }
+
+/// The note `a` made `X` and shows it. `X` is in the vault and on the server.
+fn note_that_made_x(c: &rusqlite::Connection) -> AppResult<()> {
+    let shows_x = format!("![](asset:mindstream/{X})");
+    c.execute(
+        "INSERT INTO notes (id, title, body, created, modified) VALUES ('a', 'a', ?1, 1, 1)",
+        params![shows_x],
+    )?;
+    c.execute(
+        "INSERT INTO assets (id, owning_note_id, mime_type, bytes, size, content_hash,
+                             created, modified)
+         VALUES (?1, 'a', 'image/png', ?2, 9, 'h', 1, 1)",
+        params![X, PNG],
+    )?;
+    mindstream_storage_core::sync_items::live_for_tests(c, "assets", X, "uid_x", "etag");
+    crate::assets::register_body_refs(c, "a", &shows_x)?;
+    Ok(())
+}
+
+/// A Markdown note whose editor state shows `X` while its body does not, as
+/// a pull before 0.5.2 left one, and which has no reference row for it. When
+/// the note that made `X` is deleted for good, `X` stays with it.
+#[test]
+fn an_image_only_a_markdown_state_shows_outlives_the_note_that_made_it() {
+    let db = open_memory_for_tests();
+    let state = yrs_doc::append_editor_block_for_tests(
+        &yrs_doc::editor_state_for_tests("text"),
+        7,
+        "",
+        Some(&format!("asset:mindstream/{X}")),
+    );
+    db.with_conn(|c| {
+        note_that_made_x(c)?;
+        c.execute(
+            "INSERT INTO notes (id, title, body, yrs_state, created, modified)
+             VALUES ('b', 'b', 'text', ?1, 1, 1)",
+            params![state],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+
+    db.with_conn(|c| mindstream_storage_core::notes::purge(c, "a"))
+        .unwrap();
+
+    assert_eq!(owner(&db, "vault", X).as_deref(), Some("b"));
+    assert!(has_ref(&db, X, "b"));
+    assert_eq!(
+        asset_items(&db),
+        vec![("vault".into(), "uid_x".into(), "live".into())]
+    );
+}
+
+/// This device has an unsent edit of `b`. The pull brings `X`, which another
+/// device pasted from `a`, next to content this app cannot render, so `b`
+/// keeps its own body, which does not name `X`. `X` outlives `a`.
+#[test]
+fn an_image_a_pull_adds_to_an_unrenderable_note_outlives_the_note_that_made_it() {
+    use yrs::updates::decoder::Decode;
+    use yrs::{ReadTxn, Transact, XmlElementPrelim, XmlFragment};
+    let db = open_memory_for_tests();
+    let base = yrs_doc::editor_state_for_tests("base");
+    let mine = yrs_doc::append_editor_block_for_tests(&base, 9, "mine", None);
+    let theirs = {
+        let with_x = yrs_doc::append_editor_block_for_tests(
+            &base,
+            7,
+            "",
+            Some(&format!("asset:mindstream/{X}")),
+        );
+        let doc = yrs::Doc::with_client_id(7);
+        let fragment = doc.get_or_insert_xml_fragment("prosemirror");
+        let mut txn = doc.transact_mut();
+        txn.apply_update(yrs::Update::decode_v1(&with_x).unwrap())
+            .unwrap();
+        fragment.push_back(&mut txn, XmlElementPrelim::empty("a-later-node"));
+        txn.encode_state_as_update_v1(&yrs::StateVector::default())
+    };
+    assert_eq!(
+        yrs_doc::markdown_body(&yrs_doc::merge_remote(&mine, &theirs)),
+        None
+    );
+    db.with_conn(|c| {
+        note_that_made_x(c)?;
+        c.execute(
+            "INSERT INTO notes (id, title, body, yrs_state, created, modified, rev, pushed_rev)
+             VALUES ('b', 'b', 'base\n\nmine', ?1, 1, 1, 2, 1)",
+            params![mine],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let mut pulled = remote_note("b", None, None);
+    pulled.yrs_state = theirs;
+    pulled.body = format!("base\n\n![](asset:mindstream/{X})");
+    apply_note_payload(&db, &pulled, "uid_b", "e", None, true).unwrap();
+    assert_eq!(note_state(&db, "b").0, "base\n\nmine");
+
+    db.with_conn(|c| mindstream_storage_core::notes::purge(c, "a"))
+        .unwrap();
+
+    assert_eq!(owner(&db, "vault", X).as_deref(), Some("b"));
+    assert!(has_ref(&db, X, "b"));
+    assert_eq!(
+        asset_items(&db),
+        vec![("vault".into(), "uid_x".into(), "live".into())]
+    );
+}

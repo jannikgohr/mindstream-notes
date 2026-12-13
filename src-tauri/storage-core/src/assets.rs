@@ -409,7 +409,7 @@ pub fn release_note_assets(conn: &Connection, note_id: &str) -> AppResult<usize>
     )?;
 
     let mut removed = 0usize;
-    let mut drawings = Drawings::except(note_id);
+    let leaving = HashSet::from([note_id]);
     for asset_id in candidates {
         let survivor: Option<String> = conn
             .query_row(
@@ -419,9 +419,18 @@ pub fn release_note_assets(conn: &Connection, note_id: &str) -> AppResult<usize>
                 |r| r.get(0),
             )
             .optional()?;
+        // A note can show an asset without a row for it: a drawing saved
+        // before drawings got rows, or a Markdown note whose state a pull
+        // merged while its body stayed behind. It gets the row now.
         let survivor = match survivor {
             Some(other) => Some(other),
-            None => drawings.claim(conn, &space, &asset_id)?,
+            None => match notes_showing(conn, &asset_id, &space, false, &leaving)? {
+                Some(other) => {
+                    add_ref(conn, &asset_id, &other)?;
+                    Some(other)
+                }
+                None => None,
+            },
         };
         match survivor {
             // Still referenced. Re-anchor if we were the creator so the sync
@@ -441,22 +450,15 @@ pub fn release_note_assets(conn: &Connection, note_id: &str) -> AppResult<usize>
     Ok(removed)
 }
 
-/// The drawings of each space but the note `except`, read once, and what
-/// they show ([`shown_in`]). A drawing saved or pulled before drawings got
-/// reference rows (`register_body_refs`) has none for what it shows.
-struct Drawings<'a> {
-    except: &'a str,
+/// The drawings of each space, read once, and what they show
+/// ([`shown_in`]). A drawing saved or pulled before drawings got reference
+/// rows (`register_body_refs`) has none for what it shows.
+#[derive(Default)]
+struct Drawings {
     showing: HashMap<String, HashMap<String, String>>,
 }
 
-impl<'a> Drawings<'a> {
-    fn except(except: &'a str) -> Self {
-        Self {
-            except,
-            showing: HashMap::new(),
-        }
-    }
-
+impl Drawings {
     /// A drawing of the space `space_id` that shows `asset_id`. It gets the
     /// reference row it lacked.
     fn claim(
@@ -468,10 +470,10 @@ impl<'a> Drawings<'a> {
         if !self.showing.contains_key(space_id) {
             let mut stmt = conn.prepare(
                 "SELECT id, body, yrs_state FROM notes
-                  WHERE space_id = ?1 AND note_kind = 'freeform' AND id != ?2
+                  WHERE space_id = ?1 AND note_kind = 'freeform'
                   ORDER BY id",
             )?;
-            let mut rows = stmt.query(params![space_id, self.except])?;
+            let mut rows = stmt.query(params![space_id])?;
             let mut showing = HashMap::new();
             while let Some(row) = rows.next()? {
                 let id: String = row.get(0)?;
@@ -964,7 +966,7 @@ impl Sweep {
     /// rebuilt, one pass over the vault per round, and the check repeats.
     fn delete_unclaimed(&mut self, conn: &Connection, candidates: Vec<Key>) -> AppResult<usize> {
         let mut removed = 0usize;
-        let mut drawings = Drawings::except("");
+        let mut drawings = Drawings::default();
         let mut candidates: HashSet<Key> = candidates.into_iter().collect();
         while !candidates.is_empty() {
             let mut unclaimed = HashSet::new();
