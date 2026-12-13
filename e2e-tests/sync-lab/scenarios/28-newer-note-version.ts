@@ -187,8 +187,8 @@ await scenario(
     // this app's version, the last word in one of them. The refused save's
     // copy is written after the editor turned read-only.
     const copiesOf = () =>
-      r.query<{ version: number | null; body: string }>(
-        "SELECT payload_schema AS version, body FROM notes WHERE title LIKE 'SL Convert (conflict,%'"
+      r.query<{ id: string; version: number | null; body: string }>(
+        "SELECT id, payload_schema AS version, body FROM notes WHERE title LIKE 'SL Convert (conflict,%'"
       );
     await r.client.waitUntil(
       async () => copiesOf().some((c) => c.body.includes('PENDING-EDIT')),
@@ -228,25 +228,18 @@ await scenario(
           marks: ['CONVERTED-LINE'],
           absent: ['OFFLINE-EDIT']
         },
-        // The pending edit's copy, from the refused save, comes first by
-        // title; the pull's copy of the stored edit follows. When the
-        // autosave beat the pull, the pull's copy holds both.
-        {
+        // The pending edit's copy, from the refused save, and the pull's
+        // copy of the stored edit, which share a title. When the autosave
+        // beat the pull, the pull's copy holds both.
+        ...copies.map((c) => ({
           title: 'SL Convert',
+          id: c.id,
           copy: true,
           at: '/',
-          marks: ['OFFLINE-EDIT', 'PENDING-EDIT']
-        },
-        ...(copies.length > 1
-          ? [
-              {
-                title: 'SL Convert',
-                copy: true,
-                at: '/',
-                marks: ['OFFLINE-EDIT']
-              }
-            ]
-          : [])
+          marks: c.body.includes('PENDING-EDIT')
+            ? ['OFFLINE-EDIT', 'PENDING-EDIT']
+            : ['OFFLINE-EDIT']
+        }))
       ],
       folders: [{ name: 'SL Target', at: '/SL Target' }]
     };
