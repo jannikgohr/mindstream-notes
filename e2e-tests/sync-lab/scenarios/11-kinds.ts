@@ -4,9 +4,9 @@
 //   KK Kanban:               a1 → vault, later a2 → G.  Expect G.
 //   KD drawing with images:  a2 → vault, later a1 → H.  Expect H.
 //   KP PDF with comments:    a1 → H, later a2 → G.      Expect G.
-//   KT Typst:                a1 → G, later a2 → vault.  Expect vault, plus
-//     one conflict copy: a plugin document both sides edited (documented).
-// a2 syncs first, so the copy keeps a1's edit.
+//   KT Typst:                a1 → G, later a2 → vault.  Expect vault, with
+//     both edits: the document went up with its text history, so both
+//     devices edit one text.
 import {
   TYPST,
   accept,
@@ -111,14 +111,7 @@ await scenario(
           id: ids.KT,
           at: '/',
           seen: owners,
-          marks: ['SEED-KT', 'A2-KT']
-        },
-        {
-          title: 'SL KT',
-          copy: true,
-          at: '/',
-          seen: owners,
-          marks: ['SEED-KT', 'A1-KT']
+          marks: marks('KT')
         }
       ],
       folders: [

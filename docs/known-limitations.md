@@ -93,7 +93,8 @@ _By design._ Most edits merge, including those to a Typst document or another
 plugin's document. Two cases don't:
 
 - A plugin's document that reached two devices before anyone had edited it,
-  and that both then change before either syncs.
+  when a device on 0.5.1 or earlier changed it and the other changed it too
+  before either synced.
 - A note that a newer version of the app changed to a shape your version
   can't edit, while your device had changes to it that hadn't synced. A
   rename alone counts too.
