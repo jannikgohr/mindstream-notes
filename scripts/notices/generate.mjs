@@ -10,7 +10,8 @@
 // `crates` runs cargo-about and leaves what it found in .output/notices. A
 // production build (`pnpm build`) leaves the npm packages it bundled there
 // too. `write` and `check` read both and refuse when a lockfile changed
-// since. See CONTRIBUTING.md.
+// since. They keep each file's hand-written part, everything above its first
+// generated section, as it is. See CONTRIBUTING.md.
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -20,14 +21,12 @@ import {
   readdirSync,
   writeFileSync
 } from 'node:fs';
-import { createRequire } from 'node:module';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { inflateSync } from 'node:zlib';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const OUT = join(ROOT, '.output/notices');
-const UPSTREAM = join(ROOT, 'scripts/notices/upstream');
+const NOTICES = join(ROOT, 'scripts/notices');
 
 // Written by bundled-packages.mjs, which a production build runs.
 const BUNDLED_PACKAGES = '.output/notices/web-packages.json';
@@ -122,9 +121,10 @@ const LOCKFILES = {
   server: ['backend/server/Cargo.lock']
 };
 
-// The parts sections 1 and 2 describe by hand, at the versions they were
-// checked at. When the builds carry another version, `check` fails: read the
-// entry again, refresh what upstream/ holds for it, then update the version.
+// The parts sections 1 and 2 of the app's file describe by hand, at the
+// versions they were checked at. When the builds carry another version,
+// `check` fails: read the entry and the licence texts it points to in the
+// file again, update them, then update the version here.
 const PINNED = {
   npm: {
     '@excalidraw/excalidraw': ['0.18.1'],
@@ -165,7 +165,8 @@ const VENDORED = {
 // npm packages the app imports as a prebuilt bundle, which carries libraries
 // the bundle plugin cannot see: its dependencies, the packages its source
 // map names, and the copies in its own `copies` folder. Their licences come
-// from the copies installed here, or from upstream/ for those that are not
+// from the copies installed here, or for those that are not installed from
+// scripts/notices/<bundle>-bundle/, copied from their npm packages at the
 // installed. `headers` names files whose leading comment gives a notice the
 // package's licence file does not.
 const PREBUILT = {
@@ -240,7 +241,11 @@ function vendoredText(krate) {
       `${krate.name} ${krate.version} has no ${vendored.path}. Find the licence of the C code it compiles in and update VENDORED in scripts/notices/generate.mjs.`
     );
   }
-  return `${readFileSync(path, 'utf8').replace(/\n+$/, '')}\n\nThe copyright lines in its source files:\n\n${copyrightLines(join(dirname(krate.manifest_path), vendored.sources)).join('\n')}`;
+  // The copyright lines first, where the notices look for them.
+  const holders = copyrightLines(
+    join(dirname(krate.manifest_path), vendored.sources)
+  );
+  return `${holders.join('\n')}\n\n${readFileSync(path, 'utf8')}`;
 }
 
 function copyrightLines(dir) {
@@ -480,7 +485,7 @@ function prebuiltPackages(bundled) {
           version,
           license: licence,
           licenseText: readFileSync(
-            join(UPSTREAM, `${bundle}-bundle`, name),
+            join(NOTICES, `${bundle}-bundle`, name),
             'utf8'
           ),
           noticeText: null,
@@ -493,7 +498,7 @@ function prebuiltPackages(bundled) {
     }
     if (missing.length > 0) {
       throw new Refusal(
-        `${bundle}'s prebuilt bundle carries ${missing.join(', ')}, which are not installed here. Add each to notInstalled in PREBUILT, with its licence file in scripts/notices/upstream/${bundle}-bundle/.`
+        `${bundle}'s prebuilt bundle carries ${missing.join(', ')}, which are not installed here. Add each to notInstalled in PREBUILT, with its licence file in scripts/notices/${bundle}-bundle/.`
       );
     }
   }
@@ -544,7 +549,7 @@ function checkPinned(kind, found) {
   }
   if (moved.length > 0) {
     throw new Refusal(
-      `The hand-written entries in sections 1 and 2 describe other versions:\n  ${moved.join('\n  ')}\nRead those entries and scripts/notices/upstream/README.md again, update them, then update PINNED in scripts/notices/generate.mjs.`
+      `The hand-written entries in sections 1 and 2 describe other versions:\n  ${moved.join('\n  ')}\nRead those entries in ${FILES.app} again, update them by hand, then update PINNED in scripts/notices/generate.mjs.`
     );
   }
 }
@@ -557,100 +562,118 @@ const SUB = '-'.repeat(79);
 const lines = (text) => text.split(/\r\n|\r|\n/);
 const strip = (text) => text.replace(/^\n+|\n+$/g, '');
 
-function read(path, start, end) {
-  return strip(lines(readFileSync(path, 'utf8')).slice(start, end).join('\n'));
+// Where the generated part of each file starts. Everything above it is
+// written by hand, in the file itself, and kept as it is.
+const FIRST = { app: '3. RUST CRATES', server: '1. RUST CRATES' };
+
+function handPart(file) {
+  const path = join(ROOT, FILES[file]);
+  const text = existsSync(path) ? readFileSync(path, 'utf8') : '';
+  const at = text.indexOf(`${RULE}\n${FIRST[file]}\n`);
+  if (at < 0) {
+    throw new Refusal(
+      `${FILES[file]} has no "${FIRST[file]}" section. The part above it is written by hand; restore it from git.`
+    );
+  }
+  return text.slice(0, at);
 }
 
-function fill(paragraph) {
+/** Greedy fill to 79 columns, with a prefix for the first and later lines. */
+function fill(text, first = '', rest = first) {
   const out = [];
-  let line = '';
-  for (const word of paragraph.split(/\s+/).filter(Boolean)) {
-    if (line && line.length + 1 + word.length > 79) {
+  let line = first;
+  let empty = true;
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    if (!empty && line.length + 1 + word.length > 79) {
       out.push(line);
-      line = word;
+      line = rest + word;
     } else {
-      line = line ? `${line} ${word}` : word;
+      line = empty ? line + word : `${line} ${word}`;
     }
+    empty = false;
   }
-  if (line) out.push(line);
+  if (!empty) out.push(line);
   return out.join('\n');
 }
 
-function wrap(text) {
-  return text.trim().split('\n\n').map(fill).join('\n\n');
+function section(out, title) {
+  out.push(RULE, title, RULE, '');
 }
 
-function indent(text, prefix) {
-  return text
-    .split('\n')
-    .map((line) => (line.trim() ? prefix + line : line))
-    .join('\n');
-}
+const COPYRIGHT = /^(copyright\b|\(c\)\s|©)/i;
+const PLACEHOLDER = /<[^>]*>|\[yyyy\]|\bYEAR\b|\[fullname\]/;
+const SKIP = /^(all rights reserved\.?|copyright and permission notice)$/i;
+const TITLE =
+  /^\W*(the\s+)?[\w.\- ]{0,30}licen[cs]e(\s+v?[\d.]+)?\W*(\([\w.\- ]+\))?\W*$/i;
+// Where the Apache License's terms end. What follows is advice on applying
+// it, often with the project's own copyright line filled in.
+const END_OF_TERMS = /^\s*END OF TERMS AND CONDITIONS\s*$/m;
 
-class Document {
-  out = [];
-  add(text) {
-    this.out.push(text);
+/**
+ * A licence quoted from a source file's header: the leading comment, without
+ * its markers or the code after it.
+ */
+function uncomment(text) {
+  // Not doc comments (`//!`, `///`) or attributes (`#[`, `#!`): code.
+  const marker = /^\s*(\/\/(?![!/])|\/?\*+\/?|#(?![![]))\s?/;
+  const all = lines(text);
+  const first = all.findIndex((line) => line.trim());
+  if (first < 0 || !marker.test(all[first])) return text;
+  const head = [];
+  for (const line of all.slice(first)) {
+    if (line.trim() && !marker.test(line)) break;
+    head.push(line.replace(marker, ''));
   }
-  section(title) {
-    this.add(RULE);
-    this.add(title);
-    this.add(RULE);
-    this.add('');
-  }
-  item(name, body) {
-    this.add(name);
-    this.add(indent(wrap(body), '  '));
-    this.add('');
-  }
-  text() {
-    return `${this.out.join('\n').replace(/\n+$/, '')}\n`;
-  }
-}
-
-function afmNotices() {
-  const require = createRequire(
-    createRequire(import.meta.url).resolve('pdf-lib')
-  );
-  const lib = join(
-    dirname(require.resolve('@pdf-lib/standard-fonts/package.json')),
-    'lib'
-  );
-  const found = new Map();
-  for (const file of readdirSync(lib)
-    .filter((file) => file.endsWith('.compressed.json'))
-    .sort()) {
-    const name = file.split('.')[0];
-    if (name === 'all-encodings') continue;
-    const data = JSON.parse(
-      inflateSync(
-        Buffer.from(JSON.parse(readFileSync(join(lib, file), 'utf8')), 'base64')
-      ).toString('utf8')
-    );
-    found.set(data.Notice, [...(found.get(data.Notice) ?? []), name]);
-  }
-  return [...found].map(([notice, faces]) => [faces.join(', '), notice]);
+  return head.join('\n');
 }
 
 /**
- * Every licence text once, with the crates and packages that use it, then
- * the NOTICE files.
+ * A licence text's copyright lines, and the rest. Texts that differ only
+ * there are printed once, with each user's copyright lines.
  */
-function libraryTexts(doc, letter, crateBuilds, packages) {
+export function splitHolders(text) {
+  let rest = uncomment(text);
+  const holders = [];
+  const holder = (line) => {
+    if (COPYRIGHT.test(line) && !PLACEHOLDER.test(line)) holders.push(line);
+  };
+  const end = rest.match(END_OF_TERMS);
+  if (end) {
+    const cut = end.index + end[0].length;
+    for (const line of lines(rest.slice(cut))) holder(line.trim());
+    rest = rest.slice(0, cut);
+  }
+  const all = lines(rest).map((line) => line.trimEnd());
+  let at = 0;
+  for (; at < all.length; at++) {
+    const line = all[at].trim();
+    if (!line || SKIP.test(line) || (line.length <= 40 && TITLE.test(line))) {
+      continue;
+    }
+    if (!COPYRIGHT.test(line)) break;
+    holder(line);
+  }
+  return { holders, body: strip(all.slice(at).join('\n')) };
+}
+
+/**
+ * The licence texts of the crates and packages, each once, with the users
+ * of each and their copyright lines; then their NOTICE files.
+ */
+function libraryTexts(out, letter, crateBuilds, packages) {
   const texts = new Map();
-  const use = (id, text, kind, user) => {
-    const key = strip(
-      lines(text)
-        .map((line) => line.trimEnd())
-        .join('\n')
-    );
+  const use = (id, text, kind, user, extra = []) => {
+    const { holders, body } = splitHolders(text);
+    const key = body.replace(/\s+/g, ' ').trim();
     const entry = texts.get(key) ?? {
       id,
-      text: key,
-      crates: new Set(),
-      npm: new Set()
+      body,
+      crates: new Map(),
+      npm: new Map()
     };
-    entry[kind].add(user);
+    entry[kind].set(user, [
+      ...new Set([...(entry[kind].get(user) ?? []), ...holders, ...extra])
+    ]);
     texts.set(key, entry);
   };
   for (const build of crateBuilds) {
@@ -668,73 +691,61 @@ function libraryTexts(doc, letter, crateBuilds, packages) {
       }
     }
   }
-  const bare = new Map();
   for (const pkg of packages) {
     const user = `${pkg.name} ${pkg.version}`;
     if (pkg.text) {
       use(pkg.licence, pkg.text, 'npm', user);
-    } else {
-      bare.set(pkg.licence, [...(bare.get(pkg.licence) ?? []), pkg]);
+      continue;
     }
-  }
-  for (const [licence, users] of bare) {
-    // Each licence the expression names that LICENSES/ has a text for.
-    const ids = licence
+    // No licence file: the standard text of each licence it names, with the
+    // author its package.json gives.
+    const ids = pkg.licence
       .split(/[\s()]+/)
       .filter((id) => id && !['AND', 'OR', 'WITH'].includes(id))
       .filter((id) => existsSync(join(ROOT, 'LICENSES', `${id}.txt`)));
     if (ids.length === 0) {
       throw new Refusal(
-        `${users.map((pkg) => pkg.name).join(', ')} ship no licence text, and LICENSES/ has none for ${licence}.`
+        `${user} ships no licence text, and LICENSES/ has none for ${pkg.licence}.`
       );
     }
+    const extra = [
+      pkg.author
+        ? `${pkg.author} (its package.json; it ships no licence file)`
+        : '(it ships no licence file)'
+    ];
     for (const id of ids) {
-      // The standard text, without its placeholder copyright line: the
-      // holders are named with the packages.
-      const text = lines(
-        readFileSync(join(ROOT, 'LICENSES', `${id}.txt`), 'utf8')
-      )
-        .filter((line) => !/^Copyright.*<(year|owner)>/.test(line))
-        .join('\n');
-      for (const pkg of users) {
-        use(
-          `${id}, the standard text: the package ships none`,
-          text,
-          'npm',
-          pkg.author
-            ? `${pkg.name} ${pkg.version} (${pkg.author})`
-            : `${pkg.name} ${pkg.version}`
-        );
-      }
+      const text = readFileSync(join(ROOT, 'LICENSES', `${id}.txt`), 'utf8');
+      use(id, text, 'npm', user, extra);
     }
   }
 
-  const sorted = [...texts.values()].sort(
+  section(out, `${letter}. LICENCES OF THE LIBRARIES`);
+  out.push(
+    fill(
+      'Each licence text the libraries above carry, once. Above each text are the crates and packages under it, with the copyright lines their own copies of the text give.'
+    ),
+    ''
+  );
+  const order = (map) => [...map].sort(([a], [b]) => a.localeCompare(b));
+  const users = (map) =>
+    order(map).map(([user, holders]) =>
+      fill(
+        holders.length ? `${user}: ${holders.join('; ')}` : user,
+        '  ',
+        '      '
+      )
+    );
+  for (const entry of [...texts.values()].sort(
     (a, b) =>
       a.id.localeCompare(b.id) ||
-      [...a.crates, ...a.npm][0].localeCompare([...b.crates, ...b.npm][0])
-  );
-  doc.section(`${letter}. LICENCES OF THE LIBRARIES`);
-  doc.add(
-    wrap(`
-Each licence text the libraries above carry, with the crates and packages that
-carry it.
-`)
-  );
-  doc.add('');
-  const order = (set) => [...set].sort((a, b) => a.localeCompare(b));
-  for (const entry of sorted) {
-    doc.add(SUB);
-    doc.add(entry.id);
-    if (entry.crates.size) {
-      doc.add(fill(`Crates: ${order(entry.crates).join(', ')}`));
-    }
-    if (entry.npm.size) {
-      doc.add(fill(`npm packages: ${order(entry.npm).join(', ')}`));
-    }
-    doc.add(SUB);
-    doc.add(entry.text);
-    doc.add('');
+      order(new Map([...a.crates, ...a.npm]))[0][0].localeCompare(
+        order(new Map([...b.crates, ...b.npm]))[0][0]
+      )
+  )) {
+    out.push(SUB, entry.id, SUB);
+    if (entry.crates.size) out.push('Crates:', ...users(entry.crates));
+    if (entry.npm.size) out.push('npm packages:', ...users(entry.npm));
+    out.push('', entry.body, '');
   }
 
   const notices = new Map();
@@ -750,28 +761,27 @@ carry it.
   }
   if (notices.size === 0) return;
   const next = String.fromCharCode(letter.charCodeAt(0) + 1);
-  doc.section(`${next}. NOTICE FILES OF THE LIBRARIES`);
+  section(out, `${next}. NOTICE FILES OF THE LIBRARIES`);
   for (const [user, notice] of [...notices].sort(([a], [b]) =>
     a.localeCompare(b)
   )) {
-    doc.add(SUB);
-    doc.add(user);
-    doc.add(SUB);
-    doc.add(
+    out.push(
+      SUB,
+      user,
+      SUB,
       strip(
         lines(notice)
           .map((line) => line.trimEnd())
           .join('\n')
-      )
+      ),
+      ''
     );
-    doc.add('');
   }
 }
 
-function crateLists(doc, builds) {
+function crateLists(out, builds) {
   for (const build of builds) {
-    doc.add(`${build.title}:`);
-    doc.add('');
+    out.push(`${build.title}:`, '');
     for (const krate of [...build.crates].sort(
       (a, b) =>
         a.name.localeCompare(b.name) || a.version.localeCompare(b.version)
@@ -779,15 +789,18 @@ function crateLists(doc, builds) {
       const vendored = krate.vendored
         ? `; ${VENDORED[krate.name].what}: ${VENDORED[krate.name].licence}`
         : '';
-      doc.add(
+      out.push(
         `  ${krate.name} ${krate.version} (${krate.licences.join(' AND ')}${vendored})`
       );
     }
-    doc.add('');
+    out.push('');
   }
 }
 
+const finish = (hand, out) => `${hand}${out.join('\n').replace(/\n+$/, '')}\n`;
+
 function appNotices() {
+  const hand = handPart('app');
   const crates = readCollected(
     '.output/notices/crates-app.json',
     LOCKFILES.app,
@@ -809,216 +822,22 @@ function appNotices() {
   checkPinned('npm', versions(packages));
   checkPinned('crates', versions(crates.builds.flatMap((b) => b.crates)));
 
-  const crate = (name) =>
-    crates.builds.flatMap((b) => b.crates).find((k) => k.name === name);
-  const typstNotice = strip(lines(crate('typst-assets').notice).join('\n'));
-  const ofl = strip(lines(typstNotice).slice(9, 95).join('\n'));
-  const unicode = crates.builds
-    .flatMap((b) => b.texts)
-    .find((t) =>
-      t.users.includes(
-        `icu_segmenter_data ${PINNED.crates.icu_segmenter_data[0]}`
-      )
-    );
-  const pica = packages.find((pkg) => pkg.name === 'pica');
-
-  const doc = new Document();
-  const add = (text) => doc.add(text);
-  add('THIRD-PARTY NOTICES FOR MINDSTREAM NOTES');
-  add('');
-  add(
-    wrap(`
-Mindstream Notes is available under the MIT or the Apache 2.0 licence, at your
-option, and its sync server under the GNU AGPL 3.0. The source repository holds
-those texts: https://github.com/jannikgohr/mindstream-notes
-
-The builds also carry fonts, data and compiled code that others made. This file
-names each of them, says which builds carry it and under which licence, and
-then gives the licence texts. The builds are:
-`)
+  const out = [];
+  section(out, FIRST.app);
+  out.push(
+    fill(
+      'The Rust crates each build is compiled from, with the licence each is used under. Section L gives their licence texts.'
+    ),
+    ''
   );
-  add('');
-  add(`  [all]     every build: the desktop and Android apps, the web app the sync
-            server's image hosts, and the web demo
-  [web]     only the web app the sync server's image hosts, and the web demo`);
-  add('');
-  add(
-    wrap(`
-Sections 1 and 2 name the fonts, data and compiled code from others, sections 3
-and 4 the Rust crates and npm packages the builds are made from. The sync
-server's own crates are listed in the THIRD-PARTY-NOTICES.txt file of its image.
-`)
+  crateLists(out, crates.builds);
+  section(out, '4. NPM PACKAGES [all]');
+  out.push(
+    fill(
+      "The npm packages bundled into the app's JavaScript, with the licence each states. Section L gives their licence texts. A package that comes inside another's prebuilt bundle is named with it; its version is the one installed with the source, and the bundle may carry another."
+    ),
+    ''
   );
-  add('');
-
-  doc.section('1. FONTS');
-  doc.item(
-    'KaTeX fonts [all], drawing formulas in notes',
-    `
-Copyright (c) 2009-2010, Design Science, Inc. (www.mathjax.org). Copyright (c)
-2014-2018 Khan Academy (www.khanacademy.org), with Reserved Font Names KaTeX_AMS,
-KaTeX_Caligraphic, KaTeX_Fraktur, KaTeX_Main, KaTeX_Math, KaTeX_SansSerif,
-KaTeX_Script, KaTeX_Size1, KaTeX_Size2, KaTeX_Size3, KaTeX_Size4 and
-KaTeX_Typewriter. SIL Open Font License 1.1 (section A). From the katex package;
-source: https://github.com/KaTeX/katex-fonts
-`
-  );
-  add(
-    wrap(`
-Fonts of the drawing editor [all], from the @excalidraw/excalidraw package
-(https://github.com/excalidraw/excalidraw):
-`)
-  );
-  add('');
-  for (const [name, body] of [
-    [
-      'Excalifont',
-      'Copyright (c) 2024 by Excalidraw. SIL Open Font License 1.1 (section A). https://plus.excalidraw.com/excalifont'
-    ],
-    [
-      'Virgil',
-      'Copyright (c) 2011 by Your Own Font Foundry. SIL Open Font License 1.1 (section A). https://github.com/excalidraw/virgil'
-    ],
-    [
-      'Assistant',
-      "Copyright 2020 The Assistant Project Authors (https://github.com/hafontia/Assistant). Copyright 2010 The Source Sans Pro Authors (https://github.com/adobe-fonts/source-sans-pro), with Reserved Font Name 'Source'. SIL Open Font License 1.1 (section A)."
-    ],
-    [
-      'Cascadia Code',
-      'Copyright (c) 2020 Microsoft Corporation. SIL Open Font License 1.1 (section A). https://github.com/microsoft/cascadia-code'
-    ],
-    [
-      'Lilita One',
-      'Copyright (c) 2011 Juan Montoreano, with Reserved Font Name "Lilita One". SIL Open Font License 1.1 (section A).'
-    ],
-    [
-      'Nunito',
-      'Copyright 2014 The Nunito Project Authors (https://github.com/googlefonts/nunito). SIL Open Font License 1.1 (section A).'
-    ],
-    [
-      'Xiaolai SC',
-      'Copyright (c) 2020 LXGW. SIL Open Font License 1.1 (section A). https://github.com/lxgw/kose-font'
-    ],
-    [
-      'Comic Shanns',
-      'Copyright (c) 2018 Shannon Miwa, (c) 2023 Jesus Gonzalez, (c) 2023 Rodrigo Batista de Moraes, (c) 2024 Fini Jastrow, (c) 2024 Kyle Beechly. MIT License (section B).'
-    ],
-    [
-      'Liberation Sans 1.05',
-      "Digitized data copyright (c) 2007 Ascender Corporation. Copyright (c) 2007 Red Hat, Inc. LIBERATION is a trademark of Red Hat, Inc. GNU General Public License 2.0 with the exceptions in Red Hat's licence agreement (section C). The font file is distributed unchanged, as Excalidraw ships it. https://github.com/liberationfonts/liberation-fonts"
-    ]
-  ]) {
-    doc.item(`  ${name}`, body);
-  }
-  doc.item(
-    'Roboto [all], in notes exported as PDF',
-    `
-Copyright 2011 The Roboto Project Authors
-(https://github.com/googlefonts/roboto-classic). SIL Open Font License 1.1
-(section A). From the pdfmake package.
-`
-  );
-  doc.item(
-    'Fonts of the Typst compiler [web]',
-    `
-Libertinus Serif, New Computer Modern and New Computer Modern Math, DejaVu Sans
-Mono, and stand-ins for the standard PDF fonts from PDFium. Their notice and
-licences are in section F, as the typst-assets package gives them. One face,
-NewCM10-Regular, is under the GNU General Public License 3.0 or later with a font
-exception and a distribution exception.
-`
-  );
-
-  doc.section('2. COMPILED CODE AND DATA');
-  doc.item(
-    'HarfBuzz font subsetter as WebAssembly [all], in the drawing editor',
-    `
-From harfbuzzjs 0.3.6, which @excalidraw/excalidraw bundles. The harfbuzzjs
-wrapper: copyright (c) 2019 Ebrahim Byagowi, MIT License (section B), with the
-Apache License 2.0 (section D) for its Zephyr libc functions and for emmalloc
-from the Emscripten project. https://github.com/harfbuzz/harfbuzzjs. HarfBuzz
-itself, under its own licence (section G). https://github.com/harfbuzz/harfbuzz
-`
-  );
-  doc.item(
-    'WOFF2 converter as WebAssembly [all], in the drawing editor',
-    `
-From fonteditor-core 2.4.0, which @excalidraw/excalidraw bundles. Copyright (c)
-2014 ecomfe. https://github.com/kekee000/fonteditor-core. It is built from
-Google's WOFF2 library, copyright (c) 2013-2017 by the WOFF2 Authors
-(https://github.com/google/woff2), and Brotli, copyright (c) 2009, 2010,
-2013-2016 by the Brotli Authors (https://github.com/google/brotli). All three
-under the MIT License (section B).
-`
-  );
-  doc.item(
-    'Metrics of the 14 standard PDF fonts [all], in annotated and print-ready PDF exports',
-    `
-Font metrics from Adobe's AFM files for the 14 standard PDF fonts. The metrics
-were converted from the AFM files into compressed JSON by
-@pdf-lib/standard-fonts 1.0.0 (https://github.com/Hopding/standard-fonts),
-which pdf-lib uses. Adobe's notice for the AFM files is in section H. The
-copyright notice of each file, as it gives it:
-`
-  );
-  for (const [faces, notice] of afmNotices()) {
-    add(indent(wrap(`${faces}: ${notice}`), '    '));
-    add('');
-  }
-  doc.item(
-    'pica image resizer as WebAssembly [all]',
-    `
-From pica 7.1.1. Copyright (C) 2014-2017 by Vitaly Puzrin. MIT License (section
-B). https://github.com/nodeca/pica
-`
-  );
-  doc.item(
-    'Typst compiler as WebAssembly [web], for Typst notes',
-    `
-Typst 0.15.1 (https://github.com/typst/typst), under the Apache License 2.0
-(section D). The fonts, colour profiles and data it embeds are listed with their
-licences in section F. Its bibliography styles and locales come from the Citation
-Style Language project, under the Creative Commons Attribution-ShareAlike 3.0
-licence: https://creativecommons.org/licenses/by-sa/3.0/ (from hayagriva 0.10.1,
-https://github.com/typst/hayagriva). Its text segmentation data is from the
-ICU4X project, under the Unicode License v3 (section E). Typst's own notice, for
-code and data it took from others, is in section I. Its hyphenation patterns come
-from hypher 0.1.8 (https://github.com/typst/hypher); the notice of each pattern
-file is in section J.
-`
-  );
-  doc.item(
-    "SQLite as WebAssembly [web], the browser app's database",
-    `
-SQLite 3.53.0 (https://sqlite.org) is in the public domain. Built with
-sqlite-wasm-rs 0.5.5 (https://github.com/Spxg/sqlite-wasm-rs), copyright (c)
-2024 Spxg, MIT License (section B), which adds parts of musl libc (copyright (c)
-2005-2020 Rich Felker et al.; qsort copyright (C) 2011 by Valentin Ochs) and
-the printf library by Eyal Rozenberg and Marco Paland (copyright (c) 2014-2024),
-all under the MIT License (section B).
-`
-  );
-
-  doc.section('3. RUST CRATES');
-  add(
-    wrap(`
-The Rust crates each build is compiled from, with the licence each is used
-under. Section L gives their licence texts.
-`)
-  );
-  add('');
-  crateLists(doc, crates.builds);
-
-  doc.section('4. NPM PACKAGES [all]');
-  add(
-    wrap(`
-The npm packages bundled into the app's JavaScript, with the licence each
-states. Section L gives their licence texts. A package that comes inside
-another's prebuilt bundle is named with it; its version is the one installed
-with the source, and the bundle may carry another.
-`)
-  );
-  add('');
   for (const pkg of [...packages].sort(
     (a, b) =>
       a.name.localeCompare(b.name) ||
@@ -1026,133 +845,25 @@ with the source, and the bundle may carry another.
       (a.inside ?? '').localeCompare(b.inside ?? '')
   )) {
     const inside = pkg.inside ? `, inside ${pkg.inside}` : '';
-    add(`  ${pkg.name} ${pkg.version} (${pkg.licence}${inside})`);
+    out.push(`  ${pkg.name} ${pkg.version} (${pkg.licence}${inside})`);
   }
-  add('');
-
-  doc.section('A. SIL OPEN FONT LICENSE 1.1');
-  add(ofl);
-  add('');
-
-  doc.section('B. MIT LICENSE');
-  add(
-    wrap(`
-The copyright lines are given with each part above. The licence text is the same
-for each of them:
-`)
-  );
-  add('');
-  add(strip(lines(pica.text).slice(4).join('\n')));
-  add('');
-
-  doc.section('C. LIBERATION FONT LICENCE (GPL 2.0 WITH EXCEPTIONS)');
-  add(read(join(UPSTREAM, 'liberation-exceptions.txt')));
-  add('');
-  add(SUB);
-  add('');
-  add(read(join(UPSTREAM, 'GPL-2')));
-  add('');
-
-  doc.section('D. APACHE LICENSE 2.0');
-  add(read(join(ROOT, 'LICENSES/Apache-2.0.txt')));
-  add('');
-
-  doc.section('E. UNICODE LICENSE V3');
-  add(strip(lines(unicode.text).join('\n')));
-  add('');
-
-  doc.section('F. TYPST-ASSETS NOTICE');
-  add(
-    wrap(`
-The notice of typst-assets 0.15.1 (https://github.com/typst/typst-assets), the
-fonts and data the Typst compiler embeds, as that package gives it:
-`)
-  );
-  add('');
-  add(typstNotice);
-  add('');
-
-  doc.section('G. HARFBUZZ LICENCE');
-  add(read(join(UPSTREAM, 'harfbuzz-COPYING')));
-  add('');
-
-  doc.section('H. ADOBE NOTICE FOR THE CORE 14 AFM FILES');
-  add(read(join(UPSTREAM, 'adobe-afm-notice.txt')));
-  add('');
-
-  doc.section('I. TYPST NOTICE');
-  add(
-    wrap(`
-The notice of Typst 0.15.1 (https://github.com/typst/typst), as it gives it:
-`)
-  );
-  add('');
-  add(read(join(UPSTREAM, 'typst-NOTICE')));
-  add('');
-
-  doc.section('J. HYPHENATION PATTERNS');
-  add(
-    wrap(`
-hypher 0.1.8 compiles these pattern files of the hyph-utf8 project into the
-Typst compiler. The leading comment of each file, with its copyright and licence
-notices, as the file gives it
-(https://github.com/typst/hypher/tree/v0.1.8/patterns). The LaTeX Project Public
-License that several of them name is in section K. The GNU General Public
-License 2.0 that the Slovak patterns name is in section C.
-`)
-  );
-  add('');
-  const hypher = join(UPSTREAM, 'hypher');
-  for (const file of readdirSync(hypher).sort()) {
-    const head = [];
-    for (const line of lines(readFileSync(join(hypher, file), 'utf8'))) {
-      const trimmed = line.trim();
-      if (trimmed && !trimmed.startsWith('%')) break;
-      head.push(line);
-    }
-    while (head.length && !head.at(-1).replace(/^[% \t]+|[% \t]+$/g, '')) {
-      head.pop();
-    }
-    add(SUB);
-    add(file);
-    add(SUB);
-    add(head.join('\n'));
-    add('');
-  }
-
-  doc.section('K. LATEX PROJECT PUBLIC LICENSE 1.3C');
-  add(read(join(UPSTREAM, 'lppl-1-3c.txt')));
-  add('');
-
-  libraryTexts(doc, 'L', crates.builds, packages);
-  return doc.text();
+  out.push('');
+  libraryTexts(out, 'L', crates.builds, packages);
+  return finish(hand, out);
 }
 
 function serverNotices() {
+  const hand = handPart('server');
   const crates = readCollected(
     '.output/notices/crates-server.json',
     LOCKFILES.server,
     'Run `node scripts/notices/generate.mjs crates server`.'
   );
-  const doc = new Document();
-  doc.add('THIRD-PARTY NOTICES FOR THE MINDSTREAM NOTES SYNC SERVER');
-  doc.add('');
-  doc.add(
-    wrap(`
-The sync server is available under the GNU AGPL 3.0. The source repository
-holds its text: https://github.com/jannikgohr/mindstream-notes
-
-The server is compiled from Rust crates that others made. This file names each
-of them with the licence it is used under, then gives the licence texts. The
-web app the server's image hosts carries its own notices, at
-THIRD-PARTY-NOTICES.txt in its web directory.
-`)
-  );
-  doc.add('');
-  doc.section('1. RUST CRATES');
-  crateLists(doc, crates.builds);
-  libraryTexts(doc, 'A', crates.builds, []);
-  return doc.text();
+  const out = [];
+  section(out, FIRST.server);
+  crateLists(out, crates.builds);
+  libraryTexts(out, 'A', crates.builds, []);
+  return finish(hand, out);
 }
 
 const RENDER = { app: appNotices, server: serverNotices };

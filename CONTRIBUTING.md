@@ -178,15 +178,17 @@ and commit what changed. CI checks both files against the lockfiles, in the
   read (`ACCEPTED` and `CLARIFIED` in the script; add one only after reading
   the licence),
 - pdfmake's prebuilt bundle carries a library that is not installed and has
-  no licence file in `upstream/pdfmake-bundle/` (`PREBUILT`), or a crate that
+  no licence file in `scripts/notices/pdfmake-bundle/` (`PREBUILT`), or a crate that
   compiles in C code from another project no longer has that project's licence
   file where `VENDORED` expects it,
-- a part that sections 1 and 2 describe by hand moved to another version
-  (`PINNED`). Read its entry again and refresh its upstream copy, see
-  [`scripts/notices/upstream/README.md`](scripts/notices/upstream/README.md).
+- a part that sections 1 and 2 of the app's file describe by hand moved to
+  another version (`PINNED`). Read its entry and the licence texts it points
+  to again, and update them.
 
-Edit those sections in the script when a build starts to carry a font or Wasm
-module from others that it did not.
+Those sections, and sections A to K with their licence texts, are written by
+hand in the file itself: the generator keeps everything above section 3 as it
+is and rewrites the rest. Edit them when a build starts to carry a font or
+Wasm module from others that it did not.
 
 Whether a contribution to `backend/server/` from outside needs an agreement
 first is not decided yet. See
