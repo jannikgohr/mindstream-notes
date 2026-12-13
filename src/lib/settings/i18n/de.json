@@ -1359,6 +1359,7 @@
     "export.label.originalPdf": "Original-PDF",
     "export.label.annotationsMarkdown": "Annotationen als Markdown",
     "export.label.pngPages": "PNG-Seiten",
+    "export.label.selectionAs": "Auswahl als {format}",
     "export.image.tooManyPages": "Der Bildexport unterstützt bis zu 1000 Seiten. Exportiere größere Dokumente als PDF.",
     "fileTree.fallback.note": "diese Notiz",
     "fileTree.fallback.folder": "dieser Ordner",
