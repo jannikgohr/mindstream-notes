@@ -147,13 +147,48 @@ file that comes from somewhere else, or a folder under another licence, needs
 an entry in `REUSE.toml`, and the text in `LICENSES/` if the licence is new
 here. CI runs `reuse lint`, which fails when a file has no answer.
 
-`LICENSES/` and `REUSE.toml` cover the files in this repository.
-[`static/THIRD-PARTY-NOTICES.txt`](static/THIRD-PARTY-NOTICES.txt) covers what
-the builds carry from others: the fonts, data and compiled C and Wasm that come
-with KaTeX, Excalidraw (and the HarfBuzz and WOFF2 Wasm it bundles), pdfmake,
-pdf-lib, pica, Typst (with typst-assets and hypher) and SQLite. Every
-build ships the file at its root. Check it when one of those packages changes
-version, or when a build starts to carry a font or Wasm module it did not.
+`LICENSES/` and `REUSE.toml` cover the files in this repository. What the
+builds carry from others is listed in two generated files:
+
+- [`static/THIRD-PARTY-NOTICES.txt`](static/THIRD-PARTY-NOTICES.txt) for the
+  desktop and Android apps, the web app and the demo. Every one of them ships
+  it at its root, and Settings → About links it. It names the fonts, data and
+  compiled C and Wasm that come with KaTeX, Excalidraw, pdfmake, pdf-lib,
+  pica, Typst and SQLite, then every Rust crate and npm package the builds are
+  made from, with their licence texts.
+- [`backend/server/THIRD-PARTY-NOTICES.txt`](backend/server/THIRD-PARTY-NOTICES.txt)
+  for the crates in the server binary. The image carries it in
+  `/usr/share/doc/mindstream-server/`.
+
+[`scripts/notices/generate.mjs`](scripts/notices/generate.mjs) writes both.
+cargo-about (0.9.3, `cargo install cargo-about --locked --features cli`) lists
+the crates, and a production build records the npm packages it bundles. After
+a change to `pnpm-lock.yaml` or a `Cargo.lock`, run:
+
+```sh
+pnpm build
+pnpm notices
+```
+
+and commit what changed. CI checks both files against the lockfiles, in the
+`js` and `server` jobs and in the release dry run. The check fails when:
+
+- a file no longer matches what the generator writes,
+- a crate or package has a licence the generator does not accept or cannot
+  read (`ACCEPTED` and `CLARIFIED` in the script; add one only after reading
+  the licence),
+- pdfmake's prebuilt bundle carries a library that is not installed and has
+  no licence file in `scripts/notices/pdfmake-bundle/` (`PREBUILT`), or a crate that
+  compiles in C code from another project no longer has that project's licence
+  file where `VENDORED` expects it,
+- a part that sections 1 and 2 of the app's file describe by hand moved to
+  another version (`PINNED`). Read its entry and the licence texts it points
+  to again, and update them.
+
+Those sections, and sections A to K with their licence texts, are written by
+hand in the file itself: the generator keeps everything above section 3 as it
+is and rewrites the rest. Edit them when a build starts to carry a font or
+Wasm module from others that it did not.
 
 Whether a contribution to `backend/server/` from outside needs an agreement
 first is not decided yet. See

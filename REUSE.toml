@@ -91,11 +91,16 @@ path = "plugins/typst/icons/typst.svg"
 SPDX-FileCopyrightText = "Simple Icons Collaborators"
 SPDX-License-Identifier = "CC0-1.0"
 
-# The notices the builds carry for fonts, data and code made by others. It
-# quotes their copyright lines and licence texts, which describe those parts,
-# not this file.
+# The notices the builds carry for fonts, data and code made by others, and
+# licence files copied from npm packages for them. They quote
+# copyright lines and licence texts, which describe those parts, not these
+# files.
 [[annotations]]
-path = "static/THIRD-PARTY-NOTICES.txt"
+path = [
+  "static/THIRD-PARTY-NOTICES.txt",
+  "backend/server/THIRD-PARTY-NOTICES.txt",
+  "scripts/notices/pdfmake-bundle/**",
+]
 precedence = "override"
 SPDX-FileCopyrightText = "2026 Jannik Gohr"
 SPDX-License-Identifier = "MIT OR Apache-2.0"

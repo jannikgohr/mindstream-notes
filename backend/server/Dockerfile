@@ -65,6 +65,7 @@ RUN useradd --system --uid 10001 --no-create-home mindstream \
  && mkdir -p /data/blobs \
  && chown -R mindstream /data
 COPY --from=build /usr/local/bin/mindstream-server /usr/local/bin/mindstream-server
+COPY backend/server/THIRD-PARTY-NOTICES.txt /usr/share/doc/mindstream-server/THIRD-PARTY-NOTICES.txt
 USER mindstream
 ENV MINDSTREAM_LISTEN=0.0.0.0:3735
 ENV MINDSTREAM_BLOB_DIR=/data/blobs

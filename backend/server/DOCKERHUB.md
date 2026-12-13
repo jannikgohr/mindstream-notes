@@ -24,5 +24,7 @@ walks through it, including HTTPS and connecting the apps. Every setting is in
 ## License
 
 The server is AGPL-3.0-only, and the browser app it serves is MIT or
-Apache-2.0. Source:
+Apache-2.0. The licences of the crates and packages they are built from are in
+`/usr/share/doc/mindstream-server/THIRD-PARTY-NOTICES.txt` and
+`/usr/share/mindstream-server/web/THIRD-PARTY-NOTICES.txt`. Source:
 [backend/server](https://github.com/jannikgohr/mindstream-notes/tree/main/backend/server).

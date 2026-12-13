@@ -5,7 +5,9 @@
 #                check, Linux — fails on formatting drift, a theme
 #                violation, a lint error, or a translation gap.
 #   - js       : svelte-check + vitest + vite build. On Linux vitest runs
-#                under v8 coverage and uploads it to Codecov.
+#                under v8 coverage and uploads it to Codecov, and the
+#                app's THIRD-PARTY-NOTICES.txt is checked against the
+#                lockfiles.
 #   - rust     : `cargo test` for the desktop target. On Linux the tests run
 #                under llvm-cov and upload to Codecov, after `cargo fmt
 #                --check` and `cargo clippy -D warnings`.
@@ -118,6 +120,7 @@ jobs:
               - 'backend/server/**'
               - 'vendor/etebase-rs/**'
               - 'compatibility.json'
+              - 'scripts/notices/**'
               - '.github/workflows/test.yml'
             sync_server:
               - 'src-tauri/sync-core/**'
@@ -199,6 +202,16 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      # cargo-about reads the crates while the tests and the build run. The
+      # build then records the npm packages it bundles, and the step after it
+      # compares static/THIRD-PARTY-NOTICES.txt with both.
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        if: runner.os == 'Linux'
+        with:
+          tool: cargo-about@0.9.3
+      - if: runner.os == 'Linux'
+        run: scripts/ci-background.sh start notices 15m node scripts/notices/generate.mjs crates app
+
       - run: pnpm check
       - run: pnpm --filter @mindstream/plugin-sdk typecheck
       - run: npm run test:plugin-author
@@ -212,6 +225,11 @@ jobs:
       - run: pnpm build
         env:
           NODE_OPTIONS: --max-old-space-size=4096
+      - name: Check THIRD-PARTY-NOTICES.txt
+        if: runner.os == 'Linux'
+        run: |
+          scripts/ci-background.sh wait notices
+          node scripts/notices/generate.mjs check app
 
       - name: Note skipped Codecov upload
         if: ${{ runner.os == 'Linux' && env.CODECOV_TOKEN == '' }}
@@ -576,10 +594,17 @@ jobs:
           workspaces: backend/server
       - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
-          tool: cargo-llvm-cov
+          tool: cargo-llvm-cov,cargo-about@0.9.3
 
       - name: cargo fmt
         run: cargo fmt --check
+
+      # The notices the server's image carries name every crate Cargo.lock
+      # puts in the binary. See CONTRIBUTING.md.
+      - name: Check THIRD-PARTY-NOTICES.txt
+        run: |
+          node ../../scripts/notices/generate.mjs crates server
+          node ../../scripts/notices/generate.mjs check server
 
       - name: cargo clippy
         run: cargo clippy --locked --all-targets -- -D warnings
