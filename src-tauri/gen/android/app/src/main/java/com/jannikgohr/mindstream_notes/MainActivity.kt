@@ -38,6 +38,7 @@ class MainActivity : TauriActivity() {
    */
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
+    MainFrameIpc.install(webView as RustWebView)
     Drawing.attach(this, webView)
   }
 

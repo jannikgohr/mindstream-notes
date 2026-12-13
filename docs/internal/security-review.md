@@ -19,6 +19,11 @@ The three that matter:
    client ingests.
 3. **A revoked/downgraded member** — someone who _used_ to hold the above.
 
+Pages framed inside the app window, such as a drawing's web embeds, must not
+reach app commands. On Android the app takes commands from the main frame only
+(`MainFrameIpc.kt` in the Android project replaces the stock bridge at
+startup), so check it again after upgrading the webview runtime.
+
 ## Accepted, not fixed
 
 - **Random 96-bit IVs under a long-lived room key.** Reaching the birthday bound
