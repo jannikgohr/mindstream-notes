@@ -1,9 +1,11 @@
+import { existsSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CUSTOM_COMPONENT_LOADERS,
   INFO_VALUES,
   SETTING_ACTIONS,
-  SETTING_BINDINGS
+  SETTING_BINDINGS,
+  thirdPartyNoticesUrl
 } from './registry.svelte';
 import schema from './schema.json';
 import {
@@ -326,6 +328,17 @@ describe('SETTING_ACTIONS', () => {
     for (const id of actionIds) {
       expect(typeof SETTING_ACTIONS[id], id).toBe('function');
     }
+  });
+
+  it('links the licence notices the build serves, or the release copy for a native app', () => {
+    const served = new URL(thirdPartyNoticesUrl());
+    expect(served.origin).toBe(window.location.origin);
+    expect(existsSync(`static${served.pathname}`)).toBe(true);
+    mockedIsTauri.mockReturnValue(true);
+    const release = new URL(thirdPartyNoticesUrl());
+    expect(release.pathname).toMatch(
+      /^\/jannikgohr\/mindstream-notes\/blob\/v\d+\.\d+\.\d+\/static\/THIRD-PARTY-NOTICES\.txt$/
+    );
   });
 
   it('data actions delegate to DATA_ACTIONS and check-updates to the updater', async () => {

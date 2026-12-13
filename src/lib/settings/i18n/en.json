@@ -1995,6 +1995,9 @@
     "about.checkUpdates": {
       "label": "Check for updates"
     },
+    "about.thirdPartyNotices": {
+      "label": "Third-party licences"
+    },
     "editor.noteTypes.freeform": {
       "label": "Drawing canvases"
     },

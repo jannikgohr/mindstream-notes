@@ -105,4 +105,7 @@ The app is available under the [MIT](LICENSE-MIT) or the
 [Apache 2.0](LICENSE-APACHE) licence, at your option. The sync server in
 [`backend/server/`](backend/server) is under the
 [AGPL-3.0-only](backend/server/LICENSE), and a few vendored parts keep their own
-licences. [REUSE.toml](REUSE.toml) gives the licence of every file.
+licences. [REUSE.toml](REUSE.toml) gives the licence of every file. The fonts,
+data and compiled code from others that the builds carry are listed with their
+licences in [THIRD-PARTY-NOTICES.txt](static/THIRD-PARTY-NOTICES.txt), which
+every build ships and Settings → About links.
