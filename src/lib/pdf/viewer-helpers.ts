@@ -1,4 +1,4 @@
-import { PAGE_COLUMN_CLASS } from '$lib/layout/page-layout';
+import { PAGE_COLUMN_CLASS, PAGE_FIT_MARGIN } from '$lib/layout/page-layout';
 import type {
   PdfAnnotation,
   PdfAnnotationType,
@@ -131,6 +131,30 @@ export function pdfAssetIdFromBody(body: string): string | null {
 
 export function clampZoom(value: number): number {
   return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value));
+}
+
+/**
+ * The zoom that fits a page this wide (PDF units) to the viewport, as fit
+ * width draws each page.
+ */
+export function fitWidthScale(
+  pageWidth: number,
+  viewportWidth: number
+): number {
+  return clampZoom(
+    Math.max(280, viewportWidth - PAGE_FIT_MARGIN * 2) / pageWidth
+  );
+}
+
+/**
+ * Whether a page this wide (CSS px, zoom applied) fits the viewport with its
+ * margins. The 1px slack absorbs fit-width rounding.
+ */
+export function pageFitsViewport(
+  pageWidth: number,
+  viewportWidth: number
+): boolean {
+  return pageWidth + PAGE_FIT_MARGIN * 2 <= viewportWidth + 1;
 }
 
 export function clonePdfFormValue(value: unknown): PdfFormValue | null {

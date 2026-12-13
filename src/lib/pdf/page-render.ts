@@ -21,7 +21,6 @@ import type {
   PdfRect,
   PdfSignatureSnapshot
 } from '$lib/pdf/types';
-import { PAGE_FIT_MARGIN } from '$lib/layout/page-layout';
 import { createPageOverlays } from './page-overlays';
 import {
   DRAW_KICKOFF_DELAY_MS,
@@ -29,6 +28,7 @@ import {
   MAX_CANVAS_PIXELS,
   PDF_TO_CSS_UNITS,
   clampZoom,
+  fitWidthScale,
   createPdfLinkService,
   type PageSize,
   type PdfDocument,
@@ -292,13 +292,10 @@ export function createPageRenderer(ctx: PageRenderContext) {
       if (cancelled || generation !== drawGeneration) return;
 
       const baseViewport = page.getViewport({ scale: 1 });
-      const availableWidth = Math.max(
-        280,
-        renderContainer.clientWidth - PAGE_FIT_MARGIN * 2
-      );
-      const fitScale = clampZoom(availableWidth / baseViewport.width);
       const requestedScale =
-        request.zoomMode === 'fit-width' ? fitScale : clampZoom(request.zoom);
+        request.zoomMode === 'fit-width'
+          ? fitWidthScale(baseViewport.width, renderContainer.clientWidth)
+          : clampZoom(request.zoom);
       const viewerScale = requestedScale / PDF_TO_CSS_UNITS;
       const viewport = page.getViewport({ scale: requestedScale });
 
