@@ -20,7 +20,8 @@
 //! Conflict handling: the pull's apply is the only merge. A push that
 //! finds a revision it has not seen, before its transaction or through the
 //! transaction's `Error::Conflict`, applies it as a pull would and builds
-//! the push again from the rows (see [`push`]).
+//! the push again from the rows (see [`push`]). Except for folders and
+//! moves, the rest of a batch goes up without the items a conflict names.
 
 mod apply;
 mod changes;

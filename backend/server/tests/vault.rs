@@ -21,7 +21,7 @@ fn a_second_vault_is_refused_and_other_collections_are_not() {
     let alice = signup("vault-alice");
     let first = new_vault(&alice).expect("the first vault");
     match new_vault(&alice) {
-        Err(Error::Conflict(detail)) => assert!(detail.contains("vault"), "{detail}"),
+        Err(Error::Conflict(conflict)) => assert!(conflict.detail.contains("vault"), "{conflict}"),
         other => panic!("expected the second vault to be refused, got {other:?}"),
     }
 
