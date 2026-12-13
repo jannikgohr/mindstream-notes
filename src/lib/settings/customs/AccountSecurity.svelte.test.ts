@@ -25,8 +25,8 @@ vi.mock('$lib/api/auth.svelte', () => ({
 vi.mock('$lib/api/account', () => ({
   accountSecurityStatus: () => status(),
   accountSessions: () => sessions(),
-  accountChangePassword: (password: string, code?: string) =>
-    changePassword(password, code),
+  accountChangePassword: (current: string, password: string, code?: string) =>
+    changePassword(current, password, code),
   accountBeginAuthenticator: vi.fn(),
   accountConfirmAuthenticator: vi.fn(),
   accountEndOtherSessions: vi.fn(),
@@ -60,6 +60,25 @@ beforeEach(() => {
 });
 
 afterEach(cleanup);
+
+async function fillPasswordForm(current: string) {
+  await fireEvent.click(
+    screen.getByRole('button', { name: 'Change password' })
+  );
+  await fireEvent.input(screen.getByLabelText('Current password'), {
+    target: { value: current }
+  });
+  await fireEvent.input(screen.getByLabelText('New password'), {
+    target: { value: 'a new password' }
+  });
+  await fireEvent.input(screen.getByLabelText('Repeat password'), {
+    target: { value: 'a new password' }
+  });
+  const submit = screen
+    .getAllByRole('button', { name: 'Change password' })
+    .find((el) => el.getAttribute('type') === 'submit');
+  await fireEvent.click(submit as HTMLElement);
+}
 
 describe('AccountSecurity', () => {
   it('asks nothing of the server while signed out', () => {
@@ -112,22 +131,14 @@ describe('AccountSecurity', () => {
     await screen.findByTestId('account-password');
     await waitFor(() => expect(sessions).toHaveBeenCalledTimes(1));
 
-    await fireEvent.click(
-      screen.getByRole('button', { name: 'Change password' })
-    );
-    await fireEvent.input(screen.getByLabelText('New password'), {
-      target: { value: 'a new password' }
-    });
-    await fireEvent.input(screen.getByLabelText('Repeat password'), {
-      target: { value: 'a new password' }
-    });
-    const submit = screen
-      .getAllByRole('button', { name: 'Change password' })
-      .find((el) => el.getAttribute('type') === 'submit');
-    await fireEvent.click(submit as HTMLElement);
+    await fillPasswordForm('the old password');
 
     await waitFor(() =>
-      expect(changePassword).toHaveBeenCalledWith('a new password', '')
+      expect(changePassword).toHaveBeenCalledWith(
+        'the old password',
+        'a new password',
+        ''
+      )
     );
     expect(
       await screen.findByText(/Every other device was signed out/)
@@ -136,5 +147,46 @@ describe('AccountSecurity', () => {
     // again, and so is the overview.
     await waitFor(() => expect(sessions).toHaveBeenCalledTimes(2));
     expect(status).toHaveBeenCalledTimes(2);
+  });
+
+  it('says a wrong current password next to its field and keeps the form', async () => {
+    status.mockResolvedValue(OVERVIEW);
+    changePassword.mockRejectedValueOnce({
+      code: 'refused',
+      message: 'no',
+      reason: 'login_bad_signature'
+    });
+    render(AccountSecurity);
+    await screen.findByTestId('account-password');
+    await fillPasswordForm('not the password');
+
+    const field = screen.getByLabelText('Current password');
+    await waitFor(() =>
+      expect(field.getAttribute('aria-invalid')).toBe('true')
+    );
+    expect(field.closest('label')?.textContent).toMatch(/Wrong password/);
+    expect(field.closest('label')?.textContent).toMatch(
+      /use your recovery key/
+    );
+    expect(screen.queryByText(/Every other device was signed out/)).toBeNull();
+  });
+
+  it('points to the recovery key only where the account has one', async () => {
+    status.mockResolvedValueOnce({ ...OVERVIEW, recoveryKey: false });
+    render(AccountSecurity);
+    await screen.findByTestId('account-password');
+    await fireEvent.click(
+      screen.getByRole('button', { name: 'Change password' })
+    );
+    expect(screen.queryByText(/use your recovery key/)).toBeNull();
+    cleanup();
+
+    status.mockResolvedValueOnce(OVERVIEW);
+    render(AccountSecurity);
+    await screen.findByTestId('account-password');
+    await fireEvent.click(
+      screen.getByRole('button', { name: 'Change password' })
+    );
+    expect(screen.getByText(/use your recovery key/)).toBeTruthy();
   });
 });

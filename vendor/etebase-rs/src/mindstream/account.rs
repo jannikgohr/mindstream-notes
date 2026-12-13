@@ -770,21 +770,26 @@ impl Account {
     /// Set a new password, with a code where the account has a second
     /// factor. Every other device is signed out.
     ///
-    /// The old password is not asked for: a signed-in device is the way back
-    /// for someone who has forgotten it.
+    /// The request is signed with the key the typed current password stands
+    /// for, not the one this device holds, so the server refuses a wrong one
+    /// with [`refusal::WRONG_PASSWORD`]. A forgotten password goes through
+    /// [`Account::recover`] instead.
     #[maybe_async]
-    pub async fn change_password_with_code(
+    pub async fn change_password(
         &mut self,
+        current_password: &str,
         new_password: &str,
         code: Option<&str>,
     ) -> Result<()> {
         let challenge = challenge_for(&self.client, &self.user.username).await?;
+        let salt = salt_of(&challenge)?;
 
         let account_keys = account_keys(self)?;
+        let typed_key = derive_key(&salt, current_password)?;
         let old_login_crypto_manager =
-            MainCryptoManager::new(&self.main_key, self.version)?.login_crypto_manager()?;
+            MainCryptoManager::new(&typed_key, self.version)?.login_crypto_manager()?;
 
-        let main_key = derive_key(&salt_of(&challenge)?, new_password)?;
+        let main_key = derive_key(&salt, new_password)?;
         let main_crypto_manager = MainCryptoManager::new(&main_key, self.version)?;
         let login_crypto_manager = main_crypto_manager.login_crypto_manager()?;
         let encrypted_content = main_crypto_manager.0.encrypt(&account_keys, None)?;

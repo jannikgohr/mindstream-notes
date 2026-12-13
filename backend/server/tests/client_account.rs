@@ -284,8 +284,14 @@ fn new_password_signs_other_devices_out_and_keeps_the_recovery_key() {
     let phone = login(&name, PASSWORD, None).expect("second device");
     let collection = new_collection(&account, "notes");
 
+    assert_eq!(
+        reason(account.change_password("not the password", "a new password", None)),
+        refusal::WRONG_PASSWORD
+    );
+    login(&name, PASSWORD, None).expect("a wrong current password changed nothing");
+
     account
-        .change_password_with_code("a new password", None)
+        .change_password(PASSWORD, "a new password", None)
         .expect("change the password");
     // This device carries on with the keys it has.
     account
@@ -314,7 +320,7 @@ fn new_password_signs_other_devices_out_and_keeps_the_recovery_key() {
 
     // And the account can change it again with what it now holds.
     account
-        .change_password_with_code("a third password", None)
+        .change_password("a new password", "a third password", None)
         .expect("change it again");
     login(&name, "a third password", None).expect("the third password");
 }
@@ -325,15 +331,21 @@ fn new_password_takes_a_code_where_there_is_a_second_factor() {
     let (mut authenticator, backup) = enrol(&account);
 
     assert_eq!(
-        reason(account.change_password_with_code("a new password", None)),
+        reason(account.change_password(PASSWORD, "a new password", None)),
         refusal::CODE_REQUIRED
+    );
+    assert_eq!(
+        reason(account.change_password("not the password", "a new password", Some(&backup[1]))),
+        refusal::WRONG_PASSWORD
     );
     // Refused, so nothing changed, here or there.
     login(&name, PASSWORD, Some(&backup[0])).expect("the old password still works");
 
+    // The code a wrong password came with was not used up.
     account
-        .change_password_with_code("a new password", Some(&authenticator.code()))
+        .change_password(PASSWORD, "a new password", Some(&backup[1]))
         .expect("with a code");
+    login(&name, "a new password", Some(&authenticator.code())).expect("the new password");
 }
 
 #[test]
