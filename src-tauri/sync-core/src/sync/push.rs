@@ -321,7 +321,8 @@ fn finish(committed: Committed, room: &mut Room) -> AppResult<Pass> {
 /// The server stores each request all or nothing. One it refuses as too
 /// large, its own limit's, a proxy's or a plan's on one item, is halved,
 /// first half first, until the parts go up: a single item refused is too
-/// large on its own and only it is held back. After such a refusal the
+/// large on its own and only it is held back, or in a `Whole` batch it and
+/// every part after it. After such a refusal the
 /// sync's later batches go in parts no heavier than what went up (`Room`).
 ///
 /// A request that meets a revision this push did not build on is answered
