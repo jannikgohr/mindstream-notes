@@ -78,3 +78,14 @@ test('template fields in braces are not holders', () => {
   );
   assert.deepEqual(holders, []);
 });
+
+test('an opening reservation stays even when the appendix names a holder', () => {
+  const { holders, body } = splitHolders(
+    'All rights reserved.\n\nTerms.\n\nEND OF TERMS AND CONDITIONS\n\nAPPENDIX: How to apply the Apache License to your work.\n   Copyright 2020 B\n   limitations under the License.\n'
+  );
+  assert.deepEqual(holders, ['Copyright 2020 B']);
+  assert.equal(
+    body,
+    'All rights reserved.\n\nTerms.\n\nEND OF TERMS AND CONDITIONS'
+  );
+});

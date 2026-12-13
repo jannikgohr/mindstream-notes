@@ -184,10 +184,21 @@ const PREBUILT = {
 
 // npm packages with code under another licence than their licence file
 // gives, stated only in a source file's header comment. The header goes
-// into the notices with the package, under the licence given here.
+// into the notices with the package, under the licence given here. Another
+// version, or a header that no longer says it, refuses until it is read again.
 const SOURCE_NOTICES = {
-  brotli: { file: 'dec/decode.js', licence: 'MIT AND Apache-2.0' },
-  pako: { file: 'lib/zlib/deflate.js', licence: 'MIT AND Zlib' }
+  brotli: {
+    versions: ['1.3.3'],
+    file: 'dec/decode.js',
+    licence: 'MIT AND Apache-2.0',
+    says: /Licensed under the Apache License, Version 2\.0/
+  },
+  pako: {
+    versions: ['1.0.11', '2.0.3'],
+    file: 'lib/zlib/deflate.js',
+    licence: 'MIT AND Zlib',
+    says: /This software is provided 'as-is'/
+  }
 };
 
 // NOTICE files the hand-written sections already quote in full.
@@ -588,9 +599,13 @@ function npmPackages(collected) {
         dir && existsSync(join(dir, source.file))
           ? leadingComment(join(dir, source.file))
           : null;
-      if (!notice) {
+      if (
+        !source.versions.includes(entry.version) ||
+        !notice ||
+        !source.says.test(notice)
+      ) {
         throw new Refusal(
-          `${entry.name}@${entry.version} has no ${source.file} header installed here. Find where its other licence is stated now and update SOURCE_NOTICES in scripts/notices/generate.mjs.`
+          `${entry.name}@${entry.version} is not a version SOURCE_NOTICES was checked for, or its ${source.file} header changed. Find where its other licence is stated now and update SOURCE_NOTICES in scripts/notices/generate.mjs.`
         );
       }
     }
@@ -725,20 +740,21 @@ function uncomment(text) {
  */
 export function splitHolders(text) {
   let rest = uncomment(text);
-  const holders = [];
-  const holder = (line) => {
+  const take = (holders, line) => {
     if (RESERVED.test(line) && holders.length) {
       holders[holders.length - 1] += ` ${line}`;
     } else if (COPYRIGHT.test(line) && !PLACEHOLDER.test(line)) {
       holders.push(line);
     }
   };
+  const fromAppendix = [];
   const appendix = rest.match(APACHE_APPENDIX);
   if (appendix) {
-    for (const line of lines(appendix[2])) holder(line.trim());
+    for (const line of lines(appendix[2])) take(fromAppendix, line.trim());
     const after = rest.slice(appendix.index + appendix[0].length);
     rest = `${rest.slice(0, appendix.index)}${appendix[1].trimEnd()}\n\n${after.replace(/^\s*\n/, '')}`;
   }
+  const holders = [];
   const all = lines(rest).map((line) => line.trimEnd());
   let at = 0;
   for (; at < all.length; at++) {
@@ -749,9 +765,12 @@ export function splitHolders(text) {
     if (!COPYRIGHT.test(line) && !(RESERVED.test(line) && holders.length)) {
       break;
     }
-    holder(line);
+    take(holders, line);
   }
-  return { holders, body: strip(all.slice(at).join('\n')) };
+  return {
+    holders: [...holders, ...fromAppendix],
+    body: strip(all.slice(at).join('\n'))
+  };
 }
 
 /**
@@ -904,7 +923,9 @@ function withLlvmException(texts, crates) {
   );
   if (full) full.id = 'Apache-2.0 WITH LLVM-exception';
   for (const entry of texts.values()) {
-    if (entry === full || LLVM_EXCEPTION.test(entry.body)) continue;
+    // Only the Apache text alone: a crate's other licences keep their texts.
+    if (entry === full || !/^Apache License/.test(entry.body.trim())) continue;
+    if (LLVM_EXCEPTION.test(entry.body)) continue;
     for (const [user, holders] of entry.crates) {
       const licences = crates.get(user)?.licences ?? [];
       if (!licences.includes('Apache-2.0 WITH LLVM-exception')) continue;
