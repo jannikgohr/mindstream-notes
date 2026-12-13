@@ -190,6 +190,12 @@ hand in the file itself: the generator keeps everything above section 3 as it
 is and rewrites the rest. Edit them when a build starts to carry a font or
 Wasm module from others that it did not.
 
+A part under a licence that asks for its source to be available (GPL, MPL,
+LPPL and the like) gets a source line: where the unchanged files of that exact
+version can be had. The generator adds it for crates (`SOURCE_OFFERED`); the
+hand-written entries carry it as a `Source:` line. Where a licence offers a
+choice, the entry names the one used, the most permissive that fits.
+
 Whether a contribution to `backend/server/` from outside needs an agreement
 first is not decided yet. See
 [the design](docs/internal/server-design.md#licensing-and-layout).

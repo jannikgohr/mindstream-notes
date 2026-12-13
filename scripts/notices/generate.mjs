@@ -58,6 +58,11 @@ const ACCEPTED = [
   'MPL-2.0'
 ];
 
+// Licences that ask for the source to be available. A crate under one of
+// them, or compiling in C code that offers one, gets a line naming the
+// crates.io page of its exact version, where its source can be downloaded.
+const SOURCE_OFFERED = ['MPL-2.0', 'GPL-2.0-or-later'];
+
 // npm packages whose package.json gives no SPDX licence, with the licence
 // their own licence file states. Keyed by version, so an update asks again.
 const CLARIFIED = {
@@ -152,7 +157,9 @@ const VENDORED = {
     path: 'vendor/dbus/COPYING',
     sources: 'vendor/dbus/dbus',
     what: 'the D-Bus library, compiled into the Linux app',
-    licence: 'AFL-2.1 OR GPL-2.0-or-later'
+    licence: 'AFL-2.1 OR GPL-2.0-or-later',
+    // Of a choice, the most permissive.
+    usedUnder: 'AFL-2.1'
   },
   'zstd-sys': {
     path: 'zstd/LICENSE',
@@ -952,11 +959,16 @@ function crateLists(out, builds) {
       (a, b) =>
         a.name.localeCompare(b.name) || a.version.localeCompare(b.version)
     )) {
-      const vendored = krate.vendored
-        ? `; ${VENDORED[krate.name].what}: ${VENDORED[krate.name].licence}`
+      const c = krate.vendored ? VENDORED[krate.name] : null;
+      const vendored = c
+        ? `; ${c.what}: ${c.licence}${c.usedUnder ? `, used under ${c.usedUnder}` : ''}`
+        : '';
+      const offered = [...krate.licences, ...(c?.licence.split(' ') ?? [])];
+      const source = offered.some((id) => SOURCE_OFFERED.includes(id))
+        ? `; source: https://crates.io/crates/${krate.name}/${krate.version}`
         : '';
       out.push(
-        `  ${krate.name} ${krate.version} (${krate.licences.join(' AND ')}${vendored})`
+        `  ${krate.name} ${krate.version} (${krate.licences.join(' AND ')}${vendored}${source})`
       );
     }
     out.push('');
@@ -992,7 +1004,7 @@ function appNotices() {
   section(out, FIRST.app);
   out.push(
     fill(
-      'The Rust crates each build is compiled from, with the licence each is used under. Section L gives their licence texts.'
+      'The Rust crates each build is compiled from, with the licence each is used under. Section L gives their licence texts. Where a licence asks that the source be available, the line names the crates.io page of that version, where its source can be downloaded.'
     ),
     ''
   );
