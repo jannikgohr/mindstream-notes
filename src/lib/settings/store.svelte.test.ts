@@ -499,10 +499,15 @@ describe('native-only entries', () => {
     });
   });
 
-  it('shows a browser-only section only in a browser', () => {
+  it('shows browser-only entries only in a browser', () => {
     const section = { id: 'b', browserOnly: true, settings: [] };
+    const line = setting({ browserOnly: true });
     expect(isSectionVisible(section)).toBe(true);
-    inApp(() => expect(isSectionVisible(section)).toBe(false));
+    expect(isVisible(line)).toBe(true);
+    inApp(() => {
+      expect(isSectionVisible(section)).toBe(false);
+      expect(isVisible(line)).toBe(false);
+    });
   });
 
   it('still applies the platform filter in the app', () => {

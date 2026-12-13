@@ -108,6 +108,7 @@
     "picker.unavailableFolder": "Folder not available",
     "picker.unavailableNote": "Note not available",
     "account.managedUnavailable": "Not available yet — pick \"Self-hosted\" to use your own server.",
+    "account.securityInApp": "Two-factor sign-in, password, recovery key and devices are managed in the installed app.",
     "data.openFolder.failed.title": "Couldn't open the data folder",
     "data.openFolder.failed.message": "{error}",
     "data.emptyTrash.confirm.title": "Empty trash",
@@ -1787,6 +1788,9 @@
     },
     "account.signInForm": {
       "label": "Sign in"
+    },
+    "account.securityInApp": {
+      "label": "Account security"
     },
     "account.securityPanel": {
       "label": "Account security",

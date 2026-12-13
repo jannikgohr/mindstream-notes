@@ -35,9 +35,9 @@ The web app does less than the installed app:
 
 - It syncs only while one of its tabs is open. It sees changes from other
   devices at its next scheduled sync or **Sync now**, not straight away.
-- It has no **Security** section. Two-factor sign-in, backup codes, changing
-  your password, a new recovery key, your key digits and the device list need
-  the installed app. **Forgot your password?** works in both.
+- Its **Security** section only points to the installed app. Two-factor
+  sign-in, backup codes, changing your password, a new recovery key, your key
+  digits and the device list need the installed app. **Forgot your password?** works in both.
 - It skips items sync can't read without marking them, so recovering one needs
   the installed app.
 

@@ -530,8 +530,11 @@ event delivery keep using Tauri.
 
 ## Getting data out
 
-**Export vault** downloads one zip with the same layout the app writes to a
-folder. It holds Markdown, drawings, PDFs, and attachments, and leaves out the
+**Export vault** writes one zip with the same layout the app writes to a
+folder. Where the browser has `showSaveFilePicker` (Chromium), the zip streams
+to the picked file. Firefox and Safari have no picker, so `createExportZip`
+builds the whole zip in memory and downloads it, and a large export needs that
+much memory. It holds Markdown, drawings, PDFs, and attachments, and leaves out the
 trash. The zip format used here stops at 4 GB and 65,535 files. Notes past that
 limit count as export errors in the result, and the archive stays valid.
 
@@ -539,11 +542,13 @@ limit count as export errors in the result, and the archive stays valid.
 snapshot through `storage-core/src/backup.rs`, so device secrets and plugin
 state stay behind on either. The browser also drops its save receipts. It
 writes manifest format 1, because format 2 requires the portable resources the
-app adds, and a reader uses that rule to spot incomplete backups. Plugin data
-is one of those resources, so a browser backup has none, as it has no plugin
-settings. The snapshot
-is read into Wasm memory whole, so a vault above 1 GiB is refused with a clear
-error. **Export vault** still works for those.
+app adds, and a reader uses that rule to spot incomplete backups. So a browser
+backup holds no plugin data: plugin files live in OPFS under `plugin-data/`
+(see [Plugins](#plugins)), and plugin and vault settings in localStorage, both
+outside the database. Carrying them would take format 2's resources, written
+from the Worker. The snapshot is read into Wasm memory whole, so a vault above
+1 GiB is refused with a clear error. _Replace_ needs that backup first, so such
+a vault can only be merged into. **Export vault** still works for those.
 
 `src-tauri/src/backup/fixtures/browser-backup.zip` is a real browser backup, and
 a native test imports it. Regenerate it with
@@ -729,7 +734,9 @@ Vault windows become tabs (see [Vaults](#vaults)), and the vault opening
 setting stays hidden: a tab switches in place, or in a new tab on request.
 
 Mark a setting, section, or category with `"nativeOnly": true` in
-`src/lib/settings/schema.json` to hide it in a browser. Keep `platforms` for
+`src/lib/settings/schema.json` to hide it in a browser, or a setting or
+section with `"browserOnly": true` to hide it in the app. A browser-only line
+in **Security** points to the installed app for what the browser leaves out. Keep `platforms` for
 OS filtering. It matches a browser by the OS it runs on, so a Linux browser
 counts as `desktop`. `editor.desktopToolbar` is an example of a desktop setting
 that belongs in the browser.

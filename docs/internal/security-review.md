@@ -52,6 +52,18 @@ startup), so check it again after upgrading the webview runtime.
   deadlines still apply, but it costs inbound bandwidth. The routes that read
   a body before anyone is signed in close on the rest instead, so a stranger
   cannot make the server read for them.
+- **Slow readers on several addresses can fill the response budget.** A
+  client that takes a response at just over 16 KiB a second keeps it in memory
+  for up to about half an hour, and asking again starts another. One address
+  may hold `MINDSTREAM_MAX_RESPONSE_BYTES_IN_FLIGHT_PER_ADDRESS` (128 MiB), so
+  four addresses fill the default 512 MiB, and every other response over
+  64 KiB is answered `503` until they stop. Responses that large come from
+  reading synced data, so it takes a signed-in account. Accepted because the
+  budget does its job, keeping memory bounded: the health check, sign-in and
+  small syncs still get through, and the app retries a `503` later without
+  losing anything. See
+  [Timeouts](../server-configuration.md#timeouts) and
+  [Response size](../server-configuration.md#response-size).
 - **A recovery grant lasts ten minutes.** Once the recovery key, and the
   second factor if there is one, are accepted, the server hands out a grant
   for setting the new password. Whoever holds the grant and the recovery key
