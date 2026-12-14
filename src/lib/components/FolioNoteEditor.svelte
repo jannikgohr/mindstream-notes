@@ -49,7 +49,19 @@
     parseUserHref,
     userHref
   } from '$lib/editor/plugins';
+  import { isEditorEndClick } from '$lib/editor/end-click';
+  import { followMissingNoteLink } from '$lib/editor/plugins/note-link-target';
   import { createSaveScheduler } from '$lib/editor/save-scheduler';
+  import {
+    IMAGE_ACCEPT,
+    droppedFiles,
+    fileDropZoneFor,
+    filesClaimedByZone,
+    isFileDrag,
+    isReplayedFileDrop,
+    normalizeImageFile,
+    replayFileDrop
+  } from '$lib/file-drop';
   import {
     SEARCH_ACTIVE_NOTE_COMMAND,
     registerEditor,
@@ -364,8 +376,10 @@
       },
       openLink(href) {
         const id = parseNoteHref(href);
-        if (id) requestOpenNote(id, { preview: true });
-        else if (!parseUserHref(href)) void openExternalUrl(href);
+        if (id) {
+          if (!followMissingNoteLink(id))
+            requestOpenNote(id, { preview: true });
+        } else if (!parseUserHref(href)) void openExternalUrl(href);
       },
       imageUrl(src) {
         const url = bridge.resolveUrl(src);
@@ -763,9 +777,38 @@
     assetBridge = null;
   });
 
+  /**
+   * The pane claims dropped images (see $lib/file-drop), but Folio takes a
+   * dropped file only when it lands on the text and is typed `image/*`,
+   * which native drags can leave blank. So every drop is handed to the text
+   * again, typed and moved onto it.
+   */
+  function forwardFileDrop(event: DragEvent) {
+    const content = session?.view.contentDOM;
+    if (!content || !isFileDrag(event) || isReplayedFileDrop(event)) return;
+    const images = filesClaimedByZone(
+      droppedFiles(event),
+      fileDropZoneFor(event.currentTarget)
+    ).map(normalizeImageFile);
+    if (images.length === 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const box = content.getBoundingClientRect();
+    replayFileDrop(content, images, {
+      clientX: Math.min(Math.max(event.clientX, box.left + 1), box.right - 1),
+      clientY: Math.min(Math.max(event.clientY, box.top + 1), box.bottom - 1)
+    });
+  }
+
   /** A click below the text puts the caret at its end. */
   function focusEndOnEmptyClick(event: MouseEvent) {
-    if (!session || event.target !== event.currentTarget) return;
+    const content = session?.view.contentDOM;
+    if (
+      !session ||
+      !content ||
+      !isEditorEndClick(content, event.target as Node | null, event.clientY)
+    )
+      return;
     event.preventDefault();
     session.focus('end');
   }
@@ -847,7 +890,9 @@
     <div
       class="themed-scrollbar h-full w-full overflow-y-auto"
       role="presentation"
+      data-file-drop-accept={isReadOnly ? undefined : IMAGE_ACCEPT}
       onmousedown={focusEndOnEmptyClick}
+      ondropcapture={forwardFileDrop}
     >
       {#if showInlineTitle}
         <div class="mx-auto max-w-3xl" class:mobile-inline-title={mobile}>
