@@ -818,16 +818,18 @@ pub fn run(conn: &mut Connection) -> AppResult<bool> {
     // transaction, so it is toggled around the loop.
     conn.pragma_update(None, "foreign_keys", "OFF")?;
 
+    // One commit for all of them: each costs a journal flush, which on the
+    // browser's OPFS takes tens of milliseconds, and a new vault runs them all.
+    let tx = conn.transaction()?;
     for m in MIGRATIONS {
         if m.to > current {
             log::info!("[db] applying migration to v{}", m.to);
-            let tx = conn.transaction()?;
             tx.execute_batch(m.sql)?;
             tx.pragma_update(None, "application_id", APPLICATION_ID)?;
             tx.pragma_update(None, "user_version", m.to)?;
-            tx.commit()?;
         }
     }
+    tx.commit()?;
 
     conn.pragma_update(None, "foreign_keys", "ON")?;
     // Surface integrity violations early instead of letting them bite at

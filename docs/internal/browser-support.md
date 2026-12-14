@@ -100,10 +100,14 @@ server with `MINDSTREAM_WEB_DIR=.output/build` and open it on `localhost`.
 
 A production browser build registers `src/service-worker.ts` from
 `src/lib/browser/app-update.ts`, scoped to the base path, so it works at the
-server's root and under a subpath alike. The app, `pnpm dev` and the Pages demo
-never register it. To try it, run `pnpm build:browser && pnpm preview`: after the
-first visit the service worker answers, Ctrl+Shift+R skips it for one load,
-and DevTools → Application → Service workers removes it.
+server's root and under a subpath alike. It registers once the tab's first
+vault open has ended, or at once in a tab that shows the vault picker: a first
+install downloads the whole app, and started with the page it would share the
+network with the storage engine the start waits for. The app, `pnpm dev` and
+the Pages demo never register it. To try it, run
+`pnpm build:browser && pnpm preview`: after the first visit the service worker
+answers, Ctrl+Shift+R skips it for one load, and DevTools → Application →
+Service workers removes it.
 
 ### What it caches
 
@@ -118,8 +122,10 @@ fonts, mostly CJK subsets, are cached when first used, and so is the Typst
 compiler (see [Plugins](#plugins)), in a cache of its own that keeps only the
 newest compiler. If one file fails, the
 install fails and the browser tries again at its next check, so a version is
-cached whole or not at all. Non-hashed files are fetched past the HTTP cache,
-because GitHub Pages lets browsers keep them for ten minutes.
+cached whole or not at all. Non-hashed files are revalidated rather than
+taken from the HTTP cache, because GitHub Pages lets browsers keep them for ten
+minutes. The storage engine is asked for under the URL the page's worker used
+(`?v=<build>`), so the copy that worker just downloaded only revalidates.
 
 A deploy can land while an install runs, and the files that keep their names
 would then come from the next build. The same list holds digests of the files
@@ -198,8 +204,9 @@ builds itself, the way the server does, so a test can deploy the second build
 or stop the server. It checks the manifest and installability, a start with
 the server stopped, and a tab on the first build that keeps loading its old
 files after the deploy, then reloads only once hidden and its last edit saved.
-A third build under a subpath checks the worker's scope and an offline start
-there. It runs in Chromium and Firefox; Linux WebKit has no OPFS, so the app
+It checks that the first install starts after the storage engine has
+downloaded and revalidates the engine instead of downloading it again. A third
+build under a subpath checks the worker's scope and an offline start there. It runs in Chromium and Firefox; Linux WebKit has no OPFS, so the app
 can't open a vault there. `pnpm test:demo` checks that the demo has neither a
 service worker nor a manifest. The other suites block the service worker, which would only cache.
 

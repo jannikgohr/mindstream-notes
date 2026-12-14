@@ -44,7 +44,7 @@ interface WasmDatabase {
   free(): void;
 }
 interface WasmModule {
-  default(options: { module_or_path: string }): Promise<unknown>;
+  default(options: { module_or_path: Promise<Response> }): Promise<unknown>;
   set_device_name(name: string): void;
   BrowserDatabase: {
     open(): Promise<WasmDatabase>;
@@ -142,10 +142,13 @@ async function open(reset = false) {
         `${import.meta.env.BASE_URL.replace(/\/$/, '')}/browser-wasm/${name}?v=${import.meta.env.VITE_APP_BUILD}`,
         self.location.origin
       ).href;
+    // Asked for while its loader loads, which would ask only once it ran.
+    const engine = fetch(file('storage_bg.wasm'));
+    engine.catch(() => {});
     const wasm = (await import(
       /* @vite-ignore */ file('storage.js')
     )) as WasmModule;
-    await wasm.default({ module_or_path: file('storage_bg.wasm') });
+    await wasm.default({ module_or_path: engine });
     wasm.set_device_name(browserDeviceName(worker.navigator.userAgent));
     database = await (scope !== 'vault'
       ? wasm.BrowserDatabase.open()
