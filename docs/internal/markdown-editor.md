@@ -231,6 +231,21 @@ way (`notes::convert`).
 - **The live room** carries Folio's updates through `CollabProvider`'s
   `CollabDoc`. Awareness keeps a Y.Doc of its own, and the selection travels
   as Folio's sticky bytes in the `folio` field of the awareness state.
+- **Shortcuts are the hotkey bus's.** `hostKeys` leaves every Folio key
+  that is not plain typing to the host, and `FOLIO_COMMANDS` maps the
+  catalogue's ids to Folio's command names. A key Folio would bind itself
+  can't be rebound, so a new Folio command gets a catalogue entry. The ones
+  a classic note has no action for are in `FOLIO_ONLY_COMMANDS`, and their
+  keys pass through there.
+- **mindstream draws the surfaces** it has components for: the toolbars
+  through `commands`, `FindBar` through `find`, and the `[[` and `@` menus
+  through `completion`. The `/` menu, the selection toolbar, the link
+  popover, the table menu and the language picker are Folio's own.
+- Everything else that makes a Markdown note follows `editor.folio`: tray
+  and shortcut notes read it from `content-settings.json`
+  (`ui_settings::folio_notes`), and setup's first note carries it. The
+  history shows a Folio note's versions in Folio and compares them as
+  Markdown text. Demo notes stay classic.
 - Older apps (0.5.2 and later) open a Folio note read-only. 0.5.0 and 0.5.1
   cannot sync into a space of format 2, so they never see one.
 

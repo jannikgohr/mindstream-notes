@@ -4,7 +4,7 @@
   import { Awareness } from 'y-protocols/awareness';
   import {
     defaultSurfaces,
-    openFind,
+    type CommandsActions,
     type CommandsState,
     type CompletionActions,
     type CompletionItem,
@@ -74,6 +74,7 @@
   import { requestOpenNote } from '$lib/stores/open-note-intent.svelte';
   import { createNoteIn, markNoteSaved, tree } from '$lib/stores/tree.svelte';
   import { CollabProvider, type CollabDoc } from '$lib/sync/collab-provider';
+  import { registerFolioOutline } from '$lib/stores/note-outline.svelte';
   import NoteInlineTitle from './note-editor/NoteInlineTitle.svelte';
   import EditorToolbar from './editor-toolbar/EditorToolbar.svelte';
   import FindBar from './FindBar.svelte';
@@ -142,6 +143,7 @@
   const isReadOnly = $derived(isTrashed || isReadOnlyScope);
   /** The toolbar's buttons, as Folio's `commands` surface hands them out. */
   let commands = $state<CommandsState | null>(null);
+  let commandActions: CommandsActions | null = null;
   const showToolbar = $derived(commands !== null && !isReadOnly);
   const showDesktopToolbar = $derived(
     showToolbar &&
@@ -312,7 +314,12 @@
   function surfaces(): Partial<FolioSurfaces> {
     const plain = defaultSurfaces().completion;
     return {
-      commands: { update: (state) => (commands = state) },
+      commands: {
+        update(state, actions) {
+          commands = state;
+          commandActions = actions;
+        }
+      },
       completion: {
         update(state, actions, view) {
           const slash = state?.kind === 'slash';
@@ -515,7 +522,19 @@
   let unsubSync: (() => void) | null = null;
   let unsubSession: (() => void) | null = null;
 
+  // Headings are read once a frame, not on every keystroke.
+  let outline: ReturnType<typeof registerFolioOutline> | null = null;
+  let outlineFrame = 0;
+  function scheduleOutline() {
+    if (!outline || outlineFrame) return;
+    outlineFrame = requestAnimationFrame(() => {
+      outlineFrame = 0;
+      outline?.update();
+    });
+  }
+
   function onChange(local: boolean) {
+    scheduleOutline();
     if (applyingStored) return;
     if (local) {
       emitLocalUpdate();
@@ -561,11 +580,13 @@
         host: regionEl ?? host,
         noteId,
         onCommand: (id) => {
-          if (id === SEARCH_ACTIVE_NOTE_COMMAND) return openFind(active.view);
+          if (id === SEARCH_ACTIVE_NOTE_COMMAND) return active.run('find');
           const command = FOLIO_COMMANDS[id];
           if (!command || active.readOnly()) return false;
           try {
-            active.run(command);
+            // A picture asks for a file, which only the toolbar's action does.
+            if (command === 'image') commandActions?.run('image');
+            else active.run(command);
           } catch (err) {
             console.error('[FolioNoteEditor] command failed', id, err);
           }
@@ -579,6 +600,7 @@
         }
       };
       registerEditor(editorListener);
+      if (!mobile) outline = registerFolioOutline(noteId, session);
 
       unregisterHistory = registerNoteHistory(noteId, {
         restoreSnapshot: (markdown) => {
@@ -692,6 +714,8 @@
   });
 
   onDestroy(() => {
+    cancelAnimationFrame(outlineFrame);
+    outline?.unregister();
     void saveScheduler.destroy();
     if (historyTimer) clearTimeout(historyTimer);
     if (historyDirty) void captureHistory('edited');
