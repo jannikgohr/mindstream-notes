@@ -34,6 +34,7 @@ import {
 import { ancestorIsTrash } from '$lib/editor/trash';
 import { flushPendingEditorSaves } from '$lib/editor/suspend-flush';
 import { tUi } from '$lib/settings/i18n.svelte';
+import { getSettingValue } from '$lib/settings/store.svelte';
 import { keepCreatedFolder, tagsForNewNote } from './tag-filter.svelte';
 
 function titleKey(title: string): string {
@@ -266,7 +267,11 @@ export async function createNoteIn(
           note_kind: noteKind,
           body,
           tags: normalizeTags([...tags]),
-          ...(pluginData ? { plugin_data: pluginData } : {})
+          ...(pluginData ? { plugin_data: pluginData } : {}),
+          ...((noteKind ?? 'markdown') === 'markdown' &&
+          getSettingValue('editor.folio') === true
+            ? { folio: true }
+            : {})
         },
         sourceNoteId
       ),
@@ -294,6 +299,19 @@ export async function createNoteIn(
     }
   })();
   return note.id;
+}
+
+/** Make a Markdown note a Folio note (`folio`) or a classic one again. An
+ *  open editor's pending save lands first, in the editor it was made in. */
+export async function convertMarkdownNote(
+  id: string,
+  folio: boolean
+): Promise<void> {
+  await flushPendingEditorSaves();
+  await changeTree(() => api.convertNote(id, folio), savedNote);
+  void runSync().catch((err: unknown) =>
+    console.debug('[tree] post-convert sync failed', err)
+  );
 }
 
 export async function importPdfIn(
