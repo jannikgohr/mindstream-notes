@@ -2416,6 +2416,9 @@ body.dv-tab-dragging .freeform-canvas-host * {
  * app's tokens so it follows the theme. Block handles stand left of the text,
  * in the content's left padding. */
 .folio-note {
+  --folio-diagnostic-spelling: var(--diagnostic-spelling);
+  --folio-diagnostic-grammar: var(--diagnostic-grammar);
+  --folio-diagnostic-style: var(--diagnostic-style);
   --folio-surface: var(--popover);
   --folio-surface-text: var(--popover-foreground);
   --folio-border: var(--border);

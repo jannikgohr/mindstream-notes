@@ -241,6 +241,10 @@ way (`notes::convert`).
   through `commands`, `FindBar` through `find`, and the `[[` and `@` menus
   through `completion`. The `/` menu, the selection toolbar, the link
   popover, the table menu and the language picker are Folio's own.
+- **Checkers:** native builds hand `checkSegments` to Folio's `host.check`
+  and open `DiagnosticPopover` from `host.diagnosticMenu`. Web builds turn
+  on Folio's `spellcheck` feature instead, live with the setting. Folio skips
+  the text of `mindstream://` links, as the classic editor does.
 - Everything else that makes a Markdown note follows `editor.folio`: tray
   and shortcut notes read it from `content-settings.json`
   (`ui_settings::folio_notes`), and setup's first note carries it. The

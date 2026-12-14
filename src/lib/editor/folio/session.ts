@@ -45,7 +45,7 @@ export const FOLIO_COMMANDS: Record<string, string> = {
 
 export interface FolioSessionOptions extends Omit<
   CreateOptions,
-  'markdown' | 'mentions' | 'hostKeys'
+  'markdown' | 'mentions' | 'uncheckedLinks' | 'hostKeys'
 > {
   /** The note's stored state. Empty for none: `markdown` seeds it. */
   state: Uint8Array;
@@ -59,6 +59,8 @@ export interface FolioSession extends Folio {
 
 /** Mentions are links in mindstream, see `yrs_doc::folio` in storage-core. */
 const syntax = { mentions: false };
+/** A note link's text is a title, which the checkers skip. */
+const uncheckedLinks = ['mindstream://'];
 
 export async function createFolioSession({
   state,
@@ -69,6 +71,7 @@ export async function createFolioSession({
   const folio = await createFolio({
     ...options,
     ...syntax,
+    uncheckedLinks,
     // Shortcuts are the hotkey bus's, whose bindings the user can change.
     hostKeys: true,
     extensions
