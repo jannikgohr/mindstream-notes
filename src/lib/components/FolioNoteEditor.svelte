@@ -14,6 +14,7 @@
     type FindState,
     type FolioHost,
     type FolioSurfaces,
+    type LinkKind,
     type LinkLook
   } from 'folio-codemirror';
   import {
@@ -57,7 +58,10 @@
     noteLinkTargetIconElement,
     noteLinkTargetLabel
   } from '$lib/editor/plugins/note-link-target';
-  import { noteLinkTarget } from '$lib/editor/plugins/prose/wikilink/note-resolve';
+  import {
+    noteLinkTarget,
+    resolveNoteIdByTitle
+  } from '$lib/editor/plugins/prose/wikilink/note-resolve';
   import { deletedNotes } from '$lib/stores/deleted-notes.svelte';
   import { createSaveScheduler } from '$lib/editor/save-scheduler';
   import {
@@ -136,6 +140,12 @@
   const userMentionsEnabled = $derived(
     (getSettingValue('editor.userMentions') as boolean | undefined) ?? true
   );
+  const wikilinkOpenOnClick = $derived(
+    (getSettingValue('editor.wikilinkOpenOnClick') as boolean | undefined) ??
+      true
+  );
+  const opensOnClick = (address: string, kind: LinkKind) =>
+    kind === 'wikilink' || parseNoteHref(address) !== null;
   const browserSpellcheck = usesBrowserSpellcheck();
   /** Folio stops drawing what these turn off; the note's text stays. */
   const features = $derived({
@@ -144,6 +154,8 @@
     autoPair:
       (getSettingValue('editor.autoPair') as boolean | undefined) ?? true,
     callouts: markdownExtensionEnabled('callouts'),
+    // The setting is about note links: web links and mentions take the caret.
+    openLinksOnClick: wikilinkOpenOnClick && opensOnClick,
     // Web builds leave prose to the browser's checker, see `host.check`.
     spellcheck: browserSpellcheck && spellcheckEnabled()
   });
@@ -407,12 +419,17 @@
           return userMentionsEnabled ? completeUsers(query) : [];
         return [];
       },
-      openLink(href) {
-        const id = parseNoteHref(href);
+      openLink(address, kind) {
+        // A `[[Title]]` typed as text names its note by title only.
+        const id =
+          kind === 'wikilink'
+            ? resolveNoteIdByTitle(address)
+            : parseNoteHref(address);
         if (id) {
           if (!followMissingNoteLink(id))
             requestOpenNote(id, { preview: true });
-        } else if (!parseUserHref(href)) void openExternalUrl(href);
+        } else if (kind === 'link' && !parseUserHref(address))
+          void openExternalUrl(address);
       },
       linkLook(link) {
         if (link.kind !== 'link') return undefined;
@@ -965,6 +982,7 @@
         bind:this={host}
         class="folio-note mx-auto min-h-full max-w-3xl"
         class:mobile-editor={mobile}
+        class:wikilink-open-on-click={wikilinkOpenOnClick}
       ></div>
     </div>
   </div>
