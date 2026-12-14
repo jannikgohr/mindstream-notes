@@ -255,6 +255,10 @@ way (`notes::convert`).
   (`ui_settings::folio_notes`), and setup's first note carries it. The
   history shows a Folio note's versions in Folio and compares them as
   Markdown text. Demo notes stay classic.
+- **Undo does not survive a reload** in a Folio note, by decision: it starts
+  with an empty history, as after a quit, and registers no
+  `retainUndoOnUnload`. yrs 0.28 keeps part of an undo's record in memory
+  only, so a saved history would replay wrong after a reload.
 - Older apps (0.5.2 and later) open a Folio note read-only. 0.5.0 and 0.5.1
   cannot sync into a space of format 2, so they never see one.
 
