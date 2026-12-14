@@ -59,6 +59,8 @@ export async function createFolioSession(
     // A note link's text is a title, which the checkers skip.
     uncheckedLinks: ['mindstream://'],
     // Shortcuts are the hotkey bus's, whose bindings the user can change.
-    hostKeys: true
+    hostKeys: true,
+    // The handle is a grip only; `/` adds blocks.
+    blockAdd: false
   });
 }

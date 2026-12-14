@@ -958,10 +958,11 @@ body.dv-tab-dragging
 }
 
 /* Pele reads these at paint time, so a theme switch recolours drawn
- * diagrams without a re-render. */
-.mermaid-preview {
+ * diagrams without a re-render. Folio leaves its diagrams' surfaces to us. */
+.mermaid-preview,
+.folio-note .cm-folio-diagram {
   --pele-error: var(--destructive);
-  --pele-bg: var(--crepe-color-surface);
+  --pele-bg: var(--surface-3);
   --pele-fg: var(--foreground);
   --pele-muted: var(--muted-foreground);
   --pele-line: var(--muted-foreground);
@@ -2427,7 +2428,26 @@ body.dv-tab-dragging .freeform-canvas-host * {
   --folio-code-background: var(--muted);
   --folio-code-border: var(--border);
   --folio-mono: var(--font-mono, ui-monospace, monospace);
-  /* Lines up the text with the note's title. */
+  --folio-callout-info: var(--info);
+  --folio-callout-accent: var(--accent-brand);
+  --folio-callout-success: var(--success);
+  --folio-callout-warning: var(--warning);
+  --folio-callout-danger: var(--destructive);
+  --folio-callout-neutral: var(--muted-foreground);
+  /* Crepe's quote bar (`--crepe-color-selected`). Quote text sits as close
+   * to it as a callout's, not at Crepe's 40px. */
+  --folio-quote-bar-color: color-mix(
+    in oklch,
+    var(--accent-brand) 18%,
+    transparent
+  );
+  --folio-quote-bar-width: 4px;
+  --folio-quote-bar-inset: 4px;
+  --folio-quote-indent: 16px;
+  --folio-callout-radius: 6px;
+  /* Crepe's block handle: `--crepe-color-outline` and `--crepe-color-hover`. */
+  --folio-handle-color: var(--border-strong);
+  --folio-handle-hover: var(--accent);
   padding: 0 20px;
 }
 .folio-note .cm-editor {
@@ -2443,10 +2463,19 @@ body.dv-tab-dragging .freeform-canvas-host * {
   line-height: 1.6;
 }
 .folio-note .cm-editor .cm-content {
-  padding: 0.5rem 5px 1.25rem 32px;
+  /* The text starts where the title's does (`.note-inline-title`). */
+  padding: 0.5rem 5px 1.25rem calc(clamp(3rem, 4vw, 4rem) - 20px);
 }
 .mobile-editor.folio-note {
   padding: 0;
+}
+/* Crepe's handle keeps 16px from the text. */
+.folio-note .cm-folio-handle {
+  margin-left: -16px;
+}
+/* As in a classic note, phones have no block handle. */
+.mobile-editor.folio-note .cm-folio-handle {
+  display: none;
 }
 /* Note links and mentions take the classic rules above (`linkLook` in
  * FolioNoteEditor). These win over Folio's own link color and underline. */
