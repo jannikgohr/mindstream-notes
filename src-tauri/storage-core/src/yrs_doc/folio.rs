@@ -8,6 +8,12 @@ use std::sync::Arc;
 use folio_editor::Syntax;
 use folio_model::{Doc, Schema};
 
+/// Mindstream writes a mention as a link, `[@name](mindstream://user/name)`,
+/// so a typed `@name` is text. The editor reads notes the same way.
+fn syntax() -> Syntax {
+    folio_editor::note_syntax(false)
+}
+
 fn empty() -> Doc {
     Doc::new(Arc::new(Schema::core()))
 }
@@ -39,14 +45,14 @@ pub fn is_layout(state: &[u8]) -> bool {
 /// The first state of a Folio note with `markdown`, the same bytes on every
 /// device with this Folio version, as the web editor's `seedUpdate`.
 pub fn seed(markdown: &str) -> Vec<u8> {
-    folio_editor::seed_update(markdown, &Syntax::standard())
+    folio_editor::seed_update(markdown, &syntax())
 }
 
 /// The Markdown of a Folio state, as the editor saves it. `None` for bytes
 /// that are not a state.
 pub fn body(state: &[u8]) -> Option<String> {
     let doc = load(state)?;
-    Some(Syntax::standard().export(&doc.tree().to_blocks()))
+    Some(syntax().export(&doc.tree().to_blocks()))
 }
 
 /// Whether `state` holds at least one block.
@@ -71,6 +77,12 @@ mod tests {
         assert_eq!(seed("Text\n"), seed("Text\n"));
         let merged = crate::yrs_doc::merge_remote(&seed("Text\n"), &seed("Text\n"));
         assert_eq!(body(&merged).as_deref(), Some("Text\n"));
+    }
+
+    #[test]
+    fn a_typed_name_after_an_at_sign_stays_text() {
+        let markdown = "Ask @ada or [@bob](mindstream://user/bob)\n";
+        assert_eq!(body(&seed(markdown)).as_deref(), Some(markdown));
     }
 
     #[test]

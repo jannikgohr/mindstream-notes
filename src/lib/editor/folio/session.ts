@@ -8,6 +8,7 @@ import { EditorSelection } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import {
   applyAnswer,
+  configure,
   folioState,
   loadFolio,
   redraw,
@@ -15,6 +16,7 @@ import {
   setPeers,
   setReadOnly,
   type FolioCore,
+  type FolioFeatures,
   type FolioOptions,
   type Peer
 } from 'folio-codemirror';
@@ -43,6 +45,8 @@ export interface FolioSession {
   /** Make the note read `markdown`, outside the user's undo. */
   replaceMarkdown(markdown: string): boolean;
   setReadOnly(readOnly: boolean): void;
+  /** Switch math, Mermaid, bracket pairs and callouts while open. */
+  configure(features: FolioFeatures): void;
   setPeers(peers: Peer[]): void;
   redraw(): void;
   focus(at?: 'start' | 'end'): void;
@@ -53,12 +57,16 @@ export async function createFolioSession(
   options: FolioSessionOptions
 ): Promise<FolioSession> {
   await loadFolio();
-  const editor = FolioEditor.replica();
+  // Mentions are links in mindstream, see `yrs_doc::folio` in storage-core.
+  const syntax = { mentions: false };
+  const editor = FolioEditor.replica(syntax);
   // The wasm class answers `any` where the package's interface names types.
   const core = editor as unknown as FolioCore & FolioEditor;
   // A note without state is seeded alike on every device that opens it.
   core.applyUpdate(
-    options.state.length > 0 ? options.state : seedUpdate(options.markdown)
+    options.state.length > 0
+      ? options.state
+      : seedUpdate(options.markdown, syntax)
   );
 
   let remote = false;
@@ -119,6 +127,7 @@ export async function createFolioSession(
     setReadOnly(next) {
       if (next !== readOnly()) setReadOnly(view, next);
     },
+    configure: (features) => configure(view, features),
     setPeers: (peers) => setPeers(view, peers),
     redraw: () => view.dispatch({ effects: redraw.of(null) }),
     focus(at) {

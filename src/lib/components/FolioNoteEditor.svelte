@@ -54,6 +54,7 @@
   import { resolveShareScopeUsers } from '$lib/notes/share-users';
   import { isMobile } from '$lib/platform';
   import { getSettingValue } from '$lib/settings/store.svelte';
+  import { markdownExtensionEnabled } from '$lib/plugins/registry.svelte';
   import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
   import { collectionScopeIsReadOnly } from '$lib/stores/note-source.svelte';
   import {
@@ -110,6 +111,14 @@
   const userMentionsEnabled = $derived(
     (getSettingValue('editor.userMentions') as boolean | undefined) ?? true
   );
+  /** Folio stops drawing what these turn off; the note's text stays. */
+  const features = $derived({
+    math: (getSettingValue('editor.math') as boolean | undefined) ?? true,
+    mermaid: (getSettingValue('editor.mermaid') as boolean | undefined) ?? true,
+    autoPair:
+      (getSettingValue('editor.autoPair') as boolean | undefined) ?? true,
+    callouts: markdownExtensionEnabled('callouts')
+  });
 
   let host: HTMLDivElement | null = $state(null);
   let regionEl: HTMLDivElement | null = $state(null);
@@ -486,6 +495,7 @@
         readOnly: isReadOnly,
         host: folioHost(assetBridge),
         selectionToolbar: !mobile,
+        ...features,
         onChange
       });
       const active = session;
@@ -566,6 +576,10 @@
 
   $effect(() => {
     session?.setReadOnly(isReadOnly);
+  });
+
+  $effect(() => {
+    session?.configure(features);
   });
 
   // Who `@` offers: the people who can see the note.
