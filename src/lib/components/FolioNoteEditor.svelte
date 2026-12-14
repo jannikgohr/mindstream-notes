@@ -34,7 +34,6 @@
     captureBrowserAcknowledgement,
     checkpointBrowserNote
   } from '$lib/browser/recovery';
-  import { base64ToBytes, bytesToBase64 } from '$lib/editor/base64';
   import { createCollabSession } from '$lib/editor/collab-session';
   import { pickCursorColor } from '$lib/editor/cursor-color';
   import { otherPeerCount } from '$lib/editor/awareness-presence';
@@ -204,9 +203,9 @@
   // --- Live room -----------------------------------------------------------
 
   /** The room's provider reads and writes the Folio editor as it would a
-   *  Y.Doc. Awareness needs a Y.Doc of its own for its client id. */
-  const awarenessDoc = new Y.Doc();
-  const awareness = new Awareness(awarenessDoc);
+   *  Y.Doc, and Folio shares carets through the awareness. The awareness
+   *  needs a Y.Doc of its own for its client id. */
+  const awareness = new Awareness(new Y.Doc());
   let provider: CollabProvider | null = null;
 
   /** A peer's edit, from the room: saved here too, and kept in history. */
@@ -215,24 +214,6 @@
     scheduleSave();
     scheduleHistoryCapture('remote');
   }
-
-  function showPeers() {
-    const peers = [];
-    for (const [id, state] of awareness.getStates()) {
-      if (id === awareness.clientID || !state.user) continue;
-      peers.push({
-        id,
-        name: String(state.user.name ?? ''),
-        color: String(state.user.color ?? '#888'),
-        selection:
-          typeof state.folio === 'string'
-            ? base64ToBytes(state.folio)
-            : undefined
-      });
-    }
-    session?.setPeers(peers);
-  }
-  awareness.on('change', showPeers);
 
   const collabSession = createCollabSession({
     getContext: () => {
@@ -431,12 +412,6 @@
           { diagnostic, anchor: diagnosticAnchorFrom(event), ...context },
           suggestFor
         );
-      },
-      presence(selection) {
-        awareness.setLocalStateField(
-          'folio',
-          selection ? bytesToBase64(selection) : null
-        );
       }
     };
   }
@@ -627,6 +602,7 @@
         markdown: note.body,
         readOnly: isReadOnly,
         host: folioHost(assetBridge),
+        awareness,
         selectionToolbar: !mobile,
         surfaces: surfaces(),
         placeholder: tUi('editor.placeholder'),
@@ -785,11 +761,10 @@
     unsubChecks?.();
     clearNoteStatus(noteId);
     collabSession.destroy();
-    awareness.off('change', showPeers);
-    awareness.destroy();
-    awarenessDoc.destroy();
     session?.destroy();
     session = null;
+    awareness.destroy();
+    awareness.doc.destroy();
     assetBridge?.dispose();
     assetBridge = null;
   });
