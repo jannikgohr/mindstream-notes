@@ -7689,7 +7689,7 @@ The desktop and Android apps:
   darling 0.23.0 (MIT)
   darling_core 0.23.0 (MIT)
   darling_macro 0.23.0 (MIT)
-  dashmap 6.1.0 (MIT)
+  dashmap 6.2.1 (MIT)
   data-encoding 2.11.1 (MIT)
   dbus 0.9.11 (MIT)
   dbus-secret-service 4.1.0 (MIT)
@@ -7722,6 +7722,7 @@ The desktop and Android apps:
   embed_plist 1.2.2 (MIT)
   encoding_rs 0.8.35 (BSD-3-Clause AND MIT)
   endi 1.1.1 (MIT)
+  entities 1.0.1 (MIT)
   enumflags2 0.7.12 (MIT)
   enumflags2_derive 0.7.12 (MIT)
   env_filter 0.1.4 (MIT)
@@ -7934,6 +7935,7 @@ The desktop and Android apps:
   proc-macro-error 1.0.4 (MIT)
   proc-macro-error-attr 1.0.4 (MIT)
   proc-macro2 1.0.106 (MIT)
+  pulldown-cmark 0.13.6 (MIT)
   pulley-interpreter 49.0.4 (Apache-2.0 WITH LLVM-exception)
   pulley-macros 49.0.4 (Apache-2.0 WITH LLVM-exception)
   pxfm 0.1.30 (Apache-2.0)
@@ -8014,7 +8016,7 @@ The desktop and Android apps:
   siphasher 1.0.3 (MIT)
   slab 0.4.12 (MIT)
   smallstr 0.3.1 (MIT)
-  smallvec 1.15.1 (MIT)
+  smallvec 1.16.6 (MIT)
   socket2 0.6.3 (MIT)
   softbuffer 0.4.8 (MIT)
   soup3 0.5.0 (MIT)
@@ -8100,6 +8102,7 @@ The desktop and Android apps:
   unic-common 0.9.0 (MIT)
   unic-ucd-ident 0.9.0 (MIT)
   unic-ucd-version 0.9.0 (MIT)
+  unicase 2.10.0 (MIT)
   unicode-ident 1.0.24 (MIT AND Unicode-3.0)
   unicode-segmentation 1.13.2 (MIT)
   universal-hash 0.5.1 (MIT)
@@ -8188,6 +8191,7 @@ The desktop and Android apps:
   yoke 0.8.2 (Unicode-3.0)
   yoke-derive 0.8.2 (Unicode-3.0)
   yrs 0.26.0 (MIT)
+  yrs 0.28.2 (MIT)
   zbus 5.19.0 (MIT)
   zbus_macros 5.19.0 (MIT)
   zbus_names 4.3.4 (MIT)
@@ -8216,6 +8220,7 @@ The web app's storage engine, as WebAssembly [web]:
 
   adler2 2.0.1 (MIT)
   aead 0.5.2 (MIT)
+  aho-corasick 1.1.4 (MIT)
   arc-swap 1.9.1 (MIT)
   async-lock 3.4.2 (MIT)
   async-trait 0.1.89 (MIT)
@@ -8235,10 +8240,11 @@ The web app's storage engine, as WebAssembly [web]:
   crossbeam-utils 0.8.21 (MIT)
   crypto-common 0.1.7 (MIT)
   curve25519-dalek 4.1.3 (BSD-3-Clause)
-  dashmap 6.1.0 (MIT)
+  dashmap 6.2.1 (MIT)
   digest 0.10.7 (MIT)
   displaydoc 0.2.5 (MIT)
   dryoc 0.7.2 (MIT)
+  entities 1.0.1 (MIT)
   etebase 0.6.1 (BSD-3-Clause)
   event-listener 5.4.1 (MIT)
   event-listener-strategy 0.5.4 (MIT)
@@ -8288,6 +8294,7 @@ The web app's storage engine, as WebAssembly [web]:
   poly1305 0.8.0 (MIT)
   potential_utf 0.1.5 (Unicode-3.0)
   proc-macro2 1.0.106 (MIT)
+  pulldown-cmark 0.13.6 (MIT)
   quote 1.0.45 (MIT)
   rand_core 0.6.4 (MIT)
   rand_core 0.9.5 (MIT)
@@ -8316,7 +8323,7 @@ The web app's storage engine, as WebAssembly [web]:
   similar 3.1.0 (Apache-2.0)
   slab 0.4.12 (MIT)
   smallstr 0.3.1 (MIT)
-  smallvec 1.15.1 (MIT)
+  smallvec 1.16.6 (MIT)
   sqlite-wasm-rs 0.5.5 (MIT)
   sqlite-wasm-vfs 0.2.0 (MIT)
   stable_deref_trait 1.2.1 (MIT)
@@ -8328,7 +8335,9 @@ The web app's storage engine, as WebAssembly [web]:
   thiserror-impl 2.0.18 (MIT)
   tinystr 0.8.3 (Unicode-3.0)
   typenum 1.20.0 (MIT)
+  unicase 2.10.0 (MIT)
   unicode-ident 1.0.24 (MIT AND Unicode-3.0)
+  unicode-segmentation 1.13.2 (MIT)
   universal-hash 0.5.1 (MIT)
   url 2.5.8 (MIT)
   utf8_iter 1.0.4 (MIT)
@@ -8343,6 +8352,7 @@ The web app's storage engine, as WebAssembly [web]:
   yoke 0.8.2 (Unicode-3.0)
   yoke-derive 0.8.2 (Unicode-3.0)
   yrs 0.26.0 (MIT)
+  yrs 0.28.2 (MIT)
   zerofrom 0.1.8 (Unicode-3.0)
   zerofrom-derive 0.1.7 (Unicode-3.0)
   zeroize 1.8.2 (MIT)
@@ -8355,6 +8365,7 @@ The web app's storage engine, as WebAssembly [web]:
 The web app's note importer, as WebAssembly [web]:
 
   adler2 2.0.1 (MIT)
+  aho-corasick 1.1.4 (MIT)
   arc-swap 1.9.1 (MIT)
   arraydeque 0.5.1 (MIT)
   async-lock 3.4.2 (MIT)
@@ -8372,10 +8383,11 @@ The web app's note importer, as WebAssembly [web]:
   crossbeam-utils 0.8.21 (MIT)
   crypto-common 0.1.7 (MIT)
   crypto-common 0.2.2 (MIT)
-  dashmap 6.1.0 (MIT)
+  dashmap 6.2.1 (MIT)
   digest 0.10.7 (MIT)
   digest 0.11.3 (MIT)
   encoding_rs 0.8.35 (BSD-3-Clause AND MIT)
+  entities 1.0.1 (MIT)
   event-listener 5.4.1 (MIT)
   event-listener-strategy 0.5.4 (MIT)
   fallible-iterator 0.3.0 (MIT)
@@ -8418,6 +8430,7 @@ The web app's note importer, as WebAssembly [web]:
   pin-project-lite 0.2.17 (MIT)
   precomputed-hash 0.1.1 (MIT)
   proc-macro2 1.0.106 (MIT)
+  pulldown-cmark 0.13.6 (MIT)
   quick-xml 0.42.0 (MIT)
   quote 1.0.45 (MIT)
   regex 1.12.3 (MIT)
@@ -8437,7 +8450,7 @@ The web app's note importer, as WebAssembly [web]:
   siphasher 1.0.3 (MIT)
   slab 0.4.12 (MIT)
   smallstr 0.3.1 (MIT)
-  smallvec 1.15.1 (MIT)
+  smallvec 1.16.6 (MIT)
   sqlite-wasm-rs 0.5.5 (MIT)
   sqlite-wasm-vfs 0.2.0 (MIT)
   string_cache 0.9.0 (MIT)
@@ -8447,7 +8460,9 @@ The web app's note importer, as WebAssembly [web]:
   thiserror 2.0.18 (MIT)
   thiserror-impl 2.0.18 (MIT)
   typenum 1.20.0 (MIT)
+  unicase 2.10.0 (MIT)
   unicode-ident 1.0.24 (MIT AND Unicode-3.0)
+  unicode-segmentation 1.13.2 (MIT)
   utf-8 0.7.6 (MIT)
   uuid 1.23.1 (MIT)
   wasm-bindgen 0.2.126 (MIT)
@@ -8460,6 +8475,7 @@ The web app's note importer, as WebAssembly [web]:
   xml5ever 0.38.0 (MIT)
   yaml-rust2 0.12.0 (MIT)
   yrs 0.26.0 (MIT)
+  yrs 0.28.2 (MIT)
   zmij 1.0.21 (MIT)
 
 The Typst compiler, as WebAssembly [web]:
@@ -8653,7 +8669,7 @@ The Typst compiler, as WebAssembly [web]:
   skrifa 0.42.1 (MIT)
   slab 0.4.12 (MIT)
   slotmap 1.1.1 (Zlib)
-  smallvec 1.15.1 (MIT)
+  smallvec 1.16.6 (MIT)
   spin 0.9.9 (MIT)
   stable_deref_trait 1.2.1 (MIT)
   strict-num 0.1.1 (MIT)
@@ -8801,19 +8817,24 @@ with the source, and the bundle may carry another.
   @braintree/sanitize-url 6.0.2 (MIT)
   @braintree/sanitize-url 7.1.2 (MIT)
   @codemirror/autocomplete 6.20.3 (MIT)
+  @codemirror/autocomplete 6.20.4 (MIT)
   @codemirror/commands 6.10.4 (MIT)
   @codemirror/lang-angular 0.1.4 (MIT)
   @codemirror/lang-cpp 6.0.3 (MIT)
   @codemirror/lang-css 6.3.1 (MIT)
   @codemirror/lang-go 6.0.1 (MIT)
   @codemirror/lang-html 6.4.11 (MIT)
+  @codemirror/lang-html 6.4.12 (MIT)
   @codemirror/lang-java 6.0.2 (MIT)
+  @codemirror/lang-java 6.0.3 (MIT)
   @codemirror/lang-javascript 6.2.5 (MIT)
   @codemirror/lang-jinja 6.0.1 (MIT)
   @codemirror/lang-json 6.0.2 (MIT)
   @codemirror/lang-less 6.0.2 (MIT)
   @codemirror/lang-liquid 6.3.2 (MIT)
+  @codemirror/lang-liquid 6.3.4 (MIT)
   @codemirror/lang-markdown 6.5.0 (MIT)
+  @codemirror/lang-markdown 6.5.3 (MIT)
   @codemirror/lang-php 6.0.2 (MIT)
   @codemirror/lang-python 6.2.1 (MIT)
   @codemirror/lang-rust 6.0.2 (MIT)
@@ -8826,6 +8847,7 @@ with the source, and the bundle may carry another.
   @codemirror/language 6.12.3 (MIT)
   @codemirror/language-data 6.5.2 (MIT)
   @codemirror/legacy-modes 6.5.3 (MIT)
+  @codemirror/legacy-modes 6.5.5 (MIT)
   @codemirror/lint 6.9.7 (MIT)
   @codemirror/search 6.7.1 (MIT)
   @codemirror/state 6.7.0 (MIT)
@@ -8843,21 +8865,33 @@ with the source, and the bundle may carry another.
   @internationalized/date 3.12.1 (Apache-2.0)
   @jis3r/icons 2.7.0 (MIT)
   @lezer/common 1.5.2 (MIT)
+  @lezer/common 1.5.7 (MIT)
   @lezer/cpp 1.1.6 (MIT)
   @lezer/css 1.3.4 (MIT)
+  @lezer/css 1.3.9 (MIT)
   @lezer/go 1.0.1 (MIT)
+  @lezer/go 1.0.3 (MIT)
   @lezer/highlight 1.2.3 (MIT)
   @lezer/html 1.3.13 (MIT)
+  @lezer/html 1.3.14 (MIT)
   @lezer/java 1.1.3 (MIT)
+  @lezer/java 1.2.4 (MIT)
   @lezer/javascript 1.5.4 (MIT)
+  @lezer/javascript 1.5.8 (MIT)
   @lezer/json 1.0.3 (MIT)
   @lezer/lr 1.4.10 (MIT)
+  @lezer/lr 1.4.13 (MIT)
   @lezer/markdown 1.6.4 (MIT)
+  @lezer/markdown 1.8.3 (MIT)
   @lezer/php 1.0.5 (MIT)
+  @lezer/php 1.0.6 (MIT)
   @lezer/python 1.1.19 (MIT)
+  @lezer/python 1.1.22 (MIT)
   @lezer/rust 1.0.2 (MIT)
+  @lezer/rust 1.0.3 (MIT)
   @lezer/sass 1.1.0 (MIT)
   @lezer/xml 1.0.6 (MIT)
+  @lezer/xml 1.0.7 (MIT)
   @lezer/yaml 1.0.4 (MIT)
   @lucide/svelte 1.20.0 (ISC)
   @marijn/find-cluster-break 1.0.3 (MIT)
@@ -9041,6 +9075,7 @@ with the source, and the bundle may carry another.
   js-priority-queue 0.1.5 (CC0-1.0)
   katex 0.16.47 (MIT)
   katex 0.18.4 (MIT)
+  katex 0.19.1 (MIT)
   khroma 2.1.0 (MIT)
   layout-base 1.0.2 (MIT)
   layout-base 2.0.1 (MIT)
@@ -9050,6 +9085,7 @@ with the source, and the bundle may carry another.
   lodash.debounce 4.0.8 (MIT)
   lodash.throttle 4.1.1 (MIT)
   longest-streak 3.1.0 (MIT)
+  lucide 1.91.0 (ISC)
   markdown-table 3.0.4 (MIT)
   marked 16.4.2 (MIT)
   mdast-util-definitions 6.0.0 (MIT)
@@ -11302,6 +11338,7 @@ ISC
 -------------------------------------------------------------------------------
 npm packages:
   @lucide/svelte 1.20.0: Copyright (c) 2026 Lucide Icons and Contributors
+  lucide 1.91.0: Copyright (c) 2026 Lucide Icons and Contributors
 
 Permission to use, copy, modify, and/or distribute this software for any
 purpose with or without fee is hereby granted, provided that the above
@@ -11626,7 +11663,7 @@ Crates:
   darling 0.23.0: Copyright (c) 2017 Ted Driggs
   darling_core 0.23.0: Copyright (c) 2017 Ted Driggs
   darling_macro 0.23.0: Copyright (c) 2017 Ted Driggs
-  dashmap 6.1.0: Copyright (c) 2019 Acrimon
+  dashmap 6.2.1: Copyright (c) 2019 Acrimon
   data-encoding 2.11.1: Copyright (c) 2015-2020 Julien Cretin; Copyright (c)
       2017-2020 Google Inc.
   data-url 0.3.2: Copyright (c) 2013-2025 The rust-url developers
@@ -11662,6 +11699,7 @@ Crates:
   embed_plist 1.2.2: Copyright (c) 2020 Nikolai Vazquez
   encoding_rs 0.8.35: Copyright Mozilla Foundation
   endi 1.1.1
+  entities 1.0.1: Copyright (c) 2016 Philip Jackson
   enum-ordinalize 4.4.2: Copyright (c) 2023 magiclen.org (Ron Li)
   enum-ordinalize-derive 4.4.2: Copyright (c) 2023 magiclen.org (Ron Li)
   enumflags2 0.7.12: Copyright (c) 2017-2023 Maik Klein, Maja Kądziołka
@@ -11930,6 +11968,7 @@ Crates:
   proc-macro-hack 0.5.20+deprecated: Copyright (c) 2018 David Tolnay
   proc-macro2 1.0.106
   proc-macro2 1.0.107
+  pulldown-cmark 0.13.6: Copyright 2015 Google Inc. All rights reserved.
   qrcode 0.14.1: Copyright (c) 2016 kennytm
   quick-error 2.0.1: Copyright (c) 2015 The quick-error Developers
   quick-xml 0.38.4: Copyright (c) 2016 Johann Tuffe
@@ -12037,7 +12076,7 @@ Crates:
   skrifa 0.42.1: Copyright (c) 2019 Colin Rothfels
   slab 0.4.12: Copyright (c) 2019 Carl Lerche
   smallstr 0.3.1: Copyright (c) 2018-2020 Murarth
-  smallvec 1.15.1: Copyright (c) 2018 The Servo Project Developers
+  smallvec 1.16.6: Copyright (c) 2018 The Servo Project Developers
   socket2 0.6.3: Copyright (c) 2014 Alex Crichton
   softbuffer 0.4.8: Copyright 2022 Kirill Chibisov
   soup3 0.5.0: Copyright (c) 2013-2017, The Gtk-rs Project Developers.
@@ -12154,6 +12193,7 @@ Crates:
   unic-langid-macros-impl 0.9.6
   unic-ucd-ident 0.9.0
   unic-ucd-version 0.9.0
+  unicase 2.10.0: Copyright (c) 2014-2026 Sean McArthur
   unicode-bidi 0.3.18: Copyright (c) 2015 The Rust Project Developers
   unicode-bidi-mirroring 0.4.0: Copyright (c) 2020 Yevhenii Reizner
   unicode-ccc 0.4.0: Copyright (c) 2020 Yevhenii Reizner
@@ -12276,6 +12316,7 @@ Crates:
   yaml-rust2 0.12.0: Copyright (c) 2015 Chen Yuheng; Copyright (c) 2023
       Ethiraric
   yrs 0.26.0
+  yrs 0.28.2
   zbus 5.19.0: Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
   zbus_macros 5.19.0: Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
   zbus_names 4.3.4: Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
@@ -12304,6 +12345,8 @@ npm packages:
   @braintree/sanitize-url 7.1.2: Copyright (c) 2017 Braintree
   @codemirror/autocomplete 6.20.3: Copyright (C) 2018-2021 by Marijn Haverbeke
       <marijn@haverbeke.berlin> and others
+  @codemirror/autocomplete 6.20.4: Copyright (C) 2018-2021 by Marijn Haverbeke
+      <marijn@haverbeke.berlin> and others
   @codemirror/commands 6.10.4: Copyright (C) 2018-2021 by Marijn Haverbeke
       <marijn@haverbeke.berlin> and others
   @codemirror/lang-angular 0.1.4: Copyright (C) 2018-2021 by Marijn Haverbeke
@@ -12316,7 +12359,11 @@ npm packages:
       <marijn@haverbeke.berlin> and others
   @codemirror/lang-html 6.4.11: Copyright (C) 2018-2021 by Marijn Haverbeke
       <marijn@haverbeke.berlin> and others
+  @codemirror/lang-html 6.4.12: Copyright (C) 2018-2021 by Marijn Haverbeke
+      <marijn@haverbeke.berlin> and others
   @codemirror/lang-java 6.0.2: Copyright (C) 2018-2021 by Marijn Haverbeke
+      <marijn@haverbeke.berlin> and others
+  @codemirror/lang-java 6.0.3: Copyright (C) 2018-2021 by Marijn Haverbeke
       <marijn@haverbeke.berlin> and others
   @codemirror/lang-javascript 6.2.5: Copyright (C) 2018-2021 by Marijn
       Haverbeke <marijn@haverbeke.berlin> and others
@@ -12328,7 +12375,11 @@ npm packages:
       <marijn@haverbeke.berlin> and others
   @codemirror/lang-liquid 6.3.2: Copyright (C) 2018-2023 by Marijn Haverbeke
       <marijn@haverbeke.berlin> and others
+  @codemirror/lang-liquid 6.3.4: Copyright (C) 2018-2023 by Marijn Haverbeke
+      <marijn@haverbeke.berlin> and others
   @codemirror/lang-markdown 6.5.0: Copyright (C) 2018-2021 by Marijn Haverbeke
+      <marijn@haverbeke.berlin> and others
+  @codemirror/lang-markdown 6.5.3: Copyright (C) 2018-2021 by Marijn Haverbeke
       <marijn@haverbeke.berlin> and others
   @codemirror/lang-php 6.0.2: Copyright (C) 2018-2021 by Marijn Haverbeke
       <marijn@haverbeke.berlin> and others
@@ -12354,6 +12405,8 @@ npm packages:
       <marijn@haverbeke.berlin> and others
   @codemirror/legacy-modes 6.5.3: Copyright (C) 2018-2021 by Marijn Haverbeke
       <marijn@haverbeke.berlin> and others
+  @codemirror/legacy-modes 6.5.5: Copyright (C) 2018-2021 by Marijn Haverbeke
+      <marijn@haverbeke.berlin> and others
   @codemirror/lint 6.9.7: Copyright (C) 2018-2021 by Marijn Haverbeke
       <marijn@haverbeke.berlin> and others
   @codemirror/search 6.7.1: Copyright (C) 2018-2021 by Marijn Haverbeke
@@ -12378,36 +12431,60 @@ npm packages:
   @jis3r/icons 2.7.0: Copyright (c) 2024 jis3r
   @lezer/common 1.5.2: Copyright (C) 2018 by Marijn Haverbeke
       <marijn@haverbeke.berlin> and others
+  @lezer/common 1.5.7: Copyright (C) 2018 by Marijn Haverbeke
+      <marijn@haverbeke.berlin> and others
   @lezer/cpp 1.1.6: Copyright (C) 2020 by Marijn Haverbeke
       <marijn@haverbeke.berlin> and others
   @lezer/css 1.3.4: Copyright (C) 2018 by Marijn Haverbeke
       <marijn@haverbeke.berlin> and others
+  @lezer/css 1.3.9: Copyright (C) 2018 by Marijn Haverbeke
+      <marijn@haverbeke.berlin> and others
   @lezer/go 1.0.1: Copyright (C) 2020 by Marijn Haverbeke
+      <marijn@haverbeke.berlin> and others
+  @lezer/go 1.0.3: Copyright (C) 2020 by Marijn Haverbeke
       <marijn@haverbeke.berlin> and others
   @lezer/highlight 1.2.3: Copyright (C) 2018 by Marijn Haverbeke
       <marijn@haverbeke.berlin> and others
   @lezer/html 1.3.13: Copyright (C) 2018 by Marijn Haverbeke
       <marijn@haverbeke.berlin> and others
+  @lezer/html 1.3.14: Copyright (C) 2018 by Marijn Haverbeke
+      <marijn@haverbeke.berlin> and others
   @lezer/java 1.1.3: Copyright (C) 2020 by Marijn Haverbeke
       <marijn@haverbeke.berlin> and others
+  @lezer/java 1.2.4: Copyright (C) 2020 by Marijn Haverbeke
+      <marijn@haverbeke.berlin> and others
   @lezer/javascript 1.5.4: Copyright (C) 2018 by Marijn Haverbeke
+      <marijn@haverbeke.berlin> and others
+  @lezer/javascript 1.5.8: Copyright (C) 2018 by Marijn Haverbeke
       <marijn@haverbeke.berlin> and others
   @lezer/json 1.0.3: Copyright (C) 2020 by Marijn Haverbeke
       <marijn@haverbeke.berlin>, Arun Srinivasan <rulfzid@gmail.com>, and
       others
   @lezer/lr 1.4.10: Copyright (C) 2018 by Marijn Haverbeke
       <marijn@haverbeke.berlin> and others
+  @lezer/lr 1.4.13: Copyright (C) 2018 by Marijn Haverbeke
+      <marijn@haverbeke.berlin> and others
   @lezer/markdown 1.6.4: Copyright (C) 2020 by Marijn Haverbeke
+      <marijn@haverbeke.berlin> and others
+  @lezer/markdown 1.8.3: Copyright (C) 2020 by Marijn Haverbeke
       <marijn@haverbeke.berlin> and others
   @lezer/php 1.0.5: Copyright (C) 2018 by Marijn Haverbeke
       <marijn@haverbeke.berlin> and others
+  @lezer/php 1.0.6: Copyright (C) 2018 by Marijn Haverbeke
+      <marijn@haverbeke.berlin> and others
   @lezer/python 1.1.19: Copyright (C) 2020 by Marijn Haverbeke
       <marijn@haverbeke.berlin> and others
+  @lezer/python 1.1.22: Copyright (C) 2020 by Marijn Haverbeke
+      <marijn@haverbeke.berlin> and others
   @lezer/rust 1.0.2: Copyright (C) 2018 by Marijn Haverbeke
+      <marijn@haverbeke.berlin> and others
+  @lezer/rust 1.0.3: Copyright (C) 2018 by Marijn Haverbeke
       <marijn@haverbeke.berlin> and others
   @lezer/sass 1.1.0: Copyright (C) 2018 by Marijn Haverbeke
       <marijn@haverbeke.berlin> and others
   @lezer/xml 1.0.6: Copyright (C) 2018 by Marijn Haverbeke
+      <marijn@haverbeke.berlin> and others
+  @lezer/xml 1.0.7: Copyright (C) 2018 by Marijn Haverbeke
       <marijn@haverbeke.berlin> and others
   @lezer/yaml 1.0.4: Copyright (C) 2024 by Marijn Haverbeke <marijnh@gmail.com>
       and others
@@ -12546,6 +12623,7 @@ npm packages:
   jotai-scope 0.7.2: Copyright (c) 2023 Daishi Kato
   katex 0.16.47: Copyright (c) 2013-2020 Khan Academy and other contributors
   katex 0.18.4: Copyright (c) 2013-2020 Khan Academy and other contributors
+  katex 0.19.1: Copyright (c) 2013-2020 Khan Academy and other contributors
   khroma 2.1.0: Copyright (c) 2019-present Fabio Spampinato, Andrew Maney
   layout-base 1.0.2: Copyright (c) 2019 iVis@Bilkent
   layout-base 2.0.1: Copyright (c) 2019 iVis@Bilkent
