@@ -33,6 +33,7 @@
   import { otherPeerCount } from '$lib/editor/awareness-presence';
   import {
     createFolioSession,
+    FOLIO_COMMANDS,
     type FolioSession
   } from '$lib/editor/folio/session';
   import {
@@ -43,8 +44,6 @@
   } from '$lib/editor/plugins';
   import { createSaveScheduler } from '$lib/editor/save-scheduler';
   import {
-    APP_REDO_COMMAND,
-    APP_UNDO_COMMAND,
     SEARCH_ACTIVE_NOTE_COMMAND,
     registerEditor,
     unregisterEditor,
@@ -76,37 +75,6 @@
     noteId: string;
   }
   let { noteId }: Props = $props();
-
-  /** The hotkey bus's Markdown commands that Folio runs as its own. */
-  const COMMANDS: Record<string, string> = {
-    [APP_UNDO_COMMAND]: 'undo',
-    [APP_REDO_COMMAND]: 'redo',
-    'editor.markdown.undo': 'undo',
-    'editor.markdown.redo': 'redo',
-    'editor.markdown.bold': 'strong',
-    'editor.markdown.italic': 'em',
-    'editor.markdown.strikethrough': 'strike',
-    'editor.markdown.inlineCode': 'code',
-    'editor.markdown.link': 'link',
-    'editor.markdown.exitBlock': 'exit',
-    'editor.markdown.insertAbove': 'open_above',
-    'editor.markdown.moveBlockUp': 'move_up',
-    'editor.markdown.moveBlockDown': 'move_down',
-    'editor.markdown.paragraph': 'paragraph',
-    'editor.markdown.h1': 'heading_1',
-    'editor.markdown.h2': 'heading_2',
-    'editor.markdown.h3': 'heading_3',
-    'editor.markdown.h4': 'heading_4',
-    'editor.markdown.h5': 'heading_5',
-    'editor.markdown.h6': 'heading_6',
-    'editor.markdown.bulletList': 'bullet_list',
-    'editor.markdown.orderedList': 'numbered_list',
-    'editor.markdown.taskList': 'task_list',
-    'editor.markdown.codeBlock': 'code_block',
-    'editor.markdown.math': 'math_block',
-    'editor.markdown.mermaidDiagram': 'diagram',
-    'editor.markdown.table': 'table'
-  };
 
   const saveDebounceMs = $derived.by(() => {
     const n = Number(getSettingValue('editor.autoSaveDebounce'));
@@ -513,7 +481,7 @@
         noteId,
         onCommand: (id) => {
           if (id === SEARCH_ACTIVE_NOTE_COMMAND) return openFind(active.view);
-          const command = COMMANDS[id];
+          const command = FOLIO_COMMANDS[id];
           if (!command || active.readOnly()) return false;
           try {
             active.run(command);
