@@ -96,6 +96,12 @@ pub fn save_note(db: tauri::State<'_, Db>, input: UpdateNote) -> CommandResult<N
 }
 
 #[tauri::command]
+pub fn convert_note(db: tauri::State<'_, Db>, id: String, folio: bool) -> CommandResult<Note> {
+    db.with_conn_mut(|c| mindstream_storage_core::notes::convert(c, &id, folio).map_err(Into::into))
+        .map_err(Into::into)
+}
+
+#[tauri::command]
 pub fn trash_note(db: tauri::State<'_, Db>, id: String) -> CommandResult<()> {
     db.with_conn(|c| trash(c, &id)).map_err(Into::into)
 }

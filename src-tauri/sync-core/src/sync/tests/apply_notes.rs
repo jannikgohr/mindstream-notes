@@ -602,6 +602,7 @@ pub(super) fn create_note_of_kind(db: &Db, kind: &str) -> String {
                 note_kind: Some(kind.parse().unwrap()),
                 tags: Vec::new(),
                 plugin_data: None,
+                folio: false,
             },
         )?
         .summary
@@ -1600,7 +1601,7 @@ fn copies(db: &Db) -> Vec<(String, String, Option<i64>)> {
 fn converted() -> NotePayload {
     NotePayload {
         title: "Plan".into(),
-        payload_schema: Some(3),
+        payload_schema: Some(4),
         yrs_state: vec![1, 2, 3],
         body: "Converted line".into(),
         ..remote_note("note_x", None, None)
@@ -1627,7 +1628,7 @@ fn an_unsent_edit_meeting_another_version_is_kept_as_a_copy() {
     let (body, state, version, _) = content_of(&db, "note_x");
     assert_eq!(
         (body.as_str(), state, version),
-        ("Converted line", vec![1, 2, 3], Some(3))
+        ("Converted line", vec![1, 2, 3], Some(4))
     );
     let copies = copies(&db);
     assert_eq!(copies.len(), 1, "{copies:?}");
@@ -1647,7 +1648,7 @@ fn a_note_with_nothing_unsent_takes_another_version_whole() {
 
     assert_eq!(
         content_of(&db, "note_x"),
-        ("Converted line".into(), vec![1, 2, 3], Some(3), false)
+        ("Converted line".into(), vec![1, 2, 3], Some(4), false)
     );
     assert!(copies(&db).is_empty());
 }
@@ -1662,7 +1663,7 @@ fn a_revision_back_to_a_known_version_is_taken_whole() {
     db.with_conn(|c| {
         mindstream_storage_core::note_schema::write_pulled(c, ["note_x"], || {
             Ok(c.execute(
-                "UPDATE notes SET payload_schema = 3, pushed_rev = rev WHERE id = 'note_x'",
+                "UPDATE notes SET payload_schema = 4, pushed_rev = rev WHERE id = 'note_x'",
                 [],
             )?)
         })?;
@@ -1685,7 +1686,7 @@ fn a_revision_back_to_a_known_version_is_taken_whole() {
     );
     let copies = copies(&db);
     assert_eq!(copies.len(), 1, "{copies:?}");
-    assert_eq!((copies[0].1.as_str(), copies[0].2), ("Draft", Some(3)));
+    assert_eq!((copies[0].1.as_str(), copies[0].2), ("Draft", Some(4)));
 }
 
 /// An emptied note is an edit too: across versions it is kept as a copy.
@@ -1721,7 +1722,7 @@ fn a_plugin_document_with_nothing_unsent_takes_another_version_without_a_copy() 
         mindstream_storage_core::sync_items::live_for_tests(c, "notes", &id, "uid_x", "etag_1");
         mindstream_storage_core::note_schema::write_pulled(c, [id.as_str()], || {
             Ok(c.execute(
-                "UPDATE notes SET yrs_state = X'0909', payload_schema = 3, pushed_rev = rev
+                "UPDATE notes SET yrs_state = X'0909', payload_schema = 4, pushed_rev = rev
                   WHERE id = ?1",
                 params![id],
             )?)

@@ -1,5 +1,5 @@
 // A newer app writes Markdown notes of a version this one does not know
-// (payload_schema 3, a Yjs state in another layout, a body). w plays that app
+// (payload_schema 4, a Yjs state in another layout, a body). w plays that app
 // by writing its own rows the way that app would push them. r runs this one.
 //   N1: r renames and moves it without opening it. Both stand, and its
 //   content and version stay as the newer app wrote them.
@@ -39,7 +39,7 @@ function newerState(lines: string[]) {
 function writeAsNewer(d: Device, id: string, lines: string[]) {
   const db = new DatabaseSync(findDb(d.profileDir)!);
   db.prepare(
-    `UPDATE notes SET yrs_state = ?, body = ?, payload_schema = 3, rev = rev + 1
+    `UPDATE notes SET yrs_state = ?, body = ?, payload_schema = 4, rev = rev + 1
       WHERE id = ?`
   ).run(newerState(lines), lines.join('\n\n'), id);
   db.close();
@@ -74,7 +74,7 @@ await scenario(
     await step(w);
     await step(r);
     const pulled1 = contentOf(r, n1);
-    if (pulled1.version !== 3)
+    if (pulled1.version !== 4)
       problems.push(`r: N1 pulled as version ${pulled1.version}`);
 
     // N1: rename and move, unopened.
@@ -91,7 +91,7 @@ await scenario(
     if (
       !same(moved.state, pulled1.state) ||
       moved.body !== pulled1.body ||
-      moved.version !== 3
+      moved.version !== 4
     ) {
       problems.push('w: N1 content or version changed by the rename and move');
     }
@@ -161,7 +161,7 @@ await scenario(
     await typeAtEnd(r, ' PENDING-EDIT');
     say(`r pulls the conversion: ${JSON.stringify(await step(r))}`);
     const converted = contentOf(r, n2);
-    if (converted.version !== 3 || converted.body !== 'CONVERTED-LINE') {
+    if (converted.version !== 4 || converted.body !== 'CONVERTED-LINE') {
       problems.push(
         `r: N2 is ${JSON.stringify(converted.body)} at version ${converted.version}`
       );

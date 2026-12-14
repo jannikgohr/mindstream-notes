@@ -94,6 +94,7 @@ mod tests {
                         note_kind: Some("markdown".into()),
                         tags: Vec::new(),
                         plugin_data: None,
+                        folio: false,
                     },
                 )
             })

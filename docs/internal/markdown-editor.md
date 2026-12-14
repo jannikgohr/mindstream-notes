@@ -16,8 +16,9 @@ Each Markdown note is stored twice in its `notes` row:
 - **`body`**: the note rendered as Markdown text. Search, exports, backlinks,
   templates and attachment bookkeeping read this copy.
 
-A Markdown note's `yrs_state` is always the editor's fragment, or nothing for
-a note no editor has opened yet. Other kinds keep other shapes; see
+A classic Markdown note's `yrs_state` is always the editor's fragment, or
+nothing for a note no editor has opened yet. A Folio note keeps another
+layout, see [Folio notes](#folio-notes-experimental). Other kinds keep other shapes; see
 [limitations](limitations.md#edits-that-cant-merge-go-into-a-conflict-copy--by-design).
 
 The editor renders the fragment with Milkdown's serializer (`getMarkdown` in
@@ -202,6 +203,34 @@ output consistent with it:
 - `src/lib/kanban/description-markdown.ts`: one detached Milkdown editor with
   only the CommonMark preset, turning Kanban card descriptions into HTML.
 - `src/lib/onboarding/PracticeEditor.svelte`: the editor in first-run setup.
+
+## Folio notes (experimental)
+
+A Markdown note of `payload_schema` 3 is a Folio note
+(`note_schema::FOLIO`). Its `yrs_state` holds Folio's block tree, a `blocks`
+map and a `root` array, and no `prosemirror` fragment. It opens in
+`FolioNoteEditor.svelte`, which runs the Folio core as Wasm under CodeMirror
+(the `folio-codemirror` package). The vault setting `editor.folio` makes new
+Markdown notes Folio notes, and the file tree's menu converts one note either
+way (`notes::convert`).
+
+- **Layout, not schema, picks the reader.** `markdown_body`, `live_strings`
+  and `has_editor_content` look at the state's root types
+  (`yrs_doc::folio::is_layout`) and render a Folio state with Folio's own
+  export. So the stale-save merge, the pull's body, the asset sweep and
+  `bring_shown_assets` need no version passed in.
+- **One seed, at creation or conversion.** Folio gives blocks random ids, so a
+  Folio note is seeded once, in storage-core, and never from its body on a
+  device that opens it. A note converted back to the classic editor gets no
+  state, and Crepe seeds it from the body as it does an import.
+- **A save of the wrong layout is refused** with `note_schema_unknown`, the
+  same reason as a note of a newer version. An editor that was open during a
+  conversion keeps its edit as a conflict copy.
+- **The live room** carries Folio's updates through `CollabProvider`'s
+  `CollabDoc`. Awareness keeps a Y.Doc of its own, and the selection travels
+  as Folio's sticky bytes in the `folio` field of the awareness state.
+- Older apps (0.5.2 and later) open a Folio note read-only. 0.5.0 and 0.5.1
+  cannot sync into a space of format 2, so they never see one.
 
 ## What a replacement editor must provide
 

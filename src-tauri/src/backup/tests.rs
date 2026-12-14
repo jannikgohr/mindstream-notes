@@ -34,6 +34,7 @@ fn seed_notes_and_folders(db: &Db) {
                 note_kind: None,
                 tags: Vec::new(),
                 plugin_data: None,
+                folio: false,
             },
         )
     })
@@ -48,6 +49,7 @@ fn seed_notes_and_folders(db: &Db) {
                 note_kind: None,
                 tags: Vec::new(),
                 plugin_data: None,
+                folio: false,
             },
         )
     })

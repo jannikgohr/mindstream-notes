@@ -22,6 +22,7 @@ fn create(conn: &Connection, kind: NoteKind, plugin_data: Option<Initial>) -> Ap
             note_kind: Some(kind),
             tags: Vec::new(),
             plugin_data,
+            folio: false,
         },
     )?
     .summary
