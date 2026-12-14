@@ -355,6 +355,12 @@
           "id": "editor.markdown",
           "settings": [
             {
+              "id": "editor.folio",
+              "scope": "V",
+              "type": "toggle",
+              "default": false
+            },
+            {
               "id": "editor.math",
               "scope": "V",
               "type": "toggle",

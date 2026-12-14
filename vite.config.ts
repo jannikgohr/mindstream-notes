@@ -3,6 +3,7 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
 import { fileURLToPath } from 'node:url';
+import { realpathSync } from 'node:fs';
 import { excalidrawFonts } from './src-tauri/scripts/excalidraw-fonts.mjs';
 import { pluginComponents } from './scripts/browser/plugin-components.mjs';
 import { precacheFiles } from './scripts/browser/precache-files.mjs';
@@ -95,6 +96,9 @@ const workspacePackagesPath = fileURLToPath(
   new URL('packages', import.meta.url)
 );
 const notices = bundledPackages();
+const folioPackagePath = realpathSync(
+  fileURLToPath(new URL('node_modules/folio-codemirror', import.meta.url))
+);
 
 export default defineConfig({
   plugins: [
@@ -126,7 +130,13 @@ export default defineConfig({
       '@milkdown/core',
       '@milkdown/utils',
       '@milkdown/transformer',
-      '@milkdown/prose'
+      '@milkdown/prose',
+      // folio-codemirror is linked from a Folio checkout with its own
+      // node_modules. CodeMirror breaks with two copies of its state module.
+      '@codemirror/state',
+      '@codemirror/view',
+      '@codemirror/language',
+      '@lezer/highlight'
     ]
   },
 
@@ -241,7 +251,7 @@ export default defineConfig({
       ignored: ['**/src-tauri/**']
     },
     fs: {
-      allow: [packageJsonPath, workspacePackagesPath]
+      allow: [packageJsonPath, workspacePackagesPath, folioPackagePath]
     }
   },
 

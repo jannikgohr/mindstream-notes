@@ -2411,3 +2411,40 @@ body.dv-tab-dragging .freeform-canvas-host * {
     width: auto;
   }
 }
+
+/* The Folio editor (FolioNoteEditor) reads --folio-* variables. Mapped to the
+ * app's tokens so it follows the theme. Block handles stand left of the text,
+ * in the content's left padding. */
+.folio-note {
+  --folio-surface: var(--popover);
+  --folio-surface-text: var(--popover-foreground);
+  --folio-border: var(--border);
+  --folio-link: var(--accent-brand);
+  --folio-accent: var(--accent-brand);
+  --folio-code-background: var(--muted);
+  --folio-code-border: var(--border);
+  --folio-mono: var(--font-mono, ui-monospace, monospace);
+  /* Lines up the text with the note's title. */
+  padding: 0 20px;
+}
+.folio-note .cm-editor {
+  background: transparent;
+  color: var(--foreground);
+  min-height: 100%;
+}
+.folio-note .cm-editor.cm-focused {
+  outline: none;
+}
+.folio-note .cm-editor .cm-scroller {
+  font-family: inherit;
+  line-height: 1.6;
+}
+.folio-note .cm-editor .cm-content {
+  padding: 0.5rem 5px 1.25rem 32px;
+}
+.mobile-editor.folio-note {
+  padding: 0;
+}
+.mobile-editor.folio-note .cm-editor .cm-content {
+  padding-left: 12px;
+}

@@ -109,6 +109,9 @@ importers:
       fflate:
         specifier: ^0.8.3
         version: 0.8.3
+      folio-codemirror:
+        specifier: link:/home/jannik/dev/folio-mindstream/packages/folio-codemirror
+        version: link:../../../../dev/folio-mindstream/packages/folio-codemirror
       image-js:
         specifier: ^1.6.2
         version: 1.6.2

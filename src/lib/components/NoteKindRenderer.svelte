@@ -1,6 +1,9 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
-  import { loadNoteKindComponent } from './note-editor/lazy-components';
+  import {
+    FOLIO_EDITOR,
+    loadNoteKindComponent
+  } from './note-editor/lazy-components';
   import { tree } from '$lib/stores/tree.svelte';
   import { pluginById, pluginNoteKind } from '$lib/plugins/registry.svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
@@ -41,6 +44,8 @@
       ? (tree.notesById[noteId].newer_version ?? false)
       : loadedNewer
   );
+  // Converting a note to Folio or back remounts it in the other editor.
+  const folio = $derived(tree.notesById[noteId]?.folio ?? false);
   // The same applies to the plugin registry. Every device-settings change
   // re-registers each plugin with a fresh object, and resolving any kind —
   // markdown included — scans all of them. Reduce that to the plugin owning
@@ -55,7 +60,11 @@
   $effect(() => {
     void currentNoteId;
     void pluginOwner;
-    const kind = newerVersion ? 'markdown' : currentKind;
+    const kind = newerVersion
+      ? 'markdown'
+      : folio && currentKind === 'markdown'
+        ? FOLIO_EDITOR
+        : currentKind;
     const token = ++loadToken;
     LoadedComponent = null;
     loadError = null;

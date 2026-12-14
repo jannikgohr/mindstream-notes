@@ -1337,6 +1337,8 @@
     "fileTree.menu.openBelow": "Unten öffnen",
     "fileTree.menu.openNewWindow": "In neuem Fenster öffnen",
     "fileTree.menu.export": "Exportieren",
+    "fileTree.menu.convertToFolio": "In Folio-Notiz umwandeln",
+    "fileTree.menu.convertToClassic": "In klassische Notiz umwandeln",
     "fileTree.menu.rename": "Umbenennen…",
     "fileTree.menu.renameFolder": "Ordner umbenennen…",
     "fileTree.menu.moveToRoot": "In den Stamm verschieben",
@@ -1898,6 +1900,10 @@
     "editor.desktopToolbar": {
       "label": "Formatierungsleiste anzeigen",
       "description": "Blendet eine Symbolleiste über jeder Notiz für schnelles Formatieren ein."
+    },
+    "editor.folio": {
+      "label": "Folio-Editor für neue Notizen (experimentell)",
+      "description": "Neue Markdown-Notizen in diesem Tresor öffnen sich im Folio-Editor. Ältere Apps zeigen sie schreibgeschützt."
     },
     "editor.math": {
       "label": "Mathe (KaTeX)"

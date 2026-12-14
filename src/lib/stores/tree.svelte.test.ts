@@ -67,6 +67,11 @@ vi.mock('$lib/state.svelte', () => ({
   ui: { activeNoteId: null }
 }));
 
+const settingMock = vi.fn((_id: string): unknown => undefined);
+vi.mock('$lib/settings/store.svelte', () => ({
+  getSettingValue: (id: string) => settingMock(id)
+}));
+
 import {
   addNoteTag,
   allTagsInUse,
@@ -385,6 +390,22 @@ describe('createNoteIn / importPdfIn', () => {
       tags: []
     });
     expect(id).toBe('note_new');
+  });
+
+  it('makes a Markdown note a Folio note while the vault turns Folio on', async () => {
+    settingMock.mockImplementation((id) => id === 'editor.folio');
+    try {
+      await createNoteIn(null, 'Text', 'markdown');
+      expect(createNoteMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ folio: true })
+      );
+      await createNoteIn(null, 'Drawing', 'freeform');
+      expect(createNoteMock).toHaveBeenLastCalledWith(
+        expect.not.objectContaining({ folio: true })
+      );
+    } finally {
+      settingMock.mockReset();
+    }
   });
 
   describe('while a tag filter is on', () => {
