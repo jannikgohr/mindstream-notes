@@ -24,6 +24,7 @@
  */
 
 import type { CollectionShareAccessLevel } from '$lib/api/sharing';
+import { tUi } from '$lib/settings/i18n.svelte';
 
 import type { CaretRect } from './prose/typeahead';
 import { createTypeaheadHandlers } from './typeahead-bridge';
@@ -36,6 +37,21 @@ export interface MentionUser {
   accessLevel: CollectionShareAccessLevel | null;
   /** True when this is the signed-in user — drives the "self" highlight. */
   isSelf: boolean;
+}
+
+/** What the menu shows beside a user: themselves, or their access. */
+export function mentionAccessLabel(user: MentionUser): string {
+  if (user.isSelf) return tUi('editor.userMention.self');
+  switch (user.accessLevel) {
+    case 'admin':
+      return tUi('sharing.access.admin');
+    case 'read_write':
+      return tUi('sharing.access.readWrite');
+    case 'read_only':
+      return tUi('sharing.access.readOnly');
+    default:
+      return '';
+  }
 }
 
 export interface UserMentionBridge {

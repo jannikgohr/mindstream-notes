@@ -1,11 +1,18 @@
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   import * as Y from 'yjs';
   import { Awareness } from 'y-protocols/awareness';
   import {
+    defaultSurfaces,
     openFind,
+    type CommandsState,
+    type CompletionActions,
     type CompletionItem,
-    type FolioHost
+    type CompletionState,
+    type FindActions,
+    type FindState,
+    type FolioHost,
+    type FolioSurfaces
   } from 'folio-codemirror';
   import {
     authSession,
@@ -68,6 +75,16 @@
   import { createNoteIn, markNoteSaved, tree } from '$lib/stores/tree.svelte';
   import { CollabProvider, type CollabDoc } from '$lib/sync/collab-provider';
   import NoteInlineTitle from './note-editor/NoteInlineTitle.svelte';
+  import EditorToolbar from './editor-toolbar/EditorToolbar.svelte';
+  import FindBar from './FindBar.svelte';
+  import FolioCompletionMenu from './note-editor/FolioCompletionMenu.svelte';
+  import { folderPathLabel } from '$lib/notes/folder-path';
+  import { rankSubstringMatches } from '$lib/search/substring-rank';
+  import {
+    mentionAccessLabel,
+    type MentionUser
+  } from '$lib/editor/plugins/user-mention-bridge.svelte';
+  import MobileEditorToolbar from './editor-toolbar/MobileEditorToolbar.svelte';
   import TrashBanner from './note-editor/TrashBanner.svelte';
   import ViewOnlyBanner from './note-editor/ViewOnlyBanner.svelte';
 
@@ -108,7 +125,7 @@
   let collabOnline = $state(false);
   let collabConfigured = $state(false);
   let leadingHeading = $state('');
-  let mentionUsers: string[] = [];
+  let mentionUsers: MentionUser[] = [];
   /** The revision of the note as last loaded or saved here. */
   let storedRevision: { id: string; revision?: number } = { id: '' };
   /** Set while the editor takes in a state read from storage, which needs no
@@ -123,6 +140,14 @@
       : false;
   });
   const isReadOnly = $derived(isTrashed || isReadOnlyScope);
+  /** The toolbar's buttons, as Folio's `commands` surface hands them out. */
+  let commands = $state<CommandsState | null>(null);
+  const showToolbar = $derived(commands !== null && !isReadOnly);
+  const showDesktopToolbar = $derived(
+    showToolbar &&
+      !mobile &&
+      ((getSettingValue('editor.desktopToolbar') ?? true) as boolean)
+  );
   const sameTitle = (a: string, b: string) =>
     a.trim().toLocaleLowerCase() === b.trim().toLocaleLowerCase();
   const showInlineTitle = $derived(
@@ -220,35 +245,90 @@
 
   // --- What Folio asks of the app -------------------------------------------
 
+  /** As many as the classic editor's menus offer. */
+  const MAX_COMPLETIONS = 8;
+
+  /** The notes for `[[`, ranked and labelled as the classic menu does. */
   function completeNotes(query: string): CompletionItem[] {
-    const needle = query.trim().toLocaleLowerCase();
-    return Object.values(tree.notesById)
-      .filter(
-        (note) =>
-          note.id !== noteId &&
-          tree.isLive(note.id) &&
-          note.title.toLocaleLowerCase().includes(needle)
-      )
-      .slice(0, 20)
-      .map((note) => {
-        const label = note.title.trim() || tUi('fileTree.fallback.noteTitle');
-        return {
-          label,
-          icon: 'file-text',
-          markdown: `[${label.replace(/([[\]\\])/g, '\\$1')}](${noteHref(note.id)})`
-        };
-      });
+    const needle = query.trim().toLowerCase();
+    const live = Object.values(tree.notesById).filter((note) =>
+      tree.isLive(note.id)
+    );
+    const titles: Record<string, number> = {};
+    for (const note of live) {
+      const key = note.title.trim().toLowerCase();
+      titles[key] = (titles[key] ?? 0) + 1;
+    }
+    const notes = needle
+      ? rankSubstringMatches(
+          live,
+          needle,
+          (note) => note.title,
+          MAX_COMPLETIONS
+        )
+      : live
+          .sort((a, b) => (b.modified ?? '').localeCompare(a.modified ?? ''))
+          .slice(0, MAX_COMPLETIONS);
+    return notes.map((note) => {
+      const label = note.title.trim() || tUi('fileTree.fallback.noteTitle');
+      const duplicate = (titles[note.title.trim().toLowerCase()] ?? 0) > 1;
+      const path = folderPathLabel(
+        note.parent_collection_id,
+        tree.collectionsById
+      );
+      return {
+        label,
+        detail: path || (duplicate ? tUi('metadata.folder.root') : undefined),
+        icon: `note:${note.note_kind}`,
+        markdown: `[${label.replace(/([[\]\\])/g, '\\$1')}](${noteHref(note.id)})`
+      };
+    });
   }
 
+  /** The people for `@`: those who can see the note. */
   function completeUsers(query: string): CompletionItem[] {
-    const needle = query.toLocaleLowerCase();
-    return mentionUsers
-      .filter((name) => name.toLocaleLowerCase().includes(needle))
-      .map((name) => ({
-        label: name,
-        icon: 'at-sign',
-        markdown: `[@${name}](${userHref(name)})`
-      }));
+    return rankSubstringMatches(
+      mentionUsers,
+      query.trim().toLowerCase(),
+      (user) => user.username,
+      MAX_COMPLETIONS
+    ).map((user) => ({
+      label: user.username,
+      detail: mentionAccessLabel(user) || undefined,
+      icon: 'at-sign',
+      markdown: `[@${user.username}](${userHref(user.username)})`
+    }));
+  }
+
+  // mindstream draws the `[[` and `@` menus and the find bar. Folio's own
+  // `/` menu stays, with its own items.
+  let completion = $state<{
+    state: CompletionState;
+    actions: CompletionActions;
+  } | null>(null);
+  let find = $state<{ state: FindState; actions: FindActions } | null>(null);
+  let findBar = $state<{ focus: () => void } | null>(null);
+
+  function surfaces(): Partial<FolioSurfaces> {
+    const plain = defaultSurfaces().completion;
+    return {
+      commands: { update: (state) => (commands = state) },
+      completion: {
+        update(state, actions, view) {
+          const slash = state?.kind === 'slash';
+          plain.update(slash ? state : null, actions, view);
+          completion = state && !slash ? { state, actions } : null;
+        },
+        destroy: () => plain.destroy?.()
+      },
+      find: {
+        update(state, actions) {
+          const opening = find === null && state !== null;
+          find = state ? { state, actions } : null;
+          if (opening) void tick().then(() => findBar?.focus());
+        }
+      }
+    };
   }
 
   function folioHost(bridge: AssetBridge): FolioHost {
@@ -470,6 +550,7 @@
         readOnly: isReadOnly,
         host: folioHost(assetBridge),
         selectionToolbar: !mobile,
+        surfaces: surfaces(),
         placeholder: tUi('editor.placeholder'),
         ...features,
         onChange
@@ -581,7 +662,7 @@
       tree.collectionsById,
       me
     ).then((users) => {
-      if (!cancelled) mentionUsers = users.map((user) => user.username);
+      if (!cancelled) mentionUsers = users;
     });
     return () => {
       cancelled = true;
@@ -638,10 +719,62 @@
 </script>
 
 <div class="note-editor flex h-full w-full flex-col" data-note-editor={noteId}>
+  {#if showDesktopToolbar}
+    <div
+      class="desktop-editor-header flex min-h-9 items-center gap-1 border-b border-border bg-background px-2"
+    >
+      <div class="min-w-0 flex-1">
+        <EditorToolbar
+          folio={commands}
+          menuPlacement="bottom"
+          dense
+          class="bg-background"
+        />
+      </div>
+    </div>
+  {/if}
   {#if isTrashed}
     <TrashBanner {noteId} />
   {:else if isReadOnlyScope}
     <ViewOnlyBanner />
+  {/if}
+  {#if find}
+    {@const { state: found, actions } = find}
+    {@const replace = !found.readOnly}
+    <FindBar
+      bind:this={findBar}
+      query={found.query}
+      matchCount={found.matches}
+      activeIndex={found.current ?? -1}
+      busy={false}
+      placeholder={tUi('find.placeholder')}
+      onInput={(value) => actions.search(value)}
+      onNext={() => actions.step(true)}
+      onPrevious={() => actions.step(false)}
+      onClose={() => {
+        actions.close();
+        session?.view.focus();
+      }}
+      matchCase={found.options.caseSensitive}
+      wholeWord={found.options.wholeWord}
+      useRegex={found.options.regex}
+      onToggleMatchCase={() =>
+        actions.setOptions({ caseSensitive: !found.options.caseSensitive })}
+      onToggleWholeWord={() =>
+        actions.setOptions({ wholeWord: !found.options.wholeWord })}
+      onToggleRegex={() => actions.setOptions({ regex: !found.options.regex })}
+      replaceValue={replace ? found.replacement : undefined}
+      onReplaceInput={replace
+        ? (value) => actions.setReplacement(value)
+        : undefined}
+      onReplace={replace ? () => actions.replace() : undefined}
+      onReplaceAll={replace ? () => actions.replaceAll() : undefined}
+      preserveCase={found.options.preserveCase}
+      onTogglePreserveCase={replace
+        ? () =>
+            actions.setOptions({ preserveCase: !found.options.preserveCase })
+        : undefined}
+    />
   {/if}
   <div
     bind:this={regionEl}
@@ -681,3 +814,11 @@
     </div>
   </div>
 </div>
+
+{#if showToolbar && mobile}
+  <MobileEditorToolbar folio={commands} />
+{/if}
+
+{#if completion}
+  <FolioCompletionMenu menu={completion.state} actions={completion.actions} />
+{/if}
