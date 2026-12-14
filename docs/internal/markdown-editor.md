@@ -219,9 +219,11 @@ way (`notes::convert`).
   (`yrs_doc::folio::is_layout`) and render a Folio state with Folio's own
   export. So the stale-save merge, the pull's body, the asset sweep and
   `bring_shown_assets` need no version passed in.
-- **One seed, at creation or conversion.** Folio gives blocks random ids, so a
-  Folio note is seeded once, in storage-core, and never from its body on a
-  device that opens it. A note converted back to the classic editor gets no
+- **Seeds.** storage-core gives a Folio note its state when it is made or
+  converted. A Folio note that arrives without one is seeded by the editor
+  with Folio's `seedUpdate`, whose bytes follow from the body, so devices that
+  seed one body merge into one copy. That holds only between devices on the
+  same Folio version. A note converted back to the classic editor gets no
   state, and Crepe seeds it from the body as it does an import.
 - **A save of the wrong layout is refused** with `note_schema_unknown`, the
   same reason as a note of a newer version. An editor that was open during a
