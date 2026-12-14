@@ -12,9 +12,10 @@
   import { AtSign } from '@lucide/svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
   import { rankSubstringMatches } from '$lib/search/substring-rank';
-  import type {
-    MentionUser,
-    UserMentionBridge
+  import {
+    mentionAccessLabel,
+    type MentionUser,
+    type UserMentionBridge
   } from '$lib/editor/plugins/user-mention-bridge.svelte';
   import { portalToBody, useTypeaheadPopup } from './typeahead-popup.svelte';
 
@@ -58,20 +59,6 @@
     () => candidates.length,
     commitHighlighted
   );
-
-  function accessLabel(user: MentionUser): string {
-    if (user.isSelf) return tUi('editor.userMention.self');
-    switch (user.accessLevel) {
-      case 'admin':
-        return tUi('sharing.access.admin');
-      case 'read_write':
-        return tUi('sharing.access.readWrite');
-      case 'read_only':
-        return tUi('sharing.access.readOnly');
-      default:
-        return '';
-    }
-  }
 </script>
 
 {#if bridge.state.open && bridge.state.caretRect}
@@ -96,7 +83,7 @@
       >
         {#each candidates as user, i (user.username)}
           {@const active = i === bridge.state.highlight}
-          {@const hint = accessLabel(user)}
+          {@const hint = mentionAccessLabel(user)}
           <button
             type="button"
             role="option"
