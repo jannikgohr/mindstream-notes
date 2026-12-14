@@ -608,6 +608,9 @@ fn create_note_and_emit(
         return;
     }
 
+    let folio = crate::paths::app_data_dir(app)
+        .map(|vault| crate::ui_settings::folio_notes(&vault))
+        .unwrap_or(false);
     let db = app.state::<Db>();
     let result = db.with_conn(|conn| {
         notes::create(
@@ -619,7 +622,7 @@ fn create_note_and_emit(
                 note_kind: Some(note_kind),
                 tags: Vec::new(),
                 plugin_data: None,
-                folio: false,
+                folio,
             },
         )
     });
