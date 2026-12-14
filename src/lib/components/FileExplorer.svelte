@@ -173,6 +173,14 @@
     lastSavedExpansion = JSON.stringify(saved);
     expansionRestored = true;
   });
+  // The first frame that shows the vault's notes. `pnpm bench:startup` times
+  // app starts by it.
+  let treeShownMarked = false;
+  $effect(() => {
+    if (!tree.ready || treeShownMarked) return;
+    treeShownMarked = true;
+    requestAnimationFrame(() => performance.mark('mindstream:tree-shown'));
+  });
   $effect(() => {
     if (!expansionRestored || !tree.ready) return;
     const folders = new Set(Object.keys(tree.collectionsById));

@@ -182,6 +182,33 @@ Linux.
 [perf/competitors](perf/competitors/README.md) runs Obsidian, Joplin and
 Logseq through the same steps on the same vaults.
 
+## Start-time benchmark
+
+Times how long the app takes to show its file tree, cold and warm, with an
+empty vault (the starter notes), the 28-note vault in `perf/fixtures` and the
+Wikipedia vault above. The time comes from the `mindstream:tree-shown`
+performance mark, which the file tree sets on its first frame with the
+vault's notes.
+
+```sh
+pnpm bench:startup                                  # web app, builds it first
+pnpm bench:startup --vaults empty,small --runs 3 --skip-build
+pnpm bench:startup --latency 50 --kbps 1250 --h2    # about 10 Mbit/s behind HTTPS
+xvfb-run -a pnpm bench:startup --target native      # desktop app, Linux
+pnpm bench:startup --target native --drop-caches    # cold from disk, needs sudo -n
+```
+
+The web target serves `pnpm build:browser` the way the sync server does and
+reports a first visit, a cold load (the vault kept, the browser's caches and
+service worker gone) and a warm load (served by the service worker). The
+native target builds the desktop app with the shipped release profile and the
+e2e test seams, runs it through `tauri-driver` with a data directory of its
+own and reports a first launch, a cold launch and a warm launch. It is meant
+to run on Windows too, where `tauri-driver` drives msedgedriver, but has only
+been run on Linux so far. The header of
+[perf/startup/bench.ts](perf/startup/bench.ts) says exactly what each number
+covers. `--json` writes every sample.
+
 ## Going deeper
 
 - **The tiers and when to use each** — [docs/internal/e2e/strategy.md](../docs/internal/e2e/strategy.md)
