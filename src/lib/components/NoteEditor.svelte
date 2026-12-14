@@ -112,7 +112,10 @@
     isReplayedFileDrop,
     replayFileDrop
   } from '$lib/file-drop';
-  import { MARKDOWN_ACTIONS } from '$lib/hotkeys/markdown-actions';
+  import {
+    FOLIO_ONLY_COMMANDS,
+    MARKDOWN_ACTIONS
+  } from '$lib/hotkeys/markdown-actions';
   import { Selection as ProseSelection } from '@milkdown/kit/prose/state';
   import { isEditorEndClick } from '$lib/editor/end-click';
   import {
@@ -619,7 +622,10 @@
             // expected to land here unhandled until markdown wires them
             // up — return `false` quietly so the keystroke falls through.
             if (!action) {
-              if (id.startsWith('editor.markdown.')) {
+              if (
+                id.startsWith('editor.markdown.') &&
+                !FOLIO_ONLY_COMMANDS.has(id)
+              ) {
                 console.warn('[NoteEditor] unknown markdown command', id);
               }
               return false;
