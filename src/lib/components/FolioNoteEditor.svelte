@@ -75,6 +75,18 @@
   import { createNoteIn, markNoteSaved, tree } from '$lib/stores/tree.svelte';
   import { CollabProvider, type CollabDoc } from '$lib/sync/collab-provider';
   import { registerFolioOutline } from '$lib/stores/note-outline.svelte';
+  import {
+    checkSegments,
+    spellcheckEnabled,
+    subscribeDiagnosticsInvalidated,
+    suggestFor,
+    usesBrowserSpellcheck
+  } from '$lib/diagnostics/editor-diagnostics.svelte';
+  import {
+    closeDiagnosticPopover,
+    diagnosticAnchorFrom,
+    openDiagnosticPopover
+  } from '$lib/diagnostics/popover-bridge.svelte';
   import NoteInlineTitle from './note-editor/NoteInlineTitle.svelte';
   import EditorToolbar from './editor-toolbar/EditorToolbar.svelte';
   import FindBar from './FindBar.svelte';
@@ -104,13 +116,16 @@
   const userMentionsEnabled = $derived(
     (getSettingValue('editor.userMentions') as boolean | undefined) ?? true
   );
+  const browserSpellcheck = usesBrowserSpellcheck();
   /** Folio stops drawing what these turn off; the note's text stays. */
   const features = $derived({
     math: (getSettingValue('editor.math') as boolean | undefined) ?? true,
     mermaid: (getSettingValue('editor.mermaid') as boolean | undefined) ?? true,
     autoPair:
       (getSettingValue('editor.autoPair') as boolean | undefined) ?? true,
-    callouts: markdownExtensionEnabled('callouts')
+    callouts: markdownExtensionEnabled('callouts'),
+    // Web builds leave prose to the browser's checker, see `host.check`.
+    spellcheck: browserSpellcheck && spellcheckEnabled()
   });
 
   let host: HTMLDivElement | null = $state(null);
@@ -368,6 +383,15 @@
           return undefined;
         }
       },
+      // Answers nothing while checking is off or the browser checks.
+      check: (segments, signal, onPartial) =>
+        checkSegments(segments, signal, onPartial),
+      diagnosticMenu(diagnostic, event, context) {
+        openDiagnosticPopover(
+          { diagnostic, anchor: diagnosticAnchorFrom(event), ...context },
+          suggestFor
+        );
+      },
       presence(selection) {
         awareness.setLocalStateField(
           'folio',
@@ -521,6 +545,7 @@
   let unregisterHistory: (() => void) | null = null;
   let unsubSync: (() => void) | null = null;
   let unsubSession: (() => void) | null = null;
+  let unsubChecks: (() => void) | null = null;
 
   // Headings are read once a frame, not on every keystroke.
   let outline: ReturnType<typeof registerFolioOutline> | null = null;
@@ -535,6 +560,8 @@
 
   function onChange(local: boolean) {
     scheduleOutline();
+    // A finding's range describes the text it was offered for.
+    closeDiagnosticPopover();
     if (applyingStored) return;
     if (local) {
       emitLocalUpdate();
@@ -575,6 +602,7 @@
         onChange
       });
       const active = session;
+      unsubChecks = subscribeDiagnosticsInvalidated(() => active.recheck());
       editorListener = {
         kind: 'markdown',
         host: regionEl ?? host,
@@ -723,6 +751,7 @@
     if (editorListener) unregisterEditor(editorListener);
     unsubSync?.();
     unsubSession?.();
+    unsubChecks?.();
     clearNoteStatus(noteId);
     collabSession.destroy();
     awareness.off('change', showPeers);
