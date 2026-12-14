@@ -902,7 +902,7 @@
             {noteId}
             readonly={isReadOnly}
             compact={mobile}
-            onEnter={() => session?.focus('start')}
+            onEnter={() => session?.run('open_start')}
           />
         </div>
       {/if}
