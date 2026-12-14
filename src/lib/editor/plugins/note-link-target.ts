@@ -46,6 +46,16 @@ export function noteLinkTargetIcon(
   noteId: string,
   target: Missing
 ): { dom: HTMLElement; destroy: () => void } {
+  const dom = noteLinkTargetIconElement(noteId, target);
+  const tip = tooltip(dom, { label: noteLinkTargetLabel(target), side: 'top' });
+  return { dom, destroy: () => tip.destroy() };
+}
+
+/** The icon without its tooltip, for an editor that draws a copy of it. */
+export function noteLinkTargetIconElement(
+  noteId: string,
+  target: Missing
+): HTMLElement {
   const dom = document.createElement('span');
   dom.className = 'note-link-target-icon';
   dom.dataset.target = target;
@@ -55,8 +65,7 @@ export function noteLinkTargetIcon(
   const label = noteLinkTargetLabel(target);
   dom.setAttribute('aria-label', label);
   dom.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[target]}</svg>`;
-  const tip = tooltip(dom, { label, side: 'top' });
-  return { dom, destroy: () => tip.destroy() };
+  return dom;
 }
 
 /**

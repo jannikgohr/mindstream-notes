@@ -4,6 +4,7 @@
   import { Awareness } from 'y-protocols/awareness';
   import {
     defaultSurfaces,
+    redraw,
     type CommandsActions,
     type CommandsState,
     type CompletionActions,
@@ -12,7 +13,8 @@
     type FindActions,
     type FindState,
     type FolioHost,
-    type FolioSurfaces
+    type FolioSurfaces,
+    type LinkLook
   } from 'folio-codemirror';
   import {
     authSession,
@@ -50,7 +52,13 @@
     userHref
   } from '$lib/editor/plugins';
   import { isEditorEndClick } from '$lib/editor/end-click';
-  import { followMissingNoteLink } from '$lib/editor/plugins/note-link-target';
+  import {
+    followMissingNoteLink,
+    noteLinkTargetIconElement,
+    noteLinkTargetLabel
+  } from '$lib/editor/plugins/note-link-target';
+  import { noteLinkTarget } from '$lib/editor/plugins/prose/wikilink/note-resolve';
+  import { deletedNotes } from '$lib/stores/deleted-notes.svelte';
   import { createSaveScheduler } from '$lib/editor/save-scheduler';
   import {
     IMAGE_ACCEPT,
@@ -365,6 +373,31 @@
     };
   }
 
+  /** Looks like a classic note's link: `[[Title]]`, muted with an icon
+   *  behind it when its note is not there to open. */
+  function noteLinkLook(noteId: string): LinkLook {
+    const target = noteLinkTarget(noteId);
+    const attributes = { 'data-note-id': noteId };
+    if (target === 'note')
+      return { class: 'wikilink wikilink-note-link', attributes };
+    return {
+      class: `wikilink wikilink-note-link wikilink-target-${target}`,
+      attributes,
+      title: noteLinkTargetLabel(target),
+      after: noteLinkTargetIconElement(noteId, target)
+    };
+  }
+
+  // Folio asks for link looks on every draw and keeps none, so it must ask
+  // again when a linked note comes, goes, or the signed-in user changes.
+  $effect(() => {
+    void tree.notesById;
+    void tree.collectionsById;
+    void deletedNotes.version;
+    void authSession.current?.username;
+    session?.view.dispatch({ effects: redraw.of(null) });
+  });
+
   function folioHost(bridge: AssetBridge): FolioHost {
     return {
       complete(kind, query) {
@@ -380,6 +413,19 @@
           if (!followMissingNoteLink(id))
             requestOpenNote(id, { preview: true });
         } else if (!parseUserHref(href)) void openExternalUrl(href);
+      },
+      linkLook(link) {
+        if (link.kind !== 'link') return undefined;
+        const noteId = parseNoteHref(link.address);
+        if (noteId) return noteLinkLook(noteId);
+        const user = parseUserHref(link.address);
+        if (!user) return undefined;
+        return {
+          class:
+            user === authSession.current?.username
+              ? 'user-mention user-mention-self'
+              : 'user-mention'
+        };
       },
       imageUrl(src) {
         const url = bridge.resolveUrl(src);
@@ -800,6 +846,16 @@
     });
   }
 
+  /** Folio draws a copy of the icon, so its click is heard here. */
+  function followTargetIcon(event: MouseEvent) {
+    const icon =
+      event.target instanceof Element
+        ? event.target.closest<HTMLElement>('.note-link-target-icon')
+        : null;
+    const noteId = icon?.dataset.noteId;
+    if (noteId && followMissingNoteLink(noteId)) event.preventDefault();
+  }
+
   /** A click below the text puts the caret at its end. */
   function focusEndOnEmptyClick(event: MouseEvent) {
     const content = session?.view.contentDOM;
@@ -893,6 +949,7 @@
       data-file-drop-accept={isReadOnly ? undefined : IMAGE_ACCEPT}
       onmousedown={focusEndOnEmptyClick}
       ondropcapture={forwardFileDrop}
+      onclick={followTargetIcon}
     >
       {#if showInlineTitle}
         <div class="mx-auto max-w-3xl" class:mobile-inline-title={mobile}>
