@@ -33,7 +33,11 @@ vi.mock('@milkdown/kit/preset/commonmark', () => ({
   listItemSchema: h.schemaType('listItem'),
   codeBlockSchema: h.schemaType('codeBlock'),
   strongSchema: h.schemaType('strong'),
-  emphasisSchema: h.schemaType('emphasis')
+  emphasisSchema: h.schemaType('emphasis'),
+  inlineCodeSchema: h.schemaType('inlineCode')
+}));
+vi.mock('@milkdown/kit/preset/gfm', () => ({
+  strikethroughSchema: h.schemaType('strikethrough')
 }));
 vi.mock('@milkdown/kit/prose/commands', () => ({ toggleMark: h.toggleMark }));
 vi.mock('@milkdown/kit/prose/history', () => ({
@@ -94,10 +98,12 @@ describe('MARKDOWN_ACTIONS', () => {
     expect(h.proseRedo).toHaveBeenCalled();
   });
 
-  it('bold/italic apply a toggleMark command', () => {
+  it('marks apply a toggleMark command', () => {
     MARKDOWN_ACTIONS['editor.markdown.bold'](makeCtx());
     MARKDOWN_ACTIONS['editor.markdown.italic'](makeCtx());
-    expect(h.toggleMark).toHaveBeenCalledTimes(2);
+    MARKDOWN_ACTIONS['editor.markdown.strikethrough'](makeCtx());
+    MARKDOWN_ACTIONS['editor.markdown.inlineCode'](makeCtx());
+    expect(h.toggleMark).toHaveBeenCalledTimes(4);
   });
 
   it('headings call setBlockTypeCommand with the level', () => {

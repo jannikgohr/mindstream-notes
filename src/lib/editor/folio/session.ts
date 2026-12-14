@@ -2,7 +2,6 @@
  * A Folio editor on one note: the core, built to Wasm, owns the document,
  * and a CodeMirror view shows it.
  */
-import { keymap } from '@codemirror/view';
 import {
   createFolio,
   redraw,
@@ -37,16 +36,9 @@ export async function createFolioSession({
   const folio = await createFolio({
     ...options,
     ...syntax,
-    // Undo, redo, bold and italic are the hotkey bus's, whose bindings the
-    // user can change. Code and strike have no command there.
+    // Shortcuts are the hotkey bus's, whose bindings the user can change.
     hostKeys: true,
-    extensions: [
-      keymap.of([
-        { key: 'Mod-e', run: () => folio.run('code') },
-        { key: 'Mod-Shift-x', run: () => folio.run('strike') }
-      ]),
-      extensions ?? []
-    ]
+    extensions
   });
   // A note without state is seeded alike on every device that opens it.
   folio.applyUpdate(state.length > 0 ? state : seedUpdate(markdown, syntax));
