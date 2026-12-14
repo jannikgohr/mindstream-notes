@@ -230,9 +230,10 @@ way (`notes::convert`).
   conversion keeps its edit as a conflict copy.
 - **The live room** takes the Folio editor as its document: it has the
   `on('update')` and `applyUpdate(update, origin)` of a Y.Doc, so
-  `CollabProvider` needs no adapter. Awareness keeps a Y.Doc of its own, and
-  the selection travels
-  as Folio's sticky bytes in the `folio` field of the awareness state.
+  `CollabProvider` needs no adapter. Folio also takes the room's awareness,
+  writes its caret to the `folio` field and draws the others' from `user`.
+  Crepe writes `cursor`, so the two editors don't see each other's carets.
+  The awareness needs a Y.Doc of its own for its client id.
 - **Shortcuts are the hotkey bus's.** `hostKeys` leaves every Folio key
   that is not plain typing to the host, and `FOLIO_COMMANDS` maps the
   catalogue's ids to Folio's command names. A key Folio would bind itself
