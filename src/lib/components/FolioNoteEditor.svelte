@@ -495,6 +495,7 @@
         readOnly: isReadOnly,
         host: folioHost(assetBridge),
         selectionToolbar: !mobile,
+        placeholder: tUi('editor.placeholder'),
         ...features,
         onChange
       });
@@ -506,14 +507,27 @@
         onCommand: (id) => {
           if (id === SEARCH_ACTIVE_NOTE_COMMAND) return openFind(active.view);
           const command = COMMANDS[id];
-          return command ? active.run(command) : false;
+          if (!command || active.readOnly()) return false;
+          try {
+            active.run(command);
+          } catch (err) {
+            console.error('[FolioNoteEditor] command failed', id, err);
+          }
+          // Handled, so the key goes no further, even when nothing changed.
+          return true;
         },
-        insertMarkdown: (markdown) => active.insertMarkdown(markdown)
+        insertMarkdown: (markdown) => {
+          if (active.readOnly()) return false;
+          active.insertMarkdown(markdown);
+          return true;
+        }
       };
       registerEditor(editorListener);
 
       unregisterHistory = registerNoteHistory(noteId, {
         restoreSnapshot: (markdown) => {
+          // Folio replaces while read-only too, as an update from a peer.
+          if (isReadOnly) return;
           suppressHistory = true;
           try {
             active.replaceMarkdown(markdown);
