@@ -54,6 +54,28 @@ test('the app installs and opens offline with the notes it saved', async ({
   await expect(settings.getByTestId('browser-storage')).toBeVisible();
 });
 
+test('the first install waits for the storage engine and only revalidates it', async ({
+  page
+}) => {
+  const site = await server();
+  try {
+    await bootControlled(page, site.url);
+    const urls = site.requests.map((request) => request.url);
+    expect(
+      urls.findIndex((url) => url.startsWith('/browser-wasm/storage_bg.wasm'))
+    ).toBeLessThan(urls.indexOf('/service-worker.js'));
+    // Chromium's in-memory cache, which a fresh context gets, keeps no file
+    // the size of the Wasm, so its loader shows the revalidation.
+    expect(
+      site.requests
+        .filter((request) => request.url.startsWith('/browser-wasm/storage.js'))
+        .map((request) => request.conditional)
+    ).toEqual([false, true]);
+  } finally {
+    await site.stop();
+  }
+});
+
 test('under a subpath the app installs in its own scope and opens offline', async ({
   page,
   context

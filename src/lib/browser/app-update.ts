@@ -5,7 +5,8 @@ import { importActivity } from '$lib/storage/import-activity.svelte';
 import { roomsSettled } from '$lib/sync/room-socket';
 import { sessionHeldByTab } from './tab-session';
 import { browserEditsSettled } from './recovery';
-import { browserStorageIdle } from './vault';
+import { browserStorageIdle, browserVaultOpenSettled } from './vault';
+import { browserPickerReason } from './vaults';
 
 /*
  * Registers the service worker and applies a new version to a running tab.
@@ -46,6 +47,9 @@ export function startAppUpdates(): void {
 }
 
 async function register(): Promise<void> {
+  // A first install downloads the whole app. Started with the page, it would
+  // share the network with the storage engine the page is waiting for.
+  if (!(await browserPickerReason())) await browserVaultOpenSettled();
   const registration = await navigator.serviceWorker.register(
     `${base}/service-worker.js`,
     { scope: `${base}/` }

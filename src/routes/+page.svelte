@@ -9,6 +9,7 @@
   import RecoveryNotice from '$lib/browser/RecoveryNotice.svelte';
   import TestVaultControls from '$lib/browser/TestVaultControls.svelte';
   import { isMobile } from '$lib/platform';
+  import { isTauri } from '$lib/api/core';
   import { tUi } from '$lib/settings/i18n.svelte';
   import OnboardingGate from '$lib/onboarding/OnboardingGate.svelte';
 
@@ -122,15 +123,17 @@
 
     const params = new URLSearchParams(window.location.search);
     let id = params.get('window') === 'editor' ? params.get('id') : null;
-    try {
-      const { getCurrentWebviewWindow } = await withTimeout(
-        import('@tauri-apps/api/webviewWindow'),
-        3000
-      );
-      const label = getCurrentWebviewWindow().label;
-      if (!id && label.startsWith('note_')) id = label;
-    } catch (err) {
-      console.warn('[boot] window label probe unavailable', err);
+    if (isTauri()) {
+      try {
+        const { getCurrentWebviewWindow } = await withTimeout(
+          import('@tauri-apps/api/webviewWindow'),
+          3000
+        );
+        const label = getCurrentWebviewWindow().label;
+        if (!id && label.startsWith('note_')) id = label;
+      } catch (err) {
+        console.warn('[boot] window label probe unavailable', err);
+      }
     }
     if (!id && window.location.hash) {
       const hashParams = new URLSearchParams(

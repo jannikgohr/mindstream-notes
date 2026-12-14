@@ -19,6 +19,7 @@ const ACTIVATED = 'activated-versions';
 // activates, so a tab left open across a deploy keeps loading its own chunks.
 const KEEP_VERSIONS = 2;
 const IMMUTABLE = `${base}/_app/immutable/`;
+const STORAGE_DIR = `${base}/browser-wasm/`;
 // Excalidraw's fonts are 14 MB, mostly CJK subsets few drawings need, and
 // not in Kit's file list. They are cached when first used. Their names carry
 // a hash like the chunks, so they are kept across versions.
@@ -86,9 +87,13 @@ async function download(url: string): Promise<Response> {
     const reused = await cachedElsewhere(url);
     if (reused) return reused;
   }
-  const response = await fetch(url, {
-    cache: immutable ? 'default' : 'no-cache'
-  });
+  // The storage worker of the page that installs this has already fetched the
+  // engine under its build's URL, so asking for that one revalidates it in the
+  // HTTP cache instead of downloading it again.
+  const response = await fetch(
+    url.startsWith(STORAGE_DIR) ? `${url}?v=${version}` : url,
+    { cache: immutable ? 'default' : 'no-cache' }
+  );
   if (!response.ok) throw new Error(`${url} answered ${response.status}`);
   // A redirected response can't answer a navigation.
   return response.redirected

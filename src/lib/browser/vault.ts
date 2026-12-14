@@ -49,6 +49,10 @@ let opening: Promise<BrowserStorageClient> | undefined;
 let resetting = false;
 let startupChecked = false;
 let resetFailure: StorageError | undefined;
+let firstOpenSettled: () => void;
+const firstOpen = new Promise<void>((resolve) => {
+  firstOpenSettled = resolve;
+});
 const notesImportAttempts = new Set<{ cancelled: boolean }>();
 
 function failedReset(cause?: unknown): StorageError {
@@ -243,6 +247,7 @@ function connect(): Promise<BrowserStorageClient> {
     const replacing = client?.isClosed && sessionHeldByTab();
     opening = openVault().finally(() => {
       opening = undefined;
+      firstOpenSettled();
     });
     // The session this tab held ended with the old worker.
     if (replacing)
@@ -255,6 +260,12 @@ function connect(): Promise<BrowserStorageClient> {
       );
   }
   return opening;
+}
+
+/** Settles once this page's first attempt to open its vault has ended, opened
+ * or not, so the storage engine is no longer downloading. */
+export function browserVaultOpenSettled(): Promise<void> {
+  return firstOpen;
 }
 
 /** No storage request is waiting for the worker, so a reload cuts none short. */
