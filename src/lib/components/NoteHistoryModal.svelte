@@ -10,6 +10,8 @@
   import { X } from '@lucide/svelte';
   import ReadonlyNoteView from './history/ReadonlyNoteView.svelte';
   import MilkdownDiffView from './history/MilkdownDiffView.svelte';
+  import FolioReadonlyView from './history/FolioReadonlyView.svelte';
+  import MarkdownDiff from './MarkdownDiff.svelte';
   import { Button } from '$lib/components/ui/button';
   import { formatNoteDateTime } from '$lib/date-time';
   import { tUi } from '$lib/settings/i18n.svelte';
@@ -18,6 +20,8 @@
     created: string;
     oldMarkdown: string;
     currentMarkdown: string;
+    /** A Folio note: shown in Folio, compared as Markdown. */
+    folio?: boolean;
     restoring?: boolean;
     onClose: () => void;
     onRestore: () => void;
@@ -26,6 +30,7 @@
     created,
     oldMarkdown,
     currentMarkdown,
+    folio = false,
     restoring = false,
     onClose,
     onRestore
@@ -36,6 +41,14 @@
     tUi('history.modal.oldTab').replace('{date}', formatNoteDateTime(created))
   );
 </script>
+
+{#snippet view(markdown: string)}
+  {#if folio}
+    <FolioReadonlyView {markdown} />
+  {:else}
+    <ReadonlyNoteView {markdown} />
+  {/if}
+{/snippet}
 
 <Dialog.Root
   open={true}
@@ -81,11 +94,15 @@
         <div class="min-h-0 overflow-hidden p-4">
           <Tabs.Content value="current" class="h-full focus:outline-none">
             {#if tab === 'current'}
-              <ReadonlyNoteView markdown={currentMarkdown} />
+              {@render view(currentMarkdown)}
             {/if}
           </Tabs.Content>
           <Tabs.Content value="diff" class="h-full focus:outline-none">
-            {#if tab === 'diff'}
+            {#if tab === 'diff' && folio}
+              <div class="h-full overflow-y-auto">
+                <MarkdownDiff fromText={currentMarkdown} toText={oldMarkdown} />
+              </div>
+            {:else if tab === 'diff'}
               <MilkdownDiffView
                 {currentMarkdown}
                 snapshotMarkdown={oldMarkdown}
@@ -94,7 +111,7 @@
           </Tabs.Content>
           <Tabs.Content value="old" class="h-full focus:outline-none">
             {#if tab === 'old'}
-              <ReadonlyNoteView markdown={oldMarkdown} />
+              {@render view(oldMarkdown)}
             {/if}
           </Tabs.Content>
         </div>
