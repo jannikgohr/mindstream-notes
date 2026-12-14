@@ -19,6 +19,7 @@ fn create(conn: &Connection, kind: NoteKind) -> String {
             note_kind: Some(kind),
             tags: Vec::new(),
             plugin_data: None,
+            folio: false,
         },
     )
     .unwrap();

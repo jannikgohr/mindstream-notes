@@ -127,6 +127,20 @@ pub async fn save_note_bytes<R: tauri::Runtime>(
 }
 
 #[tauri::command]
+pub async fn convert_note<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    id: String,
+    folio: bool,
+) -> CommandResult<Note> {
+    save_in_turn(app, move |db| {
+        db.with_conn_mut(|c| {
+            mindstream_storage_core::notes::convert(c, &id, folio).map_err(Into::into)
+        })
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn trash_note<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     id: String,

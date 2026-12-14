@@ -285,6 +285,7 @@ fn finish(
                         note_kind: None,
                         tags: Vec::new(),
                         plugin_data: None,
+                        folio: false,
                     },
                     None,
                 )?;

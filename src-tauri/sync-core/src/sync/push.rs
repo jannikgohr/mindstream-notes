@@ -2069,6 +2069,7 @@ mod receipt_tests {
                 note_kind: None,
                 tags: Vec::new(),
                 plugin_data: None,
+                folio: false,
             },
         )
         .unwrap()
@@ -2176,6 +2177,7 @@ mod receipt_tests {
                     note_kind: None,
                     tags: (0..n % 2).map(|_| "tag".to_string()).collect(),
                     plugin_data: None,
+                    folio: false,
                 },
             )
             .unwrap();

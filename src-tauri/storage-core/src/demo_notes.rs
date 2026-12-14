@@ -89,6 +89,7 @@ fn markdown(title: &str, body: String, parent: Option<&str>) -> CreateNote {
         note_kind: None,
         tags: Vec::new(),
         plugin_data: None,
+        folio: false,
     }
 }
 

@@ -8,7 +8,7 @@ use crate::plugin_data::{self, Initial, WriteOutcome};
 use crate::yrs_doc;
 
 /// A version no kind of this app knows.
-const NEWER: i64 = 3;
+const NEWER: i64 = 4;
 
 fn vault() -> Connection {
     let mut conn = Connection::open_in_memory().unwrap();
@@ -31,6 +31,7 @@ fn note(conn: &Connection, kind: NoteKind, version: Option<i64>) -> String {
                 plugin_id: "com.example.p".into(),
                 entries: BTreeMap::from([("k".into(), "1".into())]),
             }),
+            folio: false,
         },
     )
     .unwrap()

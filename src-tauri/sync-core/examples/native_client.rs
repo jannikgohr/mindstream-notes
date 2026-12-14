@@ -73,6 +73,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         note_kind: None,
                         tags: more.get(1).cloned().into_iter().collect(),
                         plugin_data: None,
+                        folio: false,
                     },
                 )
             })?;
@@ -86,6 +87,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     note_kind: None,
                     tags: Vec::new(),
                     plugin_data: None,
+                    folio: false,
                 };
                 db.with_conn(|c| notes::create(c, note))?;
             }

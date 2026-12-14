@@ -720,6 +720,7 @@ pub fn run() {
                 notes::create_note,
                 notes::save_note,
                 notes::save_note_bytes,
+                notes::convert_note,
                 notes::trash_note,
                 notes::restore_note,
                 notes::purge_note,

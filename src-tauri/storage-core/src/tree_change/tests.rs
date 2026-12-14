@@ -54,7 +54,8 @@ fn folder(conn: &Connection, parent: Option<&str>) -> String {
     collections::create(conn, input).unwrap().id
 }
 
-fn note(conn: &Connection, parent: Option<&str>, synced: bool) -> String {
+/// A note, a Folio one if `folio`.
+fn note(conn: &Connection, parent: Option<&str>, synced: bool, folio: bool) -> String {
     let input = CreateNote {
         title: Some("Note".into()),
         body: None,
@@ -62,6 +63,7 @@ fn note(conn: &Connection, parent: Option<&str>, synced: bool) -> String {
         note_kind: None,
         tags: vec!["b".into(), "a".into()],
         plugin_data: None,
+        folio,
     };
     let id = notes::create(conn, input).unwrap().summary.id;
     if synced {
@@ -101,7 +103,12 @@ fn the_rows_a_change_names_are_all_that_a_reload_would_show_differently() {
         let mut made = folders.clone();
         for n in 0..30 {
             let parent = folders.get(dice.roll(folders.len() + 2));
-            made.push(note(&conn, parent.map(String::as_str), n % 3 == 0));
+            made.push(note(
+                &conn,
+                parent.map(String::as_str),
+                n % 3 == 0,
+                n % 2 == 0,
+            ));
         }
         share(&conn, &folders[0], "admin", true);
         share(&conn, &folders[1], "read_write", false);
@@ -154,7 +161,7 @@ fn moving_a_folder_inside_its_space_names_only_the_folder() {
     let db = crate::db::open_memory_for_tests();
     let mut conn = db.lock();
     let (from, to) = (folder(&conn, None), folder(&conn, None));
-    note(&conn, Some(&from), false);
+    note(&conn, Some(&from), false, false);
     let change = move_many(
         &mut conn,
         vec![TreeItemRef::Folder { id: from.clone() }],

@@ -33,6 +33,7 @@ pub fn seed(conn: &Connection, language: Option<&str>) -> AppResult<()> {
                 note_kind: None,
                 tags: Vec::new(),
                 plugin_data: None,
+                folio: false,
             },
         )?;
     }

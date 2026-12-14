@@ -453,6 +453,7 @@ mod tests {
             note_kind: None,
             tags: Vec::new(),
             plugin_data: None,
+            folio: false,
         };
         let note = notes::create(&conn, input).unwrap();
         conn.execute(

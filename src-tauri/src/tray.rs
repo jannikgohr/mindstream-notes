@@ -640,6 +640,7 @@ fn create_note_and_emit(
                 note_kind: Some(note_kind),
                 tags: Vec::new(),
                 plugin_data: None,
+                folio: false,
             },
         )
     });

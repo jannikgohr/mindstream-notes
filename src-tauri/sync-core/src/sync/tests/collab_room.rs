@@ -83,7 +83,7 @@ fn a_note_of_an_unknown_version_has_no_room() {
     );
     db.with_conn(|c| {
         mindstream_storage_core::note_schema::write_pulled(c, ["n"], || {
-            Ok(c.execute("UPDATE notes SET payload_schema = 3 WHERE id = 'n'", [])?)
+            Ok(c.execute("UPDATE notes SET payload_schema = 4 WHERE id = 'n'", [])?)
         })
     })
     .unwrap();

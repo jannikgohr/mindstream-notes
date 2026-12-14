@@ -29,6 +29,9 @@ use yrs::{Any, Doc, Out, ReadTxn, Transact, Update};
 /// The Markdown body the editor would save for `state`, or `None` when the
 /// fragment is empty or holds content this port does not know.
 pub fn markdown_body(state: &[u8]) -> Option<String> {
+    if super::folio::is_layout(state) {
+        return super::folio::body(state);
+    }
     let doc = Doc::new();
     {
         let update = Update::decode_v1(state).ok()?;
