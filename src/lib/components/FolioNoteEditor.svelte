@@ -97,7 +97,7 @@
   } from '$lib/stores/note-status.svelte';
   import { requestOpenNote } from '$lib/stores/open-note-intent.svelte';
   import { createNoteIn, markNoteSaved, tree } from '$lib/stores/tree.svelte';
-  import { CollabProvider, type CollabDoc } from '$lib/sync/collab-provider';
+  import { CollabProvider } from '$lib/sync/collab-provider';
   import { registerFolioOutline } from '$lib/stores/note-outline.svelte';
   import {
     checkSegments,
@@ -206,41 +206,18 @@
 
   // --- Live room -----------------------------------------------------------
 
-  /** Folio keeps the note, so the room's provider reads and writes it here.
-   *  Awareness needs a Y.Doc of its own for its client id. */
+  /** The room's provider reads and writes the Folio editor as it would a
+   *  Y.Doc. Awareness needs a Y.Doc of its own for its client id. */
   const awarenessDoc = new Y.Doc();
   const awareness = new Awareness(awarenessDoc);
-  let updateHandlers: ((update: Uint8Array, origin: unknown) => void)[] = [];
-  let sentVector: Uint8Array | null = null;
   let provider: CollabProvider | null = null;
 
-  /** Hands the room what changed here since the last time. */
-  function emitLocalUpdate() {
-    if (!session || updateHandlers.length === 0) return;
-    const update = session.encodeUpdate(sentVector ?? undefined);
-    sentVector = session.stateVector();
-    for (const handler of updateHandlers) handler(update, null);
+  /** A peer's edit, from the room: saved here too, and kept in history. */
+  function takeRoomUpdate(_update: Uint8Array, origin: unknown) {
+    if (!provider || origin !== provider) return;
+    scheduleSave();
+    scheduleHistoryCapture('remote');
   }
-
-  const collabDoc: CollabDoc = {
-    on: (_, handler) => {
-      updateHandlers = [...updateHandlers, handler];
-      sentVector ??= session?.stateVector() ?? null;
-    },
-    off: (_, handler) => {
-      updateHandlers = updateHandlers.filter((h) => h !== handler);
-    },
-    stateVector: () => session!.stateVector(),
-    encodeUpdate: (vector) => session!.encodeUpdate(vector),
-    applyUpdate(update, origin) {
-      session?.applyUpdate(update);
-      if (origin === provider) {
-        sentVector = session?.stateVector() ?? sentVector;
-        scheduleSave();
-        scheduleHistoryCapture('remote');
-      }
-    }
-  };
 
   function showPeers() {
     const peers = [];
@@ -266,7 +243,7 @@
         (getSettingValue('account.serverUrl') as string | undefined) ?? ''
       );
       if (!url || !session) return null;
-      return { noteId, url, value: collabDoc };
+      return { noteId, url, value: session };
     },
     create: (doc, connection) =>
       new CollabProvider({ ...connection, doc, awareness }),
@@ -546,11 +523,10 @@
   }
 
   /** Take in a state read from storage. Folio reports it as not local, so
-   *  it schedules no save. */
+   *  it schedules no save, and the room gets what it brings. */
   function applyStored(state: number[]) {
     if (!session || state.length === 0) return;
     session.applyUpdate(new Uint8Array(state));
-    if (updateHandlers.length > 0) emitLocalUpdate();
   }
 
   // --- History --------------------------------------------------------------
@@ -632,7 +608,6 @@
     // A finding's range describes the text it was offered for.
     closeDiagnosticPopover();
     if (local) {
-      emitLocalUpdate();
       scheduleSave();
       scheduleHistoryCapture('local');
     }
@@ -670,6 +645,7 @@
         onChange
       });
       const active = session;
+      active.on('update', takeRoomUpdate);
       unsubChecks = subscribeDiagnosticsInvalidated(() => active.recheck());
       editorListener = {
         kind: 'markdown',

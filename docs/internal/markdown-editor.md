@@ -220,16 +220,18 @@ way (`notes::convert`).
   export. So the stale-save merge, the pull's body, the asset sweep and
   `bring_shown_assets` need no version passed in.
 - **Seeds.** storage-core gives a Folio note its state when it is made or
-  converted. A Folio note that arrives without one is seeded by the editor
-  with Folio's `seedUpdate`, whose bytes follow from the body, so devices that
-  seed one body merge into one copy. That holds only between devices on the
+  converted. A Folio note that arrives without one is seeded by `createFolio`
+  from the body, whose bytes follow from the body alone, so devices that seed
+  one body merge into one copy. That holds only between devices on the
   same Folio version. A note converted back to the classic editor gets no
   state, and Crepe seeds it from the body as it does an import.
 - **A save of the wrong layout is refused** with `note_schema_unknown`, the
   same reason as a note of a newer version. An editor that was open during a
   conversion keeps its edit as a conflict copy.
-- **The live room** carries Folio's updates through `CollabProvider`'s
-  `CollabDoc`. Awareness keeps a Y.Doc of its own, and the selection travels
+- **The live room** takes the Folio editor as its document: it has the
+  `on('update')` and `applyUpdate(update, origin)` of a Y.Doc, so
+  `CollabProvider` needs no adapter. Awareness keeps a Y.Doc of its own, and
+  the selection travels
   as Folio's sticky bytes in the `folio` field of the awareness state.
 - **Shortcuts are the hotkey bus's.** `hostKeys` leaves every Folio key
   that is not plain typing to the host, and `FOLIO_COMMANDS` maps the
