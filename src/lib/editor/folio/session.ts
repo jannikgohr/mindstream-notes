@@ -3,12 +3,7 @@
  * and a CodeMirror view shows it.
  */
 import { APP_REDO_COMMAND, APP_UNDO_COMMAND } from '$lib/hotkeys/bus.svelte';
-import {
-  createFolio,
-  redraw,
-  type CreateOptions,
-  type Folio
-} from 'folio-codemirror';
+import { createFolio, type CreateOptions, type Folio } from 'folio-codemirror';
 
 /** The hotkey bus's Markdown commands that Folio runs as its own. */
 export const FOLIO_COMMANDS: Record<string, string> = {
@@ -52,15 +47,12 @@ export interface FolioSessionOptions extends Omit<
   markdown: string;
 }
 
-export interface FolioSession extends Folio {
-  /** Draw pictures again, after the files behind them arrived. */
-  redraw(): void;
-}
+export type FolioSession = Folio;
 
 export async function createFolioSession(
   options: FolioSessionOptions
 ): Promise<FolioSession> {
-  const folio = await createFolio({
+  return createFolio({
     ...options,
     // Mentions are links in mindstream, see `yrs_doc::folio` in storage-core.
     mentions: false,
@@ -69,8 +61,4 @@ export async function createFolioSession(
     // Shortcuts are the hotkey bus's, whose bindings the user can change.
     hostKeys: true
   });
-  return {
-    ...folio,
-    redraw: () => folio.view.dispatch({ effects: redraw.of(null) })
-  };
 }

@@ -3,9 +3,6 @@
   import * as Y from 'yjs';
   import { Awareness } from 'y-protocols/awareness';
   import {
-    defaultSurfaces,
-    redraw,
-    type CommandsActions,
     type CommandsState,
     type CompletionActions,
     type CompletionItem,
@@ -71,6 +68,7 @@
     filesClaimedByZone,
     isFileDrag,
     isReplayedFileDrop,
+    isImageFile,
     normalizeImageFile,
     replayFileDrop
   } from '$lib/file-drop';
@@ -187,7 +185,6 @@
   const isReadOnly = $derived(isTrashed || isReadOnlyScope);
   /** The toolbar's buttons, as Folio's `commands` surface hands them out. */
   let commands = $state<CommandsState | null>(null);
-  let commandActions: CommandsActions | null = null;
   const showToolbar = $derived(commands !== null && !isReadOnly);
   const showDesktopToolbar = $derived(
     showToolbar &&
@@ -333,21 +330,17 @@
   let findBar = $state<{ focus: () => void } | null>(null);
 
   function surfaces(): Partial<FolioSurfaces> {
-    const plain = defaultSurfaces().completion;
     return {
       commands: {
-        update(state, actions) {
+        update(state) {
           commands = state;
-          commandActions = actions;
         }
       },
       completion: {
-        update(state, actions, view) {
-          const slash = state?.kind === 'slash';
-          plain.update(slash ? state : null, actions, view);
-          completion = state && !slash ? { state, actions } : null;
-        },
-        destroy: () => plain.destroy?.()
+        kinds: ['wikilink', 'mention'],
+        update(state, actions) {
+          completion = state ? { state, actions } : null;
+        }
       },
       find: {
         update(state, actions) {
@@ -381,7 +374,7 @@
     void tree.collectionsById;
     void deletedNotes.version;
     void authSession.current?.username;
-    session?.view.dispatch({ effects: redraw.of(null) });
+    session?.redraw();
   });
 
   function folioHost(bridge: AssetBridge): FolioHost {
@@ -418,17 +411,13 @@
               : 'user-mention'
         };
       },
-      imageUrl(src) {
-        const url = bridge.resolveUrl(src);
-        if (typeof url === 'string') return url;
-        // Browser builds load the picture first; Folio draws it once it is in.
-        void url.then(() => session?.redraw());
-        return undefined;
-      },
+      imageUrl: (src) => bridge.resolveUrl(src),
+      // Pictures only, as in a classic note. Folio pastes the clipboard's
+      // text in place of a file turned down.
       async storeFile(file) {
-        if (isReadOnly) return undefined;
+        if (isReadOnly || !isImageFile(file)) return undefined;
         try {
-          return await bridge.uploadFile(file);
+          return await bridge.uploadFile(normalizeImageFile(file));
         } catch (err) {
           console.error('[FolioNoteEditor] upload failed', err);
           return undefined;
@@ -656,9 +645,7 @@
           const command = FOLIO_COMMANDS[id];
           if (!command || active.readOnly()) return false;
           try {
-            // A picture asks for a file, which only the toolbar's action does.
-            if (command === 'image') commandActions?.run('image');
-            else active.run(command);
+            active.run(command);
           } catch (err) {
             console.error('[FolioNoteEditor] command failed', id, err);
           }
@@ -808,18 +795,17 @@
   });
 
   /**
-   * The pane claims dropped images (see $lib/file-drop), but Folio takes a
-   * dropped file only when it lands on the text and is typed `image/*`,
-   * which native drags can leave blank. So every drop is handed to the text
-   * again, typed and moved onto it.
+   * The pane claims dropped images (see $lib/file-drop), but Folio hears
+   * only a drop on its own text. One beside or below it is handed on.
    */
   function forwardFileDrop(event: DragEvent) {
     const content = session?.view.contentDOM;
     if (!content || !isFileDrag(event) || isReplayedFileDrop(event)) return;
+    if (event.target instanceof Node && content.contains(event.target)) return;
     const images = filesClaimedByZone(
       droppedFiles(event),
       fileDropZoneFor(event.currentTarget)
-    ).map(normalizeImageFile);
+    );
     if (images.length === 0) return;
     event.preventDefault();
     event.stopPropagation();
