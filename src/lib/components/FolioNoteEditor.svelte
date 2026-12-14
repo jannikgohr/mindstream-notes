@@ -176,9 +176,6 @@
   let mentionUsers: MentionUser[] = [];
   /** The revision of the note as last loaded or saved here. */
   let storedRevision: { id: string; revision?: number } = { id: '' };
-  /** Set while the editor takes in a state read from storage, which needs no
-   *  save. */
-  let applyingStored = false;
 
   const isTrashed = $derived(tree.ready && !tree.isLive(noteId));
   const isReadOnlyScope = $derived.by(() => {
@@ -548,16 +545,11 @@
     };
   }
 
-  /** Take in a state read from storage: no save, and nothing for the room,
-   *  which hears of it from the device that made it. */
+  /** Take in a state read from storage. Folio reports it as not local, so
+   *  it schedules no save. */
   function applyStored(state: number[]) {
     if (!session || state.length === 0) return;
-    applyingStored = true;
-    try {
-      session.applyUpdate(new Uint8Array(state));
-    } finally {
-      applyingStored = false;
-    }
+    session.applyUpdate(new Uint8Array(state));
     if (updateHandlers.length > 0) emitLocalUpdate();
   }
 
@@ -639,7 +631,6 @@
     scheduleOutline();
     // A finding's range describes the text it was offered for.
     closeDiagnosticPopover();
-    if (applyingStored) return;
     if (local) {
       emitLocalUpdate();
       scheduleSave();
