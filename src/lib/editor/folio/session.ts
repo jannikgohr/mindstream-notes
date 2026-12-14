@@ -6,7 +6,6 @@ import { APP_REDO_COMMAND, APP_UNDO_COMMAND } from '$lib/hotkeys/bus.svelte';
 import {
   createFolio,
   redraw,
-  seedUpdate,
   type CreateOptions,
   type Folio
 } from 'folio-codemirror';
@@ -45,9 +44,10 @@ export const FOLIO_COMMANDS: Record<string, string> = {
 
 export interface FolioSessionOptions extends Omit<
   CreateOptions,
-  'markdown' | 'mentions' | 'uncheckedLinks' | 'hostKeys'
+  'state' | 'markdown' | 'mentions' | 'uncheckedLinks' | 'hostKeys'
 > {
-  /** The note's stored state. Empty for none: `markdown` seeds it. */
+  /** The note's stored state. Folio seeds an empty one from `markdown`,
+   *  alike on every device. */
   state: Uint8Array;
   markdown: string;
 }
@@ -57,27 +57,18 @@ export interface FolioSession extends Folio {
   redraw(): void;
 }
 
-/** Mentions are links in mindstream, see `yrs_doc::folio` in storage-core. */
-const syntax = { mentions: false };
-/** A note link's text is a title, which the checkers skip. */
-const uncheckedLinks = ['mindstream://'];
-
-export async function createFolioSession({
-  state,
-  markdown,
-  extensions,
-  ...options
-}: FolioSessionOptions): Promise<FolioSession> {
+export async function createFolioSession(
+  options: FolioSessionOptions
+): Promise<FolioSession> {
   const folio = await createFolio({
     ...options,
-    ...syntax,
-    uncheckedLinks,
+    // Mentions are links in mindstream, see `yrs_doc::folio` in storage-core.
+    mentions: false,
+    // A note link's text is a title, which the checkers skip.
+    uncheckedLinks: ['mindstream://'],
     // Shortcuts are the hotkey bus's, whose bindings the user can change.
-    hostKeys: true,
-    extensions
+    hostKeys: true
   });
-  // A note without state is seeded alike on every device that opens it.
-  folio.applyUpdate(state.length > 0 ? state : seedUpdate(markdown, syntax));
   return {
     ...folio,
     redraw: () => folio.view.dispatch({ effects: redraw.of(null) })
