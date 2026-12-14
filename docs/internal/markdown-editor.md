@@ -240,7 +240,12 @@ way (`notes::convert`).
 - **mindstream draws the surfaces** it has components for: the toolbars
   through `commands`, `FindBar` through `find`, and the `[[` and `@` menus
   through `completion`. The `/` menu, the selection toolbar, the link
-  popover, the table menu and the language picker are Folio's own.
+  popover, the table menu and the language picker are Folio's own. Note
+  links and mentions take the classic editor's classes through
+  `host.linkLook`. Folio asks on every draw and keeps no answer, so the
+  editor sends `redraw` when the tree, the deleted notes or the user
+  change. Folio draws a copy of the missing-note icon, so the icon's
+  tooltip is the link's `title` and its click is heard on the pane.
 - **Checkers:** native builds hand `checkSegments` to Folio's `host.check`
   and open `DiagnosticPopover` from `host.diagnosticMenu`. Web builds turn
   on Folio's `spellcheck` feature instead, live with the setting. Folio skips

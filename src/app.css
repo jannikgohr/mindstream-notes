@@ -2448,6 +2448,30 @@ body.dv-tab-dragging .freeform-canvas-host * {
 .mobile-editor.folio-note {
   padding: 0;
 }
+/* Note links and mentions take the classic rules above (`linkLook` in
+ * FolioNoteEditor). These win over Folio's own link color and underline. */
+.folio-note .cm-folio-mark-link:is(.wikilink-note-link, .user-mention) {
+  text-decoration: none;
+}
+.folio-note
+  .cm-folio-mark-link:is(
+    .wikilink-target-trashed,
+    .wikilink-target-deleted,
+    .wikilink-target-unknown
+  ) {
+  color: var(--muted-foreground);
+}
+.folio-note .cm-folio-mark-link.wikilink-target-deleted {
+  text-decoration: line-through;
+}
+/* At the caret the link's Markdown shows, brackets and all. */
+.folio-note .cm-folio-marker + .wikilink-note-link::before,
+.folio-note .cm-folio-marker + .wikilink-note-link::after {
+  content: none;
+}
+.folio-note .cm-folio-mark-link.user-mention-self {
+  color: var(--accent-brand-foreground);
+}
 .mobile-editor.folio-note .cm-editor .cm-content {
   padding-left: 12px;
 }
