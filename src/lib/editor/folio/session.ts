@@ -4,7 +4,7 @@
  * rather than `createFolio`, which hides the core that `run`,
  * `insertMarkdown` and `replaceMarkdown` need until the package offers them.
  */
-import { Compartment, EditorSelection, EditorState } from '@codemirror/state';
+import { EditorSelection } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import {
   applyAnswer,
@@ -13,6 +13,7 @@ import {
   redraw,
   seedUpdate,
   setPeers,
+  setReadOnly,
   type FolioCore,
   type FolioOptions,
   type Peer
@@ -24,7 +25,6 @@ export interface FolioSessionOptions extends FolioOptions {
   /** The note's stored state. Empty for none: `markdown` seeds it. */
   state: Uint8Array;
   markdown: string;
-  readOnly: boolean;
   /** The document changed: `local` for this user's own change. */
   onChange(local: boolean): void;
 }
@@ -49,11 +49,6 @@ export interface FolioSession {
   destroy(): void;
 }
 
-const readOnlyMode = (on: boolean) => [
-  EditorState.readOnly.of(on),
-  EditorView.editable.of(!on)
-];
-
 export async function createFolioSession(
   options: FolioSessionOptions
 ): Promise<FolioSession> {
@@ -66,14 +61,11 @@ export async function createFolioSession(
     options.state.length > 0 ? options.state : seedUpdate(options.markdown)
   );
 
-  let readOnly = options.readOnly;
   let remote = false;
   let version = core.version();
-  const lock = new Compartment();
   const view = new EditorView({
     parent: options.parent,
     state: folioState(core, options, [
-      lock.of(readOnlyMode(readOnly)),
       EditorView.updateListener.of(() => {
         const now = core.version();
         if (now === version) return;
@@ -83,8 +75,11 @@ export async function createFolioSession(
     ])
   });
 
+  // The core refuses every local edit while the view is read-only.
+  const readOnly = () => view.state.readOnly;
+
   function answer(run: () => unknown): boolean {
-    if (readOnly) return false;
+    if (readOnly()) return false;
     try {
       applyAnswer(view, run() as Parameters<typeof applyAnswer>[1]);
       return true;
@@ -113,7 +108,7 @@ export async function createFolioSession(
       ),
     insertMarkdown: (markdown) => answer(() => core.paste(markdown)),
     replaceMarkdown(markdown) {
-      if (readOnly || core.markdown() === markdown) return !readOnly;
+      if (readOnly() || core.markdown() === markdown) return !readOnly();
       // Until the core's `sync_markdown` reaches the web: everything
       // selected and pasted over, which gives the blocks new identities.
       return answer(() => {
@@ -122,9 +117,7 @@ export async function createFolioSession(
       });
     },
     setReadOnly(next) {
-      if (next === readOnly) return;
-      readOnly = next;
-      view.dispatch({ effects: lock.reconfigure(readOnlyMode(next)) });
+      if (next !== readOnly()) setReadOnly(view, next);
     },
     setPeers: (peers) => setPeers(view, peers),
     redraw: () => view.dispatch({ effects: redraw.of(null) }),
