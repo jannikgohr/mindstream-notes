@@ -11,6 +11,7 @@ import {
   folioState,
   loadFolio,
   redraw,
+  seedUpdate,
   setPeers,
   type FolioCore,
   type FolioOptions,
@@ -20,7 +21,7 @@ import { FolioEditor } from 'folio-codemirror/wasm';
 
 export interface FolioSessionOptions extends FolioOptions {
   parent: HTMLElement;
-  /** The note's stored state. Empty for none, when `markdown` seeds it. */
+  /** The note's stored state. Empty for none: `markdown` seeds it. */
   state: Uint8Array;
   markdown: string;
   readOnly: boolean;
@@ -57,13 +58,13 @@ export async function createFolioSession(
   options: FolioSessionOptions
 ): Promise<FolioSession> {
   await loadFolio();
-  const seeded = options.state.length === 0;
-  const editor = seeded
-    ? new FolioEditor(options.markdown)
-    : FolioEditor.replica();
+  const editor = FolioEditor.replica();
   // The wasm class answers `any` where the package's interface names types.
   const core = editor as unknown as FolioCore & FolioEditor;
-  if (!seeded) core.applyUpdate(options.state);
+  // A note without state is seeded alike on every device that opens it.
+  core.applyUpdate(
+    options.state.length > 0 ? options.state : seedUpdate(options.markdown)
+  );
 
   let readOnly = options.readOnly;
   let remote = false;

@@ -657,6 +657,7 @@
     {/if}
     <div
       class="themed-scrollbar h-full w-full overflow-y-auto"
+      role="presentation"
       onmousedown={focusEndOnEmptyClick}
     >
       {#if showInlineTitle}

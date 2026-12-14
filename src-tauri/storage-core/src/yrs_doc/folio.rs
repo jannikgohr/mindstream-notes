@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use folio_editor::Syntax;
-use folio_model::{Doc, Origin, Parent, Schema};
+use folio_model::{Doc, Schema};
 
 fn empty() -> Doc {
     Doc::new(Arc::new(Schema::core()))
@@ -36,22 +36,10 @@ pub fn is_layout(state: &[u8]) -> bool {
     names.any(|name| name == "blocks" || name == "root")
 }
 
-/// The first state of a Folio note with `markdown`. Folio gives every block a
-/// random id, so this runs in one place only: where the note is made or
-/// converted, never on each device that opens it.
+/// The first state of a Folio note with `markdown`, the same bytes on every
+/// device with this Folio version, as the web editor's `seedUpdate`.
 pub fn seed(markdown: &str) -> Vec<u8> {
-    let syntax = Syntax::standard();
-    let mut blocks = syntax.import(markdown);
-    if blocks.is_empty() {
-        blocks = syntax.import("<br>");
-    }
-    let mut doc = empty();
-    doc.edit(Origin::System, |edit| {
-        edit.insert_trees(Parent::Root, 0, &blocks)
-    })
-    .expect("an imported file is a valid document");
-    doc.encode_update(None)
-        .expect("a document encodes its own state")
+    folio_editor::seed_update(markdown, &Syntax::standard())
 }
 
 /// The Markdown of a Folio state, as the editor saves it. `None` for bytes
@@ -76,6 +64,13 @@ mod tests {
         let state = seed(markdown);
         assert!(has_content(&state));
         assert_eq!(body(&state).as_deref(), Some(markdown));
+    }
+
+    #[test]
+    fn a_body_seeds_alike_on_every_device() {
+        assert_eq!(seed("Text\n"), seed("Text\n"));
+        let merged = crate::yrs_doc::merge_remote(&seed("Text\n"), &seed("Text\n"));
+        assert_eq!(body(&merged).as_deref(), Some("Text\n"));
     }
 
     #[test]
