@@ -5,7 +5,7 @@
   import { isTauri } from '$lib/api/core';
   import { getOnboarding, restartOnboarding } from '$lib/api/onboarding';
   import { listen, TauriEventName } from '$lib/api/events';
-  import { refreshAuthSession } from '$lib/api/auth.svelte';
+  import { authSession, refreshAuthSession } from '$lib/api/auth.svelte';
   import { toErrorMessage } from '$lib/api/errors';
   import {
     loadProfilesAtStartup,
@@ -16,6 +16,7 @@
   import { tUi } from '$lib/settings/i18n.svelte';
   import { onboarding } from './store.svelte';
   import { commandAvailability } from '$lib/hotkeys/bus.svelte';
+  import { markStartupShellReady } from '$lib/startup-ready';
 
   let { children }: { children: Snippet } = $props();
   let ready = $state(false);
@@ -40,21 +41,43 @@
     ready = false;
     error = '';
     try {
-      await loadProfilesAtStartup();
-      if (!profilesState.loaded) throw new Error(tUi('onboarding.loadFailed'));
-      await hydrateSettings();
-      await refreshAuthSession();
-      await refreshThemePresets();
       // Browser development and browser E2E are opt-in, just like native dev.
       const url = new URL(window.location.href);
-      if (!isTauri() && url.searchParams.has('onboarding')) {
-        onboarding.progress = await restartOnboarding();
-        url.searchParams.delete('onboarding');
-        replaceState(url, {});
-      } else await refresh();
+      const restartRequested = !isTauri() && url.searchParams.has('onboarding');
+      const onboardingTask = restartRequested
+        ? restartOnboarding().then((progress) => {
+            onboarding.progress = progress;
+            url.searchParams.delete('onboarding');
+            replaceState(url, {});
+          })
+        : refresh();
+
+      // Load profiles and onboarding progress in parallel. On Tauri,
+      // loadProfilesAtStartup -> setSettingsVaultId already hydrates startup
+      // settings; in the browser, hydrateSettings runs alongside them.
+      await Promise.all([
+        loadProfilesAtStartup(),
+        onboardingTask,
+        ...(isTauri() ? [] : [hydrateSettings()])
+      ]);
+      if (!profilesState.loaded) throw new Error(tUi('onboarding.loadFailed'));
+
+      const needsOnboarding =
+        onboarding.progress?.status === 'inProgress' &&
+        onboarding.progress.vaultId === profilesState.active;
+
+      if (needsOnboarding) {
+        await Promise.all([refreshAuthSession(), refreshThemePresets()]);
+        markStartupShellReady();
+      } else {
+        // AppLayout already triggers refreshThemePresets() on mount, and
+        // auth.svelte triggers refreshAuthSession() at module load (deduped).
+        if (!authSession.initialised) void refreshAuthSession();
+      }
       ready = true;
     } catch (cause) {
       error = toErrorMessage(cause);
+      markStartupShellReady();
     }
   }
   onMount(() => {

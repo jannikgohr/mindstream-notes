@@ -7,6 +7,7 @@ import { sessionHeldByTab } from './tab-session';
 import { browserEditsSettled } from './recovery';
 import { browserStorageIdle, browserVaultOpenSettled } from './vault';
 import { browserPickerReason } from './vaults';
+import { startupShellReady } from '$lib/startup-ready';
 
 /*
  * Registers the service worker and applies a new version to a running tab.
@@ -48,8 +49,12 @@ export function startAppUpdates(): void {
 
 async function register(): Promise<void> {
   // A first install downloads the whole app. Started with the page, it would
-  // share the network with the storage engine the page is waiting for.
-  if (!(await browserPickerReason())) await browserVaultOpenSettled();
+  // share the network with the storage engine and initial shell chunks the
+  // page is waiting for.
+  if (!(await browserPickerReason())) {
+    await browserVaultOpenSettled();
+    await startupShellReady();
+  }
   const registration = await navigator.serviceWorker.register(
     `${base}/service-worker.js`,
     { scope: `${base}/` }

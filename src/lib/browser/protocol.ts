@@ -56,6 +56,8 @@ export interface StorageMethods {
           vaultId?: string;
           /** The app's language, for a test vault's sample notes. */
           language?: string;
+          /** Emit a `partial: 'lock-acquired'` notice as soon as the vault lock is held. */
+          notifyLock?: boolean;
         };
     result: void;
   };
@@ -296,7 +298,10 @@ export function parseRequest(value: unknown): StorageRequest {
         ('vaultId' in request.args &&
           request.args.vaultId !== undefined &&
           (!isTestVaultId(request.args.vaultId) ||
-            ('testId' in request.args && request.args.testId !== undefined))))
+            ('testId' in request.args && request.args.testId !== undefined))) ||
+        ('notifyLock' in request.args &&
+          request.args.notifyLock !== undefined &&
+          typeof request.args.notifyLock !== 'boolean'))
     )
       throw new Error('Invalid storage scope');
   } else if (request.method === 'remote') {

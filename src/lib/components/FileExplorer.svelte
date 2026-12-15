@@ -138,6 +138,7 @@
     shownTree,
     type RowKey
   } from '$lib/sync/quarantine-markers';
+  import { markStartupShellReady } from '$lib/startup-ready';
 
   interface Props {
     source?: DesktopNoteSource;
@@ -179,7 +180,10 @@
   $effect(() => {
     if (!tree.ready || treeShownMarked) return;
     treeShownMarked = true;
-    requestAnimationFrame(() => performance.mark('mindstream:tree-shown'));
+    requestAnimationFrame(() => {
+      performance.mark('mindstream:tree-shown');
+      markStartupShellReady();
+    });
   });
   $effect(() => {
     if (!expansionRestored || !tree.ready) return;

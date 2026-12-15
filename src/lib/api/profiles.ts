@@ -5,7 +5,11 @@ import {
   TauriCommandName,
   invokeOrFallback
 } from './core';
-import { browserVaultsEnabled } from '$lib/browser/vaults';
+import {
+  browserTabVaultId,
+  browserVaultsEnabled,
+  readVaultIndex
+} from '$lib/browser/vaults';
 import { isBrowserDemo } from '$lib/browser/demo';
 
 const manage = () => import('$lib/browser/vault-manage');
@@ -36,7 +40,14 @@ export interface ProfilesView {
  * one called "Demo".
  */
 async function fallbackView(): Promise<ProfilesView> {
-  if (browserVaultsEnabled()) return (await manage()).listBrowserVaults();
+  if (browserVaultsEnabled()) {
+    const active = browserTabVaultId();
+    return {
+      active,
+      index_active: active,
+      profiles: readVaultIndex().vaults
+    };
+  }
   return {
     active: 'default',
     index_active: 'default',
