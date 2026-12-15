@@ -1,20 +1,39 @@
 <script lang="ts">
   /** A plugin tab view's body, while its plugin is on. */
+  import type { Component } from 'svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
-  import PluginSchemaView from './PluginSchemaView.svelte';
-  import { pluginTabView } from './registry.svelte';
+  import { pluginTabView, type PluginTabViewRef } from './registry.svelte';
   import { tabViewPanelId } from './tab-views';
 
   let { pluginId, viewId }: { pluginId: string; viewId: string } = $props();
 
   const ref = $derived(pluginTabView(pluginId, viewId));
+
+  type SchemaViewComponent = Component<{
+    ref: PluginTabViewRef;
+    source: string;
+    tab?: boolean;
+  }>;
+  let SchemaView = $state<SchemaViewComponent | null>(null);
+  $effect(() => {
+    if (!ref || SchemaView) return;
+    let active = true;
+    void import('./PluginSchemaView.svelte').then((mod) => {
+      if (active) SchemaView = mod.default;
+    });
+    return () => {
+      active = false;
+    };
+  });
 </script>
 
 <div class="flex h-full min-h-0 flex-col bg-background">
   {#if ref}
-    {#key `${pluginId}:${viewId}`}
-      <PluginSchemaView {ref} source={tabViewPanelId(pluginId, viewId)} tab />
-    {/key}
+    {#if SchemaView}
+      {#key `${pluginId}:${viewId}`}
+        <SchemaView {ref} source={tabViewPanelId(pluginId, viewId)} tab />
+      {/key}
+    {/if}
   {:else}
     <p class="p-6 text-sm text-muted-foreground">
       {tUi('plugins.tabViewMissing')}

@@ -1,7 +1,5 @@
+@layer vendor;
 @import 'tailwindcss';
-@import '@milkdown/crepe/theme/common/style.css';
-@import '@milkdown/crepe/theme/frame.css';
-@import 'dockview/dist/styles/dockview.css';
 
 /* ===========================================================================
  * Design tokens. See docs/internal/theming.md for the rules that govern this file.

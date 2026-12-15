@@ -7,6 +7,7 @@
    * in a historical snapshot show as broken — acceptable for a preview.
    */
   import { onDestroy, onMount } from 'svelte';
+  import '$lib/editor/crepe-theme.css';
   import { Crepe } from '@milkdown/crepe';
 
   interface Props {

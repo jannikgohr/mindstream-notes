@@ -16,6 +16,7 @@
  *     Keeping the resolution here means consumers can't drift.
  */
 
+import './crepe-theme.css';
 import { Crepe, type CrepeFeature } from '@milkdown/crepe';
 import { EditorStatus } from '@milkdown/kit/core';
 import { createFloatingPortal } from './floating-portal';

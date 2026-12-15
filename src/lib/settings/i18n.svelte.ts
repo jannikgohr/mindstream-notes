@@ -2,24 +2,44 @@ import { isTauri } from '$lib/api/core';
 import { getPlatform } from '$lib/platform';
 import type { I18nBundle, I18nEntry } from './types';
 import { isBrowserDemo } from '$lib/browser/demo';
+import enBundle from './i18n/en.json';
 
-// Statically import every JSON bundle in i18n/. Adding a translation is
-// "drop a new JSON file in this folder", no other wiring needed.
-const bundles = import.meta.glob<{ default: I18nBundle }>('./i18n/*.json', {
-  eager: true
-});
+// English is always bundled as the synchronous fallback. Additional locales
+// stay lazy so startup only parses the active language's JSON chunk; adding a
+// translation is still "drop a new JSON file in i18n/".
+const lazyBundles = import.meta.glob<{ default: I18nBundle }>([
+  './i18n/*.json',
+  '!./i18n/en.json'
+]);
 
-const byLang: Record<string, I18nBundle> = {};
-for (const [path, mod] of Object.entries(bundles)) {
-  const m = path.match(/\.\/i18n\/(.+)\.json$/);
-  if (!m) continue;
-  byLang[m[1]] = (mod as { default: I18nBundle }).default;
-}
-
-export const AVAILABLE_LANGUAGES = Object.keys(byLang).sort();
 export const DEFAULT_LANGUAGE = 'en';
 export const LANGUAGE_STORAGE_KEY = 'notes-app:language';
-const FALLBACK = byLang[DEFAULT_LANGUAGE] ?? Object.values(byLang)[0];
+
+const FALLBACK = enBundle as I18nBundle;
+const byLang: Record<string, I18nBundle> = {
+  [DEFAULT_LANGUAGE]: FALLBACK,
+  ...(import.meta.env.MODE === 'test'
+    ? ((globalThis as Record<string, unknown>).__MINDSTREAM_TEST_I18N__ as
+        | Record<string, I18nBundle>
+        | undefined)
+    : undefined)
+};
+const loadersByLang: Record<string, () => Promise<{ default: I18nBundle }>> =
+  {};
+for (const [path, load] of Object.entries(lazyBundles)) {
+  const m = path.match(/\.\/i18n\/(.+)\.json$/);
+  if (!m) continue;
+  loadersByLang[m[1]] = load;
+}
+
+export const AVAILABLE_LANGUAGES = Array.from(
+  new Set([DEFAULT_LANGUAGE, ...Object.keys(loadersByLang)])
+).sort();
+
+/** Pre-register a loaded locale bundle (used by tests for synchronous switches). */
+export function registerLanguage(code: string, bundle: I18nBundle): void {
+  byLang[code] = bundle;
+}
 
 interface I18nState {
   language: string;
@@ -59,15 +79,36 @@ export function registerSettingsLabelResolver(
   labelResolver = resolver;
 }
 
+function isKnownLanguage(code: string): boolean {
+  return code in byLang || code in loadersByLang;
+}
+
 export function setLanguage(code: string) {
   let language = code;
-  if (!byLang[code]) {
+  if (!isKnownLanguage(code)) {
     console.warn('[i18n] unknown language', code, '— falling back to en');
     language = DEFAULT_LANGUAGE;
   }
   i18n.language = language;
-  i18n.bundle = byLang[language] ?? FALLBACK;
   if (typeof document !== 'undefined') document.documentElement.lang = language;
+  const loaded = byLang[language];
+  if (loaded) {
+    i18n.bundle = loaded;
+    return;
+  }
+  i18n.bundle = FALLBACK;
+  const load = loadersByLang[language];
+  if (load) {
+    void load()
+      .then((mod) => {
+        const bundle = mod.default;
+        byLang[language] = bundle;
+        if (i18n.language === language) i18n.bundle = bundle;
+      })
+      .catch((err) => {
+        console.warn('[i18n] failed to load language', language, err);
+      });
+  }
 }
 
 /** Look up a label by id from the active bundle, with English fallback. */
@@ -138,5 +179,5 @@ export function tUiFormat(
 // Initialize language from localStorage on first load (browser-only).
 if (typeof localStorage !== 'undefined') {
   const stored = localStorage.getItem(LANGUAGE_STORAGE_KEY);
-  if (stored && byLang[stored]) setLanguage(stored);
+  if (stored && isKnownLanguage(stored)) setLanguage(stored);
 }

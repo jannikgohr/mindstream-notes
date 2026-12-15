@@ -21,6 +21,7 @@
    */
   import { onDestroy, onMount } from 'svelte';
   import { Info } from '@lucide/svelte';
+  import '$lib/editor/crepe-theme.css';
   import { Crepe } from '@milkdown/crepe';
   import { editorViewCtx } from '@milkdown/kit/core';
   import { $prose as proseFactory } from '@milkdown/kit/utils';
