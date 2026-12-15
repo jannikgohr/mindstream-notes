@@ -7,6 +7,7 @@
   import { createSaveScheduler } from '$lib/editor/save-scheduler';
   import { createCollabSession } from '$lib/editor/collab-session';
   import { onDestroy, onMount, tick } from 'svelte';
+  import '$lib/editor/crepe-theme.css';
   import { Crepe } from '@milkdown/crepe';
   import {
     editorViewCtx,

@@ -17,14 +17,17 @@ import { isTauri } from '$lib/api/core';
 import { pluginsReadFile } from '$lib/api/plugins';
 
 // Globs are relative to this file (src/lib/plugins/), reaching the repo-root
-// `plugins/` dir the same way load.ts imports the bundled manifest.
+// `plugins/` dir the same way browser-runtime.ts imports the bundled manifests.
+// Manifests are already eager in browser-runtime.ts; raw plugin assets (docs,
+// icons, preview scripts) stay lazy so startup never parses or ships them until
+// a browser caller actually reads a plugin file.
 const manifestModules = import.meta.glob<{
   id?: string;
   default?: { id?: string };
 }>('../../../plugins/*/manifest.json', { eager: true });
-const assetModules = import.meta.glob<string>(
+const assetLoaders = import.meta.glob<string>(
   '../../../plugins/*/**/*.{css,html,js,md,mjs,svg}',
-  { query: '?raw', import: 'default', eager: true }
+  { query: '?raw', import: 'default' }
 );
 
 /** Extract `<folder>` and the plugin-relative path from a globbed file path. */
@@ -44,12 +47,12 @@ const folderById: Record<string, string> = (() => {
   return out;
 })();
 
-/** `<folder>/<relPath>` → raw file contents, from the globbed assets. */
-const assetByKey: Record<string, string> = (() => {
-  const out: Record<string, string> = {};
-  for (const [path, content] of Object.entries(assetModules)) {
+/** `<folder>/<relPath>` → lazy raw file loader, indexed by path without loading bytes. */
+const assetLoaderByKey: Record<string, () => Promise<string>> = (() => {
+  const out: Record<string, () => Promise<string>> = {};
+  for (const [path, loader] of Object.entries(assetLoaders)) {
     const split = splitPluginPath(path);
-    if (split) out[`${split.folder}/${split.rel}`] = content;
+    if (split) out[`${split.folder}/${split.rel}`] = loader;
   }
   return out;
 })();
@@ -62,5 +65,6 @@ export async function readPluginFile(
   if (isTauri()) return pluginsReadFile(pluginId, rel);
   const folder = folderById[pluginId];
   if (!folder) return null;
-  return assetByKey[`${folder}/${rel}`] ?? null;
+  const load = assetLoaderByKey[`${folder}/${rel}`];
+  return load ? load() : null;
 }

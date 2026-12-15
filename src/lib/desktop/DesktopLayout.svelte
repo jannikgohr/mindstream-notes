@@ -310,7 +310,10 @@
 
   async function setupDockview() {
     if (!dockHost) return;
-    const { DockviewComponent, DefaultTab } = await import('dockview');
+    const [{ DockviewComponent, DefaultTab }] = await Promise.all([
+      import('dockview'),
+      import('./dockview-theme.css')
+    ]);
 
     const component = new DockviewComponent(dockHost, {
       createComponent: (options) => {

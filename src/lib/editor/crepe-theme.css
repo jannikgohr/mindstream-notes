@@ -1,0 +1,2 @@
+@import '@milkdown/crepe/theme/common/style.css' layer(vendor);
+@import '@milkdown/crepe/theme/frame.css' layer(vendor);

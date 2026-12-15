@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import '$lib/editor/crepe-theme.css';
   import { Crepe } from '@milkdown/crepe';
   import { Bold, Italic, Heading1, List } from '@lucide/svelte';
   import { registerEditor, type EditorListener } from '$lib/hotkeys/bus.svelte';
