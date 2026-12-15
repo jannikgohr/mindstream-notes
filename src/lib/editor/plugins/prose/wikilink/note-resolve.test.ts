@@ -11,7 +11,7 @@ vi.mock('$lib/api', async (original) => ({
   loadTree
 }));
 
-const { tree } = await import('$lib/stores/tree.svelte');
+const { applyNoteChange, tree } = await import('$lib/stores/tree.svelte');
 const { deletedNotesAnswered } =
   await import('$lib/stores/deleted-notes.svelte');
 const { noteLinkTarget, resolveNoteIdByTitle } = await import('./note-resolve');
@@ -77,6 +77,13 @@ describe('noteLinkTarget', () => {
     noteLinkTarget('gone');
     expect(lookup).toHaveBeenCalledTimes(1);
     expect(lookup).toHaveBeenCalledWith(['gone', 'never-seen']);
+
+    // Single-note patches (autosaves, favourite/tag edits) must not discard
+    // cached deleted-note answers.
+    applyNoteChange({ id: 'live', modified: '2026-03-01T00:00:00Z' });
+    tree.patchNote('live', { ...tree.notesById.live, favourite: true });
+    expect(noteLinkTarget('gone')).toBe('deleted');
+    expect(lookup).toHaveBeenCalledTimes(1);
   });
 
   it('takes a note this device has over a record of its deletion', async () => {

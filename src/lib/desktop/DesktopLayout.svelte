@@ -1135,12 +1135,20 @@
   });
 
   /** The last edited notes, offered on the empty workspace. */
-  const recentNotes = $derived(
-    Object.values(tree.notesById)
-      .filter((note) => tree.isLive(note.id))
-      .sort((a, b) => b.modified.localeCompare(a.modified))
-      .slice(0, 6)
-  );
+  const recentNotes = $derived.by(() => {
+    if (!layoutReady || openPanelCount + viewPanelCount !== 0) return [];
+    void tree.modifiedVersion;
+    const top: (typeof tree.notesById)[string][] = [];
+    for (const note of Object.values(tree.notesById)) {
+      if (!tree.isLive(note.id)) continue;
+      if (top.length === 6 && note.modified <= top[5].modified) continue;
+      let i = top.length;
+      while (i > 0 && note.modified > top[i - 1].modified) i -= 1;
+      top.splice(i, 0, note);
+      if (top.length > 6) top.pop();
+    }
+    return top;
+  });
 
   // Same path as the New Markdown note hotkey: a note at the vault root.
   function createNote() {

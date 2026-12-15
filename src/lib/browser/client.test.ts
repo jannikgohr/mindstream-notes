@@ -36,6 +36,27 @@ describe('worker transport', () => {
     client.dispose();
   });
 
+  it('parses JSON-encoded invoke responses on the receiving side', async () => {
+    const { client, worker } = setup();
+    const ok = client.request('invoke', { command: 'load_tree', args: {} });
+    expect(worker.postMessage).toHaveBeenLastCalledWith({
+      id: 1,
+      method: 'invoke',
+      args: { command: 'load_tree', args: {}, rawJson: true }
+    });
+    worker.reply({
+      id: 1,
+      ok: true,
+      json: JSON.stringify({ collections: [], notes: [] })
+    });
+    await expect(ok).resolves.toEqual({ collections: [], notes: [] });
+
+    const broken = client.request('invoke', { command: 'load_tree', args: {} });
+    worker.reply({ id: 2, ok: true, json: '{bad json' });
+    await expect(broken).rejects.toMatchObject({ code: 'worker' });
+    client.dispose();
+  });
+
   it('preserves a structured second-tab refusal', async () => {
     const { client, worker } = setup();
     const request = client.request('open', undefined);

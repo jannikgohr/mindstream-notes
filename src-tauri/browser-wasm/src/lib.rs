@@ -165,7 +165,7 @@ impl BrowserDatabase {
         &mut self,
         request: JsValue,
         recovery_token: Option<String>,
-    ) -> Result<JsValue, JsValue> {
+    ) -> Result<String, JsValue> {
         let request = serde_wasm_bindgen::from_value::<vault_api::VaultRequest>(request)
             .map_err(|e| command_error(AppError::InvalidArg(e.to_string())))?;
         let note_id = match &request {
@@ -191,14 +191,11 @@ impl BrowserDatabase {
         };
         let mut conn = self.connection()?;
         receipts::context(&conn, write).map_err(error)?;
-        let response = vault_api::dispatch(&mut conn, request);
+        let response = vault_api::dispatch_json(&mut conn, request);
         receipts::context(&conn, None).map_err(error)?;
-        let response = response.map_err(command_error)?;
-        // One string and JSON.parse: building the value field by field
-        // crosses into JS for every key and string, which took a large
-        // vault's tree listing hundreds of milliseconds.
-        let text = serde_json::to_string(&response).map_err(error)?;
-        js_sys::JSON::parse(&text).map_err(|_| error("Could not decode the storage response"))
+        // Return JSON text directly so the worker can postMessage a string
+        // without parsing + structured-cloning large responses (e.g. 20k notes).
+        response.map_err(command_error)
     }
 
     /// Start a request that reaches the sync server, see `remote`. The

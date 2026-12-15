@@ -36,17 +36,64 @@ import { tUi } from '$lib/settings/i18n.svelte';
 import { keepCreatedFolder, tagsForNewNote } from './tag-filter.svelte';
 
 class TreeState {
-  // Raw: replaced whole on every change, never patched in place. A deep
-  // proxy over every node made each pass over a large vault slow.
+  // Raw: plain JS objects without deep per-property proxies over every node
+  // and summary, which made loading and traversing a large vault slow.
   tree = $state.raw<TreeNode[]>([]);
-  notesById = $state<Record<string, NoteSummary>>({});
-  collectionsById = $state<Record<string, Collection>>({});
+  #notesById: Record<string, NoteSummary> = {};
+  #notesVersion = $state(0);
+  #collectionsById: Record<string, Collection> = {};
+  #collectionsVersion = $state(0);
+  /** Advances on every full snapshot load (or direct `tree.notesById = ...`
+   * assignment), never on in-place single-note patches. */
+  snapshotVersion = 0;
+  /** Advances on modified-only autosaves so views sorted by `modified` or
+   * showing timestamps update without copying the map or invalidating
+   * alphabetical/created sorts. */
+  modifiedVersion = $state(0);
   loading = $state(false);
   error = $state<string | null>(null);
   /** The browser lacks the storage the web app needs, so nothing can load. */
   unsupported = $state(false);
   /** Has loadTree() ever resolved? Used by Layout to gate the dock setup. */
   ready = $state(false);
+
+  get notesById(): Record<string, NoteSummary> {
+    void this.#notesVersion;
+    return this.#notesById;
+  }
+
+  set notesById(value: Record<string, NoteSummary>) {
+    this.#notesById = value;
+    this.#notesVersion++;
+    this.snapshotVersion++;
+  }
+
+  get collectionsById(): Record<string, Collection> {
+    void this.#collectionsVersion;
+    return this.#collectionsById;
+  }
+
+  set collectionsById(value: Record<string, Collection>) {
+    this.#collectionsById = value;
+    this.#collectionsVersion++;
+  }
+
+  /** Patch one note in place in O(1) without copying the map or advancing
+   * `snapshotVersion`. Set `modifiedOnly` when only `modified` changed. */
+  patchNote(id: string, next: NoteSummary, modifiedOnly = false): void {
+    this.#notesById[id] = next;
+    if (modifiedOnly) {
+      this.modifiedVersion++;
+    } else {
+      this.#notesVersion++;
+    }
+  }
+
+  /** Patch one collection in place in O(1) without copying the map. */
+  patchCollection(id: string, next: Collection): void {
+    this.#collectionsById[id] = next;
+    this.#collectionsVersion++;
+  }
   /** Folders in the trash, themselves or through a folder above. */
   #trashedFolders = $derived(
     new Set(
@@ -315,7 +362,9 @@ export async function setNoteFavourite(
 ): Promise<void> {
   await api.setNoteFavourite(id, favourite);
   const existing = tree.notesById[id];
-  if (existing) tree.notesById[id] = { ...existing, favourite };
+  if (existing) {
+    tree.patchNote(id, { ...existing, favourite });
+  }
   if (inFlight) await loadTree();
 }
 
@@ -329,11 +378,11 @@ export async function setNoteTags(id: string, tags: string[]): Promise<void> {
   await api.saveNote({ id, tags: normalized });
   const existing = tree.notesById[id];
   if (existing) {
-    tree.notesById[id] = {
+    tree.patchNote(id, {
       ...existing,
       tags: normalized,
       modified: new Date().toISOString()
-    };
+    });
   }
   if (inFlight) await loadTree();
 }
@@ -418,7 +467,7 @@ export async function createCollectionIn(
     name,
     parent_collection_id: parentId
   });
-  tree.collectionsById[c.id] = c;
+  tree.patchCollection(c.id, c);
   keepCreatedFolder(c.id);
   await finishLocalChange();
   return c.id;
@@ -429,7 +478,7 @@ export async function renameCollection(
   name: string
 ): Promise<void> {
   const collection = await api.updateCollection({ id, name });
-  tree.collectionsById[id] = collection;
+  tree.patchCollection(id, collection);
   await finishLocalChange();
 }
 
@@ -548,11 +597,16 @@ export interface NoteChange {
 export function applyNoteChange(change: NoteChange): void {
   const existing = tree.notesById[change.id];
   if (!existing) return;
-  tree.notesById[change.id] = {
-    ...existing,
-    ...(change.title === undefined ? {} : { title: change.title }),
-    modified: change.modified
-  };
+  const modifiedOnly = change.title === undefined;
+  tree.patchNote(
+    change.id,
+    {
+      ...existing,
+      ...(modifiedOnly ? {} : { title: change.title }),
+      modified: change.modified
+    },
+    modifiedOnly
+  );
   if (change.title !== undefined)
     tree.tree = renameNode(tree.tree, change.id, change.title);
 }
@@ -596,7 +650,7 @@ function renameNode(nodes: TreeNode[], id: string, name: string): TreeNode[] {
 /** Apply the command result without fetching every note and tag in the vault. */
 async function applyNoteSummary(note: api.Note): Promise<void> {
   const { body: _body, yrs_state: _state, ...summary } = note;
-  tree.notesById[note.id] = summary;
+  tree.patchNote(note.id, summary);
   await finishLocalChange();
 }
 

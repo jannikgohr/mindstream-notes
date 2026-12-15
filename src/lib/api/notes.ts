@@ -72,10 +72,16 @@ export const KNOWN_NOTE_KINDS = [
 export function isKnownNoteKind(
   kind: string | undefined | null
 ): kind is BuiltInNoteKind {
-  return (
-    typeof kind === 'string' &&
-    (KNOWN_NOTE_KINDS as readonly string[]).includes(kind)
-  );
+  switch (kind) {
+    case NoteKindEnum.Markdown:
+    case NoteKindEnum.Freeform:
+    case NoteKindEnum.Ink:
+    case NoteKindEnum.Pdf:
+    case NoteKindEnum.Kanban:
+      return true;
+    default:
+      return false;
+  }
 }
 
 function isNoteKindSegment(segment: string): boolean {
@@ -424,7 +430,15 @@ function assertUpdateNoteInput(input: UpdateNoteInput): void {
 
 export function parseNoteSummary(value: unknown): NoteSummary {
   const raw = assertRecord(value, 'NoteSummary');
-  return {
+  const rawTags = raw.tags;
+  if (!Array.isArray(rawTags))
+    throw new Error('NoteSummary.tags must be an array');
+  for (let i = 0; i < rawTags.length; i++) {
+    if (typeof rawTags[i] !== 'string') {
+      throw new Error(`NoteSummary.tags[${i}] must be a string`);
+    }
+  }
+  const summary: NoteSummary = {
     id: assertString(raw.id, 'NoteSummary.id'),
     parent_collection_id: optionalString(
       raw.parent_collection_id,
@@ -434,14 +448,15 @@ export function parseNoteSummary(value: unknown): NoteSummary {
     position: assertNumber(raw.position, 'NoteSummary.position'),
     created: assertString(raw.created, 'NoteSummary.created'),
     modified: assertString(raw.modified, 'NoteSummary.modified'),
-    tags: assertStringArray(raw.tags, 'NoteSummary.tags'),
+    tags: rawTags as string[],
     trashed: assertBoolean(raw.trashed, 'NoteSummary.trashed'),
-    ...(typeof raw.space_id === 'string' ? { space_id: raw.space_id } : {}),
     favourite: assertBoolean(raw.favourite, 'NoteSummary.favourite'),
     pushed: assertBoolean(raw.pushed, 'NoteSummary.pushed'),
-    note_kind: assertNoteKind(raw.note_kind, 'NoteSummary.note_kind'),
-    ...(raw.newer_version === true ? { newer_version: true } : {})
+    note_kind: assertNoteKind(raw.note_kind, 'NoteSummary.note_kind')
   };
+  if (typeof raw.space_id === 'string') summary.space_id = raw.space_id;
+  if (raw.newer_version === true) summary.newer_version = true;
+  return summary;
 }
 
 export function parseNote(value: unknown): Note {

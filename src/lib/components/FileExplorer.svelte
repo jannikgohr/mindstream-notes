@@ -205,17 +205,35 @@
     ? FILE_EXPLORER_SOURCES.filter((item) => item.id !== 'shared')
     : FILE_EXPLORER_SOURCES;
 
-  const sortedTree = $derived(
-    sortTree(
+  // Folders open while a tag filter is on, so its matches show. A folder
+  // closed meanwhile stays closed until the filter changes; the saved open
+  // folders are left alone.
+  const filtering = $derived(tagFilter.tags.length > 0);
+  const filterKey = $derived(tagFilter.tags.join('\n'));
+  let closedWhileFiltering = $state<{
+    key: string;
+    ids: Record<string, true>;
+  }>({ key: '', ids: {} });
+
+  const EMPTY_SORT_CONTEXT = { notesById: {}, collectionsById: {} };
+  const sortedTree = $derived.by(() => {
+    const strategy = ui.sortStrategy;
+    if (strategy === 'modified') void tree.modifiedVersion;
+    const ctx =
+      strategy === 'alphabetical'
+        ? EMPTY_SORT_CONTEXT
+        : {
+            notesById: tree.notesById,
+            collectionsById: tree.collectionsById
+          };
+    return sortTree(
       tree.tree,
-      ui.sortStrategy,
-      {
-        notesById: tree.notesById,
-        collectionsById: tree.collectionsById
-      },
-      ui.sortDirection
-    )
-  );
+      strategy,
+      ctx,
+      ui.sortDirection,
+      filtering || source !== 'home' ? undefined : (id) => expanded[id] === true
+    );
+  });
 
   const pluginView = $derived(sidebarViewForSource(source));
   // A disabled plugin takes its view with it; fall back to Home.
@@ -241,15 +259,6 @@
     )
   );
 
-  // Folders open while a tag filter is on, so its matches show. A folder
-  // closed meanwhile stays closed until the filter changes; the saved open
-  // folders are left alone.
-  const filtering = $derived(tagFilter.tags.length > 0);
-  const filterKey = $derived(tagFilter.tags.join('\n'));
-  let closedWhileFiltering = $state<{
-    key: string;
-    ids: Record<string, true>;
-  }>({ key: '', ids: {} });
   const openFolders = $derived.by(() => {
     if (!filtering) return expanded;
     const closed =
@@ -266,18 +275,23 @@
     return open;
   });
   // Items a sync could not read, marked on the row the user can see.
-  const quarantineTree = $derived(shownTree(sourceNodes, openFolders));
+  const quarantineTree = $derived(
+    quarantine.items.length === 0 ? null : shownTree(sourceNodes, openFolders)
+  );
   const quarantineMarkers = $derived(
-    quarantine.items.length === 0
+    quarantineTree === null
       ? new Map()
       : markersByRow(quarantine.items, quarantineTree)
   );
   // Items of shared folders this view has no row for, as Home has none for
   // a folder someone else shares.
   const unplacedShared = $derived(
-    quarantine.items.filter(
-      (item) => item.space !== null && markerRow(item, quarantineTree) === null
-    )
+    quarantineTree === null
+      ? []
+      : quarantine.items.filter(
+          (item) =>
+            item.space !== null && markerRow(item, quarantineTree) === null
+        )
   );
   // Home-only gates: the top toolbar create buttons, the root-level draft, and
   // the drop-to-root target. None of these apply in the Shared view (you can't

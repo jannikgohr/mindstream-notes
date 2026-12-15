@@ -63,7 +63,7 @@ export interface StorageMethods {
   };
   resetTestVault: { args: { testId: string; language?: string }; result: void };
   invoke: {
-    args: BrowserRequest & { recoveryToken?: string };
+    args: BrowserRequest & { recoveryToken?: string; rawJson?: boolean };
     result: unknown;
   };
   receipt: { args: { id: string }; result: string | null };
@@ -145,6 +145,7 @@ export interface StorageError {
 
 export type StorageResponse =
   | { id: number; ok: true; result: unknown }
+  | { id: number; ok: true; json: string }
   | { id: number; ok: false; error: StorageError }
   | { id: number; partial: unknown }
   | { id?: undefined; progress: ImportProgressMessage };
@@ -220,6 +221,12 @@ export function parseRequest(value: unknown): StorageRequest {
         request.args.recoveryToken.length > 128)
     )
       throw new Error('Invalid save receipt');
+    if (
+      'rawJson' in request.args &&
+      request.args.rawJson !== undefined &&
+      typeof request.args.rawJson !== 'boolean'
+    )
+      throw new Error('Invalid vault operation');
   } else if (request.method === 'receipt') {
     if (
       !request.args ||

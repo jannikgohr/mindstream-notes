@@ -15,7 +15,7 @@ import {
 } from './protocol';
 
 interface WasmDatabase {
-  invoke(request: unknown, recoveryToken?: string): unknown;
+  invoke(request: unknown, recoveryToken?: string): string;
   remote(request: unknown): Promise<unknown>;
   receipt(noteId: string): string | undefined;
   search(query: string, onHits: (hits: unknown) => void): void;
@@ -448,7 +448,23 @@ worker.onmessage = (event) => {
         throw { code: 'invalidArgument', message: 'Invalid storage request' };
       }
       const result = await handle(request);
-      worker.postMessage({ id: request.id, ok: true, result });
+      if (request.method === 'invoke') {
+        if (request.args.rawJson) {
+          worker.postMessage({
+            id: request.id,
+            ok: true,
+            json: result as string
+          });
+        } else {
+          worker.postMessage({
+            id: request.id,
+            ok: true,
+            result: JSON.parse(result as string)
+          });
+        }
+      } else {
+        worker.postMessage({ id: request.id, ok: true, result });
+      }
     } catch (error) {
       worker.postMessage({ id, ok: false, error: storageError(error) });
     }

@@ -59,6 +59,10 @@ function timestamp(
   return item?.[field] ?? '';
 }
 
+function compareTimestamps(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 /**
  * Comparators are written in *ascending* form: smaller comes first.
  * `sortTree` flips the sign when direction === 'desc'. Modified/created
@@ -69,19 +73,23 @@ function timestamp(
 const COMPARATORS: Record<SortStrategy, Comparator> = {
   alphabetical,
   modified: (a, b, ctx) =>
-    timestamp(a, 'modified', ctx).localeCompare(
+    compareTimestamps(
+      timestamp(a, 'modified', ctx),
       timestamp(b, 'modified', ctx)
     ) || alphabetical(a, b),
   created: (a, b, ctx) =>
-    timestamp(a, 'created', ctx).localeCompare(timestamp(b, 'created', ctx)) ||
-    alphabetical(a, b)
+    compareTimestamps(
+      timestamp(a, 'created', ctx),
+      timestamp(b, 'created', ctx)
+    ) || alphabetical(a, b)
 };
 
 export function sortTree(
   tree: TreeNode[],
   strategy: SortStrategy,
   ctx: SortContext,
-  direction: SortDirection = 'asc'
+  direction: SortDirection = 'asc',
+  shouldSortChildren?: (folderId: string) => boolean
 ): TreeNode[] {
   const strategyCompare = COMPARATORS[strategy] ?? COMPARATORS.alphabetical;
   const foldersFirst = Boolean(getSettingValue('appearance.foldersFirst'));
@@ -99,13 +107,20 @@ export function sortTree(
     return strategyCompare(a, b, ctx) * factor;
   };
 
-  return [...tree].sort(unifiedCompare).map((node) => {
-    if (node.kind === 'folder' && node.children?.length > 0) {
-      return {
-        ...node,
-        children: sortTree(node.children, strategy, ctx, direction)
-      };
-    }
-    return node;
-  });
+  const sortLevel = (nodes: TreeNode[]): TreeNode[] =>
+    [...nodes].sort(unifiedCompare).map((node) => {
+      if (
+        node.kind === 'folder' &&
+        node.children?.length > 0 &&
+        (!shouldSortChildren || shouldSortChildren(node.id))
+      ) {
+        return {
+          ...node,
+          children: sortLevel(node.children)
+        };
+      }
+      return node;
+    });
+
+  return sortLevel(tree);
 }

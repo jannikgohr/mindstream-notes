@@ -46,6 +46,7 @@
   const candidates = $derived.by<Suggestion[]>(() => {
     if (!bridge.state.open) return [];
     const q = bridge.state.query.trim().toLowerCase();
+    if (!q) void tree.modifiedVersion;
     const all = Object.values(tree.notesById).filter((n) => tree.isLive(n.id));
     const titleCounts = new Map<string, number>();
     for (const n of all) {

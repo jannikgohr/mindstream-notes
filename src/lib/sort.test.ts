@@ -227,4 +227,30 @@ describe('sortTree', () => {
       settings.foldersFirst = true;
     }
   });
+
+  it('skips sorting children of collapsed folders when shouldSortChildren returns false', () => {
+    const collapsedChildren = [noteNode('n2', 'zeta'), noteNode('n1', 'alpha')];
+    const openChildren = [noteNode('n4', 'delta'), noteNode('n3', 'beta')];
+    const tree: TreeNode[] = [
+      folder('closed', 'B', collapsedChildren),
+      folder('open', 'A', openChildren)
+    ];
+    const out = sortTree(
+      tree,
+      'alphabetical',
+      { notesById: {}, collectionsById: {} },
+      'asc',
+      (id) => id === 'open'
+    );
+    expect(out.map((n) => n.id)).toEqual(['open', 'closed']);
+    expect(
+      (out[0] as TreeNode & { children: TreeNode[] }).children.map(
+        (n) => n.name
+      )
+    ).toEqual(['beta', 'delta']);
+    // Collapsed folder keeps its original children reference untouched.
+    expect((out[1] as TreeNode & { children: TreeNode[] }).children).toBe(
+      collapsedChildren
+    );
+  });
 });

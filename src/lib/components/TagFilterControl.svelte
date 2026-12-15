@@ -19,9 +19,10 @@
   let query = $state('');
 
   // Selected tags stay listed after their last note loses them, so they can
-  // still be unchecked.
+  // still be unchecked. Built only while the popover is open so a large
+  // vault does not scan every note on startup.
   const options = $derived(
-    tagFilterOptions([...tagsInUse(), ...tagFilter.tags])
+    open ? tagFilterOptions([...tagsInUse(), ...tagFilter.tags]) : []
   );
   const needle = $derived(query.trim().toLowerCase());
   const visible = $derived(
