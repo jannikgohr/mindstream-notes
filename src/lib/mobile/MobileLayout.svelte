@@ -108,6 +108,7 @@
   import { onOpenTabView } from '$lib/plugins/tab-views';
   import { onNotesReplaced } from '$lib/sync/replaced-notes';
   import { pushToast } from '$lib/components/toast.svelte';
+  import { markStartupShellReady } from '$lib/startup-ready';
 
   $effect(() => {
     void nativeDeviceUi.revision;
@@ -121,6 +122,7 @@
     const onboardingNote = takeOnboardingNote();
     if (onboardingNote) void loadTree().then(() => openNote(onboardingNote));
     if (!tree.ready) void ensureTreeLoaded();
+    markStartupShellReady();
     // Backfill PDF search text for un-indexed PDFs in the background so their
     // content is searchable without opening each one (see search-index-backfill).
     startPdfSearchIndexing();

@@ -23,8 +23,9 @@
   import { requestOpenNote } from '$lib/stores/open-note-intent.svelte';
   import NoteKindIcon from '$lib/components/NoteKindIcon.svelte';
   import TopBar from './DesktopTopBar.svelte';
-  import LazyFileExplorer from '$lib/components/LazyFileExplorer.svelte';
+  import FileExplorer from '$lib/components/FileExplorer.svelte';
   import LazyNoteSidebar from '$lib/components/LazyNoteSidebar.svelte';
+  import { markStartupShellReady, startupShellReady } from '$lib/startup-ready';
   import NoteKindRenderer from '$lib/components/NoteKindRenderer.svelte';
   import { mountWhenFirstVisible } from './mount-when-visible';
   import ResizeHandle from '$lib/components/ResizeHandle.svelte';
@@ -425,7 +426,7 @@
       if (dropDoesNothing(event, component.api.id)) event.preventDefault();
     });
 
-    await loadProfiles();
+    if (!profilesState.loaded) await loadProfiles();
     if (!tree.ready) await ensureTreeLoaded();
 
     const restored = tryRestoreLayout();
@@ -443,6 +444,8 @@
     lastActiveGroup = dock.activeGroup ?? lastActiveGroup;
 
     for (const id of pendingTrayNotes.splice(0)) void openNote(id);
+    for (const req of pendingOpenNotes.splice(0))
+      void openNote(req.id, req.opts);
 
     layoutReady = true;
 
@@ -596,9 +599,15 @@
   // Counts foreground opens, so a preview that waited on a tree reload or
   // another window does not replace one picked after it.
   let opens = 0;
+  // Open requests triggered from the file tree while Dockview is still
+  // downloading during startup; replayed once layout restoration completes.
+  const pendingOpenNotes: Array<{ id: string; opts: OpenNoteOptions }> = [];
 
   export async function openNote(id: string, opts: OpenNoteOptions = {}) {
-    if (!dock) return;
+    if (!dock || !layoutPersistenceReady) {
+      if (!layoutReady) pendingOpenNotes.push({ id, opts });
+      return;
+    }
     const open = opts.background ? opens : ++opens;
     const overtaken = () =>
       !!opts.preview && previewTabsEnabled && open !== opens;
@@ -974,6 +983,15 @@
     dock?.getPanel(panelId)?.api.close();
   }
 
+  // If the left sidebar starts closed — or the user closes it before the tree
+  // finishes loading — FileExplorer is unmounted and will not signal readiness,
+  // so release Dockview as soon as the tree load settles.
+  $effect(() => {
+    if (!ui.leftSidebarOpen && tree.ready) {
+      markStartupShellReady();
+    }
+  });
+
   onMount(() => {
     const stopCloseFlush = onAppClose(persistLayout);
     // Load the tree independently of the dockview bootstrap. The two used to
@@ -982,9 +1000,10 @@
     // during a Vite dev rebuild — left the sidebar stuck on "Loading…"
     // forever. Data loading must not be hostage to UI bootstrap.
     void ensureTreeLoaded();
-    // setupDockview awaits the same tree (idempotent if already loaded) before
-    // restoring panels. Surface any rejection instead of letting `void` eat it.
-    void tick()
+    // Wait for the file tree's first frame before importing dockview so its
+    // chunk and initialization do not compete with the sidebar's first paint.
+    void startupShellReady()
+      .then(() => tick())
       .then(setupDockview)
       .catch((err) => console.error('[layout] setupDockview failed', err));
     const onResize = () => {};
@@ -1301,7 +1320,7 @@
         class="shrink-0 border-r border-border bg-surface-0"
         style="width: {ui.leftSidebarWidth}px;"
       >
-        <LazyFileExplorer
+        <FileExplorer
           source={desktopNoteSource.active}
           onSourceChange={setDesktopNoteSource}
           {onOpenNote}

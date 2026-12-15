@@ -183,6 +183,7 @@ async function reconcileHeld(): Promise<void> {
 /** Run once as a tab opens: see `reconcileHeld`. */
 export async function reconcileVaults(): Promise<void> {
   if (!browserVaultsEnabled() || !navigator.locks) return;
+  if (localStorage.getItem(INDEX_KEY) === null) return;
   await navigator.locks.request(INDEX_LOCK, reconcileHeld);
 }
 
@@ -268,7 +269,21 @@ const RELEASE_GRACE_MS = 1500;
 
 /** The vault lock and Web Locks client of the worker this tab ended last. An
  * ended worker holds the lock about 2 s longer, past the grace. */
-const ENDED_WORKER_KEY = 'mindstream:browser-vault:ended-worker';
+export const ENDED_WORKER_KEY = 'mindstream:browser-vault:ended-worker';
+
+export type PrewarmedDefaultStatus = 'opened' | 'busy' | 'failed';
+let prewarmedDefaultOpen: Promise<PrewarmedDefaultStatus> | undefined;
+
+/**
+ * Let the startup prewarm report an optimistic default-vault open that already
+ * acquired the vault's Web Lock in the worker, so `checkPickerReason` does not
+ * mistake our own worker's lock for another tab.
+ */
+export function setPrewarmedDefaultOpen(
+  pending: Promise<PrewarmedDefaultStatus> | undefined
+): void {
+  prewarmedDefaultOpen = pending;
+}
 
 export function rememberEndedWorker(lock: string, clientId: string): void {
   try {
@@ -329,6 +344,10 @@ async function vaultFree(lock: string): Promise<boolean> {
 }
 
 async function checkPickerReason(): Promise<BrowserPickerReason | undefined> {
+  if (prewarmedDefaultOpen) {
+    const status = await prewarmedDefaultOpen;
+    if (status === 'opened') return undefined;
+  }
   try {
     await reconcileVaults();
   } catch (error) {
@@ -374,4 +393,5 @@ export function browserPickerReason(): Promise<
 export function resetBrowserTabVault(): void {
   tabVault = undefined;
   pickerReason = undefined;
+  prewarmedDefaultOpen = undefined;
 }

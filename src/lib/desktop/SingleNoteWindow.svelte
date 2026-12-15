@@ -10,6 +10,7 @@
    * silently mounting `NoteEditor` and corrupting the body on save.
    */
   import { onMount } from 'svelte';
+  import { markStartupShellReady } from '$lib/startup-ready';
   import { ArrowLeftToLine } from '@lucide/svelte';
   import { PanelRight } from '@jis3r/icons';
   import CuedIcon from '$lib/components/icons/CuedIcon.svelte';
@@ -86,6 +87,7 @@
       pushToast(tUi('notifications.sync.noteCopied'), { durationMs: 0 });
     setActiveNote(noteId);
     void ensureTreeLoaded();
+    markStartupShellReady();
     let cancelled = false;
     void (async () => {
       try {

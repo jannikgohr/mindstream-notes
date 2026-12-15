@@ -1,3 +1,60 @@
+<script module lang="ts">
+  import { isMobile } from '$lib/platform';
+  import { isTauri } from '$lib/api/core';
+
+  function syncPopoutId(): { id: string | null; known: boolean } {
+    if (typeof window === 'undefined') return { id: null, known: false };
+    const params = new URLSearchParams(window.location.search);
+    let id = params.get('window') === 'editor' ? params.get('id') : null;
+    let known = true;
+    if (!id && isTauri()) {
+      const label = (
+        window as unknown as {
+          __TAURI_INTERNALS__?: {
+            metadata?: { currentWebview?: { label?: string } };
+          };
+        }
+      ).__TAURI_INTERNALS__?.metadata?.currentWebview?.label;
+      if (typeof label === 'string') {
+        if (label.startsWith('note_')) id = label;
+      } else {
+        known = false;
+      }
+    }
+    if (!id && window.location.hash) {
+      const hashParams = new URLSearchParams(
+        window.location.hash.replace(/^#/, '')
+      );
+      id = hashParams.get('popout');
+    }
+    return { id, known: id !== null || known };
+  }
+
+  const initialModeInfo = (() => {
+    if (typeof window === 'undefined') {
+      return {
+        mode: null as 'mobile' | 'popout' | 'desktop' | null,
+        id: null as string | null
+      };
+    }
+    if (isMobile()) return { mode: 'mobile' as const, id: null };
+    const { id, known } = syncPopoutId();
+    if (id) return { mode: 'popout' as const, id };
+    if (known) return { mode: 'desktop' as const, id: null };
+    return { mode: null, id: null };
+  })();
+
+  // Start loading the desktop shell at module eval so it downloads in parallel
+  // with AppLayout, the storage worker, and onboarding checks. Attach a no-op
+  // rejection handler so an unused preload or early failure does not cause an
+  // unhandled rejection while `loadShell()` still observes the rejection.
+  const initialDesktopShell =
+    initialModeInfo.mode === 'desktop'
+      ? import('$lib/desktop/DesktopLayout.svelte')
+      : null;
+  initialDesktopShell?.catch(() => {});
+</script>
+
 <script lang="ts">
   import { onMount } from 'svelte';
   import { replaceState } from '$app/navigation';
@@ -8,10 +65,9 @@
   } from '$lib/browser/vaults';
   import RecoveryNotice from '$lib/browser/RecoveryNotice.svelte';
   import TestVaultControls from '$lib/browser/TestVaultControls.svelte';
-  import { isMobile } from '$lib/platform';
-  import { isTauri } from '$lib/api/core';
   import { tUi } from '$lib/settings/i18n.svelte';
   import OnboardingGate from '$lib/onboarding/OnboardingGate.svelte';
+  import { markStartupShellReady } from '$lib/startup-ready';
 
   /**
    * Three-way render decision, made client-side because both branches
@@ -26,8 +82,10 @@
    *        c. #popout=X            — legacy hash, kept for back-compat.
    *   3. Otherwise → DesktopLayout (the full multi-window shell).
    */
-  let mode = $state<'mobile' | 'popout' | 'desktop' | null>(null);
-  let popoutNoteId = $state<string | null>(null);
+  let mode = $state<'mobile' | 'popout' | 'desktop' | null>(
+    initialModeInfo.mode
+  );
+  let popoutNoteId = $state<string | null>(initialModeInfo.id);
 
   // imported Svelte component has no statically-known constructor type here.
   let Shell = $state<any>(null);
@@ -121,9 +179,8 @@
       return;
     }
 
-    const params = new URLSearchParams(window.location.search);
-    let id = params.get('window') === 'editor' ? params.get('id') : null;
-    if (isTauri()) {
+    let { id, known } = syncPopoutId();
+    if (!known && isTauri()) {
       try {
         const { getCurrentWebviewWindow } = await withTimeout(
           import('@tauri-apps/api/webviewWindow'),
@@ -135,12 +192,6 @@
         console.warn('[boot] window label probe unavailable', err);
       }
     }
-    if (!id && window.location.hash) {
-      const hashParams = new URLSearchParams(
-        window.location.hash.replace(/^#/, '')
-      );
-      id = hashParams.get('popout');
-    }
 
     if (id) {
       popoutNoteId = id;
@@ -150,9 +201,15 @@
       );
     } else {
       mode = 'desktop';
-      Shell = await loadShell(
-        () => import('$lib/desktop/DesktopLayout.svelte')
-      );
+      let preloaded = initialDesktopShell;
+      Shell = await loadShell(() => {
+        if (preloaded) {
+          const p = preloaded;
+          preloaded = null;
+          return p;
+        }
+        return import('$lib/desktop/DesktopLayout.svelte');
+      });
     }
   }
 
@@ -175,6 +232,7 @@
       .catch((err) => {
         console.error('[boot] failed to load the app shell', err);
         failed = true;
+        markStartupShellReady();
       })
       .finally(() => clearTimeout(slowTimer));
   });
@@ -191,18 +249,30 @@
       {tUi('boot.error.reload')}
     </button>
   </div>
-{:else if mode === null || Shell === null}
+{:else if mode === null}
   {#if showSlowHint}
     <div class="boot-screen" aria-live="polite">
       <p class="boot-message">{tUi('boot.loading')}</p>
     </div>
   {/if}
-{:else if mode === 'mobile'}
-  <OnboardingGate><Shell /></OnboardingGate>
 {:else if mode === 'popout' && popoutNoteId}
-  <Shell noteId={popoutNoteId} />
+  {#if Shell}
+    <Shell noteId={popoutNoteId} />
+  {:else if showSlowHint}
+    <div class="boot-screen" aria-live="polite">
+      <p class="boot-message">{tUi('boot.loading')}</p>
+    </div>
+  {/if}
 {:else}
-  <OnboardingGate><Shell /></OnboardingGate>
+  <OnboardingGate>
+    {#if Shell}
+      <Shell />
+    {:else if showSlowHint}
+      <div class="boot-screen" aria-live="polite">
+        <p class="boot-message">{tUi('boot.loading')}</p>
+      </div>
+    {/if}
+  </OnboardingGate>
 {/if}
 
 <style>

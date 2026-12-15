@@ -66,6 +66,40 @@ let target: VaultTarget = {};
 /** The app's language, for a test vault's sample notes. */
 let language: string | undefined;
 let releaseOwnership: (() => void) | undefined;
+
+// The build id lets the service worker answer with this build's engine
+// after a newer version has taken over. Start fetching and instantiating the
+// Wasm module as soon as the worker loads so it overlaps with main-thread
+// boot and Web Locks instead of waiting for the first `open` message.
+function wasmAssetUrl(name: string): string {
+  return new URL(
+    `${import.meta.env.BASE_URL.replace(/\/$/, '')}/browser-wasm/${name}?v=${import.meta.env.VITE_APP_BUILD}`,
+    self.location.origin
+  ).href;
+}
+
+let wasmPromise: Promise<WasmModule> | undefined;
+function loadWasmModule(): Promise<WasmModule> {
+  wasmPromise ??= (async () => {
+    const engine = fetch(wasmAssetUrl('storage_bg.wasm'));
+    engine.catch(() => {});
+    const wasm = (await import(
+      /* @vite-ignore */ wasmAssetUrl('storage.js')
+    )) as WasmModule;
+    await wasm.default({ module_or_path: engine });
+    return wasm;
+  })().catch((error) => {
+    wasmPromise = undefined;
+    throw error;
+  });
+  return wasmPromise;
+}
+
+// Kick off immediately in a real browser worker (skip during unit tests if
+// self.location is missing).
+if (typeof self !== 'undefined' && typeof self.location?.origin === 'string') {
+  void loadWasmModule().catch(() => {});
+}
 /** Remote calls under way. Closing the vault waits for them. */
 const remoteCalls = new Set<Promise<unknown>>();
 /** Every saved sign-in read and write, in the order they were asked for. */
@@ -80,7 +114,7 @@ function vaultId() {
   return sessionVault(target);
 }
 
-async function open(reset = false) {
+async function open(reset = false, requestId?: number) {
   if (database) return;
   if (
     !worker.isSecureContext ||
@@ -122,6 +156,11 @@ async function open(reset = false) {
       )
       .catch(reject);
   });
+  // Notify the caller as soon as the vault Web Lock is held so the page shell
+  // can mount in parallel while Wasm instantiation and OPFS open proceed.
+  if (requestId !== undefined) {
+    worker.postMessage({ id: requestId, partial: 'lock-acquired' });
+  }
   try {
     if (reset) {
       if (!target.testId) throw new Error('Only a test vault can be reset');
@@ -135,20 +174,7 @@ async function open(reset = false) {
           throw error;
       }
     }
-    // The build id lets the service worker answer with this build's engine
-    // after a newer version has taken over.
-    const file = (name: string) =>
-      new URL(
-        `${import.meta.env.BASE_URL.replace(/\/$/, '')}/browser-wasm/${name}?v=${import.meta.env.VITE_APP_BUILD}`,
-        self.location.origin
-      ).href;
-    // Asked for while its loader loads, which would ask only once it ran.
-    const engine = fetch(file('storage_bg.wasm'));
-    engine.catch(() => {});
-    const wasm = (await import(
-      /* @vite-ignore */ file('storage.js')
-    )) as WasmModule;
-    await wasm.default({ module_or_path: engine });
+    const wasm = await loadWasmModule();
     wasm.set_device_name(browserDeviceName(worker.navigator.userAgent));
     database = await (scope !== 'vault'
       ? wasm.BrowserDatabase.open()
@@ -292,7 +318,12 @@ async function handle(request: StorageRequest): Promise<unknown> {
     }
     return;
   }
-  await open();
+  await open(
+    false,
+    request.method === 'open' && request.args?.notifyLock
+      ? request.id
+      : undefined
+  );
   if (!database) throw new Error('Database did not initialize');
   switch (request.method) {
     case 'open':

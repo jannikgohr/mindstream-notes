@@ -1,5 +1,10 @@
 import { BrowserStorageClient } from './client';
 import {
+  discardPrewarmedStorageWorker,
+  takePrewarmedOpen,
+  takePrewarmedStorageWorker
+} from './worker-prewarm';
+import {
   recoverBrowserNotes,
   rememberBrowserNote,
   beginBrowserWrite,
@@ -16,6 +21,7 @@ import { browserTestVaultId } from './testing';
 import { vaultNamespace } from './namespace';
 import {
   browserPickerReason,
+  browserTabVaultId,
   browserTabVaultListed,
   browserVaultsEnabled,
   browserVaultTarget,
@@ -172,44 +178,67 @@ async function openVault(): Promise<BrowserStorageClient> {
   }
   if (resetFailure) throw resetFailure;
   // A tab that shows the vault picker opens no vault, whatever asks for one.
-  if (await browserPickerReason())
+  if (await browserPickerReason()) {
+    discardPrewarmedStorageWorker();
     throw { code: 'refused', message: 'This tab is choosing a vault' };
+  }
   if (client?.isClosed) await waitForTerminatedWorker(namespace.lock);
   let connection: BrowserStorageClient | undefined;
   let lockClient: string | undefined;
   try {
-    // Constructor failures participate in the same startup reset gate.
-    connection = new BrowserStorageClient();
-    // The vault lock goes with the worker, and another tab may take it at
-    // once. Writes from this window wait from then on, not from its next
-    // call. A reload after the worker ends waits for its lock
-    // (`browserPickerReason`).
-    const opened = connection;
-    opened.onClose = () => {
-      if (client === opened) markVaultLost();
-      if (lockClient) rememberEndedWorker(namespace.lock, lockClient);
-    };
-    if (reset && testId && resetKey) {
-      await connection.request('resetTestVault', {
-        testId,
-        language: i18n.language
-      });
-      clearBrowserTestRecovery(testId);
-      sessionStorage.removeItem(resetKey);
-      if (isBrowserDemo()) {
-        // Only now is the reset sure to have happened. This page may already
-        // hold the old settings, so forget them and load once more. Writes
-        // wait for the vault, which this page never opens.
-        // eslint-disable-next-line no-restricted-properties
-        for (const key of DEMO_STATE_KEYS) localStorage.removeItem(key);
-        location.reload();
-        return new Promise<never>(() => {});
-      }
-    } else {
-      lockClient = await openListedVault(connection, namespace.lock);
+    const prewarmed = !reset ? takePrewarmedOpen() : undefined;
+    const prewarmedResult = prewarmed
+      ? await prewarmed.catch(() => undefined)
+      : undefined;
+    if (prewarmedResult && prewarmedResult.vaultId === browserTabVaultId()) {
+      connection = prewarmedResult.client;
+      lockClient = prewarmedResult.lockClient;
+      const opened = connection;
+      opened.onClose = () => {
+        if (client === opened) markVaultLost();
+        if (lockClient) rememberEndedWorker(namespace.lock, lockClient);
+      };
       if (connection.isClosed && lockClient)
         rememberEndedWorker(namespace.lock, lockClient);
       await recoverBrowserNotes(connection);
+    } else {
+      prewarmedResult?.client.dispose();
+      // Constructor failures participate in the same startup reset gate.
+      const prewarmedWorker = takePrewarmedStorageWorker();
+      connection = prewarmedWorker
+        ? new BrowserStorageClient(() => prewarmedWorker)
+        : new BrowserStorageClient();
+      // The vault lock goes with the worker, and another tab may take it at
+      // once. Writes from this window wait from then on, not from its next
+      // call. A reload after the worker ends waits for its lock
+      // (`browserPickerReason`).
+      const opened = connection;
+      opened.onClose = () => {
+        if (client === opened) markVaultLost();
+        if (lockClient) rememberEndedWorker(namespace.lock, lockClient);
+      };
+      if (reset && testId && resetKey) {
+        await connection.request('resetTestVault', {
+          testId,
+          language: i18n.language
+        });
+        clearBrowserTestRecovery(testId);
+        sessionStorage.removeItem(resetKey);
+        if (isBrowserDemo()) {
+          // Only now is the reset sure to have happened. This page may already
+          // hold the old settings, so forget them and load once more. Writes
+          // wait for the vault, which this page never opens.
+          // eslint-disable-next-line no-restricted-properties
+          for (const key of DEMO_STATE_KEYS) localStorage.removeItem(key);
+          location.reload();
+          return new Promise<never>(() => {});
+        }
+      } else {
+        lockClient = await openListedVault(connection, namespace.lock);
+        if (connection.isClosed && lockClient)
+          rememberEndedWorker(namespace.lock, lockClient);
+        await recoverBrowserNotes(connection);
+      }
     }
   } catch (error) {
     connection?.dispose();
@@ -510,6 +539,7 @@ export async function prepareBrowserTestReset(): Promise<void> {
     // terminates its worker, and the new owner must obtain the lock to delete.
   } finally {
     connection?.dispose();
+    discardPrewarmedStorageWorker();
     client = undefined;
     opening = undefined;
   }
@@ -518,6 +548,7 @@ export async function prepareBrowserTestReset(): Promise<void> {
 if (import.meta.hot) {
   import.meta.hot.dispose(() => {
     client?.dispose();
+    discardPrewarmedStorageWorker();
     client = undefined;
     opening = undefined;
   });

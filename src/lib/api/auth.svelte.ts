@@ -115,16 +115,23 @@ export const authSession = new AuthSessionStore();
  * Errors are swallowed and treated as "not signed in" — same fallback
  * the old per-component refresh() used.
  */
-export async function refreshAuthSession(): Promise<void> {
-  try {
-    authSession.current = await etebaseSession();
-    emitSessionChange();
-  } catch (err) {
-    console.warn('[auth] session refresh failed', err);
-    authSession.current = null;
-  } finally {
-    authSession.initialised = true;
-  }
+let inFlightRefresh: Promise<void> | null = null;
+
+export function refreshAuthSession(): Promise<void> {
+  if (inFlightRefresh) return inFlightRefresh;
+  inFlightRefresh = (async () => {
+    try {
+      authSession.current = await etebaseSession();
+      emitSessionChange();
+    } catch (err) {
+      console.warn('[auth] session refresh failed', err);
+      authSession.current = null;
+    } finally {
+      authSession.initialised = true;
+      inFlightRefresh = null;
+    }
+  })();
+  return inFlightRefresh;
 }
 
 // Kick off an initial hydration once at module load so the first

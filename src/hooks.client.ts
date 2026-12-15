@@ -1,4 +1,8 @@
 import type { HandleClientError, Reroute } from '@sveltejs/kit';
+import { base } from '$app/paths';
+import { browserStorageEnabled } from '$lib/browser/commands';
+import { prewarmStorageWorker } from '$lib/browser/worker-prewarm';
+import { isTauri } from '$lib/api/core';
 import { installAppHeightSync } from '$lib/layout/app-height';
 import { captureJoinLink } from '$lib/sharing/address-link';
 import {
@@ -41,3 +45,18 @@ export const handleError: HandleClientError = ({ error }) => {
 installAppHeightSync();
 
 captureJoinLink();
+
+// Spawn the storage worker at Wave 1 (before SvelteKit routing imports the
+// page and layout chunks) so Wasm download and instantiation overlap with
+// main-thread JS loading. The worker touches neither OPFS nor Web Locks until
+// the app sends an explicit `open` message.
+if (
+  typeof window !== 'undefined' &&
+  !isTauri() &&
+  browserStorageEnabled() &&
+  !/^\/(vault-picker|sqlite-proof)\/?$/.test(
+    window.location.pathname.slice(base.length)
+  )
+) {
+  prewarmStorageWorker();
+}
