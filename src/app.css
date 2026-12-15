@@ -1,4 +1,4 @@
-@layer vendor;
+@layer theme, base, vendor, components, utilities;
 @import 'tailwindcss';
 
 /* ===========================================================================
@@ -683,8 +683,8 @@ body.dv-tab-dragging
  * > .dv-tab:not(.dv-active-tab):hover` is only `0,5,0` and loses the
  * cascade — which is why earlier hover-bg tweaks looked like no-ops.
  * Adding `.dv-groupview` and using `.dv-inactive-tab` as a compound on
- * the tab brings us back to `0,6,0`, tied with dockview; source order
- * (this file imports dockview.css first) decides the tie in our favour.
+ * the tab brings us back to `0,6,0`; unlayered rules here also beat
+ * dockview's `@layer vendor` import regardless of stylesheet load order.
  * Covers both `dv-active-group` and `dv-inactive-group` since
  * `.dv-groupview` matches either. */
 .dockview-theme-bridge

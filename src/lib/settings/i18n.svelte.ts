@@ -36,11 +36,6 @@ export const AVAILABLE_LANGUAGES = Array.from(
   new Set([DEFAULT_LANGUAGE, ...Object.keys(loadersByLang)])
 ).sort();
 
-/** Pre-register a loaded locale bundle (used by tests for synchronous switches). */
-export function registerLanguage(code: string, bundle: I18nBundle): void {
-  byLang[code] = bundle;
-}
-
 interface I18nState {
   language: string;
   bundle: I18nBundle;

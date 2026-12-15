@@ -15,12 +15,20 @@
     tab?: boolean;
   }>;
   let SchemaView = $state<SchemaViewComponent | null>(null);
+  let loadError = $state('');
   $effect(() => {
-    if (!ref || SchemaView) return;
+    if (!ref || SchemaView || loadError) return;
     let active = true;
-    void import('./PluginSchemaView.svelte').then((mod) => {
-      if (active) SchemaView = mod.default;
-    });
+    void import('./PluginSchemaView.svelte').then(
+      (mod) => {
+        if (active) SchemaView = mod.default;
+      },
+      (err: unknown) => {
+        console.error('[plugins] failed to load schema tab view', err);
+        if (active)
+          loadError = err instanceof Error ? err.message : String(err);
+      }
+    );
     return () => {
       active = false;
     };
@@ -29,7 +37,9 @@
 
 <div class="flex h-full min-h-0 flex-col bg-background">
   {#if ref}
-    {#if SchemaView}
+    {#if loadError}
+      <p class="p-6 text-sm text-destructive">{loadError}</p>
+    {:else if SchemaView}
       {#key `${pluginId}:${viewId}`}
         <SchemaView {ref} source={tabViewPanelId(pluginId, viewId)} tab />
       {/key}

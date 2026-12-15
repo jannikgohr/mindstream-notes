@@ -136,3 +136,24 @@ describe('tUiFormat', () => {
     );
   });
 });
+
+describe('lazy locale loading', () => {
+  it('loads a non-English locale on demand when not preloaded', async () => {
+    const g = globalThis as Record<string, unknown>;
+    const saved = g.__MINDSTREAM_TEST_I18N__;
+    delete g.__MINDSTREAM_TEST_I18N__;
+    vi.resetModules();
+    try {
+      const mod = await import('./i18n.svelte');
+      mod.setLanguage('de');
+      expect(mod.i18n.language).toBe('de');
+      await vi.dynamicImportSettled();
+      expect(mod.tUiFormat('fileTree.menu.batch.delete', { count: 3 })).toBe(
+        '3 Elemente löschen'
+      );
+    } finally {
+      g.__MINDSTREAM_TEST_I18N__ = saved;
+      vi.resetModules();
+    }
+  });
+});

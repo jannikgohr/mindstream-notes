@@ -21,19 +21,29 @@
     notes?: SidebarNoteRows;
   }>;
   let SchemaView = $state<SchemaViewComponent | null>(null);
+  let loadError = $state('');
   $effect(() => {
-    if (SchemaView) return;
+    if (SchemaView || loadError) return;
     let active = true;
-    void import('./PluginSchemaView.svelte').then((mod) => {
-      if (active) SchemaView = mod.default;
-    });
+    void import('./PluginSchemaView.svelte').then(
+      (mod) => {
+        if (active) SchemaView = mod.default;
+      },
+      (err: unknown) => {
+        console.error('[plugins] failed to load schema view', err);
+        if (active)
+          loadError = err instanceof Error ? err.message : String(err);
+      }
+    );
     return () => {
       active = false;
     };
   });
 </script>
 
-{#if SchemaView}
+{#if loadError}
+  <p class="p-3 text-xs text-destructive">{loadError}</p>
+{:else if SchemaView}
   {#key source}
     <SchemaView {ref} {source} {notes} />
   {/key}
