@@ -1,37 +1,43 @@
-//! Dedicated-worker binding for the SQLite compatibility proof.
+//! Dedicated-worker binding for the SQLite compatibility proof and browser vault.
 #![cfg(target_arch = "wasm32")]
 
 mod demo;
-mod picked_files;
 mod receipts;
+#[cfg(feature = "sync")]
 mod remote;
 
 use mindstream_storage_core::error::AppError;
-use mindstream_storage_core::import::{self, ImportFiles, ImportSourceKind};
 use mindstream_storage_core::{asset_hash, backup, demo_notes, migrations, proof, vault_api};
-use picked_files::{BrowserFiles, PickedFiles};
 use rusqlite::backup::{Backup, StepResult};
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 use sqlite_wasm_vfs::sahpool::{install, OpfsSAHPoolCfg, OpfsSAHPoolUtil};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
-use std::sync::atomic::AtomicBool;
 use std::sync::MutexGuard;
 
 use mindstream_storage_core::db::Db;
 use wasm_bindgen::prelude::*;
 
 #[derive(Serialize)]
-struct StorageError {
+struct StorageError<'a> {
     code: &'static str,
     message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<&'a str>,
+}
+
+fn to_js_json<T: Serialize>(value: &T) -> Result<JsValue, JsValue> {
+    let text = serde_json::to_string(value)
+        .map_err(|_| JsValue::from_str("Could not encode storage value"))?;
+    js_sys::JSON::parse(&text).map_err(|_| JsValue::from_str("Could not decode storage value"))
 }
 
 fn error(message: impl std::fmt::Display) -> JsValue {
-    serde_wasm_bindgen::to_value(&StorageError {
+    to_js_json(&StorageError {
         code: "database",
         message: message.to_string(),
+        reason: None,
     })
     .unwrap_or_else(|_| JsValue::from_str("Could not encode storage error"))
 }
@@ -47,30 +53,32 @@ const STAGED_BACKUP: &str = "/staged-backup.sqlite3";
 /// halfway leaves beside it. The pool deletes exactly the name it is given,
 /// and a stray journal would hold one of its few files until the next backup.
 fn delete_scratch(pool: &OpfsSAHPoolUtil, name: &str) {
-    let _ = pool.delete_db(name);
-    let _ = pool.delete_db(&format!("{name}-journal"));
+    if pool.exists(name).unwrap_or(false) {
+        let _ = pool.delete_db(name);
+    }
+    let journal = format!("{name}-journal");
+    if pool.exists(&journal).unwrap_or(false) {
+        let _ = pool.delete_db(&journal);
+    }
 }
 
-/// Give a database from before the baseline another name, so that a fresh one
-/// is started in its place. Nothing reads the old one again. A database of a
-/// newer app stays, and opening it fails.
-fn set_aside_obsolete(
+/// Open `name`, setting aside a database from before the baseline in one pass
+/// so normal launches open SQLite only once. A database of a newer app stays,
+/// and `migrations::run` refuses it.
+fn open_current_connection(
     pool: &OpfsSAHPoolUtil,
     name: &str,
-) -> Result<(), mindstream_storage_core::error::AppError> {
-    if !pool.exists(name).unwrap_or(false) {
-        return Ok(());
-    }
-    // Opening it rolls back a write that was interrupted, journal and all.
+) -> Result<Connection, mindstream_storage_core::error::AppError> {
+    let existed = pool.exists(name).unwrap_or(false);
     let conn = Connection::open(name)?;
-    if migrations::lineage(&conn)? != migrations::Lineage::Obsolete {
-        return Ok(());
+    if existed && migrations::lineage(&conn)? == migrations::Lineage::Obsolete {
+        conn.close().map_err(|(_, err)| err)?;
+        let aside = format!("obsolete-{}-{name}", chrono::Utc::now().timestamp_millis());
+        pool.rename_db(name, &aside)
+            .map_err(|err| AppError::InvalidArg(format!("set the old database aside: {err}")))?;
+        return Ok(Connection::open(name)?);
     }
-    conn.close().map_err(|(_, err)| err)?;
-    let aside = format!("obsolete-{}-{name}", chrono::Utc::now().timestamp_millis());
-    pool.rename_db(name, &aside)
-        .map_err(|err| AppError::InvalidArg(format!("set the old database aside: {err}")))?;
-    Ok(())
+    Ok(conn)
 }
 
 /// A restore holds the vault, a staged backup and a safety snapshot at once,
@@ -86,7 +94,10 @@ const MAX_BACKUP_BYTES: i64 = 1 << 30;
 /// the system, as the page reads them.
 #[wasm_bindgen]
 pub fn set_device_name(name: String) {
+    #[cfg(feature = "sync")]
     mindstream_sync_core::device::set_name(name);
+    #[cfg(not(feature = "sync"))]
+    let _ = name;
 }
 
 #[derive(Serialize)]
@@ -126,12 +137,26 @@ fn check_vault_id(id: &str) -> Result<(), JsValue> {
     }
 }
 
+fn configure_connection(conn: &Connection) -> Result<(), rusqlite::Error> {
+    // SAH pools do not coordinate shared-memory WAL. Use durable rollback
+    // journals, with all access serialized by one worker.
+    let mode: String = conn.query_row("PRAGMA journal_mode", [], |r| r.get(0))?;
+    if !mode.eq_ignore_ascii_case("delete") {
+        conn.pragma_update(None, "journal_mode", "DELETE")?;
+    }
+    conn.pragma_update(None, "synchronous", "FULL")?;
+    Ok(())
+}
+
 #[wasm_bindgen]
 pub struct BrowserDatabase {
     /// Shared with the sync running beside the queue, see `remote`.
     conn: Option<Rc<Db>>,
+    #[cfg(feature = "sync")]
     remote: Rc<remote::Remote>,
     pool: OpfsSAHPoolUtil,
+    db_name: &'static str,
+    is_proof: bool,
     /// The token of the backup in `STAGED_BACKUP`, if one is waiting.
     staged: Option<String>,
 }
@@ -140,17 +165,17 @@ pub struct BrowserDatabase {
 impl BrowserDatabase {
     /// The worker must hold the origin's pool lock before calling this.
     pub async fn open() -> Result<BrowserDatabase, JsValue> {
-        Self::open_database(Store::Proof).await
+        Self::open_database(Store::Proof, None).await
     }
 
     pub async fn open_vault() -> Result<BrowserDatabase, JsValue> {
-        Self::open_database(Store::Vault).await
+        Self::open_database(Store::Vault, None).await
     }
 
     /// A vault the user created besides the first. The worker holds its lock.
     pub async fn open_named_vault(id: String) -> Result<BrowserDatabase, JsValue> {
         check_vault_id(&id)?;
-        Self::open_database(Store::Named(&id)).await
+        Self::open_database(Store::Named(&id), None).await
     }
 
     pub async fn open_test_vault(
@@ -158,15 +183,43 @@ impl BrowserDatabase {
         language: Option<String>,
     ) -> Result<BrowserDatabase, JsValue> {
         check_vault_id(&id)?;
-        Self::open_database(Store::Test(&id, language.as_deref())).await
+        Self::open_database(Store::Test(&id, language.as_deref()), None).await
+    }
+
+    /// Open the vault while preserving a backup staged by the slim Wasm module
+    /// prior to upgrading to the sync-enabled module.
+    pub async fn open_for_handoff(
+        scope: &str,
+        vault_id: Option<String>,
+        test_id: Option<String>,
+        language: Option<String>,
+        staged_token: Option<String>,
+    ) -> Result<BrowserDatabase, JsValue> {
+        if scope != "vault" {
+            return Self::open_database(Store::Proof, staged_token).await;
+        }
+        if let Some(id) = test_id {
+            check_vault_id(&id)?;
+            return Self::open_database(Store::Test(&id, language.as_deref()), staged_token).await;
+        }
+        if let Some(id) = vault_id {
+            check_vault_id(&id)?;
+            return Self::open_database(Store::Named(&id), staged_token).await;
+        }
+        Self::open_database(Store::Vault, staged_token).await
+    }
+
+    /// Active staged backup token, if a backup preview is currently open.
+    pub fn staged_token(&self) -> Option<String> {
+        self.staged.clone()
     }
 
     pub fn invoke(
         &mut self,
-        request: JsValue,
+        request_json: &str,
         recovery_token: Option<String>,
     ) -> Result<String, JsValue> {
-        let request = serde_wasm_bindgen::from_value::<vault_api::VaultRequest>(request)
+        let request = serde_json::from_str::<vault_api::VaultRequest>(request_json)
             .map_err(|e| command_error(AppError::InvalidArg(e.to_string())))?;
         let note_id = match &request {
             vault_api::VaultRequest::SaveNote { input } => Some(input.id.as_str()),
@@ -200,8 +253,9 @@ impl BrowserDatabase {
 
     /// Start a request that reaches the sync server, see `remote`. The
     /// promise settles when it is done; storage requests run meanwhile.
-    pub fn remote(&self, request: JsValue) -> Result<js_sys::Promise, JsValue> {
-        let request = serde_wasm_bindgen::from_value::<remote::RemoteRequest>(request)
+    #[cfg(feature = "sync")]
+    pub fn remote(&self, request_json: &str) -> Result<js_sys::Promise, JsValue> {
+        let request = serde_json::from_str::<remote::RemoteRequest>(request_json)
             .map_err(|e| command_error(AppError::InvalidArg(e.to_string())))?;
         let db = self
             .conn
@@ -225,7 +279,6 @@ impl BrowserDatabase {
             query,
             &|| false,
             &mut |batch| {
-                // One string and JSON.parse, as in `invoke`.
                 if let Some(batch) = serde_json::to_string(&batch)
                     .ok()
                     .and_then(|text| js_sys::JSON::parse(&text).ok())
@@ -267,7 +320,7 @@ impl BrowserDatabase {
 
     pub fn verify(&mut self) -> Result<JsValue, JsValue> {
         let report = proof::verify(&mut *self.connection()?).map_err(error)?;
-        serde_wasm_bindgen::to_value(&report).map_err(error)
+        to_js_json(&report)
     }
 
     pub fn write(&mut self, body: &str) -> Result<(), JsValue> {
@@ -310,9 +363,7 @@ impl BrowserDatabase {
             backup::merge_into(&mut *self.connection()?, &staged).map_err(command_error)?;
         drop(staged);
         self.discard_staged();
-        report
-            .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
-            .map_err(error)
+        to_js_json(&report)
     }
 
     /// Replace the vault with the staged backup and close it, so that the page
@@ -358,78 +409,10 @@ impl BrowserDatabase {
         }
     }
 
-    /// Work out which format the user picked. `name` is the folder's or the
-    /// file's, and `single` says which of the two they chose.
-    pub fn import_detect(
-        &self,
-        picked: PickedFiles,
-        name: &str,
-        single: bool,
-    ) -> Result<JsValue, JsValue> {
-        let (kind, suggested_name) = if single {
-            let kind = import::detect::detect_file_kind(name).ok_or_else(|| {
-                command_error(AppError::InvalidArg(
-                    "pick a folder of notes, an Evernote .enex file, or a Joplin .jex export"
-                        .into(),
-                ))
-            })?;
-            let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
-            (kind, stem)
-        } else {
-            let files = BrowserFiles::new(picked);
-            (import::detect::detect_directory_kind(&files), name)
-        };
-        import::DetectedSource {
-            kind,
-            path: name.to_string(),
-            suggested_name: suggested_name.to_string(),
-        }
-        .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
-        .map_err(error)
-    }
-
-    /// Run an import as one transaction. A cancel terminates this worker, and
-    /// opening the database again rolls the whole import back.
-    pub fn import_notes(
-        &mut self,
-        picked: PickedFiles,
-        name: &str,
-        options: JsValue,
-        on_progress: &js_sys::Function,
-    ) -> Result<JsValue, JsValue> {
-        let options: import::ImportOptions =
-            serde_wasm_bindgen::from_value(options).map_err(error)?;
-        let files = BrowserFiles::new(picked);
-        let kind = match options.kind {
-            Some(kind) => kind,
-            None => import::detect::detect_file_kind(name)
-                .unwrap_or_else(|| import::detect::detect_directory_kind(&files)),
-        };
-        let files = import::open_files(kind, Box::new(files), name).map_err(command_error)?;
-        let mut source = import::build_source(kind, files, name);
-        let report = import::run_import_in_one_transaction(
-            &mut *self.connection()?,
-            source.as_mut(),
-            &options,
-            &AtomicBool::new(false),
-            |progress| {
-                if let Ok(progress) =
-                    progress.serialize(&serde_wasm_bindgen::Serializer::json_compatible())
-                {
-                    let _ = on_progress.call1(&JsValue::NULL, &progress);
-                }
-            },
-        )
-        .map_err(command_error)?;
-        report
-            .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
-            .map_err(error)
-    }
-
-    /// The worker lets every remote call end first, so nothing else holds
-    /// the connection.
-    pub fn close(&mut self) -> Result<(), JsValue> {
-        self.remote.sign_out_locally();
+    /// Temporarily release the SQLite connection and OPFS handles without
+    /// dropping the signed-in session, so the lazy import module can write to
+    /// the same pool.
+    pub fn pause(&mut self) -> Result<(), JsValue> {
         if let Some(db) = self.conn.take() {
             let db = Rc::try_unwrap(db).map_err(|db| {
                 self.conn = Some(db);
@@ -442,10 +425,78 @@ impl BrowserDatabase {
         }
         self.pool.pause_vfs().map_err(error)
     }
+
+    /// Read and clear the durable receipt of an import that committed in the
+    /// lazy importer module. Returns `null` if the import rolled back or never
+    /// recorded a receipt for `token`.
+    pub fn take_import_receipt(&self, token: &str) -> Result<JsValue, JsValue> {
+        let conn = self.connection()?;
+        if !conn
+            .table_exists(None, "browser_import_receipts")
+            .map_err(error)?
+        {
+            return Ok(JsValue::NULL);
+        }
+        let report: Option<String> = conn
+            .query_row(
+                "SELECT report FROM browser_import_receipts WHERE token = ?1",
+                [token],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(error)?;
+        if report.is_some() {
+            let _ = conn.execute(
+                "DELETE FROM browser_import_receipts WHERE token = ?1",
+                [token],
+            );
+        }
+        match report {
+            Some(text) => js_sys::JSON::parse(&text)
+                .map_err(|_| JsValue::from_str("Could not decode import receipt")),
+            None => Ok(JsValue::NULL),
+        }
+    }
+
+    /// Reacquire the OPFS handles and reopen the SQLite connection after
+    /// `pause`.
+    pub async fn resume(&mut self) -> Result<(), JsValue> {
+        self.pool.unpause_vfs().await.map_err(error)?;
+        let opened = (|| {
+            let mut conn = Connection::open(self.db_name).map_err(error)?;
+            migrations::run(&mut conn).map_err(command_error)?;
+            configure_connection(&conn).map_err(error)?;
+            if !self.is_proof {
+                receipts::install(&conn).map_err(error)?;
+            }
+            Ok(conn)
+        })();
+        match opened {
+            Ok(conn) => {
+                self.conn = Some(Rc::new(Db::new(conn)));
+                Ok(())
+            }
+            Err(err) => {
+                let _ = self.pool.pause_vfs();
+                Err(err)
+            }
+        }
+    }
+
+    /// The worker lets every remote call end first, so nothing else holds
+    /// the connection.
+    pub fn close(&mut self) -> Result<(), JsValue> {
+        #[cfg(feature = "sync")]
+        self.remote.sign_out_locally();
+        self.pause()
+    }
 }
 
 impl BrowserDatabase {
-    async fn open_database(store: Store<'_>) -> Result<BrowserDatabase, JsValue> {
+    async fn open_database(
+        store: Store<'_>,
+        staged_token: Option<String>,
+    ) -> Result<BrowserDatabase, JsValue> {
         let is_proof = matches!(store, Store::Proof);
         let (directory, vfs_name) = match store {
             Store::Proof => (".mindstream-sqlite-proof".into(), "mindstream-proof".into()),
@@ -465,22 +516,25 @@ impl BrowserDatabase {
         let cfg = OpfsSAHPoolCfg {
             directory,
             vfs_name,
+            initial_capacity: POOL_CAPACITY,
             ..Default::default()
         };
         let pool = install::<sqlite_wasm_rs::WasmOsCallback>(&cfg, true)
             .await
             .map_err(error)?;
-        pool.reserve_minimum_capacity(POOL_CAPACITY)
-            .await
-            .map_err(error)?;
+        if pool.get_capacity() < POOL_CAPACITY {
+            if let Err(err) = pool.reserve_minimum_capacity(POOL_CAPACITY).await {
+                let _ = pool.pause_vfs();
+                return Err(error(err));
+            }
+        }
+        let db_name = if is_proof {
+            "proof.sqlite3"
+        } else {
+            "notes.sqlite3"
+        };
         let opened = (|| {
-            let name = if is_proof {
-                "proof.sqlite3"
-            } else {
-                "notes.sqlite3"
-            };
-            set_aside_obsolete(&pool, name)?;
-            let mut conn = Connection::open(name)?;
+            let mut conn = open_current_connection(&pool, db_name)?;
             // First, so that a database of a newer app is refused before a
             // pragma writes to it.
             let fresh = if is_proof {
@@ -488,39 +542,56 @@ impl BrowserDatabase {
             } else {
                 receipts::migrate(&mut conn)?
             };
-            // SAH pools do not coordinate shared-memory WAL. Use durable
-            // rollback journals, with all access serialized by one worker.
-            conn.pragma_update(None, "journal_mode", "DELETE")?;
-            conn.pragma_update(None, "synchronous", "FULL")?;
+            configure_connection(&conn)?;
             // The first sync of a run asks the server about everything, as
             // in the native app: it raises every space this account owns.
-            if !is_proof {
-                mindstream_sync_core::sync::forget_account_cursor(&conn)?;
-            }
-            // A vault the user creates starts empty, as in the released app.
-            if fresh && !matches!(store, Store::Proof | Store::Named(_)) {
-                let tx = conn.transaction()?;
-                match store {
-                    Store::Test("pages-demo", language) => demo::seed(&tx, language)?,
-                    _ => demo_notes::seed(&tx)?,
+            if !is_proof && !fresh {
+                let has_cursor: bool = conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM account WHERE stoken IS NOT NULL)",
+                    [],
+                    |r| r.get(0),
+                )?;
+                if has_cursor {
+                    conn.execute(
+                        "UPDATE account SET stoken = NULL WHERE stoken IS NOT NULL",
+                        [],
+                    )?;
                 }
-                tx.commit()?;
             }
-            if !is_proof {
+            if fresh && !is_proof {
+                let tx = conn.transaction()?;
+                // A vault the user creates starts empty, as in the released app.
+                if !matches!(store, Store::Named(_)) {
+                    match store {
+                        Store::Test("pages-demo", language) => demo::seed(&tx, language)?,
+                        _ => demo_notes::seed(&tx)?,
+                    }
+                }
+                receipts::create_table(&tx)?;
+                tx.commit()?;
+                receipts::install_temp(&conn)?;
+            } else if !is_proof {
                 receipts::install(&conn)?;
             }
             Ok::<_, mindstream_storage_core::error::AppError>(conn)
         })();
         match opened {
             Ok(conn) => {
-                // A backup or import left here by a closed tab has no owner.
+                // A backup or import left here by a closed tab has no owner,
+                // unless this open is a same-tab sync upgrade preserving a
+                // staged preview.
                 delete_scratch(&pool, BACKUP_SNAPSHOT);
-                delete_scratch(&pool, STAGED_BACKUP);
+                if staged_token.is_none() {
+                    delete_scratch(&pool, STAGED_BACKUP);
+                }
                 Ok(Self {
                     conn: Some(Rc::new(Db::new(conn))),
+                    #[cfg(feature = "sync")]
                     remote: Rc::default(),
                     pool,
-                    staged: None,
+                    db_name,
+                    is_proof,
+                    staged: staged_token,
                 })
             }
             Err(err) => {
@@ -563,9 +634,7 @@ impl BrowserDatabase {
         drop(staged);
         drop(live);
         self.staged = Some(token);
-        preview
-            .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
-            .map_err(error)
+        to_js_json(&preview)
     }
 
     fn require_staged(&self, token: &str) -> Result<(), JsValue> {
@@ -602,7 +671,10 @@ impl BrowserDatabase {
 
         let mut snapshot = Connection::open(BACKUP_SNAPSHOT).map_err(error)?;
         snapshot
-            .execute("DROP TABLE IF EXISTS browser_write_receipts", [])
+            .execute_batch(
+                "DROP TABLE IF EXISTS browser_write_receipts;
+                 DROP TABLE IF EXISTS browser_import_receipts;",
+            )
             .map_err(error)?;
         backup::leave_device_secrets_out(&snapshot).map_err(command_error)?;
         // A browser ships no plugins, so none of them count as built in here.
@@ -615,14 +687,12 @@ impl BrowserDatabase {
 
         let database = self.pool.export_db(BACKUP_SNAPSHOT).map_err(error)?;
         manifest.data_db_sha256 = Some(asset_hash::content_hash(&database));
-        let report = BrowserBackup {
+        let report = to_js_json(&BrowserBackup {
             manifest: serde_json::to_string_pretty(&manifest).map_err(error)?,
             filename: backup::suggested_filename(),
             counts: manifest.contents.counts,
             account_present: manifest.account_present_at_export,
-        }
-        .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
-        .map_err(error)?;
+        })?;
         js_sys::Reflect::set(
             &report,
             &JsValue::from_str("database"),
@@ -650,15 +720,17 @@ fn command_error(error: AppError) -> JsValue {
             "refused"
         }
     };
-    let mut payload = serde_json::json!({"code": code, "message": error.to_string()});
-    match error {
-        AppError::Refused { reason, .. } => payload["reason"] = reason.into(),
+    let reason = match &error {
+        AppError::Refused { reason, .. } => Some(*reason),
         AppError::OverLimit { reason, .. } | AppError::ServerRefused { reason, .. } => {
-            payload["reason"] = reason.into()
+            Some(reason.as_str())
         }
-        _ => {}
-    }
-    payload
-        .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
-        .unwrap_or_else(|_| JsValue::from_str("Cannot encode storage error"))
+        _ => None,
+    };
+    to_js_json(&StorageError {
+        code,
+        message: error.to_string(),
+        reason,
+    })
+    .unwrap_or_else(|_| JsValue::from_str("Cannot encode storage error"))
 }

@@ -152,6 +152,19 @@ async function browserInk(
   subject: CallSubject
 ): Promise<HostInkSubject> {
   const snapshot = await inkSubject(pluginId, subject.noteId, subject.pageId);
+  let rendered: { png: Uint8Array; signature: string } | undefined;
+  if (snapshot?.render) {
+    if (snapshot.render.png.length > 0) {
+      rendered = {
+        png: new Uint8Array(snapshot.render.png),
+        signature: snapshot.render.signature
+      };
+    } else if (snapshot.render.strokes?.length) {
+      const { renderInkStrokesToPng } = await import('$lib/ink/render-png');
+      const png = await renderInkStrokesToPng(snapshot.render.strokes);
+      if (png) rendered = { png, signature: snapshot.render.signature };
+    }
+  }
   return {
     noteId: subject.noteId,
     pageId: subject.pageId,
@@ -164,12 +177,7 @@ async function browserInk(
             hasStrokes: p.hasStrokes,
             recognized: p.recognized ?? undefined
           })),
-          rendered: snapshot.render
-            ? {
-                png: new Uint8Array(snapshot.render.png),
-                signature: snapshot.render.signature
-              }
-            : undefined
+          rendered
         }
       : undefined
   };

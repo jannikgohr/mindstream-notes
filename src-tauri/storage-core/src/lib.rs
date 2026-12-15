@@ -11,6 +11,7 @@ pub mod error;
 pub mod favourites;
 pub mod handwriting;
 pub mod history;
+#[cfg(feature = "import")]
 pub mod import;
 pub mod migrations;
 pub mod move_rules;

@@ -38,16 +38,18 @@ fn migrate_with(
         Vec::new()
     };
     let fresh = run(conn)?;
-    let tx = conn.transaction()?;
-    for (before, id, token) in held {
-        if before.is_some() && content(&tx, &id)? == before {
-            tx.execute(
-                "INSERT INTO browser_write_receipts (note_id, token) VALUES (?1, ?2)",
-                [&id, &token],
-            )?;
+    if !held.is_empty() {
+        let tx = conn.transaction()?;
+        for (before, id, token) in held {
+            if before.is_some() && content(&tx, &id)? == before {
+                tx.execute(
+                    "INSERT INTO browser_write_receipts (note_id, token) VALUES (?1, ?2)",
+                    [&id, &token],
+                )?;
+            }
         }
+        tx.commit()?;
     }
-    tx.commit()?;
     Ok(fresh)
 }
 
@@ -71,13 +73,18 @@ fn content(conn: &Connection, id: &str) -> rusqlite::Result<Option<[u8; 32]>> {
     .optional()
 }
 
-pub fn install(conn: &Connection) -> rusqlite::Result<()> {
+pub fn create_table(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS browser_write_receipts (
             note_id TEXT PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE,
             token TEXT NOT NULL
-         ) STRICT;
-         CREATE TEMP TABLE IF NOT EXISTS browser_write_context (note_id TEXT, token TEXT) STRICT;
+         ) STRICT;",
+    )
+}
+
+pub fn install_temp(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "CREATE TEMP TABLE IF NOT EXISTS browser_write_context (note_id TEXT, token TEXT) STRICT;
          INSERT INTO browser_write_context SELECT NULL, NULL
             WHERE NOT EXISTS (SELECT 1 FROM browser_write_context);
          CREATE TEMP TRIGGER IF NOT EXISTS browser_note_receipt
@@ -88,6 +95,13 @@ pub fn install(conn: &Connection) -> rusqlite::Result<()> {
                 WHERE note_id = NEW.id AND token IS NOT NULL;
          END;",
     )
+}
+
+pub fn install(conn: &Connection) -> rusqlite::Result<()> {
+    if !conn.table_exists(None, "browser_write_receipts")? {
+        create_table(conn)?;
+    }
+    install_temp(conn)
 }
 
 pub fn context(conn: &Connection, write: Option<(&str, &str)>) -> rusqlite::Result<()> {

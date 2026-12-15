@@ -6,6 +6,7 @@
  * rest in both.
  */
 
+import type { RenderInkStroke } from '$lib/ink/render-png';
 import {
   assertBoolean,
   assertRecord,
@@ -90,7 +91,12 @@ export interface InkSubject {
   editable: boolean;
   active: boolean;
   pages: InkPageInfo[];
-  render: { pageId: string; signature: string; png: number[] } | null;
+  render: {
+    pageId: string;
+    signature: string;
+    png: number[];
+    strokes?: RenderInkStroke[];
+  } | null;
 }
 
 export type WriteOutcome =

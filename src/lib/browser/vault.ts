@@ -59,7 +59,10 @@ let firstOpenSettled: () => void;
 const firstOpen = new Promise<void>((resolve) => {
   firstOpenSettled = resolve;
 });
-const notesImportAttempts = new Set<{ cancelled: boolean }>();
+const notesImportAttempts = new Set<{
+  cancelled: boolean;
+  committed?: unknown;
+}>();
 
 function failedReset(cause?: unknown): StorageError {
   const error = cause ? storageError(cause) : { code: 'refused' as const };
@@ -381,34 +384,77 @@ export async function importBrowserNotes(
   options: Record<string, unknown>,
   onProgress: (progress: ImportProgressMessage) => void
 ): Promise<unknown> {
-  const attempt = { cancelled: false };
+  const attempt: { cancelled: boolean; committed?: unknown } = {
+    cancelled: false
+  };
   notesImportAttempts.add(attempt);
   let connection: BrowserStorageClient | undefined;
+  let started = false;
+  const receiptToken = crypto.randomUUID();
+  const handleProgress = (progress: ImportProgressMessage) => {
+    if (progress.phase === 'committed' && progress.committed !== undefined) {
+      attempt.committed = progress.committed;
+    }
+    onProgress?.(progress);
+  };
   try {
     await requireVaultAccess('importing notes');
     connection = await connect();
     if (attempt.cancelled) throw { code: 'closed' };
-    connection.onProgress = onProgress;
+    connection.onProgress = handleProgress;
+    started = true;
     const imported = await connection.request(
       'notesImport',
-      { source, options },
+      { source, options, receiptToken },
       NOTES_IMPORT_TIMEOUT_MS
     );
     askToPersistAfterWrite();
     return imported;
+  } catch (error) {
+    // Once the importer committed to OPFS, neither a post-commit reopen failure
+    // nor a Cancel click handled before the `committed` progress arrived may
+    // treat the saved notes as rolled back.
+    if (attempt.committed !== undefined) {
+      askToPersistAfterWrite();
+      return attempt.committed;
+    }
+    if (
+      started &&
+      (attempt.cancelled ||
+        connection?.isClosed ||
+        storageError(error).code === 'closed')
+    ) {
+      const reconnected = await connect().catch(() => undefined);
+      const committed = reconnected
+        ? await reconnected
+            .request('notesImportReceipt', { token: receiptToken })
+            .catch(() => null)
+        : null;
+      if (committed !== null && committed !== undefined) {
+        attempt.committed = committed;
+        askToPersistAfterWrite();
+        return committed;
+      }
+    }
+    throw error;
   } finally {
     notesImportAttempts.delete(attempt);
-    if (connection?.onProgress === onProgress)
+    if (connection?.onProgress === handleProgress)
       connection.onProgress = undefined;
   }
 }
 
 /** A busy worker can't read a cancel message, so stop it. The import is one
  * transaction, so the next call reconnects and the vault's open rolls all of it
- * back. */
+ * back. Once the worker reports `committed`, stopping is a no-op. */
 export function cancelBrowserNotesImport(): void {
-  if (notesImportAttempts.size === 0) return;
-  for (const attempt of notesImportAttempts) attempt.cancelled = true;
+  let cancellable = false;
+  for (const attempt of notesImportAttempts) {
+    if (attempt.committed !== undefined) continue;
+    attempt.cancelled = true;
+    cancellable = true;
+  }
+  if (!cancellable) return;
   client?.dispose();
 }
 

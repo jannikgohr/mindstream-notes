@@ -162,3 +162,16 @@ pub fn note_word_count_inner(conn: &Connection, note_id: &str) -> AppResult<i64>
     };
     Ok(words)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn combining_alphabetic_marks_do_not_merge_words() {
+        // U+0345 (COMBINING GREEK YPOGEGRAMMENI) is Alphabetic (Other_Alphabetic)
+        // but has general category Mn, not L or N.
+        assert_eq!(word_tokens("a\u{0345}b"), vec!["a", "b"]);
+        assert_eq!(count_words("a\u{0345}b"), 2);
+    }
+}

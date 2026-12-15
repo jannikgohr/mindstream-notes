@@ -79,9 +79,14 @@ export interface StorageMethods {
   importCleanup: { args: { token: string }; result: void };
   notesDetect: { args: { source: PickedSource }; result: unknown };
   notesImport: {
-    args: { source: PickedSource; options: Record<string, unknown> };
+    args: {
+      source: PickedSource;
+      options: Record<string, unknown>;
+      receiptToken?: string;
+    };
     result: unknown;
   };
+  notesImportReceipt: { args: { token: string }; result: unknown };
   prepareInterruptedWrite: { args: undefined; result: void };
   checkInterruptedWrite: { args: undefined; result: number };
   verify: { args: undefined; result: ProofReport };
@@ -107,6 +112,7 @@ export const STORAGE_METHOD_SCOPE = {
   importCleanup: 'vault',
   notesDetect: 'vault',
   notesImport: 'vault',
+  notesImportReceipt: 'vault',
   prepareInterruptedWrite: 'proof',
   checkInterruptedWrite: 'proof',
   verify: 'proof',
@@ -255,9 +261,24 @@ export function parseRequest(value: unknown): StorageRequest {
       (request.method === 'notesImport' &&
         (!('options' in request.args) ||
           !request.args.options ||
-          typeof request.args.options !== 'object'))
+          typeof request.args.options !== 'object' ||
+          ('receiptToken' in request.args &&
+            request.args.receiptToken !== undefined &&
+            (typeof request.args.receiptToken !== 'string' ||
+              !request.args.receiptToken.length ||
+              request.args.receiptToken.length > 128))))
     )
       throw new Error('Import requires picked files');
+  } else if (request.method === 'notesImportReceipt') {
+    if (
+      !request.args ||
+      typeof request.args !== 'object' ||
+      !('token' in request.args) ||
+      typeof request.args.token !== 'string' ||
+      !request.args.token.length ||
+      request.args.token.length > 128
+    )
+      throw new Error('notesImportReceipt requires a token');
   } else if (request.method === 'importBegin') {
     if (
       !request.args ||
@@ -359,7 +380,8 @@ export function parseResult<K extends StorageMethod>(
     method === 'importBegin' ||
     method === 'importMerge' ||
     method === 'notesDetect' ||
-    method === 'notesImport'
+    method === 'notesImport' ||
+    method === 'notesImportReceipt'
   )
     return value as StorageMethods[K]['result'];
   if (method === 'verify') {

@@ -98,6 +98,12 @@ const CRATES = {
     {
       title: "The web app's storage engine, as WebAssembly [web]",
       manifest: 'src-tauri/browser-wasm/Cargo.toml',
+      features: ['sync'],
+      targets: WASM
+    },
+    {
+      title: "The web app's note importer, as WebAssembly [web]",
+      manifest: 'src-tauri/browser-import-wasm/Cargo.toml',
       targets: WASM
     },
     {
@@ -433,6 +439,9 @@ async function collectCrates(file) {
         '--manifest-path',
         build.manifest,
         ...(build.workspace ? ['--workspace'] : []),
+        ...(build.features?.length
+          ? ['--features', build.features.join(' ')]
+          : []),
         ...build.targets.flatMap((target) => ['--target', target])
       ]);
       return { title: build.title, ...summarize(JSON.parse(report)) };

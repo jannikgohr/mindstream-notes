@@ -11,7 +11,7 @@ test-support = ["mindstream-storage-core/test-support"]
 e2e = []
 
 [dependencies]
-mindstream-storage-core = { path = "../storage-core" }
+mindstream-storage-core = { path = "../storage-core", default-features = false }
 etebase = { path = "../../vendor/etebase-rs" }
 rusqlite = "=0.39.0"
 serde = { version = "1", features = ["derive"] }

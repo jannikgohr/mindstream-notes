@@ -101,10 +101,12 @@ fn signature_follows_geometry_not_style() {
     assert_ne!(signature(&moved), signature(&page));
 }
 
+#[cfg(feature = "render")]
 fn decode_png(bytes: &[u8]) -> Pixmap {
     Pixmap::decode_png(bytes).unwrap()
 }
 
+#[cfg(feature = "render")]
 #[test]
 fn renders_strokes_cropped_with_padding_on_white() {
     let mut wide = stroke(&[(100.0, 200.0), (300.0, 200.0)]);
@@ -120,6 +122,7 @@ fn renders_strokes_cropped_with_padding_on_white() {
     assert_eq!(at(156, 56).red(), 0);
 }
 
+#[cfg(feature = "render")]
 #[test]
 fn scales_large_pages_down_and_keeps_lone_points() {
     let wide = render_png(&[
@@ -140,6 +143,7 @@ fn scales_large_pages_down_and_keeps_lone_points() {
     assert!(dot.red() < 128, "the lone point should be drawn");
 }
 
+#[cfg(feature = "render")]
 #[test]
 fn renders_nothing_without_finite_points() {
     assert!(render_png(&[]).is_none());
