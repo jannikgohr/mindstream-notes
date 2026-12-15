@@ -305,30 +305,92 @@ fn col_opt_i64(row: &rusqlite::Row<'_>, idx: usize) -> AppResult<Option<i64>> {
     })
 }
 
-fn load_all_tags(conn: &Connection) -> AppResult<HashMap<String, Vec<String>>> {
+/// Compact tag index for every note in one scan.
+///
+/// Stores each unique tag string once in `interned`, packs all per-note tag
+/// indices into one flat `Vec<u32>`, and maps each note id to its `(start, len)`
+/// slice in `indices`. Avoids duplicating tag strings and allocating a `Vec`
+/// per note during large-vault tree snapshots.
+struct TagTable {
+    interned: Vec<String>,
+    indices: Vec<u32>,
+    ranges: HashMap<Box<str>, (u32, u32)>,
+}
+
+impl TagTable {
+    fn is_empty(&self) -> bool {
+        self.ranges.is_empty()
+    }
+
+    fn len(&self) -> usize {
+        self.ranges.len()
+    }
+
+    fn tags_for<'a>(&'a self, note_id: &str) -> impl Iterator<Item = &'a str> + 'a {
+        let slice = self
+            .ranges
+            .get(note_id)
+            .map(|&(start, len)| &self.indices[start as usize..(start + len) as usize])
+            .unwrap_or(&[]);
+        slice
+            .iter()
+            .map(|&idx| self.interned[idx as usize].as_str())
+    }
+
+    fn owned_tags_for(&self, note_id: &str) -> Vec<String> {
+        let Some(&(start, len)) = self.ranges.get(note_id) else {
+            return Vec::new();
+        };
+        let slice = &self.indices[start as usize..(start + len) as usize];
+        let mut out = Vec::with_capacity(slice.len());
+        for &idx in slice {
+            out.push(self.interned[idx as usize].clone());
+        }
+        out
+    }
+}
+
+fn load_all_tags(conn: &Connection) -> AppResult<TagTable> {
     // PRIMARY KEY (note_id, tag) serves this order directly from the index,
     // so consecutive rows for one note are adjacent and already tag-sorted.
     let mut stmt = conn.prepare("SELECT note_id, tag FROM note_tags ORDER BY note_id, tag")?;
     let mut rows = stmt.query([])?;
-    let mut out: HashMap<String, Vec<String>> = HashMap::new();
+    let mut interned: Vec<String> = Vec::new();
+    let mut tag_ids: HashMap<String, u32> = HashMap::new();
+    let mut indices: Vec<u32> = Vec::new();
+    let mut ranges: HashMap<Box<str>, (u32, u32)> = HashMap::new();
     let mut current_id: Option<String> = None;
-    let mut current_tags: Vec<String> = Vec::new();
+    let mut current_start: u32 = 0;
     while let Some(row) = rows.next()? {
         let note_id = col_str(row, 0)?;
-        let tag: String = row.get(1)?;
-        if current_id.as_deref() == Some(note_id) {
-            current_tags.push(tag);
+        let tag = col_str(row, 1)?;
+        let tag_idx = if let Some(&idx) = tag_ids.get(tag) {
+            idx
         } else {
+            let idx = interned.len() as u32;
+            let owned = tag.to_string();
+            interned.push(owned.clone());
+            tag_ids.insert(owned, idx);
+            idx
+        };
+        if current_id.as_deref() != Some(note_id) {
             if let Some(prev_id) = current_id.replace(note_id.to_string()) {
-                out.insert(prev_id, std::mem::take(&mut current_tags));
+                let len = indices.len() as u32 - current_start;
+                ranges.insert(prev_id.into_boxed_str(), (current_start, len));
             }
-            current_tags.push(tag);
+            current_start = indices.len() as u32;
         }
+        indices.push(tag_idx);
     }
     if let Some(prev_id) = current_id {
-        out.insert(prev_id, current_tags);
+        let len = indices.len() as u32 - current_start;
+        ranges.insert(prev_id.into_boxed_str(), (current_start, len));
     }
-    Ok(out)
+    Ok(TagTable {
+        interned,
+        indices,
+        ranges,
+    })
 }
 
 fn load_favourite_ids(conn: &Connection) -> AppResult<HashSet<String>> {
@@ -357,7 +419,7 @@ const LIST_ACTIVE_SQL: &str = "SELECT id, parent_collection_id, title, position,
 fn list_with_sql(conn: &Connection, sql: &str) -> AppResult<Vec<NoteSummary>> {
     let favourites = load_favourite_ids(conn)?;
     let pushed = load_pushed_note_ids(conn)?;
-    let mut tags_by_note = load_all_tags(conn)?;
+    let tags_by_note = load_all_tags(conn)?;
     let mut stmt = conn.prepare(sql)?;
     let rows = stmt.query_map([], |row| {
         let id: String = row.get(0)?;
@@ -373,7 +435,7 @@ fn list_with_sql(conn: &Connection, sql: &str) -> AppResult<Vec<NoteSummary>> {
         let tags = if tags_by_note.is_empty() {
             Vec::new()
         } else {
-            tags_by_note.remove(&id).unwrap_or_default()
+            tags_by_note.owned_tags_for(&id)
         };
         Ok(NoteSummary {
             id,
@@ -436,11 +498,30 @@ fn push_json_i64(out: &mut Vec<u8>, value: i64) {
 /// allocating intermediate `NoteSummary` structs or per-row `String`s.
 /// Produces the exact same JSON representation as `serde_json::to_string(&list(conn, true)?)`.
 pub fn write_all_summaries_json(conn: &Connection, out: &mut Vec<u8>) -> AppResult<()> {
+    write_all_summaries_json_mode(conn, out, false)
+}
+
+/// Streams every note summary in a compact JSON representation that omits
+/// default-valued fields (`parent_collection_id: null`, `position: 0`,
+/// `modified == created`, `tags: []`, `trashed: false`, `space_id: "vault"`,
+/// `favourite: false`, `pushed: false`, `note_kind: "markdown"`,
+/// `newer_version: false`). Used by `load_tree` to cut peak wire and parser
+/// memory roughly in half on large vaults.
+pub fn write_all_summaries_compact_json(conn: &Connection, out: &mut Vec<u8>) -> AppResult<()> {
+    write_all_summaries_json_mode(conn, out, true)
+}
+
+fn write_all_summaries_json_mode(
+    conn: &Connection,
+    out: &mut Vec<u8>,
+    compact: bool,
+) -> AppResult<()> {
     let favourites = load_favourite_ids(conn)?;
     let pushed = load_pushed_note_ids(conn)?;
-    let mut tags_by_note = load_all_tags(conn)?;
+    let tags_by_note = load_all_tags(conn)?;
     if !tags_by_note.is_empty() {
-        out.reserve(tags_by_note.len().saturating_mul(420));
+        let per_row = if compact { 180 } else { 420 };
+        out.reserve(tags_by_note.len().saturating_mul(per_row));
     }
     let mut stmt = conn.prepare(LIST_ALL_SQL)?;
     let mut rows = stmt.query([])?;
@@ -478,48 +559,80 @@ pub fn write_all_summaries_json(conn: &Connection, out: &mut Vec<u8>) -> AppResu
 
         out.extend_from_slice(br#"{"id":"#);
         push_json_str(out, id)?;
-        out.extend_from_slice(br#","parent_collection_id":"#);
-        match parent {
-            Some(p) => push_json_str(out, p)?,
-            None => out.extend_from_slice(b"null"),
+        if !compact || parent.is_some() {
+            out.extend_from_slice(br#","parent_collection_id":"#);
+            match parent {
+                Some(p) => push_json_str(out, p)?,
+                None => out.extend_from_slice(b"null"),
+            }
         }
         out.extend_from_slice(br#","title":"#);
         push_json_str(out, title)?;
-        out.extend_from_slice(br#","position":"#);
-        push_json_i64(out, position);
+        if !compact || position != 0 {
+            out.extend_from_slice(br#","position":"#);
+            push_json_i64(out, position);
+        }
         out.extend_from_slice(br#","created":"#);
         push_json_rfc3339(out, created_ms);
-        out.extend_from_slice(br#","modified":"#);
-        push_json_rfc3339(out, modified_ms);
-        out.extend_from_slice(br#","tags":["#);
-        if !tags_by_note.is_empty() {
-            if let Some(tags) = tags_by_note.remove(id) {
-                for (idx, tag) in tags.iter().enumerate() {
+        if !compact || modified_ms != created_ms {
+            out.extend_from_slice(br#","modified":"#);
+            push_json_rfc3339(out, modified_ms);
+        }
+        let has_tags = !tags_by_note.is_empty() && tags_by_note.ranges.contains_key(id);
+        if !compact || has_tags {
+            out.extend_from_slice(br#","tags":["#);
+            if has_tags {
+                for (idx, tag) in tags_by_note.tags_for(id).enumerate() {
                     if idx > 0 {
                         out.push(b',');
                     }
                     push_json_str(out, tag)?;
                 }
             }
+            out.push(b']');
         }
-        out.extend_from_slice(if trashed {
-            br#"],"trashed":true,"space_id":"#
+        if compact {
+            if trashed {
+                out.extend_from_slice(br#","trashed":true"#);
+            }
+            if space_id != "vault" {
+                out.extend_from_slice(br#","space_id":"#);
+                push_json_str(out, space_id)?;
+            }
+            if is_fav {
+                out.extend_from_slice(br#","favourite":true"#);
+            }
+            if is_pushed {
+                out.extend_from_slice(br#","pushed":true"#);
+            }
+            if note_kind_raw != "markdown" {
+                out.extend_from_slice(br#","note_kind":"#);
+                push_json_str(out, note_kind_raw)?;
+            }
+            if newer_version {
+                out.extend_from_slice(br#","newer_version":true"#);
+            }
+            out.push(b'}');
         } else {
-            br#"],"trashed":false,"space_id":"#
-        });
-        push_json_str(out, space_id)?;
-        out.extend_from_slice(match (is_fav, is_pushed) {
-            (false, false) => br#","favourite":false,"pushed":false,"note_kind":"#,
-            (false, true) => br#","favourite":false,"pushed":true,"note_kind":"#,
-            (true, false) => br#","favourite":true,"pushed":false,"note_kind":"#,
-            (true, true) => br#","favourite":true,"pushed":true,"note_kind":"#,
-        });
-        push_json_str(out, note_kind_raw)?;
-        out.extend_from_slice(if newer_version {
-            br#","newer_version":true}"#
-        } else {
-            br#","newer_version":false}"#
-        });
+            out.extend_from_slice(if trashed {
+                br#","trashed":true,"space_id":"#
+            } else {
+                br#","trashed":false,"space_id":"#
+            });
+            push_json_str(out, space_id)?;
+            out.extend_from_slice(match (is_fav, is_pushed) {
+                (false, false) => br#","favourite":false,"pushed":false,"note_kind":"#,
+                (false, true) => br#","favourite":false,"pushed":true,"note_kind":"#,
+                (true, false) => br#","favourite":true,"pushed":false,"note_kind":"#,
+                (true, true) => br#","favourite":true,"pushed":true,"note_kind":"#,
+            });
+            push_json_str(out, note_kind_raw)?;
+            out.extend_from_slice(if newer_version {
+                br#","newer_version":true}"#
+            } else {
+                br#","newer_version":false}"#
+            });
+        }
     }
     out.push(b']');
     Ok(())
@@ -1040,6 +1153,11 @@ mod list_tests {
         let mut conn = Connection::open_in_memory().unwrap();
         crate::migrations::run(&mut conn).unwrap();
         conn.execute(
+            "INSERT INTO spaces (id, kind, collection_uid) VALUES ('shared-1', 'shared', 'shared-1')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
             "INSERT INTO collections (id, name, position, created, modified)
              VALUES ('f1', 'Folder', 0, 1000, 2000)",
             [],
@@ -1064,6 +1182,60 @@ mod list_tests {
         write_all_summaries_json(&conn, &mut out).unwrap();
         let actual = String::from_utf8(out).unwrap();
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn compact_summaries_json_omits_defaults_and_preserves_non_defaults() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::migrations::run(&mut conn).unwrap();
+        conn.execute(
+            "INSERT INTO spaces (id, kind, collection_uid) VALUES ('shared-1', 'shared', 'shared-1')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO collections (id, name, position, created, modified)
+             VALUES ('f1', 'Folder', 0, 1000, 2000)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO notes (id, title, body, parent_collection_id, position, created, modified, trashed_at, note_kind, payload_schema, space_id)
+             VALUES
+               ('n_default', 'Default', '', NULL, 0, 1000, 1000, NULL, 'markdown', 1, 'vault'),
+               ('n_custom', 'Custom', '', 'f1', 7, 1000, 2000, 3000, 'freeform', 999, 'shared-1')",
+            [],
+        )
+        .unwrap();
+        crate::favourites::set(&conn, "n_custom", true).unwrap();
+        conn.execute(
+            "INSERT INTO note_tags (note_id, tag) VALUES ('n_custom', 'b'), ('n_custom', 'a')",
+            [],
+        )
+        .unwrap();
+
+        let mut out = Vec::new();
+        write_all_summaries_compact_json(&conn, &mut out).unwrap();
+        let parsed: Vec<serde_json::Value> = serde_json::from_slice(&out).unwrap();
+        assert_eq!(parsed.len(), 2);
+
+        let default_row = parsed.iter().find(|r| r["id"] == "n_default").unwrap();
+        let default_obj = default_row.as_object().unwrap();
+        assert_eq!(default_obj.len(), 3);
+        assert_eq!(default_obj["id"], "n_default");
+        assert_eq!(default_obj["title"], "Default");
+        assert!(default_obj.contains_key("created"));
+
+        let custom_row = parsed.iter().find(|r| r["id"] == "n_custom").unwrap();
+        assert_eq!(custom_row["parent_collection_id"], "f1");
+        assert_eq!(custom_row["position"], 7);
+        assert_ne!(custom_row["modified"], custom_row["created"]);
+        assert_eq!(custom_row["tags"], serde_json::json!(["a", "b"]));
+        assert_eq!(custom_row["trashed"], true);
+        assert_eq!(custom_row["space_id"], "shared-1");
+        assert_eq!(custom_row["favourite"], true);
+        assert_eq!(custom_row["note_kind"], "freeform");
+        assert_eq!(custom_row["newer_version"], true);
     }
 }
 

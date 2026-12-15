@@ -428,6 +428,8 @@ function assertUpdateNoteInput(input: UpdateNoteInput): void {
   }
 }
 
+const EMPTY_TAGS: string[] = Object.freeze([]) as unknown as string[];
+
 export function parseNoteSummary(value: unknown): NoteSummary {
   const raw = assertRecord(value, 'NoteSummary');
   const rawTags = raw.tags;
@@ -448,13 +450,99 @@ export function parseNoteSummary(value: unknown): NoteSummary {
     position: assertNumber(raw.position, 'NoteSummary.position'),
     created: assertString(raw.created, 'NoteSummary.created'),
     modified: assertString(raw.modified, 'NoteSummary.modified'),
-    tags: rawTags as string[],
+    tags: rawTags.length === 0 ? EMPTY_TAGS : (rawTags as string[]),
     trashed: assertBoolean(raw.trashed, 'NoteSummary.trashed'),
     favourite: assertBoolean(raw.favourite, 'NoteSummary.favourite'),
     pushed: assertBoolean(raw.pushed, 'NoteSummary.pushed'),
     note_kind: assertNoteKind(raw.note_kind, 'NoteSummary.note_kind')
   };
   if (typeof raw.space_id === 'string') summary.space_id = raw.space_id;
+  if (raw.newer_version === true) summary.newer_version = true;
+  return summary;
+}
+
+/**
+ * Validates a tree-snapshot note summary, restoring omitted default fields
+ * from the compact `load_tree` wire format and interning repeated strings
+ * (`parent_collection_id`, `space_id`, `note_kind`, timestamps, and tags)
+ * into a uniform-shape object to minimize JS heap footprint on large vaults.
+ */
+export function parseTreeNoteSummary(
+  value: unknown,
+  intern: (s: string) => string
+): NoteSummary {
+  const raw = assertRecord(value, 'NoteSummary');
+  const id = assertString(raw.id, 'NoteSummary.id');
+  const parentRaw = optionalString(
+    raw.parent_collection_id,
+    'NoteSummary.parent_collection_id'
+  );
+  const parent = parentRaw === null ? null : intern(parentRaw);
+  const title = assertString(raw.title, 'NoteSummary.title');
+  const position =
+    raw.position === undefined
+      ? 0
+      : assertNumber(raw.position, 'NoteSummary.position');
+  const created = intern(assertString(raw.created, 'NoteSummary.created'));
+  const modified =
+    raw.modified === undefined
+      ? created
+      : intern(assertString(raw.modified, 'NoteSummary.modified'));
+  let tags: string[];
+  if (raw.tags === undefined) {
+    tags = EMPTY_TAGS;
+  } else {
+    if (!Array.isArray(raw.tags))
+      throw new Error('NoteSummary.tags must be an array');
+    if (raw.tags.length === 0) {
+      tags = EMPTY_TAGS;
+    } else {
+      for (let i = 0; i < raw.tags.length; i++) {
+        if (typeof raw.tags[i] !== 'string') {
+          throw new Error(`NoteSummary.tags[${i}] must be a string`);
+        }
+        raw.tags[i] = intern(raw.tags[i] as string);
+      }
+      tags = raw.tags as string[];
+    }
+  }
+  const trashed =
+    raw.trashed === undefined
+      ? false
+      : assertBoolean(raw.trashed, 'NoteSummary.trashed');
+  const favourite =
+    raw.favourite === undefined
+      ? false
+      : assertBoolean(raw.favourite, 'NoteSummary.favourite');
+  const pushed =
+    raw.pushed === undefined
+      ? false
+      : assertBoolean(raw.pushed, 'NoteSummary.pushed');
+  const noteKind =
+    raw.note_kind === undefined
+      ? NoteKindEnum.Markdown
+      : (intern(
+          assertNoteKind(raw.note_kind, 'NoteSummary.note_kind')
+        ) as NoteKind);
+  const spaceId =
+    raw.space_id === undefined
+      ? 'vault'
+      : intern(assertString(raw.space_id, 'NoteSummary.space_id'));
+
+  const summary: NoteSummary = {
+    id,
+    parent_collection_id: parent,
+    title,
+    position,
+    created,
+    modified,
+    tags,
+    trashed,
+    space_id: spaceId,
+    favourite,
+    pushed,
+    note_kind: noteKind
+  };
   if (raw.newer_version === true) summary.newer_version = true;
   return summary;
 }

@@ -303,30 +303,48 @@ function personalTree(
 
 /** `nodes` without what is in the trash, and without the folders `skip`
  *  names. The walk never enters a trashed folder, so no ancestor of what it
- *  keeps is trashed. */
+ *  keeps is trashed. Shares unchanged arrays and folder nodes by reference. */
 function untrashed(
   nodes: TreeNode[],
   notesById: Record<string, NoteSummary>,
   collectionsById: Record<string, Collection>,
   skip: (collection: Collection) => boolean = () => false
 ): TreeNode[] {
-  const out: TreeNode[] = [];
-  for (const node of nodes) {
+  let out: TreeNode[] | null = null;
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i];
     if (node.kind === 'note') {
       const note = notesById[node.id];
-      if (note && !note.trashed) out.push(node);
+      if (!note || note.trashed) {
+        if (out === null) out = nodes.slice(0, i);
+      } else if (out !== null) {
+        out.push(node);
+      }
       continue;
     }
 
     const collection = collectionsById[node.id];
-    if (collection?.trashed) continue;
-    if (collection && skip(collection)) continue;
-    out.push({
-      ...node,
-      children: untrashed(node.children, notesById, collectionsById, skip)
-    });
+    if (collection?.trashed || (collection && skip(collection))) {
+      if (out === null) out = nodes.slice(0, i);
+      continue;
+    }
+    const nextChildren = untrashed(
+      node.children,
+      notesById,
+      collectionsById,
+      skip
+    );
+    if (nextChildren !== node.children) {
+      if (out === null) out = nodes.slice(0, i);
+      out.push({
+        ...node,
+        children: nextChildren
+      });
+    } else if (out !== null) {
+      out.push(node);
+    }
   }
-  return out;
+  return out ?? nodes;
 }
 
 /** The top folder of each shared space, by space id: the folder whose
@@ -445,10 +463,12 @@ function sharedRootNodes(
     if (collectionIsUnderTrash(node.id, collectionsById)) continue;
     const collection = collectionsById[node.id];
     if (collection && collectionIsSharedRoot(collection, collectionsById)) {
-      out.push({
-        ...node,
-        children: untrashed(node.children, notesById, collectionsById)
-      });
+      const nextChildren = untrashed(node.children, notesById, collectionsById);
+      out.push(
+        nextChildren === node.children
+          ? node
+          : { ...node, children: nextChildren }
+      );
       continue;
     }
     out.push(...sharedRootNodes(node.children, notesById, collectionsById));

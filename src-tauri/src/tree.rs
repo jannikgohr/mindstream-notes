@@ -66,9 +66,19 @@ mod tests {
             .unwrap()
             .iter()
             .all(|note| note.get("body").is_none()));
-        assert_eq!(
-            snapshot_json(&db).unwrap(),
-            serde_json::to_string(&result).unwrap()
-        );
+        let parsed: serde_json::Value = serde_json::from_str(&snapshot_json(&db).unwrap()).unwrap();
+        assert_eq!(parsed["collections"], json["collections"]);
+        let compact_notes = parsed["notes"].as_array().unwrap();
+        assert_eq!(compact_notes.len(), 2);
+        // Default fields are omitted in the compact wire format and restored by the parser.
+        let nested = compact_notes.iter().find(|n| n["id"] == "nested").unwrap();
+        assert_eq!(nested["parent_collection_id"], "folder");
+        assert!(nested.get("trashed").is_none());
+        assert!(nested.get("tags").is_none());
+        assert!(nested.get("note_kind").is_none());
+        assert!(nested.get("body").is_none());
+        let deleted = compact_notes.iter().find(|n| n["id"] == "deleted").unwrap();
+        assert_eq!(deleted["trashed"], true);
+        assert!(deleted.get("parent_collection_id").is_none());
     }
 }

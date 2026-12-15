@@ -57,6 +57,48 @@ describe('tree snapshot IPC', () => {
       Reflect.deleteProperty(window, '__TAURI_INTERNALS__');
     }
   });
+  it('restores omitted default fields from compact tree note summaries', async () => {
+    Object.defineProperty(window, '__TAURI_INTERNALS__', {
+      value: {},
+      configurable: true
+    });
+    const stamp = '2024-01-01T00:00:00Z';
+    invoke.mockResolvedValue({
+      collections: [],
+      notes: [
+        { id: 'n1', title: 'Minimal', created: stamp },
+        {
+          id: 'n2',
+          title: 'Second',
+          created: stamp,
+          tags: ['alpha'],
+          favourite: true
+        }
+      ]
+    });
+    try {
+      const result = await loadTree();
+      expect(result.notesById.n1).toEqual({
+        id: 'n1',
+        parent_collection_id: null,
+        title: 'Minimal',
+        position: 0,
+        created: stamp,
+        modified: stamp,
+        tags: [],
+        trashed: false,
+        space_id: 'vault',
+        favourite: false,
+        pushed: false,
+        note_kind: 'markdown'
+      });
+      expect(Object.isFrozen(result.notesById.n1.tags)).toBe(true);
+      expect(result.notesById.n2.tags).toEqual(['alpha']);
+      expect(result.notesById.n2.favourite).toBe(true);
+    } finally {
+      Reflect.deleteProperty(window, '__TAURI_INTERNALS__');
+    }
+  });
   it('rejects malformed snapshots instead of assigning an inconsistent tree', async () => {
     Object.defineProperty(window, '__TAURI_INTERNALS__', {
       value: {},
