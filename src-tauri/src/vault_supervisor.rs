@@ -1279,9 +1279,6 @@ pub fn start_host(app: &tauri::App) -> AppResult<()> {
     }
     #[cfg(target_os = "macos")]
     crate::native_menu::init(app)?;
-    // Workers never create a tray. As with direct test devices, isolated roots
-    // may have their own icon, while system shortcuts/updaters remain gated.
-    crate::tray::init(app)?;
     start_lifetime_monitor(app.handle())?;
     // Kept until startup has a vault to show it in.
     crate::deep_links::listen_for_vaults(app.handle());
@@ -1290,14 +1287,28 @@ pub fn start_host(app: &tauri::App) -> AppResult<()> {
     } else if let Some(id) = surviving_startup_vault(&root, &index)? {
         id
     } else {
-        return show_picker(app.handle());
+        let shown = show_picker(app.handle());
+        // Workers never create a tray; queue it after the picker is shown.
+        if shown.is_ok() {
+            crate::tray::init_deferred(app.handle(), false);
+        }
+        return shown;
     };
     app.state::<Host>()
         .book
         .lock()
         .map_err(|_| invalid())?
         .bootstrap_started = true;
-    begin_host_startup(app.handle(), initial, None)
+    let started = begin_host_startup(app.handle(), initial, None);
+    // Queue tray init after worker spawn starts so icon decoding and tray
+    // setup overlap with worker startup (and still run for tray-only launches).
+    if started.is_ok() {
+        let start_hidden = crate::coordinator_revival::background_launch()
+            || (crate::was_started_by_autostart()
+                && crate::desktop_settings::should_start_in_tray(app.handle()));
+        crate::tray::init_deferred(app.handle(), start_hidden);
+    }
+    started
 }
 
 fn surviving_startup_vault(
@@ -1459,7 +1470,7 @@ fn begin_host_startup(
                         if book.quitting.is_none()
                             && std::mem::take(&mut book.activate_after_startup)
                         {
-                            book.last.clone()
+                            Some(book.last.clone().unwrap_or_else(|| target.clone()))
                         } else {
                             None
                         }
@@ -1467,6 +1478,10 @@ fn begin_host_startup(
                 if let Some(id) = activate {
                     if let Err(error) = open_and_wait(&task_app, &id) {
                         log::warn!("[vaults] deferred launch activation failed: {error}");
+                        let picker = task_app.clone();
+                        let _ = task_app.run_on_main_thread(move || {
+                            let _ = show_picker(&picker);
+                        });
                     }
                 }
                 deliver_pending_invite_link(&task_app);

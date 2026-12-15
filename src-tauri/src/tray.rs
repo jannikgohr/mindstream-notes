@@ -119,6 +119,57 @@ struct TrayMenuItems {
 }
 
 pub fn init(app: &App) -> tauri::Result<()> {
+    init_handle(app.handle())
+}
+
+fn reveal_after_tray_failure(app: &AppHandle) {
+    if app.try_state::<crate::vault_supervisor::Host>().is_some() {
+        crate::vault_supervisor::activate(app);
+    } else {
+        focus_main_window(app);
+    }
+}
+
+/// Queue tray creation onto the main-thread event loop after `setup()` returns
+/// (Tauri executes `run_on_main_thread` inline when called from the main thread)
+/// so icon decoding and tray registration do not delay window show or worker
+/// spawn. When `reveal_on_failure` is true (a hidden / tray-only launch),
+/// failure falls back to showing or activating the main window so the process
+/// is never left unreachable with neither a tray icon nor a window.
+pub(crate) fn init_deferred(app: &AppHandle, reveal_on_failure: bool) {
+    let handle = app.clone();
+    let spawned = std::thread::Builder::new()
+        .name("tray-init-defer".into())
+        .spawn(move || {
+            let inner = handle.clone();
+            if let Err(err) = handle.run_on_main_thread(move || {
+                if let Err(err) = init_handle(&inner) {
+                    log::warn!("[tray] deferred init failed: {err}");
+                    if reveal_on_failure {
+                        reveal_after_tray_failure(&inner);
+                    }
+                }
+            }) {
+                log::warn!("[tray] failed to schedule deferred init: {err}");
+                if reveal_on_failure {
+                    reveal_after_tray_failure(&handle);
+                }
+            }
+        });
+    if spawned.is_err() {
+        if let Err(err) = init_handle(app) {
+            log::warn!("[tray] init failed: {err}");
+            if reveal_on_failure {
+                reveal_after_tray_failure(app);
+            }
+        }
+    }
+}
+
+pub fn init_handle(app: &AppHandle) -> tauri::Result<()> {
+    if app.try_state::<TrayMenuItems>().is_some() {
+        return Ok(());
+    }
     let kind = app
         .try_state::<environment::Environment>()
         .map(|environment| environment.kind)
@@ -240,7 +291,7 @@ pub fn init(app: &App) -> tauri::Result<()> {
         .map(|settings| settings.tray_icon())
         .unwrap_or_default();
     let art = tray_art(style, std::env::consts::OS, panel_is_dark);
-    if let Some(icon) = tray_image(app.handle(), art, kind) {
+    if let Some(icon) = tray_image(app, art, kind) {
         builder = builder
             .icon(icon)
             .icon_as_template(art == TrayArt::Template);
@@ -261,9 +312,10 @@ pub fn init(app: &App) -> tauri::Result<()> {
 
     builder.build(app)?;
     #[cfg(target_os = "linux")]
-    linux_panel::watch(app.handle().clone());
-    sync_platform_menu(app.handle());
-    sync_vault_name(app.handle());
+    linux_panel::watch(app.clone());
+    sync_hotkey_displays(app);
+    sync_platform_menu(app);
+    sync_vault_name(app);
     Ok(())
 }
 
@@ -358,8 +410,8 @@ fn tray_icon(icon: &Image<'_>, kind: Kind, template: bool) -> Image<'static> {
     Image::new_owned(rgba, icon.width(), icon.height())
 }
 
-fn icon_item(
-    app: &App,
+fn icon_item<M: Manager<tauri::Wry>>(
+    app: &M,
     id: &str,
     label: &str,
     enabled: bool,

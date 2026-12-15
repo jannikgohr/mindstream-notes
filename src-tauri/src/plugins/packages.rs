@@ -296,13 +296,16 @@ pub fn prepare(root: &Path, selected: &Path) -> AppResult<bool> {
             }
         }
     }
-    let builtin_ids: Vec<_> = discovery::discover_builtins()
-        .into_iter()
-        .map(|p| p.id)
-        .collect();
+    let mut builtin_ids: Option<Vec<&'static str>> = None;
     for source in &sources {
         for plugin in discovery::discover_dir(source, super::SOURCE_INSTALLED) {
-            if builtin_ids.contains(&plugin.id) {
+            let ids = builtin_ids.get_or_insert_with(|| {
+                discovery::builtins()
+                    .iter()
+                    .map(|p| p.id.as_str())
+                    .collect()
+            });
+            if ids.contains(&plugin.id.as_str()) {
                 continue;
             }
             let mut digest = plugin_hash(&plugin)?;
@@ -348,6 +351,19 @@ pub fn prepare(root: &Path, selected: &Path) -> AppResult<bool> {
 }
 
 fn migrate_artifacts(root: &Path, catalog: &Catalog, sources: &[PathBuf]) -> AppResult<()> {
+    let mut legacy_roots = Vec::new();
+    for source in sources {
+        let vault = source
+            .parent()
+            .ok_or_else(|| AppError::InvalidArg("plugin source missing".into()))?;
+        let legacy = vault.join("plugin-artifacts");
+        if legacy.exists() {
+            legacy_roots.push(legacy);
+        }
+    }
+    if legacy_roots.is_empty() {
+        return Ok(());
+    }
     let mut plugins = discovery::discover_builtins();
     for entry in catalog.entries.values() {
         if revoked(root, entry.generation) {
@@ -371,12 +387,8 @@ fn migrate_artifacts(root: &Path, catalog: &Catalog, sources: &[PathBuf]) -> App
             {
                 continue;
             }
-            for source in sources {
-                let vault = source
-                    .parent()
-                    .ok_or_else(|| AppError::InvalidArg("plugin source missing".into()))?;
-                let legacy = vault
-                    .join("plugin-artifacts")
+            for legacy_root in &legacy_roots {
+                let legacy = legacy_root
                     .join(&plugin.id)
                     .join(&artifact.id)
                     .join(&artifact.version)
@@ -612,6 +624,10 @@ fn collect_retired(root: &Path, catalog: &Catalog) -> AppResult<()> {
 }
 
 fn collect_artifacts(root: &Path) -> AppResult<()> {
+    let artifacts = root.join("plugin-artifacts");
+    if !artifacts.exists() {
+        return Ok(());
+    }
     let mut plugins = discovery::discover_builtins();
     let packages = root.join("plugin-packages");
     if packages.exists() {
@@ -645,10 +661,6 @@ fn collect_artifacts(root: &Path) -> AppResult<()> {
                 })
         })
         .collect();
-    let artifacts = root.join("plugin-artifacts");
-    if !artifacts.exists() {
-        return Ok(());
-    }
     // Only the new digest directories are managed. Retained legacy files and
     // unknown/conflicting source directories remain migration archives.
     let mut level = vec![artifacts];

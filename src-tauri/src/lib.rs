@@ -137,6 +137,11 @@ const WINDOW_STATE_FLAGS: StateFlags = StateFlags::SIZE
 /// Failures here are logged but non-fatal: the rest of the app still
 /// boots so the user can use local-only features; signin/signout will
 /// surface a clear "no keyring store" error when they're invoked.
+pub(crate) fn ensure_keyring() {
+    static KEYRING_INIT: std::sync::Once = std::sync::Once::new();
+    KEYRING_INIT.call_once(init_keyring);
+}
+
 fn init_keyring() {
     let result: Result<(), String> = (|| {
         #[cfg(target_os = "macos")]
@@ -391,9 +396,9 @@ pub fn run() {
                         .build(),
                 )?;
             }
-            // Register a credential store before any auth code can hit
-            // it — Entry::new() returns Error::NoDefaultStore otherwise.
-            init_keyring();
+            // Keyring store is registered lazily on first credential access
+            // via `ensure_keyring()`, so D-Bus/keystore setup never blocks
+            // window creation.
 
             // Resolve the active profile directory and register it in
             // state *before* anything reaches for `paths::app_data_dir`.
@@ -537,7 +542,12 @@ pub fn run() {
                 )?
             {
                 log::info!("[boot] new database — seeding demo content");
-                db.with_conn(demo_notes::seed)?;
+                db.with_conn_mut(|c| {
+                    let tx = c.transaction()?;
+                    demo_notes::seed(&tx)?;
+                    tx.commit()?;
+                    Ok(())
+                })?;
             }
 
             app.manage(db);
@@ -578,11 +588,6 @@ pub fn run() {
             native_menu::init(app)?;
 
             #[cfg(desktop)]
-            if !matches!(role, vault_runtime::Role::Worker { .. }) {
-                tray::init(app)?;
-            }
-
-            #[cfg(desktop)]
             if let Some(window) = app.get_webview_window("main") {
                 if let Err(err) = window.restore_state(WINDOW_STATE_FLAGS) {
                     log::warn!("[window-state] restore main window: {err}");
@@ -593,12 +598,12 @@ pub fn run() {
                 ) {
                     log::warn!("[window] apply decorations: {err}");
                 }
+                let start_hidden = was_started_by_autostart()
+                    && desktop_settings::should_start_in_tray(app.handle());
                 if matches!(role, vault_runtime::Role::Worker { .. }) {
                     // First settings migration and readiness route activation
                     // through the host; a failed worker cannot replace a source.
-                } else if was_started_by_autostart()
-                    && desktop_settings::should_start_in_tray(app.handle())
-                {
+                } else if start_hidden {
                     let _ = window.hide();
                 } else {
                     let _ = window.show();
@@ -611,6 +616,16 @@ pub fn run() {
                 // arrive would risk starting up with the webview marked
                 // invisible, which paints nothing.
                 webview_memory::sync_to_visibility(app.handle());
+            }
+
+            // Build the system tray after `setup()` returns so icon decoding
+            // and GTK/AppIndicator setup do not delay window show or initial
+            // webview navigation.
+            #[cfg(desktop)]
+            if !matches!(role, vault_runtime::Role::Worker { .. }) {
+                let start_hidden = was_started_by_autostart()
+                    && desktop_settings::should_start_in_tray(app.handle());
+                tray::init_deferred(app.handle(), start_hidden);
             }
 
             // Periodic sync runs in a tokio task owned by this

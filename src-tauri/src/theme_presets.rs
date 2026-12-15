@@ -4,7 +4,7 @@ use crate::{
     storage_locks::RootLock,
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{collections::BTreeMap, fs, path::Path, sync::LazyLock};
 use tauri::{AppHandle, Emitter, Manager};
 
 const FILE: &str = "theme-presets.json";
@@ -148,9 +148,12 @@ fn validate(preset: &Preset) -> AppResult<()> {
     Ok(())
 }
 
-fn builtins() -> Vec<Preset> {
-    serde_json::from_str(include_str!("../../src/lib/settings/theme-presets.json"))
-        .expect("bundled theme presets")
+fn builtins() -> &'static [Preset] {
+    static BUILTINS: LazyLock<Vec<Preset>> = LazyLock::new(|| {
+        serde_json::from_str(include_str!("../../src/lib/settings/theme-presets.json"))
+            .expect("bundled theme presets")
+    });
+    BUILTINS.as_slice()
 }
 
 fn decode(raw: &[u8]) -> AppResult<Document> {
@@ -280,15 +283,19 @@ fn appearance_at(root: &Path, mode: impl Serialize) -> AppResult<serde_json::Val
         .get("appearance.preset")
         .and_then(|id| id.as_str())
         .unwrap_or("builtin:slate-indigo");
-    let mut presets = builtins();
-    match load(root) {
-        Ok(document) => presets.extend(document.presets.into_values()),
-        Err(error) => log::warn!("theme catalog unavailable; using built-in fallback: {error}"),
-    }
-    let preset = presets
+    let builtin_presets = builtins();
+    let user_presets = match load(root) {
+        Ok(document) => Some(document.presets),
+        Err(error) => {
+            log::warn!("theme catalog unavailable; using built-in fallback: {error}");
+            None
+        }
+    };
+    let preset = builtin_presets
         .iter()
         .find(|preset| preset.id == id)
-        .unwrap_or(&presets[0]);
+        .or_else(|| user_presets.as_ref().and_then(|presets| presets.get(id)))
+        .unwrap_or(&builtin_presets[0]);
     Ok(
         serde_json::json!({"preset":preset,"uiFontSize":values.get("appearance.uiFontSize").cloned().unwrap_or(serde_json::json!(16)),"mode":mode}),
     )
@@ -307,7 +314,7 @@ pub fn list_theme_presets(app: AppHandle) -> CommandResult<Vec<Preset>> {
 /// Built-ins first, then the root's user presets.
 fn catalog(root: &Path) -> AppResult<Vec<Preset>> {
     let _lock = RootLock::acquire(root)?;
-    let mut presets = builtins();
+    let mut presets = builtins().to_vec();
     presets.extend(load(root)?.presets.into_values());
     Ok(presets)
 }
@@ -344,7 +351,7 @@ mod tests {
     #[test]
     fn builtins_preserve_elevation_and_text_contrast_in_both_modes() {
         for preset in builtins() {
-            validate(&preset).unwrap();
+            validate(preset).unwrap();
         }
     }
     #[test]
@@ -352,7 +359,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("ms-theme-ids-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         for id in ["slate", "paper"] {
-            let mut preset = builtins().remove(0);
+            let mut preset = builtins()[0].clone();
             preset.id = id.into();
             edit(&root, Some(preset), id).unwrap();
         }
@@ -365,7 +372,7 @@ mod tests {
         ] {
             assert!(presets.iter().any(|preset| preset.id == id));
         }
-        let mut reserved = builtins().remove(0);
+        let mut reserved = builtins()[0].clone();
         reserved.id = "builtin:future".into();
         assert!(edit(&root, Some(reserved.clone()), &reserved.id).is_err());
         assert!(validate_backup_presets(&[reserved]).is_err());
@@ -373,7 +380,7 @@ mod tests {
     }
     #[test]
     fn invalid_tokens_paths_and_low_contrast_are_rejected() {
-        let mut preset = builtins().remove(0);
+        let mut preset = builtins()[0].clone();
         preset.id = "../outside".into();
         assert!(validate(&preset).is_err());
         preset.id = "custom".into();
@@ -387,7 +394,7 @@ mod tests {
     }
     #[test]
     fn named_colours_are_rejected_when_their_text_is_unreadable() {
-        let mut preset = builtins().remove(0);
+        let mut preset = builtins()[0].clone();
         preset.id = "custom".into();
         assert!(preset.light.contains_key("named-red"));
         assert!(validate(&preset).is_ok());
@@ -399,7 +406,7 @@ mod tests {
     fn edits_keep_other_presets_and_recover_corruption_without_discarding_bytes() {
         let root = std::env::temp_dir().join(format!("ms-themes-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
-        let mut preset = builtins().remove(0);
+        let mut preset = builtins()[0].clone();
         preset.id = "custom".into();
         edit(&root, Some(preset.clone()), &preset.id).unwrap();
         preset.id = "second".into();
@@ -425,7 +432,7 @@ mod tests {
             for id in ["first", "second"] {
                 let root = &root;
                 scope.spawn(move || {
-                    let mut preset = builtins().remove(0);
+                    let mut preset = builtins()[0].clone();
                     preset.id = id.into();
                     edit(root, Some(preset), id).unwrap();
                 });
@@ -433,7 +440,7 @@ mod tests {
         });
         let document = load(&root).unwrap();
         assert!(document.presets.contains_key("first") && document.presets.contains_key("second"));
-        assert!(edit(&root, Some(builtins().remove(0)), "default").is_err());
+        assert!(edit(&root, Some(builtins()[0].clone()), "default").is_err());
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -441,7 +448,7 @@ mod tests {
     fn new_windows_paint_the_selected_preset_or_fall_back_to_the_first_builtin() {
         let root = std::env::temp_dir().join(format!("ms-theme-paint-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
-        let first = builtins().remove(0);
+        let first = builtins()[0].clone();
         let fresh = appearance_at(&root, "dark").unwrap();
         assert_eq!(fresh["preset"]["id"], first.id.as_str());
         assert_eq!(fresh["uiFontSize"], 16);
