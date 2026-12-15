@@ -7,6 +7,10 @@ const BUNDLED: &[Artifact] = include!(concat!(
     "/plugin-precompiled/precompiled.rs"
 ));
 
+pub(super) fn engine_key() -> Option<&'static str> {
+    BUNDLED.first().map(|artifact| artifact.2)
+}
+
 pub(super) fn find(component: &VerifiedComponent) -> Option<TrustedPrecompiled<'static>> {
     BUNDLED
         .iter()

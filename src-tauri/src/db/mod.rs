@@ -95,6 +95,8 @@ impl Db {
         let mut conn = open_current(path)?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "cache_size", -2000_i64)?;
+        conn.pragma_update(None, "journal_size_limit", 16_i64 * 1024 * 1024)?;
         let created = migrations::run(&mut conn)?;
         // The first sync of a run asks the server about everything, see
         // `sync::changes`.
@@ -138,6 +140,12 @@ impl Db {
         let mut conn = self.conn.lock();
         f(&mut conn)
     }
+
+    /// Ask SQLite to release unused page-cache memory back to the allocator.
+    pub fn shrink_memory(&self) {
+        let conn = self.conn.lock();
+        let _ = conn.execute_batch("PRAGMA shrink_memory");
+    }
 }
 
 #[cfg(test)]
@@ -178,6 +186,12 @@ mod tests {
                 .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
                 .unwrap();
             assert_eq!(fk, 1);
+            let cache_size: i64 = c.query_row("PRAGMA cache_size", [], |r| r.get(0)).unwrap();
+            assert_eq!(cache_size, -2000);
+            let journal_limit: i64 = c
+                .query_row("PRAGMA journal_size_limit", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(journal_limit, 16 * 1024 * 1024);
             // The rule for note versions is on the connection.
             let rules: i64 = c
                 .query_row(

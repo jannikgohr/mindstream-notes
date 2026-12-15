@@ -230,6 +230,14 @@ impl WasmRuntime {
             .clear();
     }
 
+    /// Clear the global runtime's in-memory component cache if it has been
+    /// initialized, without starting Wasmtime if it has not.
+    pub fn clear_global_memory_cache() {
+        if let Some(Ok(runtime)) = GLOBAL.get() {
+            runtime.clear_memory_cache();
+        }
+    }
+
     /// Check a component without running it: it compiles, it imports only
     /// what the host provides, and it exports `invoke`.
     pub fn validate(&self, component: &[u8]) -> HostResult<()> {
