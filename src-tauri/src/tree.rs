@@ -25,9 +25,16 @@ pub fn snapshot(db: &Db) -> AppResult<TreeSnapshot> {
     })
 }
 
+pub fn snapshot_json(db: &Db) -> AppResult<String> {
+    db.with_conn_mut(|conn| Ok(mindstream_storage_core::vault_api::load_tree_json(conn)?))
+}
+
 #[tauri::command]
-pub fn load_tree(db: tauri::State<'_, Db>) -> CommandResult<TreeSnapshot> {
-    snapshot(&db).map_err(Into::into)
+pub fn load_tree(db: tauri::State<'_, Db>) -> CommandResult<tauri::ipc::Response> {
+    let json = snapshot_json(&db)?;
+    Ok(tauri::ipc::Response::new(
+        tauri::ipc::InvokeResponseBody::Json(json),
+    ))
 }
 
 #[cfg(test)]
@@ -53,11 +60,15 @@ mod tests {
             .any(|note| note.id == "nested"
                 && note.parent_collection_id.as_deref() == Some("folder")));
         assert!(result.notes.iter().any(|note| note.id == "deleted"));
-        let json = serde_json::to_value(result).unwrap();
+        let json = serde_json::to_value(&result).unwrap();
         assert!(json["notes"]
             .as_array()
             .unwrap()
             .iter()
             .all(|note| note.get("body").is_none()));
+        assert_eq!(
+            snapshot_json(&db).unwrap(),
+            serde_json::to_string(&result).unwrap()
+        );
     }
 }

@@ -14,15 +14,15 @@ class DeletedNotes {
 
 export const deletedNotes = new DeletedNotes();
 
-let answeredFor: unknown = null;
+let answeredFor = -1;
 let asked = new Set<string>();
 let deleted = new Set<string>();
 const queued = new Set<string>();
 let pending: Promise<void> | null = null;
 
 function forThisTree(): void {
-  if (answeredFor === tree.notesById) return;
-  answeredFor = tree.notesById;
+  if (answeredFor === tree.snapshotVersion) return;
+  answeredFor = tree.snapshotVersion;
   asked = new Set();
   deleted = new Set();
 }

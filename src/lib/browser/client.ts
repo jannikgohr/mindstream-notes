@@ -54,8 +54,17 @@ export class BrowserStorageClient {
       }
       this.pending.delete(response.id);
       clearTimeout(pending.timer);
-      if (response.ok === true) pending.resolve(response.result);
-      else {
+      if (response.ok === true) {
+        if ('json' in response) {
+          try {
+            pending.resolve(JSON.parse(response.json));
+          } catch (error) {
+            pending.reject(storageError(error));
+          }
+        } else {
+          pending.resolve(response.result);
+        }
+      } else {
         const error = storageError(response.error);
         pending.reject(error);
         // A failed VFS installation may have acquired some OPFS handles.
@@ -104,7 +113,11 @@ export class BrowserStorageClient {
         );
         this.pending.set(id, { method, resolve, reject, onPartial, timer });
         try {
-          this.worker.postMessage({ id, method, args });
+          const wireArgs =
+            method === 'invoke' && args && typeof args === 'object'
+              ? { ...(args as Record<string, unknown>), rawJson: true }
+              : args;
+          this.worker.postMessage({ id, method, args: wireArgs });
         } catch (error) {
           this.fail(storageError(error));
         }

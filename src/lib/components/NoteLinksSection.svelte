@@ -21,12 +21,13 @@
   let loading = $state(false);
   let failed = $state(false);
 
-  const notesFingerprint = $derived(
-    Object.values(tree.notesById)
+  const notesFingerprint = $derived.by(() => {
+    void tree.modifiedVersion;
+    return Object.values(tree.notesById)
       .map((note) => `${note.id}:${note.modified}:${note.trashed}`)
       .sort()
-      .join('|')
-  );
+      .join('|');
+  });
 
   function notesFor(ids: string[]) {
     return ids

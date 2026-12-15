@@ -73,7 +73,7 @@ afterEach(async () => {
 
 describe('template toolbar availability', () => {
   it('hides unconfigured and configured-but-empty sources', async () => {
-    tree.notesById.n = note({ tags: ['unrelated'] });
+    tree.notesById = { n: note({ tags: ['unrelated'] }) };
     expect(visible()).toBe(0);
     await set('source-tag', 'template');
     expect(visible()).toBe(0);
@@ -88,32 +88,42 @@ describe('template toolbar availability', () => {
       templates: folder('templates'),
       child: folder('child', 'templates')
     };
-    tree.notesById.n = note({
-      parent_collection_id: 'child',
-      note_kind: 'plugin.com.mindstream.typst.document'
-    });
+    tree.notesById = {
+      n: note({
+        parent_collection_id: 'child',
+        note_kind: 'plugin.com.mindstream.typst.document'
+      })
+    };
     expect(visible()).toBe(1);
-    tree.notesById.n.parent_collection_id = 'templates';
+    tree.notesById = {
+      n: { ...tree.notesById.n, parent_collection_id: 'templates' }
+    };
     expect(visible()).toBe(1);
-    tree.notesById.n.parent_collection_id = null;
+    tree.notesById = { n: { ...tree.notesById.n, parent_collection_id: null } };
     expect(visible()).toBe(0);
-    tree.notesById.n.tags = ['template'];
+    tree.notesById = { n: { ...tree.notesById.n, tags: ['template'] } };
     expect(visible()).toBe(1);
-    tree.notesById.n.tags = ['Template'];
+    tree.notesById = { n: { ...tree.notesById.n, tags: ['Template'] } };
     expect(visible()).toBe(0);
   });
 
   it('excludes trashed notes and notes under trashed folders, with cycle-safe ancestry', async () => {
     await set('source-tag', 'template');
-    tree.notesById.n = note({ tags: ['template'], trashed: true });
+    tree.notesById = { n: note({ tags: ['template'], trashed: true }) };
     expect(visible()).toBe(0);
-    tree.notesById.n.trashed = false;
-    tree.notesById.n.parent_collection_id = 'child';
+    tree.notesById = {
+      n: { ...tree.notesById.n, trashed: false, parent_collection_id: 'child' }
+    };
     tree.collectionsById = { child: { ...folder('child'), trashed: true } };
     expect(visible()).toBe(0);
-    tree.collectionsById.child.trashed = false;
-    tree.collectionsById.child.parent_collection_id = 'cycle';
-    tree.collectionsById.cycle = folder('cycle', 'child');
+    tree.collectionsById = {
+      child: {
+        ...tree.collectionsById.child,
+        trashed: false,
+        parent_collection_id: 'cycle'
+      },
+      cycle: folder('cycle', 'child')
+    };
     await set('source-tag', '');
     await set('source-folder', 'templates');
     expect(visible()).toBe(0);
@@ -123,7 +133,7 @@ describe('template toolbar availability', () => {
 
   it('hides until metadata is available and when permission or plugin is removed', async () => {
     await set('source-tag', 'template');
-    tree.notesById.n = note({ tags: ['template'] });
+    tree.notesById = { n: note({ tags: ['template'] }) };
     tree.ready = false;
     expect(visible()).toBe(0);
     tree.ready = true;
@@ -148,7 +158,7 @@ describe('template toolbar availability', () => {
     if (!tag) throw new Error('Template tag setting missing');
     tag.default = 'template';
     registerPlugin(copy);
-    tree.notesById.n = note({ tags: ['template'] });
+    tree.notesById = { n: note({ tags: ['template'] }) };
     expect(visible()).toBe(1);
     await set('source-tag', '');
     expect(visible()).toBe(0);
@@ -168,21 +178,27 @@ describe('template toolbar availability', () => {
         templates: folder('templates'),
         child: folder('child')
       };
-      tree.notesById.n = note({ parent_collection_id: 'child' });
+      tree.notesById = { n: note({ parent_collection_id: 'child' }) };
       await set('source-folder', 'templates');
       flushSync();
       expect(counts.at(-1)).toBe(0);
-      tree.collectionsById.child.parent_collection_id = 'templates';
+      tree.collectionsById = {
+        ...tree.collectionsById,
+        child: {
+          ...tree.collectionsById.child,
+          parent_collection_id: 'templates'
+        }
+      };
       flushSync();
       expect(counts.at(-1)).toBe(1);
-      delete tree.notesById.n;
+      tree.notesById = {};
       flushSync();
       expect(counts.at(-1)).toBe(0);
-      tree.notesById.n = note({ tags: ['template'] });
+      tree.notesById = { n: note({ tags: ['template'] }) };
       await set('source-tag', 'template');
       flushSync();
       expect(counts.at(-1)).toBe(1);
-      tree.notesById.n.tags = [];
+      tree.notesById = { n: { ...tree.notesById.n, tags: [] } };
       flushSync();
       expect(counts.at(-1)).toBe(0);
     } finally {

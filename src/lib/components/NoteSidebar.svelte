@@ -53,9 +53,10 @@
 
   // Summary only — bodies live with the editor and would force every tree
   // refresh through a load_note round trip.
-  const note = $derived(
-    ui.activeNoteId ? tree.notesById[ui.activeNoteId] : null
-  );
+  const note = $derived.by(() => {
+    void tree.modifiedVersion;
+    return ui.activeNoteId ? tree.notesById[ui.activeNoteId] : null;
+  });
   const showMetadata = $derived(
     getSettingValue('appearance.sidebar.metadata') !== false
   );

@@ -274,6 +274,7 @@
   // ---- Card configuration (assignees + linked-note candidates + labels) ----
   let userOptions = $state<{ id: string; label: string }[]>([]);
   const noteOptions = $derived.by<KanbanNoteOption[]>(() => {
+    void tree.modifiedVersion;
     const all = Object.values(tree.notesById).filter(
       (n) => n.id !== noteId && tree.isLive(n.id)
     );

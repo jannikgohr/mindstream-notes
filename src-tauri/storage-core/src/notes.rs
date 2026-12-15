@@ -7,7 +7,10 @@ use rusqlite::{
     Connection, OptionalExtension,
 };
 use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
-use std::{collections::HashMap, str::FromStr};
+use std::{
+    collections::{HashMap, HashSet},
+    str::FromStr,
+};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum NoteKind {
@@ -281,47 +284,245 @@ pub fn load_tags(conn: &Connection, note_id: &str) -> AppResult<Vec<String>> {
 ///
 /// Notes without tags are simply absent from the map; callers default to an
 /// empty vec.
+fn col_str<'a>(row: &'a rusqlite::Row<'_>, idx: usize) -> AppResult<&'a str> {
+    row.get_ref(idx)?.as_str().map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(idx, rusqlite::types::Type::Text, Box::new(e))
+            .into()
+    })
+}
+
+fn col_opt_str<'a>(row: &'a rusqlite::Row<'_>, idx: usize) -> AppResult<Option<&'a str>> {
+    row.get_ref(idx)?.as_str_or_null().map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(idx, rusqlite::types::Type::Text, Box::new(e))
+            .into()
+    })
+}
+
+fn col_opt_i64(row: &rusqlite::Row<'_>, idx: usize) -> AppResult<Option<i64>> {
+    row.get_ref(idx)?.as_i64_or_null().map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(idx, rusqlite::types::Type::Integer, Box::new(e))
+            .into()
+    })
+}
+
 fn load_all_tags(conn: &Connection) -> AppResult<HashMap<String, Vec<String>>> {
+    // PRIMARY KEY (note_id, tag) serves this order directly from the index,
+    // so consecutive rows for one note are adjacent and already tag-sorted.
     let mut stmt = conn.prepare("SELECT note_id, tag FROM note_tags ORDER BY note_id, tag")?;
-    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+    let mut rows = stmt.query([])?;
     let mut out: HashMap<String, Vec<String>> = HashMap::new();
-    for row in rows {
-        let (note_id, tag) = row?;
-        out.entry(note_id).or_default().push(tag);
+    let mut current_id: Option<String> = None;
+    let mut current_tags: Vec<String> = Vec::new();
+    while let Some(row) = rows.next()? {
+        let note_id = col_str(row, 0)?;
+        let tag: String = row.get(1)?;
+        if current_id.as_deref() == Some(note_id) {
+            current_tags.push(tag);
+        } else {
+            if let Some(prev_id) = current_id.replace(note_id.to_string()) {
+                out.insert(prev_id, std::mem::take(&mut current_tags));
+            }
+            current_tags.push(tag);
+        }
+    }
+    if let Some(prev_id) = current_id {
+        out.insert(prev_id, current_tags);
     }
     Ok(out)
 }
 
+fn load_favourite_ids(conn: &Connection) -> AppResult<HashSet<String>> {
+    let mut stmt = conn.prepare("SELECT id FROM favourites")?;
+    let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+    Ok(rows.collect::<rusqlite::Result<HashSet<_>>>()?)
+}
+
+fn load_pushed_note_ids(conn: &Connection) -> AppResult<HashSet<String>> {
+    let mut stmt =
+        conn.prepare("SELECT row_id FROM sync_items WHERE kind = 'note' AND state = 'live'")?;
+    let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+    Ok(rows.collect::<rusqlite::Result<HashSet<_>>>()?)
+}
+
 const LIST_ALL_SQL: &str = "SELECT id, parent_collection_id, title, position, created, modified,
-        trashed_at, space_id, EXISTS(SELECT 1 FROM favourites f WHERE f.id = notes.id) AS favourite,
-        note_kind, payload_schema,
-        EXISTS(SELECT 1 FROM sync_items s
-                WHERE s.kind = 'note' AND s.row_id = notes.id AND s.state = 'live') AS pushed
+        trashed_at, space_id, note_kind, payload_schema
  FROM notes
  ORDER BY parent_collection_id, position, title";
 
-pub fn list(conn: &Connection, include_trashed: bool) -> AppResult<Vec<NoteSummary>> {
-    let sql = if include_trashed {
-        LIST_ALL_SQL
-    } else {
-        "SELECT id, parent_collection_id, title, position, created, modified,
-                trashed_at, space_id,
-                EXISTS(SELECT 1 FROM favourites f WHERE f.id = active_notes.id) AS favourite,
-                note_kind, payload_schema,
-                EXISTS(SELECT 1 FROM sync_items s
-                        WHERE s.kind = 'note' AND s.row_id = active_notes.id
-                          AND s.state = 'live') AS pushed
-         FROM active_notes
-         ORDER BY parent_collection_id, position, title"
-    };
-    let mut stmt = conn.prepare(sql)?;
-    let rows = stmt.query_map([], row_to_summary)?;
-    let mut summaries = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+const LIST_ACTIVE_SQL: &str = "SELECT id, parent_collection_id, title, position, created, modified,
+        trashed_at, space_id, note_kind, payload_schema
+ FROM active_notes
+ ORDER BY parent_collection_id, position, title";
+
+fn list_with_sql(conn: &Connection, sql: &str) -> AppResult<Vec<NoteSummary>> {
+    let favourites = load_favourite_ids(conn)?;
+    let pushed = load_pushed_note_ids(conn)?;
     let mut tags_by_note = load_all_tags(conn)?;
-    for s in &mut summaries {
-        s.tags = tags_by_note.remove(&s.id).unwrap_or_default();
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map([], |row| {
+        let id: String = row.get(0)?;
+        let trashed_at: Option<i64> = row.get(6)?;
+        let note_kind_raw: String = row.get(8)?;
+        let payload_schema: Option<i64> = row.get(9)?;
+        let newer_version = !crate::note_schema::is_known(&note_kind_raw, payload_schema);
+        let note_kind = NoteKind::from_str(&note_kind_raw).map_err(|err| {
+            rusqlite::Error::FromSqlConversionFailure(8, rusqlite::types::Type::Text, Box::new(err))
+        })?;
+        let is_fav = !favourites.is_empty() && favourites.contains(&id);
+        let is_pushed = !pushed.is_empty() && pushed.contains(&id);
+        let tags = if tags_by_note.is_empty() {
+            Vec::new()
+        } else {
+            tags_by_note.remove(&id).unwrap_or_default()
+        };
+        Ok(NoteSummary {
+            id,
+            parent_collection_id: row.get(1)?,
+            title: row.get(2)?,
+            position: row.get(3)?,
+            created: crate::time::to_rfc3339(row.get(4)?),
+            modified: crate::time::to_rfc3339(row.get(5)?),
+            tags,
+            trashed: trashed_at.is_some(),
+            space_id: row.get(7)?,
+            favourite: is_fav,
+            pushed: is_pushed,
+            note_kind,
+            newer_version,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+pub fn list(conn: &Connection, include_trashed: bool) -> AppResult<Vec<NoteSummary>> {
+    list_with_sql(
+        conn,
+        if include_trashed {
+            LIST_ALL_SQL
+        } else {
+            LIST_ACTIVE_SQL
+        },
+    )
+}
+
+fn push_json_str(out: &mut Vec<u8>, s: &str) -> AppResult<()> {
+    let bytes = s.as_bytes();
+    if bytes.iter().all(|&b| b >= 0x20 && b != b'"' && b != b'\\') {
+        out.push(b'"');
+        out.extend_from_slice(bytes);
+        out.push(b'"');
+        return Ok(());
     }
-    Ok(summaries)
+    serde_json::to_writer(out, s)
+        .map_err(|e| AppError::InvalidArg(format!("Cannot encode string: {e}")))
+}
+
+fn push_json_rfc3339(out: &mut Vec<u8>, ms: i64) {
+    out.push(b'"');
+    if let Some(buf) = crate::time::format_rfc3339_buf(ms) {
+        out.extend_from_slice(&buf);
+    } else {
+        out.extend_from_slice(crate::time::to_rfc3339(ms).as_bytes());
+    }
+    out.push(b'"');
+}
+
+fn push_json_i64(out: &mut Vec<u8>, value: i64) {
+    use std::io::Write;
+    let _ = write!(out, "{value}");
+}
+
+/// Streams every note summary directly into a JSON array in `out` without
+/// allocating intermediate `NoteSummary` structs or per-row `String`s.
+/// Produces the exact same JSON representation as `serde_json::to_string(&list(conn, true)?)`.
+pub fn write_all_summaries_json(conn: &Connection, out: &mut Vec<u8>) -> AppResult<()> {
+    let favourites = load_favourite_ids(conn)?;
+    let pushed = load_pushed_note_ids(conn)?;
+    let mut tags_by_note = load_all_tags(conn)?;
+    if !tags_by_note.is_empty() {
+        out.reserve(tags_by_note.len().saturating_mul(420));
+    }
+    let mut stmt = conn.prepare(LIST_ALL_SQL)?;
+    let mut rows = stmt.query([])?;
+    out.push(b'[');
+    let mut first = true;
+    while let Some(row) = rows.next()? {
+        let id = col_str(row, 0)?;
+        let parent = col_opt_str(row, 1)?;
+        let title = col_str(row, 2)?;
+        let position: i64 = row.get(3)?;
+        let created_ms: i64 = row.get(4)?;
+        let modified_ms: i64 = row.get(5)?;
+        let trashed = col_opt_i64(row, 6)?.is_some();
+        let space_id = col_str(row, 7)?;
+        let note_kind_raw = col_str(row, 8)?;
+        let payload_schema = col_opt_i64(row, 9)?;
+        // Validate note_kind identically to `list_with_sql`.
+        if !matches!(
+            note_kind_raw,
+            "markdown" | "freeform" | "ink" | "pdf" | "kanban"
+        ) && !is_valid_plugin_note_kind(note_kind_raw)
+        {
+            return Err(AppError::InvalidArg(format!(
+                "unknown note kind {note_kind_raw}"
+            )));
+        }
+        let newer_version = !crate::note_schema::is_known(note_kind_raw, payload_schema);
+        let is_fav = !favourites.is_empty() && favourites.contains(id);
+        let is_pushed = !pushed.is_empty() && pushed.contains(id);
+
+        if !first {
+            out.push(b',');
+        }
+        first = false;
+
+        out.extend_from_slice(br#"{"id":"#);
+        push_json_str(out, id)?;
+        out.extend_from_slice(br#","parent_collection_id":"#);
+        match parent {
+            Some(p) => push_json_str(out, p)?,
+            None => out.extend_from_slice(b"null"),
+        }
+        out.extend_from_slice(br#","title":"#);
+        push_json_str(out, title)?;
+        out.extend_from_slice(br#","position":"#);
+        push_json_i64(out, position);
+        out.extend_from_slice(br#","created":"#);
+        push_json_rfc3339(out, created_ms);
+        out.extend_from_slice(br#","modified":"#);
+        push_json_rfc3339(out, modified_ms);
+        out.extend_from_slice(br#","tags":["#);
+        if !tags_by_note.is_empty() {
+            if let Some(tags) = tags_by_note.remove(id) {
+                for (idx, tag) in tags.iter().enumerate() {
+                    if idx > 0 {
+                        out.push(b',');
+                    }
+                    push_json_str(out, tag)?;
+                }
+            }
+        }
+        out.extend_from_slice(if trashed {
+            br#"],"trashed":true,"space_id":"#
+        } else {
+            br#"],"trashed":false,"space_id":"#
+        });
+        push_json_str(out, space_id)?;
+        out.extend_from_slice(match (is_fav, is_pushed) {
+            (false, false) => br#","favourite":false,"pushed":false,"note_kind":"#,
+            (false, true) => br#","favourite":false,"pushed":true,"note_kind":"#,
+            (true, false) => br#","favourite":true,"pushed":false,"note_kind":"#,
+            (true, true) => br#","favourite":true,"pushed":true,"note_kind":"#,
+        });
+        push_json_str(out, note_kind_raw)?;
+        out.extend_from_slice(if newer_version {
+            br#","newer_version":true}"#
+        } else {
+            br#","newer_version":false}"#
+        });
+    }
+    out.push(b']');
+    Ok(())
 }
 
 /// Cheap fetch of just the `yrs_state` blob for a note id, skipping
@@ -831,14 +1032,38 @@ mod list_tests {
         let mut conn = Connection::open_in_memory().unwrap();
         crate::migrations::run(&mut conn).unwrap();
         let plan = plan(&conn, LIST_ALL_SQL);
-        assert_eq!(
-            plan,
-            "SCAN notes USING COVERING INDEX idx_notes_summary\n\
-             CORRELATED SCALAR SUBQUERY 1\n\
-             SEARCH f USING COVERING INDEX sqlite_autoindex_favourites_1 (id=?)\n\
-             CORRELATED SCALAR SUBQUERY 2\n\
-             SEARCH s USING COVERING INDEX idx_sync_items_live (kind=? AND row_id=?)"
-        );
+        assert_eq!(plan, "SCAN notes USING COVERING INDEX idx_notes_summary");
+    }
+
+    #[test]
+    fn streamed_summaries_json_matches_serde_output() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::migrations::run(&mut conn).unwrap();
+        conn.execute(
+            "INSERT INTO collections (id, name, position, created, modified)
+             VALUES ('f1', 'Folder', 0, 1000, 2000)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO notes (id, title, body, parent_collection_id, position, created, modified, trashed_at, note_kind, payload_schema)
+             VALUES
+               ('n1', 'Plain title', '', NULL, 0, 1, 1796126400123, NULL, 'markdown', 1),
+               ('n2', 'Quote \" \\ \n ümlaut', '', 'f1', -3, 100, 200, 300, 'plugin.com.example.card', 999)",
+            [],
+        )
+        .unwrap();
+        crate::favourites::set(&conn, "n1", true).unwrap();
+        conn.execute(
+            "INSERT INTO note_tags (note_id, tag) VALUES ('n1', 'z/tag'), ('n1', 'a\"tag')",
+            [],
+        )
+        .unwrap();
+        let expected = serde_json::to_string(&list(&conn, true).unwrap()).unwrap();
+        let mut out = Vec::new();
+        write_all_summaries_json(&conn, &mut out).unwrap();
+        let actual = String::from_utf8(out).unwrap();
+        assert_eq!(actual, expected);
     }
 }
 

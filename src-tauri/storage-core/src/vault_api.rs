@@ -273,23 +273,39 @@ pub enum VaultRequest {
     },
 }
 
-fn result<T: Serialize>(value: T) -> AppResult<Value> {
-    serde_json::to_value(value)
+fn result<T: Serialize>(value: T) -> AppResult<String> {
+    serde_json::to_string(&value)
         .map_err(|e| AppError::InvalidArg(format!("Cannot encode response: {e}")))
 }
 
 pub fn dispatch(conn: &mut Connection, request: VaultRequest) -> AppResult<Value> {
+    let text = dispatch_json(conn, request)?;
+    serde_json::from_str(&text)
+        .map_err(|e| AppError::InvalidArg(format!("Cannot decode response: {e}")))
+}
+
+/// Reads collections and all note summaries in one transaction and serializes
+/// them directly to a JSON object `{ "collections": [...], "notes": [...] }`.
+pub fn load_tree_json(conn: &mut Connection) -> AppResult<String> {
+    let tx = conn.transaction()?;
+    let collections = collections::list(&tx)?;
+    let mut out = Vec::with_capacity(4096);
+    out.extend_from_slice(br#"{"collections":"#);
+    serde_json::to_writer(&mut out, &collections)
+        .map_err(|e| AppError::InvalidArg(format!("Cannot encode response: {e}")))?;
+    out.extend_from_slice(br#","notes":"#);
+    notes::write_all_summaries_json(&tx, &mut out)?;
+    out.push(b'}');
+    tx.commit()?;
+    String::from_utf8(out).map_err(|e| AppError::InvalidArg(format!("Cannot encode response: {e}")))
+}
+
+/// Dispatch a vault command and serialize its response directly to JSON text
+/// without allocating an intermediate `serde_json::Value` tree.
+pub fn dispatch_json(conn: &mut Connection, request: VaultRequest) -> AppResult<String> {
     use VaultRequest::*;
     match request {
-        LoadTree {} => {
-            let tx = conn.transaction()?;
-            let snapshot = json!({
-                "collections": collections::list(&tx)?,
-                "notes": notes::list(&tx, true)?
-            });
-            tx.commit()?;
-            Ok(snapshot)
-        }
+        LoadTree {} => load_tree_json(conn),
         ListNotes { include_trashed } => result(notes::list(conn, include_trashed)?),
         LoadNote { id } => result(notes::load(conn, &id)?),
         CreateNote { input } => result(notes::create(conn, input)?),

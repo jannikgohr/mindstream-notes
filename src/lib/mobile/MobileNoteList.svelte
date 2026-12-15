@@ -131,17 +131,19 @@
     return [];
   }
 
-  const sortedTree = $derived(
-    sortTree(
-      tree.tree,
-      ui.sortStrategy,
-      {
-        notesById: tree.notesById,
-        collectionsById: tree.collectionsById
-      },
-      ui.sortDirection
-    )
-  );
+  const EMPTY_SORT_CONTEXT = { notesById: {}, collectionsById: {} };
+  const sortedTree = $derived.by(() => {
+    const strategy = ui.sortStrategy;
+    if (strategy === 'modified') void tree.modifiedVersion;
+    const ctx =
+      strategy === 'alphabetical'
+        ? EMPTY_SORT_CONTEXT
+        : {
+            notesById: tree.notesById,
+            collectionsById: tree.collectionsById
+          };
+    return sortTree(tree.tree, strategy, ctx, ui.sortDirection);
+  });
 
   // Pick the source set based on the active bottom-nav bucket. Each
   // branch returns the nodes that should appear at the current
@@ -267,6 +269,7 @@
   const trashRootEmpty = $derived(trashRootItemCount === 0);
 
   function previewFor(noteId: string): string {
+    void tree.modifiedVersion;
     const n = tree.notesById[noteId];
     if (!n) return '';
     try {
