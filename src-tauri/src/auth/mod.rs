@@ -84,6 +84,10 @@ fn session_path(app: &AppHandle) -> AppResult<PathBuf> {
     Ok(dir.join(SESSION_FILENAME))
 }
 
+fn session_path_readonly(app: &AppHandle) -> AppResult<PathBuf> {
+    Ok(crate::paths::app_data_dir(app)?.join(SESSION_FILENAME))
+}
+
 /// Keyring account key for a profile. The `"default"` profile keeps the
 /// historical un-namespaced key so an existing session survives the
 /// upgrade to the profiles layout; every other profile namespaces with
@@ -125,6 +129,7 @@ fn active_keyring_account(app: &AppHandle) -> CredentialIdentity {
 }
 
 fn keyring_entry(identity: &CredentialIdentity) -> AppResult<Entry> {
+    crate::ensure_keyring();
     Entry::new(&identity.service, &identity.account)
         .map_err(|e| AppError::InvalidArg(format!("keyring: {e}")))
 }
@@ -317,7 +322,7 @@ fn end_if_signed_in(path: &Path, key: &Entry, ended: &SignIn) -> Option<MutexGua
 /// `Account` and no Etebase round-trip. Returns `None` for signed-out
 /// installs.
 pub fn read_session_info(app: &AppHandle) -> AppResult<Option<SessionInfo>> {
-    let path = session_path(app)?;
+    let path = session_path_readonly(app)?;
     let Some(stored) = read_stored(&path)? else {
         return Ok(None);
     };

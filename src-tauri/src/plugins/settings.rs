@@ -150,6 +150,7 @@ const NONCE_BYTES: usize = 24;
 /// `None` when this system has no keystore.
 pub fn secrets_key(app: &tauri::AppHandle) -> Option<keyring_core::Entry> {
     use tauri::Manager;
+    crate::ensure_keyring();
     let service = app
         .try_state::<crate::environment::Environment>()
         .map(|environment| environment.credential_service.clone())

@@ -131,7 +131,17 @@ pub(super) fn holds_remain(db: &Db) -> AppResult<bool> {
 
 /// Drop the account's cursor, so the next sync asks about everything.
 pub fn forget_account_cursor(conn: &Connection) -> AppResult<()> {
-    conn.execute("UPDATE account SET stoken = NULL", [])?;
+    let has_cursor: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM account WHERE stoken IS NOT NULL)",
+        [],
+        |r| r.get(0),
+    )?;
+    if has_cursor {
+        conn.execute(
+            "UPDATE account SET stoken = NULL WHERE stoken IS NOT NULL",
+            [],
+        )?;
+    }
     Ok(())
 }
 

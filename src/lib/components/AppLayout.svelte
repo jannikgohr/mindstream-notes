@@ -36,6 +36,7 @@
     HOTKEY_COMMANDS,
     isGlobalShortcutCommand
   } from '$lib/hotkeys/catalogue';
+  import { commandAvailability } from '$lib/hotkeys/bus.svelte';
   import {
     getBinding,
     hydrateBindingsFromSettings
@@ -71,9 +72,50 @@
 
   let { children } = $props();
 
+  // Defer background IPCs and non-essential listeners until the file tree has
+  // painted its first frame (or onboarding takes over, which has no file tree)
+  // so startup does not contend on the webview main thread, SQLite lock, or
+  // root lock. Tests run immediately.
+  let backgroundReady = $state(import.meta.env.MODE === 'test');
+
+  $effect(() => {
+    if (backgroundReady || (!tree.ready && !commandAvailability.onboarding)) {
+      return;
+    }
+    // Hidden windows (e.g. Windows autostart into the tray) pause
+    // requestAnimationFrame, so release immediately when hidden — or if the
+    // document becomes hidden while waiting for the first paint.
+    if (typeof document !== 'undefined' && document.hidden) {
+      backgroundReady = true;
+      return;
+    }
+    let cancelled = false;
+    let raf2 = 0;
+    const finish = () => {
+      if (cancelled) return;
+      cancelled = true;
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      backgroundReady = true;
+    };
+    const onVisibilityChange = () => {
+      if (document.hidden) finish();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(finish);
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  });
+
   onMount(installWorkerCloseBridge);
   onMount(retainUndoWhileHidden);
-  onMount(installImportActivityBridge);
 
   // Document initialization and cross-window refresh replace the snapshot.
   // Hydration also renames legacy keys, so keep those mutations untracked.
@@ -124,13 +166,6 @@
     syncPluginTextCheckers();
   });
 
-  // Mirror the personal dictionary into memory before the first note is
-  // checked; the spellcheck provider consults it synchronously for every
-  // token, so it cannot fetch on demand.
-  onMount(() => {
-    void loadCustomDictionary();
-  });
-
   // Install the global hotkey dispatcher once. Idempotent — the manager
   // guards against double-init internally, so this stays safe if the
   // root layout ever remounts (HMR, route swap). Returned teardown only
@@ -138,35 +173,20 @@
   onMount(() => {
     void loadProfilesAtStartup();
     initHotkeys();
-    const stopShortcutOwnership = watchGlobalShortcutOwnership();
     initNativeMenuCommands();
-    // Route plugin-contributed settings through the core store + i18n before
-    // any plugin loads, then discover + register plugins from disk (backend)
-    // or the bundled fallback (browser). Isolated per-plugin so a broken
-    // manifest is a recorded load error, not a startup crash. Fire-and-forget —
-    // the registry is reactive.
-    installPluginSettingsBridge();
-    const stopPluginChanges = watchPluginChanges();
-    void loadPlugins();
-    // Clear any folder or note picker setting whose target gets deleted.
-    const stopPickerPruning = startPickerSettingPruning();
-    // Reload the dictionary configuration and re-check every open surface
-    // when the spellcheck settings change. App-wide rather than per editor,
-    // so one language change is one reload and one re-check.
-    const stopSpellcheckWatch = startSpellcheckSettingsWatcher();
-    // Surface a notification when Rust reports the sync server is
-    // unreachable (and clear it on the next successful sync).
-    const teardownSyncStatus = installSyncStatusBridge();
+    const teardownImportActivity = installImportActivityBridge();
     // Scheduled syncs run in Rust and only announce themselves through
-    // `sync-completed`; without this the file tree keeps showing pre-sync
-    // state until something calls runSync from the UI.
+    // `sync-completed`; cross-window edits emit `note-summary-changed`.
+    // Register immediately so events arriving right after the initial tree
+    // read cannot be missed.
     const teardownTreeRefresh = installSyncTreeRefreshBridge();
     // A note the sync kept as a copy: open tabs carry on in the copy.
     const teardownReplacedNotes = installReplacedNotesBridge();
-    // Items a sync could not read: the file tree's marks and the notice.
-    const teardownQuarantine = installQuarantineBridge();
-    // An invite link clicked outside the app, now or to start it.
-    const teardownOpenedLinks = installOpenedInviteLinkBridge();
+    // Route plugin-contributed settings through the core store + i18n before
+    // any plugin loads. Pure JS wiring, no backend IPC.
+    installPluginSettingsBridge();
+    // Clear any folder or note picker setting whose target gets deleted.
+    const stopPickerPruning = startPickerSettingPruning();
     const blockTouchZoom = (event: WheelEvent) => {
       if (!event.ctrlKey) return;
       event.preventDefault();
@@ -174,17 +194,62 @@
     window.addEventListener('wheel', blockTouchZoom, { passive: false });
     return () => {
       window.removeEventListener('wheel', blockTouchZoom);
-      stopShortcutOwnership();
-      teardownSyncStatus();
+      stopPickerPruning();
+      teardownImportActivity();
       teardownTreeRefresh();
       teardownReplacedNotes();
-      teardownQuarantine();
-      teardownOpenedLinks();
-      void teardownGlobalShortcuts();
-      stopPluginChanges();
-      stopPickerPruning();
-      stopSpellcheckWatch();
     };
+  });
+
+  // Non-critical startup bridges and backend syncs: run once the first frame
+  // of the file tree has painted (or once onboarding mounts, which has no
+  // file tree).
+  $effect(() => {
+    if (!backgroundReady) return;
+    return untrack(() => {
+      // Mirror the personal dictionary into memory before the first note is
+      // checked; the spellcheck provider consults it synchronously for every
+      // token, so it cannot fetch on demand.
+      void loadCustomDictionary();
+      const stopShortcutOwnership = watchGlobalShortcutOwnership();
+      // Discover + register plugins from disk (backend) or the bundled fallback
+      // (browser). Isolated per-plugin so a broken manifest is a recorded load
+      // error, not a startup crash. Fire-and-forget — the registry is reactive.
+      const stopPluginChanges = watchPluginChanges();
+      void loadPlugins();
+      // Reload the dictionary configuration and re-check every open surface
+      // when the spellcheck settings change. App-wide rather than per editor,
+      // so one language change is one reload and one re-check.
+      const stopSpellcheckWatch = startSpellcheckSettingsWatcher();
+      // Surface a notification when Rust reports the sync server is
+      // unreachable (and clear it on the next successful sync).
+      const teardownSyncStatus = installSyncStatusBridge();
+      // Items a sync could not read: the file tree's marks and the notice.
+      const teardownQuarantine = installQuarantineBridge();
+      // An invite link clicked outside the app, now or to start it.
+      const teardownOpenedLinks = installOpenedInviteLinkBridge();
+      // Catalog changes invalidate every worker and popout without changing the
+      // selected ID when a user preset has been removed or cannot be loaded.
+      const refresh = () => {
+        void refreshThemePresets();
+      };
+      refresh();
+      window.addEventListener('focus', refresh);
+      window.addEventListener('theme-presets-changed', refresh);
+      const unlistenTheme = listen(TauriEventName.UiSettingsChanged, refresh);
+      return () => {
+        stopShortcutOwnership();
+        teardownSyncStatus();
+        teardownQuarantine();
+        teardownOpenedLinks();
+        void teardownGlobalShortcuts();
+        stopPluginChanges();
+        stopSpellcheckWatch();
+        window.removeEventListener('focus', refresh);
+        window.removeEventListener('theme-presets-changed', refresh);
+        void unlistenTheme.then((dispose) => dispose());
+      };
+    });
   });
 
   // Periodic sync runs in a Rust tokio task — see
@@ -238,23 +303,6 @@
     );
   });
 
-  // Catalog changes invalidate every worker and popout without changing the
-  // selected ID when a user preset has been removed or cannot be loaded.
-  onMount(() => {
-    const refresh = () => {
-      void refreshThemePresets();
-    };
-    refresh();
-    window.addEventListener('focus', refresh);
-    window.addEventListener('theme-presets-changed', refresh);
-    const unlisten = listen(TauriEventName.UiSettingsChanged, refresh);
-    return () => {
-      window.removeEventListener('focus', refresh);
-      window.removeEventListener('theme-presets-changed', refresh);
-      void unlisten.then((dispose) => dispose());
-    };
-  });
-
   // Appearance → editor body text size + line height. Written to CSS vars
   // that app.css applies to the ProseMirror content. Line height is left
   // unset (→ Crepe's native 1.5) until the user actually picks a value, so
@@ -285,6 +333,7 @@
   });
 
   $effect(() => {
+    if (!backgroundReady) return;
     const globalShortcutsEnabled =
       getSettingValue('hotkeys.globalShortcuts') === true;
     const displays = HOTKEY_COMMANDS.map((cmd) => {
@@ -339,6 +388,7 @@
     forever: 0
   };
   $effect(() => {
+    if (!backgroundReady) return;
     const choice =
       (getSettingValue('data.trashRetentionDays') as string | undefined) ??
       '30';
@@ -362,6 +412,7 @@
   });
 
   $effect(() => {
+    if (!backgroundReady) return;
     const interval =
       (getSettingValue('account.syncInterval') as string | undefined) ?? 'live';
     // `manual` => scheduler disabled. `account.syncEnabled` false

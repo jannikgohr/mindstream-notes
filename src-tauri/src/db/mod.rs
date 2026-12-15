@@ -26,39 +26,39 @@ impl std::ops::Deref for Db {
     }
 }
 
-/// Move a database from before the baseline out of the way, so that a fresh
-/// one is started in its place. Nothing reads the old file again. A database
-/// of a newer app is refused here and stays as it is, WAL included: updating
-/// the app brings it back.
-fn set_aside_obsolete(path: &Path) -> AppResult<()> {
+/// Open the database at `path`, moving a pre-baseline file aside first so a
+/// fresh one starts in its place. A database of a newer app is refused here
+/// and stays as it is, WAL included: updating the app brings it back.
+fn open_current(path: &Path) -> AppResult<Connection> {
     // Not `try_exists`: Windows rejects the name `:memory:` with an error.
     if !path.exists() {
-        return Ok(());
+        return Ok(Connection::open(path)?);
     }
-    {
-        let mut probe = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-        // Closing the last connection folds the WAL into the file, which
-        // would write to a database this app then refuses.
-        probe.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
-        match lineage(&probe)? {
-            Lineage::Obsolete => {}
-            Lineage::Newer(_) => {
-                migrations::run(&mut probe)?;
-                return Ok(());
-            }
-            Lineage::Empty | Lineage::Current => return Ok(()),
+    let mut conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    // Closing the last connection folds the WAL into the file, which
+    // would write to a database this app then refuses.
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
+    match lineage(&conn)? {
+        Lineage::Empty | Lineage::Current => {
+            conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
+            return Ok(conn);
         }
-        // Fold the WAL in, so that the file is whole on its own. Frames
-        // that stayed would be lost with the WAL if the move stopped halfway.
-        let busy: i64 = probe.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
-        if busy != 0 {
-            return Err(AppError::InvalidArg(format!(
-                "cannot set {} aside while another process has it open",
-                path.display()
-            )));
+        Lineage::Newer(_) => {
+            migrations::run(&mut conn)?;
+            return Ok(conn);
         }
-        probe.close().map_err(|(_, err)| AppError::Db(err))?;
+        Lineage::Obsolete => {}
     }
+    // Fold the WAL in, so that the file is whole on its own. Frames
+    // that stayed would be lost with the WAL if the move stopped halfway.
+    let busy: i64 = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
+    if busy != 0 {
+        return Err(AppError::InvalidArg(format!(
+            "cannot set {} aside while another process has it open",
+            path.display()
+        )));
+    }
+    conn.close().map_err(|(_, err)| AppError::Db(err))?;
     let aside = path.with_file_name(format!(
         "mindstream-obsolete-{}-{}.db",
         chrono::Utc::now().format("%Y-%m-%dT%H-%M-%S"),
@@ -76,7 +76,7 @@ fn set_aside_obsolete(path: &Path) -> AppResult<()> {
         path.display(),
         aside.display()
     );
-    Ok(())
+    Ok(Connection::open(path)?)
 }
 
 pub(crate) fn sidecar(file: &Path, suffix: &str) -> std::path::PathBuf {
@@ -92,8 +92,7 @@ impl Db {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        set_aside_obsolete(path)?;
-        let mut conn = Connection::open(path)?;
+        let mut conn = open_current(path)?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         let created = migrations::run(&mut conn)?;
