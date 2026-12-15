@@ -145,6 +145,8 @@ fn configure_connection(conn: &Connection) -> Result<(), rusqlite::Error> {
         conn.pragma_update(None, "journal_mode", "DELETE")?;
     }
     conn.pragma_update(None, "synchronous", "FULL")?;
+    // Keep SQLite's page cache bounded inside Wasm linear memory (which cannot shrink).
+    conn.pragma_update(None, "cache_size", -1024)?;
     Ok(())
 }
 
@@ -246,6 +248,9 @@ impl BrowserDatabase {
         receipts::context(&conn, write).map_err(error)?;
         let response = vault_api::dispatch_json(&mut conn, request);
         receipts::context(&conn, None).map_err(error)?;
+        if response.as_ref().is_ok_and(|json| json.len() > 256 * 1024) {
+            let _ = conn.execute_batch("PRAGMA shrink_memory");
+        }
         // Return JSON text directly so the worker can postMessage a string
         // without parsing + structured-cloning large responses (e.g. 20k notes).
         response.map_err(command_error)
@@ -274,8 +279,9 @@ impl BrowserDatabase {
 
     /// `search_notes`, calling `on_hits` with each batch as it is built.
     pub fn search(&mut self, query: &str, on_hits: &js_sys::Function) -> Result<(), JsValue> {
-        mindstream_storage_core::search::search_in_batches(
-            &*self.connection()?,
+        let conn = self.connection()?;
+        let result = mindstream_storage_core::search::search_in_batches(
+            &conn,
             query,
             &|| false,
             &mut |batch| {
@@ -286,8 +292,9 @@ impl BrowserDatabase {
                     let _ = on_hits.call1(&JsValue::NULL, &batch);
                 }
             },
-        )
-        .map_err(command_error)
+        );
+        let _ = conn.execute_batch("PRAGMA shrink_memory");
+        result.map_err(command_error)
     }
 
     /// Proof-only interrupted-write probe. The worker must be terminated after
@@ -668,6 +675,7 @@ impl BrowserDatabase {
         }
         conn.execute(&format!("VACUUM INTO '{BACKUP_SNAPSHOT}'"), [])
             .map_err(error)?;
+        let _ = conn.execute_batch("PRAGMA shrink_memory");
 
         let mut snapshot = Connection::open(BACKUP_SNAPSHOT).map_err(error)?;
         snapshot
