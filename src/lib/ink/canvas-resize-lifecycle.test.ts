@@ -134,6 +134,8 @@ describe('canvas resize lifecycle', () => {
     expect(h.delays.size).toBe(1);
     h.runDelays();
     expect(canvas.snapshot.style.opacity).toBe('');
+    expect(canvas.snapshot.width).toBe(0);
+    expect(canvas.snapshot.height).toBe(0);
     expect(visible).toHaveBeenLastCalledWith(false);
   });
 

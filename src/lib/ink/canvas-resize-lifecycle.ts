@@ -98,6 +98,8 @@ export function createCanvasResizeLifecycle(options: {
     if (!snapshot) return;
     snapshot.style.opacity = '';
     snapshot.getContext('2d')?.clearRect(0, 0, snapshot.width, snapshot.height);
+    snapshot.width = 0;
+    snapshot.height = 0;
   }
 
   function suppressSnapshot(
@@ -130,9 +132,7 @@ export function createCanvasResizeLifecycle(options: {
     cancelHide();
     hideTimer = env().setDelay(() => {
       hideTimer = null;
-      setVisible(false);
-      const snapshot = options.snapshotCanvas();
-      if (snapshot) snapshot.style.opacity = '';
+      clearSnapshot();
     }, SNAPSHOT_HIDE_DELAY_MS);
   }
 

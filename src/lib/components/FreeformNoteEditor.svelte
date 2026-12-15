@@ -540,6 +540,16 @@
     clearNoteStatus(noteId);
     saveReady = false;
 
+    // Zero canvas dimensions before unmounting React so Chromium/WebKit
+    // release Excalidraw's HiDPI backing bitmaps immediately instead of
+    // waiting for GC.
+    if (mountEl) {
+      for (const canvas of mountEl.querySelectorAll('canvas')) {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+    }
+
     // React first — its cleanup runs synchronously and lets the bridge
     // tear down its store listeners before we kill the Y.Doc out from
     // under it.
@@ -550,6 +560,14 @@
         console.debug('[FreeformNoteEditor] react root unmount failed', err);
       }
       reactRoot = null;
+    }
+    if (
+      typeof document !== 'undefined' &&
+      !document.querySelector('.excalidraw')
+    ) {
+      for (const tooltip of document.querySelectorAll('.excalidraw-tooltip')) {
+        tooltip.remove();
+      }
     }
     ExcalidrawIslandComponent = null;
     reactCreateElement = null;

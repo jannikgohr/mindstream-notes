@@ -2702,6 +2702,15 @@
     collabConfigured = false;
     collabOnline = false;
     clearNoteStatus(noteId);
+    if (canvasEl) {
+      canvasEl.width = 0;
+      canvasEl.height = 0;
+    }
+    if (resizeSnapshotCanvasEl) {
+      resizeSnapshotCanvasEl.width = 0;
+      resizeSnapshotCanvasEl.height = 0;
+    }
+    doc?.doc.destroy();
     doc = null;
     handle = null;
   });

@@ -215,6 +215,9 @@ describe('background cache', () => {
     value.endFrame();
     expect(value.get(pages[2], 1)).toBe(retained);
     expect(value.get(pages[0], 1)).toBeNull();
+    value.destroy();
+    expect(retained?.width).toBe(0);
+    expect(retained?.height).toBe(0);
   });
   it('uses previews at thumbnail zoom and reuses them while loading full images', async () => {
     const { value, changed } = cache();
