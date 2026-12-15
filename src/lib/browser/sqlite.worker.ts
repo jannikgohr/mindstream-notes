@@ -1,5 +1,5 @@
 import { packBackup, unpackBackup, type BackupParts } from './backup-archive';
-import { sessionVault } from './credentials';
+import { forgetSession, sessionVault } from './credentials';
 import { createSavedSessions } from './saved-sessions';
 import { browserDeviceName } from './device-name';
 import { PickedFiles } from './picked-files';
@@ -15,8 +15,8 @@ import {
 } from './protocol';
 
 interface WasmDatabase {
-  invoke(request: unknown, recoveryToken?: string): string;
-  remote(request: unknown): Promise<unknown>;
+  invoke(requestJson: string, recoveryToken?: string): string;
+  remote?(requestJson: string): Promise<unknown>;
   receipt(noteId: string): string | undefined;
   search(query: string, onHits: (hits: unknown) => void): void;
   backup(): BackupParts;
@@ -28,20 +28,30 @@ interface WasmDatabase {
   import_merge(token: string): unknown;
   import_restore(token: string, sameAccount: boolean): boolean;
   import_cleanup(token: string): void;
-  import_detect(files: PickedFiles, name: string, single: boolean): unknown;
-  import_notes(
-    files: PickedFiles,
-    name: string,
-    options: Record<string, unknown>,
-    onProgress: (progress: ImportProgressMessage) => void
-  ): unknown;
   prepare_interrupted_write(): void;
   check_interrupted_write(): number;
   verify(): unknown;
   write(body: string): void;
   read(): string | undefined;
+  pause(): void;
+  resume(): Promise<void>;
+  staged_token(): string | undefined;
+  take_import_receipt(token: string): unknown;
   close(): void;
   free(): void;
+}
+interface ImportWasmModule {
+  default(options: { module_or_path: Promise<Response> }): Promise<unknown>;
+  import_detect(files: PickedFiles, name: string, single: boolean): unknown;
+  import_notes(
+    directory: string,
+    vfsName: string,
+    files: PickedFiles,
+    name: string,
+    optionsJson: string,
+    onProgress: (progress: ImportProgressMessage) => void,
+    receiptToken?: string
+  ): Promise<unknown>;
 }
 interface WasmModule {
   default(options: { module_or_path: Promise<Response> }): Promise<unknown>;
@@ -51,6 +61,13 @@ interface WasmModule {
     open_vault(): Promise<WasmDatabase>;
     open_named_vault(id: string): Promise<WasmDatabase>;
     open_test_vault(id: string, language?: string): Promise<WasmDatabase>;
+    open_for_handoff(
+      scope: string,
+      vaultId?: string,
+      testId?: string,
+      language?: string,
+      stagedToken?: string
+    ): Promise<WasmDatabase>;
   };
 }
 
@@ -107,6 +124,215 @@ const savedSessions = createSavedSessions();
 /** The vault is closing: remote calls already running end, new ones are
  *  refused. */
 let closing = false;
+/** Restoring a saved session runs in the background so `open` and `load_tree`
+ *  never wait on IndexedDB; every `remote` call awaits it before proceeding. */
+let restoringSession: Promise<void> | undefined;
+/** True when a prior session restore failed transiently (e.g. offline sync
+ *  Wasm download or an import/close interrupting the handoff) so the saved
+ *  credentials were preserved and should be retried on the next remote call. */
+let sessionRestoreNeeded = false;
+/** Lazy-loaded notes importer Wasm, fetched only when the user imports notes. */
+let importWasmPromise: Promise<ImportWasmModule> | undefined;
+/** True once the sync-enabled storage engine has taken over the OPFS pool. */
+let syncEngineLoaded = false;
+let syncWasmPromise: Promise<WasmModule> | undefined;
+let ensuringSync: Promise<void> | undefined;
+let logoutGeneration = 0;
+let upgradeGeneration = 0;
+const cancelUpgradeWaiters = new Set<() => void>();
+
+/** Distinguishes sync Wasm download / handoff / shutdown failures from
+ *  rejected credentials so `savedSessions.restore` never forgets a valid
+ *  remembered sign-in on a transient failure. */
+class SyncUnavailableError extends Error {
+  readonly cause: unknown;
+  constructor(cause: unknown) {
+    super('Sync engine unavailable');
+    this.cause = cause;
+  }
+}
+
+function cancelPendingUpgrade(): void {
+  upgradeGeneration++;
+  for (const cancel of cancelUpgradeWaiters) cancel();
+  cancelUpgradeWaiters.clear();
+}
+
+function loadSyncWasm(): Promise<WasmModule> {
+  syncWasmPromise ??= (async () => {
+    const engine = fetch(wasmAssetUrl('storage-sync_bg.wasm'));
+    engine.catch(() => {});
+    const syncWasm = (await import(
+      /* @vite-ignore */ wasmAssetUrl('storage-sync.js')
+    )) as WasmModule;
+    await syncWasm.default({ module_or_path: engine });
+    return syncWasm;
+  })().catch((err) => {
+    syncWasmPromise = undefined;
+    throw err;
+  });
+  return syncWasmPromise;
+}
+
+function openVaultOn(wasm: WasmModule): Promise<WasmDatabase> {
+  return scope !== 'vault'
+    ? wasm.BrowserDatabase.open()
+    : target.testId
+      ? wasm.BrowserDatabase.open_test_vault(target.testId, language)
+      : target.vaultId
+        ? wasm.BrowserDatabase.open_named_vault(target.vaultId)
+        : wasm.BrowserDatabase.open_vault();
+}
+
+/**
+ * Upgrade the worker from the slim local-only `storage` Wasm to the full
+ * `storage-sync` Wasm the first time sync/auth/sharing is actually needed.
+ * Handing the OPFS pool over inside the serialized `queue` guarantees no
+ * storage `invoke` races the pause/reopen, while cancellable pre-queue waiting
+ * prevents deadlocking with `close`, `notesImport`, or `importRestore`.
+ */
+function ensureSyncEngine(): Promise<void> {
+  if (syncEngineLoaded) return Promise.resolve();
+  if (closing || !database) {
+    return Promise.reject({
+      code: 'closed',
+      message: 'Vault storage is closing'
+    });
+  }
+  if (!ensuringSync) {
+    const gen = upgradeGeneration;
+    ensuringSync = (async () => {
+      let onCancel: (() => void) | undefined;
+      const cancelled = new Promise<never>((_, reject) => {
+        onCancel = () =>
+          reject({ code: 'closed', message: 'Vault storage is closing' });
+        cancelUpgradeWaiters.add(onCancel);
+      });
+      const stopListeningForCancel = () => {
+        if (onCancel) {
+          cancelUpgradeWaiters.delete(onCancel);
+          onCancel = undefined;
+        }
+      };
+      try {
+        const syncLoad = loadSyncWasm();
+        syncLoad.catch(() => {});
+        const syncWasm = await Promise.race([syncLoad, cancelled]);
+        if (closing || gen !== upgradeGeneration || !database) {
+          throw { code: 'closed', message: 'Vault storage is closing' };
+        }
+        syncWasm.set_device_name(browserDeviceName(worker.navigator.userAgent));
+        // Serialize the OPFS pool handoff behind any in-flight storage request.
+        // Keeping `onCancel` registered until the handoff actually starts on
+        // `queue` ensures an exclusive op (`close`, `importRestore`,
+        // `notesImport`) ahead of it in `queue` can abort the wait rather than
+        // deadlocking in `settleRemoteCalls()`.
+        const handoff = queue.then(async () => {
+          if (syncEngineLoaded) return;
+          if (closing || gen !== upgradeGeneration || !database) {
+            throw { code: 'closed', message: 'Vault storage is closing' };
+          }
+          stopListeningForCancel();
+          const previous = database;
+          const staged = previous.staged_token();
+          previous.pause();
+          try {
+            const upgraded = await syncWasm.BrowserDatabase.open_for_handoff(
+              scope,
+              target.vaultId,
+              target.testId,
+              language,
+              staged
+            );
+            previous.free();
+            database = upgraded;
+            syncEngineLoaded = true;
+          } catch (err) {
+            try {
+              await previous.resume();
+            } catch (resumeErr) {
+              release();
+              throw resumeErr;
+            }
+            throw err;
+          }
+        });
+        queue = handoff.catch(() => {});
+        await Promise.race([handoff, cancelled]);
+      } finally {
+        stopListeningForCancel();
+      }
+    })().catch((err) => {
+      ensuringSync = undefined;
+      throw err;
+    });
+  }
+  return ensuringSync;
+}
+
+function startSessionRestore(): Promise<void> {
+  const restoreGen = logoutGeneration;
+  const pending = savedSessions
+    .restore(
+      vaultId(),
+      async (saved) => {
+        if (logoutGeneration !== restoreGen) {
+          throw new SyncUnavailableError({
+            code: 'closed',
+            message: 'Signed out'
+          });
+        }
+        try {
+          await ensureSyncEngine();
+        } catch (error) {
+          throw new SyncUnavailableError(error);
+        }
+        const opened = database;
+        if (logoutGeneration !== restoreGen || !opened?.remote || closing) {
+          throw new SyncUnavailableError({
+            code: 'closed',
+            message: 'Vault storage has not been opened'
+          });
+        }
+        return opened.remote(
+          JSON.stringify({ command: 'restore', args: saved })
+        );
+      },
+      (error) => !(error instanceof SyncUnavailableError)
+    )
+    .then((settled) => {
+      if (logoutGeneration === restoreGen) {
+        sessionRestoreNeeded = !settled;
+      }
+    });
+  restoringSession = pending;
+  pending.catch(() => {});
+  return pending;
+}
+
+function loadImportWasm(): Promise<ImportWasmModule> {
+  if (!importWasmPromise) {
+    importWasmPromise = (async () => {
+      const engine = fetch(wasmAssetUrl('import_bg.wasm'));
+      engine.catch(() => {});
+      const mod = (await import(
+        /* @vite-ignore */ wasmAssetUrl('import.js')
+      )) as ImportWasmModule;
+      await mod.default({ module_or_path: engine });
+      return mod;
+    })().catch((err) => {
+      importWasmPromise = undefined;
+      throw err;
+    });
+  }
+  return importWasmPromise;
+}
+
+function vaultVfsName(): string {
+  if (target.testId) return `mindstream-test-${target.testId}`;
+  if (target.vaultId) return `mindstream-vault-${target.vaultId}`;
+  return 'mindstream-vault';
+}
 
 /** Whose saved sign-in this worker keeps: one per vault, see
  *  `forgetVaultState`. */
@@ -176,18 +402,9 @@ async function open(reset = false, requestId?: number) {
     }
     const wasm = await loadWasmModule();
     wasm.set_device_name(browserDeviceName(worker.navigator.userAgent));
-    database = await (scope !== 'vault'
-      ? wasm.BrowserDatabase.open()
-      : target.testId
-        ? wasm.BrowserDatabase.open_test_vault(target.testId, language)
-        : target.vaultId
-          ? wasm.BrowserDatabase.open_named_vault(target.vaultId)
-          : wasm.BrowserDatabase.open_vault());
+    database = await openVaultOn(wasm);
     if (scope === 'vault') {
-      const opened = database;
-      await savedSessions.restore(vaultId(), (saved) =>
-        opened.remote({ command: 'restore', args: saved })
-      );
+      void startSessionRestore();
     }
   } catch (error) {
     releaseOwnership?.();
@@ -199,16 +416,83 @@ async function open(reset = false, requestId?: number) {
 /** A request for the sync server, with the saved sign-in kept or dropped as
  *  its outcome says. The session's key never leaves the worker. */
 async function remote(args: RemoteArgs): Promise<unknown> {
-  const opened = database;
-  if (!opened || scope !== 'vault' || closing)
-    throw { code: 'closed', message: 'Vault storage has not been opened' };
   const { command, remember } = args;
+  const startLogoutGen = logoutGeneration;
+  if (command === 'logout' && !syncEngineLoaded) {
+    if (!database || scope !== 'vault' || closing)
+      throw { code: 'closed', message: 'Vault storage has not been opened' };
+    logoutGeneration++;
+    sessionRestoreNeeded = false;
+    cancelPendingUpgrade();
+    if (restoringSession) {
+      // A restore may be awaiting an active OPFS handoff that holds
+      // `savedSessions`'s queue. Clear IndexedDB directly so logout cannot
+      // stall before removing remembered credentials; incrementing
+      // `logoutGeneration` prevents that restore from signing back in.
+      let forgotten = true;
+      try {
+        await forgetSession(vaultId());
+      } catch (error) {
+        console.warn('[auth] the saved sign-in could not be removed', error);
+        forgotten = false;
+      }
+      return { savedSessionKept: !forgotten };
+    }
+    return {
+      savedSessionKept: !(await savedSessions.signOut(
+        vaultId(),
+        async () => undefined
+      ))
+    };
+  }
+  if (restoringSession) {
+    const pending = restoringSession;
+    await pending;
+    if (restoringSession === pending) restoringSession = undefined;
+  }
+  if (
+    command !== 'logout' &&
+    logoutGeneration === startLogoutGen &&
+    sessionRestoreNeeded &&
+    database &&
+    scope === 'vault' &&
+    !closing
+  ) {
+    const retry = startSessionRestore();
+    await retry;
+    if (restoringSession === retry) restoringSession = undefined;
+  }
+  if (!database || scope !== 'vault' || closing)
+    throw { code: 'closed', message: 'Vault storage has not been opened' };
+  // Signed-out vaults stay on the slim storage engine without downloading the
+  // sync Wasm just to report "not signed in".
+  if (!syncEngineLoaded) {
+    if (command === 'session') return null;
+    if (command !== 'logout' && logoutGeneration !== startLogoutGen)
+      throw { code: 'closed', message: 'Signed out' };
+    await ensureSyncEngine();
+  }
+  const opened = database;
+  if (!opened?.remote || scope !== 'vault' || closing)
+    throw { code: 'closed', message: 'Vault storage has not been opened' };
+  if (
+    command !== 'logout' &&
+    command !== 'session' &&
+    logoutGeneration !== startLogoutGen
+  ) {
+    throw { code: 'closed', message: 'Signed out' };
+  }
   const call = () =>
-    opened.remote(args.args ? { command, args: args.args } : { command });
-  if (command === 'logout')
+    opened.remote!(
+      JSON.stringify(args.args ? { command, args: args.args } : { command })
+    );
+  if (command === 'logout') {
+    logoutGeneration++;
+    sessionRestoreNeeded = false;
     return {
       savedSessionKept: !(await savedSessions.signOut(vaultId(), call))
     };
+  }
   if (command === 'login' || command === 'signup' || command === 'recover') {
     const { result, remembered } = await savedSessions.signIn(
       vaultId(),
@@ -259,6 +543,10 @@ function startRemote(request: Extract<StorageRequest, { method: 'remote' }>) {
 
 /** Let every remote call end, so that nothing else holds the connection. */
 async function settleRemoteCalls() {
+  if (restoringSession) {
+    await restoringSession.catch(() => {});
+    restoringSession = undefined;
+  }
   await Promise.allSettled([...remoteCalls]);
 }
 
@@ -309,6 +597,7 @@ async function handle(request: StorageRequest): Promise<unknown> {
     };
   if (request.method === 'close') {
     closing = true;
+    cancelPendingUpgrade();
     try {
       await settleRemoteCalls();
       database?.close();
@@ -332,12 +621,10 @@ async function handle(request: StorageRequest): Promise<unknown> {
       // Match Tauri's JSON arguments: undefined object fields are omitted,
       // while null remains an explicit clear for partial note updates.
       return database.invoke(
-        JSON.parse(
-          JSON.stringify({
-            command: request.args.command,
-            args: request.args.args
-          })
-        ),
+        JSON.stringify({
+          command: request.args.command,
+          args: request.args.args
+        }),
         request.args.recoveryToken
       );
     case 'receipt':
@@ -362,6 +649,7 @@ async function handle(request: StorageRequest): Promise<unknown> {
       return database.import_merge(request.args.token);
     case 'importRestore': {
       closing = true;
+      cancelPendingUpgrade();
       try {
         await settleRemoteCalls();
         const sanitized = database.import_restore(
@@ -379,21 +667,71 @@ async function handle(request: StorageRequest): Promise<unknown> {
       return database.import_cleanup(request.args.token);
     case 'notesDetect': {
       const { source } = request.args;
-      return database.import_detect(
+      const importer = await loadImportWasm();
+      return importer.import_detect(
         new PickedFiles(source.files),
         source.name,
         source.single
       );
     }
     case 'notesImport': {
-      const { source, options } = request.args;
-      return database.import_notes(
-        new PickedFiles(source.files),
-        source.name,
-        options,
-        (progress) => worker.postMessage({ progress })
-      );
+      const { source, options, receiptToken } = request.args;
+      const importer = await loadImportWasm();
+      closing = true;
+      cancelPendingUpgrade();
+      try {
+        await settleRemoteCalls();
+        if (!database) {
+          throw {
+            code: 'closed',
+            message: 'Vault storage has not been opened'
+          };
+        }
+        database.pause();
+        let report: unknown;
+        let importError: unknown;
+        let hasImportError = false;
+        try {
+          report = await importer.import_notes(
+            vaultNamespace(target).directory,
+            vaultVfsName(),
+            new PickedFiles(source.files),
+            source.name,
+            JSON.stringify(options),
+            (progress) => worker.postMessage({ progress }),
+            receiptToken
+          );
+          // Notify the page before awaiting the async OPFS reopen so Cancel
+          // cannot misreport an already-committed import as rolled back.
+          worker.postMessage({
+            progress: {
+              phase: 'committed',
+              done: 0,
+              total: 0,
+              committed: report as ImportProgressMessage['committed']
+            }
+          });
+        } catch (err) {
+          importError = err;
+          hasImportError = true;
+        }
+        try {
+          await database.resume();
+        } catch (resumeErr) {
+          release();
+          if (!hasImportError) throw resumeErr;
+        }
+        if (hasImportError) throw importError;
+        // Keep the single-row import receipt on disk until the next import
+        // overwrites it (or backup drops the table) so a Cancel handled before
+        // the page processes this reply still sees the committed report.
+        return report;
+      } finally {
+        closing = false;
+      }
     }
+    case 'notesImportReceipt':
+      return database.take_import_receipt(request.args.token) ?? null;
     case 'prepareInterruptedWrite':
       return database.prepare_interrupted_write();
     case 'checkInterruptedWrite':
@@ -410,8 +748,19 @@ async function handle(request: StorageRequest): Promise<unknown> {
 }
 
 function release() {
-  database?.free();
+  cancelPendingUpgrade();
+  if (database) {
+    try {
+      database.pause();
+    } catch {
+      // Best-effort OPFS handle release before freeing the Wasm wrapper.
+    }
+    database.free();
+  }
   database = undefined;
+  syncEngineLoaded = false;
+  ensuringSync = undefined;
+  sessionRestoreNeeded = false;
   releaseOwnership?.();
   releaseOwnership = undefined;
 }

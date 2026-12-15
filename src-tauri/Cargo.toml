@@ -17,7 +17,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 # cover both. The storage and sync cores are default members too, so their
 # migrated tests run with the native regression suite.
 [workspace]
-members = [".", "plugin-runtime", "plugin-fixtures", "storage-core", "sync-core", "browser-wasm", "typst-wasm", "ink"]
+members = [".", "plugin-runtime", "plugin-fixtures", "storage-core", "sync-core", "browser-wasm", "browser-import-wasm", "typst-wasm", "ink"]
 exclude = ["vendor/sqlite-wasm-vfs"]
 default-members = [".", "plugin-runtime", "storage-core", "sync-core", "ink"]
 
@@ -167,6 +167,11 @@ codegen-units = 1
 lto = true
 opt-level = "s"
 strip = true
+
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+panic = "abort"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-autostart = "2"

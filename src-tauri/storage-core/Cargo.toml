@@ -5,6 +5,9 @@ edition = "2021"
 license = "MIT OR Apache-2.0"
 
 [features]
+default = ["ink-render", "import"]
+ink-render = ["mindstream-ink/render"]
+import = ["dep:yaml-rust2", "dep:quick-xml", "dep:md-5", "dep:htmd", "dep:tar"]
 storage-proof = []
 test-support = []
 
@@ -17,21 +20,22 @@ sha2 = "0.10"
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 yrs = "0.26"
-mindstream-ink = { path = "../ink" }
+mindstream-ink = { path = "../ink", default-features = false }
 similar = "3"
-regex = "1"
-yaml-rust2 = "0.12"
-quick-xml = "0.42.0"
-md-5 = "0.11.0"
-htmd = "0.5.5"
-tar = { version = "0.4", default-features = false }
+regex = { version = "1", default-features = false, features = ["std", "perf-cache", "unicode-perl", "unicode-gencat"] }
+yaml-rust2 = { version = "0.12", optional = true }
+quick-xml = { version = "0.42.0", optional = true }
+md-5 = { version = "0.11.0", optional = true }
+htmd = { version = "0.5.5", optional = true }
+tar = { version = "0.4", default-features = false, optional = true }
 flate2 = "1"
 base64 = "0.22"
 uuid = { version = "1", features = ["v4", "js"] }
-url = "2.5"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rusqlite = { version = "=0.39.0", features = ["bundled"] }
+url = "2"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom = { version = "0.3", features = ["wasm_js"] }
+web-sys = { version = "0.3", features = ["Url"] }

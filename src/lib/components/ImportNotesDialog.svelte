@@ -49,6 +49,7 @@
   let errorMessage = $state<string | null>(null);
   let progress = $state<{ done: number; total: number } | null>(null);
   let cancelling = $state(false);
+  let committed = $state(false);
   let cancelButton = $state<HTMLButtonElement | null>(null);
 
   const folders = $derived(folderOptions(tree.collectionsById));
@@ -64,6 +65,7 @@
     errorMessage = null;
     progress = null;
     cancelling = false;
+    committed = false;
     importAttachments = true;
     maxAttachmentBytes = api.DEFAULT_MAX_ATTACHMENT_BYTES;
     unresolvedLinks = 'plain-text';
@@ -85,6 +87,8 @@
     const unlisten = listen(TauriEventName.ImportProgress, (payload) => {
       if (payload.phase === 'importing' || payload.phase === 'done') {
         progress = { done: payload.done, total: payload.total };
+      } else if (payload.phase === 'committed') {
+        committed = true;
       }
     });
     return () => {
@@ -387,7 +391,7 @@
         <Button
           bind:ref={cancelButton}
           variant="ghost"
-          disabled={stage === 'running' && cancelling}
+          disabled={stage === 'running' && (cancelling || committed)}
           onclick={stage === 'running' ? cancelRun : () => finish(null)}
         >
           {#if stage === 'running' && cancelling}

@@ -34,8 +34,13 @@ const TYPST_DIR = `${base}/typst/`;
 const pages = new Set(prerendered);
 const assets = new Set([...build, ...files]);
 // Every browser that runs the app takes WOFF2, so KaTeX's older formats stay
-// on the server.
-const precached = [...assets].filter((url) => !/\.(ttf|woff)$/.test(url));
+// on the server. The lazy sync and importer Wasm modules are cached on first
+// use rather than during initial install so first-visit startup stays small.
+const LAZY_WASM =
+  /(?:^|\/)browser-wasm\/(?:import|storage-sync)(?:_bg\.wasm|\.js)$/;
+const precached = [...assets].filter(
+  (url) => !/\.(ttf|woff)$/.test(url) && !LAZY_WASM.test(url)
+);
 
 function pageKey(path: string): string | undefined {
   if (pages.has(path)) return path;
@@ -110,10 +115,11 @@ sw.addEventListener('install', (event) => {
     (async () => {
       const cache = await caches.open(CURRENT);
       try {
+        const manifestUrl = `${base}/_app/immutable/precache.${version}.json`;
+        const manifestResponse = await download(manifestUrl);
         const list: { workers: string[]; digests: Record<string, string> } =
-          await (
-            await download(`${base}/_app/immutable/precache.${version}.json`)
-          ).json();
+          await manifestResponse.clone().json();
+        await cache.put(manifestUrl, manifestResponse);
         await Promise.all(
           [
             ...precached,
@@ -183,11 +189,72 @@ async function typst(event: FetchEvent, path: string): Promise<Response> {
   return response;
 }
 
+async function readBuildDigests(
+  targetVersion: string
+): Promise<Record<string, string> | undefined> {
+  const manifestUrl = `${base}/_app/immutable/precache.${targetVersion}.json`;
+  const cacheName = PREFIX + targetVersion;
+  if (await caches.has(cacheName)) {
+    const cached = await (await caches.open(cacheName)).match(manifestUrl);
+    if (cached) {
+      const parsed = (await cached.json().catch(() => null)) as {
+        digests?: Record<string, string>;
+      } | null;
+      if (parsed?.digests) return parsed.digests;
+    }
+  }
+  const response = await fetch(manifestUrl, { cache: 'default' }).catch(
+    () => undefined
+  );
+  if (!response?.ok) return undefined;
+  const parsed = (await response.json().catch(() => null)) as {
+    digests?: Record<string, string>;
+  } | null;
+  return parsed?.digests;
+}
+
+async function respondLazyWasm(
+  request: Request,
+  key: string,
+  owner: string | null
+): Promise<Response> {
+  const targetVersion = owner ?? version;
+  const cacheName = PREFIX + targetVersion;
+  const hasCache = await caches.has(cacheName);
+  if (hasCache) {
+    const cached = await (await caches.open(cacheName)).match(key);
+    if (cached) return cached;
+  }
+  // Never fall back to another build's cache or serve an unverified network
+  // copy: JS glue and Wasm must match the requesting build's precache digests.
+  const digests = await readBuildDigests(targetVersion);
+  const expected = digests?.[key.slice(base.length + 1)];
+  if (!expected) {
+    return new Response('Build manifest unavailable for lazy Wasm asset', {
+      status: 503
+    });
+  }
+  const response = await fetch(request, { cache: 'no-cache' });
+  if (!response.ok) return response;
+  const actual = await sha256(await response.clone().arrayBuffer());
+  if (actual !== expected) {
+    return new Response(`${key} belongs to another build`, { status: 409 });
+  }
+  if (hasCache || targetVersion === version) {
+    const cache = await caches.open(cacheName);
+    await cache.put(key, response.clone());
+  }
+  return response;
+}
+
 async function respond(
   request: Request,
   key: string,
   owner: string | null
 ): Promise<Response> {
+  if (LAZY_WASM.test(key)) {
+    return respondLazyWasm(request, key, owner);
+  }
   // The storage worker asks for the Wasm of the build it belongs to, which
   // keeps an older tab's worker off a newer engine.
   if (owner && (await caches.has(PREFIX + owner))) {

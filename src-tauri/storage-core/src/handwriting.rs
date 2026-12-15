@@ -24,12 +24,35 @@ pub struct PageInfo {
     pub recognized: Option<InkRecognized>,
 }
 
+#[cfg(not(feature = "ink-render"))]
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderPoint {
+    pub x: f32,
+    pub y: f32,
+    pub pressure: f32,
+}
+
+#[cfg(not(feature = "ink-render"))]
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderStroke {
+    pub color: u32,
+    pub width: f32,
+    pub points: Vec<RenderPoint>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Rendered {
     pub page_id: String,
     pub signature: String,
     pub png: Vec<u8>,
+    /// Populated when the host renders strokes on the JS side (browser Wasm
+    /// omits `tiny-skia` to keep the startup Wasm small).
+    #[cfg(not(feature = "ink-render"))]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub strokes: Vec<RenderStroke>,
 }
 
 /// What a plugin call may read about the one ink note it is about.
@@ -88,11 +111,47 @@ pub fn subject(
     let render = render
         .and_then(|id| pages.iter().find(|page| page.id == id))
         .and_then(|page| {
-            Some(Rendered {
-                page_id: page.id.clone(),
-                signature: mindstream_ink::signature(&page.strokes),
-                png: mindstream_ink::render_png(&page.strokes)?,
-            })
+            #[cfg(feature = "ink-render")]
+            {
+                Some(Rendered {
+                    page_id: page.id.clone(),
+                    signature: mindstream_ink::signature(&page.strokes),
+                    png: mindstream_ink::render_png(&page.strokes)?,
+                })
+            }
+            #[cfg(not(feature = "ink-render"))]
+            {
+                let has_finite = page
+                    .strokes
+                    .iter()
+                    .any(|s| s.points.iter().any(|p| p.x.is_finite() && p.y.is_finite()));
+                if !has_finite {
+                    return None;
+                }
+                Some(Rendered {
+                    page_id: page.id.clone(),
+                    signature: mindstream_ink::signature(&page.strokes),
+                    png: Vec::new(),
+                    strokes: page
+                        .strokes
+                        .iter()
+                        .map(|s| RenderStroke {
+                            color: s.color,
+                            width: s.width,
+                            points: s
+                                .points
+                                .iter()
+                                .filter(|p| p.x.is_finite() && p.y.is_finite())
+                                .map(|p| RenderPoint {
+                                    x: p.x,
+                                    y: p.y,
+                                    pressure: p.pressure,
+                                })
+                                .collect(),
+                        })
+                        .collect(),
+                })
+            }
         });
     Ok(Some(Subject {
         note_id: note_id.into(),

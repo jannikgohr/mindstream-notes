@@ -1,0 +1,20 @@
+[package]
+name = "mindstream-browser-import-wasm"
+version = "0.2.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+mindstream-storage-core = { path = "../storage-core", default-features = false, features = ["import"] }
+rusqlite = "=0.39.0"
+chrono = { version = "0.4", default-features = false }
+js-sys = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wasm-bindgen = "=0.2.126"
+wasm-bindgen-futures = "0.4"
+sqlite-wasm-rs = "=0.5.5"
+sqlite-wasm-vfs = "=0.2.0"

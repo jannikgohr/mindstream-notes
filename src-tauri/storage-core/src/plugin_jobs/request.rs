@@ -128,6 +128,7 @@ pub fn check(output: &serde_json::Value, destination: Option<&str>) -> Result<Pr
 
 /// The URL's origin must equal the destination setting's origin now, not
 /// when the job was queued.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn same_origin(url: &str, destination: Option<&str>) -> Result<(), String> {
     let destination = destination
         .map(str::trim)
@@ -144,6 +145,38 @@ pub fn same_origin(url: &str, destination: Option<&str>) -> Result<(), String> {
         .map(|u| !u.username().is_empty() || u.password().is_some())
         .unwrap_or(false);
     if credentials || origin(url) != Some(allowed) {
+        return Err(CHANGED.into());
+    }
+    Ok(())
+}
+
+/// The URL's origin must equal the destination setting's origin now, not
+/// when the job was queued. Uses the browser's WHATWG URL parser so IDNA and
+/// port normalization match `fetch()`.
+#[cfg(target_arch = "wasm32")]
+pub fn same_origin(url: &str, destination: Option<&str>) -> Result<(), String> {
+    let destination = destination
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+        .ok_or(NOT_SET)?;
+    let parse = |raw: &str| -> Option<(String, bool)> {
+        let parsed = web_sys::Url::new(raw).ok()?;
+        let protocol = parsed.protocol();
+        if protocol != "http:" && protocol != "https:" {
+            return None;
+        }
+        let origin = parsed.origin();
+        if origin.is_empty() || origin == "null" {
+            return None;
+        }
+        let has_userinfo = !parsed.username().is_empty() || !parsed.password().is_empty();
+        Some((origin, has_userinfo))
+    };
+    let (allowed, _) = parse(destination).ok_or("the server URL is not an http or https URL")?;
+    let Some((candidate, has_userinfo)) = parse(url) else {
+        return Err(CHANGED.into());
+    };
+    if has_userinfo || candidate != allowed {
         return Err(CHANGED.into());
     }
     Ok(())
@@ -171,10 +204,15 @@ mod tests {
             Some("http://192.168.1.5:11434/v1"),
         );
         assert!(matches!(ok, Ok(Prepared::Send { .. })));
-        // Default ports are the same origin.
+        // Default ports and equivalent IDNA hosts share an origin.
         assert!(same_origin(
             "https://api.example.com:443/v1",
             Some("https://api.example.com")
+        )
+        .is_ok());
+        assert!(same_origin(
+            "https://xn--bcher-kva.example/v1",
+            Some("https://bücher.example")
         )
         .is_ok());
 

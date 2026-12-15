@@ -12,6 +12,7 @@ type Plan = {
   backup?: Reply;
   import?: Reply;
   notes?: Reply;
+  notesImportReceiptResult?: unknown;
 };
 
 type Message = { id: number; method: string; args?: unknown };
@@ -64,7 +65,9 @@ class FakeWorker {
                     ? []
                     : message.method === 'importRestore'
                       ? true
-                      : undefined
+                      : message.method === 'notesImportReceipt'
+                        ? (this.plan.notesImportReceiptResult ?? null)
+                        : undefined
               }
             : { id: message.id, ok: false, error: reply.error }
       })
@@ -433,9 +436,9 @@ describe('reconnecting after a terminated worker', () => {
       )
     );
     vault.cancelBrowserNotesImport();
-    await run;
 
-    const next = vault.invokeBrowser('list_notes', {});
+    // Cancelling reconnects to verify whether the import rolled back or
+    // committed, waiting for the terminated worker to release the vault lock.
     await vi.waitFor(() => expect(request).toHaveBeenCalledOnce());
     expect(request.mock.calls[0]).toEqual([
       'mindstream:sqlite-vault:pool',
@@ -445,7 +448,11 @@ describe('reconnecting after a terminated worker', () => {
     expect(FakeWorker.instances).toHaveLength(1);
 
     release();
-    await expect(next).resolves.toEqual([]);
+    expect(await run).toEqual({
+      ok: false,
+      error: expect.objectContaining({ code: 'closed' })
+    });
+    await expect(vault.invokeBrowser('list_notes', {})).resolves.toEqual([]);
     expect(FakeWorker.instances).toHaveLength(2);
   });
 
@@ -503,7 +510,14 @@ describe('notes import', () => {
         .map(({ method, args }) => ({ method, args }))
     ).toEqual([
       { method: 'notesDetect', args: { source } },
-      { method: 'notesImport', args: { source, options: { kind: 'gfm' } } }
+      {
+        method: 'notesImport',
+        args: {
+          source,
+          options: { kind: 'gfm' },
+          receiptToken: expect.any(String)
+        }
+      }
     ]);
   });
 
@@ -595,6 +609,49 @@ describe('notes import', () => {
     expect(FakeWorker.instances[0].terminated).toBe(true);
     await expect(vault.invokeBrowser('list_notes', {})).resolves.toEqual([]);
     expect(FakeWorker.instances).toHaveLength(2);
+  });
+
+  it('recovers a committed import report when Cancel terminates the worker before the message arrives', async () => {
+    const committedReport = {
+      notes_created: 3,
+      folders_created: 1,
+      placeholders_created: 0,
+      attachments_imported: 0,
+      attachments_deduplicated: 0,
+      attachments_too_large: 0,
+      links_resolved: 0,
+      links_unresolved: 0,
+      errors: 0,
+      cancelled: false
+    };
+    FakeWorker.plans = [
+      { notes: 'hang' },
+      { notesImportReceiptResult: committedReport }
+    ];
+    const vault = await loadVault();
+    const run = outcome(vault.importBrowserNotes(source, {}, () => {}));
+    await vi.waitFor(() =>
+      expect(FakeWorker.instances[0]?.messages.at(-1)?.method).toBe(
+        'notesImport'
+      )
+    );
+    const token = (
+      FakeWorker.instances[0].messages.at(-1)?.args as {
+        receiptToken?: string;
+      }
+    ).receiptToken;
+    expect(typeof token).toBe('string');
+
+    vault.cancelBrowserNotesImport();
+
+    expect(await run).toEqual({ ok: true, value: committedReport });
+    expect(FakeWorker.instances).toHaveLength(2);
+    expect(FakeWorker.instances[1].messages).toContainEqual(
+      expect.objectContaining({
+        method: 'notesImportReceipt',
+        args: { token }
+      })
+    );
   });
 });
 

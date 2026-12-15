@@ -62,7 +62,13 @@ fn the_subject_lists_pages_and_renders_only_the_named_page() {
     assert!(subject.editable && !subject.active);
     let render = subject.render.unwrap();
     assert_eq!(render.signature, subject.pages[0].signature);
+    #[cfg(feature = "ink-render")]
     assert!(render.png.starts_with(b"\x89PNG"));
+    #[cfg(not(feature = "ink-render"))]
+    {
+        assert!(render.png.is_empty());
+        assert_eq!(render.strokes.len(), 1);
+    }
 
     // A page without strokes has no image.
     let blank = super::subject(&conn, P, &id, Some("b")).unwrap().unwrap();

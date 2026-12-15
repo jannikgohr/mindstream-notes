@@ -161,8 +161,14 @@ impl OpfsSAHPool {
             random: C::random,
         };
 
-        pool.acquire_access_handles(clear_files).await?;
-        pool.reserve_minimum_capacity(capacity).await?;
+        if let Err(err) = pool.acquire_access_handles(clear_files).await {
+            pool.release_access_handles();
+            return Err(err);
+        }
+        if let Err(err) = pool.reserve_minimum_capacity(capacity).await {
+            pool.release_access_handles();
+            return Err(err);
+        }
 
         Ok(pool)
     }
@@ -188,7 +194,10 @@ impl OpfsSAHPool {
                 handle: sah,
                 opaque,
             };
-            self.set_associated_filename(&file.handle, None, 0)?;
+            if let Err(err) = self.set_associated_filename(&file.handle, None, 0) {
+                file.handle.close();
+                return Err(err);
+            }
             self.available_files.borrow_mut().push(file);
         }
         Ok(self.get_capacity())
@@ -298,6 +307,14 @@ impl OpfsSAHPool {
     }
 
     async fn acquire_access_handles(&self, clear_files: bool) -> Result<()> {
+        let result = self.acquire_access_handles_inner(clear_files).await;
+        if result.is_err() {
+            self.release_access_handles();
+        }
+        result
+    }
+
+    async fn acquire_access_handles_inner(&self, clear_files: bool) -> Result<()> {
         let iter = self.dh_opaque.entries();
         while let Ok(future) = iter.next() {
             let next: IteratorNext = JsFuture::from(future)
@@ -327,18 +344,30 @@ impl OpfsSAHPool {
                     opaque,
                 };
                 let clear_file = |file: SyncAccessFile| -> Result<()> {
-                    self.set_associated_filename(&file.handle, None, 0)?;
+                    if let Err(err) = self.set_associated_filename(&file.handle, None, 0) {
+                        file.handle.close();
+                        return Err(err);
+                    }
                     self.available_files.borrow_mut().push(file);
                     Ok(())
                 };
                 if clear_files {
                     clear_file(file)?;
-                } else if let Some(filename) = self.get_associated_filename(&file.handle)? {
-                    self.map_filename_to_file
-                        .borrow_mut()
-                        .insert(filename, file);
                 } else {
-                    clear_file(file)?;
+                    match self.get_associated_filename(&file.handle) {
+                        Ok(Some(filename)) => {
+                            self.map_filename_to_file
+                                .borrow_mut()
+                                .insert(filename, file);
+                        }
+                        Ok(None) => {
+                            clear_file(file)?;
+                        }
+                        Err(err) => {
+                            file.handle.close();
+                            return Err(err);
+                        }
+                    }
                 }
             }
         }
@@ -466,6 +495,7 @@ impl OpfsSAHPool {
 
         let (vfs, make_default) = self.vfs.get();
         if vfs.is_null() {
+            self.release_access_handles();
             return Err(OpfsSAHError::Generic(
                 "VFS pointer is null. Did you forget to install?".to_string(),
             ));
@@ -476,9 +506,12 @@ impl OpfsSAHPool {
                 self.is_paused.set(false);
                 Ok(())
             }
-            error_code => Err(OpfsSAHError::Generic(format!(
-                "Failed to register VFS (SQLite error code: {error_code})"
-            ))),
+            error_code => {
+                self.release_access_handles();
+                Err(OpfsSAHError::Generic(format!(
+                    "Failed to register VFS (SQLite error code: {error_code})"
+                )))
+            }
         }
     }
 
@@ -974,6 +1007,39 @@ impl OpfsSAHPoolUtil {
     }
 }
 
+struct RegisterLockGuard;
+
+impl Drop for RegisterLockGuard {
+    fn drop(&mut self) {
+        REGISTER_LOCK.with(|state| {
+            let mut state = state.borrow_mut();
+            state.0 = false;
+            if let Some(waker) = state.1.pop() {
+                waker.wake();
+            }
+        });
+    }
+}
+
+thread_local! {
+    static REGISTER_LOCK: RefCell<(bool, Vec<std::task::Waker>)> = const { RefCell::new((false, Vec::new())) };
+}
+
+fn lock_register() -> impl std::future::Future<Output = RegisterLockGuard> {
+    std::future::poll_fn(|cx| {
+        REGISTER_LOCK.with(|state| {
+            let mut state = state.borrow_mut();
+            if !state.0 {
+                state.0 = true;
+                std::task::Poll::Ready(RegisterLockGuard)
+            } else {
+                state.1.push(cx.waker().clone());
+                std::task::Poll::Pending
+            }
+        })
+    })
+}
+
 /// Register `opfs-sahpool` vfs and return a management tool which can be used
 /// to perform basic administration of the file pool.
 ///
@@ -983,8 +1049,7 @@ pub async fn install<C: OsCallback>(
     options: &OpfsSAHPoolCfg,
     default_vfs: bool,
 ) -> Result<OpfsSAHPoolUtil> {
-    static REGISTER_GUARD: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _guard = REGISTER_GUARD.lock().await;
+    let _guard = lock_register().await;
 
     let vfs = match registered_vfs(&options.vfs_name)? {
         Some(vfs) => vfs,

@@ -317,7 +317,22 @@ pub fn run_import_in_one_transaction(
     source: &mut dyn source::ImportSource,
     options: &ImportOptions,
     cancelled: &AtomicBool,
+    on_progress: impl FnMut(ImportProgress),
+) -> AppResult<ImportReport> {
+    run_import_in_one_transaction_with(conn, source, options, cancelled, on_progress, |_, _| Ok(()))
+}
+
+/// Like [`run_import_in_one_transaction`], but invokes `before_commit` inside
+/// the open transaction immediately before `COMMIT` when the import succeeded
+/// without cancellation. Used by the browser importer to store a durable commit
+/// receipt atomically with the imported rows.
+pub fn run_import_in_one_transaction_with(
+    conn: &mut Connection,
+    source: &mut dyn source::ImportSource,
+    options: &ImportOptions,
+    cancelled: &AtomicBool,
     mut on_progress: impl FnMut(ImportProgress),
+    before_commit: impl FnOnce(&Connection, &ImportReport) -> AppResult<()>,
 ) -> AppResult<ImportReport> {
     conn.execute_batch("BEGIN IMMEDIATE")?;
     let result = {
@@ -332,6 +347,12 @@ pub fn run_import_in_one_transaction(
     // A Stop during the last batch or the placeholders is seen by no further
     // loop turn, so it is checked once more here.
     let stopped = cancelled.load(Ordering::SeqCst);
+    let result = match result {
+        Ok(report) if !report.cancelled && !stopped => {
+            before_commit(conn, &report).map(|()| report)
+        }
+        other => other,
+    };
     let finish = match &result {
         Ok(report) if !report.cancelled && !stopped => conn.execute_batch("COMMIT"),
         _ => conn.execute_batch("ROLLBACK"),

@@ -103,28 +103,40 @@ export function createSavedSessions(store = browserStore) {
     },
 
     /** Sign back in with the session `vault` kept, if it kept one that
-     *  still opens. */
+     *  still opens. Returns `false` when `open` failed with a transient error
+     *  (`shouldForget(error) === false`) so the caller can retry later without
+     *  forgetting the saved credentials. */
     restore(
       vault: string,
-      open: (session: SavedSession) => Promise<unknown>
-    ): Promise<void> {
+      open: (session: SavedSession) => Promise<unknown>,
+      shouldForget: (error: unknown) => boolean = () => true
+    ): Promise<boolean> {
       return inOrder(async () => {
         let saved;
         try {
           saved = await store.recall(vault);
         } catch (error) {
           console.warn('[auth] the saved sign-in could not be read', error);
-          return;
+          return true;
         }
-        if (!saved) return;
+        if (!saved) return true;
         try {
           await open(saved);
+          return true;
         } catch (error) {
+          if (!shouldForget(error)) {
+            console.warn(
+              '[auth] the saved sign-in could not be restored yet',
+              error
+            );
+            return false;
+          }
           console.warn(
             '[auth] the saved sign-in does not open any more',
             error
           );
           await forgetNow(vault);
+          return true;
         }
       });
     }

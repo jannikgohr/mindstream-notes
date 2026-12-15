@@ -2,6 +2,7 @@
 //! recognition reads. Both hosts build this crate, so they compute the same
 //! signature and send the same image for the same page.
 
+#[cfg(feature = "render")]
 use tiny_skia::{
     Color, FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Stroke as Pen, Transform,
 };
@@ -116,6 +117,7 @@ pub const MAX_SIDE: f32 = 1600.0;
 /// The strokes alone, cropped to their painted bounds with `PADDING`, on white,
 /// scaled down to at most `MAX_SIDE` per side, as PNG. `None` when there is
 /// nothing to draw. It does not need to match the editor canvas.
+#[cfg(feature = "render")]
 pub fn render_png(strokes: &[Stroke]) -> Option<Vec<u8>> {
     let finite = |p: &&Point| p.x.is_finite() && p.y.is_finite();
     let (mut min_x, mut min_y) = (f32::INFINITY, f32::INFINITY);
@@ -149,6 +151,7 @@ pub fn render_png(strokes: &[Stroke]) -> Option<Vec<u8>> {
     pixmap.encode_png().ok()
 }
 
+#[cfg(feature = "render")]
 fn draw_stroke(
     pixmap: &mut Pixmap,
     points: &[&Point],

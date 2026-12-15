@@ -111,7 +111,7 @@ export const DEFAULT_MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 
 /** The browser's pick, kept here because a `File` can't travel in a path. */
 let picked: PickedSource | null = null;
-let running: { cancelled: boolean } | null = null;
+let running: { cancelled: boolean; committed: boolean } | null = null;
 
 export async function pickImportFolder(): Promise<string | null> {
   if (!isTauri()) {
@@ -188,11 +188,12 @@ async function runBrowserImport(
   options: ImportOptions
 ): Promise<ImportReport> {
   const { importBrowserNotes } = await import('../browser/vault');
-  const run = { cancelled: false };
+  const run = { cancelled: false, committed: false };
   running = run;
   try {
     const report = parseReport(
       await importBrowserNotes(source, { ...options }, (progress) => {
+        if (progress.phase === 'committed') run.committed = true;
         void emit(TauriEventName.ImportProgress, progress);
       })
     );
@@ -225,7 +226,7 @@ async function runBrowserImport(
  */
 export async function cancelImport(): Promise<void> {
   if (!isTauri()) {
-    if (!running) return;
+    if (!running || running.committed) return;
     running.cancelled = true;
     const { cancelBrowserNotesImport } = await import('../browser/vault');
     cancelBrowserNotesImport();
