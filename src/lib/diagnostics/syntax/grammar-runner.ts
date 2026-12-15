@@ -49,9 +49,29 @@ interface Pending {
   timer: ReturnType<typeof setTimeout>;
 }
 
+/** How long the grammar isolation Worker stays warm before teardown. */
+export const GRAMMAR_WORKER_IDLE_MS = 60_000;
+
 let worker: Worker | null = null;
 let pending = new Map<number, Pending>();
+let idleTimer: ReturnType<typeof setTimeout> | null = null;
 let nextId = 1;
+
+function clearIdleTimer(): void {
+  if (idleTimer !== null) {
+    clearTimeout(idleTimer);
+    idleTimer = null;
+  }
+}
+
+function scheduleIdleTeardown(): void {
+  clearIdleTimer();
+  if (!worker || pending.size > 0) return;
+  idleTimer = setTimeout(() => {
+    idleTimer = null;
+    if (worker && pending.size === 0) kill();
+  }, GRAMMAR_WORKER_IDLE_MS);
+}
 
 /**
  * Whether this environment can isolate a pattern at all.
@@ -83,6 +103,7 @@ function spawn(): Worker | null {
     clearTimeout(entry.timer);
     if (error !== undefined) faulted.add(entry.grammar);
     entry.resolve(error === undefined ? (ranges ?? null) : null);
+    if (pending.size === 0) scheduleIdleTeardown();
   };
   // A crashed Worker must not leave every caller awaiting forever.
   worker.onerror = () => kill();
@@ -98,6 +119,7 @@ function spawn(): Worker | null {
  * would be a worse outcome than the pattern being ignored.
  */
 function kill(): void {
+  clearIdleTimer();
   worker?.terminate();
   worker = null;
   for (const entry of pending.values()) {
@@ -121,6 +143,7 @@ export function runGrammar(
   if (faulted.has(grammar)) return Promise.resolve(null);
   const active = spawn();
   if (!active) return Promise.resolve(null);
+  clearIdleTimer();
 
   const id = nextId++;
   const request: GrammarRequest = { id, grammar, text };

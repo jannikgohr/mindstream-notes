@@ -42,15 +42,44 @@ function stopTimers(entry: Pending): void {
   clearTimeout(entry.ceiling);
 }
 
+/**
+ * How long an idle bundled-plugin Worker stays warm before it is terminated.
+ *
+ * Bundled Wasm plugins (such as Typst's compiler) hold a dedicated V8 worker
+ * isolate and compiled Wasm linear memory. Keeping them warm for a minute
+ * absorbs interactive bursts while reclaiming tens of megabytes once the user
+ * moves away from plugin notes.
+ */
+export const PLUGIN_WORKER_IDLE_MS = 60_000;
+
 interface Running {
   worker: Worker;
   pending: Map<number, Pending>;
   /** Its native tool crashed: end it once it has nothing left to do. */
   retire?: boolean;
+  idleTimer?: ReturnType<typeof setTimeout>;
 }
 
 const workers = new Map<string, Running>();
 let nextId = 1;
+
+function clearIdleTimer(running: Running): void {
+  if (running.idleTimer !== undefined) {
+    clearTimeout(running.idleTimer);
+    running.idleTimer = undefined;
+  }
+}
+
+function scheduleIdleTeardown(pluginId: string, running: Running): void {
+  clearIdleTimer(running);
+  if (running.pending.size > 0) return;
+  running.idleTimer = setTimeout(() => {
+    running.idleTimer = undefined;
+    if (workers.get(pluginId) === running && running.pending.size === 0) {
+      kill(pluginId, 'plugin worker idle');
+    }
+  }, PLUGIN_WORKER_IDLE_MS);
+}
 
 function spawn(pluginId: string): Running {
   const existing = workers.get(pluginId);
@@ -78,6 +107,8 @@ function spawn(pluginId: string): Running {
     // A crashed compiler's memory stays with its Worker's module map.
     if (running.retire && running.pending.size === 0)
       kill(pluginId, 'plugin call was cancelled');
+    else if (running.pending.size === 0)
+      scheduleIdleTeardown(pluginId, running);
   };
   // A Worker that fails to load must not leave its callers waiting forever.
   running.worker.onerror = (event) =>
@@ -90,6 +121,7 @@ function spawn(pluginId: string): Running {
 function kill(pluginId: string, reason: string): void {
   const running = workers.get(pluginId);
   if (!running) return;
+  clearIdleTimer(running);
   workers.delete(pluginId);
   running.worker.terminate();
   for (const entry of running.pending.values()) {
@@ -101,7 +133,9 @@ function kill(pluginId: string, reason: string): void {
 /** Write back the storage changes of a call whose Worker was ended. */
 function saveChanges(call: HostCall, changes: StorageChange[]): void {
   if (call.dataDirectory === undefined || changes.length === 0) return;
-  const { worker, pending } = spawn(call.pluginId);
+  const running = spawn(call.pluginId);
+  clearIdleTimer(running);
+  const { worker, pending } = running;
   const id = nextId++;
   const lost = (error: Error) =>
     console.warn('[plugins] storage changes of an ended call were lost', error);
@@ -139,7 +173,9 @@ export async function runBundledPluginWithEffects(
   input: unknown,
   call: HostCall
 ): Promise<{ output: unknown; effects: HostEffects }> {
-  const { worker, pending } = spawn(call.pluginId);
+  const running = spawn(call.pluginId);
+  clearIdleTimer(running);
+  const { worker, pending } = running;
   const id = nextId++;
   const request: PluginRequest = {
     id,

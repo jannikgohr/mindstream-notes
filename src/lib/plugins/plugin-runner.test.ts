@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { PluginRequest, PluginResponse } from './browser-runtime';
 import type { StorageChange } from './browser-storage';
-import { resetPluginRunner, runBundledPlugin } from './plugin-runner';
+import {
+  PLUGIN_WORKER_IDLE_MS,
+  resetPluginRunner,
+  runBundledPlugin
+} from './plugin-runner';
 
 const effects = { jobs: [], texts: [] };
 
@@ -225,4 +229,36 @@ it('retires a Worker whose tool crashed once its calls are done', async () => {
   expect(worker.terminated).toBe(true);
   void runBundledPlugin('renderDocument', {}, call(TYPST)).catch(() => {});
   expect(HangingWorker.instances).toHaveLength(2);
+});
+
+it('terminates an idle plugin Worker after the idle grace period and respawns on demand', async () => {
+  const first = runBundledPlugin('renderDocument', {}, call(TYPST));
+  await vi.advanceTimersByTimeAsync(0);
+  const worker = HangingWorker.instances[0];
+  worker.send({ id: worker.lastId, output: '1', effects });
+  expect(await first).toBe(1);
+
+  // A follow-up call before the idle timeout keeps the same Worker alive.
+  await vi.advanceTimersByTimeAsync(PLUGIN_WORKER_IDLE_MS - 1);
+  expect(worker.terminated).toBe(false);
+
+  const second = runBundledPlugin('renderDocument', {}, call(TYPST));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(HangingWorker.instances).toHaveLength(1);
+  worker.send({ id: worker.lastId, output: '2', effects });
+  expect(await second).toBe(2);
+
+  // Full idle grace period after the last call terminates the Worker.
+  await vi.advanceTimersByTimeAsync(PLUGIN_WORKER_IDLE_MS - 1);
+  expect(worker.terminated).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(worker.terminated).toBe(true);
+
+  // The next call spawns a fresh Worker transparently.
+  const third = runBundledPlugin('renderDocument', {}, call(TYPST));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(HangingWorker.instances).toHaveLength(2);
+  const next = HangingWorker.instances[1];
+  next.send({ id: next.lastId, output: '3', effects });
+  expect(await third).toBe(3);
 });
