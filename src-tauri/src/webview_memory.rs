@@ -231,9 +231,35 @@ fn unload_if_still_hidden(app: &tauri::AppHandle, generation: u64) {
     }
 }
 
-/// The main window was just destroyed. glibc keeps the heap it freed for
-/// reuse; hand it back, since nothing is about to need it.
+/// Schedule a coalesced glibc heap trim after `delay` so freed startup or
+/// large-query pages return to the OS instead of staying resident in arenas.
+/// No-op on platforms without glibc `malloc_trim`.
+pub fn trim_allocator_soon(delay: Duration) {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        static SCHEDULED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if SCHEDULED
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
+            .is_err()
+        {
+            return;
+        }
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(delay).await;
+            SCHEDULED.store(false, Ordering::Release);
+            // SAFETY: malloc_trim(0) only returns unused heap pages to the OS.
+            unsafe { libc::malloc_trim(0) };
+        });
+    }
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    let _ = delay;
+}
+
+/// The main window was just destroyed. Clear cached compiled plugin components
+/// (without booting Wasmtime if unused) and hand freed glibc heap pages back,
+/// since nothing is about to need them.
 pub fn unloaded<R: Runtime>(app: &tauri::AppHandle<R>) {
+    mindstream_plugin_runtime::wasm::WasmRuntime::clear_global_memory_cache();
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
         let app = app.clone();

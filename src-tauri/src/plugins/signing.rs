@@ -93,8 +93,8 @@ pub fn package_digest(files: &[(String, Vec<u8>)]) -> Vec<u8> {
 /// [`package_digest`], reusing an already-computed SHA-256 digest for one
 /// verified file (such as the Wasm entry moved into `VerifiedComponent`) so its
 /// bytes are not hashed twice.
-pub(super) fn package_digest_with_prehashed(
-    files: &[(String, Vec<u8>)],
+pub(super) fn package_digest_with_prehashed<B: AsRef<[u8]>>(
+    files: &[(String, B)],
     prehashed: Option<(&str, [u8; 32])>,
 ) -> Vec<u8> {
     let mut records: Vec<(&str, String)> = files
@@ -103,7 +103,7 @@ pub(super) fn package_digest_with_prehashed(
         .map(|(path, bytes)| {
             let digest = match prehashed {
                 Some((entry, hash)) if path == entry => hex::encode(hash),
-                _ => sha256_hex(bytes),
+                _ => sha256_hex(bytes.as_ref()),
             };
             (path.as_str(), digest)
         })

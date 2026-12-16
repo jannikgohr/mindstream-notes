@@ -29,9 +29,15 @@ pub fn snapshot_json(db: &Db) -> AppResult<String> {
     db.with_conn_mut(|conn| Ok(mindstream_storage_core::vault_api::load_tree_json(conn)?))
 }
 
+const LARGE_TREE_JSON_BYTES: usize = 512 * 1024;
+
 #[tauri::command]
 pub fn load_tree(db: tauri::State<'_, Db>) -> CommandResult<tauri::ipc::Response> {
     let json = snapshot_json(&db)?;
+    if json.len() >= LARGE_TREE_JSON_BYTES {
+        db.shrink_memory();
+        crate::webview_memory::trim_allocator_soon(std::time::Duration::from_secs(1));
+    }
     Ok(tauri::ipc::Response::new(
         tauri::ipc::InvokeResponseBody::Json(json),
     ))

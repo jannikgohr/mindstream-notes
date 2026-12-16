@@ -227,12 +227,8 @@ fn collect_files(dir: &Path) -> AppResult<Vec<(String, Vec<u8>)>> {
     Ok(out)
 }
 
-/// Read every file in an embedded plugin subtree as `(relpath, bytes)`, with
-/// paths relative to `dir` and `/` separators — matching [`collect_files`] so a
-/// builtin's package digest is byte-identical whether read from disk or the
-/// binary.
-fn collect_files_embedded(dir: &Dir<'static>) -> Vec<(String, Vec<u8>)> {
-    fn walk(dir: &Dir<'static>, base: &Path, out: &mut Vec<(String, Vec<u8>)>) {
+fn collect_files_embedded_slices(dir: &Dir<'static>) -> Vec<(String, &'static [u8])> {
+    fn walk(dir: &Dir<'static>, base: &Path, out: &mut Vec<(String, &'static [u8])>) {
         for file in dir.files() {
             let rel = file
                 .path()
@@ -240,7 +236,7 @@ fn collect_files_embedded(dir: &Dir<'static>) -> Vec<(String, Vec<u8>)> {
                 .unwrap_or_else(|_| file.path())
                 .to_string_lossy()
                 .replace('\\', "/");
-            out.push((rel, file.contents().to_vec()));
+            out.push((rel, file.contents()));
         }
         for sub in dir.dirs() {
             walk(sub, base, out);
@@ -249,6 +245,17 @@ fn collect_files_embedded(dir: &Dir<'static>) -> Vec<(String, Vec<u8>)> {
     let mut out = Vec::new();
     walk(dir, dir.path(), &mut out);
     out
+}
+
+/// Read every file in an embedded plugin subtree as `(relpath, bytes)`, with
+/// paths relative to `dir` and `/` separators — matching [`collect_files`] so a
+/// builtin's package digest is byte-identical whether read from disk or the
+/// binary.
+fn collect_files_embedded(dir: &Dir<'static>) -> Vec<(String, Vec<u8>)> {
+    collect_files_embedded_slices(dir)
+        .into_iter()
+        .map(|(rel, bytes)| (rel, bytes.to_vec()))
+        .collect()
 }
 
 /// Controls how much metadata [`read_collected`] populates.
@@ -268,8 +275,89 @@ pub(super) enum ReadMode {
 /// and signature both cover the whole package (manifest + code + assets) via the
 /// [`signing::package_digest`] document, not just `manifest.json`.
 pub(crate) fn read_plugin(files: PluginFiles, source: &str) -> AppResult<DiscoveredPlugin> {
-    let all = files.collect()?;
-    read_collected(files, all, source, ReadMode::Full)
+    match files {
+        PluginFiles::Embedded(dir) => {
+            let all = collect_files_embedded_slices(dir);
+            read_embedded_collected(dir, &all, source, ReadMode::Full)
+        }
+        PluginFiles::Fs(_) => {
+            let all = files.collect()?;
+            read_collected(files, all, source, ReadMode::Full)
+        }
+    }
+}
+
+fn read_embedded_collected(
+    dir: &'static Dir<'static>,
+    all: &[(String, &'static [u8])],
+    source: &str,
+    mode: ReadMode,
+) -> AppResult<DiscoveredPlugin> {
+    let manifest_bytes = all
+        .iter()
+        .find(|(path, _)| path == "manifest.json")
+        .map(|(_, bytes)| *bytes)
+        .ok_or_else(|| AppError::InvalidArg("plugin has no manifest.json".to_string()))?;
+    let (manifest, manifest_json) = match mode {
+        ReadMode::Full => manifest::Manifest::parse_with_raw(manifest_bytes)
+            .map_err(|e| AppError::InvalidArg(e.to_string()))?,
+        ReadMode::Execution => (
+            manifest::Manifest::parse(manifest_bytes)
+                .map_err(|e| AppError::InvalidArg(e.to_string()))?,
+            serde_json::Value::Null,
+        ),
+    };
+    let mut prehashed_entry: Option<(String, [u8; 32])> = None;
+    let entry_bytes = match (manifest.runtime, manifest.entry.as_deref()) {
+        (manifest::PluginRuntime::Wasm, Some(entry)) => {
+            use super::runtime::wasm::precompiled::VerifiedComponent;
+            let bytes = all
+                .iter()
+                .find(|(path, _)| path == entry)
+                .map(|(_, bytes)| *bytes)
+                .ok_or_else(|| AppError::InvalidArg(format!("entry '{entry}' not found")))?;
+            let verified = VerifiedComponent::from_static(bytes);
+            prehashed_entry = Some((entry.to_string(), verified.digest()));
+            Some(verified)
+        }
+        _ => None,
+    };
+    let prehashed_ref = prehashed_entry
+        .as_ref()
+        .map(|(path, hash)| (path.as_str(), *hash));
+    let digest = signing::package_digest_with_prehashed(all, prehashed_ref);
+    let checksum = sha256_hex(&digest);
+    let (signer, signature_status) = match mode {
+        ReadMode::Full => {
+            let sig_json = all
+                .iter()
+                .find(|(path, _)| path == "signature.json")
+                .map(|(_, bytes)| *bytes);
+            let verification = signing::verify(&digest, sig_json);
+            (
+                verification.signer,
+                verification.status.as_str().to_string(),
+            )
+        }
+        ReadMode::Execution => (None, String::new()),
+    };
+    Ok(DiscoveredPlugin {
+        generation: None,
+        legacy_generation: None,
+        lease: None,
+        id: manifest.id.clone(),
+        version: manifest.version.clone(),
+        permissions: manifest.permission_strings(),
+        enabled_by_default: manifest.enabled_by_default,
+        source: source.to_string(),
+        files: PluginFiles::Embedded(dir),
+        checksum,
+        signer,
+        signature_status,
+        manifest,
+        manifest_json,
+        entry_bytes,
+    })
 }
 
 /// [`read_plugin`] over files the caller already collected from `files`.

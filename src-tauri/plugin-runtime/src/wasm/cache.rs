@@ -25,7 +25,7 @@ use wasmtime::Engine;
 
 /// Components kept compiled in memory. Bundled plugins are few; this bounds
 /// what a device with many installed plugins holds.
-pub const MEMORY_ENTRIES: usize = 8;
+pub const MEMORY_ENTRIES: usize = 4;
 /// Compiled files kept on disk per engine.
 pub const DISK_ENTRIES: usize = 32;
 

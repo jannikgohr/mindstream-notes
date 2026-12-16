@@ -425,6 +425,7 @@ pub fn run() {
             {
                 app.manage(role.clone());
                 if role == vault_runtime::Role::Host {
+                    webview_memory::trim_allocator_soon(std::time::Duration::from_secs(6));
                     return vault_supervisor::start_host(app).map_err(Into::into);
                 }
                 if role == vault_runtime::Role::Direct {
@@ -668,6 +669,7 @@ pub fn run() {
             // back once the user stops typing; the next check reloads in
             // ~50 ms on a blocking thread.
             spellcheck::spawn_idle_eviction(app.handle().clone());
+            webview_memory::trim_allocator_soon(std::time::Duration::from_secs(6));
 
             Ok(())
         })
