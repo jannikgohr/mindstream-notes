@@ -161,6 +161,14 @@ export function createPageRenderer(ctx: PageRenderContext) {
     });
     const { renderAppAnnotations } = overlays;
 
+    function releaseCanvases(root: ParentNode | null | undefined) {
+      if (!root) return;
+      for (const canvas of root.querySelectorAll('canvas')) {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+    }
+
     function destroyPageView(view: PdfPageView | null) {
       view?.cancelRendering();
       view?.destroy();
@@ -181,6 +189,7 @@ export function createPageRenderer(ctx: PageRenderContext) {
         pendingPageView = null;
       }
       if (layer && layer === pendingLayer) {
+        releaseCanvases(layer);
         layer.remove();
         pendingLayer = null;
       }
@@ -198,6 +207,7 @@ export function createPageRenderer(ctx: PageRenderContext) {
       currentViewport = null;
       renderedSize = null;
       ctx.pageViewports.delete(current.pageNumber);
+      releaseCanvases(pageSurface);
       pageSurface.replaceChildren();
       pageSurface.classList.remove('pdf-page-previewing');
     }

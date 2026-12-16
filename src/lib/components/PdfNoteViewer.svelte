@@ -180,6 +180,8 @@
   let container = $state<HTMLDivElement | null>(null);
   const reduceMotion = $derived(prefersReducedMotion());
   let pdfDoc = $state<PdfDocument | null>(null);
+  let loadingTask: ReturnType<PdfJs['getDocument']> | null = null;
+  let destroyed = false;
   let pageNumbers = $state<number[]>([]);
   let loading = $state(true);
   let error = $state<string | null>(null);
@@ -1690,13 +1692,22 @@
       if (!assetId) throw new Error('PDF asset is missing.');
 
       const bytes = await fetchAssetBytes(noteId, assetId, 'application/pdf');
+      if (destroyed) return;
 
       const pdfjs = await loadPdfjs();
       const pdfViewer = await loadPdfViewer();
+      if (destroyed) return;
       pdfjsLib = pdfjs;
       pdfViewerLib = pdfViewer;
       const task = pdfjs.getDocument({ data: bytes });
-      pdfDoc = await task.promise;
+      loadingTask = task;
+      const loadedDoc = await task.promise;
+      if (destroyed) {
+        if (loadingTask === task) loadingTask = null;
+        void task.destroy();
+        return;
+      }
+      pdfDoc = loadedDoc;
       installPdfFormStorageSync(pdfDoc);
       applyStoredFormValuesToPdfStorage();
       pdfFieldObjectsPromise = pdfDoc.getFieldObjects();
@@ -1839,9 +1850,18 @@
     unsubSession?.();
     unsubSession = null;
     viewerZoom.cancelPendingCentring();
+    destroyed = true;
     resizeObserver?.disconnect();
     pageWindow.destroy();
-    void pdfDoc?.cleanup();
+    const taskToDestroy = loadingTask;
+    loadingTask = null;
+    const docToDestroy = pdfDoc;
+    pdfDoc = null;
+    if (taskToDestroy) {
+      void taskToDestroy.destroy();
+    } else if (docToDestroy) {
+      void docToDestroy.cleanup();
+    }
     pdfFieldObjectsPromise = null;
     undoManager?.destroy();
     undoManager = null;

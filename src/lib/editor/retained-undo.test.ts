@@ -5,7 +5,13 @@ vi.mock('@tauri-apps/api/core', () => ({
   invoke: (...args: unknown[]) => mocks.invoke(...args)
 }));
 
-import { handOverUndoHistories, retainUndoOnUnload } from './retained-undo';
+import {
+  dropStashedUndoForNote,
+  handOverUndoHistories,
+  retainUndoOnUnload,
+  stashRetainedUndoForNote,
+  takeRetainedUndo
+} from './retained-undo';
 
 /** A browser tab with its own sessionStorage, and a fresh module graph. */
 function browserTab(onSet: (key: string, value: string) => void) {
@@ -85,5 +91,25 @@ describe('retained undo', () => {
     await warned;
     stop();
     expect(items.has('mindstream:undo-history')).toBe(false);
+  });
+
+  it('stashes and restores undo history in memory across tab hibernation', async () => {
+    const release = retainUndoOnUnload('markdown:hibernated', () => ({
+      done: 3
+    }));
+    stashRetainedUndoForNote('hibernated');
+    release();
+
+    expect(await takeRetainedUndo('markdown:hibernated')).toEqual({ done: 3 });
+    expect(await takeRetainedUndo('markdown:hibernated')).toBeNull();
+  });
+
+  it('drops stashed undo history when a hibernated tab is closed', async () => {
+    const release = retainUndoOnUnload('pdf:closed', () => ({ done: 4 }));
+    stashRetainedUndoForNote('closed');
+    release();
+    dropStashedUndoForNote('closed');
+
+    expect(await takeRetainedUndo('pdf:closed')).toBeNull();
   });
 });

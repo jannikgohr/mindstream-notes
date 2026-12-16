@@ -28,6 +28,11 @@
   import { markStartupShellReady, startupShellReady } from '$lib/startup-ready';
   import NoteKindRenderer from '$lib/components/NoteKindRenderer.svelte';
   import { mountWhenFirstVisible } from './mount-when-visible';
+  import { createPanelLifecyclePool } from './panel-lifecycle';
+  import {
+    dropStashedUndoForNote,
+    stashRetainedUndoForNote
+  } from '$lib/editor/retained-undo';
   import ResizeHandle from '$lib/components/ResizeHandle.svelte';
   import LazySettingsDialog from '$lib/settings/LazySettingsDialog.svelte';
   import { PopoutHeaderAction } from './dockview-popout-action';
@@ -175,13 +180,15 @@
    * `note.note_kind`) picks which renderer to instantiate via the
    * `createComponent` switch below.
    */
+  const notePanelPool = createPanelLifecyclePool(2);
+
   class SvelteRenderer implements IContentRenderer {
     // Constructor-parameter property syntax (`constructor(private X)`)
     // isn't recognised by Svelte's <script> TypeScript pipeline, so the
     // fields are declared explicitly and assigned in the constructor.
     private el: HTMLElement = document.createElement('div');
     private instance: ReturnType<typeof mount> | null = null;
-    private stopWaiting: (() => void) | null = null;
+    private stopLifecycle: (() => void) | null = null;
     private noteId: string | null = null;
     // Widening ComponentType to accept `any` props completely satisfies both the
     // Svelte 5 mount wrapper and the legacy class/functional definitions from
@@ -207,19 +214,47 @@
       this.el.addEventListener('pointerdown', this.touch, true);
       this.el.addEventListener('keydown', this.touch, true);
 
-      this.stopWaiting = mountWhenFirstVisible(parameters.api, () => {
-        // By using a type cast here, we satisfy mount's internal generics
-        // while safely passing the verified noteId down to the target layout.
-        this.instance = mount(this.Component as Component<any>, {
-          target: this.el,
-          props: {
-            noteId,
-            noteKind:
-              (parameters.params as { noteKind?: string } | undefined)
-                ?.noteKind ?? this.noteKind
-          }
-        });
+      const noteKind =
+        (parameters.params as { noteKind?: string } | undefined)?.noteKind ??
+        this.noteKind;
+
+      this.stopLifecycle = notePanelPool.register(parameters.api, {
+        mount: () => {
+          if (this.instance) return;
+          // By using a type cast here, we satisfy mount's internal generics
+          // while safely passing the verified noteId down to the target layout.
+          this.instance = mount(this.Component as Component<any>, {
+            target: this.el,
+            props: { noteId, noteKind }
+          });
+        },
+        unmount: () => {
+          stashRetainedUndoForNote(noteId);
+          this.unmountInstance();
+        },
+        canHibernate: () => {
+          const status = getNoteStatus(noteId);
+          return (
+            !status.collabOnline &&
+            status.savingState !== 'pending' &&
+            status.savingState !== 'saving' &&
+            status.savingState !== 'error'
+          );
+        }
       });
+    }
+
+    private unmountInstance(): void {
+      if (!this.instance) return;
+      const current = this.instance;
+      this.instance = null;
+      for (const canvas of this.el.querySelectorAll('canvas')) {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+      void unmount(current).catch((err: unknown) =>
+        console.error('[desktop] unmount failed', err)
+      );
     }
 
     private touch = () => {
@@ -228,15 +263,12 @@
     };
 
     dispose(): void {
-      this.stopWaiting?.();
+      this.stopLifecycle?.();
+      this.stopLifecycle = null;
       this.el.removeEventListener('pointerdown', this.touch, true);
       this.el.removeEventListener('keydown', this.touch, true);
-      if (this.instance) {
-        void unmount(this.instance).catch((err: unknown) =>
-          console.error('[desktop] unmount failed', err)
-        );
-        this.instance = null;
-      }
+      if (this.noteId) dropStashedUndoForNote(this.noteId);
+      this.unmountInstance();
     }
   }
 

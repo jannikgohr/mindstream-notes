@@ -151,15 +151,20 @@ export function createPdfBackgroundCache(
       bitmap.close();
     }
   }
+  function releaseCanvas(canvas: HTMLCanvasElement) {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
   function trimImages() {
     let pixels = [...images.values()].reduce(
       (sum, entry) => sum + entry.canvas.width * entry.canvas.height,
       0
     );
     for (const [key, entry] of images) {
-      if (images.size <= 8 && pixels <= 24_000_000) break;
+      if (images.size <= 8 && pixels <= 12_000_000) break;
       if (wanted.has(key)) continue;
       pixels -= entry.canvas.width * entry.canvas.height;
+      releaseCanvas(entry.canvas);
       images.delete(key);
     }
   }
@@ -214,10 +219,17 @@ export function createPdfBackgroundCache(
           pending.add(thumbnailAssetId);
           void loadImage(thumbnailAssetId)
             .then((canvas) => {
-              if (closed) return;
+              if (closed) {
+                releaseCanvas(canvas);
+                return;
+              }
               previews.set(thumbnailAssetId, canvas);
-              while (previews.size > 128)
-                previews.delete(previews.keys().next().value!);
+              while (previews.size > 128) {
+                const oldestKey = previews.keys().next().value!;
+                const oldest = previews.get(oldestKey);
+                if (oldest) releaseCanvas(oldest);
+                previews.delete(oldestKey);
+              }
               changed();
             })
             .catch((error) => {
@@ -229,7 +241,12 @@ export function createPdfBackgroundCache(
           pending.add(key);
           void loadImage(id)
             .then((canvas) => {
-              if (closed) return;
+              if (closed) {
+                releaseCanvas(canvas);
+                return;
+              }
+              const prev = images.get(key);
+              if (prev) releaseCanvas(prev.canvas);
               images.set(key, { scale: Infinity, canvas });
               trimImages();
               changed();
@@ -272,10 +289,20 @@ export function createPdfBackgroundCache(
             });
             renders.set(key, task);
             await task.promise;
-            if (closed) return;
+            if (closed) {
+              releaseCanvas(canvas);
+              return;
+            }
+            const prev = images.get(key);
+            if (prev) releaseCanvas(prev.canvas);
             images.delete(key);
             images.set(key, { scale: desired, canvas });
-            while (images.size > 8) images.delete(images.keys().next().value!);
+            while (images.size > 8) {
+              const oldestKey = images.keys().next().value!;
+              const oldest = images.get(oldestKey);
+              if (oldest) releaseCanvas(oldest.canvas);
+              images.delete(oldestKey);
+            }
             changed();
           } catch (error) {
             if (
@@ -298,7 +325,9 @@ export function createPdfBackgroundCache(
       closed = true;
       for (const task of renders.values()) task.cancel();
       renders.clear();
+      for (const entry of images.values()) releaseCanvas(entry.canvas);
       images.clear();
+      for (const canvas of previews.values()) releaseCanvas(canvas);
       previews.clear();
       for (const source of sources.values())
         void source.then((doc) => doc.destroy()).catch(() => {});

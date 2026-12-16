@@ -28,6 +28,7 @@ const SESSION_KEY = 'mindstream:undo-history';
 type Capture = () => unknown;
 
 const editors = new Map<string, Capture>();
+const stashed = new Map<string, unknown>();
 let retained: Promise<Map<string, unknown>> | null = null;
 
 function retainedHistories(): Promise<Map<string, unknown>> {
@@ -47,10 +48,41 @@ function retainedHistories(): Promise<Map<string, unknown>> {
 
 /** The history an editor handed over before its window was unloaded, once. */
 export async function takeRetainedUndo<T>(key: string): Promise<T | null> {
+  if (stashed.has(key)) {
+    const history = stashed.get(key) as T;
+    stashed.delete(key);
+    return history;
+  }
   const histories = await retainedHistories();
   const history = histories.get(key) as T | undefined;
   histories.delete(key);
   return history ?? null;
+}
+
+/**
+ * Capture a mounted note editor's undo history in memory before hibernating
+ * its hidden tab so remounting the tab later restores the exact undo stack.
+ */
+export function stashRetainedUndoForNote(noteId: string): void {
+  const suffix = `:${noteId}`;
+  for (const [key, capture] of editors) {
+    if (!key.endsWith(suffix)) continue;
+    try {
+      const history = capture();
+      if (history) stashed.set(key, history);
+      else stashed.delete(key);
+    } catch (err) {
+      console.warn(`[undo] could not stash ${key}`, err);
+    }
+  }
+}
+
+/** Drop any in-memory stashed undo history when a note tab is closed. */
+export function dropStashedUndoForNote(noteId: string): void {
+  const suffix = `:${noteId}`;
+  for (const key of stashed.keys()) {
+    if (key.endsWith(suffix)) stashed.delete(key);
+  }
 }
 
 /**
@@ -68,6 +100,9 @@ export function retainUndoOnUnload(key: string, capture: Capture): () => void {
 export async function handOverUndoHistories(): Promise<void> {
   // Tabs that never mounted since the last unload still own theirs.
   const histories = new Map(await retainedHistories());
+  for (const [key, history] of stashed) {
+    histories.set(key, history);
+  }
   for (const [key, capture] of editors) {
     try {
       const history = capture();
