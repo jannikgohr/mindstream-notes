@@ -4,6 +4,7 @@ import { createSavedSessions } from './saved-sessions';
 import { browserDeviceName } from './device-name';
 import { PickedFiles } from './picked-files';
 import { vaultNamespace, type VaultTarget } from './namespace';
+import { signedOutRemoteOutcome } from './remote-gate';
 import {
   parseRequest,
   STORAGE_METHOD_SCOPE,
@@ -247,6 +248,8 @@ function ensureSyncEngine(): Promise<void> {
             previous.free();
             database = upgraded;
             syncEngineLoaded = true;
+            // Allow the superseded slim Wasm module and its linear memory to be GC'd.
+            wasmPromise = undefined;
           } catch (err) {
             try {
               await previous.resume();
@@ -465,9 +468,13 @@ async function remote(args: RemoteArgs): Promise<unknown> {
   if (!database || scope !== 'vault' || closing)
     throw { code: 'closed', message: 'Vault storage has not been opened' };
   // Signed-out vaults stay on the slim storage engine without downloading the
-  // sync Wasm just to report "not signed in".
+  // sync Wasm just to report "not signed in" or null.
   if (!syncEngineLoaded) {
-    if (command === 'session') return null;
+    const gated = signedOutRemoteOutcome(command, args.args);
+    if (gated.handled) {
+      if (gated.ok) return gated.result;
+      throw gated.error;
+    }
     if (command !== 'logout' && logoutGeneration !== startLogoutGen)
       throw { code: 'closed', message: 'Signed out' };
     await ensureSyncEngine();
@@ -661,6 +668,8 @@ async function handle(request: StorageRequest): Promise<unknown> {
         return sanitized;
       } finally {
         closing = false;
+        // Release the importer Wasm instance and its linear memory after import finishes.
+        importWasmPromise = undefined;
       }
     }
     case 'importCleanup':
@@ -728,6 +737,8 @@ async function handle(request: StorageRequest): Promise<unknown> {
         return report;
       } finally {
         closing = false;
+        // Release the importer Wasm instance and its linear memory after import finishes.
+        importWasmPromise = undefined;
       }
     }
     case 'notesImportReceipt':
@@ -760,6 +771,7 @@ function release() {
   database = undefined;
   syncEngineLoaded = false;
   ensuringSync = undefined;
+  importWasmPromise = undefined;
   sessionRestoreNeeded = false;
   releaseOwnership?.();
   releaseOwnership = undefined;
