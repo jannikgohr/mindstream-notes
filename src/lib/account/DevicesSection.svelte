@@ -69,7 +69,7 @@
   }
 </script>
 
-<div class="grid gap-2" data-testid="account-devices">
+<div class="grid grid-cols-1 gap-2" data-testid="account-devices">
   <div>
     <div class="text-sm font-medium">{tUi('account.devices.title')}</div>
     <p class="text-xs text-muted-foreground">
@@ -83,17 +83,17 @@
       {tUi('account.security.loading')}
     </div>
   {:else if devices}
-    <ul class="grid gap-1.5">
+    <ul class="@container grid grid-cols-1 gap-1.5">
       {#each devices as device (device.id)}
         <li
-          class="flex items-center gap-3 rounded-md border border-border bg-background/60 px-3 py-2"
+          class="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1 rounded-md border border-border bg-background/60 px-3 py-2 @md:grid-cols-[auto_minmax(0,1fr)_auto]"
           data-testid="account-device"
           data-current={device.current}
         >
           <MonitorSmartphone class="size-4 shrink-0 text-muted-foreground" />
-          <div class="min-w-0 flex-1">
+          <div class="min-w-0">
             <div class="flex flex-wrap items-center gap-2">
-              <span class="truncate text-sm">
+              <span class="min-w-0 text-sm">
                 {deviceLabel(device.deviceName) ||
                   tUi('account.devices.unknown')}
               </span>
@@ -122,6 +122,7 @@
           </div>
           {#if !device.current}
             <Button
+              class="col-start-2 -ml-3 justify-self-start @md:col-start-3 @md:ml-0"
               size="sm"
               variant="ghost"
               onclick={() => end(device.id)}
