@@ -208,6 +208,9 @@ fn vault_worker_failed() -> crate::error::CommandResult<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "linux")]
+    webview_memory::configure_linux_process_env();
+
     // Route the `log` facade into logcat on Android. Without this
     // every `log::info!` / `log::warn!` is a silent no-op, which is
     // why none of the `[drawing.perf]` / `[boot]` lines were
@@ -337,7 +340,9 @@ pub fn run() {
     #[cfg(target_os = "android")]
     let app_handle = app_handle.plugin(tauri_plugin_fs::init());
     #[cfg(target_os = "linux")]
-    let app_handle = app_handle.plugin(plugins::webview_preview::without_webrtc());
+    let app_handle = app_handle
+        .plugin(plugins::webview_preview::without_webrtc())
+        .plugin(webview_memory::linux_tuning_plugin());
 
     let app = app_handle
         .plugin(tauri_plugin_shell::init())
@@ -428,6 +433,8 @@ pub fn run() {
                     webview_memory::trim_allocator_soon(std::time::Duration::from_secs(6));
                     return vault_supervisor::start_host(app).map_err(Into::into);
                 }
+                #[cfg(target_os = "linux")]
+                webview_memory::configure_linux_network_memory_pressure();
                 if role == vault_runtime::Role::Direct {
                     app.manage(worker_shutdown::Shutdown::default());
                 }

@@ -324,10 +324,154 @@ fn apply<R: Runtime>(window: &WebviewWindow<R>, posture: Posture) {
     }
 }
 
-/// Non-Windows platforms have no equivalent knobs; WKWebView and
-/// WebKitGTK track window visibility themselves.
-#[cfg(not(target_os = "windows"))]
+/// Non-Windows/non-Linux platforms have no equivalent knobs; WKWebView tracks
+/// window visibility itself.
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
 fn apply<R: Runtime>(_window: &WebviewWindow<R>, _posture: Posture) {}
+
+/// Linux WebKitGTK tracks window visibility itself, so `Offscreen`/`Onscreen`
+/// need no extra IPC. Once the window has stayed hidden past [`HIDE_GRACE`],
+/// flush WebKit's in-memory decoded resource cache and hand freed glibc pages
+/// back to the OS.
+#[cfg(target_os = "linux")]
+fn apply<R: Runtime>(window: &WebviewWindow<R>, posture: Posture) {
+    if !matches!(posture, Posture::Parked) {
+        return;
+    }
+
+    let result = window.with_webview(|platform| {
+        use webkit2gtk::{WebContextExt, WebViewExt};
+        if let Some(context) = platform.inner().context() {
+            context.clear_cache();
+        }
+    });
+    if let Err(err) = result {
+        log::debug!("[webview-memory] linux park clear_cache: {err}");
+    }
+
+    #[cfg(target_env = "gnu")]
+    // SAFETY: malloc_trim(0) only returns unused heap pages to the OS.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
+/// Network-process memory-pressure limit (MiB). `WebKitNetworkProcess` only
+/// proxies local `tauri://`/`mindstream://` assets and small API calls, so a
+/// 64 MiB soft ceiling triggers cache eviction well before buffers accumulate
+/// while `kill_threshold = 0.0` guarantees WebKit never terminates it.
+#[cfg(target_os = "linux")]
+const LINUX_NETWORK_MEMORY_LIMIT_MIB: u32 = 64;
+
+#[cfg(target_os = "linux")]
+fn is_truthy_env(value: Option<&std::ffi::OsStr>) -> bool {
+    value.is_some_and(|raw| {
+        let s = raw.to_string_lossy();
+        matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes")
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn has_hardware_render_device(
+    dri_dir: &std::path::Path,
+    nvidia_ctl: &std::path::Path,
+    force_software: Option<&std::ffi::OsStr>,
+) -> bool {
+    if is_truthy_env(force_software) {
+        return false;
+    }
+    if nvidia_ctl.exists() {
+        return true;
+    }
+    std::fs::read_dir(dri_dir)
+        .ok()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.starts_with("renderD"))
+        })
+}
+
+#[cfg(target_os = "linux")]
+fn should_disable_dmabuf_renderer(
+    existing_override: Option<&std::ffi::OsStr>,
+    dri_dir: &std::path::Path,
+    nvidia_ctl: &std::path::Path,
+    force_software: Option<&std::ffi::OsStr>,
+) -> bool {
+    existing_override.is_none() && !has_hardware_render_device(dri_dir, nvidia_ctl, force_software)
+}
+
+/// Tune Linux WebKitGTK process environment before GTK/WebKit initializes.
+///
+/// Must run on the main thread at the start of `run()` before any threads or
+/// webviews are created. On software-rendered hosts (VMs, headless sessions,
+/// KMS-only displays without `/dev/dri/renderD*` or `/dev/nvidiactl`, or when
+/// `LIBGL_ALWAYS_SOFTWARE` is set), WebKit's DMA-BUF renderer falls back to
+/// Mesa `llvmpipe` and holds ~160–180 MB of extra compositor buffers. Setting
+/// `WEBKIT_DISABLE_DMABUF_RENDERER=1` avoids that overhead while preserving
+/// full GPU acceleration on hardware desktops and always respecting an
+/// explicit user override.
+#[cfg(target_os = "linux")]
+pub fn configure_linux_process_env() {
+    let existing = std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER");
+    let force_software = std::env::var_os("LIBGL_ALWAYS_SOFTWARE");
+    if should_disable_dmabuf_renderer(
+        existing.as_deref(),
+        std::path::Path::new("/dev/dri"),
+        std::path::Path::new("/dev/nvidiactl"),
+        force_software.as_deref(),
+    ) {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
+}
+
+/// Configure WebKitGTK's `WebKitNetworkProcess` memory pressure thresholds.
+///
+/// Must run on the GTK main thread in `.setup(...)` before the first webview
+/// creates a `WebsiteDataManager`. `kill_threshold = 0.0` disables OOM-killing
+/// so the policy only triggers conservative/strict cache reclamation.
+#[cfg(target_os = "linux")]
+pub fn configure_linux_network_memory_pressure() {
+    let mut settings = webkit2gtk::MemoryPressureSettings::new();
+    settings.set_memory_limit(LINUX_NETWORK_MEMORY_LIMIT_MIB);
+    settings.set_conservative_threshold(0.5);
+    settings.set_strict_threshold(0.75);
+    settings.set_kill_threshold(0.0);
+    settings.set_poll_interval(30.0);
+    webkit2gtk::WebsiteDataManager::set_memory_pressure_settings(&mut settings);
+}
+
+/// Apply low-memory WebKitGTK settings to every webview (main window,
+/// reloaded window, popouts).
+///
+/// Mindstream is a single-page desktop app serving local assets rather than a
+/// multi-site web browser, so `CacheModel::DocumentViewer` and disabling the
+/// Back/Forward page cache avoid holding multi-page WebCore caches in RAM.
+#[cfg(target_os = "linux")]
+pub fn linux_tuning_plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    tauri::plugin::Builder::new("webview-memory-linux")
+        .on_webview_ready(|webview| {
+            let result = webview.with_webview(|platform| {
+                use webkit2gtk::{CacheModel, SettingsExt, WebContextExt, WebViewExt};
+                let inner = platform.inner();
+                if let Some(context) = inner.context() {
+                    context.set_cache_model(CacheModel::DocumentViewer);
+                }
+                if let Some(settings) = inner.settings() {
+                    settings.set_enable_page_cache(false);
+                }
+            });
+            if let Err(err) = result {
+                log::debug!("[webview-memory] linux tuning failed: {err}");
+            }
+        })
+        .build()
+}
 
 #[cfg(test)]
 mod tests {
@@ -426,5 +570,42 @@ mod tests {
         let restored = policy.visibility_changed(false);
         assert_eq!(restored.posture, Posture::Onscreen);
         assert!(restored.apply);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn dmabuf_renderer_disabled_only_when_software_and_unset() {
+        let dir = tempfile::tempdir().unwrap();
+        let dri = dir.path().join("dri");
+        std::fs::create_dir_all(&dri).unwrap();
+        let nvidia = dir.path().join("nvidiactl");
+
+        // No renderD*, no nvidiactl, no user override -> disable DMA-BUF.
+        assert!(should_disable_dmabuf_renderer(None, &dri, &nvidia, None));
+
+        // Explicit user override is always respected.
+        assert!(!should_disable_dmabuf_renderer(
+            Some(std::ffi::OsStr::new("0")),
+            &dri,
+            &nvidia,
+            None,
+        ));
+
+        // Hardware renderD128 node present -> keep GPU DMA-BUF enabled.
+        std::fs::write(dri.join("renderD128"), b"").unwrap();
+        assert!(!should_disable_dmabuf_renderer(None, &dri, &nvidia, None));
+
+        // Forced software GL overrides detected hardware render node.
+        assert!(should_disable_dmabuf_renderer(
+            None,
+            &dri,
+            &nvidia,
+            Some(std::ffi::OsStr::new("1")),
+        ));
+
+        // Proprietary NVIDIA device node without renderD* -> keep enabled.
+        std::fs::remove_file(dri.join("renderD128")).unwrap();
+        std::fs::write(&nvidia, b"").unwrap();
+        assert!(!should_disable_dmabuf_renderer(None, &dri, &nvidia, None));
     }
 }
