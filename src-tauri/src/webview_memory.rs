@@ -430,6 +430,20 @@ pub fn configure_linux_process_env() {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn linux_network_memory_pressure_settings() -> webkit2gtk::MemoryPressureSettings {
+    let mut settings = webkit2gtk::MemoryPressureSettings::new();
+    settings.set_memory_limit(LINUX_NETWORK_MEMORY_LIMIT_MIB);
+    // Raise strict above WebKitGTK's default (0.5) before setting
+    // conservative to 0.5, otherwise WebKit asserts `conservative < strict`
+    // and drops the conservative update.
+    settings.set_strict_threshold(0.75);
+    settings.set_conservative_threshold(0.5);
+    settings.set_kill_threshold(0.0);
+    settings.set_poll_interval(30.0);
+    settings
+}
+
 /// Configure WebKitGTK's `WebKitNetworkProcess` memory pressure thresholds.
 ///
 /// Must run on the GTK main thread in `.setup(...)` before the first webview
@@ -437,12 +451,7 @@ pub fn configure_linux_process_env() {
 /// so the policy only triggers conservative/strict cache reclamation.
 #[cfg(target_os = "linux")]
 pub fn configure_linux_network_memory_pressure() {
-    let mut settings = webkit2gtk::MemoryPressureSettings::new();
-    settings.set_memory_limit(LINUX_NETWORK_MEMORY_LIMIT_MIB);
-    settings.set_conservative_threshold(0.5);
-    settings.set_strict_threshold(0.75);
-    settings.set_kill_threshold(0.0);
-    settings.set_poll_interval(30.0);
+    let mut settings = linux_network_memory_pressure_settings();
     webkit2gtk::WebsiteDataManager::set_memory_pressure_settings(&mut settings);
 }
 
@@ -607,5 +616,21 @@ mod tests {
         std::fs::remove_file(dri.join("renderD128")).unwrap();
         std::fs::write(&nvidia, b"").unwrap();
         assert!(!should_disable_dmabuf_renderer(None, &dri, &nvidia, None));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[cfg_attr(
+        not(coverage),
+        ignore = "requires a display and main thread; run with xvfb-run -a cargo test linux_network_memory_pressure_settings -- --ignored --test-threads=1"
+    )]
+    fn linux_network_memory_pressure_settings_preserve_thresholds() {
+        gtk::init().unwrap();
+        let mut settings = linux_network_memory_pressure_settings();
+        assert_eq!(settings.memory_limit(), LINUX_NETWORK_MEMORY_LIMIT_MIB);
+        assert_eq!(settings.strict_threshold(), 0.75);
+        assert_eq!(settings.conservative_threshold(), 0.5);
+        assert_eq!(settings.kill_threshold(), 0.0);
+        assert_eq!(settings.poll_interval(), 30.0);
     }
 }
