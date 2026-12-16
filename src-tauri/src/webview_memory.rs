@@ -430,6 +430,30 @@ pub fn configure_linux_process_env() {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum MemoryPressureStep {
+    MemoryLimit(u32),
+    StrictThreshold(f64),
+    ConservativeThreshold(f64),
+    KillThreshold(f64),
+    PollInterval(f64),
+}
+
+/// Ordered `WebKitMemoryPressureSettings` updates for `WebKitNetworkProcess`.
+///
+/// WebKitGTK defaults `strictThresholdFraction` to `0.5` and asserts
+/// `conservative < strict` on every update, so raising strict to `0.75` must
+/// precede setting conservative to `0.5`.
+#[cfg(target_os = "linux")]
+const LINUX_NETWORK_MEMORY_PRESSURE_STEPS: [MemoryPressureStep; 5] = [
+    MemoryPressureStep::MemoryLimit(LINUX_NETWORK_MEMORY_LIMIT_MIB),
+    MemoryPressureStep::StrictThreshold(0.75),
+    MemoryPressureStep::ConservativeThreshold(0.5),
+    MemoryPressureStep::KillThreshold(0.0),
+    MemoryPressureStep::PollInterval(30.0),
+];
+
 /// Configure WebKitGTK's `WebKitNetworkProcess` memory pressure thresholds.
 ///
 /// Must run on the GTK main thread in `.setup(...)` before the first webview
@@ -438,11 +462,15 @@ pub fn configure_linux_process_env() {
 #[cfg(target_os = "linux")]
 pub fn configure_linux_network_memory_pressure() {
     let mut settings = webkit2gtk::MemoryPressureSettings::new();
-    settings.set_memory_limit(LINUX_NETWORK_MEMORY_LIMIT_MIB);
-    settings.set_conservative_threshold(0.5);
-    settings.set_strict_threshold(0.75);
-    settings.set_kill_threshold(0.0);
-    settings.set_poll_interval(30.0);
+    for step in LINUX_NETWORK_MEMORY_PRESSURE_STEPS {
+        match step {
+            MemoryPressureStep::MemoryLimit(mib) => settings.set_memory_limit(mib),
+            MemoryPressureStep::StrictThreshold(v) => settings.set_strict_threshold(v),
+            MemoryPressureStep::ConservativeThreshold(v) => settings.set_conservative_threshold(v),
+            MemoryPressureStep::KillThreshold(v) => settings.set_kill_threshold(v),
+            MemoryPressureStep::PollInterval(secs) => settings.set_poll_interval(secs),
+        }
+    }
     webkit2gtk::WebsiteDataManager::set_memory_pressure_settings(&mut settings);
 }
 
@@ -607,5 +635,45 @@ mod tests {
         std::fs::remove_file(dri.join("renderD128")).unwrap();
         std::fs::write(&nvidia, b"").unwrap();
         assert!(!should_disable_dmabuf_renderer(None, &dri, &nvidia, None));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_network_memory_pressure_steps_keep_conservative_below_strict() {
+        // Mirror WebKitGTK's WebKitMemoryPressureSettings defaults and runtime
+        // g_return_if_fail assertions without requiring GTK main-thread init.
+        let mut memory_limit = 0_u32;
+        let mut conservative = 0.33_f64;
+        let mut strict = 0.5_f64;
+        let mut kill = 0.0_f64;
+        let mut poll_interval = 30.0_f64;
+
+        for step in LINUX_NETWORK_MEMORY_PRESSURE_STEPS {
+            match step {
+                MemoryPressureStep::MemoryLimit(mib) => memory_limit = mib,
+                MemoryPressureStep::StrictThreshold(v) => {
+                    assert!(
+                        v > conservative && v < 1.0,
+                        "strict threshold {v} must exceed conservative {conservative}"
+                    );
+                    strict = v;
+                }
+                MemoryPressureStep::ConservativeThreshold(v) => {
+                    assert!(
+                        v > 0.0 && v < strict,
+                        "conservative threshold {v} must be strictly below strict {strict}"
+                    );
+                    conservative = v;
+                }
+                MemoryPressureStep::KillThreshold(v) => kill = v,
+                MemoryPressureStep::PollInterval(secs) => poll_interval = secs,
+            }
+        }
+
+        assert_eq!(memory_limit, LINUX_NETWORK_MEMORY_LIMIT_MIB);
+        assert_eq!(strict, 0.75);
+        assert_eq!(conservative, 0.5);
+        assert_eq!(kill, 0.0);
+        assert_eq!(poll_interval, 30.0);
     }
 }

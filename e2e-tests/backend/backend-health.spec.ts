@@ -1,6 +1,8 @@
 import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import http from 'node:http';
-import { URL } from 'node:url';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath, URL } from 'node:url';
 import { expect, test } from '@playwright/test';
 import WebSocket from 'ws';
 import { backendUrl } from '../shared/backend-target.js';
@@ -24,6 +26,15 @@ import { backendUrl } from '../shared/backend-target.js';
 
 const BASE = backendUrl();
 const SOCKET_BASE = BASE.replace(/^http/, 'ws');
+const EXPECTED_PROTOCOL_LEVEL: number = JSON.parse(
+  readFileSync(
+    resolve(
+      dirname(fileURLToPath(import.meta.url)),
+      '../../compatibility.json'
+    ),
+    'utf8'
+  )
+).markers.protocol_level;
 
 /**
  * Attempt a WebSocket upgrade and resolve with the HTTP status the server
@@ -103,7 +114,7 @@ test.describe('local backend health (mindstream-server)', () => {
     expect(res.status()).toBe(200);
     const info = await res.json();
     expect(info.server).toBe('mindstream-server');
-    expect(info.protocol).toBe(1);
+    expect(info.protocol).toBe(EXPECTED_PROTOCOL_LEVEL);
     // The suites sign up their own accounts, which a real server's default
     // would refuse.
     expect(info.signup).toBe('open');
