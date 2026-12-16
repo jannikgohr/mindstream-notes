@@ -294,7 +294,7 @@ pub fn load_tree_json(conn: &mut Connection) -> AppResult<String> {
     serde_json::to_writer(&mut out, &collections)
         .map_err(|e| AppError::InvalidArg(format!("Cannot encode response: {e}")))?;
     out.extend_from_slice(br#","notes":"#);
-    notes::write_all_summaries_json(&tx, &mut out)?;
+    notes::write_all_summaries_compact_json(&tx, &mut out)?;
     out.push(b'}');
     tx.commit()?;
     String::from_utf8(out).map_err(|e| AppError::InvalidArg(format!("Cannot encode response: {e}")))

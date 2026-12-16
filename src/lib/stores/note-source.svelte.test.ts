@@ -412,6 +412,20 @@ describe('nodesForDesktopSource', () => {
     expect(childIds).toEqual(['plainChild']);
   });
 
+  it('home reuses unchanged tree array and folder references when nothing is filtered', () => {
+    const cols = byId([collection('f1'), collection('f2', 'f1')]);
+    const leaf = noteNode('n1', 'f2');
+    const sub = folderNode('f2', [leaf], 'f1');
+    const top = folderNode('f1', [sub]);
+    const tree = [top];
+    const notesById = { n1: note('n1', 'f2') };
+
+    const out = nodesForDesktopSource('home', tree, notesById, cols);
+    expect(out).toBe(tree);
+    expect(out[0]).toBe(top);
+    expect(out[0].kind === 'folder' && out[0].children[0]).toBe(sub);
+  });
+
   it('trash lists trashed rows where no trashed folder above holds them', () => {
     const cols = byId([
       collection('binned', null, { trashed: true }),

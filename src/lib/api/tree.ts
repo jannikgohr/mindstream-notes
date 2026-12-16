@@ -6,7 +6,7 @@
 import type { Collection } from './collections';
 import type { NoteSummary } from './notes';
 import { parseCollection } from './collections';
-import { parseNoteSummary } from './notes';
+import { parseTreeNoteSummary } from './notes';
 import { assertRecord, invokeOrFallback, TauriCommandName } from './core';
 import { mockApi } from './mock-store';
 
@@ -46,9 +46,16 @@ export async function loadTree(): Promise<LoadedTree> {
       if (!Array.isArray(raw.collections) || !Array.isArray(raw.notes)) {
         throw new Error('tree collections and notes must be arrays');
       }
+      const interned = new Map<string, string>();
+      const intern = (s: string): string => {
+        const existing = interned.get(s);
+        if (existing !== undefined) return existing;
+        interned.set(s, s);
+        return s;
+      };
       return {
         collections: raw.collections.map(parseCollection),
-        notes: raw.notes.map(parseNoteSummary)
+        notes: raw.notes.map((item) => parseTreeNoteSummary(item, intern))
       };
     }
   );
