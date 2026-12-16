@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  GRAMMAR_WORKER_IDLE_MS,
   grammarFaulted,
   resetGrammarRunner,
   runGrammar
@@ -134,6 +135,35 @@ describe('runGrammar', () => {
     // Both resolve rather than hanging: the thread they were waiting on is gone.
     await expect(first).resolves.toBeNull();
     await expect(second).resolves.toBeNull();
+  });
+
+  it('terminates the worker after the idle timeout and respawns on the next call', async () => {
+    vi.useFakeTimers();
+    withWorker();
+    await expect(runGrammar(grammar(), 'a')).resolves.toEqual([
+      { from: 0, to: 4 }
+    ]);
+    const firstWorker = FakeWorker.instances[0];
+
+    // Another call before the idle window expires resets the timer and reuses the worker.
+    await vi.advanceTimersByTimeAsync(GRAMMAR_WORKER_IDLE_MS - 1);
+    expect(firstWorker.terminated).toBe(false);
+    await expect(runGrammar(grammar(), 'b')).resolves.toEqual([
+      { from: 0, to: 4 }
+    ]);
+    expect(FakeWorker.instances).toHaveLength(1);
+
+    // Waiting the full idle window terminates the worker to reclaim its isolate.
+    await vi.advanceTimersByTimeAsync(GRAMMAR_WORKER_IDLE_MS - 1);
+    expect(firstWorker.terminated).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(firstWorker.terminated).toBe(true);
+
+    // Next call transparently spawns a new worker.
+    await expect(runGrammar(grammar(), 'c')).resolves.toEqual([
+      { from: 0, to: 4 }
+    ]);
+    expect(FakeWorker.instances).toHaveLength(2);
   });
 });
 
