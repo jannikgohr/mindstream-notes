@@ -1848,6 +1848,11 @@ body.dv-tab-dragging .freeform-canvas-host * {
   padding-right: env(safe-area-inset-right);
 }
 
+/* Quote text starts where a callout's does, as in Folio notes. */
+.milkdown .ProseMirror blockquote {
+  padding-left: 16px;
+}
+
 /* -------------------------------------------------------------------------
  * Callouts
  *
