@@ -5,11 +5,8 @@
   import { Bold, Italic, Heading1, List } from '@lucide/svelte';
   import { registerEditor, type EditorListener } from '$lib/hotkeys/bus.svelte';
   import { MARKDOWN_ACTIONS } from '$lib/hotkeys/markdown-actions';
-  import {
-    createFolioSession,
-    FOLIO_COMMANDS,
-    type FolioSession
-  } from '$lib/editor/folio/session';
+  import type { FolioSession } from '$lib/editor/folio/session';
+  import { FOLIO_COMMANDS } from '$lib/editor/folio/commands';
   import {
     Toolbar,
     ToolbarButton,
@@ -43,6 +40,7 @@
   async function open(): Promise<() => void> {
     const body = tUi('onboarding.practice.body');
     if (folio) {
+      const { createFolioSession } = await import('$lib/editor/folio/session');
       const created = await createFolioSession({
         parent: host,
         state: new Uint8Array(),

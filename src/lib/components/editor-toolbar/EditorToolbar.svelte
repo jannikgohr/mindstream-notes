@@ -23,7 +23,7 @@
   import { useNavOverlay } from '$lib/mobile/state.svelte';
   import type { Crepe } from '@milkdown/crepe';
   import type { CommandsState, FolioCommand } from 'folio-codemirror';
-  import { FOLIO_COMMANDS } from '$lib/editor/folio/session';
+  import { FOLIO_COMMANDS } from '$lib/editor/folio/commands';
   import { listenerCtx } from '@milkdown/kit/plugin/listener';
   import { ChevronDown, MoreHorizontal } from '@lucide/svelte';
   import { ToolbarButton } from '$lib/components/ui/toolbar';

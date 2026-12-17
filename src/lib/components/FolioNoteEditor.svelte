@@ -39,9 +39,9 @@
   import { otherPeerCount } from '$lib/editor/awareness-presence';
   import {
     createFolioSession,
-    FOLIO_COMMANDS,
     type FolioSession
   } from '$lib/editor/folio/session';
+  import { FOLIO_COMMANDS } from '$lib/editor/folio/commands';
   import {
     noteHref,
     parseNoteHref,
