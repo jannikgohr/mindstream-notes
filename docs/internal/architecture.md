@@ -170,7 +170,9 @@ strings, converted in the row mappers (`storage-core/src/time.rs`).
   root records the last-used vault; live ownership comes from OS locks, not
   this index. `MINDSTREAM_PROFILE_DIR` (dev/e2e only) selects a vault directory;
   `MINDSTREAM_ROOT_DIR` separately isolates root documents and credentials for
-  real-app test devices.
+  real-app test devices. An open vault keeps a `summary.json` (live note
+  count, sync server and username) for other windows' vault menus, which never
+  open another vault's database; a browser vault keeps it in localStorage.
 - **Auth — [`auth/mod.rs`](../../src-tauri/src/auth/mod.rs).** The password is
   never stored: a random 32-byte key encrypts the saved account state; the
   **key** goes in the OS keystore (Credential Manager / Keychain / Secret

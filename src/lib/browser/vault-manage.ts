@@ -16,6 +16,8 @@ import {
 } from '$lib/api/vault-window-state';
 import { NAMED_COLORS } from '$lib/settings/theme-presets';
 import { tUi } from '$lib/settings/i18n.svelte';
+import { OpenElsewhereError } from '$lib/vaults/open-elsewhere';
+import { tTabOrWindow } from './installed';
 import { vaultTileColor } from '$lib/vaults/tile';
 import { vaultNamespace } from './namespace';
 import {
@@ -128,7 +130,12 @@ export async function browserVaultWindowState(): Promise<VaultWindowState> {
 async function refuseOpenElsewhere(id: string): Promise<void> {
   const vault = find(readVaultIndex(), id);
   if ((await heldLocks()).has(namespaceOf(id).lock))
-    throw new Error(tUi('vault.open.otherTab').replace('{name}', vault.name));
+    throw new OpenElsewhereError(
+      tTabOrWindow('vault.open.otherTab', 'vault.open.otherWindow').replace(
+        '{name}',
+        () => vault.name
+      )
+    );
 }
 
 export async function openBrowserVault(
@@ -217,8 +224,11 @@ export async function deleteBrowserVault(id: string): Promise<void> {
       { ifAvailable: true },
       async (lock) => {
         if (!lock)
-          throw new Error(
-            tUi('vault.open.otherTab').replace('{name}', vault.name)
+          throw new OpenElsewhereError(
+            tTabOrWindow(
+              'vault.open.otherTab',
+              'vault.open.otherWindow'
+            ).replace('{name}', () => vault.name)
           );
         // A listed vault signed out is better than a sign-in nothing lists.
         try {

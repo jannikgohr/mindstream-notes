@@ -5,6 +5,7 @@ import {
   assertRecord,
   assertString,
   invokeOrFallback,
+  isTauri,
   TauriCommandName
 } from './core';
 
@@ -43,7 +44,9 @@ export function parseVaultWindowState(value: unknown): VaultWindowState {
 
 /** Observations are hints for the menu. The opening command rechecks ownership. */
 export function getVaultWindowState(): Promise<VaultWindowState> {
-  if (isMobile()) return Promise.resolve({ supervised: false, vaults: [] });
+  // The Android app runs one vault; a phone browser still has other tabs.
+  if (isMobile() && isTauri())
+    return Promise.resolve({ supervised: false, vaults: [] });
   return invokeOrFallback(
     TauriCommandName.GetVaultWindowState,
     undefined,

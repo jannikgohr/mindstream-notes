@@ -39,7 +39,7 @@ async function createNote(page: Page, title: string) {
   await expect(note(page, title)).toBeVisible();
 }
 
-/** The open vault menu, and one vault's row in it. */
+/** The open vault menu, one vault's row in it, and that row's menu. */
 async function vaultMenu(page: Page) {
   await page
     .getByRole('button', { name: 'Switch vault', exact: true })
@@ -55,7 +55,13 @@ async function vaultMenu(page: Page) {
     row: (name: string) =>
       page
         .locator('.vault-switcher:visible div.flex.items-center.rounded-sm')
-        .filter({ hasText: name })
+        .filter({ hasText: name }),
+    rowMenu: async (name: string) => {
+      await page
+        .getByRole('button', { name: `Vault actions: ${name}`, exact: true })
+        .click();
+      return page.getByRole('menu');
+    }
   };
 }
 
@@ -152,11 +158,15 @@ test('two tabs own two vaults at once, and each keeps its own notes', async ({
 
   // The first vault opens in a new tab while this one keeps Work.
   const menu = await vaultMenu(page);
-  await expect(menu.row('Work')).toContainText('Open');
+  // This tab's own vault is checked and offers no way to open it again.
+  await expect(menu.row('Work')).not.toContainText('Open');
+  const own = await menu.rowMenu('Work');
+  await expect(own.getByRole('menuitem')).toHaveText(['Rename vault']);
+  await page.keyboard.press('Escape');
+  await expect(own).toHaveCount(0);
   const opened = context.waitForEvent('page');
-  await menu
-    .row('Default')
-    .getByRole('button', { name: 'Open in new tab: Default' })
+  await (await menu.rowMenu('Default'))
+    .getByRole('menuitem', { name: 'Open in new tab' })
     .click();
   const other = await opened;
   await expect(tree(other)).toBeVisible({ timeout: 20_000 });
@@ -175,11 +185,25 @@ test('two tabs own two vaults at once, and each keeps its own notes', async ({
   await expect(note(other, 'Home list')).toBeVisible();
   await expect(note(other, 'Work plan')).toHaveCount(0);
 
+  // A row's card shows what Work's tab last wrote about it; the card of the
+  // tab's own vault counts its notes as they are.
+  await page.waitForFunction(
+    (key) => localStorage.getItem(key)?.includes('"notes":2'),
+    `notes-app:vault-summary:v1:vault:${work}`
+  );
+  const cards = await vaultMenu(other);
+  await cards.row('Work').hover();
+  await expect(other.getByRole('tooltip')).toContainText('Work');
+  await expect(other.getByRole('tooltip')).toContainText('2 notes');
+  await expect(other.getByRole('tooltip')).toContainText('Local only');
+  await cards.row('Default').hover();
+  await expect(other.getByRole('tooltip')).toContainText(/\d+ notes/);
+  await other.keyboard.press('Escape');
+
   // A rename in one tab reaches the tab that owns the vault.
   const fromOther = await vaultMenu(other);
-  await fromOther
-    .row('Work')
-    .getByRole('button', { name: 'Rename vault' })
+  await (await fromOther.rowMenu('Work'))
+    .getByRole('menuitem', { name: 'Rename vault' })
     .click();
   const field = other.locator('.vault-switcher:visible input');
   await field.fill('Office');
@@ -189,9 +213,9 @@ test('two tabs own two vaults at once, and each keeps its own notes', async ({
 
   // A vault another tab owns can't be taken over or deleted from here.
   await expect(fromOther.row('Office')).toContainText('Open');
-  await expect(
-    fromOther.row('Office').getByRole('button', { name: 'Delete vault' })
-  ).toHaveCount(0);
+  const office = await fromOther.rowMenu('Office');
+  await expect(office.getByRole('menuitem')).toHaveText(['Rename vault']);
+  await other.keyboard.press('Escape');
   await fromOther.row('Office').getByRole('button').first().click();
   await expect(other.getByText(/is open in another tab/)).toBeVisible();
 });
@@ -218,9 +242,8 @@ test('vaults can be switched, renamed and deleted, across reloads', async ({
 
   // Rename it, then switch this tab back to the first vault.
   let menu = await vaultMenu(page);
-  await menu
-    .row('Scratch')
-    .getByRole('button', { name: 'Rename vault' })
+  await (await menu.rowMenu('Scratch'))
+    .getByRole('menuitem', { name: 'Rename vault' })
     .click();
   const field = page.locator('.vault-switcher:visible input');
   await field.fill('Drafts');
@@ -230,18 +253,16 @@ test('vaults can be switched, renamed and deleted, across reloads', async ({
   await page.reload();
   await expectVault(page, 'Drafts');
   menu = await vaultMenu(page);
-  await menu
-    .row('Default')
-    .getByRole('button', { name: 'Open in this tab: Default' })
+  await (await menu.rowMenu('Default'))
+    .getByRole('menuitem', { name: 'Open in this tab' })
     .click();
   await expectVault(page, 'Default');
   await expect(note(page, 'Scratch note')).toHaveCount(0);
 
   // Delete it from here: its database, drafts and keys go with it.
   menu = await vaultMenu(page);
-  await menu
-    .row('Drafts')
-    .getByRole('button', { name: 'Delete vault' })
+  await (await menu.rowMenu('Drafts'))
+    .getByRole('menuitem', { name: 'Delete vault' })
     .click();
   await page
     .getByRole('alertdialog')
@@ -355,9 +376,8 @@ test("a tab on another vault follows this tab's language", async ({
   await page.getByRole('button', { name: 'Create', exact: true }).click();
   await expectVault(page, 'Work');
   const opened = context.waitForEvent('page');
-  await (await vaultMenu(page))
-    .row('Default')
-    .getByRole('button', { name: 'Open in new tab: Default' })
+  await (await (await vaultMenu(page)).rowMenu('Default'))
+    .getByRole('menuitem', { name: 'Open in new tab' })
     .click();
   const other = await opened;
   await expectVault(other, 'Default');
@@ -383,9 +403,8 @@ test('a damaged vault list is repaired from what is stored', async ({
   await expectVault(page, 'Work');
   const work = vaultParam(page)!;
   await createNote(page, 'Work plan');
-  await (await vaultMenu(page))
-    .row('Default')
-    .getByRole('button', { name: 'Open in this tab: Default' })
+  await (await (await vaultMenu(page)).rowMenu('Default'))
+    .getByRole('menuitem', { name: 'Open in this tab' })
     .click();
   await expectVault(page, 'Default');
 
@@ -415,12 +434,118 @@ test('a damaged vault list is repaired from what is stored', async ({
   ).toBeNull();
 
   // Work is listed again under its id, with its notes.
-  await (
-    await vaultMenu(page)
-  )
-    .row(work)
-    .getByRole('button', { name: `Open in this tab: ${work}` })
+  await (await (await vaultMenu(page)).rowMenu(work))
+    .getByRole('menuitem', { name: 'Open in this tab' })
     .click();
   await expectVault(page, work);
   await expect(note(page, 'Work plan')).toBeVisible();
+});
+
+test.describe('on a phone', () => {
+  test.use({
+    userAgent:
+      'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 ' +
+      '(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
+    viewport: { width: 412, height: 915 },
+    hasTouch: true
+  });
+
+  async function sheet(page: Page) {
+    await page
+      .getByRole('button', { name: 'Switch vault', exact: true })
+      .click();
+    const dialog = page.getByRole('dialog', { name: 'Vaults' });
+    await expect(dialog).toBeVisible();
+    return {
+      dialog,
+      row: (name: string) => dialog.getByRole('button', { name, exact: true }),
+      panel: (name: string) => dialog.getByRole('region', { name })
+    };
+  }
+
+  test('a tapped vault shows its details and actions under the list', async ({
+    page
+  }) => {
+    await page.goto('/');
+    await expect(
+      page.getByRole('button', { name: 'Switch vault', exact: true })
+    ).toBeVisible({ timeout: 20_000 });
+    await page.waitForFunction(
+      (key) => localStorage.getItem(key) !== null,
+      'notes-app:vault-summary:v1:vault:default'
+    );
+
+    // A new vault is selected, not opened.
+    let vaults = await sheet(page);
+    await vaults.dialog.getByText('Create vault', { exact: true }).click();
+    await vaults.dialog.getByPlaceholder('Vault name').fill('Pocket');
+    await vaults.dialog
+      .getByRole('button', { name: 'Create', exact: true })
+      .click();
+    const pocket = vaults.panel('Pocket');
+    await expect(pocket).toContainText('Open this vault once');
+    await pocket.getByRole('button', { name: 'Open', exact: true }).click();
+    await expect(page).toHaveTitle('Pocket – Mindstream Notes', {
+      timeout: 20_000
+    });
+
+    // The current vault offers no way to open it or delete it.
+    vaults = await sheet(page);
+    await expect(vaults.panel('Pocket').getByRole('button')).toHaveText([
+      'Rename'
+    ]);
+
+    // Another vault shows what it last wrote about itself.
+    await vaults.row('Default').click();
+    const first = vaults.panel('Default');
+    await expect(first).toContainText('Local only, not synced');
+    await expect(first).toContainText(/\d+ notes?/);
+
+    // Renaming can be cancelled without a keyboard.
+    await first.getByRole('button', { name: 'Rename' }).click();
+    await first.getByRole('textbox').fill('Home');
+    await first.getByRole('button', { name: 'Cancel' }).click();
+    await expect(vaults.row('Default')).toBeVisible();
+    await first.getByRole('button', { name: 'Rename' }).click();
+    await first.getByRole('textbox').fill('Home');
+    await vaults.panel('Default').getByRole('button', { name: 'Save' }).click();
+    await expect(vaults.row('Home')).toBeVisible();
+
+    await vaults.panel('Home').getByRole('button', { name: 'Delete' }).click();
+    await page
+      .getByRole('alertdialog')
+      .getByRole('button', { name: 'Delete', exact: true })
+      .click();
+    await expect(vaults.row('Home')).toHaveCount(0);
+    await expect(vaults.panel('Pocket')).toBeVisible();
+
+    // A vault another tab owns can only be renamed from here.
+    await vaults.dialog.getByText('Create vault', { exact: true }).click();
+    await vaults.dialog.getByPlaceholder('Vault name').fill('Spare');
+    await vaults.dialog
+      .getByRole('button', { name: 'Create', exact: true })
+      .click();
+    await expect(vaults.panel('Spare')).toBeVisible();
+    const spare = await page.evaluate(
+      () =>
+        (
+          JSON.parse(localStorage.getItem('mindstream:browser-vaults:v1')!) as {
+            vaults: { id: string; name: string }[];
+          }
+        ).vaults.find((vault) => vault.name === 'Spare')!.id
+    );
+    const other = await page.context().newPage();
+    await other.goto(`/?vault=${spare}`);
+    await expect(other).toHaveTitle('Spare – Mindstream Notes', {
+      timeout: 20_000
+    });
+    await vaults.dialog.getByRole('button', { name: 'Close' }).click();
+    vaults = await sheet(page);
+    // Its row reads "Spare Open": the badge says where it is.
+    await vaults.dialog.getByRole('button', { name: /^Spare/ }).click();
+    await expect(vaults.panel('Spare')).toContainText('Open in another tab');
+    await expect(vaults.panel('Spare').getByRole('button')).toHaveText([
+      'Rename'
+    ]);
+  });
 });
