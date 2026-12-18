@@ -28,6 +28,7 @@ const SESSION_KEY = 'mindstream:undo-history';
 type Capture = () => unknown;
 
 const editors = new Map<string, Capture>();
+const hibernateHooks = new Map<string, Set<() => void>>();
 const stashed = new Map<string, unknown>();
 let retained: Promise<Map<string, unknown>> | null = null;
 
@@ -64,6 +65,7 @@ export async function takeRetainedUndo<T>(key: string): Promise<T | null> {
  * its hidden tab so remounting the tab later restores the exact undo stack.
  */
 export function stashRetainedUndoForNote(noteId: string): void {
+  for (const hook of hibernateHooks.get(noteId) ?? []) hook();
   const suffix = `:${noteId}`;
   for (const [key, capture] of editors) {
     if (!key.endsWith(suffix)) continue;
@@ -75,6 +77,21 @@ export function stashRetainedUndoForNote(noteId: string): void {
       console.warn(`[undo] could not stash ${key}`, err);
     }
   }
+}
+
+/**
+ * Tell an editor that its tab is about to hibernate rather than close, for
+ * history that can't be captured as JSON. Returns the unregister.
+ */
+export function onHibernate(noteId: string, hook: () => void): () => void {
+  let hooks = hibernateHooks.get(noteId);
+  if (!hooks) hibernateHooks.set(noteId, (hooks = new Set()));
+  hooks.add(hook);
+  return () => {
+    hooks.delete(hook);
+    if (hooks.size === 0 && hibernateHooks.get(noteId) === hooks)
+      hibernateHooks.delete(noteId);
+  };
 }
 
 /** Drop any in-memory stashed undo history when a note tab is closed. */
