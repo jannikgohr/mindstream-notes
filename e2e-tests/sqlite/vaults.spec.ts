@@ -547,5 +547,11 @@ test.describe('on a phone', () => {
     await expect(vaults.panel('Spare').getByRole('button')).toHaveText([
       'Rename'
     ]);
+
+    // Once that tab closes and lets the vault go, the open sheet offers it.
+    await other.close();
+    await expect(
+      vaults.panel('Spare').getByRole('button', { name: 'Open', exact: true })
+    ).toBeVisible({ timeout: 15_000 });
   });
 });

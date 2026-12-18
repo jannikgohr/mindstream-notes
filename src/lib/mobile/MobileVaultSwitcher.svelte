@@ -76,23 +76,31 @@
   // Refresh on open and reset on close, so the sheet reopens on the current
   // vault rather than mid-edit.
   $effect(() => {
-    if (open) {
-      void loadProfiles();
-      if (manageable) {
-        void windows.refresh();
-        vaultSummaries().then(
-          (loaded) => (summaries = loaded),
-          (err) => console.warn('[vault] summaries unavailable', err)
-        );
-      }
-    } else {
+    if (!open) {
       windows.invalidate();
       creating = false;
       newName = '';
       renaming = false;
       renameValue = '';
       selectedId = null;
+      return;
     }
+    void loadProfiles();
+    if (!manageable) return;
+    void windows.refresh();
+    vaultSummaries().then(
+      (loaded) => (summaries = loaded),
+      (err) => console.warn('[vault] summaries unavailable', err)
+    );
+    // As the desktop menu does: a tab that closed lets its vault go a moment
+    // later, and the sheet may be what sent the user there.
+    let polling = false;
+    const timer = setInterval(() => {
+      if (busy || polling || windows.checking) return;
+      polling = true;
+      void windows.refresh().finally(() => (polling = false));
+    }, 3000);
+    return () => clearInterval(timer);
   });
 
   function select(profile: Profile) {

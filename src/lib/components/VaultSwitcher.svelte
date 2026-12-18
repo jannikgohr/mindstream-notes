@@ -241,14 +241,17 @@
       await confirmAndSwitch(id, name);
       return;
     }
-    const mode =
-      explicit ??
-      windows.decision(
-        id,
-        // A tab switches with a page load and loses nothing, so it doesn't ask.
-        browser ? 'thisWindow' : getSettingValue('general.vaultOpening'),
-        !installed && (event?.ctrlKey || event?.metaKey)
-      );
+    // An installed app never opens a second window, even for a vault the
+    // menu saw open elsewhere: that window may have let it go since.
+    const mode = installed
+      ? 'thisWindow'
+      : (explicit ??
+        windows.decision(
+          id,
+          // A tab switches with a page load and loses nothing, so it doesn't ask.
+          browser ? 'thisWindow' : getSettingValue('general.vaultOpening'),
+          event?.ctrlKey || event?.metaKey
+        ));
     if (mode === 'ask') {
       choice = { id, name };
       rememberChoice = false;
