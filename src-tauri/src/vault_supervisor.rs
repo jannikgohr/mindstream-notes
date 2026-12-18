@@ -271,6 +271,8 @@ struct Book {
     handoff_failing_since: Option<Instant>,
     handoff_retry_at: Option<Instant>,
     open_failure: Option<OpenFailure>,
+    /// The newest launch, the only one whose failure the host records.
+    latest_launch: Option<Uuid>,
 }
 
 enum Action {
@@ -467,6 +469,46 @@ impl Book {
             })
             .collect()
     }
+    /// A worker abandoned earlier must not replace the newest launch's reason.
+    fn record_failure(&mut self, vault_id: &str, launch_id: Uuid, reason: &str, message: String) {
+        if self.latest_launch == Some(launch_id)
+            && self
+                .open_failure
+                .as_ref()
+                .is_none_or(|failure| failure.launch_id != launch_id)
+        {
+            self.open_failure = Some(OpenFailure {
+                vault_id: vault_id.into(),
+                launch_id,
+                reason: Some(reason.into()),
+                message,
+            });
+        }
+    }
+
+    /// A worker process that ended before it was ready failed its launch,
+    /// even when it could not say why.
+    fn launch_ended(&mut self, vault_id: &str, launch_id: Uuid, start_error: Option<String>) {
+        if self
+            .workers
+            .get(vault_id)
+            .is_some_and(|launch| launch.id == launch_id && !launch.ready && launch.error.is_none())
+        {
+            let (reason, message) = match start_error {
+                Some(error) => (
+                    REASON_START_FAILED,
+                    format!("the vault window could not start: {error}"),
+                ),
+                None => (
+                    REASON_EXITED,
+                    "vault worker exited before opening completed".into(),
+                ),
+            };
+            self.record_failure(vault_id, launch_id, reason, message);
+        }
+        self.remove_launch(vault_id, launch_id);
+    }
+
     fn remove_launch(&mut self, vault_id: &str, launch_id: Uuid) {
         if self
             .workers
@@ -941,6 +983,14 @@ impl Book {
                 if !launch.ready {
                     launch.ready = true;
                     self.had_ready_worker = true;
+                    // A launch the host stopped waiting for opened after all.
+                    if self
+                        .open_failure
+                        .as_ref()
+                        .is_some_and(|failure| failure.launch_id == launch_id)
+                    {
+                        self.open_failure = None;
+                    }
                     // Tracked requests perform their own authenticated activation
                     // before publishing success. Startup still activates here.
                     if launch.activate_on_ready
@@ -1287,6 +1337,17 @@ pub fn start_host(app: &tauri::App) -> AppResult<()> {
     } else if let Some(id) = surviving_startup_vault(&root, &index)? {
         id
     } else {
+        // No launch tried it, so the failure has no launch of its own.
+        app.state::<Host>()
+            .book
+            .lock()
+            .map_err(|_| invalid())?
+            .open_failure = Some(OpenFailure {
+            vault_id: index.active.clone(),
+            launch_id: Uuid::nil(),
+            reason: Some(crate::profiles::REASON_VAULT_MISSING.into()),
+            message: "the last-used vault's directory is missing".into(),
+        });
         let shown = show_picker(app.handle());
         // Workers never create a tray; queue it after the picker is shown.
         if shown.is_ok() {
@@ -3602,6 +3663,10 @@ fn open_with_launch(
         let adopted_pending = launch.adopted && !launch.ready;
         let focused_window = launch.focused_window.clone();
         let endpoint = launch.ready.then(|| launch.endpoint.clone()).flatten();
+        // This attempt waits on it, so its failure is the one to show.
+        if endpoint.is_none() {
+            book.latest_launch = Some(launch_id);
+        }
         drop(book);
         if let Some(error) = error {
             return retry_after_released_owner(
@@ -3644,6 +3709,7 @@ fn open_with_launch(
     }
     let launch_id = expected.unwrap_or_else(Uuid::new_v4);
     book.open_failure = None;
+    book.latest_launch = Some(launch_id);
     book.workers.insert(
         vault_id.into(),
         Launch {
@@ -3685,20 +3751,23 @@ fn open_with_launch(
     if let Err(error) = std::thread::Builder::new()
         .name("vault-worker-exit".into())
         .spawn(move || {
-            let (result, released) = match command.spawn() {
+            let (result, released, start_error) = match command.spawn() {
                 Ok(mut child) => {
                     let result = child.wait();
                     let released = result.is_ok();
-                    (result, released)
+                    (result, released, None)
                 }
-                Err(error) => (Err(error), true),
+                Err(error) => {
+                    let start_error = error.to_string();
+                    (Err(error), true, Some(start_error))
+                }
             };
             // wait failure does not prove exit. Retain the launch rather than
             // treating an unknown live owner as gone.
             if released {
                 if let Some(host) = task_app.try_state::<Host>() {
                     if let Ok(mut book) = host.book.lock() {
-                        book.remove_launch(&task_vault, launch_id);
+                        book.launch_ended(&task_vault, launch_id, start_error);
                     }
                 }
             }
@@ -3711,10 +3780,11 @@ fn open_with_launch(
             }
         })
     {
-        host.book
-            .lock()
-            .map_err(|_| invalid())?
-            .remove_launch(vault_id, launch_id);
+        host.book.lock().map_err(|_| invalid())?.launch_ended(
+            vault_id,
+            launch_id,
+            Some(error.to_string()),
+        );
         return Err(error.into());
     }
     Ok(launch_id)
@@ -3724,6 +3794,15 @@ const OPEN_TIMEOUT: Duration = Duration::from_secs(90);
 /// The host has stopped waiting by now. A worker still unready is abandoned.
 const STARTUP_LIMIT: Duration = Duration::from_secs(120);
 const STARTUP_FAILURE_MAX: usize = 512;
+/// Why a launch failed, as the picker translates it. Workers report the
+/// first three besides their refusals, such as `database_newer`; the host
+/// records the rest.
+const REASON_VAULT_BUSY: &str = "vault_busy";
+const REASON_DATABASE_DAMAGED: &str = "database_damaged";
+const REASON_LOAD_FAILED: &str = "load_failed";
+const REASON_START_FAILED: &str = "start_failed";
+const REASON_EXITED: &str = "exited";
+const REASON_TIMED_OUT: &str = "timed_out";
 /// Startup recovery as a whole. Past this it counts as failed, not as running.
 const RECOVERY_LIMIT: Duration = Duration::from_secs(300);
 const HANDOFF_RETRIES: u32 = 3;
@@ -3734,16 +3813,22 @@ fn wait_for_ready(
     launch_id: Uuid,
     deadline: Instant,
 ) -> AppResult<(Endpoint, Option<String>)> {
-    ipc::poll_until(deadline, || {
+    let ready = ipc::poll_until(deadline, || {
         book.lock()
             .map_err(|_| invalid())?
             .ready_endpoint(vault_id, launch_id)
-    })?
-    .ok_or_else(|| {
-        AppError::InvalidArg(
-            "vault opening timed out; any running worker has been left intact".into(),
-        )
-    })
+    })?;
+    if let Some(ready) = ready {
+        return Ok(ready);
+    }
+    // Ready may have landed after the last poll.
+    let mut book = book.lock().map_err(|_| invalid())?;
+    if let Some(ready) = book.ready_endpoint(vault_id, launch_id)? {
+        return Ok(ready);
+    }
+    let message = "vault opening timed out; any running worker has been left intact";
+    book.record_failure(vault_id, launch_id, REASON_TIMED_OUT, message.into());
+    Err(AppError::InvalidArg(message.into()))
 }
 
 fn open_and_wait(app: &AppHandle, vault_id: &str) -> AppResult<()> {
@@ -4223,7 +4308,7 @@ fn fail_startup(app: &AppHandle, message: &str) -> AppResult<()> {
     let notice = request(&HostCommand::StartupFailed {
         vault_id: worker.vault_id.clone(),
         launch_id: worker.launch_id,
-        reason: None,
+        reason: Some(REASON_LOAD_FAILED.into()),
         message,
     })?;
     // The released lease is the authority. A lost notice only costs the host
@@ -4248,38 +4333,52 @@ fn startup_failure_message(message: &str) -> String {
 
 /// A worker whose setup fails tells the host why before it exits, so that
 /// the picker can say so. A lost notice costs the picker only the reason.
-pub fn report_setup_failure<T>(app: &AppHandle, role: &Role, result: AppResult<T>) -> AppResult<T> {
-    if let (
-        Err(error),
-        Role::Worker {
-            vault_id,
-            launch_id,
-            coordinator_id,
-        },
-    ) = (&result, role)
-    {
-        let notice = || {
-            let host = Endpoint::read(&crate::paths::app_data_root(app)?)?;
-            if host.instance() != *coordinator_id {
-                return Err(invalid());
-            }
-            let reason = match error {
-                AppError::Refused { reason, .. } => Some((*reason).to_owned()),
-                _ => None,
-            };
-            host.retry_call(&request(&HostCommand::StartupFailed {
-                vault_id: vault_id.clone(),
-                launch_id: *launch_id,
-                reason,
-                message: startup_failure_message(&error.to_string()),
-            })?)?
-            .map_err(AppError::InvalidArg)
-        };
-        if let Err(notice_error) = notice() {
-            log::warn!("[vaults] startup failure notification unavailable: {notice_error}");
+pub fn report_setup_failure(app: &AppHandle, error: &(dyn std::error::Error + 'static)) {
+    let Some(role) = app.try_state::<Role>() else {
+        return;
+    };
+    let Role::Worker {
+        vault_id,
+        launch_id,
+        coordinator_id,
+    } = &*role
+    else {
+        return;
+    };
+    let notice = || {
+        let host = Endpoint::read(&crate::paths::app_data_root(app)?)?;
+        if host.instance() != *coordinator_id {
+            return Err(invalid());
         }
+        host.retry_call(&request(&HostCommand::StartupFailed {
+            vault_id: vault_id.clone(),
+            launch_id: *launch_id,
+            reason: setup_failure_reason(error).map(Into::into),
+            message: startup_failure_message(&error.to_string()),
+        })?)?
+        .map_err(AppError::InvalidArg)
+    };
+    if let Err(notice_error) = notice() {
+        log::warn!("[vaults] startup failure notification unavailable: {notice_error}");
     }
-    result
+}
+
+/// The fixed word the picker translates. Anything else it shows as an
+/// unexpected error with the English message.
+fn setup_failure_reason(error: &(dyn std::error::Error + 'static)) -> Option<&'static str> {
+    match error.downcast_ref::<AppError>()? {
+        AppError::Refused { reason, .. } => Some(reason),
+        AppError::Db(error)
+            if matches!(
+                error.sqlite_error_code(),
+                Some(rusqlite::ErrorCode::NotADatabase | rusqlite::ErrorCode::DatabaseCorrupt)
+            ) =>
+        {
+            Some(REASON_DATABASE_DAMAGED)
+        }
+        error if crate::storage_locks::VaultLock::is_busy_error(error) => Some(REASON_VAULT_BUSY),
+        _ => None,
+    }
 }
 
 /// The frontend gave up initializing this vault after its own retries.
@@ -6194,6 +6293,170 @@ mod tests {
                 "message": "written by a newer version"
             })
         );
+    }
+
+    #[test]
+    fn the_host_records_why_an_unready_launch_ended_unless_its_worker_said_first() {
+        let instance = Uuid::new_v4();
+        let mut book = Book {
+            initialized: true,
+            ..Book::default()
+        };
+        let reason = |book: &Book| {
+            book.open_failure
+                .as_ref()
+                .and_then(|failure| failure.reason.clone())
+        };
+        // As open_with_launch starts one.
+        let launch = |book: &mut Book, vault: &str| {
+            let id = Uuid::new_v4();
+            book.open_failure = None;
+            book.latest_launch = Some(id);
+            book.workers.insert(vault.into(), pending(id));
+            id
+        };
+        let report = |book: &mut Book, launch_id| {
+            book.accept(
+                instance,
+                request(&HostCommand::StartupFailed {
+                    vault_id: "default".into(),
+                    launch_id,
+                    reason: Some("vault_busy".into()),
+                    message: "vault is already open".into(),
+                })
+                .unwrap(),
+            )
+            .unwrap();
+        };
+
+        let crashed = launch(&mut book, "default");
+        book.launch_ended("default", crashed, None);
+        assert_eq!(
+            serde_json::to_value(&book.open_failure).unwrap(),
+            json!({
+                "vaultId": "default",
+                "reason": "exited",
+                "message": "vault worker exited before opening completed"
+            })
+        );
+        assert!(book.workers.is_empty());
+
+        let unstarted = launch(&mut book, "default");
+        book.launch_ended("default", unstarted, Some("no such file".into()));
+        assert_eq!(reason(&book).as_deref(), Some("start_failed"));
+        assert!(book
+            .ready_endpoint("default", unstarted)
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("no such file"));
+
+        let reported = launch(&mut book, "default");
+        report(&mut book, reported);
+        book.launch_ended("default", reported, None);
+        assert_eq!(reason(&book).as_deref(), Some("vault_busy"));
+
+        // A worker abandoned by an earlier launch ends before the newest
+        // launch fails; the newest still records its own reason.
+        let abandoned = launch(&mut book, "work");
+        let newest = launch(&mut book, "default");
+        book.launch_ended("work", abandoned, None);
+        assert!(book.open_failure.is_none());
+        book.launch_ended("default", newest, Some("no such file".into()));
+        assert_eq!(
+            book.open_failure
+                .as_ref()
+                .map(|failure| (failure.vault_id.as_str(), failure.reason.as_deref())),
+            Some(("default", Some("start_failed")))
+        );
+
+        // A worker that said why never becomes a bare exit after a newer
+        // launch cleared its reason.
+        let superseded = launch(&mut book, "default");
+        report(&mut book, superseded);
+        launch(&mut book, "work");
+        book.launch_ended("default", superseded, None);
+        assert!(book.open_failure.is_none());
+
+        let closed = launch(&mut book, "default");
+        book.workers.get_mut("default").unwrap().ready = true;
+        book.launch_ended("default", closed, None);
+        assert!(book.open_failure.is_none() && !book.workers.contains_key("default"));
+    }
+
+    #[test]
+    fn a_launch_that_timed_out_is_failed_until_it_becomes_ready() {
+        let root = std::env::temp_dir().join(format!("ms-timed-out-{}", Uuid::new_v4()));
+        let owner = crate::storage_locks::VaultLock::acquire(&root).unwrap();
+        let listener = ipc::Coordinator::for_worker(&owner).unwrap();
+        let instance = Uuid::new_v4();
+        let launch_id = Uuid::new_v4();
+        let mut launch = pending(launch_id);
+        launch.endpoint = Some(listener.endpoint().clone());
+        let book = Mutex::new(Book {
+            initialized: true,
+            workers: BTreeMap::from([("a".to_owned(), launch)]),
+            latest_launch: Some(launch_id),
+            ..Book::default()
+        });
+        assert!(wait_for_ready(&book, "a", launch_id, Instant::now())
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("timed out"));
+        let mut book = book.into_inner().unwrap();
+        assert_eq!(
+            book.open_failure
+                .as_ref()
+                .and_then(|failure| failure.reason.as_deref()),
+            Some("timed_out")
+        );
+        book.accept(
+            instance,
+            request(&HostCommand::Ready {
+                vault_id: "a".into(),
+                launch_id,
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(book.open_failure.is_none());
+        drop(listener);
+        drop(owner);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn setup_errors_carry_the_word_the_picker_translates() {
+        let root = std::env::temp_dir().join(format!("ms-setup-reason-{}", Uuid::new_v4()));
+        let reason = |error: AppError| {
+            // The setup hook boxes each error with `?`.
+            let boxed: Box<dyn std::error::Error> = error.into();
+            setup_failure_reason(boxed.as_ref())
+        };
+        let missing = crate::profiles::resolve_worker(&root, "unindexed")
+            .err()
+            .unwrap();
+        assert_eq!(reason(missing), Some("vault_missing"));
+
+        let vault = root.join("vault");
+        let owner = crate::storage_locks::VaultLock::acquire(&vault).unwrap();
+        let busy = crate::storage_locks::VaultLock::acquire(&vault)
+            .err()
+            .unwrap();
+        assert_eq!(reason(busy), Some("vault_busy"));
+        drop(owner);
+
+        let database = vault.join("mindstream.db");
+        std::fs::write(&database, vec![b'x'; 4096]).unwrap();
+        let damaged = crate::db::Db::open(&database).err().unwrap();
+        assert_eq!(reason(damaged), Some("database_damaged"));
+
+        assert_eq!(
+            reason(AppError::InvalidArg("settings unreadable".into())),
+            None
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

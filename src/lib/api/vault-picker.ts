@@ -24,13 +24,11 @@ export interface PickerVault {
 /** Why the vault opened last failed, as its worker reported it. */
 export interface PickerFailure {
   vaultId: string;
-  /** The fixed word of a refusal, which the picker translates. */
+  /** The fixed word for why, which the picker translates. */
   reason?: string;
-  /** English, for failures the picker has no sentence for. */
+  /** English, shown for failures the picker has no sentence for. */
   message: string;
 }
-
-export const REASON_DATABASE_NEWER = 'database_newer';
 
 export interface VaultPickerState {
   vaults: PickerVault[];

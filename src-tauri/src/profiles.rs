@@ -388,6 +388,9 @@ pub fn prepare_coordinator_index(root: &Path) -> AppResult<Index> {
     load_or_init_locked(root)
 }
 
+/// Why a vault could not be opened: it is not in the index or has no folder.
+pub const REASON_VAULT_MISSING: &str = "vault_missing";
+
 /// Explicit worker selection never changes the last-used startup preference.
 pub fn resolve_worker(root: &Path, id: &str) -> AppResult<VaultLock> {
     if !valid_id(id) {
@@ -397,13 +400,17 @@ pub fn resolve_worker(root: &Path, id: &str) -> AppResult<VaultLock> {
     reconcile_root_locked(root)?;
     let index = load_or_init_locked(root)?;
     if !index.profiles.iter().any(|profile| profile.id == id) {
-        return Err(AppError::NotFound("worker vault is not indexed".into()));
+        return Err(AppError::Refused {
+            reason: REASON_VAULT_MISSING,
+            message: "worker vault is not indexed".into(),
+        });
     }
     let directory = profile_dir(root, id);
     if !directory.is_dir() {
-        return Err(AppError::NotFound(
-            "worker vault directory is missing".into(),
-        ));
+        return Err(AppError::Refused {
+            reason: REASON_VAULT_MISSING,
+            message: "worker vault directory is missing".into(),
+        });
     }
     VaultLock::acquire(&directory)
 }

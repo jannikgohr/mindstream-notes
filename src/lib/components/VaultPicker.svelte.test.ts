@@ -24,7 +24,10 @@ vi.mock('$lib/api/events', () => ({
   listen: () => Promise.resolve(() => {}),
   TauriEventName: { UiSettingsChanged: 'ui-settings-changed' }
 }));
-vi.mock('$lib/api/profiles', () => ({ createProfile: vi.fn() }));
+const createProfile = vi.fn<(name: string) => Promise<{ id: string }>>();
+vi.mock('$lib/api/profiles', () => ({
+  createProfile: (name: string) => createProfile(name)
+}));
 
 import VaultPicker from './VaultPicker.svelte';
 
@@ -44,11 +47,12 @@ const state = (failure?: VaultPickerState['failure']): VaultPickerState => ({
 beforeEach(() => {
   getVaultPickerState.mockReset();
   openPickerVault.mockReset();
+  createProfile.mockReset();
 });
 afterEach(cleanup);
 
 describe('VaultPicker after a failed open', () => {
-  it('says a newer version wrote the vault and does not offer a new one', async () => {
+  it('says why in the entry of the failed vault and does not offer a new one', async () => {
     getVaultPickerState.mockResolvedValue(
       state({
         vaultId: 'work',
@@ -57,20 +61,53 @@ describe('VaultPicker after a failed open', () => {
       })
     );
     render(VaultPicker);
-    expect(
-      await screen.findByText(
-        '“Work” was written by a newer version of Mindstream. Update the app to open it. The vault has not been changed.'
-      )
-    ).toBeTruthy();
+    expect(await screen.findByText('“Work” could not be opened.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Work/ }).textContent).toContain(
+      'Written by a newer version of Mindstream. Update the app to open it. The vault has not been changed.'
+    );
     expect(screen.queryByText(/create a new one/)).toBeNull();
   });
 
-  it('shows the reason it has no sentence for under the general one', async () => {
+  it.each([
+    ['vault_busy', 'Another Mindstream process has this vault open.'],
+    ['timed_out', 'Opening took too long.'],
+    ['exited', 'The vault window stopped before the vault was open.']
+  ])('says what %s means in the entry', async (reason, sentence) => {
     getVaultPickerState.mockResolvedValue(
-      state({ vaultId: 'work', message: 'vault is already open' })
+      state({ vaultId: 'work', reason, message: 'English log text' })
     );
     render(VaultPicker);
-    expect(await screen.findByText('vault is already open')).toBeTruthy();
+    const tile = await screen.findByRole('button', { name: /Work/ });
+    expect(tile.textContent).toContain(sentence);
+    expect(tile.textContent).not.toContain('English log text');
+  });
+
+  it.each([undefined, 'constructor'])(
+    'shows the message of a failure without a sentence (%s) as unexpected',
+    async (reason) => {
+      getVaultPickerState.mockResolvedValue(
+        state({
+          vaultId: 'work',
+          ...(reason ? { reason } : {}),
+          message: 'settings unreadable: /home/$&/vault'
+        })
+      );
+      render(VaultPicker);
+      const tile = await screen.findByRole('button', { name: /Work/ });
+      expect(tile.textContent).toContain(
+        'Unexpected error: settings unreadable: /home/$&/vault'
+      );
+    }
+  );
+
+  it('shows the reason under the general sentence when the vault is gone', async () => {
+    getVaultPickerState.mockResolvedValue(
+      state({ vaultId: 'gone', message: 'vault is already open' })
+    );
+    render(VaultPicker);
+    expect(
+      await screen.findByText('Unexpected error: vault is already open')
+    ).toBeTruthy();
     expect(
       screen.getByText(/The last-used vault could not be opened/)
     ).toBeTruthy();
@@ -89,8 +126,27 @@ describe('VaultPicker after a failed open', () => {
     openPickerVault.mockRejectedValue(new Error(failure.message));
     await fireEvent.click(tile);
     await waitFor(() =>
-      expect(screen.getByText(/“Work” was written by a newer/)).toBeTruthy()
+      expect(tile.textContent).toContain('Written by a newer version')
     );
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+describe('VaultPicker create', () => {
+  it('creates and opens a vault from the create menu', async () => {
+    getVaultPickerState.mockResolvedValue(state());
+    createProfile.mockResolvedValue({ id: 'home' });
+    openPickerVault.mockResolvedValue();
+    render(VaultPicker);
+    await screen.findByRole('button', { name: /Work/ });
+    await fireEvent.click(screen.getByRole('button', { name: 'Create vault' }));
+    const input = await screen.findByRole('textbox', { name: 'Vault name' });
+    await fireEvent.input(input, { target: { value: ' Home ' } });
+    await fireEvent.submit(input.closest('form')!);
+    await waitFor(() => expect(openPickerVault).toHaveBeenCalledWith('home'));
+    expect(createProfile).toHaveBeenCalledWith('Home');
+    await waitFor(() =>
+      expect(screen.queryByRole('textbox', { name: 'Vault name' })).toBeNull()
+    );
   });
 });

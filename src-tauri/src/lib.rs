@@ -351,7 +351,7 @@ pub fn run() {
         .register_uri_scheme_protocol(plugins::webview_preview::PREVIEW_SCHEME, |_, request| {
             plugins::webview_preview::serve(request)
         })
-        .setup(|app| {
+        .setup(reporting_setup_failure(|app| {
             let os_root = app.path().app_data_dir()?;
             let environment = environment::Environment::resolve(os_root)?;
             environment.validate_browser_isolation(&app.config().identifier)?;
@@ -450,11 +450,8 @@ pub fn run() {
             #[cfg(not(desktop))]
             let explicit_worker: Option<String> = None;
             let (active_id, ownership) = if let Some(id) = explicit_worker {
-                let ownership = profiles::resolve_worker(&app_data_root, &id);
-                #[cfg(desktop)]
-                let ownership =
-                    vault_supervisor::report_setup_failure(app.handle(), &role, ownership);
-                (id, ownership?)
+                let ownership = profiles::resolve_worker(&app_data_root, &id)?;
+                (id, ownership)
             } else {
                 let direct = match profiles::dir_override() {
                     Some((id, dir)) => (|| {
@@ -537,10 +534,7 @@ pub fn run() {
             let db_path = app_data.join("mindstream.db");
             log::info!("[boot] db path = {}", db_path.display());
 
-            let db = Db::open_owned(&db_path, ownership);
-            #[cfg(desktop)]
-            let db = vault_supervisor::report_setup_failure(app.handle(), &role, db);
-            let db = db?;
+            let db = Db::open_owned(&db_path, ownership)?;
 
             // First-run seed.
             if db.was_created()
@@ -679,7 +673,7 @@ pub fn run() {
             webview_memory::trim_allocator_soon(std::time::Duration::from_secs(6));
 
             Ok(())
-        })
+        }))
         .invoke_handler(|invoke| {
             #[cfg(desktop)]
             if invoke
@@ -1053,6 +1047,23 @@ pub fn run() {
         #[cfg(not(target_os = "macos"))]
         let _ = app;
     });
+}
+
+type SetupResult = Result<(), Box<dyn std::error::Error>>;
+
+/// A vault window whose setup fails tells the coordinator why, so that the
+/// vault picker can say so.
+fn reporting_setup_failure(
+    setup: impl FnOnce(&mut tauri::App) -> SetupResult + Send + 'static,
+) -> impl FnOnce(&mut tauri::App) -> SetupResult + Send + 'static {
+    move |app| {
+        let result = setup(app);
+        #[cfg(desktop)]
+        if let Err(error) = &result {
+            vault_supervisor::report_setup_failure(app.handle(), error.as_ref());
+        }
+        result
+    }
 }
 
 fn build_main_window(
