@@ -63,7 +63,7 @@ export function captureYjsUndo(manager: Y.UndoManager): YjsUndoJSON | null {
 }
 
 /** Whether `stored` already holds every insertion and deletion of `update`. */
-function holds(stored: Uint8Array, update: Uint8Array): boolean {
+export function holds(stored: Uint8Array, update: Uint8Array): boolean {
   if (stored.length === 0) return false;
   const doc = new Y.Doc();
   try {

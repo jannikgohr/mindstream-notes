@@ -38,10 +38,14 @@
   import { pickCursorColor } from '$lib/editor/cursor-color';
   import { otherPeerCount } from '$lib/editor/awareness-presence';
   import {
+    attachFolioSession,
     createFolioSession,
+    type FolioCore,
     type FolioSession
   } from '$lib/editor/folio/session';
   import { FOLIO_COMMANDS } from '$lib/editor/folio/commands';
+  import { parkCore, takeParkedCore } from '$lib/editor/folio/parked-cores';
+  import { onHibernate } from '$lib/editor/retained-undo';
   import {
     noteHref,
     parseNoteHref,
@@ -578,6 +582,7 @@
   }
 
   onMount(async () => {
+    stopHibernateHook = onHibernate(noteId, () => (hibernating = true));
     if (!host) return;
     try {
       mobile = isMobile();
@@ -596,10 +601,9 @@
         // No session: no name for the peers.
       }
       assetBridge = createAssetBridge(noteId);
-      session = await createFolioSession({
+      const stored = new Uint8Array(note.yrs_state);
+      const options = {
         parent: host,
-        state: new Uint8Array(note.yrs_state),
-        markdown: note.body,
         readOnly: isReadOnly,
         host: folioHost(assetBridge),
         awareness,
@@ -608,7 +612,24 @@
         placeholder: tUi('editor.placeholder'),
         ...features,
         onChange
-      });
+      };
+      const parked = takeParkedCore<FolioCore>(noteId, stored);
+      let attached: FolioSession | null = null;
+      if (parked) {
+        try {
+          attached = attachFolioSession(parked, stored, options);
+        } catch (err) {
+          console.warn('[FolioNoteEditor] parked core refused', err);
+          parked.free();
+        }
+      }
+      session =
+        attached ??
+        (await createFolioSession({
+          ...options,
+          state: stored,
+          markdown: note.body
+        }));
       const active = session;
       active.on('update', takeRoomUpdate);
       unsubChecks = subscribeDiagnosticsInvalidated(() => active.recheck());
@@ -748,6 +769,11 @@
     });
   });
 
+  // A hidden tab that unmounts keeps its core, and with it the undo
+  // history, which Folio can't save (see parked-cores.ts).
+  let hibernating = false;
+  let stopHibernateHook: (() => void) | null = null;
+
   onDestroy(() => {
     cancelAnimationFrame(outlineFrame);
     outline?.unregister();
@@ -761,7 +787,13 @@
     unsubChecks?.();
     clearNoteStatus(noteId);
     collabSession.destroy();
-    session?.destroy();
+    stopHibernateHook?.();
+    if (hibernating && (session?.canUndo() || session?.canRedo())) {
+      const core = session.detach();
+      if (core) parkCore(noteId, core);
+    } else {
+      session?.destroy();
+    }
     session = null;
     awareness.destroy();
     awareness.doc.destroy();
