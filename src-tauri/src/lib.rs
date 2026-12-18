@@ -98,6 +98,7 @@ mod vault_handoff;
 pub mod vault_jobs;
 #[cfg(desktop)]
 pub mod vault_runtime;
+mod vault_summary;
 #[cfg(desktop)]
 pub mod vault_supervisor;
 pub mod vault_window_state;
@@ -800,6 +801,8 @@ pub fn run() {
                 profiles::switch_profile,
                 profiles::rename_profile,
                 profiles::delete_profile,
+                vault_summary::save_vault_summary,
+                vault_summary::vault_summaries,
                 onboarding::get_onboarding,
                 onboarding::restart_onboarding,
                 onboarding::save_onboarding_step,

@@ -1,11 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { invoke, isMobile } = vi.hoisted(() => ({
-  invoke: vi.fn(),
-  isMobile: vi.fn()
-}));
+const { invoke, isMobile, browserVaultsEnabled, browserVaultWindowState } =
+  vi.hoisted(() => ({
+    invoke: vi.fn(),
+    isMobile: vi.fn(),
+    browserVaultsEnabled: vi.fn(() => false),
+    browserVaultWindowState: vi.fn()
+  }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 vi.mock('$lib/platform', () => ({ isMobile }));
+vi.mock('$lib/browser/vaults', () => ({ browserVaultsEnabled }));
+vi.mock('$lib/browser/vault-manage', () => ({ browserVaultWindowState }));
 
 import {
   getVaultWindowState,
@@ -61,6 +66,19 @@ describe('vault window observations', () => {
       vaults: []
     });
     expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('reports vaults other tabs own in a phone browser', async () => {
+    delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+    isMobile.mockReturnValue(true);
+    browserVaultsEnabled.mockReturnValue(true);
+    const view = {
+      supervised: true,
+      vaults: [{ vaultId: 'work', status: 'ready' }]
+    };
+    browserVaultWindowState.mockResolvedValue(view);
+    expect(await getVaultWindowState()).toEqual(view);
+    browserVaultsEnabled.mockReturnValue(false);
   });
 
   it('does not turn a missing coordinator into a closed-vault observation', async () => {

@@ -24,6 +24,7 @@
   import { createProfile } from '$lib/api/profiles';
   import { isTauri } from '$lib/api/core';
   import { setLanguage, tUi } from '$lib/settings/i18n.svelte';
+  import { tTabOrWindow } from '$lib/browser/installed';
   import VaultTile from '$lib/components/VaultTile.svelte';
   import { tooltip } from '$lib/actions/tooltip';
   import { toErrorMessage } from '$lib/api/errors';
@@ -77,7 +78,10 @@
     if (!vault) return '';
     // The other tab may close while this one waits.
     return vault.inOtherTab
-      ? tUi('vault.picker.otherTab').replace('{name}', vault.name)
+      ? tTabOrWindow(
+          'vault.picker.otherTab',
+          'vault.picker.otherWindow'
+        ).replace('{name}', () => vault.name)
       : tUi('vault.picker.choose');
   });
 
@@ -278,7 +282,10 @@
                   >{tUi('vault.windows.unavailable')}</span
                 >{:else if vault.inOtherTab}<span
                   class="ml-auto shrink-0 rounded-full bg-success-subtle px-1.5 py-0.5 text-[11px] font-medium leading-none text-success"
-                  >{tUi('vault.windows.otherTab')}</span
+                  >{tTabOrWindow(
+                    'vault.windows.otherTab',
+                    'vault.windows.otherWindow'
+                  )}</span
                 >{/if}</span
             >{#if failed}<span class="flex gap-1.5 text-xs text-warning"
                 ><TriangleAlert

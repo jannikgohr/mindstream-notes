@@ -7,6 +7,10 @@
    *
    * Click: opens a dropdown (same outside-pointerdown + Escape pattern as
    * NotificationCenter) listing every vault with the active one checked.
+   * A row opens its vault the way the opening setting says; the row's
+   * menu (its button or a right-click) holds the other ways to open it,
+   * rename and delete. Hovering a row, or focusing it from the keyboard,
+   * shows a card with the vault's full name, account and note count.
    * Supervised workers open/focus vault windows through the coordinator.
    * Direct devices retain their restart flow. Menu observations never grant
    * ownership; the native action rechecks the target.
@@ -17,17 +21,26 @@
    */
   import { onMount } from 'svelte';
   import {
+    AppWindow,
     ArrowLeftRight,
     Check,
     ChevronDown,
+    Ellipsis,
     ExternalLink,
     Pencil,
     Plus,
     Trash2
   } from '@lucide/svelte';
+  import ContextMenu from '$lib/components/ContextMenu.svelte';
+  import type { MenuItem } from '$lib/components/context-menu-types';
   import { tooltip } from '$lib/actions/tooltip';
   import { Button } from '$lib/components/ui/button';
   import VaultTile from '$lib/components/VaultTile.svelte';
+  import VaultPreviewCard from '$lib/components/VaultPreviewCard.svelte';
+  import { vaultSummaries, type VaultSummary } from '$lib/api/vault-summary';
+  import { currentVaultSummary } from '$lib/vaults/summary.svelte';
+  import { vaultFailureText } from '$lib/vaults/open-elsewhere';
+  import { runsInstalled } from '$lib/browser/installed';
   import { Input } from '$lib/components/ui/input';
   import { confirm, alert } from '$lib/components/confirm-dialog.svelte';
   import { isTauri } from '$lib/api';
@@ -62,12 +75,26 @@
   const windows = new VaultMenu();
   let choice = $state<{ id: string; name: string } | null>(null);
   let rememberChoice = $state(false);
+  let rowMenu = $state<{
+    profile: Profile;
+    x: number;
+    y: number;
+    trigger: HTMLElement | null;
+  } | null>(null);
+  let summaries = $state<Record<string, VaultSummary>>({});
+  let preview = $state<{ id: string; anchor: HTMLElement } | null>(null);
+  let previewTimer: ReturnType<typeof setTimeout> | undefined;
+  let previewHiddenAt = Number.NEGATIVE_INFINITY;
+  const previewId = $props.id();
+  const PREVIEW_DELAY_MS = 400;
 
   const current = $derived(currentProfile());
   const currentName = $derived(current?.name ?? tUi('vault.unknown'));
   // The UI fixtures, QA and the demo cannot create, rename, delete or switch
   // vaults, so those controls would report success without changing anything.
   const browser = !isTauri();
+  // An installed web app has no tabs; each vault opens in its one window.
+  const installed = browser && runsInstalled();
   const manageable = isTauri() || browserVaultsEnabled();
 
   // Tinted like the app's other status chips. Plain muted text next to the
@@ -84,7 +111,32 @@
     else {
       open = true;
       void refreshWindows();
+      vaultSummaries().then(
+        (loaded) => (summaries = loaded),
+        (err) => console.warn('[vault] summaries unavailable', err)
+      );
     }
+  }
+
+  function showPreview(id: string, anchor: HTMLElement, now = false) {
+    clearTimeout(previewTimer);
+    if (rowMenu || renamingId) return;
+    // Moving from row to row swaps the card at once, as tooltips do.
+    const warm =
+      preview !== null ||
+      performance.now() - previewHiddenAt < PREVIEW_DELAY_MS;
+    if (now || warm) preview = { id, anchor };
+    else
+      previewTimer = setTimeout(
+        () => (preview = { id, anchor }),
+        PREVIEW_DELAY_MS
+      );
+  }
+
+  function hidePreview() {
+    clearTimeout(previewTimer);
+    if (preview) previewHiddenAt = performance.now();
+    preview = null;
   }
 
   async function refreshWindows() {
@@ -95,27 +147,84 @@
     return windows.status(id);
   }
 
-  /** What clicking a vault's row does. */
-  function rowLabel(id: string) {
-    if (!browser) return openingLabel(id);
-    if (id === profilesState.active) return undefined;
-    return tUi(
-      windowStatus(id) ? 'vault.windows.otherTab' : 'vault.open.thisTab'
-    );
+  function openRowMenu(profile: Profile, event: MouseEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    hidePreview();
+    const trigger = event.currentTarget as HTMLElement;
+    if (event.type === 'contextmenu') {
+      rowMenu = { profile, x: event.clientX, y: event.clientY, trigger: null };
+      return;
+    }
+    if (rowMenu?.trigger === trigger) {
+      rowMenu = null;
+      return;
+    }
+    const rect = trigger.getBoundingClientRect();
+    rowMenu = { profile, x: rect.left, y: rect.bottom + 4, trigger };
   }
 
-  function openingLabel(id: string) {
-    if (browser) return tUi('vault.open.newTab');
-    return tUi(
-      windowStatus(id) === VaultWindowStatus.Ready
-        ? 'vault.open.focus'
-        : 'vault.open.newWindow'
-    );
+  /** The ways to open a vault that the row's click may not take. */
+  function openItems(profile: Profile): MenuItem[] {
+    if (!windows.view?.supervised || profile.id === profilesState.active)
+      return [];
+    const disabled = busy || windows.checking;
+    const open = (mode: VaultOpenMode) => () =>
+      void selectProfile(profile.id, profile.name, mode);
+    const status = windowStatus(profile.id);
+    if (status) {
+      // A tab cannot bring another tab forward; the row's badge says where
+      // the vault is open.
+      if (browser) return [];
+      const ready = status === VaultWindowStatus.Ready;
+      return [
+        {
+          label: tUi(ready ? 'vault.open.focus' : 'vault.open.newWindow'),
+          icon: ready ? AppWindow : ExternalLink,
+          disabled,
+          onSelect: open('newWindow')
+        }
+      ];
+    }
+    const here: MenuItem = {
+      label: tUi(
+        browser && !installed ? 'vault.open.thisTab' : 'vault.open.thisWindow'
+      ),
+      icon: ArrowLeftRight,
+      disabled,
+      onSelect: open('thisWindow')
+    };
+    if (installed) return [here];
+    return [
+      here,
+      {
+        label: tUi(browser ? 'vault.open.newTab' : 'vault.open.newWindow'),
+        icon: ExternalLink,
+        disabled,
+        onSelect: open('newWindow')
+      }
+    ];
   }
 
-  const thisWindowLabel = $derived(
-    tUi(browser ? 'vault.open.thisTab' : 'vault.open.thisWindow')
-  );
+  function rowMenuItems(profile: Profile): (MenuItem | 'separator')[] {
+    const items: (MenuItem | 'separator')[] = openItems(profile);
+    if (items.length) items.push('separator');
+    items.push({
+      label: tUi('vault.rename'),
+      icon: Pencil,
+      disabled: busy,
+      onSelect: () => startRename(profile)
+    });
+    if (showsDelete(profile))
+      items.push({
+        label: tUi('vault.delete'),
+        icon: Trash2,
+        destructive: true,
+        disabled: busy || windows.checking,
+        onSelect: () => void confirmAndDelete(profile)
+      });
+    return items;
+  }
 
   async function selectProfile(
     id: string,
@@ -124,18 +233,25 @@
     event?: MouseEvent
   ) {
     if (busy || windows.checking || !windows.view) return;
+    if (id === profilesState.active) {
+      close();
+      return;
+    }
     if (!windows.view.supervised) {
       await confirmAndSwitch(id, name);
       return;
     }
-    const mode =
-      explicit ??
-      windows.decision(
-        id,
-        // A tab switches with a page load and loses nothing, so it doesn't ask.
-        browser ? 'thisWindow' : getSettingValue('general.vaultOpening'),
-        event?.ctrlKey || event?.metaKey
-      );
+    // An installed app never opens a second window, even for a vault the
+    // menu saw open elsewhere: that window may have let it go since.
+    const mode = installed
+      ? 'thisWindow'
+      : (explicit ??
+        windows.decision(
+          id,
+          // A tab switches with a page load and loses nothing, so it doesn't ask.
+          browser ? 'thisWindow' : getSettingValue('general.vaultOpening'),
+          event?.ctrlKey || event?.metaKey
+        ));
     if (mode === 'ask') {
       choice = { id, name };
       rememberChoice = false;
@@ -150,10 +266,7 @@
     } catch (err) {
       await alert({
         title: tUi('vault.open.failed.title'),
-        message: tUi('vault.open.failed.message').replace(
-          '{error}',
-          toErrorMessage(err)
-        )
+        message: vaultFailureText(err, 'vault.open.failed.message')
       });
       if (open) await refreshWindows();
     } finally {
@@ -170,6 +283,8 @@
     renameValue = '';
     choice = null;
     rememberChoice = false;
+    rowMenu = null;
+    hidePreview();
   }
 
   /**
@@ -233,6 +348,7 @@
   }
 
   function startRename(profile: Profile) {
+    hidePreview();
     creating = false;
     renamingId = profile.id;
     renameValue = profile.name;
@@ -315,10 +431,7 @@
       console.error('[vault] delete failed', err);
       await alert({
         title: tUi('vault.delete.failed.title'),
-        message: tUi('vault.delete.failed.message').replace(
-          '{error}',
-          toErrorMessage(err)
-        )
+        message: vaultFailureText(err, 'vault.delete.failed.message')
       });
     } finally {
       busy = false;
@@ -384,7 +497,10 @@
   }
 
   function handleKeydown(event: KeyboardEvent) {
-    if (event.key === 'Escape') close();
+    if (event.key !== 'Escape') return;
+    // The row menu closes on its own; the dropdown stays open behind it.
+    if (rowMenu) return;
+    close();
   }
 
   onMount(() => {
@@ -551,19 +667,42 @@
               </Button>
             </div>
           {:else}
-            {@const status = windows.view?.supervised
-              ? windowStatus(profile.id)
-              : undefined}
+            {@const active = profile.id === profilesState.active}
+            {@const status =
+              windows.view?.supervised && !active
+                ? windowStatus(profile.id)
+                : undefined}
             <div
-              class="flex items-center rounded-sm hover:bg-accent hover:text-accent-foreground"
+              class="flex items-center rounded-sm hover:bg-accent hover:text-accent-foreground {rowMenu
+                ?.profile.id === profile.id
+                ? 'bg-accent text-accent-foreground'
+                : ''}"
+              role="presentation"
+              oncontextmenu={(event) => openRowMenu(profile, event)}
+              onpointerenter={(event) => {
+                // Touch has no hover; a tap would only flash the card.
+                if (event.pointerType !== 'touch')
+                  showPreview(profile.id, event.currentTarget);
+              }}
+              onpointerleave={hidePreview}
+              onpointerdown={hidePreview}
             >
               <button
                 type="button"
                 class="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left text-sm"
                 disabled={busy || windows.checking || !windows.view}
-                use:tooltip={windows.view?.supervised
-                  ? rowLabel(profile.id)
+                aria-current={active ? 'true' : undefined}
+                aria-describedby={preview?.id === profile.id
+                  ? previewId
                   : undefined}
+                onfocus={(event) => {
+                  // Keyboard focus only: a click's focus must not bring
+                  // back the card the click dismissed.
+                  const row = event.currentTarget.parentElement;
+                  if (row && event.currentTarget.matches(':focus-visible'))
+                    showPreview(profile.id, row, true);
+                }}
+                onblur={hidePreview}
                 onclick={(event) =>
                   selectProfile(profile.id, profile.name, undefined, event)}
               >
@@ -572,13 +711,12 @@
                   name={profile.name}
                   color={profile.color}
                 />
-                <span class="truncate">{profile.name}</span>
-                {#if profile.id === profilesState.active}
+                <span class="min-w-0 flex-1 truncate">{profile.name}</span>
+                {#if active}
                   <Check class="size-3.5 shrink-0 text-accent-brand" />
-                {/if}
-                {#if status}
+                {:else if status}
                   <span
-                    class="ml-auto shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-medium leading-none {STATUS_BADGE[
+                    class="shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-medium leading-none {STATUS_BADGE[
                       status
                     ]}"
                   >
@@ -586,55 +724,17 @@
                   </span>
                 {/if}
               </button>
-              <div class="flex shrink-0 items-center gap-0.5 pr-1">
-                {#if windows.view?.supervised && !(browser && status)}
-                  <button
-                    type="button"
-                    class="rounded-sm p-1 text-muted-foreground hover:text-foreground"
-                    use:tooltip={openingLabel(profile.id)}
-                    aria-label={`${openingLabel(profile.id)}: ${profile.name}`}
-                    disabled={busy || windows.checking}
-                    onclick={() =>
-                      selectProfile(profile.id, profile.name, 'newWindow')}
-                  >
-                    <ExternalLink class="size-3.5" />
-                  </button>
-                  {#if !status}
-                    <button
-                      type="button"
-                      class="rounded-sm p-1 text-muted-foreground hover:text-foreground"
-                      use:tooltip={thisWindowLabel}
-                      aria-label={`${thisWindowLabel}: ${profile.name}`}
-                      disabled={busy || windows.checking}
-                      onclick={() =>
-                        selectProfile(profile.id, profile.name, 'thisWindow')}
-                      ><ArrowLeftRight class="size-3.5" /></button
-                    >
-                  {/if}
-                {/if}
-                <button
-                  type="button"
-                  class="rounded-sm p-1 text-muted-foreground hover:text-foreground"
-                  use:tooltip={tUi('vault.rename')}
-                  aria-label={tUi('vault.rename')}
-                  disabled={busy}
-                  onclick={() => startRename(profile)}
-                >
-                  <Pencil class="size-3.5" />
-                </button>
-                {#if showsDelete(profile)}
-                  <button
-                    type="button"
-                    class="rounded-sm p-1 text-muted-foreground hover:text-destructive"
-                    use:tooltip={tUi('vault.delete')}
-                    aria-label={tUi('vault.delete')}
-                    disabled={busy || windows.checking}
-                    onclick={() => confirmAndDelete(profile)}
-                  >
-                    <Trash2 class="size-3.5" />
-                  </button>
-                {/if}
-              </div>
+              <button
+                type="button"
+                class="mr-1 shrink-0 rounded-sm p-1 text-muted-foreground hover:text-foreground"
+                aria-label={`${tUi('vault.actions')}: ${profile.name}`}
+                aria-haspopup="menu"
+                aria-expanded={rowMenu?.profile.id === profile.id}
+                disabled={busy}
+                onclick={(event) => openRowMenu(profile, event)}
+              >
+                <Ellipsis class="size-3.5" />
+              </button>
             </div>
           {/if}
         {/each}
@@ -677,5 +777,32 @@
         {/if}
       </div>
     </div>
+  {/if}
+
+  {#if open && preview}
+    {@const previewed = preview.id}
+    {@const profile = profilesState.profiles.find(
+      (entry) => entry.id === previewed
+    )}
+    {#if profile}
+      <VaultPreviewCard
+        id={previewId}
+        anchor={preview.anchor}
+        {profile}
+        summary={profile.id === profilesState.active
+          ? currentVaultSummary()
+          : summaries[profile.id]}
+      />
+    {/if}
+  {/if}
+
+  {#if rowMenu}
+    <ContextMenu
+      x={rowMenu.x}
+      y={rowMenu.y}
+      items={rowMenuItems(rowMenu.profile)}
+      ignoreEl={rowMenu.trigger}
+      onClose={() => (rowMenu = null)}
+    />
   {/if}
 </div>

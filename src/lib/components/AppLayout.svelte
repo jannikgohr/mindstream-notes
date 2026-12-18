@@ -66,6 +66,7 @@
   import { loadPlugins, watchPluginChanges } from '$lib/plugins/load';
   import { installPluginSettingsBridge } from '$lib/plugins/settings-bridge';
   import { startPickerSettingPruning } from '$lib/settings/pickers.svelte';
+  import { keepVaultSummary } from '$lib/vaults/summary.svelte';
   import { startSpellcheckSettingsWatcher } from '$lib/diagnostics/editor-diagnostics.svelte';
   import { loadCustomDictionary } from '$lib/diagnostics/custom-dictionary.svelte';
   import { syncPluginTextCheckers } from '$lib/diagnostics/plugin-checkers.svelte';
@@ -187,6 +188,7 @@
     installPluginSettingsBridge();
     // Clear any folder or note picker setting whose target gets deleted.
     const stopPickerPruning = startPickerSettingPruning();
+    const stopVaultSummary = keepVaultSummary();
     const blockTouchZoom = (event: WheelEvent) => {
       if (!event.ctrlKey) return;
       event.preventDefault();
@@ -195,6 +197,7 @@
     return () => {
       window.removeEventListener('wheel', blockTouchZoom);
       stopPickerPruning();
+      stopVaultSummary();
       teardownImportActivity();
       teardownTreeRefresh();
       teardownReplacedNotes();

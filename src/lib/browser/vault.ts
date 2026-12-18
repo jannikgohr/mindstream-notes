@@ -45,6 +45,7 @@ import {
 } from '$lib/storage/vault-access.svelte';
 import { whenNoImportRuns } from '$lib/storage/import-activity.svelte';
 import { sessionHeldByTab } from './tab-session';
+import { tTabOrWindow } from './installed';
 
 // The healthy connection, if any. Set only after a successful open so a failed
 // attempt never leaves a dead client cached.
@@ -131,7 +132,10 @@ async function openListedVault(
     if (!browserTabVaultListed())
       throw {
         code: 'notFound',
-        message: tUi('browser.vaultDeleted')
+        message: tTabOrWindow(
+          'browser.vaultDeleted',
+          'browser.vaultDeleted.window'
+        )
       };
     await open();
     return navigator.locks.query().then(
@@ -252,7 +256,10 @@ async function openVault(): Promise<BrowserStorageClient> {
     const failure = storageError(error);
     if (failure.code === 'databaseBusy') {
       reloadWhenVaultFree(namespace.lock);
-      throw { ...failure, message: tUi('browser.vaultBusy') };
+      throw {
+        ...failure,
+        message: tTabOrWindow('browser.vaultBusy', 'browser.vaultBusy.window')
+      };
     }
     throw error;
   }

@@ -346,7 +346,9 @@ the app uses. `src/lib/browser/vaults.ts` holds the list in localStorage
   Switching saves editors, layout and settings, then loads the page on the
   other vault; the native app's new window is a new tab. Two tabs can own two vaults at once, and the menu marks a vault
   another tab owns as open there. A page cannot bring another tab forward, so
-  opening such a vault is refused with a message.
+  opening such a vault is refused with a message. An installed app
+  (`display-mode: standalone`) has no tabs: it offers no second window, and
+  its vault texts say "window" where a tab says "tab" (`tTabOrWindow`).
 - **The picker stands in when a tab can't open its vault**, as native shows
   its picker window when the vault used last fails to open. The root layout
   checks before it loads the app: a `?vault=` that is not listed, or a vault

@@ -150,6 +150,8 @@ export enum TauriCommandName {
   DeletedNotesAmong = 'deleted_notes_among',
   ListShareLinks = 'list_share_links',
   ListProfiles = 'list_profiles',
+  SaveVaultSummary = 'save_vault_summary',
+  VaultSummaries = 'vault_summaries',
   ListSignatures = 'list_signatures',
   LoadNote = 'load_note',
   LoadTree = 'load_tree',

@@ -1,27 +1,26 @@
 <script lang="ts">
   /**
-   * Mobile vault (profile) switcher — a full-screen surface driven by an
-   * external `open` binding, opened from the unified options menu.
+   * Mobile vault (profile) switcher — a bottom sheet driven by an external
+   * `open` binding, opened from the vault tile in the top bar.
    *
-   * Mirrors the desktop VaultSwitcher's lifecycle (switch / create /
-   * rename / delete against the shared profiles store) but in the
-   * mobile full-bleed dialog idiom. The one real divergence is applying
-   * a switch: desktop relaunches through @tauri-apps/plugin-process,
-   * which is desktop-only, so mobile reboots through the native Android
-   * restart bridge (restartApp → src-tauri/src/app_restart.rs) instead.
+   * Tapping a row selects it; the panel under the list shows the selected
+   * vault's full name, account and note count, and its actions. It opens on
+   * the current vault. Mirrors the desktop VaultSwitcher's lifecycle (switch
+   * / create / rename / delete against the shared profiles store). The one
+   * real divergence is applying a switch: desktop relaunches through
+   * @tauri-apps/plugin-process, which is desktop-only, so mobile reboots
+   * through the native Android restart bridge (restartApp →
+   * src-tauri/src/app_restart.rs) instead.
    *
-   * The unified options menu (MobileOptionsMenu) owns the trigger and
-   * the nav-stack entry; this component is the controlled sheet. `open`
-   * shows it and any dismissal reports back through `onClose`.
-   *
-   * A browser tab switches by loading the page on the other vault. QA and
-   * the demo list their one vault without any rows that switch, rename or
-   * delete, and without the create footer.
+   * A browser tab switches by loading the page on the other vault, and a
+   * vault another tab owns shows as open there. QA and the demo list their
+   * one vault without the panel and without the create footer.
    */
   import { Dialog } from 'bits-ui';
   import { Check, Pencil, Plus, Trash2, X } from '@lucide/svelte';
   import { Button } from '$lib/components/ui/button';
   import VaultTile from '$lib/components/VaultTile.svelte';
+  import VaultDetails from '$lib/components/VaultDetails.svelte';
   import { Input } from '$lib/components/ui/input';
   import { confirm, alert } from '$lib/components/confirm-dialog.svelte';
   import { isTauri } from '$lib/api';
@@ -38,7 +37,11 @@
   import { profilesState, loadProfiles } from '$lib/stores/profiles.svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
   import { toErrorMessage } from '$lib/api/errors';
-  import { tooltip } from '$lib/actions/tooltip';
+  import { vaultSummaries, type VaultSummary } from '$lib/api/vault-summary';
+  import { currentVaultSummary } from '$lib/vaults/summary.svelte';
+  import { VaultMenu } from '$lib/vaults/menu.svelte';
+  import { tTabOrWindow } from '$lib/browser/installed';
+  import { vaultFailureText } from '$lib/vaults/open-elsewhere';
 
   let { open = false, onClose }: { open?: boolean; onClose: () => void } =
     $props();
@@ -46,27 +49,72 @@
   // The UI fixtures, QA and the demo cannot create, rename, delete or switch
   // vaults, so those controls would report success without changing anything.
   const manageable = isTauri() || browserVaultsEnabled();
+  const browser = !isTauri();
 
   let busy = $state(false);
   let creating = $state(false);
   let newName = $state('');
-  let renamingId = $state<string | null>(null);
+  let renaming = $state(false);
   let renameValue = $state('');
   let createInput: HTMLInputElement | null = $state(null);
   let renameInput: HTMLInputElement | null = $state(null);
+  let selectedId = $state<string | null>(null);
+  let summaries = $state<Record<string, VaultSummary>>({});
+  // Only a browser reports vaults open elsewhere: the Android app runs one.
+  const windows = new VaultMenu();
 
-  // Refresh the vault list on open and reset the inline edit affordances
-  // on close so it reopens on the plain list rather than mid-edit.
+  const selected = $derived(
+    profilesState.profiles.find(
+      (profile) => profile.id === (selectedId ?? profilesState.active)
+    )
+  );
+  const selectedIsCurrent = $derived(selected?.id === profilesState.active);
+  const selectedOpenElsewhere = $derived(
+    !!selected && !selectedIsCurrent && !!windows.status(selected.id)
+  );
+
+  // Refresh on open and reset on close, so the sheet reopens on the current
+  // vault rather than mid-edit.
   $effect(() => {
-    if (open) {
-      void loadProfiles();
-    } else {
+    if (!open) {
+      windows.invalidate();
       creating = false;
       newName = '';
-      renamingId = null;
+      renaming = false;
       renameValue = '';
+      selectedId = null;
+      return;
     }
+    void loadProfiles();
+    if (!manageable) return;
+    void windows.refresh();
+    vaultSummaries().then(
+      (loaded) => (summaries = loaded),
+      (err) => console.warn('[vault] summaries unavailable', err)
+    );
+    // As the desktop menu does: a tab that closed lets its vault go a moment
+    // later, and the sheet may be what sent the user there.
+    let polling = false;
+    const timer = setInterval(() => {
+      if (busy || polling || windows.checking) return;
+      polling = true;
+      void windows.refresh().finally(() => (polling = false));
+    }, 3000);
+    return () => clearInterval(timer);
   });
+
+  function select(profile: Profile) {
+    if (busy) return;
+    selectedId = profile.id;
+    renaming = false;
+    creating = false;
+  }
+
+  function summaryOf(profile: Profile) {
+    return profile.id === profilesState.active
+      ? currentVaultSummary()
+      : summaries[profile.id];
+  }
 
   /**
    * Apply a completed switch by rebooting into the new vault. On Android
@@ -90,47 +138,28 @@
     });
   }
 
-  async function confirmAndSwitch(id: string, name: string) {
-    if (busy || id === profilesState.active) {
-      onClose();
-      return;
-    }
-    if (!isTauri()) {
-      busy = true;
-      try {
-        await openProfileWindow(id, true);
-      } catch (err) {
-        await alert({
-          title: tUi('vault.open.failed.title'),
-          message: tUi('vault.open.failed.message').replace(
-            '{error}',
-            toErrorMessage(err)
-          )
-        });
-      } finally {
-        busy = false;
-      }
-      return;
-    }
-    const confirmed = await confirm({
-      title: tUi('vault.switch.confirm.title'),
-      message: tUi('vault.switch.confirm.message').replace('{name}', name),
-      confirmLabel: tUi('vault.switch.confirm.button')
-    });
-    if (!confirmed) return;
+  /** The button says the app restarts, so it asks nothing more. */
+  async function openSelected(profile: Profile) {
+    if (busy || profile.id === profilesState.active) return;
     busy = true;
     try {
-      await switchProfile(id);
+      if (browser) {
+        await openProfileWindow(profile.id, true);
+        return;
+      }
+      await switchProfile(profile.id);
       await loadProfiles();
       onClose();
-      await finishSwitch(name);
+      await finishSwitch(profile.name);
     } catch (err) {
       console.error('[vault] switch failed', err);
       await alert({
-        title: tUi('vault.switch.failed.title'),
-        message: tUi('vault.switch.failed.message').replace(
-          '{error}',
-          toErrorMessage(err)
+        title: tUi(
+          browser ? 'vault.open.failed.title' : 'vault.switch.failed.title'
+        ),
+        message: vaultFailureText(
+          err,
+          browser ? 'vault.open.failed.message' : 'vault.switch.failed.message'
         )
       });
     } finally {
@@ -140,14 +169,14 @@
 
   function startCreate() {
     creating = true;
-    renamingId = null;
+    renaming = false;
     newName = '';
     queueMicrotask(() => createInput?.focus());
   }
 
   function startRename(profile: Profile) {
     creating = false;
-    renamingId = profile.id;
+    renaming = true;
     renameValue = profile.name;
     queueMicrotask(() => renameInput?.select());
   }
@@ -155,18 +184,18 @@
   function canDeleteProfile(profile: Profile) {
     return (
       profile.id !== profilesState.active &&
-      profile.id !== profilesState.indexActive
+      profile.id !== profilesState.indexActive &&
+      !windows.status(profile.id)
     );
   }
 
-  async function submitRename() {
-    const id = renamingId;
+  async function submitRename(profile: Profile) {
     const name = renameValue.trim();
-    if (!id || !name || busy) return;
+    if (!name || busy) return;
     busy = true;
     try {
-      await renameProfile(id, name);
-      renamingId = null;
+      await renameProfile(profile.id, name);
+      renaming = false;
       await loadProfiles();
     } catch (err) {
       console.error('[vault] rename failed', err);
@@ -182,13 +211,13 @@
     }
   }
 
-  function onRenameKeydown(event: KeyboardEvent) {
+  function onRenameKeydown(event: KeyboardEvent, profile: Profile) {
     if (event.key === 'Enter') {
       event.preventDefault();
-      void submitRename();
+      void submitRename(profile);
     } else if (event.key === 'Escape') {
       event.stopPropagation();
-      renamingId = null;
+      renaming = false;
     }
   }
 
@@ -208,33 +237,32 @@
     busy = true;
     try {
       await deleteProfile(profile.id);
+      selectedId = null;
       await loadProfiles();
     } catch (err) {
       console.error('[vault] delete failed', err);
       await alert({
         title: tUi('vault.delete.failed.title'),
-        message: tUi('vault.delete.failed.message').replace(
-          '{error}',
-          toErrorMessage(err)
-        )
+        message: vaultFailureText(err, 'vault.delete.failed.message')
       });
     } finally {
       busy = false;
     }
   }
 
+  /** A new vault is selected, not opened: opening restarts the app. */
   async function submitCreate() {
     const name = newName.trim();
     if (!name || busy) return;
     busy = true;
     try {
       const profile = await createProfile(name);
-      busy = false;
-      // Switch into the freshly-created vault (native re-confirms + reboots).
-      await confirmAndSwitch(profile.id, profile.name);
+      await loadProfiles();
+      creating = false;
+      newName = '';
+      selectedId = profile.id;
     } catch (err) {
       console.error('[vault] create failed', err);
-      busy = false;
       await alert({
         title: tUi('vault.create.failed.title'),
         message: tUi('vault.create.failed.message').replace(
@@ -242,6 +270,8 @@
           toErrorMessage(err)
         )
       });
+    } finally {
+      busy = false;
     }
   }
 
@@ -283,31 +313,43 @@
         </Dialog.Close>
       </header>
 
-      <section class="flex-1 overflow-y-auto p-2">
+      <section class="min-h-0 flex-1 overflow-y-auto p-2">
         <div class="space-y-1">
           {#each profilesState.profiles as profile (profile.id)}
-            {#if renamingId === profile.id}
-              <div class="flex items-center gap-2 p-1">
-                <Input
-                  bind:ref={renameInput}
-                  bind:value={renameValue}
-                  class="h-11 flex-1 text-base"
-                  disabled={busy}
-                  onkeydown={onRenameKeydown}
+            {@const current = profile.id === profilesState.active}
+            {@const status = current ? undefined : windows.status(profile.id)}
+            {#if manageable}
+              <button
+                type="button"
+                class="flex w-full min-w-0 items-center gap-3 rounded-lg px-3 py-3 text-left text-base {selected?.id ===
+                profile.id
+                  ? 'bg-accent text-accent-foreground'
+                  : 'hover:bg-accent/60'}"
+                aria-pressed={selected?.id === profile.id}
+                aria-current={current ? 'true' : undefined}
+                disabled={busy}
+                onclick={() => select(profile)}
+              >
+                <VaultTile
+                  id={profile.id}
+                  name={profile.name}
+                  color={profile.color}
+                  class="size-6 rounded-md text-xs"
                 />
-                <Button
-                  variant="default"
-                  class="h-11"
-                  disabled={busy || renameValue.trim() === ''}
-                  onclick={submitRename}
-                >
-                  {tUi('vault.rename.save')}
-                </Button>
-              </div>
-            {:else if !manageable}
+                <span class="min-w-0 flex-1 truncate">{profile.name}</span>
+                {#if current}
+                  <Check class="size-4 shrink-0 text-accent-brand" />
+                {:else if status}
+                  <span
+                    class="shrink-0 rounded-full bg-success-subtle px-2 py-0.5 text-xs font-medium text-success"
+                  >
+                    {tUi('vault.windows.ready')}
+                  </span>
+                {/if}
+              </button>
+            {:else}
               <div
-                class="flex items-center gap-3 rounded-lg px-3 py-3 text-base {profile.id ===
-                profilesState.active
+                class="flex items-center gap-3 rounded-lg px-3 py-3 text-base {current
                   ? 'bg-accent-brand/10'
                   : ''}"
               >
@@ -318,63 +360,113 @@
                   class="size-6 rounded-md text-xs"
                 />
                 <span class="truncate">{profile.name}</span>
-                {#if profile.id === profilesState.active}
+                {#if current}
                   <Check class="size-4 shrink-0 text-accent-brand" />
                 {/if}
-              </div>
-            {:else}
-              <div
-                class="flex items-center rounded-lg {profile.id ===
-                profilesState.active
-                  ? 'bg-accent-brand/10'
-                  : 'hover:bg-accent'}"
-              >
-                <button
-                  type="button"
-                  class="flex min-w-0 flex-1 items-center gap-3 px-3 py-3 text-left text-base"
-                  disabled={busy}
-                  onclick={() => confirmAndSwitch(profile.id, profile.name)}
-                >
-                  <VaultTile
-                    id={profile.id}
-                    name={profile.name}
-                    color={profile.color}
-                    class="size-6 rounded-md text-xs"
-                  />
-                  <span class="truncate">{profile.name}</span>
-                  {#if profile.id === profilesState.active}
-                    <Check class="size-4 shrink-0 text-accent-brand" />
-                  {/if}
-                </button>
-                <div class="flex shrink-0 items-center gap-1 pr-2">
-                  <button
-                    type="button"
-                    class="flex size-9 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-                    use:tooltip={tUi('vault.rename')}
-                    aria-label={tUi('vault.rename')}
-                    disabled={busy}
-                    onclick={() => startRename(profile)}
-                  >
-                    <Pencil class="size-4" />
-                  </button>
-                  {#if canDeleteProfile(profile)}
-                    <button
-                      type="button"
-                      class="flex size-9 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-destructive"
-                      use:tooltip={tUi('vault.delete')}
-                      aria-label={tUi('vault.delete')}
-                      disabled={busy}
-                      onclick={() => confirmAndDelete(profile)}
-                    >
-                      <Trash2 class="size-4" />
-                    </button>
-                  {/if}
-                </div>
               </div>
             {/if}
           {/each}
         </div>
       </section>
+
+      {#if manageable && selected}
+        <section
+          class="shrink-0 space-y-3 border-t border-border bg-surface-0 px-4 py-4 text-sm"
+          aria-label={selected.name}
+        >
+          {#if renaming}
+            <div class="flex items-center gap-2">
+              <Input
+                bind:ref={renameInput}
+                bind:value={renameValue}
+                aria-label={tUi('vault.rename')}
+                class="h-11 flex-1 text-base"
+                disabled={busy}
+                onkeydown={(event) => onRenameKeydown(event, selected)}
+              />
+              <Button
+                variant="default"
+                class="h-11"
+                disabled={busy || renameValue.trim() === ''}
+                onclick={() => submitRename(selected)}
+              >
+                {tUi('vault.rename.save')}
+              </Button>
+            </div>
+          {:else}
+            <div class="flex items-start gap-3">
+              <VaultTile
+                id={selected.id}
+                name={selected.name}
+                color={selected.color}
+                class="size-6 rounded-md text-xs"
+              />
+              <p class="min-w-0 text-base font-medium [overflow-wrap:anywhere]">
+                {selected.name}
+              </p>
+            </div>
+          {/if}
+          <div class="space-y-1.5">
+            <VaultDetails summary={summaryOf(selected)} iconClass="size-4" />
+          </div>
+          <!-- Without an Open button the panel's one action sits on the right
+               instead of spanning the sheet. Every button keeps one height,
+               so the panel does not change size between vaults. -->
+          <div class="flex flex-wrap items-center gap-2 pt-1">
+            {#if renaming}
+              <Button
+                variant="outline"
+                class="ml-auto h-11"
+                disabled={busy}
+                onclick={() => (renaming = false)}
+              >
+                {tUi('vault.open.cancel')}
+              </Button>
+            {:else if selectedOpenElsewhere}
+              <p class="min-w-0 flex-1 text-muted-foreground">
+                {tTabOrWindow(
+                  'vault.windows.otherTab',
+                  'vault.windows.otherWindow'
+                )}
+              </p>
+            {:else if !selectedIsCurrent}
+              <Button
+                class="h-11 flex-1"
+                disabled={busy}
+                onclick={() => openSelected(selected)}
+              >
+                {tUi(
+                  browser ? 'vault.open.short' : 'vault.switch.confirm.button'
+                )}
+              </Button>
+            {/if}
+            {#if !renaming}
+              <Button
+                variant="outline"
+                class="h-11 {selectedIsCurrent || selectedOpenElsewhere
+                  ? 'ml-auto'
+                  : ''}"
+                disabled={busy}
+                onclick={() => startRename(selected)}
+              >
+                <Pencil class="size-4" />
+                {tUi('vault.rename.short')}
+              </Button>
+            {/if}
+            {#if !renaming && canDeleteProfile(selected)}
+              <Button
+                variant="outline"
+                class="h-11 text-destructive hover:text-destructive"
+                disabled={busy || windows.checking}
+                onclick={() => confirmAndDelete(selected)}
+              >
+                <Trash2 class="size-4" />
+                {tUi('vault.delete.short')}
+              </Button>
+            {/if}
+          </div>
+        </section>
+      {/if}
 
       {#if manageable}
         <footer class="shrink-0 border-t border-border p-2">
