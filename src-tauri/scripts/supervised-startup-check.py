@@ -108,7 +108,7 @@ def picker_ui(fixture, create=False):
         def execute(script):
             return request(endpoint + "/execute/sync", {"script": script, "args": []})
 
-        state = handoff.wait(lambda: execute("const h=document.querySelector('h1');return h && document.querySelectorAll('button').length ? {title:document.title,heading:h.innerText,body:document.body.innerText,language:document.documentElement.lang,dark:document.documentElement.classList.contains('dark'),buttons:Array.from(document.querySelectorAll('button')).map(b=>({text:b.innerText,disabled:b.disabled}))} : null;"))
+        state = handoff.wait(lambda: execute("const h=document.querySelector('h1');return h && Array.from(document.querySelectorAll('button')).some(b=>b.innerText==='target') ? {title:document.title,heading:h.innerText,body:document.body.innerText,language:document.documentElement.lang,dark:document.documentElement.classList.contains('dark'),buttons:Array.from(document.querySelectorAll('button')).map(b=>({text:b.innerText,disabled:b.disabled}))} : null;"))
         (fixture.output / "picker-state.json").write_text(json.dumps(state))
         assert "Tresor" in state["heading"], state
         assert state["language"] == "de" and not state["dark"], state
@@ -121,6 +121,8 @@ def picker_ui(fixture, create=False):
         assert not (fixture.root / "profiles/source").exists()
         assert not (fixture.root / "profiles/target/mindstream.db").exists()
         if create:
+            execute("document.querySelector('button[aria-label=\"Tresor erstellen\"]').click();return true;")
+            handoff.wait(lambda: execute("return !!document.querySelector('form input');"))
             execute("const input=document.querySelector('form input');input.value='Created from picker';input.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('form').requestSubmit();return true;")
             def created():
                 index = json.loads((fixture.root / "profiles.json").read_text())

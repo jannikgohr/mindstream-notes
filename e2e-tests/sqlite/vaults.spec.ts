@@ -275,6 +275,7 @@ test('vaults can be switched, renamed and deleted, across reloads', async ({
   await expect(picker(page)).toBeVisible({ timeout: 20_000 });
   await expect(page.getByText(/no longer exists/)).toBeVisible();
   await expect(tree(page)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Create vault' }).click();
   await page.getByRole('textbox', { name: 'Vault name' }).fill('Fresh');
   await page.getByRole('button', { name: 'Create', exact: true }).click();
   await expectVault(page, 'Fresh');
