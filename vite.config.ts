@@ -228,8 +228,10 @@ export default defineConfig({
       'yjs'
     ],
     // This workspace package contains Svelte source and must pass through the
-    // Svelte compiler instead of esbuild's dependency pre-bundler.
-    exclude: ['@mindstream/svelte-kanban']
+    // Svelte compiler instead of esbuild's dependency pre-bundler. Folio's
+    // Wasm loader finds its .wasm next to itself (`import.meta.url`), which
+    // a pre-bundled copy in .vite/deps doesn't have.
+    exclude: ['@mindstream/svelte-kanban', 'folio-codemirror']
   },
 
   // Vite options tailored for Tauri development.

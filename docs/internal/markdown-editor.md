@@ -225,6 +225,14 @@ way (`notes::convert`).
   one body merge into one copy. That holds only between devices on the
   same Folio version. A note converted back to the classic editor gets no
   state, and Crepe seeds it from the body as it does an import.
+- **One Folio release.** `folio-codemirror` comes from a Folio release's
+  tarball and storage-core's three Folio crates from the same tag, so the
+  Wasm that edits a note and the crates that seed and render it agree. Bump
+  both together. To work against a Folio checkout, point both at it without
+  committing: a `link:` to its `packages/folio-codemirror` (build the Wasm
+  there with `pnpm build:wasm`) and a
+  `[patch."https://github.com/jannikgohr/folio"]` with `path` entries for
+  the three crates in `~/.cargo/config.toml`.
 - **A save of the wrong layout is refused** with `note_schema_unknown`, the
   same reason as a note of a newer version. An editor that was open during a
   conversion keeps its edit as a conflict copy.

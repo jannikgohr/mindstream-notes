@@ -150,7 +150,7 @@
     "docx": "^9.13.0",
     "exceljs": "^4.4.0",
     "fflate": "^0.8.3",
-    "folio-codemirror": "link:/home/jannik/dev/folio-mindstream/packages/folio-codemirror",
+    "folio-codemirror": "https://github.com/jannikgohr/folio/releases/download/v0.1.0/folio-codemirror-0.1.0.tgz",
     "image-js": "^1.6.2",
     "mdast-util-gfm-task-list-item": "^2.0.0",
     "mdast-util-to-markdown": "^2.1.2",
