@@ -357,8 +357,11 @@ function spdxCopyright(dir) {
   return match ? `Copyright ${match[1].replace(/^copyright\s+/i, '')}` : null;
 }
 
-/** Ours, not a dependency: a path crate outside a vendor/ folder. */
+/** Ours, not a dependency: a path crate outside a vendor/ folder, or a
+ *  crate from the Folio repository. */
 function own(krate) {
+  if (krate.source?.startsWith('git+https://github.com/jannikgohr/folio?'))
+    return true;
   return (
     krate.source === null &&
     !relative(ROOT, krate.manifest_path).split(sep).includes('vendor')
