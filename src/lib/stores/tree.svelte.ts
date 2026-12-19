@@ -32,7 +32,7 @@ import {
 } from '$lib/storage/vault-access.svelte';
 import { ancestorIsTrash } from '$lib/editor/trash';
 import { flushPendingEditorSaves } from '$lib/editor/suspend-flush';
-import { freeParkedCore } from '$lib/editor/folio/parked-cores';
+import { dropParked } from '$lib/editor/folio/parked-cores';
 import { tUi } from '$lib/settings/i18n.svelte';
 import { getSettingValue } from '$lib/settings/store.svelte';
 import { keepCreatedFolder, tagsForNewNote } from './tag-filter.svelte';
@@ -257,7 +257,7 @@ export async function convertMarkdownNote(
 ): Promise<void> {
   await flushPendingEditorSaves();
   await applyNoteSummary(await api.convertNote(id, folio));
-  freeParkedCore(id);
+  dropParked(id);
   void runSync().catch((err: unknown) =>
     console.debug('[tree] post-convert sync failed', err)
   );

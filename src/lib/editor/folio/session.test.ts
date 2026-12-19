@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import initFolio from 'folio-codemirror/wasm';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { freeParkedCore, parkCore, takeParkedCore } from './parked-cores';
+import { dropParked, parkCore, takeParkedCore } from './parked-cores';
 import {
   attachFolioSession,
   createFolioSession,
@@ -57,7 +57,7 @@ beforeAll(async () => {
 
 afterEach(() => {
   for (const session of open.splice(0)) session.destroy();
-  freeParkedCore('note');
+  dropParked('note');
 });
 
 describe('a Folio note whose tab hibernates', () => {

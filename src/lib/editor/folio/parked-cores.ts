@@ -1,11 +1,12 @@
 /**
- * Folio cores of unmounted tabs, kept so a tab that mounts again keeps its
- * undo history. Folio's history can't be saved: yrs links restored text to
+ * What a hibernated Folio tab leaves: its core, so the tab keeps its undo
+ * history when it mounts again, and where it was scrolled to. Folio's history can't be saved: yrs links restored text to
  * its original in memory only. A core is reused only while the stored note
  * holds all of it; a replaced note (a conversion, a Can-view downgrade)
  * frees it, so no discarded text comes back.
  */
 import { holds } from '$lib/sync/yjs-undo-snapshot';
+import type { ScrollAnchor } from './scroll-anchor';
 
 export interface ParkedCore {
   encodeUpdate(): Uint8Array;
@@ -16,6 +17,7 @@ export const PARKED_CORE_LIMIT = 8;
 
 /** Oldest first. */
 const parked = new Map<string, ParkedCore>();
+const scrolls = new Map<string, ScrollAnchor>();
 
 export function parkCore(noteId: string, core: ParkedCore): void {
   const previous = parked.get(noteId);
@@ -48,7 +50,20 @@ export function takeParkedCore<T extends ParkedCore>(
   return null;
 }
 
-export function freeParkedCore(noteId: string): void {
+export function parkScroll(noteId: string, anchor: ScrollAnchor | null): void {
+  if (anchor) scrolls.set(noteId, anchor);
+  else scrolls.delete(noteId);
+}
+
+export function takeParkedScroll(noteId: string): ScrollAnchor | null {
+  const anchor = scrolls.get(noteId) ?? null;
+  scrolls.delete(noteId);
+  return anchor;
+}
+
+/** For a closed tab or a replaced note. */
+export function dropParked(noteId: string): void {
+  scrolls.delete(noteId);
   const core = parked.get(noteId);
   if (!core) return;
   parked.delete(noteId);

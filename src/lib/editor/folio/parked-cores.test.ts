@@ -2,9 +2,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import {
   PARKED_CORE_LIMIT,
-  freeParkedCore,
+  dropParked,
   parkCore,
-  takeParkedCore
+  parkScroll,
+  takeParkedCore,
+  takeParkedScroll
 } from './parked-cores';
 
 function core(doc = new Y.Doc()) {
@@ -29,7 +31,7 @@ function park(id: string, c: ReturnType<typeof core>) {
 }
 
 afterEach(() => {
-  for (const id of parkedIds.splice(0)) freeParkedCore(id);
+  for (const id of parkedIds.splice(0)) dropParked(id);
 });
 
 describe('parked Folio cores', () => {
@@ -82,8 +84,18 @@ describe('parked Folio cores', () => {
   it('frees on request, once', () => {
     const c = core();
     park('n4', c);
-    freeParkedCore('n4');
-    freeParkedCore('n4');
+    dropParked('n4');
+    dropParked('n4');
     expect(c.freed).toBe(1);
+  });
+
+  it('gives a scroll position back once, and forgets it with a closed tab', () => {
+    parkScroll('s1', { pos: 40, below: 3, text: 'x' });
+    expect(takeParkedScroll('s1')).toEqual({ pos: 40, below: 3, text: 'x' });
+    expect(takeParkedScroll('s1')).toBeNull();
+
+    parkScroll('s2', { pos: 40, below: 3, text: 'x' });
+    dropParked('s2');
+    expect(takeParkedScroll('s2')).toBeNull();
   });
 });
