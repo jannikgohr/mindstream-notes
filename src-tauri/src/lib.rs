@@ -671,6 +671,7 @@ pub fn run() {
             // back once the user stops typing; the next check reloads in
             // ~50 ms on a blocking thread.
             spellcheck::spawn_idle_eviction(app.handle().clone());
+            #[cfg(desktop)]
             webview_memory::trim_allocator_soon(std::time::Duration::from_secs(6));
 
             Ok(())
