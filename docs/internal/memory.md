@@ -166,9 +166,15 @@ with 1,500 notes, twelve restored tabs that all mount their editors cost about
 `mountWhenFirstVisible` (`src/lib/desktop/mount-when-visible.ts`) mounts a
 panel's editor the first time dockview shows it. Dockview reports a new panel
 as visible until its group has placed it, and a restore activates panels in
-turn, so visibility is only read after the current synchronous work. Tabs the
-user has visited stay mounted; unmounting them would lose scroll position and
-undo history.
+turn, so visibility is only read after the current synchronous work.
+
+Visited tabs don't all stay mounted: `panel-lifecycle.ts` keeps the visible
+ones and the two most recently hidden, and unmounts older hidden tabs unless
+they are in a live room or still saving. Each editor hands its undo history
+to `retained-undo` first and takes it back on remount. Dockview takes a
+hidden tab's content out of the page, which resets its scroll, so
+`desktop/note-scroll.ts` scrolls a tab back whenever it is shown or
+remounted.
 
 ### Keeping a hidden window idle
 

@@ -29,6 +29,7 @@
   import NoteKindRenderer from '$lib/components/NoteKindRenderer.svelte';
   import { mountWhenFirstVisible } from './mount-when-visible';
   import { createPanelLifecyclePool } from './panel-lifecycle';
+  import { keepNoteScroll } from './note-scroll';
   import {
     dropStashedUndoForNote,
     stashRetainedUndoForNote
@@ -189,6 +190,8 @@
     private el: HTMLElement = document.createElement('div');
     private instance: ReturnType<typeof mount> | null = null;
     private stopLifecycle: (() => void) | null = null;
+    private stopShowing: (() => void) | null = null;
+    private scroll: ReturnType<typeof keepNoteScroll> | null = null;
     private noteId: string | null = null;
     // Widening ComponentType to accept `any` props completely satisfies both the
     // Svelte 5 mount wrapper and the legacy class/functional definitions from
@@ -213,6 +216,12 @@
       this.noteId = noteId;
       this.el.addEventListener('pointerdown', this.touch, true);
       this.el.addEventListener('keydown', this.touch, true);
+      const scroll = (this.scroll = keepNoteScroll(this.el));
+      const showing = parameters.api.onDidVisibilityChange(({ isVisible }) => {
+        if (isVisible) scroll.restore();
+        else scroll.stop();
+      });
+      this.stopShowing = () => showing.dispose();
 
       const noteKind =
         (parameters.params as { noteKind?: string } | undefined)?.noteKind ??
@@ -227,6 +236,7 @@
             target: this.el,
             props: { noteId, noteKind }
           });
+          scroll.restore();
         },
         unmount: () => {
           stashRetainedUndoForNote(noteId);
@@ -265,6 +275,10 @@
     dispose(): void {
       this.stopLifecycle?.();
       this.stopLifecycle = null;
+      this.stopShowing?.();
+      this.stopShowing = null;
+      this.scroll?.dispose();
+      this.scroll = null;
       this.el.removeEventListener('pointerdown', this.touch, true);
       this.el.removeEventListener('keydown', this.touch, true);
       if (this.noteId) dropStashedUndoForNote(this.noteId);

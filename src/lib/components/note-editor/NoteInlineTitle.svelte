@@ -25,9 +25,10 @@
   let draft = $state<string | null>(null);
   let field = $state<HTMLTextAreaElement>();
 
-  // The field wraps long titles, so it grows with its content.
+  // The field wraps long titles, so it grows with its content. A hidden
+  // field measures as empty, so it keeps its height until it is shown.
   function fit() {
-    if (!field) return;
+    if (!field || field.clientWidth === 0) return;
     field.style.height = 'auto';
     field.style.height = `${field.scrollHeight}px`;
   }
@@ -41,8 +42,8 @@
   $effect(() => {
     void document.fonts?.ready.then(fit);
   });
-  // A narrower pane wraps the title onto more lines, and a title measured
-  // while its pane was hidden (Source mode) has no height at all. Only width
+  // A narrower pane wraps the title onto more lines, and a title hidden at
+  // its first measure fits once shown. Only width
   // changes count: fit() itself changes the height. It runs on the next
   // frame, because resizing the field inside the observer's own callback
   // makes the browser report an undelivered-notifications loop.

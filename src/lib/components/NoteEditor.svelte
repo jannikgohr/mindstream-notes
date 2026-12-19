@@ -1773,6 +1773,8 @@
       -->
       <div
         bind:this={wysiwygPaneEl}
+        data-note-scroll
+        data-note-scroll-ready={loading ? undefined : ''}
         data-file-drop-accept={isReadOnly ? undefined : IMAGE_ACCEPT}
         class="themed-scrollbar h-full w-full overflow-y-auto"
       >
