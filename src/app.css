@@ -1,5 +1,9 @@
 @layer theme, base, vendor, components, utilities;
 @import 'tailwindcss';
+/* Crepe's list items carry the class `list-item`. Any "list-item" in our
+ * source made Tailwind emit a utility of that name, which outranks the vendor
+ * layer and put each bullet on its own line. */
+@source not inline('list-item');
 
 /* ===========================================================================
  * Design tokens. See docs/internal/theming.md for the rules that govern this file.
