@@ -36,6 +36,7 @@ pub fn load_tree(db: tauri::State<'_, Db>) -> CommandResult<tauri::ipc::Response
     let json = snapshot_json(&db)?;
     if json.len() >= LARGE_TREE_JSON_BYTES {
         db.shrink_memory();
+        #[cfg(desktop)]
         crate::webview_memory::trim_allocator_soon(std::time::Duration::from_secs(1));
     }
     Ok(tauri::ipc::Response::new(
