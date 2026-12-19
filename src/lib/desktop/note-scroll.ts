@@ -3,7 +3,8 @@
  * a hidden tab's content out of the page, which resets its scroll, and a
  * hibernated tab's editor is built anew. The editor marks its scrolling pane
  * with `data-note-scroll`, and with `data-note-scroll-ready` once it has
- * drawn the note.
+ * drawn the note. A pane marked `data-note-scroll="line"` restores itself
+ * after a remount, see `editor/folio/scroll-anchor.ts`.
  *
  * The position is the element at the pane's top, as a path of child indices
  * from the pane, and how far below the top it starts. A rebuilt editor draws
@@ -154,17 +155,21 @@ export function keepNoteScroll(root: HTMLElement) {
    *  size, until the user acts, anything else scrolls the pane, or the drawn
    *  note turns out not to have that block. A remounted editor loads its
    *  code first, so its pane comes later. */
-  function restore() {
+  function restore(remounted = false) {
     stopRestore?.();
     if (!kept) return;
     const target = kept;
+    const start = (el: HTMLElement) => {
+      if (!(remounted && el.dataset.noteScroll === 'line'))
+        scrollBack(el, target);
+    };
     const el = pane();
-    if (el) return scrollBack(el, target);
+    if (el) return start(el);
     const waiting = new MutationObserver(() => {
       const el = pane();
       if (!el) return;
       stop();
-      scrollBack(el, target);
+      start(el);
     });
     const stop = () => {
       waiting.disconnect();
@@ -245,7 +250,7 @@ export function keepNoteScroll(root: HTMLElement) {
   }
 
   return {
-    /** When the tab is shown or its editor is remounted. */
+    /** When the tab is shown, or `remounted` with a new editor. */
     restore,
     /** When the tab is hidden. */
     stop: () => stopRestore?.(),

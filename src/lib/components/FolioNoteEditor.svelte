@@ -44,7 +44,17 @@
     type FolioSession
   } from '$lib/editor/folio/session';
   import { FOLIO_COMMANDS } from '$lib/editor/folio/commands';
-  import { parkCore, takeParkedCore } from '$lib/editor/folio/parked-cores';
+  import {
+    parkCore,
+    parkScroll,
+    takeParkedCore,
+    takeParkedScroll
+  } from '$lib/editor/folio/parked-cores';
+  import {
+    scrollAnchor,
+    scrollToAnchor,
+    type ScrollAnchor
+  } from '$lib/editor/folio/scroll-anchor';
   import { onHibernate } from '$lib/editor/retained-undo';
   import {
     noteHref,
@@ -632,6 +642,8 @@
         }));
       const active = session;
       active.on('update', takeRoomUpdate);
+      anchor = takeParkedScroll(noteId);
+      if (anchor) scrollToAnchor(active.view, anchor);
       unsubChecks = subscribeDiagnosticsInvalidated(() => active.recheck());
       editorListener = {
         kind: 'markdown',
@@ -774,6 +786,20 @@
   let hibernating = false;
   let stopHibernateHook: (() => void) | null = null;
 
+  // Where a hibernated tab was scrolled to, kept as a line rather than
+  // pixels (see scroll-anchor.ts). A plain tab switch keeps the view, and
+  // desktop/note-scroll.ts scrolls it back.
+  let pane: HTMLDivElement | null = null;
+  let anchor: ScrollAnchor | null = null;
+  let anchorFrame = 0;
+  function keepAnchor() {
+    cancelAnimationFrame(anchorFrame);
+    anchorFrame = requestAnimationFrame(() => {
+      if (session && pane?.isConnected)
+        anchor = scrollAnchor(session.view, pane);
+    });
+  }
+
   onDestroy(() => {
     cancelAnimationFrame(outlineFrame);
     outline?.unregister();
@@ -788,6 +814,8 @@
     clearNoteStatus(noteId);
     collabSession.destroy();
     stopHibernateHook?.();
+    cancelAnimationFrame(anchorFrame);
+    if (hibernating) parkScroll(noteId, anchor);
     if (hibernating && (session?.canUndo() || session?.canRedo())) {
       const core = session.detach();
       if (core) parkCore(noteId, core);
@@ -921,8 +949,12 @@
       </p>
     {/if}
     <div
+      bind:this={pane}
       class="themed-scrollbar h-full w-full overflow-y-auto"
       role="presentation"
+      onscroll={keepAnchor}
+      data-note-scroll="line"
+      data-note-scroll-ready={loading ? undefined : ''}
       data-file-drop-accept={isReadOnly ? undefined : IMAGE_ACCEPT}
       onmousedown={focusEndOnEmptyClick}
       ondropcapture={forwardFileDrop}
