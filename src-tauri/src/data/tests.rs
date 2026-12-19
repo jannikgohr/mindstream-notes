@@ -30,6 +30,7 @@ fn make_note(db: &Db, parent: Option<String>) -> String {
                 note_kind: None,
                 tags: Vec::new(),
                 plugin_data: None,
+                folio: false,
             },
         )
     })

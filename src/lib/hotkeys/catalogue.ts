@@ -334,6 +334,27 @@ export const HOTKEY_COMMANDS: CommandDefinition[] = [
     defaultBinding: 'mod+i'
   },
   {
+    id: 'editor.markdown.strikethrough',
+    scope: 'editor',
+    editorKind: 'markdown',
+    labelKey: 'hotkeys.command.editor.markdown.strikethrough',
+    defaultBinding: 'mod+shift+x'
+  },
+  {
+    id: 'editor.markdown.inlineCode',
+    scope: 'editor',
+    editorKind: 'markdown',
+    labelKey: 'hotkeys.command.editor.markdown.inlineCode',
+    defaultBinding: 'mod+e'
+  },
+  {
+    id: 'editor.markdown.link',
+    scope: 'editor',
+    editorKind: 'markdown',
+    labelKey: 'hotkeys.command.editor.markdown.link',
+    defaultBinding: 'mod+k'
+  },
+  {
     id: 'editor.markdown.paragraph',
     scope: 'editor',
     editorKind: 'markdown',
@@ -444,6 +465,35 @@ export const HOTKEY_COMMANDS: CommandDefinition[] = [
     editorKind: 'markdown',
     labelKey: 'hotkeys.command.editor.markdown.mermaidDiagram',
     defaultBinding: null
+  },
+  // Block moves. Folio notes only: a classic note lets the key through.
+  {
+    id: 'editor.markdown.exitBlock',
+    scope: 'editor',
+    editorKind: 'markdown',
+    labelKey: 'hotkeys.command.editor.markdown.exitBlock',
+    defaultBinding: 'mod+enter'
+  },
+  {
+    id: 'editor.markdown.insertAbove',
+    scope: 'editor',
+    editorKind: 'markdown',
+    labelKey: 'hotkeys.command.editor.markdown.insertAbove',
+    defaultBinding: 'mod+shift+enter'
+  },
+  {
+    id: 'editor.markdown.moveBlockUp',
+    scope: 'editor',
+    editorKind: 'markdown',
+    labelKey: 'hotkeys.command.editor.markdown.moveBlockUp',
+    defaultBinding: 'mod+arrowup'
+  },
+  {
+    id: 'editor.markdown.moveBlockDown',
+    scope: 'editor',
+    editorKind: 'markdown',
+    labelKey: 'hotkeys.command.editor.markdown.moveBlockDown',
+    defaultBinding: 'mod+arrowdown'
   },
 
   // --- Ink editor -----------------------------------------------------------

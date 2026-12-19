@@ -24,13 +24,15 @@
 
   import { onDestroy, onMount } from 'svelte';
   import type { Crepe } from '@milkdown/crepe';
+  import type { CommandsState } from 'folio-codemirror';
   import { keyboardInset } from '$lib/layout/app-height';
   import EditorToolbar from './EditorToolbar.svelte';
 
   interface Props {
-    crepe: Crepe | null;
+    crepe?: Crepe | null;
+    folio?: CommandsState | null;
   }
-  let { crepe }: Props = $props();
+  let { crepe = null, folio = null }: Props = $props();
 
   /** Gap between the pill and the keyboard (or screen edge). */
   const FLOAT_GAP_PX = 12;
@@ -104,6 +106,7 @@
   <div bind:this={host} class="touch-targets max-w-full">
     <EditorToolbar
       {crepe}
+      {folio}
       menuPlacement="top"
       fitContent
       class="pointer-events-auto overflow-hidden rounded-full border border-border bg-popover/95 shadow-lg backdrop-blur"

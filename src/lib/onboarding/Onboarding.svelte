@@ -82,6 +82,7 @@
   });
   const stepIndex = $derived(steps.indexOf(step));
   const signedIn = $derived(!!authSession.current);
+  const folioNotes = $derived(getSettingValue('editor.folio') === true);
   const local = $derived(
     !accountReachable || getSettingValue('account.serverType') === 'local-only'
   );
@@ -154,7 +155,11 @@
           : chosenContent;
       const blank: InitialNote | null =
         kind === 'blank'
-          ? { title: tUi('onboarding.blank.title'), body: '' }
+          ? {
+              title: tUi('onboarding.blank.title'),
+              body: '',
+              folio: getSettingValue('editor.folio') === true
+            }
           : null;
       // The welcome content is the repo's demo notes, rendered here by the
       // editor; see ./demo-notes.
@@ -429,6 +434,7 @@
                 {/each}
               </dl>
             {/if}
+            <SettingControl setting={setting('editor.folio')} />
             <details>
               <summary class="text-sm">{tUi('onboarding.spelling')}</summary>
               <div class="mt-4 space-y-4">
@@ -442,7 +448,9 @@
             <h2 class="mb-3 text-sm font-medium">
               {tUi('onboarding.practice.title')}
             </h2>
-            <PracticeEditor />
+            {#key folioNotes}
+              <PracticeEditor folio={folioNotes} />
+            {/key}
             <p class="mt-3 text-xs leading-relaxed text-muted-foreground">
               {tUi('onboarding.practice.hint')}
             </p>

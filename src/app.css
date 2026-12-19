@@ -958,10 +958,11 @@ body.dv-tab-dragging
 }
 
 /* Pele reads these at paint time, so a theme switch recolours drawn
- * diagrams without a re-render. */
-.mermaid-preview {
+ * diagrams without a re-render. Folio leaves its diagrams' surfaces to us. */
+.mermaid-preview,
+.folio-note .cm-folio-diagram {
   --pele-error: var(--destructive);
-  --pele-bg: var(--crepe-color-surface);
+  --pele-bg: var(--surface-3);
   --pele-fg: var(--foreground);
   --pele-muted: var(--muted-foreground);
   --pele-line: var(--muted-foreground);
@@ -1847,6 +1848,11 @@ body.dv-tab-dragging .freeform-canvas-host * {
   padding-right: env(safe-area-inset-right);
 }
 
+/* Quote text starts where a callout's does, as in Folio notes. */
+.milkdown .ProseMirror blockquote {
+  padding-left: 16px;
+}
+
 /* -------------------------------------------------------------------------
  * Callouts
  *
@@ -2410,4 +2416,100 @@ body.dv-tab-dragging .freeform-canvas-host * {
   .desktop-search {
     width: auto;
   }
+}
+
+/* The Folio editor (FolioNoteEditor) reads --folio-* variables. Mapped to the
+ * app's tokens so it follows the theme. Block handles stand left of the text,
+ * in the content's left padding. */
+.folio-note {
+  --folio-diagnostic-spelling: var(--diagnostic-spelling);
+  --folio-diagnostic-grammar: var(--diagnostic-grammar);
+  --folio-diagnostic-style: var(--diagnostic-style);
+  --folio-surface: var(--popover);
+  --folio-surface-text: var(--popover-foreground);
+  --folio-border: var(--border);
+  --folio-link: var(--accent-brand);
+  --folio-accent: var(--accent-brand);
+  --folio-code-background: var(--muted);
+  --folio-code-border: var(--border);
+  --folio-mono: var(--font-mono, ui-monospace, monospace);
+  --folio-callout-info: var(--info);
+  --folio-callout-accent: var(--accent-brand);
+  --folio-callout-success: var(--success);
+  --folio-callout-warning: var(--warning);
+  --folio-callout-danger: var(--destructive);
+  --folio-callout-neutral: var(--muted-foreground);
+  /* Crepe's quote bar (`--crepe-color-selected`). Quote text sits as close
+   * to it as a callout's, not at Crepe's 40px. */
+  --folio-quote-bar-color: color-mix(
+    in oklch,
+    var(--accent-brand) 18%,
+    transparent
+  );
+  --folio-quote-bar-width: 4px;
+  --folio-quote-bar-inset: 4px;
+  --folio-quote-indent: 16px;
+  --folio-callout-radius: 6px;
+  /* Crepe's block handle: `--crepe-color-outline` and `--crepe-color-hover`. */
+  --folio-handle-color: var(--border-strong);
+  --folio-handle-hover: var(--accent);
+  padding: 0 20px;
+}
+.folio-note .cm-editor {
+  background: transparent;
+  color: var(--foreground);
+  min-height: 100%;
+}
+.folio-note .cm-editor.cm-focused {
+  outline: none;
+}
+.folio-note .cm-editor .cm-scroller {
+  font-family: inherit;
+  line-height: 1.6;
+}
+.folio-note .cm-editor .cm-content {
+  /* The text starts where the title's does (`.note-inline-title`). */
+  padding: 0.5rem 5px 1.25rem calc(clamp(3rem, 4vw, 4rem) - 20px);
+}
+.mobile-editor.folio-note {
+  padding: 0;
+}
+/* Crepe's handle keeps 16px from the text. */
+.folio-note .cm-folio-handle {
+  margin-left: -16px;
+}
+/* As in a classic note, phones have no block handle. */
+.mobile-editor.folio-note .cm-folio-handle {
+  display: none;
+}
+/* Note links and mentions take the classic rules above (`linkLook` in
+ * FolioNoteEditor). These win over Folio's own link color and underline. */
+.folio-note .cm-folio-mark-link:is(.wikilink-note-link, .user-mention) {
+  text-decoration: none;
+}
+.folio-note
+  .cm-folio-mark-link:is(
+    .wikilink-target-trashed,
+    .wikilink-target-deleted,
+    .wikilink-target-unknown
+  ) {
+  color: var(--muted-foreground);
+}
+.folio-note .cm-folio-mark-link.wikilink-target-deleted {
+  text-decoration: line-through;
+}
+/* At the caret the link's Markdown shows, brackets and all. */
+.folio-note .cm-folio-marker + .wikilink-note-link::before,
+.folio-note .cm-folio-marker + .wikilink-note-link::after {
+  content: none;
+}
+.folio-note .cm-folio-mark-link.user-mention-self {
+  color: var(--accent-brand-foreground);
+}
+/* As a classic note on a phone: text under the title, and room at the end
+ * for the toolbar fixed over the bottom (`.mobile-editor .milkdown`). */
+.mobile-editor.folio-note .cm-editor .cm-content {
+  padding-left: max(20px, env(safe-area-inset-left));
+  padding-right: max(20px, env(safe-area-inset-right));
+  padding-bottom: calc(1.25rem + var(--mobile-toolbar-height, 0px));
 }

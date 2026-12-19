@@ -9,9 +9,12 @@ import {
   listItemSchema,
   codeBlockSchema,
   strongSchema,
-  emphasisSchema
+  emphasisSchema,
+  inlineCodeSchema
 } from '@milkdown/kit/preset/commonmark';
+import { strikethroughSchema } from '@milkdown/kit/preset/gfm';
 import { toggleMark } from '@milkdown/kit/prose/commands';
+import type { MarkType } from '@milkdown/kit/prose/model';
 import {
   redo as proseRedo,
   undo as proseUndo
@@ -54,16 +57,13 @@ const redo = (ctx: Ctx) => {
   proseRedo(view.state, view.dispatch, view);
   view.focus();
 };
-const toggleBold = (ctx: Ctx) => {
+const markToggle = (schema: { type(ctx: Ctx): MarkType }) => (ctx: Ctx) => {
   const view = ctx.get(editorViewCtx);
-  toggleMark(strongSchema.type(ctx))(view.state, view.dispatch, view);
+  toggleMark(schema.type(ctx))(view.state, view.dispatch, view);
   view.focus();
 };
-const toggleItalic = (ctx: Ctx) => {
-  const view = ctx.get(editorViewCtx);
-  toggleMark(emphasisSchema.type(ctx))(view.state, view.dispatch, view);
-  view.focus();
-};
+const toggleBold = markToggle(strongSchema);
+const toggleItalic = markToggle(emphasisSchema);
 
 const turnIntoParagraph = (ctx: Ctx) => {
   if (isInCodeOrList(ctx.get(editorViewCtx).state)) return;
@@ -118,6 +118,8 @@ export const MARKDOWN_ACTIONS: Record<string, (ctx: Ctx) => void> = {
   'editor.markdown.redo': redo,
   'editor.markdown.bold': toggleBold,
   'editor.markdown.italic': toggleItalic,
+  'editor.markdown.strikethrough': markToggle(strikethroughSchema),
+  'editor.markdown.inlineCode': markToggle(inlineCodeSchema),
   'editor.markdown.paragraph': turnIntoParagraph,
   'editor.markdown.h1': turnIntoHeading(1),
   'editor.markdown.h2': turnIntoHeading(2),
@@ -134,3 +136,12 @@ export const MARKDOWN_ACTIONS: Record<string, (ctx: Ctx) => void> = {
   'editor.markdown.math': insertMath,
   'editor.markdown.mermaidDiagram': insertMermaid
 };
+
+/** Commands only Folio notes run. A classic note lets their keys through. */
+export const FOLIO_ONLY_COMMANDS = new Set([
+  'editor.markdown.link',
+  'editor.markdown.exitBlock',
+  'editor.markdown.insertAbove',
+  'editor.markdown.moveBlockUp',
+  'editor.markdown.moveBlockDown'
+]);

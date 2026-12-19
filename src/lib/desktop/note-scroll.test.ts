@@ -29,11 +29,12 @@ const texts = (count: number, from = 0) =>
 function mountPane(
   root: HTMLElement,
   heights: number[],
-  labels = texts(heights.length)
+  labels = texts(heights.length),
+  kind = ''
 ) {
   root.replaceChildren();
   const pane = document.createElement('div');
-  pane.dataset.noteScroll = '';
+  pane.dataset.noteScroll = kind;
   const host = document.createElement('div');
   pane.append(host);
   root.append(pane);
@@ -497,6 +498,22 @@ describe('keepNoteScroll', () => {
     await userScroll(pane, 2050);
 
     const rebuilt = mountPane(root, hundreds(40));
+    keeper.restore();
+    expect(rebuilt.pane.scrollTop).toBe(2050);
+    keeper.dispose();
+  });
+
+  it('leaves a remounted pane that keeps its own line to its editor', async () => {
+    const keeper = keepNoteScroll(root);
+    await userScroll(
+      mountPane(root, hundreds(40), undefined, 'line').pane,
+      2050
+    );
+
+    const rebuilt = mountPane(root, hundreds(40), undefined, 'line');
+    keeper.restore(true);
+    expect(rebuilt.pane.scrollTop).toBe(0);
+    expect(observers.size).toBe(0);
     keeper.restore();
     expect(rebuilt.pane.scrollTop).toBe(2050);
     keeper.dispose();

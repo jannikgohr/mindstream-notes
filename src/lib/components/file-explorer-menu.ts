@@ -33,8 +33,10 @@ import {
   purgeNote,
   restoreMany as restoreManyItems,
   restoreCollection,
-  restoreNote
+  restoreNote,
+  convertMarkdownNote
 } from '$lib/stores/tree.svelte';
+import { getSettingValue } from '$lib/settings/store.svelte';
 import { trashWithUndo } from './trash-with-undo';
 import { toastRefusal } from '$lib/account/refusal';
 import { pushToast } from './toast.svelte';
@@ -598,6 +600,31 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
           label: tUi('ink.pdf.convert'),
           noteKind: 'ink',
           onSelect: () => void ctx.convertPdfNote(id)
+        });
+      }
+      // Into Folio while the vault turns it on, and back out at any time.
+      if (
+        note?.note_kind === 'markdown' &&
+        !note.newer_version &&
+        (note.folio || getSettingValue('editor.folio') === true) &&
+        (!(
+          ctx.source === 'shared' ||
+          noteIsUnderShared(note, tree.collectionsById)
+        ) ||
+          ctx.sharedItemEditable({ kind: 'note', id }))
+      ) {
+        const toFolio = !note.folio;
+        items.push('separator', {
+          id: toFolio
+            ? 'markdown.convert-to-folio'
+            : 'markdown.convert-to-classic',
+          label: tUi(
+            toFolio
+              ? 'fileTree.menu.convertToFolio'
+              : 'fileTree.menu.convertToClassic'
+          ),
+          onSelect: () =>
+            void convertMarkdownNote(id, toFolio).catch(toastRefusal)
         });
       }
       if (exporters.length > 0) {

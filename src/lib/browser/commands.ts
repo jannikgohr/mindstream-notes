@@ -54,6 +54,7 @@ export interface BrowserCommands {
   create_note: Operation<{ input: CreateNoteInput }, Note>;
   save_note: Operation<{ input: UpdateNoteInput }, Note>;
   trash_note: Operation<Id, void>;
+  convert_note: Operation<{ id: string; folio: boolean }, Note>;
   restore_note: Operation<Id, void>;
   purge_note: Operation<Id, void>;
   set_note_favourite: Operation<{ id: string; favourite: boolean }, void>;
@@ -199,6 +200,7 @@ const commands = {
   create_note: true,
   save_note: true,
   trash_note: true,
+  convert_note: true,
   restore_note: true,
   purge_note: true,
   set_note_favourite: true,

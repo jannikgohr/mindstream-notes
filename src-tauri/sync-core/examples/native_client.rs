@@ -72,6 +72,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         note_kind: None,
                         tags: more.get(1).cloned().into_iter().collect(),
                         plugin_data: None,
+                        folio: false,
                     },
                 )
             })?;

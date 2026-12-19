@@ -8,6 +8,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 import {
   dropStashedUndoForNote,
   handOverUndoHistories,
+  onHibernate,
   retainUndoOnUnload,
   stashRetainedUndoForNote,
   takeRetainedUndo
@@ -102,6 +103,18 @@ describe('retained undo', () => {
 
     expect(await takeRetainedUndo('markdown:hibernated')).toEqual({ done: 3 });
     expect(await takeRetainedUndo('markdown:hibernated')).toBeNull();
+  });
+
+  it("tells only the hibernating note's editors, while they are registered", () => {
+    const calls: string[] = [];
+    const release = onHibernate('h1', () => calls.push('h1'));
+    onHibernate('h2', () => calls.push('h2'))();
+    stashRetainedUndoForNote('h1');
+    stashRetainedUndoForNote('h2');
+    release();
+    stashRetainedUndoForNote('h1');
+
+    expect(calls).toEqual(['h1']);
   });
 
   it('drops stashed undo history when a hibernated tab is closed', async () => {

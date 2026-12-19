@@ -22,6 +22,8 @@
   import { onMount } from 'svelte';
   import { useNavOverlay } from '$lib/mobile/state.svelte';
   import type { Crepe } from '@milkdown/crepe';
+  import type { CommandsState, FolioCommand } from 'folio-codemirror';
+  import { FOLIO_COMMANDS } from '$lib/editor/folio/commands';
   import { listenerCtx } from '@milkdown/kit/plugin/listener';
   import { ChevronDown, MoreHorizontal } from '@lucide/svelte';
   import { ToolbarButton } from '$lib/components/ui/toolbar';
@@ -41,7 +43,10 @@
   import ToolbarMenu, { type MenuEntry } from './ToolbarMenu.svelte';
 
   interface Props {
-    crepe: Crepe | null;
+    crepe?: Crepe | null;
+    /** A Folio note's button states, from its `commands` surface. Its
+     *  buttons run through the hotkey bus like the classic ones. */
+    folio?: CommandsState | null;
     menuPlacement?: 'top' | 'bottom';
     /** Extra classes merged onto the outer bar (e.g. the desktop variant
      *  adds `border-b border-border bg-background`; the mobile variant
@@ -70,7 +75,8 @@
     dense?: boolean;
   }
   let {
-    crepe,
+    crepe = null,
+    folio = null,
     menuPlacement = 'bottom',
     class: className = '',
     fitContent = false,
@@ -169,8 +175,19 @@
     return ariaKeyShortcut(getBinding(item.hotkeyId));
   }
 
+  const ready = $derived(crepe !== null || folio !== null);
+
+  /** The Folio command a leaf stands for: the one its hotkey runs. */
+  function folioCommand(leaf: ToolbarLeaf): FolioCommand | undefined {
+    if (leaf.hotkeyId === 'global.undo') return 'undo';
+    if (leaf.hotkeyId === 'global.redo') return 'redo';
+    return leaf.hotkeyId
+      ? (FOLIO_COMMANDS[leaf.hotkeyId] as FolioCommand | undefined)
+      : undefined;
+  }
+
   function invokeLeaf(item: ToolbarLeaf) {
-    if (!crepe || !leafEnabled(item)) return;
+    if (!ready || !leafEnabled(item)) return;
     // Route through the command bus when this button corresponds to a
     // catalogued hotkey id. Two reasons:
     //
@@ -201,7 +218,7 @@
           item.hotkeyId
         );
     }
-    if (!handled) crepe.editor.action(item.action);
+    if (!handled) crepe?.editor.action(item.action);
     // Recompute manually as well as via the listener. Mark toggles on an
     // empty selection only mutate `state.storedMarks` — doc and selection
     // are unchanged — so neither selectionUpdated nor updated would fire,
@@ -275,6 +292,26 @@
   // collab edits). The `cancelled` flag per-effect-run lets us neutralise
   // stale handlers if `crepe` ever swaps; the listener plugin offers no
   // unregister API, so we leave the handler in place and let it no-op.
+  $effect(() => {
+    if (!folio) return;
+    const state = folio;
+    const nextActive: Record<string, boolean> = {};
+    const nextEnabled: Record<string, boolean> = {};
+    const visit = (leaf: ToolbarLeaf) => {
+      const command = folioCommand(leaf);
+      const button = command ? state[command] : undefined;
+      if (!button) return;
+      nextActive[leaf.id] = button.active;
+      nextEnabled[leaf.id] = button.enabled;
+    };
+    for (const item of visibleItems) {
+      if (item.kind === 'leaf') visit(item);
+      else item.items.forEach(visit);
+    }
+    activeMap = nextActive;
+    enabledMap = nextEnabled;
+  });
+
   $effect(() => {
     if (!crepe) return;
     let cancelled = false;
@@ -511,7 +548,7 @@
         <ToolbarButton
           active={isActive}
           holdFocus
-          disabled={!crepe}
+          disabled={!ready}
           unavailable={!leafEnabled(item)}
           onclick={() => invokeLeaf(item)}
           aria-pressed={item.isActive ? isActive : undefined}
@@ -528,7 +565,7 @@
           wide
           active={open}
           holdFocus
-          disabled={!crepe}
+          disabled={!ready}
           onclick={(e) => toggleGroup(item, e.currentTarget as HTMLElement)}
           aria-expanded={open}
           aria-haspopup="menu"
@@ -548,7 +585,7 @@
       <ToolbarButton
         active={moreOpen}
         holdFocus
-        disabled={!crepe}
+        disabled={!ready}
         onclick={(e) => toggleMore(e.currentTarget as HTMLElement)}
         aria-expanded={moreOpen}
         aria-haspopup="menu"

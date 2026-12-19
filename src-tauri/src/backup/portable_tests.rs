@@ -40,6 +40,7 @@ impl Fixture {
                 note_kind: None,
                 tags: Vec::new(),
                 plugin_data: None,
+                folio: false,
             },
         )
         .unwrap();
@@ -532,6 +533,7 @@ fn produce_native_restore_fixture() {
             note_kind: None,
             tags: Vec::new(),
             plugin_data: None,
+            folio: false,
         },
     )
     .unwrap();

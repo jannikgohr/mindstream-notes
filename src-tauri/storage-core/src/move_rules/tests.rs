@@ -68,6 +68,7 @@ fn vault() -> Vault {
                 note_kind: None,
                 tags: Vec::new(),
                 plugin_data: None,
+                folio: false,
             },
         )
         .unwrap();

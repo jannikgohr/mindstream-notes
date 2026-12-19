@@ -443,7 +443,7 @@ fn fields_a_later_version_adds_go_back_out_as_they_came() {
 fn a_notes_version_comes_in_and_goes_back_out() {
     let db = open_memory_for_tests();
     let mut newer = remote_note("newer", None, None);
-    newer.payload_schema = Some(3);
+    newer.payload_schema = Some(4);
     // Neither a Yjs update nor anything else this app reads.
     let revision = |newer: &mut NotePayload, body: &str, bytes: &[u8]| {
         newer.body = body.into();
@@ -484,7 +484,7 @@ fn a_notes_version_comes_in_and_goes_back_out() {
     let notes = load_unpushed_notes(&db, None).unwrap();
     let pushed = |id: &str| notes.iter().find(|n| n.id == id).unwrap();
     assert_eq!(pushed("newer").body, "edited there");
-    assert_eq!(pushed("newer").payload_schema, Some(3));
+    assert_eq!(pushed("newer").payload_schema, Some(4));
     assert_eq!(pushed("classic").payload_schema, None);
 
     let keys = |payload: &NotePayload| -> Vec<String> {
@@ -510,7 +510,7 @@ fn a_notes_version_comes_in_and_goes_back_out() {
     // the rename makes no conflict copy.
     let mut board = remote_note("board", None, None);
     board.note_kind = "plugin.com.example.board".into();
-    board.payload_schema = Some(3);
+    board.payload_schema = Some(4);
     revision(&mut board, "board one", &[4, 4]);
     apply_note_payload(&db, &board, "uid_board", "e1", None, true).unwrap();
     db.with_conn(|c| {
@@ -1494,6 +1494,7 @@ fn a_plugin_document_made_with_a_body_goes_up_with_its_history() {
                     note_kind: Some("plugin.acme.board.doc".parse().unwrap()),
                     tags: Vec::new(),
                     plugin_data: None,
+                    folio: false,
                 },
             )?
             .summary
