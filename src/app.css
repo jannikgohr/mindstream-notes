@@ -2506,6 +2506,10 @@ body.dv-tab-dragging .freeform-canvas-host * {
 .folio-note .cm-folio-mark-link.user-mention-self {
   color: var(--accent-brand-foreground);
 }
+/* As a classic note on a phone: text under the title, and room at the end
+ * for the toolbar fixed over the bottom (`.mobile-editor .milkdown`). */
 .mobile-editor.folio-note .cm-editor .cm-content {
-  padding-left: 12px;
+  padding-left: max(20px, env(safe-area-inset-left));
+  padding-right: max(20px, env(safe-area-inset-right));
+  padding-bottom: calc(1.25rem + var(--mobile-toolbar-height, 0px));
 }
