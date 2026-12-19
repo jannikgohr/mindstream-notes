@@ -2418,9 +2418,38 @@ body.dv-tab-dragging .freeform-canvas-host * {
   }
 }
 
-/* The Folio editor (FolioNoteEditor) reads --folio-* variables. Mapped to the
- * app's tokens so it follows the theme. Block handles stand left of the text,
- * in the content's left padding. */
+/* How a Folio note's text is set, all in one place, like Crepe's --crepe-*
+ * variables. The rules further down apply these; Folio itself does not read
+ * them. The values are the classic editor's. */
+.folio-note {
+  --folio-font: 'Noto Sans', Arial, Helvetica, sans-serif;
+  --folio-text-size: var(--editor-font-size);
+  --folio-line-height: var(--editor-line-height, 1.75);
+  --folio-block-gap: 8px;
+  --folio-list-gap: 2px;
+  --folio-heading-1: 2.25em;
+  --folio-heading-2: 1.5em;
+  --folio-heading-3: 1.25em;
+  --folio-heading-4: 1.125em;
+  --folio-heading-weight: 600;
+  --folio-heading-line-height: 1.22;
+  --folio-heading-gap-above: 28px;
+  --folio-heading-gap-below: 2px;
+  --folio-marker-color: var(--muted-foreground);
+  --folio-checkbox-color: var(--accent-brand);
+  --folio-done-color: var(--muted-foreground);
+}
+.mobile-editor.folio-note {
+  --folio-line-height: var(--editor-line-height, 1.5);
+  --folio-heading-1: 1.75em;
+  --folio-heading-2: 1.375em;
+  --folio-heading-3: 1.175em;
+  --folio-heading-gap-below: 10px;
+}
+
+/* The --folio-* variables Folio reads, mapped to the app's tokens so it
+ * follows the theme. Block handles stand left of the text, in the content's
+ * left padding. */
 .folio-note {
   --folio-diagnostic-spelling: var(--diagnostic-spelling);
   --folio-diagnostic-grammar: var(--diagnostic-grammar);
@@ -2463,13 +2492,90 @@ body.dv-tab-dragging .freeform-canvas-host * {
 .folio-note .cm-editor.cm-focused {
   outline: none;
 }
-.folio-note .cm-editor .cm-scroller {
-  font-family: inherit;
-  line-height: 1.6;
+/* Only the note's own editor: a table cell being edited holds another one. */
+.folio-note > .cm-editor > .cm-scroller {
+  font-family: var(--folio-font);
+  font-size: var(--folio-text-size);
+  line-height: var(--folio-line-height);
 }
-.folio-note .cm-editor .cm-content {
-  /* The text starts where the title's does (`.note-inline-title`). */
-  padding: 0.5rem 5px 1.25rem calc(clamp(3rem, 4vw, 4rem) - 20px);
+.folio-note > .cm-editor > .cm-scroller > .cm-content {
+  /* The text lines up with the title on both sides (`.note-inline-title`). */
+  padding: 1rem calc(clamp(3rem, 4vw, 4rem) - 20px) 6rem;
+}
+/* Gaps are padding, because CodeMirror does not measure a line's margin. Half
+ * of a gap goes on either side. A callout's first and last line keep Folio's
+ * own padding, which its box is drawn by. */
+.folio-note .cm-editor .cm-line {
+  --gap-above: 0px;
+  --gap-below: 0px;
+}
+.folio-note .cm-editor .cm-folio-paragraph {
+  --gap-above: calc(var(--folio-block-gap) / 2);
+  --gap-below: var(--gap-above);
+}
+.folio-note .cm-editor .cm-folio-list_item {
+  --gap-above: calc(var(--folio-list-gap) / 2);
+  --gap-below: var(--gap-above);
+}
+.folio-note .cm-editor .cm-folio-heading {
+  --gap-above: var(--folio-heading-gap-above);
+  --gap-below: var(--folio-heading-gap-below);
+  font-size: var(--folio-heading-4);
+  font-weight: var(--folio-heading-weight);
+  line-height: var(--folio-heading-line-height);
+}
+.folio-note .cm-editor .cm-folio-h1 {
+  font-size: var(--folio-heading-1);
+  letter-spacing: -0.035em;
+}
+.folio-note .cm-editor .cm-folio-h2 {
+  font-size: var(--folio-heading-2);
+  letter-spacing: -0.02em;
+}
+.folio-note .cm-editor .cm-folio-h3 {
+  font-size: var(--folio-heading-3);
+}
+.folio-note
+  .cm-editor
+  :is(.cm-folio-paragraph, .cm-folio-list_item, .cm-folio-heading) {
+  &.cm-folio-first:not(.cm-folio-callout-first) {
+    padding-top: var(--gap-above);
+  }
+  &.cm-folio-last:not(.cm-folio-callout-last) {
+    padding-bottom: var(--gap-below);
+  }
+}
+.folio-note .cm-folio-bullet {
+  color: var(--folio-marker-color);
+}
+/* Crepe's checkbox: 18px at the default text size. */
+.folio-note .cm-folio-task {
+  appearance: none;
+  width: 1.125em;
+  height: 1.125em;
+  margin-right: 0.375em;
+  border: 0.125em solid var(--folio-marker-color);
+  border-radius: 0.125em;
+  vertical-align: -0.2em;
+  cursor: pointer;
+}
+.folio-note .cm-folio-task:disabled {
+  cursor: not-allowed;
+}
+.folio-note .cm-folio-task:checked {
+  border-color: var(--folio-checkbox-color);
+  background: var(--folio-checkbox-color);
+}
+.folio-note .cm-folio-task:checked::before {
+  content: '';
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--background);
+  clip-path: polygon(8% 48%, 36% 76%, 94% 18%, 84% 8%, 36% 56%, 18% 38%);
+}
+.folio-note .cm-line:has(> .cm-folio-task:checked) {
+  color: var(--folio-done-color);
 }
 .mobile-editor.folio-note {
   padding: 0;
@@ -2508,7 +2614,8 @@ body.dv-tab-dragging .freeform-canvas-host * {
 }
 /* As a classic note on a phone: text under the title, and room at the end
  * for the toolbar fixed over the bottom (`.mobile-editor .milkdown`). */
-.mobile-editor.folio-note .cm-editor .cm-content {
+.mobile-editor.folio-note > .cm-editor > .cm-scroller > .cm-content {
+  padding-top: 0.5rem;
   padding-left: max(20px, env(safe-area-inset-left));
   padding-right: max(20px, env(safe-area-inset-right));
   padding-bottom: calc(1.25rem + var(--mobile-toolbar-height, 0px));

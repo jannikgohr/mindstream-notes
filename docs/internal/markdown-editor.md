@@ -257,6 +257,12 @@ way (`notes::convert`).
   editor sends `redraw` when the tree, the deleted notes or the user
   change. Folio draws a copy of the missing-note icon, so the icon's
   tooltip is the link's `title` and its click is heard on the pane.
+- **The look is a block of variables** at the top of the Folio section in
+  `app.css`: font, text size, line height, gaps, heading sizes and marker
+  colors, with a second block for phones. Set one on `.folio-note` to change
+  it everywhere, history and onboarding included. Folio reads only the block
+  below it. Gaps are padding, since CodeMirror does not measure margins. The
+  list indent is fixed in Folio.
 - **Checkers:** native builds hand `checkSegments` to Folio's `host.check`
   and open `DiagnosticPopover` from `host.diagnosticMenu`. Web builds turn
   on Folio's `spellcheck` feature instead, live with the setting. Folio skips
