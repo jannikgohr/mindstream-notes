@@ -18,11 +18,19 @@ const resize = () => {
 const rect = (top: number, height: number) =>
   ({ top, bottom: top + height, height }) as DOMRect;
 
+/** Block texts: the same note drawn again gives the same block the same text. */
+const texts = (count: number, from = 0) =>
+  Array.from({ length: count }, (_, i) => `block ${from + i}`);
+
 /**
  * An editor's pane, 500 px tall, over blocks of the given heights; happy-dom
  * has no layout. Mounting replaces whatever editor `root` held.
  */
-function mountPane(root: HTMLElement, heights: number[]) {
+function mountPane(
+  root: HTMLElement,
+  heights: number[],
+  labels = texts(heights.length)
+) {
   root.replaceChildren();
   const pane = document.createElement('div');
   pane.dataset.noteScroll = '';
@@ -30,7 +38,10 @@ function mountPane(root: HTMLElement, heights: number[]) {
   pane.append(host);
   root.append(pane);
   const height = new WeakMap<Element, number>();
-  const all = () => [...host.children].filter((c) => c.tagName === 'P');
+  const all = () =>
+    [...host.children].filter((c) =>
+      ['P', 'H2', 'BLOCKQUOTE'].includes(c.tagName)
+    );
   const total = () => all().reduce((sum, b) => sum + height.get(b)!, 0);
   let scrollTop = 0;
   const clamp = (value: number) =>
@@ -45,8 +56,21 @@ function mountPane(root: HTMLElement, heights: number[]) {
   });
   pane.getBoundingClientRect = () => rect(0, 500);
   host.getBoundingClientRect = () => rect(-scrollTop, total());
-  const block = (h: number) => {
-    const b = document.createElement('p');
+  /** A label that starts with `>` makes a quote around a paragraph, one
+   *  that starts with `#` a heading. */
+  const block = (h: number, label: string) => {
+    const quote = label.startsWith('>');
+    const heading = label.startsWith('#');
+    const b = document.createElement(
+      quote ? 'blockquote' : heading ? 'h2' : 'p'
+    );
+    if (heading) b.textContent = label.slice(1);
+    else if (quote) {
+      const inner = document.createElement('p');
+      inner.textContent = label.slice(1);
+      inner.getBoundingClientRect = () => b.getBoundingClientRect();
+      b.append(inner);
+    } else b.textContent = label;
     height.set(b, h);
     b.getBoundingClientRect = () => {
       const above = all().slice(0, all().indexOf(b));
@@ -55,11 +79,11 @@ function mountPane(root: HTMLElement, heights: number[]) {
     };
     return b;
   };
-  const draw = (next: number[]) => {
-    host.replaceChildren(...next.map(block));
+  const draw = (next: number[], labels = texts(next.length)) => {
+    host.replaceChildren(...next.map((h, i) => block(h, labels[i])));
     scrollTop = clamp(scrollTop);
   };
-  draw(heights);
+  draw(heights, labels);
   return {
     pane,
     draw,
@@ -68,8 +92,12 @@ function mountPane(root: HTMLElement, heights: number[]) {
       height.set(host.children[index], h);
     },
     /** Adds a block without redrawing the others, as a peer's edit does. */
-    insert(index: number, h: number) {
-      host.insertBefore(block(h), host.children[index] ?? null);
+    insert(index: number, h: number, label = 'inserted') {
+      host.insertBefore(block(h, label), host.children[index] ?? null);
+    },
+    /** Takes blocks out without redrawing the others. */
+    remove(index: number, count: number) {
+      for (let i = 0; i < count; i++) host.children[index].remove();
     },
     /** The editor has drawn the note. */
     ready() {
@@ -162,7 +190,11 @@ describe('keepNoteScroll', () => {
     expect(rebuilt.pane.scrollTop).toBe(2350);
 
     keeper.stop();
-    const again = mountPane(root, [300, ...hundreds(40)]);
+    const again = mountPane(
+      root,
+      [300, ...hundreds(40)],
+      ['inserted', ...texts(40)]
+    );
     keeper.restore();
     expect(again.pane.scrollTop).toBe(2350);
     keeper.dispose();
@@ -181,7 +213,7 @@ describe('keepNoteScroll', () => {
     expect(rebuilt.pane.scrollTop).toBe(1700);
 
     keeper.stop();
-    const again = mountPane(root, hundreds(41));
+    const again = mountPane(root, hundreds(41), ['inserted', ...texts(40)]);
     keeper.restore();
     expect(again.pane.scrollTop).toBe(2150);
     keeper.dispose();
@@ -347,6 +379,111 @@ describe('keepNoteScroll', () => {
     document.body.append(root);
     keeper.restore();
     expect(pane.scrollTop).toBe(2050);
+    keeper.dispose();
+  });
+
+  it('finds its block again when blocks above it went while the tab was hidden', async () => {
+    const keeper = keepNoteScroll(root);
+    const shown = mountPane(root, hundreds(40));
+    await userScroll(shown.pane, 2050);
+
+    keeper.stop();
+    shown.remove(0, 3);
+    keeper.restore();
+    expect(shown.pane.scrollTop).toBe(1750);
+
+    keeper.stop();
+    const rebuilt = mountPane(root, hundreds(35), texts(35, 5));
+    rebuilt.ready();
+    keeper.restore();
+    expect(rebuilt.pane.scrollTop).toBe(1550);
+    keeper.dispose();
+  });
+
+  it('finds its block when the editor redrew its element with other text', async () => {
+    const keeper = keepNoteScroll(root);
+    const shown = mountPane(root, hundreds(40));
+    shown.ready();
+    await userScroll(shown.pane, 2050);
+
+    keeper.stop();
+    shown.remove(0, 10);
+    const host = shown.pane.firstElementChild!;
+    host.children[10].textContent = 'block 30';
+    host.children[20].textContent = 'block 20';
+    keeper.restore();
+    expect(shown.pane.scrollTop).toBe(2050);
+    keeper.dispose();
+  });
+
+  it('tells apart blocks that only differ at the end', async () => {
+    const keeper = keepNoteScroll(root);
+    const labels = texts(40);
+    const opening = 'The same long opening. '.repeat(20);
+    labels[20] = `${opening}First.`;
+    labels[21] = `${opening}Second.`;
+    await userScroll(mountPane(root, hundreds(40), labels).pane, 2050);
+
+    const rebuilt = mountPane(root, hundreds(39), labels.slice(1));
+    rebuilt.ready();
+    keeper.restore();
+    expect(rebuilt.pane.scrollTop).toBe(1950);
+    keeper.dispose();
+  });
+
+  it('tells a heading from a paragraph with the same text', async () => {
+    const keeper = keepNoteScroll(root);
+    const labels = texts(40);
+    labels[20] = '#Summary';
+    labels[21] = 'Summary';
+    await userScroll(mountPane(root, hundreds(40), labels).pane, 2050);
+
+    const rebuilt = mountPane(root, hundreds(39), labels.slice(1));
+    rebuilt.ready();
+    keeper.restore();
+    expect(rebuilt.pane.scrollTop).toBe(1950);
+    keeper.dispose();
+  });
+
+  it('finds a quote whose path now ends in a paragraph', async () => {
+    const keeper = keepNoteScroll(root);
+    const labels = texts(40);
+    labels[20] = '>a quote';
+    await userScroll(mountPane(root, hundreds(40), labels).pane, 2050);
+
+    const rebuilt = mountPane(root, hundreds(38), labels.slice(2));
+    rebuilt.ready();
+    keeper.restore();
+    expect(rebuilt.pane.scrollTop).toBe(1850);
+    keeper.dispose();
+  });
+
+  it('finds its block past the end of where it was', async () => {
+    const keeper = keepNoteScroll(root);
+    await userScroll(mountPane(root, hundreds(40)).pane, 3050);
+
+    const rebuilt = mountPane(root, hundreds(25), texts(25, 15));
+    keeper.restore();
+    expect(rebuilt.pane.scrollTop).toBe(0);
+    const flagged = mutated(rebuilt.pane);
+    rebuilt.ready();
+    await flagged;
+    expect(rebuilt.pane.scrollTop).toBe(1550);
+    keeper.dispose();
+  });
+
+  it('finds its block again below blocks added while the tab was hidden', async () => {
+    const keeper = keepNoteScroll(root);
+    await userScroll(mountPane(root, hundreds(40)).pane, 2050);
+
+    const rebuilt = mountPane(root, hundreds(42), [
+      'new 1',
+      'new 2',
+      ...texts(40)
+    ]);
+    rebuilt.ready();
+    keeper.restore();
+    expect(rebuilt.pane.scrollTop).toBe(2250);
     keeper.dispose();
   });
 

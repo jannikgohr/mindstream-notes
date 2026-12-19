@@ -10,17 +10,26 @@
  * the same note the same way, and an image or diagram that renders late
  * above the element moves the element, not the pixel offset. WebKit has no
  * scroll anchoring to make up for that, so until the user acts the restore
- * keeps the element in place itself.
+ * keeps the element in place itself. Edits made while the tab was hidden can
+ * move the element along the path, so it is also known by its text.
  */
 
 const userInput = ['wheel', 'pointerdown', 'touchstart', 'keydown'] as const;
 
 interface Kept {
+  /** The element itself while the editor keeps it, for a plain tab switch. */
+  node: WeakRef<Element>;
   path: number[];
+  tag: string;
+  text: string;
   below: number;
   /** Where the pane was, for a note that has no such element any more. */
   top: number;
 }
+
+const textOf = (node: Element) => (node.textContent ?? '').trim();
+const holds = (node: Element, kept: Kept) =>
+  node.tagName === kept.tag && textOf(node) === kept.text;
 
 /** Block children in the flow, which keep to document order. An editor
  *  places its handles and menus absolutely, and they come and go, as do the
@@ -40,6 +49,7 @@ function capture(pane: HTMLElement): Kept {
   const y = pane.getBoundingClientRect().top;
   const path: number[] = [];
   let children = blocks(pane);
+  let node: Element = pane;
   let below = 0;
   // Down to the smallest element that straddles the top, or the first below.
   while (children.length > 0) {
@@ -49,11 +59,19 @@ function capture(pane: HTMLElement): Kept {
     });
     if (i < 0) break;
     path.push(i);
-    below = children[i].getBoundingClientRect().top - y;
+    node = children[i];
+    below = node.getBoundingClientRect().top - y;
     if (below >= 0) break;
-    children = blocks(children[i]);
+    children = blocks(node);
   }
-  return { path, below, top: pane.scrollTop };
+  return {
+    node: new WeakRef(node),
+    path,
+    tag: node.tagName,
+    text: textOf(node),
+    below,
+    top: pane.scrollTop
+  };
 }
 
 /** Null while the editor hasn't drawn that far, `gone` when the note no
@@ -67,6 +85,39 @@ function resolve(pane: HTMLElement, path: number[]): Element | null | 'gone' {
     node = children[i];
   }
   return node;
+}
+
+/** The kept element while it holds its text, or the one of its kind with
+ *  its text nearest to where its path leads: edits can move it, and an
+ *  editor can reuse it for another block. Short of a match, the kept
+ *  element, or what the path leads to. Null while a note that isn't drawn
+ *  may still show it. */
+function locate(
+  pane: HTMLElement,
+  kept: Kept,
+  ready: boolean
+): Element | null | 'gone' {
+  const deref = kept.node.deref();
+  const node = deref?.isConnected && pane.contains(deref) ? deref : null;
+  if (node && holds(node, kept)) return node;
+  const found = resolve(pane, kept.path);
+  const fallback = node ?? found;
+  if (!kept.text) return fallback;
+  if (found instanceof Element && holds(found, kept)) return found;
+  if (!ready) return node;
+  let level: Element[] = [pane];
+  for (let depth = 0; depth < kept.path.length; depth++)
+    level = level.flatMap(blocks);
+  const from =
+    fallback instanceof Element ? level.indexOf(fallback) : level.length;
+  let best: Element | null | 'gone' = fallback;
+  let distance = Infinity;
+  for (const [i, candidate] of level.entries()) {
+    if (Math.abs(i - from) >= distance || !holds(candidate, kept)) continue;
+    best = candidate;
+    distance = Math.abs(i - from);
+  }
+  return best;
 }
 
 /** Where `node` sits below `pane`, as `resolve` reads it. */
@@ -144,7 +195,7 @@ export function keepNoteScroll(root: HTMLElement) {
       if (scrolledElsewhere()) return settle();
       // The same element while it stays, so edits above it don't move it.
       if (!anchor?.isConnected || !el.contains(anchor)) {
-        const found = resolve(el, target.path);
+        const found = locate(el, target, ready());
         anchor = found instanceof Element ? found : null;
         if (!anchor) {
           // Not drawn yet, or the note no longer has that block.
@@ -163,7 +214,13 @@ export function keepNoteScroll(root: HTMLElement) {
       // The next restore starts from this element, wherever edits moved it.
       // Short of it, the content below may not be drawn yet, so it keeps
       // the offset.
-      kept = { ...target, path: pathOf(el, anchor) };
+      kept = {
+        ...target,
+        node: new WeakRef(anchor),
+        path: pathOf(el, anchor),
+        tag: anchor.tagName,
+        text: textOf(anchor)
+      };
     };
     const onPaneScroll = () => {
       if (scrolledElsewhere()) settle();
