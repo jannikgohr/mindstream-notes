@@ -143,7 +143,10 @@ test('export submenu survives a diagonal reach', async ({ page }) => {
 test('tooltips warm up across neighbouring buttons', async ({ page }) => {
   await boot(page);
   const toolbar = page.getByRole('complementary').first();
-  const a = toolbar.getByRole('button', { name: 'New note', exact: true });
+  const a = toolbar.getByRole('button', {
+    name: 'New folder',
+    exact: true
+  });
   const more = toolbar.getByRole('button', {
     name: 'More actions',
     exact: true
@@ -162,6 +165,35 @@ test('tooltips warm up across neighbouring buttons', async ({ page }) => {
   await a.hover();
   await page.waitForTimeout(100);
   await expect(tip).toHaveCount(0);
+});
+
+test('a tooltip never repeats text that is already readable', async ({
+  page
+}) => {
+  await boot(page);
+  const tip = page.locator('.ms-tooltip');
+  const search = page.locator('.desktop-search');
+  const shared = page.getByRole('button', { name: 'Shared', exact: true });
+
+  // Keyboard focus shows a tooltip at once, so there is no delay to wait out.
+  await page.keyboard.press('Tab');
+  await search.focus();
+  await expect(search).toHaveText('Search notes');
+  await expect(tip).toHaveCount(0);
+  await shared.focus();
+  await expect(tip).toHaveCount(0);
+
+  // The same label comes back once it is ellipsized or collapsed to an icon.
+  await search.focus();
+  await shared.locator('span').evaluate((el) => (el.style.width = '12px'));
+  await shared.focus();
+  await expect(tip).toHaveText('Shared');
+  await search
+    .locator('span')
+    .last()
+    .evaluate((el) => (el.style.display = 'none'));
+  await search.focus();
+  await expect(tip).toHaveText('Search notes');
 });
 
 test.describe('mobile', () => {

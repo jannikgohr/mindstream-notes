@@ -324,31 +324,36 @@
         />
       {/if}
     </button>
-    <button
-      type="button"
-      class="flex h-6 flex-1 items-center truncate rounded-sm px-2 text-left font-mono leading-none transition-colors hover:bg-accent hover:text-accent-foreground disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-current"
-      disabled={!clickable}
-      title={clickable ? undefined : node.fullPath}
-      use:tooltip={clickable ? node.fullPath : null}
-      onclick={() => handlePick(node.fullPath)}
+    <!-- A disabled button gets no hover, so its wrapper carries the tooltip. -->
+    <div
+      class="flex min-w-0 flex-1"
+      use:tooltip={clickable ? null : node.fullPath}
     >
-      <span
-        class={onNote
-          ? 'text-muted-foreground line-through'
-          : !node.exists
-            ? 'text-muted-foreground'
-            : ''}
+      <button
+        type="button"
+        class="flex h-6 min-w-0 flex-1 items-center truncate rounded-sm px-2 text-left font-mono leading-none transition-colors hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none"
+        disabled={!clickable}
+        use:tooltip={clickable ? node.fullPath : null}
+        onclick={() => handlePick(node.fullPath)}
       >
-        {node.segment}
-      </span>
-      {#if onNote}
         <span
-          class="ml-2 text-[10px] uppercase tracking-wide text-muted-foreground"
+          class="truncate leading-normal {onNote
+            ? 'text-muted-foreground line-through'
+            : !node.exists
+              ? 'text-muted-foreground'
+              : ''}"
         >
-          {tUi('tags.onNote')}
+          {node.segment}
         </span>
-      {/if}
-    </button>
+        {#if onNote}
+          <span
+            class="ml-2 shrink-0 text-[10px] uppercase tracking-wide text-muted-foreground"
+          >
+            {tUi('tags.onNote')}
+          </span>
+        {/if}
+      </button>
+    </div>
   </div>
   {#if hasChildren && isExpanded(node.fullPath)}
     {#each node.children as child (child.fullPath)}
