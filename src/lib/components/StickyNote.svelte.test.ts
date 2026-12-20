@@ -11,6 +11,7 @@ type CloseEvent = { preventDefault: () => void };
 let closeRequested: ((event: CloseEvent) => void) | undefined;
 const destroy = vi.fn(async () => {});
 const setStickyNoteFilled = vi.fn(async (_filled: boolean) => {});
+const convertStickyNote = vi.fn(async (_text: string) => {});
 
 vi.mock('@tauri-apps/api/window', () => ({
   getCurrentWindow: () => ({
@@ -23,7 +24,8 @@ vi.mock('@tauri-apps/api/window', () => ({
 }));
 vi.mock('$lib/api/core', () => ({ isTauri: () => true }));
 vi.mock('$lib/api/sticky-note', () => ({
-  setStickyNoteFilled: (filled: boolean) => setStickyNoteFilled(filled)
+  setStickyNoteFilled: (filled: boolean) => setStickyNoteFilled(filled),
+  convertStickyNote: (text: string) => convertStickyNote(text)
 }));
 
 import StickyNote from './StickyNote.svelte';
@@ -69,7 +71,7 @@ describe('closing a sticky note', () => {
     await fireEvent.click(
       await screen.findByRole('button', { name: 'Keep open' })
     );
-    expect(screen.queryByRole('alert')).toBeNull();
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect((editor as HTMLTextAreaElement).value).toBe('sk-123');
     expect(destroy).not.toHaveBeenCalled();
 
@@ -86,5 +88,33 @@ describe('closing a sticky note', () => {
     await fireEvent.input(editor, { target: { value: 'sk-1234' } });
     await fireEvent.input(editor, { target: { value: '' } });
     expect(setStickyNoteFilled.mock.calls).toEqual([[false], [true], [false]]);
+  });
+});
+
+describe('converting a sticky note to a note', () => {
+  const convertButton = () =>
+    screen.getByRole('button', { name: 'Convert to a note' });
+
+  it('closes the window once the note is saved, without asking', async () => {
+    const editor = await open();
+    expect((convertButton() as HTMLButtonElement).disabled).toBe(true);
+    await fireEvent.input(editor, { target: { value: 'A=1\nB=2' } });
+    await fireEvent.click(convertButton());
+    await waitFor(() => expect(destroy).toHaveBeenCalledOnce());
+    expect(convertStickyNote.mock.calls).toEqual([['A=1\nB=2']]);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('keeps the text and says why when saving fails', async () => {
+    convertStickyNote.mockRejectedValueOnce(new Error('vault is busy'));
+    const editor = (await open()) as HTMLTextAreaElement;
+    await fireEvent.input(editor, { target: { value: 'sk-123' } });
+    await fireEvent.click(convertButton());
+    expect((await screen.findByRole('alertdialog')).textContent).toContain(
+      'vault is busy'
+    );
+    expect(destroy).not.toHaveBeenCalled();
+    expect(editor.value).toBe('sk-123');
+    expect(editor.readOnly).toBe(false);
   });
 });

@@ -838,6 +838,8 @@ pub fn run() {
                 #[cfg(desktop)]
                 vault_supervisor::sticky_notes::set_sticky_note_filled,
                 #[cfg(desktop)]
+                vault_supervisor::sticky_notes::convert_sticky_note,
+                #[cfg(desktop)]
                 coordinator_updater::check_coordinated_update,
                 #[cfg(desktop)]
                 coordinator_updater::install_coordinated_update,

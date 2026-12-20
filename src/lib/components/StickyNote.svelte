@@ -1,20 +1,31 @@
 <script lang="ts">
   /**
    * A small window for text that is only needed for a moment. The text lives
-   * in this component and nowhere else: no vault, no browser storage, no IPC.
+   * in this component and nowhere else, until it is converted to a note.
    */
   import { onMount } from 'svelte';
-  import { Pin, PinOff, X } from '@lucide/svelte';
+  import {
+    FilePlus,
+    Pin,
+    PinOff,
+    StickyNote as StickyNoteIcon,
+    X
+  } from '@lucide/svelte';
+  import { AlertDialog } from 'bits-ui';
   import { Button } from '$lib/components/ui/button';
   import { isTauri } from '$lib/api/core';
-  import { setStickyNoteFilled } from '$lib/api/sticky-note';
+  import { toErrorMessage } from '$lib/api/errors';
+  import { convertStickyNote, setStickyNoteFilled } from '$lib/api/sticky-note';
   import { setLanguage, tUi } from '$lib/settings/i18n.svelte';
 
   let text = $state('');
   let pinned = $state(true);
-  let confirming = $state(false);
+  let converting = $state(false);
+  let dialogOpen = $state(false);
+  /** Why converting failed; without it the dialog asks about closing. */
+  let failure = $state<string>();
   let editor = $state<HTMLTextAreaElement>();
-  let discardButton = $state<HTMLElement | null>(null);
+  let mainButton = $state<HTMLElement | null>(null);
   const filled = $derived(text.trim() !== '');
 
   $effect(() => {
@@ -33,7 +44,9 @@
       win.onCloseRequested((event) => {
         if (!filled) return;
         event.preventDefault();
-        confirming = true;
+        if (converting || dialogOpen) return;
+        failure = undefined;
+        dialogOpen = true;
       })
     );
     return () => void unlisten.then((dispose) => dispose());
@@ -45,9 +58,19 @@
     pinned = next;
   }
 
-  function keep() {
-    confirming = false;
-    editor?.focus();
+  const destroy = async () => (await currentWindow()).destroy();
+
+  async function convert() {
+    if (converting) return;
+    converting = true;
+    try {
+      await convertStickyNote(text);
+      await destroy();
+    } catch (err) {
+      converting = false;
+      failure = toErrorMessage(err);
+      dialogOpen = true;
+    }
   }
 
   function onkeydown(event: KeyboardEvent) {
@@ -59,18 +82,72 @@
       event.preventDefault();
       void currentWindow().then((win) => win.close());
     }
-    if (key === 'escape' && confirming) keep();
   }
 
   /** The webview's menu offers Reload anywhere but in the text. */
   function oncontextmenu(event: MouseEvent) {
     if (event.target !== editor) event.preventDefault();
   }
-
-  $effect(() => discardButton?.focus());
 </script>
 
 <svelte:window {onkeydown} {oncontextmenu} />
+
+<!-- Not ConfirmDialog: it loads the note tree and the account session. -->
+<AlertDialog.Root bind:open={dialogOpen}>
+  <AlertDialog.Portal>
+    <AlertDialog.Overlay class="fixed inset-0 z-50 bg-scrim backdrop-blur-sm" />
+    <AlertDialog.Content
+      class="fixed left-1/2 top-1/2 z-50 max-h-[92vh] w-[min(420px,92vw)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-lg border border-border bg-card p-4 text-card-foreground shadow-xl focus:outline-none"
+      onOpenAutoFocus={(event) => {
+        event.preventDefault();
+        mainButton?.focus();
+      }}
+      onCloseAutoFocus={(event) => {
+        event.preventDefault();
+        editor?.focus();
+      }}
+    >
+      <AlertDialog.Title class="text-sm font-semibold">
+        {tUi(
+          failure === undefined
+            ? 'stickyNote.discardTitle'
+            : 'stickyNote.convertFailed'
+        )}
+      </AlertDialog.Title>
+      <AlertDialog.Description class="mt-1 text-xs text-muted-foreground">
+        {failure ?? tUi('stickyNote.discardMessage')}
+      </AlertDialog.Description>
+      <div class="mt-4 flex justify-end gap-2">
+        {#if failure === undefined}
+          <AlertDialog.Cancel>
+            {#snippet child({ props })}
+              <Button variant="ghost" size="sm" {...props}>
+                {tUi('stickyNote.keep')}
+              </Button>
+            {/snippet}
+          </AlertDialog.Cancel>
+        {/if}
+        <AlertDialog.Action
+          bind:ref={mainButton}
+          onclick={() => {
+            if (failure === undefined) void destroy();
+            else dialogOpen = false;
+          }}
+        >
+          {#snippet child({ props })}
+            <Button
+              variant={failure === undefined ? 'destructive' : 'default'}
+              size="sm"
+              {...props}
+            >
+              {tUi(failure === undefined ? 'stickyNote.discard' : 'dialog.ok')}
+            </Button>
+          {/snippet}
+        </AlertDialog.Action>
+      </div>
+    </AlertDialog.Content>
+  </AlertDialog.Portal>
+</AlertDialog.Root>
 
 <div class="flex h-screen flex-col bg-background text-foreground">
   <!-- app.html reloads a window that shows no text after 30 seconds, and a
@@ -79,9 +156,23 @@
     data-tauri-drag-region
     class="flex h-9 shrink-0 select-none items-center gap-1 border-b border-border bg-surface-0 px-2"
   >
+    <StickyNoteIcon
+      class="pointer-events-none ml-1 size-4 shrink-0 text-muted-foreground"
+      aria-hidden="true"
+    />
     <span data-tauri-drag-region class="ml-1 flex-1 truncate text-xs"
       >{tUi('stickyNote.title')}</span
     >
+    <Button
+      variant="ghost"
+      size="icon"
+      disabled={!filled || converting}
+      onclick={convert}
+      title={tUi('stickyNote.convert')}
+      aria-label={tUi('stickyNote.convert')}
+    >
+      <FilePlus class="size-4" />
+    </Button>
     <Button
       variant="ghost"
       size="icon"
@@ -111,6 +202,7 @@
     autofocus
     bind:this={editor}
     bind:value={text}
+    readonly={converting}
     class="min-h-0 flex-1 resize-none bg-transparent p-3 font-mono text-sm outline-none placeholder:font-sans placeholder:text-muted-foreground"
     aria-label={tUi('stickyNote.title')}
     placeholder={tUi('stickyNote.placeholder')}
@@ -118,22 +210,4 @@
     autocomplete="off"
     autocapitalize="off"
   ></textarea>
-  {#if confirming}
-    <div
-      role="alert"
-      class="flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-surface-0 p-2 text-xs"
-    >
-      <span class="flex-1">{tUi('stickyNote.discardQuestion')}</span>
-      <Button variant="ghost" size="sm" onclick={keep}
-        >{tUi('stickyNote.keep')}</Button
-      >
-      <Button
-        bind:ref={discardButton}
-        variant="destructive"
-        size="sm"
-        onclick={() => void currentWindow().then((win) => win.destroy())}
-        >{tUi('stickyNote.discard')}</Button
-      >
-    </div>
-  {/if}
 </div>

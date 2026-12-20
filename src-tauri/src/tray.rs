@@ -240,6 +240,7 @@ pub fn init_handle(app: &AppHandle) -> tauri::Result<()> {
         true,
         include_bytes!("../icons/tray/sticky-note.png"),
     )?;
+    let sticky_separator = PredefinedMenuItem::separator(app)?;
     let separator = PredefinedMenuItem::separator(app)?;
     let quit = icon_item(
         app,
@@ -257,6 +258,7 @@ pub fn init_handle(app: &AppHandle) -> tauri::Result<()> {
             &new_drawing,
             &new_ink,
             &new_diagram,
+            &sticky_separator,
             &new_sticky,
             &separator,
             &quit,

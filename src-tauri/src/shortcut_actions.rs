@@ -25,6 +25,7 @@ pub(crate) enum TrayCommand {
 enum Input {
     Shortcut(GlobalShortcutCommandId, Option<String>),
     Tray(TrayCommand),
+    StickyNote(String),
 }
 
 struct Receipt {
@@ -103,6 +104,16 @@ pub(crate) fn execute_tray(
         })
 }
 
+pub(crate) fn execute_sticky_note(
+    app: &AppHandle,
+    request_id: Uuid,
+    text: String,
+) -> Result<Value, String> {
+    let input = Input::StickyNote(text);
+    app.state::<Actions>()
+        .once_input(request_id, input.clone(), || perform(app, input))
+}
+
 fn perform(app: &AppHandle, input: Input) -> AppResult<Value> {
     if crate::worker_shutdown::closing(app) {
         return Err(AppError::InvalidArg(
@@ -176,12 +187,12 @@ fn admit(
     Ok(())
 }
 
-type Template = (&'static str, Option<&'static str>, crate::notes::NoteKind);
+type Template = (&'static str, Option<String>, crate::notes::NoteKind);
 
 /// The note a capture creates. Showing the app creates none.
 fn template(input: &Input) -> Option<Template> {
     match input {
-        // The coordinator opens sticky notes itself; none reaches a vault.
+        // The coordinator opens sticky notes itself.
         Input::Shortcut(
             GlobalShortcutCommandId::ShowApp | GlobalShortcutCommandId::NewStickyNote,
             _,
@@ -204,10 +215,37 @@ fn template(input: &Input) -> Option<Template> {
         )),
         Input::Tray(TrayCommand::Diagram) => Some((
             "Untitled diagram",
-            Some("```mermaid\nflowchart TD\n  A[Start] --> B[Next]\n```\n"),
+            Some("```mermaid\nflowchart TD\n  A[Start] --> B[Next]\n```\n".into()),
+            crate::notes::NoteKind::Markdown,
+        )),
+        Input::StickyNote(text) => Some((
+            "Untitled",
+            Some(with_hard_breaks(text)),
             crate::notes::NoteKind::Markdown,
         )),
     }
+}
+
+/// The text as Markdown that keeps its lines apart: the editor draws a plain
+/// line break inside a paragraph as a space. Code blocks need no help.
+fn with_hard_breaks(text: &str) -> String {
+    let mut body = String::with_capacity(text.len());
+    let mut fenced = false;
+    let mut lines = text.lines().peekable();
+    while let Some(line) = lines.next() {
+        let fence = line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~");
+        fenced ^= fence;
+        body.push_str(line);
+        let joins_next =
+            !line.trim().is_empty() && lines.peek().is_some_and(|next| !next.trim().is_empty());
+        if joins_next && !fenced && !fence {
+            body.push_str("  ");
+        }
+        if lines.peek().is_some() {
+            body.push('\n');
+        }
+    }
+    body
 }
 
 fn create_note(conn: &rusqlite::Connection, (title, body, kind): Template) -> AppResult<String> {
@@ -215,7 +253,7 @@ fn create_note(conn: &rusqlite::Connection, (title, body, kind): Template) -> Ap
         conn,
         crate::notes::CreateNote {
             title: Some(title.into()),
-            body: body.map(str::to_string),
+            body,
             parent_collection_id: None,
             note_kind: Some(kind),
             tags: Vec::new(),
@@ -351,6 +389,19 @@ mod tests {
                 input == Input::Tray(TrayCommand::Diagram)
             );
         }
+    }
+
+    #[test]
+    fn a_converted_sticky_note_keeps_its_text_and_lines() {
+        let db = crate::db::open_memory_for_tests();
+        let text = "A=1\nB=2\n\n```\nx\ny\n```\nend";
+        let input = Input::StickyNote(text.into());
+        let id = db
+            .with_conn(|conn| create_note(conn, template(&input).unwrap()))
+            .unwrap();
+        let note = db.with_conn(|conn| crate::notes::load(conn, &id)).unwrap();
+        assert_eq!(note.body, "A=1  \nB=2\n\n```\nx\ny\n```\nend");
+        assert_eq!(note.summary.title, "Untitled");
     }
 
     #[test]

@@ -30,6 +30,7 @@ const COMMAND_ACCESS: Record<`${TauriCommandName}`, CommandAccess> = {
   open_picker_vault: 'exempt',
   open_sticky_note: 'exempt',
   set_sticky_note_filled: 'exempt',
+  convert_sticky_note: 'exempt',
   create_profile: 'exempt',
   open_profile_window: 'exempt',
   restart_app: 'exempt',

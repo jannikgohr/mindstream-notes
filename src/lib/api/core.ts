@@ -105,6 +105,7 @@ export enum TauriCommandName {
   OpenPickerVault = 'open_picker_vault',
   OpenStickyNote = 'open_sticky_note',
   SetStickyNoteFilled = 'set_sticky_note_filled',
+  ConvertStickyNote = 'convert_sticky_note',
   VaultWorkerReady = 'vault_worker_ready',
   VaultWorkerFailed = 'vault_worker_failed',
   VaultWindowCloseReady = 'vault_window_close_ready',

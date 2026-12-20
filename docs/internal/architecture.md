@@ -97,7 +97,8 @@ Sticky notes are windows of the coordinator, not of a worker, because people
 paste secrets into them. An ordinary note would put the text into version
 history, backups and sync. A sticky note's text stays in its page and is gone
 when the window closes, which is why quitting asks first and an update refuses
-to restart while one has text.
+to restart while one has text. Only converting it to a note sends the text on,
+to the worker of the vault the tray captures into.
 
 Locks, root documents, startup and deletion are in
 [storage ownership and recovery](storage-ownership-and-recovery.md).

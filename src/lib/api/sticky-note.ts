@@ -21,3 +21,15 @@ export function setStickyNoteFilled(filled: boolean): Promise<void> {
     (value) => assertVoid(value, 'set_sticky_note_filled response')
   );
 }
+
+/** Save the text as a Markdown note in the vault used last, and open it there. */
+export function convertStickyNote(text: string): Promise<void> {
+  return invokeOrFallback(
+    TauriCommandName.ConvertStickyNote,
+    { text },
+    () => {
+      throw new Error('Sticky notes need the desktop app');
+    },
+    (value) => assertVoid(value, 'convert_sticky_note response')
+  );
+}

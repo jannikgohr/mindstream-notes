@@ -20,7 +20,7 @@ use crate::error::{AppError, AppResult};
 use crate::storage_locks::RootLock;
 
 const ENDPOINT: &str = "coordinator-endpoint.json";
-const MAX_FRAME: usize = 64 * 1024;
+pub(crate) const MAX_FRAME: usize = 64 * 1024;
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(2);
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_CONNECTIONS: usize = 16;

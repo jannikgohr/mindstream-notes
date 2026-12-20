@@ -163,6 +163,10 @@ enum WorkerCommand {
         launch_id: Uuid,
         action: crate::shortcut_actions::TrayCommand,
     },
+    ConvertStickyNote {
+        launch_id: Uuid,
+        text: String,
+    },
     InviteLink {
         launch_id: Uuid,
         link: String,
@@ -1673,7 +1677,7 @@ fn native_text(app: &AppHandle, key: &str) -> String {
 
 pub(crate) fn allows_host_invoke(label: &str, command: &str) -> bool {
     if sticky_notes::is_window(label) {
-        return command == "set_sticky_note_filled";
+        return matches!(command, "set_sticky_note_filled" | "convert_sticky_note");
     }
     label == "vault-picker"
         && matches!(
@@ -4094,6 +4098,12 @@ pub fn register_worker(
                     return Err("tray destination identity or readiness changed".into());
                 }
                 crate::shortcut_actions::execute_tray(&handle, request_id, action)
+            }
+            WorkerCommand::ConvertStickyNote { launch_id, text } => {
+                if launch_id != registration.launch_id || !worker_ready.load(Ordering::Acquire) {
+                    return Err("sticky note destination identity or readiness changed".into());
+                }
+                crate::shortcut_actions::execute_sticky_note(&handle, request_id, text)
             }
             WorkerCommand::InviteLink { launch_id, link } => {
                 if launch_id != registration.launch_id || !worker_ready.load(Ordering::Acquire) {

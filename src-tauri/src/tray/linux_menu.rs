@@ -89,6 +89,7 @@ fn build_menu(app: &AppHandle, rows: Vec<Row>) -> muda::Menu {
     let native = menu.gtk_context_menu();
     for entry in rows {
         if entry.id == super::NEW_NOTE_ID
+            || entry.id == super::NEW_STICKY_ID
             || entry.id == super::QUIT_ID
             || (entry.id == super::VAULT_ID && !native.children().is_empty())
         {
