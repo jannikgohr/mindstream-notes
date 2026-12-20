@@ -365,7 +365,10 @@
       <Icon class="size-3.5" />
       {label}
     </dt>
-    <dd class="min-w-0 truncate text-right text-xs tabular-nums" {title}>
+    <dd
+      class="min-w-0 truncate text-right text-xs tabular-nums"
+      use:tooltip={title}
+    >
       {value}
     </dd>
   </div>

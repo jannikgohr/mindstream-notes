@@ -14,7 +14,10 @@
  *     labels, so a toolbar can be scanned without waiting at every button;
  *   - positions with `@floating-ui/dom` (the same lib the wikilink menu
  *     uses), so it survives CSS-transformed ancestors like dockview panels;
- *   - hides on pointer-leave, blur, Escape, or pointer-down.
+ *   - hides on pointer-leave, blur, Escape, or pointer-down;
+ *   - stays away while the element itself shows the same text in full, so
+ *     callers can always pass the label: it appears when the text is
+ *     truncated or collapsed to an icon.
  *
  * The label element is appended to `document.body` so it's never clipped by
  * an `overflow:hidden` / scroll container. Styling lives in `app.css`
@@ -56,6 +59,31 @@ function normalize(param: TooltipParam): TooltipOptions {
   return typeof param === 'string' ? { label: param } : param;
 }
 
+const squash = (text: string | null) => (text ?? '').replace(/\s+/g, '');
+
+/** Not rendered at all, or ellipsized by its own box. */
+function isCutOff(el: Element): boolean {
+  if (el.getClientRects().length === 0) return true;
+  return (
+    el.scrollWidth > el.clientWidth &&
+    getComputedStyle(el).overflowX !== 'visible'
+  );
+}
+
+function showsInFull(node: HTMLElement, label: string): boolean {
+  const wanted = squash(label);
+  const withText = [node, ...node.querySelectorAll('*')].filter((el) =>
+    squash(el.textContent)
+  );
+  return withText.some(
+    (el) =>
+      squash(el.textContent) === wanted &&
+      !withText.some(
+        (other) => (other.contains(el) || el.contains(other)) && isCutOff(other)
+      )
+  );
+}
+
 export function tooltip(node: HTMLElement, param: TooltipParam) {
   let options = normalize(param);
   let tipEl: HTMLDivElement | null = null;
@@ -73,6 +101,7 @@ export function tooltip(node: HTMLElement, param: TooltipParam) {
   function show() {
     clearTimer();
     if (tipEl || !options.label || node.matches(':disabled')) return;
+    if (showsInFull(node, options.label)) return;
     const el = document.createElement('div');
     // A warm hand-off swaps labels in place; fading would read as lag.
     el.className = tooltipsWarm()
