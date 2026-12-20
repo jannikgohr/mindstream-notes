@@ -61,6 +61,10 @@ fn menu_rows(app: &AppHandle, items: &TrayMenuItems) -> tauri::Result<Vec<Row>> 
             include_bytes!("../../icons/tray/workflow.png").as_slice(),
         ),
         (
+            super::NEW_STICKY_ID,
+            include_bytes!("../../icons/tray/sticky-note.png").as_slice(),
+        ),
+        (
             super::QUIT_ID,
             include_bytes!("../../icons/tray/log-out.png").as_slice(),
         ),

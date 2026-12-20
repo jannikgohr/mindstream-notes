@@ -7,7 +7,7 @@
 
   const isPickerRoute =
     typeof window !== 'undefined' &&
-    /^\/(vault-picker|sqlite-proof)\/?$/.test(
+    /^\/(vault-picker|sticky-note|sqlite-proof)\/?$/.test(
       window.location.pathname.slice(base.length)
     );
 
@@ -41,7 +41,7 @@
   let AppLayout = $state<Component<{ children: Snippet }> | null>(null);
   let failed = $state(false);
   onMount(() => {
-    picker = /^\/(vault-picker|sqlite-proof)\/?$/.test(
+    picker = /^\/(vault-picker|sticky-note|sqlite-proof)\/?$/.test(
       window.location.pathname.slice(base.length)
     );
     if (picker) {

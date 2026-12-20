@@ -48,6 +48,10 @@ import {
 } from './bus.svelte';
 import { openShortcutHelp } from './help.svelte';
 import { isMac } from './platform';
+import { isTauri } from '$lib/api/core';
+import { toErrorMessage } from '$lib/api/errors';
+import { pushToast } from '$lib/components/toast.svelte';
+import { isMobile } from '$lib/platform';
 import { pluginHotkeyCommands } from '$lib/plugins/hotkeys';
 import {
   openRightSidebar,
@@ -120,6 +124,15 @@ function requestAddTag() {
   }, 0);
 }
 
+function runNewStickyNote() {
+  void import('$lib/api/sticky-note')
+    .then(({ openStickyNote }) => openStickyNote())
+    .catch((err) => {
+      console.error('[hotkeys] failed to open sticky note', err);
+      pushToast(toErrorMessage(err), { variant: 'error' });
+    });
+}
+
 function runShowApp() {
   void import('$lib/api/window').then(({ focusMainWindow }) =>
     focusMainWindow()
@@ -130,6 +143,7 @@ export enum NativeGlobalShortcutCommandId {
   NewMarkdownNote = 'newMarkdownNote',
   NewDrawing = 'newDrawing',
   NewInkNote = 'newInkNote',
+  NewStickyNote = 'newStickyNote',
   ShowApp = 'showApp'
 }
 
@@ -137,6 +151,7 @@ export const GLOBAL_SHORTCUT_COMMAND_IDS = [
   'global.newMarkdownNote',
   'global.newDrawing',
   'global.newInkNote',
+  'global.newStickyNote',
   'global.showApp'
 ] as const;
 
@@ -150,6 +165,7 @@ const NATIVE_GLOBAL_SHORTCUT_BY_COMMAND_ID: Record<
   'global.newMarkdownNote': NativeGlobalShortcutCommandId.NewMarkdownNote,
   'global.newDrawing': NativeGlobalShortcutCommandId.NewDrawing,
   'global.newInkNote': NativeGlobalShortcutCommandId.NewInkNote,
+  'global.newStickyNote': NativeGlobalShortcutCommandId.NewStickyNote,
   'global.showApp': NativeGlobalShortcutCommandId.ShowApp
 };
 
@@ -224,6 +240,15 @@ export const HOTKEY_COMMANDS: CommandDefinition[] = [
       (command) => command.id === 'global.newInkNote'
     )!.defaultBinding,
     run: () => runCreateRootNote('ink')
+  },
+  {
+    id: 'global.newStickyNote',
+    scope: 'global',
+    labelKey: 'hotkeys.command.global.newStickyNote',
+    defaultBinding: globalShortcutContract.commands.find(
+      (command) => command.id === 'global.newStickyNote'
+    )!.defaultBinding,
+    run: () => runNewStickyNote()
   },
   {
     id: 'global.openSettings',
@@ -643,13 +668,18 @@ export function commandById(id: string): CommandDefinition | null {
 
 /**
  * The built-in catalogue plus every enabled plugin's app-local commands.
+ * Sticky notes are windows of the desktop app, so only it lists their command.
  * Rebuilt on each call so it reflects the live set of enabled plugins. The
  * static `HOTKEY_COMMANDS` / `COMMAND_BY_ID` stay untouched; consumers that
  * must include plugin commands (dispatch, binding store, settings panel) read
  * through here instead.
  */
 export function allHotkeyCommands(): CommandDefinition[] {
-  return [...HOTKEY_COMMANDS, ...pluginHotkeyCommands()];
+  const builtIn =
+    isTauri() && !isMobile()
+      ? HOTKEY_COMMANDS
+      : HOTKEY_COMMANDS.filter((cmd) => cmd.id !== 'global.newStickyNote');
+  return [...builtIn, ...pluginHotkeyCommands()];
 }
 
 /** Group commands for the settings UI. Order of groups itself matches

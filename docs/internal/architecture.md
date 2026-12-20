@@ -90,7 +90,14 @@ resume. A record that is corrupt or names another root, vault or build is set
 aside as `<name>.unresumable-<uuid>`, so recovery never blocks startup. A main
 window hidden to the tray for 15 minutes with no popout open is destroyed while
 its worker keeps syncing (see [memory.md](memory.md)). Once its last worker
-exits the coordinator exits too, unless close-to-tray is on.
+exits the coordinator exits too, unless close-to-tray is on or a sticky note is
+open.
+
+Sticky notes are windows of the coordinator, not of a worker, because people
+paste secrets into them. An ordinary note would put the text into version
+history, backups and sync. A sticky note's text stays in its page and is gone
+when the window closes, which is why quitting asks first and an update refuses
+to restart while one has text.
 
 Locks, root documents, startup and deletion are in
 [storage ownership and recovery](storage-ownership-and-recovery.md).

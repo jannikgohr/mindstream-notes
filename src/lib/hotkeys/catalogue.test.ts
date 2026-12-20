@@ -109,6 +109,7 @@ describe('catalogue consistency', () => {
       'global.newMarkdownNote',
       'global.newDrawing',
       'global.newInkNote',
+      'global.newStickyNote',
       'global.showApp'
     ]);
     for (const id of GLOBAL_SHORTCUT_COMMAND_IDS) {

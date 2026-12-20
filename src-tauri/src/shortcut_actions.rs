@@ -181,7 +181,11 @@ type Template = (&'static str, Option<&'static str>, crate::notes::NoteKind);
 /// The note a capture creates. Showing the app creates none.
 fn template(input: &Input) -> Option<Template> {
     match input {
-        Input::Shortcut(GlobalShortcutCommandId::ShowApp, _) => None,
+        // The coordinator opens sticky notes itself; none reaches a vault.
+        Input::Shortcut(
+            GlobalShortcutCommandId::ShowApp | GlobalShortcutCommandId::NewStickyNote,
+            _,
+        ) => None,
         Input::Shortcut(GlobalShortcutCommandId::NewMarkdownNote, _)
         | Input::Tray(TrayCommand::MarkdownNote) => {
             Some(("Untitled", None, crate::notes::NoteKind::Markdown))

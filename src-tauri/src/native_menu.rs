@@ -110,8 +110,23 @@ fn build_menu(app: &AppHandle, labels: &NativeMenuLabels) -> tauri::Result<Menu<
     let app_menu = build_app_menu(app, labels)?;
     if app.try_state::<crate::vault_supervisor::Host>().is_some() {
         // The coordinator has no editor. Its own macOS menu still needs Quit
-        // while every worker is closed or hidden.
-        return Menu::with_items(app, &[&app_menu]);
+        // while every worker is closed or hidden. macOS only delivers the
+        // clipboard keys to a sticky note through menu items.
+        let edit_menu = Submenu::with_items(
+            app,
+            &labels.edit,
+            true,
+            &[
+                &PredefinedMenuItem::undo(app, Some(&labels.undo))?,
+                &PredefinedMenuItem::redo(app, Some(&labels.redo))?,
+                &PredefinedMenuItem::separator(app)?,
+                &PredefinedMenuItem::cut(app, Some(&labels.cut))?,
+                &PredefinedMenuItem::copy(app, Some(&labels.copy))?,
+                &PredefinedMenuItem::paste(app, Some(&labels.paste))?,
+                &PredefinedMenuItem::select_all(app, Some(&labels.select_all))?,
+            ],
+        )?;
+        return Menu::with_items(app, &[&app_menu, &edit_menu]);
     }
     let file_menu = build_file_menu(app, labels)?;
     let edit_menu = build_edit_menu(app, labels)?;

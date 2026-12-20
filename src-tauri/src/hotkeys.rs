@@ -14,6 +14,7 @@ pub enum GlobalShortcutCommandId {
     NewMarkdownNote,
     NewDrawing,
     NewInkNote,
+    NewStickyNote,
     ShowApp,
 }
 
@@ -23,6 +24,7 @@ impl GlobalShortcutCommandId {
             Self::NewMarkdownNote => "global.newMarkdownNote",
             Self::NewDrawing => "global.newDrawing",
             Self::NewInkNote => "global.newInkNote",
+            Self::NewStickyNote => "global.newStickyNote",
             Self::ShowApp => "global.showApp",
         }
     }

@@ -17,6 +17,8 @@ use crate::error::{AppError, AppResult, CommandResult};
 use crate::vault_runtime::Role;
 use crate::worker_registration::RuntimeContract;
 
+pub(crate) mod sticky_notes;
+
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "command", rename_all = "camelCase", deny_unknown_fields)]
 enum HostCommand {
@@ -63,6 +65,7 @@ enum HostCommand {
         link: String,
     },
     ShortcutRegistrationStatus,
+    StickyNote,
     Autostart {
         vault_id: String,
         launch_id: Uuid,
@@ -256,6 +259,8 @@ struct Book {
     bootstrap_started: bool,
     activate_after_startup: bool,
     picker_open: bool,
+    /// The open sticky note windows, and whether each has text to lose.
+    sticky_notes: BTreeMap<String, bool>,
     /// An invite link that arrived before a vault could take it: during
     /// startup, recovery or with only the picker open. The newest wins.
     pending_invite_link: Option<String>,
@@ -393,6 +398,7 @@ impl Book {
             && self.quitting.is_none()
             && self.handoff.is_none()
             && !self.picker_open
+            && self.sticky_notes.is_empty()
             && jobs.is_idle()
     }
 
@@ -695,6 +701,7 @@ impl Book {
             HostCommand::OpenStatus { .. }
             | HostCommand::WindowState { .. }
             | HostCommand::ShortcutRegistrationStatus
+            | HostCommand::StickyNote
             | HostCommand::AutostartStatus { .. }
             | HostCommand::UpdateCheckStatus { .. } => {
                 unreachable!()
@@ -1665,6 +1672,9 @@ fn native_text(app: &AppHandle, key: &str) -> String {
 }
 
 pub(crate) fn allows_host_invoke(label: &str, command: &str) -> bool {
+    if sticky_notes::is_window(label) {
+        return command == "set_sticky_note_filled";
+    }
     label == "vault-picker"
         && matches!(
             command,
@@ -1748,6 +1758,42 @@ pub async fn open_picker_vault(
     .map_err(|_| invalid())??)
 }
 
+/// A window of the coordinator itself, which has no vault: painted in the
+/// saved theme and kept in a browser store of its own.
+fn host_window(
+    app: &AppHandle,
+    label: &str,
+    path: &str,
+    configure: impl for<'a> FnOnce(HostWindowBuilder<'a>) -> HostWindowBuilder<'a>,
+) -> AppResult<WebviewWindow> {
+    let root = crate::paths::app_data_root(app)?;
+    let (_, theme_mode) = picker_preferences(&root)?;
+    let identity =
+        crate::browser_identity::Identity::for_vault(&root, "coordinator-picker", &root)?;
+    let mut builder =
+        tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App(path.into()))
+            .initialization_script(crate::theme_presets::initialization_script(app)?)
+            .initialization_script(format!(
+                "try {{ localStorage.setItem('mode-watcher-mode', {}); }} catch (_) {{}}",
+                serde_json::to_string(&theme_mode).map_err(|_| invalid())?
+            ))
+            .visible(true)
+            .focused(true);
+    if let Some(args) = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|window| window.label == "main")
+        .and_then(|window| window.additional_browser_args.as_ref())
+    {
+        builder = builder.additional_browser_args(args);
+    }
+    Ok(configure(identity.apply(builder)).build()?)
+}
+
+type HostWindowBuilder<'a> = tauri::WebviewWindowBuilder<'a, tauri::Wry, AppHandle>;
+
 fn show_picker(app: &AppHandle) -> AppResult<()> {
     if let Some(window) = app.get_webview_window("vault-picker") {
         app.state::<Host>()
@@ -1760,47 +1806,27 @@ fn show_picker(app: &AppHandle) -> AppResult<()> {
         return Ok(());
     }
     let root = crate::paths::app_data_root(app)?;
-    let (language_code, theme_mode) = picker_preferences(&root)?;
-    let identity =
-        crate::browser_identity::Identity::for_vault(&root, "coordinator-picker", &root)?;
-    let mut builder = tauri::WebviewWindowBuilder::new(
-        app,
-        "vault-picker",
-        tauri::WebviewUrl::App("vault-picker/".into()),
-    )
-    .initialization_script(crate::theme_presets::initialization_script(app)?)
-    .title(
-        if app.state::<crate::environment::Environment>().kind == crate::environment::Kind::Dev {
-            format!(
-                "Mindstream Notes Dev: {}",
-                crate::i18n::t_ui(&language_code, "vault.picker.title")
+    let (language_code, _) = picker_preferences(&root)?;
+    let window = host_window(app, "vault-picker", "vault-picker/", |builder| {
+        builder
+            .title(
+                if app.state::<crate::environment::Environment>().kind
+                    == crate::environment::Kind::Dev
+                {
+                    format!(
+                        "Mindstream Notes Dev: {}",
+                        crate::i18n::t_ui(&language_code, "vault.picker.title")
+                    )
+                } else {
+                    format!(
+                        "Mindstream Notes: {}",
+                        crate::i18n::t_ui(&language_code, "vault.picker.title")
+                    )
+                },
             )
-        } else {
-            format!(
-                "Mindstream Notes: {}",
-                crate::i18n::t_ui(&language_code, "vault.picker.title")
-            )
-        },
-    )
-    .inner_size(560.0, 540.0)
-    .min_inner_size(420.0, 360.0)
-    .visible(true)
-    .focused(true)
-    .initialization_script(format!(
-        "try {{ localStorage.setItem('mode-watcher-mode', {}); }} catch (_) {{}}",
-        serde_json::to_string(&theme_mode).map_err(|_| invalid())?
-    ));
-    if let Some(args) = app
-        .config()
-        .app
-        .windows
-        .iter()
-        .find(|window| window.label == "main")
-        .and_then(|window| window.additional_browser_args.as_ref())
-    {
-        builder = builder.additional_browser_args(args);
-    }
-    let window = identity.apply(builder).build()?;
+            .inner_size(560.0, 540.0)
+            .min_inner_size(420.0, 360.0)
+    })?;
     app.state::<Host>()
         .book
         .lock()
@@ -2080,6 +2106,10 @@ fn handle_host(app: &AppHandle, request: Request) -> AppResult<Value> {
     if matches!(command, HostCommand::ShortcutRegistrationStatus) {
         return serde_json::to_value(host_shortcut_status(app)?).map_err(|_| invalid());
     }
+    if matches!(command, HostCommand::StickyNote) {
+        sticky_notes::open(app);
+        return Ok(json!({"accepted":true}));
+    }
     let settings_notice = matches!(command, HostCommand::Ready { .. });
     let window_observation = matches!(command, HostCommand::WindowState { .. });
     let tracked_open = matches!(
@@ -2202,6 +2232,16 @@ fn handle_host(app: &AppHandle, request: Request) -> AppResult<Value> {
                         return;
                     }
                     Action::Quit => {
+                        if !sticky_notes::may_quit(&task_app) {
+                            if let Ok(mut book) = task_app.state::<Host>().book.lock() {
+                                book.quitting = None;
+                                book.complete_open(
+                                    request_id,
+                                    Err(AppError::InvalidArg("quitting was cancelled".into())),
+                                );
+                            }
+                            return;
+                        }
                         finish_quit(&task_app, request_id);
                         return;
                     }
@@ -3507,6 +3547,10 @@ pub(crate) fn run_shortcut(
     command_id: crate::hotkeys::GlobalShortcutCommandId,
     accelerator: String,
 ) {
+    if command_id == crate::hotkeys::GlobalShortcutCommandId::NewStickyNote {
+        sticky_notes::open(app);
+        return;
+    }
     let app = app.clone();
     let _ = std::thread::Builder::new()
         .name("global-shortcut".into())
@@ -4970,6 +5014,12 @@ mod tests {
         );
         drop(job);
         assert!(book.idle_exit_candidate(&jobs));
+        book.sticky_notes.insert("sticky_a".into(), false);
+        assert!(
+            !book.idle_exit_candidate(&jobs),
+            "closing the last vault must not close a sticky note"
+        );
+        book.sticky_notes.clear();
         book.accept(instance, request(&HostCommand::Quit).unwrap())
             .unwrap();
         assert!(!book.idle_exit_candidate(&jobs));
@@ -5685,6 +5735,7 @@ mod tests {
             "get_settings",
         ] {
             assert!(!allows_host_invoke("vault-picker", command));
+            assert!(!allows_host_invoke("sticky_a", command));
         }
     }
 

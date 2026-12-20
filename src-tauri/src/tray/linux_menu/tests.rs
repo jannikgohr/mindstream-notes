@@ -58,12 +58,12 @@ fn native_tray_menu_exports_icons_accelerators_actions_and_renamed_vault() {
 
     let menu = snapshot(app.handle());
     let items = entries(&menu);
-    assert_eq!(items.len(), 8);
+    assert_eq!(items.len(), 9);
     assert!(!items[0].is_sensitive());
     assert_eq!(items[0].label().as_deref(), Some("Default"));
     assert!(items[1].is::<gtk::SeparatorMenuItem>());
-    assert!(items[6].is::<gtk::SeparatorMenuItem>());
-    assert_eq!(items[7].label().as_deref(), Some("Quit"));
+    assert!(items[7].is::<gtk::SeparatorMenuItem>());
+    assert_eq!(items[8].label().as_deref(), Some("Quit"));
     for item in items
         .iter()
         .filter(|item| !item.is::<gtk::SeparatorMenuItem>())
@@ -159,12 +159,13 @@ fn native_tray_menu_exports_icons_accelerators_actions_and_renamed_vault() {
         new_drawing: state.new_drawing.clone(),
         new_ink: state.new_ink.clone(),
         new_diagram: state.new_diagram.clone(),
+        new_sticky: state.new_sticky.clone(),
         quit: state.quit.clone(),
         art: std::sync::Mutex::new(None),
     };
     let dev_snapshot = || build_menu(app.handle(), menu_rows(app.handle(), &dev).unwrap());
     let items = entries(&dev_snapshot());
-    assert_eq!(items.len(), 10);
+    assert_eq!(items.len(), 11);
     assert_eq!(items[0].label().as_deref(), Some(super::super::DEV_NAME));
     assert!(!items[0].is_sensitive());
     assert!(items[1].is::<gtk::SeparatorMenuItem>());

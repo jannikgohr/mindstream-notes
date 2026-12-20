@@ -103,6 +103,8 @@ export enum TauriCommandName {
   OpenProfileWindow = 'open_profile_window',
   GetPickerVaults = 'get_picker_vaults',
   OpenPickerVault = 'open_picker_vault',
+  OpenStickyNote = 'open_sticky_note',
+  SetStickyNoteFilled = 'set_sticky_note_filled',
   VaultWorkerReady = 'vault_worker_ready',
   VaultWorkerFailed = 'vault_worker_failed',
   VaultWindowCloseReady = 'vault_window_close_ready',
