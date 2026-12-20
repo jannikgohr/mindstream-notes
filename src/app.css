@@ -1359,6 +1359,70 @@ body.dv-tab-dragging
   height: 14px;
 }
 
+/*
+ * The plain text block (`$lib/editor/plugins/prose/plain-text`): a code block
+ * drawn as a sticky note. Its header is the code block's own row, with the
+ * language button renamed and, like Copy, always shown. The tint mixes in oklab:
+ * in oklch, amber over a blue-grey surface turns purple.
+ */
+.milkdown .milkdown-code-block.plain-text-block {
+  --note-tint: color-mix(in oklab, oklch(0.9 0.16 95) 26%, var(--surface-1));
+  padding: 0;
+  border: 1px solid color-mix(in oklab, var(--named-amber) 35%, transparent);
+  border-radius: 0.5rem;
+  background: var(--note-tint);
+}
+.dark .milkdown .milkdown-code-block.plain-text-block {
+  --note-tint: color-mix(in oklab, var(--named-amber) 14%, var(--surface-1));
+}
+.milkdown .plain-text-block .tools {
+  padding: 4px 8px;
+  border-bottom: 1px solid
+    color-mix(in oklab, var(--named-amber) 25%, transparent);
+}
+.milkdown .plain-text-block .tools .language-button {
+  margin: 0;
+  background: transparent;
+  color: var(--foreground);
+  font-size: 0;
+  opacity: 1;
+}
+.milkdown .plain-text-block .language-button::before {
+  content: '';
+  order: -2;
+  width: 14px;
+  height: 14px;
+  background: var(--named-amber);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z'/%3E%3Cpath d='M15 3v4a2 2 0 0 0 2 2h4'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+.milkdown .plain-text-block .language-button::after {
+  content: var(--plain-text-label);
+  order: -1;
+  font-size: calc(var(--crepe-base-font-size, 16px) * 0.75);
+}
+.milkdown .plain-text-block .tools .expand-icon svg {
+  color: var(--muted-foreground);
+}
+.milkdown .plain-text-block .tools .tools-button-group button {
+  background: transparent;
+  opacity: 1;
+}
+.milkdown .plain-text-block .codemirror-host {
+  padding: 6px 8px;
+}
+/* Off screen the block is a bare <pre>; keep room for the header. */
+.milkdown .plain-text-block .milkdown-code-block-placeholder {
+  padding: 42px 14px 10px;
+}
+.milkdown .plain-text-block .cm-editor,
+.milkdown .plain-text-block .cm-activeLine {
+  background: transparent;
+}
+.milkdown .plain-text-block .cm-gutters {
+  display: none;
+}
+
 /* Let dockview own pointer routing while a tab/group drag is in flight. */
 body.dv-tab-dragging .freeform-canvas-host,
 body.dv-tab-dragging .freeform-canvas-host * {

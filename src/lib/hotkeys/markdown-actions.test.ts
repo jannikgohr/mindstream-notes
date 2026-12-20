@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
   insertImageBlock: vi.fn(),
   insertMath: vi.fn(),
   insertMermaid: vi.fn(),
+  insertPlainText: vi.fn(),
   insertTable: vi.fn()
 }));
 
@@ -45,6 +46,7 @@ vi.mock('$lib/components/editor-toolbar/commands', () => ({
   insertImageBlock: h.insertImageBlock,
   insertMath: h.insertMath,
   insertMermaid: h.insertMermaid,
+  insertPlainText: h.insertPlainText,
   insertTable: h.insertTable
 }));
 
@@ -127,10 +129,12 @@ describe('MARKDOWN_ACTIONS', () => {
     MARKDOWN_ACTIONS['editor.markdown.table'](makeCtx());
     MARKDOWN_ACTIONS['editor.markdown.math'](makeCtx());
     MARKDOWN_ACTIONS['editor.markdown.mermaidDiagram'](makeCtx());
+    MARKDOWN_ACTIONS['editor.markdown.plainText'](makeCtx());
     MARKDOWN_ACTIONS['editor.markdown.imageBlock'](makeCtx());
     expect(h.insertTable).toHaveBeenCalled();
     expect(h.insertMath).toHaveBeenCalled();
     expect(h.insertMermaid).toHaveBeenCalled();
+    expect(h.insertPlainText).toHaveBeenCalled();
     expect(h.insertImageBlock).toHaveBeenCalled();
   });
 

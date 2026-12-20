@@ -22,6 +22,7 @@ import {
   schemaCtx,
   serializerCtx
 } from '@milkdown/kit/core';
+import { codeBlockConfig } from '@milkdown/kit/component/code-block';
 import { Selection } from '@milkdown/kit/prose/state';
 import { buildCrepe } from './crepe-setup';
 import {
@@ -180,4 +181,32 @@ it('keeps an empty task item a task', () => {
   expect(item?.type.name).toBe('list_item');
   expect(item?.attrs.checked).toBe(false);
   expect(item?.textContent).toBe('');
+});
+
+it('keeps a plain text block as written and marks it for its style', () => {
+  const doc = [
+    '`````plain-text',
+    'KEY=pa*ss*_word_\\_<b>',
+    '',
+    '  ````',
+    '# not a heading',
+    '`````',
+    '',
+    '```text',
+    'code',
+    '```'
+  ].join('\n');
+  load(doc);
+  expect(roundTrip().trimEnd()).toBe(doc);
+  expect(host.querySelectorAll('.milkdown-code-block')).toHaveLength(2);
+  expect(
+    host.querySelectorAll('.milkdown-code-block.plain-text-block')
+  ).toHaveLength(1);
+});
+
+it('adds its languages to the picker without dropping any', () => {
+  const names = crepe.editor.ctx
+    .get(codeBlockConfig.key)
+    .languages.map((language) => language.name);
+  expect(names.slice(0, 3)).toEqual(['plain-text', 'Mermaid', 'C']);
 });

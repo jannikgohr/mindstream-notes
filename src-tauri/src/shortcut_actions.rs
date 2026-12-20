@@ -220,32 +220,22 @@ fn template(input: &Input) -> Option<Template> {
         )),
         Input::StickyNote(text) => Some((
             "Untitled",
-            Some(with_hard_breaks(text)),
+            Some(sticky_note_body(text)),
             crate::notes::NoteKind::Markdown,
         )),
     }
 }
 
-/// The text as Markdown that keeps its lines apart: the editor draws a plain
-/// line break inside a paragraph as a space. Code blocks need no help.
-fn with_hard_breaks(text: &str) -> String {
-    let mut body = String::with_capacity(text.len());
-    let mut fenced = false;
-    let mut lines = text.lines().peekable();
-    while let Some(line) = lines.next() {
-        let fence = line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~");
-        fenced ^= fence;
-        body.push_str(line);
-        let joins_next =
-            !line.trim().is_empty() && lines.peek().is_some_and(|next| !next.trim().is_empty());
-        if joins_next && !fenced && !fence {
-            body.push_str("  ");
-        }
-        if lines.peek().is_some() {
-            body.push('\n');
-        }
-    }
-    body
+/// The text as the editor's plain text block (`plain-text.ts`), which shows it
+/// exactly as it was. The fence outgrows any run of backticks in the text.
+fn sticky_note_body(text: &str) -> String {
+    let longest = text
+        .split(|c| c != '`')
+        .map(str::len)
+        .max()
+        .unwrap_or_default();
+    let fence = "`".repeat(longest.max(2) + 1);
+    format!("{fence}plain-text\n{text}\n{fence}\n")
 }
 
 fn create_note(conn: &rusqlite::Connection, (title, body, kind): Template) -> AppResult<String> {
@@ -392,16 +382,20 @@ mod tests {
     }
 
     #[test]
-    fn a_converted_sticky_note_keeps_its_text_and_lines() {
+    fn a_converted_sticky_note_is_a_plain_text_block() {
         let db = crate::db::open_memory_for_tests();
-        let text = "A=1\nB=2\n\n```\nx\ny\n```\nend";
-        let input = Input::StickyNote(text.into());
-        let id = db
-            .with_conn(|conn| create_note(conn, template(&input).unwrap()))
-            .unwrap();
-        let note = db.with_conn(|conn| crate::notes::load(conn, &id)).unwrap();
-        assert_eq!(note.body, "A=1  \nB=2\n\n```\nx\ny\n```\nend");
-        assert_eq!(note.summary.title, "Untitled");
+        for (text, body) in [
+            ("A=1\n\nB=*2*", "```plain-text\nA=1\n\nB=*2*\n```\n"),
+            ("````\nx\n```", "`````plain-text\n````\nx\n```\n`````\n"),
+        ] {
+            let input = Input::StickyNote(text.into());
+            let id = db
+                .with_conn(|conn| create_note(conn, template(&input).unwrap()))
+                .unwrap();
+            let note = db.with_conn(|conn| crate::notes::load(conn, &id)).unwrap();
+            assert_eq!(note.body, body);
+            assert_eq!(note.summary.title, "Untitled");
+        }
     }
 
     #[test]

@@ -192,6 +192,7 @@ describe('catalogue consistency', () => {
   it('ships non-code advanced markdown toolbar actions unset by default', () => {
     const advancedIds = [
       'editor.markdown.imageBlock',
+      'editor.markdown.plainText',
       'editor.markdown.table',
       'editor.markdown.math',
       'editor.markdown.mermaidDiagram'

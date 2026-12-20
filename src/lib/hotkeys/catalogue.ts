@@ -461,6 +461,13 @@ export const HOTKEY_COMMANDS: CommandDefinition[] = [
     defaultBinding: 'mod+shift+c'
   },
   {
+    id: 'editor.markdown.plainText',
+    scope: 'editor',
+    editorKind: 'markdown',
+    labelKey: 'hotkeys.command.editor.markdown.plainText',
+    defaultBinding: null
+  },
+  {
     id: 'editor.markdown.table',
     scope: 'editor',
     editorKind: 'markdown',

@@ -96,6 +96,7 @@ describe('toolbar catalogue', () => {
       [
         ['image', 'editor.markdown.imageBlock'],
         ['code', 'editor.markdown.codeBlock'],
+        ['plainText', 'editor.markdown.plainText'],
         ['table', 'editor.markdown.table'],
         ['math', 'editor.markdown.math'],
         ['mermaid', 'editor.markdown.mermaidDiagram']

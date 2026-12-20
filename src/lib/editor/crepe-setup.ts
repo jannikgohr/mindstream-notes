@@ -27,6 +27,7 @@ import { collab } from '@milkdown/plugin-collab';
 // directly — keeps us from declaring a transitive dep that's already
 // bundled through @milkdown/kit.
 import { listener } from '@milkdown/kit/plugin/listener';
+import { codeBlockConfig } from '@milkdown/kit/component/code-block';
 import { uploadConfig } from '@milkdown/kit/plugin/upload';
 import type { AssetBridge } from '$lib/assets/bridge';
 import { isImageFile, normalizeImageFile } from '$lib/file-drop';
@@ -34,6 +35,7 @@ import { tUi } from '$lib/settings/i18n.svelte';
 import { $prose } from '@milkdown/kit/utils';
 import { Plugin } from '@milkdown/kit/prose/state';
 import {
+  addCodeBlockMenuItem,
   addMermaidMenuItem,
   autoPair,
   browserSpellcheckPlugin,
@@ -46,6 +48,10 @@ import {
   isEmptyParagraph,
   markdownSearchPlugins,
   mermaidLanguageDescription,
+  PLAIN_TEXT_LANG,
+  plainTextBlocks,
+  plainTextIcon,
+  plainTextLanguageDescription,
   preserveBlankLines,
   renderMermaidPreview,
   stripPastedInterBlockWhitespace,
@@ -197,21 +203,25 @@ export function buildCrepe(opts: CrepeSetupOptions): Crepe {
   //   slashMenu.root — takes the menu out of the scrolling pane, where an
   //     absolutely positioned box of its size adds its own height to how
   //     far the note can scroll (see floating-portal.ts).
-  //   buildMenu — extends the Advanced group with a "Mermaid diagram"
-  //     entry so the feature is discoverable without users having to know
-  //     the `mermaid` language string.
+  //   buildMenu — extends the Advanced group with "Plain text" and "Mermaid
+  //     diagram", so nobody has to know their language strings.
+  const plainTextLabel = tUi('editor.menu.plainText');
   const slashPortal = opts.mobile ? null : createFloatingPortal(opts.host);
   const blockEditConfig = slashPortal
     ? {
         [Crepe.Feature.BlockEdit]: {
           slashMenu: { root: slashPortal.root },
-          ...(opts.mermaidEnabled
-            ? {
-                buildMenu: (builder: SlashMenuBuilder) => {
-                  addMermaidMenuItem(builder, tUi('editor.menu.mermaid'));
-                }
-              }
-            : {})
+          buildMenu: (builder: SlashMenuBuilder) => {
+            addCodeBlockMenuItem(builder, {
+              key: 'plain-text',
+              label: plainTextLabel,
+              icon: plainTextIcon,
+              language: PLAIN_TEXT_LANG
+            });
+            if (opts.mermaidEnabled) {
+              addMermaidMenuItem(builder, tUi('editor.menu.mermaid'));
+            }
+          }
         }
       }
     : {};
@@ -224,19 +234,11 @@ export function buildCrepe(opts: CrepeSetupOptions): Crepe {
       [Crepe.Feature.Placeholder]: { text: tUi('editor.placeholder') },
       [Crepe.Feature.ImageBlock]: imageBlockConfig,
       ...blockEditConfig,
-      ...(opts.mermaidEnabled
-        ? {
-            [Crepe.Feature.CodeMirror]: {
-              renderPreview: renderMermaidPreview,
-              // Surface Mermaid in the code-block language dropdown.
-              // Without an entry here the picker shows "No result" for
-              // any search — the user can still type `mermaid` into the
-              // input field (or use the slash menu / toolbar), but the
-              // entry-in-the-list path goes through this array.
-              languages: [mermaidLanguageDescription]
-            }
-          }
-        : {})
+      [Crepe.Feature.CodeMirror]: {
+        ...(opts.mermaidEnabled ? { renderPreview: renderMermaidPreview } : {}),
+        renderLanguage: (language) =>
+          language === PLAIN_TEXT_LANG ? plainTextLabel : language
+      }
     }
   });
 
@@ -265,6 +267,17 @@ export function buildCrepe(opts: CrepeSetupOptions): Crepe {
   // `ctx.update` spreads the previous value so Milkdown's internal `handlers` /
   // `encode` entries are preserved.
   crepe.editor.config((ctx) => {
+    // The entries of the code block's language picker. Crepe's own `languages`
+    // option is merged over its list by index, so it would replace C and C++.
+    ctx.update(codeBlockConfig.key, (prev) => ({
+      ...prev,
+      languages: [
+        plainTextLanguageDescription(plainTextLabel),
+        ...(opts.mermaidEnabled ? [mermaidLanguageDescription] : []),
+        ...prev.languages
+      ]
+    }));
+
     // Crepe only checks `file.type`, but native desktop drags can leave it
     // blank. Use the same extension fallback as the window drop router and
     // normalise the file before storing it so the asset keeps its MIME type.
@@ -361,6 +374,8 @@ export function buildCrepe(opts: CrepeSetupOptions): Crepe {
   // a paragraph of spaces. Unconditional: it's a correctness fix for our own
   // copy/paste, not a feature.
   crepe.editor.use(stripPastedInterBlockWhitespace);
+
+  crepe.editor.use(plainTextBlocks(plainTextLabel));
 
   crepe.editor.use(collab);
 

@@ -22,6 +22,7 @@ import {
   insertImageBlock,
   insertMath,
   insertMermaid,
+  insertPlainText,
   insertTable,
   isInCodeOrList
 } from '$lib/components/editor-toolbar/commands';
@@ -130,6 +131,7 @@ export const MARKDOWN_ACTIONS: Record<string, (ctx: Ctx) => void> = {
   'editor.markdown.taskList': switchListAction('task'),
   'editor.markdown.imageBlock': insertImageBlock,
   'editor.markdown.codeBlock': turnIntoCodeBlock,
+  'editor.markdown.plainText': insertPlainText,
   'editor.markdown.table': insertTable,
   'editor.markdown.math': insertMath,
   'editor.markdown.mermaidDiagram': insertMermaid
