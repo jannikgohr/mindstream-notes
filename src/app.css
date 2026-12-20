@@ -1323,7 +1323,7 @@ body.dv-tab-dragging
  * chrome (header, language picker, search box) blends in either way.
  */
 .milkdown .cm-editor {
-  background: var(--crepe-color-surface-low);
+  background: var(--crepe-color-surface);
   color: var(--crepe-color-on-surface);
   border-radius: 0.5rem;
 }
@@ -1331,6 +1331,32 @@ body.dv-tab-dragging
 .dark .milkdown .cm-editor {
   /* oneDark already sets a dark background; defer to it. */
   background: transparent;
+}
+
+/*
+ * Copied from Crepe's code-mirror.css. Its copies sit in the vendor layer,
+ * so CodeMirror's injected theme, and Tailwind's `w-6 h-6` on the icon,
+ * would win over them.
+ */
+.milkdown .milkdown-code-block .cm-gutters {
+  background: var(--crepe-color-surface);
+}
+.milkdown .milkdown-code-block .cm-panel input {
+  background: var(--crepe-color-surface-low);
+}
+.milkdown .milkdown-code-block .cm-panel > button {
+  background: var(--crepe-color-surface-low);
+  color: var(--crepe-color-on-surface-variant);
+  border: 1px solid var(--crepe-color-outline);
+  font-weight: 600;
+  border-radius: 4px;
+}
+.milkdown .milkdown-code-block .cm-panel > button:hover {
+  background: var(--crepe-color-hover);
+}
+.milkdown .milkdown-code-block .language-button .expand-icon svg {
+  width: 14px;
+  height: 14px;
 }
 
 /* Let dockview own pointer routing while a tab/group drag is in flight. */
