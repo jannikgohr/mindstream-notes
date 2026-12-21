@@ -79,7 +79,9 @@ export function checkVariants(bundle) {
  */
 export function rustUiKeys(source) {
   return [
-    ...source.matchAll(/\b(?:t_ui|native_text)\([^;"]*?,\s*"([\w.]+)"/g)
+    ...source.matchAll(
+      /\b(?:t_ui|native_text)\((?:[^;{}"]|"[^"]*")*?,\s*"([^"]+)"/g
+    )
   ].map((match) => match[1]);
 }
 

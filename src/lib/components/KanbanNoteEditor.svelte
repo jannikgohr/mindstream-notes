@@ -56,7 +56,7 @@
     Willow,
     WillowDark,
     getEditorItems,
-    getPriorityOptions,
+    localizedPriorityOptions,
     registerEditorItem
   } from '@mindstream/svelte-kanban';
   import type {
@@ -336,7 +336,7 @@
 
   const cardShape = $derived<CardShape>({
     description: true,
-    priority: { data: getPriorityOptions() },
+    priority: { data: localizedPriorityOptions(widgetLanguage) },
     progress: true,
     deadline: true,
     tags: labelOptions.length > 0 ? { data: labelOptions, max: 4 } : true,
@@ -378,7 +378,7 @@
   const canUndo = $derived(undoDepth > 0);
   const canRedo = $derived(redoDepth > 0);
   const priorityOptions = $derived(
-    getPriorityOptions().map((option) => ({
+    localizedPriorityOptions(widgetLanguage).map((option) => ({
       id: Number(option.id),
       label: String(option.label)
     }))

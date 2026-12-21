@@ -76,12 +76,15 @@ test('finds the ui keys Rust asks for', () => {
           app,
           "nativeDialog.recovery.setAside",
       )
+      t_ui("en", "data.importNotes.kind.joplin-raw")
       fn t_ui(language_code: &str, key: &str) -> String {
+          let pair = ("a", "not.a.key");
     `),
     [
       'nativeMenu.app.quit',
       'nativeDialog.unresponsive',
-      'nativeDialog.recovery.setAside'
+      'nativeDialog.recovery.setAside',
+      'data.importNotes.kind.joplin-raw'
     ]
   );
 });
