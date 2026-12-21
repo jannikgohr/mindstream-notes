@@ -81,3 +81,35 @@ test('finds the ui keys Rust asks for', () => {
     ]
   );
 });
+test('asks for the plural forms of the language', () => {
+  const reference = { n: { one: '1 note', other: '{count} notes' } };
+  assert.deepEqual(
+    compareBundles(
+      reference,
+      {
+        n: { one: '1 notatka', few: '{count} notatki', many: '{count} notatek' }
+      },
+      {},
+      'pl'
+    ),
+    ['n.other: missing translation']
+  );
+  assert.deepEqual(
+    compareBundles(
+      reference,
+      { n: { other: '{count} ノート', one: 'x' } },
+      {},
+      'ja'
+    ),
+    ['n.one: extra translation']
+  );
+  assert.deepEqual(
+    compareBundles(
+      reference,
+      { n: { one: '1 Notiz', other: 'Notizen' } },
+      {},
+      'de'
+    ),
+    ['n.other: placeholder mismatch']
+  );
+});

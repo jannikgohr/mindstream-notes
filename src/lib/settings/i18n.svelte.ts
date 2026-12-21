@@ -207,9 +207,53 @@ export function tUiFormat(
   key: UiKey,
   vars: Record<string, string | number>
 ): string {
-  return tUi(key).replace(/\{(\w+)\}/g, (slot, name: string) =>
+  return fill(tUi(key), vars);
+}
+
+function fill(text: string, vars: Record<string, string | number>): string {
+  return text.replace(/\{(\w+)\}/g, (slot, name: string) =>
     name in vars ? String(vars[name]) : slot
   );
+}
+
+type PluralBase<K> = K extends `${infer Base}.other` ? Base : never;
+/** A `ui` key with plural forms: `key.one`, `key.few`, …, and `key.other`. */
+export type PluralKey = PluralBase<UiKey>;
+
+const pluralRules = new Map<string, Intl.PluralRules>();
+
+function pluralForm(
+  bundle: I18nBundle,
+  language: string,
+  key: string,
+  count: number
+) {
+  let rules = pluralRules.get(language);
+  if (!rules) {
+    rules = new Intl.PluralRules(language);
+    pluralRules.set(language, rules);
+  }
+  return (
+    pick(bundle.ui, `${key}.${rules.select(count)}`) ??
+    pick(bundle.ui, `${key}.other`)
+  );
+}
+
+/**
+ * The form of `key` for `count` in the active language, with `{count}` and
+ * `vars` filled in. The active language is tried whole before English, so a
+ * missing form never mixes in English grammar.
+ */
+export function tUiCount(
+  key: PluralKey,
+  count: number,
+  vars: Record<string, string | number> = {}
+): string {
+  const text =
+    pluralForm(i18n.bundle, i18n.language, key, count) ??
+    pluralForm(FALLBACK, DEFAULT_LANGUAGE, key, count) ??
+    key;
+  return fill(text, { count, ...vars });
 }
 
 // Initialize language from localStorage on first load (browser-only).

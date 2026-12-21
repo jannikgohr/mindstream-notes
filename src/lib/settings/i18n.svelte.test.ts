@@ -6,6 +6,7 @@ import {
   tDescription,
   tLabel,
   tUi,
+  tUiCount,
   tUiFormat,
   tValue
 } from './i18n.svelte';
@@ -173,6 +174,32 @@ describe('tUiFormat', () => {
     expect(tUiFormat('nonexistent.ui.key' as never, { count: 1 })).toBe(
       'nonexistent.ui.key'
     );
+  });
+});
+
+describe('tUiCount', () => {
+  it('picks the form for the count and fills it in', () => {
+    expect(tUiCount('metadata.content.wordCount', 1)).toBe('1 word');
+    expect(tUiCount('metadata.content.wordCount', 0)).toBe('0 words');
+    expect(
+      tUiCount('sharing.access.revokeLinks.message', 2, { name: 'ada' })
+    ).toMatch(/^This folder has 2 open invite links\. ada can't/);
+  });
+
+  it("uses the language's own forms, then its other form", () => {
+    i18n.language = 'pl';
+    i18n.bundle = {
+      ...en,
+      ui: {
+        'metadata.content.wordCount.one': '{count} słowo',
+        'metadata.content.wordCount.few': '{count} słowa',
+        'metadata.content.wordCount.other': '{count} słów'
+      }
+    } as typeof i18n.bundle;
+    expect(tUiCount('metadata.content.wordCount', 1)).toBe('1 słowo');
+    expect(tUiCount('metadata.content.wordCount', 3)).toBe('3 słowa');
+    expect(tUiCount('metadata.content.wordCount', 5)).toBe('5 słów');
+    expect(tUiCount('metadata.attachments', 1)).toBe('1 file');
   });
 });
 

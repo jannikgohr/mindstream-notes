@@ -84,13 +84,45 @@ export function rustUiKeys(source) {
 }
 
 /**
+ * The keys a translation into `language` must have, each with the English
+ * text it translates. A plural (an English `x.one` and `x.other`) needs the
+ * forms `language` has, which English may not: `x.few` translates `x.other`.
+ * @param {Record<string, unknown>} source
+ * @param {string} language
+ */
+function expectedKeys(source, language) {
+  const plurals = Object.keys(source)
+    .filter(
+      (key) => key.endsWith('.other') && `${key.slice(0, -6)}.one` in source
+    )
+    .map((key) => key.slice(0, -6));
+  const forms = new Intl.PluralRules(language).resolvedOptions()
+    .pluralCategories;
+  const expected = { ...source };
+  for (const base of plurals) {
+    delete expected[`${base}.one`];
+    delete expected[`${base}.other`];
+    for (const form of forms)
+      expected[`${base}.${form}`] =
+        source[`${base}.${form}`] ?? source[`${base}.other`];
+  }
+  return expected;
+}
+
+/**
  * Compare keys, interpolation variables and explicitly reviewed identical text.
  * @param {unknown} reference
  * @param {unknown} translated
  * @param {Record<string, unknown>} allowedIdentical
+ * @param {string} language
  */
-export function compareBundles(reference, translated, allowedIdentical = {}) {
-  const source = leaves(reference);
+export function compareBundles(
+  reference,
+  translated,
+  allowedIdentical = {},
+  language = 'en'
+) {
+  const source = expectedKeys(leaves(reference), language);
   const target = leaves(translated);
   const errors = [];
   for (const [key, value] of Object.entries(source)) {
@@ -122,7 +154,7 @@ export function compareBundles(reference, translated, allowedIdentical = {}) {
 function report(name, reference, translations, allowedFor) {
   let failed = false;
   for (const [code, bundle] of Object.entries(translations)) {
-    const errors = compareBundles(reference, bundle, allowedFor(code));
+    const errors = compareBundles(reference, bundle, allowedFor(code), code);
     for (const error of errors)
       console.error(`[i18n] ${name} ${code}: ${error}`);
     if (errors.length) failed = true;

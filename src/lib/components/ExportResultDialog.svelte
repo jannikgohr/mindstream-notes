@@ -32,7 +32,7 @@
     DataResultTone
   } from './export-result-dialog.svelte';
   import { openFolder } from '$lib/api';
-  import { tUi, type UiKey } from '$lib/settings/i18n.svelte';
+  import { tUi, tUiCount, type UiKey } from '$lib/settings/i18n.svelte';
   import { prefersReducedMotion } from '$lib/reduce-motion.svelte';
   import type { Component } from 'svelte';
 
@@ -130,10 +130,6 @@
     item.resolve(action ?? item.defaultAction ?? 'close');
   }
 
-  function plural(n: number, oneKey: UiKey, otherKey: UiKey): string {
-    return n === 1 ? tUi(oneKey) : tUi(otherKey);
-  }
-
   function replaceValues(
     key: UiKey,
     values: Record<string, string | number | boolean> | undefined
@@ -152,8 +148,8 @@
   }
 
   function chipLabel(chip: DataResultChip): string {
-    if (typeof chip.count === 'number' && chip.oneKey && chip.otherKey) {
-      return plural(chip.count, chip.oneKey, chip.otherKey);
+    if (typeof chip.count === 'number' && chip.pluralKey) {
+      return tUiCount(chip.pluralKey, chip.count);
     }
     return chip.labelKey ? tUi(chip.labelKey) : '';
   }

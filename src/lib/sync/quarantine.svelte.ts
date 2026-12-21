@@ -12,7 +12,7 @@ import {
   notificationState,
   upsertNotification
 } from '$lib/notifications/store.svelte';
-import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
+import { tUi, tUiCount } from '$lib/settings/i18n.svelte';
 
 export const quarantine = $state<{ items: QuarantinedItem[] }>({ items: [] });
 
@@ -51,12 +51,7 @@ export function reportQuarantine(items: readonly QuarantinedItem[]): void {
     createdAt: shown?.createdAt ?? Date.now(),
     entries: items.map((item) => `${item.space ?? ''}/${item.uid}`),
     data: {
-      title:
-        items.length === 1
-          ? tUi('notifications.sync.quarantine.title.one')
-          : tUiFormat('notifications.sync.quarantine.title.other', {
-              count: items.length
-            }),
+      title: tUiCount('notifications.sync.quarantine.title', items.length),
       message: tUi('notifications.sync.quarantine.message')
     },
     onOpen: () => openQuarantineDialog()

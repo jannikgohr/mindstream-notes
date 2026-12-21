@@ -16,7 +16,7 @@
   import { accountServerInfo } from '$lib/api/account';
   import { authSession, serverTypeForSession } from '$lib/api/auth.svelte';
   import { tree } from '$lib/stores/tree.svelte';
-  import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
+  import { tUi, tUiCount } from '$lib/settings/i18n.svelte';
   import {
     closeCollectionShareDialog,
     setShareDialogView,
@@ -178,12 +178,9 @@
     if (open.length === 0) return;
     const revoke = await confirm({
       title: tUi('sharing.access.revokeLinks.title'),
-      message: tUiFormat(
-        open.length === 1
-          ? 'sharing.access.revokeLinks.message.one'
-          : 'sharing.access.revokeLinks.message.other',
-        { count: open.length, name: username }
-      ),
+      message: tUiCount('sharing.access.revokeLinks.message', open.length, {
+        name: username
+      }),
       confirmLabel: tUi('sharing.access.revokeLinks.confirm'),
       cancelLabel: tUi('sharing.access.revokeLinks.keep'),
       destructive: true
