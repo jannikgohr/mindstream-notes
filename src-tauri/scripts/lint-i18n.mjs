@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -55,29 +55,76 @@ export function compareBundles(reference, translated, allowedIdentical = {}) {
   return errors;
 }
 
+/**
+ * @param {string} name
+ * @param {unknown} reference
+ * @param {Record<string, unknown>} translations
+ * @param {(code: string) => Record<string, unknown>} allowedFor
+ */
+function report(name, reference, translations, allowedFor) {
+  let failed = false;
+  for (const [code, bundle] of Object.entries(translations)) {
+    const errors = compareBundles(reference, bundle, allowedFor(code));
+    for (const error of errors)
+      console.error(`[i18n] ${name} ${code}: ${error}`);
+    if (errors.length) failed = true;
+    else
+      console.log(
+        `[i18n] ${name} ${code}: keys, placeholders and reviewed identical values match`
+      );
+  }
+  return failed;
+}
+
+/**
+ * Allowed identical text for a bundled plugin lives in the same file as the
+ * app's, under `plugins/<dir>:<key>`.
+ * @param {Record<string, unknown>} allowed
+ * @param {string} plugin
+ */
+function pluginAllowed(allowed, plugin) {
+  const prefix = `plugins/${plugin}:`;
+  return Object.fromEntries(
+    Object.entries(allowed)
+      .filter(([key]) => key.startsWith(prefix))
+      .map(([key, value]) => [key.slice(prefix.length), value])
+  );
+}
+
 if (
   process.argv[1] &&
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
-  const dir = resolve(here, '../../src/lib/settings/i18n');
-  const load = (/** @type {string} */ code) =>
-    JSON.parse(readFileSync(join(dir, `${code}.json`), 'utf8'));
-  const reference = load('en');
-  const allowed = JSON.parse(
-    readFileSync(join(here, 'i18n-identical.json'), 'utf8')
+  const root = resolve(here, '../..');
+  const dir = join(root, 'src/lib/settings/i18n');
+  const readJson = (/** @type {string} */ path) =>
+    JSON.parse(readFileSync(path, 'utf8'));
+  const allowed = readJson(join(here, 'i18n-identical.json'));
+  const allowedFor = (/** @type {string} */ code) => allowed[code] ?? {};
+  const translations = Object.fromEntries(
+    readdirSync(dir)
+      .filter((file) => file.endsWith('.json') && file !== 'en.json')
+      .map((file) => [file.slice(0, -5), readJson(join(dir, file))])
   );
-  let failed = false;
-  for (const file of readdirSync(dir).filter(
-    (file) => file.endsWith('.json') && file !== 'en.json'
-  )) {
-    const code = file.slice(0, -5);
-    const errors = compareBundles(reference, load(code), allowed[code]);
-    for (const error of errors) console.error(`[i18n] ${code}: ${error}`);
-    if (errors.length) failed = true;
-    else
-      console.log(
-        `[i18n] ${code}: keys, placeholders and reviewed identical values match`
-      );
+  let failed = report(
+    'app',
+    readJson(join(dir, 'en.json')),
+    translations,
+    allowedFor
+  );
+
+  const pluginsDir = join(root, 'plugins');
+  for (const plugin of readdirSync(pluginsDir)) {
+    const manifest = join(pluginsDir, plugin, 'manifest.json');
+    if (!existsSync(manifest)) continue;
+    const { en, ...rest } = readJson(manifest).contributes?.i18n ?? {};
+    if (!en) continue;
+    if (
+      report(`plugin ${plugin}`, en, rest, (code) =>
+        pluginAllowed(allowedFor(code), plugin)
+      )
+    )
+      failed = true;
   }
   if (failed) process.exitCode = 1;
 }
