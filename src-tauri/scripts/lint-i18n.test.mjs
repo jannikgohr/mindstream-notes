@@ -30,11 +30,15 @@ test('requires exact reviewed text for untranslated values', () => {
   );
   assert.deepEqual(
     compareBundles({ a: 'Changed' }, { a: 'Changed' }, { a: 'Sync' }),
-    ['a: identical text needs review']
+    ['a: identical text needs review', 'a: stale identical-text entry']
   );
   assert.deepEqual(compareBundles({ a: 'Hello' }, { a: 'Hello' }), [
     'a: identical text needs review'
   ]);
+  assert.deepEqual(
+    compareBundles({ a: 'Hallo' }, { a: 'Moin' }, { a: 'Hallo', gone: 'X' }),
+    ['a: stale identical-text entry', 'gone: stale identical-text entry']
+  );
 });
 test('rejects non-string values', () => {
   assert.deepEqual(compareBundles({ a: 'Hello' }, { a: 12 }), [

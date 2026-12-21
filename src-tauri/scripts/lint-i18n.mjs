@@ -142,6 +142,9 @@ export function compareBundles(
   }
   for (const key of Object.keys(target))
     if (!(key in source)) errors.push(`${key}: extra translation`);
+  for (const [key, value] of Object.entries(allowedIdentical))
+    if (source[key] !== value || target[key] !== value)
+      errors.push(`${key}: stale identical-text entry`);
   return errors;
 }
 
@@ -191,6 +194,12 @@ if (
     JSON.parse(readFileSync(path, 'utf8'));
   const allowed = readJson(join(here, 'i18n-identical.json'));
   const allowedFor = (/** @type {string} */ code) => allowed[code] ?? {};
+  const appAllowed = (/** @type {string} */ code) =>
+    Object.fromEntries(
+      Object.entries(allowedFor(code)).filter(
+        ([key]) => !key.startsWith('plugins/')
+      )
+    );
   const translations = Object.fromEntries(
     readdirSync(dir)
       .filter((file) => file.endsWith('.json') && file !== 'en.json')
@@ -210,7 +219,7 @@ if (
         failed = true;
       }
   }
-  if (report('app', reference, translations, allowedFor)) failed = true;
+  if (report('app', reference, translations, appAllowed)) failed = true;
 
   const pluginsDir = join(root, 'plugins');
   for (const plugin of readdirSync(pluginsDir)) {
