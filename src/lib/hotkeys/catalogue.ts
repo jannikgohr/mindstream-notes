@@ -56,14 +56,18 @@ import {
   ui
 } from '$lib/state.svelte';
 import type { CommandScope, EditorKind } from './types';
+import { tUi, type UiKey } from '$lib/settings/i18n.svelte';
 
-interface BaseCommand {
+type BaseCommand = {
   id: string;
-  labelKey: string;
   defaultBinding: string | null;
-}
+} & (
+  | { labelKey: UiKey }
+  /** Plugin commands resolve their label through plugin i18n. */
+  | { label: () => string }
+);
 
-export interface GlobalCommand extends BaseCommand {
+export type GlobalCommand = BaseCommand & {
   scope: 'global';
   /**
    * Direct invocation. Runs synchronously from the manager's keydown
@@ -78,14 +82,21 @@ export interface GlobalCommand extends BaseCommand {
    * Returning void counts as handled.
    */
   run: () => boolean | void;
-}
+};
 
-export interface EditorCommand extends BaseCommand {
+/** Editor kinds with commands of their own, each with a group heading. */
+export type CommandEditorKind = Exclude<EditorKind, 'kanban' | 'plugin'>;
+
+export type EditorCommand = BaseCommand & {
   scope: 'editor';
-  editorKind: EditorKind;
-}
+  editorKind: CommandEditorKind;
+};
 
 export type CommandDefinition = GlobalCommand | EditorCommand;
+
+export function commandLabel(cmd: CommandDefinition): string {
+  return 'label' in cmd ? cmd.label() : tUi(cmd.labelKey);
+}
 
 type RootNoteKind = 'markdown' | 'freeform' | 'ink';
 
@@ -282,14 +293,14 @@ export const HOTKEY_COMMANDS: CommandDefinition[] = [
     scope: 'global',
     labelKey: 'hotkeys.command.global.toggleNoteOverview',
     defaultBinding: null,
-    run: () => toggleLeftSidebar()
+    run: () => void toggleLeftSidebar()
   },
   {
     id: 'global.toggleNoteMetadata',
     scope: 'global',
     labelKey: 'hotkeys.command.global.toggleNoteMetadata',
     defaultBinding: null,
-    run: () => toggleRightSidebar()
+    run: () => void toggleRightSidebar()
   },
   {
     id: 'global.addTag',
@@ -647,7 +658,7 @@ export function allHotkeyCommands(): CommandDefinition[] {
  *  iterate and never has to know about the underlying flat list. */
 export interface CommandGroup {
   scope: CommandScope;
-  editorKind: EditorKind | null;
+  editorKind: CommandEditorKind | null;
   commands: CommandDefinition[];
 }
 
@@ -697,15 +708,14 @@ export function displayCommandGroups(
   return next;
 }
 
-export function displayCommandGroupLabel(
-  group: DisplayCommandGroup,
-  translate: (key: string) => string
-): string {
+export function displayCommandGroupLabel(group: DisplayCommandGroup): string {
   if (group.displayScope === 'globalShortcuts') {
-    return translate('hotkeys.group.globalShortcuts');
+    return tUi('hotkeys.group.globalShortcuts');
   }
-  if (group.scope === 'global') return translate('hotkeys.group.global');
-  return translate(`hotkeys.group.editor.${group.editorKind}`);
+  if (group.scope === 'global' || !group.editorKind) {
+    return tUi('hotkeys.group.global');
+  }
+  return tUi(`hotkeys.group.editor.${group.editorKind}`);
 }
 
 export function hotkeyTextMatches(query: string, terms: string[]): boolean {

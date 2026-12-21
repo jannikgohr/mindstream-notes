@@ -44,8 +44,6 @@ vi.mock('$lib/api/auth.svelte', () => ({ refreshAuthSession }));
 // on — and the real module still provides `setLanguage`, which the
 // settings store's import-time hydration reaches for.
 
-import de from '$lib/settings/i18n/de.json';
-import en from '$lib/settings/i18n/en.json';
 import type { SyncFormatHold, SyncLimitReached } from '$lib/api/events';
 import {
   dismissNotification,
@@ -60,10 +58,7 @@ import {
   reportServerUnreachable,
   reportSessionEnded,
   reportFormatHolds,
-  reportSyncLimits,
-  SYNC_FORMAT_UI_KEYS,
-  SYNC_LIMIT_UI_KEYS,
-  SYNC_PROTOCOL_UI_KEYS
+  reportSyncLimits
 } from './sync-status';
 
 const VAULT_FULL: SyncLimitReached = {
@@ -295,17 +290,6 @@ describe('reportSyncLimits', () => {
       'sync-offline'
     ]);
   });
-
-  it('has every sentence in both languages, with the same slots', () => {
-    const slots = (text: string) => (text.match(/\{\w+\}/g) ?? []).sort();
-    for (const key of SYNC_LIMIT_UI_KEYS) {
-      const english = (en.ui as Record<string, string>)[key];
-      const german = (de.ui as Record<string, string>)[key];
-      expect(english, `en ${key}`).toBeTypeOf('string');
-      expect(german, `de ${key}`).toBeTypeOf('string');
-      expect(slots(german), key).toEqual(slots(english));
-    }
-  });
 });
 
 describe('reportFormatHolds', () => {
@@ -340,17 +324,6 @@ describe('reportFormatHolds', () => {
     ]);
     reportFormatHolds([]);
     expect(notificationState.items).toHaveLength(0);
-  });
-
-  it('has every sentence in both languages, with the same slots', () => {
-    const slots = (text: string) => (text.match(/\{\w+\}/g) ?? []).sort();
-    for (const key of [...SYNC_FORMAT_UI_KEYS, ...SYNC_PROTOCOL_UI_KEYS]) {
-      const english = (en.ui as Record<string, string>)[key];
-      const german = (de.ui as Record<string, string>)[key];
-      expect(english, `en ${key}`).toBeTypeOf('string');
-      expect(german, `de ${key}`).toBeTypeOf('string');
-      expect(slots(german), key).toEqual(slots(english));
-    }
   });
 });
 

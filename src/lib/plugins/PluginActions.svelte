@@ -18,7 +18,7 @@
     Settings as SettingsIcon,
     Shield
   } from '@lucide/svelte';
-  import { tUi } from '$lib/settings/i18n.svelte';
+  import { tUi, type UiKey } from '$lib/settings/i18n.svelte';
   import { tooltip } from '$lib/actions/tooltip';
   import { isMobile } from '$lib/platform';
   import type { PluginOverviewEntry } from './manage.svelte';
@@ -45,7 +45,7 @@
 
   /** Human label for a permission id (falls back to the raw id if untranslated). */
   function permissionLabel(perm: string): string {
-    return tUi(`plugins.permission.${perm}`);
+    return tUi(`plugins.permission.${perm}` as UiKey);
   }
 
   /**

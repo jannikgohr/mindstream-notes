@@ -19,7 +19,7 @@ import { browserStorageEnabled } from '$lib/browser/commands';
 import { listen, TauriEventName } from '$lib/api/events';
 import type { SyncFormatHold, SyncLimitReached } from '$lib/api/events';
 import { syncNow } from '$lib/api/sync';
-import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
+import { tUi, tUiFormat, type UiKey } from '$lib/settings/i18n.svelte';
 import {
   clearNotificationsByKind,
   notificationState,
@@ -102,25 +102,19 @@ const SYNC_LIMIT_KIND = 'sync-limit' as const;
 /** The `ui` entries for each limit the server names. A limit this app has
  *  no sentence for gets the last one, which says no more than that there
  *  is one. */
-const LIMIT_SENTENCES: Record<string, string> = {
+type LimitSentence = `notifications.sync.limit.${
+  | 'storageFull'
+  | 'planLapsed'
+  | 'itemTooLarge'
+  | 'tooLargeForServer'
+  | 'other'}`;
+const LIMIT_SENTENCES: Record<string, LimitSentence> = {
   storage_full: 'notifications.sync.limit.storageFull',
   plan_lapsed: 'notifications.sync.limit.planLapsed',
   item_too_large: 'notifications.sync.limit.itemTooLarge',
   too_large_for_server: 'notifications.sync.limit.tooLargeForServer'
 };
-const OTHER_LIMIT = 'notifications.sync.limit.other';
-
-/** Every `ui` key the limit notice can ask for, so a test can check the
- *  bundles have them all. */
-export const SYNC_LIMIT_UI_KEYS: readonly string[] = [
-  ...[...Object.values(LIMIT_SENTENCES), OTHER_LIMIT].flatMap((base) => [
-    `${base}.title`,
-    `${base}.message`,
-    `${base}.theirTitle`,
-    `${base}.theirMessage`
-  ]),
-  'notifications.sync.limit.unnamedFolder'
-];
+const OTHER_LIMIT: LimitSentence = 'notifications.sync.limit.other';
 
 /** One notice for the account's own plan, whichever of its spaces ran into
  *  it, and one for each folder that runs on someone else's. */
@@ -186,21 +180,13 @@ export function clearSyncLimits(): void {
 
 const SYNC_FORMAT_KIND = 'sync-format' as const;
 
-/** Every `ui` key the format notice can ask for. */
-export const SYNC_FORMAT_UI_KEYS: readonly string[] = [
-  'notifications.sync.format.vaultTooNew.title',
-  'notifications.sync.format.vaultTooNew.message',
-  'notifications.sync.format.folderTooNew.title',
-  'notifications.sync.format.folderTooNew.message',
-  'notifications.sync.format.waitingForOwner.title',
-  'notifications.sync.format.waitingForOwner.message'
-];
-
 function formatId(hold: SyncFormatHold): string {
   return `sync:format:${hold.folder_id ?? 'vault'}:${hold.reason}`;
 }
 
-function formatSentence(hold: SyncFormatHold): string {
+function formatSentence(
+  hold: SyncFormatHold
+): `notifications.sync.format.${'waitingForOwner' | 'vaultTooNew' | 'folderTooNew'}` {
   if (hold.reason === 'waiting_for_owner') {
     return 'notifications.sync.format.waitingForOwner';
   }
@@ -248,7 +234,7 @@ const SYNC_PROTOCOL_ID = 'sync:protocol';
 
 /** The sentence for each side that needs updating. The messages are the
  *  ones signing in shows for the same refusal. */
-const PROTOCOL_SENTENCES: Record<string, { title: string; message: string }> = {
+const PROTOCOL_SENTENCES: Record<string, { title: UiKey; message: UiKey }> = {
   server_protocol_too_old: {
     title: 'notifications.sync.protocol.serverTooOld.title',
     message: 'account.refusal.serverTooOld'
@@ -258,11 +244,6 @@ const PROTOCOL_SENTENCES: Record<string, { title: string; message: string }> = {
     message: 'account.refusal.serverTooNew'
   }
 };
-
-/** Every `ui` key the protocol notice can ask for. */
-export const SYNC_PROTOCOL_UI_KEYS: readonly string[] = Object.values(
-  PROTOCOL_SENTENCES
-).flatMap(({ title, message }) => [title, message]);
 
 /**
  * Say that sync stopped because the server is on another protocol level

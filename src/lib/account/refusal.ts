@@ -11,12 +11,12 @@
 import { CommandErrorCode } from '$lib/api/core';
 import { isCommandError, toErrorMessage } from '$lib/api/errors';
 import { pushToast } from '$lib/components/toast.svelte';
-import { tUi } from '$lib/settings/i18n.svelte';
+import { tUi, type UiKey } from '$lib/settings/i18n.svelte';
 import { MOVE_REFUSAL_KEYS } from '$lib/stores/move-rules';
 
 /** Reasons with a translated sentence. The key is the reason itself, the
  *  value the `ui` entry that holds the sentence. */
-const SENTENCES: Record<string, string> = {
+const SENTENCES: Record<string, UiKey> = {
   totp_required: 'account.refusal.codeRequired',
   totp_invalid: 'account.refusal.codeInvalid',
   totp_throttled: 'account.refusal.codeThrottled',
@@ -97,9 +97,3 @@ export function toastRefusal(err: unknown): void {
   if (refusalReason(err) === null) throw err;
   pushToast(describeRefusal(err), { variant: 'error' });
 }
-
-/** Every `ui` key this module can ask for, so a test can check the bundles
- *  have them all. */
-export const REFUSAL_UI_KEYS: readonly string[] = [
-  ...new Set([...Object.values(SENTENCES), WRONG_SIGN_IN])
-];

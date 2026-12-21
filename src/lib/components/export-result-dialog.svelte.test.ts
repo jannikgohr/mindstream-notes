@@ -46,7 +46,7 @@ beforeEach(() => {
 describe('showDataResult queue', () => {
   it('enqueues an item and resolves it with the chosen action', async () => {
     const promise = showDataResult({
-      titleKey: 't',
+      titleKey: 'dialog.ok',
       headerIcon: 'archive',
       tone: 'success',
       chips: []
@@ -58,18 +58,21 @@ describe('showDataResult queue', () => {
 
   it('preserves FIFO order across multiple enqueues', () => {
     void showDataResult({
-      titleKey: 'a',
+      titleKey: 'dialog.ok',
       headerIcon: 'archive',
       tone: 'success',
       chips: []
     });
     void showDataResult({
-      titleKey: 'b',
+      titleKey: 'dialog.cancel',
       headerIcon: 'cloud',
       tone: 'neutral',
       chips: []
     });
-    expect(exportResultQueue.items.map((i) => i.titleKey)).toEqual(['a', 'b']);
+    expect(exportResultQueue.items.map((i) => i.titleKey)).toEqual([
+      'dialog.ok',
+      'dialog.cancel'
+    ]);
   });
 });
 

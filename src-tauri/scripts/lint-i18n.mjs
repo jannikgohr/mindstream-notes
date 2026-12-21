@@ -73,6 +73,17 @@ export function checkVariants(bundle) {
 }
 
 /**
+ * Keys the Rust side asks for by literal, through `t_ui` or a wrapper that
+ * passes its key on.
+ * @param {string} source
+ */
+export function rustUiKeys(source) {
+  return [
+    ...source.matchAll(/\b(?:t_ui|native_text)\([^;"]*?,\s*"([\w.]+)"/g)
+  ].map((match) => match[1]);
+}
+
+/**
  * Compare keys, interpolation variables and explicitly reviewed identical text.
  * @param {unknown} reference
  * @param {unknown} translated
@@ -157,6 +168,16 @@ if (
   const variantErrors = checkVariants(reference);
   for (const error of variantErrors) console.error(`[i18n] app en: ${error}`);
   let failed = variantErrors.length > 0;
+  const rustDir = join(root, 'src-tauri/src');
+  for (const file of readdirSync(rustDir, { recursive: true })) {
+    if (!String(file).endsWith('.rs')) continue;
+    const source = readFileSync(join(rustDir, String(file)), 'utf8');
+    for (const key of rustUiKeys(source))
+      if (!(key in reference.ui)) {
+        console.error(`[i18n] src-tauri/src/${file}: unknown ui key ${key}`);
+        failed = true;
+      }
+  }
   if (report('app', reference, translations, allowedFor)) failed = true;
 
   const pluginsDir = join(root, 'plugins');

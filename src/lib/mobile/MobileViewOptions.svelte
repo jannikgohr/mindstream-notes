@@ -13,7 +13,7 @@
   import SortGlyph from '$lib/components/SortGlyph.svelte';
   import { tooltip } from '$lib/actions/tooltip';
   import { holdAppHeight, keyboardInset } from '$lib/layout/app-height';
-  import { tUi } from '$lib/settings/i18n.svelte';
+  import { tUi, type UiKey } from '$lib/settings/i18n.svelte';
   import { SORT_STRATEGIES, type SortDirection } from '$lib/sort';
   import { setSortDirection, setSortStrategy, ui } from '$lib/state.svelte';
   import {
@@ -60,7 +60,7 @@
       : options
   );
 
-  const DIRECTIONS: { id: SortDirection; labelKey: string }[] = [
+  const DIRECTIONS: { id: SortDirection; labelKey: UiKey }[] = [
     { id: 'asc', labelKey: 'sort.direction.asc' },
     { id: 'desc', labelKey: 'sort.direction.desc' }
   ];

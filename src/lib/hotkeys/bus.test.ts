@@ -70,7 +70,7 @@ describe('bus.editorStack', () => {
       emitCommand({
         id: 'global.newMarkdownNote',
         scope: 'global',
-        labelKey: '',
+        label: () => '',
         defaultBinding: 'mod+n',
         run
       })
@@ -88,7 +88,7 @@ describe('bus.editorStack', () => {
     emitCommand({
       id: 'global.newMarkdownNote',
       scope: 'global',
-      labelKey: '',
+      label: () => '',
       defaultBinding: 'mod+n',
       run
     });
@@ -161,7 +161,7 @@ describe('bus.emitCommand', () => {
       const cmd = {
         id: 'test.throwing-global',
         scope: 'global' as const,
-        labelKey: 'never.rendered',
+        label: () => 'never rendered',
         defaultBinding: null,
         run: () => {
           throw new Error('boom');

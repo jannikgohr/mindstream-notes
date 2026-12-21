@@ -14,6 +14,7 @@ import type {
 } from '$lib/api';
 import type { ExportReport } from '$lib/notes-export';
 import { formatBytes } from '$lib/utils';
+import type { UiKey } from '$lib/settings/i18n.svelte';
 
 /**
  * Tones are SEMANTIC, not decorative. They previously named hues
@@ -43,32 +44,32 @@ export type DataResultIcon =
 export interface DataResultChip {
   count?: number;
   countText?: string;
-  countTextKey?: string;
-  oneKey?: string;
-  otherKey?: string;
-  labelKey?: string;
-  statusKey: string;
+  countTextKey?: UiKey;
+  oneKey?: UiKey;
+  otherKey?: UiKey;
+  labelKey?: UiKey;
+  statusKey: UiKey;
   icon: DataResultIcon;
   tone: DataResultTone;
   show?: boolean;
 }
 
 export interface DataResultAction {
-  labelKey: string;
+  labelKey: UiKey;
   value: string;
   variant?: 'default' | 'destructive' | 'ghost' | 'outline';
 }
 
 export interface DataResultLocation {
-  labelKey: string;
-  actionLabelKey: string;
+  labelKey: UiKey;
+  actionLabelKey: UiKey;
   path: string;
   openPath?: string;
 }
 
 export interface DataResultOptions {
-  titleKey: string;
-  descriptionKey?: string;
+  titleKey: UiKey;
+  descriptionKey?: UiKey;
   descriptionValues?: Record<string, string | number | boolean>;
   headerIcon: DataResultIcon;
   tone: DataResultTone;
@@ -418,7 +419,7 @@ export function showRestoreReadyResult(
   });
 }
 
-function notesChip(count: number, statusKey: string): DataResultChip {
+function notesChip(count: number, statusKey: UiKey): DataResultChip {
   return {
     count,
     oneKey: 'data.result.chip.notes.one',
@@ -430,7 +431,7 @@ function notesChip(count: number, statusKey: string): DataResultChip {
   };
 }
 
-function foldersChip(count: number, statusKey: string): DataResultChip {
+function foldersChip(count: number, statusKey: UiKey): DataResultChip {
   return {
     count,
     oneKey: 'data.result.chip.folders.one',
@@ -442,7 +443,7 @@ function foldersChip(count: number, statusKey: string): DataResultChip {
   };
 }
 
-function attachmentBytesChip(bytes: number, statusKey: string): DataResultChip {
+function attachmentBytesChip(bytes: number, statusKey: UiKey): DataResultChip {
   return {
     countText: formatBytes(bytes),
     labelKey: 'data.result.chip.attachments.label',

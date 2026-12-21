@@ -30,6 +30,7 @@
     groupedCommands,
     displayCommandGroups,
     displayCommandGroupLabel,
+    commandLabel,
     hotkeyTextMatches,
     type DisplayCommandGroup,
     type CommandDefinition
@@ -41,7 +42,6 @@
     pluginSettingsCategory,
     pluginSettingsSectionsFor
   } from '$lib/plugins/settings-bridge';
-  import { pluginCommandLabel } from '$lib/plugins/hotkeys';
   import {
     pluginOverview,
     pluginsWithSettings
@@ -135,7 +135,7 @@
   });
 
   function hotkeyGroupLabel(group: DisplayCommandGroup): string {
-    return displayCommandGroupLabel(group, tUi);
+    return displayCommandGroupLabel(group);
   }
 
   function hotkeyCommandMatches(
@@ -146,7 +146,7 @@
     const display = displayBinding(current) || tUi('hotkeys.unset');
     return hotkeyTextMatches(lowerQuery, [
       cmd.id,
-      pluginCommandLabel(cmd.id) ?? tUi(cmd.labelKey),
+      commandLabel(cmd),
       groupLabel,
       current ?? '',
       display,

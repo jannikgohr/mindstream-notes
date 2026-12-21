@@ -32,7 +32,7 @@
     DataResultTone
   } from './export-result-dialog.svelte';
   import { openFolder } from '$lib/api';
-  import { tUi } from '$lib/settings/i18n.svelte';
+  import { tUi, type UiKey } from '$lib/settings/i18n.svelte';
   import { prefersReducedMotion } from '$lib/reduce-motion.svelte';
   import type { Component } from 'svelte';
 
@@ -130,12 +130,12 @@
     item.resolve(action ?? item.defaultAction ?? 'close');
   }
 
-  function plural(n: number, oneKey: string, otherKey: string): string {
+  function plural(n: number, oneKey: UiKey, otherKey: UiKey): string {
     return n === 1 ? tUi(oneKey) : tUi(otherKey);
   }
 
   function replaceValues(
-    key: string,
+    key: UiKey,
     values: Record<string, string | number | boolean> | undefined
   ): string {
     let text = tUi(key);

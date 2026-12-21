@@ -10,14 +10,14 @@
   // lucide glyph instead of pulling in jis3r's hover-driven version.
   import { Home, Share2, Star, Trash2 } from '@lucide/svelte';
   import type { IconComponent } from '$lib/settings/icons';
-  import { tUi } from '$lib/settings/i18n.svelte';
+  import { tUi, type UiKey } from '$lib/settings/i18n.svelte';
   import { isBrowserDemo } from '$lib/browser/demo';
   import { mobileState, setMobileView, type MobileView } from './state.svelte';
 
   interface Tab {
     id: MobileView;
     /** i18n key under `ui.*` resolved at render time. */
-    labelKey: string;
+    labelKey: UiKey;
     icon: IconComponent;
   }
 

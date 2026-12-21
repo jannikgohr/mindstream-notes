@@ -10,7 +10,7 @@
  * test against.
  */
 import type { Collection, NoteSummary, TreeItemRef } from '$lib/api';
-import { tUi } from '$lib/settings/i18n.svelte';
+import { tUi, type UiKey } from '$lib/settings/i18n.svelte';
 import {
   collectionIsSharedByMe,
   collectionIsSharedWithMe,
@@ -108,7 +108,7 @@ export const MOVE_REFUSAL_KEYS = {
   move_read_only: 'fileTree.move.refused.readOnly',
   move_nested_share: 'fileTree.move.refused.nestedShare',
   move_other_share: 'fileTree.move.blockedShared'
-} as const satisfies Record<MoveRefusal, string>;
+} as const satisfies Record<MoveRefusal, UiKey>;
 
 export function moveRefusalMessage(reason: MoveRefusal): string {
   return tUi(MOVE_REFUSAL_KEYS[reason]);

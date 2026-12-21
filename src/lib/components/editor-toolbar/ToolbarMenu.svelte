@@ -14,14 +14,14 @@
   import { onMount } from 'svelte';
   import type { Component } from 'svelte';
   import { Portal } from 'bits-ui';
-  import { tUi } from '$lib/settings/i18n.svelte';
+  import { tUi, type UiKey } from '$lib/settings/i18n.svelte';
   import { ariaKeyShortcut, displayBinding } from '$lib/hotkeys/format';
   import { getBinding } from '$lib/hotkeys/store.svelte';
 
   export interface MenuItem {
     kind: 'item';
     id: string;
-    labelKey: string;
+    labelKey: UiKey;
     icon: Component;
     onSelect: () => void;
     /**
@@ -40,7 +40,7 @@
   export interface MenuSection {
     kind: 'section';
     id: string;
-    labelKey: string;
+    labelKey: UiKey;
   }
   export type MenuEntry = MenuItem | MenuSection;
 

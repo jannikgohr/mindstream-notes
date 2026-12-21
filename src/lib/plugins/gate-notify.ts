@@ -13,8 +13,7 @@
  * set on every discovery; an empty subset clears that notification.
  */
 
-import { tUi } from '$lib/settings/i18n.svelte';
-import type { I18nBundle } from '$lib/settings/types';
+import { tUi, type UiKey } from '$lib/settings/i18n.svelte';
 import { openSettings } from '$lib/settings/store.svelte';
 import {
   clearNotificationsByKind,
@@ -36,8 +35,8 @@ export interface GatedPlugin {
 interface CategoryConfig {
   id: string;
   kind: NotificationKind;
-  titleKey: keyof I18nBundle['ui'];
-  messageKey: keyof I18nBundle['ui'];
+  titleKey: UiKey;
+  messageKey: UiKey;
 }
 
 // Kept as the original kind/id for continuity (existing notifications refresh).

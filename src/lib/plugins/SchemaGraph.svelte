@@ -71,12 +71,11 @@
   // 2 it links to that one, 3 both. Each has a colour of GROUP_COLOURS, and
   // 0 is everything else linked, a tag for one.
   const RELATION_COLOURS = [-1, 4, 2, 3];
-  const RELATION_LABELS = [
-    '',
-    'graph.linksTo',
-    'graph.linkedFrom',
-    'graph.linkedBoth'
-  ] as const;
+  const RELATION_LABELS = {
+    1: 'graph.linksTo',
+    2: 'graph.linkedFrom',
+    3: 'graph.linkedBoth'
+  } as const;
   const DRAG_THRESHOLD = 4;
   // How far around a note a finger still hits it, and how long it must rest
   // on the note before a drag moves the note rather than the view.
@@ -1059,7 +1058,7 @@
     {/if}
     {#if legend}
       <ul class="ml-1 flex flex-col gap-0.5 text-[11px] text-muted-foreground">
-        {#each [1, 2, 3] as relation (relation)}
+        {#each [1, 2, 3] as const as relation (relation)}
           <li class="flex items-center gap-1.5">
             <span
               class="size-2 rounded-full"

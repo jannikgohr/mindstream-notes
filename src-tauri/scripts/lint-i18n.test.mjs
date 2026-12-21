@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkVariants, compareBundles } from './lint-i18n.mjs';
+import { checkVariants, compareBundles, rustUiKeys } from './lint-i18n.mjs';
 
 test('reports missing and additional nested keys', () => {
   assert.deepEqual(compareBundles({ a: { b: 'Hello' } }, { c: 'Hallo' }), [
@@ -60,6 +60,24 @@ test('checks variant suffixes, their base key and placeholders', () => {
       'a:mac: unknown variant "mac"',
       'b:mobile: variant without a base key',
       'a:mobile: placeholders differ from a'
+    ]
+  );
+});
+test('finds the ui keys Rust asks for', () => {
+  assert.deepEqual(
+    rustUiKeys(`
+      quit: i18n::t_ui(code, "nativeMenu.app.quit"),
+      .message(native_text(app.handle(), "nativeDialog.unresponsive"))
+      native_text(
+          app,
+          "nativeDialog.recovery.setAside",
+      )
+      fn t_ui(language_code: &str, key: &str) -> String {
+    `),
+    [
+      'nativeMenu.app.quit',
+      'nativeDialog.unresponsive',
+      'nativeDialog.recovery.setAside'
     ]
   );
 });

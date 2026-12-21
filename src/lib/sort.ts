@@ -11,6 +11,7 @@
 
 import type { Collection, NoteSummary, TreeNode } from './api';
 import { getSettingValue } from '$lib/settings/store.svelte';
+import type { UiKey } from '$lib/settings/i18n.svelte';
 import { compareLabels } from '$lib/utils';
 
 export type SortStrategy = 'alphabetical' | 'modified' | 'created';
@@ -22,7 +23,7 @@ export interface SortStrategyOption {
    * i18n key under `ui.*` that resolves to the human-readable label —
    * components pass it through `tUi()` so the picker is localised.
    */
-  labelKey: string;
+  labelKey: UiKey;
 }
 
 export const SORT_STRATEGIES: SortStrategyOption[] = [

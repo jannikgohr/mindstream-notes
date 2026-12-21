@@ -79,11 +79,12 @@ import {
   Workflow
 } from '@lucide/svelte';
 import type { Component } from 'svelte';
+import type { UiKey } from '$lib/settings/i18n.svelte';
 
 export interface ToolbarLeaf {
   kind: 'leaf';
   id: string;
-  labelKey: string;
+  labelKey: UiKey;
   icon: Component;
   action: (ctx: Ctx) => void;
   /**
@@ -128,7 +129,7 @@ export interface ToolbarLeaf {
 export interface ToolbarGroup {
   kind: 'group';
   id: string;
-  labelKey: string;
+  labelKey: UiKey;
   icon: Component;
   items: ToolbarLeaf[];
   /**

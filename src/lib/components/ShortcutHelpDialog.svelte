@@ -24,6 +24,8 @@
   import { Dialog } from 'bits-ui';
   import { Keyboard, Search, X } from '@lucide/svelte';
   import {
+    commandLabel,
+    displayCommandGroupLabel,
     groupedCommands,
     isGlobalShortcutOnlyCommand,
     type CommandDefinition
@@ -60,15 +62,6 @@
   });
   let query = $state('');
   const lowerQuery = $derived(query.trim().toLowerCase());
-
-  function groupTitle(scope: string, kind: string | null): string {
-    if (scope === 'global') return tUi('hotkeys.group.global');
-    return tUi(`hotkeys.group.editor.${kind}`);
-  }
-
-  function commandLabel(cmd: CommandDefinition): string {
-    return tUi(cmd.labelKey);
-  }
 
   function matchesCommand(
     cmd: CommandDefinition,
@@ -128,7 +121,7 @@
       <section class="themed-scrollbar overflow-y-auto px-5 py-4">
         <div class="space-y-6">
           {#each groups as group (`${group.scope}:${group.editorKind ?? ''}`)}
-            {@const title = groupTitle(group.scope, group.editorKind)}
+            {@const title = displayCommandGroupLabel(group)}
             {@const visibleCommands = group.commands.filter((cmd) =>
               matchesCommand(cmd, title, getBinding(cmd.id))
             )}
@@ -167,7 +160,7 @@
             {/if}
           {/each}
           {#if lowerQuery && groups.every((group) => {
-              const title = groupTitle(group.scope, group.editorKind);
+              const title = displayCommandGroupLabel(group);
               return group.commands.every((cmd) => !matchesCommand(cmd, title, getBinding(cmd.id)));
             })}
             <p class="py-8 text-center text-sm text-muted-foreground">

@@ -30,13 +30,6 @@ export function openQuarantineDialog(items?: readonly QuarantinedItem[]) {
 const QUARANTINE_KIND = 'sync-quarantine' as const;
 const QUARANTINE_ID = 'sync:quarantine';
 
-/** Every `ui` key the notice can ask for. */
-export const QUARANTINE_NOTICE_UI_KEYS: readonly string[] = [
-  'notifications.sync.quarantine.title.one',
-  'notifications.sync.quarantine.title.other',
-  'notifications.sync.quarantine.message'
-];
-
 /**
  * One notice while any item is set aside, gone when none is. It is the
  * one place that lists them all: an item of the vault this device has no

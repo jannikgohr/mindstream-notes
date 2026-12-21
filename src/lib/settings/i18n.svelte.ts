@@ -12,6 +12,9 @@ const lazyBundles = import.meta.glob<{ default: I18nBundle }>([
   '!./i18n/en.json'
 ]);
 
+/** A `ui` string's key, without its `:variant` forms; checked against en.json. */
+export type UiKey = Exclude<keyof typeof enBundle.ui, `${string}:${string}`>;
+
 export const DEFAULT_LANGUAGE = 'en';
 export const LANGUAGE_STORAGE_KEY = 'notes-app:language';
 
@@ -186,7 +189,7 @@ export function tValue(settingId: string, value: string): string {
   );
 }
 
-export function tUi(key: keyof I18nBundle['ui']): string {
+export function tUi(key: UiKey): string {
   return pick(i18n.bundle.ui, key) ?? pick(FALLBACK.ui, key) ?? key;
 }
 
@@ -201,7 +204,7 @@ export function tUi(key: keyof I18nBundle['ui']): string {
  * out mangled.
  */
 export function tUiFormat(
-  key: keyof I18nBundle['ui'],
+  key: UiKey,
   vars: Record<string, string | number>
 ): string {
   return tUi(key).replace(/\{(\w+)\}/g, (slot, name: string) =>

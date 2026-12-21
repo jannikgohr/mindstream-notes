@@ -16,7 +16,7 @@ import { ALL_SETTINGS, getSettingValue, setSettingValue } from './store.svelte';
 import { pluginSettingsSections } from '$lib/plugins/registry.svelte';
 import { folderPathLabel } from '$lib/notes/folder-path';
 import type { Setting } from './types';
-import { tUi } from '$lib/settings/i18n.svelte';
+import { tUi, type UiKey } from '$lib/settings/i18n.svelte';
 
 export interface PickerItem {
   value: string;
@@ -40,7 +40,7 @@ function withAbsent(
   items: PickerItem[],
   chosen: string,
   known: Record<string, unknown>,
-  label: string
+  label: UiKey
 ): PickerItem[] {
   if (!chosen || chosen in known) return items;
   return [...items, { value: chosen, label: tUi(label) }];

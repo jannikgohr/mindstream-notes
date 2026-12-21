@@ -27,7 +27,7 @@
   import type { PluginToolbarButtonRef } from '$lib/plugins/registry.svelte';
   import type { PluginEffect, PluginToolbarButton } from '$lib/plugins/types';
   import { noteTypeEnabled } from '$lib/notes/note-types';
-  import { tUi } from '$lib/settings/i18n.svelte';
+  import { tUi, type UiKey } from '$lib/settings/i18n.svelte';
   import { settingsDialog } from '$lib/settings/store.svelte';
   import { isTauri } from '$lib/api/core';
   import { nativeDeviceUi } from '$lib/native-device-ui.svelte';
@@ -61,7 +61,7 @@
   type CoreAction = {
     id: CoreFileTreeActionId;
     type: 'core';
-    labelKey: string;
+    labelKey: UiKey;
   };
 
   type PluginAction = {

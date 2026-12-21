@@ -8,11 +8,8 @@ vi.mock('$lib/stores/tree.svelte', () => ({ createNoteIn }));
 vi.mock('$lib/stores/open-note-intent.svelte', () => ({ requestOpenNote }));
 
 import { registerPlugin, resetPluginRegistry } from './registry.svelte';
-import {
-  pluginCommandLabel,
-  pluginHotkeyCommandId,
-  pluginHotkeyCommands
-} from './hotkeys';
+import { pluginHotkeyCommandId, pluginHotkeyCommands } from './hotkeys';
+import { commandLabel } from '$lib/hotkeys/catalogue';
 
 const PLUGIN_ID = 'com.example.templates';
 const COMMAND_ID = `plugin.${PLUGIN_ID}.new-meeting`;
@@ -95,14 +92,9 @@ describe('pluginHotkeyCommands', () => {
   });
 });
 
-describe('pluginCommandLabel', () => {
+describe('commandLabel', () => {
   it('resolves a plugin command label via plugin i18n', () => {
     register();
-    expect(pluginCommandLabel(COMMAND_ID)).toBe('New meeting notes');
-  });
-
-  it('returns undefined for a non-plugin command id', () => {
-    register();
-    expect(pluginCommandLabel('global.newMarkdownNote')).toBeUndefined();
+    expect(commandLabel(pluginHotkeyCommands()[0])).toBe('New meeting notes');
   });
 });
