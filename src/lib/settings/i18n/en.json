@@ -530,7 +530,8 @@
     "notifications.dismiss": "Dismiss notification",
     "notifications.sync.noteCopied": "This note was moved where this device can't follow. What you hadn't synced yet stays here as a copy.",
     "notifications.sync.offline.title": "Can't reach your sync server",
-    "notifications.sync.offline.message": "Sync is paused — {server} isn't responding. Check your connection or VPN, then tap to retry.",
+    "notifications.sync.offline.message": "Sync is paused — {server} isn't responding. Check your connection or VPN, then click to retry.",
+    "notifications.sync.offline.message:mobile": "Sync is paused — {server} isn't responding. Check your connection or VPN, then tap to retry.",
     "notifications.sync.signedOut.title": "Signed out on this device",
     "notifications.sync.signedOut.message": "{server} ended this device's session. Your notes are still here. Sign in again to keep syncing. If the server no longer has your account, for example after a major update, create the account again.",
     "notifications.sync.limit.storageFull.title": "Your storage is full",
@@ -804,6 +805,7 @@
     "hotkeys.macAltHint.label": "Tip: hold ⌘ as well — on macOS, Option alone composes special characters",
     "hotkeys.macAltHint.tooltip": "macOS composes special characters when Option (Alt) is held alone (Option+A → å). Adding Cmd captures the plain key.",
     "hotkeys.feedback.invalid": "That key can't be used as a shortcut. Add a modifier such as Ctrl, Alt, or Shift.",
+    "hotkeys.feedback.invalid:macos": "That key can't be used as a shortcut. Add a modifier such as Cmd, Option, or Shift.",
     "hotkeys.feedback.conflict": "That shortcut is already used by {command}.",
     "hotkeys.feedback.saved": "Shortcut saved.",
     "hotkeys.feedback.savedWithOsWarning": "Shortcut saved, but your operating system may capture it before the app sees it.",
@@ -1249,7 +1251,7 @@
     "language.spellcheck.menu.showAll": "Show all",
     "language.spellcheck.menu.addToDictionary": "Add to dictionary",
     "language.spellcheck.customWords.empty": "No words added yet. Right-click a flagged word and choose \"Add to dictionary\".",
-    "language.spellcheck.customWords.emptyTouch": "No words added yet. Long-press a flagged word and choose \"Add to dictionary\".",
+    "language.spellcheck.customWords.empty:mobile": "No words added yet. Long-press a flagged word and choose \"Add to dictionary\".",
     "language.spellcheck.customWords.remove": "Remove",
     "editor.freeform.embedAllowedHosts.empty": "No sites allowed yet. An embed from any other site in a shared folder has a button to allow its site.",
     "editor.freeform.embedAllowedHosts.remove": "Remove",
@@ -1414,7 +1416,8 @@
     "account.serverUrl": "Server URL",
     "account.managedHint": "Hosted for you. Switch to self-hosted in the radio above to use your own server.",
     "account.password": "Password",
-    "hotkeys.placeholder": "Cmd+K",
+    "hotkeys.placeholder": "Ctrl+K",
+    "hotkeys.placeholder:macos": "⌘K",
     "vault.open.thisWindow": "Open in this window",
     "vault.open.thisTab": "Open in this tab",
     "vault.open.newTab": "Open in new tab",
@@ -1845,11 +1848,9 @@
     "general.trayIcon": {
       "label": "Tray icon",
       "description": "Automatic picks the icon that suits your system.",
-      "descriptionByPlatform": {
-        "windows": "Automatic uses the colour icon.",
-        "macos": "Automatic matches the menu bar's light or dark look.",
-        "linux": "Automatic follows your light or dark mode. GNOME's top bar stays dark in light mode too."
-      }
+      "description:windows": "Automatic uses the colour icon.",
+      "description:macos": "Automatic matches the menu bar's light or dark look.",
+      "description:linux": "Automatic follows your light or dark mode. GNOME's top bar stays dark in light mode too."
     },
     "general.previewTabs": {
       "label": "Preview tabs",
@@ -2018,7 +2019,7 @@
     "data.browserStorage": {
       "label": "Keep notes on this device",
       "description": "Browsers may clear a site’s data, notes included, to free up space. They usually keep the data of an installed app.",
-      "descriptionInDemo": "Browsers may clear a site’s data, notes included, to free up space."
+      "description:demo": "Browsers may clear a site’s data, notes included, to free up space."
     },
     "language.code": {
       "label": "Display language"
@@ -2051,7 +2052,7 @@
     "language.spellcheck.enabled": {
       "label": "Check spelling",
       "description": "Underline misspelled words as you type. Uses the app's own dictionaries, so it behaves the same on every platform.",
-      "descriptionInBrowser": "Underline misspelled words as you type. Here your browser does the checking, with the languages and dictionary from its own settings. Spelling extensions such as LanguageTool also work in notes."
+      "description:browser": "Underline misspelled words as you type. Here your browser does the checking, with the languages and dictionary from its own settings. Spelling extensions such as LanguageTool also work in notes."
     },
     "language.spellcheck.languages": {
       "label": "Languages",
@@ -2076,7 +2077,7 @@
     "general.runOnboarding": {
       "label": "Run setup again",
       "description": "Choose an account, appearance, and editing preferences. Your notes are kept.",
-      "descriptionInDemo": "Choose appearance and editing preferences. Your notes are kept."
+      "description:demo": "Choose appearance and editing preferences. Your notes are kept."
     },
     "hotkeys.preset": {
       "label": "Shortcut preset"

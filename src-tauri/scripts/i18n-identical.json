@@ -53,6 +53,7 @@
     "plugins/languagetool:checker.label": "LanguageTool",
     "plugins/languagetool:settings.server.title": "Server",
     "plugins/typst:export.pdf.label": "PDF",
-    "plugins/typst:settings.editor.title": "Editor"
+    "plugins/typst:settings.editor.title": "Editor",
+    "ui.hotkeys.placeholder:macos": "⌘K"
   }
 }

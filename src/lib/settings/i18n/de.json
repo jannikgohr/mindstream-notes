@@ -368,7 +368,8 @@
     "notifications.dismiss": "Benachrichtigung ausblenden",
     "notifications.sync.noteCopied": "Diese Notiz wurde an einen Ort verschoben, an den dieses Gerät nicht folgen kann. Was du noch nicht synchronisiert hattest, bleibt hier als Kopie.",
     "notifications.sync.offline.title": "Sync-Server nicht erreichbar",
-    "notifications.sync.offline.message": "Die Synchronisierung pausiert — {server} antwortet nicht. Prüfe deine Verbindung oder dein VPN und tippe zum erneuten Versuch.",
+    "notifications.sync.offline.message": "Die Synchronisierung pausiert — {server} antwortet nicht. Prüfe deine Verbindung oder dein VPN und klicke zum erneuten Versuch.",
+    "notifications.sync.offline.message:mobile": "Die Synchronisierung pausiert — {server} antwortet nicht. Prüfe deine Verbindung oder dein VPN und tippe zum erneuten Versuch.",
     "notifications.sync.signedOut.title": "Auf diesem Gerät abgemeldet",
     "notifications.sync.signedOut.message": "{server} hat die Sitzung dieses Geräts beendet. Deine Notizen sind noch da. Melde dich erneut an, um weiter zu synchronisieren. Hat der Server dein Konto nicht mehr, etwa nach einem großen Update, erstelle das Konto neu.",
     "notifications.sync.limit.storageFull.title": "Dein Speicher ist voll",
@@ -642,6 +643,7 @@
     "hotkeys.macAltHint.label": "Tipp: zusätzlich ⌘ halten — Option allein erzeugt unter macOS Sonderzeichen",
     "hotkeys.macAltHint.tooltip": "Unter macOS erzeugt Option (Alt) allein Sonderzeichen (Option+A → å). Mit zusätzlich gehaltenem Cmd wird die normale Taste erfasst.",
     "hotkeys.feedback.invalid": "Diese Taste kann nicht als Tastenkürzel verwendet werden. Füge einen Modifikator wie Strg, Alt oder Umschalt hinzu.",
+    "hotkeys.feedback.invalid:macos": "Diese Taste kann nicht als Tastenkürzel verwendet werden. Füge einen Modifikator wie Cmd, Option oder Umschalt hinzu.",
     "hotkeys.feedback.conflict": "Dieses Tastenkürzel wird bereits von {command} verwendet.",
     "hotkeys.feedback.saved": "Tastenkürzel gespeichert.",
     "hotkeys.feedback.savedWithOsWarning": "Tastenkürzel gespeichert, aber das Betriebssystem fängt es eventuell ab, bevor die App es sieht.",
@@ -1249,7 +1251,7 @@
     "language.spellcheck.menu.showAll": "Alle anzeigen",
     "language.spellcheck.menu.addToDictionary": "Zum Wörterbuch hinzufügen",
     "language.spellcheck.customWords.empty": "Noch keine Wörter hinzugefügt. Klicke mit der rechten Maustaste auf ein markiertes Wort und wähle „Zum Wörterbuch hinzufügen“.",
-    "language.spellcheck.customWords.emptyTouch": "Noch keine Wörter hinzugefügt. Tippe lange auf ein markiertes Wort und wähle „Zum Wörterbuch hinzufügen“.",
+    "language.spellcheck.customWords.empty:mobile": "Noch keine Wörter hinzugefügt. Tippe lange auf ein markiertes Wort und wähle „Zum Wörterbuch hinzufügen“.",
     "language.spellcheck.customWords.remove": "Entfernen",
     "editor.freeform.embedAllowedHosts.empty": "Noch keine Websites erlaubt. Eine Einbettung von einer anderen Website in einem geteilten Ordner hat eine Schaltfläche, um ihre Website zu erlauben.",
     "editor.freeform.embedAllowedHosts.remove": "Entfernen",
@@ -1415,6 +1417,7 @@
     "account.managedHint": "Für dich betrieben. Wähle oben „Selbst gehostet“, um einen eigenen Server zu nutzen.",
     "account.password": "Passwort",
     "hotkeys.placeholder": "Strg+K",
+    "hotkeys.placeholder:macos": "⌘K",
     "vault.open.thisWindow": "In diesem Fenster öffnen",
     "vault.open.thisTab": "In diesem Tab öffnen",
     "vault.open.newTab": "In neuem Tab öffnen",
@@ -1839,11 +1842,9 @@
     "general.trayIcon": {
       "label": "Symbol in der Systemablage",
       "description": "Automatisch wählt das Symbol, das zu deinem System passt.",
-      "descriptionByPlatform": {
-        "windows": "Automatisch zeigt das farbige Symbol.",
-        "macos": "Automatisch passt sich dem hellen oder dunklen Aussehen der Menüleiste an.",
-        "linux": "Automatisch folgt deinem hellen oder dunklen Modus. Die obere Leiste von GNOME bleibt auch im hellen Modus dunkel."
-      }
+      "description:windows": "Automatisch zeigt das farbige Symbol.",
+      "description:macos": "Automatisch passt sich dem hellen oder dunklen Aussehen der Menüleiste an.",
+      "description:linux": "Automatisch folgt deinem hellen oder dunklen Modus. Die obere Leiste von GNOME bleibt auch im hellen Modus dunkel."
     },
     "general.previewTabs": {
       "label": "Vorschau-Tabs",
@@ -2037,7 +2038,7 @@
     "language.spellcheck.enabled": {
       "label": "Rechtschreibung prüfen",
       "description": "Unterstreicht falsch geschriebene Wörter beim Tippen. Nutzt die eigenen Wörterbücher der App und verhält sich daher auf allen Plattformen gleich.",
-      "descriptionInBrowser": "Unterstreicht falsch geschriebene Wörter beim Tippen. Hier prüft dein Browser, mit den Sprachen und dem Wörterbuch aus seinen eigenen Einstellungen. Rechtschreib-Erweiterungen wie LanguageTool funktionieren ebenfalls in Notizen."
+      "description:browser": "Unterstreicht falsch geschriebene Wörter beim Tippen. Hier prüft dein Browser, mit den Sprachen und dem Wörterbuch aus seinen eigenen Einstellungen. Rechtschreib-Erweiterungen wie LanguageTool funktionieren ebenfalls in Notizen."
     },
     "language.spellcheck.languages": {
       "label": "Sprachen",
@@ -2063,7 +2064,7 @@
     "data.browserStorage": {
       "label": "Notizen auf diesem Gerät behalten",
       "description": "Browser dürfen die Daten einer Seite samt Notizen löschen, um Platz zu schaffen. Die Daten einer installierten App behalten sie meist.",
-      "descriptionInDemo": "Browser dürfen die Daten einer Seite samt Notizen löschen, um Platz zu schaffen."
+      "description:demo": "Browser dürfen die Daten einer Seite samt Notizen löschen, um Platz zu schaffen."
     },
     "general.vaultOpening": {
       "label": "Tresore öffnen",
@@ -2076,7 +2077,7 @@
     "general.runOnboarding": {
       "label": "Einrichtung erneut starten",
       "description": "Wähle Konto, Darstellung und Schreiboptionen. Deine Notizen bleiben erhalten.",
-      "descriptionInDemo": "Wähle Darstellung und Schreiboptionen. Deine Notizen bleiben erhalten."
+      "description:demo": "Wähle Darstellung und Schreiboptionen. Deine Notizen bleiben erhalten."
     },
     "hotkeys.preset": {
       "label": "Vorlage für Tastenkürzel"

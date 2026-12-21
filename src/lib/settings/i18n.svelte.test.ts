@@ -66,11 +66,11 @@ describe('lookups', () => {
     const agent = vi.spyOn(navigator, 'userAgent', 'get');
     agent.mockReturnValue('Mozilla/5.0 (Windows NT 10.0; Win64; x64)');
     expect(tDescription('settings', 'general.trayIcon')).toBe(
-      entry.descriptionByPlatform.windows
+      entry['description:windows']
     );
     agent.mockReturnValue('Mozilla/5.0 (X11; Linux x86_64)');
     expect(tDescription('settings', 'general.trayIcon')).toBe(
-      entry.descriptionByPlatform.linux
+      entry['description:linux']
     );
     agent.mockReturnValue('Mozilla/5.0 (Linux; Android 14)');
     expect(tDescription('settings', 'general.trayIcon')).toBe(
@@ -82,7 +82,7 @@ describe('lookups', () => {
   it('tDescription has browser text only outside the native app', () => {
     const entry = en.settings['language.spellcheck.enabled'];
     expect(tDescription('settings', 'language.spellcheck.enabled')).toBe(
-      entry.descriptionInBrowser
+      entry['description:browser']
     );
     vi.stubGlobal('__TAURI_INTERNALS__', {});
     try {
@@ -91,6 +91,45 @@ describe('lookups', () => {
       );
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe('variants', () => {
+  it('tUi prefers the key for the current platform', () => {
+    const agent = vi.spyOn(navigator, 'userAgent', 'get');
+    try {
+      agent.mockReturnValue('Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)');
+      expect(tUi('hotkeys.placeholder')).toBe(
+        en.ui['hotkeys.placeholder:macos']
+      );
+      agent.mockReturnValue('Mozilla/5.0 (X11; Linux x86_64)');
+      expect(tUi('hotkeys.placeholder')).toBe(en.ui['hotkeys.placeholder']);
+    } finally {
+      agent.mockRestore();
+    }
+  });
+
+  it('tries browser, then the OS, then mobile', () => {
+    const ui: Record<string, string> = {
+      k: 'base',
+      'k:browser': 'browser',
+      'k:android': 'android',
+      'k:mobile': 'mobile'
+    };
+    i18n.bundle = { ...en, ui } as typeof i18n.bundle;
+    const agent = vi.spyOn(navigator, 'userAgent', 'get');
+    agent.mockReturnValue('Mozilla/5.0 (Linux; Android 14)');
+    try {
+      expect(tUi('k' as never)).toBe('browser');
+      vi.stubGlobal('__TAURI_INTERNALS__', {});
+      expect(tUi('k' as never)).toBe('android');
+      delete ui['k:android'];
+      i18n.bundle = { ...en, ui: { ...ui } } as typeof i18n.bundle;
+      expect(tUi('k' as never)).toBe('mobile');
+    } finally {
+      vi.unstubAllGlobals();
+      agent.mockRestore();
     }
   });
 });

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { compareBundles } from './lint-i18n.mjs';
+import { checkVariants, compareBundles } from './lint-i18n.mjs';
 
 test('reports missing and additional nested keys', () => {
   assert.deepEqual(compareBundles({ a: { b: 'Hello' } }, { c: 'Hallo' }), [
@@ -40,4 +40,26 @@ test('rejects non-string values', () => {
   assert.deepEqual(compareBundles({ a: 'Hello' }, { a: 12 }), [
     'a: translation values must be strings'
   ]);
+});
+test('checks variant suffixes, their base key and placeholders', () => {
+  assert.deepEqual(
+    checkVariants({
+      ui: { a: '{n} items', 'a:macos': '{n} things' },
+      settings: { s: { description: 'x', 'description:browser': 'y' } }
+    }),
+    []
+  );
+  assert.deepEqual(
+    checkVariants({
+      a: '{n} items',
+      'a:mac': 'x',
+      'b:mobile': 'y',
+      'a:mobile': 'no count'
+    }),
+    [
+      'a:mac: unknown variant "mac"',
+      'b:mobile: variant without a base key',
+      'a:mobile: placeholders differ from a'
+    ]
+  );
 });

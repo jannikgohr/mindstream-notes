@@ -26,6 +26,53 @@ function placeholders(value) {
 }
 
 /**
+ * Suffixes a key may carry, as `key:<variant>`. The app's list is the
+ * `I18nVariant` type in src/lib/settings/types.ts.
+ */
+export const VARIANTS = [
+  'demo',
+  'browser',
+  'windows',
+  'macos',
+  'linux',
+  'freebsd',
+  'android',
+  'ios',
+  'mobile'
+];
+
+/**
+ * A variant replaces its base key at the same call site, so it needs that
+ * base and the same placeholders.
+ * @param {unknown} bundle
+ */
+export function checkVariants(bundle) {
+  const all = leaves(bundle);
+  const errors = [];
+  for (const [key, value] of Object.entries(all)) {
+    const split = key.lastIndexOf(':');
+    if (split < 0) continue;
+    const base = key.slice(0, split);
+    const variant = key.slice(split + 1);
+    if (!VARIANTS.includes(variant)) {
+      errors.push(`${key}: unknown variant "${variant}"`);
+      continue;
+    }
+    if (!(base in all)) {
+      errors.push(`${key}: variant without a base key`);
+      continue;
+    }
+    if (
+      typeof value === 'string' &&
+      typeof all[base] === 'string' &&
+      placeholders(value) !== placeholders(/** @type {string} */ (all[base]))
+    )
+      errors.push(`${key}: placeholders differ from ${base}`);
+  }
+  return errors;
+}
+
+/**
  * Compare keys, interpolation variables and explicitly reviewed identical text.
  * @param {unknown} reference
  * @param {unknown} translated
@@ -106,12 +153,11 @@ if (
       .filter((file) => file.endsWith('.json') && file !== 'en.json')
       .map((file) => [file.slice(0, -5), readJson(join(dir, file))])
   );
-  let failed = report(
-    'app',
-    readJson(join(dir, 'en.json')),
-    translations,
-    allowedFor
-  );
+  const reference = readJson(join(dir, 'en.json'));
+  const variantErrors = checkVariants(reference);
+  for (const error of variantErrors) console.error(`[i18n] app en: ${error}`);
+  let failed = variantErrors.length > 0;
+  if (report('app', reference, translations, allowedFor)) failed = true;
 
   const pluginsDir = join(root, 'plugins');
   for (const plugin of readdirSync(pluginsDir)) {
