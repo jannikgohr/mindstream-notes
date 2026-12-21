@@ -86,7 +86,7 @@
     allowEmbedHost,
     allowedEmbedHosts
   } from '$lib/freeform/embed-allowed-hosts';
-  import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
+  import { i18n, tUi, tUiFormat } from '$lib/settings/i18n.svelte';
   import { trackDrawingSelection } from '$lib/freeform/drawing-selection';
 
   interface Props {
@@ -299,6 +299,7 @@
           readOnly: untrack(() => isTrashed),
           noteId,
           colorScheme: untrack(() => $userPrefersMode) ?? 'system',
+          language: untrack(() => i18n.language),
           penMode: untrack(() => penMode),
           reduceMotion: untrack(() => reduceMotion),
           embedsShared: untrack(() => embedsShared),
@@ -432,14 +433,15 @@
 
   // Re-render the island whenever any prop Excalidraw cares about flips —
   // currently trashed state (toggles the canvas to read-only mid-session),
-  // the app-wide colour scheme, and the embed policy inputs (the note
-  // moving into or out of a shared folder, a host being allowed). The
+  // the app-wide colour scheme and language, and the embed policy inputs
+  // (the note moving into or out of a shared folder, a host being allowed). The
   // island maps each prop into the matching Excalidraw API
   // inside its own useEffect; React reconciliation between renders keeps
   // Excalidraw's internal state intact.
   $effect(() => {
     const readOnly = isTrashed;
     const colorScheme = $userPrefersMode ?? 'system';
+    const language = i18n.language;
     const currentPenMode = penMode;
     const currentReduceMotion = reduceMotion;
     const currentEmbedsShared = embedsShared;
@@ -452,6 +454,7 @@
         readOnly,
         noteId,
         colorScheme,
+        language,
         penMode: currentPenMode,
         reduceMotion: currentReduceMotion,
         embedsShared: currentEmbedsShared,

@@ -10,7 +10,8 @@ import './asset-path';
 import {
   Excalidraw,
   CaptureUpdateAction,
-  MainMenu
+  MainMenu,
+  languages
 } from '@excalidraw/excalidraw';
 import '@excalidraw/excalidraw/index.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -52,6 +53,8 @@ export interface ExcalidrawIslandProps {
   readOnly: boolean;
   noteId: string;
   colorScheme: 'light' | 'dark' | 'system';
+  /** The app's interface language, such as `de`. */
+  language: string;
   penMode: PenModeSetting;
   reduceMotion: boolean;
   /** The note sits in a shared folder, so embeds follow the stricter
@@ -134,11 +137,21 @@ function initialDataFor(
   };
 }
 
+/** Excalidraw names most languages with a region, such as `de-DE`. */
+export function excalidrawLangCode(language: string): string {
+  return (
+    languages.find(
+      ({ code }) => code === language || code.startsWith(`${language}-`)
+    )?.code ?? 'en'
+  );
+}
+
 export default function ExcalidrawIsland({
   yDoc,
   readOnly,
   noteId,
   colorScheme,
+  language,
   penMode,
   reduceMotion,
   embedsShared,
@@ -309,6 +322,7 @@ export default function ExcalidrawIsland({
         excalidrawAPI={handleApi}
         viewModeEnabled={readOnly}
         theme={theme}
+        langCode={excalidrawLangCode(language)}
         detectScroll={false}
         handleKeyboardGlobally={false}
         validateEmbeddable={isEmbeddableLink}

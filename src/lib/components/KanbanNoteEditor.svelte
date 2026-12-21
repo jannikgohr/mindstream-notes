@@ -30,7 +30,7 @@
    * See `$lib/kanban/kanban-yjs.ts` for the doc <-> board mapping.
    */
 
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import {
     setNoteStatus,
     clearNoteStatus
@@ -52,6 +52,7 @@
     Kanban,
     Editor,
     ContextMenu as KanbanCardMenu,
+    KanbanLocale,
     Willow,
     WillowDark,
     getEditorItems,
@@ -86,7 +87,7 @@
   } from '$lib/edge-auto-scroll';
   import { markNoteSaved, tree } from '$lib/stores/tree.svelte';
   import { getSettingValue } from '$lib/settings/store.svelte';
-  import { tUi } from '$lib/settings/i18n.svelte';
+  import { i18n, tUi } from '$lib/settings/i18n.svelte';
   import { confirm } from '$lib/components/confirm-dialog.svelte';
   import AppContextMenu from '$lib/components/ContextMenu.svelte';
   import type { MenuItem } from '$lib/components/context-menu-types';
@@ -224,6 +225,16 @@
   let searchPanel = $state<{ focus: () => void } | null>(null);
   /** Board props handed to the widget. Reassigned only on remote changes. */
   let board = $state<KanbanBoard>({ columns: [], cards: [] });
+  // svar reads its words once at mount, so a language change remounts the
+  // widget, which then starts from `board`. That lags local edits, so read it
+  // from the doc first.
+  let widgetLanguage = $state(i18n.language);
+  $effect(() => {
+    const language = i18n.language;
+    if (language === untrack(() => widgetLanguage)) return;
+    if (yDoc) board = readBoardFromYDoc(yDoc);
+    widgetLanguage = language;
+  });
   let mobile = $state(false);
   let mobileActiveColumnId = $state<string | null>(null);
   let mobileListTransitionDirection = $state<CardDragEdgeDirection | null>(
@@ -1533,118 +1544,126 @@
       <TrashBanner {noteId} />
     {/if}
     <div class="relative min-h-0 flex-1">
-      <ThemeComponent>
-        <div class="kanban-scope flex flex-col" class:mobile>
-          {#if !isTrashed && !mobile}
-            <div class="kanban-toolbar-shell">
-              <Toolbar dense aria-label={tUi('editor.kanban.toolbar')}>
-                <ToolbarButton
-                  onclick={undoKanbanAction}
-                  disabled={!canUndo}
-                  aria-label={tUi('editor.toolbar.undo')}
-                  title={tUi('editor.toolbar.undo')}
-                >
-                  <Undo2 aria-hidden="true" />
-                </ToolbarButton>
+      {#key widgetLanguage}
+        <KanbanLocale language={widgetLanguage}>
+          <ThemeComponent>
+            <div class="kanban-scope flex flex-col" class:mobile>
+              {#if !isTrashed && !mobile}
+                <div class="kanban-toolbar-shell">
+                  <Toolbar dense aria-label={tUi('editor.kanban.toolbar')}>
+                    <ToolbarButton
+                      onclick={undoKanbanAction}
+                      disabled={!canUndo}
+                      aria-label={tUi('editor.toolbar.undo')}
+                      title={tUi('editor.toolbar.undo')}
+                    >
+                      <Undo2 aria-hidden="true" />
+                    </ToolbarButton>
 
-                <ToolbarButton
-                  onclick={redoKanbanAction}
-                  disabled={!canRedo}
-                  aria-label={tUi('editor.toolbar.redo')}
-                  title={tUi('editor.toolbar.redo')}
-                >
-                  <Redo2 aria-hidden="true" />
-                </ToolbarButton>
-              </Toolbar>
-            </div>
-            {#if searchOpen}
-              <KanbanSearchPanel
-                bind:this={searchPanel}
-                filters={searchFilters}
-                columns={board.columns}
-                priorities={priorityOptions}
-                labels={board.labels ?? []}
-                users={userOptions}
-                matchCount={searchMatchCount}
-                totalCount={board.cards.length}
-                onChange={updateKanbanSearch}
-                onClose={closeKanbanSearch}
-              />
-            {/if}
-          {/if}
-          {#if mobile}
-            <nav
-              class="mobile-list-tabs"
-              aria-label={tUi('editor.kanban.lists')}
-              bind:this={mobileTabs}
-            >
-              {#each board.columns as column (column.id)}
-                <button
-                  type="button"
-                  class:active={column.id === mobileActiveColumn?.id}
-                  data-list-id={column.id}
-                  aria-current={column.id === mobileActiveColumn?.id
-                    ? 'page'
-                    : undefined}
-                  onpointerdown={beginMobileTabHold}
-                  onclick={() => handleMobileTabClick(column.id)}
-                  oncontextmenu={(event) => event.preventDefault()}
-                >
-                  {column.label}
-                </button>
-              {/each}
-              {#if !isTrashed}
-                <button
-                  type="button"
-                  class="mobile-add-list"
-                  aria-label={tUi('editor.kanban.addList')}
-                  onclick={startAddColumn}
-                >
-                  <Plus aria-hidden="true" />
-                </button>
+                    <ToolbarButton
+                      onclick={redoKanbanAction}
+                      disabled={!canRedo}
+                      aria-label={tUi('editor.toolbar.redo')}
+                      title={tUi('editor.toolbar.redo')}
+                    >
+                      <Redo2 aria-hidden="true" />
+                    </ToolbarButton>
+                  </Toolbar>
+                </div>
+                {#if searchOpen}
+                  <KanbanSearchPanel
+                    bind:this={searchPanel}
+                    filters={searchFilters}
+                    columns={board.columns}
+                    priorities={priorityOptions}
+                    labels={board.labels ?? []}
+                    users={userOptions}
+                    matchCount={searchMatchCount}
+                    totalCount={board.cards.length}
+                    onChange={updateKanbanSearch}
+                    onClose={closeKanbanSearch}
+                  />
+                {/if}
               {/if}
-            </nav>
-          {/if}
-          <!-- Right-click a card to open the Edit/Duplicate/Delete menu. -->
-          <div
-            class="mobile-board-viewport relative min-h-0 flex-1"
-            class:mobile-list-enter-previous={mobileListTransitionDirection ===
-              'previous'}
-            class:mobile-list-enter-next={mobileListTransitionDirection ===
-              'next'}
-            bind:this={mobileBoardViewport}
-            role="presentation"
-            oncontextmenucapture={openCardMenu}
-            onpointerdowncapture={rememberCardEditorPressOrigin}
-            onclickcapture={closeCardEditorOnBoardClick}
-          >
-            <Kanban
-              cards={board.cards}
-              columns={renderedColumns}
-              card={cardShape}
-              cardContent={KanbanCardContent}
-              columnHeader={renderColumnHeader}
-              boardEnd={mobile ? undefined : renderBoardEnd}
-              visibleColumn={mobile ? mobileActiveColumn?.id : undefined}
-              onCardDragEdge={mobile
-                ? switchMobileListDuringCardDrag
-                : undefined}
-              readonly={isTrashed}
-              init={handleInit}
-            />
-            {#if api && !isTrashed}
-              <Editor
+              {#if mobile}
+                <nav
+                  class="mobile-list-tabs"
+                  aria-label={tUi('editor.kanban.lists')}
+                  bind:this={mobileTabs}
+                >
+                  {#each board.columns as column (column.id)}
+                    <button
+                      type="button"
+                      class:active={column.id === mobileActiveColumn?.id}
+                      data-list-id={column.id}
+                      aria-current={column.id === mobileActiveColumn?.id
+                        ? 'page'
+                        : undefined}
+                      onpointerdown={beginMobileTabHold}
+                      onclick={() => handleMobileTabClick(column.id)}
+                      oncontextmenu={(event) => event.preventDefault()}
+                    >
+                      {column.label}
+                    </button>
+                  {/each}
+                  {#if !isTrashed}
+                    <button
+                      type="button"
+                      class="mobile-add-list"
+                      aria-label={tUi('editor.kanban.addList')}
+                      onclick={startAddColumn}
+                    >
+                      <Plus aria-hidden="true" />
+                    </button>
+                  {/if}
+                </nav>
+              {/if}
+              <!-- Right-click a card to open the Edit/Duplicate/Delete menu. -->
+              <div
+                class="mobile-board-viewport relative min-h-0 flex-1"
+                class:mobile-list-enter-previous={mobileListTransitionDirection ===
+                  'previous'}
+                class:mobile-list-enter-next={mobileListTransitionDirection ===
+                  'next'}
+                bind:this={mobileBoardViewport}
+                role="presentation"
+                oncontextmenucapture={openCardMenu}
+                onpointerdowncapture={rememberCardEditorPressOrigin}
+                onclickcapture={closeCardEditorOnBoardClick}
+              >
+                <Kanban
+                  cards={board.cards}
+                  columns={renderedColumns}
+                  card={cardShape}
+                  cardContent={KanbanCardContent}
+                  columnHeader={renderColumnHeader}
+                  boardEnd={mobile ? undefined : renderBoardEnd}
+                  visibleColumn={mobile ? mobileActiveColumn?.id : undefined}
+                  onCardDragEdge={mobile
+                    ? switchMobileListDuringCardDrag
+                    : undefined}
+                  readonly={isTrashed}
+                  init={handleInit}
+                />
+                {#if api && !isTrashed}
+                  <Editor
+                    {api}
+                    items={editorItems}
+                    css="kanban-card-editor"
+                    {mobile}
+                    onOpenChange={handleCardEditorOpenChange}
+                  />
+                {/if}
+              </div>
+              <KanbanCardMenu
                 {api}
-                items={editorItems}
-                css="kanban-card-editor"
-                {mobile}
-                onOpenChange={handleCardEditorOpenChange}
+                css="kanban-card-menu"
+                bind:this={cardMenu}
               />
-            {/if}
-          </div>
-          <KanbanCardMenu {api} css="kanban-card-menu" bind:this={cardMenu} />
-        </div>
-      </ThemeComponent>
+            </div>
+          </ThemeComponent>
+        </KanbanLocale>
+      {/key}
     </div>
     {#if listMenu && mobile}
       {@const mobileListIndex = board.columns.findIndex(

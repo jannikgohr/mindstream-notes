@@ -4,6 +4,7 @@ const version = pkg.version;
 import Kanban from './components/Kanban.svelte';
 import Editor from './components/Editor.svelte';
 import ContextMenu from './components/ContextMenu.svelte';
+import KanbanLocale from './components/KanbanLocale.svelte';
 import Toolbar from './components/Toolbar.svelte';
 import Willow from './themes/Willow.svelte';
 import WillowDark from './themes/WillowDark.svelte';
@@ -14,6 +15,7 @@ export {
   Kanban,
   Editor,
   ContextMenu,
+  KanbanLocale,
   Toolbar,
   Willow,
   WillowDark,
