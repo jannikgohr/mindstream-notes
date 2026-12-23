@@ -10,11 +10,12 @@
    * stores what comes back. Calls run one at a time, in order.
    */
   import { onDestroy, untrack } from 'svelte';
+  import { Loader2 } from '@lucide/svelte';
   import NoteKindIcon from '$lib/components/NoteKindIcon.svelte';
   import NoteRowActions from '$lib/components/NoteRowActions.svelte';
   import { sharedItemEditable } from '$lib/components/file-tree-actions';
   import { Button } from '$lib/components/ui/button';
-  import { i18n } from '$lib/settings/i18n.svelte';
+  import { i18n, tUi } from '$lib/settings/i18n.svelte';
   import { getSettingValue } from '$lib/settings/store.svelte';
   import { ui } from '$lib/state.svelte';
   import { tree } from '$lib/stores/tree.svelte';
@@ -84,7 +85,7 @@
       console.error('[plugins] sidebar view failed', pluginId, err);
       // A failed command arrives as `{ code, message }`, not as an Error.
       const message = (err as { message?: unknown } | null)?.message;
-      failure = typeof message === 'string' ? message : String(err);
+      failure = typeof message === 'string' && message ? message : String(err);
     });
   }
 
@@ -172,7 +173,16 @@
     >
       {viewText(pluginId, view.text)}
     </p>
-  {:else if view}{@render node(view)}{/if}
+  {:else if view}
+    {@render node(view)}
+  {:else if !failure}
+    <div class="loading m-auto py-6">
+      <Loader2
+        class="size-4 animate-spin text-muted-foreground"
+        aria-label={tUi('loading')}
+      />
+    </div>
+  {/if}
 </div>
 
 {#snippet node(n: ViewNode)}
@@ -301,3 +311,15 @@
       >{viewText(pluginId, item.detail)}</span
     >{/if}
 {/snippet}
+
+<style>
+  /* Most views are there before this shows, so it would only flicker. */
+  .loading {
+    animation: appear 0s 200ms both;
+  }
+  @keyframes appear {
+    from {
+      visibility: hidden;
+    }
+  }
+</style>
