@@ -625,6 +625,47 @@ test('search hits stream from the worker into the dialog in rank order', async (
   await expect(rows.first()).not.toContainText('result');
 });
 
+test('a newer search ends the one still running', async ({ page }) => {
+  test.setTimeout(60_000);
+  // The snippets cost the search a pass over each body, which keeps it going
+  // long after its first hits.
+  const body = 'needle and a long line of hay around it\n'.repeat(1250);
+  for (let i = 0; i < 30; i++)
+    await rpc(page, 'create_note', { input: { title: `Haystack ${i}`, body } });
+  const { first, second } = await page.evaluate(() => {
+    const worker = (window as unknown as { vaultWorker: Worker }).vaultWorker;
+    const hits = { first: 0, second: 0 };
+    return new Promise<typeof hits>((resolve) => {
+      const search = (id: number, query: string) =>
+        worker.postMessage({
+          id,
+          method: 'search',
+          args: {
+            query,
+            filters: {
+              kinds: [],
+              tags: [],
+              editedAfter: null,
+              favouritesOnly: false
+            }
+          }
+        });
+      worker.addEventListener('message', ({ data }) => {
+        if (data.id === 90_001 && data.partial) {
+          if (hits.first === 0) search(90_002, 'haystack');
+          hits.first += data.partial.length;
+        }
+        if (data.id !== 90_002) return;
+        if (data.partial) hits.second += data.partial.length;
+        else resolve(hits);
+      });
+      search(90_001, 'needle');
+    });
+  });
+  expect(first).toBe(20);
+  expect(second).toBe(30);
+});
+
 test('the vault downloads as a zip holding its notes and attachment bytes', async ({
   page
 }) => {
