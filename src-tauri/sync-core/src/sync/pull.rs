@@ -131,8 +131,9 @@ impl ItemKind {
 }
 
 /// A space whose pull brought items it could not apply yet, because the
-/// rows they name were at home in another space. Its cursor is not saved
-/// until [`settle_held`] has dealt with them.
+/// rows they name were at home in another space, or rows whose folder is
+/// not in the space yet ([`Unfiled`]). Its cursor is not saved until
+/// [`settle_held`] has dealt with them.
 pub(super) struct Held {
     scope: Option<String>,
     preserve_local_edits: bool,
@@ -140,6 +141,13 @@ pub(super) struct Held {
     /// The cursor the pull reached.
     stoken: Option<String>,
     items: Vec<(ItemKind, Item)>,
+}
+
+impl Held {
+    /// Whether items wait, and not only rows for their folder.
+    pub(super) fn refuses_items(&self) -> bool {
+        !self.items.is_empty()
+    }
 }
 
 /// How many syncs in a row a space's cursor may wait for an item that
@@ -181,12 +189,16 @@ fn save_holds(db: &Db, scope: Option<&str>, holds: u32) -> AppResult<()> {
 
 /// Try the items that were refused once more, now that every space has been
 /// pulled, and move each space's cursor on when nothing of it is left over.
+/// Before a cursor moves, the rows that waited for one of those items as
+/// their folder go into it ([`refile`]): a sync cut off between the two
+/// would leave them at the top for good.
 ///
 /// What is still refused holds the cursor where it was, so the next sync
 /// pulls the same items again and tries again. That covers a device that
 /// pulled the space a row moved into before the move, and the space it
 /// moved out of after. It is bounded by [`MAX_HOLDS`].
 pub(super) fn settle_held(db: &Db, held: Vec<Held>, delta: &mut SyncDelta) -> AppResult<()> {
+    let mut settled = Vec::new();
     for space in held {
         let pull = SpacePull {
             scope: space.scope.as_deref(),
@@ -243,14 +255,18 @@ pub(super) fn settle_held(db: &Db, held: Vec<Held>, delta: &mut SyncDelta) -> Ap
                 ),
             }
         }
-        save_cursor(db, pull.scope, space.stoken.as_deref())?;
-        save_holds(db, pull.scope, 0)?;
+        settled.push((space.scope, space.stoken));
+    }
+    refile(db, &delta.unfiled)?;
+    for (scope, stoken) in settled {
+        save_cursor(db, scope.as_deref(), stoken.as_deref())?;
+        save_holds(db, scope.as_deref(), 0)?;
     }
     Ok(())
 }
 
 /// Pull everything that changed in a space since the last pull. Returns the
-/// space when some of what came could not be applied yet, for
+/// space when some of what came could not be applied or filed yet, for
 /// [`settle_held`]. Its cursor is not saved in that case.
 #[maybe_async::maybe_async]
 pub(super) async fn pull_space(
@@ -308,6 +324,7 @@ async fn pull_space_once(
     delta: &mut SyncDelta,
 ) -> AppResult<Pass> {
     let stoken = load_cursor(db, space.scope)?;
+    let unfiled_before = delta.unfiled.len();
     let mut applier = Applier {
         db,
         space,
@@ -331,7 +348,7 @@ async fn pull_space_once(
         return Ok(Pass::FromStart);
     }
     let refused = std::mem::take(&mut applier.refused);
-    if !refused.is_empty() {
+    if !refused.is_empty() || applier.delta.unfiled.len() > unfiled_before {
         return Ok(Pass::Done(Some(Held {
             scope: space.scope.map(str::to_string),
             preserve_local_edits: space.preserve_local_edits,

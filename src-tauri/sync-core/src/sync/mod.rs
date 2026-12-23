@@ -445,7 +445,6 @@ pub async fn run(
     // Every space has been pulled now, so the delete that says where a row
     // went has been seen, if it was there to see.
     settle_held(db, held, &mut delta)?;
-    refile(db, &delta.unfiled)?;
     quarantine::arrive_where_awaited(db)?;
     db.with_conn_mut(follow_parent_space)?;
     db.with_conn_mut(|c| finish_waiting(c, shared.complete))?;

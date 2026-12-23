@@ -231,7 +231,7 @@ pub(crate) async fn pull_shared_folder(
     .await?;
     // An item that could not be applied is content not pulled. Its cursor
     // has not moved, so the next sync brings it again and settles it.
-    if !held.is_empty() {
+    if held.iter().any(Held::refuses_items) {
         return Err(AppError::InvalidArg(
             "the shared folder has changes that could not be applied yet; sync again".into(),
         ));
