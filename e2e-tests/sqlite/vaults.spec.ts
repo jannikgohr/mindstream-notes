@@ -481,6 +481,57 @@ test('of two tabs starting at once, the one that loses the vault shows the picke
   ).toBeVisible();
 });
 
+test('a tab whose vault another tab deleted shows the picker', async ({
+  page,
+  context
+}) => {
+  await gateListLock(page, Infinity);
+  await page.addInitScript(() => {
+    const workers: Worker[] = [];
+    Object.assign(window, { workers });
+    window.Worker = class extends Worker {
+      constructor(...args: ConstructorParameters<typeof Worker>) {
+        super(...args);
+        workers.push(this);
+      }
+    };
+  });
+  await open(page);
+  await createVault(page, 'Work');
+  const other = await context.newPage();
+  await other.goto('/?vault=default');
+  await expectVault(other, 'Default');
+
+  // The browser stops this tab's storage worker, and another tab deletes the
+  // vault before this one has opened it again.
+  const gate = await closeGate(other);
+  await page.evaluate(() => {
+    const { gate, workers } = window as unknown as {
+      gate: { from: number };
+      workers: Worker[];
+    };
+    gate.from = 0;
+    for (const worker of workers)
+      worker.dispatchEvent(new ErrorEvent('error', { message: 'stopped' }));
+  });
+  const menu = await vaultMenu(other);
+  await (await menu.rowMenu('Work'))
+    .getByRole('menuitem', { name: 'Delete vault' })
+    .click();
+  await other
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Delete', exact: true })
+    .click();
+  await expect(menu.row('Work')).toHaveCount(0);
+
+  await clickFileTreeCreateAction(page, 'New note');
+  await gate.waiting(1);
+  await gate.open();
+  await expect(picker(page)).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText(/no longer exists/)).toBeVisible();
+  await expect(tile(page, 'Default')).toContainText('Open in another tab');
+});
+
 test("a tab on another vault follows this tab's language", async ({
   page,
   context

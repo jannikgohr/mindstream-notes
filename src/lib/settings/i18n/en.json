@@ -1415,8 +1415,6 @@
     "vault.open.blocked": "The browser blocked the new tab. Allow pop-ups for this site and try again.",
     "vault.windows.otherTab": "Open in another tab",
     "vault.windows.otherWindow": "Open in another window",
-    "browser.vaultDeleted": "This vault was deleted in another tab. Reload to choose another vault.",
-    "browser.vaultDeleted.window": "This vault was deleted in another window. Reload to choose another vault.",
     "vault.open.choose": "How would you like to open this vault?",
     "vault.open.remember": "Remember this decision",
     "vault.open.cancel": "Cancel",

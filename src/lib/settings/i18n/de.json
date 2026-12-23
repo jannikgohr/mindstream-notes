@@ -1415,8 +1415,6 @@
     "vault.open.blocked": "Der Browser hat den neuen Tab blockiert. Erlaube Pop-ups für diese Seite und versuche es erneut.",
     "vault.windows.otherTab": "In einem anderen Tab geöffnet",
     "vault.windows.otherWindow": "In einem anderen Fenster geöffnet",
-    "browser.vaultDeleted": "Dieser Tresor wurde in einem anderen Tab gelöscht. Lade die Seite neu, um einen anderen Tresor auszuwählen.",
-    "browser.vaultDeleted.window": "Dieser Tresor wurde in einem anderen Fenster gelöscht. Lade die Seite neu, um einen anderen Tresor auszuwählen.",
     "vault.open.choose": "Wie möchtest du diesen Tresor öffnen?",
     "vault.open.remember": "Diese Entscheidung merken",
     "vault.open.cancel": "Abbrechen",

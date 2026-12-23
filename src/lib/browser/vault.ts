@@ -129,21 +129,23 @@ async function openListedVault(
     await open();
     return undefined;
   }
-  return await navigator.locks.request(INDEX_LOCK, async () => {
-    if (!browserTabVaultListed())
-      throw {
-        code: 'notFound',
-        message: tTabOrWindow(
-          'browser.vaultDeleted',
-          'browser.vaultDeleted.window'
-        )
-      };
+  let deleted = false;
+  const holder = await navigator.locks.request(INDEX_LOCK, async () => {
+    if (!browserTabVaultListed()) {
+      deleted = true;
+      return undefined;
+    }
     await open();
     return navigator.locks.query().then(
       ({ held = [] }) => held.find((lock) => lock.name === vaultLock)?.clientId,
       () => undefined
     );
   });
+  if (!deleted) return holder;
+  // Another tab deleted it since this page loaded. A fresh page asks which
+  // vault to open instead.
+  location.reload();
+  return new Promise<never>(() => {});
 }
 
 let watchingFocus = false;
