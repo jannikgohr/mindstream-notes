@@ -532,6 +532,23 @@ test('a tab whose vault another tab deleted shows the picker', async ({
   await expect(tile(page, 'Default')).toContainText('Open in another tab');
 });
 
+test('a vault whose new tab the browser blocks can open in this tab', async ({
+  page
+}) => {
+  await page.addInitScript(() => {
+    window.open = () => null;
+  });
+  await open(page);
+  await createVault(page, 'Work');
+  await (await (await vaultMenu(page)).rowMenu('Default'))
+    .getByRole('menuitem', { name: 'Open in new tab' })
+    .click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toContainText('blocked the new tab');
+  await dialog.getByRole('button', { name: 'Open in this tab' }).click();
+  await expectVault(page, 'Default');
+});
+
 test("a tab on another vault follows this tab's language", async ({
   page,
   context

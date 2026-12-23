@@ -1412,7 +1412,7 @@
     "vault.open.newTab": "Open in new tab",
     "vault.open.otherTab": "“{name}” is open in another tab. Switch to that tab to use it.",
     "vault.open.otherWindow": "“{name}” is open in another window. Switch to that window to use it.",
-    "vault.open.blocked": "The browser blocked the new tab. Allow pop-ups for this site and try again.",
+    "vault.open.blocked": "The browser blocked the new tab. Allow pop-ups for this site, or open “{name}” in this tab.",
     "vault.windows.otherTab": "Open in another tab",
     "vault.windows.otherWindow": "Open in another window",
     "vault.open.choose": "How would you like to open this vault?",

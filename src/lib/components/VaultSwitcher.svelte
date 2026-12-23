@@ -39,7 +39,10 @@
   import VaultPreviewCard from '$lib/components/VaultPreviewCard.svelte';
   import { vaultSummaries, type VaultSummary } from '$lib/api/vault-summary';
   import { currentVaultSummary } from '$lib/vaults/summary.svelte';
-  import { vaultFailureText } from '$lib/vaults/open-elsewhere';
+  import {
+    NewTabBlockedError,
+    vaultFailureText
+  } from '$lib/vaults/open-elsewhere';
   import { runsInstalled } from '$lib/browser/installed';
   import { Input } from '$lib/components/ui/input';
   import { confirm, alert } from '$lib/components/confirm-dialog.svelte';
@@ -264,6 +267,16 @@
       await windows.open(id, mode);
       close();
     } catch (err) {
+      if (err instanceof NewTabBlockedError) {
+        busy = false;
+        const here = await confirm({
+          title: tUi('vault.open.failed.title'),
+          message: tUi('vault.open.blocked').replace('{name}', () => name),
+          confirmLabel: tUi('vault.open.thisTab')
+        });
+        if (here) await selectProfile(id, name, 'thisWindow');
+        return;
+      }
       await alert({
         title: tUi('vault.open.failed.title'),
         message: vaultFailureText(err, 'vault.open.failed.message')

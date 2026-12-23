@@ -7,6 +7,11 @@ export class OpenElsewhereError extends Error {
   override name = 'OpenElsewhereError';
 }
 
+/** The browser refused the new tab a vault was to open in. */
+export class NewTabBlockedError extends Error {
+  override name = 'NewTabBlockedError';
+}
+
 /** `key`'s message around the error, or the refusal on its own. */
 export function vaultFailureText(
   err: unknown,
