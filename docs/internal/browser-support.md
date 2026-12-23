@@ -276,8 +276,12 @@ editing one note through its room. It writes to the Postgres
 
 What the browser leaves out for now: account security (second factor, backup
 codes, recovery key, password, devices), the quarantine of items that do not
-read, and repair tools. Chromium sends its own `User-Agent`, so a browser shows
-up in the account's device list by that string.
+read, and repair tools.
+
+Chromium does not let a page set `User-Agent`, so the browser also names itself
+in a `Mindstream-Device` header, which the server prefers for the account's
+device list. A server before 0.5.2 lists a Chromium browser by its raw
+`User-Agent`, and so does a session that began before the update.
 
 ## Testing modes
 

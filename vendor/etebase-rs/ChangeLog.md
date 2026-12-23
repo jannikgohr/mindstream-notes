@@ -15,6 +15,7 @@
 * `ItemManager::list()`, `fetch_multi()`, `fetch_updates()` and `item_revisions()` no longer fail when one item's key does not open with the collection's. That item is left out of the data and named in the response's `unreadable()`
 * `Item::set_content()` on a deleted item makes it live again
 * Every request names the Mindstream protocol level (`mindstream::PROTOCOL_LEVEL`, 2) and the client's format in the `Mindstream-Protocol` and `Mindstream-Format` headers. `Client::new()` names format 1.
+* In a browser, requests also carry the client's name in the `Mindstream-Device` header, because Chromium does not let a page set `User-Agent`
 * A refusal with status 426 and a code comes back as `Error::Refused`, like 402 and 413
 
 ## Version 0.6.1

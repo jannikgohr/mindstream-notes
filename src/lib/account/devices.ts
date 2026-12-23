@@ -2,7 +2,8 @@
  * Showing the devices signed in to an account.
  *
  * The server stores what each device called itself when it signed in, which
- * is the client's user agent. This app sends a readable one, followed by the
+ * is the client's user agent, or in a browser its `Mindstream-Device`
+ * header. This app sends a readable one, followed outside a browser by the
  * client library's own name and version. Other clients send whatever they
  * send.
  */
