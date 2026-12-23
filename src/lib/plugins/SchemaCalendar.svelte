@@ -1,7 +1,13 @@
 <script lang="ts">
   /** The `calendar` node of a schema view: a month grid with marked days. */
+  import { onMount } from 'svelte';
   import { Calendar } from 'bits-ui';
-  import { parseDate, type DateValue } from '@internationalized/date';
+  import {
+    getLocalTimeZone,
+    parseDate,
+    today,
+    type DateValue
+  } from '@internationalized/date';
   import { ChevronLeft, ChevronRight } from '@lucide/svelte';
   import { i18n, tUi } from '$lib/settings/i18n.svelte';
   import { viewText, type ViewNode } from './view-schema';
@@ -47,6 +53,16 @@
   // buttons and keyboard paging assign new dates.
   let placeholder = $derived(parseDate(`${monthKey}-01`));
   const monthOf = (date: DateValue) => date.toString().slice(0, 7);
+
+  // bits-ui works out today only when the shown month changes.
+  const currentDay = () => today(getLocalTimeZone()).toString();
+  let todayKey = $state(currentDay());
+  onMount(() => {
+    // Each minute rather than at midnight: timers stand still while the
+    // computer sleeps, so one set for midnight would come late.
+    const timer = setInterval(() => (todayKey = currentDay()), 60_000);
+    return () => clearInterval(timer);
+  });
 </script>
 
 <Calendar.Root
@@ -125,6 +141,9 @@
                     {#snippet child({ props, disabled })}
                       <div
                         {...props}
+                        data-today={date.toString() === todayKey
+                          ? ''
+                          : undefined}
                         ondblclick={() => {
                           // Where a click can't pick the day, as outside
                           // the month, a double-click can't open it.
