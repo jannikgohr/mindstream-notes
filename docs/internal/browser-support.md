@@ -724,7 +724,9 @@ editors, note titles, Kanban card descriptions and PDF comments.
 
 Inside those fields, text that is not prose carries `spellcheck="false"`. In
 the WYSIWYG editor that is inline code and note and user links, matching what
-the app's checker skips. Code blocks are CodeMirror, which turns spellcheck
+the app's checker skips, and also hashtags and plain @names. The source editors
+skip hashtags and @names in Markdown and plain text only, because `#` and `@`
+are code in Typst. Code blocks are CodeMirror, which turns spellcheck
 off on its own. In the source editor and card descriptions, the ranges the
 diagnostics syntax ignores are marked in the same update as the edit, because
 the browser checks a word as soon as it is typed. A plugin grammar with

@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EditorView } from '@codemirror/view';
-import { typstSyntax } from '$lib/diagnostics/syntax';
+import {
+  markdownSyntax,
+  plainSyntax,
+  typstSyntax,
+  type DiagnosticSyntax
+} from '$lib/diagnostics/syntax';
 import type { Diagnostic } from '$lib/diagnostics/types';
 import { sourceDiagnostics, splitParagraphs } from './diagnostics';
 
@@ -263,6 +268,22 @@ describe('source lifecycle', () => {
     expect(view.contentDOM.getAttribute('spellcheck')).toBe('false');
     await vi.advanceTimersByTimeAsync(1000);
     expect(check).not.toHaveBeenCalled();
+  });
+
+  it('keeps the browser off hashtags and names in plain text', () => {
+    const skippedIn = (doc: string, syntax: DiagnosticSyntax) => {
+      view?.destroy();
+      view = new EditorView({
+        doc,
+        extensions: [
+          sourceDiagnostics({ check: vi.fn(), browserSpellcheck: true, syntax })
+        ]
+      });
+      return skipped();
+    };
+    const doc = 'ask @jörg about #größe, #12';
+    expect(skippedIn(doc, plainSyntax)).toEqual(['@jörg', '#größe']);
+    expect(skippedIn(doc, markdownSyntax)).toEqual(['@jörg', '#größe']);
   });
 
   it('keeps the browser off ignored text from the keystroke that makes it so', () => {

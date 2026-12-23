@@ -7,9 +7,11 @@ import { noteHref } from '../wikilink-href';
 
 const schema = new Schema({
   nodes: {
-    doc: { content: 'paragraph+' },
-    paragraph: { content: 'text*', toDOM: () => ['p', 0] },
-    text: {}
+    doc: { content: '(paragraph | code_block)+' },
+    paragraph: { content: '(text | hardbreak)*', toDOM: () => ['p', 0] },
+    code_block: { content: 'text*', code: true, toDOM: () => ['pre', 0] },
+    hardbreak: { group: 'inline', inline: true, toDOM: () => ['br'] },
+    text: { group: 'inline' }
   },
   marks: {
     inlineCode: { toDOM: () => ['code', 0] },
@@ -63,5 +65,38 @@ describe('browserSpellcheckPlugin', () => {
     enabled = false;
     changed();
     expect(view.dom.getAttribute('spellcheck')).toBe('false');
+  });
+
+  it('skips hashtags and names as they are typed, but not other text', () => {
+    const paragraph = (text: string) =>
+      schema.node('paragraph', null, schema.text(text));
+    view = new EditorView(document.createElement('div'), {
+      state: EditorState.create({
+        doc: schema.node('doc', null, [
+          paragraph('#größe (#a/b) for @jörg, C#maj #12 a#b mail@exmple'),
+          schema.node('code_block', null, schema.text('#define x')),
+          schema.node('paragraph', null, [
+            schema.text('ask @ada.'),
+            schema.node('hardbreak'),
+            schema.text('#line @bo...typoo')
+          ]),
+          paragraph('last')
+        ]),
+        plugins: [browserSpellcheckPlugin({ enabled: () => true })]
+      })
+    });
+    const skipped = () =>
+      [...view!.dom.querySelectorAll('[spellcheck="false"]')].map(
+        (el) => el.textContent
+      );
+    const rest = ['@ada', '#line', '@bo'];
+    expect(skipped()).toEqual(['#größe', '#a/b', '@jörg', ...rest]);
+
+    const end = view.state.doc.content.size - 1;
+    view.dispatch(view.state.tr.insertText(' #nw', end));
+    expect(skipped()).toEqual(['#größe', '#a/b', '@jörg', ...rest, '#nw']);
+
+    view.dispatch(view.state.tr.delete(1, 2));
+    expect(skipped()).toEqual(['#a/b', '@jörg', ...rest, '#nw']);
   });
 });

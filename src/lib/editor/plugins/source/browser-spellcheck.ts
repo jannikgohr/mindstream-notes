@@ -15,6 +15,7 @@ import {
   type DecorationSet,
   type ViewUpdate
 } from '@codemirror/view';
+import { mergeRanges, tagAndNameRanges } from '$lib/diagnostics/ignore-ranges';
 import type { DiagnosticSyntax } from '$lib/diagnostics/syntax';
 import type { TextRange } from '$lib/diagnostics/types';
 
@@ -37,6 +38,8 @@ export function sourceBrowserSpellcheck(
   options: SourceBrowserSpellcheckOptions
 ): Extension {
   const { syntax, enabled } = options;
+  // Elsewhere `#` and `@` are syntax, which the ranges already cover.
+  const hasTags = syntax.id === 'plain' || syntax.id === 'markdown';
 
   const nonProse = ViewPlugin.fromClass(
     class {
@@ -70,8 +73,13 @@ export function sourceBrowserSpellcheck(
       private find(text: string) {
         if (!enabled()) return;
         const ranges = syntax.ignoreRanges(text);
-        if (Array.isArray(ranges)) this.decorations = decorate(ranges);
-        else void this.take(ranges, text.length);
+        if (Array.isArray(ranges)) {
+          this.decorations = decorate(
+            hasTags
+              ? mergeRanges([...ranges, ...tagAndNameRanges(text)])
+              : ranges
+          );
+        } else void this.take(ranges, text.length);
       }
 
       private async take(found: Promise<TextRange[]>, length: number) {

@@ -8,17 +8,21 @@
  *
  * The browser checks everything under `spellcheck="true"` unless a descendant
  * says otherwise, so the marks the app's own checker skips render with
- * `spellcheck="false"`. Code blocks need nothing here: CodeMirror turns
+ * `spellcheck="false"`. So do hashtags and plain @names, which are only text
+ * here, so they are found by pattern. Code blocks need nothing here: CodeMirror turns
  * spellcheck off on its own content.
  */
 
 import { Plugin, PluginKey } from '@milkdown/kit/prose/state';
 import { DOMSerializer } from '@milkdown/kit/prose/model';
-import type { Mark } from '@milkdown/kit/prose/model';
+import type { Mark, Node as ProseNode } from '@milkdown/kit/prose/model';
+import type { Transaction } from '@milkdown/kit/prose/state';
+import { Decoration, DecorationSet } from '@milkdown/kit/prose/view';
 import type { MarkViewConstructor } from '@milkdown/kit/prose/view';
-import { isNonProseMark } from './diagnostics';
+import { tagAndNameRanges } from '$lib/diagnostics/ignore-ranges';
+import { blockText, isNonProseMark } from './diagnostics';
 
-const browserSpellcheckKey = new PluginKey('browserSpellcheck');
+const browserSpellcheckKey = new PluginKey<DecorationSet>('browserSpellcheck');
 
 export interface BrowserSpellcheckOptions {
   /** Read on every view update, so the setting reaches notes already open. */
@@ -42,12 +46,58 @@ const markView: MarkViewConstructor = (mark: Mark, _view, inline) => {
   return { dom, contentDOM: contentDOM ?? dom };
 };
 
+function tagsAndNames(block: ProseNode, pos: number): Decoration[] {
+  if (block.type.spec.code) return [];
+  return tagAndNameRanges(blockText(block)).map((r) =>
+    Decoration.inline(pos + 1 + r.from, pos + 1 + r.to, { spellcheck: 'false' })
+  );
+}
+
+/** Carries the decorations over an edit, reading only the blocks it touched. */
+function afterEdit(value: DecorationSet, tr: Transaction): DecorationSet {
+  const blocks = new Map<number, ProseNode>();
+  tr.mapping.maps.forEach((map, i) => {
+    const later = tr.mapping.slice(i + 1);
+    map.forEach((_oldFrom, _oldTo, from, to) => {
+      tr.doc.nodesBetween(
+        later.map(from, -1),
+        later.map(to, 1),
+        (node, pos) => {
+          if (!node.isTextblock) return true;
+          blocks.set(pos, node);
+          return false;
+        }
+      );
+    });
+  });
+  let next = value.map(tr.mapping, tr.doc);
+  for (const [pos, block] of blocks) {
+    next = next
+      .remove(next.find(pos, pos + block.nodeSize))
+      .add(tr.doc, tagsAndNames(block, pos));
+  }
+  return next;
+}
+
 export function browserSpellcheckPlugin(
   options: BrowserSpellcheckOptions
-): Plugin {
-  return new Plugin({
+): Plugin<DecorationSet> {
+  return new Plugin<DecorationSet>({
     key: browserSpellcheckKey,
+    state: {
+      init: (_config, { doc }) => {
+        const found: Decoration[] = [];
+        doc.descendants((node, pos) => {
+          if (!node.isTextblock) return true;
+          found.push(...tagsAndNames(node, pos));
+          return false;
+        });
+        return DecorationSet.create(doc, found);
+      },
+      apply: (tr, value) => (tr.docChanged ? afterEdit(value, tr) : value)
+    },
     props: {
+      decorations: (state) => browserSpellcheckKey.getState(state),
       // `autocorrect` is only switched off with spellcheck: it is the
       // keyboard's correction, which a user who wants spelling help keeps.
       attributes: (): Record<string, string> =>
