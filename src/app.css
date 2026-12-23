@@ -1674,6 +1674,16 @@ body.dv-tab-dragging .freeform-canvas-host * {
   cursor: pointer;
 }
 
+[data-clickable='true'] .freeform-embed-placeholder__button {
+  pointer-events: auto;
+}
+
+/* Excalidraw's "Click to interact" would cover the buttons. */
+.excalidraw__embeddable-container__inner:has([data-clickable])
+  .excalidraw__embeddable-hint {
+  display: none;
+}
+
 .freeform-embed-placeholder__button:hover {
   background: var(--accent);
   color: var(--accent-foreground);

@@ -1,7 +1,11 @@
 /**
  * Stands in for an embed's iframe when the embed policy keeps it from
  * loading (see ./embed-policy). Excalidraw renders it inside the embed's
- * frame, so it moves, scales and activates like the iframe would.
+ * frame, so it moves and scales like the iframe would.
+ *
+ * That frame takes no pointer input until a first click activates the embed.
+ * The buttons take theirs at once (app.css), while the pointer selects: a
+ * drawing tool has to be able to go over them.
  */
 
 import { openExternalUrl } from '$lib/api/external-url';
@@ -17,6 +21,8 @@ const MESSAGE_KEYS = {
 export interface EmbedPlaceholderProps {
   link: string;
   decision: Exclude<EmbedDecision, 'load'>;
+  /** The canvas's pointer selects rather than draws. */
+  clickable: boolean;
   onAllowHost: (host: string) => void;
 }
 
@@ -24,10 +30,13 @@ export interface EmbedPlaceholderProps {
  * The video's thumbnail in place of a player that can't play here, with
  * the way out to the browser. Playlists have no single thumbnail.
  */
-function YoutubeCard({ link }: { link: string }) {
+function YoutubeCard({
+  link,
+  clickable
+}: Pick<EmbedPlaceholderProps, 'link' | 'clickable'>) {
   const videoId = youtubeEmbed(link)?.videoId;
   return (
-    <div className="freeform-embed-youtube">
+    <div className="freeform-embed-youtube" data-clickable={clickable}>
       {videoId && (
         <img
           className="freeform-embed-youtube__thumbnail"
@@ -53,12 +62,15 @@ function YoutubeCard({ link }: { link: string }) {
 export default function EmbedPlaceholder({
   link,
   decision,
+  clickable,
   onAllowHost
 }: EmbedPlaceholderProps) {
-  if (decision === 'youtube-card') return <YoutubeCard link={link} />;
+  if (decision === 'youtube-card') {
+    return <YoutubeCard link={link} clickable={clickable} />;
+  }
   const host = embedHost(link);
   return (
-    <div className="freeform-embed-placeholder">
+    <div className="freeform-embed-placeholder" data-clickable={clickable}>
       {host && <p className="freeform-embed-placeholder__host">{host}</p>}
       <p>{tUi(MESSAGE_KEYS[decision])}</p>
       {host && (
