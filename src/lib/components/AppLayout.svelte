@@ -127,12 +127,13 @@
     untrack(hydrateBindingsFromSettings);
   });
 
+  const TEXT_FIELD =
+    'textarea, input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"])';
+
   function isTextField(target: EventTarget | null): boolean {
     return (
       target instanceof HTMLElement &&
-      (target.isContentEditable ||
-        target instanceof HTMLInputElement ||
-        target instanceof HTMLTextAreaElement)
+      (target.isContentEditable || target.matches(TEXT_FIELD))
     );
   }
 

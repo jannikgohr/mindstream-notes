@@ -1430,6 +1430,28 @@ test('old trash goes for good only after its notice is dismissed', async ({
   await expect(notice).toBeHidden();
 });
 
+test('the browser menu opens on text fields and nowhere else', async ({
+  page
+}) => {
+  const opens = await page.evaluate(() =>
+    ['text', 'search', 'checkbox', 'range', 'textarea', 'div'].filter(
+      (kind) => {
+        const type = document.createElement('input');
+        type.type = kind;
+        const element =
+          type.type === kind ? type : document.createElement(kind);
+        document.body.append(element);
+        const shown = element.dispatchEvent(
+          new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+        );
+        element.remove();
+        return shown;
+      }
+    )
+  );
+  expect(opens).toEqual(['text', 'search', 'textarea']);
+});
+
 test('search finds other accent encodings and filters past the best 200 hits', async ({
   page
 }) => {
