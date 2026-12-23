@@ -22,10 +22,9 @@
   import { Button } from '$lib/components/ui/button';
   import type { TreeItemRef } from '$lib/api';
   import { tree } from '$lib/stores/tree.svelte';
-  import { moveRefusalMessage } from '$lib/stores/move-rules';
   import {
+    destinationRefusalMessage,
     moveDestinations,
-    type DestinationRefusal,
     type MoveDestination
   } from '$lib/stores/move-destinations';
   import { useNavOverlay, type MobileBatchItem } from './state.svelte';
@@ -102,13 +101,6 @@
     return out;
   });
 
-  function reasonText(refusal: DestinationRefusal | null): string | null {
-    if (!refusal) return null;
-    return refusal === 'already_here'
-      ? tUi('mobile.moveTo.alreadyHere')
-      : moveRefusalMessage(refusal);
-  }
-
   function pick(destination: string | null) {
     onPick(destination);
     onClose();
@@ -156,7 +148,7 @@
         hasChildren: d.hasChildren,
         isRoot: d.id === null,
         open: d.id === null || expanded[d.id] === true,
-        reason: reasonText(d.refusal)
+        reason: d.refusal && destinationRefusalMessage(d.refusal)
       })}
     {/each}
   </div>

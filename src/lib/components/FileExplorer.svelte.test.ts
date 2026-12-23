@@ -2,6 +2,8 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { trashCounts } from '$lib/api';
+import { emptyTrash } from '$lib/api/data';
+import { purgeMany } from '$lib/api/tree-batch';
 import type { Collection, NoteSummary, TreeItemRef } from '$lib/api';
 import { composeTree } from '$lib/api/tree';
 import { moveRefusalMessage } from '$lib/stores/move-rules';
@@ -11,6 +13,8 @@ import {
   registerPlugin,
   resetPluginRegistry
 } from '$lib/plugins/registry.svelte';
+import { clearTagFilter, toggleTagFilter } from '$lib/stores/tag-filter.svelte';
+import { confirm } from './confirm-dialog.svelte';
 import { toasts } from './toast.svelte';
 import { FILE_TREE_TOOLBAR_STORAGE_KEY } from './file-tree-toolbar-preferences';
 import FileExplorer from './FileExplorer.svelte';
@@ -19,6 +23,15 @@ vi.mock('$lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/api')>()),
   trashCounts: vi.fn(async () => ({ notes: 0, folders: 0 }))
 }));
+vi.mock('$lib/api/data', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/api/data')>()),
+  emptyTrash: vi.fn(async () => ({ notes: 0, folders: 0 }))
+}));
+vi.mock('$lib/api/tree-batch', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/api/tree-batch')>()),
+  purgeMany: vi.fn(async () => ({ notes: 0, folders: 0 }))
+}));
+vi.mock('./confirm-dialog.svelte', () => ({ confirm: vi.fn() }));
 vi.mock('$lib/stores/tree.svelte', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/stores/tree.svelte')>()),
   moveManyTo: vi.fn(async () => ({ moved: 0, skipped: 0 }))
@@ -45,7 +58,7 @@ const folder = (
 
 const note = (
   id: string,
-  parent: string,
+  parent: string | null,
   meta: Partial<NoteSummary> = {}
 ): NoteSummary =>
   ({
@@ -146,6 +159,68 @@ describe('FileExplorer Trash view', () => {
     await tick();
     const button = screen.getByRole('button', { name: 'Empty trash' });
     expect((button as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('empties only the notes a tag filter shows', async () => {
+    vi.mocked(trashCounts).mockResolvedValue({ notes: 5, folders: 1 });
+    const inVault = (tags: string[], trashed = true) => ({
+      tags,
+      trashed,
+      space_id: 'vault'
+    });
+    seed(
+      [
+        folder('Mixed', null, { trashed: true, space_id: 'vault' }),
+        folder('Theirs', null, {
+          share_id: 'rw',
+          shared_role: 'read_write',
+          space_id: 'rw'
+        })
+      ],
+      [
+        note('Shown inside', 'Mixed', inVault(['work'], false)),
+        note('Hidden inside', 'Mixed', inVault([], false)),
+        note('Shown loose', null, inVault(['work/urgent'])),
+        note('Retagged loose', null, inVault(['work'])),
+        note('Hidden loose', null, inVault(['home'])),
+        note('Not mine', 'Theirs', {
+          tags: ['work'],
+          trashed: true,
+          space_id: 'rw'
+        })
+      ]
+    );
+    toggleTagFilter('work');
+    try {
+      render(FileExplorer, {
+        props: { source: 'trash', onOpenNote: () => {} }
+      });
+      // While the question is open, a sync restores one note and takes the
+      // tag off another.
+      vi.mocked(confirm).mockImplementation(async () => {
+        tree.notesById = {
+          ...tree.notesById,
+          'Shown loose': { ...tree.notesById['Shown loose'], trashed: false },
+          'Retagged loose': { ...tree.notesById['Retagged loose'], tags: [] }
+        };
+        return true;
+      });
+      await fireEvent.click(
+        screen.getByRole('button', { name: 'Empty trash' })
+      );
+
+      expect(vi.mocked(confirm).mock.lastCall?.[0].message).toContain(
+        '3 notes shown by the tag filter'
+      );
+      await vi.waitFor(() =>
+        expect(purgeMany).toHaveBeenCalledWith([
+          { kind: 'note', id: 'Shown inside' }
+        ])
+      );
+      expect(emptyTrash).not.toHaveBeenCalled();
+    } finally {
+      clearTagFilter();
+    }
   });
 });
 

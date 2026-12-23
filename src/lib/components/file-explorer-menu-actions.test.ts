@@ -277,7 +277,7 @@ describe('note actions (home)', () => {
 
     find(items, 'Rename…').onSelect!();
     expect(ctx.startRename).toHaveBeenCalledWith('note', 'n1', 'Note');
-    find(items, 'Move to root').onSelect!();
+    find(items, 'Move to').buildChildren!()[0].onSelect!();
     expect(h.moveNoteTo).toHaveBeenCalledWith('n1', null);
     find(items, 'Delete').onSelect!();
     expect(h.trashNote).toHaveBeenCalledWith('n1');
@@ -363,7 +363,7 @@ describe('folder actions (home)', () => {
     expect(ctx.startDraft).toHaveBeenCalledWith('note', 'f1');
     find(items, 'Rename folder…').onSelect!();
     expect(ctx.startRename).toHaveBeenCalledWith('folder', 'f1', 'Folder');
-    find(items, 'Move to root').onSelect!();
+    find(items, 'Move to').buildChildren!()[0].onSelect!();
     expect(h.moveCollectionTo).toHaveBeenCalledWith('f1', null);
     find(items, 'Delete').onSelect!();
     expect(h.trashCollection).toHaveBeenCalledWith('f1');
@@ -392,7 +392,7 @@ describe('folder actions (home)', () => {
 
     expect(items[0]).not.toBe('separator');
     expect(() => find(items, 'New note')).toThrow();
-    expect(() => find(items, 'Move to root')).toThrow();
+    expect(() => find(items, 'Move to')).toThrow();
     find(items, 'Move to…').onSelect!();
     expect(startMove).toHaveBeenCalledWith({ kind: 'folder', id: 'f1' });
   });
@@ -458,7 +458,7 @@ describe('batch actions', () => {
     const { menuItemsForBatch } = createMenuBuilder(context());
     const items = await menuItemsForBatch(refs);
 
-    find(items, 'Move 2 items to root').onSelect!();
+    find(items, 'Move to').buildChildren!()[0].onSelect!();
     expect(h.moveManyTo).toHaveBeenCalledWith(refs, null);
     await find(items, 'Delete 2 items').onSelect!();
     expect(h.trashMany).toHaveBeenCalledWith(refs);

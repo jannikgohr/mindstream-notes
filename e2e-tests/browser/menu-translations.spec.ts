@@ -37,7 +37,6 @@ test.describe('desktop file tree', () => {
 
   test('translates the note menu and keeps every icon', async ({ page }) => {
     await page.goto('/');
-    // A note in a folder, so Move to root applies.
     await treeItem(page, 'Personal').click();
     await treeItem(page, 'Ideas').click({ button: 'right' });
 
@@ -50,7 +49,7 @@ test.describe('desktop file tree', () => {
       /^\s*Unten öffnen\s*$/,
       /^\s*Exportieren\s*$/,
       /^\s*Umbenennen…/,
-      /^\s*In den Stamm verschieben\s*$/,
+      /^\s*Verschieben nach\s*$/,
       /^\s*Löschen/
     ]);
     await expectIconOnEveryItem(items);
@@ -66,6 +65,20 @@ test.describe('desktop file tree', () => {
     await expect(
       page.getByRole('menu').getByRole('menu').getByRole('menuitem')
     ).toHaveText(['Markdown', 'HTML', 'PDF', 'Word']);
+
+    await page.getByRole('menuitem', { name: 'Verschieben nach' }).click();
+    const targets = page.getByRole('menu').getByRole('menu');
+    await expect(
+      targets.getByRole('menuitem', { name: 'Stamm', exact: true })
+    ).toBeEnabled();
+    const current = targets.getByRole('menuitem', {
+      name: 'Personal',
+      exact: true
+    });
+    await expect(current).toBeDisabled();
+    await expect(current).toHaveAccessibleDescription(
+      'Befindet sich bereits in diesem Ordner'
+    );
   });
 
   test('translates the folder menu and keeps every icon', async ({ page }) => {
@@ -77,10 +90,7 @@ test.describe('desktop file tree', () => {
     await expect(items.filter({ hasText: 'Ordner umbenennen…' })).toHaveCount(
       1
     );
-    // It is at the root already.
-    await expect(
-      items.filter({ hasText: 'In den Stamm verschieben' })
-    ).toHaveCount(0);
+    await expect(items.filter({ hasText: 'Verschieben nach' })).toHaveCount(1);
     await expect(items.last()).toHaveText(/^\s*Löschen/);
     await expectIconOnEveryItem(items);
   });

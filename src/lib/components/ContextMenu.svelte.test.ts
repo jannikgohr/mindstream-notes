@@ -153,6 +153,36 @@ describe('ContextMenu submenu', () => {
     expect(menuButton('Share folder…')).toBeDefined();
   });
 
+  it('builds a lazy submenu when it opens, with the reason on refused rows', async () => {
+    const buildChildren = vi.fn(() => [
+      { id: 'a', label: 'Work', disabled: true, hint: 'Already here' },
+      { id: 'b', label: 'Garden' }
+    ]);
+    render(ContextMenu, {
+      props: {
+        x: 10,
+        y: 10,
+        items: [{ label: 'Rename' }, { label: 'Move to', buildChildren }],
+        onClose: vi.fn()
+      }
+    });
+    await settle();
+    expect(buildChildren).not.toHaveBeenCalled();
+    expect(menuButton('Move to')?.getAttribute('aria-haspopup')).toBe('menu');
+
+    await openSubmenu('Move to');
+
+    expect(buildChildren).toHaveBeenCalledOnce();
+    const work = menuButton('Work')!;
+    expect(work.disabled).toBe(true);
+    expect(work.getAttribute('aria-label')).toBe('Work');
+    expect(
+      document.getElementById(work.getAttribute('aria-describedby')!)
+        ?.textContent
+    ).toBe('Already here');
+    expect(menuButton('Garden')?.disabled).toBe(false);
+  });
+
   it('opens the submenu on the side its measured width fits', async () => {
     const restore = stubLayout({ submenuWidth: 300 });
     try {

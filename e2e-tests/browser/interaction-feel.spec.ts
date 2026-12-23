@@ -135,7 +135,9 @@ test('export submenu survives a diagonal reach', async ({ page }) => {
     await expect(submenu).toBeVisible();
   }
   // Resting on a sibling hands over to it.
-  await page.mouse.move(fx, fy + 3 * eb.height, { steps: 2 });
+  const sibling = page.getByRole('menuitem', { name: 'Delete' });
+  const db = (await sibling.boundingBox())!;
+  await page.mouse.move(fx, db.y + db.height / 2, { steps: 2 });
   await page.waitForTimeout(400);
   await expect(submenu).toBeHidden();
 });

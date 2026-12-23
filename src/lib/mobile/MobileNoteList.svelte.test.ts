@@ -1,8 +1,11 @@
-import { cleanup, render, screen } from '@testing-library/svelte';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import type { Collection, NoteSummary } from '$lib/api';
 import { composeTree } from '$lib/api/tree';
+import { purgeMany } from '$lib/api/tree-batch';
+import { confirm } from '$lib/components/confirm-dialog.svelte';
+import { clearTagFilter, toggleTagFilter } from '$lib/stores/tag-filter.svelte';
 import { tree } from '$lib/stores/tree.svelte';
 import MobileNoteList from './MobileNoteList.svelte';
 import {
@@ -11,6 +14,15 @@ import {
   setMobileBatchSelection,
   type MobileBatchItem
 } from './state.svelte';
+
+vi.mock('$lib/api/tree-batch', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/api/tree-batch')>()),
+  purgeMany: vi.fn(async () => ({ notes: 0, folders: 0 }))
+}));
+vi.mock('$lib/components/confirm-dialog.svelte', () => ({
+  alert: vi.fn(),
+  confirm: vi.fn(async () => true)
+}));
 
 const T = '2024-01-01T00:00:00Z';
 
@@ -107,5 +119,34 @@ describe('MobileNoteList selection bar in the Shared tab', () => {
     setMobileBatchSelection([{ kind: 'folder', id: 'team' }]);
     flushSync();
     expect(deleteButton().disabled).toBe(true);
+  });
+});
+
+describe('MobileNoteList trash', () => {
+  it('deletes only the notes a tag filter shows', async () => {
+    seed(
+      [],
+      [{ ...note('tagged', ''), tags: ['work'] }, { ...note('plain', '') }].map(
+        (n) => ({ ...n, parent_collection_id: null, trashed: true })
+      )
+    );
+    tree.ready = true;
+    mobileState.view = 'trash';
+    toggleTagFilter('work');
+    try {
+      render(MobileNoteList, { onOpenNote: () => {} });
+      await fireEvent.click(
+        screen.getByRole('button', { name: 'Delete 1 shown note' })
+      );
+
+      expect(vi.mocked(confirm).mock.lastCall?.[0].message).toContain(
+        '1 note shown by the tag filter'
+      );
+      await vi.waitFor(() =>
+        expect(purgeMany).toHaveBeenCalledWith([{ kind: 'note', id: 'tagged' }])
+      );
+    } finally {
+      clearTagFilter();
+    }
   });
 });

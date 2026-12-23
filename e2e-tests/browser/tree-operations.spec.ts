@@ -33,6 +33,21 @@ test('renames a note from the context menu', async ({ page }) => {
   await expect(treeItem(page, original)).toHaveCount(0);
 });
 
+test('moves a note to another folder from the context menu', async ({
+  page
+}) => {
+  const title = `Move me ${Date.now()}`;
+  await createRootNote(page, title);
+
+  await treeItem(page, title).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Move to', exact: true }).hover();
+  await page.getByRole('menuitem', { name: 'Work', exact: true }).click();
+  await expect(treeItem(page, title)).toHaveCount(0);
+
+  await treeItem(page, 'Work').click();
+  await expect(treeItem(page, title)).toBeVisible();
+});
+
 test('undoes moving a note to trash from the toast', async ({ page }) => {
   const title = `Undo trash ${Date.now()}`;
   await createRootNote(page, title);

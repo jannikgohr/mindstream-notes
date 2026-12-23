@@ -1,6 +1,7 @@
 import { toErrorMessage } from '$lib/api/errors';
 import { pushToast } from '$lib/components/toast.svelte';
 import { tUiFormat } from '$lib/settings/i18n.svelte';
+import { tagsForNewNote } from '$lib/stores/tag-filter.svelte';
 import { importPdfIn } from '$lib/stores/tree.svelte';
 
 /**
@@ -13,10 +14,12 @@ export async function importDroppedPdfs(
   parentId: string | null,
   open: (noteId: string) => void | Promise<void>
 ): Promise<void> {
+  // One drop, one set of tags, even if the filter changes meanwhile.
+  const tags = tagsForNewNote();
   let lastImportedId: string | null = null;
   try {
     for (const file of files) {
-      lastImportedId = await importPdfIn(parentId, file);
+      lastImportedId = await importPdfIn(parentId, file, tags);
     }
   } catch (err) {
     pushToast(tUiFormat('fileDrop.failed', { error: toErrorMessage(err) }), {

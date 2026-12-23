@@ -419,6 +419,47 @@ export function trashedNotesIn(
   return count;
 }
 
+/** Whether `row` is in a space someone else shares with this account. Only
+ *  the owner purges a shared space (`trash.rs`). */
+function inOthersSpace(
+  row: NoteSummary | Collection | undefined,
+  tops: Map<string, Collection>
+): boolean {
+  const space = row?.space_id;
+  return !!space && space !== 'vault' && tops.get(space)?.shared_by_me !== true;
+}
+
+/** What Empty trash deletes while a filter hides part of the trash: the
+ *  notes in `shown`, rows of the Mine tab. Folders stay, because one can hold
+ *  notes the filter hides. */
+export function purgeableNotesIn(
+  shown: TreeNode[],
+  notesById: Record<string, NoteSummary>,
+  collectionsById: Record<string, Collection>
+): TreeItemRef[] {
+  const tops = spaceTops(collectionsById);
+  const out: TreeItemRef[] = [];
+  const walk = (nodes: TreeNode[]) => {
+    for (const node of nodes) {
+      if (node.kind === 'folder') walk(node.children);
+      else if (!inOthersSpace(notesById[node.id], tops))
+        out.push({ kind: 'note', id: node.id });
+    }
+  };
+  walk(shown);
+  return out;
+}
+
+/** The notes a dialog asked about that are listed still: while it is open, a
+ *  sync can restore one, move it into another space or change its tags. */
+export function stillListed(
+  asked: TreeItemRef[],
+  listed: TreeItemRef[] | null
+): TreeItemRef[] {
+  const ids = new Set(listed?.map(({ id }) => id));
+  return asked.filter(({ id }) => ids.has(id));
+}
+
 /** Every trashed note and folder of `scope` that no trashed folder above
  *  holds, a trashed folder with everything in it. */
 function trashTree(
@@ -429,13 +470,9 @@ function trashTree(
 ): TreeNode[] {
   const out: TreeNode[] = [];
   const tops = spaceTops(collectionsById);
-  // Only the owner purges a shared space (`trash.rs`): rows of a space
-  // someone else shares with this account go under Shared.
   const add = (node: TreeNode) => {
-    const space = trashRow(node, notesById, collectionsById)?.space_id;
-    const foreign =
-      !!space && space !== 'vault' && tops.get(space)?.shared_by_me !== true;
-    if (foreign === (scope === 'shared')) out.push(node);
+    const row = trashRow(node, notesById, collectionsById);
+    if (inOthersSpace(row, tops) === (scope === 'shared')) out.push(node);
   };
   const walk = (nodes: TreeNode[]) => {
     for (const node of nodes) {

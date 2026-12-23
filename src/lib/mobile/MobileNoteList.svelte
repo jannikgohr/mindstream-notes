@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
+  import { tUi, tUiCount, tUiFormat } from '$lib/settings/i18n.svelte';
   /**
    * Note browser body: filters the tree by the active view + folder,
    * applies the search query, then renders as either a vertical list or
@@ -44,6 +44,8 @@
   import { sortTree } from '$lib/sort';
   import {
     nodesForDesktopSource,
+    purgeableNotesIn,
+    stillListed,
     sharedBatchIsEditable,
     trashItemWritable,
     trashView,
@@ -263,10 +265,21 @@
     mobileState.view === 'trash' && mobileState.currentFolderId === null
   );
   const trashPurge = trashPurgeCount(() => showTrashRootActions);
+  // With a tag filter on, only the notes it shows go.
+  const filteredTrash = $derived(
+    showTrashRootActions && filtering
+      ? purgeableNotesIn(visible, tree.notesById, tree.collectionsById)
+      : null
+  );
   const trashRootItemCount = $derived(
-    showTrashRootActions ? trashPurge.count : 0
+    filteredTrash?.length ?? (showTrashRootActions ? trashPurge.count : 0)
   );
   const trashRootEmpty = $derived(trashRootItemCount === 0);
+  const emptyTrashLabel = $derived(
+    filteredTrash
+      ? tUiCount('mobile.deleteFilteredTrash', filteredTrash.length)
+      : tUi('mobile.deleteAllPermanently')
+  );
 
   function previewFor(noteId: string): string {
     void tree.modifiedVersion;
@@ -616,11 +629,16 @@
 
   async function startEmptyTrash() {
     if (emptyTrashPending || trashRootEmpty) return;
+    const notes = filteredTrash;
     if (
       !(await confirm({
-        title: tUi('mobile.deleteAllPermanently'),
-        message: tUi('mobile.confirm.emptyTrash'),
-        confirmLabel: tUi('mobile.confirm.deleteAll'),
+        title: emptyTrashLabel,
+        message: notes
+          ? tUiCount('fileTree.confirm.emptyFilteredTrash', notes.length)
+          : tUi('mobile.confirm.emptyTrash'),
+        confirmLabel: tUi(
+          notes ? 'fileTree.menu.delete' : 'mobile.confirm.deleteAll'
+        ),
         destructive: true
       }))
     ) {
@@ -629,7 +647,7 @@
 
     emptyTrashPending = true;
     try {
-      await emptyTrashStore();
+      await emptyTrashStore(notes && stillListed(notes, filteredTrash));
     } catch (err) {
       console.error('[mobile] empty trash failed', err);
       await alert({
@@ -700,15 +718,17 @@
           class="inline-flex h-9 max-w-full shrink-0 items-center justify-center gap-1.5 rounded-md bg-destructive px-3 text-xs font-semibold text-destructive-foreground shadow-sm transition-colors hover:bg-destructive/90 disabled:cursor-not-allowed disabled:opacity-50"
           onclick={() => void startEmptyTrash()}
           disabled={trashRootEmpty || emptyTrashPending}
-          aria-label={tUi('mobile.deleteAllTrash')}
-          use:tooltip={tUi('mobile.deleteAllPermanently')}
+          aria-label={filteredTrash
+            ? emptyTrashLabel
+            : tUi('mobile.deleteAllTrash')}
+          use:tooltip={emptyTrashLabel}
         >
           {#if emptyTrashPending}
             <Loader2 class="size-3.5 animate-spin" />
           {:else}
             <Trash2 class="size-3.5" />
           {/if}
-          <span class="truncate">{tUi('mobile.deleteAllPermanently')}</span>
+          <span class="truncate">{emptyTrashLabel}</span>
         </button>
       </div>
     {/if}

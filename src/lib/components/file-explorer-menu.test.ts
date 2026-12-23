@@ -84,6 +84,14 @@ function item(
   );
 }
 
+/** The "Move to" submenu, built as if it had just opened. */
+function moveTargets(items: (MenuItem | 'separator')[]): MenuItem[] {
+  return item(items, 'Move to')?.buildChildren?.() ?? [];
+}
+
+const targetRows = (targets: MenuItem[]) =>
+  targets.map((t) => (t.disabled ? [t.label, t.hint] : t.label));
+
 function note(overrides: Partial<NoteSummary> = {}): NoteSummary {
   return {
     id: 'n1',
@@ -436,26 +444,63 @@ describe('batch menu', () => {
       ])
     );
 
-    expect(items).toContain('Move 2 items to root');
+    expect(items).toContain('Move to');
     expect(items).toContain('Delete 2 items');
   });
 
-  it('offers no move to root for items already at the root', async () => {
-    tree.notesById = { n1: note(), n2: note({ id: 'n2' }) };
+  it('moves a Home item or selection to any folder, and says why not', async () => {
+    tree.notesById = {
+      n1: note(),
+      n2: note({ id: 'n2', parent_collection_id: 'work' })
+    };
+    tree.collectionsById = {
+      work: folder({ id: 'work', name: 'Work' }),
+      garden: folder({
+        id: 'garden',
+        name: 'Garden',
+        parent_collection_id: 'work'
+      })
+    };
     const { menuItemsForBatch, menuItemsForTarget } =
       createMenuBuilder(context());
 
-    expect(
-      labels(await menuItemsForTarget({ kind: 'note', id: 'n1' }))
-    ).not.toContain('Move to root');
-    expect(
-      labels(
-        await menuItemsForBatch([
-          { kind: 'note', id: 'n1' },
-          { kind: 'note', id: 'n2' }
-        ])
-      )
-    ).toEqual(['Delete 2 items']);
+    const single = moveTargets(
+      await menuItemsForTarget({ kind: 'note', id: 'n1' })
+    );
+    expect(targetRows(single)).toEqual([
+      ['Root', 'Already in this folder'],
+      'Work',
+      'Work / Garden'
+    ]);
+    single[2].onSelect?.();
+    expect(moveNoteTo).toHaveBeenLastCalledWith('n1', 'garden');
+
+    const refs = [
+      { kind: 'note' as const, id: 'n2' },
+      { kind: 'folder' as const, id: 'garden' }
+    ];
+    const batch = moveTargets(await menuItemsForBatch(refs));
+    expect(targetRows(batch)).toEqual([
+      'Root',
+      ['Work', 'Already in this folder'],
+      [
+        'Work / Garden',
+        'Cannot move a folder into itself or one of its children.'
+      ]
+    ]);
+    batch[0].onSelect?.();
+    expect(moveManyTo).toHaveBeenLastCalledWith(refs, null);
+  });
+
+  it('lists the destinations only when the submenu opens', async () => {
+    tree.notesById = { n1: note() };
+    const items = await createMenuBuilder(context()).menuItemsForTarget({
+      kind: 'note',
+      id: 'n1'
+    });
+    tree.collectionsById = { late: folder({ id: 'late', name: 'Late' }) };
+
+    expect(moveTargets(items).map((t) => t.label)).toEqual(['Root', 'Late']);
   });
 
   it("moves a selection inside an editable share to that share's folders", async () => {
@@ -482,25 +527,38 @@ describe('batch menu', () => {
     ).menuItemsForBatch(refs);
 
     expect(labels(items)).toEqual(['Move to', '---', 'Delete 2 items']);
-    const moveTo = item(items, 'Move to');
-    expect(moveTo?.children?.map((child) => child.label)).toEqual([
+    const targets = moveTargets(items);
+    expect(targetRows(targets)).toEqual([
+      ['Book club', 'Already in this folder'],
       'Book club / Sub'
     ]);
-    moveTo?.children?.[0].onSelect?.();
+    targets[1].onSelect?.();
     expect(moveManyTo).toHaveBeenCalledWith(refs, 'sub');
   });
 
   it('checks the move rules again when a move is chosen', async () => {
     vi.mocked(moveNoteTo).mockClear();
     tree.notesById = { n1: note({ parent_collection_id: 'p' }) };
-    tree.collectionsById = { p: folder({ id: 'p' }) };
+    tree.collectionsById = {
+      p: folder({ id: 'p' }),
+      work: folder({ id: 'work', name: 'Work' })
+    };
     const items = await createMenuBuilder(context()).menuItemsForTarget({
       kind: 'note',
       id: 'n1'
     });
-    const moveToRoot = item(items, 'Move to root');
-    expect(moveToRoot).toBeDefined();
-    // While the menu is open, the folder becomes a share from someone else:
+    const targets = moveTargets(items);
+    const moveToRoot = targets.find((t) => t.label === 'Root')!;
+    const moveToWork = targets.find((t) => t.label === 'Work')!;
+    // While the menu is open, a sync trashes one folder.
+    tree.collectionsById = {
+      ...tree.collectionsById,
+      work: folder({ id: 'work', name: 'Work', trashed: true })
+    };
+    moveToWork.onSelect?.();
+    expect(moveNoteTo).not.toHaveBeenCalled();
+
+    // Then the note's own folder becomes a share from someone else:
     // its notes can no longer leave it for Home.
     tree.collectionsById.p = folder({
       id: 'p',
@@ -508,7 +566,7 @@ describe('batch menu', () => {
       shared_role: 'read_write'
     });
 
-    moveToRoot?.onSelect?.();
+    moveToRoot.onSelect?.();
 
     expect(moveNoteTo).not.toHaveBeenCalled();
   });
@@ -575,7 +633,7 @@ describe('batch menu', () => {
           { kind: 'note', id: 'n2' }
         ])
       )
-    ).toEqual(['Delete 2 items']);
+    ).toEqual(['Move to', '---', 'Delete 2 items']);
   });
 });
 
@@ -607,7 +665,7 @@ describe('note menu', () => {
       'Export',
       '---',
       'Rename…',
-      'Move to root',
+      'Move to',
       '---',
       'Delete'
     ]);
@@ -715,13 +773,14 @@ describe('note menu', () => {
       'Move to',
       'Delete'
     ]);
-    const moveTo = item(items, 'Move to');
-    expect(moveTo?.children?.map((child) => child.label)).toEqual([
+    const targets = moveTargets(items);
+    expect(targetRows(targets)).toEqual([
+      ['Book club', 'Already in this folder'],
       'Book club / Other',
       'Book club / Sub',
       'Book club / Sub / Deep'
     ]);
-    moveTo?.children?.[1].onSelect?.();
+    targets[2].onSelect?.();
     expect(moveNoteTo).toHaveBeenCalledWith('n1', 'sub');
   });
 
@@ -741,11 +800,10 @@ describe('note menu', () => {
 
     const items = await menuItemsForTarget({ kind: 'note', id: 'n1' });
     // ContextMenu keys submenu entries by `id ?? label`.
-    const keys = item(items, 'Move to')?.children?.map(
-      (child) => child.id ?? child.label
-    );
+    const keys = moveTargets(items).map((child) => child.id ?? child.label);
 
-    expect(new Set(keys).size).toBe(keys?.length);
+    expect(keys).toHaveLength(5);
+    expect(new Set(keys).size).toBe(5);
   });
 
   it('opens the folder picker for a favourite in an editable share', async () => {
@@ -763,7 +821,7 @@ describe('note menu', () => {
 
     const items = await menuItemsForTarget({ kind: 'note', id: 'n1' });
 
-    expect(labels(items)).not.toContain('Move to root');
+    expect(labels(items)).not.toContain('Move to');
     item(items, 'Move to…')?.onSelect?.();
     expect(picked).toEqual([{ kind: 'note', id: 'n1' }]);
   });
@@ -835,12 +893,17 @@ describe('folder menu', () => {
     );
 
     const items = await menuItemsForTarget({ kind: 'folder', id: 'sub' });
-    const moveTo = item(items, 'Move to');
+    const targets = moveTargets(items);
 
-    expect(moveTo?.children?.map((child) => child.label)).toEqual([
-      'Book club / Other'
+    const intoItself =
+      'Cannot move a folder into itself or one of its children.';
+    expect(targetRows(targets)).toEqual([
+      ['Book club', 'Already in this folder'],
+      'Book club / Other',
+      ['Book club / Sub', intoItself],
+      ['Book club / Sub / Deep', intoItself]
     ]);
-    moveTo?.children?.[0].onSelect?.();
+    targets[1].onSelect?.();
     expect(moveCollectionTo).toHaveBeenCalledWith('sub', 'other');
 
     const picked: unknown[] = [];
