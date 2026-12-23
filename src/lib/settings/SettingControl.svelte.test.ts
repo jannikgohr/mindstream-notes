@@ -64,6 +64,19 @@ describe('SettingControl', () => {
   });
 });
 
+it.each([true, false])(
+  'opens a setting’s help, compact: %s',
+  async (compact) => {
+    const help = vi.fn();
+    const { getByRole } = render(SettingControl, {
+      setting: { ...serverType, help },
+      compact
+    });
+    await fireEvent.click(getByRole('button', { name: 'help' }));
+    expect(help).toHaveBeenCalledOnce();
+  }
+);
+
 describe('SettingControl secret', () => {
   const apiKey = {
     id: 'plugins.example.api-key',
