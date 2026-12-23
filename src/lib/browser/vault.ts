@@ -19,6 +19,7 @@ import {
   askToPersistAfterWrite
 } from './storage-persistence.svelte';
 import { browserTestVaultId } from './testing';
+import { forgetTrashAgreement } from './trash-notice.svelte';
 import { vaultNamespace } from './namespace';
 import {
   browserPickerReason,
@@ -346,6 +347,7 @@ export async function stageBrowserBackup(archive: Blob): Promise<unknown> {
 
 export async function mergeBrowserBackup(token: string): Promise<unknown> {
   await requireVaultAccess('merging a backup');
+  forgetTrashAgreement();
   const connection = await connect();
   const merged = await connection.request(
     'importMerge',
@@ -362,6 +364,7 @@ export async function restoreBrowserBackup(
   sameAccount: boolean
 ): Promise<boolean> {
   await requireVaultAccess('restoring a backup');
+  forgetTrashAgreement();
   const connection = await connect();
   const restored = await connection.request(
     'importRestore',
@@ -581,7 +584,8 @@ const DEMO_STATE_KEYS = [
   'notes-app:preferences:v1',
   'notes-app:dock-layout:v1',
   'notes-app:dock-layout:v1:vault:default',
-  'notes-app:browser-plugins-enabled:v1'
+  'notes-app:browser-plugins-enabled:v1',
+  'notes-app:trash-notice:v1:vault:default'
 ];
 
 export async function prepareBrowserTestReset(): Promise<void> {

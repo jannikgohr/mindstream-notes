@@ -1367,6 +1367,69 @@ test('another tab names the vault its owner holds, and opens its persisted data 
   );
 });
 
+/** Starts of the app from here on are 31 days later, one more than the trash
+ *  keeps notes by default. */
+async function startAMonthLater(page: Page) {
+  await page.addInitScript(() => {
+    const Observed = window.Worker;
+    window.Worker = class extends Observed {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        const href = new URL(url, location.href).href;
+        const module = (source: string) =>
+          URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+        const later = module(
+          `const Now = Date;
+          const later = () => Now.now() + 31 * 86_400_000;
+          self.Date = class extends Now {
+            constructor(...args) {
+              super(...(args.length ? args : [later()]));
+            }
+            static now = later;
+          };`
+        );
+        super(
+          href.includes('sqlite.worker')
+            ? module(
+                `import ${JSON.stringify(later)};\nimport ${JSON.stringify(href)};`
+              )
+            : url,
+          options
+        );
+      }
+    };
+  });
+}
+async function trashedTitles(page: Page) {
+  const notes = await rpc(page, 'list_notes', { includeTrashed: true });
+  return notes.filter((note) => note.trashed).map((note) => note.title);
+}
+
+test('old trash goes for good only after its notice is dismissed', async ({
+  page
+}) => {
+  const { id } = await rpc(page, 'create_note', { input: { title: 'Old' } });
+  await rpc(page, 'trash_note', { id });
+  const notice = page.getByRole('alert').filter({ hasText: 'for good after' });
+  await startAMonthLater(page);
+  for (let start = 0; start < 2; start++) {
+    await hardReload(page);
+    await expect(notice).toContainText('30 days');
+    expect(await trashedTitles(page)).toEqual(['Old']);
+  }
+
+  await notice.getByRole('button', { name: 'Change setting' }).click();
+  const settings = page.getByRole('dialog', { name: 'Settings' });
+  await expect(settings.getByText('Trash retention')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await notice.getByRole('button', { name: 'OK' }).click();
+  await expect(notice).toBeHidden();
+  expect(await trashedTitles(page)).toEqual(['Old']);
+
+  await hardReload(page);
+  await expect.poll(() => trashedTitles(page)).toEqual([]);
+  await expect(notice).toBeHidden();
+});
+
 test('search finds other accent encodings and filters past the best 200 hits', async ({
   page
 }) => {

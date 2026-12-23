@@ -104,8 +104,9 @@ export interface BrowserCommands {
   save_signature: Operation<{ input: SaveSignatureInput }, SignatureRecord>;
   delete_signature: Operation<Id, void>;
   insert_demo_notes: Operation<{ notes: DemoNote[] }, string[]>;
-  trash_counts: Operation<Empty, BatchCounts>;
+  trash_counts: Operation<{ olderThanDays?: number }, BatchCounts>;
   empty_trash: Operation<Empty, BatchCounts>;
+  sweep_trash_retention: Operation<{ days: number }, number>;
   pdf_notes_missing_text: Operation<Empty, string[]>;
   pdf_note_needs_text: Operation<{ noteId: string }, boolean>;
   set_pdf_text: Operation<
@@ -236,6 +237,7 @@ const commands = {
   insert_demo_notes: true,
   trash_counts: true,
   empty_trash: true,
+  sweep_trash_retention: true,
   pdf_notes_missing_text: true,
   pdf_note_needs_text: true,
   set_pdf_text: true,

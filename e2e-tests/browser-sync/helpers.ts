@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { nativeClient } from './binaries.mjs';
 
@@ -53,6 +54,16 @@ export class NativeDevice {
   note(title: string, body: string, folder = '', tag?: string) {
     this.run('note', title, body, folder, ...(tag ? [tag] : []));
   }
+  /** Put the note `title` in the trash as if that had been `days` ago. */
+  trash(title: string, days: number) {
+    const db = new DatabaseSync(this.database);
+    db.function('nfc', (text) => String(text).normalize('NFC'));
+    db.prepare(
+      `UPDATE notes SET trashed_at = ?1, modified = ?1, moved_at = ?1,
+         rev = rev + 1 WHERE title = ?2`
+    ).run(Date.now() - days * 86_400_000, title);
+    db.close();
+  }
   /** Share the folder `folder` with `username`, who may edit it. */
   share(folder: string, username: string) {
     this.run('share', folder, username);
@@ -88,12 +99,15 @@ export async function observeStorage(page: Page) {
   });
 }
 
-/** The saved body of the note titled `title`, as the vault holds it. */
-export async function savedBody(page: Page, title: string): Promise<string> {
-  return page.evaluate(async (title) => {
-    const worker = (window as unknown as { vaultWorker: Worker }).vaultWorker;
-    const ask = (command: string, args: unknown) =>
-      new Promise<unknown>((resolve, reject) => {
+async function askVault<T>(
+  page: Page,
+  command: string,
+  args: unknown
+): Promise<T> {
+  return page.evaluate(
+    ({ command, args }) => {
+      const worker = (window as unknown as { vaultWorker: Worker }).vaultWorker;
+      return new Promise<unknown>((resolve, reject) => {
         const id = Math.floor(Math.random() * 1_000_000_000) + 10_000;
         const receive = (event: MessageEvent) => {
           if (event.data.id !== id) return;
@@ -104,14 +118,57 @@ export async function savedBody(page: Page, title: string): Promise<string> {
         worker.addEventListener('message', receive);
         worker.postMessage({ id, method: 'invoke', args: { command, args } });
       });
-    const notes = (await ask('list_notes', {})) as {
-      id: string;
-      title: string;
-    }[];
-    const note = notes.find((candidate) => candidate.title === title);
-    if (!note) return '';
-    return ((await ask('load_note', { id: note.id })) as { body: string }).body;
-  }, title);
+    },
+    { command, args }
+  ) as Promise<T>;
+}
+
+/** The saved body of the note titled `title`, as the vault holds it. */
+export async function savedBody(page: Page, title: string): Promise<string> {
+  const notes = await askVault<{ id: string; title: string }[]>(
+    page,
+    'list_notes',
+    {}
+  );
+  const note = notes.find((candidate) => candidate.title === title);
+  if (!note) return '';
+  return (await askVault<{ body: string }>(page, 'load_note', { id: note.id }))
+    .body;
+}
+
+/** The titles of the notes in the trash, as the vault holds them. */
+export async function trashedTitles(page: Page): Promise<string[]> {
+  const notes = await askVault<{ title: string; trashed: boolean }[]>(
+    page,
+    'list_notes',
+    { includeTrashed: true }
+  );
+  return notes.filter((note) => note.trashed).map((note) => note.title);
+}
+
+/** Watches for the app's next `command`. The function it returns waits until
+ *  the vault has answered that, in whichever worker holds it by then: a clock
+ *  that jumps ends the request in flight, and its worker with it. */
+export async function watchVault(page: Page, command: string) {
+  const watch = await page.evaluateHandle((command) => {
+    const workers = window.Worker.prototype;
+    const post = workers.postMessage;
+    const answered = new Promise<void>((resolve) => {
+      workers.postMessage = function (
+        this: Worker,
+        message: { id: number; args?: { command?: string } },
+        options?: StructuredSerializeOptions
+      ) {
+        if (message.args?.command === command)
+          this.addEventListener('message', ({ data }) => {
+            if (data.id === message.id) resolve();
+          });
+        post.call(this, message, options);
+      };
+    });
+    return { answered };
+  }, command);
+  return () => watch.evaluate(({ answered }) => answered);
 }
 
 export async function openApp(page: Page) {

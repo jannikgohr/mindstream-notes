@@ -11,7 +11,9 @@ vi.mock('$lib/editor/suspend-flush', () => ({
   flushPendingEditorSaves: async () => {}
 }));
 
-const { setBrowserSyncSchedule } = await import('./account');
+const { browserAccount, setBrowserSyncSchedule } = await import('./account');
+const { resetVaultAccessForTests } =
+  await import('$lib/storage/vault-access.svelte');
 
 const completed = {
   outcome: 'completed',
@@ -53,4 +55,20 @@ describe('the browser sync schedule', () => {
     await vi.advanceTimersByTimeAsync(30_000);
     expect(invokeRemote).toHaveBeenCalledTimes(3);
   });
+});
+
+it('asks again before purging trash that another account brings', async () => {
+  const agreed = 'notes-app:trash-notice:v1:vault:default';
+  resetVaultAccessForTests('ready');
+  invokeRemote.mockResolvedValue({ remembered: true, session: {} });
+  const username = 'ann';
+  for (const signIn of [
+    () => browserAccount.login({ username, password: 'p' }),
+    () =>
+      browserAccount.recover({ username, recoveryKey: 'k', newPassword: 'p' })
+  ]) {
+    localStorage.setItem(agreed, '1');
+    await signIn();
+    expect(localStorage.getItem(agreed)).toBeNull();
+  }
 });

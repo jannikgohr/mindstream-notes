@@ -4,7 +4,8 @@ import {
   importBegin,
   importCleanup,
   importMerge,
-  importRestore
+  importRestore,
+  sweepTrashRetention
 } from './data';
 
 const invoke = vi.fn();
@@ -18,7 +19,8 @@ const browser = vi.hoisted(() => ({
   stage: vi.fn(),
   merge: vi.fn(),
   restore: vi.fn(),
-  discard: vi.fn()
+  discard: vi.fn(),
+  invoke: vi.fn()
 }));
 vi.mock('../browser/commands', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../browser/commands')>()),
@@ -29,7 +31,8 @@ vi.mock('../browser/vault', () => ({
   stageBrowserBackup: browser.stage,
   mergeBrowserBackup: browser.merge,
   restoreBrowserBackup: browser.restore,
-  discardBrowserBackup: browser.discard
+  discardBrowserBackup: browser.discard,
+  invokeBrowser: browser.invoke
 }));
 vi.mock('./file-export', () => ({ downloadBlob: browser.download }));
 const preview = {
@@ -48,6 +51,20 @@ beforeEach(() => {
 });
 afterEach(() => {
   delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+});
+describe('trash retention in a browser', () => {
+  it('sweeps the vault, unless the trash is kept forever', async () => {
+    delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+    browser.enabled = true;
+    browser.invoke.mockResolvedValue(2);
+    expect(await sweepTrashRetention(0)).toBe(0);
+    expect(browser.invoke).not.toHaveBeenCalled();
+    expect(await sweepTrashRetention(30)).toBe(2);
+    expect(browser.invoke).toHaveBeenCalledWith('sweep_trash_retention', {
+      days: 30
+    });
+    browser.enabled = false;
+  });
 });
 describe('browser backup', () => {
   beforeEach(() => {

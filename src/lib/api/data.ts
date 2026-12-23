@@ -76,7 +76,7 @@ export async function emptyTrash(): Promise<TrashCounts> {
 /**
  * Tell the Rust scheduler the current retention preference.
  * `days = 0` disables the sweep (used for the "Forever" option).
- * No-op outside Tauri.
+ * No-op outside Tauri: a browser tab sweeps on its own timer.
  */
 export async function setTrashRetention(days: number): Promise<void> {
   assertNonNegativeInteger(days, 'days');
@@ -95,10 +95,12 @@ export async function setTrashRetention(days: number): Promise<void> {
  */
 export async function sweepTrashRetention(days: number): Promise<number> {
   assertNonNegativeInteger(days, 'days');
-  if (!isTauri()) return 0;
-  return assertNumber(
-    await invokeTauri<unknown>(TauriCommandName.SweepTrashRetention, { days }),
-    'sweep_trash_retention response'
+  if (days === 0) return 0;
+  return invokeOrFallback(
+    TauriCommandName.SweepTrashRetention,
+    { days },
+    () => 0,
+    (value) => assertNumber(value, 'sweep_trash_retention response')
   );
 }
 

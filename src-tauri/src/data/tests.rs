@@ -220,24 +220,15 @@ fn sweep_cascades_through_trashed_folder_descendants() {
 }
 
 #[test]
-fn sweep_with_zero_days_via_command_is_noop() {
+fn sweep_with_zero_days_is_noop() {
     // The `data.trashRetentionDays = forever` mapping in the JS
-    // layer becomes days=0 over the wire; the command must treat
-    // that as "do nothing" rather than "purge everything".
+    // layer becomes days=0 over the wire; that means "do nothing"
+    // rather than "purge everything".
     let db = open_memory_for_tests();
     let id = trashed_note(&db);
     force_trashed_at_note(&db, &id, days_ago(365));
 
-    // Hitting the inner function with days=0 isn't reachable from
-    // the command path (the command short-circuits), but exercise
-    // the boundary explicitly so a future refactor that drops the
-    // guard surfaces here.
-    let purged = if 0u32 == 0 {
-        0
-    } else {
-        db.with_conn_mut(|c| sweep(c, 0)).unwrap()
-    };
-    assert_eq!(purged, 0);
+    assert_eq!(db.with_conn_mut(|c| sweep(c, 0)).unwrap(), 0);
     db.with_conn(|c| crate::notes::load(c, &id)).unwrap();
 }
 

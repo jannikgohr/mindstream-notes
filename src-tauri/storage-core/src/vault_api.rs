@@ -135,8 +135,14 @@ pub enum VaultRequest {
     InsertDemoNotes {
         notes: Vec<demo_notes::DemoNote>,
     },
-    TrashCounts {},
+    TrashCounts {
+        #[serde(default)]
+        older_than_days: Option<u32>,
+    },
     EmptyTrash {},
+    SweepTrashRetention {
+        days: u32,
+    },
     PdfNotesMissingText {},
     PdfNoteNeedsText {
         note_id: String,
@@ -402,8 +408,12 @@ pub fn dispatch_json(conn: &mut Connection, request: VaultRequest) -> AppResult<
             tx.commit()?;
             result(ids)
         }
-        TrashCounts {} => result(crate::trash::counts(conn)?),
+        TrashCounts { older_than_days } => result(match older_than_days {
+            Some(days) => crate::trash::expired_counts(conn, days)?,
+            None => crate::trash::counts(conn)?,
+        }),
         EmptyTrash {} => result(crate::trash::empty(conn)?),
+        SweepTrashRetention { days } => result(crate::trash::sweep(conn, days)?),
         PdfNotesMissingText {} => result(crate::pdf_text::notes_missing_text(conn)?),
         PluginEventsPending {
             plugin_id,
@@ -641,6 +651,36 @@ mod tests {
             assert_eq!(fetch(note, &shown).unwrap()["bytes"], json!([1, 2, 3]));
         }
         assert!(fetch(&copy, &unused).is_err());
+    }
+
+    #[test]
+    fn a_retention_sweep_purges_only_what_has_been_in_the_trash_that_long() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::migrations::run(&mut conn).unwrap();
+        let mut trashed = |days: i64| {
+            let note = call(&mut conn, "create_note", json!({"input":{}})).unwrap()["id"].clone();
+            call(&mut conn, "trash_note", json!({"id":note})).unwrap();
+            conn.execute(
+                "UPDATE notes SET trashed_at = trashed_at - ?1 WHERE id = ?2",
+                rusqlite::params![days * 86_400_000, note.as_str()],
+            )
+            .unwrap();
+            note
+        };
+        let (old, recent) = (trashed(31), trashed(29));
+        let counted = call(&mut conn, "trash_counts", json!({"olderThanDays":30}));
+        assert_eq!(counted.unwrap(), json!({"notes":1,"folders":0}));
+        let mut sweep = |days: u32| {
+            let args = json!({"days":days});
+            let purged = call(&mut conn, "sweep_trash_retention", args).unwrap();
+            let left = call(&mut conn, "list_notes", json!({"includeTrashed":true})).unwrap();
+            let ids = left.as_array().unwrap().iter().map(|n| n["id"].clone());
+            (purged, ids.collect::<Vec<_>>())
+        };
+        let (purged, left) = sweep(0);
+        assert_eq!(purged, 0);
+        assert!(left.contains(&old) && left.contains(&recent));
+        assert_eq!(sweep(30), (json!(1), vec![recent]));
     }
 
     #[test]
