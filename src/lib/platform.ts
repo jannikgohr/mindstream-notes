@@ -18,6 +18,11 @@
 const MOBILE_UA = /android|iphone|ipad|ipod/i;
 const ANDROID_UA = /android/i;
 
+/** Safari on an iPad sends a Mac's user agent. No Mac has a touch screen. */
+function isIpadAsMac(): boolean {
+  return /macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1;
+}
+
 function devMobilePreview(): 'android' | 'ios' | null {
   if (
     !import.meta.env.DEV ||
@@ -53,7 +58,11 @@ const MOBILE_PLATFORMS: Platform[] = ['android', 'ios'];
 
 export function isMobile(): boolean {
   if (typeof navigator === 'undefined') return false;
-  return devMobilePreview() !== null || MOBILE_UA.test(navigator.userAgent);
+  return (
+    devMobilePreview() !== null ||
+    MOBILE_UA.test(navigator.userAgent) ||
+    isIpadAsMac()
+  );
 }
 
 export function isAndroid(): boolean {
@@ -78,7 +87,7 @@ export function getPlatform(): Platform | null {
   if (preview) return preview;
   const ua = navigator.userAgent;
   if (/android/i.test(ua)) return 'android';
-  if (/iphone|ipad|ipod/i.test(ua)) return 'ios';
+  if (/iphone|ipad|ipod/i.test(ua) || isIpadAsMac()) return 'ios';
   if (/windows/i.test(ua)) return 'windows';
   // Order: macOS UAs say "Mac OS X" / "Macintosh"; Linux is anything
   // else with "linux" in it that didn't already match android.

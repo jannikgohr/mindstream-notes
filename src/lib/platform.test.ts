@@ -17,6 +17,13 @@ const UAS = {
   unknown: 'Some/1.0 RandomAgent'
 };
 
+function setTouchPoints(points: number) {
+  Object.defineProperty(window.navigator, 'maxTouchPoints', {
+    value: points,
+    configurable: true
+  });
+}
+
 function setUA(ua: string) {
   Object.defineProperty(window.navigator, 'userAgent', {
     value: ua,
@@ -28,6 +35,7 @@ afterEach(() => {
   delete (window as Window & { __TAURI_INTERNALS__?: unknown })
     .__TAURI_INTERNALS__;
   setUA(UAS.windows);
+  setTouchPoints(0);
   window.history.replaceState({}, '', '/');
 });
 
@@ -64,6 +72,22 @@ describe('isMobile / isAndroid', () => {
     setUA(UAS.ios);
     expect(isMobile()).toBe(true);
     expect(isAndroid()).toBe(false);
+  });
+
+  it('takes an iPad that calls itself a Mac for an iPad', () => {
+    setUA(UAS.macos);
+    expect(isMobile()).toBe(false);
+    setTouchPoints(5);
+    expect(isMobile()).toBe(true);
+    expect(isAndroid()).toBe(false);
+    expect(getPlatform()).toBe('ios');
+    expect(matchesPlatformFilter(['desktop'])).toBe(false);
+  });
+
+  it('leaves a Windows laptop with a touch screen a desktop', () => {
+    setTouchPoints(10);
+    expect(isMobile()).toBe(false);
+    expect(getPlatform()).toBe('windows');
   });
 
   it('is false on desktop', () => {

@@ -1,7 +1,8 @@
 # Mobile shell
 
-Android phones and tablets run `src/lib/mobile/`, picked by user agent in
-`src/lib/platform.ts`. This page records the layout and navigation decisions
+Phones and tablets run `src/lib/mobile/`, picked by user agent in
+`src/lib/platform.ts`. Safari on an iPad sends a Mac's user agent, so there the
+touch points decide. This page records the layout and navigation decisions
 behind it. The code comments say how each piece works.
 
 ## Back
