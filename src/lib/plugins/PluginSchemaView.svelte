@@ -10,11 +10,12 @@
    * stores what comes back. Calls run one at a time, in order.
    */
   import { onDestroy, untrack } from 'svelte';
+  import { Loader2 } from '@lucide/svelte';
   import NoteKindIcon from '$lib/components/NoteKindIcon.svelte';
   import NoteRowActions from '$lib/components/NoteRowActions.svelte';
   import { sharedItemEditable } from '$lib/components/file-tree-actions';
   import { Button } from '$lib/components/ui/button';
-  import { i18n } from '$lib/settings/i18n.svelte';
+  import { i18n, tUi } from '$lib/settings/i18n.svelte';
   import { getSettingValue } from '$lib/settings/store.svelte';
   import { ui } from '$lib/state.svelte';
   import { tree } from '$lib/stores/tree.svelte';
@@ -58,6 +59,24 @@
       : undefined;
   }
 
+  // A view can list a note twice, and only one of its rows takes the rename
+  // input: the last one used, or else the first. Rows go by their place in
+  // the view, since a redraw makes new items.
+  let usedRow = $state('');
+  function noteRows(n: ViewNode, noteId: string, at = ''): string[] {
+    if (n.type === 'stack')
+      return n.children.flatMap((c, i) => noteRows(c, noteId, `${at}/${i}`));
+    if (n.type !== 'list') return [];
+    return n.items.flatMap((item, i) =>
+      rowNote(item)?.id === noteId ? [`${at}/${i}`] : []
+    );
+  }
+  const renamingRow = $derived.by(() => {
+    if (!view || !notes?.renaming) return null;
+    const rows = noteRows(view, notes.renaming);
+    return rows.includes(usedRow) ? usedRow : rows[0];
+  });
+
   const pluginId = $derived(ref.pluginId);
   const render = $derived(ref.view.render);
   // Raw: a graph view holds tens of thousands of nodes, and deep state would
@@ -84,7 +103,7 @@
       console.error('[plugins] sidebar view failed', pluginId, err);
       // A failed command arrives as `{ code, message }`, not as an Error.
       const message = (err as { message?: unknown } | null)?.message;
-      failure = typeof message === 'string' ? message : String(err);
+      failure = typeof message === 'string' && message ? message : String(err);
     });
   }
 
@@ -172,13 +191,25 @@
     >
       {viewText(pluginId, view.text)}
     </p>
-  {:else if view}{@render node(view)}{/if}
+  {:else if view}
+    {@render node(view, '')}
+  {:else if !failure}
+    <div class="loading m-auto py-6">
+      <Loader2
+        class="size-4 animate-spin text-muted-foreground"
+        aria-label={tUi('loading')}
+      />
+    </div>
+  {/if}
 </div>
 
-{#snippet node(n: ViewNode)}
+{#snippet node(n: ViewNode, at: string)}
   {#if n.type === 'stack'}
     <div class="flex min-h-0 flex-1 flex-col">
-      {#each n.children as child, i (i)}{@render node(child)}{/each}
+      {#each n.children as child, i (i)}{@render node(
+          child,
+          `${at}/${i}`
+        )}{/each}
     </div>
   {:else if n.type === 'heading'}
     <h3
@@ -229,8 +260,10 @@
             class="group flex items-center gap-0.5 rounded-md pr-1 hover:bg-accent has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring"
             class:bg-accent={notes.selected(note.id)}
             data-note-id={note.id}
+            onfocusin={() => (usedRow = `${at}/${i}`)}
+            oncontextmenucapture={() => (usedRow = `${at}/${i}`)}
           >
-            {#if notes.renaming === note.id}
+            {#if renamingRow === `${at}/${i}`}
               <div class="flex h-8 min-w-0 flex-1 items-center gap-2 px-2">
                 {@render rowIcon(item)}
                 {@render notes.renameInput()}
@@ -301,3 +334,15 @@
       >{viewText(pluginId, item.detail)}</span
     >{/if}
 {/snippet}
+
+<style>
+  /* Most views are there before this shows, so it would only flicker. */
+  .loading {
+    animation: appear 0s 200ms both;
+  }
+  @keyframes appear {
+    from {
+      visibility: hidden;
+    }
+  }
+</style>

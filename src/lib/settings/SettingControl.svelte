@@ -6,7 +6,7 @@
    * binding plumbing happens in one place.
    */
   import type { Component } from 'svelte';
-  import { Eye, EyeOff, Loader2 } from '@lucide/svelte';
+  import { CircleHelp, Eye, EyeOff, Loader2 } from '@lucide/svelte';
   import { tooltip } from '$lib/actions/tooltip';
   import { Button } from '$lib/components/ui/button';
   import { authSession } from '$lib/api/auth.svelte';
@@ -186,6 +186,17 @@
           use:tooltip={tUi('modified')}
           aria-label={tUi('modified')}
         ></span>
+      {/if}
+      {#if setting.help && compact}
+        <button
+          type="button"
+          class="-my-1 rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          aria-label={tUi('help')}
+          use:tooltip={tUi('help')}
+          onclick={setting.help}
+        >
+          <CircleHelp class="size-3.5" />
+        </button>
       {/if}
     </div>
     {#if description && !compact}
