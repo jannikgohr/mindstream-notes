@@ -112,6 +112,16 @@ test('a long unbroken title stays inside its grid card', async ({ page }) => {
   expect(text.x + text.width).toBeLessThanOrEqual(edge.x + edge.width);
 });
 
+test('a menu shrinks to a window narrower than its usual width', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 200, height: 700 });
+  const menu = await openRowMenu(page);
+  const rect = await box(menu);
+  expect(rect.x).toBeGreaterThanOrEqual(0);
+  expect(rect.x + rect.width).toBeLessThanOrEqual(200);
+});
+
 test('the selection bar sits above the bottom nav and offers the row menu', async ({
   page
 }) => {
