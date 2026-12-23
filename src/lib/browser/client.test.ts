@@ -154,6 +154,17 @@ describe('worker transport', () => {
     expect(worker.terminate).toHaveBeenCalledOnce();
   });
 
+  it('leaves time for a migration while opening', async () => {
+    vi.useFakeTimers();
+    const { client, worker } = setup();
+    const opening = client.request('open', undefined);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(worker.terminate).not.toHaveBeenCalled();
+    worker.reply({ id: 1, ok: true });
+    await expect(opening).resolves.toBeUndefined();
+    client.dispose();
+  });
+
   it('gives a slow request its own deadline', async () => {
     vi.useFakeTimers();
     const { client, worker } = setup(100);
