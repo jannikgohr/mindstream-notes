@@ -249,9 +249,9 @@ export async function createNoteIn(
 
 export async function importPdfIn(
   parentId: string | null,
-  file: File
+  file: File,
+  tags: readonly string[] = tagsForNewNote()
 ): Promise<string> {
-  const tags = tagsForNewNote();
   const raw = new Uint8Array(await file.arrayBuffer());
   const title =
     file.name.replace(/\.pdf$/i, '').trim() ||
