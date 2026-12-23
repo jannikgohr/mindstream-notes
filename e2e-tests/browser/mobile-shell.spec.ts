@@ -400,6 +400,11 @@ test.describe('on a tablet', () => {
     await page.getByRole('menuitem', { name: 'Graph' }).click();
     await expect(page.getByRole('heading', { name: 'Graph' })).toBeVisible();
     await expect(list).toBeHidden();
+    // Even when it is the view already open.
+    await page.getByRole('button', { name: 'Show note list' }).click();
+    await page.getByRole('button', { name: 'Views', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Graph' }).click();
+    await expect(list).toBeHidden();
   });
 
   test('a PDF that fits beside the list opens at its own size', async ({
