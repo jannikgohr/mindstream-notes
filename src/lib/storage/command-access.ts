@@ -278,6 +278,7 @@ const COMMAND_ACCESS: Record<`${TauriCommandName}`, CommandAccess> = {
   quarantine_restore: 'write',
   trash_many: 'write',
   trash_note: 'write',
+  convert_note: 'write',
   update_collection: 'write',
   upload_drawing_asset: 'write'
 };

@@ -16,8 +16,9 @@ Each Markdown note is stored twice in its `notes` row:
 - **`body`**: the note rendered as Markdown text. Search, exports, backlinks,
   templates and attachment bookkeeping read this copy.
 
-A Markdown note's `yrs_state` is always the editor's fragment, or nothing for
-a note no editor has opened yet. Other kinds keep other shapes; see
+A classic Markdown note's `yrs_state` is always the editor's fragment, or
+nothing for a note no editor has opened yet. A Folio note keeps another
+layout, see [Folio notes](#folio-notes-experimental). Other kinds keep other shapes; see
 [limitations](limitations.md#edits-that-cant-merge-go-into-a-conflict-copy--by-design).
 
 The editor renders the fragment with Milkdown's serializer (`getMarkdown` in
@@ -202,6 +203,81 @@ output consistent with it:
 - `src/lib/kanban/description-markdown.ts`: one detached Milkdown editor with
   only the CommonMark preset, turning Kanban card descriptions into HTML.
 - `src/lib/onboarding/PracticeEditor.svelte`: the editor in first-run setup.
+
+## Folio notes (experimental)
+
+A Markdown note of `payload_schema` 3 is a Folio note
+(`note_schema::FOLIO`). Its `yrs_state` holds Folio's block tree, a `blocks`
+map and a `root` array, and no `prosemirror` fragment. It opens in
+`FolioNoteEditor.svelte`, which runs the Folio core as Wasm under CodeMirror
+(the `folio-codemirror` package). The vault setting `editor.folio` makes new
+Markdown notes Folio notes, and the file tree's menu converts one note either
+way (`notes::convert`).
+
+- **Layout, not schema, picks the reader.** `markdown_body`, `live_strings`
+  and `has_editor_content` look at the state's root types
+  (`yrs_doc::folio::is_layout`) and render a Folio state with Folio's own
+  export. So the stale-save merge, the pull's body, the asset sweep and
+  `bring_shown_assets` need no version passed in.
+- **Seeds.** storage-core gives a Folio note its state when it is made or
+  converted. A Folio note that arrives without one is seeded by `createFolio`
+  from the body, whose bytes follow from the body alone, so devices that seed
+  one body merge into one copy. That holds only between devices on the
+  same Folio version. A note converted back to the classic editor gets no
+  state, and Crepe seeds it from the body as it does an import.
+- **One Folio release.** `folio-codemirror` comes from a Folio release's
+  tarball and storage-core's three Folio crates from the same tag, so the
+  Wasm that edits a note and the crates that seed and render it agree. Bump
+  both together. To work against a Folio checkout, point both at it without
+  committing: a `link:` to its `packages/folio-codemirror` (build the Wasm
+  there with `pnpm build:wasm`) and a
+  `[patch."https://github.com/jannikgohr/folio"]` with `path` entries for
+  the three crates in `~/.cargo/config.toml`.
+- **A save of the wrong layout is refused** with `note_schema_unknown`, the
+  same reason as a note of a newer version. An editor that was open during a
+  conversion keeps its edit as a conflict copy.
+- **The live room** takes the Folio editor as its document: it has the
+  `on('update')` and `applyUpdate(update, origin)` of a Y.Doc, so
+  `CollabProvider` needs no adapter. Folio also takes the room's awareness,
+  writes its caret to the `folio` field and draws the others' from `user`.
+  Crepe writes `cursor`, so the two editors don't see each other's carets.
+  The awareness needs a Y.Doc of its own for its client id.
+- **Shortcuts are the hotkey bus's.** `hostKeys` leaves every Folio key
+  that is not plain typing to the host, and `FOLIO_COMMANDS` maps the
+  catalogue's ids to Folio's command names. A key Folio would bind itself
+  can't be rebound, so a new Folio command gets a catalogue entry. The ones
+  a classic note has no action for are in `FOLIO_ONLY_COMMANDS`, and their
+  keys pass through there.
+- **mindstream draws the surfaces** it has components for: the toolbars
+  through `commands`, `FindBar` through `find`, and the `[[` and `@` menus
+  through `completion`. The `/` menu, the selection toolbar, the link
+  popover, the table menu and the language picker are Folio's own. Note
+  links and mentions take the classic editor's classes through
+  `host.linkLook`. Folio asks on every draw and keeps no answer, so the
+  editor sends `redraw` when the tree, the deleted notes or the user
+  change. Folio draws a copy of the missing-note icon, so the icon's
+  tooltip is the link's `title` and its click is heard on the pane.
+- **The look is a block of variables** at the top of the Folio section in
+  `app.css`: font, text size, line height, gaps, heading sizes and marker
+  colors, with a second block for phones. Set one on `.folio-note` to change
+  it everywhere, history and onboarding included. Folio reads only the block
+  below it. Gaps are padding, since CodeMirror does not measure margins. The
+  list indent is fixed in Folio.
+- **Checkers:** native builds hand `checkSegments` to Folio's `host.check`
+  and open `DiagnosticPopover` from `host.diagnosticMenu`. Web builds turn
+  on Folio's `spellcheck` feature instead, live with the setting. Folio skips
+  the text of `mindstream://` links, as the classic editor does.
+- Everything else that makes a Markdown note follows `editor.folio`: tray
+  and shortcut notes read it from `content-settings.json`
+  (`ui_settings::folio_notes`), and setup's first note carries it. The
+  history shows a Folio note's versions in Folio and compares them as
+  Markdown text. Demo notes stay classic.
+- **Undo does not survive a reload** in a Folio note, by decision: it starts
+  with an empty history, as after a quit, and registers no
+  `retainUndoOnUnload`. yrs 0.28 keeps part of an undo's record in memory
+  only, so a saved history would replay wrong after a reload.
+- Older apps (0.5.2 and later) open a Folio note read-only. 0.5.0 and 0.5.1
+  cannot sync into a space of format 2, so they never see one.
 
 ## What a replacement editor must provide
 

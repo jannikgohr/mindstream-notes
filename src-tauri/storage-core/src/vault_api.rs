@@ -32,6 +32,10 @@ pub enum VaultRequest {
     SaveNote {
         input: notes::UpdateNote,
     },
+    ConvertNote {
+        id: String,
+        folio: bool,
+    },
     TrashNote {
         id: String,
     },
@@ -310,6 +314,7 @@ pub fn dispatch_json(conn: &mut Connection, request: VaultRequest) -> AppResult<
         LoadNote { id } => result(notes::load(conn, &id)?),
         CreateNote { input } => result(notes::create(conn, input)?),
         SaveNote { input } => result(notes::update(conn, input)?),
+        ConvertNote { id, folio } => result(notes::convert(conn, &id, folio)?),
         TrashNote { id } => result(notes::trash(conn, &id)?),
         RestoreNote { id } => result(notes::restore(conn, &id)?),
         PurgeNote { id } => result(notes::purge(conn, &id)?),

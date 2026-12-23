@@ -958,10 +958,11 @@ body.dv-tab-dragging
 }
 
 /* Pele reads these at paint time, so a theme switch recolours drawn
- * diagrams without a re-render. */
-.mermaid-preview {
+ * diagrams without a re-render. Folio leaves its diagrams' surfaces to us. */
+.mermaid-preview,
+.folio-note .cm-folio-diagram {
   --pele-error: var(--destructive);
-  --pele-bg: var(--crepe-color-surface);
+  --pele-bg: var(--surface-3);
   --pele-fg: var(--foreground);
   --pele-muted: var(--muted-foreground);
   --pele-line: var(--muted-foreground);
@@ -1873,6 +1874,11 @@ body.dv-tab-dragging .freeform-canvas-host * {
   padding-right: env(safe-area-inset-right);
 }
 
+/* Quote text starts where a callout's does, as in Folio notes. */
+.milkdown .ProseMirror blockquote {
+  padding-left: 16px;
+}
+
 /* -------------------------------------------------------------------------
  * Callouts
  *
@@ -2436,4 +2442,207 @@ body.dv-tab-dragging .freeform-canvas-host * {
   .desktop-search {
     width: auto;
   }
+}
+
+/* How a Folio note's text is set, all in one place, like Crepe's --crepe-*
+ * variables. The rules further down apply these; Folio itself does not read
+ * them. The values are the classic editor's. */
+.folio-note {
+  --folio-font: 'Noto Sans', Arial, Helvetica, sans-serif;
+  --folio-text-size: var(--editor-font-size);
+  --folio-line-height: var(--editor-line-height, 1.75);
+  --folio-block-gap: 8px;
+  --folio-list-gap: 2px;
+  --folio-heading-1: 2.25em;
+  --folio-heading-2: 1.5em;
+  --folio-heading-3: 1.25em;
+  --folio-heading-4: 1.125em;
+  --folio-heading-weight: 600;
+  --folio-heading-line-height: 1.22;
+  --folio-heading-gap-above: 28px;
+  --folio-heading-gap-below: 2px;
+  --folio-marker-color: var(--muted-foreground);
+  --folio-checkbox-color: var(--accent-brand);
+  --folio-done-color: var(--muted-foreground);
+}
+.mobile-editor.folio-note {
+  --folio-line-height: var(--editor-line-height, 1.5);
+  --folio-heading-1: 1.75em;
+  --folio-heading-2: 1.375em;
+  --folio-heading-3: 1.175em;
+  --folio-heading-gap-below: 10px;
+}
+
+/* The --folio-* variables Folio reads, mapped to the app's tokens so it
+ * follows the theme. Block handles stand left of the text, in the content's
+ * left padding. */
+.folio-note {
+  --folio-diagnostic-spelling: var(--diagnostic-spelling);
+  --folio-diagnostic-grammar: var(--diagnostic-grammar);
+  --folio-diagnostic-style: var(--diagnostic-style);
+  --folio-surface: var(--popover);
+  --folio-surface-text: var(--popover-foreground);
+  --folio-border: var(--border);
+  --folio-link: var(--accent-brand);
+  --folio-accent: var(--accent-brand);
+  --folio-code-background: var(--muted);
+  --folio-code-border: var(--border);
+  --folio-mono: var(--font-mono, ui-monospace, monospace);
+  --folio-callout-info: var(--info);
+  --folio-callout-accent: var(--accent-brand);
+  --folio-callout-success: var(--success);
+  --folio-callout-warning: var(--warning);
+  --folio-callout-danger: var(--destructive);
+  --folio-callout-neutral: var(--muted-foreground);
+  /* Crepe's quote bar (`--crepe-color-selected`). Quote text sits as close
+   * to it as a callout's, not at Crepe's 40px. */
+  --folio-quote-bar-color: color-mix(
+    in oklch,
+    var(--accent-brand) 18%,
+    transparent
+  );
+  --folio-quote-bar-width: 4px;
+  --folio-quote-bar-inset: 4px;
+  --folio-quote-indent: 16px;
+  --folio-callout-radius: 6px;
+  /* Crepe's block handle: `--crepe-color-outline` and `--crepe-color-hover`. */
+  --folio-handle-color: var(--border-strong);
+  --folio-handle-hover: var(--accent);
+  padding: 0 20px;
+}
+.folio-note .cm-editor {
+  background: transparent;
+  color: var(--foreground);
+  min-height: 100%;
+}
+.folio-note .cm-editor.cm-focused {
+  outline: none;
+}
+/* Only the note's own editor: a table cell being edited holds another one. */
+.folio-note > .cm-editor > .cm-scroller {
+  font-family: var(--folio-font);
+  font-size: var(--folio-text-size);
+  line-height: var(--folio-line-height);
+}
+.folio-note > .cm-editor > .cm-scroller > .cm-content {
+  /* The text lines up with the title on both sides (`.note-inline-title`). */
+  padding: 1rem calc(clamp(3rem, 4vw, 4rem) - 20px) 6rem;
+}
+/* Gaps are padding, because CodeMirror does not measure a line's margin. Half
+ * of a gap goes on either side. A callout's first and last line keep Folio's
+ * own padding, which its box is drawn by. */
+.folio-note .cm-editor .cm-line {
+  --gap-above: 0px;
+  --gap-below: 0px;
+}
+.folio-note .cm-editor .cm-folio-paragraph {
+  --gap-above: calc(var(--folio-block-gap) / 2);
+  --gap-below: var(--gap-above);
+}
+.folio-note .cm-editor .cm-folio-list_item {
+  --gap-above: calc(var(--folio-list-gap) / 2);
+  --gap-below: var(--gap-above);
+}
+.folio-note .cm-editor .cm-folio-heading {
+  --gap-above: var(--folio-heading-gap-above);
+  --gap-below: var(--folio-heading-gap-below);
+  font-size: var(--folio-heading-4);
+  font-weight: var(--folio-heading-weight);
+  line-height: var(--folio-heading-line-height);
+}
+.folio-note .cm-editor .cm-folio-h1 {
+  font-size: var(--folio-heading-1);
+  letter-spacing: -0.035em;
+}
+.folio-note .cm-editor .cm-folio-h2 {
+  font-size: var(--folio-heading-2);
+  letter-spacing: -0.02em;
+}
+.folio-note .cm-editor .cm-folio-h3 {
+  font-size: var(--folio-heading-3);
+}
+.folio-note
+  .cm-editor
+  :is(.cm-folio-paragraph, .cm-folio-list_item, .cm-folio-heading) {
+  &.cm-folio-first:not(.cm-folio-callout-first) {
+    padding-top: var(--gap-above);
+  }
+  &.cm-folio-last:not(.cm-folio-callout-last) {
+    padding-bottom: var(--gap-below);
+  }
+}
+.folio-note .cm-folio-bullet {
+  color: var(--folio-marker-color);
+}
+/* Crepe's checkbox: 18px at the default text size. */
+.folio-note .cm-folio-task {
+  appearance: none;
+  width: 1.125em;
+  height: 1.125em;
+  margin-right: 0.375em;
+  border: 0.125em solid var(--folio-marker-color);
+  border-radius: 0.125em;
+  vertical-align: -0.2em;
+  cursor: pointer;
+}
+.folio-note .cm-folio-task:disabled {
+  cursor: not-allowed;
+}
+.folio-note .cm-folio-task:checked {
+  border-color: var(--folio-checkbox-color);
+  background: var(--folio-checkbox-color);
+}
+.folio-note .cm-folio-task:checked::before {
+  content: '';
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--background);
+  clip-path: polygon(8% 48%, 36% 76%, 94% 18%, 84% 8%, 36% 56%, 18% 38%);
+}
+.folio-note .cm-line:has(> .cm-folio-task:checked) {
+  color: var(--folio-done-color);
+}
+.mobile-editor.folio-note {
+  padding: 0;
+}
+/* Crepe's handle keeps 16px from the text. */
+.folio-note .cm-folio-handle {
+  margin-left: -16px;
+}
+/* As in a classic note, phones have no block handle. */
+.mobile-editor.folio-note .cm-folio-handle {
+  display: none;
+}
+/* Note links and mentions take the classic rules above (`linkLook` in
+ * FolioNoteEditor). These win over Folio's own link color and underline. */
+.folio-note .cm-folio-mark-link:is(.wikilink-note-link, .user-mention) {
+  text-decoration: none;
+}
+.folio-note
+  .cm-folio-mark-link:is(
+    .wikilink-target-trashed,
+    .wikilink-target-deleted,
+    .wikilink-target-unknown
+  ) {
+  color: var(--muted-foreground);
+}
+.folio-note .cm-folio-mark-link.wikilink-target-deleted {
+  text-decoration: line-through;
+}
+/* At the caret the link's Markdown shows, brackets and all. */
+.folio-note .cm-folio-marker + .wikilink-note-link::before,
+.folio-note .cm-folio-marker + .wikilink-note-link::after {
+  content: none;
+}
+.folio-note .cm-folio-mark-link.user-mention-self {
+  color: var(--accent-brand-foreground);
+}
+/* As a classic note on a phone: text under the title, and room at the end
+ * for the toolbar fixed over the bottom (`.mobile-editor .milkdown`). */
+.mobile-editor.folio-note > .cm-editor > .cm-scroller > .cm-content {
+  padding-top: 0.5rem;
+  padding-left: max(20px, env(safe-area-inset-left));
+  padding-right: max(20px, env(safe-area-inset-right));
+  padding-bottom: calc(1.25rem + var(--mobile-toolbar-height, 0px));
 }

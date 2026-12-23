@@ -147,6 +147,22 @@ pub(crate) fn shortcut_bindings(root: &Path) -> AppResult<Values> {
     }
 }
 
+/// Whether new Markdown notes in `vault` are Folio notes, for notes made
+/// outside the web view. Reads without repairing: an unreadable document
+/// makes a classic note, which the user can still convert.
+#[cfg(desktop)]
+pub(crate) fn folio_notes(vault: &Path) -> bool {
+    match fs::read(vault.join("content-settings.json")) {
+        Ok(raw) => decode(&raw, false)
+            .map(|doc| doc.values.get("editor.folio") == Some(&Value::Bool(true)))
+            .unwrap_or_else(|error| {
+                log::warn!("[settings] content settings unreadable: {error}");
+                false
+            }),
+        Err(_) => false,
+    }
+}
+
 fn marker(path: &Path) -> std::path::PathBuf {
     path.with_extension("migrated")
 }

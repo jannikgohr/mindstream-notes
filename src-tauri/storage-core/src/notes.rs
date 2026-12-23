@@ -171,6 +171,9 @@ pub struct NoteSummary {
     /// with a request to update.
     #[serde(default)]
     pub newer_version: bool,
+    /// A Markdown note kept as a Folio block tree (`note_schema::FOLIO`).
+    #[serde(default)]
+    pub folio: bool,
 }
 
 pub fn default_note_kind() -> NoteKind {
@@ -215,6 +218,9 @@ pub struct CreateNote {
     /// never exists unmarked.
     #[serde(default)]
     pub plugin_data: Option<crate::plugin_data::Initial>,
+    /// A Markdown note kept as a Folio block tree, seeded from the body here.
+    #[serde(default)]
+    pub folio: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -262,6 +268,10 @@ pub(crate) fn row_to_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<NoteSu
         favourite: row.get("favourite")?,
         pushed: row.get("pushed")?,
         newer_version: !crate::note_schema::is_known(
+            &row.get::<_, String>("note_kind")?,
+            row.get("payload_schema")?,
+        ),
+        folio: crate::note_schema::is_folio(
             &row.get::<_, String>("note_kind")?,
             row.get("payload_schema")?,
         ),
@@ -427,6 +437,7 @@ fn list_with_sql(conn: &Connection, sql: &str) -> AppResult<Vec<NoteSummary>> {
         let note_kind_raw: String = row.get(8)?;
         let payload_schema: Option<i64> = row.get(9)?;
         let newer_version = !crate::note_schema::is_known(&note_kind_raw, payload_schema);
+        let folio = crate::note_schema::is_folio(&note_kind_raw, payload_schema);
         let note_kind = NoteKind::from_str(&note_kind_raw).map_err(|err| {
             rusqlite::Error::FromSqlConversionFailure(8, rusqlite::types::Type::Text, Box::new(err))
         })?;
@@ -451,6 +462,7 @@ fn list_with_sql(conn: &Connection, sql: &str) -> AppResult<Vec<NoteSummary>> {
             pushed: is_pushed,
             note_kind,
             newer_version,
+            folio,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -505,7 +517,7 @@ pub fn write_all_summaries_json(conn: &Connection, out: &mut Vec<u8>) -> AppResu
 /// default-valued fields (`parent_collection_id: null`, `position: 0`,
 /// `modified == created`, `tags: []`, `trashed: false`, `space_id: "vault"`,
 /// `favourite: false`, `pushed: false`, `note_kind: "markdown"`,
-/// `newer_version: false`). Used by `load_tree` to cut peak wire and parser
+/// `newer_version: false`, `folio: false`). Used by `load_tree` to cut peak wire and parser
 /// memory roughly in half on large vaults.
 pub fn write_all_summaries_compact_json(conn: &Connection, out: &mut Vec<u8>) -> AppResult<()> {
     write_all_summaries_json_mode(conn, out, true)
@@ -549,6 +561,7 @@ fn write_all_summaries_json_mode(
             )));
         }
         let newer_version = !crate::note_schema::is_known(note_kind_raw, payload_schema);
+        let folio = crate::note_schema::is_folio(note_kind_raw, payload_schema);
         let is_fav = !favourites.is_empty() && favourites.contains(id);
         let is_pushed = !pushed.is_empty() && pushed.contains(id);
 
@@ -612,6 +625,9 @@ fn write_all_summaries_json_mode(
             if newer_version {
                 out.extend_from_slice(br#","newer_version":true"#);
             }
+            if folio {
+                out.extend_from_slice(br#","folio":true"#);
+            }
             out.push(b'}');
         } else {
             out.extend_from_slice(if trashed {
@@ -628,9 +644,14 @@ fn write_all_summaries_json_mode(
             });
             push_json_str(out, note_kind_raw)?;
             out.extend_from_slice(if newer_version {
-                br#","newer_version":true}"#
+                br#","newer_version":true"#
             } else {
-                br#","newer_version":false}"#
+                br#","newer_version":false"#
+            });
+            out.extend_from_slice(if folio {
+                br#","folio":true}"#
+            } else {
+                br#","folio":false}"#
             });
         }
     }
@@ -812,11 +833,18 @@ pub fn create_as(
         Some(parent) => crate::sharing::collection_scope(conn, parent)?,
         None => None,
     };
-    // A plugin document goes up with its text history from the start.
+    let folio = input.folio && note_kind.is_markdown();
+    // A plugin document goes up with its text history from the start. A
+    // Folio note gets its one seed here, see `yrs_doc::folio::seed`.
     let yrs_state = yrs_state.or_else(|| {
-        (matches!(note_kind, NoteKind::Plugin(_)) && !body.is_empty())
-            .then(|| yrs_doc::seed(&id, &body))
+        if folio {
+            Some(yrs_doc::folio::seed(&body))
+        } else {
+            (matches!(note_kind, NoteKind::Plugin(_)) && !body.is_empty())
+                .then(|| yrs_doc::seed(&id, &body))
+        }
     });
+    let payload_schema = folio.then_some(crate::note_schema::FOLIO);
     let tags_state = (!input.tags.is_empty()).then(|| tags_crdt::init(&input.tags));
     let tags = tags_state
         .as_deref()
@@ -830,8 +858,8 @@ pub fn create_as(
     conn.execute(
         "INSERT INTO notes(id, parent_collection_id, title, body, position,
                             created, modified, note_kind, space_id, yrs_state, tags_state,
-                            plugin_data_state)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, ?9, ?10, ?11)",
+                            plugin_data_state, payload_schema)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         params![
             id,
             input.parent_collection_id,
@@ -844,6 +872,7 @@ pub fn create_as(
             yrs_state,
             tags_state,
             plugin_data_state,
+            payload_schema,
         ],
     )?;
     let mut stmt = conn.prepare("INSERT INTO note_tags(note_id, tag) VALUES (?1, ?2)")?;
@@ -869,6 +898,9 @@ pub fn update(conn: &mut Connection, input: UpdateNote) -> AppResult<Note> {
     crate::sharing::ensure_note_writable(conn, &input.id)?;
     let now = crate::time::now_ms();
     let tx = conn.transaction()?;
+    if let Some(state) = input.yrs_state.as_deref().filter(|s| !s.is_empty()) {
+        ensure_layout(&tx, &input.id, state)?;
+    }
 
     // The edit was made from a revision that is no longer the latest, see
     // `UpdateNote::base_revision`. Asked before anything is written: a title
@@ -1059,6 +1091,76 @@ pub fn update(conn: &mut Connection, input: UpdateNote) -> AppResult<Note> {
     load(conn, &input.id)
 }
 
+/// Refuse an editor state of the other layout than the note's: an editor that
+/// was open while the note was converted. Refused as a note of another
+/// version is, so the editor keeps the edit as a copy.
+fn ensure_layout(conn: &Connection, id: &str, state: &[u8]) -> AppResult<()> {
+    let found: Option<(String, Option<i64>)> = conn
+        .query_row(
+            "SELECT note_kind, payload_schema FROM notes WHERE id = ?1",
+            params![id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((kind, schema)) = found else {
+        return Ok(());
+    };
+    if kind != NoteKind::Markdown.as_str()
+        || yrs_doc::folio::is_layout(state) == crate::note_schema::is_folio(&kind, schema)
+    {
+        return Ok(());
+    }
+    Err(AppError::Refused {
+        reason: crate::note_schema::REASON,
+        message: "The note was converted to another editor while it was open.".into(),
+    })
+}
+
+/// Turn a Markdown note into a Folio note (`folio`) or back into one the
+/// classic editor keeps. The body carries the content across: a Folio note is
+/// seeded from it, and a classic note gets no state, so its editor seeds one
+/// from the body as it does for an imported note. The body before goes into
+/// the note's history first.
+pub fn convert(conn: &mut Connection, id: &str, folio: bool) -> AppResult<Note> {
+    crate::sharing::ensure_note_writable(conn, id)?;
+    let tx = conn.transaction()?;
+    let (kind, schema, body): (String, Option<i64>, String) = tx.query_row(
+        "SELECT note_kind, payload_schema, body FROM notes WHERE id = ?1",
+        params![id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    if kind != NoteKind::Markdown.as_str() || !crate::note_schema::is_known(&kind, schema) {
+        return Err(AppError::Refused {
+            reason: "note_not_convertible",
+            message: "Only a Markdown note this app can write converts.".into(),
+        });
+    }
+    if crate::note_schema::is_folio(&kind, schema) == folio {
+        drop(tx);
+        return load(conn, id);
+    }
+    crate::history::capture(&tx, id, NoteKind::Markdown, "edited", None, &body)?;
+    let (state, body, schema) = if folio {
+        let state = yrs_doc::folio::seed(&body);
+        let body = yrs_doc::folio::body(&state).unwrap_or(body);
+        (Some(state), body, Some(crate::note_schema::FOLIO))
+    } else {
+        (None, body, None)
+    };
+    crate::note_schema::write_converted(&tx, id, || {
+        tx.execute(
+            "UPDATE notes SET body = ?1, yrs_state = ?2, payload_schema = ?3,
+                    modified = ?4, rev = rev + 1
+             WHERE id = ?5",
+            params![body, state, schema, crate::time::now_ms(), id],
+        )?;
+        Ok(())
+    })?;
+    crate::assets::register_body_refs(&tx, id, &body)?;
+    tx.commit()?;
+    load(conn, id)
+}
+
 /// Put a note in the trash where it is.
 pub fn trash(conn: &Connection, id: &str) -> AppResult<()> {
     crate::sharing::ensure_note_writable(conn, id)?;
@@ -1167,7 +1269,8 @@ mod list_tests {
             "INSERT INTO notes (id, title, body, parent_collection_id, position, created, modified, trashed_at, note_kind, payload_schema)
              VALUES
                ('n1', 'Plain title', '', NULL, 0, 1, 1796126400123, NULL, 'markdown', 1),
-               ('n2', 'Quote \" \\ \n ümlaut', '', 'f1', -3, 100, 200, 300, 'plugin.com.example.card', 999)",
+               ('n2', 'Quote \" \\ \n ümlaut', '', 'f1', -3, 100, 200, 300, 'plugin.com.example.card', 999),
+               ('n3', 'Folio', '', NULL, 1, 1, 1, NULL, 'markdown', 3)",
             [],
         )
         .unwrap();
@@ -1203,7 +1306,8 @@ mod list_tests {
             "INSERT INTO notes (id, title, body, parent_collection_id, position, created, modified, trashed_at, note_kind, payload_schema, space_id)
              VALUES
                ('n_default', 'Default', '', NULL, 0, 1000, 1000, NULL, 'markdown', 1, 'vault'),
-               ('n_custom', 'Custom', '', 'f1', 7, 1000, 2000, 3000, 'freeform', 999, 'shared-1')",
+               ('n_custom', 'Custom', '', 'f1', 7, 1000, 2000, 3000, 'freeform', 999, 'shared-1'),
+               ('n_folio', 'Folio', '', NULL, 0, 1000, 1000, NULL, 'markdown', 3, 'vault')",
             [],
         )
         .unwrap();
@@ -1217,7 +1321,7 @@ mod list_tests {
         let mut out = Vec::new();
         write_all_summaries_compact_json(&conn, &mut out).unwrap();
         let parsed: Vec<serde_json::Value> = serde_json::from_slice(&out).unwrap();
-        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed.len(), 3);
 
         let default_row = parsed.iter().find(|r| r["id"] == "n_default").unwrap();
         let default_obj = default_row.as_object().unwrap();
@@ -1236,6 +1340,11 @@ mod list_tests {
         assert_eq!(custom_row["favourite"], true);
         assert_eq!(custom_row["note_kind"], "freeform");
         assert_eq!(custom_row["newer_version"], true);
+        assert!(custom_row.get("folio").is_none());
+
+        let folio_row = parsed.iter().find(|r| r["id"] == "n_folio").unwrap();
+        assert_eq!(folio_row["folio"], true);
+        assert!(folio_row.get("newer_version").is_none());
     }
 }
 
@@ -1256,6 +1365,7 @@ mod create_tests {
             note_kind: None,
             tags: Vec::new(),
             plugin_data: None,
+            folio: false,
         };
         let first = create(&conn, input(None)).unwrap().summary.id;
         let image = crate::assets::store_deduped(&conn, &first, "image/png", &[1, 2, 3])
@@ -1286,6 +1396,7 @@ mod create_tests {
                 note_kind: None,
                 tags: vec!["work".into(), " meeting ".into(), "work".into()],
                 plugin_data: None,
+                folio: false,
             },
         )
         .unwrap();
@@ -1340,6 +1451,7 @@ mod update_tests {
                 note_kind: None,
                 tags: Vec::new(),
                 plugin_data: None,
+                folio: false,
             },
         )
         .unwrap()
@@ -1433,6 +1545,7 @@ mod update_tests {
                 note_kind: None,
                 tags: Vec::new(),
                 plugin_data: None,
+                folio: false,
             },
         )
         .unwrap()
@@ -1501,6 +1614,7 @@ mod seed_tests {
                 note_kind: Some(kind.parse().unwrap()),
                 tags: Vec::new(),
                 plugin_data: None,
+                folio: false,
             },
         )
         .unwrap()
@@ -1556,5 +1670,124 @@ mod seed_tests {
             yrs_doc::to_markdown(&yrs_doc::merge_remote(&here, &there)),
             "here\nbase\nthere"
         );
+    }
+}
+
+#[cfg(test)]
+mod folio_tests {
+    use super::*;
+
+    fn vault() -> Connection {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::migrations::run(&mut conn).unwrap();
+        conn
+    }
+
+    fn create_markdown(conn: &Connection, body: &str, folio: bool) -> Note {
+        create(
+            conn,
+            CreateNote {
+                title: None,
+                body: Some(body.into()),
+                parent_collection_id: None,
+                note_kind: None,
+                tags: Vec::new(),
+                plugin_data: None,
+                folio,
+            },
+        )
+        .unwrap()
+    }
+
+    fn schema(conn: &Connection, id: &str) -> Option<i64> {
+        conn.query_row(
+            "SELECT payload_schema FROM notes WHERE id = ?1",
+            [id],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+
+    fn versions(conn: &Connection, id: &str) -> usize {
+        crate::history::list(conn, id).unwrap().len()
+    }
+
+    #[test]
+    fn a_folio_note_is_made_with_its_state_and_version() {
+        let conn = vault();
+        let note = create_markdown(&conn, "Some *text*\n", true);
+        assert!(note.summary.folio && !note.summary.newer_version);
+        assert_eq!(
+            schema(&conn, &note.summary.id),
+            Some(crate::note_schema::FOLIO)
+        );
+        assert_eq!(
+            yrs_doc::markdown_body(&note.yrs_state).as_deref(),
+            Some("Some *text*\n")
+        );
+    }
+
+    #[test]
+    fn a_note_converts_to_folio_and_back_with_its_text_in_history() {
+        let mut conn = vault();
+        let id = create_markdown(&conn, "Text\n", false).summary.id;
+        let folio = convert(&mut conn, &id, true).unwrap();
+        assert!(folio.summary.folio);
+        assert!(yrs_doc::folio::is_layout(&folio.yrs_state));
+        assert_eq!(folio.body, "Text\n");
+        assert_eq!(versions(&conn, &id), 1);
+
+        let classic = convert(&mut conn, &id, false).unwrap();
+        assert!(!classic.summary.folio);
+        assert_eq!(schema(&conn, &id), None);
+        // The classic editor seeds its state from the body, as for an import.
+        assert!(classic.yrs_state.is_empty());
+        assert_eq!(classic.body, "Text\n");
+    }
+
+    #[test]
+    fn a_save_from_the_other_editor_is_refused_after_a_conversion() {
+        let mut conn = vault();
+        let id = create_markdown(&conn, "Text\n", false).summary.id;
+        convert(&mut conn, &id, true).unwrap();
+        let err = update(
+            &mut conn,
+            UpdateNote {
+                id: id.clone(),
+                title: None,
+                body: Some("Text\n".into()),
+                parent_collection_id: None,
+                position: None,
+                tags: None,
+                yrs_state: Some(yrs_doc::editor_state_for_tests("Text")),
+                base_revision: None,
+            },
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, AppError::Refused { reason, .. } if reason == crate::note_schema::REASON)
+        );
+    }
+
+    #[test]
+    fn only_a_markdown_note_becomes_a_folio_note() {
+        let mut conn = vault();
+        let id = create(
+            &conn,
+            CreateNote {
+                title: None,
+                body: Some("x".into()),
+                parent_collection_id: None,
+                note_kind: Some(NoteKind::Kanban),
+                tags: Vec::new(),
+                plugin_data: None,
+                folio: true,
+            },
+        )
+        .unwrap()
+        .summary
+        .id;
+        assert_eq!(schema(&conn, &id), None, "only Markdown notes become Folio");
+        assert!(convert(&mut conn, &id, true).is_err());
     }
 }

@@ -37,8 +37,9 @@
   interface Props {
     noteId: string;
     noteKind: NoteKind;
+    folio?: boolean;
   }
-  let { noteId, noteKind }: Props = $props();
+  let { noteId, noteKind, folio = false }: Props = $props();
 
   let versions = $state<VersionSummary[]>([]);
   let loading = $state(false);
@@ -503,6 +504,7 @@
     created={modal.summary.created}
     oldMarkdown={modal.oldMarkdown}
     currentMarkdown={modal.currentMarkdown}
+    {folio}
     {restoring}
     onClose={() => (modal = null)}
     onRestore={() => void modalRestore()}

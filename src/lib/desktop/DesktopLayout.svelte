@@ -34,6 +34,7 @@
     dropStashedUndoForNote,
     stashRetainedUndoForNote
   } from '$lib/editor/retained-undo';
+  import { dropParked } from '$lib/editor/folio/parked-cores';
   import ResizeHandle from '$lib/components/ResizeHandle.svelte';
   import LazySettingsDialog from '$lib/settings/LazySettingsDialog.svelte';
   import { PopoutHeaderAction } from './dockview-popout-action';
@@ -236,7 +237,7 @@
             target: this.el,
             props: { noteId, noteKind }
           });
-          scroll.restore();
+          scroll.restore(true);
         },
         unmount: () => {
           stashRetainedUndoForNote(noteId);
@@ -283,6 +284,7 @@
       this.el.removeEventListener('keydown', this.touch, true);
       if (this.noteId) dropStashedUndoForNote(this.noteId);
       this.unmountInstance();
+      if (this.noteId) dropParked(this.noteId);
     }
   }
 

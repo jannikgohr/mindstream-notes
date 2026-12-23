@@ -520,7 +520,11 @@
           variant="panel"
           class="mt-5 border-t border-border bg-transparent pt-5"
         >
-          <NoteHistorySection noteId={note.id} noteKind={note.note_kind} />
+          <NoteHistorySection
+            noteId={note.id}
+            noteKind={note.note_kind}
+            folio={note.folio === true}
+          />
         </Surface>
       {/if}
 

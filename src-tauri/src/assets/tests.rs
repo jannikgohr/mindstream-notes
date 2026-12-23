@@ -13,6 +13,7 @@ fn make_note(db: &Db) -> String {
                 note_kind: Some("freeform".into()),
                 tags: Vec::new(),
                 plugin_data: None,
+                folio: false,
             },
         )
     })
@@ -32,6 +33,7 @@ fn make_markdown_note(db: &Db) -> String {
                 note_kind: Some("markdown".into()),
                 tags: Vec::new(),
                 plugin_data: None,
+                folio: false,
             },
         )
     })
@@ -984,6 +986,7 @@ fn the_sweep_collects_assets_orphaned_by_a_folder_delete() {
                     note_kind: Some("freeform".into()),
                     tags: Vec::new(),
                     plugin_data: None,
+                    folio: false,
                 },
             )
         })
@@ -1037,6 +1040,7 @@ fn the_sweep_frees_an_image_whose_last_reference_went_with_a_folder() {
                 note_kind: Some("markdown".into()),
                 tags: Vec::new(),
                 plugin_data: None,
+                folio: false,
             },
         )
     })

@@ -357,7 +357,7 @@ fn an_unsent_plugin_data_write_meeting_another_version_is_lost() {
     synced_note(&db, "n");
     write(&db, "n", P, &[set("day", "\"2026-12-08\"")]);
     let remote = NotePayload {
-        payload_schema: Some(3),
+        payload_schema: Some(4),
         yrs_state: vec![1, 2, 3],
         body: "Converted".into(),
         ..remote_note("n", None, None)

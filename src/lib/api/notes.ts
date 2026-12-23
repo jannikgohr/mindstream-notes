@@ -156,6 +156,8 @@ export interface NoteSummary {
   /** Made by a newer version of the app in a shape this one cannot write:
    *  it opens read-only, with a request to update. */
   newer_version?: boolean;
+  /** A Markdown note kept as a Folio block tree, edited in the Folio editor. */
+  folio?: boolean;
 }
 
 export interface Note extends NoteSummary {
@@ -183,6 +185,8 @@ export interface CreateNoteInput {
   tags?: string[];
   /** One plugin's data, key to JSON text, written with the note. */
   plugin_data?: { plugin_id: string; entries: Record<string, string> };
+  /** Make a Markdown note a Folio note, seeded from `body`. */
+  folio?: boolean;
 }
 
 export interface UpdateNoteInput {
@@ -305,6 +309,17 @@ export function saveNote(
     TauriCommandName.SaveNote,
     { input, ...(recoveryToken ? { recoveryToken } : {}) },
     () => mockApi.saveNote(input),
+    parseNote
+  );
+}
+
+/** Make a Markdown note a Folio note (`folio`), or a classic one again. */
+export function convertNote(id: string, folio: boolean): Promise<Note> {
+  assertNonEmptyString(id, 'convertNote.id');
+  return invokeOrFallback<Note>(
+    TauriCommandName.ConvertNote,
+    { id, folio },
+    () => Promise.reject(new Error('Converting a note needs the app')),
     parseNote
   );
 }
@@ -458,6 +473,7 @@ export function parseNoteSummary(value: unknown): NoteSummary {
   };
   if (typeof raw.space_id === 'string') summary.space_id = raw.space_id;
   if (raw.newer_version === true) summary.newer_version = true;
+  if (raw.folio === true) summary.folio = true;
   return summary;
 }
 
@@ -544,6 +560,7 @@ export function parseTreeNoteSummary(
     note_kind: noteKind
   };
   if (raw.newer_version === true) summary.newer_version = true;
+  if (raw.folio === true) summary.folio = true;
   return summary;
 }
 

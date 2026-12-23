@@ -119,7 +119,7 @@ fn discard_read_only_scope_edits_removes_local_rows_and_rewinds_stokens() {
         // Pulled from a newer app: the copy stays of its version.
         mindstream_storage_core::note_schema::write_pulled(c, ["remote_note"], || {
             Ok(c.execute(
-                "UPDATE notes SET payload_schema = 3 WHERE id = 'remote_note'",
+                "UPDATE notes SET payload_schema = 4 WHERE id = 'remote_note'",
                 [],
             )?)
         })?;
@@ -152,7 +152,7 @@ fn discard_read_only_scope_edits_removes_local_rows_and_rewinds_stokens() {
     assert_eq!(kept[0].0, "local_note");
     assert_eq!(
         (kept[1].1.as_str(), kept[1].2.as_deref(), kept[1].3),
-        ("local body", Some(&[5u8, 6][..]), Some(3))
+        ("local body", Some(&[5u8, 6][..]), Some(4))
     );
     let replaced = db.with_conn(crate::sync::take_replaced).unwrap();
     assert_eq!(replaced.len(), 1);

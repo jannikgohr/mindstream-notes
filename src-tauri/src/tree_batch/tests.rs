@@ -560,6 +560,7 @@ fn note(db: &crate::db::Db, parent_collection_id: Option<String>) -> crate::note
                 note_kind: None,
                 tags: Vec::new(),
                 plugin_data: None,
+                folio: false,
             },
         )
     })

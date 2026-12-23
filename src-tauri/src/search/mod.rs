@@ -69,6 +69,7 @@ mod tests {
                         note_kind: None,
                         tags: Vec::new(),
                         plugin_data: None,
+                        folio: false,
                     },
                 )
             })
@@ -220,6 +221,7 @@ mod tests {
                         note_kind: Some("pdf".into()),
                         tags: Vec::new(),
                         plugin_data: None,
+                        folio: false,
                     },
                 )
             })

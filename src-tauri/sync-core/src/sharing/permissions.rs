@@ -54,6 +54,7 @@ mod tests {
                         note_kind: None,
                         tags: Vec::new(),
                         plugin_data: None,
+                        folio: false,
                     },
                 )
             })
@@ -103,6 +104,7 @@ mod tests {
                     note_kind: None,
                     tags: Vec::new(),
                     plugin_data: None,
+                    folio: false,
                 }
             )
             .is_err());
@@ -220,6 +222,7 @@ mod tests {
                     note_kind: None,
                     tags: Vec::new(),
                     plugin_data: None,
+                    folio: false,
                 },
             )?
             .summary

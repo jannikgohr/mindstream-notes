@@ -24,12 +24,21 @@ pub const REASON: &str = "note_schema_unknown";
 /// every version from 1 up to it is known. 0.4 stamped 2 on every note it
 /// pushed, so 2 is still the classic shape.
 const KNOWN: &[(&str, i64)] = &[
-    ("markdown", 2),
+    ("markdown", FOLIO),
     ("freeform", 2),
     ("ink", 2),
     ("pdf", 2),
     ("kanban", 2),
 ];
+
+/// The version of a Markdown note whose state is a Folio block tree, not
+/// y-prosemirror's fragment.
+pub const FOLIO: i64 = 3;
+
+/// Whether a note of `kind` at `version` keeps a Folio block tree.
+pub fn is_folio(kind: &str, version: Option<i64>) -> bool {
+    kind == "markdown" && version == Some(FOLIO)
+}
 
 /// The same for every plugin note kind: a plugin's own document format is
 /// the plugin's to version.
@@ -92,6 +101,24 @@ pub fn install(conn: &Connection) -> AppResult<()> {
 /// stores a note as the server has it, or drops what this device holds of it
 /// for the server's to come back.
 pub fn write_pulled<'a, R>(
+    conn: &Connection,
+    ids: impl IntoIterator<Item = &'a str>,
+    write: impl FnOnce() -> AppResult<R>,
+) -> AppResult<R> {
+    write_past(conn, ids, write)
+}
+
+/// Run `write` past the rule for the note `id`, to change its version. Only
+/// for a conversion between two versions this app knows.
+pub fn write_converted<R>(
+    conn: &Connection,
+    id: &str,
+    write: impl FnOnce() -> AppResult<R>,
+) -> AppResult<R> {
+    write_past(conn, [id], write)
+}
+
+fn write_past<'a, R>(
     conn: &Connection,
     ids: impl IntoIterator<Item = &'a str>,
     write: impl FnOnce() -> AppResult<R>,

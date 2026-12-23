@@ -14,6 +14,7 @@ import {
   KNOWN_NOTE_KINDS,
   listNotes,
   loadNote,
+  parseTreeNoteSummary,
   purgeNote,
   restoreNote,
   saveNote,
@@ -168,6 +169,15 @@ describe('notes api (Tauri parse path)', () => {
     expect((await loadNote('n1')).newer_version).toBe(true);
     invoke.mockResolvedValue({ ...NOTE, newer_version: false });
     expect((await loadNote('n1')).newer_version).toBeUndefined();
+  });
+
+  it('a Folio note says so in the compact tree too', () => {
+    const row = { id: 'n1', title: 'Note', created: '2026-01-01T00:00:00Z' };
+    const keep = (s: string) => s;
+    expect(parseTreeNoteSummary({ ...row, folio: true }, keep).folio).toBe(
+      true
+    );
+    expect(parseTreeNoteSummary(row, keep).folio).toBeUndefined();
   });
 
   it('parseNoteSummary rejects an unsupported note kind', async () => {

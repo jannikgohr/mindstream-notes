@@ -132,6 +132,7 @@ pub fn import_ink_pdf_note_inner(conn: &Connection, input: ImportInkPdfNote) -> 
             note_kind: Some(NoteKind::Ink),
             tags: Vec::new(),
             plugin_data: None,
+            folio: false,
         },
     )?;
     if input.bytes.is_empty() {
@@ -628,6 +629,7 @@ pub fn import_pdf_note_inner(conn: &Connection, input: ImportPdfNote) -> AppResu
             note_kind: Some(NoteKind::Pdf),
             tags: input.tags,
             plugin_data: None,
+            folio: false,
         },
     )?;
 

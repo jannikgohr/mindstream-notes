@@ -680,6 +680,13 @@
     "hotkeys.command.editor.markdown.table": "Tabelle",
     "hotkeys.command.editor.markdown.math": "Mathematik",
     "hotkeys.command.editor.markdown.mermaidDiagram": "Mermaid-Diagramm",
+    "hotkeys.command.editor.markdown.strikethrough": "Durchgestrichen",
+    "hotkeys.command.editor.markdown.inlineCode": "Inline-Code",
+    "hotkeys.command.editor.markdown.link": "Link",
+    "hotkeys.command.editor.markdown.exitBlock": "Block verlassen",
+    "hotkeys.command.editor.markdown.insertAbove": "Neuer Absatz darüber",
+    "hotkeys.command.editor.markdown.moveBlockUp": "Block nach oben",
+    "hotkeys.command.editor.markdown.moveBlockDown": "Block nach unten",
     "hotkeys.command.editor.ink.pen": "Stift",
     "hotkeys.command.editor.ink.eraser": "Radierer",
     "hotkeys.command.editor.ink.lasso": "Lasso-Auswahl",
@@ -1308,6 +1315,8 @@
     "fileTree.menu.openBelow": "Unten öffnen",
     "fileTree.menu.openNewWindow": "In neuem Fenster öffnen",
     "fileTree.menu.export": "Exportieren",
+    "fileTree.menu.convertToFolio": "In Folio-Notiz umwandeln",
+    "fileTree.menu.convertToClassic": "In klassische Notiz umwandeln",
     "fileTree.menu.rename": "Umbenennen…",
     "fileTree.menu.renameFolder": "Ordner umbenennen…",
     "fileTree.menu.moveToRoot": "In den Stamm verschieben",
@@ -1868,6 +1877,10 @@
     "editor.desktopToolbar": {
       "label": "Formatierungsleiste anzeigen",
       "description": "Blendet eine Symbolleiste über jeder Notiz für schnelles Formatieren ein."
+    },
+    "editor.folio": {
+      "label": "Folio-Editor für neue Notizen (experimentell)",
+      "description": "Neue Markdown-Notizen in diesem Tresor öffnen sich im Folio-Editor. Ältere Apps zeigen sie schreibgeschützt."
     },
     "editor.math": {
       "label": "Mathe (KaTeX)"

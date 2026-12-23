@@ -269,6 +269,7 @@ export enum TauriCommandName {
   TrashCounts = 'trash_counts',
   TrashMany = 'trash_many',
   TrashNote = 'trash_note',
+  ConvertNote = 'convert_note',
   UpdateCollection = 'update_collection',
   UploadDrawingAsset = 'upload_drawing_asset',
   UserKeyInfo = 'user_key_info'

@@ -24,6 +24,7 @@ use yrs::{
     XmlFragment, XmlOut,
 };
 
+pub mod folio;
 mod markdown;
 pub use markdown::markdown_body;
 
@@ -597,6 +598,9 @@ fn encode_state(doc: &Doc) -> Vec<u8> {
 /// fragment some content. Checks a document the frontend built before it is
 /// stored as a note's state.
 pub fn has_editor_content(state: &[u8]) -> bool {
+    if folio::is_layout(state) {
+        return folio::has_content(state);
+    }
     let Ok(update) = Update::decode_v1(state) else {
         return false;
     };
@@ -659,6 +663,10 @@ fn has_pending<T: ReadTxn>(txn: &T) -> bool {
 pub fn live_strings(state: &[u8]) -> String {
     let mut out = String::new();
     if state.is_empty() {
+        return out;
+    }
+    if folio::is_layout(state) {
+        push_line(&mut out, &folio::body(state).unwrap_or_default());
         return out;
     }
     let doc = load(state);

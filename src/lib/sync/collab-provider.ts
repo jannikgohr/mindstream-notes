@@ -44,9 +44,32 @@ import {
   type RoomPeer
 } from './room-socket';
 
+/** A document that keeps its own Yjs state, such as the Folio core. */
+export interface CollabDoc {
+  on(event: 'update', handler: UpdateHandler): void;
+  off(event: 'update', handler: UpdateHandler): void;
+  stateVector(): Uint8Array;
+  /** What a replica at `stateVector` lacks, or everything. */
+  encodeUpdate(stateVector?: Uint8Array): Uint8Array;
+  applyUpdate(update: Uint8Array, origin: unknown): void;
+}
+
+type UpdateHandler = (update: Uint8Array, origin: unknown) => void;
+
+function collabDoc(doc: Y.Doc | CollabDoc): CollabDoc {
+  if (!(doc instanceof Y.Doc)) return doc;
+  return {
+    on: (_, handler) => doc.on('update', handler),
+    off: (_, handler) => doc.off('update', handler),
+    stateVector: () => Y.encodeStateVector(doc),
+    encodeUpdate: (stateVector) => Y.encodeStateAsUpdate(doc, stateVector),
+    applyUpdate: (update, origin) => Y.applyUpdate(doc, update, origin)
+  };
+}
+
 export interface CollabProviderOptions extends RoomConnection {
-  /** Live yjs document the editor is bound to. */
-  doc: Y.Doc;
+  /** Live document the editor is bound to. */
+  doc: Y.Doc | CollabDoc;
   /** Awareness instance for cursor + presence. */
   awareness: Awareness;
   /** Optional callback fired on connect / disconnect (for UI badges). */
@@ -115,16 +138,15 @@ export class CollabProvider {
     typeof document !== 'undefined' && document.visibilityState === 'hidden';
   private readonly visibilityHandler = () => this.onVisibilityChange();
 
-  private readonly docUpdateHandler: (
-    update: Uint8Array,
-    origin: unknown
-  ) => void;
+  private readonly doc: CollabDoc;
+  private readonly docUpdateHandler: UpdateHandler;
   private readonly awarenessUpdateHandler: (
     changes: { added: number[]; updated: number[]; removed: number[] },
     origin: unknown
   ) => void;
 
   constructor(private readonly opts: CollabProviderOptions) {
+    this.doc = collabDoc(opts.doc);
     // Local doc edits → send. `origin === this` filters out the updates we
     // just *received* (applied with origin=this below), preventing an echo
     // loop.
@@ -160,7 +182,7 @@ export class CollabProvider {
       });
     };
 
-    this.opts.doc.on('update', this.docUpdateHandler);
+    this.doc.on('update', this.docUpdateHandler);
     this.opts.awareness.on('update', this.awarenessUpdateHandler);
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', this.visibilityHandler);
@@ -184,7 +206,7 @@ export class CollabProvider {
     if (this.awarenessFrame !== null) cancelAnimationFrame(this.awarenessFrame);
     this.awarenessFrame = null;
     this.pendingAwarenessClients.clear();
-    this.opts.doc.off('update', this.docUpdateHandler);
+    this.doc.off('update', this.docUpdateHandler);
     this.opts.awareness.off('update', this.awarenessUpdateHandler);
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', this.visibilityHandler);
@@ -205,7 +227,7 @@ export class CollabProvider {
     if (this.destroyed) return;
     // Ask for what we are missing. Every writer in the room answers us
     // alone, and tells us its own state so we can answer in kind.
-    void this.socket.send(ROOM_CLASS_SYNC, Y.encodeStateVector(this.opts.doc));
+    void this.socket.send(ROOM_CLASS_SYNC, this.doc.stateVector());
     // Announce our presence so the peers' cursor list shows us joining.
     if (this.hidden) return;
     void this.socket.send(
@@ -253,17 +275,14 @@ export class CollabProvider {
           // So the peer never hears what we lack. If it is a writer, it
           // may have brought something new: ask it.
           if (this.socket.peerCanWrite(sender)) {
-            void this.socket.send(
-              ROOM_CLASS_SYNC,
-              Y.encodeStateVector(this.opts.doc)
-            );
+            void this.socket.send(ROOM_CLASS_SYNC, this.doc.stateVector());
           }
           break;
         }
-        const diff = Y.encodeStateAsUpdate(this.opts.doc, payload);
+        const diff = this.doc.encodeUpdate(payload);
         void this.socket.reply(
           sender,
-          encodeSyncReply(diff, Y.encodeStateVector(this.opts.doc))
+          encodeSyncReply(diff, this.doc.stateVector())
         );
         break;
       }
@@ -272,18 +291,18 @@ export class CollabProvider {
         if (!reply) break;
         // origin=this so the docUpdateHandler doesn't echo this back out
         // as if it were a local edit.
-        Y.applyUpdate(this.opts.doc, reply.update, this);
+        this.doc.applyUpdate(reply.update, this);
         if (!reply.stateVector || !this.socket.canWrite) break;
         // The other half: what we have that the peer does not, such as
         // edits made while this device was offline.
-        const missing = Y.encodeStateAsUpdate(this.opts.doc, reply.stateVector);
+        const missing = this.doc.encodeUpdate(reply.stateVector);
         if (missing.byteLength > EMPTY_UPDATE_BYTES) {
           void this.socket.reply(sender, encodeSyncReply(missing));
         }
         break;
       }
       case ROOM_CLASS_UPDATE:
-        Y.applyUpdate(this.opts.doc, payload, this);
+        this.doc.applyUpdate(payload, this);
         break;
       case ROOM_CLASS_PRESENCE:
         applyAwarenessUpdate(
