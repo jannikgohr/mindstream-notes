@@ -49,11 +49,13 @@ vi.mock('$lib/plugins/templates', () => ({
 }));
 
 import templatesManifest from '../../../plugins/templates/manifest.json';
+import typstManifest from '../../../plugins/typst/manifest.json';
 import {
   registerPlugin,
   resetPluginRegistry,
   setPluginEnabled
 } from '$lib/plugins/registry.svelte';
+import { onAppSuspend } from '$lib/editor/suspend-flush';
 import {
   TEMPLATES_PLUGIN_ID,
   createNoteFromUserTemplate,
@@ -92,6 +94,7 @@ function folder(id: string, name: string, parent: string | null = null) {
 beforeEach(() => {
   resetPluginRegistry();
   registerPlugin(templatesManifest);
+  registerPlugin(typstManifest);
   state.notesById = {};
   state.collectionsById = {};
   settings.clear();
@@ -183,6 +186,20 @@ describe('userTemplateEntries', () => {
     ]);
   });
 
+  it('leaves out notes of a kind whose plugin is turned off', () => {
+    settings.set(TAG_KEY, 'tpl');
+    state.notesById = {
+      a: note('a', { title: 'Markdown', tags: ['tpl'] }),
+      b: note('b', {
+        title: 'Typst',
+        tags: ['tpl'],
+        note_kind: 'plugin.com.mindstream.typst.document'
+      })
+    };
+    setPluginEnabled(typstManifest.id, false);
+    expect(userTemplateEntries().map((e) => e.label)).toEqual(['Markdown']);
+  });
+
   it('sorts entries by label', () => {
     settings.set(TAG_KEY, 'tpl');
     state.notesById = {
@@ -229,9 +246,41 @@ describe('createNoteFromUserTemplate', () => {
       'Daily 2026-07-26',
       'markdown',
       '# Daily 2026-07-26\n\n2026-07-26',
-      []
+      [],
+      undefined,
+      'src'
     );
     expect(requestOpenNote).toHaveBeenCalledWith('new-note');
+  });
+
+  it('copies what an open editor has not saved yet', async () => {
+    state.notesById = { src: note('src') };
+    let stored = 'old';
+    loadNote.mockImplementation(async () => ({ body: stored }));
+    pluginsRunScript.mockImplementation(async (_id, _export, input) => input);
+    const stop = onAppSuspend(async () => {
+      await Promise.resolve();
+      stored = 'just typed';
+    });
+
+    await createNoteFromUserTemplate('src', null);
+    stop();
+
+    expect(createNoteIn.mock.calls[0][3]).toBe('just typed');
+  });
+
+  it('still makes the note when another editor cannot save', async () => {
+    state.notesById = { src: note('src') };
+    loadNote.mockResolvedValue({ body: 'b' });
+    pluginsRunScript.mockImplementation(async (_id, _export, input) => input);
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const stop = onAppSuspend(() => Promise.reject(new Error('disk full')));
+
+    await createNoteFromUserTemplate('src', null);
+    stop();
+
+    expect(createNoteIn).toHaveBeenCalled();
+    logged.mockRestore();
   });
 
   it('creates a note of the source note kind (e.g. Typst)', async () => {
@@ -251,7 +300,9 @@ describe('createNoteFromUserTemplate', () => {
       'Report',
       'plugin.com.mindstream.typst.document',
       '= Report',
-      []
+      [],
+      undefined,
+      'src'
     );
   });
 
@@ -262,7 +313,15 @@ describe('createNoteFromUserTemplate', () => {
 
     await createNoteFromUserTemplate('ghost', null);
 
-    expect(createNoteIn).toHaveBeenCalledWith(null, 'T', 'markdown', 'b', []);
+    expect(createNoteIn).toHaveBeenCalledWith(
+      null,
+      'T',
+      'markdown',
+      'b',
+      [],
+      undefined,
+      'ghost'
+    );
   });
 
   it('gives the note the template tags except the template marker', async () => {
@@ -276,11 +335,15 @@ describe('createNoteFromUserTemplate', () => {
 
     await createNoteFromUserTemplate('src', null);
 
-    expect(createNoteIn).toHaveBeenCalledWith(null, 'T', 'markdown', 'b', [
-      'work',
-      'meeting',
-      'work'
-    ]);
+    expect(createNoteIn).toHaveBeenCalledWith(
+      null,
+      'T',
+      'markdown',
+      'b',
+      ['work', 'meeting', 'work'],
+      undefined,
+      'src'
+    );
   });
 
   it('respects the open-on-create toggle when creating', async () => {

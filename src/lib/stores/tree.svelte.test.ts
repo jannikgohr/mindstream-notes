@@ -378,12 +378,15 @@ describe('allTagsInUse', () => {
 describe('createNoteIn / importPdfIn', () => {
   it('creates a note and returns its id', async () => {
     const id = await createNoteIn('coll_1', 'Hello', 'markdown');
-    expect(createNoteMock).toHaveBeenCalledWith({
-      parent_collection_id: 'coll_1',
-      title: 'Hello',
-      note_kind: 'markdown',
-      tags: []
-    });
+    expect(createNoteMock).toHaveBeenCalledWith(
+      {
+        parent_collection_id: 'coll_1',
+        title: 'Hello',
+        note_kind: 'markdown',
+        tags: []
+      },
+      undefined
+    );
     expect(id).toBe('note_new');
   });
 
@@ -402,7 +405,8 @@ describe('createNoteIn / importPdfIn', () => {
     it('creates a new note with its tags so it stays in the filtered view', async () => {
       await createNoteIn(null, 'Hello', 'markdown');
       expect(createNoteMock).toHaveBeenCalledWith(
-        expect.objectContaining({ tags: ['work', 'home'] })
+        expect.objectContaining({ tags: ['work', 'home'] }),
+        undefined
       );
       expect(saveNoteMock).not.toHaveBeenCalled();
     });
@@ -423,7 +427,8 @@ describe('createNoteIn / importPdfIn', () => {
       await createNoteIn(null, 'In the journal view', 'markdown');
       await importPdfIn(null, new File([new Uint8Array([1])], 'Paper.pdf'));
       expect(createNoteMock).toHaveBeenCalledWith(
-        expect.objectContaining({ tags: [] })
+        expect.objectContaining({ tags: [] }),
+        undefined
       );
       expect(importPdfNoteMock).toHaveBeenCalledWith(
         expect.objectContaining({ tags: [] })
@@ -433,7 +438,8 @@ describe('createNoteIn / importPdfIn', () => {
     it('leaves a note untagged when the caller passes no tags', async () => {
       await createNoteIn(null, 'Today', 'markdown', undefined, []);
       expect(createNoteMock).toHaveBeenCalledWith(
-        expect.objectContaining({ tags: [] })
+        expect.objectContaining({ tags: [] }),
+        undefined
       );
     });
   });

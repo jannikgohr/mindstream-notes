@@ -159,14 +159,17 @@ another with `createNoteFromNote` takes its tags.
 `createNoteFromNote` copies the source note's kind, text and tags, and fills
 in the placeholders of the core Templates plugin, such as `{{date}}`, in its
 title and text. It needs the Templates plugin turned on. Like a note made by
-hand, the new note also gets the tags the file tree is filtered by.
+hand, the new note also gets the tags the file tree is filtered by. A plugin's
+own [`open-on-create`](plugin-manifest.md#settings) toggle can keep it from
+opening.
 
 `openNote` with an id that does not exist does nothing. `openTabView` in a
 window without tabs, such as a note opened in its own window, shows an error.
 
 A menu item's `run` can be another `openMenu`. With `notes.read` a plugin can
 build such a menu itself. The Templates plugin lists the notes in a folder
-and returns a menu of `createNoteFromNote`.
+and returns a menu of `createNoteFromNote`. The app leaves out an item whose
+source note is of a kind whose plugin is turned off.
 
 ### `openOrCreateNote`
 

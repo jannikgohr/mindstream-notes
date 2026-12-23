@@ -196,7 +196,8 @@ Settings do not sync between devices. A device setting is shared by every
 vault on the device.
 
 A `toggle` with id `open-on-create` and `"scope": "D"` controls whether a note
-created from one of the plugin's templates opens. Without it, the note opens.
+created from one of the plugin's templates, or by its `createNoteFromNote`
+effect, opens. Without it, the note opens.
 
 ### documentation
 
@@ -295,13 +296,14 @@ The two text actions need no Wasm. The Typst plugin's bold button is:
 with at least one of the two. They name the plugin's own `folder` and `tag`
 settings. The button shows while a note outside the trash is in that folder,
 or a folder inside it, or has that tag, and stays hidden while both settings
-are empty. It needs `notes.read`. The app decides without calling the plugin,
-and a hidden button keeps its place.
+are empty. A note of a kind whose plugin is turned off doesn't count. It needs
+`notes.read`. The app decides without calling the plugin, and a hidden button
+keeps its place.
 
 ### noteTemplates
 
-Templates people create notes from, in the file tree's right-click menu and
-the command palette. A template is how people get a new note of a plugin's
+Templates people create notes from, in the toolbar and right-click menu of the
+file tree and in the command palette. A template is how people get a new note of a plugin's
 [note kind](#notekinds). Creating a note from one
 needs `notes.create`; without it, the template is listed but fails.
 

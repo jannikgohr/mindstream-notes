@@ -26,8 +26,14 @@ import type { MenuItem } from '$lib/components/context-menu-types';
 import { buildPluginContext } from './plugin-ctx';
 import { openOrCreateNote } from './open-or-create';
 import { openPluginMenu } from './plugin-menu.svelte';
-import { pluginById, pluginNoteKind, pluginTabView } from './registry.svelte';
+import {
+  noteKindIsAvailable,
+  pluginById,
+  pluginNoteKind,
+  pluginTabView
+} from './registry.svelte';
 import { openTabView } from './tab-views';
+import { shouldOpenOnCreate } from './templates';
 import type {
   PluginEffect,
   PluginEffectMenuItem,
@@ -219,13 +225,24 @@ export function parsePluginEffect(value: unknown): PluginEffect | null {
   }
 }
 
+/**
+ * False for a note to copy whose own plugin is off, as nothing could open it,
+ * and for a submenu with nothing left in it.
+ */
+function menuItemIsAvailable({ run }: PluginEffectMenuItem): boolean {
+  if (run.effect === 'openMenu') return run.items.some(menuItemIsAvailable);
+  if (run.effect !== 'createNoteFromNote') return true;
+  const source = tree.notesById[run.sourceNoteId];
+  return !source || noteKindIsAvailable(source.note_kind);
+}
+
 function pluginEffectMenuItems(
   pluginId: string,
   items: PluginEffectMenuItem[],
   anchor?: EffectAnchor,
   opts?: RunEffectOptions
 ): MenuItem[] {
-  return items.map((it) => {
+  return items.filter(menuItemIsAvailable).map((it) => {
     const noteKind =
       it.run.effect === 'createNote'
         ? (it.run.noteKind ?? 'markdown')
@@ -323,7 +340,9 @@ export async function runPluginEffect(
     }
     case 'createNoteFromNote':
       requireCreate(pluginId);
-      await createNoteFromNote(effect.sourceNoteId, parentId(effect));
+      await createNoteFromNote(effect.sourceNoteId, parentId(effect), {
+        open: shouldOpenOnCreate(pluginId)
+      });
       return;
     case 'insertMarkdown':
       insertMarkdownIntoActiveNote(effect.markdown);

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { flushSync } from 'svelte';
 import manifest from '../../../plugins/templates/manifest.json';
+import typstManifest from '../../../plugins/typst/manifest.json';
 import type { Collection, NoteSummary } from '$lib/api';
 import { tree } from '$lib/stores/tree.svelte';
 import {
@@ -54,6 +55,7 @@ beforeEach(() => {
   resetPluginRegistry();
   installPluginSettingsBridge();
   registerPlugin(manifest);
+  registerPlugin(typstManifest);
   tree.notesById = {};
   tree.collectionsById = {};
   tree.ready = true;
@@ -104,6 +106,19 @@ describe('template toolbar availability', () => {
     tree.notesById = { n: { ...tree.notesById.n, tags: ['template'] } };
     expect(visible()).toBe(1);
     tree.notesById = { n: { ...tree.notesById.n, tags: ['Template'] } };
+    expect(visible()).toBe(0);
+  });
+
+  it('does not count a note of a kind whose plugin is turned off', async () => {
+    await set('source-tag', 'template');
+    tree.notesById = {
+      n: note({
+        tags: ['template'],
+        note_kind: 'plugin.com.mindstream.typst.document'
+      })
+    };
+    expect(visible()).toBe(1);
+    setPluginEnabled(typstManifest.id, false);
     expect(visible()).toBe(0);
   });
 

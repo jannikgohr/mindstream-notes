@@ -59,6 +59,7 @@ vi.mock('./registry.svelte', () => ({
             }
           }
         : undefined,
+  noteKindIsAvailable: (kind: string) => !kind.startsWith('plugin.off.'),
   pluginSettingsSections: () => [{ pluginId: 'p', contribution: journal }]
 }));
 vi.mock('$lib/settings/store.svelte', async (original) => ({
@@ -171,7 +172,8 @@ describe('openOrCreateNote', () => {
       'kanban',
       'rendered',
       ['daily'],
-      undefined
+      undefined,
+      'tpl'
     );
   });
 
@@ -193,9 +195,12 @@ describe('openOrCreateNote', () => {
     );
   });
 
-  it('creates a blank note when the Templates plugin is disabled', async () => {
-    state.notesById = { tpl: note('tpl', 'Template', null) };
-    templatesEnabled.value = false;
+  it.each([
+    ['the Templates plugin', false, 'markdown'],
+    ["the template's own plugin", true, 'plugin.off.document']
+  ])('creates a blank note when %s is off', async (_, enabled, note_kind) => {
+    state.notesById = { tpl: note('tpl', 'Template', null, { note_kind }) };
+    templatesEnabled.value = enabled;
 
     await openOrCreateNote({
       title: 'Day',

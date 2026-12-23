@@ -6,7 +6,13 @@ import type { Collection, NoteSummary, TreeItemRef } from '$lib/api';
 import { composeTree } from '$lib/api/tree';
 import { moveRefusalMessage } from '$lib/stores/move-rules';
 import { moveManyTo, tree } from '$lib/stores/tree.svelte';
+import typstManifest from '../../../plugins/typst/manifest.json';
+import {
+  registerPlugin,
+  resetPluginRegistry
+} from '$lib/plugins/registry.svelte';
 import { toasts } from './toast.svelte';
+import { FILE_TREE_TOOLBAR_STORAGE_KEY } from './file-tree-toolbar-preferences';
 import FileExplorer from './FileExplorer.svelte';
 
 vi.mock('$lib/api', async (importOriginal) => ({
@@ -140,5 +146,38 @@ describe('FileExplorer Trash view', () => {
     await tick();
     const button = screen.getByRole('button', { name: 'Empty trash' });
     expect((button as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
+describe('FileExplorer Home view', () => {
+  afterEach(resetPluginRegistry);
+
+  it('offers a plugin note kind in the toolbar menu, named before it exists', async () => {
+    registerPlugin(typstManifest);
+    seed([], []);
+    render(FileExplorer, { props: { source: 'home', onOpenNote: () => {} } });
+    await fireEvent.click(row('More actions'));
+    await fireEvent.click(
+      await screen.findByRole('menuitem', { name: 'Typst document' })
+    );
+    expect(
+      await screen.findByDisplayValue('Untitled Typst document')
+    ).toBeTruthy();
+  });
+
+  it('keeps the saved place of a plugin note kind loaded after the toolbar', async () => {
+    localStorage.setItem(
+      FILE_TREE_TOOLBAR_STORAGE_KEY,
+      JSON.stringify({
+        toolbar: ['plugin-template:com.mindstream.typst:document', 'note'],
+        more: ['folder', 'drawing', 'ink', 'pdf', 'kanban']
+      })
+    );
+    seed([], []);
+    render(FileExplorer, { props: { source: 'home', onOpenNote: () => {} } });
+    await tick();
+    registerPlugin(typstManifest);
+    expect(await screen.findByText('Typst document')).toBeTruthy();
+    localStorage.removeItem(FILE_TREE_TOOLBAR_STORAGE_KEY);
   });
 });

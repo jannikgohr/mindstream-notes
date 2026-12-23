@@ -11,9 +11,9 @@ Schalte unter **Einstellungen → Plugins** für das Plugin
 
 ## Ein Typst-Dokument erstellen
 
-Klicke mit der rechten Maustaste auf eine leere Stelle im Dateibaum oder auf
-einen Ordner und wähle **Typst-Dokument**. Auf dem Handy steht es im
-Erstellen-Menü. In der Befehlspalette gibt es außerdem
+Wähle **Typst-Dokument** im Menü **Weitere Aktionen** über dem Dateibaum, oder
+klicke mit der rechten Maustaste auf einen Ordner und wähle es dort. Auf dem
+Handy steht es im Erstellen-Menü. In der Befehlspalette gibt es außerdem
 **Neue Notiz aus Typst-Dokument**.
 
 Ein neues Dokument beginnt mit einer Überschrift und einer Textzeile, die du

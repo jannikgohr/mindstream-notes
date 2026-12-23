@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   pushToast: vi.fn(),
   openPluginMenu: vi.fn(),
   openTabView: vi.fn(),
+  settings: {} as Record<string, unknown>,
   // plugin id -> granted permissions
   perms: {} as Record<string, string[]>,
   // stored note_kind string -> owning plugin ref (undefined = unknown kind)
@@ -35,7 +36,10 @@ vi.mock('$lib/stores/tree.svelte', () => ({
     collectionsById: {
       f1: { id: 'f1', name: 'Work', parent_collection_id: null }
     },
-    notesById: { n1: { note_kind: 'kanban' } },
+    notesById: {
+      n1: { note_kind: 'kanban' },
+      typst: { note_kind: 'plugin.com.x.typst' }
+    },
     isLive: (id: string) => id === 'f1'
   }
 }));
@@ -51,7 +55,8 @@ vi.mock('$lib/templates/user-templates', () => ({
 }));
 vi.mock('$lib/components/toast.svelte', () => ({ pushToast: h.pushToast }));
 vi.mock('$lib/settings/store.svelte', () => ({
-  getSettingValue: (key: string) => `val:${key}`
+  getSettingValue: (key: string) =>
+    key in h.settings ? h.settings[key] : `val:${key}`
 }));
 vi.mock('$lib/settings/i18n.svelte', () => ({
   get i18n() {
@@ -79,6 +84,8 @@ vi.mock('./registry.svelte', () => ({
       }
     }
   }),
+  noteKindIsAvailable: (noteKind: string) =>
+    !noteKind.startsWith('plugin.') || !!h.noteKinds[noteKind],
   pluginNoteKind: (noteKind: string) => h.noteKinds[noteKind],
   pluginTabView: (pluginId: string, viewId: string) =>
     viewId === 'graph' ? { pluginId, view: { id: viewId } } : undefined
@@ -97,6 +104,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.perms = {};
   h.noteKinds = {};
+  h.settings = {};
 });
 
 describe('parsePluginEffect', () => {
@@ -393,7 +401,21 @@ describe('runPluginEffect', () => {
     const [x, y, items] = h.openPluginMenu.mock.calls[0];
     expect([x, y]).toEqual([10, 20]);
     await items[0].onSelect();
-    expect(h.createNoteFromNote).toHaveBeenCalledWith('n1', null);
+    expect(h.createNoteFromNote).toHaveBeenCalledWith('n1', null, {
+      open: true
+    });
+  });
+
+  it('leaves a note made from a note closed when the plugin is set to', async () => {
+    h.perms.p1 = ['notes.create'];
+    h.settings['plugins.p1.open-on-create'] = false;
+    await runPluginEffect('p1', {
+      effect: 'createNoteFromNote',
+      sourceNoteId: 'n1'
+    });
+    expect(h.createNoteFromNote).toHaveBeenCalledWith('n1', null, {
+      open: false
+    });
   });
 
   it('tells the host when an item of the menu is picked', async () => {
@@ -417,7 +439,9 @@ describe('runPluginEffect', () => {
     const [, , items] = h.openPluginMenu.mock.calls[0];
     await items[0].onSelect();
     expect(onPick).toHaveBeenCalledTimes(1);
-    expect(h.createNoteFromNote).toHaveBeenCalledWith('n1', null);
+    expect(h.createNoteFromNote).toHaveBeenCalledWith('n1', null, {
+      open: true
+    });
   });
 
   it('shows a failed menu pick as an error toast', async () => {
@@ -438,6 +462,38 @@ describe('runPluginEffect', () => {
     expect(h.pushToast).toHaveBeenCalledWith('date shift is out of range', {
       variant: 'error'
     });
+  });
+
+  it('leaves out copies of a note whose plugin is turned off', () => {
+    const copies = () =>
+      menuItemFromPluginEffect('p1', 'templates', 'New from template', {
+        effect: 'openMenu',
+        items: [
+          {
+            label: 'Board',
+            run: { effect: 'createNoteFromNote', sourceNoteId: 'n1' }
+          },
+          {
+            label: 'Document',
+            run: { effect: 'createNoteFromNote', sourceNoteId: 'typst' }
+          },
+          {
+            label: 'More documents',
+            run: {
+              effect: 'openMenu',
+              items: [
+                {
+                  label: 'Document',
+                  run: { effect: 'createNoteFromNote', sourceNoteId: 'typst' }
+                }
+              ]
+            }
+          }
+        ]
+      }).children?.map((child) => child.label);
+    expect(copies()).toEqual(['Board']);
+    h.noteKinds['plugin.com.x.typst'] = { pluginId: 'com.x' };
+    expect(copies()).toEqual(['Board', 'Document', 'More documents']);
   });
 
   it('converts openMenu effects into submenu items with inherited defaults', async () => {
@@ -493,7 +549,9 @@ describe('runPluginEffect', () => {
     expect(item.children?.[2]?.noteKind).toBeUndefined();
     expect(item.children?.[2]?.pluginIcon).toBeUndefined();
     item.children?.[0]?.onSelect?.();
-    expect(h.createNoteFromNote).toHaveBeenCalledWith('n1', 'folder-1');
+    expect(h.createNoteFromNote).toHaveBeenCalledWith('n1', 'folder-1', {
+      open: true
+    });
   });
 
   it('turns a terminal effect into a leaf whose onSelect performs it', async () => {

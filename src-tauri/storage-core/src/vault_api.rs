@@ -28,6 +28,9 @@ pub enum VaultRequest {
     },
     CreateNote {
         input: notes::CreateNote,
+        /// The note the body was made from, see `notes::create_from`.
+        #[serde(default)]
+        source_note_id: Option<String>,
     },
     SaveNote {
         input: notes::UpdateNote,
@@ -310,7 +313,13 @@ pub fn dispatch_json(conn: &mut Connection, request: VaultRequest) -> AppResult<
         LoadTree {} => load_tree_json(conn),
         ListNotes { include_trashed } => result(notes::list(conn, include_trashed)?),
         LoadNote { id } => result(notes::load(conn, &id)?),
-        CreateNote { input } => result(notes::create(conn, input)?),
+        CreateNote {
+            input,
+            source_note_id,
+        } => result(match source_note_id {
+            Some(source) => notes::create_from(conn, input, &source)?,
+            None => notes::create(conn, input)?,
+        }),
         SaveNote { input } => result(notes::update(conn, input)?),
         TrashNote { id } => result(notes::trash(conn, &id)?),
         RestoreNote { id } => result(notes::restore(conn, &id)?),
@@ -596,6 +605,42 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    /// A note made from a template in another space shows the template's
+    /// images, and so does the template.
+    #[test]
+    fn a_note_made_from_one_in_another_space_brings_the_images_it_shows() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::migrations::run(&mut conn).unwrap();
+        crate::spaces::share_for_tests(&conn, "F", Some("read_write"), None, false).unwrap();
+        conn.execute(
+            "INSERT INTO collections (id, name, created, modified, space_id, anchor)
+             VALUES ('F', 'F', 1, 1, 'F', 1)",
+            [],
+        )
+        .unwrap();
+        let template = call(&mut conn, "create_note", json!({"input":{}})).unwrap()["id"].clone();
+        let mut image = |bytes: &[u8]| {
+            let input = json!({"owning_note_id":template,"mime_type":"image/png","bytes":bytes});
+            let asset = call(&mut conn, "upload_drawing_asset", json!({"input":input})).unwrap();
+            asset["id"].as_str().unwrap().to_string()
+        };
+        let (shown, unused) = (image(&[1, 2, 3]), image(&[4]));
+        let input = json!({
+            "parent_collection_id":"F",
+            "body":format!("![pic](asset:mindstream/{shown})")
+        });
+        let args = json!({"input":input,"sourceNoteId":template});
+        let copy = call(&mut conn, "create_note", args).unwrap()["id"].clone();
+        let mut fetch = |note: &Value, id: &str| {
+            let args = json!({"noteId":note,"id":id});
+            call(&mut conn, "fetch_drawing_asset", args)
+        };
+        for note in [&template, &copy] {
+            assert_eq!(fetch(note, &shown).unwrap()["bytes"], json!([1, 2, 3]));
+        }
+        assert!(fetch(&copy, &unused).is_err());
     }
 
     #[test]

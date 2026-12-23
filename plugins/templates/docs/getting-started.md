@@ -18,7 +18,8 @@ available**.
 The tag stays set even while no note has it.
 
 A template can be any kind of note, such as a Markdown note, a Kanban board or
-a Typst document. The new note is of the same kind.
+a Typst document. The new note is of the same kind. While the plugin of a kind is
+disabled, its notes are not offered as templates.
 
 ## Making a note from a template
 
@@ -36,8 +37,7 @@ The new note gets the template's tags, except the template tag, so it doesn't
 become a template itself.
 
 **Open new template notes**, on by default and for this device only, decides
-whether **New note from …** and the phone's create menu open the new note in
-the editor. **New from template** always opens it.
+whether a note made from a template opens in the editor.
 
 ## Removing it
 

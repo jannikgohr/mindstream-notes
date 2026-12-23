@@ -282,6 +282,11 @@ export function pluginNoteKind(
   return undefined;
 }
 
+/** False for the kind of a plugin that is turned off or not installed. */
+export function noteKindIsAvailable(noteKind: string): boolean {
+  return !noteKind.startsWith('plugin.') || !!pluginNoteKind(noteKind);
+}
+
 /** Flattened note exporters contributed by all enabled plugins. */
 export function pluginNoteExporters(): PluginNoteExporterRef[] {
   return contributionsOf('noteExporters').map(({ pluginId, entry }) => ({

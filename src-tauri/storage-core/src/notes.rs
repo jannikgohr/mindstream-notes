@@ -784,6 +784,19 @@ pub fn create(conn: &Connection, input: CreateNote) -> AppResult<Note> {
     create_as(conn, format!("note_{}", uuid::Uuid::new_v4()), input, None)
 }
 
+/// [`create`] for a note whose body was made from the note `source`, such as a
+/// template. In another space than `source` it takes copies of the attachments
+/// it shows.
+pub fn create_from(conn: &Connection, input: CreateNote, source: &str) -> AppResult<Note> {
+    let tx = conn.unchecked_transaction()?;
+    let note = create(&tx, input)?;
+    if let Some(from) = crate::assets::note_space(&tx, source)? {
+        crate::sharing::bring_shown_assets(&tx, &note.summary.id, &from)?;
+    }
+    tx.commit()?;
+    Ok(note)
+}
+
 /// [`create`] for a caller that had to name the note before it existed, and
 /// may have its editor document already.
 pub fn create_as(

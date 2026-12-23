@@ -12,7 +12,8 @@
  * Templates are **note-kind agnostic**: the source can be a markdown note, a
  * kanban board, or a plugin-owned kind (e.g. a Typst document), and creating
  * from it produces a note of that *same* kind — so a Typst template makes a
- * Typst note. Only trashed notes are excluded.
+ * Typst note. Trashed notes are excluded, and notes whose kind belongs to a
+ * plugin that is turned off, since nothing could open the copy.
  *
  * The folder setting clears when its folder is deleted; the tag setting stays
  * (settings/pickers.svelte.ts). Creating a note from a user template
@@ -26,6 +27,7 @@
 
 import { loadNote } from '$lib/api/notes';
 import type { NoteKind } from '$lib/api';
+import { flushPendingEditorSaves } from '$lib/editor/suspend-flush';
 import { runPluginScript } from '$lib/plugins/run-script';
 import { createNoteIn, tree } from '$lib/stores/tree.svelte';
 import { tagsForNewNote } from '$lib/stores/tag-filter.svelte';
@@ -33,7 +35,7 @@ import { requestOpenNote } from '$lib/stores/open-note-intent.svelte';
 import { getSettingValue } from '$lib/settings/store.svelte';
 import { i18n, tUi } from '$lib/settings/i18n.svelte';
 import { shouldOpenOnCreate } from '$lib/plugins/templates';
-import { pluginById } from '$lib/plugins/registry.svelte';
+import { noteKindIsAvailable, pluginById } from '$lib/plugins/registry.svelte';
 
 /** The Templates plugin owns the source-folder / source-tag settings. */
 export const TEMPLATES_PLUGIN_ID = 'com.mindstream.templates.core';
@@ -74,10 +76,9 @@ function isInFolder(collectionId: string | null, folderId: string): boolean {
 
 /**
  * Every note that qualifies as a user template under the current settings,
- * sorted by title, regardless of note kind (trashed notes excluded). Empty when
- * neither source is configured or the Templates plugin is disabled. Reads the
- * reactive tree + settings, so it re-derives when notes, tags, or the settings
- * change.
+ * sorted by title. Empty when neither source is configured or the Templates
+ * plugin is disabled. Reads the reactive tree + settings, so it re-derives when
+ * notes, tags, or the settings change.
  */
 export function userTemplateEntries(): UserTemplateEntry[] {
   // Rendering runs the plugin, which refuses while it is disabled.
@@ -94,7 +95,7 @@ export function userTemplateEntries(): UserTemplateEntry[] {
     else if (folderId && isInFolder(note.parent_collection_id, folderId)) {
       source = 'folder';
     }
-    if (!source) continue;
+    if (!source || !noteKindIsAvailable(note.note_kind)) continue;
     entries.push({
       noteId: note.id,
       label: note.title.trim() || tUi('fileTree.fallback.noteTitle'),
@@ -141,6 +142,9 @@ async function renderUserTemplate(
   now: Date,
   title?: string
 ): Promise<{ title: string; body: string }> {
+  await flushPendingEditorSaves().catch((error) => {
+    console.error('[templates] an open editor could not save', error);
+  });
   const summary = tree.notesById[templateNoteId];
   const rawTitle =
     title ?? summary?.title ?? tUi('fileTree.fallback.noteTitle');
@@ -200,7 +204,9 @@ export async function createNoteFromNote(
     title,
     noteKind,
     body,
-    templateTags(sourceNoteId, tagsForNewNote())
+    templateTags(sourceNoteId, tagsForNewNote()),
+    undefined,
+    sourceNoteId
   );
   if (opts.open ?? true) requestOpenNote(id);
   return id;

@@ -200,7 +200,7 @@ registerVaultAccessProbe(ensureTreeLoaded);
 /**
  * `tags` defaults to the tag filter on screen, so a note created while
  * filtering stays in the view it was created from. Pass `[]` for a note that
- * isn't.
+ * isn't. `sourceNoteId` is the note `body` was made from.
  */
 export async function createNoteIn(
   parentId: string | null,
@@ -208,16 +208,20 @@ export async function createNoteIn(
   noteKind?: NoteKind,
   body?: string,
   tags: readonly string[] = tagsForNewNote(),
-  pluginData?: CreateNoteInput['plugin_data']
+  pluginData?: CreateNoteInput['plugin_data'],
+  sourceNoteId?: string
 ): Promise<string> {
-  const note = await api.createNote({
-    parent_collection_id: parentId,
-    title,
-    note_kind: noteKind,
-    body,
-    tags: normalizeTags([...tags]),
-    ...(pluginData ? { plugin_data: pluginData } : {})
-  });
+  const note = await api.createNote(
+    {
+      parent_collection_id: parentId,
+      title,
+      note_kind: noteKind,
+      body,
+      tags: normalizeTags([...tags]),
+      ...(pluginData ? { plugin_data: pluginData } : {})
+    },
+    sourceNoteId
+  );
   await applyNoteSummary(note);
   // Live collab keys live on the etebase server — the per-note crypto_key
   // doesn't exist locally until the first push, and the room id is the

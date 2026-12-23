@@ -17,6 +17,7 @@
   } from '@lucide/svelte';
   import { Button } from '$lib/components/ui/button';
   import PluginIcon from '$lib/plugins/PluginIcon.svelte';
+  import NoteKindIcon from './NoteKindIcon.svelte';
   import {
     pluginButtonEffect,
     runPluginEffect,
@@ -24,6 +25,10 @@
   } from '$lib/plugins/effects';
   import { closePluginMenu } from '$lib/plugins/plugin-menu.svelte';
   import { resolvePluginString } from '$lib/plugins/plugin-i18n';
+  import {
+    pluginTemplateEntries,
+    pluginTemplateNoteKind
+  } from '$lib/plugins/menu';
   import type { PluginToolbarButtonRef } from '$lib/plugins/registry.svelte';
   import type { PluginEffect, PluginToolbarButton } from '$lib/plugins/types';
   import { noteTypeEnabled } from '$lib/notes/note-types';
@@ -48,10 +53,11 @@
   interface Props {
     pluginButtons?: PluginToolbarButtonRef[];
     onCreate: (action: CoreFileTreeActionId) => void;
+    onCreateFromTemplate: (pluginId: string, templateId: string) => void;
     /**
-     * Offer only the built-in note types: no folder and no plugin buttons.
-     * The Favourites view lists notes alone, and favourites what it creates,
-     * which neither a folder nor a plugin's own action can be. The saved
+     * Offer only the built-in note types: no folder, plugin templates or
+     * plugin buttons. The Favourites view lists notes alone, and favourites
+     * what it creates, which none of those are. The saved
      * order is untouched; a hidden main action hands the wide button to the
      * next one.
      */
@@ -72,7 +78,15 @@
     button: PluginToolbarButton;
   };
 
-  type CreateAction = CoreAction | PluginAction;
+  type TemplateAction = {
+    id: string;
+    type: 'template';
+    label: string;
+    pluginId: string;
+    templateId: string;
+  };
+
+  type CreateAction = CoreAction | TemplateAction | PluginAction;
   type DropContainer = 'top' | 'custom-toolbar' | 'custom-more';
 
   interface PointerDrag {
@@ -90,7 +104,12 @@
     moved: boolean;
   }
 
-  let { pluginButtons = [], onCreate, notesOnly = false }: Props = $props();
+  let {
+    pluginButtons = [],
+    onCreate,
+    onCreateFromTemplate,
+    notesOnly = false
+  }: Props = $props();
 
   const coreActions: CoreAction[] = [
     { id: 'note', type: 'core', labelKey: 'fileTree.newNote' },
@@ -120,6 +139,17 @@
   let hoveredMenuActionId = $state<string | null>(null);
   let pluginEffects = $state<Record<string, PluginEffect | null>>({});
 
+  const templateActions = $derived(
+    pluginTemplateEntries().map(
+      ({ pluginId, templateId, label }): TemplateAction => ({
+        id: `plugin-template:${pluginId}:${templateId}`,
+        type: 'template',
+        label,
+        pluginId,
+        templateId
+      })
+    )
+  );
   const pluginActions = $derived(
     pluginButtons.map(
       ({ pluginId, button }): PluginAction => ({
@@ -144,12 +174,16 @@
     ...enabledCoreActions,
     ...(notesOnly
       ? []
-      : pluginActions.filter(({ pluginId, button }) =>
-          pluginToolbarButtonIsVisible(pluginId, button)
-        ))
+      : [
+          ...templateActions,
+          ...pluginActions.filter(({ pluginId, button }) =>
+            pluginToolbarButtonIsVisible(pluginId, button)
+          )
+        ])
   ]);
   const availableIds = $derived([
     ...CORE_FILE_TREE_ACTION_IDS,
+    ...templateActions.map((action) => action.id),
     ...pluginActions.map((action) => action.id)
   ]);
   const actionMap = $derived(
@@ -244,7 +278,8 @@
 
   $effect(() => {
     void nativeDeviceUi.revision;
-    if (isTauri() && preferencesLoaded && nativeDeviceUi.initialized) {
+    // Also when plugins load after mount: the saved order may place them.
+    if (preferencesLoaded && (!isTauri() || nativeDeviceUi.initialized)) {
       preferences = loadFileTreeToolbarPreferences(availableIds);
     }
   });
@@ -297,7 +332,7 @@
     anchor: HTMLElement
   ) {
     hoveredMenuActionId = action.id;
-    if (action.type === 'core' || !action.button.opensMenu) {
+    if (action.type !== 'plugin' || !action.button.opensMenu) {
       closePluginMenu();
       return;
     }
@@ -325,9 +360,10 @@
       suppressClickId = null;
       return;
     }
-    if (action.type === 'core') {
+    if (action.type !== 'plugin') {
       closePluginMenu();
-      onCreate(action.id);
+      if (action.type === 'core') onCreate(action.id);
+      else onCreateFromTemplate(action.pluginId, action.templateId);
       moreOpen = false;
       return;
     }
@@ -531,6 +567,11 @@
     <PluginIcon
       pluginId={action.pluginId}
       file={action.button.icon ?? ''}
+      class={className}
+    />
+  {:else if action.type === 'template'}
+    <NoteKindIcon
+      kind={pluginTemplateNoteKind(action.pluginId, action.templateId)}
       class={className}
     />
   {:else if action.id === 'note'}
