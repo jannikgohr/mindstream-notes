@@ -36,11 +36,16 @@ impl WebApp {
     /// Reads the build in `dir`, which has to hold an `index.html`.
     pub async fn load(dir: &Path) -> std::io::Result<Self> {
         let index = dir.join("index.html");
-        if !tokio::fs::try_exists(&index).await? {
+        let is_file = match tokio::fs::metadata(&index).await {
+            Ok(found) => found.is_file(),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => false,
+            Err(err) => return Err(err),
+        };
+        if !is_file {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
                 format!(
-                    "{} has no index.html. Point MINDSTREAM_WEB_DIR at the output of \
+                    "{} has no index.html file. Point MINDSTREAM_WEB_DIR at the output of \
                      `pnpm build:browser`, or set MINDSTREAM_WEB_APP=false to serve no web app.",
                     dir.display()
                 ),
