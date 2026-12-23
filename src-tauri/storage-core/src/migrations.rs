@@ -837,6 +837,16 @@ pub fn lineage(conn: &Connection) -> AppResult<Lineage> {
 /// refused and left untouched: what to do with such a file is the caller's
 /// decision.
 pub fn run(conn: &mut Connection) -> AppResult<bool> {
+    run_seeded(conn, |_| Ok(()))
+}
+
+/// `run`, with what a new database starts with. `seed` lands in the commit
+/// that creates the schema, so a start cut short leaves an empty database to
+/// create again rather than one that never gets its first notes.
+pub fn run_seeded(
+    conn: &mut Connection,
+    seed: impl FnOnce(&Connection) -> AppResult<()>,
+) -> AppResult<bool> {
     let created = match lineage(conn)? {
         Lineage::Empty => true,
         Lineage::Current => false,
@@ -879,6 +889,9 @@ pub fn run(conn: &mut Connection) -> AppResult<bool> {
             tx.pragma_update(None, "application_id", APPLICATION_ID)?;
             tx.pragma_update(None, "user_version", m.to)?;
         }
+    }
+    if created {
+        seed(&tx)?;
     }
     tx.commit()?;
 
