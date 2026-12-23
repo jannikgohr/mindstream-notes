@@ -54,6 +54,7 @@ import {
   resetPluginRegistry,
   setPluginEnabled
 } from '$lib/plugins/registry.svelte';
+import { onAppSuspend } from '$lib/editor/suspend-flush';
 import {
   TEMPLATES_PLUGIN_ID,
   createNoteFromUserTemplate,
@@ -232,6 +233,36 @@ describe('createNoteFromUserTemplate', () => {
       []
     );
     expect(requestOpenNote).toHaveBeenCalledWith('new-note');
+  });
+
+  it('copies what an open editor has not saved yet', async () => {
+    state.notesById = { src: note('src') };
+    let stored = 'old';
+    loadNote.mockImplementation(async () => ({ body: stored }));
+    pluginsRunScript.mockImplementation(async (_id, _export, input) => input);
+    const stop = onAppSuspend(async () => {
+      await Promise.resolve();
+      stored = 'just typed';
+    });
+
+    await createNoteFromUserTemplate('src', null);
+    stop();
+
+    expect(createNoteIn.mock.calls[0][3]).toBe('just typed');
+  });
+
+  it('still makes the note when another editor cannot save', async () => {
+    state.notesById = { src: note('src') };
+    loadNote.mockResolvedValue({ body: 'b' });
+    pluginsRunScript.mockImplementation(async (_id, _export, input) => input);
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const stop = onAppSuspend(() => Promise.reject(new Error('disk full')));
+
+    await createNoteFromUserTemplate('src', null);
+    stop();
+
+    expect(createNoteIn).toHaveBeenCalled();
+    logged.mockRestore();
   });
 
   it('creates a note of the source note kind (e.g. Typst)', async () => {

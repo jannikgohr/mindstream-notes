@@ -26,6 +26,7 @@
 
 import { loadNote } from '$lib/api/notes';
 import type { NoteKind } from '$lib/api';
+import { flushPendingEditorSaves } from '$lib/editor/suspend-flush';
 import { runPluginScript } from '$lib/plugins/run-script';
 import { createNoteIn, tree } from '$lib/stores/tree.svelte';
 import { tagsForNewNote } from '$lib/stores/tag-filter.svelte';
@@ -141,6 +142,9 @@ async function renderUserTemplate(
   now: Date,
   title?: string
 ): Promise<{ title: string; body: string }> {
+  await flushPendingEditorSaves().catch((error) => {
+    console.error('[templates] an open editor could not save', error);
+  });
   const summary = tree.notesById[templateNoteId];
   const rawTitle =
     title ?? summary?.title ?? tUi('fileTree.fallback.noteTitle');

@@ -27,13 +27,17 @@ type SuspendFlush = () => void | Promise<void>;
 const pendingFlushes = new Set<SuspendFlush>();
 const closeFlushes = new Set<SuspendFlush>();
 
-/** A controlled close must await every participant, even if one save fails. */
-export async function flushBeforeAppClose(): Promise<void> {
+/** Awaits every participant, even if one save fails, then throws the first. */
+async function flushAll(flushes: Set<SuspendFlush>): Promise<void> {
   const results = await Promise.allSettled(
-    [...closeFlushes].map((flush) => Promise.resolve().then(flush))
+    [...flushes].map((flush) => Promise.resolve().then(flush))
   );
   const failed = results.find((result) => result.status === 'rejected');
   if (failed?.status === 'rejected') throw failed.reason;
+}
+
+export function flushBeforeAppClose(): Promise<void> {
+  return flushAll(closeFlushes);
 }
 
 export function onAppClose(flush: SuspendFlush): () => void {
@@ -48,11 +52,8 @@ export function onAppClose(flush: SuspendFlush): () => void {
  * anything else that would replace what they show: a restore, a move to the
  * trash, a hand-off to another window.
  */
-export async function flushPendingEditorSaves(): Promise<void> {
-  const flushes = [...pendingFlushes].map((flush) =>
-    Promise.resolve().then(() => flush())
-  );
-  await Promise.all(flushes);
+export function flushPendingEditorSaves(): Promise<void> {
+  return flushAll(pendingFlushes);
 }
 
 export function onAppSuspend(flush: SuspendFlush): () => void {

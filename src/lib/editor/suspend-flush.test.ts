@@ -17,24 +17,26 @@ function setVisibility(state: 'visible' | 'hidden') {
 afterEach(() => setVisibility('visible'));
 
 describe('onAppSuspend', () => {
-  it('awaits the remaining close saves after one participant fails', async () => {
+  it.each([
+    ['close', onAppClose, flushBeforeAppClose],
+    ['reload', onAppSuspend, flushPendingEditorSaves]
+  ])('awaits the remaining %s saves after one fails', async (_, on, flush) => {
     let finish!: () => void;
     const other = new Promise<void>((resolve) => {
       finish = resolve;
     });
-    const stopFail = onAppClose(async () => {
+    const stopFail = on(async () => {
       throw new Error('disk full');
     });
-    const stopOther = onAppClose(() => other);
+    const stopOther = on(() => other);
     let settled = false;
-    const close = flushBeforeAppClose();
+    const close = flush();
     const assertion = expect(close).rejects.toThrow('disk full');
     void close.catch(() => {
       settled = true;
     });
     try {
-      await Promise.resolve();
-      await Promise.resolve();
+      for (let turn = 0; turn < 10; turn++) await Promise.resolve();
       expect(settled).toBe(false);
       finish();
       await assertion;
@@ -42,8 +44,9 @@ describe('onAppSuspend', () => {
       stopFail();
       stopOther();
     }
-    await flushBeforeAppClose();
+    await flush();
   });
+
   it('flushes when the document becomes hidden', () => {
     const flush = vi.fn();
     const stop = onAppSuspend(flush);
