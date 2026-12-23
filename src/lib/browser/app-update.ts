@@ -7,6 +7,7 @@ import { sessionHeldByTab } from './tab-session';
 import { browserEditsSettled } from './recovery';
 import { browserStorageIdle, browserVaultOpenSettled } from './vault';
 import { browserPickerReason } from './vaults';
+import { waitForPrewarmedOwnership } from './worker-prewarm';
 import { startupShellReady } from '$lib/startup-ready';
 
 /*
@@ -51,6 +52,7 @@ async function register(): Promise<void> {
   // A first install downloads the whole app. Started with the page, it would
   // share the network with the storage engine and initial shell chunks the
   // page is waiting for.
+  await waitForPrewarmedOwnership();
   if (!(await browserPickerReason())) {
     await browserVaultOpenSettled();
     await startupShellReady();

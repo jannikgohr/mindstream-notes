@@ -161,6 +161,13 @@ function rememberLastVault(): void {
   });
 }
 
+/** A tab that shows the vault picker opens no vault, whatever asks for one. */
+async function refuseInPicker(): Promise<void> {
+  if (!(await browserPickerReason())) return;
+  discardPrewarmedStorageWorker();
+  throw { code: 'refused', message: 'This tab is choosing a vault' };
+}
+
 async function openVault(): Promise<BrowserStorageClient> {
   const testId = browserTestVaultId();
   const namespace = vaultNamespace(browserVaultTarget());
@@ -185,11 +192,7 @@ async function openVault(): Promise<BrowserStorageClient> {
     }
   }
   if (resetFailure) throw resetFailure;
-  // A tab that shows the vault picker opens no vault, whatever asks for one.
-  if (await browserPickerReason()) {
-    discardPrewarmedStorageWorker();
-    throw { code: 'refused', message: 'This tab is choosing a vault' };
-  }
+  await refuseInPicker();
   if (client?.isClosed) await waitForTerminatedWorker(namespace.lock);
   let connection: BrowserStorageClient | undefined;
   let lockClient: string | undefined;
@@ -211,6 +214,8 @@ async function openVault(): Promise<BrowserStorageClient> {
       await recoverBrowserNotes(connection);
     } else {
       prewarmedResult?.client.dispose();
+      // It may have failed because another tab took the vault.
+      if (prewarmed) await refuseInPicker();
       // Constructor failures participate in the same startup reset gate.
       const prewarmedWorker = takePrewarmedStorageWorker();
       connection = prewarmedWorker

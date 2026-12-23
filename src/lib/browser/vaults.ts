@@ -420,6 +420,17 @@ export function browserPickerReason(): Promise<
   return pickerReason;
 }
 
+/**
+ * The vault was free when this tab looked and is not any more: another tab
+ * took or deleted it before this one opened it. The app has not loaded yet,
+ * so the picker shows after all.
+ */
+export function loseVaultBeforeOpen(kind: BrowserPickerReason['kind']): void {
+  pickerReason = Promise.resolve(
+    kind === 'missing' ? { kind } : { kind, id: browserTabVaultId() }
+  );
+}
+
 /** For tests: forget the vault this module resolved. */
 export function resetBrowserTabVault(): void {
   tabVault = undefined;

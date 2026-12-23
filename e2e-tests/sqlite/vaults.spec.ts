@@ -86,6 +86,14 @@ async function expectVault(page: Page, name: string) {
   await expect(currentVault(page)).toContainText(name, { timeout: 20_000 });
 }
 
+async function createVault(page: Page, name: string) {
+  await vaultMenu(page);
+  await page.getByText('Create vault', { exact: true }).click();
+  await page.getByPlaceholder('Vault name').fill(name);
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await expectVault(page, name);
+}
+
 function vaultParam(page: Page) {
   return new URL(page.url()).searchParams.get('vault');
 }
@@ -363,6 +371,97 @@ test('a tab whose vault another tab owns chooses one in the picker', async ({
   const dialog = third.getByRole('dialog', { name: 'Join a shared folder' });
   await expect(dialog.getByLabel('Invite link')).toHaveValue(invite);
   await expect(third).not.toHaveURL(/#join=/);
+});
+
+/**
+ * Opening a vault takes the vault list's lock. From its turn `from` at that
+ * lock, this tab first waits for the gate that `closeGate` holds.
+ */
+function gateListLock(page: Page, from: number) {
+  return page.addInitScript((from) => {
+    const request = navigator.locks.request.bind(navigator.locks) as (
+      ...args: unknown[]
+    ) => Promise<unknown>;
+    const gate = { from };
+    Object.assign(window, { gate });
+    let turns = 0;
+    navigator.locks.request = (async (...args: unknown[]) => {
+      if (args[0] === 'mindstream:browser-vaults:index' && ++turns >= gate.from)
+        await request('test:gate', { mode: 'shared' }, () => {});
+      return request(...args);
+    }) as typeof navigator.locks.request;
+  }, from);
+}
+
+async function closeGate(page: Page) {
+  await page.evaluate(
+    () =>
+      new Promise<void>((closed) => {
+        void navigator.locks.request(
+          'test:gate',
+          () =>
+            new Promise<void>((openGate) => {
+              Object.assign(window, { openGate });
+              closed();
+            })
+        );
+      })
+  );
+  return {
+    waiting: (tabs: number) =>
+      expect
+        .poll(() =>
+          page.evaluate(async () => {
+            const { pending = [] } = await navigator.locks.query();
+            return new Set(
+              pending
+                .filter((lock) => lock.name === 'test:gate')
+                .map((lock) => lock.clientId)
+            ).size;
+          })
+        )
+        .toBe(tabs),
+    open: () =>
+      page.evaluate(() =>
+        (window as unknown as { openGate: () => void }).openGate()
+      )
+  };
+}
+
+test('of two tabs starting at once, the one that loses the vault shows the picker', async ({
+  page,
+  context
+}) => {
+  await open(page);
+  await createVault(page, 'Work');
+  // Away from the app, so nothing owns the vault.
+  await page.goto('/THIRD-PARTY-NOTICES.txt');
+
+  // Both tabs find the vault free, and only then does either open it.
+  const gate = await closeGate(page);
+  const tabs = [await context.newPage(), await context.newPage()];
+  for (const tab of tabs) await gateListLock(tab, 2);
+  await Promise.all(tabs.map((tab) => tab.goto('/')));
+  await gate.waiting(2);
+  await gate.open();
+
+  const shown = async (tab: Page) =>
+    (await picker(tab).isVisible())
+      ? 'picker'
+      : (await tab.getByText('The database is open in').isVisible())
+        ? 'busy'
+        : (await tree(tab).isVisible())
+          ? 'app'
+          : 'loading';
+  await expect
+    .poll(async () => (await Promise.all(tabs.map(shown))).sort(), {
+      timeout: 20_000
+    })
+    .toEqual(['app', 'picker']);
+  const loser = tabs[(await shown(tabs[0])) === 'picker' ? 0 : 1];
+  await expect(
+    loser.getByText('“Work” is open in another tab', { exact: false })
+  ).toBeVisible();
 });
 
 test("a tab on another vault follows this tab's language", async ({

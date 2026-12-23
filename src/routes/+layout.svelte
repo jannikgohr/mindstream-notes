@@ -68,7 +68,11 @@
     void layoutPromise.catch(() => {
       discardPrewarmedStorageWorker();
     });
-    const reason = await browserPickerReason();
+    let reason = await browserPickerReason();
+    if (!reason) {
+      await waitForPrewarmedOwnership();
+      reason = await browserPickerReason();
+    }
     if (reason) {
       discardPrewarmedStorageWorker();
       pickerReason = reason;
@@ -76,7 +80,6 @@
       markStartupShellReady();
       return;
     }
-    await waitForPrewarmedOwnership();
     await layoutPromise
       .then((module) => {
         AppLayout = module.default;
