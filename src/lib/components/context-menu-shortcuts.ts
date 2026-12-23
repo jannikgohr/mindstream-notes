@@ -1,4 +1,4 @@
-import type { MenuItem } from './context-menu-types';
+import { hasSubmenu, type MenuItem } from './context-menu-types';
 
 function normalizedShortcut(value: string): string {
   const normalized = value.trim().toLowerCase();
@@ -15,7 +15,7 @@ export function menuItemForShortcut(
     if (item === 'separator') continue;
     if (
       !item.disabled &&
-      !item.children?.length &&
+      !hasSubmenu(item) &&
       item.shortcut &&
       normalizedShortcut(item.shortcut) === shortcut
     ) {

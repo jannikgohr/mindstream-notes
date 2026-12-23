@@ -1340,7 +1340,6 @@
     "fileTree.menu.batch.restore": "Restore {count} items",
     "fileTree.menu.batch.deletePermanently": "Delete {count} items permanently",
     "fileTree.menu.batch.delete": "Delete {count} items",
-    "fileTree.menu.batch.moveToRoot": "Move {count} items to root",
     "fileTree.confirm.purge.title": "Delete permanently",
     "fileTree.confirm.purge.note": "\"{name}\" will be removed. This cannot be undone.",
     "fileTree.confirm.purge.folderTitle": "Delete folder permanently",

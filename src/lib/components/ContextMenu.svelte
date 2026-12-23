@@ -19,7 +19,7 @@
     SUBMENU_AIM_DELAY_MS,
     type AimPoint
   } from './submenu-aim';
-  import type { MenuItem } from './context-menu-types';
+  import { hasSubmenu, type MenuItem } from './context-menu-types';
   import {
     MENU_INSET,
     placeMenu,
@@ -62,9 +62,16 @@
     () => true,
     () => onClose()
   );
+  const uid = $props.id();
   let menuEl: HTMLDivElement | null = $state(null);
   let activeSubmenu = $state<number | null>(null);
   let submenuEl: HTMLDivElement | null = $state(null);
+  const submenuItems = $derived.by(() => {
+    const item = activeSubmenu === null ? null : items[activeSubmenu];
+    if (!item || item === 'separator') return [];
+    // Like the rest of the menu, the list stays as it was when it opened.
+    return untrack(() => item.buildChildren?.() ?? item.children ?? []);
+  });
   // Recent pointer positions; the oldest is the safe triangle's apex.
   let pointerTrail: AimPoint[] = [];
   // A sibling the pointer crossed while aiming at the open submenu. It takes
@@ -169,7 +176,7 @@
   function hoverItem(event: PointerEvent, index: number, item: MenuItem) {
     // Boundary events fire before the pointermove that caused them.
     recordPointer(event);
-    const next = item.children?.length ? index : null;
+    const next = hasSubmenu(item) ? index : null;
     if (next === activeSubmenu) {
       clearAim();
       return;
@@ -256,7 +263,7 @@
 
   function invoke(item: MenuItem) {
     if (item.disabled) return;
-    if (item.children?.length) return;
+    if (hasSubmenu(item)) return;
     item.onSelect?.();
     onClose();
   }
@@ -289,10 +296,8 @@
         <button
           type="button"
           role="menuitem"
-          aria-haspopup={item.children?.length ? 'menu' : undefined}
-          aria-expanded={item.children?.length
-            ? activeSubmenu === i
-            : undefined}
+          aria-haspopup={hasSubmenu(item) ? 'menu' : undefined}
+          aria-expanded={hasSubmenu(item) ? activeSubmenu === i : undefined}
           disabled={item.disabled}
           class="flex w-full items-center justify-between gap-4 px-3 py-1.5 text-left transition-colors hover:bg-accent hover:text-accent-foreground disabled:cursor-not-allowed disabled:opacity-50 {activeSubmenu ===
           i
@@ -308,12 +313,12 @@
             // silently loses the click. Closing is owned by pointerenter on a
             // sibling and the outside-click dismiss, so a click that reaches a
             // parent deterministically leaves its submenu open.
-            if (item.children?.length) activeSubmenu = i;
+            if (hasSubmenu(item)) activeSubmenu = i;
             else invoke(item);
           }}
           onfocus={() => {
             clearAim();
-            activeSubmenu = item.children?.length ? i : null;
+            activeSubmenu = hasSubmenu(item) ? i : null;
           }}
         >
           <span class="flex min-w-0 items-center gap-2">
@@ -330,13 +335,13 @@
             {/if}
             <span class="truncate">{item.label}</span>
           </span>
-          {#if item.children?.length}
+          {#if hasSubmenu(item)}
             <ChevronRight class="size-4 text-current" aria-hidden="true" />
           {:else if item.shortcut}
             <span class="text-xs text-current">{item.shortcut}</span>
           {/if}
         </button>
-        {#if item.children?.length && activeSubmenu === i}
+        {#if hasSubmenu(item) && activeSubmenu === i}
           <div
             bind:this={submenuEl}
             role="menu"
@@ -349,7 +354,7 @@
               ? undefined
               : `left: ${flyout?.left ?? 0}px; top: ${flyout?.top ?? 0}px; ${boxLimit}`}
           >
-            {#each item.children as child, childIndex (child.id ?? child.label ?? childIndex)}
+            {#each submenuItems as child, childIndex (child.id ?? child.label ?? childIndex)}
               {@const ChildIcon = showIcons ? (child.icon ?? null) : null}
               {@const ChildKindIcon =
                 showIcons && child.noteKind
@@ -359,7 +364,13 @@
                 type="button"
                 role="menuitem"
                 disabled={child.disabled}
-                class="flex w-full items-center justify-between gap-4 px-3 py-1.5 text-left transition-colors hover:bg-accent hover:text-accent-foreground disabled:cursor-not-allowed disabled:opacity-50 {child.destructive
+                aria-label={child.hint ? child.label : undefined}
+                aria-describedby={child.hint
+                  ? `${uid}-hint-${childIndex}`
+                  : undefined}
+                class="flex w-full items-center justify-between gap-4 px-3 py-1.5 text-left transition-colors hover:bg-accent hover:text-accent-foreground disabled:cursor-not-allowed {child.hint
+                  ? ''
+                  : 'disabled:opacity-50'} {child.destructive
                   ? 'text-destructive hover:bg-destructive/10 hover:text-destructive'
                   : ''}"
                 onclick={() => invoke(child)}
@@ -376,7 +387,21 @@
                   {:else if ChildIcon}
                     <ChildIcon class="size-4 shrink-0 text-current" />
                   {/if}
-                  <span class="truncate">{child.label}</span>
+                  {#if child.hint}
+                    <span class="flex min-w-0 flex-col">
+                      <span
+                        class="truncate {child.disabled ? 'opacity-50' : ''}"
+                        >{child.label}</span
+                      >
+                      <span
+                        id="{uid}-hint-{childIndex}"
+                        class="truncate text-xs text-muted-foreground"
+                        >{child.hint}</span
+                      >
+                    </span>
+                  {:else}
+                    <span class="truncate">{child.label}</span>
+                  {/if}
                 </span>
                 {#if child.shortcut}
                   <span class="text-xs text-current">{child.shortcut}</span>

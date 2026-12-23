@@ -478,8 +478,8 @@ describe('T4 sharing a folder: links, keys and access', function () {
     );
   });
 
-  // --- Move to root only where a note can leave its share (#247) ---
-  it('offers Move to root to the owner, not to a member', async () => {
+  // --- The root only where a note can leave its share (#247) ---
+  it('offers moving to the root to the owner, not to a member', async () => {
     const folderName = `Root Move ${RUN_ID}`;
     const folder = await createCollectionFixture(browserA, folderName, null);
     const noteTitle = `Root move note ${RUN_ID}`;
@@ -517,31 +517,34 @@ describe('T4 sharing a folder: links, keys and access', function () {
       { timeout: 180_000, timeoutMsg: 'the shared folder did not reach B' }
     );
 
-    const rowMenu = async (
+    const moveTargets = async (
       client: WebdriverIO.Browser,
       helpers: ClientHelpers
     ) => {
       await helpers.clickElement(helpers.treeItem(noteTitle), {
         button: 'right'
       });
-      let items: string[] = [];
+      let targets: string[] = [];
       await client.waitUntil(async () => {
-        items = await client.execute(() =>
-          Array.from(document.querySelectorAll('[role="menuitem"]')).map(
-            (item) => item.textContent?.trim() ?? ''
-          )
-        );
-        return items.length > 0;
+        targets = await client.execute(() => {
+          const items = (selector: string) =>
+            Array.from(document.querySelectorAll<HTMLElement>(selector));
+          items('[role="menuitem"]')
+            .find((item) => item.textContent?.trim() === 'Move to')
+            ?.click();
+          return items('[role="menu"] [role="menu"] [role="menuitem"]').map(
+            (item) => item.ariaLabel ?? item.textContent?.trim() ?? ''
+          );
+        });
+        return targets.includes(folderName);
       });
       await client.keys('Escape');
       await client.$('[role="menuitem"]').waitForExist({ reverse: true });
-      return items;
+      return targets;
     };
-    const offersMoveToRoot = (items: string[]) =>
-      items.some((item) => item.startsWith('Move to root'));
 
     await B.openFolder(folderName);
-    expect(offersMoveToRoot(await rowMenu(browserB, B))).toBe(false);
+    expect(await moveTargets(browserB, B)).not.toContain('Root');
     await browserB.execute((id: string) => {
       document
         .querySelector<HTMLButtonElement>(
@@ -552,11 +555,11 @@ describe('T4 sharing a folder: links, keys and access', function () {
     await B.clickElement(
       browserB.$('nav[aria-label="Primary"] button[aria-label="Favourites"]')
     );
-    expect(offersMoveToRoot(await rowMenu(browserB, B))).toBe(false);
+    expect(await moveTargets(browserB, B)).not.toContain('Root');
     await selectTreeSource(browserB, 'Home');
 
     await selectTreeSource(browserA, 'Home');
     await A.openFolder(folderName);
-    expect(offersMoveToRoot(await rowMenu(browserA, A))).toBe(true);
+    expect(await moveTargets(browserA, A)).toContain('Root');
   });
 });

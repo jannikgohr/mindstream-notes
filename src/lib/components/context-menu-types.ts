@@ -13,6 +13,15 @@ export interface MenuItem {
   /** Mark as destructive - gets red styling. */
   destructive?: boolean;
   disabled?: boolean;
+  /** Second line of a submenu entry, such as why it is disabled. */
+  hint?: string;
   onSelect?: () => void;
   children?: MenuItem[];
+  /** Instead of `children`, for a list that takes too long to build with the
+   * menu: called when the submenu opens. */
+  buildChildren?: () => MenuItem[];
+}
+
+export function hasSubmenu(item: MenuItem): boolean {
+  return !!item.children?.length || !!item.buildChildren;
 }

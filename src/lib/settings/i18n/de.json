@@ -1340,7 +1340,6 @@
     "fileTree.menu.batch.restore": "{count} Elemente wiederherstellen",
     "fileTree.menu.batch.deletePermanently": "{count} Elemente endgültig löschen",
     "fileTree.menu.batch.delete": "{count} Elemente löschen",
-    "fileTree.menu.batch.moveToRoot": "{count} Elemente in den Stamm verschieben",
     "fileTree.confirm.purge.title": "Endgültig löschen",
     "fileTree.confirm.purge.note": "„{name}“ wird entfernt. Das kann nicht rückgängig gemacht werden.",
     "fileTree.confirm.purge.folderTitle": "Ordner endgültig löschen",
