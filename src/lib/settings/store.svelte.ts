@@ -32,7 +32,8 @@ import { readAppStorage, writeAppStorage } from '$lib/storage/app-storage';
 import {
   assertVaultNotUnavailable,
   canWriteStorage,
-  onVaultAccessChange
+  onVaultAccessChange,
+  requireVaultAccess
 } from '$lib/storage/vault-access.svelte';
 import { createPersistenceDrain } from '$lib/persistence/drain';
 import { onAppSuspend } from '$lib/editor/suspend-flush';
@@ -311,17 +312,45 @@ export const settings = $state<SettingsState>({
 // Bookkeeping, never rendered.
 // eslint-disable-next-line svelte/prefer-svelte-reactivity
 const browserEdited = new Set<string>();
+/**
+ * Ids a migration rewrote in this tab since its last save. Every tab does the
+ * same rewrite, so unlike an edit it gives way to a value stored since.
+ */
+// eslint-disable-next-line svelte/prefer-svelte-reactivity
+const browserMigrated = new Set<string>();
 
 function browserEdit(id: string): void {
   browserEdited.add(id);
   persist();
 }
 
+/** Put the unsaved changes among `own` over what is stored. */
+function applyUnsaved(
+  stored: Record<string, unknown>,
+  own: Record<string, unknown>,
+  covers: (id: string) => boolean = () => true
+): void {
+  // Without the old values another tab has saved its rewrite already.
+  const rewritten = ![...browserMigrated].some(
+    (id) => !(id in own) && id in stored
+  );
+  for (const id of browserMigrated) {
+    if (!covers(id)) continue;
+    if (!(id in own)) delete stored[id];
+    else if (!rewritten && !(id in stored)) stored[id] = own[id];
+  }
+  for (const id of browserEdited) {
+    if (!covers(id)) continue;
+    if (id in own) stored[id] = own[id];
+    else delete stored[id];
+  }
+}
+
 // A tab that could not open its vault kept the settings it read at startup,
 // and another tab may have saved newer ones since. When this tab gets its
 // vault after all, read them again and put its own edits back on top. The
-// same goes for a tab whose worker stopped: another tab may have owned the
-// vault until this one reconnected.
+// same goes for a tab whose worker stopped, since another tab may have owned
+// the vault until this one reconnected, and for a tab that saw the owner save.
 let settingsMayBeStale = false;
 onVaultAccessChange((status, previous) => {
   if (isTauri()) return;
@@ -334,16 +363,13 @@ onVaultAccessChange((status, previous) => {
     const values = loadRaw(activeSettingsVaultId);
     for (const id of Object.keys(edits))
       if (id in SETTING_BINDINGS) values[id] = edits[id];
-    for (const id of browserEdited) {
-      if (id in edits) values[id] = edits[id];
-      else delete values[id];
-    }
+    applyUnsaved(values, edits);
     settings.values = values;
   }
   // A binding's held write was dropped too, so it is made again.
   for (const id of browserEdited)
     SETTING_BINDINGS[id]?.apply?.(settings.values[id]);
-  if (browserEdited.size) persistNow();
+  if (browserEdited.size || browserMigrated.size) persistNow();
 });
 
 if (!isTauri() && typeof window !== 'undefined')
@@ -351,6 +377,9 @@ if (!isTauri() && typeof window !== 'undefined')
     if (event.storageArea !== localStorage) return;
     for (const [id, binding] of Object.entries(SETTING_BINDINGS))
       if (binding.storageKey === event.key) void refreshSetting(id);
+    // The vault's owner saved after this tab read its settings.
+    if (event.key === vaultStorageKey(activeSettingsVaultId))
+      settingsMayBeStale = true;
     if (event.key !== DEVICE_STORAGE_KEY) return;
     const device = pickScoped(readStorage(DEVICE_STORAGE_KEY), 'D');
     const theirs = (id: string) =>
@@ -775,10 +804,10 @@ async function persistResetSettingValue(id: string): Promise<void> {
   browserEdit(id);
 }
 
-/** Save ids a migration rewrote in memory, as if the user had edited them. */
+/** Save ids a migration rewrote in memory, unless another tab has since. */
 export function saveMigratedSettings(ids: string[]): void {
   if (isTauri() || ids.length === 0) return;
-  for (const id of ids) browserEdited.add(id);
+  for (const id of ids) browserMigrated.add(id);
   persist();
 }
 
@@ -829,6 +858,12 @@ function persistNow() {
     clearTimeout(persistTimer);
     persistTimer = null;
   }
+  // Each save starts from what is stored, and other tabs save while this one
+  // waits for its vault. The access listener above saves once it is open.
+  if (!canWriteStorage()) {
+    requireVaultAccess('saving settings').catch(() => {});
+    return;
+  }
   try {
     const saved = readStorage(vaultStorageKey(activeSettingsVaultId)) ?? {};
     // Binding-backed values are not stored: their source is canonical. A
@@ -845,11 +880,7 @@ function persistNow() {
       readStorage(DEVICE_STORAGE_KEY) ?? {}
     ))
       if (inDevice(id)) device[id] = value;
-    for (const id of browserEdited) {
-      if (!inDevice(id)) continue;
-      if (id in settings.values) device[id] = settings.values[id];
-      else delete device[id];
-    }
+    applyUnsaved(device, settings.values, inDevice);
     const vault: Record<string, unknown> = {};
     for (const [id, value] of Object.entries(settings.values))
       if (!(id in SETTING_BINDINGS) && !inDevice(id)) vault[id] = value;
@@ -860,9 +891,8 @@ function persistNow() {
       vaultStorageKey(activeSettingsVaultId),
       JSON.stringify(vault)
     );
-    // A tab waiting for its vault only holds the write, and drops it if the
-    // vault was lost meanwhile. Its edits stay marked until they land.
-    if (canWriteStorage()) browserEdited.clear();
+    browserEdited.clear();
+    browserMigrated.clear();
   } catch (err) {
     console.warn('[settings] save failed', err);
   }

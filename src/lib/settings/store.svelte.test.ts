@@ -660,6 +660,86 @@ describe('other browser tabs', () => {
     });
   });
 
+  it('keeps what another tab saves while this tab first opens its vault', async () => {
+    const access = await import('$lib/storage/vault-access.svelte');
+    access.resetVaultAccessForTests('pending');
+    await setSettingValue('appearance.reduceMotion', 'on');
+    await flushSettingsWrites();
+    localStorage.setItem(deviceKey, JSON.stringify({ 'hotkey.newNote': 'X' }));
+    access.markVaultReady();
+
+    expect(stored()).toEqual({
+      'appearance.reduceMotion': 'on',
+      'hotkey.newNote': 'X'
+    });
+  });
+
+  it('opens the vault to save a change made before it was open', async () => {
+    const access = await import('$lib/storage/vault-access.svelte');
+    access.resetVaultAccessForTests('pending');
+    const open = vi.fn(async () => access.markVaultReady());
+    access.registerVaultAccessProbe(open);
+    await setSettingValue('appearance.reduceMotion', 'on');
+    await flushSettingsWrites();
+    access.registerVaultAccessProbe(null);
+    expect(open).toHaveBeenCalledOnce();
+    expect(stored()).toEqual({ 'appearance.reduceMotion': 'on' });
+  });
+
+  it('keeps a migrated shortcut another tab has changed since', async () => {
+    const { saveMigratedSettings } = await import('./store.svelte');
+    // Both tabs move the old Undo shortcut over in memory.
+    localStorage.setItem(
+      deviceKey,
+      JSON.stringify({ 'hotkey.old': 'A', 'hotkey.kept': 'B' })
+    );
+    settings.values['hotkey.new'] = 'A';
+    settings.values['hotkey.kept'] = 'B';
+    delete settings.values['hotkey.old'];
+    saveMigratedSettings(['hotkey.new', 'hotkey.old']);
+    // The other one saves first, with a new shortcut.
+    otherTabSaves(
+      deviceKey,
+      JSON.stringify({ 'hotkey.new': 'C', 'hotkey.kept': 'B' })
+    );
+    await flushSettingsWrites();
+    expect(stored()).toEqual({ 'hotkey.new': 'C', 'hotkey.kept': 'B' });
+    expect(getSettingValue('hotkey.new')).toBe('C');
+  });
+
+  it('does not bring back a migrated shortcut another tab has reset', async () => {
+    const { saveMigratedSettings } = await import('./store.svelte');
+    localStorage.setItem(deviceKey, JSON.stringify({ 'hotkey.old': 'A' }));
+    settings.values['hotkey.new'] = 'A';
+    saveMigratedSettings(['hotkey.new', 'hotkey.old']);
+    // The other tab moved the shortcut over as well, then reset it.
+    otherTabSaves(deviceKey, '{}');
+    await flushSettingsWrites();
+    expect(stored()).toEqual({});
+  });
+
+  it("keeps what the vault's owner saves while this tab waits for it", async () => {
+    const access = await import('$lib/storage/vault-access.svelte');
+    access.resetVaultAccessForTests('pending');
+    const vaultKey = 'notes-app:settings:v1:vault:default';
+    await setSettingValue('appearance.reduceMotion', 'on');
+    otherTabSaves(vaultKey, JSON.stringify({ 'editor.spellcheck': 'theirs' }));
+    access.markVaultReady();
+    expect(JSON.parse(localStorage.getItem(vaultKey) ?? '{}')).toEqual({
+      'editor.spellcheck': 'theirs'
+    });
+    expect(stored()).toEqual({ 'appearance.reduceMotion': 'on' });
+  });
+
+  it('saves a migrated shortcut no other tab has saved', async () => {
+    const { saveMigratedSettings } = await import('./store.svelte');
+    localStorage.setItem(deviceKey, JSON.stringify({ 'hotkey.old': 'A' }));
+    settings.values['hotkey.new'] = 'A';
+    saveMigratedSettings(['hotkey.new', 'hotkey.old']);
+    await flushSettingsWrites();
+    expect(stored()).toEqual({ 'hotkey.new': 'A' });
+  });
+
   it("follows another tab's language", async () => {
     const { i18n } = await import('./i18n.svelte');
     const { SETTING_BINDINGS } = await import('./registry.svelte');
