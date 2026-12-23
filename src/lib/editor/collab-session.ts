@@ -47,6 +47,7 @@ export function createCollabSession<
   let destroyed = false;
   let provider: Provider | null = null;
   function disconnect() {
+    if (destroyed) return;
     generation += 1;
     provider?.destroy();
     provider = null;
@@ -55,8 +56,8 @@ export function createCollabSession<
     options.onStatusChange?.(false);
   }
   async function setup(): Promise<void> {
-    disconnect();
     if (destroyed) return;
+    disconnect();
     const context = options.getContext();
     if (!context) return;
     const token = generation;
@@ -80,8 +81,8 @@ export function createCollabSession<
     setup,
     disconnect,
     destroy() {
-      destroyed = true;
       disconnect();
+      destroyed = true;
     }
   };
 }
