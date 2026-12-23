@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { Note } from '$lib/api';
 import { sourceProbe } from './note-editor/__tests__/source-editor-probe';
 
-const stored = { body: '', revision: 0 };
+const stored = { body: '', revision: 0, kind: 'plugin.acme.board.doc' };
 const note = (): Note => ({
   id: 'n',
   parent_collection_id: null,
@@ -16,7 +16,7 @@ const note = (): Note => ({
   trashed: false,
   favourite: false,
   pushed: true,
-  note_kind: 'plugin.acme.board.doc',
+  note_kind: stored.kind as Note['note_kind'],
   body: stored.body,
   yrs_state: [],
   revision: stored.revision
@@ -50,17 +50,34 @@ vi.mock('$lib/stores/tree.svelte', async (original) => ({
     return new Promise<Note>((resolve) => (answerSave = () => resolve(saved)));
   }
 }));
+const { runPluginScript } = vi.hoisted(() => ({ runPluginScript: vi.fn() }));
+vi.mock('$lib/plugins/run-script', () => ({ runPluginScript }));
+vi.mock('$lib/api/plugins', async (original) => ({
+  ...(await original<typeof import('$lib/api/plugins')>()),
+  pluginsNativeToolStatus: async () => ({
+    toolId: 'typst',
+    binaryName: 'typst',
+    available: true
+  })
+}));
 vi.mock('$lib/editor/source/SourceEditor.svelte', async () => ({
   default: (await import('./note-editor/__tests__/SourceEditorProbe.svelte'))
     .default
 }));
 
 import { emit, TauriEventName, type TauriEvents } from '$lib/api/events';
+import typstManifest from '../../../plugins/typst/manifest.json';
+import {
+  registerPlugin,
+  resetPluginRegistry
+} from '$lib/plugins/registry.svelte';
 import PluginDocumentNoteEditor from './PluginDocumentNoteEditor.svelte';
 
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  resetPluginRegistry();
+  stored.kind = 'plugin.acme.board.doc';
 });
 
 const settle = async () => {
@@ -109,4 +126,32 @@ it('does not put a save back on top of a pull that already holds it', async () =
   expect(savedFrom).toBe(pulledRevision);
   answerSave();
   await settle();
+});
+
+/** plugins-3#5: the Typst compiler could not be downloaded while offline. */
+it('renders a document opened offline once the browser is back online', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  registerPlugin(typstManifest);
+  stored.kind = 'plugin.com.mindstream.typst.document';
+  runPluginScript.mockResolvedValue({ sourceOnly: true, diagnostics: [] });
+  const opened = new Promise<void>((resolve) => (loaded = resolve));
+  const { container } = render(PluginDocumentNoteEditor, {
+    noteId: 'n',
+    noteKind: stored.kind
+  });
+  const rendered = async () => {
+    await settle();
+    vi.advanceTimersByTime(0);
+    await settle();
+    return container.querySelector('iframe')?.getAttribute('srcdoc') ?? null;
+  };
+  await opened;
+  expect(await rendered()).toBeNull();
+  expect(runPluginScript).toHaveBeenCalled();
+
+  runPluginScript.mockResolvedValue({
+    preview: { mime: 'text/html', text: '<p>compiled</p>' }
+  });
+  window.dispatchEvent(new Event('online'));
+  expect(await rendered()).toBe('<p>compiled</p>');
 });

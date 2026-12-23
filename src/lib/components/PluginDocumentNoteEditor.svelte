@@ -389,6 +389,16 @@
     if (ref && requiredToolId) void checkTool(ref.pluginId, requiredToolId);
   }
 
+  // A browser downloads its stand-in for a native tool on first use, which
+  // fails offline and leaves the document source-only.
+  $effect(() => {
+    const retry = () => {
+      if (toolState === 'unavailable') recheckTool();
+    };
+    window.addEventListener('online', retry);
+    return () => window.removeEventListener('online', retry);
+  });
+
   // Check whether the declared live-preview service's binary is available.
   $effect(() => {
     const ref = contributionRef;
