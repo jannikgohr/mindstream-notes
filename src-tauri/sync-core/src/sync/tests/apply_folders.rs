@@ -388,8 +388,8 @@ fn a_folder_another_space_takes_over_brings_its_unpushed_notes_along() {
         )?;
         c.execute(
             "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified,
-                 space_id, pushed_rev)
-             VALUES ('deep', 'inner', 'Deep', 'made offline', 0, 1, 1, 'scope_1', 0)",
+                 space_id, pushed_rev, note_kind)
+             VALUES ('deep', 'inner', 'Deep', '', 0, 1, 1, 'scope_1', 0, 'freeform')",
             [],
         )?;
         // One trashed here stays where it was trashed.
@@ -420,6 +420,14 @@ fn a_folder_another_space_takes_over_brings_its_unpushed_notes_along() {
             [],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
+        let deep: Option<Vec<u8>> =
+            c.query_row("SELECT yrs_state FROM notes WHERE id = 'deep'", [], |r| {
+                r.get(0)
+            })?;
+        assert!(
+            mindstream_storage_core::yrs_doc::drawing_was_shared(&deep.unwrap_or_default()),
+            "a drawing remembers that it was shared"
+        );
         assert_eq!(
             folder,
             (None, None, "Renamed by the mover".into()),
@@ -612,4 +620,36 @@ fn a_shared_top_folder_is_marked_as_it_lands() {
         let parent = owned.then(|| "mine".to_string());
         assert_eq!(place(), ("scope".into(), true, parent), "owned: {owned}");
     }
+}
+
+/// Another device took a shared folder to the vault without knowing of a
+/// drawing in it. A member may have chosen the drawing's web embeds.
+#[test]
+fn a_drawing_that_follows_its_folder_out_of_a_share_remembers_the_share() {
+    let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        mindstream_storage_core::spaces::add_shared(c, "scope")?;
+        c.execute_batch(
+            "INSERT INTO collections (id, name, position, created, modified)
+             VALUES ('moved', 'Moved', 0, 1, 1);
+             INSERT INTO notes (id, parent_collection_id, created, modified, note_kind, space_id)
+             VALUES ('late', 'moved', 1, 1, 'freeform', 'scope');",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    db.with_conn_mut(follow_parent_space).unwrap();
+    let (space, state): (String, Option<Vec<u8>>) = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT space_id, yrs_state FROM notes WHERE id = 'late'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(space, "vault");
+    assert!(mindstream_storage_core::yrs_doc::drawing_was_shared(
+        &state.unwrap_or_default()
+    ));
 }

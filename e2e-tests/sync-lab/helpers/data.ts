@@ -47,6 +47,10 @@ export async function seededNotes<K extends string>(
   return ids;
 }
 
+export async function rename(d: Device, id: string, title: string) {
+  await d.invoke('save_note', { input: { id, title } });
+}
+
 export async function moveNote(d: Device, id: string, target: string | null) {
   await d.invoke('move_many', {
     items: [{ kind: 'note', id }],
