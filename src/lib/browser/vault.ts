@@ -129,21 +129,23 @@ async function openListedVault(
     await open();
     return undefined;
   }
-  return await navigator.locks.request(INDEX_LOCK, async () => {
-    if (!browserTabVaultListed())
-      throw {
-        code: 'notFound',
-        message: tTabOrWindow(
-          'browser.vaultDeleted',
-          'browser.vaultDeleted.window'
-        )
-      };
+  let deleted = false;
+  const holder = await navigator.locks.request(INDEX_LOCK, async () => {
+    if (!browserTabVaultListed()) {
+      deleted = true;
+      return undefined;
+    }
     await open();
     return navigator.locks.query().then(
       ({ held = [] }) => held.find((lock) => lock.name === vaultLock)?.clientId,
       () => undefined
     );
   });
+  if (!deleted) return holder;
+  // Another tab deleted it since this page loaded. A fresh page asks which
+  // vault to open instead.
+  location.reload();
+  return new Promise<never>(() => {});
 }
 
 let watchingFocus = false;
@@ -159,6 +161,13 @@ function rememberLastVault(): void {
   window.addEventListener('focus', () => {
     if (client && !client.isClosed) void remember();
   });
+}
+
+/** A tab that shows the vault picker opens no vault, whatever asks for one. */
+async function refuseInPicker(): Promise<void> {
+  if (!(await browserPickerReason())) return;
+  discardPrewarmedStorageWorker();
+  throw { code: 'refused', message: 'This tab is choosing a vault' };
 }
 
 async function openVault(): Promise<BrowserStorageClient> {
@@ -185,11 +194,7 @@ async function openVault(): Promise<BrowserStorageClient> {
     }
   }
   if (resetFailure) throw resetFailure;
-  // A tab that shows the vault picker opens no vault, whatever asks for one.
-  if (await browserPickerReason()) {
-    discardPrewarmedStorageWorker();
-    throw { code: 'refused', message: 'This tab is choosing a vault' };
-  }
+  await refuseInPicker();
   if (client?.isClosed) await waitForTerminatedWorker(namespace.lock);
   let connection: BrowserStorageClient | undefined;
   let lockClient: string | undefined;
@@ -211,6 +216,8 @@ async function openVault(): Promise<BrowserStorageClient> {
       await recoverBrowserNotes(connection);
     } else {
       prewarmedResult?.client.dispose();
+      // It may have failed because another tab took the vault.
+      if (prewarmed) await refuseInPicker();
       // Constructor failures participate in the same startup reset gate.
       const prewarmedWorker = takePrewarmedStorageWorker();
       connection = prewarmedWorker

@@ -15,8 +15,10 @@ import {
   type VaultWindowState
 } from '$lib/api/vault-window-state';
 import { NAMED_COLORS } from '$lib/settings/theme-presets';
-import { tUi } from '$lib/settings/i18n.svelte';
-import { OpenElsewhereError } from '$lib/vaults/open-elsewhere';
+import {
+  NewTabBlockedError,
+  OpenElsewhereError
+} from '$lib/vaults/open-elsewhere';
 import { tTabOrWindow } from './installed';
 import { vaultTileColor } from '$lib/vaults/tile';
 import { vaultNamespace } from './namespace';
@@ -158,7 +160,8 @@ export async function openBrowserVault(
     location.assign(url);
     return;
   }
-  if (!window.open(url, '_blank')) throw new Error(tUi('vault.open.blocked'));
+  if (!window.open(url, '_blank'))
+    throw new NewTabBlockedError('the browser blocked the new tab');
 }
 
 /** `get_picker_vaults` for a tab: every listed vault can be opened, unless

@@ -29,6 +29,7 @@
     browserPickerReason,
     type BrowserPickerReason
   } from '$lib/browser/vaults';
+  import { tUi } from '$lib/settings/i18n.svelte';
   import { markStartupShellReady } from '$lib/startup-ready';
 
   let { children } = $props();
@@ -40,6 +41,9 @@
   let pickerReason = $state<BrowserPickerReason>();
   let AppLayout = $state<Component<{ children: Snippet }> | null>(null);
   let failed = $state(false);
+  // Another tab may own the vault, or be letting it go: the check waits a
+  // moment for the second. Usually it is done before anyone would notice.
+  let checkingVault = $state(false);
   onMount(() => {
     picker = /^\/(vault-picker|sticky-note|sqlite-proof)\/?$/.test(
       window.location.pathname.slice(base.length)
@@ -59,6 +63,19 @@
     });
   });
 
+  async function vaultTaken(): Promise<BrowserPickerReason | undefined> {
+    const slow = setTimeout(() => (checkingVault = true), 600);
+    try {
+      const reason = await browserPickerReason();
+      if (reason) return reason;
+      await waitForPrewarmedOwnership();
+      return await browserPickerReason();
+    } finally {
+      clearTimeout(slow);
+      checkingVault = false;
+    }
+  }
+
   async function start() {
     const layoutPromise =
       initialAppLayout ?? import('$lib/components/AppLayout.svelte');
@@ -68,7 +85,7 @@
     void layoutPromise.catch(() => {
       discardPrewarmedStorageWorker();
     });
-    const reason = await browserPickerReason();
+    const reason = await vaultTaken();
     if (reason) {
       discardPrewarmedStorageWorker();
       pickerReason = reason;
@@ -76,7 +93,6 @@
       markStartupShellReady();
       return;
     }
-    await waitForPrewarmedOwnership();
     await layoutPromise
       .then((module) => {
         AppLayout = module.default;
@@ -100,6 +116,12 @@
   <TabPicker reason={pickerReason} />
 {:else if AppLayout}
   <AppLayout>{@render children()}</AppLayout>
+{:else if checkingVault}
+  <div
+    class="flex h-screen items-center justify-center bg-background p-6 text-sm text-muted-foreground"
+  >
+    <p role="status">{tUi('vault.windows.checking')}</p>
+  </div>
 {:else if failed}
   <div
     class="flex h-screen items-center justify-center bg-background text-foreground"

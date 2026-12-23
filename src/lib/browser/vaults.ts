@@ -35,17 +35,50 @@ export function browserVaultsEnabled(): boolean {
   );
 }
 
-/** An entry with a usable id, named after it if its name is gone. */
+/** Each vault's entry, kept a second time for a list that gets damaged. */
+const ENTRY_KEY_PREFIX = 'mindstream:vault-entry:v1:vault:';
+
+/** An entry with a usable id. One whose name is gone is read from its own
+ *  key, and named after its id if that has none either. */
 function parseVault(value: unknown): Profile | undefined {
   if (!isRecord(value) || !isTestVaultId(value.id)) return undefined;
-  const name =
-    typeof value.name === 'string' && value.name.trim() ? value.name : value.id;
+  if (typeof value.name !== 'string' || !value.name.trim())
+    return storedEntry(value.id);
   return {
     id: value.id,
-    name,
+    name: value.name,
     created_at: typeof value.created_at === 'string' ? value.created_at : '',
     ...(typeof value.color === 'string' ? { color: value.color } : {})
   };
+}
+
+function storedEntry(id: string): Profile {
+  const unnamed =
+    id === FIRST_VAULT_ID
+      ? { ...FIRST_VAULT }
+      : { id, name: id, created_at: '' };
+  try {
+    const entry: unknown = JSON.parse(
+      localStorage.getItem(ENTRY_KEY_PREFIX + id) ?? 'null'
+    );
+    return isRecord(entry) &&
+      typeof entry.name === 'string' &&
+      entry.name.trim()
+      ? (parseVault({ ...entry, id }) ?? unnamed)
+      : unnamed;
+  } catch {
+    return unnamed;
+  }
+}
+
+function storeEntries(vaults: Profile[]): void {
+  try {
+    for (const vault of vaults)
+      localStorage.setItem(ENTRY_KEY_PREFIX + vault.id, JSON.stringify(vault));
+  } catch (error) {
+    // The list itself is saved, and only a damaged one needs these.
+    console.warn('[vaults] could not keep a copy of the list', error);
+  }
 }
 
 const FIRST_VAULT: Profile = {
@@ -99,6 +132,7 @@ export function readVaultIndex(): BrowserVaultIndex {
 
 export function writeVaultIndex(index: BrowserVaultIndex): void {
   localStorage.setItem(INDEX_KEY, JSON.stringify(index));
+  storeEntries(index.vaults);
 }
 
 function vaultDirectory(id: string): string {
@@ -151,10 +185,10 @@ async function storedVaults(): Promise<Set<string>> {
 
 /**
  * Bring the list in line with what is stored, holding the list's lock. A
- * vault with a directory and no entry is listed again, named after its id:
- * better than notes nobody can reach. The keys of a vault with neither are
- * forgotten. Entries without a directory stay, since a vault gets one only
- * when it first opens. An origin without a list keeps none.
+ * vault with a directory and no entry is listed again, under its old name if
+ * that was kept: better than notes nobody can reach. The keys of a vault with
+ * neither are forgotten. Entries without a directory stay, since a vault gets
+ * one only when it first opens. An origin without a list keeps none.
  */
 async function reconcileHeld(): Promise<void> {
   const raw = localStorage.getItem(INDEX_KEY);
@@ -163,14 +197,10 @@ async function reconcileHeld(): Promise<void> {
   const stored = await storedVaults();
   const vaults = [...read.vaults];
   for (const id of stored)
-    if (!vaults.some((vault) => vault.id === id))
-      vaults.push(
-        id === FIRST_VAULT_ID
-          ? { ...FIRST_VAULT }
-          : { id, name: id, created_at: '' }
-      );
+    if (!vaults.some((vault) => vault.id === id)) vaults.push(storedEntry(id));
   const next = toIndex(read.last, vaults);
   if (JSON.stringify(next) !== raw) writeVaultIndex(next);
+  else storeEntries(next.vaults);
   const ids = new Set<string>();
   for (const key of Object.keys(localStorage)) {
     const owner = keyOwner(key);
@@ -353,15 +383,16 @@ async function checkPickerReason(): Promise<BrowserPickerReason | undefined> {
   } catch (error) {
     console.warn('[vaults] could not check the list against storage', error);
   }
-  const index = readVaultIndex();
   const id = browserTabVaultId();
   const requested = new URL(location.href).searchParams.get(VAULT_URL_PARAM);
-  // This page chose its vault before the list was brought in line.
-  if (
-    !index.vaults.some((vault) => vault.id === id) ||
-    (requested !== null && requested !== id)
-  )
-    return { kind: 'missing' };
+  if (requested !== null && requested !== id) {
+    if (!browserVaultListed(requested)) return { kind: 'missing' };
+    // This page chose its vault before the list was brought in line, and its
+    // stores have read that one's settings.
+    location.reload();
+    return new Promise<never>(() => {});
+  }
+  if (!browserVaultListed(id)) return { kind: 'missing' };
   const lock = vaultNamespace(
     id === FIRST_VAULT_ID ? {} : { vaultId: id }
   ).lock;
@@ -387,6 +418,17 @@ export function browserPickerReason(): Promise<
     return undefined;
   });
   return pickerReason;
+}
+
+/**
+ * The vault was free when this tab looked and is not any more: another tab
+ * took or deleted it before this one opened it. The app has not loaded yet,
+ * so the picker shows after all.
+ */
+export function loseVaultBeforeOpen(kind: BrowserPickerReason['kind']): void {
+  pickerReason = Promise.resolve(
+    kind === 'missing' ? { kind } : { kind, id: browserTabVaultId() }
+  );
 }
 
 /** For tests: forget the vault this module resolved. */

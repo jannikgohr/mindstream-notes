@@ -12,6 +12,7 @@
 import { BrowserStorageClient } from './client';
 import { browserTestVaultId } from './testing';
 import { vaultNamespace } from './namespace';
+import { storageError } from './protocol';
 import {
   browserPickerReason,
   browserTabVaultId,
@@ -22,6 +23,7 @@ import {
   FIRST_VAULT_ID,
   INDEX_KEY,
   INDEX_LOCK,
+  loseVaultBeforeOpen,
   readVaultIndex,
   setPrewarmedDefaultOpen,
   VAULT_URL_PARAM,
@@ -264,6 +266,8 @@ export function prewarmStorageWorker(): void {
           return { client: connection, lockClient, vaultId: id };
         } catch (error) {
           connection.dispose();
+          if (!session.cancelled && storageError(error).code === 'databaseBusy')
+            loseVaultBeforeOpen('otherTab');
           throw error;
         }
       };
@@ -275,8 +279,10 @@ export function prewarmStorageWorker(): void {
         if (session.cancelled) {
           throw { code: 'cancelled', message: 'Prewarm discarded.' };
         }
-        if (!browserTabVaultListed())
+        if (!browserTabVaultListed()) {
+          loseVaultBeforeOpen('missing');
           throw { code: 'notFound', message: 'This vault was deleted.' };
+        }
         return await openInLock();
       });
     } catch (error) {
@@ -297,7 +303,8 @@ export function prewarmStorageWorker(): void {
 /**
  * Resolves once a multi-vault startup prewarm has opened its vault and recorded
  * itself as the last-used vault under `INDEX_LOCK`, or immediately when no
- * multi-vault prewarm is pending.
+ * multi-vault prewarm is pending. If another tab got there first,
+ * `browserPickerReason` has an answer from then on.
  */
 export function waitForPrewarmedOwnership(): Promise<void> {
   return ownershipReady ?? Promise.resolve();

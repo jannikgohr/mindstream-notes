@@ -555,7 +555,13 @@ impl BrowserDatabase {
             let fresh = if is_proof {
                 migrations::run(&mut conn)?
             } else {
-                receipts::migrate(&mut conn)?
+                receipts::migrate(&mut conn, |tx| match store {
+                    // A vault the user creates starts empty, as in the
+                    // released app.
+                    Store::Named(_) => Ok(()),
+                    Store::Test("pages-demo", language) => demo::seed(tx, language),
+                    _ => demo_notes::seed(tx),
+                })?
             };
             configure_connection(&conn)?;
             // The first sync of a run asks the server about everything, as
@@ -573,19 +579,7 @@ impl BrowserDatabase {
                     )?;
                 }
             }
-            if fresh && !is_proof {
-                let tx = conn.transaction()?;
-                // A vault the user creates starts empty, as in the released app.
-                if !matches!(store, Store::Named(_)) {
-                    match store {
-                        Store::Test("pages-demo", language) => demo::seed(&tx, language)?,
-                        _ => demo_notes::seed(&tx)?,
-                    }
-                }
-                receipts::create_table(&tx)?;
-                tx.commit()?;
-                receipts::install_temp(&conn)?;
-            } else if !is_proof {
+            if !is_proof {
                 receipts::install(&conn)?;
             }
             Ok::<_, mindstream_storage_core::error::AppError>(conn)

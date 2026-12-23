@@ -4,9 +4,18 @@ use mindstream_storage_core::migrations::{self, Lineage};
 use rusqlite::{Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
 
-/// Bring the vault to the latest schema; say whether it was empty before.
-pub fn migrate(conn: &mut Connection) -> AppResult<bool> {
-    migrate_with(conn, migrations::run)
+/// Bring the vault to the latest schema; say whether it was empty before, and
+/// so got what `seed` writes and its receipts table.
+pub fn migrate(
+    conn: &mut Connection,
+    seed: impl FnOnce(&Connection) -> AppResult<()>,
+) -> AppResult<bool> {
+    migrate_with(conn, |conn| {
+        migrations::run_seeded(conn, |tx| {
+            seed(tx)?;
+            Ok(create_table(tx)?)
+        })
+    })
 }
 
 /// Migrations write notes before this connection's trigger exists. The
@@ -73,7 +82,7 @@ fn content(conn: &Connection, id: &str) -> rusqlite::Result<Option<[u8; 32]>> {
     .optional()
 }
 
-pub fn create_table(conn: &Connection) -> rusqlite::Result<()> {
+fn create_table(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS browser_write_receipts (
             note_id TEXT PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE,
@@ -82,7 +91,7 @@ pub fn create_table(conn: &Connection) -> rusqlite::Result<()> {
     )
 }
 
-pub fn install_temp(conn: &Connection) -> rusqlite::Result<()> {
+fn install_temp(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "CREATE TEMP TABLE IF NOT EXISTS browser_write_context (note_id TEXT, token TEXT) STRICT;
          INSERT INTO browser_write_context SELECT NULL, NULL
@@ -208,7 +217,7 @@ mod tests {
     #[test]
     fn a_migrated_vault_has_the_note_version_rule() {
         let mut conn = Connection::open_in_memory().unwrap();
-        migrate(&mut conn).unwrap();
+        migrate(&mut conn, |_| Ok(())).unwrap();
         let rules: i64 = conn
             .query_row(
                 "SELECT count(*) FROM sqlite_temp_master WHERE name = 'note_schema_guard'",
@@ -217,6 +226,28 @@ mod tests {
             )
             .unwrap();
         assert_eq!(rules, 1);
+    }
+
+    /// The tab can go away at any point of a vault's first open.
+    #[test]
+    fn a_first_open_cut_short_while_seeding_is_made_up_for_by_the_next() {
+        use mindstream_storage_core::{demo_notes, error::AppError};
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate(&mut conn, |tx| {
+            demo_notes::seed(tx)?;
+            Err(AppError::InvalidArg("the tab closed".into()))
+        })
+        .unwrap_err();
+        assert!(migrate(&mut conn, demo_notes::seed).unwrap());
+        assert!(!migrate(&mut conn, demo_notes::seed).unwrap());
+        let welcomes: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM notes WHERE title = 'Welcome'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(welcomes, 1);
     }
 
     #[test]
