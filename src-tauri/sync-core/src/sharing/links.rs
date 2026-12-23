@@ -173,7 +173,7 @@ async fn open_link(link: &InviteLink, client_name: &str) -> AppResult<etebase::L
     // Only a shared folder is something this app joins, for the reason an
     // invitation to anything else is not shown: its maker would be putting a
     // collection of their choosing among the user's.
-    if preview.collection_type() != COLLECTION_TYPE_SHARED {
+    if !is_shared_folder(preview.collection_type(), preview.collection_uid()) {
         return Err(not_a_link());
     }
     Ok(preview)

@@ -8,6 +8,13 @@
 
 use super::*;
 
+/// Whether a collection offered to this account is a shared folder it can
+/// take. This app shares nothing else, and rows of a folder with the
+/// vault's id would be the vault's: only another program's server has one.
+pub(super) fn is_shared_folder(collection_type: &str, uid: &str) -> bool {
+    collection_type == COLLECTION_TYPE_SHARED && uid != mindstream_storage_core::spaces::VAULT
+}
+
 /// Whether the server's answer to a fetch means the collection is not there
 /// for this account, as opposed to the fetch not having worked. Leaving and
 /// purging are decided on this, so anything that might be an outage must

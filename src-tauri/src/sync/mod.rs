@@ -71,15 +71,12 @@ pub(crate) fn run_session(
     db: &Db,
     account: &Account,
     started: &auth::SignIn,
-    self_username: Option<&str>,
 ) -> Result<Option<SyncDelta>, CommandError> {
-    let info = auth::read_session_info(app)
-        .map_err(|e| e.to_string())?
-        .ok_or("not signed in")?;
+    let info = &started.info;
     db.with_conn(|c| Ok(sign_in(c, &info.server_url, &info.username)?))
         .map_err(|e| e.to_string())?;
-    let seal = auth::room_key_seal(app);
-    match check_and_run(db, account, &info.server_url, self_username, seal.as_ref()) {
+    let seal = started.room_key_seal();
+    match check_and_run(db, account, info, seal.as_ref()) {
         Ok(mut delta) => {
             delta
                 .settle(db, seal.as_ref(), &TREE)
@@ -87,7 +84,7 @@ pub(crate) fn run_session(
             Ok(Some(delta))
         }
         Err(RunError::Unreachable(detail)) => {
-            announce_unreachable(app, info.server_url, detail);
+            announce_unreachable(app, info.server_url.clone(), detail);
             Ok(None)
         }
         Err(RunError::Failed(err @ CoreError::Refused { reason, .. })) => {
@@ -95,7 +92,7 @@ pub(crate) fn run_session(
                 reason,
                 server::REASON_SERVER_TOO_OLD | server::REASON_SERVER_TOO_NEW
             ) {
-                announce_incompatible(app, info.server_url, reason);
+                announce_incompatible(app, info.server_url.clone(), reason);
             }
             Err(err.into())
         }
@@ -114,12 +111,11 @@ pub(crate) fn run_session(
 fn check_and_run(
     db: &Db,
     account: &Account,
-    server_url: &str,
-    self_username: Option<&str>,
+    info: &auth::SessionInfo,
     seal: Option<&room_keys::Seal>,
 ) -> Result<SyncDelta, RunError> {
-    auth::account::check_server(server_url).map_err(RunError::from_server_check)?;
-    run(db, account, self_username, seal)
+    auth::account::check_server(&info.server_url).map_err(RunError::from_server_check)?;
+    run(db, account, Some(&info.username), seal)
 }
 
 /// Tell the UI the sync server did not answer. It shows one clear offline
@@ -214,18 +210,8 @@ pub async fn sync_now(app: AppHandle) -> CommandResult<SyncReport> {
             let (account, sign_in) = auth::try_restore_signed_in(&app_for_blocking)
                 .map_err(|e| format!("restore session: {e}"))?
                 .ok_or_else(|| "not signed in".to_string())?;
-            let self_username = auth::read_session_info(&app_for_blocking)
-                .ok()
-                .flatten()
-                .map(|info| info.username);
             let db = app_for_blocking.state::<Db>();
-            Ok(run_session(
-                &app_for_blocking,
-                &db,
-                &account,
-                &sign_in,
-                self_username.as_deref(),
-            ))
+            Ok(run_session(&app_for_blocking, &db, &account, &sign_in))
         })
     })
     .await

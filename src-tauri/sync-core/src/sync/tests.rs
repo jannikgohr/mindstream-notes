@@ -54,6 +54,20 @@ pub(super) fn take_content_pulled() -> usize {
 }
 
 thread_local! {
+    /// How many steps this thread's syncs ran to upgrade a space's format.
+    static UPGRADES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+pub(super) fn upgrading() {
+    UPGRADES.with(|n| n.set(n.get() + 1));
+}
+
+/// How many upgrade steps ran since the last call.
+pub(super) fn take_upgrades() -> usize {
+    UPGRADES.with(|n| n.replace(0))
+}
+
+thread_local! {
     /// Runs once, right before the next transaction a push sends.
     static BEFORE_COMMIT: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         std::cell::RefCell::new(None);

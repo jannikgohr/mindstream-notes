@@ -285,3 +285,158 @@ fn a_note_another_device_never_saw_stays_in_its_folder_when_sharing_stops() {
         );
     }
 }
+
+/// A sync that stops where it would put a row into the folder `s-root`.
+fn sync_cut_off_before_filing(db: &Db, account: &Account, username: &str) {
+    db.with_conn(|c| {
+        Ok(c.execute_batch(
+            "CREATE TRIGGER cut_note BEFORE UPDATE OF parent_collection_id ON notes
+             WHEN NEW.parent_collection_id = 's-root'
+             BEGIN SELECT RAISE(ABORT, 'cut off'); END;
+             CREATE TRIGGER cut_folder BEFORE UPDATE OF parent_collection_id ON collections
+             WHEN NEW.parent_collection_id = 's-root'
+             BEGIN SELECT RAISE(ABORT, 'cut off'); END;",
+        )?)
+    })
+    .unwrap();
+    let cut = sync(db, account, username);
+    assert!(cut.is_err_and(|e| e.contains("cut off")));
+    db.with_conn(|c| Ok(c.execute_batch("DROP TRIGGER cut_note; DROP TRIGGER cut_folder;")?))
+        .unwrap();
+}
+
+/// The app stops after a pull saved what it brought and before the rows
+/// whose folder came later went into it. The next syncs still file them.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_sync_cut_off_before_it_files_a_row_files_it_later() {
+    let (account, username) = signup("foreign-parent-cut");
+    let first = open_memory_for_tests();
+    let share = shared_space(&first, &account, &username, "s-root");
+    sync(&first, &account, &username).unwrap();
+    let second = open_memory_for_tests();
+    sync(&second, &account, &username).unwrap();
+    sync(&second, &account, &username).unwrap();
+
+    new_note(&first, "unseen");
+    move_note(&first, "unseen", Some("s-root"));
+    new_folder(&first, "unseen-sub", Some("s-root"));
+    sync(&first, &account, &username).unwrap();
+    first
+        .with_conn(|c| {
+            c.execute("UPDATE collections SET anchor = 0 WHERE id = 's-root'", [])?;
+            crate::sharing::rehome_folder_subtree(c, "s-root", None)
+        })
+        .unwrap();
+    let cm = account.collection_manager().unwrap();
+    let mut collection = cm.fetch(&share, None).unwrap();
+    collection.delete().unwrap();
+    cm.upload(&collection, None).unwrap();
+    sync(&first, &account, &username).unwrap();
+
+    sync_cut_off_before_filing(&second, &account, &username);
+    sync(&second, &account, &username).unwrap();
+    for (table, id) in [("notes", "unseen"), ("collections", "unseen-sub")] {
+        assert_eq!(
+            place(&second, table, id),
+            Some(("vault".into(), Some("s-root".into()))),
+            "{id}"
+        );
+        assert!(!unsent(&second, table, id), "{id} goes up again");
+    }
+}
+
+/// The same, where the folder itself does not come with the pull that
+/// brings the note: it is here, in a share that is gone.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_sync_cut_off_files_a_row_whose_folder_a_lost_share_gives_back() {
+    let (account, username) = signup("foreign-parent-lost");
+    let db = open_memory_for_tests();
+    let share = shared_space(&db, &account, &username, "s-root");
+    new_note(&db, "mine");
+    sync(&db, &account, &username).unwrap();
+    let vault = db.with_conn(spaces::vault_collection).unwrap().unwrap();
+
+    let note = remote_note("late", Some("s-root"), None);
+    put(
+        &account,
+        &vault,
+        ITEM_TYPE_NOTE,
+        rmp_serde::to_vec_named(&note).unwrap(),
+    );
+    let cm = account.collection_manager().unwrap();
+    let mut collection = cm.fetch(&share, None).unwrap();
+    collection.delete().unwrap();
+    cm.upload(&collection, None).unwrap();
+
+    sync_cut_off_before_filing(&db, &account, &username);
+    sync(&db, &account, &username).unwrap();
+    assert_eq!(
+        place(&db, "notes", "late"),
+        Some(("vault".into(), Some("s-root".into())))
+    );
+}
+
+/// A shared folder whose collection has the uid the vault's rows are filed
+/// under. Mindstream's server refuses to make one, so this one is put
+/// together here, as another server could list it.
+fn shared_folder_named_vault(cm: &CollectionManager) -> Collection {
+    use crate::sharing::{ShareManifest, COLLECTION_TYPE_SHARED};
+    let manifest = ShareManifest {
+        root_folder_id: "s-root".into(),
+    };
+    let made = cm
+        .create(
+            COLLECTION_TYPE_SHARED,
+            &ItemMetadata::new(),
+            &serde_json::to_vec(&manifest).unwrap(),
+        )
+        .unwrap();
+    let (version, saved): (u8, Vec<u8>) =
+        rmp_serde::from_slice(&cm.cache_save(&made).unwrap()).unwrap();
+    // The collection starts with its item, and that with its uid.
+    let mut collection: Vec<rmpv::Value> = rmp_serde::from_slice(&saved).unwrap();
+    let rmpv::Value::Array(item) = &mut collection[0] else {
+        panic!("the saved shape changed");
+    };
+    assert_eq!(item[0].as_str(), Some(made.uid()));
+    item[0] = spaces::VAULT.into();
+    let saved = rmp_serde::to_vec(&collection).unwrap();
+    cm.cache_load(&rmp_serde::to_vec(&(version, saved)).unwrap())
+        .unwrap()
+}
+
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_shared_folder_with_the_vaults_id_is_left_alone() {
+    let (account, username) = signup("share-named-vault");
+    let db = open_memory_for_tests();
+    new_note(&db, "mine");
+    sync(&db, &account, &username).unwrap();
+    let cm = account.collection_manager().unwrap();
+    let changes = Changes {
+        full: false,
+        vault: Vec::new(),
+        shared: vec![shared_folder_named_vault(&cm)],
+        removed: Vec::new(),
+        stoken: None,
+    };
+    assert_eq!(changes.shared[0].uid(), "vault");
+
+    let pulled = scopes::pull_scopes(
+        &db,
+        &account,
+        &cm,
+        &changes,
+        &mut SyncDelta::default(),
+        Some(&username),
+        &mut Vec::new(),
+        None,
+    )
+    .unwrap();
+
+    assert!(pulled.complete, "every sync would list everything again");
+    assert!(pulled.open.is_empty());
+    assert_eq!(place(&db, "notes", "mine"), Some(("vault".into(), None)));
+}

@@ -116,6 +116,17 @@ with open signup and no sign-in limit (`pnpm backend:test:up` gives one on port
 cd src-tauri && MINDSTREAM_TEST_SERVER_URL=http://127.0.0.1:18080 cargo test -p mindstream-sync-core -- --ignored
 ```
 
+A pull request that changes a documented sync rule (the sync parts of
+[limitations.md](docs/internal/limitations.md),
+[server-design.md](docs/internal/server-design.md) or
+[sync-and-sharing.md](docs/sync-and-sharing.md)) runs the full sync lab on its
+final commit before it merges. CI does not run it. It takes about 35 minutes,
+and [e2e-tests/README.md](e2e-tests/README.md) says what it needs:
+
+```sh
+pnpm test:sync-lab
+```
+
 An optional, ignored test checks the LanguageTool wire format against a real
 server; its file header says how to run it:
 

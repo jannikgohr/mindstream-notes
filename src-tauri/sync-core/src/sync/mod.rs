@@ -378,7 +378,7 @@ pub async fn run(
     let mut vault_writable = false;
     let vault_im = match open_vault(db, &cm, &changes).await? {
         Some(vault_col) => {
-            let standing = format::settle(db, account, &vault_col, None).await?;
+            let standing = format::settle(db, account, &vault_col, None, self_username).await?;
             delta
                 .formats
                 .extend(format::FormatHold::new(db, standing, None));
@@ -445,7 +445,6 @@ pub async fn run(
     // Every space has been pulled now, so the delete that says where a row
     // went has been seen, if it was there to see.
     settle_held(db, held, &mut delta)?;
-    refile(db, &delta.unfiled)?;
     quarantine::arrive_where_awaited(db)?;
     db.with_conn_mut(follow_parent_space)?;
     db.with_conn_mut(|c| finish_waiting(c, shared.complete))?;

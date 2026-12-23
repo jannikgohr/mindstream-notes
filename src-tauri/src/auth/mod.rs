@@ -175,10 +175,24 @@ fn read_stored(path: &Path) -> AppResult<Option<StoredSession>> {
     Ok(Some(stored))
 }
 
-/// Which sign-in a session is. The key its file is sealed under is new with
-/// every sign-in and kept across a password change, so it tells a later
-/// sign-in apart from the one a request was made with.
-pub struct SignIn(String);
+/// Which sign-in a session is, read once with its account: a sign-out and a
+/// new sign-in can replace the files while a request is out.
+pub struct SignIn {
+    /// The key the session file is sealed under. New with every sign-in and
+    /// kept across a password change, so it tells a later sign-in apart from
+    /// the one a request was made with.
+    key: String,
+    /// The user and server the account is for.
+    pub info: SessionInfo,
+}
+
+impl SignIn {
+    /// What seals the room keys this device keeps. `None` for a key that
+    /// cannot: then none is kept or read, and the server is asked instead.
+    pub(crate) fn room_key_seal(&self) -> Option<crate::sync::room_keys::Seal> {
+        room_key_seal_of(&self.key)
+    }
+}
 
 fn read_session_key(keyring_account: &CredentialIdentity) -> AppResult<String> {
     keyring_entry(keyring_account)?
@@ -283,7 +297,11 @@ pub(crate) fn room_key_seal(app: &AppHandle) -> Option<crate::sync::room_keys::S
         .ok()?
         .get_password()
         .ok()?;
-    let secret = from_base64(&secret).ok()?;
+    room_key_seal_of(&secret)
+}
+
+fn room_key_seal_of(key_b64: &str) -> Option<crate::sync::room_keys::Seal> {
+    let secret = from_base64(key_b64).ok()?;
     crate::sync::room_keys::Seal::from_session_secret(&secret).ok()
 }
 
@@ -299,7 +317,7 @@ fn clear_local_state(path: &Path, keyring_account: &CredentialIdentity) {
 /// finished ending this one.
 fn end_if_signed_in(path: &Path, key: &Entry, ended: &SignIn) -> Option<MutexGuard<'static, ()>> {
     let files = session_files();
-    if key.get_password().ok().as_deref() != Some(ended.0.as_str()) {
+    if key.get_password().ok().as_deref() != Some(ended.key.as_str()) {
         return None;
     }
     let _ = fs::remove_file(path);
@@ -392,16 +410,28 @@ pub fn try_restore(app: &AppHandle) -> AppResult<Option<Account>> {
     Ok(try_restore_signed_in(app)?.map(|(account, _)| account))
 }
 
-/// [`try_restore`], with the sign-in to hand [`end_session_locally`] if the
-/// server refuses it.
+/// [`try_restore`], with the sign-in the account is of: its user and server,
+/// and what to hand [`end_session_locally`] if the server refuses it.
 pub fn try_restore_signed_in(app: &AppHandle) -> AppResult<Option<(Account, SignIn)>> {
-    let path = session_path(app)?;
-    let Some(stored) = read_stored(&path)? else {
+    restore_signed_in(&session_path(app)?, || {
+        read_session_key(&active_keyring_account(app))
+    })
+}
+
+pub(crate) fn restore_signed_in(
+    path: &Path,
+    read_key: impl FnOnce() -> AppResult<String>,
+) -> AppResult<Option<(Account, SignIn)>> {
+    let Some(stored) = read_stored(path)? else {
         return Ok(None);
     };
-    let key = read_session_key(&active_keyring_account(app))?;
+    let key = read_key()?;
     let account = restore_with_key(&stored, &key)?;
-    Ok(Some((account, SignIn(key))))
+    let info = SessionInfo {
+        username: stored.username,
+        server_url: stored.server_url,
+    };
+    Ok(Some((account, SignIn { key, info })))
 }
 
 /// Cheap presence check: true iff both halves of a session — the on-disk
@@ -746,7 +776,14 @@ mod tests {
             inner: std::sync::Mutex::new(std::cell::RefCell::new(Default::default())),
         }));
         let key = Entry::new_with_credential(keystore.clone());
-        let first = SignIn("first".into());
+        let sign_in = |key: &str| SignIn {
+            key: key.into(),
+            info: SessionInfo {
+                username: "ann".into(),
+                server_url: "https://notes.example.com".into(),
+            },
+        };
+        let first = sign_in("first");
 
         // Signed out and in again while a request of the first sign-in was
         // out, and that request comes back refused.
@@ -760,7 +797,7 @@ mod tests {
         assert!(path.exists());
         assert_eq!(keystore.0.get_password().unwrap(), "second");
 
-        let second = SignIn("second".into());
+        let second = sign_in("second");
         let ending = end_if_signed_in(&path, &key, &second);
         assert!(ending.is_some());
         drop(ending);

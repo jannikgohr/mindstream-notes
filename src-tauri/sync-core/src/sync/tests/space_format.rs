@@ -183,3 +183,61 @@ fn a_vault_of_format_1_is_raised_by_this_apps_first_sync() {
         Some(format::SPACE_FORMAT)
     );
 }
+
+/// A member's app cannot raise a folder at an older format, so it leaves
+/// the upgrade to the owner's: it pulls, holds its changes back and runs no
+/// upgrade step, at that sync or a later one. The owner's app then does.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_member_waits_for_the_owner_without_upgrading() {
+    let url = server_url();
+    let owner_name = format!("format-owner-{}", uuid::Uuid::new_v4());
+    let key = randombytes(32);
+    let older = Account::signup_key(
+        etebase::Client::new_with_format("format-older", &url, 1).unwrap(),
+        &etebase::User::new(&owner_name, "test@example.com"),
+        &key,
+    )
+    .unwrap();
+    let owner_db = open_memory_for_tests();
+    let scope = quarantine::shared_space(&owner_db, &older, &owner_name, "root");
+    run_ok(&owner_db, &older, &owner_name);
+
+    let (member, member_name) = quarantine::signup("format-member");
+    let cm = older.collection_manager().unwrap();
+    let shared = cm.fetch(&scope, None).unwrap();
+    let invitations = older.invitation_manager().unwrap();
+    let profile = invitations.fetch_user_profile(&member_name).unwrap();
+    invitations
+        .invite(
+            &shared,
+            &member_name,
+            profile.pubkey(),
+            CollectionAccessLevel::Admin,
+        )
+        .unwrap();
+    let incoming = member.invitation_manager().unwrap();
+    let invitation = incoming.list_incoming(None).unwrap().data()[0].clone();
+    incoming.accept(&invitation).unwrap();
+
+    let db = open_memory_for_tests();
+    take_upgrades();
+    for _ in 0..2 {
+        let delta = run_ok(&db, &member, &member_name);
+        assert_eq!(delta.formats.len(), 1, "{:?}", delta.formats);
+        assert_eq!(delta.formats[0].reason, "waiting_for_owner");
+    }
+    assert_eq!(take_upgrades(), 0, "the member's app upgraded the folder");
+
+    let owner = Account::login_key(
+        crate::server::client_for(&url, "format-current").unwrap(),
+        &owner_name,
+        &key,
+    )
+    .unwrap();
+    let delta = run_ok(&owner_db, &owner, &owner_name);
+    assert!(delta.formats.is_empty(), "{:?}", delta.formats);
+    // The vault and the folder.
+    assert_eq!(take_upgrades(), 2);
+    assert!(run_ok(&db, &member, &member_name).formats.is_empty());
+}

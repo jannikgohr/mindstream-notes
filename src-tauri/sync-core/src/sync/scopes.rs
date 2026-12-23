@@ -25,6 +25,7 @@ use std::collections::HashSet;
 use etebase::managers::{CollectionManager, ItemManager};
 use etebase::{Account, Collection, CollectionAccessLevel};
 use mindstream_storage_core::note_schema;
+use mindstream_storage_core::spaces;
 use mindstream_storage_core::sync_items::UNCHANGED;
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -111,6 +112,12 @@ pub(super) async fn pull_scopes(
     let mut gone: Vec<String> = changes.removed.clone();
 
     for collection in &changes.shared {
+        // Its rows would be the vault's. Mindstream's server makes no such
+        // collection.
+        if collection.uid() == spaces::VAULT {
+            log::warn!("[sync] skipping a shared folder with the vault's id");
+            continue;
+        }
         if collection.is_deleted() {
             gone.push(collection.uid().to_string());
             continue;
@@ -231,7 +238,7 @@ pub(crate) async fn pull_shared_folder(
     .await?;
     // An item that could not be applied is content not pulled. Its cursor
     // has not moved, so the next sync brings it again and settles it.
-    if !held.is_empty() {
+    if held.iter().any(Held::refuses_items) {
         return Err(AppError::InvalidArg(
             "the shared folder has changes that could not be applied yet; sync again".into(),
         ));
@@ -255,7 +262,7 @@ async fn visit_scope(
     seal: Option<&room_keys::Seal>,
 ) {
     let uid = collection.uid().to_string();
-    let standing = match format::settle(db, account, &collection, Some(&uid)).await {
+    let standing = match format::settle(db, account, &collection, Some(&uid), self_username).await {
         Ok(standing) => standing,
         Err(e) => {
             log::warn!("[sync] shared folder {uid}: {e}");
@@ -316,7 +323,7 @@ async fn pull_one_scope(
         waits_for_owner,
     };
     let scope = open.scope();
-    db.with_conn(|c| mindstream_storage_core::spaces::add_shared(c, scope))?;
+    db.with_conn(|c| spaces::add_shared(c, scope))?;
 
     // In a folder that is read-only here, an unsent row is a bug or what is
     // left of one. Drop those edits, rewind the cursor, and let the pull

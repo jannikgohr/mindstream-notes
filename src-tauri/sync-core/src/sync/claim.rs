@@ -1494,8 +1494,10 @@ fn merge_into_copy(tx: &Connection, id: &str, new: &str) -> AppResult<()> {
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
     let ours = ours.unwrap_or_default();
-    let theirs = theirs.unwrap_or_default();
-    if ours.is_empty() || yrs_doc::contains_state(&theirs, &ours) {
+    let theirs = theirs
+        .filter(|state| yrs_doc::decodes(state))
+        .unwrap_or_default();
+    if ours.is_empty() || !yrs_doc::decodes(&ours) || yrs_doc::contains_state(&theirs, &ours) {
         return Ok(());
     }
     let kind: String = tx.query_row(

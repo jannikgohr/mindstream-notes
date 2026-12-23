@@ -100,7 +100,7 @@ start timing out or behaving oddly, reset the stack (`pnpm backend:test:reset`)
 The two-client harness and the full env-flag reference are in
 [docs/internal/e2e/harness.md](../docs/internal/e2e/harness.md).
 
-## Multi-device sync lab (manual, before a release)
+## Multi-device sync lab (manual)
 
 Starts real app instances as devices of one or two accounts against the
 backend stack, cuts their connections, restarts them and signs them out and
@@ -113,8 +113,9 @@ folder move, sign-out, sharing during a sync and every note kind. Expected resul
 [Sync & sharing](../docs/internal/limitations.md#sync--sharing). Where that
 section accepts a limitation, the scenario expects the documented result.
 
-Run it by hand before a release. It is not part of CI: a full run takes
-about 35 minutes and starts up to three apps at a time.
+Run it by hand before a release, and before a pull request that changes a
+documented sync rule merges. It is not part of CI: a full run takes about 35
+minutes and starts up to three apps at a time.
 
 You need the packaged e2e binary (`pnpm test:e2e:app:build`), the
 `tauri-driver` toolchain and the backend stack (`pnpm backend:test:up`).

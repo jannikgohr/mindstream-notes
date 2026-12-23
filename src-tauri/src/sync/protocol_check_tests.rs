@@ -6,7 +6,7 @@ use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 
 use etebase::utils::randombytes;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::*;
 use crate::db::open_memory_for_tests;
@@ -48,7 +48,8 @@ fn fake_server(info: Info) -> (String, Arc<Mutex<Vec<String>>>) {
                     }
                 }
             }
-            reader.read_exact(&mut vec![0; length]).unwrap();
+            let mut sent = vec![0; length];
+            reader.read_exact(&mut sent).unwrap();
             log.lock().unwrap().push(request.clone());
 
             let (status, body) = if request == format!("GET {INFO}") {
@@ -64,7 +65,7 @@ fn fake_server(info: Info) -> (String, Arc<Mutex<Vec<String>>>) {
                     Info::HangUp => continue,
                 }
             } else if request.ends_with("/authentication/signup/") {
-                (200, signed_up())
+                (200, signed_up(&sent))
             } else {
                 (500, b"not in this test".to_vec())
             };
@@ -79,14 +80,22 @@ fn fake_server(info: Info) -> (String, Arc<Mutex<Vec<String>>>) {
     (url, seen)
 }
 
-/// The answer to a signup. The account only keeps the user and the token.
-fn signed_up() -> Vec<u8> {
+/// The answer to a signup. The account keeps the user and the token, and a
+/// restore opens the user's content.
+fn signed_up(request: &[u8]) -> Vec<u8> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Request {
+        #[serde(with = "serde_bytes")]
+        encrypted_content: Vec<u8>,
+    }
     #[derive(Serialize)]
     #[serde(rename_all = "camelCase")]
     struct User {
         username: &'static str,
         email: &'static str,
         pubkey: Vec<u8>,
+        #[serde(with = "serde_bytes")]
         encrypted_content: Vec<u8>,
     }
     #[derive(Serialize)]
@@ -100,25 +109,35 @@ fn signed_up() -> Vec<u8> {
             username: "ann",
             email: "ann@example.com",
             pubkey: vec![0; 32],
-            encrypted_content: vec![0; 32],
+            encrypted_content: rmp_serde::from_slice::<Request>(request)
+                .unwrap()
+                .encrypted_content,
         },
     })
+    .unwrap()
+}
+
+fn signed_up_at(url: &str) -> Account {
+    let client = etebase::Client::new_with_format("protocol-test", url, format::SPACE_FORMAT);
+    Account::signup_key(
+        client.unwrap(),
+        &etebase::User::new("ann", "ann@example.com"),
+        &randombytes(32),
+    )
     .unwrap()
 }
 
 /// A signed-in device, and what the sync it starts sends to the server.
 fn sync_against(info: Info) -> (Result<SyncDelta, RunError>, Vec<String>) {
     let (url, seen) = fake_server(info);
-    let client = etebase::Client::new_with_format("protocol-test", &url, format::SPACE_FORMAT);
-    let account = Account::signup_key(
-        client.unwrap(),
-        &etebase::User::new("ann", "ann@example.com"),
-        &randombytes(32),
-    )
-    .unwrap();
+    let account = signed_up_at(&url);
     seen.lock().unwrap().clear();
     let db = open_memory_for_tests();
-    let result = check_and_run(&db, &account, &url, Some("ann"), None);
+    let session = auth::SessionInfo {
+        username: "ann".into(),
+        server_url: url,
+    };
+    let result = check_and_run(&db, &account, &session, None);
     let requests = seen.lock().unwrap().clone();
     (result, requests)
 }
@@ -163,4 +182,37 @@ fn a_server_that_does_not_answer_is_offline() {
     let (result, requests) = sync_against(Info::HangUp);
     assert!(matches!(result, Err(RunError::Unreachable(_))));
     assert_eq!(requests, [format!("GET {INFO}")]);
+}
+
+/// The user signs in to another server while a sync that restored the old
+/// session is about to start: the old server is the one asked for its
+/// protocol level, and the new one hears nothing.
+#[test]
+fn a_sync_checks_the_server_its_account_is_on() {
+    let (old, seen_by_old) = fake_server(Info::Protocol(2));
+    let (new, seen_by_new) = fake_server(Info::Protocol(2));
+    let dir = std::env::temp_dir().join(format!("ms-snapshot-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("etebase.session");
+    let sign_in_to = |url: &str| {
+        let key = randombytes(32);
+        let session = serde_json::json!({
+            "username": "ann",
+            "server_url": url,
+            "blob": signed_up_at(url).save(Some(&key)).unwrap(),
+        });
+        std::fs::write(&path, session.to_string()).unwrap();
+        etebase::utils::to_base64(&key).unwrap()
+    };
+    let key = sign_in_to(&old);
+    let (account, sign_in) = auth::restore_signed_in(&path, || Ok(key)).unwrap().unwrap();
+    sign_in_to(&new);
+    seen_by_old.lock().unwrap().clear();
+    seen_by_new.lock().unwrap().clear();
+
+    let _ = check_and_run(&open_memory_for_tests(), &account, &sign_in.info, None);
+
+    assert_eq!(seen_by_old.lock().unwrap()[0], format!("GET {INFO}"));
+    assert!(seen_by_new.lock().unwrap().is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
 }
