@@ -16,6 +16,10 @@ type Pending = {
   timer: ReturnType<typeof setTimeout>;
 };
 
+/** Opening runs the migrations, and one can rewrite a large vault's search
+ * index. Stopping the worker rolls that back, so the vault would never open. */
+const OPEN_TIMEOUT_MS = 10 * 60_000;
+
 export class BrowserStorageClient {
   private worker: Worker;
   private nextId = 1;
@@ -87,7 +91,7 @@ export class BrowserStorageClient {
   async request<K extends StorageMethod>(
     method: K,
     args: StorageMethods[K]['args'],
-    timeoutMs = this.timeoutMs,
+    timeoutMs = method === 'open' ? OPEN_TIMEOUT_MS : this.timeoutMs,
     onPartial?: (partial: unknown) => void
   ): Promise<StorageMethods[K]['result']> {
     if (this.closed)

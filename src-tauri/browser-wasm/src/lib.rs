@@ -278,11 +278,19 @@ impl BrowserDatabase {
     }
 
     /// `search_notes`, calling `on_hits` with each batch as it is built.
-    pub fn search(&mut self, query: &str, on_hits: &js_sys::Function) -> Result<(), JsValue> {
+    pub fn search(
+        &mut self,
+        query: &str,
+        filters_json: &str,
+        on_hits: &js_sys::Function,
+    ) -> Result<(), JsValue> {
+        let filters = serde_json::from_str(filters_json)
+            .map_err(|e| command_error(AppError::InvalidArg(e.to_string())))?;
         let conn = self.connection()?;
         let result = mindstream_storage_core::search::search_in_batches(
             &conn,
             query,
+            &filters,
             &|| false,
             &mut |batch| {
                 if let Some(batch) = serde_json::to_string(&batch)

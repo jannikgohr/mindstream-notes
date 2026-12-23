@@ -1,4 +1,4 @@
-import type { NoteSummary } from '$lib/api';
+import type { NoteSummary, SearchFilters } from '$lib/api';
 import { noteHasTags } from '$lib/stores/tag-filter.svelte';
 import { compareLabels } from '$lib/utils';
 import type { FilterKey } from './query-tokens';
@@ -35,32 +35,40 @@ export function hasActiveNoteSearchFilters(f: NoteSearchFilters): boolean {
   );
 }
 
-/** Kinds match any selected; tags must all match, `work` covering `work/urgent`. */
-export function matchesNoteSearchFilters(
-  note: NoteSummary,
+/** The chosen filters as a search takes them: plain lists, since a worker
+ *  can't be sent Svelte's state proxies. */
+export function toSearchFilters(
   f: NoteSearchFilters,
   now: number
+): SearchFilters {
+  return {
+    kinds: [...f.kinds],
+    tags: [...f.tags],
+    editedAfter: f.editedWithin ? now - WINDOW_MS[f.editedWithin] : null,
+    favouritesOnly: f.favouritesOnly
+  };
+}
+
+/** The storage engine's rule, for notes that are already in memory. */
+export function matchesSearchFilters(
+  note: NoteSummary,
+  f: SearchFilters
 ): boolean {
   if (f.kinds.length > 0 && !f.kinds.includes(note.note_kind)) return false;
   if (f.favouritesOnly && !note.favourite) return false;
   if (f.tags.length > 0 && !noteHasTags(note.tags, f.tags)) return false;
-  if (f.editedWithin) {
-    const modified = Date.parse(note.modified);
-    if (!(now - modified <= WINDOW_MS[f.editedWithin])) return false;
-  }
-  return true;
+  return f.editedAfter === null || Date.parse(note.modified) >= f.editedAfter;
 }
 
 /** The last edited notes that pass `f`, newest first. */
 export function recentNotes(
   notes: Iterable<NoteSummary>,
-  f: NoteSearchFilters,
-  now: number,
+  f: SearchFilters,
   limit: number
 ): NoteSummary[] {
   const out: NoteSummary[] = [];
   for (const note of notes) {
-    if (!note.trashed && matchesNoteSearchFilters(note, f, now)) out.push(note);
+    if (!note.trashed && matchesSearchFilters(note, f)) out.push(note);
   }
   return out
     .sort((a, b) => b.modified.localeCompare(a.modified))
@@ -78,7 +86,7 @@ export interface FilterOption {
 export function kindFilterOptions(
   notes: Iterable<NoteSummary>,
   order: readonly string[],
-  labelOf: (kind: string) => string | null
+  labelOf: (kind: string) => string
 ): FilterOption[] {
   const counts: Record<string, number> = {};
   for (const note of notes)
@@ -87,13 +95,12 @@ export function kindFilterOptions(
   const rest = Object.keys(counts)
     .filter((k) => !order.includes(k))
     .sort();
-  const out: FilterOption[] = [];
-  for (const kind of [...order.filter((k) => counts[k]), ...rest]) {
-    const label = labelOf(kind);
-    if (label)
-      out.push({ key: 'type', value: kind, label, count: counts[kind] });
-  }
-  return out;
+  return [...order.filter((k) => counts[k]), ...rest].map((kind) => ({
+    key: 'type',
+    value: kind,
+    label: labelOf(kind),
+    count: counts[kind]
+  }));
 }
 
 /** Every tag and parent tag in use, most used first, by notes carrying it. */

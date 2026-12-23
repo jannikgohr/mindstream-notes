@@ -13,7 +13,8 @@
  * whitespace-split terms, case-insensitive match, 200-char snippet of the
  * reading text around the first body match. Ranking differs: Rust ranks
  * with the FTS5 index's bm25, which this port has no index for, so it
- * scores +10 per title hit and +1 per body hit.
+ * scores +10 per title hit and +1 per body hit. Rust also matches accents
+ * however they are encoded; this port compares the text as it is.
  */
 
 import type { MatchRange, SearchHit } from './search';

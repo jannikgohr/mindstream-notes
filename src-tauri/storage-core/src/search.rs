@@ -4,6 +4,11 @@
 //! somewhere in title + body + tags for a note to be a hit (AND semantics —
 //! matches Joplin's basic search).
 //!
+//! The same accented letter can be one character or a letter and a combining
+//! mark: macOS file names use the second form, most keyboards the first. The
+//! index holds its text in the first form (NFC), put there by [`install`]'s
+//! SQL function in the `note_search` triggers, and terms are brought to it.
+//!
 //! FTS5 ranks the hits from its trigram index with bm25, title weighted ten
 //! times the body, so no note body is read to rank them. Bodies are read one
 //! hit at a time, in rank order, to check the terms and cut the snippet, and
@@ -20,11 +25,16 @@
 //! units, as JavaScript `String#slice` does, so the UI can slice directly
 //! even past an emoji.
 
+use std::borrow::Cow;
 use std::sync::OnceLock;
 
 use regex::{Captures, Regex};
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::functions::FunctionFlags;
+use rusqlite::types::ToSqlOutput;
+use rusqlite::{named_params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use unicode_normalization::char::canonical_combining_class;
+use unicode_normalization::{is_nfc, is_nfc_quick, IsNormalized, UnicodeNormalization};
 
 use crate::content_stats::{cached_regex, replace_all_owned};
 use crate::error::AppResult;
@@ -48,6 +58,20 @@ pub struct SearchHit {
     pub snippet_matches: Vec<MatchRange>,
 }
 
+/// Which notes to look at. They apply before [`MAX_HITS`], so a filter also
+/// finds notes that rank below the best 200 without it.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SearchFilters {
+    /// Any of these kinds.
+    pub kinds: Vec<String>,
+    /// All of these tags, `work` covering `work/urgent`.
+    pub tags: Vec<String>,
+    /// Milliseconds since the Unix epoch.
+    pub edited_after: Option<i64>,
+    pub favourites_only: bool,
+}
+
 const SNIPPET_PRE_CHARS: usize = 40;
 const SNIPPET_LEN_CHARS: usize = 200;
 pub const MAX_HITS: usize = 200;
@@ -55,12 +79,38 @@ pub const MAX_HITS: usize = 200;
 const FIRST_BATCH: usize = 20;
 const BATCH: usize = 60;
 
+/// Give `conn` the function `nfc`, which the `note_search` triggers call: a
+/// connection without it can't write a note's text or tags.
+/// `migrations::run` installs it.
+pub fn install(conn: &Connection) -> AppResult<()> {
+    conn.create_scalar_function(
+        c"nfc",
+        1,
+        FunctionFlags::SQLITE_UTF8
+            | FunctionFlags::SQLITE_DETERMINISTIC
+            | FunctionFlags::SQLITE_INNOCUOUS,
+        |ctx| {
+            Ok(match ctx.get_raw(0).as_str().map(nfc) {
+                Ok(Cow::Owned(composed)) => ToSqlOutput::from(composed),
+                _ => ToSqlOutput::Arg(0),
+            })
+        },
+    )?;
+    Ok(())
+}
+
 /// Search the (non-trashed) notes for `query`. An empty or whitespace-only
 /// query returns an empty result set — the UI shows a hint instead of
 /// dumping every note.
-pub fn search(conn: &Connection, query: &str) -> AppResult<Vec<SearchHit>> {
+pub fn search(
+    conn: &Connection,
+    query: &str,
+    filters: &SearchFilters,
+) -> AppResult<Vec<SearchHit>> {
     let mut hits = Vec::new();
-    search_in_batches(conn, query, &|| false, &mut |batch| hits.extend(batch))?;
+    search_in_batches(conn, query, filters, &|| false, &mut |batch| {
+        hits.extend(batch)
+    })?;
     Ok(hits)
 }
 
@@ -70,9 +120,11 @@ pub fn search(conn: &Connection, query: &str) -> AppResult<Vec<SearchHit>> {
 pub fn search_in_batches(
     conn: &Connection,
     query: &str,
+    filters: &SearchFilters,
     stop: &dyn Fn() -> bool,
     on_batch: &mut dyn FnMut(Vec<SearchHit>),
 ) -> AppResult<()> {
+    let query = nfc(query);
     let terms: Vec<String> = query.split_whitespace().map(fold_case).collect();
     if terms.is_empty() {
         return Ok(());
@@ -84,36 +136,35 @@ pub fn search_in_batches(
 
     let mut text = conn.prepare_cached(NOTE_TEXT)?;
     let mut load = conn.prepare_cached(LOAD_NOTE)?;
+    let mut load_tags =
+        conn.prepare_cached("SELECT tag FROM note_tags WHERE note_id = ?1 ORDER BY tag")?;
     let mut batch = Vec::new();
     let mut found = 0;
-    for rowid in ranked_rowids(conn, query, &terms)? {
+    for rowid in ranked_rowids(conn, &query, &terms, filters)? {
         if stop() {
             return Ok(());
         }
         let Some((title, body, tags)) = text
             .query_row([rowid], |row| {
-                let tags = serde_json::from_str::<Vec<String>>(&row.get::<_, String>(2)?).map_err(
-                    |err| {
-                        rusqlite::Error::FromSqlConversionFailure(
-                            2,
-                            rusqlite::types::Type::Text,
-                            Box::new(err),
-                        )
-                    },
-                )?;
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, tags))
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
             })
             .optional()?
         else {
             continue;
         };
-        if !all_present(&terms, &[&title, &body, &tags.join(" ")]) {
+        if !all_present(&terms, &[&title, &body, &tags]) {
             continue;
         }
         let Some(mut note) = load.query_row([rowid], row_to_summary).optional()? else {
             continue;
         };
-        note.tags = tags;
+        note.tags = load_tags
+            .query_map([&note.id], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
         let (snippet, snippet_matches) = build_snippet(&snippet_text(&body), &term_chars);
         let hit = SearchHit {
             title_matches: find_matches(&note.title, &term_chars),
@@ -141,12 +192,33 @@ pub fn search_in_batches(
     Ok(())
 }
 
+/// [`SearchFilters`] on the note row `n`. A filter that is not set is NULL.
+macro_rules! filtered {
+    () => {
+        " AND (:kinds IS NULL OR n.note_kind IN (SELECT value FROM json_each(:kinds)))
+          AND (:edited_after IS NULL OR n.modified >= :edited_after)
+          AND (NOT :favourites_only OR EXISTS (SELECT 1 FROM favourites f WHERE f.id = n.id))
+          AND (:tags IS NULL OR NOT EXISTS (
+              SELECT 1 FROM json_each(:tags) wanted WHERE NOT EXISTS (
+                  SELECT 1 FROM note_tags t WHERE t.note_id = n.id
+                     AND (t.tag = wanted.value
+                          OR substr(t.tag, 1, length(wanted.value) + 1) = wanted.value || '/'))))"
+    };
+}
+
 /// Notes that may match, best first. Every term still has to be checked
 /// against the note: FTS5 folds case its own way, and a short term isn't in
 /// its query at all. Notes in a trashed folder are left to [`LOAD_NOTE`],
 /// which only runs for the notes read: the `active_notes` view runs its
 /// recursive query once for each row it checks.
-fn ranked_rowids(conn: &Connection, query: &str, terms: &[String]) -> AppResult<Vec<i64>> {
+fn ranked_rowids(
+    conn: &Connection,
+    query: &str,
+    terms: &[String],
+    filters: &SearchFilters,
+) -> AppResult<Vec<i64>> {
+    let kinds = (!filters.kinds.is_empty()).then(|| json_list(&filters.kinds));
+    let tags = (!filters.tags.is_empty()).then(|| json_list(&filters.tags));
     let indexed_terms: Vec<String> = query
         .split_whitespace()
         .filter(|term| term.chars().count() >= 3)
@@ -154,39 +226,59 @@ fn ranked_rowids(conn: &Connection, query: &str, terms: &[String]) -> AppResult<
         .collect();
     if !indexed_terms.is_empty() {
         let mut stmt = conn.prepare_cached(RANKED_BY_INDEX)?;
-        let rows = stmt.query_map([indexed_terms.join(" AND ")], |row| row.get(0))?;
+        let rows = stmt.query_map(
+            named_params! {
+                ":kinds": kinds,
+                ":tags": tags,
+                ":edited_after": filters.edited_after,
+                ":favourites_only": filters.favourites_only,
+                ":terms": indexed_terms.join(" AND "),
+            },
+            |row| row.get(0),
+        )?;
         return Ok(rows.collect::<rusqlite::Result<_>>()?);
     }
 
     // `+` keeps SQLite on the covering index rather than idx_notes_trashed.
-    let mut stmt = conn.prepare_cached(
-        "SELECT rowid, title FROM notes WHERE +trashed_at IS NULL ORDER BY modified DESC",
-    )?;
+    let mut stmt = conn.prepare_cached(concat!(
+        "SELECT n.rowid, n.title FROM notes n WHERE +n.trashed_at IS NULL",
+        filtered!(),
+        " ORDER BY n.modified DESC"
+    ))?;
     let mut rows = stmt
-        .query_map([], |row| {
-            let title = fold_case(&row.get::<_, String>(1)?);
-            let on_title = terms.iter().filter(|t| title.contains(t.as_str())).count();
-            Ok((on_title, row.get::<_, i64>(0)?))
-        })?
+        .query_map(
+            named_params! {
+                ":kinds": kinds,
+                ":tags": tags,
+                ":edited_after": filters.edited_after,
+                ":favourites_only": filters.favourites_only,
+            },
+            |row| {
+                let title = fold_case(&nfc(&row.get::<_, String>(1)?));
+                let on_title = terms.iter().filter(|t| title.contains(t.as_str())).count();
+                Ok((on_title, row.get::<_, i64>(0)?))
+            },
+        )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     rows.sort_by_key(|&(on_title, _)| std::cmp::Reverse(on_title));
     Ok(rows.into_iter().map(|(_, rowid)| rowid).collect())
 }
 
+fn json_list(values: &[String]) -> String {
+    serde_json::to_string(values).unwrap_or_default()
+}
+
 // CROSS JOIN keeps the index scan outside: given the choice, SQLite 3.51
 // walks the notes and runs the MATCH once for each.
-const RANKED_BY_INDEX: &str =
+const RANKED_BY_INDEX: &str = concat!(
     "SELECT n.rowid FROM note_search s CROSS JOIN notes n ON n.rowid = s.rowid
-     WHERE note_search MATCH ?1 AND n.trashed_at IS NULL
-     ORDER BY bm25(note_search, 10.0, 1.0, 1.0), n.modified DESC";
+     WHERE note_search MATCH :terms AND n.trashed_at IS NULL",
+    filtered!(),
+    " ORDER BY bm25(note_search, 10.0, 1.0, 1.0), n.modified DESC"
+);
 
-/// What a note is matched on. For PDF and ink notes the `body` column is
-/// only a JSON asset pointer; their text is in `pdf_text`, NULL until it has
-/// been extracted.
-const NOTE_TEXT: &str = "SELECT title,
-        CASE WHEN note_kind IN ('pdf', 'ink') THEN COALESCE(pdf_text, '') ELSE body END,
-        (SELECT json_group_array(tag) FROM (SELECT tag FROM note_tags WHERE note_id = n.id ORDER BY tag))
-     FROM notes n WHERE rowid = ?1";
+/// What a note is matched on, in NFC.
+const NOTE_TEXT: &str = "SELECT title, body, tags FROM note_search WHERE rowid = ?1";
 
 /// Nothing for a note in the trash or in a trashed folder.
 const LOAD_NOTE: &str = "SELECT id, parent_collection_id, title, position, created, modified,
@@ -203,6 +295,14 @@ fn all_present(terms: &[String], fields: &[&str]) -> bool {
     terms
         .iter()
         .all(|t| fields.iter().any(|f| f.contains(t.as_str())))
+}
+
+fn nfc(s: &str) -> Cow<'_, str> {
+    if is_nfc(s) {
+        Cow::Borrowed(s)
+    } else {
+        Cow::Owned(s.nfc().collect())
+    }
 }
 
 /// Per-char case folding (incl. Greek Σ → σ), which may give more chars
@@ -228,21 +328,45 @@ fn fold_case(s: &str) -> String {
     out
 }
 
-/// The chars of `fold_case(s)`, with the UTF-16 span in `s` of the char each one
-/// was folded from.
-fn lowercase_chars_with_spans(s: &str) -> (Vec<char>, Vec<(usize, usize)>) {
+/// The chars of `fold_case` of `s` in NFC, with the UTF-16 span in `s` of the
+/// chars each one came from.
+fn folded_chars_with_spans(s: &str) -> (Vec<char>, Vec<(usize, usize)>) {
     let mut lower = Vec::with_capacity(s.len());
     let mut spans = Vec::with_capacity(s.len());
-    let mut at = 0;
-    for c in s.chars() {
-        let end = at + c.len_utf16();
+    let mut push = |c: char, span| {
         for folded in c.to_lowercase() {
             lower.push(folded);
-            spans.push((at, end));
+            spans.push(span);
         }
-        at = end;
+    };
+    let mut at = 0;
+    let mut chars = s.chars().peekable();
+    while let Some(first) = chars.next() {
+        let mut cluster = vec![first];
+        while let Some(c) = chars.next_if(|&c| may_compose_with_previous(c)) {
+            cluster.push(c);
+        }
+        let start = at;
+        at += cluster.iter().map(|c| c.len_utf16()).sum::<usize>();
+        let composed: Vec<char> = cluster.iter().copied().nfc().collect();
+        if composed == cluster {
+            let mut from = start;
+            for c in cluster {
+                push(c, (from, from + c.len_utf16()));
+                from += c.len_utf16();
+            }
+        } else {
+            for c in composed {
+                push(c, (start, at));
+            }
+        }
     }
     (lower, spans)
+}
+
+/// Whether NFC may merge `c` into what comes before it, or reorder the two.
+fn may_compose_with_previous(c: char) -> bool {
+    canonical_combining_class(c) != 0 || is_nfc_quick(std::iter::once(c)) == IsNormalized::Maybe
 }
 
 /// Return the ranges of every term match in `haystack`, case-insensitively,
@@ -251,7 +375,7 @@ fn find_matches(haystack: &str, terms: &[Vec<char>]) -> Vec<MatchRange> {
     if terms.is_empty() || haystack.is_empty() {
         return Vec::new();
     }
-    let (lower_chars, spans) = lowercase_chars_with_spans(haystack);
+    let (lower_chars, spans) = folded_chars_with_spans(haystack);
     let mut raw: Vec<(usize, usize)> = Vec::new();
     for term in terms {
         if term.is_empty() || term.len() > lower_chars.len() {
@@ -532,7 +656,8 @@ mod tests {
         let mut stmt = conn
             .prepare(&format!("EXPLAIN QUERY PLAN {RANKED_BY_INDEX}"))
             .unwrap();
-        let first: String = stmt.query_row(["\"x\""], |row| row.get(3)).unwrap();
+        let mut plan = stmt.raw_query();
+        let first: String = plan.next().unwrap().unwrap().get(3).unwrap();
         assert!(first.starts_with("SCAN s VIRTUAL TABLE"), "{first}");
     }
 
@@ -549,16 +674,24 @@ mod tests {
             );
         }
         let sizes = RefCell::new(Vec::new());
-        search_in_batches(&conn, "needle", &|| false, &mut |batch| {
-            sizes.borrow_mut().push(batch.len())
-        })
+        search_in_batches(
+            &conn,
+            "needle",
+            &SearchFilters::default(),
+            &|| false,
+            &mut |batch| sizes.borrow_mut().push(batch.len()),
+        )
         .unwrap();
         assert_eq!(*sizes.borrow(), [20, 60, 60, 60]);
 
         let sent = Cell::new(0);
-        search_in_batches(&conn, "needle", &|| sent.get() > 0, &mut |batch| {
-            sent.set(sent.get() + batch.len())
-        })
+        search_in_batches(
+            &conn,
+            "needle",
+            &SearchFilters::default(),
+            &|| sent.get() > 0,
+            &mut |batch| sent.set(sent.get() + batch.len()),
+        )
         .unwrap();
         assert_eq!(sent.get(), FIRST_BATCH);
     }
@@ -581,12 +714,181 @@ mod tests {
             "lentils",
             "2026-03-01T00:00:00Z",
         );
-        let ids: Vec<String> = search(&conn, "GO")
+        let ids: Vec<String> = search(&conn, "GO", &SearchFilters::default())
             .unwrap()
             .into_iter()
             .map(|hit| hit.note.id)
             .collect();
         assert_eq!(ids, ["title", "body"]);
+    }
+
+    /// 210 notes rank above "Old", which has the word once in a long body.
+    #[test]
+    fn filters_reach_past_the_best_hits() {
+        let conn = vault();
+        let recent = "2026-06-01T00:00:00Z";
+        for i in 0..MAX_HITS + 10 {
+            note(&conn, &format!("n{i}"), "Needle", "needle zq", recent);
+        }
+        let old = "2026-01-01T00:00:00Z";
+        for (id, kind, tag) in [
+            ("board", "kanban", "work/urgent"),
+            ("text", "markdown", "workshop"),
+        ] {
+            let body = format!("{} needle zq", "hay ".repeat(500));
+            note(&conn, id, "Old", &body, old);
+            conn.execute("UPDATE notes SET note_kind = ?2 WHERE id = ?1", [id, kind])
+                .unwrap();
+            conn.execute(
+                "INSERT INTO note_tags(note_id, tag) VALUES (?1, ?2)",
+                [id, tag],
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "INSERT INTO favourites(id, created) VALUES ('board', 1)",
+            [],
+        )
+        .unwrap();
+        // `zq` is too short for the index.
+        for query in ["needle", "zq"] {
+            let found = |filters: SearchFilters| ids(search(&conn, query, &filters).unwrap());
+            let none = SearchFilters::default;
+            let best = found(none());
+            assert_eq!(best.len(), MAX_HITS);
+            assert!(!best.contains(&"board".to_string()));
+
+            let list = |values: &[&str]| values.iter().map(|v| v.to_string()).collect();
+            let kinds = |values: &[&str]| SearchFilters {
+                kinds: list(values),
+                ..none()
+            };
+            let tags = |values: &[&str]| SearchFilters {
+                tags: list(values),
+                ..none()
+            };
+            assert_eq!(found(kinds(&["kanban", "pdf"])), ["board"]);
+            assert_eq!(found(tags(&["work"])), ["board"]);
+            assert_eq!(found(tags(&["work/urgent", "work"])), ["board"]);
+            assert!(found(tags(&["work", "workshop"])).is_empty());
+            assert_eq!(
+                found(SearchFilters {
+                    favourites_only: true,
+                    ..none()
+                }),
+                ["board"]
+            );
+            let edited_after = |time| SearchFilters {
+                edited_after: crate::time::from_rfc3339(time),
+                tags: list(&["workshop"]),
+                ..none()
+            };
+            assert_eq!(found(edited_after(old)), ["text"]);
+            assert!(found(edited_after(recent)).is_empty());
+        }
+    }
+
+    /// A backup is a `VACUUM INTO` copy. The index names notes by rowid, which
+    /// SQLite's documentation lets a VACUUM change where no column holds it.
+    #[test]
+    fn a_backup_copy_keeps_the_index_on_its_notes() {
+        let conn = vault();
+        for id in ["first", "second", "third"] {
+            note(&conn, id, id, "", "2026-01-01T00:00:00Z");
+        }
+        conn.execute("DELETE FROM notes WHERE id = 'first'", [])
+            .unwrap();
+        let path = std::env::temp_dir().join(format!("{}.db", uuid::Uuid::new_v4()));
+        conn.execute("VACUUM INTO ?1", [path.to_str().unwrap()])
+            .unwrap();
+        let copy = Connection::open(&path).unwrap();
+        let found = search(&copy, "third", &SearchFilters::default());
+        copy.close().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(ids(found.unwrap()), ["third"]);
+    }
+
+    fn ids(hits: Vec<SearchHit>) -> Vec<String> {
+        hits.into_iter().map(|hit| hit.note.id).collect()
+    }
+
+    /// "Café", "한국어" and "Tiếng" as macOS and some Vietnamese keyboards
+    /// write them, next to the composed form most others write.
+    #[test]
+    fn composed_and_decomposed_text_find_each_other() {
+        let conn = vault();
+        let at = "2026-01-01T00:00:00Z";
+        note(
+            &conn,
+            "composed",
+            "Caf\u{e9}",
+            "\u{d55c}\u{ad6d}\u{c5b4}",
+            at,
+        );
+        note(
+            &conn,
+            "decomposed",
+            "Cafe\u{301}",
+            "\u{1112}\u{1161}\u{11ab}\u{1100}\u{116e}\u{11a8}\u{110b}\u{1165}",
+            at,
+        );
+        for query in [
+            "caf\u{e9}",
+            "cafe\u{301}",
+            // Two syllables once composed, too short for the index.
+            "\u{d55c}\u{ad6d}",
+            "\u{1112}\u{1161}\u{11ab}\u{1100}\u{116e}\u{11a8}",
+            "\u{d55c}\u{ad6d}\u{c5b4}",
+        ] {
+            let mut found = ids(search(&conn, query, &SearchFilters::default()).unwrap());
+            found.sort();
+            assert_eq!(found, ["composed", "decomposed"], "{query}");
+        }
+
+        conn.execute(
+            "UPDATE notes SET title = 'Tie\u{302}\u{301}ng', body = 'ti\u{ea}\u{301}ng'
+             WHERE id = 'decomposed'",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO note_tags(note_id, tag) VALUES ('composed', 'nai\u{308}ve')",
+            [],
+        )
+        .unwrap();
+        assert_eq!(
+            ids(search(&conn, "ti\u{1ebf}ng", &SearchFilters::default()).unwrap()),
+            ["decomposed"]
+        );
+        assert_eq!(
+            ids(search(&conn, "na\u{ef}ve", &SearchFilters::default()).unwrap()),
+            ["composed"]
+        );
+
+        crate::import::writer::index_search_after(&conn, || {
+            note(&conn, "imported", "Re\u{301}sume\u{301}", "", at);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            ids(search(&conn, "r\u{e9}sum\u{e9}", &SearchFilters::default()).unwrap()),
+            ["imported"]
+        );
+    }
+
+    #[test]
+    fn a_decomposed_title_is_highlighted_as_it_is_stored() {
+        assert_eq!(
+            highlighted("Le cafe\u{301} noir", "caf\u{e9}"),
+            ["cafe\u{301}"]
+        );
+        assert_eq!(highlighted("Le cafe\u{301} noir", "noir"), ["noir"]);
+        // The angstrom sign becomes the letter, without the digit before it.
+        assert_eq!(highlighted("10\u{212b}", "10"), ["10"]);
+        assert_eq!(highlighted("10\u{212b}", "\u{e5}"), ["\u{212b}"]);
+        // A Bengali vowel sign that could compose, after a letter it can't
+        // compose with.
+        assert_eq!(highlighted("\u{995}\u{9be}", "\u{995}"), ["\u{995}"]);
     }
 
     fn highlighted(text: &str, query: &str) -> Vec<String> {

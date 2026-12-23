@@ -57,6 +57,8 @@ pub enum VaultRequest {
     },
     SearchNotes {
         query: String,
+        #[serde(default)]
+        filters: search::SearchFilters,
     },
     ListNoteLinks {
         #[serde(default)]
@@ -324,7 +326,7 @@ pub fn dispatch_json(conn: &mut Connection, request: VaultRequest) -> AppResult<
             result(folder)
         }
         DeleteCollection { id } => result(collections::delete(conn, &id)?),
-        SearchNotes { query } => result(search::search(conn, &query)?),
+        SearchNotes { query, filters } => result(search::search(conn, &query, &filters)?),
         ListNoteLinks { around } => result(note_links::read(conn, around)?),
         DeletedNotesAmong { ids } => result(crate::deleted_notes::among(conn, &ids)?),
         NoteWordCount { note_id } => result(content_stats::note_word_count_inner(conn, &note_id)?),

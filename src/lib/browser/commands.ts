@@ -11,7 +11,7 @@ import type {
   CreateCollectionInput,
   UpdateCollectionInput
 } from '../api/collections';
-import type { SearchHit } from '../api/search';
+import type { SearchFilters, SearchHit } from '../api/search';
 import type {
   Asset,
   UploadAssetInput,
@@ -61,7 +61,10 @@ export interface BrowserCommands {
   create_collection: Operation<{ input: CreateCollectionInput }, Collection>;
   update_collection: Operation<{ input: UpdateCollectionInput }, Collection>;
   delete_collection: Operation<Id, void>;
-  search_notes: Operation<{ query: string }, SearchHit[]>;
+  search_notes: Operation<
+    { query: string; filters?: SearchFilters },
+    SearchHit[]
+  >;
   list_note_links: Operation<{ around?: NoteLinksAround }, NoteLinks[]>;
   deleted_notes_among: Operation<{ ids: string[] }, string[]>;
   note_word_count: Operation<{ noteId: string }, number>;

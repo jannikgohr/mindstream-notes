@@ -1,7 +1,7 @@
 /**
  * Search API. Mirror of src-tauri/src/search/mod.rs.
  *
- * `searchNotes(query, onHits)` returns ranked hits with a body snippet and
+ * `searchNotes(query, filters, onHits)` returns ranked hits with a body snippet and
  * UTF-16 match ranges for highlight rendering, and hands each batch to
  * `onHits` as it arrives, best first. Native and browser sessions use the
  * shared Rust search. Disposable UI fixtures use the TypeScript matcher over
@@ -33,8 +33,21 @@ export interface SearchHit {
   snippet_matches: MatchRange[];
 }
 
+/** Which notes to look at, applied before the cap on hits. Mirrors
+ *  `SearchFilters` in src-tauri/storage-core/src/search.rs. */
+export interface SearchFilters {
+  /** Any of these kinds; empty for every kind. */
+  kinds: string[];
+  /** All of these tags, `work` covering `work/urgent`. */
+  tags: string[];
+  /** Milliseconds since the Unix epoch. */
+  editedAfter: number | null;
+  favouritesOnly: boolean;
+}
+
 export async function searchNotes(
   query: string,
+  filters: SearchFilters,
   onHits?: (hits: SearchHit[]) => void
 ): Promise<SearchHit[]> {
   const hits: SearchHit[] = [];
@@ -59,6 +72,7 @@ export async function searchNotes(
     const sent = assertNumber(
       await invokeTauri<unknown>(TauriCommandName.SearchNotes, {
         query,
+        filters,
         onHits: channel
       }),
       'search hit count'
@@ -70,10 +84,10 @@ export async function searchNotes(
   }
   if (browserStorageEnabled()) {
     const { searchBrowserNotes } = await import('../browser/vault');
-    await searchBrowserNotes(query, receive);
+    await searchBrowserNotes(query, filters, receive);
     return hits;
   }
-  const all = await mockApi.searchNotes(query);
+  const all = await mockApi.searchNotes(query, filters);
   if (all.length) onHits?.(all);
   return all;
 }

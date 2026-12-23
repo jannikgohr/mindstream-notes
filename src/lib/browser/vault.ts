@@ -11,6 +11,7 @@ import {
   clearBrowserTestRecovery
 } from './recovery';
 import type { BrowserCommand, BrowserRequest } from './commands';
+import type { SearchFilters } from '../api/search';
 import { isBrowserDemo } from './demo';
 import {
   askIfCarriedOverReload,
@@ -373,10 +374,11 @@ export async function discardBrowserBackup(token: string): Promise<void> {
 /** Each batch of hits goes to `onHits` as the worker builds it. */
 export async function searchBrowserNotes(
   query: string,
+  filters: SearchFilters,
   onHits: (hits: unknown) => void
 ): Promise<void> {
   const connection = await connect();
-  await connection.request('search', { query }, undefined, onHits);
+  await connection.request('search', { query, filters }, undefined, onHits);
 }
 
 export async function detectBrowserNotes(

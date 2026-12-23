@@ -154,6 +154,17 @@ describe('worker transport', () => {
     expect(worker.terminate).toHaveBeenCalledOnce();
   });
 
+  it('leaves time for a migration while opening', async () => {
+    vi.useFakeTimers();
+    const { client, worker } = setup();
+    const opening = client.request('open', undefined);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(worker.terminate).not.toHaveBeenCalled();
+    worker.reply({ id: 1, ok: true });
+    await expect(opening).resolves.toBeUndefined();
+    client.dispose();
+  });
+
   it('gives a slow request its own deadline', async () => {
     vi.useFakeTimers();
     const { client, worker } = setup(100);
@@ -227,11 +238,27 @@ describe('worker transport', () => {
   });
 
   it('hands partial results to their own request and keeps it pending', async () => {
+    const filters = {
+      kinds: [],
+      tags: [],
+      editedAfter: null,
+      favouritesOnly: false
+    };
     const { client, worker } = setup();
     const first = vi.fn();
     const second = vi.fn();
-    const search = client.request('search', { query: 'a' }, undefined, first);
-    const other = client.request('search', { query: 'b' }, undefined, second);
+    const search = client.request(
+      'search',
+      { query: 'a', filters },
+      undefined,
+      first
+    );
+    const other = client.request(
+      'search',
+      { query: 'b', filters },
+      undefined,
+      second
+    );
     worker.reply({ id: 2, partial: ['b1'] });
     worker.reply({ id: 1, partial: ['a1'] });
     worker.reply({ id: 1, partial: ['a2'] });

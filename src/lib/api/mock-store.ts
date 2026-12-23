@@ -20,7 +20,7 @@ import type {
 } from './notes';
 import type { Asset, UploadAssetInput } from './assets';
 import type { ImportPdfNoteInput, ImportInkPdfNoteInput } from './assets';
-import type { SearchHit } from './search';
+import type { SearchFilters, SearchHit } from './search';
 import type { IndexedNoteData } from './plugin-note-data';
 import type { SaveSignatureInput, SignatureRecord } from './signatures';
 import type {
@@ -30,6 +30,7 @@ import type {
   VersionSummary
 } from './history';
 import { mockSearchNotes } from './search-matcher';
+import { matchesSearchFilters } from '$lib/search/filters';
 import type { DemoNote } from './onboarding';
 import { serializeYjsSnapshot } from '$lib/history/snapshot';
 import {
@@ -493,9 +494,14 @@ export const mockApi = {
     }
   },
 
-  async searchNotes(query: string): Promise<SearchHit[]> {
+  async searchNotes(
+    query: string,
+    filters?: SearchFilters
+  ): Promise<SearchHit[]> {
     const pool = [...notes.values()]
-      .filter((n) => !noteInTrash(n))
+      .filter(
+        (n) => !noteInTrash(n) && (!filters || matchesSearchFilters(n, filters))
+      )
       .map((n) => ({
         ...n,
         // For PDF notes the body is just a JSON asset pointer; the searchable

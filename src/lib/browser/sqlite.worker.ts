@@ -19,7 +19,11 @@ interface WasmDatabase {
   invoke(requestJson: string, recoveryToken?: string): string;
   remote?(requestJson: string): Promise<unknown>;
   receipt(noteId: string): string | undefined;
-  search(query: string, onHits: (hits: unknown) => void): void;
+  search(
+    query: string,
+    filtersJson: string,
+    onHits: (hits: unknown) => void
+  ): void;
   backup(): BackupParts;
   import_begin(
     manifest: string,
@@ -637,8 +641,13 @@ async function handle(request: StorageRequest): Promise<unknown> {
     case 'receipt':
       return database.receipt(request.args.id) ?? null;
     case 'search':
-      return database.search(request.args.query, (hits) =>
-        worker.postMessage({ id: request.id, partial: hits })
+      // Lets in the messages that arrived while the last search ran.
+      await new Promise((resolve) => setTimeout(resolve));
+      if (request.id !== newestSearch || !database) return;
+      return database.search(
+        request.args.query,
+        JSON.stringify(request.args.filters),
+        (hits) => worker.postMessage({ id: request.id, partial: hits })
       );
     case 'backup':
       return packBackup(database.backup());
@@ -780,11 +789,15 @@ function release() {
 // Initialization and every operation run in order, including concurrent
 // callers. A remote request runs beside them once the vault is open.
 let queue = Promise.resolve();
+/** The last search asked for. Each keystroke asks for one and only the newest
+ *  one's hits are shown, so those still waiting behind it are not run. */
+let newestSearch = 0;
 worker.onmessage = (event) => {
   let remoteRequest: StorageRequest | undefined;
   try {
     const parsed = parseRequest(event.data);
     if (parsed.method === 'remote') remoteRequest = parsed;
+    if (parsed.method === 'search') newestSearch = parsed.id;
   } catch {
     // Reported in order below.
   }
