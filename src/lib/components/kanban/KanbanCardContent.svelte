@@ -148,19 +148,13 @@
     };
   });
 
-  // The board's drag handling can swallow the click, so the pointer press
-  // acts; the click that may follow it does not act twice. Both listen in
-  // the capture phase: Svelte handles bubbling events at the root, after the
-  // board's own click listener has opened the card editor.
-  let pressed = false;
-  function openLinkedNote(event: MouseEvent | PointerEvent): void {
+  // Listens in the capture phase: Svelte handles bubbling events at the root,
+  // after the board's own click listener has opened the card editor. The
+  // press itself goes to the board, so the chip drags the card too, and the
+  // board swallows the click that ends a drag.
+  function openLinkedNote(event: MouseEvent): void {
     event.preventDefault();
     event.stopPropagation();
-    if (event.type === 'click' && pressed) {
-      pressed = false;
-      return;
-    }
-    pressed = event.type === 'pointerdown';
     const id = card.linkedNoteId;
     if (!id) return;
     if (linkTarget === 'note') requestOpenNote(id, { preview: true });
@@ -235,7 +229,6 @@
       use:tooltip={linkTarget === 'note'
         ? linkedNote?.title
         : noteLinkTargetLabel(linkTarget)}
-      onpointerdowncapture={openLinkedNote}
       onclickcapture={openLinkedNote}
     >
       {#if linkTarget === 'note' && linkedNote}

@@ -87,3 +87,31 @@ test('undo in a board text field undoes the typing, not the board', async ({
   await expect(search).not.toHaveValue('abc');
   await expect(undo).toBeEnabled();
 });
+
+test('drags a card by its linked note, which a click opens', async ({
+  page
+}) => {
+  await clickFileTreeCreateAction(page, 'New Kanban board');
+  const draft = page.getByRole('textbox', { name: 'New note' });
+  await draft.fill(`Board ${Date.now()}`);
+  await draft.press('Enter');
+  await page
+    .getByRole('button', { name: 'Add card', exact: true })
+    .first()
+    .click();
+  await page.getByPlaceholder('Search notes').fill('Welcome');
+  await page.getByRole('option', { name: /Welcome/ }).click();
+  await page.keyboard.press('Escape');
+
+  const lists = page.locator('[data-kanban-column-cards]');
+  const chip = (list: number) =>
+    lists.nth(list).getByRole('button', { name: 'Open linked note' });
+  await expect(chip(0)).toBeVisible();
+  await chip(0).dragTo(lists.nth(1));
+  await expect(chip(1)).toBeVisible();
+  const welcome = page.getByRole('tab', { name: 'Welcome', exact: true });
+  await expect(welcome).not.toHaveAttribute('aria-selected', 'true');
+
+  await chip(1).click();
+  await expect(welcome).toHaveAttribute('aria-selected', 'true');
+});
