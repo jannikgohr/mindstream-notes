@@ -80,3 +80,16 @@ async fn no_collection_is_named_like_the_apps_vault() {
         assert_eq!(body["code"].as_str(), Some("reserved_uid"), "{body:?}");
     }
 }
+
+/// A collection deleted from the start could never be written to, and as a
+/// vault it would keep the account from making one it can use.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_collection_deleted_from_the_start_is_refused() {
+    let device = Device::signup(server(), "vault-born-deleted").await;
+    for vault in [true, false] {
+        let (status, body) = device.create_deleted_collection(vault).await;
+        assert_eq!(status, 400, "vault={vault}: {body:?}");
+    }
+    let (_, status, body) = device.create_collection_as(true).await;
+    assert_eq!(status, 201, "{body:?}");
+}

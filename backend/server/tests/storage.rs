@@ -448,6 +448,37 @@ async fn deleting_an_item_releases_what_it_stored() {
     assert_eq!(dangling, 0);
 }
 
+/// Uploading the revision an item already has changes nothing. Called a
+/// deletion of the collection, it must not drop what the collection holds
+/// either, since the collection would stay without it.
+#[tokio::test]
+async fn deleting_a_collection_with_its_live_revision_is_refused() {
+    let device = Device::signup(common::server(), "live-revision-deletion").await;
+    let collection = device.create_collection().await;
+    let live = revision(&collection, false, Vec::new());
+    let live_uid = live.content.uid.clone();
+    let item = revision(&new_uid(), false, vec![chunk(1, 4 * KIB)]);
+    assert_eq!(push(&device, &collection, vec![live, item]).await.0, 200);
+
+    let mut deletion = revision(&collection, true, Vec::new());
+    deletion.content.uid = live_uid;
+    let refusal = push(&device, &collection, vec![deletion]).await;
+    assert_eq!(refusal, (409, "item_failed".to_owned()));
+
+    let pool = pool().await;
+    assert_eq!(count(&pool, "revisions", &collection).await, 1);
+    assert_eq!(count(&pool, "chunks", &collection).await, 1);
+
+    // A deletion with a revision of its own goes through, and so does its
+    // retry.
+    let mut deletion = revision(&collection, true, Vec::new());
+    let deleted_uid = deletion.content.uid.clone();
+    assert_eq!(push(&device, &collection, vec![deletion]).await.0, 200);
+    deletion = revision(&collection, true, Vec::new());
+    deletion.content.uid = deleted_uid;
+    assert_eq!(push(&device, &collection, vec![deletion]).await.0, 200);
+}
+
 /// A chunk two items share is stored once. Deleting one of the items must
 /// leave it for the other.
 #[tokio::test]

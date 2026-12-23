@@ -194,6 +194,18 @@ impl Device {
         collection: &str,
         vault: bool,
     ) -> (String, u16, Value) {
+        let (status, body) = self.create(item(collection), vault).await;
+        (collection.to_owned(), status, body)
+    }
+
+    /// Make a collection whose own item is a deletion from the start.
+    pub async fn create_deleted_collection(&self, vault: bool) -> (u16, Value) {
+        let mut deleted = item(&uid());
+        deleted.content.deleted = true;
+        self.create(deleted, vault).await
+    }
+
+    async fn create(&self, item: WireItem, vault: bool) -> (u16, Value) {
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
         struct Create {
@@ -202,15 +214,13 @@ impl Device {
             collection_type: serde_bytes::ByteBuf,
             vault: bool,
         }
-        let collection = collection.to_owned();
         let body = Create {
-            item: item(&collection),
+            item,
             collection_key: bytes(b"key"),
             collection_type: bytes(b"type"),
             vault,
         };
-        let (status, body) = self.post("/collection/", &body).await;
-        (collection, status, body)
+        self.post("/collection/", &body).await
     }
 
     /// Make a collection whose create body also names `owner` as its owner,
