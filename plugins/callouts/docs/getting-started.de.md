@@ -44,3 +44,6 @@ also auch.
   (`[!tip]-`) bleibt für andere Apps in der Notiz erhalten.
 - Nur der Markdown-Editor zeigt Callouts. Versionsverlauf und Exporte zeigen
   das Zitat so, wie es geschrieben ist.
+- Ein Backslash verhindert keinen Callout: `> \[!note]` wird zu einem, und das
+  nächste Speichern entfernt den Backslash. Schreibe die Markierung stattdessen
+  als Inline-Code.

@@ -41,3 +41,5 @@ Types ignore case, so GitHub's `[!WARNING]` works too.
   note for other apps.
 - Only the Markdown editor draws callouts. Version history and exports show
   the blockquote as written.
+- A backslash doesn't keep a quote plain: `> \[!note]` becomes a callout, and
+  the next save drops the backslash. Write the marker as inline code instead.
