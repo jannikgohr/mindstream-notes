@@ -4216,6 +4216,7 @@ dependencies = [
  "similar",
  "tar",
  "thiserror 2.0.18",
+ "unicode-normalization",
  "url",
  "uuid",
  "web-sys",

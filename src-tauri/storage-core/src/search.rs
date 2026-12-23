@@ -4,6 +4,11 @@
 //! somewhere in title + body + tags for a note to be a hit (AND semantics —
 //! matches Joplin's basic search).
 //!
+//! The same accented letter can be one character or a letter and a combining
+//! mark: macOS file names use the second form, most keyboards the first. The
+//! index holds its text in the first form (NFC), put there by [`install`]'s
+//! SQL function in the `note_search` triggers, and terms are brought to it.
+//!
 //! FTS5 ranks the hits from its trigram index with bm25, title weighted ten
 //! times the body, so no note body is read to rank them. Bodies are read one
 //! hit at a time, in rank order, to check the terms and cut the snippet, and
@@ -20,11 +25,16 @@
 //! units, as JavaScript `String#slice` does, so the UI can slice directly
 //! even past an emoji.
 
+use std::borrow::Cow;
 use std::sync::OnceLock;
 
 use regex::{Captures, Regex};
+use rusqlite::functions::FunctionFlags;
+use rusqlite::types::ToSqlOutput;
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use unicode_normalization::char::canonical_combining_class;
+use unicode_normalization::{is_nfc, is_nfc_quick, IsNormalized, UnicodeNormalization};
 
 use crate::content_stats::{cached_regex, replace_all_owned};
 use crate::error::AppResult;
@@ -55,6 +65,26 @@ pub const MAX_HITS: usize = 200;
 const FIRST_BATCH: usize = 20;
 const BATCH: usize = 60;
 
+/// Give `conn` the function `nfc`, which the `note_search` triggers call: a
+/// connection without it can't write a note's text or tags.
+/// `migrations::run` installs it.
+pub fn install(conn: &Connection) -> AppResult<()> {
+    conn.create_scalar_function(
+        c"nfc",
+        1,
+        FunctionFlags::SQLITE_UTF8
+            | FunctionFlags::SQLITE_DETERMINISTIC
+            | FunctionFlags::SQLITE_INNOCUOUS,
+        |ctx| {
+            Ok(match ctx.get_raw(0).as_str().map(nfc) {
+                Ok(Cow::Owned(composed)) => ToSqlOutput::from(composed),
+                _ => ToSqlOutput::Arg(0),
+            })
+        },
+    )?;
+    Ok(())
+}
+
 /// Search the (non-trashed) notes for `query`. An empty or whitespace-only
 /// query returns an empty result set — the UI shows a hint instead of
 /// dumping every note.
@@ -73,6 +103,7 @@ pub fn search_in_batches(
     stop: &dyn Fn() -> bool,
     on_batch: &mut dyn FnMut(Vec<SearchHit>),
 ) -> AppResult<()> {
+    let query = nfc(query);
     let terms: Vec<String> = query.split_whitespace().map(fold_case).collect();
     if terms.is_empty() {
         return Ok(());
@@ -84,36 +115,35 @@ pub fn search_in_batches(
 
     let mut text = conn.prepare_cached(NOTE_TEXT)?;
     let mut load = conn.prepare_cached(LOAD_NOTE)?;
+    let mut load_tags =
+        conn.prepare_cached("SELECT tag FROM note_tags WHERE note_id = ?1 ORDER BY tag")?;
     let mut batch = Vec::new();
     let mut found = 0;
-    for rowid in ranked_rowids(conn, query, &terms)? {
+    for rowid in ranked_rowids(conn, &query, &terms)? {
         if stop() {
             return Ok(());
         }
         let Some((title, body, tags)) = text
             .query_row([rowid], |row| {
-                let tags = serde_json::from_str::<Vec<String>>(&row.get::<_, String>(2)?).map_err(
-                    |err| {
-                        rusqlite::Error::FromSqlConversionFailure(
-                            2,
-                            rusqlite::types::Type::Text,
-                            Box::new(err),
-                        )
-                    },
-                )?;
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, tags))
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
             })
             .optional()?
         else {
             continue;
         };
-        if !all_present(&terms, &[&title, &body, &tags.join(" ")]) {
+        if !all_present(&terms, &[&title, &body, &tags]) {
             continue;
         }
         let Some(mut note) = load.query_row([rowid], row_to_summary).optional()? else {
             continue;
         };
-        note.tags = tags;
+        note.tags = load_tags
+            .query_map([&note.id], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
         let (snippet, snippet_matches) = build_snippet(&snippet_text(&body), &term_chars);
         let hit = SearchHit {
             title_matches: find_matches(&note.title, &term_chars),
@@ -164,7 +194,7 @@ fn ranked_rowids(conn: &Connection, query: &str, terms: &[String]) -> AppResult<
     )?;
     let mut rows = stmt
         .query_map([], |row| {
-            let title = fold_case(&row.get::<_, String>(1)?);
+            let title = fold_case(&nfc(&row.get::<_, String>(1)?));
             let on_title = terms.iter().filter(|t| title.contains(t.as_str())).count();
             Ok((on_title, row.get::<_, i64>(0)?))
         })?
@@ -180,13 +210,8 @@ const RANKED_BY_INDEX: &str =
      WHERE note_search MATCH ?1 AND n.trashed_at IS NULL
      ORDER BY bm25(note_search, 10.0, 1.0, 1.0), n.modified DESC";
 
-/// What a note is matched on. For PDF and ink notes the `body` column is
-/// only a JSON asset pointer; their text is in `pdf_text`, NULL until it has
-/// been extracted.
-const NOTE_TEXT: &str = "SELECT title,
-        CASE WHEN note_kind IN ('pdf', 'ink') THEN COALESCE(pdf_text, '') ELSE body END,
-        (SELECT json_group_array(tag) FROM (SELECT tag FROM note_tags WHERE note_id = n.id ORDER BY tag))
-     FROM notes n WHERE rowid = ?1";
+/// What a note is matched on, in NFC.
+const NOTE_TEXT: &str = "SELECT title, body, tags FROM note_search WHERE rowid = ?1";
 
 /// Nothing for a note in the trash or in a trashed folder.
 const LOAD_NOTE: &str = "SELECT id, parent_collection_id, title, position, created, modified,
@@ -203,6 +228,14 @@ fn all_present(terms: &[String], fields: &[&str]) -> bool {
     terms
         .iter()
         .all(|t| fields.iter().any(|f| f.contains(t.as_str())))
+}
+
+fn nfc(s: &str) -> Cow<'_, str> {
+    if is_nfc(s) {
+        Cow::Borrowed(s)
+    } else {
+        Cow::Owned(s.nfc().collect())
+    }
 }
 
 /// Per-char case folding (incl. Greek Σ → σ), which may give more chars
@@ -228,21 +261,45 @@ fn fold_case(s: &str) -> String {
     out
 }
 
-/// The chars of `fold_case(s)`, with the UTF-16 span in `s` of the char each one
-/// was folded from.
-fn lowercase_chars_with_spans(s: &str) -> (Vec<char>, Vec<(usize, usize)>) {
+/// The chars of `fold_case` of `s` in NFC, with the UTF-16 span in `s` of the
+/// chars each one came from.
+fn folded_chars_with_spans(s: &str) -> (Vec<char>, Vec<(usize, usize)>) {
     let mut lower = Vec::with_capacity(s.len());
     let mut spans = Vec::with_capacity(s.len());
-    let mut at = 0;
-    for c in s.chars() {
-        let end = at + c.len_utf16();
+    let mut push = |c: char, span| {
         for folded in c.to_lowercase() {
             lower.push(folded);
-            spans.push((at, end));
+            spans.push(span);
         }
-        at = end;
+    };
+    let mut at = 0;
+    let mut chars = s.chars().peekable();
+    while let Some(first) = chars.next() {
+        let mut cluster = vec![first];
+        while let Some(c) = chars.next_if(|&c| may_compose_with_previous(c)) {
+            cluster.push(c);
+        }
+        let start = at;
+        at += cluster.iter().map(|c| c.len_utf16()).sum::<usize>();
+        let composed: Vec<char> = cluster.iter().copied().nfc().collect();
+        if composed == cluster {
+            let mut from = start;
+            for c in cluster {
+                push(c, (from, from + c.len_utf16()));
+                from += c.len_utf16();
+            }
+        } else {
+            for c in composed {
+                push(c, (start, at));
+            }
+        }
     }
     (lower, spans)
+}
+
+/// Whether NFC may merge `c` into what comes before it, or reorder the two.
+fn may_compose_with_previous(c: char) -> bool {
+    canonical_combining_class(c) != 0 || is_nfc_quick(std::iter::once(c)) == IsNormalized::Maybe
 }
 
 /// Return the ranges of every term match in `haystack`, case-insensitively,
@@ -251,7 +308,7 @@ fn find_matches(haystack: &str, terms: &[Vec<char>]) -> Vec<MatchRange> {
     if terms.is_empty() || haystack.is_empty() {
         return Vec::new();
     }
-    let (lower_chars, spans) = lowercase_chars_with_spans(haystack);
+    let (lower_chars, spans) = folded_chars_with_spans(haystack);
     let mut raw: Vec<(usize, usize)> = Vec::new();
     for term in terms {
         if term.is_empty() || term.len() > lower_chars.len() {
@@ -587,6 +644,83 @@ mod tests {
             .map(|hit| hit.note.id)
             .collect();
         assert_eq!(ids, ["title", "body"]);
+    }
+
+    fn ids(hits: Vec<SearchHit>) -> Vec<String> {
+        hits.into_iter().map(|hit| hit.note.id).collect()
+    }
+
+    /// "Café", "한국어" and "Tiếng" as macOS and some Vietnamese keyboards
+    /// write them, next to the composed form most others write.
+    #[test]
+    fn composed_and_decomposed_text_find_each_other() {
+        let conn = vault();
+        let at = "2026-01-01T00:00:00Z";
+        note(
+            &conn,
+            "composed",
+            "Caf\u{e9}",
+            "\u{d55c}\u{ad6d}\u{c5b4}",
+            at,
+        );
+        note(
+            &conn,
+            "decomposed",
+            "Cafe\u{301}",
+            "\u{1112}\u{1161}\u{11ab}\u{1100}\u{116e}\u{11a8}\u{110b}\u{1165}",
+            at,
+        );
+        for query in [
+            "caf\u{e9}",
+            "cafe\u{301}",
+            // Two syllables once composed, too short for the index.
+            "\u{d55c}\u{ad6d}",
+            "\u{1112}\u{1161}\u{11ab}\u{1100}\u{116e}\u{11a8}",
+            "\u{d55c}\u{ad6d}\u{c5b4}",
+        ] {
+            let mut found = ids(search(&conn, query).unwrap());
+            found.sort();
+            assert_eq!(found, ["composed", "decomposed"], "{query}");
+        }
+
+        conn.execute(
+            "UPDATE notes SET title = 'Tie\u{302}\u{301}ng', body = 'ti\u{ea}\u{301}ng'
+             WHERE id = 'decomposed'",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO note_tags(note_id, tag) VALUES ('composed', 'nai\u{308}ve')",
+            [],
+        )
+        .unwrap();
+        assert_eq!(ids(search(&conn, "ti\u{1ebf}ng").unwrap()), ["decomposed"]);
+        assert_eq!(ids(search(&conn, "na\u{ef}ve").unwrap()), ["composed"]);
+
+        crate::import::writer::index_search_after(&conn, || {
+            note(&conn, "imported", "Re\u{301}sume\u{301}", "", at);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            ids(search(&conn, "r\u{e9}sum\u{e9}").unwrap()),
+            ["imported"]
+        );
+    }
+
+    #[test]
+    fn a_decomposed_title_is_highlighted_as_it_is_stored() {
+        assert_eq!(
+            highlighted("Le cafe\u{301} noir", "caf\u{e9}"),
+            ["cafe\u{301}"]
+        );
+        assert_eq!(highlighted("Le cafe\u{301} noir", "noir"), ["noir"]);
+        // The angstrom sign becomes the letter, without the digit before it.
+        assert_eq!(highlighted("10\u{212b}", "10"), ["10"]);
+        assert_eq!(highlighted("10\u{212b}", "\u{e5}"), ["\u{212b}"]);
+        // A Bengali vowel sign that could compose, after a letter it can't
+        // compose with.
+        assert_eq!(highlighted("\u{995}\u{9be}", "\u{995}"), ["\u{995}"]);
     }
 
     fn highlighted(text: &str, query: &str) -> Vec<String> {

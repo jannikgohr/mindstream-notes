@@ -178,9 +178,9 @@ pub(crate) fn index_search_after<T>(
         // What the insert trigger and then each tag trigger would leave.
         conn.execute(
             "INSERT INTO note_search(rowid, title, body, tags)
-             SELECT rowid, title,
-                    CASE WHEN note_kind IN ('pdf', 'ink') THEN COALESCE(pdf_text, '') ELSE body END,
-                    COALESCE((SELECT group_concat(tag, ' ') FROM note_tags WHERE note_id = notes.id), '')
+             SELECT rowid, nfc(title),
+                    nfc(CASE WHEN note_kind IN ('pdf', 'ink') THEN COALESCE(pdf_text, '') ELSE body END),
+                    nfc(COALESCE((SELECT group_concat(tag, ' ') FROM note_tags WHERE note_id = notes.id), ''))
              FROM notes WHERE rowid > ?1 ORDER BY rowid",
             [last_rowid],
         )?;

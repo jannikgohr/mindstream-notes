@@ -38,6 +38,8 @@ function newerState(lines: string[]) {
  *  through the app, which refuses it. */
 function writeAsNewer(d: Device, id: string, lines: string[]) {
   const db = new DatabaseSync(findDb(d.profileDir)!);
+  // The search index's triggers call it (`search::install`).
+  db.function('nfc', (text) => String(text).normalize('NFC'));
   db.prepare(
     `UPDATE notes SET yrs_state = ?, body = ?, payload_schema = 3, rev = rev + 1
       WHERE id = ?`

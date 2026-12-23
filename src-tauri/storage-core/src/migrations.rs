@@ -748,6 +748,44 @@ const MIGRATIONS: &[Migration] = &[
         );
     "#,
     },
+    Migration {
+        to: 7,
+        sql: r#"
+        -- The search index holds text in NFC (`search`), so that a letter
+        -- and its accent are found however a note spells them. `nfc` is a
+        -- function of ours, see `search::install`.
+        DROP TRIGGER note_search_insert;
+        DROP TRIGGER note_search_update;
+        DROP TRIGGER note_search_tag_insert;
+        DROP TRIGGER note_search_tag_delete;
+        DROP TRIGGER note_search_tag_update;
+        CREATE TRIGGER note_search_insert AFTER INSERT ON notes BEGIN
+            INSERT INTO note_search(rowid, title, body, tags)
+            VALUES (new.rowid, nfc(new.title), nfc(CASE WHEN new.note_kind IN ('pdf', 'ink') THEN COALESCE(new.pdf_text, '') ELSE new.body END), '');
+        END;
+        CREATE TRIGGER note_search_update AFTER UPDATE OF title, body, pdf_text, note_kind ON notes BEGIN
+            UPDATE note_search SET title = nfc(new.title),
+                body = nfc(CASE WHEN new.note_kind IN ('pdf', 'ink') THEN COALESCE(new.pdf_text, '') ELSE new.body END)
+            WHERE rowid = new.rowid;
+        END;
+        CREATE TRIGGER note_search_tag_insert AFTER INSERT ON note_tags BEGIN
+            UPDATE note_search SET tags = nfc(COALESCE((SELECT group_concat(tag, ' ') FROM note_tags WHERE note_id = new.note_id), ''))
+            WHERE rowid = (SELECT rowid FROM notes WHERE id = new.note_id);
+        END;
+        CREATE TRIGGER note_search_tag_delete AFTER DELETE ON note_tags BEGIN
+            UPDATE note_search SET tags = nfc(COALESCE((SELECT group_concat(tag, ' ') FROM note_tags WHERE note_id = old.note_id), ''))
+            WHERE rowid = (SELECT rowid FROM notes WHERE id = old.note_id);
+        END;
+        CREATE TRIGGER note_search_tag_update AFTER UPDATE ON note_tags BEGIN
+            UPDATE note_search SET tags = nfc(COALESCE((SELECT group_concat(tag, ' ') FROM note_tags WHERE note_id = old.note_id), ''))
+            WHERE rowid = (SELECT rowid FROM notes WHERE id = old.note_id);
+            UPDATE note_search SET tags = nfc(COALESCE((SELECT group_concat(tag, ' ') FROM note_tags WHERE note_id = new.note_id), ''))
+            WHERE rowid = (SELECT rowid FROM notes WHERE id = new.note_id);
+        END;
+        UPDATE note_search SET title = nfc(title), body = nfc(body), tags = nfc(tags)
+            WHERE nfc(title) <> title OR nfc(body) <> body OR nfc(tags) <> tags;
+    "#,
+    },
 ];
 
 /// What a database file is to this app.
@@ -783,8 +821,8 @@ pub fn lineage(conn: &Connection) -> AppResult<Lineage> {
 }
 
 /// Bring a database to the latest schema, put this app's rule for note
-/// versions on the connection (`note_schema`), and say whether it was empty
-/// before. One that is not of this lineage, or that a newer app wrote, is
+/// versions (`note_schema`) and its search function (`search`) on the
+/// connection, and say whether it was empty before. One that is not of this lineage, or that a newer app wrote, is
 /// refused and left untouched: what to do with such a file is the caller's
 /// decision.
 pub fn run(conn: &mut Connection) -> AppResult<bool> {
@@ -812,6 +850,8 @@ pub fn run(conn: &mut Connection) -> AppResult<bool> {
     };
     let current: u32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     log::info!("[db] current schema version = {current}");
+
+    crate::search::install(conn)?;
 
     // A migration may rebuild a table that others reference, which SQLite
     // rejects mid-way with enforcement on. The pragma is a no-op inside a
@@ -1042,6 +1082,34 @@ mod lineage_tests {
             .query_row("SELECT COUNT(*) FROM notes", [], |r| r.get(0))
             .unwrap();
         assert_eq!(notes, 1);
+    }
+
+    /// A note written before version 7, with its accents as macOS file names
+    /// have them.
+    #[test]
+    fn decomposed_text_already_in_the_search_index_is_found_after_the_upgrade() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        for m in MIGRATIONS.iter().filter(|m| m.to <= 6) {
+            conn.execute_batch(m.sql).unwrap();
+        }
+        conn.pragma_update(None, "application_id", APPLICATION_ID)
+            .unwrap();
+        conn.execute_batch(
+            "INSERT INTO notes (id, title, body, created, modified)
+             VALUES ('n', 'Menu', 'Cafe\u{301}', 1, 1), ('m', 'Plain', 'Cafe', 1, 1);
+             PRAGMA user_version = 6;",
+        )
+        .unwrap();
+
+        run(&mut conn).unwrap();
+        let hits = crate::search::search(&conn, "caf\u{e9}").unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].note.id, "n");
+        conn.execute(
+            "INSERT INTO note_search(note_search) VALUES ('integrity-check')",
+            [],
+        )
+        .unwrap();
     }
 
     #[test]

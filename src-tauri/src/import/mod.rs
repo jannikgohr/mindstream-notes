@@ -105,6 +105,7 @@ fn import_connection(path: &std::path::Path) -> AppResult<rusqlite::Connection> 
     let conn = rusqlite::Connection::open(path)?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
     mindstream_storage_core::note_schema::install(&conn)?;
+    mindstream_storage_core::search::install(&conn)?;
     // A save on the app's connection may hold the write lock for a moment
     // when the import starts.
     conn.busy_timeout(std::time::Duration::from_secs(10))?;
