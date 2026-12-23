@@ -450,6 +450,47 @@ describe('bringing the list in line with storage', () => {
     expect(localStorage.getItem('notes-app:settings:v1:vault:work')).toBe('{}');
   });
 
+  it('lists a vault again under the name it had', async () => {
+    const { vaults, manage } = await load();
+    const { createBrowserVault, renameBrowserVault } = await manage;
+    const { id } = await createBrowserVault('Work');
+    const work = await renameBrowserVault(id, 'Office');
+    directories = [vaultNamespace().directory, dir(id)];
+    // The list from before vaults kept their own names.
+    const kept = `mindstream:vault-entry:v1:vault:${id}`;
+    localStorage.removeItem(kept);
+    await vaults.reconcileVaults();
+
+    for (const damaged of [
+      '{"last":',
+      JSON.stringify({ last: id, vaults: [{ id }] })
+    ]) {
+      localStorage.setItem(INDEX_KEY, damaged);
+      await vaults.reconcileVaults();
+      expect(vaults.readVaultIndex().vaults).toContainEqual(work);
+    }
+
+    for (const unusable of ['not json', '{"name":" "}']) {
+      localStorage.setItem(kept, unusable);
+      localStorage.setItem(INDEX_KEY, '{"last":');
+      await vaults.reconcileVaults();
+      expect(vaults.readVaultIndex().vaults).toContainEqual(vault(id));
+    }
+  });
+
+  it('loads again on the vault its link names once that is listed', async () => {
+    localStorage.setItem(INDEX_KEY, '{"last":');
+    directories = [vaultNamespace().directory, dir('work')];
+    const { vaults } = await load('?vault=work');
+    const reloaded = new Promise<void>((resolve) =>
+      vi.spyOn(window.location, 'reload').mockImplementation(() => resolve())
+    );
+    expect(vaults.browserTabVaultId()).toBe('default');
+    void vaults.browserPickerReason();
+    await reloaded;
+    expect((await load('?vault=work')).vaults.browserTabVaultId()).toBe('work');
+  });
+
   it('does not bring back a deleted first vault when the list is unreadable', async () => {
     localStorage.setItem(INDEX_KEY, 'not json');
     directories = [dir('work')];

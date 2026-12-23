@@ -433,11 +433,19 @@ test('a damaged vault list is repaired from what is stored', async ({
     )
   ).toBeNull();
 
-  // Work is listed again under its id, with its notes.
-  await (await (await vaultMenu(page)).rowMenu(work))
+  // Work is listed again under its name, with its notes.
+  await (await (await vaultMenu(page)).rowMenu('Work'))
     .getByRole('menuitem', { name: 'Open in this tab' })
     .click();
-  await expectVault(page, work);
+  await expectVault(page, 'Work');
+  await expect(note(page, 'Work plan')).toBeVisible();
+
+  // A bookmark to it opens it even when the list has just lost it.
+  await page.evaluate(() =>
+    localStorage.setItem('mindstream:browser-vaults:v1', '{"last":')
+  );
+  await page.goto(`/?vault=${work}`);
+  await expectVault(page, 'Work');
   await expect(note(page, 'Work plan')).toBeVisible();
 });
 
