@@ -373,6 +373,23 @@ test('a tab whose vault another tab owns chooses one in the picker', async ({
   await expect(third).not.toHaveURL(/#join=/);
 });
 
+test('a tab waiting for a vault to come free says so', async ({
+  page,
+  context
+}) => {
+  await open(page);
+  const other = await context.newPage();
+  // The wait normally ends after a moment. Here it lasts until the vault is
+  // free, so the page can be looked at meanwhile.
+  await other.addInitScript(() => {
+    AbortSignal.timeout = () => new AbortController().signal;
+  });
+  await other.goto('/');
+  await expect(other.getByRole('status')).toHaveText('Checking open vaults...');
+  await page.close();
+  await expect(tree(other)).toBeVisible({ timeout: 20_000 });
+});
+
 /**
  * Opening a vault takes the vault list's lock. From its turn `from` at that
  * lock, this tab first waits for the gate that `closeGate` holds.
