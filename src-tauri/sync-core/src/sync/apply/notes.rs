@@ -339,19 +339,33 @@ fn apply_at(
         let version_changes = existing
             .as_ref()
             .is_some_and(|local| local.payload_schema != payload.payload_schema);
+        // A state that does not decode cannot be compared or merged. One
+        // here gives way to the pulled revision. One that came leaves the
+        // content here as it is, and nothing goes up for it.
+        let broken_here = !opaque
+            && !version_changes
+            && existing
+                .as_ref()
+                .is_some_and(|local| !yrs_doc::decodes(&local.yrs_state));
+        let broken_there =
+            !opaque && !version_changes && !broken_here && !yrs_doc::decodes(&payload.yrs_state);
         // This device already holds every update the pull brings, as when its
         // own earlier push comes back after a later save. There is nothing to
         // take: it keeps its state.
         let holds_remote = preserve_local_edits
             && !opaque
             && !version_changes
+            && !broken_here
             && existing.as_ref().is_some_and(|local| {
-                !local.yrs_state.is_empty()
-                    && yrs_doc::contains_state(&local.yrs_state, &payload.yrs_state)
+                broken_there
+                    || !local.yrs_state.is_empty()
+                        && yrs_doc::contains_state(&local.yrs_state, &payload.yrs_state)
             });
         let apart = preserve_local_edits
             && !opaque
             && !version_changes
+            && !broken_here
+            && !broken_there
             && existing
                 .as_ref()
                 .is_some_and(|local| plugin_texts_apart(local, payload));
@@ -360,6 +374,7 @@ fn apply_at(
         // with an editor's fragment.
         let mergeable = holds_remote
             || !version_changes
+                && !broken_here
                 && existing.as_ref().is_some_and(|local| {
                     let same_shape = !is_markdown(local)
                         || local.yrs_state.is_empty() == payload.yrs_state.is_empty();
@@ -472,7 +487,7 @@ fn apply_at(
         // unmergeable states, or without a local state, there is nothing to
         // compare, so the local side is assumed to carry edits.
         let local_adds_content = match &existing {
-            _ if opaque || version_changes => false,
+            _ if opaque || version_changes || broken_here || broken_there => false,
             Some(local) if !local.yrs_state.is_empty() && mergeable => {
                 !yrs_doc::contains_state(&payload.yrs_state, &local.yrs_state)
             }
@@ -514,6 +529,7 @@ fn apply_at(
                     .flatten()
             })
             .unwrap_or_else(|| match &existing {
+                Some(local) if holds_remote && broken_there => local.body.clone(),
                 Some(local) if local_body && mergeable && local_adds_content => local.body.clone(),
                 _ => payload.body.clone(),
             });

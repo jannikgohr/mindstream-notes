@@ -609,6 +609,12 @@ pub fn has_editor_content(state: &[u8]) -> bool {
     prosemirror.len(&txn) > 0
 }
 
+/// Whether `state` is a v1 update. One that is not says nothing of what it
+/// holds, and [`merge_remote`] and [`contains_state`] take it for empty.
+pub fn decodes(state: &[u8]) -> bool {
+    state.is_empty() || Update::decode_v1(state).is_ok()
+}
+
 /// Whether `container` already holds everything in `other`, so merging
 /// `other` into it would change nothing: no insert `container` lacks, no
 /// deletion it has not seen.

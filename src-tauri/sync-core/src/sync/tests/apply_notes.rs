@@ -1398,6 +1398,142 @@ fn a_pull_sends_back_an_edit_the_server_lost() {
     assert!(!unsent(&db));
 }
 
+/// A note's body, its state and whether it waits to go up.
+type Held = (String, Vec<u8>, bool);
+
+/// `note_x` with the content `state`, sent unless `unsent`, meeting the
+/// revision `theirs`. Returns what the note and its copies hold after.
+fn pull_over(
+    kind: &str,
+    state: &[u8],
+    unsent: bool,
+    theirs: &[u8],
+) -> (Held, Vec<(String, Vec<u8>)>) {
+    let db = open_memory_for_tests();
+    insert_synced_note(&db, state);
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE notes SET note_kind = ?1, body = 'Mine', rev = rev + 1",
+            params![kind],
+        )?;
+        c.execute(
+            "UPDATE notes SET pushed_rev = CASE WHEN ?1 THEN 0 ELSE rev END",
+            params![unsent],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let payload = NotePayload {
+        note_kind: kind.into(),
+        yrs_state: theirs.to_vec(),
+        body: "Theirs".into(),
+        ..remote_note("note_x", None, None)
+    };
+
+    apply_note_payload(&db, &payload, "uid_x", "etag_2", None, true).unwrap();
+
+    let (body, state, _, unsent) = content_of(&db, "note_x");
+    let copies = db
+        .with_conn(|c| {
+            let mut stmt = c.prepare("SELECT body, yrs_state FROM notes WHERE id != 'note_x'")?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+        .unwrap();
+    ((body, state, unsent), copies)
+}
+
+/// A state that does not decode says nothing of what it holds, so no side
+/// is taken to have more: nothing goes up over the server's revision for
+/// it, and nothing readable or unsent is given up for it.
+#[test]
+fn a_state_that_does_not_decode_is_neither_sent_again_nor_merged() {
+    let broken = b"not an update".to_vec();
+    let other = b"no update either".to_vec();
+    for kind in ["markdown", "freeform", "plugin.acme.board.doc"] {
+        let mine = yrs_doc::init_with_markdown("Mine");
+        let theirs = yrs_doc::init_with_markdown("Theirs");
+        let row = |body: &str, state: &[u8], unsent| (body.to_string(), state.to_vec(), unsent);
+
+        for unsent in [false, true] {
+            // Without a state its body is all there is of it.
+            for mine in [&mine, &Vec::new()] {
+                assert_eq!(
+                    pull_over(kind, mine, unsent, &broken),
+                    (row("Mine", mine, unsent), vec![]),
+                    "{kind}, unsent {unsent}: the server's does not decode"
+                );
+            }
+        }
+        for theirs in [&theirs, &other] {
+            assert_eq!(
+                pull_over(kind, &broken, false, theirs),
+                (row("Theirs", theirs, false), vec![]),
+                "{kind}: the state here does not decode"
+            );
+            assert_eq!(
+                pull_over(kind, &broken, true, theirs),
+                (
+                    // The unsent name goes up, with the server's content.
+                    row("Theirs", theirs, true),
+                    vec![("Mine".into(), broken.clone())]
+                ),
+                "{kind}: an unsent state here does not decode"
+            );
+        }
+        // Its own push coming back.
+        assert_eq!(
+            pull_over(kind, &broken, false, &broken).0 .1,
+            broken,
+            "{kind}"
+        );
+        assert!(
+            !pull_over(kind, &broken, false, &[]).0 .2,
+            "{kind}: sent over a revision without a state"
+        );
+    }
+}
+
+/// The same words kept twice as a copy, with a content that does not
+/// decode: the copy keeps the bytes it has, until content that reads comes.
+#[test]
+fn a_copy_takes_in_nothing_that_does_not_decode() {
+    let db = open_memory_for_tests();
+    insert_synced_note(&db, b"");
+    let kind = "plugin.acme.board.doc";
+    let payload = NotePayload {
+        note_kind: kind.into(),
+        yrs_state: yrs_doc::init_with_markdown("Theirs"),
+        body: "Theirs".into(),
+        ..remote_note("note_x", None, None)
+    };
+    let copy_after = |state: &[u8], etag: &str| {
+        db.with_conn(|c| {
+            Ok(c.execute(
+                "UPDATE notes SET note_kind = ?1, body = 'Mine', yrs_state = ?2, rev = rev + 1
+                  WHERE id = 'note_x'",
+                params![kind, state],
+            )?)
+        })
+        .unwrap();
+        apply_note_payload(&db, &payload, "uid_x", etag, None, true).unwrap();
+        let copies: Vec<String> = note_ids(&db)
+            .into_iter()
+            .filter(|id| id != "note_x")
+            .collect();
+        assert_eq!(copies.len(), 1);
+        body_state(&db, &copies[0])
+    };
+
+    let first = b"not an update";
+    assert_eq!(copy_after(first, "etag_2").1, first);
+    assert_eq!(copy_after(b"no update either", "etag_3").1, first);
+    let mine = yrs_doc::init_with_markdown("Mine");
+    let (body, state) = copy_after(&mine, "etag_4");
+    assert_eq!(body, "Mine");
+    assert!(yrs_doc::contains_state(&state, &mine), "still {state:?}");
+}
+
 fn history_of(db: &Db) -> Vec<(VersionAction, VersionOrigin)> {
     db.with_conn(|c| crate::history::list(c, "note_x"))
         .unwrap()
