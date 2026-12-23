@@ -45,8 +45,7 @@ export interface DiagnosticSyntax {
    *
    * May be async. The syntaxes the app ships are all synchronous, but a
    * plugin-declared grammar with patterns is computed in a Worker, since a
-   * pattern is unbounded work that has to stay off the editor thread. The one
-   * caller already runs inside an async check, so awaiting costs nothing.
+   * pattern is unbounded work that has to stay off the editor thread.
    */
   ignoreRanges(text: string): TextRange[] | Promise<TextRange[]>;
   /**

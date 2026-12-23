@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EditorView } from '@codemirror/view';
+import { typstSyntax } from '$lib/diagnostics/syntax';
 import type { Diagnostic } from '$lib/diagnostics/types';
 import { sourceDiagnostics, splitParagraphs } from './diagnostics';
 
@@ -98,6 +99,11 @@ describe('source lifecycle', () => {
   const marks = () =>
     [...view.dom.querySelectorAll('.cm-diagnostic')].map(
       (mark) => mark.textContent
+    );
+
+  const skipped = () =>
+    [...view.contentDOM.querySelectorAll('[spellcheck="false"]')].map(
+      (span) => span.textContent
     );
 
   it('maps partial and final results through edits during preparation and masks ignored text', async () => {
@@ -222,11 +228,12 @@ describe('source lifecycle', () => {
     let prepare!: (ranges: { from: number; to: number }[]) => void;
     let invalidate!: () => void;
     let enabled = true;
+    const check = vi.fn().mockResolvedValue([]);
     view = new EditorView({
       doc: 'see `code`',
       extensions: [
         sourceDiagnostics({
-          check: vi.fn().mockResolvedValue([]),
+          check,
           enabled: () => enabled,
           browserSpellcheck: true,
           syntax: {
@@ -244,10 +251,6 @@ describe('source lifecycle', () => {
         })
       ]
     });
-    const skipped = () =>
-      [...view.contentDOM.querySelectorAll('[spellcheck="false"]')].map(
-        (span) => span.textContent
-      );
     expect(view.contentDOM.getAttribute('spellcheck')).toBe('true');
     await vi.advanceTimersByTimeAsync(0);
     // Typed while the ranges were being found: they still land on `code`.
@@ -258,5 +261,23 @@ describe('source lifecycle', () => {
     enabled = false;
     invalidate();
     expect(view.contentDOM.getAttribute('spellcheck')).toBe('false');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(check).not.toHaveBeenCalled();
+  });
+
+  it('keeps the browser off ignored text from the keystroke that makes it so', () => {
+    view = new EditorView({
+      doc: '#let x = 1',
+      extensions: [
+        sourceDiagnostics({
+          check: vi.fn(),
+          browserSpellcheck: true,
+          syntax: typstSyntax
+        })
+      ]
+    });
+    expect(skipped()).toEqual(['#let x = 1']);
+    view.dispatch({ changes: { from: 0, insert: '`raww` ' } });
+    expect(skipped()).toContain('`raww`');
   });
 });
