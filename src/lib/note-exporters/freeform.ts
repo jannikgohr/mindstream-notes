@@ -8,11 +8,13 @@ import { drawingSelection } from '$lib/freeform/drawing-selection';
 import type { ExcalidrawFile } from '$lib/notes-export/excalidraw';
 import { tUiFormat } from '$lib/settings/i18n.svelte';
 import { exportFilename, saveExportFile, textFile } from './files';
+import { imageOptions } from './image-options.svelte';
 import type { NoteExporter } from './types';
 
 export interface ImageChoice {
   format: 'png' | 'svg';
   scale: number;
+  dark?: boolean;
   /** Ids selected in the open drawing; absent exports the whole drawing. */
   selection?: readonly string[];
 }
@@ -34,7 +36,7 @@ const IMAGE_CHOICES: ImageChoice[] = [
 
 export function imageExportArgs(
   scene: ExcalidrawFile,
-  { format, scale, selection }: ImageChoice
+  { format, scale, dark = false, selection }: ImageChoice
 ) {
   const visible = (scene.elements as SceneElement[]).filter(
     (element) => !element.isDeleted
@@ -68,7 +70,7 @@ export function imageExportArgs(
     appState: {
       ...scene.appState,
       exportBackground: true,
-      exportWithDarkMode: false,
+      exportWithDarkMode: dark,
       exportEmbedScene: false,
       exportScale: scale
     },
@@ -123,10 +125,14 @@ function imageExporter(choice: ImageChoice): NoteExporter {
         : name;
     },
     run: async (noteId) => {
+      const { dark } = imageOptions;
       const { title, scene } = await loadScene(noteId);
       const { exportToBlob, exportToSvg } =
         await import('@excalidraw/excalidraw');
-      const args = imageExportArgs(scene, choice);
+      const args = imageExportArgs(scene, {
+        ...choice,
+        dark
+      });
       if (choice.format === 'svg') {
         const svg = await exportToSvg(args);
         await saveExportFile(textFile(title, 'svg', svg.outerHTML));

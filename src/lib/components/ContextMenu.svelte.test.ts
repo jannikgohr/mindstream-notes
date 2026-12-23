@@ -183,6 +183,45 @@ describe('ContextMenu submenu', () => {
     expect(menuButton('Garden')?.disabled).toBe(false);
   });
 
+  it('stays open when an option in a submenu is switched', async () => {
+    let checked = $state(false);
+    const onClose = vi.fn();
+    render(ContextMenu, {
+      props: {
+        x: 10,
+        y: 10,
+        items: [
+          {
+            label: 'Export',
+            children: [
+              { label: 'PNG' },
+              {
+                label: 'Dark mode',
+                get checked() {
+                  return checked;
+                },
+                onSelect: () => (checked = !checked)
+              }
+            ]
+          }
+        ],
+        onClose
+      }
+    });
+    await openSubmenu('Export');
+    const option = document.querySelector<HTMLElement>(
+      '[role="menuitemcheckbox"]'
+    )!;
+    expect(option.textContent?.trim()).toBe('Dark mode');
+    expect(option.getAttribute('aria-checked')).toBe('false');
+    option.click();
+    await settle();
+    expect(option.getAttribute('aria-checked')).toBe('true');
+    expect(onClose).not.toHaveBeenCalled();
+    menuButton('PNG')!.click();
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
   it('opens the submenu on the side its measured width fits', async () => {
     const restore = stubLayout({ submenuWidth: 300 });
     try {

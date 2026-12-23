@@ -9,7 +9,7 @@
    */
   import { useNavOverlay } from '$lib/mobile/state.svelte';
   import { onMount, tick, untrack } from 'svelte';
-  import { ChevronRight } from '@lucide/svelte';
+  import { ChevronRight, Square, SquareCheck } from '@lucide/svelte';
   import { getSettingValue } from '$lib/settings/store.svelte';
   import PluginIcon from '$lib/plugins/PluginIcon.svelte';
   import { noteKindIcon } from './note-kind-icon';
@@ -265,7 +265,7 @@
     if (item.disabled) return;
     if (hasSubmenu(item)) return;
     item.onSelect?.();
-    onClose();
+    if (item.checked === undefined) onClose();
   }
 </script>
 
@@ -362,7 +362,10 @@
                   : null}
               <button
                 type="button"
-                role="menuitem"
+                role={child.checked === undefined
+                  ? 'menuitem'
+                  : 'menuitemcheckbox'}
+                aria-checked={child.checked}
                 disabled={child.disabled}
                 aria-label={child.hint ? child.label : undefined}
                 aria-describedby={child.hint
@@ -403,7 +406,10 @@
                     <span class="truncate">{child.label}</span>
                   {/if}
                 </span>
-                {#if child.shortcut}
+                {#if child.checked !== undefined}
+                  {@const Box = child.checked ? SquareCheck : Square}
+                  <Box class="size-4 shrink-0 text-current" />
+                {:else if child.shortcut}
                   <span class="text-xs text-current">{child.shortcut}</span>
                 {/if}
               </button>

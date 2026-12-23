@@ -10,6 +10,7 @@
  */
 
 import type { MenuItem } from './context-menu-types';
+import { imageOptions } from '$lib/note-exporters/image-options.svelte';
 import { noteTypeEnabled } from '$lib/notes/note-types';
 import {
   pluginTemplateEntries,
@@ -217,6 +218,17 @@ async function pluginCreateMenuItems(
     items.push(item);
   }
   return items;
+}
+
+function darkImagesOption(): MenuItem {
+  return {
+    id: 'freeform.dark',
+    label: tUi('export.option.darkMode'),
+    get checked() {
+      return imageOptions.dark;
+    },
+    onSelect: () => (imageOptions.dark = !imageOptions.dark)
+  };
 }
 
 export function createMenuBuilder(ctx: MenuBuildContext) {
@@ -594,14 +606,17 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
         items.push('separator', {
           label: tUi('fileTree.menu.export'),
           icon: Download,
-          children: exporters.map((exporter) => ({
-            id: exporter.id,
-            label: exporter.label,
-            onSelect: () =>
-              void ctx.runNoteExporter(id, exporter.label, () =>
-                exporter.run(id)
-              )
-          }))
+          children: [
+            ...exporters.map((exporter) => ({
+              id: exporter.id,
+              label: exporter.label,
+              onSelect: () =>
+                void ctx.runNoteExporter(id, exporter.label, () =>
+                  exporter.run(id)
+                )
+            })),
+            ...(note?.note_kind === 'freeform' ? [darkImagesOption()] : [])
+          ]
         });
       }
       if (
