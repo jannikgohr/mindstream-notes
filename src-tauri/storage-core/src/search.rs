@@ -31,7 +31,7 @@ use std::sync::OnceLock;
 use regex::{Captures, Regex};
 use rusqlite::functions::FunctionFlags;
 use rusqlite::types::ToSqlOutput;
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{named_params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use unicode_normalization::char::canonical_combining_class;
 use unicode_normalization::{is_nfc, is_nfc_quick, IsNormalized, UnicodeNormalization};
@@ -56,6 +56,20 @@ pub struct SearchHit {
     pub title_matches: Vec<MatchRange>,
     /// Ranges within `snippet` that matched any query term.
     pub snippet_matches: Vec<MatchRange>,
+}
+
+/// Which notes to look at. They apply before [`MAX_HITS`], so a filter also
+/// finds notes that rank below the best 200 without it.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SearchFilters {
+    /// Any of these kinds.
+    pub kinds: Vec<String>,
+    /// All of these tags, `work` covering `work/urgent`.
+    pub tags: Vec<String>,
+    /// Milliseconds since the Unix epoch.
+    pub edited_after: Option<i64>,
+    pub favourites_only: bool,
 }
 
 const SNIPPET_PRE_CHARS: usize = 40;
@@ -88,9 +102,15 @@ pub fn install(conn: &Connection) -> AppResult<()> {
 /// Search the (non-trashed) notes for `query`. An empty or whitespace-only
 /// query returns an empty result set — the UI shows a hint instead of
 /// dumping every note.
-pub fn search(conn: &Connection, query: &str) -> AppResult<Vec<SearchHit>> {
+pub fn search(
+    conn: &Connection,
+    query: &str,
+    filters: &SearchFilters,
+) -> AppResult<Vec<SearchHit>> {
     let mut hits = Vec::new();
-    search_in_batches(conn, query, &|| false, &mut |batch| hits.extend(batch))?;
+    search_in_batches(conn, query, filters, &|| false, &mut |batch| {
+        hits.extend(batch)
+    })?;
     Ok(hits)
 }
 
@@ -100,6 +120,7 @@ pub fn search(conn: &Connection, query: &str) -> AppResult<Vec<SearchHit>> {
 pub fn search_in_batches(
     conn: &Connection,
     query: &str,
+    filters: &SearchFilters,
     stop: &dyn Fn() -> bool,
     on_batch: &mut dyn FnMut(Vec<SearchHit>),
 ) -> AppResult<()> {
@@ -119,7 +140,7 @@ pub fn search_in_batches(
         conn.prepare_cached("SELECT tag FROM note_tags WHERE note_id = ?1 ORDER BY tag")?;
     let mut batch = Vec::new();
     let mut found = 0;
-    for rowid in ranked_rowids(conn, &query, &terms)? {
+    for rowid in ranked_rowids(conn, &query, &terms, filters)? {
         if stop() {
             return Ok(());
         }
@@ -171,12 +192,33 @@ pub fn search_in_batches(
     Ok(())
 }
 
+/// [`SearchFilters`] on the note row `n`. A filter that is not set is NULL.
+macro_rules! filtered {
+    () => {
+        " AND (:kinds IS NULL OR n.note_kind IN (SELECT value FROM json_each(:kinds)))
+          AND (:edited_after IS NULL OR n.modified >= :edited_after)
+          AND (NOT :favourites_only OR EXISTS (SELECT 1 FROM favourites f WHERE f.id = n.id))
+          AND (:tags IS NULL OR NOT EXISTS (
+              SELECT 1 FROM json_each(:tags) wanted WHERE NOT EXISTS (
+                  SELECT 1 FROM note_tags t WHERE t.note_id = n.id
+                     AND (t.tag = wanted.value
+                          OR substr(t.tag, 1, length(wanted.value) + 1) = wanted.value || '/'))))"
+    };
+}
+
 /// Notes that may match, best first. Every term still has to be checked
 /// against the note: FTS5 folds case its own way, and a short term isn't in
 /// its query at all. Notes in a trashed folder are left to [`LOAD_NOTE`],
 /// which only runs for the notes read: the `active_notes` view runs its
 /// recursive query once for each row it checks.
-fn ranked_rowids(conn: &Connection, query: &str, terms: &[String]) -> AppResult<Vec<i64>> {
+fn ranked_rowids(
+    conn: &Connection,
+    query: &str,
+    terms: &[String],
+    filters: &SearchFilters,
+) -> AppResult<Vec<i64>> {
+    let kinds = (!filters.kinds.is_empty()).then(|| json_list(&filters.kinds));
+    let tags = (!filters.tags.is_empty()).then(|| json_list(&filters.tags));
     let indexed_terms: Vec<String> = query
         .split_whitespace()
         .filter(|term| term.chars().count() >= 3)
@@ -184,31 +226,56 @@ fn ranked_rowids(conn: &Connection, query: &str, terms: &[String]) -> AppResult<
         .collect();
     if !indexed_terms.is_empty() {
         let mut stmt = conn.prepare_cached(RANKED_BY_INDEX)?;
-        let rows = stmt.query_map([indexed_terms.join(" AND ")], |row| row.get(0))?;
+        let rows = stmt.query_map(
+            named_params! {
+                ":kinds": kinds,
+                ":tags": tags,
+                ":edited_after": filters.edited_after,
+                ":favourites_only": filters.favourites_only,
+                ":terms": indexed_terms.join(" AND "),
+            },
+            |row| row.get(0),
+        )?;
         return Ok(rows.collect::<rusqlite::Result<_>>()?);
     }
 
     // `+` keeps SQLite on the covering index rather than idx_notes_trashed.
-    let mut stmt = conn.prepare_cached(
-        "SELECT rowid, title FROM notes WHERE +trashed_at IS NULL ORDER BY modified DESC",
-    )?;
+    let mut stmt = conn.prepare_cached(concat!(
+        "SELECT n.rowid, n.title FROM notes n WHERE +n.trashed_at IS NULL",
+        filtered!(),
+        " ORDER BY n.modified DESC"
+    ))?;
     let mut rows = stmt
-        .query_map([], |row| {
-            let title = fold_case(&nfc(&row.get::<_, String>(1)?));
-            let on_title = terms.iter().filter(|t| title.contains(t.as_str())).count();
-            Ok((on_title, row.get::<_, i64>(0)?))
-        })?
+        .query_map(
+            named_params! {
+                ":kinds": kinds,
+                ":tags": tags,
+                ":edited_after": filters.edited_after,
+                ":favourites_only": filters.favourites_only,
+            },
+            |row| {
+                let title = fold_case(&nfc(&row.get::<_, String>(1)?));
+                let on_title = terms.iter().filter(|t| title.contains(t.as_str())).count();
+                Ok((on_title, row.get::<_, i64>(0)?))
+            },
+        )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     rows.sort_by_key(|&(on_title, _)| std::cmp::Reverse(on_title));
     Ok(rows.into_iter().map(|(_, rowid)| rowid).collect())
 }
 
+fn json_list(values: &[String]) -> String {
+    serde_json::to_string(values).unwrap_or_default()
+}
+
 // CROSS JOIN keeps the index scan outside: given the choice, SQLite 3.51
 // walks the notes and runs the MATCH once for each.
-const RANKED_BY_INDEX: &str =
+const RANKED_BY_INDEX: &str = concat!(
     "SELECT n.rowid FROM note_search s CROSS JOIN notes n ON n.rowid = s.rowid
-     WHERE note_search MATCH ?1 AND n.trashed_at IS NULL
-     ORDER BY bm25(note_search, 10.0, 1.0, 1.0), n.modified DESC";
+     WHERE note_search MATCH :terms AND n.trashed_at IS NULL",
+    filtered!(),
+    " ORDER BY bm25(note_search, 10.0, 1.0, 1.0), n.modified DESC"
+);
 
 /// What a note is matched on, in NFC.
 const NOTE_TEXT: &str = "SELECT title, body, tags FROM note_search WHERE rowid = ?1";
@@ -589,7 +656,8 @@ mod tests {
         let mut stmt = conn
             .prepare(&format!("EXPLAIN QUERY PLAN {RANKED_BY_INDEX}"))
             .unwrap();
-        let first: String = stmt.query_row(["\"x\""], |row| row.get(3)).unwrap();
+        let mut plan = stmt.raw_query();
+        let first: String = plan.next().unwrap().unwrap().get(3).unwrap();
         assert!(first.starts_with("SCAN s VIRTUAL TABLE"), "{first}");
     }
 
@@ -606,16 +674,24 @@ mod tests {
             );
         }
         let sizes = RefCell::new(Vec::new());
-        search_in_batches(&conn, "needle", &|| false, &mut |batch| {
-            sizes.borrow_mut().push(batch.len())
-        })
+        search_in_batches(
+            &conn,
+            "needle",
+            &SearchFilters::default(),
+            &|| false,
+            &mut |batch| sizes.borrow_mut().push(batch.len()),
+        )
         .unwrap();
         assert_eq!(*sizes.borrow(), [20, 60, 60, 60]);
 
         let sent = Cell::new(0);
-        search_in_batches(&conn, "needle", &|| sent.get() > 0, &mut |batch| {
-            sent.set(sent.get() + batch.len())
-        })
+        search_in_batches(
+            &conn,
+            "needle",
+            &SearchFilters::default(),
+            &|| sent.get() > 0,
+            &mut |batch| sent.set(sent.get() + batch.len()),
+        )
         .unwrap();
         assert_eq!(sent.get(), FIRST_BATCH);
     }
@@ -638,12 +714,78 @@ mod tests {
             "lentils",
             "2026-03-01T00:00:00Z",
         );
-        let ids: Vec<String> = search(&conn, "GO")
+        let ids: Vec<String> = search(&conn, "GO", &SearchFilters::default())
             .unwrap()
             .into_iter()
             .map(|hit| hit.note.id)
             .collect();
         assert_eq!(ids, ["title", "body"]);
+    }
+
+    /// 210 notes rank above "Old", which has the word once in a long body.
+    #[test]
+    fn filters_reach_past_the_best_hits() {
+        let conn = vault();
+        let recent = "2026-06-01T00:00:00Z";
+        for i in 0..MAX_HITS + 10 {
+            note(&conn, &format!("n{i}"), "Needle", "needle zq", recent);
+        }
+        let old = "2026-01-01T00:00:00Z";
+        for (id, kind, tag) in [
+            ("board", "kanban", "work/urgent"),
+            ("text", "markdown", "workshop"),
+        ] {
+            let body = format!("{} needle zq", "hay ".repeat(500));
+            note(&conn, id, "Old", &body, old);
+            conn.execute("UPDATE notes SET note_kind = ?2 WHERE id = ?1", [id, kind])
+                .unwrap();
+            conn.execute(
+                "INSERT INTO note_tags(note_id, tag) VALUES (?1, ?2)",
+                [id, tag],
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "INSERT INTO favourites(id, created) VALUES ('board', 1)",
+            [],
+        )
+        .unwrap();
+        // `zq` is too short for the index.
+        for query in ["needle", "zq"] {
+            let found = |filters: SearchFilters| ids(search(&conn, query, &filters).unwrap());
+            let none = SearchFilters::default;
+            let best = found(none());
+            assert_eq!(best.len(), MAX_HITS);
+            assert!(!best.contains(&"board".to_string()));
+
+            let list = |values: &[&str]| values.iter().map(|v| v.to_string()).collect();
+            let kinds = |values: &[&str]| SearchFilters {
+                kinds: list(values),
+                ..none()
+            };
+            let tags = |values: &[&str]| SearchFilters {
+                tags: list(values),
+                ..none()
+            };
+            assert_eq!(found(kinds(&["kanban", "pdf"])), ["board"]);
+            assert_eq!(found(tags(&["work"])), ["board"]);
+            assert_eq!(found(tags(&["work/urgent", "work"])), ["board"]);
+            assert!(found(tags(&["work", "workshop"])).is_empty());
+            assert_eq!(
+                found(SearchFilters {
+                    favourites_only: true,
+                    ..none()
+                }),
+                ["board"]
+            );
+            let edited_after = |time| SearchFilters {
+                edited_after: crate::time::from_rfc3339(time),
+                tags: list(&["workshop"]),
+                ..none()
+            };
+            assert_eq!(found(edited_after(old)), ["text"]);
+            assert!(found(edited_after(recent)).is_empty());
+        }
     }
 
     fn ids(hits: Vec<SearchHit>) -> Vec<String> {
@@ -678,7 +820,7 @@ mod tests {
             "\u{1112}\u{1161}\u{11ab}\u{1100}\u{116e}\u{11a8}",
             "\u{d55c}\u{ad6d}\u{c5b4}",
         ] {
-            let mut found = ids(search(&conn, query).unwrap());
+            let mut found = ids(search(&conn, query, &SearchFilters::default()).unwrap());
             found.sort();
             assert_eq!(found, ["composed", "decomposed"], "{query}");
         }
@@ -694,8 +836,14 @@ mod tests {
             [],
         )
         .unwrap();
-        assert_eq!(ids(search(&conn, "ti\u{1ebf}ng").unwrap()), ["decomposed"]);
-        assert_eq!(ids(search(&conn, "na\u{ef}ve").unwrap()), ["composed"]);
+        assert_eq!(
+            ids(search(&conn, "ti\u{1ebf}ng", &SearchFilters::default()).unwrap()),
+            ["decomposed"]
+        );
+        assert_eq!(
+            ids(search(&conn, "na\u{ef}ve", &SearchFilters::default()).unwrap()),
+            ["composed"]
+        );
 
         crate::import::writer::index_search_after(&conn, || {
             note(&conn, "imported", "Re\u{301}sume\u{301}", "", at);
@@ -703,7 +851,7 @@ mod tests {
         })
         .unwrap();
         assert_eq!(
-            ids(search(&conn, "r\u{e9}sum\u{e9}").unwrap()),
+            ids(search(&conn, "r\u{e9}sum\u{e9}", &SearchFilters::default()).unwrap()),
             ["imported"]
         );
     }

@@ -3,13 +3,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::db::Db;
 use crate::error::{AppResult, CommandError, CommandResult};
-pub use mindstream_storage_core::search::{MatchRange, SearchHit};
+pub use mindstream_storage_core::search::{MatchRange, SearchFilters, SearchHit};
 use rusqlite::Connection;
 use tauri::ipc::Channel;
 use tauri::Manager;
 
 pub fn search(conn: &Connection, query: &str) -> AppResult<Vec<SearchHit>> {
-    mindstream_storage_core::search::search(conn, query).map_err(Into::into)
+    mindstream_storage_core::search::search(conn, query, &SearchFilters::default())
+        .map_err(Into::into)
 }
 
 /// The last search started. One window searches per process, and each
@@ -25,6 +26,7 @@ static LATEST_SEARCH: AtomicU64 = AtomicU64::new(0);
 pub async fn search_notes<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     query: String,
+    filters: Option<SearchFilters>,
     on_hits: Channel<Vec<SearchHit>>,
 ) -> CommandResult<usize> {
     let this_search = LATEST_SEARCH.fetch_add(1, Ordering::SeqCst) + 1;
@@ -34,6 +36,7 @@ pub async fn search_notes<R: tauri::Runtime>(
             mindstream_storage_core::search::search_in_batches(
                 c,
                 &query,
+                &filters.unwrap_or_default(),
                 &|| LATEST_SEARCH.load(Ordering::SeqCst) != this_search,
                 &mut |batch| {
                     let count = batch.len();

@@ -227,11 +227,27 @@ describe('worker transport', () => {
   });
 
   it('hands partial results to their own request and keeps it pending', async () => {
+    const filters = {
+      kinds: [],
+      tags: [],
+      editedAfter: null,
+      favouritesOnly: false
+    };
     const { client, worker } = setup();
     const first = vi.fn();
     const second = vi.fn();
-    const search = client.request('search', { query: 'a' }, undefined, first);
-    const other = client.request('search', { query: 'b' }, undefined, second);
+    const search = client.request(
+      'search',
+      { query: 'a', filters },
+      undefined,
+      first
+    );
+    const other = client.request(
+      'search',
+      { query: 'b', filters },
+      undefined,
+      second
+    );
     worker.reply({ id: 2, partial: ['b1'] });
     worker.reply({ id: 1, partial: ['a1'] });
     worker.reply({ id: 1, partial: ['a2'] });

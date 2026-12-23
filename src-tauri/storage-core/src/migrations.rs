@@ -1102,7 +1102,7 @@ mod lineage_tests {
         .unwrap();
 
         run(&mut conn).unwrap();
-        let hits = crate::search::search(&conn, "caf\u{e9}").unwrap();
+        let hits = crate::search::search(&conn, "caf\u{e9}", &Default::default()).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].note.id, "n");
         conn.execute(

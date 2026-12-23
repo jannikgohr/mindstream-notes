@@ -1,6 +1,7 @@
 import { isBrowserCommand, type BrowserRequest } from './commands';
 import { isTestVaultId } from './namespace';
 import type { ImportReport } from '../api/notes-import';
+import type { SearchFilters } from '../api/search';
 export interface ProofReport {
   schemaVersion: number;
   sqliteVersion: string;
@@ -68,7 +69,7 @@ export interface StorageMethods {
   };
   receipt: { args: { id: string }; result: string | null };
   /** Hits arrive in `partial` messages, best first, before the result. */
-  search: { args: { query: string }; result: void };
+  search: { args: { query: string; filters: SearchFilters }; result: void };
   backup: { args: undefined; result: BrowserBackup };
   importBegin: { args: { archive: Blob }; result: unknown };
   importMerge: { args: { token: string }; result: unknown };
@@ -246,9 +247,12 @@ export function parseRequest(value: unknown): StorageRequest {
       !request.args ||
       typeof request.args !== 'object' ||
       !('query' in request.args) ||
-      typeof request.args.query !== 'string'
+      typeof request.args.query !== 'string' ||
+      !('filters' in request.args) ||
+      !request.args.filters ||
+      typeof request.args.filters !== 'object'
     )
-      throw new Error('search requires a query');
+      throw new Error('search requires a query and filters');
   } else if (
     request.method === 'notesDetect' ||
     request.method === 'notesImport'

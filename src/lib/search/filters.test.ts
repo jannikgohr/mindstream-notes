@@ -4,7 +4,9 @@ import {
   EMPTY_NOTE_SEARCH_FILTERS,
   recentNotes,
   suggestFilterValues,
-  tagFilterOptions
+  tagFilterOptions,
+  toSearchFilters,
+  type NoteSearchFilters
 } from './filters';
 
 const now = Date.parse('2026-12-03T12:00:00Z');
@@ -31,11 +33,13 @@ const notes = [
   note('binned', { age: 0.1, trashed: true }),
   note('month', { age: 20, tags: ['home'] })
 ];
+const recent = (f: NoteSearchFilters, limit = 10) =>
+  recentNotes(notes, toSearchFilters(f, now), limit);
 const ids = (list: NoteSummary[]) => list.map((n) => n.id);
 
 describe('recentNotes', () => {
   it('lists live notes newest first, up to the limit', () => {
-    expect(ids(recentNotes(notes, EMPTY_NOTE_SEARCH_FILTERS, now, 3))).toEqual([
+    expect(ids(recent(EMPTY_NOTE_SEARCH_FILTERS, 3))).toEqual([
       'fresh',
       'week-board',
       'month'
@@ -44,10 +48,7 @@ describe('recentNotes', () => {
 
   it('keeps notes of any selected kind', () => {
     const f = { ...EMPTY_NOTE_SEARCH_FILTERS, kinds: ['pdf', 'kanban'] };
-    expect(ids(recentNotes(notes, f, now, 10))).toEqual([
-      'week-board',
-      'old-pdf'
-    ]);
+    expect(ids(recent(f))).toEqual(['week-board', 'old-pdf']);
   });
 
   it('combines filters', () => {
@@ -56,19 +57,12 @@ describe('recentNotes', () => {
       editedWithin: 'week' as const,
       favouritesOnly: true
     };
-    expect(ids(recentNotes(notes, f, now, 10))).toEqual(['week-board']);
+    expect(ids(recent(f))).toEqual(['week-board']);
   });
 
   it('bounds the edit window', () => {
     const within = (editedWithin: 'day' | 'week' | 'month') =>
-      ids(
-        recentNotes(
-          notes,
-          { ...EMPTY_NOTE_SEARCH_FILTERS, editedWithin },
-          now,
-          10
-        )
-      );
+      ids(recent({ ...EMPTY_NOTE_SEARCH_FILTERS, editedWithin }));
     expect(within('day')).toEqual(['fresh']);
     expect(within('week')).toEqual(['fresh', 'week-board']);
     expect(within('month')).toEqual(['fresh', 'week-board', 'month']);
@@ -76,7 +70,7 @@ describe('recentNotes', () => {
 
   it('matches a parent tag', () => {
     const f = { ...EMPTY_NOTE_SEARCH_FILTERS, tags: ['work'] };
-    expect(ids(recentNotes(notes, f, now, 10))).toEqual(['fresh']);
+    expect(ids(recent(f))).toEqual(['fresh']);
   });
 });
 

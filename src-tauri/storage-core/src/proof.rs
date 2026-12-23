@@ -47,7 +47,7 @@ pub fn verify(conn: &mut Connection) -> AppResult<ProofReport> {
     )?;
     require(hits >= 1, "FTS5 trigram insertion failed")?;
     require(
-        crate::search::search(&tx, "igram")?
+        crate::search::search(&tx, "igram", &Default::default())?
             .iter()
             .any(|hit| hit.note.id == "sqlite_proof_transaction"),
         "Shared search query failed",

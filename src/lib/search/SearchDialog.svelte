@@ -41,10 +41,11 @@
     exactFilterValue,
     hasActiveNoteSearchFilters,
     kindFilterOptions,
-    matchesNoteSearchFilters,
+    matchesSearchFilters,
     recentNotes,
     suggestFilterValues,
     tagFilterOptions,
+    toSearchFilters,
     type FilterOption,
     type NoteSearchFilters
   } from './filters';
@@ -82,12 +83,12 @@
   // From the live text, so Enter right after typing can't open a recent note.
   const browsing = $derived(searchText.length === 0);
   const filtering = $derived(hasActiveNoteSearchFilters(filters));
+  const searchFilters = $derived(toSearchFilters(filters, openedAt));
   const rows = $derived<SearchHit[]>(
     browsing
       ? recentNotes(
           Object.values(tree.notesById),
-          filters,
-          openedAt,
+          searchFilters,
           RECENT_LIMIT
         ).map((note) => ({
           note,
@@ -95,9 +96,8 @@
           title_matches: [],
           snippet_matches: []
         }))
-      : hits.filter((hit) =>
-          matchesNoteSearchFilters(hit.note, filters, openedAt)
-        )
+      : // The hits from before a new filter, until the search with it answers.
+        hits.filter((hit) => matchesSearchFilters(hit.note, searchFilters))
   );
 
   const kindOptions = $derived(
@@ -264,6 +264,7 @@
   let inflightSeq = 0;
   $effect(() => {
     const q = debouncedQuery.trim();
+    const wanted = searchFilters;
     inflightSeq += 1;
     if (!q) {
       hits = [];
@@ -281,7 +282,7 @@
       if (first) selectedIndex = 0;
       first = false;
     };
-    searchNotes(q, show)
+    searchNotes(q, wanted, show)
       .then((result) => {
         if (mine !== inflightSeq) return;
         if (first) show(result);
@@ -558,7 +559,7 @@
             onPick={(option) => applyOption(option, word)}
             onHover={(i) => (suggestionIndex = i)}
           />
-        {:else if !browsing && (loading || debouncedQuery !== searchText) && hits.length === 0}
+        {:else if !browsing && (loading || debouncedQuery !== searchText) && rows.length === 0}
           <p class="px-4 py-8 text-center text-sm text-muted-foreground">…</p>
         {:else if rows.length === 0}
           <p class="px-4 py-8 text-center text-sm text-muted-foreground">

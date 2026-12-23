@@ -11,8 +11,14 @@ vi.mock('@tauri-apps/api/core', () => ({
   Channel
 }));
 
-import { searchNotes } from './search';
+import { searchNotes, type SearchFilters } from './search';
 
+const NO_FILTERS: SearchFilters = {
+  kinds: [],
+  tags: [],
+  editedAfter: null,
+  favouritesOnly: false
+};
 const NOTE = {
   id: 'n1',
   parent_collection_id: null,
@@ -43,7 +49,9 @@ function setTauri(on: boolean): void {
 
 describe('searchNotes — browser fallback', () => {
   it('resolves to an array via the mock store', async () => {
-    await expect(searchNotes('anything')).resolves.toBeInstanceOf(Array);
+    await expect(searchNotes('anything', NO_FILTERS)).resolves.toBeInstanceOf(
+      Array
+    );
   });
 });
 
@@ -68,7 +76,7 @@ describe('searchNotes — Tauri (parse path)', () => {
     const second = { ...HIT, note: { ...NOTE, id: 'n2' } };
     answer([HIT], [second]);
     const batches: string[][] = [];
-    const hits = await searchNotes('milk', (batch) =>
+    const hits = await searchNotes('milk', NO_FILTERS, (batch) =>
       batches.push(batch.map((hit) => hit.note.id))
     );
     expect(batches).toEqual([['n1'], ['n2']]);
@@ -76,6 +84,7 @@ describe('searchNotes — Tauri (parse path)', () => {
     expect(hits[0].title_matches).toEqual([{ start: 0, end: 3 }]);
     expect(invoke).toHaveBeenCalledWith('search_notes', {
       query: 'milk',
+      filters: NO_FILTERS,
       onHits: expect.any(Channel)
     });
   });
@@ -87,7 +96,7 @@ describe('searchNotes — Tauri (parse path)', () => {
       return 1;
     });
     let settled = false;
-    const pending = searchNotes('milk').then((hits) => {
+    const pending = searchNotes('milk', NO_FILTERS).then((hits) => {
       settled = true;
       return [...hits];
     });
@@ -103,20 +112,22 @@ describe('searchNotes — Tauri (parse path)', () => {
       args.onHits.onmessage({});
       return 1;
     });
-    await expect(searchNotes('x')).rejects.toThrow(
+    await expect(searchNotes('x', NO_FILTERS)).rejects.toThrow(
       /search hits must be an array/
     );
   });
 
   it('throws when a match-range list is not an array', async () => {
     answer([{ ...HIT, title_matches: 'nope' }]);
-    await expect(searchNotes('x')).rejects.toThrow(
+    await expect(searchNotes('x', NO_FILTERS)).rejects.toThrow(
       /title_matches must be an array/
     );
   });
 
   it('throws when a match range is missing an endpoint', async () => {
     answer([{ ...HIT, snippet_matches: [{ start: 1 }] }]);
-    await expect(searchNotes('x')).rejects.toThrow(/match range.end/);
+    await expect(searchNotes('x', NO_FILTERS)).rejects.toThrow(
+      /match range.end/
+    );
   });
 });
