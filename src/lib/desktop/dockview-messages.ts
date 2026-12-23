@@ -1,22 +1,21 @@
 import type { DockviewMessages } from 'dockview';
-import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
+import { tUi, tUiFormat, type UiKey } from '$lib/settings/i18n.svelte';
 
 /**
  * Dockview's screen-reader messages in the current language. Dockview 8.2
  * defines keyboard-move messages too but never calls them, so they stay out.
  */
 export function dockviewMessages(): Partial<DockviewMessages> {
-  const titled = (key: string) => (title: string) =>
-    tUiFormat(`desktop.dock.${key}`, { title });
+  const titled = (key: UiKey) => (title: string) => tUiFormat(key, { title });
   return {
-    panelOpened: titled('panelOpened'),
-    panelClosed: titled('panelClosed'),
-    groupMaximized: titled('groupMaximized'),
-    groupRestored: titled('groupRestored'),
-    groupFloated: titled('groupFloated'),
-    groupDocked: titled('groupDocked'),
-    groupPoppedOut: titled('groupPoppedOut'),
-    closeTab: titled('closeTab'),
+    panelOpened: titled('desktop.dock.panelOpened'),
+    panelClosed: titled('desktop.dock.panelClosed'),
+    groupMaximized: titled('desktop.dock.groupMaximized'),
+    groupRestored: titled('desktop.dock.groupRestored'),
+    groupFloated: titled('desktop.dock.groupFloated'),
+    groupDocked: titled('desktop.dock.groupDocked'),
+    groupPoppedOut: titled('desktop.dock.groupPoppedOut'),
+    closeTab: titled('desktop.dock.closeTab'),
     closeTabPlain: () => tUi('desktop.dock.closeTabPlain')
   };
 }

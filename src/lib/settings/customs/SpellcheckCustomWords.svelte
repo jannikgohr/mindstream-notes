@@ -8,7 +8,6 @@
    * would be permanent and invisible, since a word in the personal
    * dictionary is by definition one that no longer gets flagged.
    */
-  import { onMount } from 'svelte';
   import { Trash2 } from '@lucide/svelte';
   import { Button } from '$lib/components/ui/button';
   import {
@@ -17,21 +16,12 @@
     removeCustomWord
   } from '$lib/diagnostics/custom-dictionary.svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
-  import { isMobile } from '$lib/platform';
 
   interface Props {
     searchQuery?: string;
   }
 
   let { searchQuery = '' }: Props = $props();
-
-  // isMobile() reads navigator.userAgent, so it cannot run during SSR —
-  // resolve it after mount and let the hint re-render (same pattern as
-  // NoteEditor). Desktop wording is the safe default while it is unset.
-  let touch = $state(false);
-  onMount(() => {
-    touch = isMobile();
-  });
 
   $effect(() => {
     void loadCustomDictionary();
@@ -49,11 +39,7 @@
 <div class="mt-2">
   {#if customDictionary.words.length === 0}
     <p class="text-xs text-muted-foreground">
-      {tUi(
-        touch
-          ? 'language.spellcheck.customWords.emptyTouch'
-          : 'language.spellcheck.customWords.empty'
-      )}
+      {tUi('language.spellcheck.customWords.empty')}
     </p>
   {:else}
     <div class="flex flex-wrap gap-1.5">

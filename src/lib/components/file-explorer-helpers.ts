@@ -6,7 +6,7 @@ import {
   type DesktopNoteSource,
   type TrashScope
 } from '$lib/stores/note-source.svelte';
-import { tUi } from '$lib/settings/i18n.svelte';
+import { tUi, type UiKey } from '$lib/settings/i18n.svelte';
 
 export type DraftKind = 'note' | 'folder' | 'drawing' | 'ink' | 'kanban';
 export type Draft = {
@@ -65,7 +65,7 @@ export type Drag =
 
 export const FILE_EXPLORER_SOURCES: {
   id: DesktopNoteSource;
-  labelKey: string;
+  labelKey: UiKey;
   icon: IconComponent;
 }[] = [
   {

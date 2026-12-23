@@ -13,6 +13,8 @@ in the [documentation index](../README.md).
   note, and everything outside the editor that depends on them
 - [Theming](theming.md): the colour, elevation and radius tokens and how to use
   them
+- [Translations](translations.md): adding strings and languages, plurals and
+  text for one platform
 - [Bits UI](bits-ui.md): maintaining dialogs and their tests
 - [Developing the sync server](server-development.md): its tests, coverage,
   conformance run and benchmark

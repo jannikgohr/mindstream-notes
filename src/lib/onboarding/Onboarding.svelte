@@ -262,7 +262,7 @@
           role="group"
           aria-label={tUi('onboarding.account.title')}
         >
-          {#each ['local-only', 'self-hosted', 'managed'] as target (target)}
+          {#each ['local-only', 'self-hosted', 'managed'] as const as target (target)}
             {@const Icon =
               target === 'local-only'
                 ? HardDrive
@@ -415,7 +415,7 @@
                 </p>
               </div>
               <dl class="space-y-2 text-sm">
-                {#each ['h1', 'bulletList', 'orderedList', 'codeBlock'] as command (command)}
+                {#each ['h1', 'bulletList', 'orderedList', 'codeBlock'] as const as command (command)}
                   <div class="flex flex-wrap justify-between gap-2">
                     <dt class="text-muted-foreground">
                       {tUi(`hotkeys.command.editor.markdown.${command}`)}
@@ -454,14 +454,14 @@
           role="group"
           aria-label={tUi('onboarding.start.title')}
         >
-          {#each ['welcome', 'blank', 'none'] as kind (kind)}
+          {#each ['welcome', 'blank', 'none'] as const as kind (kind)}
             <button
               type="button"
               class="choice"
               class:selected={chosenContent === kind}
               aria-pressed={chosenContent === kind}
               disabled={busy}
-              onclick={() => (content = kind as typeof content)}
+              onclick={() => (content = kind)}
             >
               <FileText
                 class="choice-icon size-5 text-accent-brand"

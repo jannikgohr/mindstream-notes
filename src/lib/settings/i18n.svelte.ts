@@ -1,6 +1,6 @@
 import { isTauri } from '$lib/api/core';
-import { getPlatform } from '$lib/platform';
-import type { I18nBundle, I18nEntry } from './types';
+import { getPlatform, isMobile } from '$lib/platform';
+import type { I18nBundle, I18nVariant } from './types';
 import { isBrowserDemo } from '$lib/browser/demo';
 import enBundle from './i18n/en.json';
 
@@ -11,6 +11,9 @@ const lazyBundles = import.meta.glob<{ default: I18nBundle }>([
   './i18n/*.json',
   '!./i18n/en.json'
 ]);
+
+/** A `ui` string's key, without its `:variant` forms; checked against en.json. */
+export type UiKey = Exclude<keyof typeof enBundle.ui, `${string}:${string}`>;
 
 export const DEFAULT_LANGUAGE = 'en';
 export const LANGUAGE_STORAGE_KEY = 'notes-app:language';
@@ -106,33 +109,71 @@ export function setLanguage(code: string) {
   }
 }
 
+/**
+ * The variants that apply here, in the order a lookup tries them. A key
+ * `x:<variant>` replaces `x` while its variant applies; the first one present
+ * wins, so the most specific context goes first.
+ */
+export function activeVariants(): I18nVariant[] {
+  const out: I18nVariant[] = [];
+  if (isBrowserDemo()) out.push('demo');
+  if (!isTauri()) out.push('browser');
+  const platform = getPlatform();
+  if (platform) out.push(platform);
+  if (isMobile()) out.push('mobile');
+  return out;
+}
+
+const variantBasesByMap = new WeakMap<object, Set<string>>();
+
+/** Keys in `map` that have at least one `:variant` form. */
+function variantBases(map: object): Set<string> {
+  let bases = variantBasesByMap.get(map);
+  if (!bases) {
+    bases = new Set();
+    for (const key of Object.keys(map)) {
+      const split = key.lastIndexOf(':');
+      if (split > 0) bases.add(key.slice(0, split));
+    }
+    variantBasesByMap.set(map, bases);
+  }
+  return bases;
+}
+
+/** `map[key]`, or the form of it for the first active variant that has one. */
+function pick(map: object | undefined, key: string): string | undefined {
+  if (!map) return undefined;
+  const entries = map as Record<string, unknown>;
+  if (variantBases(map).has(key)) {
+    for (const variant of activeVariants()) {
+      const text = entries[`${key}:${variant}`];
+      if (typeof text === 'string') return text;
+    }
+  }
+  const text = entries[key];
+  return typeof text === 'string' ? text : undefined;
+}
+
 /** Look up a label by id from the active bundle, with English fallback. */
 export function tLabel(
   scope: 'categories' | 'sections' | 'settings',
   id: string
 ): string {
-  const active = i18n.bundle[scope]?.[id];
-  if (active?.label) return active.label;
-  const fb = FALLBACK[scope]?.[id];
-  if (fb?.label) return fb.label;
-  return labelResolver?.label(scope, id) ?? id;
+  return (
+    pick(i18n.bundle[scope]?.[id], 'label') ??
+    pick(FALLBACK[scope]?.[id], 'label') ??
+    labelResolver?.label(scope, id) ??
+    id
+  );
 }
 
 export function tDescription(
   scope: 'categories' | 'sections' | 'settings',
   id: string
 ): string | undefined {
-  const platform = getPlatform();
-  const inBrowser = !isTauri();
-  const demo = isBrowserDemo();
-  const pick = (entry: I18nEntry | undefined) =>
-    (demo ? entry?.descriptionInDemo : undefined) ??
-    (inBrowser ? entry?.descriptionInBrowser : undefined) ??
-    (platform ? entry?.descriptionByPlatform?.[platform] : undefined) ??
-    entry?.description;
   return (
-    pick(i18n.bundle[scope]?.[id]) ??
-    pick(FALLBACK[scope]?.[id]) ??
+    pick(i18n.bundle[scope]?.[id], 'description') ??
+    pick(FALLBACK[scope]?.[id], 'description') ??
     labelResolver?.description(scope, id)
   );
 }
@@ -141,15 +182,15 @@ export function tDescription(
 export function tValue(settingId: string, value: string): string {
   const key = `${settingId}.${value}`;
   return (
-    i18n.bundle.values?.[key] ??
-    FALLBACK.values?.[key] ??
+    pick(i18n.bundle.values, key) ??
+    pick(FALLBACK.values, key) ??
     labelResolver?.value(settingId, value) ??
     value
   );
 }
 
-export function tUi(key: keyof I18nBundle['ui']): string {
-  return i18n.bundle.ui?.[key] ?? FALLBACK.ui?.[key] ?? key;
+export function tUi(key: UiKey): string {
+  return pick(i18n.bundle.ui, key) ?? pick(FALLBACK.ui, key) ?? key;
 }
 
 /**
@@ -163,12 +204,56 @@ export function tUi(key: keyof I18nBundle['ui']): string {
  * out mangled.
  */
 export function tUiFormat(
-  key: keyof I18nBundle['ui'],
+  key: UiKey,
   vars: Record<string, string | number>
 ): string {
-  return tUi(key).replace(/\{(\w+)\}/g, (slot, name: string) =>
+  return fill(tUi(key), vars);
+}
+
+function fill(text: string, vars: Record<string, string | number>): string {
+  return text.replace(/\{(\w+)\}/g, (slot, name: string) =>
     name in vars ? String(vars[name]) : slot
   );
+}
+
+type PluralBase<K> = K extends `${infer Base}.other` ? Base : never;
+/** A `ui` key with plural forms: `key.one`, `key.few`, …, and `key.other`. */
+export type PluralKey = PluralBase<UiKey>;
+
+const pluralRules = new Map<string, Intl.PluralRules>();
+
+function pluralForm(
+  bundle: I18nBundle,
+  language: string,
+  key: string,
+  count: number
+) {
+  let rules = pluralRules.get(language);
+  if (!rules) {
+    rules = new Intl.PluralRules(language);
+    pluralRules.set(language, rules);
+  }
+  return (
+    pick(bundle.ui, `${key}.${rules.select(count)}`) ??
+    pick(bundle.ui, `${key}.other`)
+  );
+}
+
+/**
+ * The form of `key` for `count` in the active language, with `{count}` and
+ * `vars` filled in. The active language is tried whole before English, so a
+ * missing form never mixes in English grammar.
+ */
+export function tUiCount(
+  key: PluralKey,
+  count: number,
+  vars: Record<string, string | number> = {}
+): string {
+  const text =
+    pluralForm(i18n.bundle, i18n.language, key, count) ??
+    pluralForm(FALLBACK, DEFAULT_LANGUAGE, key, count) ??
+    key;
+  return fill(text, { count, ...vars });
 }
 
 // Initialize language from localStorage on first load (browser-only).

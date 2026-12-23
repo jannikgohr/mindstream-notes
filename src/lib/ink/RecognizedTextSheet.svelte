@@ -8,7 +8,7 @@
   import { listen, TauriEventName } from '$lib/api/events';
   import { inkRecognizedText, type RecognizedPage } from '$lib/api/plugin-jobs';
   import { toErrorMessage } from '$lib/api/errors';
-  import { tUi } from '$lib/settings/i18n.svelte';
+  import { tUi, type UiKey } from '$lib/settings/i18n.svelte';
   import { useNavOverlay } from '$lib/mobile/state.svelte';
 
   interface Props {
@@ -44,7 +44,7 @@
     () => (open = false)
   );
 
-  const status: Record<RecognizedPage['status'], string> = {
+  const status: Record<RecognizedPage['status'], UiKey> = {
     current: 'ink.recognizedText.current',
     outdated: 'ink.recognizedText.outdated',
     'not-read': 'ink.recognizedText.notRead',

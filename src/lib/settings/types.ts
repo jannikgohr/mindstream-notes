@@ -216,16 +216,19 @@ export interface SettingsSchema {
  * Translation bundle. Same shape for every language; keys are stable so a
  * new bundle just translates the strings.
  */
-export interface I18nEntry {
+/**
+ * Where a string can differ: `demo` is the Pages demo, `browser` any browser
+ * tab, `mobile` Android and iOS. A bundle key `x:<variant>` replaces `x`
+ * there; `activeVariants()` in i18n.svelte.ts sets the order they win in.
+ */
+export type I18nVariant = 'demo' | 'browser' | Platform | 'mobile';
+
+export type I18nEntry = {
   label: string;
   description?: string;
-  /** Replaces `description` on these platforms, for text that only fits one OS. */
-  descriptionByPlatform?: Partial<Record<Platform, string>>;
-  /** Replaces both in a plain browser tab, for text that only fits the native app. */
-  descriptionInBrowser?: string;
-  /** Replaces all of them in the Pages demo, which can't sign in or install. */
-  descriptionInDemo?: string;
-}
+} & {
+  [K in `${'label' | 'description'}:${I18nVariant}`]?: string;
+};
 
 export interface I18nBundle {
   language: string;

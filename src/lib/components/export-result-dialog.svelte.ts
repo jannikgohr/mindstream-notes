@@ -14,6 +14,7 @@ import type {
 } from '$lib/api';
 import type { ExportReport } from '$lib/notes-export';
 import { formatBytes } from '$lib/utils';
+import type { PluralKey, UiKey } from '$lib/settings/i18n.svelte';
 
 /**
  * Tones are SEMANTIC, not decorative. They previously named hues
@@ -43,32 +44,32 @@ export type DataResultIcon =
 export interface DataResultChip {
   count?: number;
   countText?: string;
-  countTextKey?: string;
-  oneKey?: string;
-  otherKey?: string;
-  labelKey?: string;
-  statusKey: string;
+  countTextKey?: UiKey;
+  /** With `count`, the label in the form for that count. */
+  pluralKey?: PluralKey;
+  labelKey?: UiKey;
+  statusKey: UiKey;
   icon: DataResultIcon;
   tone: DataResultTone;
   show?: boolean;
 }
 
 export interface DataResultAction {
-  labelKey: string;
+  labelKey: UiKey;
   value: string;
   variant?: 'default' | 'destructive' | 'ghost' | 'outline';
 }
 
 export interface DataResultLocation {
-  labelKey: string;
-  actionLabelKey: string;
+  labelKey: UiKey;
+  actionLabelKey: UiKey;
   path: string;
   openPath?: string;
 }
 
 export interface DataResultOptions {
-  titleKey: string;
-  descriptionKey?: string;
+  titleKey: UiKey;
+  descriptionKey?: UiKey;
   descriptionValues?: Record<string, string | number | boolean>;
   headerIcon: DataResultIcon;
   tone: DataResultTone;
@@ -120,8 +121,7 @@ export function showExportResult(
     chips: [
       {
         count: report.markdown_written,
-        oneKey: 'data.exportVault.chip.notes.one',
-        otherKey: 'data.exportVault.chip.notes.other',
+        pluralKey: 'data.exportVault.chip.notes',
         statusKey: 'data.exportVault.chip.notes.status',
         icon: 'fileText',
         tone: 'neutral',
@@ -129,8 +129,7 @@ export function showExportResult(
       },
       {
         count: report.kanban_written,
-        oneKey: 'data.exportVault.chip.boards.one',
-        otherKey: 'data.exportVault.chip.boards.other',
+        pluralKey: 'data.exportVault.chip.boards',
         statusKey: 'data.exportVault.chip.boards.status',
         icon: 'fileText',
         tone: 'neutral',
@@ -138,8 +137,7 @@ export function showExportResult(
       },
       {
         count: report.typst_written,
-        oneKey: 'data.exportVault.chip.typst.one',
-        otherKey: 'data.exportVault.chip.typst.other',
+        pluralKey: 'data.exportVault.chip.typst',
         statusKey: 'data.exportVault.chip.typst.status',
         icon: 'fileText',
         tone: 'neutral',
@@ -147,8 +145,7 @@ export function showExportResult(
       },
       {
         count: report.pdf_written,
-        oneKey: 'data.exportVault.chip.pdfs.one',
-        otherKey: 'data.exportVault.chip.pdfs.other',
+        pluralKey: 'data.exportVault.chip.pdfs',
         statusKey: 'data.exportVault.chip.pdfs.status',
         icon: 'fileType',
         tone: 'neutral',
@@ -156,8 +153,7 @@ export function showExportResult(
       },
       {
         count: report.ink_written,
-        oneKey: 'data.exportVault.chip.inkNotes.one',
-        otherKey: 'data.exportVault.chip.inkNotes.other',
+        pluralKey: 'data.exportVault.chip.inkNotes',
         statusKey: 'data.exportVault.chip.inkNotes.status',
         icon: 'feather',
         tone: 'neutral',
@@ -165,8 +161,7 @@ export function showExportResult(
       },
       {
         count: report.freeform_written,
-        oneKey: 'data.exportVault.chip.diagrams.one',
-        otherKey: 'data.exportVault.chip.diagrams.other',
+        pluralKey: 'data.exportVault.chip.diagrams',
         statusKey: 'data.exportVault.chip.diagrams.status',
         icon: 'pencilRuler',
         tone: 'neutral',
@@ -174,8 +169,7 @@ export function showExportResult(
       },
       {
         count: report.assets_written,
-        oneKey: 'data.exportVault.chip.attachments.one',
-        otherKey: 'data.exportVault.chip.attachments.other',
+        pluralKey: 'data.exportVault.chip.attachments',
         statusKey: 'data.exportVault.chip.attachments.status',
         icon: 'paperclip',
         tone: 'neutral',
@@ -183,8 +177,7 @@ export function showExportResult(
       },
       {
         count: report.errors,
-        oneKey: 'data.exportVault.chip.errors.one',
-        otherKey: 'data.exportVault.chip.errors.other',
+        pluralKey: 'data.exportVault.chip.errors',
         statusKey: 'data.exportVault.chip.errors.status',
         icon: 'alertTriangle',
         tone: 'destructive',
@@ -250,8 +243,7 @@ export function showMergeResult(report: MergeReport): Promise<string> {
       ),
       {
         count: report.assets_added,
-        oneKey: 'data.import.merge.chip.attachments.one',
-        otherKey: 'data.import.merge.chip.attachments.other',
+        pluralKey: 'data.import.merge.chip.attachments',
         statusKey: 'data.import.merge.chip.attachments.status',
         icon: 'paperclip',
         tone: 'neutral',
@@ -259,8 +251,7 @@ export function showMergeResult(report: MergeReport): Promise<string> {
       },
       {
         count: report.notes_orphaned,
-        oneKey: 'data.import.merge.chip.orphaned.one',
-        otherKey: 'data.import.merge.chip.orphaned.other',
+        pluralKey: 'data.import.merge.chip.orphaned',
         statusKey: 'data.import.merge.chip.orphaned.status',
         icon: 'alertTriangle',
         tone: report.notes_orphaned > 0 ? 'warning' : 'success',
@@ -305,8 +296,7 @@ export function showImportResult(report: ImportReport): Promise<string> {
       ),
       {
         count: report.links_resolved,
-        oneKey: 'data.importNotes.chip.links.one',
-        otherKey: 'data.importNotes.chip.links.other',
+        pluralKey: 'data.importNotes.chip.links',
         statusKey: 'data.importNotes.chip.links.status',
         icon: 'gitMerge',
         tone: 'success',
@@ -314,8 +304,7 @@ export function showImportResult(report: ImportReport): Promise<string> {
       },
       {
         count: report.links_unresolved,
-        oneKey: 'data.importNotes.chip.unresolved.one',
-        otherKey: 'data.importNotes.chip.unresolved.other',
+        pluralKey: 'data.importNotes.chip.unresolved',
         statusKey: 'data.importNotes.chip.unresolved.status',
         icon: 'alertTriangle',
         tone: 'warning',
@@ -323,8 +312,7 @@ export function showImportResult(report: ImportReport): Promise<string> {
       },
       {
         count: report.placeholders_created,
-        oneKey: 'data.importNotes.chip.placeholders.one',
-        otherKey: 'data.importNotes.chip.placeholders.other',
+        pluralKey: 'data.importNotes.chip.placeholders',
         statusKey: 'data.importNotes.chip.placeholders.status',
         icon: 'feather',
         tone: 'neutral',
@@ -332,8 +320,7 @@ export function showImportResult(report: ImportReport): Promise<string> {
       },
       {
         count: report.attachments_imported,
-        oneKey: 'data.result.chip.attachments.one',
-        otherKey: 'data.result.chip.attachments.other',
+        pluralKey: 'data.result.chip.attachments',
         statusKey: 'data.importNotes.chip.attachments.status',
         icon: 'paperclip',
         tone: 'neutral',
@@ -341,8 +328,7 @@ export function showImportResult(report: ImportReport): Promise<string> {
       },
       {
         count: report.attachments_deduplicated,
-        oneKey: 'data.result.chip.attachments.one',
-        otherKey: 'data.result.chip.attachments.other',
+        pluralKey: 'data.result.chip.attachments',
         statusKey: 'data.importNotes.chip.deduplicated.status',
         icon: 'hardDrive',
         tone: 'success',
@@ -350,8 +336,7 @@ export function showImportResult(report: ImportReport): Promise<string> {
       },
       {
         count: report.attachments_too_large,
-        oneKey: 'data.result.chip.attachments.one',
-        otherKey: 'data.result.chip.attachments.other',
+        pluralKey: 'data.result.chip.attachments',
         statusKey: 'data.importNotes.chip.tooLarge.status',
         icon: 'alertTriangle',
         tone: 'warning',
@@ -359,8 +344,7 @@ export function showImportResult(report: ImportReport): Promise<string> {
       },
       {
         count: report.errors,
-        oneKey: 'data.importNotes.chip.errors.one',
-        otherKey: 'data.importNotes.chip.errors.other',
+        pluralKey: 'data.importNotes.chip.errors',
         statusKey: 'data.importNotes.chip.errors.status',
         icon: 'alertTriangle',
         tone: 'destructive',
@@ -418,11 +402,10 @@ export function showRestoreReadyResult(
   });
 }
 
-function notesChip(count: number, statusKey: string): DataResultChip {
+function notesChip(count: number, statusKey: UiKey): DataResultChip {
   return {
     count,
-    oneKey: 'data.result.chip.notes.one',
-    otherKey: 'data.result.chip.notes.other',
+    pluralKey: 'data.result.chip.notes',
     statusKey,
     icon: 'fileText',
     tone: 'neutral',
@@ -430,11 +413,10 @@ function notesChip(count: number, statusKey: string): DataResultChip {
   };
 }
 
-function foldersChip(count: number, statusKey: string): DataResultChip {
+function foldersChip(count: number, statusKey: UiKey): DataResultChip {
   return {
     count,
-    oneKey: 'data.result.chip.folders.one',
-    otherKey: 'data.result.chip.folders.other',
+    pluralKey: 'data.result.chip.folders',
     statusKey,
     icon: 'folder',
     tone: 'neutral',
@@ -442,7 +424,7 @@ function foldersChip(count: number, statusKey: string): DataResultChip {
   };
 }
 
-function attachmentBytesChip(bytes: number, statusKey: string): DataResultChip {
+function attachmentBytesChip(bytes: number, statusKey: UiKey): DataResultChip {
   return {
     countText: formatBytes(bytes),
     labelKey: 'data.result.chip.attachments.label',

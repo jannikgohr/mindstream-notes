@@ -59,10 +59,10 @@ The commit body has no line-length limit, so wrap it however reads best.
 `pnpm install` sets up husky, so these run on their own. If one fails it blocks
 the commit; fix the underlying issue rather than skipping the hook.
 
-| Hook           | What it runs                                                                                                                     |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| **pre-commit** | `lint-staged` (prettier `--check` on staged web/docs files, and the theme lint on staged `src/` files), then `format:rust:check` |
-| **commit-msg** | `commitlint` (the rules above)                                                                                                   |
+| Hook           | What it runs                                                                                                                                                                                      |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **pre-commit** | `lint-staged` (prettier `--check` on staged web/docs files, the theme lint on staged `src/` files, and the translation lint when a bundle or plugin manifest is staged), then `format:rust:check` |
+| **commit-msg** | `commitlint` (the rules above)                                                                                                                                                                    |
 
 One thing to know about the pre-commit step: prettier runs in check mode, not
 write mode, so it complains about unformatted files instead of fixing them for

@@ -41,7 +41,7 @@
   import { formatNoteDateTime } from '$lib/date-time';
   import { findShareScopeCollectionId } from '$lib/notes/share-users';
   import { pdfAssetIdFromBody } from '$lib/pdf/viewer-helpers';
-  import { tUi } from '$lib/settings/i18n.svelte';
+  import { tUi, tUiCount } from '$lib/settings/i18n.svelte';
   import { getSettingValue } from '$lib/settings/store.svelte';
   import { ui } from '$lib/state.svelte';
   import { setNoteFavourite, tree } from '$lib/stores/tree.svelte';
@@ -236,11 +236,7 @@
   const attachmentCount = $derived(extractAssetIds(noteBody).length);
   const contentSummary = $derived.by(() => {
     if (!statsReady) return '…';
-    const words = tUi(
-      wordCount === 1
-        ? 'metadata.content.wordCount.one'
-        : 'metadata.content.wordCount.other'
-    ).replace('{count}', String(wordCount));
+    const words = tUiCount('metadata.content.wordCount', wordCount);
     if (wordCount === 0) return words;
     const minutes = Math.max(1, Math.ceil(wordCount / 200));
     return `${words} · ${tUi('metadata.content.readingTime').replace(
@@ -299,9 +295,7 @@
   }
 
   function attachmentsValue(count: number): string {
-    const key =
-      count === 1 ? 'metadata.attachments.one' : 'metadata.attachments.other';
-    return tUi(key).replace('{count}', String(count));
+    return tUiCount('metadata.attachments', count);
   }
 
   function accessLabel(level: CollectionShareAccessLevel): string {
@@ -344,11 +338,7 @@
   }
 
   function pendingInvitesLabel(count: number): string {
-    const key =
-      count === 1
-        ? 'metadata.sharing.pending.one'
-        : 'metadata.sharing.pending.other';
-    return tUi(key).replace('{count}', String(count));
+    return tUiCount('metadata.sharing.pending', count);
   }
 </script>
 

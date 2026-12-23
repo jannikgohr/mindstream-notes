@@ -1,13 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { CommandErrorCode } from '$lib/api/core';
 import { toasts } from '$lib/components/toast.svelte';
-import de from '$lib/settings/i18n/de.json';
-import en from '$lib/settings/i18n/en.json';
 import {
   describeRefusal,
   describeSignInRefusal,
   REASON_CODE_REQUIRED,
-  REFUSAL_UI_KEYS,
   refusalReason,
   toastRefusal
 } from './refusal';
@@ -130,12 +127,5 @@ describe('toastRefusal', () => {
     const failure = new Error('disk full');
     expect(() => toastRefusal(failure)).toThrow(failure);
     expect(toasts.items).toHaveLength(before + 1);
-  });
-});
-
-describe('the sentences', () => {
-  it.each(REFUSAL_UI_KEYS)('%s is in both bundles', (key) => {
-    expect((en.ui as Record<string, string>)[key]).toBeTruthy();
-    expect((de.ui as Record<string, string>)[key]).toBeTruthy();
   });
 });

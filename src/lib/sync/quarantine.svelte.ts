@@ -12,7 +12,7 @@ import {
   notificationState,
   upsertNotification
 } from '$lib/notifications/store.svelte';
-import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
+import { tUi, tUiCount } from '$lib/settings/i18n.svelte';
 
 export const quarantine = $state<{ items: QuarantinedItem[] }>({ items: [] });
 
@@ -29,13 +29,6 @@ export function openQuarantineDialog(items?: readonly QuarantinedItem[]) {
 
 const QUARANTINE_KIND = 'sync-quarantine' as const;
 const QUARANTINE_ID = 'sync:quarantine';
-
-/** Every `ui` key the notice can ask for. */
-export const QUARANTINE_NOTICE_UI_KEYS: readonly string[] = [
-  'notifications.sync.quarantine.title.one',
-  'notifications.sync.quarantine.title.other',
-  'notifications.sync.quarantine.message'
-];
 
 /**
  * One notice while any item is set aside, gone when none is. It is the
@@ -58,12 +51,7 @@ export function reportQuarantine(items: readonly QuarantinedItem[]): void {
     createdAt: shown?.createdAt ?? Date.now(),
     entries: items.map((item) => `${item.space ?? ''}/${item.uid}`),
     data: {
-      title:
-        items.length === 1
-          ? tUi('notifications.sync.quarantine.title.one')
-          : tUiFormat('notifications.sync.quarantine.title.other', {
-              count: items.length
-            }),
+      title: tUiCount('notifications.sync.quarantine.title', items.length),
       message: tUi('notifications.sync.quarantine.message')
     },
     onOpen: () => openQuarantineDialog()

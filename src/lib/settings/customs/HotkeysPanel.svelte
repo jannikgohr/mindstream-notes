@@ -38,11 +38,11 @@
     groupedCommands,
     displayCommandGroups,
     displayCommandGroupLabel,
+    commandLabel,
     hotkeyTextMatches,
     type DisplayCommandGroup,
     type CommandDefinition
   } from '$lib/hotkeys/catalogue';
-  import { pluginCommandLabel } from '$lib/plugins/hotkeys';
   import {
     findCommandByBinding,
     getBinding,
@@ -56,7 +56,7 @@
   import { wellKnownConflict } from '$lib/hotkeys/collisions';
   import { isMac } from '$lib/hotkeys/platform';
   import { confirm } from '$lib/components/confirm-dialog.svelte';
-  import { tUi } from '$lib/settings/i18n.svelte';
+  import { tUi, type UiKey } from '$lib/settings/i18n.svelte';
   import { getSettingValue } from '$lib/settings/store.svelte';
   import { globalShortcutOwnership } from '$lib/hotkeys/global-ownership.svelte';
 
@@ -152,12 +152,7 @@
   );
 
   function groupLabel(group: DisplayCommandGroup): string {
-    return displayCommandGroupLabel(group, tUi);
-  }
-
-  function commandLabel(cmd: CommandDefinition): string {
-    // Plugin command labels come from plugin i18n; built-ins from tUi.
-    return pluginCommandLabel(cmd.id) ?? tUi(cmd.labelKey);
+    return displayCommandGroupLabel(group);
   }
 
   function commandMatchesSearch(
@@ -181,10 +176,7 @@
     return cmd ? commandLabel(cmd) : id;
   }
 
-  function feedbackText(
-    key: string,
-    replacements: Record<string, string> = {}
-  ) {
+  function feedbackText(key: UiKey, replacements: Record<string, string> = {}) {
     let text = tUi(key);
     for (const [name, value] of Object.entries(replacements)) {
       text = text.replace(`{${name}}`, value);

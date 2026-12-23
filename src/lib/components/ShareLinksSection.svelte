@@ -19,7 +19,7 @@
   } from '$lib/api/sharing';
   import { describeRefusal } from '$lib/account/refusal';
   import { loadTree } from '$lib/stores/tree.svelte';
-  import { i18n, tUi, tUiFormat } from '$lib/settings/i18n.svelte';
+  import { i18n, tUi, tUiCount, tUiFormat } from '$lib/settings/i18n.svelte';
   import { pushToast } from './toast.svelte';
   import { tooltip } from '$lib/actions/tooltip';
 
@@ -50,17 +50,11 @@
   let removing = $state<string | null>(null);
 
   function people_(count: number): string {
-    return tUiFormat(
-      count === 1 ? 'sharing.links.people.one' : 'sharing.links.people.other',
-      { count }
-    );
+    return tUiCount('sharing.links.people', count);
   }
 
   function days_(count: number): string {
-    return tUiFormat(
-      count === 1 ? 'sharing.links.days.one' : 'sharing.links.days.other',
-      { count }
-    );
+    return tUiCount('sharing.links.days', count);
   }
 
   function accessLabel(level: ShareLink['access_level']): string {

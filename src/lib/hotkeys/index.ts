@@ -24,6 +24,7 @@ export {
 export {
   HOTKEY_COMMANDS,
   allHotkeyCommands,
+  commandLabel,
   GLOBAL_SHORTCUT_COMMAND_IDS,
   GLOBAL_SHORTCUT_ONLY_COMMAND_IDS,
   COMMAND_BY_ID,

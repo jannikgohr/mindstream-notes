@@ -5,7 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // (which commands are included, how templates fan out) without dragging in the
 // real hotkey manager / plugin registry / DOM.
 const h = vi.hoisted(() => ({
-  commands: [] as { id: string; scope: string; labelKey: string }[],
+  commands: [] as ({ id: string; scope: string } & (
+    | { labelKey: string }
+    | { label: () => string }
+  ))[],
   templates: [] as {
     kind: 'plugin' | 'user';
     label: string;
@@ -30,12 +33,9 @@ vi.mock('$lib/hotkeys', () => ({
   displayBinding: (b: string | null) => (b ? b.toUpperCase() : null),
   emitCommand: h.emitCommand,
   activeEditor: () => h.active,
-  insertMarkdownIntoActiveNote: h.insertMarkdown
-}));
-
-vi.mock('$lib/plugins/hotkeys', () => ({
-  pluginCommandLabel: (id: string) =>
-    id.startsWith('plugin.') ? `Plugin: ${id}` : undefined
+  insertMarkdownIntoActiveNote: h.insertMarkdown,
+  commandLabel: (c: (typeof h.commands)[number]) =>
+    'label' in c ? c.label() : c.labelKey
 }));
 
 vi.mock('$lib/plugins/menu', () => ({
@@ -87,7 +87,7 @@ describe('application commands', () => {
       {
         id: 'plugin.demo.hello',
         scope: 'global',
-        labelKey: 'plugins.demo.hello'
+        label: () => 'Plugin: plugin.demo.hello'
       }
     ];
   });
@@ -109,7 +109,7 @@ describe('application commands', () => {
     expect(ids).not.toContain('editor.markdown.bold');
   });
 
-  it('resolves plugin labels through plugin i18n and shows the bound hint', () => {
+  it('labels commands and shows the bound hint', () => {
     const cmds = paletteCommands();
     const plugin = cmds.find((c) => c.id === 'plugin.demo.hello');
     const settings = cmds.find((c) => c.id === 'global.openSettings');

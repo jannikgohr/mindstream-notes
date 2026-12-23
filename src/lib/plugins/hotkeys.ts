@@ -8,8 +8,8 @@
  * the same collision handling.
  *
  * The app-wide command id is `plugin.<pluginId>.<localId>`, matching the
- * namespacing used everywhere else. Labels resolve through plugin i18n (via
- * {@link pluginCommandLabel}) rather than the core `tUi` bundle.
+ * namespacing used everywhere else. Labels resolve through plugin i18n
+ * rather than the core `tUi` bundle.
  */
 
 import type { GlobalCommand } from '$lib/hotkeys/catalogue';
@@ -34,7 +34,7 @@ export function pluginHotkeyCommands(): GlobalCommand[] {
   return pluginCommands().map(({ pluginId, command }) => ({
     id: pluginHotkeyCommandId(pluginId, command.id),
     scope: 'global',
-    labelKey: `plugins.${pluginId}.${command.labelKey}`,
+    label: () => resolvePluginString(pluginId, command.labelKey),
     defaultBinding: command.defaultBinding ?? null,
     run: () => {
       // The action union is closed and app-owned — a plugin can't smuggle in
@@ -50,18 +50,4 @@ export function pluginHotkeyCommands(): GlobalCommand[] {
       }
     }
   }));
-}
-
-/**
- * Localized label for a plugin command id, or `undefined` when the id isn't a
- * plugin command. The hotkey UI uses this to resolve plugin command labels
- * through plugin i18n while still falling back to `tUi` for built-ins.
- */
-export function pluginCommandLabel(commandId: string): string | undefined {
-  for (const { pluginId, command } of pluginCommands()) {
-    if (pluginHotkeyCommandId(pluginId, command.id) === commandId) {
-      return resolvePluginString(pluginId, command.labelKey);
-    }
-  }
-  return undefined;
 }

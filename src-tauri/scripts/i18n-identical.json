@@ -16,17 +16,12 @@
     "ui.data.importNotes.kind.evernote": "Evernote (.enex)",
     "ui.account.code": "Code",
     "ui.account.server.label": "Server",
-    "ui.fileTree.title": "Explorer",
-    "ui.noteSidebar.title": "Details",
     "ui.metadata.sync": "Sync",
-    "ui.metadata.content.links": "Links",
     "ui.sidebar.links": "Links",
     "ui.tags.label": "Tags",
     "ui.sharing.access.admin": "Admin",
     "ui.nativeMenu.window.main": "Mindstream Notes",
     "ui.editor.toolbar.text.group": "Text",
-    "ui.editor.status.short.live": "Live",
-    "ui.editor.status.short.offline": "Offline",
     "ui.updater.dismiss": "OK",
     "ui.dialog.ok": "OK",
     "ui.plugins.version": "Version",
@@ -47,6 +42,13 @@
     "ui.editor.mode.wysiwyg": "WYSIWYG",
     "values.language.code.en": "English",
     "values.language.code.de": "Deutsch",
-    "ui.account.reveal.file.server": "Server: {server}"
+    "ui.account.reveal.file.server": "Server: {server}",
+    "plugins/graph:tab.label": "Graph",
+    "plugins/journal:view.label": "Journal",
+    "plugins/languagetool:checker.label": "LanguageTool",
+    "plugins/languagetool:settings.server.title": "Server",
+    "plugins/typst:export.pdf.label": "PDF",
+    "plugins/typst:settings.editor.title": "Editor",
+    "ui.hotkeys.placeholder:macos": "⌘K"
   }
 }

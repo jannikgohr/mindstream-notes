@@ -3,7 +3,7 @@
   import { Popover } from 'bits-ui';
   import { Check, Tag } from '@lucide/svelte';
   import { tooltip } from '$lib/actions/tooltip';
-  import { tUi } from '$lib/settings/i18n.svelte';
+  import { tUi, tUiCount } from '$lib/settings/i18n.svelte';
   import {
     clearTagFilter,
     showTagFilterControl,
@@ -32,11 +32,7 @@
   );
   const count = $derived(tagFilter.tags.length);
   const label = $derived(
-    count > 0
-      ? tUi(
-          count === 1 ? 'tagFilter.active.one' : 'tagFilter.active.other'
-        ).replace('{count}', String(count))
-      : tUi('tagFilter.label')
+    count > 0 ? tUiCount('tagFilter.active', count) : tUi('tagFilter.label')
   );
 </script>
 

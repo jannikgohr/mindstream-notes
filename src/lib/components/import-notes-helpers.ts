@@ -8,7 +8,7 @@
  */
 
 import type { Collection, ImportSourceKind } from '$lib/api';
-import { tUi } from '$lib/settings/i18n.svelte';
+import { tUi, type UiKey } from '$lib/settings/i18n.svelte';
 
 /** A folder the user can import into, ready to render in a flat list. */
 export interface FolderOption {
@@ -82,6 +82,6 @@ export function uniqueFolderName(
  * i18n key for a format's display name. Kept beside the type so adding a
  * format is one arm here and one entry in each bundle.
  */
-export function sourceKindLabelKey(kind: ImportSourceKind): string {
+export function sourceKindLabelKey(kind: ImportSourceKind): UiKey {
   return `data.importNotes.kind.${kind}`;
 }

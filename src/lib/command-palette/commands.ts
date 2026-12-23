@@ -25,9 +25,9 @@ import {
   emitCommand,
   getBinding,
   insertMarkdownIntoActiveNote,
-  isGlobalShortcutOnlyCommand
+  isGlobalShortcutOnlyCommand,
+  commandLabel
 } from '$lib/hotkeys';
-import { pluginCommandLabel } from '$lib/plugins/hotkeys';
 import {
   renderTemplateEntryBody,
   runTemplateEntry,
@@ -79,7 +79,7 @@ function applicationCommands(): PaletteCommand[] {
     if (cmd.id === OPEN_PALETTE_COMMAND_ID) continue;
     out.push({
       id: cmd.id,
-      label: pluginCommandLabel(cmd.id) ?? tUi(cmd.labelKey),
+      label: commandLabel(cmd),
       section: 'application',
       hint: displayBinding(getBinding(cmd.id)),
       run: () => {
