@@ -43,8 +43,9 @@ These are in **Settings → Plugins → Journal**, under **Daily notes**.
 - **Template**: a note copied into each new daily note. The Templates plugin
   fills its placeholders, and date placeholders such as `{{date}}` use the
   daily note's day. The daily note also gets the template's tags, except the
-  Templates plugin's **Template tag**. With the Templates plugin disabled, or
-  the template in the trash, a new daily note starts blank.
+  Templates plugin's **Template tag**. With the Templates plugin disabled, the
+  template in the trash, or the plugin for the template's kind of note
+  disabled, a new daily note starts blank.
 
 ## Path format
 

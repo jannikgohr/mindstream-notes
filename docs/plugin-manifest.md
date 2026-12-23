@@ -296,8 +296,9 @@ The two text actions need no Wasm. The Typst plugin's bold button is:
 with at least one of the two. They name the plugin's own `folder` and `tag`
 settings. The button shows while a note outside the trash is in that folder,
 or a folder inside it, or has that tag, and stays hidden while both settings
-are empty. It needs `notes.read`. The app decides without calling the plugin,
-and a hidden button keeps its place.
+are empty. A note of a kind whose plugin is turned off doesn't count. It needs
+`notes.read`. The app decides without calling the plugin, and a hidden button
+keeps its place.
 
 ### noteTemplates
 

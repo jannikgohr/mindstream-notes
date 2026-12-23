@@ -21,6 +21,8 @@ solange keine Notiz es trägt.
 
 Eine Vorlage kann jede Art von Notiz sein, etwa eine Markdown-Notiz, ein
 Kanban-Board oder ein Typst-Dokument. Die neue Notiz ist von derselben Art.
+Solange das Plugin einer Art deaktiviert ist, werden ihre Notizen nicht als
+Vorlagen angeboten.
 
 ## Eine Notiz aus einer Vorlage machen
 

@@ -49,6 +49,7 @@ vi.mock('$lib/plugins/templates', () => ({
 }));
 
 import templatesManifest from '../../../plugins/templates/manifest.json';
+import typstManifest from '../../../plugins/typst/manifest.json';
 import {
   registerPlugin,
   resetPluginRegistry,
@@ -93,6 +94,7 @@ function folder(id: string, name: string, parent: string | null = null) {
 beforeEach(() => {
   resetPluginRegistry();
   registerPlugin(templatesManifest);
+  registerPlugin(typstManifest);
   state.notesById = {};
   state.collectionsById = {};
   settings.clear();
@@ -182,6 +184,20 @@ describe('userTemplateEntries', () => {
       ['Markdown', 'markdown'],
       ['Typst', 'plugin.com.mindstream.typst.document']
     ]);
+  });
+
+  it('leaves out notes of a kind whose plugin is turned off', () => {
+    settings.set(TAG_KEY, 'tpl');
+    state.notesById = {
+      a: note('a', { title: 'Markdown', tags: ['tpl'] }),
+      b: note('b', {
+        title: 'Typst',
+        tags: ['tpl'],
+        note_kind: 'plugin.com.mindstream.typst.document'
+      })
+    };
+    setPluginEnabled(typstManifest.id, false);
+    expect(userTemplateEntries().map((e) => e.label)).toEqual(['Markdown']);
   });
 
   it('sorts entries by label', () => {

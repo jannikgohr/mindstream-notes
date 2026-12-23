@@ -18,7 +18,8 @@ available**.
 The tag stays set even while no note has it.
 
 A template can be any kind of note, such as a Markdown note, a Kanban board or
-a Typst document. The new note is of the same kind.
+a Typst document. The new note is of the same kind. While the plugin of a kind is
+disabled, its notes are not offered as templates.
 
 ## Making a note from a template
 

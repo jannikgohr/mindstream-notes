@@ -1,6 +1,10 @@
 import { tree } from '$lib/stores/tree.svelte';
 import { collectionIsUnder } from '$lib/stores/note-source.svelte';
-import { pluginById, pluginToolbarButtons } from './registry.svelte';
+import {
+  noteKindIsAvailable,
+  pluginById,
+  pluginToolbarButtons
+} from './registry.svelte';
 import { getSettingValue } from '$lib/settings/store.svelte';
 import { pluginSettingId } from './settings-store.svelte';
 import type { PluginToolbarButton, PluginToolbarLocation } from './types';
@@ -33,7 +37,8 @@ export function pluginToolbarButtonIsVisible(
             note.parent_collection_id,
             folder,
             tree.collectionsById
-          )))
+          ))) &&
+      noteKindIsAvailable(note.note_kind)
   );
 }
 

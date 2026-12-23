@@ -36,7 +36,10 @@ vi.mock('$lib/stores/tree.svelte', () => ({
     collectionsById: {
       f1: { id: 'f1', name: 'Work', parent_collection_id: null }
     },
-    notesById: { n1: { note_kind: 'kanban' } },
+    notesById: {
+      n1: { note_kind: 'kanban' },
+      typst: { note_kind: 'plugin.com.x.typst' }
+    },
     isLive: (id: string) => id === 'f1'
   }
 }));
@@ -81,6 +84,8 @@ vi.mock('./registry.svelte', () => ({
       }
     }
   }),
+  noteKindIsAvailable: (noteKind: string) =>
+    !noteKind.startsWith('plugin.') || !!h.noteKinds[noteKind],
   pluginNoteKind: (noteKind: string) => h.noteKinds[noteKind],
   pluginTabView: (pluginId: string, viewId: string) =>
     viewId === 'graph' ? { pluginId, view: { id: viewId } } : undefined
@@ -457,6 +462,38 @@ describe('runPluginEffect', () => {
     expect(h.pushToast).toHaveBeenCalledWith('date shift is out of range', {
       variant: 'error'
     });
+  });
+
+  it('leaves out copies of a note whose plugin is turned off', () => {
+    const copies = () =>
+      menuItemFromPluginEffect('p1', 'templates', 'New from template', {
+        effect: 'openMenu',
+        items: [
+          {
+            label: 'Board',
+            run: { effect: 'createNoteFromNote', sourceNoteId: 'n1' }
+          },
+          {
+            label: 'Document',
+            run: { effect: 'createNoteFromNote', sourceNoteId: 'typst' }
+          },
+          {
+            label: 'More documents',
+            run: {
+              effect: 'openMenu',
+              items: [
+                {
+                  label: 'Document',
+                  run: { effect: 'createNoteFromNote', sourceNoteId: 'typst' }
+                }
+              ]
+            }
+          }
+        ]
+      }).children?.map((child) => child.label);
+    expect(copies()).toEqual(['Board']);
+    h.noteKinds['plugin.com.x.typst'] = { pluginId: 'com.x' };
+    expect(copies()).toEqual(['Board', 'Document', 'More documents']);
   });
 
   it('converts openMenu effects into submenu items with inherited defaults', async () => {

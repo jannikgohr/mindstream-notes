@@ -24,7 +24,11 @@ import {
   TEMPLATES_PLUGIN_ID
 } from '$lib/templates/user-templates';
 import { resolvePluginString } from './plugin-i18n';
-import { pluginById, pluginSettingsSections } from './registry.svelte';
+import {
+  noteKindIsAvailable,
+  pluginById,
+  pluginSettingsSections
+} from './registry.svelte';
 
 export interface OpenOrCreateRequest {
   /** The plugin asking, whose data `data` and `match` are. */
@@ -183,9 +187,16 @@ async function createNote(
   data: CreateNoteInput['plugin_data']
 ): Promise<string> {
   const source = template ? tree.notesById[template.sourceNoteId] : undefined;
-  // Templates renders the template; with it disabled the note starts blank.
+  // Templates renders the template; with it disabled the note starts blank,
+  // as it does when the plugin that opens the template's kind is off.
   const renders = pluginById(TEMPLATES_PLUGIN_ID)?.enabled === true;
-  if (!template || !source || !renders || !tree.isLive(source.id)) {
+  if (
+    !template ||
+    !source ||
+    !renders ||
+    !noteKindIsAvailable(source.note_kind) ||
+    !tree.isLive(source.id)
+  ) {
     return createNoteIn(parentId, title, 'markdown', undefined, [], data);
   }
   const body = await renderUserTemplateBody(

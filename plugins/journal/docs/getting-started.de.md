@@ -48,8 +48,8 @@ Diese findest du unter **Einstellungen → Plugins → Journal** im Bereich
   Templates füllt ihre Platzhalter, und Datumsplatzhalter wie `{{date}}`
   verwenden den Tag der Tagesnotiz. Die Tagesnotiz erhält außerdem die Tags der
   Vorlage, außer dem **Vorlagen-Tag** des Plugins Templates. Ist das Plugin
-  Templates deaktiviert oder liegt die Vorlage im Papierkorb, beginnt eine neue
-  Tagesnotiz leer.
+  Templates deaktiviert, liegt die Vorlage im Papierkorb oder ist das Plugin für
+  die Notizart der Vorlage deaktiviert, beginnt eine neue Tagesnotiz leer.
 
 ## Pfadformat
 

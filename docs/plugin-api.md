@@ -168,7 +168,8 @@ window without tabs, such as a note opened in its own window, shows an error.
 
 A menu item's `run` can be another `openMenu`. With `notes.read` a plugin can
 build such a menu itself. The Templates plugin lists the notes in a folder
-and returns a menu of `createNoteFromNote`.
+and returns a menu of `createNoteFromNote`. The app leaves out an item whose
+source note is of a kind whose plugin is turned off.
 
 ### `openOrCreateNote`
 
