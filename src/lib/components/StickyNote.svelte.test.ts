@@ -68,9 +68,9 @@ describe('closing a sticky note', () => {
     await fireEvent.input(editor, { target: { value: 'sk-123' } });
     expect(close()).toBe(false);
 
-    await fireEvent.click(
-      await screen.findByRole('button', { name: 'Keep open' })
-    );
+    const keep = await screen.findByRole('button', { name: 'Keep open' });
+    await waitFor(() => expect(document.activeElement).toBe(keep));
+    await fireEvent.click(keep);
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect((editor as HTMLTextAreaElement).value).toBe('sk-123');
     expect(destroy).not.toHaveBeenCalled();

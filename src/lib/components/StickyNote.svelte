@@ -25,7 +25,8 @@
   /** Why converting failed; without it the dialog asks about closing. */
   let failure = $state<string>();
   let editor = $state<HTMLTextAreaElement>();
-  let mainButton = $state<HTMLElement | null>(null);
+  let keepButton = $state<HTMLElement | null>(null);
+  let okButton = $state<HTMLElement | null>(null);
   const filled = $derived(text.trim() !== '');
 
   $effect(() => {
@@ -100,7 +101,7 @@
       class="fixed left-1/2 top-1/2 z-50 max-h-[92vh] w-[min(420px,92vw)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-lg border border-border bg-card p-4 text-card-foreground shadow-xl focus:outline-none"
       onOpenAutoFocus={(event) => {
         event.preventDefault();
-        mainButton?.focus();
+        (failure === undefined ? keepButton : okButton)?.focus();
       }}
       onCloseAutoFocus={(event) => {
         event.preventDefault();
@@ -119,7 +120,7 @@
       </AlertDialog.Description>
       <div class="mt-4 flex justify-end gap-2">
         {#if failure === undefined}
-          <AlertDialog.Cancel>
+          <AlertDialog.Cancel bind:ref={keepButton}>
             {#snippet child({ props })}
               <Button variant="ghost" size="sm" {...props}>
                 {tUi('stickyNote.keep')}
@@ -128,7 +129,7 @@
           </AlertDialog.Cancel>
         {/if}
         <AlertDialog.Action
-          bind:ref={mainButton}
+          bind:ref={okButton}
           onclick={() => {
             if (failure === undefined) void destroy();
             else dialogOpen = false;
