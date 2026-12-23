@@ -821,11 +821,13 @@ impl Applier<'_> {
                         let unfiled =
                             Unfiled::of(db, "notes", &payload.id, &payload.parent_folder_id)?;
                         self.delta.unfiled.extend(unfiled);
-                        if let Some(id) = written {
+                        if let Some(Written { id, changed }) = written {
                             self.delta
                                 .room_keys
                                 .note(&id, &payload.crypto_key, uid, etag);
-                            self.delta.notes_pulled_ids.push(id);
+                            if changed {
+                                self.delta.notes_pulled_ids.push(id);
+                            }
                         }
                         report.notes_pulled += 1;
                     }

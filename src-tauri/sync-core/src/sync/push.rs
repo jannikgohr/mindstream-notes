@@ -638,9 +638,11 @@ async fn pull_unseen(
             }
             Body::Note(payload) => match claim_pulled_note(db, &payload, uid, etag, scope, true)? {
                 Pulled::Done(written) => {
-                    if let Some(id) = written {
+                    if let Some(Written { id, changed }) = written {
                         delta.room_keys.note(&id, &payload.crypto_key, uid, etag);
-                        delta.notes_pulled_ids.push(id);
+                        if changed {
+                            delta.notes_pulled_ids.push(id);
+                        }
                     }
                     report.notes_pulled += 1;
                     true

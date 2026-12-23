@@ -10,6 +10,7 @@
 use super::*;
 use mindstream_storage_core::moves::{read_key, MoveKey, KEY_COLUMNS};
 use mindstream_storage_core::note_schema;
+use std::collections::BTreeSet;
 
 /// Local note fields read before applying a pulled item: yrs_state and
 /// note_kind drive the CRDT body merge, and the rest is the last-write-wins metadata we
@@ -43,7 +44,7 @@ pub(in crate::sync) fn claim_note(
     etag: &str,
     scope: Option<&str>,
     preserve_local_edits: bool,
-) -> AppResult<Pulled<Option<String>>> {
+) -> AppResult<Pulled<Option<Written>>> {
     claim_note_then(db, payload, uid, etag, scope, preserve_local_edits, None)
 }
 
@@ -57,7 +58,7 @@ fn claim_note_then(
     scope: Option<&str>,
     preserve_local_edits: bool,
     before: Option<crate::history::BeforePull>,
-) -> AppResult<Pulled<Option<String>>> {
+) -> AppResult<Pulled<Option<Written>>> {
     let write = |before| write_claimed(db, payload, uid, etag, scope, preserve_local_edits, before);
     let claimed = match before {
         Some(before) => write(Some(before)).or_else(|e| {
@@ -77,7 +78,7 @@ fn claim_note_then(
             absorb_retired_note(db, payload, uid, etag, scope)?;
             Ok(Pulled::Done(None))
         }
-        Some(Some(written)) => Ok(Pulled::Done(written)),
+        Some(Some(written)) => Ok(Pulled::Done(Some(written))),
     }
 }
 
@@ -91,7 +92,7 @@ fn write_claimed(
     scope: Option<&str>,
     preserve_local_edits: bool,
     before: Option<crate::history::BeforePull>,
-) -> AppResult<Option<Option<Option<String>>>> {
+) -> AppResult<Option<Option<Written>>> {
     // Decided and written under one lock: a move made here in between would
     // be written over by a decision that no longer holds. One commit, as a
     // first sync makes one per note and each waits on the disk.
@@ -128,7 +129,7 @@ fn write_claimed(
                 });
                 let written = apply_at(c, payload, home, preserve_local_edits)?;
                 arrived(c, "notes", &payload.id, payload.came_from.as_ref())?;
-                if let (Some(_), Some(before)) = (&written, before) {
+                if let Some(before) = before.filter(|_| written.changed) {
                     if let Err(e) = crate::history::after_pull(c, &payload.id, before) {
                         log::warn!("[sync] history after pull of {}: {e}", payload.id);
                     }
@@ -150,7 +151,7 @@ pub(in crate::sync) fn claim_pulled_note(
     etag: &str,
     scope: Option<&str>,
     preserve_local_edits: bool,
-) -> AppResult<Pulled<Option<String>>> {
+) -> AppResult<Pulled<Option<Written>>> {
     let before = crate::history::before_pull(db, &payload.id)
         .inspect_err(|e| log::warn!("[sync] history before pull of {}: {e}", payload.id))
         .ok();
@@ -177,7 +178,7 @@ pub(in crate::sync) fn apply_note_payload(
         let tx = c.transaction()?;
         let written = apply_at(&tx, payload, home, preserve_local_edits)?;
         tx.commit()?;
-        Ok(written)
+        Ok(Some(written.id))
     })
 }
 
@@ -281,12 +282,18 @@ pub(in crate::sync) fn absorb_unseen_note(
     })
 }
 
+/// The note an item was applied to, and whether that changed it.
+pub(in crate::sync) struct Written {
+    pub(in crate::sync) id: String,
+    pub(in crate::sync) changed: bool,
+}
+
 fn apply_at(
     tx: &Connection,
     payload: &NotePayload,
     home: Home,
     preserve_local_edits: bool,
-) -> AppResult<Option<String>> {
+) -> AppResult<Written> {
     let Home { uid, etag, scope } = home;
     // The pull's own say: the stored role catches up only after it.
     let writable = preserve_local_edits;
@@ -672,7 +679,10 @@ fn apply_at(
                 true,
             )?;
         }
-        if exists {
+        // A revision the row is already, as a pull from the start brings,
+        // writes nothing: every write here moves `rev`, indexes the note
+        // again and reloads it where it is open.
+        let row_changed = if exists {
             note_schema::write_pulled(tx, [payload.id.as_str()], || {
                 Ok(tx.execute(
                     "UPDATE notes
@@ -685,7 +695,16 @@ fn apply_at(
                      unknown_fields = ?18, plugin_data_state = ?19,
                      data_rev = CASE WHEN ?20 THEN rev + 1 ELSE data_rev END,
                      payload_schema = ?21
-                 WHERE id = ?13",
+                 WHERE id = ?13
+                   AND NOT (parent_collection_id IS ?1 AND title IS ?2 AND body IS ?3
+                            AND position IS ?4 AND created IS ?5 AND modified IS ?6
+                            AND trashed_at IS ?7 AND yrs_state IS ?8
+                            AND (rev > pushed_rev) IS ?9
+                            AND note_kind IS ?10 AND tags_state IS ?11 AND space_id IS ?12
+                            AND moved_at IS ?14 AND carry_gen IS ?15
+                            AND carry_depth IS ?16 AND carried_at IS ?17
+                            AND unknown_fields IS ?18 AND plugin_data_state IS ?19
+                            AND payload_schema IS ?21)",
                     params![
                         final_parent,
                         final_title,
@@ -709,8 +728,8 @@ fn apply_at(
                         data_only,
                         payload.payload_schema,
                     ],
-                )?)
-            })?;
+                )? > 0)
+            })?
         } else {
             tx.execute(
                 "INSERT INTO notes (id, parent_collection_id, title, body, position,
@@ -745,29 +764,37 @@ fn apply_at(
                     payload.payload_schema,
                 ],
             )?;
-        }
+            true
+        };
 
         if let (Some(uid), Some(etag)) = (uid, etag) {
             sync_items::set_live(tx, "note", &payload.id, spaces::id(scope), uid, etag)?;
         }
 
         // Refresh the query-friendly projection from the CRDT-visible tags.
-        tx.execute(
-            "DELETE FROM note_tags WHERE note_id = ?1",
-            params![payload.id],
-        )?;
-        let mut stmt = tx.prepare("INSERT INTO note_tags(note_id, tag) VALUES (?1, ?2)")?;
-        for tag in &final_tags {
-            stmt.execute(params![payload.id, tag])?;
+        let tags_changed = local_tags.iter().collect::<BTreeSet<_>>()
+            != final_tags.iter().collect::<BTreeSet<_>>();
+        if tags_changed {
+            tx.execute(
+                "DELETE FROM note_tags WHERE note_id = ?1",
+                params![payload.id],
+            )?;
+            let mut stmt = tx.prepare("INSERT INTO note_tags(note_id, tag) VALUES (?1, ?2)")?;
+            for tag in &final_tags {
+                stmt.execute(params![payload.id, tag])?;
+            }
+            drop(stmt);
         }
-        drop(stmt);
 
         // Asset and note collections are pulled independently. If the blob
         // arrived first, register this note's markdown/PDF references as soon
         // as its final body is available. Missing assets are skipped here and
         // reconciled by apply_asset_payload when their bytes arrive later.
         crate::assets::register_body_refs(tx, &payload.id, &body)?;
-        Ok(Some(payload.id.clone()))
+        Ok(Written {
+            id: payload.id.clone(),
+            changed: row_changed || tags_changed,
+        })
     }
 }
 

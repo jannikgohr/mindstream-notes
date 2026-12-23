@@ -127,9 +127,9 @@ sit between the two, so the next pull lists the device's own push again. A
 revision the device pushed itself, merged with nothing, and still has as live
 (a note also with its key for that revision kept) is not fetched again.
 `sync_items.pushed_etag` marks it until a pull has listed it, so a restart in
-between changes nothing. Pulled revisions always are: the pull writes them
-again on purpose, to repair rows written before what they depend on had
-arrived (see `sync/pull.rs`).
+between changes nothing. Pulled revisions always are, on purpose: that repairs
+rows written before what they depend on had arrived. A note that is the
+revision already is not written again (see `sync/pull.rs`, `apply_at`).
 
 ### What is kept
 
