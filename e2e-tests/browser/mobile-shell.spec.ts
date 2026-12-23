@@ -1,4 +1,5 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+import { PDFDocument } from 'pdf-lib';
 import { setTemplateFolder } from './template-sources';
 
 /**
@@ -243,6 +244,37 @@ test('system back closes sheets and menus before leaving the screen', async ({
   await expect(newNote).toBeVisible();
 });
 
+async function importA4(page: Page) {
+  await page.goto('/');
+  const pdf = await PDFDocument.create();
+  pdf.addPage([595, 842]);
+  const chooser = page.waitForEvent('filechooser');
+  await page
+    .getByRole('button', { name: 'Show everything you can create' })
+    .click();
+  await page
+    .getByRole('dialog', { name: 'Create' })
+    .getByRole('button', { name: 'Import PDF', exact: true })
+    .click();
+  await (
+    await chooser
+  ).setFiles({
+    name: 'Contract.pdf',
+    mimeType: 'application/pdf',
+    buffer: Buffer.from(await pdf.save())
+  });
+  const canvas = page.locator('.pdf-page-scroller canvas').first();
+  await expect(canvas).toBeVisible();
+  return canvas;
+}
+
+test('a PDF opens fitted to the width of a phone', async ({ page }) => {
+  const canvas = await importA4(page);
+  const { x, width } = (await canvas.boundingBox())!;
+  expect(x).toBeGreaterThanOrEqual(0);
+  expect(x + width).toBeLessThanOrEqual(412);
+});
+
 test.describe('on a tablet', () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 
@@ -320,6 +352,13 @@ test.describe('on a tablet', () => {
     await page.getByRole('button', { name: 'Graph', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Graph' })).toBeVisible();
     await expect(list).toBeHidden();
+  });
+
+  test('a PDF that fits beside the list opens at its own size', async ({
+    page
+  }) => {
+    await importA4(page);
+    await expect(page.getByText('100%', { exact: true })).toBeVisible();
   });
 
   test('rotating to portrait closes a sheet the hidden list had open', async ({

@@ -149,6 +149,7 @@
   import { createPageRenderer } from '$lib/pdf/page-render';
   import { createPageRenderWindow } from '$lib/pdf/page-render-window';
   import { createViewerZoom } from '$lib/pdf/viewer-zoom';
+  import { isMobile } from '$lib/platform';
   import { alert } from './confirm-dialog.svelte';
   import { toErrorMessage } from '$lib/api/errors';
   import {
@@ -1713,6 +1714,13 @@
       pdfFieldObjectsPromise = pdfDoc.getFieldObjects();
       const firstPage = await pdfDoc.getPage(1);
       firstPageWidth = firstPage.getViewport({ scale: 1 }).width;
+      // The page scroller mounts after loading, so measure the host.
+      if (
+        isMobile() &&
+        hostEl &&
+        !pageFitsViewport(firstPageWidth, hostEl.clientWidth)
+      )
+        zoomMode = 'fit-width';
       pageNumbers = Array.from({ length: pdfDoc.numPages }, (_, i) => i + 1);
       // Seed the first page's size; the rest are fetched lazily as they near
       // the viewport (ensurePageSize, driven by the render observer) so we
