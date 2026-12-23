@@ -109,6 +109,7 @@ describe('catalogue consistency', () => {
       'global.newMarkdownNote',
       'global.newDrawing',
       'global.newInkNote',
+      'global.newStickyNote',
       'global.showApp'
     ]);
     for (const id of GLOBAL_SHORTCUT_COMMAND_IDS) {
@@ -191,6 +192,7 @@ describe('catalogue consistency', () => {
   it('ships non-code advanced markdown toolbar actions unset by default', () => {
     const advancedIds = [
       'editor.markdown.imageBlock',
+      'editor.markdown.plainText',
       'editor.markdown.table',
       'editor.markdown.math',
       'editor.markdown.mermaidDiagram'

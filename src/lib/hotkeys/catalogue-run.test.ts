@@ -206,6 +206,7 @@ describe('nativeGlobalShortcutCommandId', () => {
     ['global.newMarkdownNote', NativeGlobalShortcutCommandId.NewMarkdownNote],
     ['global.newDrawing', NativeGlobalShortcutCommandId.NewDrawing],
     ['global.newInkNote', NativeGlobalShortcutCommandId.NewInkNote],
+    ['global.newStickyNote', NativeGlobalShortcutCommandId.NewStickyNote],
     ['global.showApp', NativeGlobalShortcutCommandId.ShowApp]
   ])('maps %s to its native id', (id, native) => {
     expect(nativeGlobalShortcutCommandId(id)).toBe(native);

@@ -71,6 +71,7 @@ import {
   List,
   ListOrdered,
   ListTodo,
+  StickyNote,
   Sparkles,
   Image as ImageIcon,
   Code,
@@ -673,6 +674,12 @@ export const insertMermaid = (ctx: Ctx) => {
     attrs: { language: 'mermaid' }
   });
 };
+export const insertPlainText = (ctx: Ctx) => {
+  ctx.get(commandsCtx).call(addBlockTypeCommand.key, {
+    nodeType: codeBlockSchema.type(ctx),
+    attrs: { language: 'plain-text' }
+  });
+};
 
 // -- Catalogue ---------------------------------------------------------------
 
@@ -842,6 +849,14 @@ export const TOOLBAR_ITEMS: ToolbarItem[] = [
         icon: Code,
         action: insertCodeBlock,
         hotkeyId: 'editor.markdown.codeBlock'
+      },
+      {
+        kind: 'leaf',
+        id: 'plainText',
+        labelKey: 'editor.toolbar.advanced.plainText',
+        icon: StickyNote,
+        action: insertPlainText,
+        hotkeyId: 'editor.markdown.plainText'
       },
       {
         kind: 'leaf',

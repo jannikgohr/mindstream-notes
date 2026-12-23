@@ -101,6 +101,7 @@ pub(crate) fn install(app: &AppHandle, operation_id: Uuid, update_id: Uuid, sour
         if !crate::environment::os_integrations_enabled() {
             return Err(unavailable());
         }
+        crate::vault_supervisor::sticky_notes::refuse_restart(app)?;
         let mut update = {
             let state = app.state::<Updates>();
             let book = state.0.lock().map_err(|_| unavailable())?;
@@ -141,6 +142,8 @@ pub(crate) fn install(app: &AppHandle, operation_id: Uuid, update_id: Uuid, sour
                 finished: true,
             },
         );
+        // Text may have been pasted during the download.
+        crate::vault_supervisor::sticky_notes::refuse_restart(app)?;
         let pause = crate::vault_supervisor::drain_for_update(app, operation_id, &update.version)?;
         let root = crate::paths::app_data_root(app)?;
         crate::update_recovery::installing(&root, operation_id)?;

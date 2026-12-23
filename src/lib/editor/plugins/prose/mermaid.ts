@@ -126,36 +126,47 @@ export interface SlashMenuBuilder {
 const mermaidIcon = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13" rx="2"/></svg>`;
 
 /**
- * Add a "Mermaid diagram" item to the Advanced group of Crepe's slash
- * menu. Inserting a code block pre-set to `language: 'mermaid'` is what
- * routes the fence through `renderMermaidPreview` below the code.
+ * Add an item to the Advanced group of Crepe's slash menu that inserts a code
+ * block in `language`.
  *
  * Crepe's default config always provides an 'advanced' group (alongside
  * Code, Image, Table, Math), so `getGroup` is the normal path. The
  * fallback `addGroup` is paranoia for the case where a future config
  * sets `advancedGroup: null`.
  */
-export function addMermaidMenuItem(builder: SlashMenuBuilder, label: string) {
+export function addCodeBlockMenuItem(
+  builder: SlashMenuBuilder,
+  item: { key: string; label: string; icon: string; language: string }
+) {
   let group: MenuGroup;
   try {
     group = builder.getGroup('advanced');
   } catch {
     group = builder.addGroup('advanced', 'Advanced');
   }
-  group.addItem('mermaid', {
-    label,
-    icon: mermaidIcon,
+  group.addItem(item.key, {
+    label: item.label,
+    icon: item.icon,
     onRun: (ctx) => {
       const commands = ctx.get(commandsCtx);
       const codeBlock = codeBlockSchema.type(ctx);
       commands.call(clearTextInCurrentBlockCommand.key);
       commands.call(addBlockTypeCommand.key, {
         nodeType: codeBlock,
-        attrs: { language: MERMAID_LANG }
+        attrs: { language: item.language }
       });
     }
   });
 }
+
+/** The fence's language is what routes it through `renderMermaidPreview`. */
+export const addMermaidMenuItem = (builder: SlashMenuBuilder, label: string) =>
+  addCodeBlockMenuItem(builder, {
+    key: 'mermaid',
+    label,
+    icon: mermaidIcon,
+    language: MERMAID_LANG
+  });
 
 /* --- Code-block language-picker integration -------------------------------- */
 

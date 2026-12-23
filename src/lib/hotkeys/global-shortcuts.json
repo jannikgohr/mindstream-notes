@@ -16,6 +16,11 @@
       "defaultBinding": "mod+alt+i"
     },
     {
+      "id": "global.newStickyNote",
+      "commandId": "newStickyNote",
+      "defaultBinding": "mod+alt+s"
+    },
+    {
       "id": "global.showApp",
       "commandId": "showApp",
       "defaultBinding": null

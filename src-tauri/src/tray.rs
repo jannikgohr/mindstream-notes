@@ -27,6 +27,7 @@ const NEW_NOTE_ID: &str = "new_note";
 const NEW_DRAWING_ID: &str = "new_drawing";
 const NEW_INK_ID: &str = "new_ink";
 const NEW_DIAGRAM_ID: &str = "new_diagram";
+const NEW_STICKY_ID: &str = "new_sticky";
 const QUIT_ID: &str = "quit";
 const VAULT_ID: &str = "active_vault";
 const DEV_ID: &str = "dev_environment";
@@ -64,6 +65,7 @@ const TRAY_HOTKEY_COMMANDS: &[(&str, GlobalShortcutCommandId)] = &[
     (NEW_NOTE_ID, GlobalShortcutCommandId::NewMarkdownNote),
     (NEW_DRAWING_ID, GlobalShortcutCommandId::NewDrawing),
     (NEW_INK_ID, GlobalShortcutCommandId::NewInkNote),
+    (NEW_STICKY_ID, GlobalShortcutCommandId::NewStickyNote),
 ];
 
 #[derive(Clone, Debug, Serialize)]
@@ -114,6 +116,7 @@ struct TrayMenuItems {
     new_drawing: IconMenuItem<tauri::Wry>,
     new_ink: IconMenuItem<tauri::Wry>,
     new_diagram: IconMenuItem<tauri::Wry>,
+    new_sticky: IconMenuItem<tauri::Wry>,
     quit: IconMenuItem<tauri::Wry>,
     art: Mutex<Option<TrayArt>>,
 }
@@ -230,6 +233,14 @@ pub fn init_handle(app: &AppHandle) -> tauri::Result<()> {
         true,
         include_bytes!("../icons/tray/workflow.png"),
     )?;
+    let new_sticky = icon_item(
+        app,
+        NEW_STICKY_ID,
+        &labels.new_sticky,
+        true,
+        include_bytes!("../icons/tray/sticky-note.png"),
+    )?;
+    let sticky_separator = PredefinedMenuItem::separator(app)?;
     let separator = PredefinedMenuItem::separator(app)?;
     let quit = icon_item(
         app,
@@ -247,6 +258,8 @@ pub fn init_handle(app: &AppHandle) -> tauri::Result<()> {
             &new_drawing,
             &new_ink,
             &new_diagram,
+            &sticky_separator,
+            &new_sticky,
             &separator,
             &quit,
         ],
@@ -306,6 +319,7 @@ pub fn init_handle(app: &AppHandle) -> tauri::Result<()> {
         new_drawing: new_drawing.clone(),
         new_ink: new_ink.clone(),
         new_diagram: new_diagram.clone(),
+        new_sticky: new_sticky.clone(),
         quit: quit.clone(),
         art: Mutex::new(Some(art)),
     });
@@ -492,6 +506,9 @@ pub fn set_language(app: &AppHandle, code: &str) {
     if let Err(err) = items.new_diagram.set_text(&labels.new_diagram) {
         log::warn!("[tray] failed to update New diagram label: {err}");
     }
+    if let Err(err) = items.new_sticky.set_text(&labels.new_sticky) {
+        log::warn!("[tray] failed to update New sticky note label: {err}");
+    }
     if let Err(err) = items.quit.set_text(&labels.quit) {
         log::warn!("[tray] failed to update Quit label: {err}");
     }
@@ -529,6 +546,10 @@ fn sync_platform_menu(app: &AppHandle) {
 fn handle_menu_event(app: &AppHandle, item_id: &str) {
     if item_id == QUIT_ID {
         crate::vault_supervisor::request_quit(app);
+        return;
+    }
+    if item_id == NEW_STICKY_ID {
+        crate::vault_supervisor::sticky_notes::open(app);
         return;
     }
 
@@ -658,7 +679,7 @@ fn global_shortcut_template(
         GlobalShortcutCommandId::NewInkNote => {
             Some(("Untitled handwritten note", None, NoteKind::Ink))
         }
-        GlobalShortcutCommandId::ShowApp => None,
+        GlobalShortcutCommandId::NewStickyNote | GlobalShortcutCommandId::ShowApp => None,
     }
 }
 
@@ -723,6 +744,7 @@ struct TrayLabels {
     new_drawing: String,
     new_ink: String,
     new_diagram: String,
+    new_sticky: String,
     quit: String,
 }
 
@@ -733,6 +755,7 @@ impl TrayMenuItems {
             NEW_DRAWING_ID => Some(&self.new_drawing),
             NEW_INK_ID => Some(&self.new_ink),
             NEW_DIAGRAM_ID => Some(&self.new_diagram),
+            NEW_STICKY_ID => Some(&self.new_sticky),
             QUIT_ID => Some(&self.quit),
             _ => None,
         }
@@ -747,6 +770,7 @@ impl TrayLabels {
             new_drawing: i18n::t_ui(code, "tray.newDrawing"),
             new_ink: i18n::t_ui(code, "tray.newInk"),
             new_diagram: i18n::t_ui(code, "tray.newDiagram"),
+            new_sticky: i18n::t_ui(code, "tray.newStickyNote"),
             quit: i18n::t_ui(code, "tray.quit"),
         }
     }

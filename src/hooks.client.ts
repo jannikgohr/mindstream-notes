@@ -54,7 +54,7 @@ if (
   typeof window !== 'undefined' &&
   !isTauri() &&
   browserStorageEnabled() &&
-  !/^\/(vault-picker|sqlite-proof)\/?$/.test(
+  !/^\/(vault-picker|sticky-note|sqlite-proof)\/?$/.test(
     window.location.pathname.slice(base.length)
   )
 ) {

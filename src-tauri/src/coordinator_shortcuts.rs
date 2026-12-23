@@ -377,11 +377,11 @@ mod tests {
     fn defaults_overrides_unset_unsupported_and_platform_collisions() {
         let mut values = BTreeMap::new();
         let defaults = bindings(&values).unwrap();
-        assert_eq!(defaults.len(), 3);
+        assert_eq!(defaults.len(), 4);
         assert_eq!(defaults[0].accelerator, "CommandOrControl+Alt+KeyN");
         values.insert("hotkey.global.newMarkdownNote".into(), Value::Null);
         values.insert("hotkey.global.showApp".into(), Value::from("F12"));
-        assert_eq!(bindings(&values).unwrap().len(), 3);
+        assert_eq!(bindings(&values).unwrap().len(), 4);
         values.insert("hotkey.global.showApp".into(), Value::from("ctrl+alt+ö"));
         assert!(bindings(&values).is_err());
         values.insert("hotkey.global.showApp".into(), Value::from("mod+alt+d"));
@@ -492,10 +492,10 @@ mod tests {
         assert_eq!(registry.registered, desired);
         assert!(registry.error.is_none());
         registry.reconcile(Ok(desired.clone()), &mut os);
-        assert_eq!(os.live.len(), 3);
+        assert_eq!(os.live.len(), 4);
         os.fail_remove = true;
         registry.reconcile(Ok(Vec::new()), &mut os);
-        assert_eq!(registry.registered.len(), 3);
+        assert_eq!(registry.registered.len(), 4);
         assert!(registry.error.is_some());
         os.fail_remove = false;
         registry.reconcile(Err(invalid("corrupt settings")), &mut os);

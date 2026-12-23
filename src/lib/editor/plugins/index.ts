@@ -67,6 +67,13 @@ export {
   type ProseDiagnosticsOptions
 } from './prose/diagnostics';
 export {
+  PLAIN_TEXT_LANG,
+  plainTextBlocks,
+  plainTextIcon,
+  plainTextLanguageDescription
+} from './prose/plain-text';
+export {
+  addCodeBlockMenuItem,
   addMermaidMenuItem,
   mermaidLanguageDescription,
   renderMermaidPreview,

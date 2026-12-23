@@ -684,7 +684,11 @@
           // $lib/editor/seed-template.
           seedDeterministicTemplate(ctx, yDoc!, note.body);
         }
+        // Drawing the content, ProseMirror on WebKit follows the empty last
+        // line down past a code block, which scrolls the title out of view.
+        const top = wysiwygPaneEl?.scrollTop ?? 0;
         cs.connect();
+        if (wysiwygPaneEl) wysiwygPaneEl.scrollTop = top;
       });
       crepe.editor.action((ctx) => {
         const serializer = ctx.get(serializerCtx);
