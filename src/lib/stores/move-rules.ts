@@ -63,43 +63,49 @@ export function itemsMoveRefusal(
   return roots.size > 1 ? 'move_other_share' : null;
 }
 
-/** Why `items` can't move into `targetId` (null: the top of Home), or null
- *  when they can. Moving items to where they already are is not refused. */
+/** Why `items` can't move into a folder (null: the top of Home), or null
+ *  when they can. Moving items to where they already are is not refused.
+ *  Returns the check for one target, so that listing every folder works out
+ *  what only depends on `items` once. */
+export function moveRefusalFor(
+  items: TreeItemRef[],
+  notesById: Notes,
+  collectionsById: Folders
+): (targetId: string | null) => MoveRefusal | null {
+  const folders = items.filter((item) => item.kind === 'folder');
+  const fromItems = itemsMoveRefusal(items, notesById, collectionsById);
+  // Every item's, or `fromItems` is set.
+  const root = itemSharedRootId(items[0], notesById, collectionsById);
+  let nested: boolean | undefined;
+  const holdsShare = () =>
+    (nested ??= folders.some((f) => holdsShareTop(f.id, collectionsById)));
+
+  return (targetId) => {
+    if (
+      targetId !== null &&
+      folders.some((f) => collectionIsUnder(targetId, f.id, collectionsById))
+    ) {
+      return 'move_into_itself';
+    }
+    if (fromItems && fromItems !== 'move_other_share') return fromItems;
+    const targetRoot = sharedRootIdFor(targetId, collectionsById);
+    if (targetRoot && holdsShare()) return 'move_nested_share';
+    if (targetRoot && collectionScopeIsReadOnly(targetRoot, collectionsById)) {
+      return 'move_read_only';
+    }
+    if (fromItems) return fromItems;
+    return root === targetRoot ? null : 'move_other_share';
+  };
+}
+
+/** {@link moveRefusalFor} for a single target. */
 export function moveRefusal(
   items: TreeItemRef[],
   targetId: string | null,
   notesById: Notes,
   collectionsById: Folders
 ): MoveRefusal | null {
-  const targetRoot = sharedRootIdFor(targetId, collectionsById);
-  for (const item of items) {
-    if (item.kind !== 'folder') continue;
-    if (
-      targetId !== null &&
-      collectionIsUnder(targetId, item.id, collectionsById)
-    ) {
-      return 'move_into_itself';
-    }
-  }
-  const fromItems = itemsMoveRefusal(items, notesById, collectionsById);
-  if (fromItems && fromItems !== 'move_other_share') return fromItems;
-  if (
-    targetRoot &&
-    items.some(
-      (item) =>
-        item.kind === 'folder' && holdsShareTop(item.id, collectionsById)
-    )
-  ) {
-    return 'move_nested_share';
-  }
-  if (targetRoot && collectionScopeIsReadOnly(targetRoot, collectionsById)) {
-    return 'move_read_only';
-  }
-  if (fromItems) return fromItems;
-  const sameRoot = items.every(
-    (item) => itemSharedRootId(item, notesById, collectionsById) === targetRoot
-  );
-  return sameRoot ? null : 'move_other_share';
+  return moveRefusalFor(items, notesById, collectionsById)(targetId);
 }
 
 export const MOVE_REFUSAL_KEYS = {

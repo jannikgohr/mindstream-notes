@@ -1,10 +1,15 @@
 /**
  * Where items can move to, for every menu that lists destinations: the
- * mobile folder picker and the desktop row menus. The rule for each
+ * mobile folder picker and the desktop "Move to" submenu. The rule for each
  * destination stays in move-rules; this only lists them.
  */
 import type { Collection, NoteSummary, TreeItemRef } from '$lib/api';
-import { moveRefusal, type MoveRefusal } from './move-rules';
+import { tUi } from '$lib/settings/i18n.svelte';
+import {
+  moveRefusalFor,
+  moveRefusalMessage,
+  type MoveRefusal
+} from './move-rules';
 import {
   collectionIsUnder,
   itemSharedRootId,
@@ -12,6 +17,13 @@ import {
 } from './note-source.svelte';
 
 export type DestinationRefusal = MoveRefusal | 'already_here';
+
+/** The reason shown under a destination that can't be picked. */
+export function destinationRefusalMessage(refusal: DestinationRefusal): string {
+  return refusal === 'already_here'
+    ? tUi('mobile.moveTo.alreadyHere')
+    : moveRefusalMessage(refusal);
+}
 
 export interface MoveDestination {
   /** null: the top of Home. */
@@ -62,10 +74,9 @@ export function moveDestinations(
     .filter(
       (p) => !folders.some((f) => collectionIsUnder(p, f, collectionsById))
     );
+  const moveRefusal = moveRefusalFor(items, notesById, collectionsById);
   const refusal = (id: string | null): DestinationRefusal | null =>
-    parents.every((p) => p === id)
-      ? 'already_here'
-      : moveRefusal(items, id, notesById, collectionsById);
+    parents.every((p) => p === id) ? 'already_here' : moveRefusal(id);
 
   const out: MoveDestination[] = [];
   if (place === null) {
