@@ -157,6 +157,16 @@ before the baseline. Nothing reads the old file: 0.5.0 and 0.5.1 imported a
 `user_version` than the app knows
 is refused with a message to update the app, and stays where it is.
 
+The search index's triggers call an SQL function, `nfc`, which
+`migrations::run` registers on the connection. A connection that writes a
+note's title, text or tags without it, such as a script that opens the file
+directly, must register `nfc` first or the write fails.
+
+A migration that touches every note can take a while: number 7 rewrites index
+entries at about 2 ms each, 45 s for 20,000 notes. The browser stops its worker
+when opening a vault takes over 10 minutes, which rolls the migration back
+(`OPEN_TIMEOUT_MS` in `src/lib/browser/client.ts`).
+
 Every time column holds integer milliseconds since the Unix epoch, and so does
 every time in a sync payload. Commands hand times to the frontend as RFC 3339
 strings, converted in the row mappers (`storage-core/src/time.rs`).
