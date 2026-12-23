@@ -61,3 +61,43 @@ it.each([
     expect(screen.queryByLabelText('Loading')).toBeNull();
   }
 );
+
+it('renames a note listed twice in the row it was started from', async () => {
+  tree.notesById = {
+    a: { id: 'a', title: 'A', note_kind: 'markdown' } as NoteSummary
+  };
+  const row = { label: 'A', on: { effect: 'openNote', noteId: 'a' } };
+  h.runPluginScript.mockResolvedValue({
+    view: {
+      type: 'stack',
+      children: [
+        { type: 'list', items: [row] },
+        { type: 'list', items: [row] }
+      ]
+    }
+  });
+  const notes: SidebarNoteRows = {
+    select: () => {},
+    selected: () => false,
+    // As the file tree's does.
+    openMenu: (event) => event.stopPropagation(),
+    renaming: null,
+    renameInput: createRawSnippet(() => ({
+      render: () => '<input aria-label="name" />'
+    }))
+  };
+  const base = props();
+  const view = render(PluginSchemaView, { ...base, notes });
+  await screen.findAllByText('A');
+  const inputs = () =>
+    screen
+      .getAllByRole('listitem')
+      .map((item) => within(item).queryAllByRole('textbox').length);
+
+  await view.rerender({ ...base, notes: { ...notes, renaming: 'a' } });
+  expect(inputs()).toEqual([1, 0]);
+  await view.rerender({ ...base, notes });
+  await fireEvent.contextMenu(screen.getAllByText('A')[1]);
+  await view.rerender({ ...base, notes: { ...notes, renaming: 'a' } });
+  expect(inputs()).toEqual([0, 1]);
+});

@@ -59,6 +59,24 @@
       : undefined;
   }
 
+  // A view can list a note twice, and only one of its rows takes the rename
+  // input: the last one used, or else the first. Rows go by their place in
+  // the view, since a redraw makes new items.
+  let usedRow = $state('');
+  function noteRows(n: ViewNode, noteId: string, at = ''): string[] {
+    if (n.type === 'stack')
+      return n.children.flatMap((c, i) => noteRows(c, noteId, `${at}/${i}`));
+    if (n.type !== 'list') return [];
+    return n.items.flatMap((item, i) =>
+      rowNote(item)?.id === noteId ? [`${at}/${i}`] : []
+    );
+  }
+  const renamingRow = $derived.by(() => {
+    if (!view || !notes?.renaming) return null;
+    const rows = noteRows(view, notes.renaming);
+    return rows.includes(usedRow) ? usedRow : rows[0];
+  });
+
   const pluginId = $derived(ref.pluginId);
   const render = $derived(ref.view.render);
   // Raw: a graph view holds tens of thousands of nodes, and deep state would
@@ -174,7 +192,7 @@
       {viewText(pluginId, view.text)}
     </p>
   {:else if view}
-    {@render node(view)}
+    {@render node(view, '')}
   {:else if !failure}
     <div class="loading m-auto py-6">
       <Loader2
@@ -185,10 +203,13 @@
   {/if}
 </div>
 
-{#snippet node(n: ViewNode)}
+{#snippet node(n: ViewNode, at: string)}
   {#if n.type === 'stack'}
     <div class="flex min-h-0 flex-1 flex-col">
-      {#each n.children as child, i (i)}{@render node(child)}{/each}
+      {#each n.children as child, i (i)}{@render node(
+          child,
+          `${at}/${i}`
+        )}{/each}
     </div>
   {:else if n.type === 'heading'}
     <h3
@@ -239,8 +260,10 @@
             class="group flex items-center gap-0.5 rounded-md pr-1 hover:bg-accent has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring"
             class:bg-accent={notes.selected(note.id)}
             data-note-id={note.id}
+            onfocusin={() => (usedRow = `${at}/${i}`)}
+            oncontextmenucapture={() => (usedRow = `${at}/${i}`)}
           >
-            {#if notes.renaming === note.id}
+            {#if renamingRow === `${at}/${i}`}
               <div class="flex h-8 min-w-0 flex-1 items-center gap-2 px-2">
                 {@render rowIcon(item)}
                 {@render notes.renameInput()}
