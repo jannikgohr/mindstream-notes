@@ -34,9 +34,15 @@ const OLDEST_FORMAT: u32 = 1;
 
 /// One step per format from [`OLDEST_FORMAT`] on: `UPGRADES[i]` takes what
 /// this device holds of a space from `OLDEST_FORMAT + i` to the next, for
-/// instance by marking the rows the new format writes differently for a
-/// push (`rev = rev + 1`), so that the push after the raise rewrites them. Until the raise, the pull
-/// reads the space's items in their old shape.
+/// instance by marking the rows the new format writes differently, so that
+/// the push after the raise rewrites them. The mark needs a column of its
+/// own that the push reads next to `rev > pushed_rev` and the pull does not.
+/// Raising `rev` would make the row unsent, and the pull between the step
+/// and the push would then keep the local name and place over newer ones.
+///
+/// Steps run only where the space is raised. The other devices pull what
+/// that one rewrites, and what they push is in the new shape anyway. Until
+/// the raise, the pull reads the space's items in their old shape.
 type Upgrade = fn(&Db, Option<&str>) -> AppResult<()>;
 const UPGRADES: [Upgrade; (SPACE_FORMAT - OLDEST_FORMAT) as usize] = [same_shape];
 
@@ -106,17 +112,25 @@ pub(super) fn standing(format: Option<u32>) -> Standing {
 
 /// Where `collection` stands for this sync, after upgrading and raising it
 /// if it is older and this account may raise it. `scope` is the shared
-/// folder's collection uid, `None` for the vault.
+/// folder's collection uid, `None` for the vault. Without `self_username`
+/// the server says whether the account is the owner.
 #[maybe_async::maybe_async]
 pub(super) async fn settle(
     db: &Db,
     account: &Account,
     collection: &Collection,
     scope: Option<&str>,
+    self_username: Option<&str>,
 ) -> AppResult<Standing> {
     let format = collection.format();
     if standing(format) != Standing::WaitingForOwner {
         return Ok(standing(format));
+    }
+    let owner = collection.owner().filter(|_| scope.is_some());
+    if let (Some(owner), Some(me)) = (owner, self_username) {
+        if !owner.eq_ignore_ascii_case(me) {
+            return Ok(Standing::WaitingForOwner);
+        }
     }
     let from = format.unwrap_or(SPACE_FORMAT);
     if from < OLDEST_FORMAT {
@@ -128,6 +142,8 @@ pub(super) async fn settle(
     // Before the raise: once it is raised, only rows in the new shape may go
     // up. A step only marks rows, so running it again changes nothing.
     for step in &UPGRADES[(from - OLDEST_FORMAT) as usize..] {
+        #[cfg(test)]
+        super::tests::upgrading();
         step(db, scope)?;
     }
     match account.mindstream().raise_format(collection.uid()).await {

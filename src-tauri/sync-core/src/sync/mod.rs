@@ -378,7 +378,7 @@ pub async fn run(
     let mut vault_writable = false;
     let vault_im = match open_vault(db, &cm, &changes).await? {
         Some(vault_col) => {
-            let standing = format::settle(db, account, &vault_col, None).await?;
+            let standing = format::settle(db, account, &vault_col, None, self_username).await?;
             delta
                 .formats
                 .extend(format::FormatHold::new(db, standing, None));

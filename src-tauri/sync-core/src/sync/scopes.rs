@@ -262,7 +262,7 @@ async fn visit_scope(
     seal: Option<&room_keys::Seal>,
 ) {
     let uid = collection.uid().to_string();
-    let standing = match format::settle(db, account, &collection, Some(&uid)).await {
+    let standing = match format::settle(db, account, &collection, Some(&uid), self_username).await {
         Ok(standing) => standing,
         Err(e) => {
             log::warn!("[sync] shared folder {uid}: {e}");
