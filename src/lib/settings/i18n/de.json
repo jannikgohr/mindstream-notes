@@ -151,7 +151,7 @@
     "fileDrop.importInMainWindow": "PDFs zum Importieren im Hauptfenster ablegen.",
     "fileDrop.failed": "Die abgelegte PDF-Datei konnte nicht importiert werden: {error}",
     "fileDrop.imageFailed": "Das abgelegte Bild konnte nicht hinzugefügt werden.",
-    "freeform.embed.blocked": "In geteilten Ordnern laden Einbettungen nur von Websites, die du erlaubst.",
+    "freeform.embed.blocked": "Diese Zeichenfläche liegt oder lag in einem geteilten Ordner. Dort laden Einbettungen nur von Websites, die du erlaubst.",
     "freeform.embed.unsupported": "Diese Website lässt sich nicht in der App anzeigen.",
     "freeform.embed.notHttps": "Nur https-Seiten lassen sich einbetten.",
     "freeform.embed.allow": "{host} erlauben",
@@ -1917,7 +1917,7 @@
     },
     "editor.freeform.embedAllowedHosts": {
       "label": "Einbettungen in geteilten Ordnern",
-      "description": "Wer eine geteilte Zeichenfläche bearbeiten kann, bestimmt, was ihre Einbettungen zeigen. In geteilten Ordnern laden Einbettungen deshalb nur von YouTube, Vimeo, Figma, StackBlitz und einigen anderen bekannten Websites sowie von den hier aufgeführten."
+      "description": "Wer eine geteilte Zeichenfläche bearbeiten kann, bestimmt, was ihre Einbettungen zeigen. In geteilten Ordnern laden Einbettungen deshalb nur von YouTube, Vimeo, Figma, StackBlitz und einigen anderen bekannten Websites sowie von den hier aufgeführten. Das gilt für eine Zeichenfläche auch noch, wenn sie den Ordner verlassen hat."
     },
     "editor.ink.tool": {
       "label": "Letztes Ink-Werkzeug"

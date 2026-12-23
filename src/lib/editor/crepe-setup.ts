@@ -99,7 +99,7 @@ export interface CrepeSetupOptions {
   /**
    * Web builds: the browser's own spellchecker checks prose while
    * `diagnosticsEnabled` is true. Native builds leave it off and keep the
-   * webview's checker silent.
+   * webview's checker silent. With it on, `diagnosticsCheck` never runs.
    */
   browserSpellcheck?: boolean;
   /** Opens the suggestion popover for a right-clicked diagnostic. */
@@ -424,9 +424,9 @@ export function buildCrepe(opts: CrepeSetupOptions): Crepe {
   if (opts.autoPairEnabled) crepe.editor.use(autoPair);
 
   // Diagnostics last: it only decorates and never handles input, so it
-  // cannot shadow the plugins above. Registered unconditionally — see
+  // cannot shadow the plugins above. Registered whatever the setting says; see
   // `diagnosticsEnabled` above for why it is a predicate.
-  if (opts.diagnosticsCheck) {
+  if (opts.diagnosticsCheck && !opts.browserSpellcheck) {
     crepe.editor.use(
       $prose(() =>
         diagnosticsPlugin({

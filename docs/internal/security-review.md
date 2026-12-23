@@ -24,6 +24,12 @@ reach app commands. On Android the app takes commands from the main frame only
 (`MainFrameIpc.kt` in the Android project replaces the stock bridge at
 startup), so check it again after upgrading the webview runtime.
 
+A drawing that was in a shared folder keeps the embed limits after it leaves.
+The drawing's document records it (`mark_drawing_shared` in
+`storage-core/src/yrs_doc.rs`): storage adds an entry when a drawing enters or
+leaves a shared folder or a merged backup had it in one, the editor with an
+edit made in one. A move by an app before 0.5.2 leaves no record.
+
 ## Accepted, not fixed
 
 - **Random 96-bit IVs under a long-lived room key.** Reaching the birthday bound

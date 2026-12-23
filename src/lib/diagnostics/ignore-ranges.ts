@@ -110,6 +110,21 @@ export const ADDRESS_PATTERNS: readonly RegExp[] = [
 ];
 
 /**
+ * Hashtags and @names, which the browser's own spellchecker would underline.
+ *
+ * Only for syntaxes where `#` and `@` mean nothing else. A `#` counts at the
+ * start of a word and before at least one letter, so `C#` and `#12` do not.
+ * U+FFFC is the stand-in for a line break or image in the WYSIWYG surface.
+ */
+const TAG_AND_NAME_PATTERNS: readonly RegExp[] = [
+  /(?<![^\s(\uFFFC])#[\p{N}_/-]*\p{L}[\p{L}\p{M}\p{N}_/-]*/gu,
+  /(?<![\p{L}\p{M}\p{N}_@])@[\p{L}\p{N}](?:[\p{L}\p{M}\p{N}_-]|\.(?=[\p{L}\p{N}]))*/gu
+];
+
+export const tagAndNameRanges = (text: string): TextRange[] =>
+  mergeRanges(patternRanges(text, TAG_AND_NAME_PATTERNS));
+
+/**
  * The whitespace that starts each line — indentation, never prose.
  *
  * A grammar checker sees a run of spaces and reports a doubled space, which in

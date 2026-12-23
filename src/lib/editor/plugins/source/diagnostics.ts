@@ -34,8 +34,9 @@ import type { DecorationSet, ViewUpdate } from '@codemirror/view';
 import { excludeIgnored, maskRanges } from '$lib/diagnostics/ignore-ranges';
 import { markdownSyntax, type DiagnosticSyntax } from '$lib/diagnostics/syntax';
 import { createDiagnosticRunner } from '$lib/diagnostics/runner';
-import type { Diagnostic, Segment, TextRange } from '$lib/diagnostics/types';
+import type { Diagnostic, Segment } from '$lib/diagnostics/types';
 import type { DiagnosticMenuContext } from '$lib/diagnostics/popover-bridge.svelte';
+import { sourceBrowserSpellcheck } from './browser-spellcheck';
 
 /** Replaces the drawn diagnostics wholesale. */
 export const setDiagnostics = StateEffect.define<Diagnostic[]>();
@@ -92,28 +93,6 @@ const diagnosticsField = StateField.define<{
   provide: (field) => EditorView.decorations.from(field, (v) => v.deco)
 });
 
-/** Replaces the ranges the browser's spellchecker must skip. */
-const setNonProse = StateEffect.define<TextRange[]>();
-
-const noSpellcheck = Decoration.mark({ attributes: { spellcheck: 'false' } });
-
-const nonProseField = StateField.define<DecorationSet>({
-  create: () => Decoration.none,
-  update(value, tr) {
-    for (const effect of tr.effects) {
-      if (effect.is(setNonProse)) {
-        return Decoration.set(
-          effect.value
-            .filter((r) => r.from < r.to)
-            .map((r) => noSpellcheck.range(r.from, r.to))
-        );
-      }
-    }
-    return tr.docChanged ? value.map(tr.changes) : value;
-  },
-  provide: (field) => EditorView.decorations.from(field)
-});
-
 export interface SourceDiagnosticsOptions {
   check(
     segments: Segment[],
@@ -137,6 +116,7 @@ export interface SourceDiagnosticsOptions {
    * Web builds: the browser's own spellchecker checks this document while
    * `enabled` is true, and skips the ranges the syntax says are not prose.
    * Native builds leave it off and keep the webview's checker silent.
+   * With it on, `check` never runs.
    */
   browserSpellcheck?: boolean;
   /** See the prose plugin: `apply` is surface-specific, so the plugin owns it. */
@@ -154,6 +134,13 @@ export function sourceDiagnostics(
 ): Extension {
   const debounceMs = options.debounceMs ?? DEFAULT_DEBOUNCE_MS;
   const syntax = options.syntax ?? markdownSyntax;
+  if (options.browserSpellcheck) {
+    return sourceBrowserSpellcheck({
+      syntax,
+      enabled: options.enabled ?? (() => true),
+      subscribe: options.subscribeInvalidate
+    });
+  }
 
   const runner = ViewPlugin.fromClass(
     class {
@@ -175,18 +162,6 @@ export function sourceDiagnostics(
               const text = this.view.state.doc.toString();
               const ignored = await syntax.ignoreRanges(text);
               if (signal.aborted) return;
-              if (options.browserSpellcheck) {
-                publish(() =>
-                  this.view.dispatch({
-                    effects: setNonProse.of(
-                      ignored.map((r) => ({
-                        from: this.changes!.mapPos(r.from, 1),
-                        to: this.changes!.mapPos(r.to, -1)
-                      }))
-                    )
-                  })
-                );
-              }
               // Mask before segmentation so providers never receive ignored text.
               // Offsets remain aligned with the original snapshot.
               const segments = syntax.segment(maskRanges(text, ignored));
@@ -209,11 +184,7 @@ export function sourceDiagnostics(
         });
         this.runner.start();
         this.unsubscribe =
-          options.subscribeInvalidate?.(() => {
-            this.runner.invalidate();
-            // Content attributes are only re-read on an update.
-            if (options.browserSpellcheck) this.view.dispatch({});
-          }) ?? null;
+          options.subscribeInvalidate?.(() => this.runner.invalidate()) ?? null;
       }
 
       update(update: ViewUpdate) {
@@ -260,17 +231,5 @@ export function sourceDiagnostics(
     }
   });
 
-  if (!options.browserSpellcheck) {
-    return [diagnosticsField, runner, contextMenu];
-  }
-  const enabled = options.enabled ?? (() => true);
-  return [
-    diagnosticsField,
-    runner,
-    contextMenu,
-    nonProseField,
-    EditorView.contentAttributes.of(() =>
-      enabled() ? { spellcheck: 'true' } : null
-    )
-  ];
+  return [diagnosticsField, runner, contextMenu];
 }

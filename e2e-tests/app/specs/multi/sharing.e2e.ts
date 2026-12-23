@@ -298,8 +298,7 @@ describe('T4 sharing a folder', function () {
     expect(guestView[0].text).toContain('Allow example.com');
     expect(guestView[1].kind).toBe('iframe');
 
-    // The button sits in the embed's frame, which takes pointer input only
-    // once the embed is active; a DOM click is what reaches it here.
+    // WebKitWebDriver has no native input; a DOM click is what reaches it.
     await browserB.execute(() => {
       const allow = Array.from(
         document.querySelectorAll<HTMLButtonElement>(

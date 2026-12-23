@@ -26,7 +26,7 @@ async function openCallout(page: Page, markdown: string) {
   // The marker hides once the caret leaves the callout.
   await editor.getByText('Before.', { exact: true }).click();
   const callout = editor.locator('blockquote');
-  await expect(callout.locator('.callout-marker-hidden')).toHaveCount(1);
+  await expect(callout.locator('.callout-marker-hidden')).not.toHaveCount(0);
   return callout;
 }
 
@@ -65,4 +65,28 @@ test('End on the line of a callout without a title stays in the title, and auto-
   await expect(callout).toHaveAttribute('data-callout', 'tip');
   await expect(callout.locator('.callout-title')).toHaveText(/^\s*\(Named\)$/);
   await expect(callout).toContainText('Body.');
+});
+
+test('a screen reader hears the type of a callout once, with or without a title', async ({
+  page
+}) => {
+  const callout = await openCallout(
+    page,
+    '> [!warning] Read this\n> Body.\n\nBetween.\n\n> [!tip]\n> Body.\n'
+  );
+  await expect(callout.first()).toMatchAriaSnapshot(`
+    - blockquote:
+      - paragraph:
+        - img "Warning"
+        - text: Read this Body.
+  `);
+  // The marker says it while the caret is on its line.
+  await callout.first().locator('.callout-title').click();
+  await expect(callout.first()).toContainText('[!warning]');
+  await expect(callout.first().getByRole('img')).toHaveCount(0);
+  await expect(callout.last().getByRole('img')).toHaveCount(0);
+  await expect(callout.last()).toMatchAriaSnapshot(`
+    - blockquote:
+      - paragraph: Tip Body.
+  `);
 });

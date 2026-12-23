@@ -209,16 +209,24 @@ function titleWidget(label: string): HTMLElement {
  * The icon stands where the hidden marker would be. Pressing it puts the
  * cursor at the end of the type, which shows the marker again for editing.
  * Right after `]` a typed letter would end the callout.
+ *
+ * `label` names the type to a screen reader, which doesn't get the hidden
+ * marker. Null when the title says it.
  */
 function iconWidget(
   name: keyof typeof SVG,
-  typeEnd: number
+  typeEnd: number,
+  label: string | null
 ): (view: EditorView, getPos: () => number | undefined) => HTMLElement {
   return (view, getPos) => {
     const el = document.createElement('span');
     el.className = 'callout-icon';
     el.dataset.icon = name;
     el.contentEditable = 'false';
+    if (label !== null) {
+      el.setAttribute('role', 'img');
+      el.setAttribute('aria-label', label);
+    }
     el.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SVG[name]}</svg>`;
     el.addEventListener('mousedown', (event) => {
       const pos = getPos();
@@ -322,17 +330,18 @@ function draw(
         'data-callout-tone': calloutTone(type)
       })
     );
-    if (icon) {
-      out.push(
-        Decoration.widget(h.start, iconWidget(icon, h.type.length + 2), {
-          side: -1,
-          key: `callout-icon-${icon}-${h.type.length}`
-        })
-      );
-    }
     // Only a marker with an icon in its place hides: an unknown type would
     // otherwise lose the only sign of what it is.
     const hide = icon && !shown[i];
+    if (icon) {
+      const label = hide && h.hasTitle ? defaultTitle(type) : null;
+      out.push(
+        Decoration.widget(h.start, iconWidget(icon, h.type.length + 2, label), {
+          side: -1,
+          key: `callout-icon-${type}-${label !== null}`
+        })
+      );
+    }
     out.push(
       Decoration.inline(h.start, h.markerEnd, {
         class: hide ? 'callout-marker callout-marker-hidden' : 'callout-marker'

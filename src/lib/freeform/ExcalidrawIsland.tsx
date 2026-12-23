@@ -18,6 +18,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DragEvent as ReactDragEvent } from 'react';
 import type * as Y from 'yjs';
 import type {
+  AppState,
   ExcalidrawInitialDataState,
   ExcalidrawImperativeAPI
 } from '@excalidraw/excalidraw/types';
@@ -57,7 +58,7 @@ export interface ExcalidrawIslandProps {
   language: string;
   penMode: PenModeSetting;
   reduceMotion: boolean;
-  /** The note sits in a shared folder, so embeds follow the stricter
+  /** The note is or was in a shared folder, so embeds follow the stricter
    *  policy in ./embed-policy. */
   embedsShared: boolean;
   allowedEmbedHosts: readonly string[];
@@ -239,7 +240,7 @@ export default function ExcalidrawIsland({
   // validateEmbeddable also covers a link a collaborator changes later:
   // Excalidraw validates each element once, but calls this on every render.
   const renderEmbeddable = useCallback(
-    (element: NonDeleted<ExcalidrawEmbeddableElement>) => {
+    (element: NonDeleted<ExcalidrawEmbeddableElement>, appState: AppState) => {
       const link = element.link ?? '';
       const decision = embedDecision(link, {
         shared: embedsShared,
@@ -251,6 +252,7 @@ export default function ExcalidrawIsland({
         <EmbedPlaceholder
           link={link}
           decision={decision}
+          clickable={appState.activeTool.type === 'selection'}
           onAllowHost={(host) => onAllowEmbedHostRef.current(host)}
         />
       );

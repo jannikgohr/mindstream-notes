@@ -249,6 +249,8 @@ edit a drawing chooses what its embeds show, so there embeds only load from
 YouTube, Vimeo, Figma, StackBlitz and a few other well-known sites. An embed
 from another site shows its address and a button to allow that site. An
 allowed site loads in every shared drawing in the vault.
+A drawing keeps this limit after it leaves the shared folder, on all your
+devices. Drawings that a version before 0.5.2 moved out don't have it.
 **Settings → Editor → Drawing canvas → Embeds in shared folders** lists the
 sites you allowed and removes them. YouTube videos don't play inside drawings
 on Linux and macOS. See

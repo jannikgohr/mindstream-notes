@@ -86,6 +86,10 @@
     allowEmbedHost,
     allowedEmbedHosts
   } from '$lib/freeform/embed-allowed-hosts';
+  import {
+    recordSharedFolder,
+    wasInSharedFolder
+  } from '$lib/freeform/shared-record';
   import { i18n, tUi, tUiFormat } from '$lib/settings/i18n.svelte';
   import { trackDrawingSelection } from '$lib/freeform/drawing-selection';
 
@@ -152,7 +156,12 @@
   let editorListener: EditorListener | null = $state(null);
 
   let yDocUpdateHandler:
-    | ((update: Uint8Array, origin: unknown) => void)
+    | ((
+        update: Uint8Array,
+        origin: unknown,
+        doc: Y.Doc,
+        transaction: Y.Transaction
+      ) => void)
     | null = null;
   /** Origin of a pulled state merged into the open doc. */
   const PULLED_ORIGIN = Symbol('mindstream:freeform-pulled');
@@ -195,14 +204,11 @@
    *  once `mobile` flips. */
   const reduceMotion = $derived(prefersReducedMotion() || mobile);
 
-  /** Whether the note sits in a folder shared by or with the user, which
-   *  limits the sites its embeds load from (see $lib/freeform/embed-policy).
-   *  Counts as shared until the tree has loaded, so a shared drawing never
-   *  loads an embed it shouldn't while the folders are still unknown. */
-  const embedsShared = $derived.by(() => {
-    if (!tree.ready) return true;
-    const note = tree.notesById[noteId];
-    if (!note) return true;
+  /** Whether the note sits in a folder shared by or with the user. Null while
+   *  the tree does not say. */
+  const inSharedFolder = $derived.by<boolean | null>(() => {
+    const note = tree.ready ? tree.notesById[noteId] : undefined;
+    if (!note) return null;
     return (
       findShareScopeCollectionId(
         note.parent_collection_id,
@@ -210,6 +216,19 @@
       ) !== null
     );
   });
+
+  /** The drawing was in a shared folder, by its own record or because it left
+   *  one while open here. */
+  let wasShared = $state(false);
+  $effect(() => {
+    if (inSharedFolder) wasShared = true;
+  });
+
+  /** Limits the sites the drawing's embeds load from (see
+   *  $lib/freeform/embed-policy). Holds until the tree has loaded, so a shared
+   *  drawing never loads an embed it shouldn't while the folders are still
+   *  unknown. */
+  const embedsShared = $derived(wasShared || inSharedFolder !== false);
 
   const embedHosts = $derived(allowedEmbedHosts());
 
@@ -262,6 +281,7 @@
           console.warn('[FreeformNoteEditor] yrs_state hydration failed', err);
         }
       }
+      wasShared ||= wasInSharedFolder(localYDoc);
 
       // Dynamically import React + Excalidraw + the island. Three separate
       // chunks fall out of this: react-dom/client, the island module
@@ -315,8 +335,10 @@
       // The local-write bridge in excalidraw-yjs.ts translates Excalidraw
       // onChange callbacks into the Y.Doc, so editor-driven changes flow
       // through the same path.
-      yDocUpdateHandler = (_update: Uint8Array, origin: unknown) => {
+      yDocUpdateHandler = (_update, origin, _doc, transaction) => {
         if (!saveReady) return;
+        if (inSharedFolder && transaction.local) recordSharedFolder(localYDoc);
+        wasShared ||= wasInSharedFolder(localYDoc);
         scheduleSave();
         // Skip mount-time normalization churn — only genuine edits (preceded
         // by a canvas interaction) belong in history.

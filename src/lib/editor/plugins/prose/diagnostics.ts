@@ -60,6 +60,10 @@ export const diagnosticsPluginKey = new PluginKey<DiagnosticsState>(
  */
 const LEAF_PLACEHOLDER = String.fromCharCode(0xfffc);
 
+/** A textblock as a string whose offsets are positions inside the block. */
+export const blockText = (block: ProseNode): string =>
+  block.textBetween(0, block.content.size, ' ', LEAF_PLACEHOLDER);
+
 /** Marks whose text is not free prose and should not be checked. */
 const SKIPPED_MARKS = new Set(['code', 'inlineCode']);
 
@@ -114,7 +118,7 @@ export function analyzeDocument(doc: ProseNode): DocumentAnalysis {
     // +1 steps inside the block, so `base` is the document position of the
     // block's first character and string offsets add directly to it.
     const base = pos + 1;
-    const text = node.textBetween(0, node.content.size, ' ', LEAF_PLACEHOLDER);
+    const text = blockText(node);
     if (text.trim().length > 0) {
       segments.push({ text, from: base, to: base + text.length });
     }

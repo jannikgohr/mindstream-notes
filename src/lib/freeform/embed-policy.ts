@@ -7,7 +7,8 @@
  * drawing inside a shared folder it can be any collaborator with edit
  * access, who could frame a fake sign-in page. There, only the sites
  * Excalidraw embeds by default and hosts the user allowed load; the rest
- * show a placeholder that names the host and lets the user allow it.
+ * show a placeholder that names the host and lets the user allow it. That
+ * holds after the drawing leaves the folder (see ./shared-record).
  */
 
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
@@ -66,7 +67,7 @@ export type EmbedDecision =
   | 'youtube-card';
 
 export interface EmbedPolicy {
-  /** The drawing lives in a folder shared by or with the user. */
+  /** The drawing is or was in a folder shared by or with the user. */
   shared: boolean;
   /** Hosts the user allowed for shared drawings, as `embedHost` returns them. */
   allowedHosts: readonly string[];
