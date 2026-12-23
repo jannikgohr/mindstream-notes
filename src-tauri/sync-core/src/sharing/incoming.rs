@@ -12,7 +12,7 @@ use super::*;
 /// an invitation to another kind of collection comes from another program
 /// and is not ours to show or answer.
 pub(super) fn incoming_share(preview: &InvitationPreview) -> Option<IncomingShare> {
-    (preview.collection_type() == COLLECTION_TYPE_SHARED).then(|| IncomingShare {
+    is_shared_folder(preview.collection_type(), preview.collection_uid()).then(|| IncomingShare {
         invitation_id: preview.uid().to_string(),
         collection_uid: preview.collection_uid().to_string(),
         name: preview

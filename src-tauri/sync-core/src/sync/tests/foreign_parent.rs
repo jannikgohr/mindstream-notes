@@ -377,3 +377,66 @@ fn a_sync_cut_off_files_a_row_whose_folder_a_lost_share_gives_back() {
         Some(("vault".into(), Some("s-root".into())))
     );
 }
+
+/// A shared folder whose collection has the uid the vault's rows are filed
+/// under. Mindstream's server refuses to make one, so this one is put
+/// together here, as another server could list it.
+fn shared_folder_named_vault(cm: &CollectionManager) -> Collection {
+    use crate::sharing::{ShareManifest, COLLECTION_TYPE_SHARED};
+    let manifest = ShareManifest {
+        root_folder_id: "s-root".into(),
+    };
+    let made = cm
+        .create(
+            COLLECTION_TYPE_SHARED,
+            &ItemMetadata::new(),
+            &serde_json::to_vec(&manifest).unwrap(),
+        )
+        .unwrap();
+    let (version, saved): (u8, Vec<u8>) =
+        rmp_serde::from_slice(&cm.cache_save(&made).unwrap()).unwrap();
+    // The collection starts with its item, and that with its uid.
+    let mut collection: Vec<rmpv::Value> = rmp_serde::from_slice(&saved).unwrap();
+    let rmpv::Value::Array(item) = &mut collection[0] else {
+        panic!("the saved shape changed");
+    };
+    assert_eq!(item[0].as_str(), Some(made.uid()));
+    item[0] = spaces::VAULT.into();
+    let saved = rmp_serde::to_vec(&collection).unwrap();
+    cm.cache_load(&rmp_serde::to_vec(&(version, saved)).unwrap())
+        .unwrap()
+}
+
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_shared_folder_with_the_vaults_id_is_left_alone() {
+    let (account, username) = signup("share-named-vault");
+    let db = open_memory_for_tests();
+    new_note(&db, "mine");
+    sync(&db, &account, &username).unwrap();
+    let cm = account.collection_manager().unwrap();
+    let changes = Changes {
+        full: false,
+        vault: Vec::new(),
+        shared: vec![shared_folder_named_vault(&cm)],
+        removed: Vec::new(),
+        stoken: None,
+    };
+    assert_eq!(changes.shared[0].uid(), "vault");
+
+    let pulled = scopes::pull_scopes(
+        &db,
+        &account,
+        &cm,
+        &changes,
+        &mut SyncDelta::default(),
+        Some(&username),
+        &mut Vec::new(),
+        None,
+    )
+    .unwrap();
+
+    assert!(pulled.complete, "every sync would list everything again");
+    assert!(pulled.open.is_empty());
+    assert_eq!(place(&db, "notes", "mine"), Some(("vault".into(), None)));
+}

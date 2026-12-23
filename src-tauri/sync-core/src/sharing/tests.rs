@@ -45,6 +45,11 @@ fn invitation_to_another_kind_of_collection_is_not_a_share() {
     ] {
         assert_eq!(incoming_share(&preview(other, Some("Looks fine"))), None);
     }
+    let vaults_id = InvitationPreview {
+        collection_uid: "vault".into(),
+        ..preview(COLLECTION_TYPE_SHARED, Some("Looks fine"))
+    };
+    assert_eq!(incoming_share(&vaults_id), None);
 }
 
 #[test]
