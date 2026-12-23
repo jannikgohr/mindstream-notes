@@ -244,6 +244,53 @@ test('system back closes sheets and menus before leaving the screen', async ({
   await expect(newNote).toBeVisible();
 });
 
+test('a small phone gathers the plugin views so the folder name fits', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'New folder', exact: true }).click();
+  await page
+    .getByRole('dialog')
+    .getByRole('textbox')
+    .fill('Quarterly planning');
+  await page.keyboard.press('Enter');
+  await page
+    .locator('.mobile-note-list')
+    .getByRole('button', { name: 'Quarterly planning' })
+    .first()
+    .click();
+  const current = page
+    .getByRole('navigation', { name: 'Folder path' })
+    .locator('[aria-current="page"]');
+  await expect(current).toHaveText('Quarterly planning');
+  const cut = await current
+    .getByText('Quarterly planning')
+    .evaluate((el) => el.scrollWidth - el.clientWidth);
+  expect(cut).toBe(0);
+
+  // Back closes the menu and stays in the folder.
+  const views = page.getByRole('button', { name: 'Views', exact: true });
+  await views.click();
+  await expect(page.getByRole('menuitem', { name: 'Graph' })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole('menu')).toBeHidden();
+  await expect(current).toHaveText('Quarterly planning');
+
+  await views.click();
+  await page.getByRole('menuitem', { name: 'Graph' }).click();
+  await expect(page.getByRole('heading', { name: 'Graph' })).toBeVisible();
+
+  await page.goBack();
+  await page.setViewportSize({ width: 412, height: 915 });
+  await expect(
+    page.getByRole('button', { name: 'Journal', exact: true })
+  ).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Views', exact: true })
+  ).toHaveCount(0);
+});
+
 async function importA4(page: Page) {
   await page.goto('/');
   const pdf = await PDFDocument.create();
@@ -349,7 +396,8 @@ test.describe('on a tablet', () => {
     await list.getByRole('button', { name: /Ideas/ }).first().click();
     await expect(list).toBeHidden();
     await page.getByRole('button', { name: 'Show note list' }).click();
-    await page.getByRole('button', { name: 'Graph', exact: true }).click();
+    await page.getByRole('button', { name: 'Views', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Graph' }).click();
     await expect(page.getByRole('heading', { name: 'Graph' })).toBeVisible();
     await expect(list).toBeHidden();
   });

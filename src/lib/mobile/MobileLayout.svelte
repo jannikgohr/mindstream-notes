@@ -170,6 +170,7 @@
   const detailKey = $derived(
     mobileState.screen === 'editor'
       ? `note:${ui.activeNoteId}`
+  let listBarWidth = $state(0);
       : mobileState.screen === 'view' && mobileState.tabView
         ? `view:${mobileState.tabView.pluginId}:${mobileState.tabView.viewId}`
         : null
@@ -499,9 +500,12 @@
   </div>
 
   <div class="relative flex min-h-0 flex-1 flex-col">
-    <div class="flex shrink-0 items-center gap-2 px-3 pb-1 pt-1.5">
+    <div
+      bind:clientWidth={listBarWidth}
+      class="flex shrink-0 items-center gap-2 px-3 pb-1 pt-1.5"
+    >
       <MobileBreadcrumb />
-      <MobileToolbar hidden={listHidden} />
+      <MobileToolbar hidden={listHidden} barWidth={listBarWidth} />
     </div>
     <MobileNoteList
       onOpenNote={(id) => openNote(id, true)}

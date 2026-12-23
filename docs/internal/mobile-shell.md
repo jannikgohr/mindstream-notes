@@ -88,8 +88,11 @@ daily tap.
   phone the list and a note are never on screen together, and
   `ui.activeNoteId` outlives the editor, so a listed local graph would show
   whatever note was open last.
-- No overflow "Views" menu yet. Two buttons fit beside the breadcrumb at 412px.
-  Add one when a third view needs room.
+- A single **Views** button holds them when separate buttons would leave the
+  breadcrumb under 160px (at the default UI font size), enough for a folder
+  name of two words. With Graph and Journal that happens on a 360px phone and
+  in a tablet's 320px list pane, but not at 412px. It depends on the row's
+  width, not on the folder, so the buttons don't move while browsing.
 
 ## Tablets
 
