@@ -66,8 +66,8 @@ export default defineConfig({
       use: { ...devices['Desktop Chrome'] }
     },
     {
-      name: 'importer-webkit',
-      testMatch: 'import-notes.spec.ts',
+      name: 'webkit',
+      testMatch: ['import-notes.spec.ts', 'note-link-clipboard.spec.ts'],
       use: { ...devices['Desktop Safari'] }
     }
   ],
