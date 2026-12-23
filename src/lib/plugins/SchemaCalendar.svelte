@@ -50,9 +50,13 @@
   const value = $derived(selectedKey ? parseDate(selectedKey) : undefined);
   // The shown month belongs to the plugin. bits-ui moves it to the selected
   // day at mount and on each selection by assigning that very `value`; month
-  // buttons and keyboard paging assign new dates.
-  let placeholder = $derived(parseDate(`${monthKey}-01`));
+  // buttons and keyboard paging assign new dates. The placeholder is also the
+  // day Tab lands on.
   const monthOf = (date: DateValue) => date.toString().slice(0, 7);
+  const home = $derived(
+    value && monthOf(value) === monthKey ? value : parseDate(`${monthKey}-01`)
+  );
+  let placeholder = $derived(home);
 
   // bits-ui works out today only when the shown month changes.
   const currentDay = () => today(getLocalTimeZone()).toString();
@@ -70,7 +74,7 @@
   {value}
   bind:placeholder
   onPlaceholderChange={(next) => {
-    if (next === value) placeholder = parseDate(`${monthKey}-01`);
+    if (next === value) placeholder = home;
     else if (monthOf(next) !== node.month) onEvent(node.onMonth, monthOf(next));
   }}
   onValueChange={(next) => {

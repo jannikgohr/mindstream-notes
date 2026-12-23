@@ -53,3 +53,18 @@ it('marks the new day within a minute of waking from a night asleep', () => {
   flushSync();
   expect(day('data-today')).toEqual(['2026-12-23']);
 });
+
+it('takes Tab to the selected day, or to the first of a month without it', async () => {
+  const view = render(SchemaCalendar, calendar('2026-12-22'));
+  flushSync();
+  expect(day('tabindex="0"')).toEqual(['2026-12-22']);
+  await view.rerender(calendar('2026-12-09'));
+  flushSync();
+  expect(day('tabindex="0"')).toEqual(['2026-12-09']);
+  await view.rerender(calendar('2026-12-09', '2027-01'));
+  flushSync();
+  expect(day('tabindex="0"')).toEqual(['2027-01-01']);
+  await view.rerender(calendar('2026-12-09'));
+  flushSync();
+  expect(day('tabindex="0"')).toEqual(['2026-12-09']);
+});
