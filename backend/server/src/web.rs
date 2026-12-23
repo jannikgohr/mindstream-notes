@@ -145,7 +145,8 @@ fn belongs_to_server(path: &str) -> bool {
 /// and gets `index.html` when no file is there. A missing script or image is
 /// a 404, not a page in its place.
 fn is_page(path: &str) -> bool {
-    !path.rsplit('/').next().unwrap_or("").contains('.')
+    let last = path.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+    !last.contains('.')
 }
 
 pub async fn serve(State(state): State<AppState>, request: Request) -> Response {
@@ -217,6 +218,8 @@ mod tests {
         assert!(is_page("/notes/abc/"));
         assert!(!is_page("/_app/immutable/chunks/missing.js"));
         assert!(!is_page("/favicon.ico"));
+        assert!(!is_page("/_app/missing.js/"));
+        assert!(!is_page("/missing.js//"));
     }
 
     #[test]
