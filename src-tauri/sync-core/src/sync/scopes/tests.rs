@@ -123,11 +123,24 @@ fn discard_read_only_scope_edits_removes_local_rows_and_rewinds_stokens() {
                 [],
             )?)
         })?;
+        // The pull has not listed what went up from here yet.
+        c.execute("UPDATE sync_items SET pushed_etag = etag", [])?;
         Ok(())
     })
     .unwrap();
     let repair = discard_read_only_scope_edits(&db, "scope_1").unwrap();
 
+    // Once the role is back, a pull must still fetch the rows reset here.
+    let unfetched: i64 = db
+        .with_conn(|c| {
+            Ok(
+                c.query_row("SELECT COUNT(pushed_etag) FROM sync_items", [], |r| {
+                    r.get(0)
+                })?,
+            )
+        })
+        .unwrap();
+    assert_eq!(unfetched, 0);
     assert_eq!(repair.folders_discarded, 1);
     assert_eq!(repair.folders_reset, 1);
     // A member who could edit and now only reads keeps the notes with

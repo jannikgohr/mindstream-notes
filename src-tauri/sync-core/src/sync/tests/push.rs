@@ -1632,11 +1632,29 @@ fn a_pull_downloads_nothing_this_device_already_holds() {
             .unwrap();
         sync(&first, &account, &username).unwrap();
         tests::take_content_pulled();
+        let revs = |db: &Db| -> i64 {
+            db.with_conn(|c| Ok(c.query_row("SELECT SUM(rev) FROM notes", [], |r| r.get(0))?))
+                .unwrap()
+        };
+        let before = revs(&first);
+        // On the rows, so a restart in between loses none of them.
+        let marked = |db: &Db| -> i64 {
+            db.with_conn(|c| {
+                Ok(
+                    c.query_row("SELECT COUNT(pushed_etag) FROM sync_items", [], |r| {
+                        r.get(0)
+                    })?,
+                )
+            })
+            .unwrap()
+        };
+        assert_eq!(marked(&first), count + 2);
         sync(&first, &account, &username).unwrap();
+        assert_eq!(marked(&first), 0);
         assert_eq!(
-            tests::take_content_pulled(),
-            0,
-            "the pull after a push of {count} notes downloaded what it sent"
+            (tests::take_content_pulled(), revs(&first) - before),
+            (0, 0),
+            "the pull after a push of {count} notes brought what it sent"
         );
     }
 

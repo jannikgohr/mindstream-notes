@@ -1907,7 +1907,7 @@ async fn drain_pass(
     let committed = commit(im, &items, &[], &doing, Batch::Split, room).await;
     let collection = db.with_conn(|c| wire_space(c, scope))?;
     for item in items.iter().filter(|item| committed.went_up(item)) {
-        pull::own_push(&collection, item.uid(), item.etag());
+        pull::own_delete(&collection, item.uid(), item.etag());
     }
 
     // A queued delete whose item the server does not have goes too.
@@ -2018,7 +2018,7 @@ fn acknowledge_push(conn: &Connection, receipt: PushReceipt<'_>) -> AppResult<()
     }
     sync_items::set_live(conn, kind, receipt.id, space, receipt.uid, receipt.etag)?;
     // Built from the row alone, so it holds nothing the row lacks.
-    pull::own_push(&wire_space(conn, receipt.scope)?, receipt.uid, receipt.etag);
+    pull::own_push(conn, receipt.scope, receipt.uid)?;
     // A row that has an item again is nobody's to claim. The tags state the
     // push made goes in only if nothing changed since.
     let (home, tags) = match receipt.kind {

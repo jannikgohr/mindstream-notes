@@ -124,12 +124,12 @@ the first note is applied.
 
 The cursor does not move past a push, because another device's revision can
 sit between the two, so the next pull lists the device's own push again. A
-revision the running app pushed itself, merged with nothing, and still has
-as live (a note also with its key for that revision kept) is not fetched
-again. Pulled revisions always are: the pull writes
-them again on purpose, to repair rows written before what they depend on had
-arrived. The record is in memory, so after a restart the first pull fetches
-them once more (see `sync/pull.rs`).
+revision the device pushed itself, merged with nothing, and still has as live
+(a note also with its key for that revision kept) is not fetched again.
+`sync_items.pushed_etag` marks it until a pull has listed it, so a restart in
+between changes nothing. Pulled revisions always are: the pull writes them
+again on purpose, to repair rows written before what they depend on had
+arrived (see `sync/pull.rs`).
 
 ### What is kept
 
