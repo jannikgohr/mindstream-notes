@@ -8,6 +8,7 @@
     SAVE_DEBOUNCE_MS
   } from '$lib/editor/save-scheduler';
   import { createCollabSession } from '$lib/editor/collab-session';
+  import { otherPeerCount } from '$lib/editor/awareness-presence';
   /**
    * Editor for `note_kind === 'kanban'` notes.
    *
@@ -1418,7 +1419,8 @@
       unregisterHistory = registerNoteHistory(noteId, {
         currentSnapshot: () => currentSnapshot(),
         restoreSnapshot: (snapshot) => restoreSnapshot(snapshot),
-        snapshotNow: () => historyCapture.snapshotNow()
+        snapshotNow: () => historyCapture.snapshotNow(),
+        peerCount: () => otherPeerCount(awareness)
       });
 
       loading = false;
