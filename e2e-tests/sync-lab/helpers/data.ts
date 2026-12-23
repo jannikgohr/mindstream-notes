@@ -303,6 +303,28 @@ export async function drawImage(
   return asset;
 }
 
+/** Drawing: a web embed `elementId` of `link`, in view when it opens. */
+export async function drawEmbed(
+  d: Device,
+  id: string,
+  elementId: string,
+  link: string
+) {
+  const doc = docOf(d, id);
+  doc.getMap('excalidraw:elements').set(elementId, {
+    id: elementId,
+    type: 'embeddable',
+    link,
+    x: 100,
+    y: 100,
+    width: 300,
+    height: 200,
+    version: 1,
+    isDeleted: false
+  });
+  await saveDoc(d, id, doc);
+}
+
 /** Typst (a plugin document): its editor saves the body alone. */
 export async function typstAppend(d: Device, id: string, line: string) {
   await d.invoke('save_note', {

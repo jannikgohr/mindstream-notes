@@ -57,7 +57,7 @@ export interface ExcalidrawIslandProps {
   language: string;
   penMode: PenModeSetting;
   reduceMotion: boolean;
-  /** The note sits in a shared folder, so embeds follow the stricter
+  /** The note is or was in a shared folder, so embeds follow the stricter
    *  policy in ./embed-policy. */
   embedsShared: boolean;
   allowedEmbedHosts: readonly string[];

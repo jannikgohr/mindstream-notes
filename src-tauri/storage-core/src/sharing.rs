@@ -146,6 +146,7 @@ pub fn carry_folder_subtree(
         )?;
     }
     rehome_assets_for_notes(conn, &moving_notes, target_scope, true)?;
+    mark_drawings_shared(conn, &moving_notes)?;
     conn.execute(
         &format!(
             "{moving_sql} UPDATE collections SET space_id = ?2, rev = rev + 1
@@ -196,13 +197,40 @@ pub fn rehome_note_subtree(
     target_scope: Option<&str>,
 ) -> AppResult<()> {
     crate::sync_items::retire(conn, "note", note_id)?;
-    rehome_assets_for_notes(conn, &[note_id.to_string()], target_scope, true)?;
+    let moving = [note_id.to_string()];
+    rehome_assets_for_notes(conn, &moving, target_scope, true)?;
+    mark_drawings_shared(conn, &moving)?;
     conn.execute(
         "UPDATE notes SET space_id = ?2, rev = rev + 1 WHERE id = ?1",
         params![note_id, crate::spaces::id(target_scope)],
     )?;
     take_back_left_items(conn, "notes", "note")?;
     crate::moves::moved(conn, "notes", note_id)
+}
+
+/// Record in the drawings among `notes`, which change space, that they were
+/// in a shared folder: one of the two spaces is one. Whoever could edit a
+/// drawing chose its web embeds, and the drawing's own document takes that
+/// along to the vault and to the user's other devices.
+pub(crate) fn mark_drawings_shared(conn: &Connection, notes: &[String]) -> AppResult<()> {
+    let mut drawing =
+        conn.prepare("SELECT yrs_state FROM notes WHERE id = ?1 AND note_kind = 'freeform'")?;
+    for id in notes {
+        let state: Option<Option<Vec<u8>>> = drawing.query_row([id], |r| r.get(0)).optional()?;
+        let Some(state) = state else { continue };
+        if !crate::note_schema::content_writable(conn, id)? {
+            continue;
+        }
+        if let Some(marked) =
+            crate::yrs_doc::mark_drawing_shared(state.as_deref().unwrap_or_default())
+        {
+            conn.execute(
+                "UPDATE notes SET yrs_state = ?2 WHERE id = ?1",
+                params![id, marked],
+            )?;
+        }
+    }
+    Ok(())
 }
 
 /// Give the space `target_scope` the attachments that the notes
@@ -453,4 +481,108 @@ pub fn is_share_anchor(conn: &Connection, id: &str) -> AppResult<bool> {
         )
         .optional()?
         .unwrap_or(false))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{db::open_memory_for_tests, spaces, yrs_doc};
+
+    fn folder(conn: &Connection, id: &str, space: &str, anchor: bool) {
+        conn.execute(
+            "INSERT INTO collections (id, name, position, created, modified, space_id, anchor)
+             VALUES (?1, ?1, 0, 1, 1, ?2, ?3)",
+            params![id, space, anchor],
+        )
+        .unwrap();
+    }
+
+    fn note(conn: &Connection, id: &str, kind: &str, folder: &str, state: Option<&[u8]>) {
+        conn.execute(
+            "INSERT INTO notes (id, parent_collection_id, title, created, modified, note_kind,
+                                yrs_state, space_id)
+             VALUES (?1, ?2, ?1, 1, 1, ?3, ?4,
+                     (SELECT space_id FROM collections WHERE id = ?2))",
+            params![id, folder, kind, state],
+        )
+        .unwrap();
+    }
+
+    fn was_shared(conn: &Connection, id: &str) -> bool {
+        yrs_doc::drawing_was_shared(&crate::notes::load_yrs_state(conn, id).unwrap())
+    }
+
+    #[test]
+    fn a_drawing_merged_from_a_backup_remembers_it_too() {
+        let backup = open_memory_for_tests();
+        let mut live = Connection::open_in_memory().unwrap();
+        crate::migrations::run(&mut live).unwrap();
+        backup
+            .with_conn(|c| {
+                spaces::add_shared(c, "S")?;
+                folder(c, "shared", "S", true);
+                folder(c, "own", spaces::VAULT, false);
+                note(c, "team", "freeform", "shared", None);
+                note(c, "mine", "freeform", "own", None);
+                crate::backup::merge_into(&mut live, c)
+            })
+            .unwrap();
+        assert!(was_shared(&live, "team"));
+        assert!(!was_shared(&live, "mine"));
+    }
+
+    /// A drawing's embeds are chosen by whoever could edit it, so it has to
+    /// know that later, in the vault and on the user's other devices.
+    #[test]
+    fn a_drawing_remembers_that_it_was_in_a_shared_folder() {
+        let db = open_memory_for_tests();
+        db.with_conn(|c| {
+            spaces::add_shared(c, "S")?;
+            folder(c, "shared", "S", true);
+            folder(c, "inner", "S", false);
+            folder(c, "own", spaces::VAULT, false);
+            let scene = yrs_doc::init_with_markdown("scene");
+            for (id, folder) in [("moved", "shared"), ("carried", "inner"), ("mine", "own")] {
+                note(c, id, "freeform", folder, Some(&scene));
+            }
+            note(c, "unopened", "freeform", "shared", None);
+            note(c, "unreadable", "freeform", "shared", Some(b"\xffnot yrs"));
+            note(c, "text", "markdown", "shared", None);
+
+            for id in ["moved", "unopened", "unreadable", "text"] {
+                rehome_note_subtree(c, id, None)?;
+            }
+            rehome_folder_subtree(c, "inner", None)?;
+
+            for id in ["moved", "carried", "unopened"] {
+                assert!(was_shared(c, id), "{id}");
+            }
+            assert!(!was_shared(c, "mine"));
+            let moved = crate::notes::load_yrs_state(c, "moved")?;
+            assert!(yrs_doc::contains_state(&moved, &scene), "keeps its scene");
+            assert_eq!(
+                crate::notes::load_yrs_state(c, "unreadable")?,
+                b"\xffnot yrs"
+            );
+            assert!(crate::notes::load_yrs_state(c, "text")?.is_empty());
+
+            rehome_note_subtree(c, "mine", Some("S"))?;
+            assert!(was_shared(c, "mine"));
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    /// What a member of the folder did before the drawing left may arrive
+    /// later. It must not take the record away.
+    #[test]
+    fn a_late_edit_does_not_undo_the_record() {
+        let once = yrs_doc::mark_drawing_shared(&[]).unwrap();
+        let stripped = yrs_doc::without_shared_record_for_tests(&once);
+        assert!(!yrs_doc::drawing_was_shared(&stripped));
+        let left = yrs_doc::mark_drawing_shared(&once).unwrap();
+        assert!(yrs_doc::drawing_was_shared(&yrs_doc::merge_remote(
+            &left, &stripped
+        )));
+    }
 }
