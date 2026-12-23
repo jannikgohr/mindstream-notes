@@ -28,9 +28,7 @@
   import NoteKindIcon from '$lib/components/NoteKindIcon.svelte';
   import FilterChip from '$lib/components/filter-chips/FilterChip.svelte';
   import { formatNoteDateTime } from '$lib/date-time';
-  import { isKnownNoteKind, NoteKindEnum } from '$lib/api/notes';
-  import { pluginNoteKind } from '$lib/plugins/registry.svelte';
-  import { resolvePluginString } from '$lib/plugins/plugin-i18n';
+  import { NoteKindEnum } from '$lib/api/notes';
   import { folderPathLabel } from '$lib/notes/folder-path';
   import { requestOpenNote } from '$lib/stores/open-note-intent.svelte';
   import { tree } from '$lib/stores/tree.svelte';
@@ -57,6 +55,7 @@
     wordAt,
     type Word
   } from './query-tokens';
+  import { kindLabel } from './kind-label';
   import SearchFilterPanel from './SearchFilterPanel.svelte';
   import SearchSuggestions from './SearchSuggestions.svelte';
 
@@ -136,7 +135,7 @@
     ...filters.kinds.map((kind) => ({
       id: `type:${kind}`,
       kind,
-      label: kindLabel(kind) ?? kind,
+      label: kindLabel(kind),
       remove: () =>
         setFilters({ kinds: filters.kinds.filter((k) => k !== kind) })
     })),
@@ -167,14 +166,6 @@
         ]
       : [])
   ]);
-
-  function kindLabel(kind: string): string | null {
-    if (isKnownNoteKind(kind)) return tUi(`search.kind.${kind}`);
-    const ref = pluginNoteKind(kind);
-    return ref
-      ? resolvePluginString(ref.pluginId, ref.contribution.labelKey)
-      : null;
-  }
 
   function setFilters(patch: Partial<NoteSearchFilters>) {
     filters = { ...filters, ...patch };

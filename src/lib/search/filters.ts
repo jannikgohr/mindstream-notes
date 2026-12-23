@@ -86,7 +86,7 @@ export interface FilterOption {
 export function kindFilterOptions(
   notes: Iterable<NoteSummary>,
   order: readonly string[],
-  labelOf: (kind: string) => string | null
+  labelOf: (kind: string) => string
 ): FilterOption[] {
   const counts: Record<string, number> = {};
   for (const note of notes)
@@ -95,13 +95,12 @@ export function kindFilterOptions(
   const rest = Object.keys(counts)
     .filter((k) => !order.includes(k))
     .sort();
-  const out: FilterOption[] = [];
-  for (const kind of [...order.filter((k) => counts[k]), ...rest]) {
-    const label = labelOf(kind);
-    if (label)
-      out.push({ key: 'type', value: kind, label, count: counts[kind] });
-  }
-  return out;
+  return [...order.filter((k) => counts[k]), ...rest].map((kind) => ({
+    key: 'type',
+    value: kind,
+    label: labelOf(kind),
+    count: counts[kind]
+  }));
 }
 
 /** Every tag and parent tag in use, most used first, by notes carrying it. */
