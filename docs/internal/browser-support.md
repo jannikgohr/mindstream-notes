@@ -632,6 +632,8 @@ plugin that transpiles each component with jco when it is imported as
 components. It inlines the core modules as base64 and strips jco's
 `new URL(..., import.meta.url)` fallback, which Vite would otherwise turn into
 an asset glob over the plugin folder. Each component is its own lazy chunk.
+Only the plugin Worker may import them: Vite emits a second copy for a page
+bundle that does. The page reads the manifests from `bundled-manifests.ts`.
 
 `src/lib/plugins/browser-host.ts` implements the host interfaces. Its clock,
 frontmatter writer, permission checks and refusal messages follow

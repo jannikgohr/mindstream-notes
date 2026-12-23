@@ -41,11 +41,11 @@ vi.mock('./browser-tools', async (importOriginal) => {
 });
 
 import {
-  bundledWasmManifests,
   handlePluginRequest,
   type PluginRequest,
   type PluginResponse
 } from './browser-runtime';
+import { bundledWasmManifests } from './bundled-manifests';
 import { resetPluginRunner } from './plugin-runner';
 import {
   registerPlugin,
