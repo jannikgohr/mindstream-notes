@@ -641,6 +641,9 @@ async function handle(request: StorageRequest): Promise<unknown> {
     case 'receipt':
       return database.receipt(request.args.id) ?? null;
     case 'search':
+      // Lets in the messages that arrived while the last search ran.
+      await new Promise((resolve) => setTimeout(resolve));
+      if (request.id !== newestSearch || !database) return;
       return database.search(
         request.args.query,
         JSON.stringify(request.args.filters),
@@ -786,11 +789,15 @@ function release() {
 // Initialization and every operation run in order, including concurrent
 // callers. A remote request runs beside them once the vault is open.
 let queue = Promise.resolve();
+/** The last search asked for. Each keystroke asks for one and only the newest
+ *  one's hits are shown, so those still waiting behind it are not run. */
+let newestSearch = 0;
 worker.onmessage = (event) => {
   let remoteRequest: StorageRequest | undefined;
   try {
     const parsed = parseRequest(event.data);
     if (parsed.method === 'remote') remoteRequest = parsed;
+    if (parsed.method === 'search') newestSearch = parsed.id;
   } catch {
     // Reported in order below.
   }
