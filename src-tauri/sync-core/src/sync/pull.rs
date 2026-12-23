@@ -14,7 +14,7 @@
 //!
 //! The cursor does not move past a push, so the next pull lists what the
 //! device pushed again: after a first upload, all of it. A revision this
-//! process pushed itself is not fetched again, see [`own_push`].
+//! device pushed itself is not fetched again, see [`own_push`].
 //!
 //! The server holds what one answer carries to a size. Past it, items come
 //! back as the uids of their chunks. Those are asked for again, and an item
@@ -38,19 +38,29 @@ use super::quarantine::{self, Body};
 /// caps what it will send.
 const HEADER_PAGE: usize = 500;
 
-/// Revisions this process put up itself, as `(collection, uid, etag)`, that the
-/// next pull has not met yet. Only these are not fetched again. A pulled
-/// revision always is: the pull writes it again on purpose, to repair a row
-/// it wrote before what the row depends on had arrived. A delete among them
-/// is applied again too, and not counted as pulled.
-static OWN_PUSHES: Mutex<BTreeSet<(String, String, String)>> = Mutex::new(BTreeSet::new());
+/// Deletes this process put up itself, as `(collection, uid, etag)`, that
+/// the next pull has not met yet. It applies them again and does not count
+/// them as pulled. After a restart it does.
+static OWN_DELETES: Mutex<BTreeSet<(String, String, String)>> = Mutex::new(BTreeSet::new());
 
-/// The row that went up as `etag` of `uid` is that revision as it stands,
-/// with nothing merged in that it has not taken.
-pub(super) fn own_push(collection: &str, uid: &str, etag: &str) {
-    if let Ok(mut pushed) = OWN_PUSHES.lock() {
-        pushed.insert((collection.to_string(), uid.to_string(), etag.to_string()));
+pub(super) fn own_delete(collection: &str, uid: &str, etag: &str) {
+    if let Ok(mut deleted) = OWN_DELETES.lock() {
+        deleted.insert((collection.to_string(), uid.to_string(), etag.to_string()));
     }
+}
+
+/// The row that went up as the live item `uid` is its revision as it
+/// stands, with nothing merged in that it has not taken. Until a pull has
+/// listed that revision, it is not fetched. A pulled revision always is:
+/// the pull writes it again on purpose, to repair a row it wrote before what
+/// the row depends on had arrived.
+pub(super) fn own_push(conn: &Connection, scope: Option<&str>, uid: &str) -> AppResult<()> {
+    conn.execute(
+        "UPDATE sync_items SET pushed_etag = etag
+          WHERE space_id = ?1 AND uid = ?2 AND state = 'live'",
+        params![spaces::id(scope), uid],
+    )?;
+    Ok(())
 }
 
 /// One space as a pull sees it: the vault, or one shared folder.
@@ -539,7 +549,6 @@ impl Applier<'_> {
             }
         }
 
-        let collection = self.db.with_conn(|c| wire_space(c, self.space.scope))?;
         for kind in ItemKind::IN_ORDER {
             // In the order listed, after every kind before it. A delete
             // waits for what came before it: a subfolder moved out of a
@@ -554,7 +563,7 @@ impl Applier<'_> {
                     // a row off the revision it had, a folder's delete its
                     // notes.
                     Listed::Changed(uid, etag) => {
-                        if self.holds(&collection, kind, &uid, &etag)? {
+                        if self.holds(kind, &uid, &etag)? {
                             skipped.push((uid, etag));
                         } else {
                             uids.push(uid);
@@ -577,28 +586,43 @@ impl Applier<'_> {
             self.after(kind)?;
         }
         // What is left was written over or deleted since: it does not come.
-        if let Ok(mut pushed) = OWN_PUSHES.lock() {
-            pushed.retain(|(of, _, _)| *of != collection);
-        }
+        self.db.with_conn(|c| {
+            c.execute(
+                "UPDATE sync_items SET pushed_etag = NULL
+                  WHERE space_id = ?1 AND pushed_etag IS NOT NULL",
+                params![what],
+            )?;
+            if let Ok(mut deleted) = OWN_DELETES.lock() {
+                let collection = wire_space(c, self.space.scope)?;
+                deleted.retain(|(of, _, _)| *of != collection);
+            }
+            Ok(())
+        })?;
         Ok(cursor)
     }
 
-    /// Whether `etag` of `uid` is a revision this process pushed and the
+    /// Whether `etag` of `uid` is a revision this device pushed and the
     /// row still has, so that applying it would change nothing.
     ///
     /// Not in a read-only share: its repair rewinds the cursor so that the
     /// pull writes rows back at the revision they already have. Nor for a
     /// note whose key for this revision is not kept here: a sync that
     /// failed before keeping it, or a sign-out, leaves the pull to bring it.
-    fn holds(&self, collection: &str, kind: ItemKind, uid: &str, etag: &str) -> AppResult<bool> {
-        let key = (collection.to_string(), uid.to_string(), etag.to_string());
-        let pushed = OWN_PUSHES
-            .lock()
-            .is_ok_and(|mut pushed| pushed.remove(&key));
-        if !pushed || !self.space.preserve_local_edits {
+    fn holds(&self, kind: ItemKind, uid: &str, etag: &str) -> AppResult<bool> {
+        if !self.space.preserve_local_edits {
             return Ok(false);
         }
-        Ok(match (self.live_row(uid, etag)?, kind) {
+        let pushed: Option<String> = self.db.with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT row_id FROM sync_items
+                  WHERE space_id = ?1 AND uid = ?2 AND etag = ?3 AND pushed_etag = ?3
+                    AND state = 'live'",
+                params![spaces::id(self.space.scope), uid, etag],
+                |r| r.get(0),
+            )
+            .optional()?)
+        })?;
+        Ok(match (pushed, kind) {
             (None, _) => false,
             (Some(note), ItemKind::Note) => match self.space.seal {
                 Some(seal) => self
@@ -748,8 +772,8 @@ impl Applier<'_> {
         if let Body::Deleted = body {
             let fate = Fate::of(&meta);
             let collection = db.with_conn(|c| wire_space(c, scope))?;
-            let own = OWN_PUSHES.lock().is_ok_and(|mut pushed| {
-                pushed.remove(&(collection, uid.to_string(), etag.to_string()))
+            let own = OWN_DELETES.lock().is_ok_and(|mut deleted| {
+                deleted.remove(&(collection, uid.to_string(), etag.to_string()))
             });
             counted = !own && fate.moved_to.is_none();
             match kind {
@@ -797,11 +821,13 @@ impl Applier<'_> {
                         let unfiled =
                             Unfiled::of(db, "notes", &payload.id, &payload.parent_folder_id)?;
                         self.delta.unfiled.extend(unfiled);
-                        if let Some(id) = written {
+                        if let Some(Written { id, changed }) = written {
                             self.delta
                                 .room_keys
                                 .note(&id, &payload.crypto_key, uid, etag);
-                            self.delta.notes_pulled_ids.push(id);
+                            if changed {
+                                self.delta.notes_pulled_ids.push(id);
+                            }
                         }
                         report.notes_pulled += 1;
                     }

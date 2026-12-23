@@ -1593,6 +1593,87 @@ fn an_attachment_or_signature_push_keeps_a_revision_put_up_after_the_pull() {
     );
 }
 
+/// Signing in again fetches every note for its room key. A row that is that
+/// revision already is not written, so nothing is indexed or reloaded.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_revision_the_row_already_is_writes_nothing() {
+    use super::quarantine::signup;
+    use mindstream_storage_core::{plugin_data, yrs_doc};
+    let (account, username) = signup("same-revision");
+    let seal = room_keys::Seal::from_session_secret(&[9; 32]).unwrap();
+    let sync = |db: &Db| -> Vec<String> {
+        let mut delta = run(db, &account, Some(&username), Some(&seal))
+            .unwrap_or_else(|_| panic!("the sync failed"));
+        room_keys::keep(db, Some(&seal), std::mem::take(&mut delta.room_keys)).unwrap();
+        delta.notes_pulled_ids
+    };
+    let revs = |db: &Db| -> Vec<(String, i64, i64)> {
+        db.with_conn(|c| {
+            let mut stmt = c.prepare("SELECT id, rev, pushed_rev FROM notes ORDER BY id")?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+        .unwrap()
+    };
+
+    let first = open_memory_for_tests();
+    first
+        .with_conn_mut(|c| {
+            c.execute(
+                "INSERT INTO collections (id, name, position, created, modified, pushed_rev)
+                 VALUES ('f', 'F', 0, 1, 1, 0)",
+                [],
+            )?;
+            for (id, kind, state) in [
+                ("bare", "markdown", None),
+                (
+                    "rich",
+                    "markdown",
+                    Some(yrs_doc::init_with_markdown("rich")),
+                ),
+                ("drawing", "freeform", Some(yrs_doc::init_with_markdown(""))),
+                (
+                    "document",
+                    "plugin.acme.board.doc",
+                    Some(yrs_doc::init_with_markdown("document")),
+                ),
+            ] {
+                c.execute(
+                    "INSERT INTO notes (id, parent_collection_id, title, body, position, created,
+                         modified, pushed_rev, note_kind, yrs_state)
+                     VALUES (?1, 'f', ?1, ?1, 0, 1, 1, 0, ?2, ?3)",
+                    params![id, kind, state],
+                )?;
+                c.execute(
+                    "INSERT INTO note_tags (note_id, tag) VALUES (?1, 'b'), (?1, 'a')",
+                    params![id],
+                )?;
+            }
+            plugin_data::write(c, "acme", "rich", &[("day".into(), Some("1".into()))])?;
+            Ok(())
+        })
+        .unwrap();
+    sync(&first);
+    let second = open_memory_for_tests();
+    assert_eq!(sync(&second).len(), 4);
+
+    for (name, db) in [("pushed", &first), ("pulled", &second)] {
+        sync(db);
+        let before = revs(db);
+        crate::session::reset_sync_cursors(db).unwrap();
+        tests::take_content_pulled();
+        let written = sync(db);
+        assert_eq!(tests::take_content_pulled(), 5, "{name}: the pull fetched");
+        assert_eq!(written, Vec::<String>::new(), "{name}");
+        assert_eq!(revs(db), before, "{name}");
+        let keys: i64 = db
+            .with_conn(|c| Ok(c.query_row("SELECT COUNT(*) FROM room_keys", [], |r| r.get(0))?))
+            .unwrap();
+        assert_eq!(keys, 4, "{name}: the keys came");
+    }
+}
+
 #[test]
 #[ignore = "needs a development sync server with open signup"]
 fn a_pull_downloads_nothing_this_device_already_holds() {
@@ -1632,11 +1713,29 @@ fn a_pull_downloads_nothing_this_device_already_holds() {
             .unwrap();
         sync(&first, &account, &username).unwrap();
         tests::take_content_pulled();
+        let revs = |db: &Db| -> i64 {
+            db.with_conn(|c| Ok(c.query_row("SELECT SUM(rev) FROM notes", [], |r| r.get(0))?))
+                .unwrap()
+        };
+        let before = revs(&first);
+        // On the rows, so a restart in between loses none of them.
+        let marked = |db: &Db| -> i64 {
+            db.with_conn(|c| {
+                Ok(
+                    c.query_row("SELECT COUNT(pushed_etag) FROM sync_items", [], |r| {
+                        r.get(0)
+                    })?,
+                )
+            })
+            .unwrap()
+        };
+        assert_eq!(marked(&first), count + 2);
         sync(&first, &account, &username).unwrap();
+        assert_eq!(marked(&first), 0);
         assert_eq!(
-            tests::take_content_pulled(),
-            0,
-            "the pull after a push of {count} notes downloaded what it sent"
+            (tests::take_content_pulled(), revs(&first) - before),
+            (0, 0),
+            "the pull after a push of {count} notes brought what it sent"
         );
     }
 

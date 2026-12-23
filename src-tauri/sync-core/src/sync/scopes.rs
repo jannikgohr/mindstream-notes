@@ -606,6 +606,11 @@ fn discard_read_only_scope_edits(db: &Db, scope: &str) -> AppResult<ReadOnlyScop
                 "UPDATE spaces SET stoken = NULL WHERE id = ?1",
                 params![scope],
             )?;
+            tx.execute(
+                "UPDATE sync_items SET pushed_etag = NULL
+                  WHERE space_id = ?1 AND pushed_etag IS NOT NULL",
+                params![scope],
+            )?;
         }
         tx.commit()?;
         Ok(repair)

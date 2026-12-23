@@ -786,6 +786,17 @@ const MIGRATIONS: &[Migration] = &[
             WHERE nfc(title) <> title OR nfc(body) <> body OR nfc(tags) <> tags;
     "#,
     },
+    Migration {
+        to: 8,
+        sql: r#"
+        -- The revision of a live item that this device pushed and no pull has
+        -- listed since. While it is the item's `etag`, the pull need not
+        -- fetch it (`sync::pull`).
+        ALTER TABLE sync_items ADD COLUMN pushed_etag TEXT;
+        CREATE INDEX idx_sync_items_pushed ON sync_items(space_id)
+            WHERE pushed_etag IS NOT NULL;
+    "#,
+    },
 ];
 
 /// What a database file is to this app.
