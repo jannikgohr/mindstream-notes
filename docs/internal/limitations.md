@@ -663,6 +663,8 @@ moved out of reach (above):
 - **A Markdown note without a state is its body.** No editor has opened it yet
   (a new or imported note). Its body cannot be merged with another device's
   fragment, so an edit to it that differs from the pulled body is copied.
+  When the pulled note has no state either, nothing is copied: the unsent body
+  here stands, and the other device's edit is written over — _known limitation_.
   Whether a copy is needed is judged by the body for Markdown and by the state
   for the other kinds (`contains_state`).
 - **A Markdown note with a state takes no body alone.** `notes::update`
