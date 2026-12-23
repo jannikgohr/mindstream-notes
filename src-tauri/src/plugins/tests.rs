@@ -652,7 +652,7 @@ fn a_plugin_keeps_data_on_a_note_until_it_is_removed_on_purpose() {
         );
         let (report, effects) =
             run_plugin_script_with_effects(&plugin.files, &plugin.manifest, request).unwrap();
-        jobs::write_note_data(&db, "com.a.wasm", effects.note_data).unwrap();
+        jobs::write_note_data(&db, "com.a.wasm", effects.note_data, &mut Vec::new()).unwrap();
         report
     };
     let stored = || {
@@ -688,6 +688,39 @@ fn a_plugin_keeps_data_on_a_note_until_it_is_removed_on_purpose() {
         .unwrap()
         .is_empty());
     std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn note_data_stored_before_a_failed_write_is_still_reported() {
+    use crate::notes::{create_as, CreateNote};
+    let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        for id in ["a", "b"] {
+            let input = CreateNote {
+                title: None,
+                body: None,
+                parent_collection_id: None,
+                note_kind: None,
+                tags: Vec::new(),
+                plugin_data: None,
+            };
+            create_as(c, id.into(), input, None)?;
+        }
+        c.execute_batch(
+            "CREATE TRIGGER disk_full BEFORE UPDATE ON notes WHEN old.id = 'b'
+             BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let writes = ["a", "b"].map(|id| runtime::host::NoteDataWrite {
+        note_id: id.into(),
+        key: "k".into(),
+        value: Some("1".into()),
+    });
+    let mut written = Vec::new();
+    assert!(jobs::write_note_data(&db, "com.a.wasm", writes.into(), &mut written).is_err());
+    assert_eq!(written, ["a"]);
 }
 
 #[test]

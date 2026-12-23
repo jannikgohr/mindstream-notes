@@ -3,6 +3,7 @@
    * The data plugins keep on this note, installed or not, and the way to
    * remove one plugin's. Nothing shows while the note carries none.
    */
+  import { onMount } from 'svelte';
   import { X } from '@lucide/svelte';
   import { SectionHeader } from '$lib/components/ui/section-header';
   import { alert, confirm } from '$lib/components/confirm-dialog.svelte';
@@ -31,35 +32,41 @@
   });
   let busy = $state(false);
 
+  // A slow answer must not replace the one a later load brought.
+  let loads = 0;
   async function load(id: string) {
+    const turn = ++loads;
     const items = await noteDataCarried(id).catch((err: unknown) => {
       console.warn('[sidebar] failed to load plugin data', err);
       return [];
     });
-    if (id === noteId) carried = { noteId: id, items };
+    if (turn === loads) carried = { noteId: id, items };
   }
 
+  // Loading waits for the listeners, so no write falls between the two.
+  let listening = $state(false);
   $effect(() => {
     void modified;
-    void load(noteId);
+    if (listening) void load(noteId);
   });
   const items = $derived(carried.noteId === noteId ? carried.items : []);
 
   // A plugin's write, here or pulled, leaves `modified` alone.
-  $effect(() => {
-    const id = noteId;
+  onMount(() => {
     let stopped = false;
     const stops: (() => void)[] = [];
     const keep = (stop: () => void) => {
       if (stopped) stop();
       else stops.push(stop);
     };
-    void listen(TauriEventName.NoteDataChanged, (ids) => {
-      if (ids.includes(id)) void load(id);
-    }).then(keep);
-    void listen(TauriEventName.SyncCompleted, (report) => {
-      if (report.notes_pulled_ids.includes(id)) void load(id);
-    }).then(keep);
+    void Promise.allSettled([
+      listen(TauriEventName.NoteDataChanged, (ids) => {
+        if (ids.includes(noteId)) void load(noteId);
+      }).then(keep),
+      listen(TauriEventName.SyncCompleted, (report) => {
+        if (report.notes_pulled_ids.includes(noteId)) void load(noteId);
+      }).then(keep)
+    ]).then(() => (listening = true));
     return () => {
       stopped = true;
       for (const stop of stops) stop();

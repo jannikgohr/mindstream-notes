@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 
 const noteDataCarried = vi.fn();
@@ -74,4 +75,23 @@ it.each([
       name: 'Remove data from com.example.p'
     })
   ).toBeTruthy();
+});
+
+it('shows what was stored while the first load was under way', async () => {
+  const answers: ((items: unknown[]) => void)[] = [];
+  noteDataCarried.mockImplementation(
+    () => new Promise((resolve) => answers.push(resolve))
+  );
+  render(NotePluginData, { noteId: 'a', modified: '1', readOnly: false });
+  await vi.waitFor(() => expect(answers).toHaveLength(1));
+  await emit(TauriEventName.NoteDataChanged, ['a']);
+  await vi.waitFor(() => expect(answers).toHaveLength(2));
+  answers[1]([{ pluginId: 'com.example.p', keys: 1, bytes: 9 }]);
+  const remove = { name: 'Remove data from com.example.p' };
+  await screen.findByRole('button', remove);
+  // The first load read the note before the write, and answers last.
+  answers[0]([]);
+  await tick();
+  await tick();
+  expect(screen.queryByRole('button', remove)).not.toBeNull();
 });

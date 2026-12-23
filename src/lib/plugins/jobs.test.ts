@@ -3,6 +3,7 @@
 import { createServer, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { listen, TauriEventName } from '$lib/api/events';
 import type { JobRequest } from '$lib/api/plugin-jobs';
 import { applyEffects, fillHeaders, retryableStatus, send } from './jobs';
 
@@ -160,4 +161,26 @@ it('stores note data once per note, in the order the call set it', async () => {
     ],
     ['com.example.p', 'n2', [['b', null]]]
   ]);
+});
+
+it('tells of the note data stored before a later write failed', async () => {
+  const told: string[][] = [];
+  const stop = await listen(TauriEventName.NoteDataChanged, (ids) => {
+    told.push(ids);
+  });
+  noteDataWrite
+    .mockResolvedValueOnce('written')
+    .mockRejectedValueOnce(new Error('disk full'));
+  await expect(
+    applyEffects('com.example.p', {
+      jobs: [],
+      texts: [],
+      noteData: [
+        { noteId: 'n1', key: 'a', value: '1' },
+        { noteId: 'n2', key: 'a', value: '1' }
+      ]
+    })
+  ).rejects.toThrow('disk full');
+  stop();
+  expect(told).toEqual([['n1']]);
 });
