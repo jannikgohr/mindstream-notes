@@ -28,6 +28,7 @@ import { openOrCreateNote } from './open-or-create';
 import { openPluginMenu } from './plugin-menu.svelte';
 import { pluginById, pluginNoteKind, pluginTabView } from './registry.svelte';
 import { openTabView } from './tab-views';
+import { shouldOpenOnCreate } from './templates';
 import type {
   PluginEffect,
   PluginEffectMenuItem,
@@ -323,7 +324,9 @@ export async function runPluginEffect(
     }
     case 'createNoteFromNote':
       requireCreate(pluginId);
-      await createNoteFromNote(effect.sourceNoteId, parentId(effect));
+      await createNoteFromNote(effect.sourceNoteId, parentId(effect), {
+        open: shouldOpenOnCreate(pluginId)
+      });
       return;
     case 'insertMarkdown':
       insertMarkdownIntoActiveNote(effect.markdown);

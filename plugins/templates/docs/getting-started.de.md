@@ -39,8 +39,7 @@ Die neue Notiz erhält die Tags der Vorlage, außer dem Vorlagen-Tag, damit sie
 nicht selbst zur Vorlage wird.
 
 **Neue Vorlagennotizen öffnen**, standardmäßig an und nur für dieses Gerät,
-legt fest, ob **Neue Notiz aus …** und das Erstellen-Menü auf dem Handy die neue
-Notiz im Editor öffnen. **Neu aus Vorlage** öffnet sie immer.
+legt fest, ob sich eine aus einer Vorlage erstellte Notiz im Editor öffnet.
 
 ## Entfernen
 

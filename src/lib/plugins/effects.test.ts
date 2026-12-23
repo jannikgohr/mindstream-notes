@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   pushToast: vi.fn(),
   openPluginMenu: vi.fn(),
   openTabView: vi.fn(),
+  settings: {} as Record<string, unknown>,
   // plugin id -> granted permissions
   perms: {} as Record<string, string[]>,
   // stored note_kind string -> owning plugin ref (undefined = unknown kind)
@@ -51,7 +52,8 @@ vi.mock('$lib/templates/user-templates', () => ({
 }));
 vi.mock('$lib/components/toast.svelte', () => ({ pushToast: h.pushToast }));
 vi.mock('$lib/settings/store.svelte', () => ({
-  getSettingValue: (key: string) => `val:${key}`
+  getSettingValue: (key: string) =>
+    key in h.settings ? h.settings[key] : `val:${key}`
 }));
 vi.mock('$lib/settings/i18n.svelte', () => ({
   get i18n() {
@@ -97,6 +99,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.perms = {};
   h.noteKinds = {};
+  h.settings = {};
 });
 
 describe('parsePluginEffect', () => {
@@ -393,7 +396,21 @@ describe('runPluginEffect', () => {
     const [x, y, items] = h.openPluginMenu.mock.calls[0];
     expect([x, y]).toEqual([10, 20]);
     await items[0].onSelect();
-    expect(h.createNoteFromNote).toHaveBeenCalledWith('n1', null);
+    expect(h.createNoteFromNote).toHaveBeenCalledWith('n1', null, {
+      open: true
+    });
+  });
+
+  it('leaves a note made from a note closed when the plugin is set to', async () => {
+    h.perms.p1 = ['notes.create'];
+    h.settings['plugins.p1.open-on-create'] = false;
+    await runPluginEffect('p1', {
+      effect: 'createNoteFromNote',
+      sourceNoteId: 'n1'
+    });
+    expect(h.createNoteFromNote).toHaveBeenCalledWith('n1', null, {
+      open: false
+    });
   });
 
   it('tells the host when an item of the menu is picked', async () => {
@@ -417,7 +434,9 @@ describe('runPluginEffect', () => {
     const [, , items] = h.openPluginMenu.mock.calls[0];
     await items[0].onSelect();
     expect(onPick).toHaveBeenCalledTimes(1);
-    expect(h.createNoteFromNote).toHaveBeenCalledWith('n1', null);
+    expect(h.createNoteFromNote).toHaveBeenCalledWith('n1', null, {
+      open: true
+    });
   });
 
   it('shows a failed menu pick as an error toast', async () => {
@@ -493,7 +512,9 @@ describe('runPluginEffect', () => {
     expect(item.children?.[2]?.noteKind).toBeUndefined();
     expect(item.children?.[2]?.pluginIcon).toBeUndefined();
     item.children?.[0]?.onSelect?.();
-    expect(h.createNoteFromNote).toHaveBeenCalledWith('n1', 'folder-1');
+    expect(h.createNoteFromNote).toHaveBeenCalledWith('n1', 'folder-1', {
+      open: true
+    });
   });
 
   it('turns a terminal effect into a leaf whose onSelect performs it', async () => {

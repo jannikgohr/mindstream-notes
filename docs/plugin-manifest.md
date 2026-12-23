@@ -196,7 +196,8 @@ Settings do not sync between devices. A device setting is shared by every
 vault on the device.
 
 A `toggle` with id `open-on-create` and `"scope": "D"` controls whether a note
-created from one of the plugin's templates opens. Without it, the note opens.
+created from one of the plugin's templates, or by its `createNoteFromNote`
+effect, opens. Without it, the note opens.
 
 ### documentation
 

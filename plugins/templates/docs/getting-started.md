@@ -36,8 +36,7 @@ The new note gets the template's tags, except the template tag, so it doesn't
 become a template itself.
 
 **Open new template notes**, on by default and for this device only, decides
-whether **New note from …** and the phone's create menu open the new note in
-the editor. **New from template** always opens it.
+whether a note made from a template opens in the editor.
 
 ## Removing it
 
