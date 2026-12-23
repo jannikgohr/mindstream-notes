@@ -96,6 +96,8 @@ describe('normalizeServerUrl', () => {
       'http://notes.localhost',
       'http://nas.local:3735',
       'http://nas.lan',
+      'http://localhost.:8080',
+      'http://nas.local.:3735',
       'http://127.0.0.1:8080',
       'http://10.0.0.5',
       'http://172.16.1.1',
@@ -119,6 +121,8 @@ describe('normalizeServerUrl', () => {
       'http://[::ffff:8.8.8.8]',
       'http://localhost.example.com',
       'http://nas.local.example.com',
+      'http://nas.local..',
+      'http://notes.example.com.',
       'http://example.lane'
     ]) {
       const r = normalizeServerUrl(remote);

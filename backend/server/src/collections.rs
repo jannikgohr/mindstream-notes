@@ -576,6 +576,13 @@ pub async fn create_collection(
     let format = format::new_space_format(&headers)?;
     validate_items(std::slice::from_ref(&body.item))?;
     sharing::validate_membership_keys(&body.collection_key, &body.collection_type)?;
+    // Nothing could ever be written to it, and it could hold the account's
+    // one vault.
+    if body.item.content.deleted {
+        return Err(ApiError::bad_request(
+            "A new collection cannot be deleted already.",
+        ));
+    }
     let collection_uid = body.item.uid.clone();
     // The app files a shared folder's rows under its collection's uid, and
     // the vault's under this one.
@@ -1415,12 +1422,7 @@ async fn store_revisions(
     .await?
     .rows_affected();
     if stored != count as u64 {
-        // The client sent a revision uid this item already used for an
-        // earlier revision. Nothing legitimate does that.
-        return Err(ApiError::conflict(
-            "item_failed",
-            "A revision with this uid already exists for the item",
-        ));
+        return Err(revision_exists());
     }
 
     // Only an item that was there before has a revision to make surplus,
@@ -1470,6 +1472,15 @@ enum WriteMode {
     /// All or nothing: every item must still be at the revision the client
     /// last saw.
     Transaction,
+}
+
+/// The client sent a revision uid this item already used for another
+/// revision. Nothing legitimate does that.
+fn revision_exists() -> ApiError {
+    ApiError::conflict(
+        "item_failed",
+        "A revision with this uid already exists for the item",
+    )
 }
 
 fn wrong_etag(uid: &str, expected: Option<&str>, current: Option<&str>) -> FieldError {
@@ -1564,6 +1575,16 @@ async fn write_in(
         return Err(ApiError::bad_request(
             "What a move takes from a collection must delete an item it has.",
         ));
+    }
+
+    // Storing the live revision again is a no-op, so a deletion under its uid
+    // would empty the collection below and leave it standing.
+    if deletes_collection
+        && items
+            .iter()
+            .any(|item| is_deletion(item) && current(&item.uid) == Some(item.content.uid.as_str()))
+    {
+        return Err(revision_exists());
     }
 
     let mut failures = Vec::new();

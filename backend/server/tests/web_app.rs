@@ -215,12 +215,16 @@ async fn a_web_directory_without_the_app_stops_the_server_from_starting() {
         common::unique()
     ));
     std::fs::create_dir_all(&empty).unwrap();
-    let mut config = Config::for_tests(common::database_url(), empty.join("blobs"));
-    config.web_dir = Some(empty.clone());
-    let refusal = AppState::open(config, Role::Serve)
-        .await
-        .err()
-        .expect("a server with nothing to serve as its app")
-        .to_string();
-    assert!(refusal.contains("MINDSTREAM_WEB_APP=false"), "{refusal}");
+    let misnamed = empty.join("misnamed");
+    std::fs::create_dir_all(misnamed.join("index.html")).unwrap();
+    for dir in [empty.clone(), misnamed] {
+        let mut config = Config::for_tests(common::database_url(), empty.join("blobs"));
+        config.web_dir = Some(dir.clone());
+        let refusal = AppState::open(config, Role::Serve)
+            .await
+            .err()
+            .unwrap_or_else(|| panic!("started with no app in {}", dir.display()))
+            .to_string();
+        assert!(refusal.contains("MINDSTREAM_WEB_APP=false"), "{refusal}");
+    }
 }

@@ -97,7 +97,9 @@ export function normalizeServerUrl(raw: string): ServerUrlValidation {
   return { url, error: null };
 }
 
-function isLocalHost(hostname: string): boolean {
+function isLocalHost(host: string): boolean {
+  // A full name may end in a dot: `nas.local.` is `nas.local`.
+  const hostname = host.replace(/\.$/, '');
   if (
     hostname === 'localhost' ||
     ['.localhost', '.local', '.lan'].some((suffix) => hostname.endsWith(suffix))

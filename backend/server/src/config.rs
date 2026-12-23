@@ -38,9 +38,11 @@ pub struct Config {
     pub signup: SignupPolicy,
 
     /// Hostnames clients reach this server by. A login names the host it was
-    /// made for, and the server refuses one made for somewhere else. Leave
-    /// empty to accept whatever the request's Host header says, which is
-    /// right when the reverse proxy passes that header through.
+    /// made for, and the server refuses one made for somewhere else. Set it
+    /// to every name devices use on a server the internet can reach. Empty
+    /// accepts whatever the request's Host header says, which the sender
+    /// chooses: a server that a user was tricked into signing in to can
+    /// then pass that login on to this one.
     #[arg(long, env = "MINDSTREAM_PUBLIC_HOSTS", value_delimiter = ',')]
     pub public_hosts: Vec<String>,
 

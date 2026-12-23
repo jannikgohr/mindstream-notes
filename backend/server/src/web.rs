@@ -36,11 +36,16 @@ impl WebApp {
     /// Reads the build in `dir`, which has to hold an `index.html`.
     pub async fn load(dir: &Path) -> std::io::Result<Self> {
         let index = dir.join("index.html");
-        if !tokio::fs::try_exists(&index).await? {
+        let is_file = match tokio::fs::metadata(&index).await {
+            Ok(found) => found.is_file(),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => false,
+            Err(err) => return Err(err),
+        };
+        if !is_file {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
                 format!(
-                    "{} has no index.html. Point MINDSTREAM_WEB_DIR at the output of \
+                    "{} has no index.html file. Point MINDSTREAM_WEB_DIR at the output of \
                      `pnpm build:browser`, or set MINDSTREAM_WEB_APP=false to serve no web app.",
                     dir.display()
                 ),
@@ -145,7 +150,8 @@ fn belongs_to_server(path: &str) -> bool {
 /// and gets `index.html` when no file is there. A missing script or image is
 /// a 404, not a page in its place.
 fn is_page(path: &str) -> bool {
-    !path.rsplit('/').next().unwrap_or("").contains('.')
+    let last = path.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+    !last.contains('.')
 }
 
 pub async fn serve(State(state): State<AppState>, request: Request) -> Response {
@@ -217,6 +223,8 @@ mod tests {
         assert!(is_page("/notes/abc/"));
         assert!(!is_page("/_app/immutable/chunks/missing.js"));
         assert!(!is_page("/favicon.ico"));
+        assert!(!is_page("/_app/missing.js/"));
+        assert!(!is_page("/missing.js//"));
     }
 
     #[test]

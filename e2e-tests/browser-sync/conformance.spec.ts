@@ -81,7 +81,12 @@ test('a remembered sign-in outlasts a reload, and one for this tab ends with it'
   native.signup();
 
   await openApp(page);
+  const login = page.waitForRequest(/\/authentication\/login\/$/);
   await signIn(page, native.username);
+  // Chromium keeps its own User-Agent, so the device list needs this one.
+  expect((await login).headers()['mindstream-device']).toMatch(
+    /^Mindstream Notes \((Chrome|Firefox), /
+  );
   await page.reload();
   await openApp(page);
   let settings = await openAccount(page);

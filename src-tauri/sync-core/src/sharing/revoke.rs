@@ -517,8 +517,10 @@ pub async fn stop_sharing_synced(session: &Session<'_>, collection_id: &str) -> 
     let uid = scope.as_deref().or(share_id.as_deref());
     if let Some(uid) = uid {
         if let Some(mut collection) = open_space(&cm, uid).await? {
+            // Without its name, as `ItemMeta::for_delete` leaves it out.
             collection
-                .delete()
+                .set_meta(&ItemMetadata::new())
+                .and_then(|()| collection.delete())
                 .map_err(|e| AppError::InvalidArg(format!("mark {uid} deleted: {e}")))?;
             cm.upload(&collection, None)
                 .await

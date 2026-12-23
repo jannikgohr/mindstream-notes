@@ -2223,3 +2223,48 @@ fn an_item_that_keeps_changing_holds_back_no_other_space() {
         );
     }
 }
+
+/// The server takes a delete whatever the plan, and a move out of a space at
+/// all, only while the deleted item's metadata is small. So a delete leaves
+/// the name out.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_note_with_a_very_long_title_moves_and_is_deleted() {
+    use super::quarantine::{live_items_of, move_note, new_note, shared_space, signup, sync};
+    let (account, username) = signup("long-title");
+    let db = open_memory_for_tests();
+    let share = shared_space(&db, &account, &username, "s-root");
+    new_note(&db, "n");
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE notes SET title = ?1 WHERE id = 'n'",
+            params!["t".repeat(20 * 1024)],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    sync(&db, &account, &username).unwrap();
+    let vault = db.with_conn(spaces::vault_collection).unwrap().unwrap();
+    let from = live_items_of(&account, &[&vault], "n").remove(0).1;
+
+    move_note(&db, "n", Some("s-root"));
+    sync(&db, &account, &username).unwrap();
+    let live = live_items_of(&account, &[&vault, &share], "n");
+    assert_eq!(live.len(), 1);
+    assert_eq!(live[0].0, share);
+
+    db.with_conn(|c| mindstream_storage_core::notes::purge(c, "n"))
+        .unwrap();
+    sync(&db, &account, &username).unwrap();
+    assert!(live_items_of(&account, &[&vault, &share], "n").is_empty());
+
+    let cm = account.collection_manager().unwrap();
+    for (space, uid) in [(&vault, &from), (&share, &live[0].1)] {
+        let im = cm.item_manager(&cm.fetch(space, None).unwrap()).unwrap();
+        let gone = im.fetch(uid, None).unwrap();
+        assert!(gone.is_deleted());
+        let meta = ItemMeta::of(&gone);
+        assert_eq!(meta.name, None);
+        assert_eq!(meta.row.as_deref(), Some("n"));
+    }
+}

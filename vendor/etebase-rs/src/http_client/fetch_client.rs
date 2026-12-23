@@ -6,10 +6,14 @@ use crate::error::Result;
 
 use super::client_impl::Response;
 
+/// Names the client to a Mindstream server where the browser keeps its own
+/// `User-Agent`.
+const DEVICE_HEADER: &str = "mindstream-device";
+
 /// Requests through the browser's `fetch`.
 ///
 /// A browser decides some things the native client sets: it follows
-/// redirects, and it may keep its own `User-Agent`.
+/// redirects, and Chromium keeps its own `User-Agent`.
 pub(super) struct Client {
     req_client: ReqwestClient,
     client_name: String,
@@ -47,6 +51,7 @@ impl Client {
             // must not hold a sync forever.
             .timeout(Duration::from_secs(30))
             .header(header::USER_AGENT, &self.client_name)
+            .header(DEVICE_HEADER, &self.client_name)
             .header(header::CONTENT_TYPE, "application/msgpack")
             .header(header::ACCEPT, "application/msgpack");
         if let Some(token) = auth_token {

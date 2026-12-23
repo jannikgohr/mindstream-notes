@@ -187,10 +187,10 @@ pub(super) struct Link {
 }
 
 /// The metadata of an item, as this app writes it. A deleted note or folder
-/// keeps it, encrypted and signed like the content was: `moved_to` names
-/// the item the row went on as, `None` for a delete for good, `order`
-/// is the move's and `row` the note or folder it was, see `mindstream_storage_core::moves`. Other readers see
-/// the type, name and time they expect.
+/// keeps all but the name, encrypted and signed like the content was:
+/// `moved_to` names the item the row went on as, `None` for a delete for
+/// good, `order` is the move's and `row` the note or folder it was, see
+/// `mindstream_storage_core::moves`.
 ///
 /// `came_from` is the payload's own, written on every note and folder
 /// revision so that the deleted one still has it (`quarantine` reads it).
@@ -246,9 +246,12 @@ impl ItemMeta {
     /// The metadata a delete of `item` goes up with: what it had, under the
     /// type of the row it was. A revision whose metadata does not read, or
     /// names a type no device knows, would make a delete no device applies.
+    /// The name stays behind: nothing reads it off a delete, and a long one
+    /// makes the server refuse the move or, on a full plan, the delete.
     pub(super) fn for_delete(item: &Item, item_type: &str) -> ItemMeta {
         let mut meta = Self::of(item);
         meta.item_type = Some(item_type.to_string());
+        meta.name = None;
         meta
     }
 

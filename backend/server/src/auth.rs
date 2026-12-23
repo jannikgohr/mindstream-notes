@@ -38,6 +38,9 @@ const MAX_KEY_BLOB_LEN: usize = 4096;
 /// How stale `last_used_at` may get before a request refreshes it. Keeps
 /// ordinary requests from writing to the sessions table.
 const LAST_USED_REFRESH: &str = "5 minutes";
+/// What a device calls itself, for a client that cannot say it in its
+/// `User-Agent`.
+const DEVICE_HEADER: &str = "mindstream-device";
 /// The format every account has today, and so the one to claim for a name
 /// that has none.
 const ACCOUNT_VERSION: i16 = 1;
@@ -279,10 +282,14 @@ pub(crate) async fn no_sooner<T>(work: impl Future<Output = ApiResult<T>>) -> Ap
     outcome
 }
 
+/// The name a session shows in the account's list of devices. A client names
+/// itself in its `User-Agent`, except in a browser that does not let a page
+/// set that one, so a name of its own comes first.
 fn device_name(headers: &HeaderMap) -> String {
-    headers
-        .get(header::USER_AGENT)
-        .and_then(|value| value.to_str().ok())
+    let value = |name: header::HeaderName| headers.get(name)?.to_str().ok();
+    value(header::HeaderName::from_static(DEVICE_HEADER))
+        .filter(|name| !name.is_empty())
+        .or_else(|| value(header::USER_AGENT))
         .unwrap_or("")
         .chars()
         .take(200)
@@ -774,6 +781,33 @@ mod tests {
         assert!(!valid_username("a b"));
         assert!(!valid_username("a%2Fb"));
         assert!(!valid_username(&"a".repeat(65)));
+    }
+
+    #[test]
+    fn a_device_goes_by_the_name_it_gives_before_its_user_agent() {
+        let named = |headers: &[(&'static str, &'static str)]| {
+            let headers = headers
+                .iter()
+                .map(|(name, value)| {
+                    (
+                        header::HeaderName::from_static(name),
+                        header::HeaderValue::from_static(value),
+                    )
+                })
+                .collect();
+            device_name(&headers)
+        };
+        let chromium = ("user-agent", "Mozilla/5.0 (X11; Linux x86_64) Chrome/140.0");
+        assert_eq!(
+            named(&[
+                chromium,
+                ("mindstream-device", "Mindstream Notes (Chrome, Linux)")
+            ]),
+            "Mindstream Notes (Chrome, Linux)"
+        );
+        assert_eq!(named(&[chromium]), chromium.1);
+        assert_eq!(named(&[chromium, ("mindstream-device", "")]), chromium.1);
+        assert_eq!(named(&[]), "");
     }
 
     #[test]

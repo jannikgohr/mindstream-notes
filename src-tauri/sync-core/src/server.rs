@@ -55,6 +55,8 @@ pub fn parse_server_url(server_url: &str) -> AppResult<Url> {
 }
 
 fn is_local_host(host: &str) -> bool {
+    // A full name may end in a dot: `nas.local.` is `nas.local`.
+    let host = host.strip_suffix('.').unwrap_or(host);
     if host == "localhost"
         || [".localhost", ".local", ".lan"]
             .iter()
