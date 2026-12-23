@@ -81,7 +81,7 @@
   } from '$lib/stores/tree.svelte';
   import { prefersReducedMotion } from '$lib/reduce-motion.svelte';
   import { loadProfiles, profilesState } from '$lib/stores/profiles.svelte';
-  import { tUi } from '$lib/settings/i18n.svelte';
+  import { i18n, tUi } from '$lib/settings/i18n.svelte';
   import { dockviewMessages } from './dockview-messages';
   import {
     desktopNoteSource,
@@ -1234,6 +1234,19 @@
     for (const [noteId, panel] of openPanels) {
       const note = tree.notesById[noteId];
       if (note) panel.api.setTitle(note.title);
+    }
+  });
+
+  // Dockview names a tab's close button when it draws the title, so a new
+  // language needs it named again.
+  $effect(() => {
+    void i18n.bundle;
+    const { closeTab } = dockviewMessages();
+    for (const { title, view } of dock?.panels ?? []) {
+      if (!title) continue;
+      view.tab.element
+        .querySelector('.dv-default-tab-action')
+        ?.setAttribute('aria-label', closeTab!(title));
     }
   });
 

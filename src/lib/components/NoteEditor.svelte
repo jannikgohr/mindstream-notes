@@ -73,7 +73,11 @@
     type AssetBridge
   } from '$lib/assets/bridge';
   import { listen, TauriEventName } from '$lib/api/events';
-  import { buildCrepe, MATH_NODE } from '$lib/editor/crepe-setup';
+  import {
+    buildCrepe,
+    MATH_NODE,
+    translatePlaceholder
+  } from '$lib/editor/crepe-setup';
   import {
     EDITOR_FRAGMENT,
     findUnknownContent,
@@ -121,7 +125,7 @@
     SEARCH_ACTIVE_NOTE_COMMAND,
     type EditorListener
   } from '$lib/hotkeys/bus.svelte';
-  import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
+  import { i18n, tUi, tUiFormat } from '$lib/settings/i18n.svelte';
   import FindBar from './FindBar.svelte';
   import EditorToolbar from './editor-toolbar/EditorToolbar.svelte';
   import MobileEditorToolbar from './editor-toolbar/MobileEditorToolbar.svelte';
@@ -450,6 +454,12 @@
     } catch {
       // Editor not fully materialised yet; it asks when it is.
     }
+  });
+
+  $effect(() => {
+    // The texts of a language can arrive after it was chosen.
+    void i18n.bundle;
+    if (crepeReady) crepe?.editor.action(translatePlaceholder);
   });
 
   // A linked note can go to the trash, come back, or be deleted for good
