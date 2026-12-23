@@ -51,7 +51,10 @@ export interface BrowserCommands {
   >;
   list_notes: Operation<{ includeTrashed?: boolean }, NoteSummary[]>;
   load_note: Operation<Id, Note>;
-  create_note: Operation<{ input: CreateNoteInput }, Note>;
+  create_note: Operation<
+    { input: CreateNoteInput; sourceNoteId?: string },
+    Note
+  >;
   save_note: Operation<{ input: UpdateNoteInput }, Note>;
   trash_note: Operation<Id, void>;
   restore_note: Operation<Id, void>;

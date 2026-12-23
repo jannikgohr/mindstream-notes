@@ -246,7 +246,9 @@ describe('createNoteFromUserTemplate', () => {
       'Daily 2026-07-26',
       'markdown',
       '# Daily 2026-07-26\n\n2026-07-26',
-      []
+      [],
+      undefined,
+      'src'
     );
     expect(requestOpenNote).toHaveBeenCalledWith('new-note');
   });
@@ -298,7 +300,9 @@ describe('createNoteFromUserTemplate', () => {
       'Report',
       'plugin.com.mindstream.typst.document',
       '= Report',
-      []
+      [],
+      undefined,
+      'src'
     );
   });
 
@@ -309,7 +313,15 @@ describe('createNoteFromUserTemplate', () => {
 
     await createNoteFromUserTemplate('ghost', null);
 
-    expect(createNoteIn).toHaveBeenCalledWith(null, 'T', 'markdown', 'b', []);
+    expect(createNoteIn).toHaveBeenCalledWith(
+      null,
+      'T',
+      'markdown',
+      'b',
+      [],
+      undefined,
+      'ghost'
+    );
   });
 
   it('gives the note the template tags except the template marker', async () => {
@@ -323,11 +335,15 @@ describe('createNoteFromUserTemplate', () => {
 
     await createNoteFromUserTemplate('src', null);
 
-    expect(createNoteIn).toHaveBeenCalledWith(null, 'T', 'markdown', 'b', [
-      'work',
-      'meeting',
-      'work'
-    ]);
+    expect(createNoteIn).toHaveBeenCalledWith(
+      null,
+      'T',
+      'markdown',
+      'b',
+      ['work', 'meeting', 'work'],
+      undefined,
+      'src'
+    );
   });
 
   it('respects the open-on-create toggle when creating', async () => {

@@ -210,7 +210,8 @@ async function createNote(
     source.note_kind as NoteKind,
     body,
     templateTags(source.id),
-    data
+    data,
+    source.id
   );
 }
 

@@ -172,7 +172,8 @@ describe('openOrCreateNote', () => {
       'kanban',
       'rendered',
       ['daily'],
-      undefined
+      undefined,
+      'tpl'
     );
   });
 

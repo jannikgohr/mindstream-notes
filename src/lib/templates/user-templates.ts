@@ -204,7 +204,9 @@ export async function createNoteFromNote(
     title,
     noteKind,
     body,
-    templateTags(sourceNoteId, tagsForNewNote())
+    templateTags(sourceNoteId, tagsForNewNote()),
+    undefined,
+    sourceNoteId
   );
   if (opts.open ?? true) requestOpenNote(id);
   return id;

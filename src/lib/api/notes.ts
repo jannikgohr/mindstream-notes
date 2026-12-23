@@ -278,11 +278,16 @@ export function listNoteLinks(around?: NoteLinksAround): Promise<NoteLinks[]> {
   );
 }
 
-export function createNote(input: CreateNoteInput): Promise<Note> {
+/** `sourceNoteId` is the note the body was made from, such as a template: in
+ *  another space, the new note gets copies of the attachments it shows. */
+export function createNote(
+  input: CreateNoteInput,
+  sourceNoteId?: string
+): Promise<Note> {
   assertCreateNoteInput(input);
   return invokeOrFallback<Note>(
     TauriCommandName.CreateNote,
-    { input },
+    { input, ...(sourceNoteId ? { sourceNoteId } : {}) },
     () => mockApi.createNote(input),
     parseNote
   );

@@ -86,8 +86,18 @@ pub fn load_note(db: tauri::State<'_, Db>, id: String) -> CommandResult<Note> {
 }
 
 #[tauri::command]
-pub fn create_note(db: tauri::State<'_, Db>, input: CreateNote) -> CommandResult<Note> {
-    db.with_conn(|c| create(c, input)).map_err(Into::into)
+pub fn create_note(
+    db: tauri::State<'_, Db>,
+    input: CreateNote,
+    source_note_id: Option<String>,
+) -> CommandResult<Note> {
+    db.with_conn(|c| match source_note_id {
+        Some(source) => {
+            mindstream_storage_core::notes::create_from(c, input, &source).map_err(Into::into)
+        }
+        None => create(c, input),
+    })
+    .map_err(Into::into)
 }
 
 #[tauri::command]
