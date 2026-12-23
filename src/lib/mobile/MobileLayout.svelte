@@ -142,7 +142,11 @@
     // different note. Mobile's "open" is just a screen switch + active
     // note swap; the editor's $effect tears down and re-mounts.
     const unsubIntent = subscribeOpenNoteRequest((id) => openNote(id));
-    const unsubTabViews = onOpenTabView(navigateToTabView);
+    const unsubTabViews = onOpenTabView((pluginId, viewId) => {
+      // A pick of the view already open changes no detail, so hide it here.
+      if (portrait.current) listCollapsed = true;
+      navigateToTabView(pluginId, viewId);
+    });
     // A note kept as a copy, see `sync/replaced-notes.ts`.
     const unsubCopies = onNotesReplaced((replaced) => {
       let open = false;
@@ -166,6 +170,7 @@
   // rows, the Journal, search) replace the open note.
   let lastPane: 'list' | 'detail' = 'list';
   let listPaneWidth = $state(0);
+  let listBarWidth = $state(0);
   const portrait = new MediaQuery('(orientation: portrait)', false);
   const detailKey = $derived(
     mobileState.screen === 'editor'
@@ -499,9 +504,12 @@
   </div>
 
   <div class="relative flex min-h-0 flex-1 flex-col">
-    <div class="flex shrink-0 items-center gap-2 px-3 pb-1 pt-1.5">
+    <div
+      bind:clientWidth={listBarWidth}
+      class="flex shrink-0 items-center gap-2 px-3 pb-1 pt-1.5"
+    >
       <MobileBreadcrumb />
-      <MobileToolbar hidden={listHidden} />
+      <MobileToolbar hidden={listHidden} barWidth={listBarWidth} />
     </div>
     <MobileNoteList
       onOpenNote={(id) => openNote(id, true)}

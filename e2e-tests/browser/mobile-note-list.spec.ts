@@ -96,6 +96,32 @@ test('the export submenu opens in place on a phone', async ({ page }) => {
   expect(rect.x + rect.width).toBeLessThanOrEqual(VIEWPORT.width);
 });
 
+test('a long unbroken title stays inside its grid card', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'New note', exact: true }).click();
+  const title = 'https_example_com_a_title_without_a_single_space_'.repeat(2);
+  await page.getByRole('dialog').getByRole('textbox').fill(title);
+  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: 'Back to notes' }).click();
+  await page.getByRole('button', { name: 'Show as grid' }).click();
+  const card = page
+    .locator('.mobile-note-list')
+    .getByRole('button', { name: title });
+  const text = await box(card.getByText(title));
+  const edge = await box(card);
+  expect(text.x + text.width).toBeLessThanOrEqual(edge.x + edge.width);
+});
+
+test('a menu shrinks to a window narrower than its usual width', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 200, height: 700 });
+  const menu = await openRowMenu(page);
+  const rect = await box(menu);
+  expect(rect.x).toBeGreaterThanOrEqual(0);
+  expect(rect.x + rect.width).toBeLessThanOrEqual(200);
+});
+
 test('the selection bar sits above the bottom nav and offers the row menu', async ({
   page
 }) => {

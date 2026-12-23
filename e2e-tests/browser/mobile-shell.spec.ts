@@ -1,4 +1,5 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+import { PDFDocument } from 'pdf-lib';
 import { setTemplateFolder } from './template-sources';
 
 /**
@@ -243,6 +244,84 @@ test('system back closes sheets and menus before leaving the screen', async ({
   await expect(newNote).toBeVisible();
 });
 
+test('a small phone gathers the plugin views so the folder name fits', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'New folder', exact: true }).click();
+  await page
+    .getByRole('dialog')
+    .getByRole('textbox')
+    .fill('Quarterly planning');
+  await page.keyboard.press('Enter');
+  await page
+    .locator('.mobile-note-list')
+    .getByRole('button', { name: 'Quarterly planning' })
+    .first()
+    .click();
+  const current = page
+    .getByRole('navigation', { name: 'Folder path' })
+    .locator('[aria-current="page"]');
+  await expect(current).toHaveText('Quarterly planning');
+  const cut = await current
+    .getByText('Quarterly planning')
+    .evaluate((el) => el.scrollWidth - el.clientWidth);
+  expect(cut).toBe(0);
+
+  // Back closes the menu and stays in the folder.
+  const views = page.getByRole('button', { name: 'Views', exact: true });
+  await views.click();
+  await expect(page.getByRole('menuitem', { name: 'Graph' })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole('menu')).toBeHidden();
+  await expect(current).toHaveText('Quarterly planning');
+
+  await views.click();
+  await page.getByRole('menuitem', { name: 'Graph' }).click();
+  await expect(page.getByRole('heading', { name: 'Graph' })).toBeVisible();
+
+  await page.goBack();
+  await page.setViewportSize({ width: 412, height: 915 });
+  await expect(
+    page.getByRole('button', { name: 'Journal', exact: true })
+  ).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Views', exact: true })
+  ).toHaveCount(0);
+});
+
+async function importA4(page: Page) {
+  await page.goto('/');
+  const pdf = await PDFDocument.create();
+  pdf.addPage([595, 842]);
+  const chooser = page.waitForEvent('filechooser');
+  await page
+    .getByRole('button', { name: 'Show everything you can create' })
+    .click();
+  await page
+    .getByRole('dialog', { name: 'Create' })
+    .getByRole('button', { name: 'Import PDF', exact: true })
+    .click();
+  await (
+    await chooser
+  ).setFiles({
+    name: 'Contract.pdf',
+    mimeType: 'application/pdf',
+    buffer: Buffer.from(await pdf.save())
+  });
+  const canvas = page.locator('.pdf-page-scroller canvas').first();
+  await expect(canvas).toBeVisible();
+  return canvas;
+}
+
+test('a PDF opens fitted to the width of a phone', async ({ page }) => {
+  const canvas = await importA4(page);
+  const { x, width } = (await canvas.boundingBox())!;
+  expect(x).toBeGreaterThanOrEqual(0);
+  expect(x + width).toBeLessThanOrEqual(412);
+});
+
 test.describe('on a tablet', () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 
@@ -317,9 +396,22 @@ test.describe('on a tablet', () => {
     await list.getByRole('button', { name: /Ideas/ }).first().click();
     await expect(list).toBeHidden();
     await page.getByRole('button', { name: 'Show note list' }).click();
-    await page.getByRole('button', { name: 'Graph', exact: true }).click();
+    await page.getByRole('button', { name: 'Views', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Graph' }).click();
     await expect(page.getByRole('heading', { name: 'Graph' })).toBeVisible();
     await expect(list).toBeHidden();
+    // Even when it is the view already open.
+    await page.getByRole('button', { name: 'Show note list' }).click();
+    await page.getByRole('button', { name: 'Views', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Graph' }).click();
+    await expect(list).toBeHidden();
+  });
+
+  test('a PDF that fits beside the list opens at its own size', async ({
+    page
+  }) => {
+    await importA4(page);
+    await expect(page.getByText('100%', { exact: true })).toBeVisible();
   });
 
   test('rotating to portrait closes a sheet the hidden list had open', async ({

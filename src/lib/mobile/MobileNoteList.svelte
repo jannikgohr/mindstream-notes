@@ -786,7 +786,10 @@
                   />
                 {/if}
               </span>
-              <span class="line-clamp-2 text-sm font-medium">{node.name}</span>
+              <span
+                class="line-clamp-2 max-w-full text-sm font-medium wrap-anywhere"
+                >{node.name}</span
+              >
               {#if node.kind === 'note'}
                 <span class="mt-auto text-xs text-muted-foreground">
                   {previewFor(node.id)}

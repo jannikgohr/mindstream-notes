@@ -272,7 +272,7 @@
 <div
   bind:this={menuEl}
   role="menu"
-  class="fixed {layerClass} w-max min-w-[200px] overflow-y-auto rounded-md border border-border bg-popover py-1 text-sm text-popover-foreground shadow-lg"
+  class="fixed {layerClass} w-max min-w-[min(200px,calc(100vw-16px))] overflow-y-auto rounded-md border border-border bg-popover py-1 text-sm text-popover-foreground shadow-lg"
   style="left: {rootPlace.left}px; top: {rootPlace.top}px; {boxLimit}"
   onscroll={() => {
     // A flyout would stay put while its row scrolls away.
@@ -347,7 +347,7 @@
             role="menu"
             class={submenuInline
               ? 'pl-6'
-              : `fixed ${layerClass} w-max min-w-[200px] overflow-y-auto rounded-md border border-border bg-popover py-1 text-sm text-popover-foreground shadow-lg ${
+              : `fixed ${layerClass} w-max min-w-[min(200px,calc(100vw-16px))] overflow-y-auto rounded-md border border-border bg-popover py-1 text-sm text-popover-foreground shadow-lg ${
                   flyout ? '' : 'invisible'
                 }`}
             style={submenuInline
