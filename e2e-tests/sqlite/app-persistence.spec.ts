@@ -1366,3 +1366,72 @@ test('another tab names the vault its owner holds, and opens its persisted data 
     note.body
   );
 });
+
+test('search finds other accent encodings and filters past the best 200 hits', async ({
+  page
+}) => {
+  // Each of the 203 notes is a commit to OPFS.
+  test.slow();
+  const create = (title: string, body: string, tags: string[] = []) =>
+    rpc(page, 'create_note', { input: { title, body, tags } });
+  await create('Cafe\u0301 list', 'Named by a Mac');
+  await create('Buried', `${'hay '.repeat(500)} needle`, ['rare']);
+  for (let i = 0; i <= 200; i++) await create(`Needle ${i}`, 'needle');
+  await hardReload(page);
+
+  await page.getByRole('button', { name: 'Search notes' }).click();
+  const dialog = page.getByRole('dialog');
+  const input = dialog.getByRole('textbox', { name: 'Search notes' });
+  await input.fill('caf\u00e9');
+  await expect(dialog.locator('mark')).toHaveText('Cafe\u0301');
+
+  const results = dialog.locator('[data-result-index]');
+  const buried = results.filter({ hasText: 'Buried' });
+  await input.fill('needle');
+  await expect(results).toHaveCount(200);
+  await expect(buried).toHaveCount(0);
+  await input.fill('');
+  await input.pressSequentially('needle tag:rare ');
+  await expect(
+    dialog.getByRole('button', { name: 'Remove filter #rare' })
+  ).toBeVisible();
+  await expect(results).toHaveCount(1);
+  await expect(buried).toBeVisible();
+});
+
+test('a search that a newer one replaced while it waited is not run', async ({
+  page
+}) => {
+  await rpc(page, 'create_note', {
+    input: { title: 'Needle', body: '', tags: [] }
+  });
+  const hits = await page.evaluate(async () => {
+    const worker = (window as unknown as { vaultWorker: Worker }).vaultWorker;
+    const ids = [20_001, 20_002, 20_003];
+    const found = new Map(ids.map((id) => [id, 0]));
+    const answered = new Set<number>();
+    const done = new Promise<void>((resolve) => {
+      worker.addEventListener('message', ({ data }) => {
+        if (!found.has(data.id)) return;
+        if ('partial' in data)
+          found.set(data.id, found.get(data.id)! + data.partial.length);
+        else if (answered.add(data.id).size === ids.length) resolve();
+      });
+    });
+    const filters = {
+      kinds: [],
+      tags: [],
+      editedAfter: null,
+      favouritesOnly: false
+    };
+    for (const id of ids)
+      worker.postMessage({
+        id,
+        method: 'search',
+        args: { query: 'needle', filters }
+      });
+    await done;
+    return ids.map((id) => found.get(id));
+  });
+  expect(hits.slice(1)).toEqual([0, 1]);
+});

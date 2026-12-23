@@ -788,6 +788,26 @@ mod tests {
         }
     }
 
+    /// A backup is a `VACUUM INTO` copy. The index names notes by rowid, which
+    /// SQLite's documentation lets a VACUUM change where no column holds it.
+    #[test]
+    fn a_backup_copy_keeps_the_index_on_its_notes() {
+        let conn = vault();
+        for id in ["first", "second", "third"] {
+            note(&conn, id, id, "", "2026-01-01T00:00:00Z");
+        }
+        conn.execute("DELETE FROM notes WHERE id = 'first'", [])
+            .unwrap();
+        let path = std::env::temp_dir().join(format!("{}.db", uuid::Uuid::new_v4()));
+        conn.execute("VACUUM INTO ?1", [path.to_str().unwrap()])
+            .unwrap();
+        let copy = Connection::open(&path).unwrap();
+        let found = search(&copy, "third", &SearchFilters::default());
+        copy.close().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(ids(found.unwrap()), ["third"]);
+    }
+
     fn ids(hits: Vec<SearchHit>) -> Vec<String> {
         hits.into_iter().map(|hit| hit.note.id).collect()
     }
