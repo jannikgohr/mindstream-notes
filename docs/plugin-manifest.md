@@ -302,8 +302,8 @@ keeps its place.
 
 ### noteTemplates
 
-Templates people create notes from, in the file tree's right-click menu and
-the command palette. A template is how people get a new note of a plugin's
+Templates people create notes from, in the toolbar and right-click menu of the
+file tree and in the command palette. A template is how people get a new note of a plugin's
 [note kind](#notekinds). Creating a note from one
 needs `notes.create`; without it, the template is listed but fails.
 

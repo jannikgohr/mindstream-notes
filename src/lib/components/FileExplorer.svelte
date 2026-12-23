@@ -1100,6 +1100,8 @@
       <FileTreeCreateToolbar
         pluginButtons={pluginToolbarButtons('file-tree')}
         onCreate={runCreateToolbarAction}
+        onCreateFromTemplate={(pluginId, templateId) =>
+          startPluginTemplateDraft(pluginId, templateId, null)}
         notesOnly={source === 'favourites'}
       />
     {:else if source === 'trash' && trashView.scope === 'vault'}

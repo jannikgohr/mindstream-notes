@@ -10,9 +10,9 @@ The plugin is off by default, and you turn it on once per vault: in
 
 ## Creating a Typst document
 
-Right-click an empty spot in the file tree, or a folder, and pick
-**Typst document**. On a phone, it's in the create menu. You can also run
-**New note from Typst document** from the command palette.
+Pick **Typst document** in the **More actions** menu above the file tree, or
+right-click a folder and pick it there. On a phone, it's in the create menu. You
+can also run **New note from Typst document** from the command palette.
 
 A new document starts with a heading and a line of text you can replace.
 
