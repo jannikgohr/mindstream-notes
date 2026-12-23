@@ -42,7 +42,7 @@
   import ContextMenu from './ContextMenu.svelte';
   import type { MenuItem } from './context-menu-types';
   import { menuItemForShortcut } from './context-menu-shortcuts';
-  import { confirm } from './confirm-dialog.svelte';
+  import { alert, confirm } from './confirm-dialog.svelte';
   import SortControl from './SortControl.svelte';
   import TagFilterControl from './TagFilterControl.svelte';
   import VaultSwitcher from './VaultSwitcher.svelte';
@@ -86,11 +86,13 @@
     setNoteFavourite
   } from '$lib/stores/tree.svelte';
   import { setSortDirection, setSortStrategy, ui } from '$lib/state.svelte';
-  import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
+  import { tUi, tUiCount, tUiFormat } from '$lib/settings/i18n.svelte';
   import type { TreeNode } from '$lib/api';
   import {
     collectionIsSharedByMe,
     nodesForDesktopSource,
+    purgeableNotesIn,
+    stillListed,
     sharedFolderIsEditable,
     trashView,
     type DesktopNoteSource
@@ -100,6 +102,7 @@
   import { isBrowserDemo } from '$lib/browser/demo';
   import { pushToast } from './toast.svelte';
   import { toastRefusal } from '$lib/account/refusal';
+  import { toErrorMessage } from '$lib/api/errors';
   import { moveRefusal, moveRefusalMessage } from '$lib/stores/move-rules';
   import {
     FILE_EXPLORER_SOURCES,
@@ -306,10 +309,17 @@
   // Dropped PDFs import into the folder under the pointer, in Home only: the
   // other views fall through to the window-level import at the vault root.
   const fileDropAccept = $derived(canCreate ? PDF_ACCEPT : undefined);
-  // Emptying the trash removes everything in it this account may purge,
-  // filtered out or not.
+  // Emptying the trash removes everything in it this account may purge, or
+  // with a tag filter on only the notes it shows.
   const trashPurge = trashPurgeCount(() => source === 'trash');
-  const trashItemCount = $derived(source === 'trash' ? trashPurge.count : 0);
+  const filteredTrash = $derived(
+    source === 'trash' && filtering
+      ? purgeableNotesIn(sourceNodes, tree.notesById, tree.collectionsById)
+      : null
+  );
+  const trashItemCount = $derived(
+    filteredTrash?.length ?? (source === 'trash' ? trashPurge.count : 0)
+  );
 
   // ---------- Per-scope edit capabilities (Shared view) ----------
   // In Home everything is editable. The Shared view's rules live in
@@ -584,24 +594,34 @@
 
   async function startEmptyTrash() {
     if (emptyTrashPending || trashItemCount === 0) return;
+    const notes = filteredTrash;
     if (
       await confirm({
         title: tUi('fileTree.emptyTrash'),
-        message: tUiFormat('fileTree.confirm.emptyTrash', {
-          count: trashItemCount
-        }),
+        message: notes
+          ? tUiCount('fileTree.confirm.emptyFilteredTrash', notes.length)
+          : tUiFormat('fileTree.confirm.emptyTrash', {
+              count: trashItemCount
+            }),
         confirmLabel: tUi('fileTree.emptyTrash'),
         destructive: true
       })
     ) {
       emptyTrashPending = true;
       try {
-        const removed = await emptyTrash();
+        const removed = await emptyTrash(
+          notes && stillListed(notes, filteredTrash)
+        );
         const removedCount = removed.notes + removed.folders;
         if (removedCount > 0) {
           emptyTrashParticleCount = Math.min(removedCount, 6);
           emptyTrashAnimation += 1;
         }
+      } catch (err) {
+        await alert({
+          title: tUi('data.emptyTrash.failed.title'),
+          message: toErrorMessage(err)
+        });
       } finally {
         emptyTrashPending = false;
       }

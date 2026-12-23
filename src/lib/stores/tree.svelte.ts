@@ -573,12 +573,13 @@ export async function purgeMany(
 }
 
 /**
- * Permanently delete every item under the trash collection — including
- * notes nested in sub-folders. The Rust side does it in one transaction
- * (see src-tauri/src/data.rs); the returned counts feed any "deleted N
- * items" UX the caller wants.
+ * Permanently delete everything in the trash this account may purge, or only
+ * `notes`: those a tag filter shows.
  */
-export async function emptyTrash(): Promise<api.TrashCounts> {
+export async function emptyTrash(
+  notes?: TreeItemRef[] | null
+): Promise<api.TrashCounts> {
+  if (notes) return purgeMany(notes);
   const result = await api.emptyTrashCmd();
   await loadTree();
   return result;

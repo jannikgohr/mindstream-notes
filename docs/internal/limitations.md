@@ -526,6 +526,11 @@ the same text see the same ids throughout.
   tree's summaries), as the purge does, not by the folder it is shown in. The
   same space decides whether Restore and Delete Permanently are offered, and
   the Empty Trash count comes from the backend (`trash_counts`).
+- **Under a tag filter, Empty Trash deletes only the notes it shows.** Folders
+  stay, even one whose notes all match: a filtered row hides what else is in
+  the folder, and a sync can add to it while the question is open. The count
+  is then the length of that list, not `trash_counts`. **Empty trash now** in
+  the settings has no filter in view and empties everything.
 
 ### A link tells a deleted note from one it cannot see — _by design_
 
