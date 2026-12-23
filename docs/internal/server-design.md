@@ -162,7 +162,10 @@ hours: a file older than a day that no row points into goes.
 
 The exception that lets deletions past a full or lapsed plan holds for
 deletions only. A revision that is marked deleted and still carries content
-is a write.
+is a write, and so is one with more than 16 KiB of metadata. The same rule
+decides whether a move may take an item out of its collection, whatever the
+plan. So the app leaves the name, the one field without a bound, out of the
+metadata of a delete.
 
 ## Sync
 
@@ -260,9 +263,9 @@ them out of every space a newer app owns.
   (`sync::payloads::Unknown`): a pull stores them with the row in
   `unknown_fields`, and every revision the app writes of that item carries
   them back unchanged, next to its own edits. A delete keeps the metadata it
-  had. Where two revisions meet, in a pull into a row with unsent changes or
-  in a push retried on a newer revision, the server's side's unknown keys
-  stand. A conflict copy is a new note and starts without any. A row moved
+  had, but for the name. Where two revisions meet, in a pull into a row with
+  unsent changes or in a push retried on a newer revision, the server's side's
+  unknown keys stand. A conflict copy is a new note and starts without any. A row moved
   to another space takes them along, as does an attachment copied there
   under its id, and a backup restore or merge keeps them with the row. A
   push first takes in a revision written since the app's pull, a note's by

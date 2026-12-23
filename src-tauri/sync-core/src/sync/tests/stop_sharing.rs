@@ -85,6 +85,12 @@ fn stopping_a_share_deletes_the_collection_and_keeps_the_folder() {
     let (owner, owner_name) = signup("stop-sharing");
     let db = open_memory_for_tests();
     let scope = shared_space(&db, &owner, &owner_name, "top");
+    let cm = owner.collection_manager().unwrap();
+    let mut named = cm.fetch(&scope, None).unwrap();
+    named
+        .set_meta(ItemMetadata::new().set_name(Some("top")))
+        .unwrap();
+    cm.upload(&named, None).unwrap();
     sync(&db, &owner, &owner_name).unwrap();
 
     let server = server_url();
@@ -106,8 +112,10 @@ fn stopping_a_share_deletes_the_collection_and_keeps_the_folder() {
         })
         .unwrap();
     assert_eq!((space.as_str(), anchor), ("vault", false));
-    let cm = owner.collection_manager().unwrap();
-    assert!(cm.fetch(&scope, None).unwrap().is_deleted());
+    let gone = cm.fetch(&scope, None).unwrap();
+    assert!(gone.is_deleted());
+    // A long name would keep the owner from doing this on a full plan.
+    assert_eq!(gone.meta().unwrap().name(), None);
     let known: bool = db
         .with_conn(|c| {
             Ok(c.query_row(
