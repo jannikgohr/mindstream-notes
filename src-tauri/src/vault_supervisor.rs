@@ -4599,6 +4599,34 @@ pub(crate) fn window_state(app: &AppHandle) -> AppResult<crate::vault_window_sta
     serde_json::from_value(reply).map_err(|_| invalid())
 }
 
+/// Without an answer from the coordinator, which may be gone or still
+/// starting again, the leases say which vaults are open.
+fn another_vault_open(
+    root: &std::path::Path,
+    vault_id: &str,
+    observed: AppResult<crate::vault_window_state::View>,
+) -> bool {
+    match observed {
+        Ok(view) => view.vaults.iter().any(|entry| {
+            entry.vault_id != vault_id
+                && entry.status != crate::vault_window_state::Status::Unavailable
+        }),
+        Err(error) => {
+            log::warn!("[vaults] open vaults unknown; checking their leases: {error}");
+            let index = crate::profiles::load(root).ok().flatten();
+            index.is_some_and(|index| {
+                index.profiles.iter().any(|vault| {
+                    vault.id != vault_id
+                        && crate::storage_locks::VaultLock::is_owned(&crate::profiles::profile_dir(
+                            root, &vault.id,
+                        ))
+                        .unwrap_or(false)
+                })
+            })
+        }
+    }
+}
+
 /// Closing the main window hides it to keep the app in the tray (or Dock),
 /// but only for the last open vault. With another vault open, hiding would
 /// leave this one running with no way to close it, so it closes instead.
@@ -4618,17 +4646,8 @@ pub(crate) fn hide_unless_another_vault_is_open(app: &AppHandle) {
     let spawned = std::thread::Builder::new()
         .name("vault-close".into())
         .spawn(move || {
-            let another_open = window_state(&handle)
-                .map(|view| {
-                    view.vaults.iter().any(|entry| {
-                        entry.vault_id != vault_id
-                            && entry.status != crate::vault_window_state::Status::Unavailable
-                    })
-                })
-                .unwrap_or_else(|error| {
-                    log::warn!("[vaults] open vaults unknown; hiding the window: {error}");
-                    false
-                });
+            let another_open = crate::paths::app_data_root(&handle)
+                .is_ok_and(|root| another_vault_open(&root, &vault_id, window_state(&handle)));
             let app = handle.clone();
             let _ = handle.run_on_main_thread(move || {
                 if another_open {
@@ -5697,6 +5716,59 @@ mod tests {
             assert!(load(&root).unwrap().is_none());
             std::fs::remove_dir_all(root).unwrap();
         }
+    }
+
+    #[test]
+    fn closing_a_window_sees_another_open_vault_without_the_coordinator() {
+        use crate::vault_window_state::{Entry, Status, View};
+        let root = std::env::temp_dir().join(format!("ms-close-window-{}", Uuid::new_v4()));
+        let profile = |id: &str| crate::profiles::Profile {
+            id: id.into(),
+            name: id.into(),
+            created_at: String::new(),
+            color: None,
+        };
+        crate::profiles::save(
+            &root,
+            &crate::profiles::Index {
+                active: "mine".into(),
+                profiles: vec![profile("mine"), profile("other"), profile("never-opened")],
+            },
+        )
+        .unwrap();
+        let mine =
+            crate::storage_locks::VaultLock::acquire(&crate::profiles::profile_dir(&root, "mine"))
+                .unwrap();
+        let other =
+            crate::storage_locks::VaultLock::acquire(&crate::profiles::profile_dir(&root, "other"))
+                .unwrap();
+        assert!(another_vault_open(&root, "mine", Err(invalid())));
+        drop(other);
+        assert!(!another_vault_open(&root, "mine", Err(invalid())));
+
+        let view = |status| {
+            Ok(View {
+                supervised: true,
+                vaults: vec![
+                    Entry {
+                        vault_id: "mine".into(),
+                        status: Status::Ready,
+                    },
+                    Entry {
+                        vault_id: "other".into(),
+                        status,
+                    },
+                ],
+            })
+        };
+        assert!(another_vault_open(&root, "mine", view(Status::Starting)));
+        assert!(!another_vault_open(
+            &root,
+            "mine",
+            view(Status::Unavailable)
+        ));
+        drop(mine);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
