@@ -226,14 +226,17 @@ pub fn set_recognized_text(
     Ok(WriteOutcome::Written)
 }
 
-/// A synced edit that the user did not make: the note needs pushing and its
-/// cached search text is rebuilt.
+/// A synced change that is no edit by the user, so it leaves `modified` alone
+/// and marks `data_rev` as a plugin data write does. The note's cached search
+/// text is rebuilt.
 fn save(conn: &Connection, note_id: &str, state: &[u8]) -> AppResult<()> {
     conn.execute(
-        "UPDATE notes SET yrs_state = ?2, modified = ?3, rev = rev + 1,
+        "UPDATE notes SET yrs_state = ?2, rev = rev + 1,
+                data_rev = CASE WHEN rev = pushed_rev OR rev = data_rev
+                                THEN rev + 1 ELSE data_rev END,
                 pdf_text = NULL, pdf_text_signature = NULL
          WHERE id = ?1",
-        params![note_id, state, crate::time::now_ms()],
+        params![note_id, state],
     )?;
     Ok(())
 }

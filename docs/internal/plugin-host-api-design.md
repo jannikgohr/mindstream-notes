@@ -335,11 +335,12 @@ Two permissions: `ink.read` and `ink.writeRecognizedText`.
   not edit.
 
 Recognized text lives in the note's `ink:handwriting` map: page ID to text,
-stroke signature and the plugin that wrote it. It syncs and stays outside
-undo. The editor drops a page's entry in the edit that deletes the page or
-erases its last stroke, so the text does not sync on, and the host prunes the
-same way on each write it makes. Undoing that edit brings the page back
-without its text, and the recognizer reads it again.
+stroke signature and the plugin that wrote it. It syncs, stays outside undo
+and leaves the note's `modified` alone, because nobody edited it. The editor
+drops a page's entry in the edit that deletes the page or erases its last
+stroke, so the text does not sync on, and the host prunes the same way on each
+write it makes. Undoing that edit brings the page back without its text, and
+the recognizer reads it again.
 
 A recognizer is a plugin granted `ink.writeRecognizedText`. Each vault has
 at most one active recognizer on each device; like plugin settings, the

@@ -45,6 +45,25 @@ fn stored_state(conn: &Connection, id: &str) -> Vec<u8> {
     .unwrap()
 }
 
+/// Sets when the note was last edited, to one minute into 1970.
+fn edited_long_ago(conn: &Connection, id: &str) {
+    conn.execute(
+        "UPDATE notes SET modified = 60000, rev = rev + 1, pushed_rev = rev + 1 WHERE id = ?1",
+        params![id],
+    )
+    .unwrap();
+}
+
+/// `(modified, whether the note needs pushing)`.
+fn edited(conn: &Connection, id: &str) -> (i64, bool) {
+    conn.query_row(
+        "SELECT modified, rev > pushed_rev FROM notes WHERE id = ?1",
+        params![id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+    .unwrap()
+}
+
 fn write(conn: &mut Connection, id: &str, page: &str, signature: &str) -> WriteOutcome {
     set_recognized_text(conn, P, id, page, signature, "hello").unwrap()
 }
@@ -300,4 +319,26 @@ fn recognized_text_changes_the_search_signature_only_when_present() {
         yrs_doc::ink_background_signature(&with_text),
         r#"[["a","handwriting","kpl1s0"]]"#
     );
+}
+
+#[test]
+fn recognized_text_syncs_without_counting_as_an_edit() {
+    let mut conn = vault();
+    let id = ink_note(&conn, &ink_state(&[("a", vec![vec![(10.0, 10.0)]])]));
+    recognizer_enabled(&conn, P).unwrap();
+    let signature = subject(&conn, P, &id, None).unwrap().unwrap().pages[0]
+        .signature
+        .clone();
+    edited_long_ago(&conn, &id);
+    assert_eq!(edited(&conn, &id), (60000, false));
+
+    assert_eq!(
+        write(&mut conn, &id, "a", &signature),
+        WriteOutcome::Written
+    );
+    assert_eq!(edited(&conn, &id), (60000, true));
+
+    edited_long_ago(&conn, &id);
+    assert_eq!(remove_all(&mut conn, true).unwrap().notes, 1);
+    assert_eq!(edited(&conn, &id), (60000, true));
 }
