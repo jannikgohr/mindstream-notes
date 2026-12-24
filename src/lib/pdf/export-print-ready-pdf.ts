@@ -528,7 +528,8 @@ function encodableText(
       continue;
     }
     onReplace();
-    const base = [...char.normalize('NFKD')]
+    // A fraction such as ⅓ keeps its bar.
+    const base = [...char.normalize('NFKD').replace('\u2044', '/')]
       .filter((part) => supported.has(part.codePointAt(0)!))
       .join('');
     result += base || '?';
