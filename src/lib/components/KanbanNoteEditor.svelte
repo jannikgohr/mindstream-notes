@@ -228,13 +228,17 @@
   let board = $state<KanbanBoard>({ columns: [], cards: [] });
   // svar reads its words once at mount, so a language change remounts the
   // widget, which then starts from `board`. That lags local edits, so read it
-  // from the doc first.
+  // from the doc first. The app's own words can arrive after the language.
   let widgetLanguage = $state(i18n.language);
+  let newCardLabel = $state(tUi('editor.kanban.newCard'));
   $effect(() => {
     const language = i18n.language;
-    if (language === untrack(() => widgetLanguage)) return;
+    const label = tUi('editor.kanban.newCard');
+    const current = untrack(() => [widgetLanguage, newCardLabel]);
+    if (language === current[0] && label === current[1]) return;
     if (yDoc) board = readBoardFromYDoc(yDoc);
     widgetLanguage = language;
+    newCardLabel = label;
   });
   let mobile = $state(false);
   let mobileActiveColumnId = $state<string | null>(null);
@@ -1546,8 +1550,8 @@
       <TrashBanner {noteId} />
     {/if}
     <div class="relative min-h-0 flex-1">
-      {#key widgetLanguage}
-        <KanbanLocale language={widgetLanguage}>
+      {#key [widgetLanguage, newCardLabel].join()}
+        <KanbanLocale language={widgetLanguage} {newCardLabel}>
           <ThemeComponent>
             <div class="kanban-scope flex flex-col" class:mobile>
               {#if !isTrashed && !mobile}

@@ -2,6 +2,7 @@
   import { Monitor, Moon, Sun } from '@lucide/svelte';
   import { userPrefersMode } from 'mode-watcher';
   import { Button } from '$lib/components/ui/button';
+  import { tUi } from '$lib/settings/i18n.svelte';
   import { setSettingValue } from '$lib/settings/store.svelte';
 
   /**
@@ -21,9 +22,9 @@
 
   const tooltip = $derived.by(() => {
     const m = $userPrefersMode ?? 'system';
-    if (m === 'light') return 'Theme: Light · click for Dark';
-    if (m === 'dark') return 'Theme: Dark · click for System';
-    return 'Theme: System · click for Light';
+    if (m === 'light') return tUi('topBar.theme.light');
+    if (m === 'dark') return tUi('topBar.theme.dark');
+    return tUi('topBar.theme.system');
   });
 </script>
 

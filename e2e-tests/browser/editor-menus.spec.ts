@@ -305,7 +305,7 @@ test.describe('slash menu', () => {
     await createNote(page, `Slash list ${Date.now()}`);
 
     const menu = await openSlashMenu(page);
-    await menu.getByText('Bullet List', { exact: true }).click();
+    await menu.getByText('Bullet list', { exact: true }).click();
     const listItem = editor(page).locator('ul li');
     await expect(listItem).toBeVisible();
     await listItemSettled(page);

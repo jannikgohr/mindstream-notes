@@ -28,14 +28,24 @@
   /**
    * Puts the board, its card editor and its card menu in `language`, or in
    * English when svar has no words for it. svar reads the words once when it
-   * mounts, so key this on the language to switch.
+   * mounts, so key this on the language to switch. `newCardLabel` is the title
+   * a new card starts with, which svar's words lack.
    */
-  let { language, children }: { language: string; children: Snippet } =
-    $props();
+  let {
+    language,
+    newCardLabel,
+    children
+  }: { language: string; newCardLabel: string; children: Snippet } = $props();
+
+  const words = $derived({
+    ...pick(coreWords, language),
+    kanban: {
+      ...(pick(kanbanWords, language) as { kanban: object }).kanban,
+      'New card': newCardLabel
+    }
+  });
 </script>
 
-<Locale
-  words={{ ...pick(coreWords, language), ...pick(kanbanWords, language) }}
->
+<Locale {words}>
   {@render children()}
 </Locale>

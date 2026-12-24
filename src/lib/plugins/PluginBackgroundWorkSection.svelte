@@ -16,6 +16,7 @@
     type JobFailure
   } from '$lib/api/plugin-jobs';
   import { toErrorMessage } from '$lib/api/errors';
+  import { dateLocale } from '$lib/date-time';
   import { tUi } from '$lib/settings/i18n.svelte';
   import { abortPluginJobs } from './jobs';
   import { pluginById } from './registry.svelte';
@@ -103,7 +104,7 @@
                 {failure.error}
               </p>
               <p class="mt-0.5 text-[11px] text-muted-foreground">
-                {new Date(failure.failedAt).toLocaleString()}
+                {new Date(failure.failedAt).toLocaleString(dateLocale())}
               </p>
             </div>
             <div class="flex shrink-0 gap-1.5">

@@ -75,7 +75,7 @@
     if (!addCardVisible) return;
 
     const card = createColumnCard(
-      { id: crypto.randomUUID(), label: 'New card' },
+      { id: crypto.randomUUID(), label: _('New card') },
       columnAccessor,
       column.id
     );

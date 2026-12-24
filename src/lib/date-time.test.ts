@@ -1,5 +1,31 @@
-import { describe, expect, it } from 'vitest';
-import { formatNoteDateTime } from './date-time';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { setLanguage } from './settings/i18n.svelte';
+import { dateLocale, formatNoteDateTime } from './date-time';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  setLanguage('en');
+});
+
+function systemLocale(locale: string) {
+  vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({
+    locale
+  } as Intl.ResolvedDateTimeFormatOptions);
+}
+
+describe('dateLocale', () => {
+  it("keeps the system's region for the app's language", () => {
+    systemLocale('en-GB');
+    expect(dateLocale()).toBe('en-GB');
+  });
+
+  it("follows the app's language when the system speaks another", () => {
+    systemLocale('en-US');
+    setLanguage('de');
+    expect(dateLocale()).toBe('de');
+    expect(formatNoteDateTime('2024-10-24T13:05:00')).toContain('24. Okt');
+  });
+});
 
 describe('formatNoteDateTime', () => {
   it('formats a valid ISO timestamp into a short day/month/time string', () => {

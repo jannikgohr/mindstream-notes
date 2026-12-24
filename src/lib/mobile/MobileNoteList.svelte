@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import { dateLocale } from '$lib/date-time';
   import { tUi, tUiCount, tUiFormat } from '$lib/settings/i18n.svelte';
   /**
    * Note browser body: filters the tree by the active view + folder,
@@ -286,7 +287,7 @@
     const n = tree.notesById[noteId];
     if (!n) return '';
     try {
-      return new Date(n.modified).toLocaleDateString();
+      return new Date(n.modified).toLocaleDateString(dateLocale());
     } catch {
       return n.modified ?? '';
     }

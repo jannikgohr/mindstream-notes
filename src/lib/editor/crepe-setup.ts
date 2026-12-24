@@ -65,6 +65,7 @@ import {
   type UserMentionBridge,
   type WikilinkBridge
 } from './plugins';
+import { crepeLabels } from './crepe-labels';
 import { useNoteLinkRules } from './note-link-schema';
 
 export interface CrepeSetupOptions {
@@ -200,7 +201,9 @@ export function buildCrepe(opts: CrepeSetupOptions): Crepe {
   }
   if (!opts.mathEnabled) features[Crepe.Feature.Latex] = false;
 
+  const labels = crepeLabels();
   const imageBlockConfig = {
+    ...labels[Crepe.Feature.ImageBlock],
     onUpload: opts.assetBridge.uploadFile,
     // Crepe exposes separate hooks for inline vs block image — both
     // route through the same upload path so the `asset:` URL ends up
@@ -223,6 +226,7 @@ export function buildCrepe(opts: CrepeSetupOptions): Crepe {
   const blockEditConfig = slashPortal
     ? {
         [Crepe.Feature.BlockEdit]: {
+          ...labels[Crepe.Feature.BlockEdit],
           slashMenu: { root: slashPortal.root },
           buildMenu: (builder: SlashMenuBuilder) => {
             addCodeBlockMenuItem(builder, {
@@ -244,10 +248,12 @@ export function buildCrepe(opts: CrepeSetupOptions): Crepe {
     defaultValue: '',
     features: Object.keys(features).length > 0 ? features : undefined,
     featureConfigs: {
+      ...labels,
       [Crepe.Feature.Placeholder]: { text: tUi('editor.placeholder') },
       [Crepe.Feature.ImageBlock]: imageBlockConfig,
       ...blockEditConfig,
       [Crepe.Feature.CodeMirror]: {
+        ...labels[Crepe.Feature.CodeMirror],
         ...(opts.mermaidEnabled ? { renderPreview: renderMermaidPreview } : {}),
         renderLanguage: (language) =>
           language === PLAIN_TEXT_LANG ? plainTextLabel : language
