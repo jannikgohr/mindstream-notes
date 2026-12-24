@@ -19,8 +19,8 @@ stay on the run as artifacts for three days. Pull requests
 that change the workflow, `tauri.conf.json`, the Android project or the
 compatibility check run it, so do Dependabot's action bumps, and it runs weekly
 on `main` and by hand from the Actions tab. A dry run checks the version
-`package.json` names, so it fails at the compatibility check after a break lands
-and before the version bump names the breaking release.
+`package.json` names, or the one `last_breaking` names when that is newer, as it
+is after a break lands and before the version bump.
 [`pages.yml`](../../.github/workflows/pages.yml) does the same for the web demo:
 pull requests that change the demo and a weekly run build and test it, and only
 a published release or a manual run deploys it.
