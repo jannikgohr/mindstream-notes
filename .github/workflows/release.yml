@@ -403,6 +403,9 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ env.PUBLISH == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ env.PUBLISH == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+          # Maven Central sometimes answers 429 for longer than Gradle's three
+          # tries over 3 s. Each wait doubles, so eight tries span two minutes.
+          GRADLE_OPTS: -Dorg.gradle.internal.repository.max.tentatives=8
         run: pnpm tauri android build --apk --aab
 
       - name: Keep the dry run's bundles
