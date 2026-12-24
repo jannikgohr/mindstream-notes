@@ -43,7 +43,10 @@
     tab = false,
     notes
   }: {
-    ref: { pluginId: string; view: { render: PluginViewRender } };
+    ref: {
+      pluginId: string;
+      view: { render: PluginViewRender; followsOpenNote?: boolean };
+    };
     source: string;
     /** Drawn as a main-area tab rather than in the sidebar. */
     tab?: boolean;
@@ -79,6 +82,9 @@
 
   const pluginId = $derived(ref.pluginId);
   const render = $derived(ref.view.render);
+  const openNoteId = $derived(
+    ref.view.followsOpenNote ? ui.followedNoteId : ui.activeNoteId
+  );
   // Raw: a graph view holds tens of thousands of nodes, and deep state would
   // wrap each one in a proxy.
   let view = $state.raw<ViewNode | null>(null);
@@ -89,6 +95,7 @@
   function call(exportName: string, input: Record<string, unknown>) {
     return runPluginScript(pluginId, exportName, {
       ...buildPluginContext(),
+      activeNoteId: openNoteId,
       state: viewStates.get(source) ?? null,
       ...input
     }) as Promise<Record<string, unknown> | null>;
@@ -154,7 +161,7 @@
       void getSettingValue(`plugins.${pluginId}.${setting.id}`);
     }
     void i18n.language;
-    void ui.activeNoteId;
+    void openNoteId;
     if (redrawTimer) clearTimeout(redrawTimer);
     // Untracked: a redraw sets `view`, which must not schedule another.
     const delay = untrack(() => (view ? 150 : 0));

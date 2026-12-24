@@ -7,7 +7,8 @@ command palette, give it a shortcut under **Settings → Hotkeys**, or use its
 button in the **Local graph** view.
 
 **Local graph** in the sidebar shows the open note and the notes and tags near
-it, and follows you as you switch notes.
+it, and follows you as you switch notes. While the whole vault is in front, it
+stays with the note you had open before.
 
 - Click a note to open it.
 - Click a tag to see only the notes near it. **Show the whole vault** in the

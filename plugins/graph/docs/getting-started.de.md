@@ -10,6 +10,8 @@ Schaltfläche dafür.
 
 **Lokaler Graph** in der Seitenleiste zeigt die geöffnete Notiz und die Notizen
 und Schlagwörter in ihrer Nähe und folgt dir, wenn du die Notiz wechselst.
+Solange der ganze Tresor vorne ist, bleibt er bei der Notiz, die du davor
+geöffnet hattest.
 
 - Klicke auf eine Notiz, um sie zu öffnen.
 - Klicke auf ein Schlagwort, um nur die Notizen in seiner Nähe zu sehen.
