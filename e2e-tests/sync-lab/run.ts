@@ -7,6 +7,7 @@
  */
 import { spawn } from 'node:child_process';
 import { readdirSync } from 'node:fs';
+import net from 'node:net';
 import { join } from 'node:path';
 import { repoRoot } from '../app/helpers/preflight.js';
 
@@ -22,27 +23,56 @@ if (!names.length) {
   process.exit(1);
 }
 
+const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
 const tsx = join(repoRoot, 'node_modules', '.bin', 'tsx');
 // Each scenario's apps need a display; xvfb-run gives each its own.
 const command = (file: string) =>
   process.env.DISPLAY ? [tsx, file] : ['xvfb-run', '-a', tsx, file];
+
+function isFree(port: number) {
+  return new Promise<boolean>((resolve) => {
+    const server = net.createServer();
+    server.once('error', () => resolve(false));
+    server.listen(port, '127.0.0.1', () => server.close(() => resolve(true)));
+  });
+}
+
+/**
+ * The first port of a block that is free, for the devices of every scenario
+ * (`startDevice`). The apps and drivers of a run that was killed outright
+ * live on and keep theirs.
+ */
+async function freePortBase() {
+  for (let base = 5300; base < 6300; base += 100) {
+    const ports = Array.from({ length: 50 }, (_, i) => base + i);
+    const free = await Promise.all(ports.map(isFree));
+    if (free.every(Boolean)) return base;
+    const taken = ports.filter((_, i) => !free[i]);
+    console.warn(`Ports ${taken.join(', ')} are taken, by an earlier run?`);
+  }
+  throw new Error('no free ports for the devices from 5300 to 6300');
+}
+
+const portBase = process.env.SYNC_LAB_PORT_BASE ?? String(await freePortBase());
 
 function runOne(name: string) {
   const [bin, ...args] = command(join(dir, `${name}.ts`));
   const child = spawn(bin, args, {
     stdio: 'inherit',
     detached: true,
-    env: { ...process.env, NODE_NO_WARNINGS: '1' }
+    env: {
+      ...process.env,
+      NODE_NO_WARNINGS: '1',
+      SYNC_LAB_PORT_BASE: portBase
+    }
   });
   const stop = () => {
     if (child.pid) process.kill(-child.pid, 'SIGTERM');
   };
-  process.once('SIGINT', stop);
-  process.once('SIGTERM', stop);
+  for (const signal of SIGNALS) process.once(signal, stop);
   return new Promise<number>((resolve) =>
     child.on('exit', (code, signal) => {
-      process.off('SIGINT', stop);
-      process.off('SIGTERM', stop);
+      for (const signal of SIGNALS) process.off(signal, stop);
       resolve(signal ? 1 : (code ?? 1));
     })
   );
@@ -50,7 +80,7 @@ function runOne(name: string) {
 
 const results: Array<{ name: string; pass: boolean; seconds: number }> = [];
 let interrupted = false;
-process.on('SIGINT', () => (interrupted = true));
+for (const signal of SIGNALS) process.on(signal, () => (interrupted = true));
 for (const name of names) {
   if (interrupted) break;
   console.log(`\n=== ${name}`);

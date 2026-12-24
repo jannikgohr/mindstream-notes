@@ -64,6 +64,8 @@ pub(super) enum Standing {
     WaitingForOwner,
 }
 
+const APP_TOO_OLD: &str = "app_too_old";
+
 /// A space this sync did not push to because of its format.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct FormatHold {
@@ -80,7 +82,7 @@ impl FormatHold {
     pub(super) fn new(db: &Db, standing: Standing, root_folder_id: Option<&str>) -> Option<Self> {
         let reason = match standing {
             Standing::Current => return None,
-            Standing::AppTooOld => "app_too_old",
+            Standing::AppTooOld => APP_TOO_OLD,
             Standing::WaitingForOwner => "waiting_for_owner",
         };
         let (folder_name, owner) = match root_folder_id {
@@ -96,6 +98,11 @@ impl FormatHold {
             folder_name,
             owner,
         })
+    }
+
+    /// Whether the space was not even pulled.
+    pub(super) fn app_too_old(&self) -> bool {
+        self.reason == APP_TOO_OLD
     }
 }
 

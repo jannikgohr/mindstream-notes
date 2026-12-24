@@ -384,14 +384,21 @@ fn note_title(db: &Db, id: &str) -> Option<String> {
 }
 
 pub(super) fn signup(name: &str) -> (Account, String) {
+    let (account, username, _) = signup_with_key(name);
+    (account, username)
+}
+
+/// [`signup`], with the key that signs a second client in.
+pub(super) fn signup_with_key(name: &str) -> (Account, String, Vec<u8>) {
     let username = format!("{name}-{}", uuid::Uuid::new_v4());
+    let key = randombytes(32);
     let account = Account::signup_key(
         crate::server::client_for(&server_url(), "quarantine-test").unwrap(),
         &etebase::User::new(&username, "test@example.com"),
-        &randombytes(32),
+        &key,
     )
     .unwrap();
-    (account, username)
+    (account, username, key)
 }
 
 pub(super) fn vault_items(db: &Db, account: &Account) -> ItemManager {
@@ -987,6 +994,33 @@ pub(super) fn shared_space(db: &Db, account: &Account, username: &str, root: &st
     })
     .unwrap();
     scope
+}
+
+/// `owner` invites `member` to the shared folder `scope`, who accepts.
+pub(super) fn join(
+    owner: &Account,
+    scope: &str,
+    member: &Account,
+    member_name: &str,
+    access: CollectionAccessLevel,
+) -> Collection {
+    let cm = owner.collection_manager().unwrap();
+    let collection = cm.fetch(scope, None).unwrap();
+    let invitations = owner.invitation_manager().unwrap();
+    let profile = invitations.fetch_user_profile(member_name).unwrap();
+    invitations
+        .invite(&collection, member_name, profile.pubkey(), access)
+        .unwrap();
+    let incoming = member.invitation_manager().unwrap();
+    let invitation = incoming
+        .list_incoming(None)
+        .unwrap()
+        .data()
+        .first()
+        .cloned()
+        .unwrap();
+    incoming.accept(&invitation).unwrap();
+    collection
 }
 
 pub(super) fn space_of(db: &Db, id: &str) -> Option<String> {

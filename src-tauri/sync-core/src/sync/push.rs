@@ -1919,10 +1919,6 @@ async fn drain_pass(
 
     let doing = format!("transaction delete {kind}s");
     let committed = commit(im, &items, &[], &doing, Batch::Split, room).await;
-    let collection = db.with_conn(|c| wire_space(c, scope))?;
-    for item in items.iter().filter(|item| committed.went_up(item)) {
-        pull::own_delete(&collection, item.uid(), item.etag());
-    }
 
     // A queued delete whose item the server does not have goes too.
     let sent =

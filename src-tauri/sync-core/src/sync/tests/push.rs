@@ -1989,6 +1989,58 @@ fn a_pull_counts_a_moved_row_once_and_its_own_deletes_not_at_all() {
     sync(&first);
     assert_eq!(sync(&first), (0, 0), "the deleting device");
     assert_eq!(sync(&second), (1, 1), "the other device");
+
+    // Nor do they count when the space is pulled from the start.
+    first
+        .with_conn(|c| {
+            c.execute("UPDATE spaces SET stoken = NULL", [])?;
+            c.execute("UPDATE account SET stoken = NULL", [])?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(sync(&first), (0, 0), "from the start");
+
+    // Both devices delete the same note without knowing of each other.
+    new_note(&first, "both");
+    sync(&first);
+    sync(&first);
+    assert_eq!(sync(&second), (1, 0), "a new note");
+    for db in [&first, &second] {
+        db.with_conn(|c| mindstream_storage_core::notes::purge(c, "both"))
+            .unwrap();
+    }
+    sync(&first);
+    assert_eq!(sync(&second), (0, 0), "it was gone here already");
+}
+
+/// A note the owner takes out of a shared folder is gone for a member, who
+/// never sees where it went. It counts as pulled.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_note_that_leaves_a_shared_folder_counts_for_its_members() {
+    use super::quarantine::{join, move_note, new_note, shared_space, signup, sync};
+    let (owner, owner_name) = signup("leaves-owner");
+    let (member, member_name) = signup("leaves-member");
+    let first = open_memory_for_tests();
+    let scope = shared_space(&first, &owner, &owner_name, "top");
+    new_note(&first, "n");
+    move_note(&first, "n", Some("top"));
+    sync(&first, &owner, &owner_name).unwrap();
+    join(
+        &owner,
+        &scope,
+        &member,
+        &member_name,
+        CollectionAccessLevel::ReadWrite,
+    );
+    let theirs = open_memory_for_tests();
+    sync(&theirs, &member, &member_name).unwrap();
+    sync(&theirs, &member, &member_name).unwrap();
+
+    move_note(&first, "n", None);
+    sync(&first, &owner, &owner_name).unwrap();
+    let delta = sync(&theirs, &member, &member_name).unwrap();
+    assert_eq!(delta.report.notes_pulled, 1);
 }
 
 /// Another device deleted a note and, before it, the note's attachment. The

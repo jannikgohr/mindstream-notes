@@ -127,8 +127,11 @@ pnpm test:sync-lab member carry     # those whose file name contains a word
 ```
 
 `SYNC_LAB_APP` points at another binary, `SYNC_LAB_BACKEND` at another
-stack (default `http://localhost:18080`), and `SYNC_LAB_PORT_BASE` moves the
-ports (default 5300, up to 5332). Don't run two labs on the same ports.
+stack (default `http://localhost:18080`). A run takes 50 ports from 5300, or
+from 5400 and so on when some of those are taken. `SYNC_LAB_PORT_BASE` names
+the first port instead. A run that was killed outright leaves its apps and
+drivers running, and the next run names the ports they hold and skips them.
+Give two labs you start at the same moment a base each.
 
 A failing scenario prints its problems, then each device's notes and
 folders, one per line. `S:/SL G` is folder G in a shared space and `/` the

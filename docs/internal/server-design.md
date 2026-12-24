@@ -506,8 +506,9 @@ Two things make the rule safe to enforce:
   a device can meet the new item before the delete. Refused items are kept
   until every space has been pulled and then applied. If one is still
   refused, the space's cursor stays where it was and the next sync pulls the
-  item again, three syncs at most. After that it is dropped and logged: it
-  was not a row on its way anywhere.
+  item again, for at most three syncs that pulled every space. After that it
+  is dropped and logged: it was not a row on its way anywhere. A sync in
+  which a shared folder failed does not count, as the delete may be there.
 
 Two moves of one row made apart both start from the same item, and the
 second to go up finds it gone or changed, which fails its etag check. That

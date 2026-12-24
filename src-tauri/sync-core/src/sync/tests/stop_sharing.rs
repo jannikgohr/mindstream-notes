@@ -1,7 +1,7 @@
 //! Stopping a share against a development sync server with open signup:
 //! MINDSTREAM_TEST_SERVER_URL selects it, as for the quarantine tests.
 
-use super::quarantine::{server_url, shared_space, signup, sync};
+use super::quarantine::{join, server_url, shared_space, signup, sync};
 use super::*;
 use crate::session::Session;
 
@@ -17,27 +17,14 @@ fn a_refused_delete_leaves_the_folder_shared() {
     // A read-only member whose device takes the folder for its own: the
     // server refuses its delete of the collection, as it refuses any
     // delete that does not go through.
+    join(
+        &owner,
+        &scope,
+        &member,
+        &member_name,
+        CollectionAccessLevel::ReadOnly,
+    );
     let cm = owner.collection_manager().unwrap();
-    let collection = cm.fetch(&scope, None).unwrap();
-    let invitations = owner.invitation_manager().unwrap();
-    let profile = invitations.fetch_user_profile(&member_name).unwrap();
-    invitations
-        .invite(
-            &collection,
-            &member_name,
-            profile.pubkey(),
-            CollectionAccessLevel::ReadOnly,
-        )
-        .unwrap();
-    let incoming = member.invitation_manager().unwrap();
-    let invitation = incoming
-        .list_incoming(None)
-        .unwrap()
-        .data()
-        .first()
-        .cloned()
-        .unwrap();
-    incoming.accept(&invitation).unwrap();
 
     let db = open_memory_for_tests();
     db.with_conn(|conn| {
@@ -152,27 +139,14 @@ fn a_downgrade_to_can_view_keeps_the_member_s_unsent_edit() {
         .unwrap();
     sync(&owner_db, &owner, &owner_name).unwrap();
 
+    let collection = join(
+        &owner,
+        &scope,
+        &member,
+        &member_name,
+        CollectionAccessLevel::ReadWrite,
+    );
     let cm = owner.collection_manager().unwrap();
-    let collection = cm.fetch(&scope, None).unwrap();
-    let invitations = owner.invitation_manager().unwrap();
-    let profile = invitations.fetch_user_profile(&member_name).unwrap();
-    invitations
-        .invite(
-            &collection,
-            &member_name,
-            profile.pubkey(),
-            CollectionAccessLevel::ReadWrite,
-        )
-        .unwrap();
-    let incoming = member.invitation_manager().unwrap();
-    let invitation = incoming
-        .list_incoming(None)
-        .unwrap()
-        .data()
-        .first()
-        .cloned()
-        .unwrap();
-    incoming.accept(&invitation).unwrap();
     let db = open_memory_for_tests();
     sync(&db, &member, &member_name).unwrap();
     let body = |id: &str| -> Option<(String, String)> {
