@@ -1,7 +1,7 @@
 # Templates
 
 A template is one of your own notes. Making a note from it copies its title,
-body and kind, and fills in placeholders such as `{{date}}` (see
+content and kind, and fills in placeholders such as `{{date}}` (see
 **Placeholders**). There are no built-in templates.
 
 ## Choosing your templates
@@ -17,9 +17,13 @@ in a share you lost for a while, the setting stays and reads **Folder not
 available**.
 The tag stays set even while no note has it.
 
-A template can be any kind of note, such as a Markdown note, a Kanban board or
-a Typst document. The new note is of the same kind. While the plugin of a kind is
+A template can be any kind of note, such as a Markdown note, a Typst document
+or a Kanban board with its cards. The new note is of the same kind. While the plugin of a kind is
 disabled, its notes are not offered as templates.
+
+A Kanban board, a drawing, a handwritten note or a PDF is copied as it is, so
+placeholders on its cards or pages stay as written. In its title they are
+filled in.
 
 ## Making a note from a template
 

@@ -156,9 +156,10 @@ folder.
 `plugin.<pluginId>.<kind>`. `createNote` cannot set tags; a note created from
 another with `createNoteFromNote` takes its tags.
 
-`createNoteFromNote` copies the source note's kind, text and tags, and fills
+`createNoteFromNote` copies the source note's kind, content and tags, and fills
 in the placeholders of the core Templates plugin, such as `{{date}}`, in its
-title and text. It needs the Templates plugin turned on. Like a note made by
+title and text. In a Kanban board, a drawing, a handwritten note or a PDF it
+fills them in only in the title. It needs the Templates plugin turned on. Like a note made by
 hand, the new note also gets the tags the file tree is filtered by. A plugin's
 own [`open-on-create`](plugin-manifest.md#settings) toggle can keep it from
 opening.

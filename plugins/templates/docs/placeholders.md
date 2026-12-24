@@ -1,7 +1,8 @@
 # Placeholders
 
 Write a placeholder in double braces in a template's title or body. Making a
-note fills it in.
+note fills it in. In a Kanban board, a drawing, a handwritten note or a PDF,
+only the title can have placeholders.
 
 | Placeholder    | Gives                             | Example            |
 | -------------- | --------------------------------- | ------------------ |
