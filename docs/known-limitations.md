@@ -183,6 +183,17 @@ _Known limitation._ On Linux and macOS, YouTube won't play videos embedded in
 the app. A YouTube embed there shows the video's thumbnail and a **Watch on
 YouTube** button that opens it in the browser.
 
+## PDFs
+
+### A print-ready PDF can't show every character in a comment
+
+_By design._ The comments page of a **Print-ready PDF** export uses a font
+that covers Western European languages only. Most accented letters it lacks
+become the plain letter, so ő prints as o. Other characters it lacks, such as
+Chinese, Cyrillic, ł or an emoji, print as question marks. The app tells you
+after the export when that happened. An **Annotated PDF** export keeps the
+comments as they are.
+
 ## Import
 
 ### Evernote links between notes are matched by title

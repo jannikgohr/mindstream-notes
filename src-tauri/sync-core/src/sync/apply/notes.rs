@@ -396,9 +396,10 @@ fn apply_at(
             )?;
         // Unpushed edits that cannot be merged with the pulled state go into
         // a copy next to the note, which takes the remote version, instead of
-        // being dropped. Plugin data merges, so a row whose only unpushed
-        // change is plugin data has nothing to copy. A text started apart
-        // cannot go up again either once it was sent and written over.
+        // being dropped. Plugin data merges and recognized text can be read
+        // again, so a row that has only those to push has nothing to copy. A
+        // text started apart cannot go up again either once it was sent and
+        // written over.
         let conflict_copy = existing.as_ref().filter(|local| {
             preserve_local_edits
                 && ((local.unsent && !data_only) || apart)
@@ -429,9 +430,10 @@ fn apply_at(
         // pull, e.g. the full re-pull triggered by a bad_stoken reset. Keep
         // the local metadata and keep it unsent so the next push reconciles the
         // server. The body above is still CRDT-merged regardless.
-        // A row whose only changes since it was sent are plugin data writes
-        // has no metadata of its own to keep. The pull leaves it the pulled
-        // metadata, so it stays such a row (`data_rev`).
+        // A row whose only changes since it was sent are plugin data writes or
+        // text recognized in handwriting has no metadata of its own to keep.
+        // The pull leaves it the pulled metadata, so it stays such a row
+        // (`data_rev`).
         let keep_local_meta = unsent_here && !data_only;
         // Where the row is is a move of it, and the later move stands even
         // over unsent changes here. Trashing is a move too.

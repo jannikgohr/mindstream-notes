@@ -32,6 +32,7 @@ import {
 import { pressureWidth } from '$lib/ink/editor-helpers';
 
 const ANNOT_FLAG_PRINT = 4;
+export const COMMENT_BORDER_WIDTH = 1.5;
 
 export function hexToRgb(hex: string): [number, number, number] {
   const v = hex.replace('#', '');
@@ -118,7 +119,11 @@ export type PdfDocument = Awaited<
 >;
 export type PdfContext = PdfDocument['context'];
 
-function buildHighlight(annotation: PdfAnnotation, lib: PdfLibModule) {
+function buildHighlight(
+  annotation: PdfAnnotation,
+  lib: PdfLibModule,
+  context: PdfContext
+) {
   const [r, g, b] = hexToRgb(annotation.color);
   const quadPoints = annotation.rects.flatMap(quadPointsForRect);
   const bbox = unionRects(annotation.rects);
@@ -133,15 +138,22 @@ function buildHighlight(annotation: PdfAnnotation, lib: PdfLibModule) {
     T: lib.PDFHexString.fromText(annotation.authorId),
     M: lib.PDFString.of(toPdfDate(annotation.updatedAt))
   };
+  const appearance = buildRectsAppearanceRef(annotation, bbox, context);
+  if (appearance) dict.AP = { N: appearance };
   if (annotation.body) {
     dict.Contents = lib.PDFHexString.fromText(annotation.body);
   }
   return dict;
 }
 
-function buildComment(annotation: PdfAnnotation, lib: PdfLibModule) {
+function buildComment(
+  annotation: PdfAnnotation,
+  lib: PdfLibModule,
+  context: PdfContext
+) {
   const [r, g, b] = hexToRgb(annotation.color);
   const rect = unionRects(annotation.rects);
+  const appearance = buildRectsAppearanceRef(annotation, rect, context);
   return {
     Type: 'Annot',
     Subtype: 'Square',
@@ -149,10 +161,11 @@ function buildComment(annotation: PdfAnnotation, lib: PdfLibModule) {
     C: [r, g, b],
     CA: annotation.opacity,
     F: ANNOT_FLAG_PRINT,
-    BS: { Type: 'Border', W: 1.5 },
+    BS: { Type: 'Border', W: COMMENT_BORDER_WIDTH },
     T: lib.PDFHexString.fromText(annotation.authorId),
     M: lib.PDFString.of(toPdfDate(annotation.updatedAt)),
-    Contents: lib.PDFHexString.fromText(annotation.body ?? '')
+    Contents: lib.PDFHexString.fromText(annotation.body ?? ''),
+    ...(appearance ? { AP: { N: appearance } } : {})
   };
 }
 
@@ -182,17 +195,61 @@ function buildInk(
   if (annotation.body) {
     dict.Contents = lib.PDFHexString.fromText(annotation.body);
   }
-  if (annotation.id.startsWith('shared:')) {
-    dict.AP = {
-      N: buildSharedInkAppearanceRef(
+  const appearance = annotation.id.startsWith('shared:')
+    ? buildSharedInkAppearanceRef(
         annotation.strokes,
         annotation.opacity,
         bbox,
         context
       )
-    };
-  }
+    : buildPolylineInkAppearanceRef(
+        annotation.strokes,
+        annotation.color,
+        annotation.opacity,
+        bbox,
+        context
+      );
+  if (appearance) dict.AP = { N: appearance };
   return dict;
+}
+
+/** False for malformed geometry, which no appearance can be scaled to. */
+function hasArea({ width, height }: PdfRect): boolean {
+  return width > 0 && height > 0 && Number.isFinite(width * height);
+}
+
+/**
+ * Appearance of a highlight or comment as the viewer draws it, relative to
+ * `box`: each rect filled under the text, a comment's outlined too. Without
+ * one, every reader makes up its own look. Null when there is nothing to draw.
+ */
+function buildRectsAppearanceRef(
+  { type, rects, color, opacity }: PdfAnnotation,
+  box: PdfRect,
+  context: PdfContext
+): PDFRef | null {
+  if (!hasArea(box)) return null;
+  const [r, g, b] = hexToRgb(color).map(pdfNumber);
+  const outlined = type === 'comment';
+  // Keeps the outline inside the rect, like the viewer's border box.
+  const inset = outlined ? COMMENT_BORDER_WIDTH / 2 : 0;
+  const body = [`${r} ${g} ${b} rg`];
+  if (outlined)
+    body.push(`${r} ${g} ${b} RG`, `${pdfNumber(COMMENT_BORDER_WIDTH)} w`);
+  for (const rect of rects) {
+    const sides = [
+      rect.x - box.x + inset,
+      rect.y - box.y + inset,
+      Math.max(0, rect.width - inset * 2),
+      Math.max(0, rect.height - inset * 2)
+    ];
+    body.push(`${sides.map(pdfNumber).join(' ')} re`, outlined ? 'B' : 'f');
+  }
+  return formRef(context, body, box, {
+    ca: opacity,
+    CA: 1,
+    BM: 'Multiply'
+  });
 }
 
 /**
@@ -205,14 +262,21 @@ export function opacityFormRef(
   size: { width: number; height: number },
   opacity: number
 ): PDFRef {
+  return formRef(context, body, size, { CA: opacity, ca: opacity });
+}
+
+function formRef(
+  context: PdfContext,
+  body: string[],
+  size: { width: number; height: number },
+  graphicsState: Record<string, number | string>
+): PDFRef {
   return context.register(
     context.flateStream(['q', '/GS0 gs', ...body, 'Q'].join('\n'), {
       Type: 'XObject',
       Subtype: 'Form',
       BBox: [0, 0, size.width, size.height],
-      Resources: {
-        ExtGState: { GS0: { CA: opacity, ca: opacity } }
-      }
+      Resources: { ExtGState: { GS0: graphicsState } }
     })
   );
 }
@@ -246,6 +310,37 @@ export function buildSharedInkAppearanceRef(
       );
     }
   }
+  return opacityFormRef(context, commands, bbox, opacity);
+}
+
+/**
+ * Legacy PDF-layer ink, drawn the way the viewer draws it: one polyline
+ * per stroke at its nominal width with round caps and joins.
+ */
+export function buildPolylineInkAppearanceRef(
+  strokes: PdfInkStroke[],
+  fallbackColor: string,
+  opacity: number,
+  bbox: PdfRect,
+  context: PdfContext
+): PDFRef | null {
+  if (!hasArea(bbox)) return null;
+  const commands = ['1 J', '1 j'];
+  for (const stroke of strokes) {
+    if (stroke.points.length < 2) continue;
+    const [r, g, b] = hexToRgb(stroke.color || fallbackColor);
+    commands.push(
+      `${pdfNumber(r)} ${pdfNumber(g)} ${pdfNumber(b)} RG`,
+      `${pdfNumber(stroke.width)} w`
+    );
+    stroke.points.forEach((point, index) => {
+      commands.push(
+        `${pdfNumber(point.x - bbox.x)} ${pdfNumber(point.y - bbox.y)} ${index === 0 ? 'm' : 'l'}`
+      );
+    });
+    commands.push('S');
+  }
+  if (commands.length === 2) return null;
   return opacityFormRef(context, commands, bbox, opacity);
 }
 
@@ -456,9 +551,9 @@ async function buildAnnotationDict(
 ): Promise<Record<string, unknown> | null> {
   switch (annotation.type) {
     case 'highlight':
-      return buildHighlight(annotation, lib);
+      return buildHighlight(annotation, lib, context);
     case 'comment':
-      return buildComment(annotation, lib);
+      return buildComment(annotation, lib, context);
     case 'ink':
       return buildInk(annotation, lib, context);
     case 'signature':

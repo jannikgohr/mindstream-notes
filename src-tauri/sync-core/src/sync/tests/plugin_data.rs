@@ -407,3 +407,55 @@ fn a_data_write_on_one_device_keeps_a_rename_and_a_trash_from_the_other() {
         assert!(!unsent(device, "n"));
     }
 }
+
+/// Reading a note's handwriting is no edit of it, so what another device did
+/// to the note meanwhile stands: its name and its later `modified`, which a
+/// delete made before that edit is held against.
+#[test]
+fn a_pull_takes_the_name_and_time_over_unsent_recognized_text() {
+    use mindstream_storage_core::handwriting;
+
+    let db = open_memory_for_tests();
+    synced_note(&db, "n");
+    let state = yrs_doc::ink_note_for_tests(&[("a", vec![vec![(10.0, 10.0)]])]);
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE notes SET note_kind = 'ink', yrs_state = ?1, modified = 60000,
+                    rev = rev + 1, pushed_rev = rev + 1 WHERE id = 'n'",
+            params![state],
+        )?;
+        handwriting::recognizer_enabled(c, P)
+    })
+    .unwrap();
+    db.with_conn_mut(|c| {
+        let page = handwriting::subject(c, P, "n", None)?
+            .unwrap()
+            .pages
+            .remove(0);
+        for text in ["helo", "hello"] {
+            let outcome = handwriting::set_recognized_text(c, P, "n", "a", &page.signature, text)?;
+            assert_eq!(outcome, handwriting::WriteOutcome::Written);
+        }
+        Ok(())
+    })
+    .unwrap();
+
+    let mut remote = remote_note("n", None, None);
+    remote.note_kind = "ink".into();
+    remote.yrs_state = state;
+    remote.modified = 120_000;
+    apply_note_payload(&db, &remote, "uid", "etag_new", None, true).unwrap();
+
+    let (title, modified, merged): (String, i64, Vec<u8>) = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT title, modified, yrs_state FROM notes WHERE id = 'n'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?)
+        })
+        .unwrap();
+    assert_eq!((title.as_str(), modified), ("Remote Title", 120_000));
+    assert_eq!(yrs_doc::ink_recognized(&merged)["a"].text, "hello");
+    assert!(unsent(&db, "n"), "the server lacks the recognized text");
+}

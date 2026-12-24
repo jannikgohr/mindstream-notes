@@ -159,12 +159,12 @@ excluded: they hard-delete on a remote delete whatever they hold.
 Known asymmetry: note bodies are CRDT-merged, but note/folder _metadata_
 (title, parent, trash, rename) is last-write-wins — preserved when unsent, but
 not merged. A concurrent offline rename on two devices resolves last-writer-wins,
-not by combining. A plugin's data write is not a change of the metadata: a note
-whose only unsent changes are data writes takes the name and place a pull
-brings (`notes.data_rev`). Any other unsent change, a body edit included, keeps
-the local name and place over a rename pulled meanwhile. A later move pulled
-meanwhile still places the row: it takes that move's folder, position and
-trash state together, as trashing is a move. A push follows the same rules:
+not by combining. A plugin's data write, or the text it read from handwriting,
+is not a change of the metadata: a note with no other unsent change takes the
+name and place a pull brings (`notes.data_rev`). Any other unsent change, a
+body edit included, keeps the local name and place over a rename pulled
+meanwhile. A later move pulled meanwhile still places the row: it takes that
+move's folder, position and trash state together, as trashing is a move. A push follows the same rules:
 a revision another device put up after this device's pull is applied as a
 pull applies it before anything goes up (`push::pull_unseen`). Apps before
 0.5.2 merged it into their push instead and sent their own name, folder and

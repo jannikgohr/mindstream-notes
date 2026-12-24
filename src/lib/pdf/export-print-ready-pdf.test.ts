@@ -747,12 +747,12 @@ describe('exportPrintReadyPdf', () => {
   it('replaces characters the built-in font cannot encode and says so', async () => {
     const { bytes, warnings } = await exportPrintReadyPdf(
       await makeBlankPdfBytes(),
-      [annotation({ type: 'comment', body: 'Grüße 日本 Erdős' })],
+      [annotation({ type: 'comment', body: 'Grüße 日本 Erdős ⅓' })],
       LABELS
     );
     const doc = await PDFDocument.load(bytes);
     expect(warnings).toEqual(['unsupported-characters']);
-    expect(pageContent(doc, 1)).toContain(shown('Grüße ?? Erdos'));
+    expect(pageContent(doc, 1)).toContain(shown('Grüße ?? Erdos 1/3'));
   });
 
   it('wraps long comments onto further pages', async () => {
