@@ -427,7 +427,8 @@ pub async fn run(
     // Items whose row was still at home in another space when they came.
     // Every space has been pulled now, so the delete that says where a row
     // went has been seen, if it was there to see.
-    settle_held(db, held, &mut delta)?;
+    let paused = delta.formats.iter().any(format::FormatHold::app_too_old);
+    settle_held(db, held, shared.complete && !paused, &mut delta)?;
     quarantine::arrive_where_awaited(db)?;
     db.with_conn_mut(follow_parent_space)?;
     db.with_conn_mut(|c| finish_waiting(c, shared.complete))?;

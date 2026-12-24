@@ -12,6 +12,7 @@ mod changes;
 mod claim;
 mod collab_room;
 mod collections;
+mod failed_share;
 mod favourites;
 mod fixtures;
 mod foreign_parent;
@@ -37,6 +38,23 @@ pub(super) fn unknown_to_this_build(item_type: &str) -> bool {
 pub(super) fn build_without(item_types: &[&str]) {
     UNKNOWN
         .with(|unknown| *unknown.borrow_mut() = item_types.iter().map(|t| t.to_string()).collect());
+}
+
+thread_local! {
+    /// The shared folder whose pull fails on this thread, see [`fail_pulls_of`].
+    static FAILING: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Let every pull of the shared folder `scope` fail, until `None`.
+pub(super) fn fail_pulls_of(scope: Option<&str>) {
+    FAILING.with(|failing| *failing.borrow_mut() = scope.map(str::to_string));
+}
+
+pub(super) fn pulling(scope: &str) -> AppResult<()> {
+    if FAILING.with(|failing| failing.borrow().as_deref() == Some(scope)) {
+        return Err(AppError::InvalidArg("this pull fails in a test".into()));
+    }
+    Ok(())
 }
 
 thread_local! {

@@ -153,7 +153,8 @@ impl Held {
 /// next sync at the latest: the delete that says where it went has come by
 /// then. An item that is still refused after this many is not one of those.
 /// Somebody put it there to take over a row that is not theirs, and it is
-/// dropped.
+/// dropped. A sync that could not pull every space (`pulled_all`) does not
+/// raise the count above one: the delete may be in the one it missed.
 pub(super) const MAX_HOLDS: u32 = 3;
 
 /// Whether a space that still holds refused items waits another sync, given
@@ -195,7 +196,12 @@ fn save_holds(db: &Db, scope: Option<&str>, holds: u32) -> AppResult<()> {
 /// pulls the same items again and tries again. That covers a device that
 /// pulled the space a row moved into before the move, and the space it
 /// moved out of after. It is bounded by [`MAX_HOLDS`].
-pub(super) fn settle_held(db: &Db, held: Vec<Held>, delta: &mut SyncDelta) -> AppResult<()> {
+pub(super) fn settle_held(
+    db: &Db,
+    held: Vec<Held>,
+    pulled_all: bool,
+    delta: &mut SyncDelta,
+) -> AppResult<()> {
     let mut settled = Vec::new();
     for space in held {
         let pull = SpacePull {
@@ -234,7 +240,13 @@ pub(super) fn settle_held(db: &Db, held: Vec<Held>, delta: &mut SyncDelta) -> Ap
 
         if !refused.is_empty() {
             let uids: Vec<&str> = refused.iter().map(|(_, item)| item.uid()).collect();
-            match hold_again(load_holds(db, pull.scope)?) {
+            let held_before = load_holds(db, pull.scope)?;
+            let again = if pulled_all {
+                hold_again(held_before)
+            } else {
+                Some(held_before.max(1))
+            };
+            match again {
                 Some(count) => {
                     log::warn!(
                         "[sync] {}: {} item(s) name rows that live in another space ({}); trying again next sync",
