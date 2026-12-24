@@ -227,6 +227,55 @@ describe('FileExplorer Trash view', () => {
 describe('FileExplorer Home view', () => {
   afterEach(resetPluginRegistry);
 
+  describe('a folder a drag waits on', () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+      seed([folder('Closed', null)], [note('Inside', 'Closed')]);
+      render(FileExplorer, { props: { source: 'home', onOpenNote: () => {} } });
+    });
+    afterEach(() => vi.useRealTimers());
+
+    /** The pointer enters `to` and leaves `from`, in the order the browsers
+     *  report it. WebKit names no `relatedTarget`. */
+    async function cross(from: Element | null, to: Element | null) {
+      const dataTransfer = new DataTransfer();
+      if (to) await fireEvent.dragEnter(to, { dataTransfer });
+      if (from) await fireEvent.dragLeave(from, { dataTransfer });
+      if (to) await fireEvent.dragOver(to, { dataTransfer });
+    }
+
+    it('opens while the pointer moves within its row', async () => {
+      await cross(null, row('Closed'));
+      vi.advanceTimersByTime(300);
+      await cross(row('Closed'), row('Closed').firstElementChild);
+      vi.advanceTimersByTime(300);
+      await tick();
+      expect(row('Inside')).toBeTruthy();
+    });
+
+    it('stays closed after a dropped file nothing can use', async () => {
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File([''], 'notes.txt'));
+      const swallow = (event: Event) => event.stopPropagation();
+      await fireEvent.dragOver(row('Closed'), { dataTransfer });
+      // The file-drop router stops such a drop before it reaches the row.
+      window.addEventListener('drop', swallow, true);
+      await fireEvent.drop(row('Closed'), { dataTransfer });
+      window.removeEventListener('drop', swallow, true);
+      vi.advanceTimersByTime(1000);
+      await tick();
+      expect(screen.queryByRole('button', { name: 'Inside' })).toBeNull();
+    });
+
+    it('stays closed once the drag has left the window', async () => {
+      await cross(null, row('Closed'));
+      await cross(row('Closed'), null);
+      vi.advanceTimersByTime(1000);
+      await tick();
+      expect(screen.queryByRole('button', { name: 'Inside' })).toBeNull();
+    });
+  });
+
   it('offers a plugin note kind in the toolbar menu, named before it exists', async () => {
     registerPlugin(typstManifest);
     seed([], []);

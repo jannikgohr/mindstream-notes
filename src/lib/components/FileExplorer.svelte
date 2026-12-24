@@ -1067,9 +1067,12 @@
     };
     // The file-drop router swallows a drop the tree can't use (no PDF in
     // it) before any row handler runs, which would leave the hover
-    // highlight stuck. An OS drag fires no `dragend` here either.
+    // highlight stuck and the spring timer running. An OS drag fires no
+    // `dragend` here either.
     const onWindowFileDrop = (event: DragEvent) => {
-      if (isFileDrag(event)) dragOver = null;
+      if (!isFileDrag(event)) return;
+      dragOver = null;
+      springOpen(null);
     };
     // Rows hand the spring timer between them, but nothing in the tree sees
     // the pointer leave it.
@@ -1078,12 +1081,25 @@
         return;
       springOpen(null);
     };
+    // A drag that goes straight from a row out of the window has no such
+    // dragover. An element is entered before the last one is left, so
+    // leaving the one entered last means nothing here took over. WebKit
+    // leaves `relatedTarget` empty for every move.
+    let dragEntered: EventTarget | null = null;
+    const onWindowDragEnter = (event: DragEvent) => {
+      dragEntered = event.target;
+    };
+    const onWindowDragLeave = (event: DragEvent) => {
+      if (event.target === dragEntered) springOpen(null);
+    };
     document.addEventListener('pointerdown', onDocumentPointerDown, {
       capture: true
     });
     document.addEventListener('keydown', onDocumentKeyDown);
     window.addEventListener('drop', onWindowFileDrop, true);
     window.addEventListener('dragover', onWindowDragOver, true);
+    window.addEventListener('dragenter', onWindowDragEnter, true);
+    window.addEventListener('dragleave', onWindowDragLeave, true);
     return () => {
       document.removeEventListener('pointerdown', onDocumentPointerDown, {
         capture: true
@@ -1091,6 +1107,8 @@
       document.removeEventListener('keydown', onDocumentKeyDown);
       window.removeEventListener('drop', onWindowFileDrop, true);
       window.removeEventListener('dragover', onWindowDragOver, true);
+      window.removeEventListener('dragenter', onWindowDragEnter, true);
+      window.removeEventListener('dragleave', onWindowDragLeave, true);
       clearTimeout(springTimer);
     };
   });
