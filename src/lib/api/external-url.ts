@@ -6,7 +6,7 @@ import { invokeTauri, isTauri, TauriCommandName } from './core';
  * is ignored.
  */
 export async function openExternalUrl(url: string): Promise<void> {
-  if (!/^(https?:|mailto:)/i.test(url)) return;
+  if (!/^(https?:|mailto:|tel:)/i.test(url)) return;
   try {
     if (isTauri() && /android/i.test(navigator.userAgent)) {
       await invokeTauri(TauriCommandName.OpenExternalUrl, { url });

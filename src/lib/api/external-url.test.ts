@@ -36,12 +36,14 @@ afterEach(() => {
 });
 
 describe('openExternalUrl', () => {
-  it('opens web and mail links in the system browser', async () => {
+  it('hands web, mail and phone links to the system', async () => {
     await openExternalUrl('https://example.com/a');
     await openExternalUrl('mailto:someone@example.com');
+    await openExternalUrl('tel:123');
     expect(open.mock.calls).toEqual([
       ['https://example.com/a'],
-      ['mailto:someone@example.com']
+      ['mailto:someone@example.com'],
+      ['tel:123']
     ]);
   });
 

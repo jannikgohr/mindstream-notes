@@ -9,7 +9,7 @@
   import { onDestroy, onMount } from 'svelte';
   import '$lib/editor/crepe-theme.css';
   import { Crepe } from '@milkdown/crepe';
-  import { useNoteLinkHrefNeutralizer } from '$lib/editor/note-link-schema';
+  import { useNoteLinkRules } from '$lib/editor/note-link-schema';
 
   interface Props {
     markdown: string;
@@ -22,7 +22,7 @@
   onMount(async () => {
     if (!host) return;
     const instance = new Crepe({ root: host, defaultValue: markdown });
-    useNoteLinkHrefNeutralizer(instance.editor, { readonly: true });
+    useNoteLinkRules(instance.editor);
     crepe = instance;
     try {
       await instance.create();

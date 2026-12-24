@@ -91,3 +91,52 @@ for (const [where, before] of [
     expect((await distances()).text).toBeLessThan(2);
   });
 }
+
+test('a link in a note open to read never takes the place of the app', async ({
+  page,
+  context
+}) => {
+  await context.route('https://example.com/**', (route) =>
+    route.fulfill({ body: 'example' })
+  );
+  await boot(page);
+  await createRootNote(page, 'Links');
+  const editor = page.locator('.ProseMirror').first();
+  await editor.click();
+  await editor.evaluate((element) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData(
+      'text/plain',
+      '[Web](https://example.com/)\n\n[Page](other/page.md)\n\n[Code](javascript:document.title="ran")'
+    );
+    element.dispatchEvent(
+      new ClipboardEvent('paste', {
+        clipboardData,
+        bubbles: true,
+        cancelable: true
+      })
+    );
+  });
+  const code = editor.getByText('Code', { exact: true });
+  await expect(code).not.toHaveAttribute('href');
+  await code.hover();
+  const popover = page.locator('.milkdown-link-preview a');
+  await expect(popover).toHaveText('javascript:document.title="ran"');
+  await popover.click();
+
+  await treeItem(page, 'Links').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Delete' }).click();
+  await page.getByRole('button', { name: 'Trash', exact: true }).click();
+  await page.getByRole('button', { name: 'Links', exact: true }).click();
+  const read = page.locator('.ProseMirror[contenteditable="false"]');
+  await read.getByText('Code', { exact: true }).click();
+  await read.getByText('Page', { exact: true }).click();
+  const opened = context.waitForEvent('page');
+  await read.getByText('Web', { exact: true }).click();
+  await (await opened).waitForURL('https://example.com/');
+
+  await expect(read).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe('/');
+  await expect(page).not.toHaveTitle('ran');
+  expect(context.pages()).toHaveLength(2);
+});

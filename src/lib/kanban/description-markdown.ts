@@ -15,6 +15,8 @@ import {
 } from '@milkdown/kit/core';
 import { commonmark } from '@milkdown/kit/preset/commonmark';
 import { DOMSerializer } from 'prosemirror-model';
+import { outsideUrl } from '$lib/editor/link-address';
+import { useNoteLinkRules } from '$lib/editor/note-link-schema';
 
 const ALLOWED_TAGS = new Set([
   'a',
@@ -35,17 +37,14 @@ let rendererPromise: Promise<Editor> | null = null;
 
 function renderer(): Promise<Editor> {
   if (rendererPromise) return rendererPromise;
-  rendererPromise = Editor.make()
+  const editor = Editor.make()
     .config((ctx) => {
       ctx.set(rootCtx, document.createElement('div'));
     })
-    .use(commonmark)
-    .create();
+    .use(commonmark);
+  useNoteLinkRules(editor);
+  rendererPromise = editor.create();
   return rendererPromise;
-}
-
-function safeHref(value: string): boolean {
-  return /^(https?:|mailto:)/i.test(value.trim());
 }
 
 function sanitizeElement(element: Element): void {
@@ -69,7 +68,7 @@ function sanitizeElement(element: Element): void {
     element.removeAttribute(attribute.name);
   }
   if (tag === 'a') {
-    if (safeHref(href)) {
+    if (outsideUrl(href)) {
       element.setAttribute('href', href);
       element.setAttribute('target', '_blank');
       element.setAttribute('rel', 'noreferrer');

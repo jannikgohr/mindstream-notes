@@ -62,10 +62,13 @@ export function createPdfLinkService(
     link.href = url;
     link.title = url;
     link.rel = 'noopener noreferrer';
-    link.addEventListener('click', (event) => {
+    const open = (event: MouseEvent) => {
+      if (event.type === 'auxclick' && event.button !== 1) return;
       event.preventDefault();
       void routes.openExternalUrl(url);
-    });
+    };
+    link.addEventListener('click', open);
+    link.addEventListener('auxclick', open);
   };
   service.goToDestination = (dest) => routes.followLinkDest(dest);
   return service;

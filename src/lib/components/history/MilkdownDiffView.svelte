@@ -23,7 +23,7 @@
   import { Info } from '@lucide/svelte';
   import '$lib/editor/crepe-theme.css';
   import { Crepe } from '@milkdown/crepe';
-  import { useNoteLinkHrefNeutralizer } from '$lib/editor/note-link-schema';
+  import { useNoteLinkRules } from '$lib/editor/note-link-schema';
   import { editorViewCtx } from '@milkdown/kit/core';
   import { $prose as proseFactory } from '@milkdown/kit/utils';
   import { callCommand } from '@milkdown/kit/utils';
@@ -157,7 +157,7 @@
     if (!host) return;
     try {
       const instance = new Crepe({ root: host, defaultValue: currentMarkdown });
-      useNoteLinkHrefNeutralizer(instance.editor, { readonly: true });
+      useNoteLinkRules(instance.editor);
       // Casts: these are typed against plugin-diff's nested @milkdown/ctx
       // (7.21), a different nominal type than the editor's (7.20). Vite's
       // resolve.dedupe collapses them to one runtime instance.

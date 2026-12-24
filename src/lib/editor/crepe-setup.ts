@@ -65,7 +65,7 @@ import {
   type UserMentionBridge,
   type WikilinkBridge
 } from './plugins';
-import { useNoteLinkHrefNeutralizer } from './note-link-schema';
+import { useNoteLinkRules } from './note-link-schema';
 
 export interface CrepeSetupOptions {
   /** Mount point; Crepe owns the DOM under it. */
@@ -268,7 +268,7 @@ export function buildCrepe(opts: CrepeSetupOptions): Crepe {
   // Note-link anchors must not carry a navigable `mindstream://` href, or
   // tapping one white-screens the Android WebView — see the helper for the
   // full rationale. Registered before create() builds the schema.
-  useNoteLinkHrefNeutralizer(crepe.editor);
+  useNoteLinkRules(crepe.editor);
 
   // Serializer style. `getMarkdown()` output feeds the raw Source editor, the
   // saved note body, history diffs and exports, so a clean, conventional and

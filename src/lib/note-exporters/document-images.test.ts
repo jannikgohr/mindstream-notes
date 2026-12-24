@@ -8,7 +8,7 @@ import {
   parseDocument,
   rasterImage,
   referencedImage,
-  safeDocumentUrl,
+  isDocumentLink,
   type MarkdownDocument
 } from './document';
 import { documentDocx } from './markdown-docx';
@@ -40,10 +40,12 @@ describe('document images and URLs', () => {
     'http://example.com',
     'mailto:a@example.com',
     'tel:123',
+    'zotero://select/items/1',
+    'obsidian://open?vault=a',
     '#section',
     '../notes'
   ])('allows a document link to %s', (url) => {
-    expect(safeDocumentUrl(url)).toBe(true);
+    expect(isDocumentLink(url)).toBe(true);
   });
 
   it.each([
@@ -51,9 +53,14 @@ describe('document images and URLs', () => {
     'java\nscript:alert(1)',
     'java\u0000script:alert(1)',
     'data:text/html;base64,PHNjcmlwdD4=',
-    'file:///etc/passwd'
-  ])('rejects an executable or local link to %s', (url) => {
-    expect(safeDocumentUrl(url)).toBe(false);
+    'VBScript:x',
+    'file:///etc/passwd',
+    'fi\tle:///etc/passwd',
+    'MINDSTREAM://note/abc',
+    'mindstream://note/abc',
+    'mindstream://user/ada'
+  ])('rejects an executable, local or internal link to %s', (url) => {
+    expect(isDocumentLink(url)).toBe(false);
   });
 
   it('embeds a remote image once when direct and reference images share its URL', async () => {
@@ -201,7 +208,11 @@ last
   it('writes embedded Word images with scaled dimensions and reference hyperlinks', async () => {
     const archive = unzipSync(
       await documentDocx(
-        await parseDocument({ id: 'note_a', title: 'Illustrated report', body })
+        await parseDocument({
+          id: 'note_a',
+          title: 'Illustrated report',
+          body
+        })
       )
     );
     const xml = strFromU8(archive['word/document.xml']);
@@ -227,7 +238,11 @@ last
   it('writes an illustrated PDF that can be reopened and has image resources', async () => {
     const pdf = await PDFDocument.load(
       await documentPdf(
-        await parseDocument({ id: 'note_a', title: 'Illustrated report', body })
+        await parseDocument({
+          id: 'note_a',
+          title: 'Illustrated report',
+          body
+        })
       )
     );
     expect(pdf.getTitle()).toBe('Illustrated report');
