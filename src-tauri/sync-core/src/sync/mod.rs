@@ -42,7 +42,7 @@ pub mod tags_crdt;
 mod tree_watch;
 pub mod yrs_doc;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::Utc;
 use etebase::error::Error as EtebaseError;
@@ -293,6 +293,9 @@ pub struct SyncDelta {
     /// Pulled rows whose folder was not in their space when they came, see
     /// [`refile`].
     pub(crate) unfiled: Vec<Unfiled>,
+    /// Notes the push left for the next pull (`push::Unseen::waiting`).
+    /// Their attachments wait with them.
+    waiting_notes: HashSet<String>,
     /// What this sync learned of how large a request may be.
     room: Room,
 }
