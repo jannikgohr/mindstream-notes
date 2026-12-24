@@ -23,6 +23,7 @@ import type {
   ExcalidrawImperativeAPI
 } from '@excalidraw/excalidraw/types';
 import type {
+  ExcalidrawElement,
   ExcalidrawEmbeddableElement,
   NonDeleted,
   Theme
@@ -147,6 +148,24 @@ export function excalidrawLangCode(language: string): string {
   );
 }
 
+/** Nothing is selected or under way, which is when Excalidraw shows its
+ *  "To move canvas" hint for good. app.css hides the hint then: Help lists the
+ *  same keys, and the toolbar has the hand tool. */
+export function isCanvasIdle(
+  elements: readonly ExcalidrawElement[],
+  state: AppState
+): boolean {
+  return (
+    state.activeTool.type === 'selection' &&
+    !state.selectionElement &&
+    !state.editingTextElement &&
+    !state.croppingElementId &&
+    !(state.openSidebar && state.searchMatches.length) &&
+    // An element someone else deleted keeps its entry in the selection.
+    !elements.some((el) => !el.isDeleted && state.selectedElementIds[el.id])
+  );
+}
+
 export default function ExcalidrawIsland({
   yDoc,
   readOnly,
@@ -260,6 +279,16 @@ export default function ExcalidrawIsland({
     [embedsShared, allowedEmbedHosts]
   );
 
+  const handleChange = useCallback(
+    (elements: readonly ExcalidrawElement[], appState: AppState) => {
+      rootRef.current?.toggleAttribute(
+        'data-canvas-idle',
+        isCanvasIdle(elements, appState)
+      );
+    },
+    []
+  );
+
   const handleDropCapture = useCallback(
     (event: ReactDragEvent<HTMLDivElement>) => {
       const nativeEvent = event.nativeEvent;
@@ -315,6 +344,7 @@ export default function ExcalidrawIsland({
   return (
     <div
       ref={rootRef}
+      data-canvas-idle=""
       onDropCapture={handleDropCapture}
       className={`freeform-excalidraw-host${reduceMotion ? ' reduce-motion' : ''}`}
       style={{ position: 'absolute', inset: 0 }}
@@ -322,6 +352,7 @@ export default function ExcalidrawIsland({
       <Excalidraw
         initialData={initialData}
         excalidrawAPI={handleApi}
+        onChange={handleChange}
         viewModeEnabled={readOnly}
         theme={theme}
         langCode={excalidrawLangCode(language)}
