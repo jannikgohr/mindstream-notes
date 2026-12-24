@@ -225,7 +225,9 @@ function killGroup(driver: ChildProcess) {
 
 /** Quit every app, driver and proxy this process started. */
 export async function stopAll() {
-  for (const { driver, device, proxy, close } of started.splice(0)) {
+  // Listed until it is gone: a signal meanwhile kills what is listed.
+  while (started.length) {
+    const { driver, device, proxy, close } = started[0];
     close();
     if (device) {
       await Promise.race([
@@ -243,6 +245,7 @@ export async function stopAll() {
       new Promise((resolve) => setTimeout(resolve, 10_000))
     ]);
     proxy.close();
+    started.shift();
   }
 }
 
