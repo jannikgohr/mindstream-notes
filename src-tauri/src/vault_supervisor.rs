@@ -2045,6 +2045,23 @@ fn reconcile_lifetime(app: &AppHandle) -> AppResult<()> {
     Ok(())
 }
 
+/// Before its source closed, a handoff's target is a hidden worker that
+/// nothing else wants. It closes first, while the journal still names it.
+fn set_handoff_aside(
+    book: &Mutex<Book>,
+    root: &std::path::Path,
+    record: Option<&crate::vault_handoff::Record>,
+) -> AppResult<Option<std::path::PathBuf>> {
+    if let Some(record) =
+        record.filter(|record| record.phase != crate::vault_handoff::Phase::Closed)
+    {
+        if let Err(error) = cancel_handoff_target(book, root, record, ABANDON_TIMEOUT) {
+            log::warn!("[vaults] an abandoned handoff left its target running: {error}");
+        }
+    }
+    crate::vault_handoff::abandon(root)
+}
+
 /// A handoff that keeps failing must not fence opens and Quit forever. Its
 /// journal is set aside and the vault the user was heading for is opened.
 fn abandon_handoff(app: &AppHandle, root: &std::path::Path, error: &AppError) -> AppResult<()> {
@@ -2052,9 +2069,9 @@ fn abandon_handoff(app: &AppHandle, root: &std::path::Path, error: &AppError) ->
         .ok()
         .flatten()
         .filter(|record| record.active());
-    let evidence = crate::vault_handoff::abandon(root)?;
+    let host = app.state::<Host>();
+    let evidence = set_handoff_aside(&host.book, root, record.as_ref())?;
     {
-        let host = app.state::<Host>();
         let mut book = host.book.lock().map_err(|_| invalid())?;
         book.handoff = None;
         book.recovering = false;
@@ -2508,7 +2525,7 @@ fn close_owner(
 }
 
 fn close_for_quit(
-    app: &AppHandle,
+    book: &Mutex<Book>,
     root: &std::path::Path,
     id: &str,
     launch_id: Uuid,
@@ -2516,16 +2533,14 @@ fn close_for_quit(
     deadline: Instant,
 ) -> AppResult<()> {
     use crate::coordinator_shutdown::Owner;
-    let host = app.state::<Host>();
-    let ownership = || close_owner(&host.book, root, id, launch_id);
+    let ownership = || close_owner(book, root, id, launch_id);
     let endpoint = loop {
         match ownership()? {
             Owner::Released => return Ok(()),
             Owner::Changed => return Err(invalid()),
             Owner::Present => {}
         }
-        let ready = host
-            .book
+        let ready = book
             .lock()
             .map_err(|_| invalid())?
             .ready_endpoint(id, launch_id);
@@ -2918,18 +2933,24 @@ fn cancel_handoff_source(
 }
 
 fn cancel_handoff_target(
-    app: &AppHandle,
+    book: &Mutex<Book>,
     root: &std::path::Path,
     record: &crate::vault_handoff::Record,
+    timeout: Duration,
 ) -> AppResult<()> {
     // This never closes a target process that appeared under a different UUID.
+    if close_owner(book, root, &record.target.id, record.target.launch_id)?
+        == crate::coordinator_shutdown::Owner::Changed
+    {
+        return Ok(());
+    }
     close_for_quit(
-        app,
+        book,
         root,
         &record.target.id,
         record.target.launch_id,
         record.target_close,
-        Instant::now() + OPEN_TIMEOUT,
+        Instant::now() + timeout,
     )
 }
 
@@ -2938,17 +2959,9 @@ fn abort_handoff(
     root: &std::path::Path,
     record: &crate::vault_handoff::Record,
 ) -> AppResult<()> {
-    if close_owner(
-        &app.state::<Host>().book,
-        root,
-        &record.target.id,
-        record.target.launch_id,
-    )? != crate::coordinator_shutdown::Owner::Changed
-    {
-        // Keep the intent active until this prepared worker has actually exited.
-        // A later recovery pass can retry without losing its identity evidence.
-        cancel_handoff_target(app, root, record)?;
-    }
+    // Keep the intent active until this prepared worker has actually exited.
+    // A later recovery pass can retry without losing its identity evidence.
+    cancel_handoff_target(&app.state::<Host>().book, root, record, OPEN_TIMEOUT)?;
     crate::vault_handoff::advance(
         root,
         record.operation_id,
@@ -3138,7 +3151,7 @@ fn handoff(
         // The intent is durable before the close can be queued. Every source
         // main/popout save and both service drains finish before lease release.
         close_for_quit(
-            app,
+            &app.state::<Host>().book,
             &root,
             source,
             source_launch,
@@ -3236,6 +3249,7 @@ fn close_targets(
     operation_id: Uuid,
     deadline: Instant,
 ) -> AppResult<()> {
+    let book = &app.state::<Host>().book;
     let mut errors = Vec::new();
     for chunk in targets.chunks(8) {
         std::thread::scope(|scope| {
@@ -3243,7 +3257,7 @@ fn close_targets(
                 .iter()
                 .map(|(id, launch)| {
                     scope.spawn(move || {
-                        close_for_quit(app, root, id, *launch, operation_id, deadline)
+                        close_for_quit(book, root, id, *launch, operation_id, deadline)
                             .map_err(|error| format!("{id}: {error}"))
                     })
                 })
@@ -3854,6 +3868,9 @@ const REASON_TIMED_OUT: &str = "timed_out";
 /// Startup recovery as a whole. Past this it counts as failed, not as running.
 const RECOVERY_LIMIT: Duration = Duration::from_secs(300);
 const HANDOFF_RETRIES: u32 = 3;
+/// For the target of a handoff given up on, which has had its retries. Every
+/// open and Quit waits on this, and a close it has accepted goes on after it.
+const ABANDON_TIMEOUT: Duration = Duration::from_secs(15);
 
 fn wait_for_ready(
     book: &Mutex<Book>,
@@ -5578,6 +5595,107 @@ mod tests {
             error: None,
             adopted: false,
             focused_window: None,
+        }
+    }
+
+    #[test]
+    fn an_abandoned_handoff_closes_its_hidden_target_unless_the_source_already_closed() {
+        use crate::vault_handoff::{load, prepare, Phase, Worker};
+        for phase in [Phase::Preparing, Phase::Closing, Phase::Closed] {
+            let root = std::env::temp_dir().join(format!("ms-handoff-aside-{}", Uuid::new_v4()));
+            let directory = crate::profiles::profile_dir(&root, "target");
+            let owner = crate::storage_locks::VaultLock::acquire(&directory).unwrap();
+            let listener = ipc::Coordinator::for_worker(&owner).unwrap();
+            let launch_id = Uuid::new_v4();
+            let registration = crate::worker_registration::Registration::new(
+                &root,
+                "target",
+                &owner,
+                launch_id,
+                listener.endpoint().clone(),
+            )
+            .unwrap();
+            let mut target = pending(launch_id);
+            target.endpoint = Some(listener.endpoint().clone());
+            target.ready = true;
+            target.adopted = true;
+            let book = Mutex::new(Book::default());
+            book.lock().unwrap().workers.insert("target".into(), target);
+            let source = crate::profiles::profile_dir(&root, "source");
+            std::fs::create_dir_all(&source).unwrap();
+            let mut record = prepare(
+                &root,
+                Uuid::new_v4(),
+                Worker {
+                    id: "source".into(),
+                    directory: std::fs::canonicalize(&source).unwrap(),
+                    launch_id: Uuid::new_v4(),
+                },
+                Worker {
+                    id: "target".into(),
+                    directory: std::fs::canonicalize(&directory).unwrap(),
+                    launch_id,
+                },
+                crate::update_recovery::Window {
+                    label: "main".into(),
+                    note_id: None,
+                    x: 0,
+                    y: 0,
+                    width: 1000,
+                    height: 700,
+                    visible: true,
+                    minimized: false,
+                    maximized: false,
+                },
+            )
+            .unwrap();
+            record.phase = phase;
+
+            let (closed, close) = std::sync::mpsc::channel();
+            let journal = root.clone();
+            let server = listener
+                .serve(
+                    move |request| match request.payload["command"].as_str().unwrap() {
+                        "identify" => {
+                            Ok(serde_json::to_value(registration.identity(true)).unwrap())
+                        }
+                        "close" => {
+                            assert!(load(&journal).unwrap().is_some(), "the journal goes last");
+                            closed.send(request.id).unwrap();
+                            Ok(json!({"accepted":true}))
+                        }
+                        _ => Ok(json!({"state":"committing"})),
+                    },
+                )
+                .unwrap();
+            if phase == Phase::Closed {
+                assert!(set_handoff_aside(&book, &root, Some(&record))
+                    .unwrap()
+                    .is_some());
+                assert!(book.lock().unwrap().workers.contains_key("target"));
+                server.stop();
+                drop(owner);
+                assert!(close.try_recv().is_err(), "the only vault left was closed");
+                std::fs::remove_dir_all(root).unwrap();
+                continue;
+            }
+            // The worker saves and exits once it is asked to close.
+            let worker = std::thread::spawn(move || {
+                let request = close.recv().ok();
+                server.stop();
+                drop(owner);
+                request
+            });
+            assert!(set_handoff_aside(&book, &root, Some(&record))
+                .unwrap()
+                .is_some());
+            assert!(
+                book.lock().unwrap().workers.is_empty(),
+                "the prepared target was left running"
+            );
+            assert_eq!(worker.join().unwrap(), Some(record.target_close));
+            assert!(load(&root).unwrap().is_none());
+            std::fs::remove_dir_all(root).unwrap();
         }
     }
 
