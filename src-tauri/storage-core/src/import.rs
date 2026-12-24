@@ -42,6 +42,7 @@ pub mod links;
 pub mod markdown;
 pub mod mime;
 pub mod model;
+mod read_ahead;
 pub mod source;
 pub mod sources;
 pub mod tar_files;

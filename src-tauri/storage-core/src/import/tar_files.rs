@@ -113,6 +113,50 @@ impl ImportFiles for TarFiles {
             .read_range(&self.archive, entry.start + start, available)
     }
 
+    /// The files the archive keeps close enough together, as one read of the
+    /// stretch that holds them.
+    fn read_ahead(
+        &self,
+        paths: &[&str],
+        limit: Option<usize>,
+        budget: usize,
+    ) -> Vec<io::Result<Vec<u8>>> {
+        let limit = limit.unwrap_or(usize::MAX);
+        let mut group = Vec::new();
+        // The stretch can be shorter than the files when one is asked for twice.
+        let (mut low, mut high, mut total) = (u64::MAX, 0, 0);
+        for path in paths {
+            let Ok(entry) = self.entry(path) else {
+                break;
+            };
+            let end = entry.start + entry.size.min(limit as u64);
+            let (from, to) = (low.min(entry.start), high.max(end));
+            total += end - entry.start;
+            if !group.is_empty() && total.max(to - from) > budget as u64 {
+                break;
+            }
+            group.push((entry.start, end));
+            (low, high) = (from, to);
+        }
+        let one = |path: &&str| match limit {
+            usize::MAX => self.read(path),
+            _ => self.read_range(path, 0, limit),
+        };
+        if group.len() < 2 {
+            return paths.first().map(one).into_iter().collect();
+        }
+        let length = (high - low) as usize;
+        match self.source.read_range(&self.archive, low, length) {
+            Ok(bytes) if bytes.len() == length => group
+                .iter()
+                .map(
+                    |(start, end)| Ok(bytes[(start - low) as usize..(end - low) as usize].to_vec()),
+                )
+                .collect(),
+            _ => paths.iter().take(group.len()).map(one).collect(),
+        }
+    }
+
     fn stream(&self, path: &str) -> io::Result<Box<dyn Read>> {
         Ok(Box::new(Cursor::new(self.read(path)?)))
     }

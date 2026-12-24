@@ -67,7 +67,9 @@ frontmatter during the index, its body during the conversion. Reading a group
 of files as one `Blob` costs about a third of that per file, while async reads
 were barely faster than synchronous ones. `ImportFiles::read_ahead` lets a
 reader return the files after the one asked for. The browser's reader groups
-up to 64 files or 4 MiB, and the others read one file at a time.
+up to 64 files or 4 MiB. A `.jex` archive reads the stretch that holds the
+group in one go when it is 4 MiB or less, which depends on the order Joplin
+wrote the archive in. The app reads a folder one file at a time.
 
 ## Where the time goes
 
