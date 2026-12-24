@@ -9,12 +9,12 @@ use crate::error::CommandResult;
 
 #[tauri::command]
 pub fn open_external_url(app: AppHandle, url: String) -> CommandResult<()> {
-    let navigational = ["https:", "http:", "mailto:"].iter().any(|scheme| {
+    let navigational = ["https:", "http:", "mailto:", "tel:"].iter().any(|scheme| {
         url.get(..scheme.len())
             .is_some_and(|prefix| prefix.eq_ignore_ascii_case(scheme))
     });
     if !navigational {
-        return Err("only web and mail links open outside the app".into());
+        return Err("only web, mail and phone links open outside the app".into());
     }
     #[allow(deprecated)]
     app.shell()

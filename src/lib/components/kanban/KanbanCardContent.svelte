@@ -21,6 +21,7 @@
     renderKanbanDescription,
     sanitizeKanbanDescriptionHtml
   } from '$lib/kanban/description-markdown';
+  import { followLinks } from '$lib/editor/link-address';
   import { isMobile } from '$lib/platform';
   import { tooltip } from '$lib/actions/tooltip';
 
@@ -193,7 +194,9 @@
   {/if}
 
   {#if descriptionHtml && cardShape.description}
-    <div class="kanban-card-description">{@html descriptionHtml}</div>
+    <div class="kanban-card-description" use:followLinks>
+      {@html descriptionHtml}
+    </div>
   {/if}
 
   {#if labels.length > 0}

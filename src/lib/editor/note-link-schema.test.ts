@@ -9,21 +9,22 @@
  * while the markdown round-trip and a paste keep the sentinel URL intact.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   Editor,
   defaultValueCtx,
   editorViewCtx,
+  editorViewOptionsCtx,
   rootCtx,
   serializerCtx
 } from '@milkdown/kit/core';
 import { commonmark } from '@milkdown/kit/preset/commonmark';
 import { DOMParser, DOMSerializer } from '@milkdown/kit/prose/model';
-import { useNoteLinkHrefNeutralizer } from './note-link-schema';
+import { useNoteLinkRules } from './note-link-schema';
 
 async function makeEditor(
   markdown: string,
-  options?: Parameters<typeof useNoteLinkHrefNeutralizer>[1]
+  { editable = true } = {}
 ): Promise<Editor> {
   const host = document.createElement('div');
   document.body.append(host);
@@ -31,9 +32,10 @@ async function makeEditor(
     .config((ctx) => {
       ctx.set(rootCtx, host);
       ctx.set(defaultValueCtx, markdown);
+      ctx.set(editorViewOptionsCtx, { editable: () => editable });
     })
     .use(commonmark);
-  useNoteLinkHrefNeutralizer(editor, options);
+  useNoteLinkRules(editor);
   await editor.create();
   return editor;
 }
@@ -55,7 +57,7 @@ function serialize(editor: Editor): string {
   return out;
 }
 
-describe('note-link href neutraliser', () => {
+describe('links in a Markdown note', () => {
   it('drops the href on a note-link anchor and stashes it on data-note-href', async () => {
     const editor = await makeEditor('[Title](mindstream://note/abc-123)');
     const a = anchorIn(editor);
@@ -75,7 +77,9 @@ describe('note-link href neutraliser', () => {
   it.each([
     '[Title](mindstream://note/abc-123 "Hover")',
     '[@ada](mindstream://user/ada)',
-    '[Docs](https://example.com/page)'
+    '[Docs](https://example.com/page)',
+    '[Paper](zotero://select/items/1)',
+    '[Run](javascript:alert(1))'
   ])('finds the link again in what it rendered: %s', async (markdown) => {
     const editor = await makeEditor(markdown);
     editor.action((ctx) => {
@@ -102,18 +106,10 @@ describe('note-link href neutraliser', () => {
     await editor.destroy();
   });
 
-  it('gives a read-only view no address that runs code', async () => {
-    const editor = await makeEditor(
-      '[Run](javascript:alert(1)) [Title](mindstream://note/abc-123)',
-      { readonly: true }
-    );
-    const [run, note] = editor.action((ctx) =>
-      Array.from(ctx.get(editorViewCtx).dom.querySelectorAll('a'))
-    );
-    expect(run.getAttribute('href')).toBe('');
-    expect(note.getAttribute('data-note-href')).toBe(
-      'mindstream://note/abc-123'
-    );
+  it('renders an address that runs code without an href', async () => {
+    const editor = await makeEditor('[Run](javascript:alert(1))');
+    expect(anchorIn(editor)!.hasAttribute('href')).toBe(false);
+    expect(serialize(editor)).toContain('(javascript:alert\\(1\\))');
     await editor.destroy();
   });
 
@@ -123,6 +119,45 @@ describe('note-link href neutraliser', () => {
     expect(a).not.toBeNull();
     expect(a!.getAttribute('href')).toBe('https://example.com/page');
     expect(a!.hasAttribute('data-note-href')).toBe(false);
+    await editor.destroy();
+  });
+
+  it('follows links only in a note that is open to read', async () => {
+    for (const editable of [true, false]) {
+      const editor = await makeEditor('[Docs](https://example.com/page)', {
+        editable
+      });
+      const a = anchorIn(editor)!;
+      a.addEventListener('click', (event) => event.preventDefault());
+      a.click();
+      expect(a.target).toBe(editable ? '' : '_blank');
+      await editor.destroy();
+    }
+  });
+
+  it('takes the address in the link popover from its text', async () => {
+    const editor = await makeEditor('');
+    const popover = document.createElement('div');
+    popover.className = 'milkdown-link-preview';
+    popover.innerHTML = '<a href="" target="_blank"></a>';
+    const a = popover.querySelector('a')!;
+    editor.action((ctx) =>
+      ctx.get(editorViewCtx).dom.parentElement!.append(popover)
+    );
+    const click = (address: string) => {
+      a.textContent = address;
+      const event = new MouseEvent('click', {
+        bubbles: true,
+        cancelable: true
+      });
+      a.dispatchEvent(event);
+      return event;
+    };
+    expect(click('javascript:alert(1)').defaultPrevented).toBe(true);
+    const assign = vi.spyOn(location, 'assign').mockReturnValue();
+    click('zotero://select/items/1');
+    expect(assign.mock.calls).toEqual([['zotero://select/items/1']]);
+    assign.mockRestore();
     await editor.destroy();
   });
 });

@@ -3,6 +3,7 @@
   import '$lib/editor/crepe-theme.css';
   import { Crepe } from '@milkdown/crepe';
   import { Bold, Italic, Heading1, List } from '@lucide/svelte';
+  import { useNoteLinkRules } from '$lib/editor/note-link-schema';
   import { registerEditor, type EditorListener } from '$lib/hotkeys/bus.svelte';
   import { MARKDOWN_ACTIONS } from '$lib/hotkeys/markdown-actions';
   import {
@@ -34,6 +35,7 @@
         [Crepe.Feature.Latex]: false
       }
     });
+    useNoteLinkRules(instance.editor);
     void instance
       .create()
       .then(async () => {

@@ -2,6 +2,7 @@ import type { Note } from '$lib/api';
 import { fetchDrawingAsset } from '$lib/api/assets';
 import { bytesToDataUrl } from '$lib/freeform/excalidraw-files';
 import { extractAssetIds } from '$lib/notes-export/markdown';
+import { isLinkAddress, schemeOf } from '$lib/editor/link-address';
 import type { Nodes, Root, Definition, Image as MarkdownImage } from 'mdast';
 
 export function escapeHtml(text: string): string {
@@ -14,13 +15,13 @@ export function escapeHtml(text: string): string {
   );
 }
 
-export function safeDocumentUrl(url: string): boolean {
-  // Ignore control bytes when checking schemes, as browsers do.
-  // eslint-disable-next-line no-control-regex
-  const compact = url.replace(/[\s\u0000-\u001f]/g, '');
+/**
+ * Whether a link of a note stays one in a document for other people. A link to
+ * a file on this machine, to a note or to a user leads nowhere there.
+ */
+export function isDocumentLink(url: string): boolean {
   return (
-    !/^[a-z][a-z0-9+.-]*:/i.test(compact) ||
-    /^(https?:|mailto:|tel:)/i.test(compact)
+    isLinkAddress(url) && !['file', 'mindstream'].includes(schemeOf(url) ?? '')
   );
 }
 
@@ -70,7 +71,7 @@ export function linkTarget(
       : node.type === 'linkReference'
         ? doc.definitions.get(node.identifier.toUpperCase())?.url
         : undefined;
-  return url && safeDocumentUrl(url) ? url : undefined;
+  return url && isDocumentLink(url) ? url : undefined;
 }
 
 export function createRasterImageLoader() {
@@ -164,18 +165,29 @@ export async function embedDocumentImages(
   await Promise.all(pending);
 }
 
+/** Links to the note's own attachments, which the export embeds. */
+const EMBEDDED_FILE =
+  /^data:(image\/(png|jpeg|gif|webp|svg\+xml|bmp)|application\/pdf|text\/plain);base64,/i;
+
+interface HtmlNode {
+  type: string;
+  tagName?: string;
+  properties?: Record<string, unknown>;
+  children?: HtmlNode[];
+}
+
+/** Leaves the text of a link that may not be one, without an address. */
+function dropBlockedLinks(node: HtmlNode): void {
+  if (node.tagName === 'a' && node.properties) {
+    const href = String(node.properties.href ?? '');
+    if (!isDocumentLink(href) && !EMBEDDED_FILE.test(href))
+      delete node.properties.href;
+  }
+  node.children?.forEach(dropBlockedLinks);
+}
+
 export async function documentHtml(doc: MarkdownDocument): Promise<string> {
   await embedDocumentImages(doc);
-  walkMarkdown(doc.tree, (node) => {
-    if (
-      (node.type === 'link' || node.type === 'definition') &&
-      !safeDocumentUrl(node.url) &&
-      !/^data:(image\/(png|jpeg|gif|webp|svg\+xml|bmp)|application\/pdf|text\/plain);base64,/i.test(
-        node.url
-      )
-    )
-      node.url = '';
-  });
   const [{ unified }, { default: remarkRehype }, { default: rehypeStringify }] =
     await Promise.all([
       import('unified'),
@@ -183,7 +195,9 @@ export async function documentHtml(doc: MarkdownDocument): Promise<string> {
       import('rehype-stringify')
     ]);
   const processor = unified().use(remarkRehype).use(rehypeStringify);
-  const html = processor.stringify(await processor.run(doc.tree));
+  const tree = await processor.run(doc.tree);
+  dropBlockedLinks(tree);
+  const html = processor.stringify(tree);
   return `<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><title>${escapeHtml(doc.title)}</title><style>
 body{font:16px/1.6 system-ui,sans-serif;max-width:850px;margin:40px auto;padding:0 24px;color:black;background:white}img{max-width:100%;height:auto}pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:16px;background:whitesmoke}code{font-family:monospace}table{border-collapse:collapse;width:100%}th,td{border:1px solid silver;padding:8px;text-align:left}blockquote{border-left:3px solid silver;margin-left:0;padding-left:20px;color:dimgray}a{color:navy}@media print{body{margin:0;max-width:none}pre,blockquote,tr,img{break-inside:avoid}h1,h2,h3{break-after:avoid}}
 </style></head><body><h1>${escapeHtml(doc.title)}</h1>\n${html}</body></html>\n`;

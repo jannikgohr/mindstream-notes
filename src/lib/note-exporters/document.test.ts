@@ -28,7 +28,8 @@ describe('Markdown document exports', () => {
       id: 'note_a',
       title: '<script>title</script>',
       body:
-        body + '\n<script>alert(1)</script>\n\n[bad](javascript:alert%281%29)'
+        body +
+        '\n<script>alert(1)</script>\n\n[bad](javascript:alert%281%29) [ref][] [paper](zotero://select/items/1)\n\n[ref]: javascript:x'
     });
     const html = await documentHtml(doc);
     expect(html).toContain('<table>');
@@ -38,6 +39,8 @@ describe('Markdown document exports', () => {
     expect(html).toContain('&lt;script&gt;title&lt;/script&gt;');
     expect(html).not.toContain('<script>');
     expect(html).not.toContain('javascript:');
+    expect(html).toContain('<a>bad</a> <a>ref</a>');
+    expect(html).toContain('<a href="zotero://select/items/1">paper</a>');
     expect(html).toContain('Content-Security-Policy');
   });
 
