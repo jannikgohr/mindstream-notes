@@ -9,10 +9,28 @@ use crate::error::AppResult;
 /// `rev`, so the change trigger leaves it alone.
 pub const SYNCED: &str = "rev = rev + 1, pushed_rev = rev + 1";
 
-/// A write that records sync and leaves the row needing a push or not, as
-/// it was.
-pub const UNCHANGED: &str =
-    "rev = rev + 1, pushed_rev = CASE WHEN pushed_rev = rev THEN rev + 1 ELSE pushed_rev END";
+/// A write to a row of `table` that records sync and leaves the row needing
+/// a push or not, as it was, and for a note, whether that is for an edit
+/// ([`EDITED`]).
+pub fn unchanged(table: &str) -> &'static str {
+    match table {
+        "notes" => {
+            "rev = rev + 1,
+             pushed_rev = CASE WHEN pushed_rev = rev THEN rev + 1 ELSE pushed_rev END,
+             data_rev = CASE WHEN data_rev = rev THEN rev + 1 ELSE data_rev END"
+        }
+        _ => {
+            "rev = rev + 1,
+             pushed_rev = CASE WHEN pushed_rev = rev THEN rev + 1 ELSE pushed_rev END"
+        }
+    }
+}
+
+/// Whether a note holds a change a person made that was not sent. What a
+/// plugin wrote to its own data and what a recognizer read leave `rev` at
+/// `data_rev`: they go up, and no note is kept, copied or brought back for
+/// them alone.
+pub const EDITED: &str = "rev > pushed_rev AND rev != data_rev";
 
 /// The kind of item the rows of `table` go up as.
 pub fn kind_of(table: &str) -> &'static str {

@@ -653,6 +653,16 @@ fn apply_at(
             || (preserve_local_edits && (tags_need_push || plugin_data_needs_push))
             || unsent_after;
 
+        // Whether all that goes up is what a plugin or a recognizer wrote,
+        // see `sync_items::EDITED`.
+        let machine_only = data_only
+            || (plugin_data_needs_push
+                && !(keep_local_meta
+                    || brings_content
+                    || lost_on_server
+                    || unsent_after
+                    || tags_need_push));
+
         // The later of the two orders, unless the row changes space: then
         // the item's move is the one that stands.
         let order = match &existing {
@@ -727,7 +737,7 @@ fn apply_at(
                         order.carried_at,
                         unknown,
                         final_plugin_data_state,
-                        data_only,
+                        machine_only,
                         payload.payload_schema,
                     ],
                 )? > 0)

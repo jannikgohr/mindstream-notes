@@ -228,7 +228,7 @@ pub fn mark_drawings_shared(conn: &Connection, notes: &[String]) -> AppResult<()
             conn.execute(
                 &format!(
                     "UPDATE notes SET yrs_state = ?2, {} WHERE id = ?1",
-                    crate::sync_items::UNCHANGED
+                    crate::sync_items::unchanged("notes")
                 ),
                 params![id, marked],
             )?;

@@ -300,7 +300,7 @@ reaches the server stays out of closures: pages are walked with
   carries, and a push sets `pushed_rev` to the `rev` it read, so an edit made
   during a push stays ahead of it. The trap: a write that records sync
   (applying a pulled item, acknowledging a push, a repair other devices make
-  too) sets `rev` or `pushed_rev` itself (`sync_items::SYNCED`, `UNCHANGED`),
+  too) sets `rev` or `pushed_rev` itself (`sync_items::SYNCED`, `unchanged`),
   or the trigger counts it as an edit and the pull is pushed back. One pull
   does mark a sent note for a push: when its CRDT holds what the pulled
   revision lacks, another device's push wrote over the edit, and the edit

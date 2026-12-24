@@ -244,11 +244,11 @@ pub(crate) fn reconcile_revoked_shares(db: &Db, live_scopes: &HashSet<String>) -
 
 /// Before rows of a shared folder that was shared with this account are
 /// removed here because the folder, or a folder in it, was taken away, keep
-/// the notes with unpushed changes. Each becomes a note of the user's own at
-/// the top of the vault, named after the shared folder it came from, and
-/// goes up with the next sync. The folder's owner never sees it: what was
-/// written here and never arrived is not lost with the access. `under`
-/// narrows it to one folder's subtree.
+/// the notes with unpushed edits ([`EDITED`]). Each becomes a note of the
+/// user's own at the top of the vault, named after the shared folder it came
+/// from, and goes up with the next sync. The folder's owner never sees it:
+/// what was written here and never arrived is not lost with the access.
+/// `under` narrows it to one folder's subtree.
 ///
 /// The kept note is a new row, as a conflict copy is. Under its old id it
 /// would stand in the way of the shared note if the folder came back. A note
@@ -270,9 +270,9 @@ pub(crate) fn keep_unpushed_notes(
         .optional()?
         .unwrap_or_default();
     let unpushed: Vec<String> = {
-        let mut stmt = conn.prepare(
+        let mut stmt = conn.prepare(&format!(
             "SELECT id FROM notes
-              WHERE space_id = ?1 AND rev > pushed_rev
+              WHERE space_id = ?1 AND {EDITED}
                 AND (?2 IS NULL OR parent_collection_id IN (
                     WITH RECURSIVE subtree(id) AS (
                         SELECT ?2
@@ -280,8 +280,8 @@ pub(crate) fn keep_unpushed_notes(
                         SELECT c.id FROM collections c
                           JOIN subtree s ON c.parent_collection_id = s.id
                     )
-                    SELECT id FROM subtree))",
-        )?;
+                    SELECT id FROM subtree))"
+        ))?;
         let rows = stmt.query_map(params![scope, under], |r| r.get(0))?;
         rows.collect::<rusqlite::Result<_>>()?
     };
@@ -437,8 +437,9 @@ pub(crate) fn release_owned_scope(db: &Db, scope: &str) -> AppResult<()> {
         for table in ["collections", "notes"] {
             tx.execute(
                 &format!(
-                    "UPDATE {table} SET space_id = 'vault', claim = 'home', {UNCHANGED}
-                      WHERE space_id = ?1"
+                    "UPDATE {table} SET space_id = 'vault', claim = 'home', {}
+                      WHERE space_id = ?1",
+                    unchanged(table)
                 ),
                 params![scope],
             )?;
@@ -446,7 +447,8 @@ pub(crate) fn release_owned_scope(db: &Db, scope: &str) -> AppResult<()> {
         // An attachment the vault has under the same id already is that one.
         tx.execute(
             &format!(
-                "UPDATE OR IGNORE assets SET space_id = 'vault', {UNCHANGED} WHERE space_id = ?1"
+                "UPDATE OR IGNORE assets SET space_id = 'vault', {} WHERE space_id = ?1",
+                unchanged("assets")
             ),
             params![scope],
         )?;

@@ -51,7 +51,9 @@ use etebase::utils::randombytes;
 use etebase::{Account, Collection, CollectionAccessLevel, FetchOptions, Item, ItemMetadata};
 use hkdf::Hkdf;
 use mindstream_storage_core::spaces;
-use mindstream_storage_core::sync_items::{self, has_live_sql, live_uid_sql, SYNCED, UNCHANGED};
+use mindstream_storage_core::sync_items::{
+    self, has_live_sql, live_uid_sql, unchanged, EDITED, SYNCED,
+};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;

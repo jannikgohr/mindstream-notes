@@ -116,9 +116,18 @@ not `Ctrl+Z`. Documented here so it isn't "fixed" back into the undo stack.
 
 When a pull delivers the delete of an item whose row here has unpushed edits
 (`rev > pushed_rev`, or for a folder anything under it), the row is kept
-(`apply_remote_delete` in `src-tauri/sync-core/src/sync/claim.rs`). What happens next
-depends on what the deleted revision says, in its encrypted metadata, became
-of the row:
+(`apply_remote_delete` in `src-tauri/sync-core/src/sync/claim.rs`).
+
+What the app or a plugin wrote by itself is not an edit
+(`sync_items::EDITED`, told apart by `notes.data_rev`). A note whose only
+unsent change is plugin data or text read from handwriting waits for a moved
+item and merges into it. It does not bring back a note deleted for good, become
+a conflict copy or stay when a shared folder is lost. That holds for plugin
+data a click led to as well, such as **Remove plugin data**. Whatever an editor
+saves is an edit, a plugin's own editor included, such as a moved Kanban card.
+
+What happens to a kept row depends on what the deleted revision says, in its
+encrypted metadata, became of it:
 
 - **Moved** to an item of another space: the row waits for that item
   (`claim = 'awaiting'`) and is taken over by it, its edits merged into the
@@ -366,7 +375,7 @@ again what it still passes over.
 ### A note's id never changes; an edit to a note moved out of reach is kept as a copy — _by design_
 
 Links and open editors name notes by id, so a note keeps its id for good. A
-row that lost its item for good while it held unsent changes goes up again
+row that lost its item for good while it held an unsent edit goes up again
 under its id, in the vault and in every shared folder, the member's too: the
 edit wins over the delete, and the note comes back for everyone. The
 deleter's devices have no row under the id any more, so the new item makes
@@ -404,7 +413,7 @@ which comes first.
   has their ids, so they keep them, at the top of their own space
   (`claim::stay_behind`).
 - **Read-only members** hold no unsent changes: a pull of a folder they can
-  only read first moves the notes with unsent changes to the vault, as
+  only read first moves the notes with unsent edits to the vault, as
   losing the folder does, and drops the rest of what is unsent there
   (`discard_read_only_scope_edits`).
 - **Placement follows the space.** A note or folder that another space takes
@@ -475,7 +484,7 @@ the same text see the same ids throughout.
   copies of the device that stopped sharing claim them by id and its own
   unpushed edits merge in.
 - **A member keeps what never synced.** When a folder is taken away (sharing
-  stopped, member removed, folder deleted), notes with changes to push move to the
+  stopped, member removed, folder deleted), notes with edits to push move to the
   top of the member's vault before the purge (`keep_unpushed_notes`), as new
   rows: under its old id a kept note would block the shared one if the folder
   came back. A kept note holds the whole note, the owner's text included: the

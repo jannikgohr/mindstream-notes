@@ -378,7 +378,8 @@ its own keys.
 - Two devices that write different keys keep both. Two writes to the same key
   keep one of them.
 - A write does not count as an edit. It sends no note event and leaves the
-  note's modified time alone.
+  note's modified time alone. If another device deletes the note before the
+  write has synced, the note stays deleted.
 
 `noteData.find(key, first, last)` works from any call. It returns the notes
 outside the trash whose value under `key` lies between `first` and `last`

@@ -191,27 +191,33 @@ fn row(conn: &Connection, table: &str, id: &str) -> AppResult<Option<Row>> {
         .optional()?)
 }
 
-/// Whether a delete of the folder `id`'s item would take what this device
-/// has not sent with it: changes, or rows made here.
-fn holds_unsent(conn: &Connection, table: &str, id: &str) -> AppResult<bool> {
+/// A row holds something that was not sent, whoever made the change.
+const UNSENT: &str = "rev > pushed_rev";
+
+/// Whether a delete of the item of the row `id` would take a note with it
+/// that `notes` is true of ([`UNSENT`] or [`EDITED`]), or a folder changed or
+/// made here.
+fn holds(conn: &Connection, table: &str, id: &str, notes: &str) -> AppResult<bool> {
     if table == "notes" {
         return Ok(conn.query_row(
-            "SELECT rev > pushed_rev FROM notes WHERE id = ?1",
+            &format!("SELECT {notes} FROM notes WHERE id = ?1"),
             params![id],
             |r| r.get(0),
         )?);
     }
     Ok(conn.query_row(
-        "WITH RECURSIVE subtree(id) AS (
-            SELECT ?1
-            UNION ALL
-            SELECT c.id FROM collections c JOIN subtree s ON c.parent_collection_id = s.id
-        )
-        SELECT EXISTS(SELECT 1 FROM collections
-                       WHERE id IN (SELECT id FROM subtree) AND rev > pushed_rev)
-            OR EXISTS(SELECT 1 FROM notes
-                       WHERE parent_collection_id IN (SELECT id FROM subtree)
-                         AND rev > pushed_rev)",
+        &format!(
+            "WITH RECURSIVE subtree(id) AS (
+                SELECT ?1
+                UNION ALL
+                SELECT c.id FROM collections c JOIN subtree s ON c.parent_collection_id = s.id
+            )
+            SELECT EXISTS(SELECT 1 FROM collections
+                           WHERE id IN (SELECT id FROM subtree) AND {UNSENT})
+                OR EXISTS(SELECT 1 FROM notes
+                           WHERE parent_collection_id IN (SELECT id FROM subtree)
+                             AND {notes})"
+        ),
         params![id],
         |r| r.get(0),
     )?)
@@ -295,12 +301,13 @@ pub(super) enum Lost {
     Moved,
 }
 
-/// The row `id` lost its item, and holds what was not sent.
+/// The row `id` lost its item, and may hold what was not sent.
 ///
-/// Deleted for good, a note goes up again under its id, in every space: an
-/// edit wins over a delete. A folder stays deleted, see [`drop_folder`],
-/// except the top of a share, which goes up again with what it holds. Moved where this device cannot follow, the id went
-/// with the item. Under it here the row would be one id in two spaces, which
+/// A note no person changed here goes ([`EDITED`]). Otherwise, deleted for
+/// good, a note goes up again under its id, in every space: an edit wins over
+/// a delete. A folder stays deleted, see [`drop_folder`], except the top of
+/// a share, which goes up again with what it holds. Moved where this device
+/// cannot follow, the id went with the item. Under it here the row would be one id in two spaces, which
 /// the devices that followed the move refuse. So a note's unsent changes stay
 /// as a copy with an id of its own, see [`keep_copy`]. A folder of a
 /// space shared with this account sends its changed notes to the vault, see
@@ -315,8 +322,16 @@ fn give_up(conn: &Connection, table: &str, id: &str, lost: Lost) -> AppResult<()
     let Some(row) = row(conn, table, id)? else {
         return Ok(());
     };
-    // A clean note waited for nothing it could lose.
-    if !holds_unsent(conn, table, id)? {
+    // Nobody here changed it, so there is nothing to keep.
+    if !holds(conn, table, id, EDITED)? {
+        // A note in it that a plugin wrote to may have gone elsewhere than
+        // the folder. Its own delete says so.
+        if table == "collections"
+            && !mindstream_storage_core::sharing::is_share_anchor(conn, id)?
+            && holds(conn, table, id, UNSENT)?
+        {
+            return drop_folder(conn, id);
+        }
         conn.execute(&format!("DELETE FROM {table} WHERE id = ?1"), params![id])?;
         return Ok(());
     }
@@ -370,11 +385,12 @@ fn drop_folder(conn: &Connection, id: &str) -> AppResult<()> {
     for table in ["notes", "collections"] {
         conn.execute(
             &format!(
-                "UPDATE {table} SET {UNCHANGED}, parent_collection_id =
+                "UPDATE {table} SET {}, parent_collection_id =
                         (SELECT r.id FROM collections r
                           WHERE r.space_id = {table}.space_id AND r.anchor = 1
                             AND r.id NOT IN (?1, {table}.id))
-                  WHERE parent_collection_id = ?1"
+                  WHERE parent_collection_id = ?1",
+                unchanged(table)
             ),
             params![id],
         )?;
@@ -553,21 +569,23 @@ fn deleted_item(
         {
             keep_other_spaces(conn, &id)?;
         }
-        let unsent = holds_unsent(conn, table, &id)?;
+        let edited = holds(conn, table, &id, EDITED)?;
         let own = mindstream_storage_core::moves::key_of(conn, table, &id)?.unwrap_or_default();
         match &fate.moved_to {
             // Put somewhere on purpose here, later than the move took it:
             // the row stays, and goes on from where that move put it.
-            Some(to) if unsent && !fate.beats(&own) => go_on_from(conn, table, &id, to)?,
+            Some(to) if edited && !fate.beats(&own) => go_on_from(conn, table, &id, to)?,
             // A note waits even with nothing to send: its attachments go
             // ahead to where it went, and this device may hold one that
-            // went nowhere else.
+            // went nowhere else. What a plugin wrote waits too: it merges
+            // into the note there.
             Some(to)
-                if unsent || (table == "notes" && reach(conn, &to.space)? == Reach::Writable) =>
+                if holds(conn, table, &id, UNSENT)?
+                    || (table == "notes" && reach(conn, &to.space)? == Reach::Writable) =>
             {
                 wait_for(conn, table, &id, &here, to)?
             }
-            None if unsent || table == "collections" => give_up(conn, table, &id, Lost::Deleted)?,
+            None if edited || table == "collections" => give_up(conn, table, &id, Lost::Deleted)?,
             _ => {
                 conn.execute(&format!("DELETE FROM {table} WHERE id = ?1"), params![id])?;
             }
@@ -1315,12 +1333,13 @@ pub(super) fn file_at_top(conn: &Connection) -> AppResult<()> {
         };
         conn.execute(
             &format!(
-                "UPDATE {t} SET {UNCHANGED}, parent_collection_id =
+                "UPDATE {t} SET {}, parent_collection_id =
                         (SELECT r.id FROM collections r
                           WHERE r.space_id = {t}.space_id AND r.anchor = 1)
                   WHERE parent_collection_id IS NULL AND claim = 'home' {anchor}
                     AND EXISTS(SELECT 1 FROM collections r
-                                WHERE r.space_id = {t}.space_id AND r.anchor = 1)"
+                                WHERE r.space_id = {t}.space_id AND r.anchor = 1)",
+                unchanged(t)
             ),
             [],
         )?;
