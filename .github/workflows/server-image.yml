@@ -152,6 +152,18 @@ jobs:
           cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache-${{ matrix.arch }}
           cache-to: ${{ env.PUBLISH == 'true' && format('type=registry,ref={0}:buildcache-{1},mode=max,ignore-error=true', env.IMAGE, matrix.arch) || '' }}
 
+      # Docker Hub sometimes answers 500 or times out, and `up` asks it once.
+      - name: Pull Postgres
+        working-directory: backend/server
+        env:
+          POSTGRES_PASSWORD: ci
+        run: |
+          for wait in 15 30 60; do
+            docker compose pull postgres && exit 0
+            sleep "$wait"
+          done
+          docker compose pull postgres
+
       - name: Run it under compose.yml
         working-directory: backend/server
         env:

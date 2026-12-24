@@ -223,7 +223,10 @@ every workflow. Open one as a draft while you work, test locally, and mark it
 ready when it is finished and rebased: that runs everything else once. A push
 to a ready pull request runs it all again. Each run asks GitHub whether the pull
 request is a draft when it starts, because the event can be out of date: a push
-and marking ready back to back still get the full run.
+and marking ready back to back still get the full run. If you do both, mark it
+ready first and push second. The other way round, marking it ready cancels the
+run of the push, and that run's cancelled matrix jobs stay on the commit as
+failed checks.
 
 Workflows and composite actions reference every action, `actions/*` included,
 by full commit SHA with the version in a trailing comment. Dependabot

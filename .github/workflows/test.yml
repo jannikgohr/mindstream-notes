@@ -843,6 +843,10 @@ jobs:
             .output/plugin-fixture-cache
           key: fixtures-v2-conformance-${{ runner.os }}-${{ runner.arch }}-${{ steps.fixture_toolchain.outputs.cachekey }}-${{ steps.fixture_node.outputs.node-version }}-${{ hashFiles('pnpm-lock.yaml', 'tsconfig.json', 'plugin-sdk/typescript/tsconfig.json', 'plugin-sdk/**/Cargo.lock', 'plugin-sdk/fixtures.mjs', 'plugin-sdk/fixture-cache.mjs', 'plugin-sdk/wit/**', 'plugin-sdk/typescript/lib/**', 'plugin-sdk/typescript/src/**', 'plugin-sdk/typescript/package.json', 'plugin-sdk/conformance/rust/Cargo.toml', 'plugin-sdk/conformance/rust/src/**', 'plugin-sdk/conformance/typescript/main.ts', 'plugin-sdk/prototypes/templates-rust/Cargo.toml', 'plugin-sdk/prototypes/templates-rust/src/**', 'plugin-sdk/examples/templates-typescript/*.ts', 'plugin-sdk/examples/typst-typescript/*.ts') }}
       - run: cargo install tauri-driver --locked
+        env:
+          # Ten tries over 80 s. The default three give up after 11 s, which
+          # a runner's DNS failure outlasts.
+          CARGO_NET_RETRY: "10"
       - name: Wait for desktop build dependencies
         timeout-minutes: 17
         uses: ./.github/actions/apt-install
@@ -999,18 +1003,19 @@ jobs:
           path: .output/wdio
           retention-days: 7
 
-  # One check that is always reported, whatever the gates decided.
-  #
-  # A gated-out job reports as "Skipped", and how a branch-protection rule
-  # treats that is a footgun nobody should have to remember: make `CI` the
-  # single required check and the question never comes up. Skipped is a pass
-  # here — that is the whole point of the gates — while a failure or a
-  # cancellation anywhere fails this job by name.
-  ci:
-    name: CI
+  # GitHub gives up on a job that no runner took in 15 to 20 minutes, mostly
+  # macOS ones. The job's page then says "cancelled" with no steps, `needs`
+  # says "abandoned" (not in GitHub's docs), and the run turns red whatever
+  # the jobs below say. This check only runs then. It names the macOS jobs that
+  # never started, and fails, and with it `CI`, on any other job that did not
+  # pass: `needs` has one result for a whole matrix, so "abandoned" there can
+  # hide a leg that ran and failed. Rerun the failed jobs to try again.
+  no-runner:
+    name: macOS jobs that got no runner
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    if: always() && (github.event.action != 'labeled' || contains(fromJSON('["ci:app-e2e","ci:all-os"]'), github.event.label.name))
+    permissions:
+      actions: read
     needs:
       [
         changes,
@@ -1025,6 +1030,55 @@ jobs:
         app-e2e-build,
         app-e2e,
       ]
+    if: ${{ !cancelled() && contains(needs.*.result, 'abandoned') }}
+    steps:
+      - name: Tell jobs that never started from failed ones
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          jobs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
+            --jq '.jobs[] | select(.name | IN("macOS jobs that got no runner", "CI") | not)
+              | select(.conclusion | IN("success", "skipped") | not)
+              | "\(if .conclusion == "cancelled" and (.steps | length) == 0 then "never started" else .conclusion // .status end): \(.name)"')
+          echo "$jobs"
+          macos=$(grep '^never started: .*(macos-latest)$' <<< "$jobs" || true)
+          if [[ -n $macos ]]; then
+            echo "::warning title=No runner::${macos//$'\n'/%0A}"
+          fi
+          if [[ -z $macos || $macos != "$jobs" ]]; then
+            echo "::error::A job failed, or one that is not a macOS job never started. See the list above."
+            exit 1
+          fi
+
+  # One check that is always reported, whatever the gates decided.
+  #
+  # A gated-out job reports as "Skipped", and how a branch-protection rule
+  # treats that is a footgun nobody should have to remember: make `CI` the
+  # single required check and the question never comes up. Skipped is a pass
+  # here — that is the whole point of the gates — while a failure or a
+  # cancellation anywhere fails this job by name.
+  ci:
+    name: CI
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Not always(): a run that a newer one cancelled has nothing to report.
+    if: ${{ !cancelled() && (github.event.action != 'labeled' || contains(fromJSON('["ci:app-e2e","ci:all-os"]'), github.event.label.name)) }}
+    needs:
+      [
+        changes,
+        js,
+        rust,
+        bundled-plugins,
+        plugin-runtime,
+        server,
+        sync-server,
+        e2e,
+        format,
+        app-e2e-build,
+        app-e2e,
+        no-runner,
+      ]
     steps:
       # Plain expressions, no jq or node: this job is the one that must never
       # be the thing that broke. `needs.*.result` is an array of every needed
@@ -1035,7 +1089,7 @@ jobs:
         run: echo "$RESULTS"
 
       - name: Fail if any job failed or was cancelled
-        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || needs.no-runner.result == 'abandoned'
         run: |
           echo "::error::CI failed — see the failing job in this run."
           exit 1
