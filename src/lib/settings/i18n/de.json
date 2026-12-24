@@ -1290,6 +1290,8 @@
     "settings.secret.show": "Anzeigen",
     "settings.secret.hide": "Verbergen",
     "settings.secret.clear": "Löschen",
+    "settings.secret.failed": "Nicht gespeichert: {error}",
+    "settings.secret.noKeystore": "Der Schlüsselspeicher des Systems ist nicht verfügbar, darum wurde nichts gespeichert. Starte unter Linux einen Dienst wie GNOME Keyring oder KeePassXC und versuche es dann erneut.",
     "data.recognizedText.active": "Erkennung auf diesem Gerät",
     "data.recognizedText.none": "Keine",
     "data.recognizedText.remove.button": "Erkannten Text entfernen",
