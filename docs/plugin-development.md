@@ -335,7 +335,7 @@ it asks for new permissions.
 The signing script needs only Node.js:
 
 ```sh
-curl -fLO https://raw.githubusercontent.com/jannikgohr/mindstream-notes/main/src-tauri/scripts/sign-plugin.mjs
+curl -fLO https://raw.githubusercontent.com/jannikgohr/mindstream-notes/v0.5.1/src-tauri/scripts/sign-plugin.mjs
 
 # the first time: make a key and sign with it
 node sign-plugin.mjs dist/package --generate ../my-key.pem
