@@ -468,7 +468,9 @@
         'pointerId' in event.nativeEvent ? event.nativeEvent.pointerId : null;
       markDragging();
     });
-    dock.onWillDragGroup(() => {
+    dock.onWillDragGroup((event) => {
+      // The group it lands in may have a preview tab of its own.
+      for (const panel of event.group.panels) pinNote(noteIdOf(panel));
       pointerDraggedPanel = null;
       pointerTabDropTarget = null;
       markDragging();
