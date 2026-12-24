@@ -208,9 +208,8 @@ jobs:
           - os: macos-15
             args: '--target universal-apple-darwin'
             rust-targets: 'aarch64-apple-darwin,x86_64-apple-darwin'
-          # The runner's glibc is the oldest the .deb and AppImage run on, so
-          # it moves only on purpose. 26.04 runners also fail apt-get update
-          # on a Microsoft source that answers 403.
+          # The runner's glibc, 2.39, is the oldest the .deb and AppImage run
+          # on, so a newer image drops systems and is a decision of its own.
           - os: ubuntu-24.04
             args: ''
             rust-targets: ''

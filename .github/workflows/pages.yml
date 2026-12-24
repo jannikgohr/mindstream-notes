@@ -64,7 +64,7 @@ jobs:
   build:
     needs: pr
     if: needs.pr.outputs.skip != 'true'
-    # 26.04 runners fail apt-get update on a Microsoft source that answers 403.
+    # The system release.yml builds on.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
