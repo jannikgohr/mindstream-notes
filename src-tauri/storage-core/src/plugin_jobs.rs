@@ -90,7 +90,8 @@ pub fn validate(job: &NewJob) -> AppResult<()> {
     Ok(())
 }
 
-/// Queues `jobs` together, replacing waiting jobs with the same dedupe key.
+/// Queues `jobs` together, replacing waiting and failed jobs with the same
+/// dedupe key: the new job reports its own failure.
 /// Returns false, queuing none of them, when the plugin's queue would pass a
 /// limit; failed jobs count towards it.
 pub fn queue(conn: &mut Connection, plugin_id: &str, jobs: &[NewJob], now: i64) -> AppResult<bool> {
@@ -100,7 +101,8 @@ pub fn queue(conn: &mut Connection, plugin_id: &str, jobs: &[NewJob], now: i64) 
     let tx = conn.transaction()?;
     for job in jobs {
         tx.execute(
-            "DELETE FROM plugin_jobs WHERE plugin_id = ?1 AND dedupe_key = ?2 AND state = 'queued'",
+            "DELETE FROM plugin_jobs
+             WHERE plugin_id = ?1 AND dedupe_key = ?2 AND state IN ('queued', 'failed')",
             params![plugin_id, job.dedupe_key],
         )?;
         tx.execute(
@@ -201,24 +203,25 @@ pub fn finish(conn: &Connection, id: i64) -> AppResult<()> {
 }
 
 /// Fails the job with `error`, keeping only the plugin's newest failures.
+/// Under a key that is waiting again the failure is out of date and dropped.
 pub fn fail(conn: &Connection, id: i64, error: &str, now: i64) -> AppResult<()> {
-    let error: String = error.chars().take(2000).collect();
-    let plugin: Option<String> = conn
-        .query_row(
-            "UPDATE plugin_jobs SET state = 'failed', error = ?2, updated_at = ?3
-             WHERE id = ?1 AND state = 'running' RETURNING plugin_id",
-            params![id, error, now],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if let Some(plugin) = plugin {
-        conn.execute(
-            "DELETE FROM plugin_jobs WHERE plugin_id = ?1 AND state = 'failed' AND id NOT IN (
-                SELECT id FROM plugin_jobs WHERE plugin_id = ?1 AND state = 'failed'
-                ORDER BY updated_at DESC, id DESC LIMIT ?2)",
-            params![plugin, KEPT_FAILURES],
-        )?;
+    let Some((plugin, key)) = running(conn, id)? else {
+        return Ok(());
+    };
+    if waiting(conn, &plugin, &key)? {
+        return finish(conn, id);
     }
+    let error: String = error.chars().take(2000).collect();
+    conn.execute(
+        "UPDATE plugin_jobs SET state = 'failed', error = ?2, updated_at = ?3 WHERE id = ?1",
+        params![id, error, now],
+    )?;
+    conn.execute(
+        "DELETE FROM plugin_jobs WHERE plugin_id = ?1 AND state = 'failed' AND id NOT IN (
+            SELECT id FROM plugin_jobs WHERE plugin_id = ?1 AND state = 'failed'
+            ORDER BY updated_at DESC, id DESC LIMIT ?2)",
+        params![plugin, KEPT_FAILURES],
+    )?;
     Ok(())
 }
 
@@ -256,6 +259,17 @@ pub fn retry_later(conn: &Connection, id: i64, now: i64) -> AppResult<bool> {
     Ok(true)
 }
 
+/// The plugin and dedupe key of a running job.
+fn running(conn: &Connection, id: i64) -> AppResult<Option<(String, String)>> {
+    Ok(conn
+        .query_row(
+            "SELECT plugin_id, dedupe_key FROM plugin_jobs WHERE id = ?1 AND state = 'running'",
+            params![id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?)
+}
+
 fn waiting(conn: &Connection, plugin_id: &str, key: &str) -> AppResult<bool> {
     Ok(conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM plugin_jobs WHERE plugin_id = ?1 AND dedupe_key = ?2 AND state = 'queued')",
@@ -267,14 +281,7 @@ fn waiting(conn: &Connection, plugin_id: &str, key: &str) -> AppResult<bool> {
 /// Puts a running job back without using a retry, when its plugin stopped
 /// being runnable mid-job, for example while it awaits approval.
 pub fn release(conn: &Connection, id: i64) -> AppResult<()> {
-    let row: Option<(String, String)> = conn
-        .query_row(
-            "SELECT plugin_id, dedupe_key FROM plugin_jobs WHERE id = ?1 AND state = 'running'",
-            params![id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    if let Some((plugin, key)) = row {
+    if let Some((plugin, key)) = running(conn, id)? {
         if waiting(conn, &plugin, &key)? {
             finish(conn, id)?;
         } else {
@@ -337,27 +344,15 @@ pub fn failures(conn: &Connection, plugin_id: &str) -> AppResult<Vec<Failure>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// Queues a failed job again with fresh retries, unless one with its key is
-/// already waiting, which makes it redundant.
+/// Queues a failed job again with fresh retries.
 pub fn retry(conn: &Connection, plugin_id: &str, id: i64, now: i64) -> AppResult<()> {
-    let key: Option<String> = conn
-        .query_row(
-            "SELECT dedupe_key FROM plugin_jobs WHERE id = ?1 AND plugin_id = ?2 AND state = 'failed'",
-            params![id, plugin_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let Some(key) = key else { return Ok(()) };
-    if waiting(conn, plugin_id, &key)? {
-        dismiss(conn, plugin_id, id)
-    } else {
-        conn.execute(
-            "UPDATE plugin_jobs SET state = 'queued', attempts = 0, not_before = 0,
-                    error = NULL, updated_at = ?2 WHERE id = ?1",
-            params![id, now],
-        )?;
-        Ok(())
-    }
+    conn.execute(
+        "UPDATE plugin_jobs SET state = 'queued', attempts = 0, not_before = 0,
+                error = NULL, updated_at = ?3
+         WHERE id = ?1 AND plugin_id = ?2 AND state = 'failed'",
+        params![id, plugin_id, now],
+    )?;
+    Ok(())
 }
 
 pub fn dismiss(conn: &Connection, plugin_id: &str, id: i64) -> AppResult<()> {

@@ -46,6 +46,30 @@ fn queuing_a_waiting_key_replaces_it_but_not_the_running_job() {
 }
 
 #[test]
+fn queuing_a_key_again_forgets_its_failure() {
+    let mut conn = vault();
+    for key in ["a", "b"] {
+        queue_one(&mut conn, key, "", 1);
+        let failed = claim(&conn, P, 1).unwrap().unwrap();
+        fail(&conn, failed.id, key, 1).unwrap();
+    }
+    queue(&mut conn, "other", &[job("b", "")], 2).unwrap();
+    assert_eq!(counts(&conn, P).unwrap().failed, 2);
+
+    assert!(queue_one(&mut conn, "a", "", 2));
+    let left = failures(&conn, P).unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].error, "b");
+
+    // Queued again while it runs, so its failure is already out of date.
+    let running = claim(&conn, P, 2).unwrap().unwrap();
+    queue_one(&mut conn, "a", "", 3);
+    fail(&conn, running.id, "a", 3).unwrap();
+    assert_eq!(failures(&conn, P).unwrap(), left);
+    assert_eq!(counts(&conn, P).unwrap().queued, 1);
+}
+
+#[test]
 fn one_job_runs_at_a_time_per_plugin() {
     let mut conn = vault();
     queue_one(&mut conn, "a", "", 1);
@@ -150,7 +174,7 @@ fn retry_dismiss_and_cancel_all() {
 
     let job = claim(&conn, P, 2).unwrap().unwrap();
     fail(&conn, job.id, "boom", 2).unwrap();
-    // A job waiting under the same key makes the retry redundant.
+    // Queued again meanwhile, so there is no failure left to retry.
     queue_one(&mut conn, "a", "", 3);
     retry(&conn, P, job.id, 3).unwrap();
     assert_eq!(
