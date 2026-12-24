@@ -8,7 +8,7 @@
 #
 # A dry run signs with a throwaway updater key and Android keystore made in
 # the job, so it needs no secrets and runs on Dependabot and fork PRs too.
-# Nothing it builds leaves the run.
+# The run keeps its bundles as artifacts for three days.
 #
 # A tag produces:
 #
@@ -30,11 +30,10 @@
 #   TAURI_SIGNING_PRIVATE_KEY           contents of ~/.tauri/mindstream-notes.key
 #   TAURI_SIGNING_PRIVATE_KEY_PASSWORD  passphrase chosen at `tauri signer generate`
 #   ANDROID_KEYSTORE_BASE64             `base64 -w0 keystore.jks`
-#   ANDROID_KEYSTORE_PASSWORD           store password
 #   ANDROID_KEY_ALIAS                   key alias inside the store (e.g. `key2`)
-#   ANDROID_KEY_PASSWORD                key password (often == store password)
+#   ANDROID_KEY_PASSWORD                password of the store and of the key
 #
-# Recommended: put the four signing secrets in a GitHub Environment named
+# Recommended: put the signing secrets in a GitHub Environment named
 # `release` with required reviewers, and add `environment: release` to
 # every job below. That gates the signing keys behind a manual approval.
 
@@ -68,7 +67,10 @@ env:
   # Repeated in the publish-updater-manifest job's `if`, where env is not
   # available.
   PUBLISH: ${{ github.event_name == 'push' && github.repository == 'jannikgohr/mindstream-notes' }}
+  # NDK r30. Named in docs/BUILDING.md too.
+  NDK_VERSION: 30.0.16248370
 
+# Time limits follow the rule in test.yml: about 2-3x the p95 of green runs.
 jobs:
   # Whether this run tests anything: not for a draft, nor for a head the PR
   # has left. Asked of the API; see "Read the PR's current state" in test.yml.
@@ -96,6 +98,7 @@ jobs:
     needs: pr
     if: needs.pr.outputs.skip != 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: write
     outputs:
@@ -128,7 +131,14 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           set -euo pipefail
-          json=$(scripts/release-compatibility.sh "$TAG")
+          version=${TAG#v}
+          # Between a break and its version bump, last_breaking names the
+          # coming release, so a dry run checks the file for that one.
+          if [[ $PUBLISH != true ]]; then
+            breaking=$(jq -r '.last_breaking // empty' compatibility.json || true)
+            version=$(printf '%s\n' "$version" "$breaking" | sort -V | tail -n 1)
+          fi
+          json=$(scripts/release-compatibility.sh "$version")
           echo "json=$json" >> "$GITHUB_OUTPUT"
 
       # The release body, and its first paragraph for latest.json's notes.
@@ -182,6 +192,7 @@ jobs:
     name: Desktop bundle (${{ matrix.os }})
     needs: create-release
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     permissions:
       contents: write
     strategy:
@@ -197,9 +208,8 @@ jobs:
           - os: macos-15
             args: '--target universal-apple-darwin'
             rust-targets: 'aarch64-apple-darwin,x86_64-apple-darwin'
-          # The runner's glibc is the oldest the .deb and AppImage run on, so
-          # it moves only on purpose. 26.04 runners also fail apt-get update
-          # on a Microsoft source that answers 403.
+          # The runner's glibc, 2.39, is the oldest the .deb and AppImage run
+          # on, so a newer image drops systems and is a decision of its own.
           - os: ubuntu-24.04
             args: ''
             rust-targets: ''
@@ -283,6 +293,22 @@ jobs:
           # from the .sig assets after all platforms finish.
           uploadUpdaterJson: false
 
+      - name: Keep the dry run's bundles
+        if: env.PUBLISH != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bundles-${{ matrix.os }}
+          path: |
+            src-tauri/target/release/bundle/*/*.AppImage
+            src-tauri/target/release/bundle/*/*.deb
+            src-tauri/target/release/bundle/*/*.rpm
+            src-tauri/target/release/bundle/*/*.msi
+            src-tauri/target/release/bundle/*/*-setup.exe
+            src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
       - name: Check the THIRD-PARTY-NOTICES.txt files
         if: runner.os == 'Linux'
         run: |
@@ -293,6 +319,7 @@ jobs:
     name: Android bundle (AAB + APK)
     needs: create-release
     runs-on: ubuntu-latest
+    timeout-minutes: 80
     permissions:
       contents: write
     steps:
@@ -318,19 +345,21 @@ jobs:
 
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:
-          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0 ndk;${{ env.NDK_VERSION }}'
 
-      - name: Set up NDK
-        id: ndk
-        uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1.6.0
-        with:
-          ndk-version: r26d
-          add-to-path: false
-
-      - name: Export NDK env
+      # The Tauri CLI ignores NDK_HOME and takes the newest NDK in the SDK, so
+      # the pin holds only when the runner's other NDKs are gone. The runner
+      # sets the ANDROID_NDK variables to one of those, and build scripts
+      # read them.
+      - name: Keep only the pinned NDK
         run: |
-          echo "ANDROID_NDK_ROOT=${{ steps.ndk.outputs.ndk-path }}" >> "$GITHUB_ENV"
-          echo "NDK_HOME=${{ steps.ndk.outputs.ndk-path }}"        >> "$GITHUB_ENV"
+          set -euo pipefail
+          ndk="$ANDROID_HOME/ndk/$NDK_VERSION"
+          test -d "$ndk"
+          find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 ! -name "$NDK_VERSION" -exec rm -rf {} +
+          for name in NDK_HOME ANDROID_NDK ANDROID_NDK_HOME ANDROID_NDK_LATEST_HOME ANDROID_NDK_ROOT; do
+            echo "$name=$ndk" >> "$GITHUB_ENV"
+          done
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -373,7 +402,22 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ env.PUBLISH == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ env.PUBLISH == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+          # Maven Central sometimes answers 429 for longer than Gradle's three
+          # tries over 3 s. Each wait doubles, so eight tries span two minutes.
+          GRADLE_OPTS: -Dorg.gradle.internal.repository.max.tentatives=8
         run: pnpm tauri android build --apk --aab
+
+      - name: Keep the dry run's bundles
+        if: env.PUBLISH != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bundles-android
+          path: |
+            src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk
+            src-tauri/gen/android/app/build/outputs/bundle/universalRelease/*.aab
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
 
       - name: Upload Android artefacts to release
         if: env.PUBLISH == 'true'
@@ -407,6 +451,7 @@ jobs:
     needs: [create-release, desktop]
     if: github.event_name == 'push' && github.repository == 'jannikgohr/mindstream-notes'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:

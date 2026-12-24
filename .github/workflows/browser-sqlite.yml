@@ -55,8 +55,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Time limits follow the rule in test.yml: about 2-3x the p95 of green runs.
-# Both jobs stay on Ubuntu 24.04 until we move on purpose: on 26.04 runners
-# apt-get update fails on a Microsoft source that answers 403.
+# Both jobs stay on Ubuntu 24.04, the system release.yml builds on.
 jobs:
   # Whether this run tests anything: not for a draft, nor for a head the PR
   # has left. Asked of the API; see "Read the PR's current state" in test.yml.

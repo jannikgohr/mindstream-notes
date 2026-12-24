@@ -5,8 +5,7 @@ import { fileURLToPath } from 'node:url';
 /** Labels that rerun the checks when added. Any other label is ignored. */
 export const RERUN_LABELS = ['ci:app-e2e', 'ci:all-os'];
 
-// Linux stays on 24.04 until we move on purpose: on 26.04 runners apt-get
-// update fails on a Microsoft source that answers 403.
+// The Linux system release.yml builds the .deb and AppImage on.
 const LINUX = ['ubuntu-24.04'];
 const ALL_SYSTEMS = ['ubuntu-24.04', 'windows-latest', 'macos-latest'];
 

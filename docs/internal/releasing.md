@@ -14,12 +14,13 @@ page. Apps installed from Google Play get it only from the Play listing.
 
 Every other run of the workflow is a dry run: it checks `compatibility.json` and
 the release notes, builds and signs every bundle as a tag would, with a
-throwaway updater key and Android keystore, and publishes nothing. Pull requests
+throwaway updater key and Android keystore, and publishes nothing. The bundles
+stay on the run as artifacts for three days. Pull requests
 that change the workflow, `tauri.conf.json`, the Android project or the
 compatibility check run it, so do Dependabot's action bumps, and it runs weekly
 on `main` and by hand from the Actions tab. A dry run checks the version
-`package.json` names, so it fails at the compatibility check after a break lands
-and before the version bump names the breaking release.
+`package.json` names, or the one `last_breaking` names when that is newer, as it
+is after a break lands and before the version bump.
 [`pages.yml`](../../.github/workflows/pages.yml) does the same for the web demo:
 pull requests that change the demo and a weekly run build and test it, and only
 a published release or a manual run deploys it.
@@ -47,7 +48,10 @@ a published release or a manual run deploys it.
    [build performance](build-performance.md)):
    `MINDSTREAM_E2E_PRODUCTION_PROFILE=1 pnpm test:e2e:app`.
 4. Tag the commit `vX.Y.Z` and push the tag.
-5. When the workflow is done, install the bundles, check the update from the
+5. A macOS job that ends cancelled with no steps never got a runner. Rerun the
+   failed jobs (`gh run rerun <run> --failed`): they add to the same draft, and
+   `latest.json` is written once every desktop job has passed.
+   When the workflow is done, install the bundles, check the update from the
    previous release, read the draft and publish it. Fix a mistake in the notes
    on `main` as well as in the draft, so the repository keeps what was
    published.
