@@ -201,6 +201,7 @@
     "data.importNotes.chooseSource.file": "Choose a file",
     "data.importNotes.chooseSource.fileHint": "Evernote .enex or Joplin .jex",
     "data.importNotes.field.format": "Format",
+    "data.importNotes.format.wikilinks": "[[Wikilinks]] stay plain text in this format. To turn them into links between notes, choose {format}.",
     "data.importNotes.field.folderName": "Import into a new folder called",
     "data.importNotes.field.destination": "Inside",
     "data.importNotes.field.unresolvedLinks": "Links to notes that aren't in the import",

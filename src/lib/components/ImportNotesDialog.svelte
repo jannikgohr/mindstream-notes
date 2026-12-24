@@ -272,20 +272,37 @@
         </AlertDialog.Description>
 
         <div class="mt-4 grid gap-3 text-sm">
-          <label class="grid gap-1">
-            <span class="text-xs text-muted-foreground">
-              {tUi('data.importNotes.field.format')}
-            </span>
-            <select
-              bind:value={kind}
-              class="h-8 rounded-md border border-input bg-background px-2 text-sm"
-            >
-              {#each api.IMPORT_SOURCE_KINDS as option (option)}
-                <option value={option}>{tUi(sourceKindLabelKey(option))}</option
-                >
-              {/each}
-            </select>
-          </label>
+          <div class="grid gap-1">
+            <label class="grid gap-1">
+              <span class="text-xs text-muted-foreground">
+                {tUi('data.importNotes.field.format')}
+              </span>
+              <select
+                bind:value={kind}
+                aria-describedby={kind === 'gfm'
+                  ? 'import-wikilinks-hint'
+                  : undefined}
+                class="h-8 rounded-md border border-input bg-background px-2 text-sm"
+              >
+                {#each api.IMPORT_SOURCE_KINDS as option (option)}
+                  <option value={option}
+                    >{tUi(sourceKindLabelKey(option))}</option
+                  >
+                {/each}
+              </select>
+            </label>
+            {#if kind === 'gfm'}
+              <p
+                id="import-wikilinks-hint"
+                class="text-xs text-muted-foreground"
+              >
+                {tUi('data.importNotes.format.wikilinks').replace(
+                  '{format}',
+                  tUi(sourceKindLabelKey('obsidian'))
+                )}
+              </p>
+            {/if}
+          </div>
 
           <label class="grid gap-1">
             <span class="text-xs text-muted-foreground">
