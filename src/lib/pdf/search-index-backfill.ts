@@ -28,7 +28,7 @@ import { pdfAssetIdFromBody } from './viewer-helpers';
 let running = false;
 let rerunQueued = false;
 let listenerArmed = false;
-const resweep = deferWhileHidden(() => void sweep());
+const sweepWhenSeen = deferWhileHidden(() => void sweep());
 
 /** Yield to the browser between PDFs so indexing never blocks interaction. */
 function idle(): Promise<void> {
@@ -95,20 +95,22 @@ async function sweep(): Promise<void> {
 /**
  * Kick off PDF search indexing for this window and keep it fresh: an initial
  * sweep plus a re-sweep whenever a sync pull completes (which may have brought
- * in new PDF notes), deferred while the window is hidden. Safe to call more
- * than once — only the first call arms the sync listener, and overlapping
- * sweeps coalesce.
+ * in new PDF notes). Each waits while the window is hidden, as after a launch
+ * into the tray. Safe to call more than once — only the first call arms the
+ * sync listener, and overlapping sweeps coalesce.
  */
 export function startPdfSearchIndexing(): void {
-  void sweep();
+  sweepWhenSeen.request();
   if (listenerArmed) return;
   listenerArmed = true;
-  void listen(TauriEventName.SyncCompleted, resweep.request).catch((err) => {
-    listenerArmed = false;
-    console.warn('[pdf-index] sync listener registration failed', err);
-  });
+  void listen(TauriEventName.SyncCompleted, sweepWhenSeen.request).catch(
+    (err) => {
+      listenerArmed = false;
+      console.warn('[pdf-index] sync listener registration failed', err);
+    }
+  );
   // Recognized handwriting was written or removed; its notes' text is gone.
-  void listen(TauriEventName.IndexStale, resweep.request).catch((err) =>
+  void listen(TauriEventName.IndexStale, sweepWhenSeen.request).catch((err) =>
     console.warn('[pdf-index] index-stale listener registration failed', err)
   );
 }

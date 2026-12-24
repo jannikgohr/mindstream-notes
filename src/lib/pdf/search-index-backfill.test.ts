@@ -128,8 +128,8 @@ describe('startPdfSearchIndexing', () => {
     expect(setPdfTextMock).not.toHaveBeenCalledWith('bad', expect.anything());
   });
 
-  it('re-sweeps after a sync only once the window is seen again', async () => {
-    let visibility: DocumentVisibilityState = 'visible';
+  it('sweeps, at the start and after a sync, only while the window is seen', async () => {
+    let visibility: DocumentVisibilityState = 'hidden';
     Object.defineProperty(document, 'visibilityState', {
       configurable: true,
       get: () => visibility
@@ -139,6 +139,10 @@ describe('startPdfSearchIndexing', () => {
     });
     const { startPdfSearchIndexing } = await importBackfill();
     startPdfSearchIndexing();
+    expect(pdfNotesMissingTextMock).not.toHaveBeenCalled();
+
+    visibility = 'visible';
+    document.dispatchEvent(new Event('visibilitychange'));
     await vi.waitFor(() =>
       expect(pdfNotesMissingTextMock).toHaveBeenCalledTimes(1)
     );
