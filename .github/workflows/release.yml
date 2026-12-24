@@ -30,11 +30,10 @@
 #   TAURI_SIGNING_PRIVATE_KEY           contents of ~/.tauri/mindstream-notes.key
 #   TAURI_SIGNING_PRIVATE_KEY_PASSWORD  passphrase chosen at `tauri signer generate`
 #   ANDROID_KEYSTORE_BASE64             `base64 -w0 keystore.jks`
-#   ANDROID_KEYSTORE_PASSWORD           store password
 #   ANDROID_KEY_ALIAS                   key alias inside the store (e.g. `key2`)
-#   ANDROID_KEY_PASSWORD                key password (often == store password)
+#   ANDROID_KEY_PASSWORD                password of the store and of the key
 #
-# Recommended: put the four signing secrets in a GitHub Environment named
+# Recommended: put the signing secrets in a GitHub Environment named
 # `release` with required reviewers, and add `environment: release` to
 # every job below. That gates the signing keys behind a manual approval.
 
