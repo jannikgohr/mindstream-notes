@@ -138,9 +138,15 @@ const WINDOW_STATE_FLAGS: StateFlags = StateFlags::SIZE
 /// Failures here are logged but non-fatal: the rest of the app still
 /// boots so the user can use local-only features; signin/signout will
 /// surface a clear "no keyring store" error when they're invoked.
+///
+/// Tried again on the next call after a failure: on Linux the user can start
+/// a Secret Service provider while the app runs.
 pub(crate) fn ensure_keyring() {
-    static KEYRING_INIT: std::sync::Once = std::sync::Once::new();
-    KEYRING_INIT.call_once(init_keyring);
+    static INIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = INIT.lock().unwrap_or_else(|e| e.into_inner());
+    if keyring_core::get_default_store().is_none() {
+        init_keyring();
+    }
 }
 
 fn init_keyring() {
@@ -314,7 +320,11 @@ pub fn run() {
             }
         });
     #[cfg(not(desktop))]
-    let app_handle = tauri::Builder::default();
+    let app_handle = tauri::Builder::default().on_window_event(|_, event| match event {
+        tauri::WindowEvent::Suspended => plugins::jobs::BACKGROUND.set(true),
+        tauri::WindowEvent::Resumed => plugins::jobs::BACKGROUND.set(false),
+        _ => {}
+    });
 
     #[cfg(desktop)]
     let app_handle = if environment::os_integrations_enabled() {

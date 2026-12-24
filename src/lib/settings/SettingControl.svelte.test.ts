@@ -9,6 +9,7 @@ vi.mock('./store.svelte', () => ({
   setSettingValue: vi.fn(() => Promise.resolve()),
   resetSettingValue: vi.fn(() => Promise.resolve())
 }));
+vi.mock('$lib/components/toast.svelte', () => ({ pushToast: vi.fn() }));
 vi.mock('$lib/api/auth.svelte', () => ({ authSession: { current: null } }));
 vi.mock('./registry.svelte', () => ({
   CUSTOM_COMPONENT_LOADERS: {},
@@ -26,10 +27,13 @@ vi.mock('./i18n.svelte', () => ({
   tLabel: (_ns: string, id: string) => id,
   tDescription: () => '',
   tUi: (key: string) => key,
+  tUiFormat: (key: string, vars: Record<string, string>) =>
+    `${key} ${vars.error}`,
   tValue: (_id: string, value: string) => value
 }));
 
 import SettingControl from './SettingControl.svelte';
+import { pushToast } from '$lib/components/toast.svelte';
 import { resetSettingValue, setSettingValue } from './store.svelte';
 import type { Setting } from './types';
 
@@ -120,15 +124,84 @@ describe('SettingControl secret', () => {
     expect(setSettingValue).toHaveBeenCalledWith(apiKey.id, 'sk-2');
   });
 
-  it('saves what was typed when the settings close', async () => {
+  it('keeps what was typed and says why when it cannot be saved', async () => {
+    const { getByLabelText, findByRole, queryByRole } = render(SettingControl, {
+      setting: apiKey
+    });
+    const field = getByLabelText('plugins.example.api-key') as HTMLInputElement;
+    vi.mocked(setSettingValue).mockRejectedValueOnce({
+      code: 'refused',
+      message: 'no keystore',
+      reason: 'keystore_unavailable'
+    });
+    await fireEvent.input(field, { target: { value: 'sk-4' } });
+    await fireEvent.keyDown(field, { key: 'Enter' });
+    expect((await findByRole('alert')).textContent?.trim()).toBe(
+      'settings.secret.noKeystore'
+    );
+    expect(field.value).toBe('sk-4');
+
+    vi.mocked(setSettingValue).mockRejectedValueOnce(new Error('disk full'));
+    await fireEvent.keyDown(field, { key: 'Enter' });
+    expect((await findByRole('alert')).textContent?.trim()).toBe(
+      'settings.secret.failed disk full'
+    );
+
+    await fireEvent.keyDown(field, { key: 'Enter' });
+    expect(setSettingValue).toHaveBeenLastCalledWith(apiKey.id, 'sk-4');
+    expect(queryByRole('alert')).toBeNull();
+    expect(field.value).toBe('');
+  });
+
+  it('drops the error with the text it was about', async () => {
+    const { getByLabelText, findByRole, queryByRole } = render(SettingControl, {
+      setting: apiKey
+    });
+    const field = getByLabelText('plugins.example.api-key') as HTMLInputElement;
+    vi.mocked(setSettingValue).mockRejectedValueOnce(new Error('disk full'));
+    await fireEvent.input(field, { target: { value: 'sk-5' } });
+    await fireEvent.keyDown(field, { key: 'Enter' });
+    await findByRole('alert');
+    await fireEvent.input(field, { target: { value: '' } });
+    await fireEvent.focusOut(field);
+    expect(queryByRole('alert')).toBeNull();
+  });
+
+  it('does not bring back a text that a later save replaced', async () => {
+    const { getByLabelText, queryByRole } = render(SettingControl, {
+      setting: apiKey
+    });
+    const field = getByLabelText('plugins.example.api-key') as HTMLInputElement;
+    let fail = (_: Error) => {};
+    vi.mocked(setSettingValue).mockReturnValueOnce(
+      new Promise((_, reject) => (fail = reject))
+    );
+    for (const value of ['sk-6', 'sk-7']) {
+      await fireEvent.input(field, { target: { value } });
+      await fireEvent.keyDown(field, { key: 'Enter' });
+    }
+    fail(new Error('disk full'));
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(field.value).toBe('');
+    expect(queryByRole('alert')).toBeNull();
+  });
+
+  it('saves what was typed when the settings close, and says when it cannot', async () => {
     const { getByLabelText, unmount } = render(SettingControl, {
       setting: apiKey
     });
     await fireEvent.input(getByLabelText('plugins.example.api-key'), {
       target: { value: 'sk-3' }
     });
+    vi.mocked(setSettingValue).mockRejectedValueOnce(new Error('disk full'));
     unmount();
     expect(setSettingValue).toHaveBeenCalledWith(apiKey.id, 'sk-3');
+    await vi.waitFor(() =>
+      expect(pushToast).toHaveBeenCalledWith(
+        'plugins.example.api-key: settings.secret.failed disk full',
+        { variant: 'error', durationMs: 0 }
+      )
+    );
   });
 });
 

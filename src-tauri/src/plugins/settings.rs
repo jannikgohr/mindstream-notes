@@ -159,11 +159,13 @@ pub fn secrets_key(app: &tauri::AppHandle) -> Option<keyring_core::Entry> {
 }
 
 fn keystore_unavailable() -> AppError {
-    AppError::InvalidArg(
-        "the system keystore is not available, so secret settings cannot be saved or read. \
-         On Linux this needs a Secret Service provider such as GNOME Keyring or KeePassXC."
-            .into(),
-    )
+    AppError::Refused {
+        reason: "keystore_unavailable",
+        message:
+            "The system keystore is not available, so secret settings cannot be saved or read. \
+             On Linux this needs a Secret Service provider such as GNOME Keyring or KeePassXC."
+                .into(),
+    }
 }
 
 fn unreadable(key: &str) -> AppError {
@@ -739,7 +741,14 @@ mod tests {
         let keystore = mock_keystore();
         let value = serde_json::json!("sk-new");
 
-        assert!(set_secret(&root, None, &plugin, "api-key", Some(&value)).is_err());
+        // The settings show their own text for this reason.
+        assert!(matches!(
+            set_secret(&root, None, &plugin, "api-key", Some(&value)),
+            Err(AppError::Refused {
+                reason: "keystore_unavailable",
+                ..
+            })
+        ));
         set_secret(&root, Some(&keystore), &plugin, "api-key", Some(&value)).unwrap();
         assert!(secret(&root, None, &plugin.id, "api-key").is_err());
 

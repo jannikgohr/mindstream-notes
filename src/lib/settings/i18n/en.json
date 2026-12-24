@@ -1290,6 +1290,8 @@
     "settings.secret.show": "Show",
     "settings.secret.hide": "Hide",
     "settings.secret.clear": "Clear",
+    "settings.secret.failed": "This wasn't saved: {error}",
+    "settings.secret.noKeystore": "The system keystore isn't available, so this wasn't saved. On Linux, start a service such as GNOME Keyring or KeePassXC, then try again.",
     "data.recognizedText.active": "Recognizer on this device",
     "data.recognizedText.none": "None",
     "data.recognizedText.remove.button": "Remove recognized text",

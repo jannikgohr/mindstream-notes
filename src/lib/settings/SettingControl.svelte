@@ -8,8 +8,10 @@
   import { onDestroy, type Component } from 'svelte';
   import { CircleHelp, Eye, EyeOff, Loader2 } from '@lucide/svelte';
   import { tooltip } from '$lib/actions/tooltip';
+  import { pushToast } from '$lib/components/toast.svelte';
   import { Button } from '$lib/components/ui/button';
   import { authSession } from '$lib/api/auth.svelte';
+  import { isCommandError, toErrorMessage } from '$lib/api/errors';
   import {
     getSettingValue,
     isModified,
@@ -22,7 +24,7 @@
     INFO_VALUES,
     SETTING_ACTIONS
   } from './registry.svelte';
-  import { tDescription, tLabel, tUi, tValue } from './i18n.svelte';
+  import { tDescription, tLabel, tUi, tUiFormat, tValue } from './i18n.svelte';
   import SettingSelect from './SettingSelect.svelte';
   import PickerSelect from './PickerSelect.svelte';
   import { folderOptions, noteOptions, tagOptions } from './pickers.svelte';
@@ -105,6 +107,9 @@
 
   function reset() {
     textDraft = null;
+    secretDraft = '';
+    secretError = null;
+    secretSaves++;
     void resetSettingValue(setting.id).catch(() => {});
   }
 
@@ -117,15 +122,45 @@
   /** What is being typed into a secret, kept only until it is saved. */
   let secretDraft = $state('');
   let secretVisible = $state(false);
+  let secretError = $state<unknown>(null);
+  const secretProblem = $derived(
+    secretError === null ? null : secretFailure(secretError)
+  );
+  /** Tells a save that a later one or a Clear has replaced it. */
+  let secretSaves = 0;
+  let closed = false;
+
+  function secretFailure(error: unknown) {
+    return isCommandError(error) && error.reason === 'keystore_unavailable'
+      ? tUi('settings.secret.noKeystore')
+      : tUiFormat('settings.secret.failed', { error: toErrorMessage(error) });
+  }
 
   function saveSecret() {
-    if (secretDraft !== '') commit(secretDraft);
+    const draft = secretDraft;
     secretDraft = '';
     secretVisible = false;
+    secretError = null;
+    if (draft === '') return;
+    const save = ++secretSaves;
+    setSettingValue(setting.id, draft).catch((error) => {
+      if (save !== secretSaves) return;
+      if (closed) {
+        pushToast(`${label}: ${secretFailure(error)}`, {
+          variant: 'error',
+          durationMs: 0
+        });
+        return;
+      }
+      secretError = error;
+      // Typed anew meanwhile: that is saved next.
+      if (secretDraft === '') secretDraft = draft;
+    });
   }
 
   // Firefox and WebKit fire no blur when closing the settings removes a field.
   onDestroy(() => {
+    closed = true;
     saveText();
     saveSecret();
   });
@@ -228,6 +263,15 @@
     {/if}
     {#if warning}
       <p class="mt-1 text-xs text-destructive" role="status">{warning}</p>
+    {/if}
+    {#if secretProblem}
+      <p
+        id="{setting.id}-problem"
+        class="mt-1 text-xs text-destructive"
+        role="alert"
+      >
+        {secretProblem}
+      </p>
     {/if}
 
     <!--
@@ -373,6 +417,10 @@
             autocomplete="off"
             spellcheck="false"
             aria-label={label}
+            aria-invalid={secretProblem !== null}
+            aria-describedby={secretProblem
+              ? `${setting.id}-problem`
+              : undefined}
             class="h-11 w-full rounded-md border border-input bg-background pl-2 pr-9 text-sm desk:h-8 desk:w-44 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
           <!-- A pointer press would take focus from the field and save the draft. -->
@@ -396,7 +444,13 @@
           </button>
         </div>
         {#if saved}
-          <Button variant="ghost" size="sm" onclick={reset}>
+          <!-- As with the eye: a draft in the field is dropped, not saved. -->
+          <Button
+            variant="ghost"
+            size="sm"
+            onmousedown={(e: MouseEvent) => e.preventDefault()}
+            onclick={reset}
+          >
             {tUi('settings.secret.clear')}
           </Button>
         {/if}

@@ -3,6 +3,7 @@
 //! shared in `storage-core`'s `plugin_jobs`.
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -21,6 +22,47 @@ use crate::error::{AppError, AppResult};
 const TICK: Duration = Duration::from_secs(1);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// Whether a phone shows another app, and how often it went to one. Android
+/// blocks a hidden app's requests, and cuts one in flight.
+pub(crate) struct Background {
+    now: AtomicBool,
+    times: AtomicU32,
+}
+
+pub(crate) static BACKGROUND: Background = Background::new();
+
+impl Background {
+    pub(crate) const fn new() -> Self {
+        Self {
+            now: AtomicBool::new(false),
+            times: AtomicU32::new(0),
+        }
+    }
+
+    #[cfg_attr(not(mobile), allow(dead_code))]
+    pub(crate) fn set(&self, hidden: bool) {
+        self.now.store(hidden, Ordering::SeqCst);
+        // After `now`: a request that starts in between sees one of the two.
+        if hidden {
+            self.times.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    /// Runs `request` and says whether it failed with the app hidden for some
+    /// of its time, which tells nothing about the server.
+    async fn cut_off<T, E>(
+        &self,
+        request: impl std::future::Future<Output = Result<T, E>>,
+    ) -> (Result<T, E>, bool) {
+        let before = self.times.load(Ordering::SeqCst);
+        let started_hidden = self.now.load(Ordering::SeqCst);
+        let result = request.await;
+        let hidden = started_hidden || self.times.load(Ordering::SeqCst) != before;
+        let cut_off = hidden && result.is_err();
+        (result, cut_off)
+    }
+}
+
 fn now() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
@@ -31,8 +73,9 @@ pub fn spawn(app: AppHandle) {
         let mut recovered = false;
         loop {
             tokio::time::sleep(TICK).await;
-            // TODO: also pause while the Android app is in the background. Only
-            // the vault's own pause stops jobs there today.
+            if BACKGROUND.now.load(Ordering::SeqCst) {
+                continue;
+            }
             let Ok(_job) = app.state::<crate::vault_jobs::Jobs>().enter() else {
                 continue;
             };
@@ -248,10 +291,14 @@ async fn run_job(
     if cancel.is_cancelled() {
         return Ok(());
     }
-    let result = tokio::select! {
-        result = send(&request, headers) => result,
+    let (result, cut_off) = tokio::select! {
+        sent = BACKGROUND.cut_off(send(&request, headers)) => sent,
         _ = cancelled(cancel) => return Ok(()),
     };
+    if cut_off {
+        db.with_conn(|c| Ok(plugin_jobs::release(c, job.id)?))?;
+        return Ok(());
+    }
     let retryable = match &result {
         Ok(response) => request::retryable_status(response.status),
         Err(error) => error.kind == "transport" || error.kind == "timeout",
