@@ -385,7 +385,31 @@
           "content": [
             {
               "type": "text",
-              "text": "keep   "
+              "text": "keep   \n\t\n  \nend\t"
+            }
+          ]
+        },
+        {
+          "type": "code_block",
+          "attrs": {
+            "language": "js"
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "````  \n```  "
+            }
+          ]
+        },
+        {
+          "type": "code_block",
+          "attrs": {
+            "language": "LaTeX"
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "x = 1  \ny"
             }
           ]
         },
@@ -394,7 +418,251 @@
         }
       ]
     },
-    "markdown": "```\nkeep\n```\n\n"
+    "markdown": "```\nkeep   \n\t\n  \nend\t\n```\n\n`````js\n````  \n```  \n`````\n\n$$\nx = 1\ny\n$$\n\n"
+  },
+  {
+    "name": "code with trailing spaces in a quote, a list and a footnote",
+    "doc": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "blockquote",
+          "content": [
+            {
+              "type": "code_block",
+              "attrs": {
+                "language": ""
+              },
+              "content": [
+                {
+                  "type": "text",
+                  "text": "quote  \n\n  \nend"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "bullet_list",
+          "attrs": {
+            "spread": false
+          },
+          "content": [
+            {
+              "type": "list_item",
+              "attrs": {
+                "label": "•",
+                "listType": "bullet",
+                "spread": false,
+                "checked": null
+              },
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "item"
+                    }
+                  ]
+                },
+                {
+                  "type": "code_block",
+                  "attrs": {
+                    "language": ""
+                  },
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "item  \n\nend"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "list_item",
+              "attrs": {
+                "label": "•",
+                "listType": "bullet",
+                "spread": false,
+                "checked": true
+              },
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "``` task"
+                    }
+                  ]
+                },
+                {
+                  "type": "code_block",
+                  "attrs": {
+                    "language": ""
+                  },
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "task  "
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "footnote_definition",
+          "attrs": {
+            "label": "a]b"
+          },
+          "content": [
+            {
+              "type": "code_block",
+              "attrs": {
+                "language": ""
+              },
+              "content": [
+                {
+                  "type": "text",
+                  "text": "note  "
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "paragraph"
+        }
+      ]
+    },
+    "markdown": "> ```\n> quote  \n>\n>   \n> end\n> ```\n\n- item\n  ```\n  item  \n\n  end\n  ```\n- [x] \\`\\`\\` task\n  ```\n  task  \n  ```\n\n[^a\\]b]: ```\n    note  \n    ```\n\n"
+  },
+  {
+    "name": "code with trailing spaces after backticks that are no fence",
+    "doc": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "Use ``` "
+            },
+            {
+              "type": "text",
+              "text": "here",
+              "marks": [
+                {
+                  "type": "strong",
+                  "attrs": {
+                    "marker": "*"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "link",
+              "marks": [
+                {
+                  "type": "link",
+                  "attrs": {
+                    "href": "https://example.com/```",
+                    "title": null
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "code_block",
+          "attrs": {
+            "language": ""
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "keep  "
+            }
+          ]
+        },
+        {
+          "type": "bullet_list",
+          "attrs": {
+            "spread": false
+          },
+          "content": [
+            {
+              "type": "list_item",
+              "attrs": {
+                "label": "•",
+                "listType": "bullet",
+                "spread": false,
+                "checked": true
+              },
+              "content": [
+                {
+                  "type": "paragraph"
+                },
+                {
+                  "type": "code_block",
+                  "attrs": {
+                    "language": ""
+                  },
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "task  "
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "footnote_definition",
+          "attrs": {
+            "label": "a`b"
+          },
+          "content": [
+            {
+              "type": "code_block",
+              "attrs": {
+                "language": ""
+              },
+              "content": [
+                {
+                  "type": "text",
+                  "text": "note  "
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "after  "
+            }
+          ]
+        }
+      ]
+    },
+    "markdown": "Use ``` **here**\n\n[link](https://example.com/```)\n\n```\nkeep  \n```\n\n-\n[x]   ```\n  task  \n  ```\n\n[^a`b]: ```\n    note  \n    ```\n\nafter\n"
   },
   {
     "name": "bullet list",
