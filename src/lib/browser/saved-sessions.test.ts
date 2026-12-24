@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { SavedSession } from './credentials';
 import { createSavedSessions, type SessionStore } from './saved-sessions';
 
@@ -173,12 +173,22 @@ describe('restoring and tab-only sign-ins', () => {
     expect(kept.has('v')).toBe(false);
   });
 
+  it('tries a kept session again that could not be read', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { store } = memoryStore();
+    store.recall = async () => {
+      throw new Error('busy');
+    };
+    const saved = createSavedSessions(store);
+    expect(await saved.restore('v', async () => {})).toBe(false);
+  });
+
   it('restores a kept session, and forgets one that no longer opens', async () => {
     const { store, kept } = memoryStore();
     kept.set('v', session);
     const saved = createSavedSessions(store);
     const opened: SavedSession[] = [];
-    await saved.restore('v', async (s) => opened.push(s));
+    expect(await saved.restore('v', async (s) => opened.push(s))).toBe(true);
     expect(opened).toEqual([session]);
     expect(kept.has('v')).toBe(true);
 

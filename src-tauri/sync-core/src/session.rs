@@ -2,6 +2,7 @@
 //! behind on the device.
 
 use etebase::Account;
+use mindstream_storage_core::trash_retention;
 
 use crate::db::Db;
 use crate::error::AppResult;
@@ -41,6 +42,8 @@ pub fn reset_sync_cursors(db: &Db) -> AppResult<()> {
         tx.execute("UPDATE account SET stoken = NULL", [])?;
         tx.execute("DELETE FROM moves_seen", [])?;
         tx.execute("DELETE FROM quarantine", [])?;
+        // What the user sets while signed out counts at the next sign-in.
+        trash_retention::signed_out(&tx)?;
         // The room keys kept here were sealed for the session that is
         // ending. Nothing can open them once its secret is gone, and the
         // next sign-in brings them again.

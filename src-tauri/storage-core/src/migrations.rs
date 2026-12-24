@@ -797,6 +797,27 @@ const MIGRATIONS: &[Migration] = &[
             WHERE pushed_etag IS NOT NULL;
     "#,
     },
+    Migration {
+        to: 9,
+        sql: r#"
+        -- How long the account keeps its trash (`trash_retention`), in days,
+        -- 0 for forever. `days` is the vault record's value when a sync last
+        -- read it, NULL while nobody has chosen one, and `read_at` when a
+        -- sync of this run last stood by it. `pick` is this device's change,
+        -- not sent yet. `offered` says that the setting the device had when
+        -- it signed in has been taken into account. Signing out moves `days`
+        -- to `had`, so that only a setting changed since then is offered.
+        CREATE TABLE trash_retention (
+            id      INTEGER PRIMARY KEY CHECK (id = 1),
+            days    INTEGER CHECK (days >= 0),
+            read_at INTEGER CHECK (read_at > 0),
+            pick    INTEGER CHECK (pick >= 0),
+            had     INTEGER CHECK (had >= 0),
+            offered INTEGER NOT NULL DEFAULT 0 CHECK (offered IN (0, 1))
+        ) STRICT;
+        INSERT INTO trash_retention (id) VALUES (1);
+    "#,
+    },
 ];
 
 /// What a database file is to this app.

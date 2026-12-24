@@ -11,8 +11,13 @@ vi.mock('$lib/editor/suspend-flush', () => ({
   flushPendingEditorSaves: () => flushPendingEditorSaves()
 }));
 
-const { etebaseLogin, etebaseLogout, checkEtebaseServerUrl } =
-  await import('./auth.svelte');
+const {
+  authSession,
+  etebaseLogin,
+  etebaseLogout,
+  checkEtebaseServerUrl,
+  refreshAuthSession
+} = await import('./auth.svelte');
 
 function setTauri(on: boolean): void {
   if (on) {
@@ -106,4 +111,19 @@ describe('auth session policy reload', () => {
     expect(invoke).toHaveBeenCalledWith('etebase_logout', undefined);
     expect(reload).toHaveBeenCalledOnce();
   });
+});
+
+it('tells a session that could not be read from being signed out', async () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  // The one from loading the module.
+  await refreshAuthSession();
+  invoke.mockRejectedValueOnce(new Error('keyring locked'));
+  await refreshAuthSession();
+  expect(authSession.initialised).toBe(true);
+  expect(authSession.current).toBeNull();
+  expect(authSession.known).toBe(false);
+
+  invoke.mockResolvedValueOnce(null);
+  await refreshAuthSession();
+  expect(authSession.known).toBe(true);
 });

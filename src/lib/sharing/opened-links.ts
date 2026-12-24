@@ -15,6 +15,7 @@ import { isTauri } from '$lib/api/core';
 import { browserStorageEnabled } from '$lib/browser/commands';
 import { listen, TauriEventName } from '$lib/api/events';
 import { takePendingInviteLink } from '$lib/api/sharing';
+import { isMainWindow } from '$lib/api/window';
 import { openJoinLinkDialog } from '$lib/components/join-link-dialog.svelte';
 import { parseInviteLink } from './invite-link';
 
@@ -36,18 +37,6 @@ export async function showOpenedInviteLink(): Promise<boolean> {
   if (link === null || parseInviteLink(link) === null) return false;
   openJoinLinkDialog(link);
   return true;
-}
-
-/** Whether this is the app's main window, and not one a note was opened in. */
-async function isMainWindow(): Promise<boolean> {
-  try {
-    const { getCurrentWebviewWindow } =
-      await import('@tauri-apps/api/webviewWindow');
-    return getCurrentWebviewWindow().label === 'main';
-  } catch (err) {
-    console.warn('[deep-link] window label probe unavailable', err);
-    return false;
-  }
 }
 
 /**

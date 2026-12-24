@@ -11,6 +11,7 @@ import type {
   CreateCollectionInput,
   UpdateCollectionInput
 } from '../api/collections';
+import type { AccountRetention } from '../api/data';
 import type { SearchFilters, SearchHit } from '../api/search';
 import type {
   Asset,
@@ -106,7 +107,18 @@ export interface BrowserCommands {
   insert_demo_notes: Operation<{ notes: DemoNote[] }, string[]>;
   trash_counts: Operation<{ olderThanDays?: number }, BatchCounts>;
   empty_trash: Operation<Empty, BatchCounts>;
-  sweep_trash_retention: Operation<{ days: number }, number>;
+  sweep_trash_retention: Operation<
+    { days: number; signedIn?: boolean },
+    number
+  >;
+  settle_trash_retention: Operation<
+    { days: number | null; signedIn: boolean },
+    AccountRetention
+  >;
+  choose_trash_retention: Operation<
+    { days: number; shown: number | null },
+    AccountRetention
+  >;
   pdf_notes_missing_text: Operation<Empty, string[]>;
   pdf_note_needs_text: Operation<{ noteId: string }, boolean>;
   set_pdf_text: Operation<
@@ -238,6 +250,8 @@ const commands = {
   trash_counts: true,
   empty_trash: true,
   sweep_trash_retention: true,
+  settle_trash_retention: true,
+  choose_trash_retention: true,
   pdf_notes_missing_text: true,
   pdf_note_needs_text: true,
   set_pdf_text: true,

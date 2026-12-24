@@ -469,6 +469,11 @@ async function remote(args: RemoteArgs): Promise<unknown> {
   }
   if (!database || scope !== 'vault' || closing)
     throw { code: 'closed', message: 'Vault storage has not been opened' };
+  if (command === 'session' && sessionRestoreNeeded)
+    throw {
+      code: 'worker',
+      message: 'The saved sign-in could not be restored yet'
+    };
   // Signed-out vaults stay on the slim storage engine without downloading the
   // sync Wasm just to report "not signed in" or null.
   if (!syncEngineLoaded) {
@@ -517,6 +522,7 @@ async function remote(args: RemoteArgs): Promise<unknown> {
       }),
       remember === true
     );
+    sessionRestoreNeeded = false;
     return {
       session: result.session,
       recovery_key: result.recovery_key,

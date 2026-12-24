@@ -268,7 +268,9 @@ is the proof.
 - **Proves:** the retention scheduler and the `sweep` cascade (the SQL is
   unit-tested; the boot wiring is not).
 - **Covered, in part:** `single/trash-retention.e2e.ts` asserts the fresh item
-  survives. The purge needs a hook to back-date `trashed_at`.
+  survives. The purge needs a hook to back-date `trashed_at`. The sync lab's
+  `31-trash-retention.ts` and `browser-sync/conformance.spec.ts` cover the
+  account's value, with old trash.
 
 ### 3.4 Unreferenced markdown assets swept on startup (P2)
 

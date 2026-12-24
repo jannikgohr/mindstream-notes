@@ -1,15 +1,11 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { resetVaultAccessForTests } from '$lib/storage/vault-access.svelte';
-import {
-  dismissTrashNotice,
-  mayPurgeTrash,
-  trashNotice
-} from './trash-notice.svelte';
+import { agreeToPurge, mayPurgeTrash, trashNotice } from './notice.svelte';
 
 const invoke = vi.hoisted(() => vi.fn());
-vi.mock('./vault', () => ({ invokeBrowser: invoke }));
-vi.mock('./commands', async (original) => ({
-  ...(await original<typeof import('./commands')>()),
+vi.mock('$lib/browser/vault', () => ({ invokeBrowser: invoke }));
+vi.mock('$lib/browser/commands', async (original) => ({
+  ...(await original<typeof import('$lib/browser/commands')>()),
   browserStorageEnabled: () => true
 }));
 
@@ -40,7 +36,7 @@ it('purges only once the user has agreed, whatever it found before', async () =>
   expect(await mayPurgeTrash(0)).toBe(false);
   expect(trashNotice.days).toBeNull();
 
-  dismissTrashNotice();
+  agreeToPurge();
   expect(await mayPurgeTrash(30)).toBe(true);
 });
 
@@ -62,7 +58,7 @@ it('ignores a count that the setting or the user has overtaken', async () => {
   slow();
   const hourly = mayPurgeTrash(7);
   await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(4));
-  dismissTrashNotice();
+  agreeToPurge();
   answer({ notes: 1, folders: 0 });
   expect(await hourly).toBe(false);
   expect(trashNotice.days).toBeNull();

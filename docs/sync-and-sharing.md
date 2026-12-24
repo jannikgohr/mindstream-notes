@@ -132,6 +132,23 @@ You can still rename, move, tag or trash it. If you had unsaved or unsynced
 changes to a note when it changed, they're kept in a note next to it, named
 `<title> (conflict, …)`.
 
+### How long trash is kept
+
+**Settings → Data → Trash retention** applies to your whole account. Change it
+on one device and every device shows the new value after its next sync. A new
+account keeps trash for 30 days.
+
+A device deletes old trash only after a sync has told it how long to keep it.
+One that is offline deletes nothing. If two devices change the setting before
+they sync, the longer time stays.
+
+In an account from before 0.5.2 nobody has chosen a value. A device where you
+changed the setting passes it on to the account. Otherwise the first device
+that finds older trash asks you, once for the account, and until you answer
+nothing is deleted.
+
+Signed out, a device goes by its own setting.
+
 ### Items sync can't read
 
 Sometimes the server holds an item this app can't read, for example one
@@ -184,7 +201,7 @@ notes in a folder you can only view.
 Sharing a folder shares the notes in its trash too, and the dialog says how
 many. Everyone in the folder sees its trash, but only the owner's devices
 empty it. **Empty trash** and the automatic cleanup on a member's device leave
-it alone.
+it alone. How long that trash stays is the owner's setting.
 
 **Sharing → Manage access…** lists everyone with access. Change someone's
 access there, or remove them, which takes the folder off their devices.

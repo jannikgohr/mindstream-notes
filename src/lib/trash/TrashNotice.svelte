@@ -2,7 +2,8 @@
   import { isMobile } from '$lib/platform';
   import { tUi, tUiCount } from '$lib/settings/i18n.svelte';
   import { openSettings, settingsDialog } from '$lib/settings/store.svelte';
-  import { dismissTrashNotice, trashNotice } from './trash-notice.svelte';
+  import { trashNotice } from './notice.svelte';
+  import { answerTrashNotice } from './retention.svelte';
 
   // Above the tab bar, whose Trash tab the notice sends people to.
   const mobile = isMobile();
@@ -15,7 +16,12 @@
       ? 'bottom-[calc(env(safe-area-inset-bottom)+5.5rem)]'
       : 'bottom-4'}"
   >
-    <p>{tUiCount('browser.trashNotice', trashNotice.days)}</p>
+    <p>
+      {tUiCount(
+        trashNotice.account ? 'trash.accountNotice' : 'browser.trashNotice',
+        trashNotice.days
+      )}
+    </p>
     <div class="flex flex-wrap justify-end gap-2">
       <button
         class="rounded border border-border px-2 py-1 hover:bg-accent"
@@ -25,7 +31,7 @@
       </button>
       <button
         class="rounded border border-border px-2 py-1 hover:bg-accent"
-        onclick={dismissTrashNotice}
+        onclick={answerTrashNotice}
       >
         {tUi('dialog.ok')}
       </button>

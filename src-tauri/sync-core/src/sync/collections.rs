@@ -17,9 +17,9 @@ pub trait VaultServer {
     fn usable(collection: &Self::Collection) -> bool;
     async fn fetch(&self, uid: &str) -> AppResult<Self::Collection>;
     async fn list(&self) -> AppResult<Vec<Self::Collection>>;
-    /// Make the vault. `None` when the server has one for the account
-    /// already.
-    async fn create(&self) -> AppResult<Option<Self::Collection>>;
+    /// Make the vault, with `record` as its content. `None` when the server
+    /// has one for the account already.
+    async fn create(&self, record: &[u8]) -> AppResult<Option<Self::Collection>>;
 }
 
 #[maybe_async::maybe_async(AFIT)]
@@ -51,11 +51,11 @@ impl VaultServer for CollectionManager {
     }
 
     #[maybe_async::maybe_async]
-    async fn create(&self) -> AppResult<Option<Collection>> {
+    async fn create(&self, record: &[u8]) -> AppResult<Option<Collection>> {
         let mut meta = ItemMetadata::new();
         meta.set_name(Some("Mindstream Notes"))
             .set_mtime(Some(now_unix_ms()));
-        let col = CollectionManager::create(self, COLLECTION_TYPE_VAULT, &meta, &[])
+        let col = CollectionManager::create(self, COLLECTION_TYPE_VAULT, &meta, record)
             .map_err(|e| AppError::InvalidArg(format!("create {COLLECTION_TYPE_VAULT}: {e}")))?;
         match self.upload_vault(&col).await {
             Ok(()) => Ok(Some(col)),
@@ -103,7 +103,7 @@ pub async fn ensure_vault<S: VaultServer>(
 
     let vault = match usable_vault(server).await? {
         Some(vault) => vault,
-        None => match server.create().await? {
+        None => match server.create(&retention::new_record(db)?).await? {
             Some(vault) => vault,
             // Another device of the account made the vault since the list.
             None => usable_vault(server).await?.ok_or_else(|| {

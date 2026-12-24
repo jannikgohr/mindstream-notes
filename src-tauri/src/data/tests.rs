@@ -184,8 +184,8 @@ fn sweep_purges_only_items_older_than_retention() {
     let long_ago = days_ago(60);
     force_trashed_at_note(&db, &old_note, long_ago);
 
-    let purged = db.with_conn_mut(|c| sweep(c, 30)).unwrap();
-    assert_eq!(purged, 1, "only one item past the cutoff");
+    let purged = db.with_conn_mut(|c| sweep(c, 30, false)).unwrap();
+    assert_eq!(purged, Some(1), "only one item past the cutoff");
 
     assert!(db.with_conn(|c| crate::notes::load(c, &old_note)).is_err());
     db.with_conn(|c| crate::notes::load(c, &new_note)).unwrap();
@@ -202,10 +202,10 @@ fn sweep_cascades_through_trashed_folder_descendants() {
 
     force_trashed_at_folder(&db, &folder, days_ago(90));
 
-    let purged = db.with_conn_mut(|c| sweep(c, 30)).unwrap();
+    let purged = db.with_conn_mut(|c| sweep(c, 30, false)).unwrap();
     // top-level: one folder + zero notes (the nested ones don't
     // count toward the return value; they ride the cascade).
-    assert_eq!(purged, 1);
+    assert_eq!(purged, Some(1));
 
     assert!(db
         .with_conn(|c| crate::collections::get(c, &folder))
@@ -228,7 +228,7 @@ fn sweep_with_zero_days_is_noop() {
     let id = trashed_note(&db);
     force_trashed_at_note(&db, &id, days_ago(365));
 
-    assert_eq!(db.with_conn_mut(|c| sweep(c, 0)).unwrap(), 0);
+    assert_eq!(db.with_conn_mut(|c| sweep(c, 0, false)).unwrap(), None);
     db.with_conn(|c| crate::notes::load(c, &id)).unwrap();
 }
 
@@ -238,8 +238,8 @@ fn sweep_returns_zero_without_starting_transaction_work_when_nothing_is_old() {
     let fresh_note = trashed_note(&db);
     let fresh_folder = trashed_folder(&db, "fresh");
 
-    let purged = db.with_conn_mut(|c| sweep(c, 30)).unwrap();
-    assert_eq!(purged, 0);
+    let purged = db.with_conn_mut(|c| sweep(c, 30, false)).unwrap();
+    assert_eq!(purged, Some(0));
 
     db.with_conn(|c| crate::notes::load(c, &fresh_note))
         .unwrap();
@@ -340,8 +340,8 @@ fn sweep_queues_tombstones_for_aged_pushed_items() {
     let inside = make_folder(&db, "inside", Some(folder.clone()));
     set_folder_uid(&db, &inside, "s-folder-2");
 
-    let purged = db.with_conn_mut(|c| sweep(c, 30)).unwrap();
-    assert_eq!(purged, 2, "the aged note and folder");
+    let purged = db.with_conn_mut(|c| sweep(c, 30, false)).unwrap();
+    assert_eq!(purged, Some(2), "the aged note and folder");
 
     let kinds = tombstone_kinds(&db);
     let folders = kinds.iter().filter(|kind| *kind == "folder").count();
@@ -404,8 +404,8 @@ fn sweep_purges_the_vault_and_owned_folders_only() {
         force_trashed_at_note(&db, id, days_ago(60));
     }
 
-    let purged = db.with_conn_mut(|c| sweep(c, 30)).unwrap();
-    assert_eq!(purged, 2);
+    let purged = db.with_conn_mut(|c| sweep(c, 30, false)).unwrap();
+    assert_eq!(purged, Some(2));
     let kept = db.with_conn(|c| crate::notes::load(c, &in_theirs)).unwrap();
     assert!(kept.summary.trashed);
 }

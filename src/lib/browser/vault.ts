@@ -19,7 +19,7 @@ import {
   askToPersistAfterWrite
 } from './storage-persistence.svelte';
 import { browserTestVaultId } from './testing';
-import { forgetTrashAgreement } from './trash-notice.svelte';
+import { forgetTrashAgreement } from '$lib/trash/notice.svelte';
 import { vaultNamespace } from './namespace';
 import {
   browserPickerReason,
@@ -519,7 +519,10 @@ export async function invokeBrowser(
       ...(write.token ? { recoveryToken: write.token } : {})
     } as BrowserRequest & { recoveryToken?: string });
     rememberBrowserNote(result);
-    if (writes) askToPersistAfterWrite();
+    // Startup hands the trash setting over, which gives the vault nothing to
+    // lose.
+    if (writes && command !== 'settle_trash_retention')
+      askToPersistAfterWrite();
     if (command === 'drawing_save_ink_state') {
       // The native-compatible ink command returns void. Read its merged state so
       // a concurrent pending checkpoint can be based on the acknowledged content.

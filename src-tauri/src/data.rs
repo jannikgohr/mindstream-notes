@@ -11,11 +11,13 @@
 //!     on-demand retention sweep. The scheduler is a tokio loop modelled
 //!     on `sync::scheduler` (same enable/disable atomic pattern); the
 //!     JS settings effect feeds it the current `data.trashRetentionDays`
-//!     value whenever it changes.
+//!     value whenever it changes. That value counts while signed out.
+//!     Signed in, the account's does (`trash_retention`).
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
+use mindstream_storage_core::trash_retention::{self, Retention};
 use rusqlite::Connection;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_shell::ShellExt;
@@ -67,8 +69,15 @@ fn open_with_shell(app: &AppHandle, path: &str) -> CommandResult<()> {
 /// Notes and folders the user would lose by emptying the trash now.
 /// A trashed folder holding 50 notes counts the folder and all 50 notes.
 #[tauri::command]
-pub fn trash_counts(db: tauri::State<'_, Db>) -> CommandResult<TrashCounts> {
-    db.with_conn(counts).map_err(Into::into)
+pub fn trash_counts(
+    db: tauri::State<'_, Db>,
+    older_than_days: Option<u32>,
+) -> CommandResult<TrashCounts> {
+    db.with_conn(|c| match older_than_days {
+        Some(days) => Ok(mindstream_storage_core::trash::expired_counts(c, days)?),
+        None => counts(c),
+    })
+    .map_err(Into::into)
 }
 
 /// Permanently delete what is in the trash, in the vault and in shared
@@ -88,7 +97,7 @@ fn empty(conn: &mut Connection) -> AppResult<TrashCounts> {
 // ---------- Retention sweep ----------
 
 /// Tokio-driven scheduler that periodically purges trash items older
-/// than the user's retention preference. Same enable/disable atomic
+/// than the user's retention preference, or the account's. Same enable/disable atomic
 /// pattern as [`crate::sync::scheduler::SyncScheduler`]; the JS
 /// settings effect drives it via `set_trash_retention`.
 ///
@@ -130,13 +139,17 @@ pub fn spawn_retention_sweep(app: AppHandle) {
         loop {
             let scheduler = app.state::<TrashRetentionScheduler>();
             let enabled = scheduler.enabled.load(Ordering::Relaxed);
-            let days = scheduler.days.load(Ordering::Relaxed);
+            let own_days = match enabled {
+                true => scheduler.days.load(Ordering::Relaxed),
+                false => 0,
+            };
+            let signed_in = signed_in(&app);
 
             // An import holds the database's write lock until it ends.
             let importing = app
                 .try_state::<crate::import::ImportState>()
                 .is_some_and(|import| import.is_running());
-            if !enabled || days == 0 || importing {
+            if (!signed_in && own_days == 0) || importing {
                 tokio::time::sleep(Duration::from_secs(DISABLED_POLL_SECS)).await;
                 continue;
             }
@@ -150,12 +163,17 @@ pub fn spawn_retention_sweep(app: AppHandle) {
             let result = tauri::async_runtime::spawn_blocking(move || {
                 let _job = job;
                 let db = app_for_blocking.state::<Db>();
-                db.with_conn_mut(|c| sweep(c, days))
+                db.with_conn_mut(|c| sweep(c, own_days, signed_in))
             })
             .await;
             match result {
-                Ok(Ok(count)) if count > 0 => {
-                    log::info!("[trash-retention] swept {count} items past {days}d");
+                // Nothing may go now. The next sync can change that.
+                Ok(Ok(None)) => {
+                    tokio::time::sleep(Duration::from_secs(DISABLED_POLL_SECS)).await;
+                    continue;
+                }
+                Ok(Ok(Some(count))) if count > 0 => {
+                    log::info!("[trash-retention] swept {count} old items");
                 }
                 Ok(Ok(_)) => {} // nothing to do, stay quiet
                 Ok(Err(err)) => {
@@ -171,8 +189,14 @@ pub fn spawn_retention_sweep(app: AppHandle) {
     });
 }
 
-fn sweep(conn: &mut Connection, days: u32) -> AppResult<u32> {
-    mindstream_storage_core::trash::sweep(conn, days).map_err(Into::into)
+fn sweep(conn: &mut Connection, own_days: u32, signed_in: bool) -> AppResult<Option<u32>> {
+    mindstream_storage_core::trash::sweep(conn, own_days, signed_in).map_err(Into::into)
+}
+
+/// Whether the account's value decides. A session that cannot be read
+/// counts: purging by the device's own setting could go against it.
+fn signed_in(app: &AppHandle) -> bool {
+    !matches!(crate::auth::read_session_info(app), Ok(None))
 }
 
 // ---------- Retention commands ----------
@@ -190,19 +214,44 @@ pub fn set_trash_retention(
 }
 
 /// Run the sweep immediately and return how many top-level items it
-/// purged. The settings effect calls this once on startup so the user
+/// purged. The window calls this on startup and after a change, so the user
 /// doesn't have to wait up to an hour for the first scheduled tick.
 #[tauri::command]
 pub fn sweep_trash_retention(
+    app: AppHandle,
     db: tauri::State<'_, Db>,
     jobs: tauri::State<'_, crate::vault_jobs::Jobs>,
     days: u32,
 ) -> CommandResult<u32> {
-    if days == 0 {
-        return Ok(0);
-    }
     let _job = jobs.enter()?;
-    db.with_conn_mut(|c| sweep(c, days)).map_err(Into::into)
+    let signed_in = signed_in(&app);
+    db.with_conn_mut(|c| sweep(c, days, signed_in))
+        .map(Option::unwrap_or_default)
+        .map_err(Into::into)
+}
+
+/// Hand over the device's own setting, `None` when the user never chose one,
+/// and learn what the account's is, see [`trash_retention::settle`].
+#[tauri::command]
+pub fn settle_trash_retention(
+    db: tauri::State<'_, Db>,
+    days: Option<u32>,
+    signed_in: bool,
+) -> CommandResult<Retention> {
+    db.with_conn(|c| Ok(trash_retention::settle(c, days, signed_in)?))
+        .map_err(Into::into)
+}
+
+/// The user changed the account's value, see [`trash_retention::choose`]. The
+/// next sync writes it.
+#[tauri::command]
+pub fn choose_trash_retention(
+    db: tauri::State<'_, Db>,
+    days: u32,
+    shown: Option<u32>,
+) -> CommandResult<Retention> {
+    db.with_conn(|c| Ok(trash_retention::choose(c, days, shown)?))
+        .map_err(Into::into)
 }
 
 #[cfg(test)]

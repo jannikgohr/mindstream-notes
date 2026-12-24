@@ -36,6 +36,7 @@ mod payloads;
 mod pull;
 mod push;
 pub mod quarantine;
+mod retention;
 pub mod room_keys;
 pub mod scopes;
 pub mod tags_crdt;
@@ -359,6 +360,7 @@ pub async fn run(
     let changes = account_changes(db, &cm).await?;
 
     let mut vault_writable = false;
+    let mut retention = retention::Visit::default();
     let vault_im = match open_vault(db, &cm, &changes).await? {
         Some(vault_col) => {
             let standing = format::settle(db, account, &vault_col, None, self_username).await?;
@@ -367,12 +369,14 @@ pub async fn run(
                 .extend(format::FormatHold::new(db, standing, None));
             vault_writable = standing == format::Standing::Current;
             if standing == format::Standing::AppTooOld {
+                retention = retention::unread(db)?;
                 None
             } else {
-                Some(
-                    cm.item_manager(&vault_col)
-                        .map_err(|e| AppError::InvalidArg(format!("item_manager(vault): {e}")))?,
-                )
+                let im = cm
+                    .item_manager(&vault_col)
+                    .map_err(|e| AppError::InvalidArg(format!("item_manager(vault): {e}")))?;
+                retention = retention::read(db, vault_col)?;
+                Some(im)
             }
         }
         None => None,
@@ -463,6 +467,9 @@ pub async fn run(
     scopes::drain_scope_retiring(db, &shared.open, &mut delta).await;
     scopes::push_scopes(db, &cm, &shared.open, &mut delta, seal, &sources).await;
 
+    if vault_writable {
+        retention = retention.write(db, &cm).await?;
+    }
     if let Some(vault_im) = vault_push {
         let pushed = push_vault(db, vault_im, &mut delta, &sources, seal).await;
         // An item too large to go up waits, and the rest went up.
@@ -482,6 +489,8 @@ pub async fn run(
         }
     }
 
+    retention.confirm(db)?;
+
     // The account's cursor moves last, and only when everything the list
     // named was applied. A folder that failed, or a space still waiting for
     // a row to be let go, has not moved its own cursor. Keeping this one
@@ -491,8 +500,10 @@ pub async fn run(
     // those spaces changed and pulls its own changes back once.
     //
     // A space held back for its format keeps it back too, so every sync
-    // visits that space again and says so until the hold ends.
-    if shared.complete && !holds_remain(db)? && delta.formats.is_empty() {
+    // visits that space again and says so until the hold ends. So does a
+    // vault whose record was not read: an unchanged one would count as read.
+    let read = !matches!(retention, retention::Visit::Unread);
+    if shared.complete && !holds_remain(db)? && delta.formats.is_empty() && read {
         save_account_cursor(db, changes.stoken.as_deref())?;
     }
 

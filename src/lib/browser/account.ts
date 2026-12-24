@@ -9,7 +9,7 @@ import { flushPendingEditorSaves } from '$lib/editor/suspend-flush';
 import type { SyncReport } from '$lib/api/sync';
 import { hostingServer, pageMayBeHosted } from './server';
 import { setSessionHeldByTab } from './tab-session';
-import { forgetTrashAgreement } from './trash-notice.svelte';
+import { forgetTrashAgreement } from '$lib/trash/notice.svelte';
 import { invokeRemote } from './vault';
 
 interface Credentials {
@@ -104,6 +104,7 @@ export const browserAccount = {
     inviteLink?: string;
     remember?: boolean;
   }): Promise<unknown> {
+    forgetTrashAgreement();
     const opened = (await invokeRemote(
       'signup',
       {

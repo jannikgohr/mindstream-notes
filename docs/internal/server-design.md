@@ -108,7 +108,9 @@ the folder's collection. The collection is found by that uid in one fetch,
 so there is no list of manifests to search and nothing a second collection
 could claim.
 
-The collection's own content is a small manifest naming the root folder. The
+The content of a shared folder's collection is a small manifest naming the root
+folder. The vault's holds how long trash is kept, see
+[Trash retention](#trash-retention). The
 folder's name is the collection's name. Who owns the folder is not in either:
 every collection the server lists carries `owner`, the username of the account
 that created it.
@@ -246,6 +248,36 @@ metadata of a delete.
   authenticator secrets is created the same way and by a hard link, which
   fails if the name is taken, so two servers starting at once cannot each
   write their own.
+
+## Trash retention
+
+A purge deletes for good on every device, so the account decides how long trash
+stays and not each device. The value is `trash_days` in the content of the
+vault's own record, a JSON object, with zero for forever (`sync::retention`).
+Apps before 0.5.2 never write that content after making the vault, and fields
+an app does not know go back up as they came. A record that does not read is
+left alone, and trash is kept.
+
+- **No value means keep.** So does a value no sync has confirmed within the last
+  hour, or since the app started. Another device may have changed it.
+- **A new vault starts with 30**, unless the device that makes it holds trash
+  older than that. Then the record stays empty.
+- **In an account without a value**, a device where the user chose one writes it.
+  Elsewhere the first device that finds trash older than its setting asks, and
+  the answer becomes the value.
+- **The setting a device signs in with counts once**, and only if it keeps trash
+  longer than the account does. After that the setting shows the account's
+  value, and a change to it is a change for the account. The value a sign-out
+  leaves in the setting is no choice of the user's, so only a change made since
+  then is offered at the next sign-in.
+- **Two devices change it at once.** The server refuses a write based on an old
+  copy of the record. The refused device reads the new value, and its own change
+  stays only if it keeps trash longer. Otherwise its setting shows what the
+  other one chose.
+- **A shared folder follows its owner's account**, since only the owner's
+  devices purge it.
+
+Signed out, a device goes by its own setting.
 
 ## Formats
 
