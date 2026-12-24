@@ -1,11 +1,12 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest';
 import type { JobFailure } from '$lib/api/plugin-jobs';
+import type { pushToast } from '$lib/components/toast.svelte';
 
 const mocks = vi.hoisted(() => ({
   failures: vi.fn<(pluginId: string) => Promise<JobFailure[]>>(),
   counts: vi.fn(async () => ({ queued: 0, running: 0, failed: 1 })),
-  toast: vi.fn(() => 7),
+  toast: vi.fn<typeof pushToast>(() => 7),
   dismissToast: vi.fn(),
   openSettings: vi.fn()
 }));
@@ -60,7 +61,7 @@ it('shows the first failure after a setting changed, once', async () => {
   const [message, options] = mocks.toast.mock.calls[0];
   expect(message).toContain('Reader');
   expect(message).toContain('server URL changed');
-  options.action.run();
+  options?.action?.run();
   expect(mocks.openSettings).toHaveBeenCalledWith('plugins', 'p');
 });
 
