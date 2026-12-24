@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Component } from 'svelte';
   import { getContext, onDestroy } from 'svelte';
-  import { setID } from '@svar-ui/lib-dom';
+  import { setID, type ILocale } from '@svar-ui/lib-dom';
   import type { CardID, ColumnView, KanbanCard } from '@svar-ui/kanban-store';
   import type { KanbanContextApi, CardShape, CardCssFn } from '../types.js';
   import CardWrapper from './CardWrapper.svelte';
@@ -54,6 +54,7 @@
 
   const store = getContext<KanbanContextApi>(KANBAN_API_CONTEXT);
   const dnd = getContext<DndState>(DND_CONTEXT);
+  const _ = getContext<ILocale>('wx-i18n').getGroup('kanban');
   const getScrollContainer = getContext<(() => HTMLElement | null) | undefined>(
     SCROLL_CONTAINER_CONTEXT
   );
@@ -351,7 +352,8 @@
     store,
     column: column.id,
     columnAccessor,
-    readonly
+    readonly,
+    newCardLabel: _('New card')
   }}
 >
   {#if contentVisible}

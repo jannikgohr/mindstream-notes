@@ -142,7 +142,7 @@ export function addCodeBlockMenuItem(
   try {
     group = builder.getGroup('advanced');
   } catch {
-    group = builder.addGroup('advanced', 'Advanced');
+    group = builder.addGroup('advanced', tUi('editor.toolbar.advanced.group'));
   }
   group.addItem(item.key, {
     label: item.label,

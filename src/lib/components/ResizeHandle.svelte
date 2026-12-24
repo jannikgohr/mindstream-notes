@@ -16,6 +16,8 @@
    * onChange follows the pointer; onCommit fires once on release, so a drag
    * persists one value instead of one per pointer move.
    */
+  import { tUi } from '$lib/settings/i18n.svelte';
+
   interface Props {
     /** Which sidebar this handle belongs to — determines drag direction. */
     side: 'left' | 'right';
@@ -80,7 +82,9 @@
 <div
   role="separator"
   aria-orientation="vertical"
-  aria-label={side === 'left' ? 'Resize left sidebar' : 'Resize right sidebar'}
+  aria-label={tUi(
+    side === 'left' ? 'topBar.resizeLeftSidebar' : 'topBar.resizeRightSidebar'
+  )}
   class="group relative z-10 w-1 shrink-0 cursor-ew-resize select-none {side ===
   'left'
     ? '-ml-1'

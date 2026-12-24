@@ -12,6 +12,7 @@
   } from '$lib/editor/plugins/note-link-target';
   import { noteLinkTarget } from '$lib/editor/plugins/prose/wikilink/note-resolve';
   import NoteKindIcon from '$lib/components/NoteKindIcon.svelte';
+  import { dateLocale } from '$lib/date-time';
   import { tUi } from '$lib/settings/i18n.svelte';
   import { requestOpenNote } from '$lib/stores/open-note-intent.svelte';
   import { tree } from '$lib/stores/tree.svelte';
@@ -78,7 +79,7 @@
   function formatDeadline(value: unknown, format?: string): string | null {
     const date = toDate(value);
     if (!date) return null;
-    if (!format) return date.toLocaleDateString();
+    if (!format) return date.toLocaleDateString(dateLocale());
     return format
       .replace(/YYYY/g, String(date.getFullYear()))
       .replace(/MM/g, pad2(date.getMonth() + 1))

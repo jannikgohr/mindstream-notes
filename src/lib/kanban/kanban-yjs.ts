@@ -21,6 +21,7 @@
  */
 
 import * as Y from 'yjs';
+import { tUi } from '$lib/settings/i18n.svelte';
 
 /** Transaction origin stamped on writes the local widget makes. */
 export const KANBAN_LOCAL_ORIGIN = 'kanban-local';
@@ -116,9 +117,9 @@ export function isBoardEmpty(doc: Y.Doc): boolean {
 /** The columns a brand-new board starts with. */
 export function defaultColumns(): KanbanColumnData[] {
   return [
-    { id: 'todo', label: 'To Do', order: 0 },
-    { id: 'doing', label: 'In Progress', order: 1 },
-    { id: 'done', label: 'Done', order: 2 }
+    { id: 'todo', label: tUi('editor.kanban.defaultList.todo'), order: 0 },
+    { id: 'doing', label: tUi('editor.kanban.defaultList.doing'), order: 1 },
+    { id: 'done', label: tUi('editor.kanban.defaultList.done'), order: 2 }
   ];
 }
 

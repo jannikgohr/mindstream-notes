@@ -10,6 +10,8 @@ export type DblClickAddCardParams = {
   column: ColumnID;
   columnAccessor: ColumnAccessor;
   readonly?: boolean;
+  /** The title a new card starts with. */
+  newCardLabel: string;
 };
 
 export function dblclick(node: HTMLElement, initial: DblClickAddCardParams) {
@@ -19,7 +21,7 @@ export function dblclick(node: HTMLElement, initial: DblClickAddCardParams) {
     if (params.readonly) return;
     if (e.target !== node) return;
 
-    const base = { label: 'New card' } as unknown as KanbanCard;
+    const base = { label: params.newCardLabel } as unknown as KanbanCard;
     const card = createColumnCard(base, params.columnAccessor, params.column);
 
     void params.store.exec('add-card', { card });

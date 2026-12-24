@@ -349,6 +349,34 @@ describe('initHotkeys — fall-through cases', () => {
     expect(outside.defaultPrevented).toBe(true);
   });
 
+  it('leaves an Option chord that types a character to typing on a Mac', () => {
+    forceMacModKey();
+    const onCommand = vi.fn(() => true);
+    const host = registerMarkdownListener(onCommand);
+    const text = editableIn(host);
+    teardownHotkeys = initHotkeys();
+    hotkeys.bindings['editor.markdown.bold'] = 'alt+å';
+    hotkeys.bindings['editor.markdown.italic'] = 'mod+alt+i';
+    hotkeys.bindings['editor.markdown.table'] = 'alt+f5';
+    hotkeys.bindings['editor.markdown.math'] = 'alt+minus';
+
+    const composed = press({ key: 'å', code: 'KeyA', altKey: true }, text);
+    press({ key: '-', code: 'Slash', altKey: true }, text);
+    expect(onCommand).not.toHaveBeenCalled();
+    expect(composed.defaultPrevented).toBe(false);
+
+    press({ key: 'i', code: 'KeyI', altKey: true, metaKey: true }, text);
+    press({ key: 'F5', code: 'F5', altKey: true }, text);
+    expect(onCommand.mock.calls).toEqual([
+      ['editor.markdown.italic'],
+      ['editor.markdown.table']
+    ]);
+
+    forceWindowsModKey();
+    press({ key: 'å', code: 'KeyA', altKey: true }, text);
+    expect(onCommand).toHaveBeenLastCalledWith('editor.markdown.bold');
+  });
+
   it('still fires modified chords and function keys in the editor', () => {
     forceWindowsModKey();
     const onCommand = vi.fn(() => true);

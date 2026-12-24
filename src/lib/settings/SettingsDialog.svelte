@@ -99,7 +99,19 @@
 
   const paneHeadingId = $props.id();
   let pane = $state<HTMLElement | null>(null);
+  let paneEnd = $state<HTMLElement | null>(null);
+  let moreBelow = $state(false);
   let deepLinked = false;
+
+  $effect(() => {
+    if (!pane || !paneEnd) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => (moreBelow = !entry.isIntersecting),
+      { root: pane }
+    );
+    observer.observe(paneEnd);
+    return () => observer.disconnect();
+  });
 
   /** A link that swaps the pane removes the focused element, and the focus
    *  trap would then fall back to the search box. Land on the new pane. */
@@ -402,14 +414,15 @@
         </nav>
 
         <!-- Right pane: sections + settings -->
-        <!-- The bottom 1rem fades out, a cue that the pane scrolls rather than a
-             hard crop through the last row; the extra end padding lets that
-             row scroll clear of the fade. -->
+        <!-- The bottom fades out while there is more to scroll to, so a row at
+             the edge does not look cut off. -->
         <section
           bind:this={pane}
           tabindex="-1"
           aria-labelledby={paneHeadingId}
-          class="themed-scrollbar overflow-y-auto px-6 pb-12 pt-5 focus:outline-none [mask-image:linear-gradient(to_bottom,black_calc(100%-1rem),transparent)]"
+          class="themed-scrollbar overflow-y-auto px-6 pb-6 pt-5 focus:outline-none {moreBelow
+            ? '[mask-image:linear-gradient(to_bottom,black_calc(100%-3.5rem),transparent)]'
+            : ''}"
         >
           {#if activeCategory}
             <div class="flex items-center justify-between gap-4">
@@ -488,6 +501,7 @@
               {/if}
             {/if}
           {/if}
+          <div bind:this={paneEnd} class="h-px"></div>
         </section>
       </div>
     </Dialog.Content>

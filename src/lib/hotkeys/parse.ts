@@ -44,6 +44,7 @@
  * is what the conflict detector relies on.
  */
 
+import { isMac } from './platform';
 import type { Chord } from './types';
 
 /**
@@ -209,10 +210,12 @@ export function parseBinding(input: string): Chord | null {
 /**
  * Whether the chord may fire while the focus is in a text field or an
  * editor. Without Ctrl, Alt or Meta a key types or edits there (Shift+A,
- * Shift+Arrow, Enter), so only function keys stay bound.
+ * Shift+Arrow, Enter), so only function keys stay bound. On macOS, Option
+ * with a character key types too (Option+A is å).
  */
 export function firesWhileTyping(chord: Chord): boolean {
-  return chord.mod || chord.ctrl || chord.alt || /^f\d+$/.test(chord.key);
+  if (chord.mod || chord.ctrl || /^f\d+$/.test(chord.key)) return true;
+  return chord.alt && (!isMac() || NON_PRINTABLE_KEYS.has(chord.key));
 }
 
 /**

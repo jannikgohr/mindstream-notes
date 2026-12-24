@@ -25,6 +25,7 @@
     "ui.updater.dismiss": "OK",
     "ui.dialog.ok": "OK",
     "ui.plugins.version": "Version",
+    "ui.editor.selection.link": "Link",
     "ui.editor.kanban.labels": "Labels",
     "ui.editor.kanban.searchResults": "{count}/{total}",
     "ui.editor.kanban.searchLabels": "Labels",

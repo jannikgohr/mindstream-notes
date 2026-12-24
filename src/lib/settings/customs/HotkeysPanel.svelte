@@ -52,7 +52,11 @@
     resetBinding,
     setBinding
   } from '$lib/hotkeys/store.svelte';
-  import { canonicalize, parseBinding } from '$lib/hotkeys/parse';
+  import {
+    canonicalize,
+    firesWhileTyping,
+    parseBinding
+  } from '$lib/hotkeys/parse';
   import { wellKnownConflict } from '$lib/hotkeys/collisions';
   import { isMac } from '$lib/hotkeys/platform';
   import { confirm } from '$lib/components/confirm-dialog.svelte';
@@ -116,6 +120,17 @@
     const chord = parseBinding(pendingBinding);
     if (!chord) return false;
     return chord.alt && !chord.mod;
+  });
+
+  /** The pending chord types or edits in text, so the matcher passes it over
+   *  there. A global shortcut reaches the app through the system instead. */
+  const showTypingHint = $derived.by(() => {
+    if (!pendingBinding || !recordingId) return false;
+    if (globalShortcutsEnabled && isGlobalShortcutCommand(recordingId)) {
+      return false;
+    }
+    const chord = parseBinding(pendingBinding);
+    return chord !== null && !firesWhileTyping(chord);
   });
 
   /** Static catalogue grouped by scope/editor-kind. The catalogue
@@ -677,6 +692,14 @@
                     {/if}
                   {/if}
                 </div>
+                {#if recording && showTypingHint}
+                  <p
+                    role="status"
+                    class="max-w-[28rem] text-xs text-muted-foreground"
+                  >
+                    {tUi('hotkeys.typingHint')}
+                  </p>
+                {/if}
               </div>
             </div>
           {/each}

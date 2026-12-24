@@ -23,3 +23,5 @@ with the application.
   (`src/themes/wxi-icons.css`) and default the themes to `fonts={false}`, so
   the widget no longer depends on `cdn.svar.dev`, which the packaged app's CSP
   blocks.
+- Take the title of a new card from the `New card` locale word, which
+  `KanbanLocale` fills from its `newCardLabel` prop.

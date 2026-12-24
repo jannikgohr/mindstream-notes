@@ -1,6 +1,21 @@
 /** What is open already follows a change of the app's language. */
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+import { clickFileTreeCreateAction } from './file-tree-toolbar';
 import { boot, createRootNote } from './editor-helpers';
+
+/** As another tab of the app does when the language is changed there. */
+const switchToGerman = (page: Page) =>
+  page.evaluate(() => {
+    const key = 'notes-app:language';
+    localStorage.setItem(key, 'de');
+    window.dispatchEvent(
+      new StorageEvent('storage', {
+        key,
+        newValue: 'de',
+        storageArea: localStorage
+      })
+    );
+  });
 
 test('an open note and its tab change language with the app', async ({
   page
@@ -13,20 +28,26 @@ test('an open note and its tab change language with the app', async ({
   await expect(hint).toHaveAttribute('data-placeholder', 'Start writing…');
   await expect(page.getByLabel('Close Sketch')).toBeVisible();
 
-  // As another tab of the app does when the language is changed there.
-  await page.evaluate(() => {
-    const key = 'notes-app:language';
-    localStorage.setItem(key, 'de');
-    window.dispatchEvent(
-      new StorageEvent('storage', {
-        key,
-        newValue: 'de',
-        storageArea: localStorage
-      })
-    );
-  });
+  await switchToGerman(page);
   await expect(page.getByLabel('Sketch schließen')).toBeVisible();
   await expect(hint).toHaveAttribute('data-placeholder', 'Schreib los …');
+});
+
+test('an open board names new cards in the language chosen since', async ({
+  page
+}) => {
+  await boot(page);
+  await clickFileTreeCreateAction(page, 'New Kanban board');
+  const draft = page.getByRole('textbox', { name: 'New note' });
+  await draft.fill('Sprint');
+  await draft.press('Enter');
+  await expect(
+    page.getByRole('toolbar', { name: 'Kanban board toolbar' })
+  ).toBeVisible();
+
+  await switchToGerman(page);
+  await page.getByRole('button', { name: 'Karte hinzufügen' }).first().click();
+  await expect(page.locator('.wx-card').first()).toContainText('Neue Karte');
 });
 
 test('a note opened before the texts of the language arrive gets them too', async ({
