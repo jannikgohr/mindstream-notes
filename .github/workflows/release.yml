@@ -68,6 +68,8 @@ env:
   # Repeated in the publish-updater-manifest job's `if`, where env is not
   # available.
   PUBLISH: ${{ github.event_name == 'push' && github.repository == 'jannikgohr/mindstream-notes' }}
+  # NDK r30. Named in docs/BUILDING.md too.
+  NDK_VERSION: 30.0.16248370
 
 jobs:
   # Whether this run tests anything: not for a draft, nor for a head the PR
@@ -318,19 +320,21 @@ jobs:
 
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:
-          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0 ndk;${{ env.NDK_VERSION }}'
 
-      - name: Set up NDK
-        id: ndk
-        uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1.6.0
-        with:
-          ndk-version: r26d
-          add-to-path: false
-
-      - name: Export NDK env
+      # The Tauri CLI ignores NDK_HOME and takes the newest NDK in the SDK, so
+      # the pin holds only when the runner's other NDKs are gone. The runner
+      # sets the ANDROID_NDK variables to one of those, and build scripts
+      # read them.
+      - name: Keep only the pinned NDK
         run: |
-          echo "ANDROID_NDK_ROOT=${{ steps.ndk.outputs.ndk-path }}" >> "$GITHUB_ENV"
-          echo "NDK_HOME=${{ steps.ndk.outputs.ndk-path }}"        >> "$GITHUB_ENV"
+          set -euo pipefail
+          ndk="$ANDROID_HOME/ndk/$NDK_VERSION"
+          test -d "$ndk"
+          find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 ! -name "$NDK_VERSION" -exec rm -rf {} +
+          for name in NDK_HOME ANDROID_NDK ANDROID_NDK_HOME ANDROID_NDK_LATEST_HOME ANDROID_NDK_ROOT; do
+            echo "$name=$ndk" >> "$GITHUB_ENV"
+          done
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:

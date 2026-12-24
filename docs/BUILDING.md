@@ -192,7 +192,9 @@ On top of the shared prerequisites, Android needs:
 - Java 17 or later. CI uses 17.
 - The Android SDK with `platform-tools`, `platforms;android-36` and
   `build-tools;36.0.0`, and `ANDROID_HOME` pointing at it.
-- The Android NDK, with `NDK_HOME` pointing at it. CI uses r26d.
+- The Android NDK, installed through the SDK manager. The Tauri CLI builds with
+  the newest one in `$ANDROID_HOME/ndk`, whatever `NDK_HOME` says. The release
+  workflow uses `ndk;30.0.16248370`.
 - The Rust targets:
   `rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android`.
 
