@@ -1,17 +1,24 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest';
 import type { JobFailure } from '$lib/api/plugin-jobs';
+import type { pushToast } from '$lib/components/toast.svelte';
 
 const mocks = vi.hoisted(() => ({
   failures: vi.fn<(pluginId: string) => Promise<JobFailure[]>>(),
-  toast: vi.fn(),
+  counts: vi.fn(async () => ({ queued: 0, running: 0, failed: 1 })),
+  toast: vi.fn<typeof pushToast>(() => 7),
+  dismissToast: vi.fn(),
   openSettings: vi.fn()
 }));
 
 vi.mock('$lib/api/plugin-jobs', () => ({
+  pluginJobsCounts: mocks.counts,
   pluginJobsFailures: mocks.failures
 }));
-vi.mock('$lib/components/toast.svelte', () => ({ pushToast: mocks.toast }));
+vi.mock('$lib/components/toast.svelte', () => ({
+  pushToast: mocks.toast,
+  dismissToast: mocks.dismissToast
+}));
 vi.mock('$lib/settings/store.svelte', () => ({
   openSettings: mocks.openSettings
 }));
@@ -54,7 +61,7 @@ it('shows the first failure after a setting changed, once', async () => {
   const [message, options] = mocks.toast.mock.calls[0];
   expect(message).toContain('Reader');
   expect(message).toContain('server URL changed');
-  options.action.run();
+  options?.action?.run();
   expect(mocks.openSettings).toHaveBeenCalledWith('plugins', 'p');
 });
 
@@ -79,4 +86,31 @@ it('stays quiet after the save that armed it failed', async () => {
   mocks.failures.mockResolvedValue([failure(2, 20)]);
   await showNewFailure('p');
   expect(mocks.toast).not.toHaveBeenCalled();
+});
+
+it('takes its message down when a setting changes again', async () => {
+  mocks.failures.mockResolvedValue([]);
+  armFailureToast('p');
+  mocks.failures.mockResolvedValue([failure(1, 10)]);
+  await showNewFailure('p');
+
+  armFailureToast('other');
+  expect(mocks.dismissToast).not.toHaveBeenCalled();
+  armFailureToast('p');
+  expect(mocks.dismissToast.mock.calls).toEqual([[7]]);
+});
+
+it('takes its message down once every job went through', async () => {
+  mocks.failures.mockResolvedValue([]);
+  armFailureToast('p');
+  mocks.failures.mockResolvedValue([failure(1, 10)]);
+  await showNewFailure('p');
+
+  mocks.failures.mockResolvedValue([]);
+  mocks.counts.mockResolvedValue({ queued: 0, running: 1, failed: 0 });
+  await showNewFailure('p');
+  expect(mocks.dismissToast).not.toHaveBeenCalled();
+  mocks.counts.mockResolvedValue({ queued: 0, running: 0, failed: 0 });
+  await showNewFailure('p');
+  expect(mocks.dismissToast.mock.calls).toEqual([[7]]);
 });

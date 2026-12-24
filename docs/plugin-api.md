@@ -444,8 +444,8 @@ outside 1 to 512 bytes, a `payload` that is not JSON or is over 16 KiB, and a
 call can queue at most 1,000 jobs.
 
 The jobs an export queues are stored when it returns without an error. A
-waiting job with the same `dedupeKey` is replaced. `note` and `page` name what
-the job's exports may reach with `noteData` and `ink` calls.
+waiting or failed job with the same `dedupeKey` is replaced. `note` and `page`
+name what the job's exports may reach with `noteData` and `ink` calls.
 
 One job of a plugin runs at a time:
 

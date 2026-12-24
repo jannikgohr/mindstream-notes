@@ -216,9 +216,9 @@ Rules:
 - Jobs live in the vault's local SQLite, never sync and survive restarts. A
   request in flight when the app quits is sent again, which is one more reason
   queued requests must be safe to repeat.
-- Queuing a job whose dedupe key is already waiting replaces the waiting job.
-  A running job finishes; the host's own checks reject a result that went
-  stale meanwhile.
+- Queuing a job replaces a waiting or failed job with the same dedupe key. A
+  running job finishes; its failure is not kept, and the host's own checks
+  reject a result that went stale meanwhile.
 - One job runs at a time per plugin.
 - A job is done when its continuation returns. A guest error or trap in
   `prepare` or the continuation fails the job at once, with the error shown
@@ -239,7 +239,8 @@ Rules:
   queued, running and failed counts, each failure's error, Retry, Dismiss and
   Cancel all. Background failures raise no toasts, except one for the first
   failure after a plugin setting changed, so a mistyped URL is noticed. It
-  stays until dismissed and opens the plugin's settings.
+  opens the plugin's settings and stays until it is dismissed, one of them is
+  saved again or no job is left.
 
 Disabling a plugin is the same as removing it for everything the host runs on
 its behalf: the request in flight is aborted and its jobs and cursor are

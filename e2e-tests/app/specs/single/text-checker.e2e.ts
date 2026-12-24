@@ -175,8 +175,7 @@ async function openPluginSettings(name: string): Promise<void> {
  * The control has no accessible name of its own — the label sits beside it as
  * ordinary text, not wrapped around it and not linked by `for` — so it is
  * reached through the row rather than by name. Values are written through the
- * native setter and announced with `input`, which is what the row's handler
- * listens for.
+ * native setter and announced with `input` and `change`, which saves them.
  */
 async function setSettingText(label: string, value: string): Promise<void> {
   await browser.execute(

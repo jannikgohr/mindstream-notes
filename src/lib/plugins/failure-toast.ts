@@ -4,14 +4,27 @@
  * plugin's settings.
  */
 
-import { pluginJobsFailures, type JobFailure } from '$lib/api/plugin-jobs';
-import { pushToast } from '$lib/components/toast.svelte';
+import {
+  pluginJobsCounts,
+  pluginJobsFailures,
+  type JobFailure
+} from '$lib/api/plugin-jobs';
+import { dismissToast, pushToast } from '$lib/components/toast.svelte';
 import { tUi } from '$lib/settings/i18n.svelte';
 import { openSettings } from '$lib/settings/store.svelte';
 import { pluginById } from './registry.svelte';
 
 /** By plugin, the failures listed when a setting last changed. */
 const armed = new Map<string, Promise<Set<string>>>();
+
+/** By plugin, the toast on screen. */
+const shown = new Map<string, number>();
+
+function takeDown(pluginId: string) {
+  const toast = shown.get(pluginId);
+  if (toast !== undefined) dismissToast(toast);
+  shown.delete(pluginId);
+}
 
 /** A retried job keeps its id, so its failure time tells a new failure apart. */
 const key = (failure: JobFailure) => `${failure.id}:${failure.failedAt}`;
@@ -21,6 +34,7 @@ const key = (failure: JobFailure) => `${failure.id}:${failure.failedAt}`;
  * the new value counts as new. Returns the undo for a save that fails.
  */
 export function armFailureToast(pluginId: string): () => void {
+  takeDown(pluginId);
   const previous = armed.get(pluginId);
   let read: Promise<JobFailure[]>;
   try {
@@ -39,7 +53,12 @@ export function armFailureToast(pluginId: string): () => void {
   };
 }
 
+/** Shows a new failure, and takes the last one down once no job is left. */
 export async function showNewFailure(pluginId: string): Promise<void> {
+  if (shown.has(pluginId)) {
+    const { queued, running, failed } = await pluginJobsCounts(pluginId);
+    if (queued + running + failed === 0) takeDown(pluginId);
+  }
   const seen = armed.get(pluginId);
   if (!seen) return;
   const before = await seen;
@@ -49,7 +68,7 @@ export async function showNewFailure(pluginId: string): Promise<void> {
   if (!fresh || armed.get(pluginId) !== seen) return;
   armed.delete(pluginId);
   const name = pluginById(pluginId)?.manifest.name ?? pluginId;
-  pushToast(
+  const toast = pushToast(
     tUi('plugins.jobs.failedToast')
       .replace('{plugin}', name)
       .replace('{error}', fresh.error),
@@ -62,4 +81,5 @@ export async function showNewFailure(pluginId: string): Promise<void> {
       }
     }
   );
+  shown.set(pluginId, toast);
 }

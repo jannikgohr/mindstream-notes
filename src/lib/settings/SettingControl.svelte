@@ -5,7 +5,7 @@
    * multiline / custom). Reads/writes through the store so all the
    * binding plumbing happens in one place.
    */
-  import type { Component } from 'svelte';
+  import { onDestroy, type Component } from 'svelte';
   import { CircleHelp, Eye, EyeOff, Loader2 } from '@lucide/svelte';
   import { tooltip } from '$lib/actions/tooltip';
   import { Button } from '$lib/components/ui/button';
@@ -40,7 +40,7 @@
   interface Props {
     setting: Setting;
     searchQuery?: string;
-    /** Update dependent previews during a slider drag. */
+    /** Save during a slider drag and while typing, for a view beside it. */
     live?: boolean;
     /**
      * Local slider position, available to previews without saving the setting.
@@ -70,8 +70,12 @@
     setting.resettable !== false && isModified(setting.id)
   );
   const pending = $derived(isPending(setting.id));
+  /** What is being typed into a text field. Saved when the field is left. */
+  let textDraft = $state<string | null>(null);
   const warning = $derived(
-    setting.type === 'text' ? (setting.warning?.(value) ?? null) : null
+    setting.type === 'text'
+      ? (setting.warning?.(textDraft ?? value) ?? null)
+      : null
   );
 
   /** The choices to render for a select/radio/multi-select. */
@@ -100,7 +104,14 @@
   }
 
   function reset() {
+    textDraft = null;
     void resetSettingValue(setting.id).catch(() => {});
+  }
+
+  function saveText() {
+    const draft = textDraft;
+    textDraft = null;
+    if (draft !== null && draft !== (value ?? '')) commit(draft);
   }
 
   /** What is being typed into a secret, kept only until it is saved. */
@@ -112,6 +123,12 @@
     secretDraft = '';
     secretVisible = false;
   }
+
+  // Firefox and WebKit fire no blur when closing the settings removes a field.
+  onDestroy(() => {
+    saveText();
+    saveSecret();
+  });
 
   function fireAction(event: MouseEvent) {
     if (setting.type !== 'button' || !setting.actionId) return;
@@ -388,8 +405,13 @@
       {@const s = setting as TextSetting}
       <input
         type="text"
-        value={(value as string | undefined) ?? ''}
-        oninput={(e) => commit((e.currentTarget as HTMLInputElement).value)}
+        value={textDraft ?? (value as string | undefined) ?? ''}
+        oninput={(e) => {
+          textDraft = (e.currentTarget as HTMLInputElement).value;
+          if (live) saveText();
+        }}
+        onchange={saveText}
+        onblur={saveText}
         placeholder={s.placeholder ?? ''}
         minlength={s.minLength}
         maxlength={s.maxLength}
@@ -526,12 +548,14 @@
     {/if}
 
     {#if modified && setting.type !== 'button' && setting.type !== 'info' && setting.type !== 'custom'}
+      <!-- A pointer press would take focus from a field and save its draft. -->
       <button
         type="button"
         class="rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:cursor-wait disabled:opacity-60"
         use:tooltip={tUi('reset')}
         aria-label={tUi('reset')}
         disabled={pending}
+        onmousedown={(e) => e.preventDefault()}
         onclick={reset}
       >
         <svg
