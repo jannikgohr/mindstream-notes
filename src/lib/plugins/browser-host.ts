@@ -131,11 +131,30 @@ const MAX_NOTE_DATA_KEY_BYTES = 512;
 /** `MAX_FINDABLE_STRING_BYTES` in host.rs. */
 const MAX_FINDABLE_STRING_BYTES = 255;
 
+const LONE_SURROGATE = /\p{Surrogate}/u;
+
+/**
+ * JSON as serde_json reads it: a number past the largest double and an escaped
+ * lone surrogate, which `JSON.parse` takes, are errors.
+ */
+function parseJson(text: string): unknown {
+  return JSON.parse(text, (key, value: unknown) => {
+    if (
+      value === Infinity ||
+      value === -Infinity ||
+      LONE_SURROGATE.test(key) ||
+      (typeof value === 'string' && LONE_SURROGATE.test(value))
+    )
+      throw new SyntaxError('not JSON to the Rust host');
+    return value;
+  });
+}
+
 /** A value `note-data.find` can find, or undefined. */
 function findable(json: string): number | string | undefined {
   let value: unknown;
   try {
-    value = JSON.parse(json);
+    value = parseJson(json);
   } catch {
     return undefined;
   }
@@ -194,6 +213,9 @@ function daysInMonth(year: number, month: number): number {
   return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0 ? 29 : 28;
 }
 
+const isRealDay = (year: number, month: number, day: number) =>
+  month >= 1 && month <= 12 && day >= 1 && day <= daysInMonth(year, month);
+
 /** chrono's `parse_from_rfc3339`, which refuses what `Date` would roll over. */
 export function parseRfc3339(input: string): Date {
   const m = RFC3339.exec(input);
@@ -202,10 +224,7 @@ export function parseRfc3339(input: string): Date {
   const offsetHours = Number(m[10] ?? 0);
   const offsetMinutes = Number(m[11] ?? 0);
   if (
-    month < 1 ||
-    month > 12 ||
-    day < 1 ||
-    day > daysInMonth(year, month) ||
+    !isRealDay(year, month, day) ||
     hour > 23 ||
     minute > 59 ||
     second > 59 ||
@@ -492,7 +511,7 @@ function yamlScalar(value: unknown): string {
 export function frontmatter(fieldsJson: string): string {
   let fields: unknown;
   try {
-    fields = JSON.parse(fieldsJson);
+    fields = parseJson(fieldsJson);
   } catch (error) {
     refuse(
       'invalid',
@@ -533,7 +552,7 @@ const DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
 /** A `YYYY-MM-DD` that names a real day, refused as `notes_query` refuses it. */
 function queryDay(value: string): string {
   const m = DAY.exec(value);
-  if (!m || Number(m[3]) < 1 || Number(m[3]) > daysInMonth(+m[1], +m[2]))
+  if (!m || !isRealDay(+m[1], +m[2], +m[3]))
     refuse('invalid', `notes.query: '${value}' is not a YYYY-MM-DD day`);
   return value;
 }
@@ -558,6 +577,12 @@ function instant(timestamp: string): number {
   }
 }
 
+/** The nanoseconds past the millisecond, which a `Date` drops. */
+function subMillis(timestamp: string): number {
+  const fraction = RFC3339.exec(timestamp)?.[7] ?? '';
+  return Number(fraction.padEnd(9, '0').slice(3, 9));
+}
+
 /** `notes_query`: every filter given must match, newest edit first. */
 export function queryNotes(notes: readonly HostNote[], query: HostNoteQuery) {
   // Padded days compare in calendar order as strings.
@@ -576,10 +601,19 @@ export function queryNotes(notes: readonly HostNote[], query: HostNoteQuery) {
     const createdDay = localDay(note.created);
     const modifiedDay = localDay(note.modified);
     if (range && !inRange(createdDay) && !inRange(modifiedDay)) return [];
-    return [{ note, createdDay, modifiedDay, at: instant(note.modified) }];
+    const { modified } = note;
+    return [
+      {
+        note,
+        createdDay,
+        modifiedDay,
+        at: instant(modified),
+        sub: subMillis(modified)
+      }
+    ];
   });
-  // Equal times subtract to NaN when both are -Infinity.
-  matches.sort((a, b) => b.at - a.at || 0);
+  // Two unparseable times subtract to NaN, which falls through.
+  matches.sort((a, b) => b.at - a.at || b.sub - a.sub);
   return matches
     .slice(0, query.limit ?? matches.length)
     .map(({ note, createdDay, modifiedDay }) => ({
@@ -660,7 +694,7 @@ export function browserHostImports(
       );
     if (value !== null) {
       try {
-        JSON.parse(value);
+        parseJson(value);
       } catch {
         refuse('invalid', `${name}: the value is not JSON`);
       }
@@ -768,7 +802,7 @@ export function browserHostImports(
             `jobs.queue: the payload is ${bytes} bytes, more than the ${MAX_JOB_PAYLOAD_BYTES} allowed`
           );
         try {
-          JSON.parse(job.payload);
+          parseJson(job.payload);
         } catch {
           refuse('invalid', 'jobs.queue: the payload is not JSON');
         }

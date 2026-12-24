@@ -1,0 +1,136 @@
+{
+  "timeZone": "Europe/Berlin",
+  "clockAdd": [
+    {
+      "at": "2026-01-31T09:00:00+01:00",
+      "amount": 1,
+      "unit": "month",
+      "expect": "2026-02-28T09:00:00+01:00"
+    },
+    {
+      "at": "2026-03-28T12:00:00+01:00",
+      "amount": 1,
+      "unit": "day",
+      "expect": "2026-03-29T13:00:00+02:00"
+    },
+    {
+      "why": "2026-03-29 has no 02:30, so the time stays as it was",
+      "at": "2026-01-29T02:30:00+01:00",
+      "amount": 2,
+      "unit": "month",
+      "expect": "2026-01-29T02:30:00+01:00"
+    },
+    {
+      "at": "2027-03-29T02:30:00+02:00",
+      "amount": -1,
+      "unit": "year",
+      "expect": "2027-03-29T02:30:00+02:00"
+    },
+    {
+      "why": "2026-10-25 has 02:30 twice, and the first is still summer time",
+      "at": "2026-09-25T02:30:00+02:00",
+      "amount": 1,
+      "unit": "month",
+      "expect": "2026-10-25T02:30:00+02:00"
+    },
+    {
+      "at": "2026-01-31T09:00:00+01:00",
+      "amount": 9007199254740991,
+      "unit": "month",
+      "expect": null
+    },
+    {
+      "at": "2026-01-31T09:00:00+01:00",
+      "amount": 9007199254740991,
+      "unit": "day",
+      "expect": null
+    },
+    {
+      "why": "a year that fits an integer but no calendar",
+      "at": "2026-01-31T09:00:00+01:00",
+      "amount": 1000000,
+      "unit": "year",
+      "expect": null
+    },
+    {
+      "at": "2026-07-25T24:00:00Z",
+      "amount": 1,
+      "unit": "day",
+      "expect": null
+    },
+    {
+      "at": "2026-02-29T09:00:00+01:00",
+      "amount": 1,
+      "unit": "day",
+      "expect": null
+    }
+  ],
+  "days": [
+    { "day": "2026-12-31", "valid": true },
+    { "day": "2028-02-29", "valid": true },
+    { "day": "2026-02-29", "valid": false },
+    { "day": "2026-04-31", "valid": false },
+    { "day": "2026-07-00", "valid": false },
+    { "day": "2026-00-10", "valid": false },
+    { "day": "2026-13-10", "valid": false },
+    { "day": "2026-99-10", "valid": false },
+    { "day": "soon", "valid": false }
+  ],
+  "newestFirst": [
+    { "id": "later second", "modified": "2026-07-25T12:00:01Z" },
+    { "id": "300 ns", "modified": "2026-07-25T12:00:00.123456300Z" },
+    { "id": "200 ns", "modified": "2026-07-25T14:00:00.1234562+02:00" },
+    { "id": "whole ms", "modified": "2026-07-25T12:00:00.123Z" },
+    { "id": "no time", "modified": "yesterday" }
+  ],
+  "find": {
+    "index": [
+      { "note": "a", "value": "1" },
+      { "note": "b", "value": "2.5" },
+      { "note": "c", "value": "3" },
+      { "note": "lower", "value": "104.0300305753452" },
+      { "note": "upper", "value": "104.03003057534521" },
+      { "note": "d", "value": "\"10\"" },
+      { "note": "e", "value": "\"9\"" },
+      { "note": "f", "value": "\"é\"" },
+      { "note": "g", "value": "\"😀\"" }
+    ],
+    "cases": [
+      { "first": "1", "last": "2.5", "expect": ["a", "b"] },
+      { "first": "3.0", "last": "3", "expect": ["c"] },
+      {
+        "why": "neighbouring doubles stay apart",
+        "first": "104.03003057534521",
+        "last": "104.03003057534521",
+        "expect": ["upper"]
+      },
+      {
+        "first": "0",
+        "last": "\"\"",
+        "expect": ["a", "b", "c", "lower", "upper"]
+      },
+      { "first": "\"1\"", "last": "\"9\"", "expect": ["d", "e"] },
+      { "first": "\"z\"", "last": "\"ÿ\"", "expect": ["f"] },
+      { "first": "\"\\ud83d\\ude00\"", "last": "\"😀\"", "expect": ["g"] },
+      { "first": "4", "last": "2", "expect": [] },
+      { "first": "0", "last": "1e400", "expect": null },
+      { "first": "-1e400", "last": "1", "expect": null },
+      { "first": "\"\"", "last": "\"\\ud83d\"", "expect": null },
+      { "first": "\"\\udca9\"", "last": "\"z\"", "expect": null },
+      { "first": "{}", "last": "1", "expect": null },
+      { "first": "[1]", "last": "1", "expect": null },
+      { "first": "true", "last": "1", "expect": null },
+      { "first": "null", "last": "1", "expect": null },
+      { "first": "nope", "last": "1", "expect": null }
+    ]
+  },
+  "json": [
+    { "text": "{\"a\":[1.5,\"\\ud83d\\ude00\"]}", "valid": true },
+    { "text": "1e-400", "valid": true },
+    { "text": "1e400", "valid": false },
+    { "text": "{\"a\":[-1e400]}", "valid": false },
+    { "text": "[\"\\ud83d\"]", "valid": false },
+    { "text": "{\"\\udca9\":1}", "valid": false },
+    { "text": "{nope", "valid": false }
+  ]
+}

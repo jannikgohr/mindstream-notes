@@ -208,16 +208,51 @@ export function rfc3339(date, utc) {
   return `${iso}${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
 }
 
+const RFC3339 =
+  /^(\d{4}-\d{2}-\d{2})[Tt ](?:[01]\d|2[0-3]):\d{2}:\d{2}(?:\.(\d+))?(?:[Zz]|[+-]\d{2}:\d{2})$/;
+
+/** A `YYYY-MM-DD` that names a day, not one `Date` would roll over. */
+function isRealDay(text) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  if (!m) return false;
+  const [year, month, day] = m.slice(1).map(Number);
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day);
+  return date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
 function parseTimestamp(timestamp) {
-  const ok =
-    /^\d{4}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})$/.test(
-      timestamp
-    );
-  const date = ok ? new Date(timestamp) : null;
+  const m = RFC3339.exec(timestamp);
+  const date = m && isRealDay(m[1]) ? new Date(timestamp) : null;
   if (!date || Number.isNaN(date.getTime())) {
     refuse('invalid', 'date input must be an RFC3339 string or epoch seconds');
   }
   return date;
+}
+
+/** The nanoseconds past the millisecond, which a `Date` drops. */
+function subMillis(timestamp) {
+  const fraction = RFC3339.exec(timestamp)?.[2] ?? '';
+  return Number(fraction.padEnd(9, '0').slice(3, 9));
+}
+
+const LONE_SURROGATE = /\p{Surrogate}/u;
+
+/**
+ * JSON as the app reads it: a number past the largest double and an escaped
+ * lone surrogate, which `JSON.parse` takes, are errors.
+ */
+function parseJson(text) {
+  return JSON.parse(text, (key, value) => {
+    if (
+      value === Infinity ||
+      value === -Infinity ||
+      LONE_SURROGATE.test(key) ||
+      (typeof value === 'string' && LONE_SURROGATE.test(value))
+    )
+      throw new SyntaxError('not JSON to the app');
+    return value;
+  });
 }
 
 const UNIT_MS = {
@@ -230,21 +265,29 @@ const UNIT_MS = {
 
 /** The host's calendar arithmetic (`dates::add`). */
 export function addToDate(date, amount, unit, utc) {
-  if (unit in UNIT_MS) {
-    // Exact durations, as the host adds them: across a DST change a day is
-    // still 24 hours, so the wall-clock time moves.
-    return new Date(date.getTime() + amount * UNIT_MS[unit]);
-  }
-  const months = unit === 'year' ? amount * 12 : amount;
+  const out =
+    unit in UNIT_MS
+      ? // Exact durations, as the host adds them: across a DST change a day is
+        // still 24 hours, so the wall-clock time moves.
+        new Date(date.getTime() + amount * UNIT_MS[unit])
+      : addMonths(date, unit === 'year' ? amount * 12 : amount, utc);
+  if (Number.isNaN(out.getTime()))
+    refuse('invalid', 'date shift is out of range');
+  return out;
+}
+
+function addMonths(date, months, utc) {
   const f = fields(date, utc);
   const total = f.y * 12 + f.mo + months;
   const year = Math.floor(total / 12);
-  const month = ((total % 12) + 12) % 12;
+  const month = total - year * 12;
   const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
   const day = Math.min(f.d, lastDay);
-  return utc
-    ? new Date(Date.UTC(year, month, day, f.h, f.mi, f.s))
-    : new Date(year, month, day, f.h, f.mi, f.s);
+  if (utc) return new Date(Date.UTC(year, month, day, f.h, f.mi, f.s));
+  const out = new Date(year, month, day, f.h, f.mi, f.s);
+  // A local time a DST change skips has no answer: the host keeps the original.
+  const skipped = out.getHours() !== f.h || out.getMinutes() !== f.mi;
+  return skipped && !Number.isNaN(out.getTime()) ? date : out;
 }
 
 function yamlScalar(value) {
@@ -273,7 +316,7 @@ function sortKeys(value) {
 export function frontmatter(fieldsJson) {
   let parsed;
   try {
-    parsed = JSON.parse(fieldsJson);
+    parsed = parseJson(fieldsJson);
   } catch (error) {
     refuse('invalid', `frontmatter: invalid JSON: ${error.message}`);
   }
@@ -324,7 +367,7 @@ export function createMockHost(options = {}) {
   const granted = new Set(options.permissions ?? []);
   const utc = options.timeZone === 'UTC';
   const queryDay = (s) => {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(s))
+    if (!isRealDay(s))
       refuse('invalid', `notes.query: '${s}' is not a YYYY-MM-DD day`);
     return s;
   };
@@ -426,7 +469,8 @@ export function createMockHost(options = {}) {
             return -Infinity;
           }
         };
-        matches.sort((a, b) => time(b) - time(a) || 0);
+        const sub = (d) => subMillis(d.note.modified);
+        matches.sort((a, b) => time(b) - time(a) || sub(b) - sub(a));
         return limit === undefined || limit === null
           ? matches
           : matches.slice(0, limit);
@@ -553,9 +597,15 @@ export function createMockHost(options = {}) {
     queue(job) {
       if (job.payload.length > 16 * 1024)
         refuse('invalid', 'jobs.queue: the payload is more than 16384 bytes');
+      let payload;
+      try {
+        payload = parseJson(job.payload);
+      } catch {
+        refuse('invalid', 'jobs.queue: the payload is not JSON');
+      }
       effects.jobs.push({
         dedupeKey: job.dedupeKey,
-        payload: JSON.parse(job.payload),
+        payload,
         prepare: job.prepare,
         continuation: job.continuation,
         note: job.note ?? undefined,
@@ -625,7 +675,7 @@ export function createMockHost(options = {}) {
       refuse('invalid', `${call}: a key must be 1 to 512 bytes`);
     if (value !== undefined) {
       try {
-        JSON.parse(value);
+        parseJson(value);
       } catch {
         refuse('invalid', `${call}: the value is not JSON`);
       }
@@ -670,7 +720,7 @@ export function createMockHost(options = {}) {
       const findable = (json) => {
         let value;
         try {
-          value = JSON.parse(json);
+          value = parseJson(json);
         } catch {
           return undefined;
         }

@@ -1,5 +1,6 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import cases from '../../../src-tauri/plugin-runtime/tests/host_cases.json';
 import {
   addToDate,
   createMockHost,
@@ -163,42 +164,84 @@ describe('the mock host matches the app host', () => {
     expect(refused(() => run('other'))).toMatchObject({ tag: 'invalid' });
   });
 
-  // The same vectors as `note_data_find_orders_numbers_before_strings_by_value`.
-  it('finds note data in a range, numbers before strings', () => {
-    const indexed = (note: string, value: string) => ({
-      note,
-      key: 'k',
-      value
+  it('finds no note data without the permission', () => {
+    const data = createMockHost({}).imports['mindstream:plugin/note-data'];
+    expect(refused(() => data.find('k', '1', '2'))).toEqual({
+      tag: 'denied',
+      val: 'noteData.read'
     });
-    const host = createMockHost({
-      permissions: ['noteData.read'],
-      noteIndex: [
-        indexed('f', '"é"'),
-        indexed('e', '"9"'),
-        indexed('d', '"10"'),
-        indexed('c', '3'),
-        indexed('b', '2.5'),
-        indexed('a', '1')
-      ]
-    });
-    const data = host.imports['mindstream:plugin/note-data@0.1.0'];
-    const notes = (first: string, last: string) =>
-      data.find('k', first, last).map((f: { note: string }) => f.note);
-    expect(notes('1', '2.5')).toEqual(['a', 'b']);
-    expect(notes('0', '""')).toEqual(['a', 'b', 'c']);
-    expect(notes('"1"', '"9"')).toEqual(['d', 'e']);
-    expect(notes('"z"', '"ÿ"')).toEqual(['f']);
-    expect(refused(() => data.find('k', '{}', '1'))).toMatchObject({
-      tag: 'invalid'
-    });
-    expect(
-      refused(() =>
-        createMockHost({}).imports['mindstream:plugin/note-data@0.1.0'].find(
-          'k',
-          '1',
-          '2'
-        )
-      )
-    ).toEqual({ tag: 'denied', val: 'noteData.read' });
+  });
+});
+
+// The app's two hosts run the same file.
+describe('host_cases.json', () => {
+  const ownZone = process.env.TZ;
+  beforeAll(() => {
+    process.env.TZ = cases.timeZone;
+  });
+  afterAll(() => {
+    if (ownZone === undefined) delete process.env.TZ;
+    else process.env.TZ = ownZone;
+  });
+
+  const { imports } = createMockHost({
+    permissions: ['notes.read', 'noteData.read', 'noteData.write'],
+    notes: cases.newestFirst
+      .map(({ id, modified }) => ({ id, title: id, modified }))
+      .reverse(),
+    noteIndex: cases.find.index
+      .map((entry) => ({ ...entry, key: 'k' }))
+      .reverse(),
+    noteData: { noteId: 'n', entries: new Map() }
+  });
+  /** What `run` returns, or null for a refusal of what the plugin passed. */
+  function answer<T>(run: () => T): T | null {
+    try {
+      return run();
+    } catch (error) {
+      expect(error).toMatchObject({ payload: { tag: 'invalid' } });
+      return null;
+    }
+  }
+
+  it.each(cases.clockAdd)('adds $amount $unit to $at', (c) => {
+    const { add } = imports['mindstream:plugin/clock'];
+    expect(answer(() => add(c.at, BigInt(c.amount), c.unit))).toBe(c.expect);
+  });
+
+  it.each(cases.days)('takes $day as a day: $valid', ({ day, valid }) => {
+    const { query } = imports['mindstream:plugin/notes'];
+    const found = answer(() => query({ days: { first: day, last: day } }));
+    expect(found !== null).toBe(valid);
+  });
+
+  it('sorts the newest edit first', () => {
+    const found = imports['mindstream:plugin/notes'].query({});
+    expect(found.map((d: { note: { id: string } }) => d.note.id)).toEqual(
+      cases.newestFirst.map(({ id }) => id)
+    );
+  });
+
+  const noteData = imports['mindstream:plugin/note-data'];
+  it.each(cases.find.cases)('finds $first to $last', (c) => {
+    const found = answer(() => noteData.find('k', c.first, c.last));
+    expect(found && found.map(({ note }: { note: string }) => note)).toEqual(
+      c.expect
+    );
+  });
+
+  const jobs = imports['mindstream:plugin/jobs'];
+  it.each(cases.json)('takes $text as JSON: $valid', ({ text, valid }) => {
+    const takes = (run: () => unknown) =>
+      answer(() => {
+        run();
+        return true;
+      }) !== null;
+    expect(takes(() => noteData.set('n', 'k', text))).toBe(valid);
+    const job = { dedupeKey: 'k', prepare: 'prepare', continuation: 'finish' };
+    expect(takes(() => jobs.queue({ ...job, payload: text }))).toBe(valid);
+    // Frontmatter wants an object, which not every case is.
+    if (text.startsWith('{'))
+      expect(takes(() => frontmatter(text))).toBe(valid);
   });
 });

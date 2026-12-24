@@ -17,7 +17,8 @@ thiserror = "2"
 log = "0.4"
 chrono = { version = "0.4", default-features = false, features = ["clock", "wasmbind"] }
 sha2 = "0.10"
-serde_json = "1"
+# As in plugin-runtime: both read the numbers plugins store.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 serde = { version = "1", features = ["derive"] }
 yrs = "0.26"
 mindstream-ink = { path = "../ink", default-features = false }

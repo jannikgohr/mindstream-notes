@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import cases from '../../../src-tauri/plugin-runtime/tests/host_cases.json';
 import {
   browserHostImports,
   clockAdd,
@@ -70,15 +71,6 @@ describe('clockAdd', () => {
     expect(stamp(clockAdd(dt, 1, 'minute'))).toBe('2026-07-25 14:06:09');
     expect(stamp(clockAdd(dt, 1, 'second'))).toBe('2026-07-25 14:05:10');
     expect(stamp(clockAdd(dt, 1, 'day'))).toBe('2026-07-26 14:05:09');
-  });
-
-  it('keeps the original time when a month shift lands in a DST gap', () => {
-    // 02:30 on 2026-03-29 does not exist in most European zones. Elsewhere
-    // there is no gap and nothing to check.
-    const gap = new Date(2026, 2, 29, 2, 30);
-    if (gap.getHours() === 2) return;
-    const start = new Date(2026, 0, 29, 2, 30);
-    expect(clockAdd(start, 2, 'month')).toEqual(start);
   });
 
   it('refuses out-of-range shifts', () => {
@@ -578,38 +570,7 @@ describe('note data imports', () => {
     });
   });
 
-  // Mirrors `note_data_find_orders_numbers_before_strings_by_value` in host.rs.
-  it('find values in a range, numbers before strings', () => {
-    const indexed = (noteId: string, json: string) => ({
-      noteId,
-      key: 'k',
-      json
-    });
-    const call: HostCall = {
-      ...dataCall(['noteData.read']),
-      noteIndex: [
-        indexed('a', '1'),
-        indexed('b', '2.5'),
-        indexed('c', '3'),
-        indexed('d', '"10"'),
-        indexed('e', '"9"'),
-        indexed('f', '"é"')
-      ]
-    };
-    const host = data(call);
-    const notes = (first: string, last: string) =>
-      (host.find('k', first, last) as { note: string }[]).map((f) => f.note);
-    expect(notes('1', '2.5')).toEqual(['a', 'b']);
-    expect(notes('3.0', '3')).toEqual(['c']);
-    expect(notes('0', '""')).toEqual(['a', 'b', 'c']);
-    expect(notes('"1"', '"9"')).toEqual(['d', 'e']);
-    expect(notes('"z"', '"ÿ"')).toEqual(['f']);
-    expect(notes('4', '2')).toEqual([]);
-    expect(host.find('k', '"9"', '"9"')).toEqual([{ note: 'e', value: '"9"' }]);
-    for (const bad of ['{}', '[1]', 'true', 'null', 'nope'])
-      expect(refusal(() => host.find('k', bad, '1'))).toMatchObject({
-        tag: 'invalid'
-      });
+  it('need the permission to find', () => {
     expect(refusal(() => data(dataCall([])).find('k', '1', '2'))).toEqual({
       tag: 'denied',
       val: 'noteData.read'
@@ -787,5 +748,99 @@ describe('storage imports', () => {
     });
     expect(host.read('file/inner')).toBeUndefined();
     host.delete('file/inner');
+  });
+});
+
+// `src-tauri/plugin-runtime/tests/host_cases.rs` and the SDK's
+// `mock-host.test.ts` run the same file.
+describe('host_cases.json', () => {
+  const ownZone = process.env.TZ;
+  beforeAll(() => {
+    process.env.TZ = cases.timeZone;
+  });
+  afterAll(() => {
+    if (ownZone === undefined) delete process.env.TZ;
+    else process.env.TZ = ownZone;
+  });
+
+  const call: HostCall = {
+    pluginId: 'com.example.plugin',
+    granted: ['notes.read', 'noteData.read', 'noteData.write'],
+    notes: [],
+    nativeTools: [],
+    noteIndex: cases.find.index.map(({ note, value }) => ({
+      noteId: note,
+      key: 'k',
+      json: value
+    })),
+    noteData: { noteId: 'n', note: { editable: true, entries: {} } }
+  };
+  const imports = browserHostImports(call);
+  /** What `run` returns, or null for a refusal of what the plugin passed. */
+  function answer<T>(run: () => T): T | null {
+    try {
+      return run();
+    } catch (error) {
+      expect(error).toMatchObject({ payload: { tag: 'invalid' } });
+      return null;
+    }
+  }
+
+  it.each(cases.clockAdd)('adds $amount $unit to $at', (c) => {
+    const clock = imports['mindstream:plugin/clock'] as {
+      add(at: string, amount: bigint, unit: string): string;
+    };
+    expect(answer(() => clock.add(c.at, BigInt(c.amount), c.unit))).toBe(
+      c.expect
+    );
+  });
+
+  it.each(cases.days)('takes $day as a day: $valid', ({ day, valid }) => {
+    const found = answer(() =>
+      queryNotes([], { days: { first: day, last: day } })
+    );
+    expect(found !== null).toBe(valid);
+  });
+
+  it('sorts the newest edit first', () => {
+    const notes = cases.newestFirst.map(({ id, modified }) => ({
+      id,
+      title: id,
+      tags: [],
+      kind: 'markdown',
+      folderId: undefined,
+      folderPath: '',
+      created: modified,
+      modified
+    }));
+    expect(
+      queryNotes(notes.toReversed(), {}).map(({ note }) => note.id)
+    ).toEqual(cases.newestFirst.map(({ id }) => id));
+  });
+
+  const noteData = imports['mindstream:plugin/note-data'] as {
+    find(key: string, first: string, last: string): { note: string }[];
+    set(note: string, key: string, value: string): void;
+  };
+  it.each(cases.find.cases)('finds $first to $last', (c) => {
+    const found = answer(() => noteData.find('k', c.first, c.last));
+    expect(found && found.map(({ note }) => note)).toEqual(c.expect);
+  });
+
+  const jobs = imports['mindstream:plugin/jobs'] as {
+    queue(job: Record<string, string>): void;
+  };
+  it.each(cases.json)('takes $text as JSON: $valid', ({ text, valid }) => {
+    const takes = (run: () => unknown) =>
+      answer(() => {
+        run();
+        return true;
+      }) !== null;
+    expect(takes(() => noteData.set('n', 'k', text))).toBe(valid);
+    const job = { dedupeKey: 'k', prepare: 'prepare', continuation: 'finish' };
+    expect(takes(() => jobs.queue({ ...job, payload: text }))).toBe(valid);
+    // Frontmatter wants an object, which not every case is.
+    if (text.startsWith('{'))
+      expect(takes(() => frontmatter(text))).toBe(valid);
   });
 });
