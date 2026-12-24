@@ -82,6 +82,8 @@ impl WebApp {
 /// user picks straight from the page, where Tauri fetches it natively, so
 /// connections may go anywhere. Live editing opens the note's room as a
 /// socket, which `'self'` does not cover in every browser.
+/// The build's own pages carry the same policy (scripts/browser/page-policy.mjs),
+/// and a page has to satisfy both, so change them together.
 fn content_security_policy(script_hashes: &[String]) -> String {
     let mut script_src = String::from("'self' 'wasm-unsafe-eval'");
     for hash in script_hashes {

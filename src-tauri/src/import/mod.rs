@@ -315,7 +315,10 @@ pub async fn notes_import_run(
     .await
     .map_err(|err| AppError::InvalidArg(err.to_string()))?;
 
-    result.map_err(Into::into)
+    result.map_err(|err| {
+        log::error!("[import] failed: {err}");
+        err.into()
+    })
 }
 
 #[tauri::command]

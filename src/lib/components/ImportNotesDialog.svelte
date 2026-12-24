@@ -22,6 +22,7 @@
     ImportSourceKind,
     UnresolvedLinksPolicy
   } from '$lib/api';
+  import { toErrorMessage } from '$lib/api/errors';
   import { listen, TauriEventName } from '$lib/api/events';
   import { tUi } from '$lib/settings/i18n.svelte';
   import { tree } from '$lib/stores/tree.svelte';
@@ -117,7 +118,7 @@
     try {
       path = await pick();
     } catch (err) {
-      errorMessage = toMessage(err);
+      errorMessage = toErrorMessage(err);
       return;
     }
     // Cancelled picker — stay on this stage rather than closing, so the user
@@ -138,7 +139,7 @@
       );
       await enterStage('configure');
     } catch (err) {
-      errorMessage = toMessage(err);
+      errorMessage = toErrorMessage(err);
     }
   }
 
@@ -161,7 +162,8 @@
       });
       finish(report);
     } catch (err) {
-      errorMessage = toMessage(err);
+      console.error('[import] failed', err);
+      errorMessage = toErrorMessage(err);
       await enterStage('configure');
     }
   }
@@ -175,10 +177,6 @@
       // report is about to arrive and will say what landed.
       cancelling = false;
     }
-  }
-
-  function toMessage(err: unknown): string {
-    return err instanceof Error ? err.message : String(err);
   }
 
   async function enterStage(next: Stage): Promise<void> {
@@ -274,20 +272,37 @@
         </AlertDialog.Description>
 
         <div class="mt-4 grid gap-3 text-sm">
-          <label class="grid gap-1">
-            <span class="text-xs text-muted-foreground">
-              {tUi('data.importNotes.field.format')}
-            </span>
-            <select
-              bind:value={kind}
-              class="h-8 rounded-md border border-input bg-background px-2 text-sm"
-            >
-              {#each api.IMPORT_SOURCE_KINDS as option (option)}
-                <option value={option}>{tUi(sourceKindLabelKey(option))}</option
-                >
-              {/each}
-            </select>
-          </label>
+          <div class="grid gap-1">
+            <label class="grid gap-1">
+              <span class="text-xs text-muted-foreground">
+                {tUi('data.importNotes.field.format')}
+              </span>
+              <select
+                bind:value={kind}
+                aria-describedby={kind === 'gfm'
+                  ? 'import-wikilinks-hint'
+                  : undefined}
+                class="h-8 rounded-md border border-input bg-background px-2 text-sm"
+              >
+                {#each api.IMPORT_SOURCE_KINDS as option (option)}
+                  <option value={option}
+                    >{tUi(sourceKindLabelKey(option))}</option
+                  >
+                {/each}
+              </select>
+            </label>
+            {#if kind === 'gfm'}
+              <p
+                id="import-wikilinks-hint"
+                class="text-xs text-muted-foreground"
+              >
+                {tUi('data.importNotes.format.wikilinks').replace(
+                  '{format}',
+                  tUi(sourceKindLabelKey('obsidian'))
+                )}
+              </p>
+            {/if}
+          </div>
 
           <label class="grid gap-1">
             <span class="text-xs text-muted-foreground">

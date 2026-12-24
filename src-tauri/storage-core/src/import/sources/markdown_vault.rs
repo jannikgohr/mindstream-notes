@@ -17,10 +17,10 @@ use crate::import::mime;
 use crate::import::model::{
     AliasTier, AttachmentRef, FolderIndex, ItemIndex, SourceIndex, StagedNote,
 };
+use crate::import::read_ahead::{read_each, ReadAhead};
 use crate::import::source::{ImportSource, LoadedItem};
 use crate::notes::NoteKind;
-use std::collections::{HashMap, VecDeque};
-use std::io;
+use std::collections::HashMap;
 
 /// Directories that are never note content. Dot-directories are skipped
 /// wholesale on top of this, which covers `.obsidian`, `.trash` and `.git`.
@@ -34,11 +34,6 @@ const SKIPPED_DIRS: &[&str] = &["node_modules", "__MACOSX"];
 /// one read per file — the tail of a 500 KB note is never touched, and the
 /// second (full) read in phase 2 hits a warm page cache.
 const FRONTMATTER_PEEK_BYTES: usize = 8 * 1024;
-
-/// How many notes [`ImportFiles::read_ahead`] may read together, and how many
-/// bytes of bodies it may hold before phase 2 reaches them.
-const READ_AHEAD_FILES: usize = 64;
-const READ_AHEAD_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Flavour {
@@ -74,12 +69,7 @@ pub struct MarkdownVaultSource {
     /// file's name up front. Built during the index walk, which is already
     /// visiting all of them.
     attachments_by_name: HashMap<String, String>,
-    /// Every note's path in index order, which phase 2 loads them in.
-    notes: Vec<String>,
-    /// Bodies read before phase 2 asked for them, and where in `notes` the
-    /// next read starts.
-    read_ahead: VecDeque<(String, io::Result<Vec<u8>>)>,
-    next_read: usize,
+    notes: ReadAhead,
 }
 
 impl MarkdownVaultSource {
@@ -89,38 +79,7 @@ impl MarkdownVaultSource {
             flavour,
             folder_ids: HashMap::new(),
             attachments_by_name: HashMap::new(),
-            notes: Vec::new(),
-            read_ahead: VecDeque::new(),
-            next_read: 0,
-        }
-    }
-
-    /// One note's bytes, from what was read ahead or with the notes after it.
-    fn read_note(&mut self, path: &str) -> io::Result<Vec<u8>> {
-        while let Some((ahead, bytes)) = self.read_ahead.pop_front() {
-            if ahead == path {
-                return bytes;
-            }
-        }
-        let Some(start) = self.notes[self.next_read.min(self.notes.len())..]
-            .iter()
-            .position(|note| note == path)
-            .map(|offset| self.next_read + offset)
-        else {
-            return self.files.read(path);
-        };
-        let group: Vec<&str> = self.notes[start..]
-            .iter()
-            .take(READ_AHEAD_FILES)
-            .map(String::as_str)
-            .collect();
-        let read = self.files.read_ahead(&group, None, READ_AHEAD_BYTES);
-        self.next_read = start + read.len();
-        self.read_ahead
-            .extend(group.iter().map(|note| note.to_string()).zip(read));
-        match self.read_ahead.pop_front() {
-            Some((_, bytes)) => bytes,
-            None => self.files.read(path),
+            notes: ReadAhead::default(),
         }
     }
 }
@@ -128,6 +87,7 @@ impl MarkdownVaultSource {
 impl ImportSource for MarkdownVaultSource {
     fn index(&mut self) -> AppResult<SourceIndex> {
         let mut out = SourceIndex::default();
+        let mut notes = Vec::new();
         for entry in self.files.walk(&is_skipped_dir) {
             let relative = entry.path;
             if entry.is_dir {
@@ -153,33 +113,24 @@ impl ImportSource for MarkdownVaultSource {
                     .or_insert_with(|| relative.clone());
                 continue;
             }
-            self.notes.push(relative);
+            notes.push(relative);
         }
-        let mut peeked = 0;
-        while peeked < self.notes.len() {
-            let group: Vec<&str> = self.notes[peeked..]
-                .iter()
-                .take(READ_AHEAD_FILES)
-                .map(String::as_str)
-                .collect();
-            let heads = self.files.read_ahead(
-                &group,
-                Some(FRONTMATTER_PEEK_BYTES),
-                READ_AHEAD_FILES * FRONTMATTER_PEEK_BYTES,
-            );
-            let count = heads.len().max(1);
-            for (i, path) in group.iter().take(count).enumerate() {
-                let head = heads.get(i).and_then(|head| head.as_deref().ok());
-                out.items.push(self.index_note(path, head));
-            }
-            peeked += count;
-        }
+        read_each(
+            self.files.as_ref(),
+            &notes,
+            Some(FRONTMATTER_PEEK_BYTES),
+            |path, head| {
+                out.items.push(self.index_note(path, head.ok().as_deref()));
+            },
+        );
+        self.notes = ReadAhead::new(notes);
         Ok(out)
     }
 
     fn load(&mut self, item: &ItemIndex) -> AppResult<LoadedItem> {
         let raw = self
-            .read_note(&item.locator)
+            .notes
+            .read(self.files.as_ref(), &item.locator)
             .map_err(|err| AppError::InvalidArg(format!("{}: {err}", item.locator)))?;
         // Vaults exported from older tools carry stray Latin-1 bytes; losing
         // one character to a replacement marker beats losing the whole note.

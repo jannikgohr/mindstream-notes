@@ -29,6 +29,7 @@ use crate::import::mime;
 use crate::import::model::{
     AliasTier, AttachmentRef, FolderIndex, ItemIndex, SourceIndex, StagedNote,
 };
+use crate::import::read_ahead::{read_each, ReadAhead};
 use crate::import::source::{ImportSource, LoadedItem};
 use crate::notes::NoteKind;
 
@@ -70,6 +71,7 @@ pub struct JoplinRawSource {
     resources: HashMap<String, Resource>,
     /// Joplin note id → tag names, assembled from the `note_tag` join items.
     tags_by_note: HashMap<String, Vec<String>>,
+    notes: ReadAhead,
 }
 
 impl JoplinRawSource {
@@ -78,12 +80,8 @@ impl JoplinRawSource {
             files,
             resources: HashMap::new(),
             tags_by_note: HashMap::new(),
+            notes: ReadAhead::default(),
         }
-    }
-
-    fn read_item(&self, path: &str) -> Option<RawItem> {
-        let bytes = self.files.read(path).ok()?;
-        parse_item(&String::from_utf8_lossy(&bytes))
     }
 }
 
@@ -104,12 +102,12 @@ impl ImportSource for JoplinRawSource {
         let mut tag_names: HashMap<String, String> = HashMap::new();
         let mut note_tag_pairs: Vec<(String, String)> = Vec::new();
 
-        for path in &paths {
-            let Some(item) = self.read_item(path) else {
-                continue;
+        read_each(self.files.as_ref(), &paths, None, |_, bytes| {
+            let Some(item) = bytes.ok().and_then(|bytes| parse_item(&bytes)) else {
+                return;
             };
             let Some(id) = item.field("id").map(str::to_string) else {
-                continue;
+                return;
             };
             match item.type_() {
                 Some(TYPE_NOTE) => notes.push((id, item)),
@@ -139,7 +137,7 @@ impl ImportSource for JoplinRawSource {
                 }
                 _ => {}
             }
-        }
+        });
 
         for (note_id, tag_id) in note_tag_pairs {
             if let Some(name) = tag_names.get(&tag_id) {
@@ -183,12 +181,16 @@ impl ImportSource for JoplinRawSource {
                 locator: format!("{joplin_id}.md"),
             });
         }
+        self.notes = ReadAhead::new(out.items.iter().map(|item| item.locator.clone()).collect());
         Ok(out)
     }
 
     fn load(&mut self, item: &ItemIndex) -> AppResult<LoadedItem> {
         let raw = self
-            .read_item(&item.locator)
+            .notes
+            .read(self.files.as_ref(), &item.locator)
+            .ok()
+            .and_then(|bytes| parse_item(&bytes))
             .ok_or_else(|| AppError::InvalidArg(format!("unreadable item {}", item.locator)))?;
         let joplin_id = raw.field("id").unwrap_or_default().to_string();
 
@@ -271,8 +273,8 @@ impl ImportSource for JoplinRawSource {
 /// backwards until a line stops matching is what keeps a body that happens to
 /// contain `foo: bar` from being eaten — the blank line before the block ends
 /// the scan. An item without `type_` is not a Joplin item at all.
-fn parse_item(raw: &str) -> Option<RawItem> {
-    let normalized = raw.replace("\r\n", "\n");
+fn parse_item(raw: &[u8]) -> Option<RawItem> {
+    let normalized = String::from_utf8_lossy(raw).replace("\r\n", "\n");
     let lines: Vec<&str> = normalized.split('\n').collect();
 
     let mut fields = HashMap::new();
@@ -409,7 +411,7 @@ pub fn looks_like_raw_export(files: &dyn ImportFiles) -> bool {
             files
                 .read(name)
                 .ok()
-                .and_then(|bytes| parse_item(&String::from_utf8_lossy(&bytes)))
+                .and_then(|bytes| parse_item(&bytes))
                 .is_some()
         })
 }

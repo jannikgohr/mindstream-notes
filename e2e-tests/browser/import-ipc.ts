@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import type { CommandError } from '../../src/lib/api/core';
 import type {
   ImportOptions,
   ImportReport
@@ -29,12 +30,12 @@ export async function installImportIpc(
     };
     let callbackId = 0;
     let resolveRun: ((report: ImportReport) => void) | undefined;
-    let rejectRun: ((error: Error) => void) | undefined;
+    let rejectRun: ((error: CommandError) => void) | undefined;
     host.__importTest = {
       runs: [],
       fail: () => {
         if (!rejectRun) throw new Error('No import is running');
-        rejectRun(new Error('Import failed for test'));
+        rejectRun({ code: 'database', message: 'Import failed for test' });
         resolveRun = undefined;
         rejectRun = undefined;
       },

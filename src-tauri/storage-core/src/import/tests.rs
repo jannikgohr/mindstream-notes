@@ -284,7 +284,9 @@ impl ImportFiles for CountedFiles {
         entries
     }
     fn root_files(&self) -> io::Result<Vec<String>> {
-        self.files.root_files()
+        let mut names = self.files.root_files()?;
+        names.insert(names.len() / 2, self.vanished.into());
+        Ok(names)
     }
     fn read(&self, path: &str) -> io::Result<Vec<u8>> {
         *self.reads.borrow_mut() += 1;
@@ -404,6 +406,61 @@ fn reading_files_in_groups_imports_the_same_notes() {
 }
 
 #[test]
+fn joplin_exports_are_read_in_groups() {
+    let id = |i: usize| format!("{i:032x}");
+    let items: Vec<(String, Vec<u8>)> = (0..150)
+        .map(|i| {
+            let body = format!("Next is [it](:/{}).", id(i + 1));
+            let fields = [("id", id(i)), ("type_", "1".to_string())];
+            let fields = fields.each_ref().map(|(key, value)| (*key, value.as_str()));
+            (
+                format!("{}.md", id(i)),
+                joplin_item(&format!("Note {i}"), &body, &fields),
+            )
+        })
+        .collect();
+    let raw: Vec<(&str, &[u8])> = items
+        .iter()
+        .map(|(path, bytes)| (path.as_str(), bytes.as_slice()))
+        .collect();
+    let entries: Vec<(&str, Vec<u8>)> = items
+        .iter()
+        .map(|(path, bytes)| (path.as_str(), bytes.clone()))
+        .collect();
+    // Backwards, so the archive's order is not the order notes are read in.
+    let archive = jex_with(&entries.into_iter().rev().collect::<Vec<_>>());
+
+    for (kind, files, name) in [
+        (ImportSourceKind::JoplinRaw, MemoryFiles::new(&raw), ""),
+        (
+            ImportSourceKind::JoplinJex,
+            MemoryFiles::new(&[("x.jex", &archive)]),
+            "x.jex",
+        ),
+    ] {
+        let reads = Rc::new(RefCell::new(0));
+        let counted = CountedFiles {
+            files,
+            reads: Rc::clone(&reads),
+            group: true,
+            vanished: "00000000000000000000000000000050a.md",
+        };
+        let store = MemoryStore::new();
+        let files = open_files(kind, Box::new(counted), name).unwrap();
+        let report = run(&store, kind, files, name);
+
+        assert_eq!((report.notes_created, report.errors), (150, 0));
+        assert_eq!(report.links_resolved, 149);
+        let notes = imported_notes(&store);
+        assert_eq!(notes[1].0, "Note 1");
+        assert!(notes[1].1.contains("Note 2"), "{}", notes[1].1);
+        // Two passes over 150 notes.
+        let reads = *reads.borrow();
+        assert!(reads < 30, "{reads} reads for {kind:?}");
+    }
+}
+
+#[test]
 fn a_jex_archive_is_read_in_place() {
     let archive = jex_with(&[
         (
@@ -472,6 +529,18 @@ fn a_tar_entry_reads_only_its_own_bytes() {
         io::ErrorKind::NotFound
     );
     assert_eq!(files.root_files().unwrap(), ["a.md", "b.md"]);
+    let group = |paths: &[&str], budget| -> Vec<Option<Vec<u8>>> {
+        let read = files.read_ahead(paths, None, budget);
+        read.into_iter().map(Result::ok).collect()
+    };
+    let (first, second) = (Some(b"first".to_vec()), Some(b"second".to_vec()));
+    assert_eq!(
+        group(&["b.md", "a.md", "gone.md"], 4096),
+        [second.clone(), first.clone()]
+    );
+    assert_eq!(group(&["a.md", "b.md"], 100), std::slice::from_ref(&first));
+    assert_eq!(group(&["a.md", "a.md", "a.md"], 12), [first.clone(), first]);
+    assert_eq!(group(&["gone.md", "a.md"], 4096), [None]);
     let mut text = String::new();
     files
         .stream("a.md")
@@ -859,6 +928,33 @@ fn a_failed_write_rolls_back_the_whole_import() {
         )
         .unwrap();
     assert_eq!(trigger, 1, "the search trigger is back");
+}
+
+#[test]
+fn a_full_database_is_reported_as_full() {
+    let mut conn = migrated_memory_db();
+    let pages: i64 = conn
+        .query_row("PRAGMA page_count", [], |row| row.get(0))
+        .unwrap();
+    conn.pragma_update(None, "max_page_count", pages + 20)
+        .unwrap();
+
+    // Writing an attachment that does not fit makes SQLite roll the whole
+    // transaction back itself, which brings the search trigger back before
+    // the writer does.
+    let mut source = ScriptedSource::new(2);
+    source.attachments = true;
+    source.attachment_size = 1024 * 1024;
+    let error = run_import_in_one_transaction(
+        &mut conn,
+        &mut source,
+        &options(ImportSourceKind::Obsidian),
+        &AtomicBool::new(false),
+        |_| {},
+    )
+    .unwrap_err();
+
+    assert!(error.to_string().contains("full"), "{error}");
 }
 
 /// SQLite's heap: what it holds now, and its peak since the last call.

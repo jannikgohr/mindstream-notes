@@ -186,8 +186,12 @@ pub(crate) fn index_search_after<T>(
         )?;
         Ok(value)
     });
-    conn.execute_batch(&trigger)?;
-    inserted
+    // A failure such as a full disk can roll the whole transaction back, and
+    // the trigger with it. The insert's error is then the one to report.
+    let restored = conn.execute_batch(&trigger);
+    let value = inserted?;
+    restored?;
+    Ok(value)
 }
 
 /// Write one batch of notes, their tags, and their attachments.
