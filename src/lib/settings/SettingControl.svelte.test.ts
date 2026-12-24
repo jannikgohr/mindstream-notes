@@ -30,7 +30,7 @@ vi.mock('./i18n.svelte', () => ({
 }));
 
 import SettingControl from './SettingControl.svelte';
-import { setSettingValue } from './store.svelte';
+import { resetSettingValue, setSettingValue } from './store.svelte';
 import type { Setting } from './types';
 
 const serverType = {
@@ -119,16 +119,99 @@ describe('SettingControl secret', () => {
     await fireEvent.keyDown(field, { key: 'Enter' });
     expect(setSettingValue).toHaveBeenCalledWith(apiKey.id, 'sk-2');
   });
+
+  it('saves what was typed when the settings close', async () => {
+    const { getByLabelText, unmount } = render(SettingControl, {
+      setting: apiKey
+    });
+    await fireEvent.input(getByLabelText('plugins.example.api-key'), {
+      target: { value: 'sk-3' }
+    });
+    unmount();
+    expect(setSettingValue).toHaveBeenCalledWith(apiKey.id, 'sk-3');
+  });
 });
 
-it('shows what is wrong with a value as typed', () => {
-  const { getByRole } = render(SettingControl, {
-    setting: {
-      id: 'plugins.example.endpoint',
-      scope: 'D',
-      type: 'text',
-      warning: (value: unknown) => `bad ${String(value)}`
-    } as Setting
+describe('SettingControl text', () => {
+  const endpoint = {
+    id: 'plugins.example.endpoint',
+    scope: 'D',
+    type: 'text',
+    warning: (value: unknown) => `bad ${String(value)}`
+  } as Setting;
+
+  it('checks what is typed without saving it, and saves when focus leaves', async () => {
+    const { getByRole } = render(SettingControl, { setting: endpoint });
+    const field = getByRole('textbox') as HTMLInputElement;
+    expect(getByRole('status').textContent).toBe('bad self-hosted');
+
+    field.focus();
+    await fireEvent.input(field, { target: { value: 'http://a' } });
+    expect(field.value).toBe('http://a');
+    expect(getByRole('status').textContent).toBe('bad http://a');
+    expect(setSettingValue).not.toHaveBeenCalled();
+
+    field.blur();
+    expect(vi.mocked(setSettingValue).mock.calls).toEqual([
+      [endpoint.id, 'http://a']
+    ]);
   });
-  expect(getByRole('status').textContent).toBe('bad self-hosted');
+
+  // A browser reports Enter in a text field as a change.
+  it('saves on Enter', async () => {
+    const { getByRole } = render(SettingControl, { setting: endpoint });
+    const field = getByRole('textbox') as HTMLInputElement;
+    await fireEvent.input(field, { target: { value: 'http://b' } });
+    await fireEvent.change(field);
+    expect(vi.mocked(setSettingValue).mock.calls).toEqual([
+      [endpoint.id, 'http://b']
+    ]);
+  });
+
+  it('saves what was typed when the settings close', async () => {
+    const { getByRole, unmount } = render(SettingControl, {
+      setting: endpoint
+    });
+    await fireEvent.input(getByRole('textbox'), {
+      target: { value: 'http://c' }
+    });
+    unmount();
+    expect(vi.mocked(setSettingValue).mock.calls).toEqual([
+      [endpoint.id, 'http://c']
+    ]);
+  });
+
+  it('saves nothing when the text is back to what it was', async () => {
+    const { getByRole } = render(SettingControl, { setting: endpoint });
+    const field = getByRole('textbox') as HTMLInputElement;
+    field.focus();
+    await fireEvent.input(field, { target: { value: 'self-hosted2' } });
+    await fireEvent.input(field, { target: { value: 'self-hosted' } });
+    field.blur();
+    expect(setSettingValue).not.toHaveBeenCalled();
+  });
+
+  it('drops what was typed on reset', async () => {
+    const { getByRole, unmount } = render(SettingControl, {
+      setting: endpoint
+    });
+    await fireEvent.input(getByRole('textbox'), {
+      target: { value: 'http://d' }
+    });
+    const reset = getByRole('button', { name: 'reset' });
+    expect(await fireEvent.mouseDown(reset)).toBe(false);
+    await fireEvent.click(reset);
+    unmount();
+    expect(resetSettingValue).toHaveBeenCalledWith(endpoint.id);
+    expect(setSettingValue).not.toHaveBeenCalled();
+  });
+
+  it('saves while typing beside the view it changes', async () => {
+    const { getByRole } = render(SettingControl, {
+      setting: endpoint,
+      live: true
+    });
+    await fireEvent.input(getByRole('textbox'), { target: { value: 'tag' } });
+    expect(setSettingValue).toHaveBeenCalledWith(endpoint.id, 'tag');
+  });
 });
