@@ -861,6 +861,33 @@ fn a_failed_write_rolls_back_the_whole_import() {
     assert_eq!(trigger, 1, "the search trigger is back");
 }
 
+#[test]
+fn a_full_database_is_reported_as_full() {
+    let mut conn = migrated_memory_db();
+    let pages: i64 = conn
+        .query_row("PRAGMA page_count", [], |row| row.get(0))
+        .unwrap();
+    conn.pragma_update(None, "max_page_count", pages + 20)
+        .unwrap();
+
+    // Writing an attachment that does not fit makes SQLite roll the whole
+    // transaction back itself, which brings the search trigger back before
+    // the writer does.
+    let mut source = ScriptedSource::new(2);
+    source.attachments = true;
+    source.attachment_size = 1024 * 1024;
+    let error = run_import_in_one_transaction(
+        &mut conn,
+        &mut source,
+        &options(ImportSourceKind::Obsidian),
+        &AtomicBool::new(false),
+        |_| {},
+    )
+    .unwrap_err();
+
+    assert!(error.to_string().contains("full"), "{error}");
+}
+
 /// SQLite's heap: what it holds now, and its peak since the last call.
 fn sqlite_memory(reset_peak: bool) -> (i64, i64) {
     let (mut current, mut peak) = (0i64, 0i64);

@@ -22,6 +22,7 @@
     ImportSourceKind,
     UnresolvedLinksPolicy
   } from '$lib/api';
+  import { toErrorMessage } from '$lib/api/errors';
   import { listen, TauriEventName } from '$lib/api/events';
   import { tUi } from '$lib/settings/i18n.svelte';
   import { tree } from '$lib/stores/tree.svelte';
@@ -117,7 +118,7 @@
     try {
       path = await pick();
     } catch (err) {
-      errorMessage = toMessage(err);
+      errorMessage = toErrorMessage(err);
       return;
     }
     // Cancelled picker — stay on this stage rather than closing, so the user
@@ -138,7 +139,7 @@
       );
       await enterStage('configure');
     } catch (err) {
-      errorMessage = toMessage(err);
+      errorMessage = toErrorMessage(err);
     }
   }
 
@@ -161,7 +162,8 @@
       });
       finish(report);
     } catch (err) {
-      errorMessage = toMessage(err);
+      console.error('[import] failed', err);
+      errorMessage = toErrorMessage(err);
       await enterStage('configure');
     }
   }
@@ -175,10 +177,6 @@
       // report is about to arrive and will say what landed.
       cancelling = false;
     }
-  }
-
-  function toMessage(err: unknown): string {
-    return err instanceof Error ? err.message : String(err);
   }
 
   async function enterStage(next: Stage): Promise<void> {
