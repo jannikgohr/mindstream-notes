@@ -193,7 +193,7 @@ describe('checkForAvailableUpdate', () => {
     expect(check).not.toHaveBeenCalled();
   });
 
-  it.each(['deb', 'rpm', 'sideload', 'unknown'])(
+  it.each(['deb', 'rpm', 'sideload'])(
     'offers a %s install the release without the updater plugin',
     async (source) => {
       installSource.mockResolvedValue(source);
@@ -233,7 +233,15 @@ describe('checkForAvailableUpdate', () => {
       lastBreaking: null,
       upgradeNotes: null
     });
-    expect((await checkForAvailableUpdate())?.manual).toBe('unknown');
+    expect((await checkForAvailableUpdate({ force: true }))?.manual).toBe(
+      'unknown'
+    );
+  });
+
+  it('checks an unpackaged build only when the user asks', async () => {
+    installSource.mockResolvedValue('unknown');
+    expect(await checkForAvailableUpdate()).toBeNull();
+    expect(latestRelease).not.toHaveBeenCalled();
   });
 
   it('sends a Google Play install to the store without a version check', async () => {

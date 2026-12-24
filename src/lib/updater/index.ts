@@ -184,6 +184,9 @@ export async function checkForAvailableUpdate(
     }
     return null;
   }
+  // Only a binary the bundler did not package has no source: a development or
+  // test build, which checks when asked and not at startup.
+  if (source === 'unknown' && !options.force) return null;
   if (!selfUpdating(source)) return checkManually(source, options);
 
   let update: Update | null;
