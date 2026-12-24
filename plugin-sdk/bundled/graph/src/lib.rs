@@ -16,6 +16,8 @@ const DEFAULT_DEPTH: u64 = 1;
 const MAX_DEPTH: u64 = 5;
 const TAG_PREFIX: &str = "tag:";
 const TAB_VIEW: &str = "graph";
+/// Between the names in `NoteMeta::folder_path`.
+const FOLDER_SEPARATOR: &str = " / ";
 
 fn host<T>(result: Result<T, mindstream::plugin::types::Error>) -> Result<T, String> {
     use mindstream::plugin::types::Error;
@@ -80,14 +82,15 @@ impl Graph<'_> {
                 .any(|text| text.to_lowercase().contains(search))
     }
 
-    fn group(&self, note: &NoteMeta) -> Option<String> {
+    /// The note's colour group. By folder, that is its first `levels` folders.
+    fn group(&self, note: &NoteMeta, levels: usize) -> Option<String> {
         match self.setting("color-by").as_str().unwrap_or("folder") {
-            "folder" => note
-                .folder_path
-                .split(" / ")
-                .next()
-                .filter(|f| !f.is_empty())
-                .map(str::to_string),
+            "folder" => Some(&note.folder_path)
+                .filter(|path| !path.is_empty())
+                .map(|path| {
+                    let folders: Vec<&str> = path.split(FOLDER_SEPARATOR).take(levels).collect();
+                    folders.join(FOLDER_SEPARATOR)
+                }),
             "tag" => note.tags.iter().min().cloned(),
             _ => None,
         }
@@ -137,6 +140,7 @@ impl Graph<'_> {
         out.push_str(r#"{"state":"#);
         out.push_str(&state(focus).to_string());
         out.push_str(r#","view":{"type":"stack","children":[{"nodes":["#);
+        let levels = folder_levels(&all);
         let mut tag_names = BTreeSet::new();
         for (i, note) in shown.iter().enumerate() {
             if i > 0 {
@@ -144,7 +148,7 @@ impl Graph<'_> {
             }
             out.push_str(r#"{"id":"#);
             out.push_str(&quoted(&note.id));
-            if let Some(group) = self.group(note) {
+            if let Some(group) = self.group(note, levels) {
                 out.push_str(r#","group":"#);
                 out.push_str(&quoted(&group));
             }
@@ -226,6 +230,22 @@ impl Graph<'_> {
             "open-graph" => Ok(json!({ "state": state(self.focus()), "effect": open_tab() })),
             other => Err(format!("unknown event {other}")),
         }
+    }
+}
+
+/// How many folders deep notes are coloured by folder. One folder at the top,
+/// as an import leaves it, would give every note one colour, so the folders in
+/// it count then. Notes in no folder have no colour and don't matter.
+fn folder_levels(notes: &[NoteMeta]) -> usize {
+    let mut tops = notes
+        .iter()
+        .filter(|note| !note.folder_path.is_empty())
+        .filter_map(|note| note.folder_path.split(FOLDER_SEPARATOR).next());
+    let first = tops.next();
+    if tops.all(|top| Some(top) == first) {
+        2
+    } else {
+        1
     }
 }
 

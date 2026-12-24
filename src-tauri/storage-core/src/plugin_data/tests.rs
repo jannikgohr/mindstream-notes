@@ -380,6 +380,17 @@ fn the_index_holds_short_strings_and_numbers_as_values() {
 }
 
 #[test]
+fn find_reads_a_number_back_as_it_was_stored() {
+    let mut conn = vault();
+    let id = note(&conn);
+    // Without `float_roundtrip` it reads as the double below it.
+    let number = "104.03003057534521";
+    write(&mut conn, P, &id, &[set("k", number)]).unwrap();
+    assert_eq!(super::index(&conn, P).unwrap()[0].json, number);
+    assert_eq!(lookup(&conn, P, "k", number).unwrap(), Some(id));
+}
+
+#[test]
 fn the_index_follows_every_write_path_and_deletes() {
     let mut conn = vault();
     let id = note(&conn);

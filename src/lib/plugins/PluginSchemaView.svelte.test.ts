@@ -13,6 +13,7 @@ vi.mock('./run-script', () => ({ runPluginScript: h.runPluginScript }));
 vi.mock('$lib/components/NoteRowActions.svelte', () => ({ default: () => {} }));
 vi.mock('./SchemaGraph.svelte', () => ({ default: () => {} }));
 
+import { setActiveNote } from '$lib/state.svelte';
 import { tree } from '$lib/stores/tree.svelte';
 import type { NoteSummary } from '$lib/api';
 import PluginSchemaView from './PluginSchemaView.svelte';
@@ -36,6 +37,7 @@ const props = () => ({
 afterEach(() => {
   cleanup();
   tree.notesById = {};
+  setActiveNote(null);
 });
 
 it('says it is loading until the plugin has drawn the view', async () => {
@@ -61,6 +63,27 @@ it.each([
     expect(screen.queryByLabelText('Loading')).toBeNull();
   }
 );
+
+it('gives a view that follows the open note the last one behind a view tab', async () => {
+  h.runPluginScript.mockResolvedValue({
+    view: { type: 'text', text: 'Drawn' }
+  });
+  setActiveNote('a');
+  setActiveNote(null, true);
+  const activeNoteId = async (view: object) => {
+    const base = props();
+    h.runPluginScript.mockClear();
+    render(PluginSchemaView, {
+      ...base,
+      ref: { ...base.ref, view: { ...base.ref.view, ...view } }
+    });
+    await screen.findByText('Drawn');
+    cleanup();
+    return h.runPluginScript.mock.calls[0][2].activeNoteId;
+  };
+  expect(await activeNoteId({ followsOpenNote: true })).toBe('a');
+  expect(await activeNoteId({})).toBeNull();
+});
 
 it('renames a note listed twice in the row it was started from', async () => {
   tree.notesById = {

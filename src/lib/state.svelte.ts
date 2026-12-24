@@ -29,6 +29,11 @@ interface UiState {
   sortDirection: SortDirection;
   /** Id of the note the metadata panel should describe. */
   activeNoteId: string | null;
+  /**
+   * The note a local graph is about: the open one, or while a plugin's tab is
+   * in front the one open before it.
+   */
+  followedNoteId: string | null;
 }
 
 export const ui = $state<UiState>({
@@ -38,7 +43,8 @@ export const ui = $state<UiState>({
   rightSidebarWidth: initialPrefs.rightSidebarWidth,
   sortStrategy: initialPrefs.sortStrategy,
   sortDirection: initialPrefs.sortDirection,
-  activeNoteId: null
+  activeNoteId: null,
+  followedNoteId: null
 });
 
 // Another tab's vault shares the sidebar widths. Take them in before this tab
@@ -96,8 +102,14 @@ function setPreference<K extends keyof Preferences>(
   return task;
 }
 
-export function setActiveNote(id: string | null) {
+export function setActiveNote(id: string | null, viewTabInFront = false) {
   ui.activeNoteId = id;
+  if (!viewTabInFront) ui.followedNoteId = id;
+}
+
+/** `id` was closed, so nothing is about it any more. */
+export function unfollowNote(id: string) {
+  if (ui.followedNoteId === id) ui.followedNoteId = null;
 }
 
 export function toggleLeftSidebar() {

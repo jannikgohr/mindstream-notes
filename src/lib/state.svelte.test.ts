@@ -12,6 +12,7 @@ import {
   toggleLeftSidebar,
   toggleRightSidebar,
   toggleSortDirection,
+  unfollowNote,
   ui
 } from './state.svelte';
 
@@ -20,6 +21,25 @@ beforeEach(() => {
   ui.rightSidebarOpen = true;
   ui.sortDirection = 'asc';
   ui.activeNoteId = null;
+});
+
+describe('the note a local graph follows', () => {
+  it('stays while a view tab is in front, until it is closed', () => {
+    setActiveNote('n1');
+    setActiveNote(null, true);
+    expect(ui.activeNoteId).toBeNull();
+    expect(ui.followedNoteId).toBe('n1');
+    unfollowNote('other');
+    expect(ui.followedNoteId).toBe('n1');
+    unfollowNote('n1');
+    expect(ui.followedNoteId).toBeNull();
+  });
+
+  it('goes with the last open note', () => {
+    setActiveNote('n1');
+    setActiveNote(null);
+    expect(ui.followedNoteId).toBeNull();
+  });
 });
 
 describe('sidebars', () => {

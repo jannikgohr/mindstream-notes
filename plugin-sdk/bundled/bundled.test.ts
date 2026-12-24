@@ -331,7 +331,7 @@ describe('Graph component', { timeout: 60_000 }, () => {
       {
         type: 'graph',
         nodes: [
-          { id: 'a', group: 'Work' },
+          { id: 'a', group: 'Work / Projects' },
           { id: 'b' },
           { id: 'tag:b', label: '#b' },
           { id: 'tag:z', label: '#z' }
@@ -375,6 +375,34 @@ describe('Graph component', { timeout: 60_000 }, () => {
       directions: false,
       forces: { centre: 0.5, repel: 2, link: 0, linkDistance: 60 }
     });
+  });
+
+  it('colours by the folders in the top one when there is only one', async () => {
+    const groups = async (...folderPaths: string[]) => {
+      const plugin = await graph({
+        notes: folderPaths.map((folderPath, i) => ({
+          id: `n${i}`,
+          title: `n${i}`,
+          folderPath
+        }))
+      });
+      const { view } = await plugin.call<Rendered>('renderTab', {
+        state: null
+      });
+      const nodes = view.children[0].nodes as { group?: string }[];
+      return nodes.map((node) => node.group);
+    };
+    expect(await groups('Vault / A / Deep', 'Vault / B', 'Vault', '')).toEqual([
+      'Vault / A',
+      'Vault / B',
+      'Vault',
+      undefined
+    ]);
+    expect(await groups('Vault / A', 'Vault / B', 'Other')).toEqual([
+      'Vault',
+      'Vault',
+      'Other'
+    ]);
   });
 
   it('shows only the notes the search finds, by title, folder or tag', async () => {

@@ -7,7 +7,8 @@ command palette, give it a shortcut under **Settings → Hotkeys**, or use its
 button in the **Local graph** view.
 
 **Local graph** in the sidebar shows the open note and the notes and tags near
-it, and follows you as you switch notes.
+it, and follows you as you switch notes. While the whole vault is in front, it
+stays with the note you had open before.
 
 - Click a note to open it.
 - Click a tag to see only the notes near it. **Show the whole vault** in the
@@ -48,7 +49,8 @@ Filters:
 Colours:
 
 - **Colour notes by**: the top-level folder (the default), the first tag in
-  alphabetical order, or nothing.
+  alphabetical order, or nothing. If there is only one top-level folder, the
+  folders inside it count instead.
 - **Colour links by direction**: around the note you point at, and around the
   open note in the local graph, notes it links to, notes that link to it and
   notes that do both each get their own colour. A legend names them.

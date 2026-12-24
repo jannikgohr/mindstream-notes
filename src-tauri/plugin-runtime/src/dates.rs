@@ -7,7 +7,7 @@
 
 use std::fmt::Write as _;
 
-use chrono::{DateTime, Datelike, Local, LocalResult, TimeZone, Timelike};
+use chrono::{DateTime, Datelike, Local, LocalResult, NaiveDate, TimeZone, Timelike};
 
 /// A point in time as a plugin hands it over.
 #[derive(Debug, Clone, PartialEq)]
@@ -85,6 +85,8 @@ fn add_months(dt: DateTime<Local>, months: i64) -> Option<DateTime<Local>> {
     let year = i32::try_from(total.div_euclid(12)).ok()?;
     let month0 = total.rem_euclid(12) as u32;
     let day = dt.day().min(days_in_month(year, month0 + 1));
+    // The conversion below also gives none for a year chrono has no dates for.
+    NaiveDate::from_ymd_opt(year, month0 + 1, day)?;
     // A local time that happens twice takes the first, as a JS `Date` does. One
     // skipped by a DST change has no answer; keep the original, as the browser
     // host does.

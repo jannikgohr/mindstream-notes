@@ -1170,58 +1170,28 @@ mod tests {
         ));
     }
 
+    /// `tests/host_cases.json` holds the ranges.
     #[test]
-    fn note_data_find_orders_numbers_before_strings_by_value() {
-        let indexed = |note: &str, json: &str| IndexedNoteData {
-            note_id: note.into(),
-            key: "k".into(),
-            json: json.into(),
+    fn note_data_find_needs_the_permission_and_stays_within_the_key() {
+        let find = |permissions: &[&str], key: &str| {
+            HostContext::new(
+                CallSetup {
+                    permissions: permissions.iter().map(|p| p.to_string()).collect(),
+                    note_index: vec![IndexedNoteData {
+                        note_id: "a".into(),
+                        key: "k".into(),
+                        json: "1".into(),
+                    }],
+                    ..CallSetup::default()
+                },
+                limits::WASM.resolve(None, None),
+                limits::NATIVE_ALLOWANCE,
+            )
+            .note_data_find(key, "0", "9")
         };
-        let host = HostContext::new(
-            CallSetup {
-                permissions: vec![PERM_NOTE_DATA_READ.into()],
-                note_index: vec![
-                    indexed("a", "1"),
-                    indexed("b", "2.5"),
-                    indexed("c", "3"),
-                    indexed("d", "\"10\""),
-                    indexed("e", "\"9\""),
-                    indexed("f", "\"é\""),
-                ],
-                ..CallSetup::default()
-            },
-            limits::WASM.resolve(None, None),
-            limits::NATIVE_ALLOWANCE,
-        );
-        let notes = |first: &str, last: &str| -> Vec<String> {
-            host.note_data_find("k", first, last)
-                .unwrap()
-                .into_iter()
-                .map(|(note, _)| note)
-                .collect()
-        };
-        assert_eq!(notes("1", "2.5"), ["a", "b"]);
-        assert_eq!(notes("3.0", "3"), ["c"]);
-        assert_eq!(notes("0", "\"\""), ["a", "b", "c"]);
-        assert_eq!(notes("\"1\"", "\"9\""), ["d", "e"]);
-        assert_eq!(notes("\"z\"", "\"ÿ\""), ["f"]);
-        assert!(notes("4", "2").is_empty());
-        assert!(host.note_data_find("other", "0", "9").unwrap().is_empty());
-        for bad in ["{}", "[1]", "true", "null", "nope"] {
-            assert!(matches!(
-                host.note_data_find("k", bad, "1"),
-                Err(HostError::Invalid(_))
-            ));
-        }
-        let denied = HostContext::new(
-            CallSetup::default(),
-            limits::WASM.resolve(None, None),
-            limits::NATIVE_ALLOWANCE,
-        );
-        assert!(matches!(
-            denied.note_data_find("k", "1", "2"),
-            Err(HostError::Denied(_))
-        ));
+        assert_eq!(find(&[PERM_NOTE_DATA_READ], "k").unwrap().len(), 1);
+        assert!(find(&[PERM_NOTE_DATA_READ], "other").unwrap().is_empty());
+        assert!(matches!(find(&[], "k"), Err(HostError::Denied(_))));
     }
 
     #[test]

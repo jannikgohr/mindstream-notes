@@ -48,7 +48,8 @@ it by returning the `{ effect: "openTabView", viewId: "graph" }` effect from a
 command, a toolbar button or a view. Each view has at most one tab. The app
 restores it with the rest of the layout and closes it when the plugin is
 turned off. While the tab is active no note is open, so `activeNoteId` is
-`null`.
+`null`, except in a sidebar view with `followsOpenNote`. That one keeps the note
+that was open before the tab, until you close the note.
 
 ## Drawing a view
 

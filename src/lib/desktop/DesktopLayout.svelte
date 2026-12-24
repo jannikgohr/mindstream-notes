@@ -65,6 +65,7 @@
   } from '$lib/api/events';
   import {
     setActiveNote,
+    unfollowNote,
     previewLeftSidebarWidth,
     previewRightSidebarWidth,
     setLeftSidebarWidth,
@@ -333,6 +334,13 @@
     return !!(panel.params as ViewParams | undefined)?.viewId;
   }
 
+  function followPanel(panel: IDockviewPanel | undefined) {
+    setActiveNote(
+      panel ? noteIdOf(panel) : null,
+      !!panel && isViewPanel(panel)
+    );
+  }
+
   function openTabViewPanel(pluginId: string, viewId: string) {
     if (!dock) return;
     const id = tabViewPanelId(pluginId, viewId);
@@ -416,9 +424,7 @@
     // so a handler can tell a user click from an API call; we treat both
     // the same, but the panel now has to be unwrapped.
     dock.onDidActivePanelChange((event) => {
-      setActiveNote(
-        (event.panel?.params as { noteId?: string } | undefined)?.noteId ?? null
-      );
+      followPanel(event.panel);
       schedulePersist();
     });
     dock.onDidActiveGroupChange((group) => {
@@ -433,10 +439,9 @@
       viewPanels.delete(panel.id);
       viewPanelCount = viewPanels.size;
       openPanelCount = openPanels.size;
-      setActiveNote(
-        (dock?.activePanel?.params as { noteId?: string } | undefined)
-          ?.noteId ?? null
-      );
+      // The closed panel can still be the active one here.
+      followPanel(dock?.activePanel);
+      if (noteId) unfollowNote(noteId);
       schedulePersist();
     });
     dock.onDidAddPanel((panel) => {
