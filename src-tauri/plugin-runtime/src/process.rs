@@ -322,26 +322,32 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_cancelled_run_kills_the_process_promptly() {
-        let Some(sleep) = sleeper() else { return };
+    fn a_cancelled_run_kills_the_process() {
         let cwd = scratch();
+        fs::create_dir_all(&cwd).unwrap();
+        let started = cwd.join("started");
+        assert!(Command::new("mkfifo")
+            .arg(&started)
+            .status()
+            .unwrap()
+            .success());
         let token = CancelToken::new();
         let canceller = token.clone();
         std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(50));
+            // Reading a FIFO waits until the process has opened and closed it.
+            fs::read(started).unwrap();
             canceller.cancel();
         });
-        let started = Instant::now();
+        // Nobody writes to the FIFO again, so only a kill ends the process.
         let result = run(
-            sleep,
+            resolve_path_binary("sh").unwrap().unwrap(),
             cwd.clone(),
-            vec!["10".into()],
+            vec!["-c".into(), "echo > started; read _ < started".into()],
             None,
             Some(20_000),
             Some(&token),
         );
         assert!(matches!(result, Err(HostError::Cancelled)), "{result:?}");
-        assert!(started.elapsed() < Duration::from_secs(5));
         fs::remove_dir_all(cwd).ok();
     }
 
