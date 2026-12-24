@@ -6,6 +6,7 @@ import {
   freeformSelectionExporters,
   imageExportArgs
 } from './freeform';
+import { imageOptions } from './image-options.svelte';
 
 const {
   loadNote,
@@ -32,6 +33,7 @@ let scene: ExcalidrawFile;
 
 beforeEach(() => {
   vi.resetAllMocks();
+  imageOptions.dark = false;
   loadNote.mockResolvedValue({
     id: 'drawing',
     title: 'Sketch: draft',
@@ -113,6 +115,21 @@ describe('freeform exports', () => {
       expect(scene.appState.exportWithDarkMode).toBe(true);
     }
   );
+
+  it('renders every image dark while the option is on', async () => {
+    const untrack = trackDrawingSelection('drawing', () => ['text']);
+    imageOptions.dark = true;
+    for (const entry of [
+      ...freeformExporters.slice(1),
+      ...freeformSelectionExporters('drawing')
+    ])
+      await entry.run('drawing');
+    untrack();
+    const calls = [...exportToBlob.mock.calls, ...exportToSvg.mock.calls];
+    expect(calls).toHaveLength(8);
+    for (const [args] of calls)
+      expect(args.appState.exportWithDarkMode).toBe(true);
+  });
 
   it('offers PNG at 1x, 2x and 3x', () => {
     expect(freeformExporters.map((entry) => [entry.id, entry.label])).toEqual([

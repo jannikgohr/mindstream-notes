@@ -239,6 +239,12 @@ export function wikilinkDecorationPlugin(
     };
   }
 
+  function browserCaretInNoteLink(view: EditorView): boolean {
+    const node = view.dom.ownerDocument.getSelection()?.focusNode;
+    const element = node instanceof Element ? node : node?.parentElement;
+    return !!element?.closest('.wikilink-note-link');
+  }
+
   function syncBoundaryMode(view: EditorView): void {
     const boundary = boundaryMode(view);
     // Side classes drive the bracket compensation transform, so they follow
@@ -255,10 +261,21 @@ export function wikilinkDecorationPlugin(
             .href
         ) ?? ''
       ) !== 'note';
-    if (bracketed && (boundary?.mode === 'outside' || iconed)) {
-      updateBracketOffset(view, boundary!);
-    }
+    // The browser puts the caret of the start into the text before the link if
+    // there is any, which is left of the brackets, and into the link's own
+    // text otherwise, which is right of them.
+    const beforeBrackets =
+      bracketed &&
+      boundary?.side === 'start' &&
+      !iconed &&
+      !!view.state.selection.$from.nodeBefore?.isText &&
+      !browserCaretInNoteLink(view);
+    if (bracketed) updateBracketOffset(view, boundary!);
     view.dom.classList.toggle('wikilink-boundary-iconed', iconed);
+    view.dom.classList.toggle(
+      'wikilink-boundary-before-brackets',
+      beforeBrackets
+    );
     view.dom.classList.toggle(
       'wikilink-boundary-inside',
       bracketed && boundary?.mode === 'inside'
@@ -410,12 +427,19 @@ export function wikilinkDecorationPlugin(
       view.dom.addEventListener('click', hideTooltip, true);
       view.dom.addEventListener('click', preventNoteLinkNavigation, true);
 
+      // The browser can move its caret across the brackets while the editor's
+      // position stays the same, and then no view update follows.
+      const doc = view.dom.ownerDocument;
+      const followBrowserCaret = () => syncBoundaryMode(view);
+      doc.addEventListener('selectionchange', followBrowserCaret);
+
       return {
         update(view) {
           validateLinkEditState(view);
           syncBoundaryMode(view);
         },
         destroy() {
+          doc.removeEventListener('selectionchange', followBrowserCaret);
           view.dom.removeEventListener('mousemove', suppressHoverTooltip, true);
           view.dom.removeEventListener('mouseover', suppressHoverTooltip, true);
           view.dom.removeEventListener('mousedown', hideTooltip, true);
@@ -430,7 +454,8 @@ export function wikilinkDecorationPlugin(
             'wikilink-boundary-outside',
             'wikilink-boundary-start',
             'wikilink-boundary-end',
-            'wikilink-boundary-iconed'
+            'wikilink-boundary-iconed',
+            'wikilink-boundary-before-brackets'
           );
           delete view.dom.dataset.wikilinkBoundary;
           delete view.dom.dataset.wikilinkBoundarySide;

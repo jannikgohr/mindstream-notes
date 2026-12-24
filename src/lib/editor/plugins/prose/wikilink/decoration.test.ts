@@ -311,6 +311,37 @@ describe('note links keep the bracket compensation', () => {
   });
 });
 
+describe('the caret at the start of a note link', () => {
+  // The browser's selection is elsewhere while another field has the focus.
+  it.each([
+    ['ab', true],
+    ['', false]
+  ])('is before the brackets only after other text: "%s"', (before, is) => {
+    const view = makeView(makeDoc(before, 'Title', 'cd'));
+    document.getSelection()?.removeAllRanges();
+    setCaret(view, 1 + before.length);
+    expect(
+      view.dom.classList.contains('wikilink-boundary-before-brackets')
+    ).toBe(is);
+  });
+
+  // A press on the first letter moves the browser's caret behind the brackets
+  // and leaves the editor's position as it was, so no transaction follows.
+  it.each(['Title', 'A'])(
+    'is behind the brackets once the browser puts it into the link: "%s"',
+    (title) => {
+      const view = makeView(makeDoc('ab', title, 'cd'));
+      setCaret(view, 3);
+      const link = view.dom.querySelector('.wikilink-note-link')!;
+      document.getSelection()!.collapse(link.firstChild, 0);
+      document.dispatchEvent(new Event('selectionchange'));
+      expect(
+        view.dom.classList.contains('wikilink-boundary-before-brackets')
+      ).toBe(false);
+    }
+  );
+});
+
 describe('note-link navigation guard', () => {
   // On the Android WebView, following a `mindstream://note/…` anchor
   // white-screens the app. The capture-phase guard must cancel the

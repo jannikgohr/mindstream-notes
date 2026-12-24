@@ -2088,13 +2088,23 @@ body.dv-tab-dragging .freeform-canvas-host * {
   --prosemirror-virtual-cursor-color: var(--muted-foreground);
   opacity: 0.75;
 }
+/* `translate` and not `transform`, which the cursor's own stylesheet uses to
+ * place its foot. */
 .ProseMirror.wikilink-boundary-outside.wikilink-boundary-end
   .prosemirror-virtual-cursor {
-  transform: translateX(var(--wikilink-bracket-offset, 0.7em));
+  translate: var(--wikilink-bracket-offset, 0.7em);
 }
 .ProseMirror.wikilink-boundary-outside.wikilink-boundary-start
   .prosemirror-virtual-cursor {
-  transform: translateX(calc(-1 * var(--wikilink-bracket-offset, 0.7em)));
+  translate: calc(-1 * var(--wikilink-bracket-offset, 0.7em));
+}
+.ProseMirror.wikilink-boundary-outside.wikilink-boundary-before-brackets
+  .prosemirror-virtual-cursor {
+  translate: none;
+}
+.ProseMirror.wikilink-boundary-inside.wikilink-boundary-before-brackets
+  .prosemirror-virtual-cursor {
+  translate: var(--wikilink-bracket-offset, 0.7em);
 }
 /* The icon before a link whose note is not there sits between the caret's
  * position and the brackets: outside, the caret stays clear of the icon's
@@ -2102,11 +2112,11 @@ body.dv-tab-dragging .freeform-canvas-host * {
  * brackets. */
 .ProseMirror.wikilink-boundary-outside.wikilink-boundary-iconed
   .prosemirror-virtual-cursor {
-  transform: translateX(-0.25em);
+  translate: -0.25em;
 }
 .ProseMirror.wikilink-boundary-inside.wikilink-boundary-iconed
   .prosemirror-virtual-cursor {
-  transform: translateX(calc(1.1em + var(--wikilink-bracket-offset, 0.7em)));
+  translate: calc(1.1em + var(--wikilink-bracket-offset, 0.7em));
 }
 /* A link whose note is not there to open: in the trash, deleted for good,
  * or unknown to this device. It goes muted with an icon before it, and a

@@ -27,12 +27,14 @@ function harness() {
     return provider;
   });
   const onProvider = vi.fn();
+  const onConfigured = vi.fn();
   const session = createCollabSession({
     getContext: () => ({ noteId: 'note', url: 'ws://relay', value: {} }),
     create,
-    onProvider
+    onProvider,
+    onConfigured
   });
-  return { session, create, created, onProvider };
+  return { session, create, created, onProvider, onConfigured };
 }
 beforeEach(() => {
   mocks.room.mockReset().mockResolvedValue(room);
@@ -49,6 +51,17 @@ describe('collab session', () => {
     lookup.resolve(room);
     await connecting;
     expect(create).not.toHaveBeenCalled();
+  });
+  it('reports nothing more once it is destroyed', async () => {
+    const { session, create, onProvider, onConfigured } = harness();
+    session.destroy();
+    onProvider.mockClear();
+    onConfigured.mockClear();
+    await session.setup();
+    session.disconnect();
+    expect(create).not.toHaveBeenCalled();
+    expect(onProvider).not.toHaveBeenCalled();
+    expect(onConfigured).not.toHaveBeenCalled();
   });
   it('only installs the latest overlapping setup and destroys the live provider', async () => {
     const lookup = deferred<typeof room>();

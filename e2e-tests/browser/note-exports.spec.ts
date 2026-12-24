@@ -188,6 +188,19 @@ test('exports a blank drawing to Excalidraw, PNG and SVG', async ({ page }) => {
   expect(selection2x.name).toBe('Export drawing.png');
   expectDoubled(pngSize(selection2x.bytes), selection);
 
+  // Dark mode applies to what is exported next, and the menu stays open for it.
+  const light = await exportNote(page, 'Export drawing', 'SVG');
+  const options = await exportMenu(page, 'Export drawing');
+  const dark = options.getByRole('menuitemcheckbox', { name: 'Dark mode' });
+  await expect(dark).not.toBeChecked();
+  await dark.click();
+  await expect(dark).toBeChecked();
+  const pending = page.waitForEvent('download');
+  await options.getByRole('menuitem', { name: 'SVG', exact: true }).click();
+  const darkSvg = await readFile(await (await pending).path());
+  expect(light.bytes.toString()).not.toContain('invert(');
+  expect(darkSvg.toString()).toContain('invert(');
+
   // Excalidraw's own image export saves past the app's save dialog, so the
   // note's Export menu above is the only way to an image file.
   await page.getByTestId('main-menu-trigger').click();

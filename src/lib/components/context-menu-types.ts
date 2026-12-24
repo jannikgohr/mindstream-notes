@@ -13,6 +13,9 @@ export interface MenuItem {
   /** Mark as destructive - gets red styling. */
   destructive?: boolean;
   disabled?: boolean;
+  /** Set on an option in a submenu that is switched on or off: the menu shows
+   * which, and stays open when it is selected. */
+  checked?: boolean;
   /** Second line of a submenu entry, such as why it is disabled. */
   hint?: string;
   onSelect?: () => void;

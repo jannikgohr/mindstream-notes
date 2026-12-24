@@ -18,7 +18,8 @@
 
 import './crepe-theme.css';
 import { Crepe, type CrepeFeature } from '@milkdown/crepe';
-import { EditorStatus } from '@milkdown/kit/core';
+import { EditorStatus, editorViewCtx } from '@milkdown/kit/core';
+import type { Ctx } from '@milkdown/kit/ctx';
 import { createFloatingPortal } from './floating-portal';
 import { remarkStringifyOptionsCtx } from '@milkdown/kit/core';
 import { remarkPreserveEmptyLinePlugin } from '@milkdown/kit/preset/commonmark';
@@ -162,6 +163,18 @@ export interface CrepeSetupOptions {
 
 /** The node Crepe's Latex feature adds to the schema, absent when math is off. */
 export const MATH_NODE = 'math_inline';
+
+/** Put the hint of an open editor's empty block in the current language. */
+export function translatePlaceholder(ctx: Ctx): void {
+  // By name: Crepe does not export this config.
+  const slice = 'placeholderConfigCtx';
+  const config = ctx.get<{ text: string }, typeof slice>(slice);
+  const text = tUi('editor.placeholder');
+  if (config.text === text) return;
+  ctx.set(slice, { ...config, text });
+  const view = ctx.get(editorViewCtx);
+  view.dispatch(view.state.tr);
+}
 
 /**
  * Build and return a Crepe instance with our standard plugin stack
