@@ -125,6 +125,19 @@ describe('vault connection recovery', () => {
     expect(FakeWorker.instances[0].invokes()).toHaveLength(2);
   });
 
+  it('asks again before purging trash that a backup brings', async () => {
+    const agreed = 'notes-app:trash-notice:v1:vault:default';
+    const vault = await loadVault();
+    for (const bring of [
+      () => vault.mergeBrowserBackup('token'),
+      () => vault.restoreBrowserBackup('token', true)
+    ]) {
+      localStorage.setItem(agreed, '1');
+      await bring();
+      expect(localStorage.getItem(agreed)).toBeNull();
+    }
+  });
+
   it('reconnects on the next call after a worker crash', async () => {
     FakeWorker.plans = [{ invoke: 'hang' }, {}];
     const { invokeBrowser } = await loadVault();

@@ -2,7 +2,7 @@
  * The bundled Wasm plugins, run in a Worker for builds without the backend.
  *
  * `plugin-runner.ts` owns the Worker and its deadline; this module is what
- * runs inside it. Each call gets a fresh instance, as in the app. There is no
+ * runs inside it, and page code imports only its types. Each call gets a fresh instance, as in the app. There is no
  * memory cap like Wasmtime's, which is acceptable only because these
  * components ship with the app.
  */
@@ -18,6 +18,11 @@ import {
   type StorageChange
 } from './browser-storage';
 import { loadBrowserTool, type ToolRunner } from './browser-tools';
+import {
+  bundledPlugin,
+  bundledTimeoutMs,
+  NATIVE_ALLOWANCE_MS
+} from './bundled-manifests';
 
 type HostImports = ReturnType<typeof browserHostImports>;
 
@@ -29,14 +34,6 @@ interface PluginComponent {
   ): Promise<{ invoke(exportName: string, input: string): string }>;
   getCoreModule(name: string): Promise<WebAssembly.Module>;
   componentImports: string[];
-}
-
-interface BundledManifest {
-  id?: unknown;
-  runtime?: unknown;
-  entry?: unknown;
-  permissions?: unknown;
-  limits?: { timeoutMs?: unknown };
 }
 
 export type PluginRequest =
@@ -76,59 +73,14 @@ export type PluginResponse =
   | { id: number; output: string; effects: HostEffects }
   | { id: number; error: string };
 
-/** `NATIVE_ALLOWANCE` in limits.rs: the most tool time a call gets back. */
-export const NATIVE_ALLOWANCE_MS = 30_000;
 /** `MIN_TIMEOUT_MS`, `MAX_TIMEOUT_MS` and `DEFAULT_TIMEOUT_MS` in process.rs. */
 const TOOL_TIMEOUT_MS = { min: 100, max: 30_000, default: 10_000 };
 
-// Relative to this file, reaching the repo-root `plugins/` dir.
-const manifests = import.meta.glob<BundledManifest>(
-  '../../../plugins/*/manifest.json',
-  { eager: true, import: 'default' }
-);
+// Only for the Worker: each bundle that imports these gets its own copy.
 const components = import.meta.glob<PluginComponent>(
   '../../../plugins/*/*.wasm',
   { query: '?component' }
 );
-
-const bundled = Object.entries(manifests).flatMap(([path, manifest]) => {
-  if (manifest.runtime !== 'wasm' || typeof manifest.id !== 'string') return [];
-  const entry = path.replace(/manifest\.json$/, String(manifest.entry));
-  return entry in components
-    ? [{ id: manifest.id, manifest, load: components[entry] }]
-    : [];
-});
-
-/**
- * Bundled manifest-only plugins that ask for no permission, such as Callouts.
- * They only switch on code the page already has, so the browser loads them.
- */
-const declarative = Object.values(manifests).filter(
-  (manifest) =>
-    manifest.runtime === 'manifest-only' &&
-    Array.isArray(manifest.permissions) &&
-    manifest.permissions.length === 0
-);
-
-export function bundledDeclarativeManifests(): unknown[] {
-  return declarative;
-}
-
-/** Raw manifests of the bundled plugins the browser can run. */
-export function bundledWasmManifests(): unknown[] {
-  return bundled.map((plugin) => plugin.manifest);
-}
-
-/**
- * A plugin's `limits.timeoutMs`, clamped as the app's `limits::WASM` policy
- * does: 1 s by default, 50 ms to 5 s on request.
- */
-export function bundledTimeoutMs(pluginId: string): number {
-  const requested = bundled.find((plugin) => plugin.id === pluginId)?.manifest
-    .limits?.timeoutMs;
-  const ms = typeof requested === 'number' ? requested : 1000;
-  return Math.min(Math.max(ms, 50), 5000);
-}
 
 /** The text of a `ComponentError` or a thrown value, as the user sees it. */
 function failure(error: unknown): string {
@@ -157,10 +109,9 @@ async function invoke(
   post: (response: PluginResponse) => void,
   effects: HostEffects
 ) {
-  const plugin = bundled.find((candidate) => candidate.id === call.pluginId);
-  if (!plugin)
-    throw new Error('scripted plugins are only available in the app');
-  const component = await plugin.load();
+  const load = components[bundledPlugin(call.pluginId)?.entry ?? ''];
+  if (!load) throw new Error('scripted plugins are only available in the app');
+  const component = await load();
   const files =
     call.dataDirectory === undefined
       ? undefined

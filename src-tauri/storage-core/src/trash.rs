@@ -97,9 +97,27 @@ pub fn empty(conn: &mut Connection) -> AppResult<TrashCounts> {
     Ok(totals)
 }
 
+/// Purge what went to the trash more than `days` ago. Zero keeps everything.
+/// Returns how many went, as [`purge_before`] does.
+pub fn sweep(conn: &mut Connection, days: u32) -> AppResult<u32> {
+    if days == 0 {
+        return Ok(0);
+    }
+    purge_before(conn, cutoff(days))
+}
+
+/// What [`sweep`] would delete now, for `days` above zero.
+pub fn expired_counts(conn: &Connection, days: u32) -> AppResult<TrashCounts> {
+    counts_before(conn, cutoff(days))
+}
+
+fn cutoff(days: u32) -> i64 {
+    crate::time::now_ms() - i64::from(days) * 86_400_000
+}
+
 /// Purge what went to the trash before `before`. Returns how many trashed
 /// notes and folders went, not counting what was only in those folders.
-pub fn purge_before(conn: &mut Connection, before: i64) -> AppResult<u32> {
+fn purge_before(conn: &mut Connection, before: i64) -> AppResult<u32> {
     let tx = conn.transaction()?;
     let folders = ids(&tx, "SELECT id FROM folder_roots", before)?;
     let notes = ids(&tx, "SELECT id FROM note_roots", before)?;

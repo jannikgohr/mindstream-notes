@@ -12,13 +12,9 @@
  */
 
 import type { HostCall, HostEffects } from './browser-host';
-import {
-  bundledTimeoutMs,
-  NATIVE_ALLOWANCE_MS,
-  type PluginRequest,
-  type PluginResponse
-} from './browser-runtime';
+import type { PluginRequest, PluginResponse } from './browser-runtime';
 import type { StorageChange } from './browser-storage';
+import { bundledTimeoutMs, NATIVE_ALLOWANCE_MS } from './bundled-manifests';
 
 interface Pending {
   resolve(result: { output: string; effects: HostEffects }): void;

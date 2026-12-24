@@ -7,6 +7,7 @@ mod receipts;
 mod remote;
 
 use mindstream_storage_core::error::AppError;
+use mindstream_storage_core::search::RunningSearch;
 use mindstream_storage_core::{asset_hash, backup, demo_notes, migrations, proof, vault_api};
 use rusqlite::backup::{Backup, StepResult};
 use rusqlite::{Connection, OptionalExtension};
@@ -90,6 +91,9 @@ const POOL_CAPACITY: u32 = 8;
 /// the worker, so a larger vault gets a clear refusal instead.
 const MAX_BACKUP_BYTES: i64 = 1 << 30;
 
+/// How long the worker is away from its messages at a time while it searches.
+const SEARCH_STEP_MS: f64 = 30.0;
+
 /// What this device calls itself to the server: the app, the browser and
 /// the system, as the page reads them.
 #[wasm_bindgen]
@@ -161,6 +165,7 @@ pub struct BrowserDatabase {
     is_proof: bool,
     /// The token of the backup in `STAGED_BACKUP`, if one is waiting.
     staged: Option<String>,
+    search: Option<RunningSearch>,
 }
 
 #[wasm_bindgen]
@@ -277,32 +282,48 @@ impl BrowserDatabase {
         receipts::read(&*self.connection()?, note_id).map_err(error)
     }
 
-    /// `search_notes`, calling `on_hits` with each batch as it is built.
-    pub fn search(
-        &mut self,
-        query: &str,
-        filters_json: &str,
-        on_hits: &js_sys::Function,
-    ) -> Result<(), JsValue> {
+    /// Starts `search_notes`, in place of a search still running.
+    pub fn search_start(&mut self, query: &str, filters_json: &str) -> Result<(), JsValue> {
+        self.search = None;
         let filters = serde_json::from_str(filters_json)
             .map_err(|e| command_error(AppError::InvalidArg(e.to_string())))?;
-        let conn = self.connection()?;
-        let result = mindstream_storage_core::search::search_in_batches(
-            &conn,
-            query,
-            &filters,
-            &|| false,
-            &mut |batch| {
-                if let Some(batch) = serde_json::to_string(&batch)
-                    .ok()
-                    .and_then(|text| js_sys::JSON::parse(&text).ok())
-                {
-                    let _ = on_hits.call1(&JsValue::NULL, &batch);
-                }
-            },
-        );
-        let _ = conn.execute_batch("PRAGMA shrink_memory");
-        result.map_err(command_error)
+        let search = RunningSearch::start(&*self.connection()?, query, &filters);
+        self.search = Some(search.map_err(command_error)?);
+        Ok(())
+    }
+
+    /// Runs the search for about `SEARCH_STEP_MS`, calling `on_hits` with each
+    /// batch as it is built. Returns whether the search is over.
+    pub fn search_step(&mut self, on_hits: &js_sys::Function) -> Result<bool, JsValue> {
+        let Some(mut search) = self.search.take() else {
+            return Ok(true);
+        };
+        let until = js_sys::Date::now() + SEARCH_STEP_MS;
+        let over = search
+            .run(
+                &*self.connection()?,
+                &|| js_sys::Date::now() >= until,
+                &mut |batch| {
+                    if let Some(batch) = serde_json::to_string(&batch)
+                        .ok()
+                        .and_then(|text| js_sys::JSON::parse(&text).ok())
+                    {
+                        let _ = on_hits.call1(&JsValue::NULL, &batch);
+                    }
+                },
+            )
+            .map_err(command_error)?;
+        if !over {
+            self.search = Some(search);
+        }
+        Ok(over)
+    }
+
+    /// Drops the search and the memory SQLite kept for it.
+    pub fn search_end(&mut self) -> Result<(), JsValue> {
+        self.search = None;
+        let _ = self.connection()?.execute_batch("PRAGMA shrink_memory");
+        Ok(())
     }
 
     /// Proof-only interrupted-write probe. The worker must be terminated after
@@ -601,6 +622,7 @@ impl BrowserDatabase {
                     db_name,
                     is_proof,
                     staged: staged_token,
+                    search: None,
                 })
             }
             Err(err) => {

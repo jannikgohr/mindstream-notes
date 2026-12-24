@@ -625,6 +625,47 @@ test('search hits stream from the worker into the dialog in rank order', async (
   await expect(rows.first()).not.toContainText('result');
 });
 
+test('a newer search ends the one still running', async ({ page }) => {
+  test.setTimeout(60_000);
+  // The snippets cost the search a pass over each body, which keeps it going
+  // long after its first hits.
+  const body = 'needle and a long line of hay around it\n'.repeat(1250);
+  for (let i = 0; i < 30; i++)
+    await rpc(page, 'create_note', { input: { title: `Haystack ${i}`, body } });
+  const { first, second } = await page.evaluate(() => {
+    const worker = (window as unknown as { vaultWorker: Worker }).vaultWorker;
+    const hits = { first: 0, second: 0 };
+    return new Promise<typeof hits>((resolve) => {
+      const search = (id: number, query: string) =>
+        worker.postMessage({
+          id,
+          method: 'search',
+          args: {
+            query,
+            filters: {
+              kinds: [],
+              tags: [],
+              editedAfter: null,
+              favouritesOnly: false
+            }
+          }
+        });
+      worker.addEventListener('message', ({ data }) => {
+        if (data.id === 90_001 && data.partial) {
+          if (hits.first === 0) search(90_002, 'haystack');
+          hits.first += data.partial.length;
+        }
+        if (data.id !== 90_002) return;
+        if (data.partial) hits.second += data.partial.length;
+        else resolve(hits);
+      });
+      search(90_001, 'needle');
+    });
+  });
+  expect(first).toBe(20);
+  expect(second).toBe(30);
+});
+
 test('the vault downloads as a zip holding its notes and attachment bytes', async ({
   page
 }) => {
@@ -1365,6 +1406,91 @@ test('another tab names the vault its owner holds, and opens its persisted data 
   expect((await rpc(second, 'load_note', { id: note.id })).body).toBe(
     note.body
   );
+});
+
+/** Starts of the app from here on are 31 days later, one more than the trash
+ *  keeps notes by default. */
+async function startAMonthLater(page: Page) {
+  await page.addInitScript(() => {
+    const Observed = window.Worker;
+    window.Worker = class extends Observed {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        const href = new URL(url, location.href).href;
+        const module = (source: string) =>
+          URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+        const later = module(
+          `const Now = Date;
+          const later = () => Now.now() + 31 * 86_400_000;
+          self.Date = class extends Now {
+            constructor(...args) {
+              super(...(args.length ? args : [later()]));
+            }
+            static now = later;
+          };`
+        );
+        super(
+          href.includes('sqlite.worker')
+            ? module(
+                `import ${JSON.stringify(later)};\nimport ${JSON.stringify(href)};`
+              )
+            : url,
+          options
+        );
+      }
+    };
+  });
+}
+async function trashedTitles(page: Page) {
+  const notes = await rpc(page, 'list_notes', { includeTrashed: true });
+  return notes.filter((note) => note.trashed).map((note) => note.title);
+}
+
+test('old trash goes for good only after its notice is dismissed', async ({
+  page
+}) => {
+  const { id } = await rpc(page, 'create_note', { input: { title: 'Old' } });
+  await rpc(page, 'trash_note', { id });
+  const notice = page.getByRole('alert').filter({ hasText: 'for good after' });
+  await startAMonthLater(page);
+  for (let start = 0; start < 2; start++) {
+    await hardReload(page);
+    await expect(notice).toContainText('30 days');
+    expect(await trashedTitles(page)).toEqual(['Old']);
+  }
+
+  await notice.getByRole('button', { name: 'Change setting' }).click();
+  const settings = page.getByRole('dialog', { name: 'Settings' });
+  await expect(settings.getByText('Trash retention')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await notice.getByRole('button', { name: 'OK' }).click();
+  await expect(notice).toBeHidden();
+  expect(await trashedTitles(page)).toEqual(['Old']);
+
+  await hardReload(page);
+  await expect.poll(() => trashedTitles(page)).toEqual([]);
+  await expect(notice).toBeHidden();
+});
+
+test('the browser menu opens on text fields and nowhere else', async ({
+  page
+}) => {
+  const opens = await page.evaluate(() =>
+    ['text', 'search', 'checkbox', 'range', 'textarea', 'div'].filter(
+      (kind) => {
+        const type = document.createElement('input');
+        type.type = kind;
+        const element =
+          type.type === kind ? type : document.createElement(kind);
+        document.body.append(element);
+        const shown = element.dispatchEvent(
+          new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+        );
+        element.remove();
+        return shown;
+      }
+    )
+  );
+  expect(opens).toEqual(['text', 'search', 'textarea']);
 });
 
 test('search finds other accent encodings and filters past the best 200 hits', async ({

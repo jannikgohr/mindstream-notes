@@ -124,72 +124,102 @@ pub fn search_in_batches(
     stop: &dyn Fn() -> bool,
     on_batch: &mut dyn FnMut(Vec<SearchHit>),
 ) -> AppResult<()> {
-    let query = nfc(query);
-    let terms: Vec<String> = query.split_whitespace().map(fold_case).collect();
-    if terms.is_empty() {
-        return Ok(());
-    }
-    let term_chars: Vec<Vec<char>> = terms.iter().map(|t| t.chars().collect()).collect();
-    if stop() {
-        return Ok(());
-    }
-
-    let mut text = conn.prepare_cached(NOTE_TEXT)?;
-    let mut load = conn.prepare_cached(LOAD_NOTE)?;
-    let mut load_tags =
-        conn.prepare_cached("SELECT tag FROM note_tags WHERE note_id = ?1 ORDER BY tag")?;
-    let mut batch = Vec::new();
-    let mut found = 0;
-    for rowid in ranked_rowids(conn, &query, &terms, filters)? {
-        if stop() {
-            return Ok(());
-        }
-        let Some((title, body, tags)) = text
-            .query_row([rowid], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                ))
-            })
-            .optional()?
-        else {
-            continue;
-        };
-        if !all_present(&terms, &[&title, &body, &tags]) {
-            continue;
-        }
-        let Some(mut note) = load.query_row([rowid], row_to_summary).optional()? else {
-            continue;
-        };
-        note.tags = load_tags
-            .query_map([&note.id], |row| row.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
-        let (snippet, snippet_matches) = build_snippet(&snippet_text(&body), &term_chars);
-        let hit = SearchHit {
-            title_matches: find_matches(&note.title, &term_chars),
-            note,
-            snippet,
-            snippet_matches,
-        };
-        batch.push(hit);
-        found += 1;
-        if found == MAX_HITS {
-            break;
-        }
-        let size = if found <= FIRST_BATCH {
-            FIRST_BATCH
-        } else {
-            BATCH
-        };
-        if batch.len() == size {
-            on_batch(std::mem::take(&mut batch));
-        }
-    }
-    if !batch.is_empty() {
-        on_batch(batch);
+    if !stop() {
+        RunningSearch::start(conn, query, filters)?.run(conn, stop, on_batch)?;
     }
     Ok(())
+}
+
+/// A search that can be left and taken up again. Its notes are ranked at the
+/// start and read as it runs, so one deleted in between is passed over.
+pub struct RunningSearch {
+    terms: Vec<String>,
+    term_chars: Vec<Vec<char>>,
+    rowids: std::vec::IntoIter<i64>,
+    batch: Vec<SearchHit>,
+    found: usize,
+}
+
+impl RunningSearch {
+    pub fn start(conn: &Connection, query: &str, filters: &SearchFilters) -> AppResult<Self> {
+        let query = nfc(query);
+        let terms: Vec<String> = query.split_whitespace().map(fold_case).collect();
+        let rowids = if terms.is_empty() {
+            Vec::new()
+        } else {
+            ranked_rowids(conn, &query, &terms, filters)?
+        };
+        Ok(Self {
+            term_chars: terms.iter().map(|t| t.chars().collect()).collect(),
+            terms,
+            rowids: rowids.into_iter(),
+            batch: Vec::new(),
+            found: 0,
+        })
+    }
+
+    /// Reads on until `pause`, checked before each note, returns true.
+    /// Returns whether the search is over.
+    pub fn run(
+        &mut self,
+        conn: &Connection,
+        pause: &dyn Fn() -> bool,
+        on_batch: &mut dyn FnMut(Vec<SearchHit>),
+    ) -> AppResult<bool> {
+        let mut text = conn.prepare_cached(NOTE_TEXT)?;
+        let mut load = conn.prepare_cached(LOAD_NOTE)?;
+        let mut load_tags =
+            conn.prepare_cached("SELECT tag FROM note_tags WHERE note_id = ?1 ORDER BY tag")?;
+        while self.found < MAX_HITS && !self.rowids.as_slice().is_empty() {
+            if pause() {
+                return Ok(false);
+            }
+            let Some(rowid) = self.rowids.next() else {
+                break;
+            };
+            let Some((title, body, tags)) = text
+                .query_row([rowid], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                })
+                .optional()?
+            else {
+                continue;
+            };
+            if !all_present(&self.terms, &[&title, &body, &tags]) {
+                continue;
+            }
+            let Some(mut note) = load.query_row([rowid], row_to_summary).optional()? else {
+                continue;
+            };
+            note.tags = load_tags
+                .query_map([&note.id], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            let (snippet, snippet_matches) = build_snippet(&snippet_text(&body), &self.term_chars);
+            self.batch.push(SearchHit {
+                title_matches: find_matches(&note.title, &self.term_chars),
+                note,
+                snippet,
+                snippet_matches,
+            });
+            self.found += 1;
+            let size = if self.found <= FIRST_BATCH {
+                FIRST_BATCH
+            } else {
+                BATCH
+            };
+            if self.batch.len() == size {
+                on_batch(std::mem::take(&mut self.batch));
+            }
+        }
+        if !self.batch.is_empty() {
+            on_batch(std::mem::take(&mut self.batch));
+        }
+        Ok(true)
+    }
 }
 
 /// [`SearchFilters`] on the note row `n`. A filter that is not set is NULL.
@@ -694,6 +724,42 @@ mod tests {
         )
         .unwrap();
         assert_eq!(sent.get(), FIRST_BATCH);
+    }
+
+    #[test]
+    fn a_search_left_after_each_note_finds_what_one_run_does() {
+        let conn = vault();
+        for i in 0..FIRST_BATCH + 5 {
+            note(
+                &conn,
+                &format!("n{i}"),
+                &format!("Note {i}"),
+                "needle",
+                "2026-01-01T00:00:00Z",
+            );
+        }
+        let filters = SearchFilters::default();
+        let ids = |hits: &[SearchHit]| -> Vec<String> {
+            hits.iter().map(|hit| hit.note.id.clone()).collect()
+        };
+        let whole = ids(&search(&conn, "needle", &filters).unwrap());
+
+        let mut running = RunningSearch::start(&conn, "needle", &filters).unwrap();
+        let mut hits = Vec::new();
+        let mut runs = 1;
+        loop {
+            let checks = Cell::new(0);
+            let one_note = || checks.replace(checks.get() + 1) == 1;
+            if running
+                .run(&conn, &one_note, &mut |batch| hits.extend(batch))
+                .unwrap()
+            {
+                break;
+            }
+            runs += 1;
+        }
+        assert_eq!(runs, FIRST_BATCH + 5);
+        assert_eq!(ids(&hits), whole);
     }
 
     #[test]

@@ -27,7 +27,7 @@ import { browserTabVaultId, FIRST_VAULT_ID } from '$lib/browser/vaults';
 import {
   bundledDeclarativeManifests,
   bundledWasmManifests
-} from './browser-runtime';
+} from './bundled-manifests';
 import {
   allPlugins,
   unregisterPlugin,

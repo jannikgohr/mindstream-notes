@@ -16,7 +16,9 @@ import {
   openApp,
   savedBody,
   signIn,
-  syncNow
+  syncNow,
+  trashedTitles,
+  watchVault
 } from './helpers';
 
 test('what the native app writes, the browser reads, and the other way round', async ({
@@ -102,4 +104,41 @@ test('a remembered sign-in outlasts a reload, and one for this tab ends with it'
   await openApp(page);
   settings = await openAccount(page);
   await expect(settings.getByTestId('account-form')).toBeVisible();
+});
+
+test('old trash that sync brings to a browser vault stays until its user agrees', async ({
+  page,
+  baseURL
+}) => {
+  const native = new NativeDevice(`${baseURL}/`, newUsername('trash'));
+  native.signup();
+  native.note('Trashed long ago', 'Still wanted');
+  native.trash('Trashed long ago', 40);
+  native.sync();
+
+  await observeStorage(page);
+  await openApp(page);
+  // An answer from before the sign-in was about other trash.
+  await page.evaluate(() =>
+    localStorage.setItem('notes-app:trash-notice:v1:vault:default', '1')
+  );
+  const settings = await signIn(page, native.username);
+  await syncNow(settings, /Notes pulled: 1/);
+  expect(await trashedTitles(page)).toEqual(['Trashed long ago']);
+
+  await page.clock.install();
+  // Blocked service workers register as undefined, which the app's hourly
+  // update check trips over once the clock jumps.
+  await page.addInitScript(() => {
+    navigator.serviceWorker.register = () => new Promise(() => {});
+  });
+  await page.reload();
+  await openApp(page);
+  const notice = page.getByRole('alert').filter({ hasText: 'for good after' });
+  await expect(notice).toBeVisible();
+  const asked = await watchVault(page, 'trash_counts');
+  await page.clock.fastForward('01:00:01');
+  await asked();
+  expect(await trashedTitles(page)).toEqual(['Trashed long ago']);
+  await expect(notice).toBeVisible();
 });

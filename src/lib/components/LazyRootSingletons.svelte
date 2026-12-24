@@ -11,6 +11,7 @@
   import { joinLinkDialog } from './join-link-dialog.svelte';
   import { quarantineDialog } from '$lib/sync/quarantine.svelte';
   import { toasts } from './toast.svelte';
+  import { trashNotice } from '$lib/browser/trash-notice.svelte';
   import { createLazyComponent } from './lazy-component.svelte';
   import PluginMenuHost from './PluginMenuHost.svelte';
   import { pluginDocsRequest } from '$lib/plugins/docs-request.svelte';
@@ -88,6 +89,11 @@
     when: () => quarantineDialog.open
   });
 
+  const TrashNotice = createLazyComponent({
+    load: () => import('$lib/browser/TrashNotice.svelte'),
+    when: () => trashNotice.days !== null
+  });
+
   const PluginDocsHost = createLazyComponent({
     load: () => import('$lib/plugins/PluginDocsHost.svelte'),
     when: () => pluginDocsRequest.current !== null
@@ -141,6 +147,9 @@
 {/if}
 {#if QuarantineDialog.component}
   <QuarantineDialog.component />
+{/if}
+{#if TrashNotice.component}
+  <TrashNotice.component />
 {/if}
 {#if ToastHost.component}
   <ToastHost.component />

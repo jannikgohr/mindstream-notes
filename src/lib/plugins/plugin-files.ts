@@ -17,8 +17,8 @@ import { isTauri } from '$lib/api/core';
 import { pluginsReadFile } from '$lib/api/plugins';
 
 // Globs are relative to this file (src/lib/plugins/), reaching the repo-root
-// `plugins/` dir the same way browser-runtime.ts imports the bundled manifests.
-// Manifests are already eager in browser-runtime.ts; raw plugin assets (docs,
+// `plugins/` dir the same way bundled-manifests.ts imports the bundled manifests.
+// Manifests are already eager in bundled-manifests.ts; raw plugin assets (docs,
 // icons, preview scripts) stay lazy so startup never parses or ships them until
 // a browser caller actually reads a plugin file.
 const manifestModules = import.meta.glob<{

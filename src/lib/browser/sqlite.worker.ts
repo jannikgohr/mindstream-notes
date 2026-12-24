@@ -19,11 +19,9 @@ interface WasmDatabase {
   invoke(requestJson: string, recoveryToken?: string): string;
   remote?(requestJson: string): Promise<unknown>;
   receipt(noteId: string): string | undefined;
-  search(
-    query: string,
-    filtersJson: string,
-    onHits: (hits: unknown) => void
-  ): void;
+  search_start(query: string, filtersJson: string): void;
+  search_step(onHits: (hits: unknown) => void): boolean;
+  search_end(): void;
   backup(): BackupParts;
   import_begin(
     manifest: string,
@@ -641,14 +639,7 @@ async function handle(request: StorageRequest): Promise<unknown> {
     case 'receipt':
       return database.receipt(request.args.id) ?? null;
     case 'search':
-      // Lets in the messages that arrived while the last search ran.
-      await new Promise((resolve) => setTimeout(resolve));
-      if (request.id !== newestSearch || !database) return;
-      return database.search(
-        request.args.query,
-        JSON.stringify(request.args.filters),
-        (hits) => worker.postMessage({ id: request.id, partial: hits })
-      );
+      return search(request.id, request.args);
     case 'backup':
       return packBackup(database.backup());
     case 'importBegin': {
@@ -767,6 +758,30 @@ async function handle(request: StorageRequest): Promise<unknown> {
   }
 }
 
+/** Searches in short steps with the messages let in before each, so that a
+ *  newer search ends this one. */
+async function search(
+  id: number,
+  { query, filters }: Extract<StorageRequest, { method: 'search' }>['args']
+) {
+  const letMessagesIn = () => new Promise((resolve) => setTimeout(resolve));
+  await letMessagesIn();
+  if (id !== newestSearch || !database) return;
+  database.search_start(query, JSON.stringify(filters));
+  try {
+    let over = false;
+    while (!over) {
+      await letMessagesIn();
+      if (id !== newestSearch || !database) return;
+      over = database.search_step((hits) =>
+        worker.postMessage({ id, partial: hits })
+      );
+    }
+  } finally {
+    database?.search_end();
+  }
+}
+
 function release() {
   cancelPendingUpgrade();
   if (database) {
@@ -790,7 +805,7 @@ function release() {
 // callers. A remote request runs beside them once the vault is open.
 let queue = Promise.resolve();
 /** The last search asked for. Each keystroke asks for one and only the newest
- *  one's hits are shown, so those still waiting behind it are not run. */
+ *  one's hits are shown, so the others stop or are not run. */
 let newestSearch = 0;
 worker.onmessage = (event) => {
   let remoteRequest: StorageRequest | undefined;

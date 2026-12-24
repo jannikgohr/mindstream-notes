@@ -171,11 +171,8 @@ pub fn spawn_retention_sweep(app: AppHandle) {
     });
 }
 
-/// Purge what went to the trash more than `days` ago, see
-/// `mindstream_storage_core::trash`. Returns how many trashed items went.
 fn sweep(conn: &mut Connection, days: u32) -> AppResult<u32> {
-    let cutoff = mindstream_storage_core::time::now_ms() - i64::from(days) * 86_400_000;
-    mindstream_storage_core::trash::purge_before(conn, cutoff).map_err(Into::into)
+    mindstream_storage_core::trash::sweep(conn, days).map_err(Into::into)
 }
 
 // ---------- Retention commands ----------
