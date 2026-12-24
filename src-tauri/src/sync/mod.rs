@@ -96,13 +96,15 @@ pub(crate) fn run_session(
             }
             Err(err.into())
         }
-        Err(RunError::Failed(err)) => {
-            if is_auth_error(&err) {
-                log::warn!("[sync] the server rejected this device's session: {err}");
-                auth::end_session_locally(app, started);
-            }
-            Err(describe_run_error(err).into())
+        Err(RunError::Failed(err)) if is_auth_error(&err) => {
+            log::warn!("[sync] the server rejected this device's session: {err}");
+            auth::end_session_locally(app, started);
+            Err(CommandError::refused(
+                etebase::refusal::SESSION_ENDED,
+                describe_run_error(err),
+            ))
         }
+        Err(RunError::Failed(err)) => Err(err.into()),
     }
 }
 

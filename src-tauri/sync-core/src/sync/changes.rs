@@ -13,6 +13,7 @@
 //! bounds what a missed change could cost to one restart.
 
 use super::*;
+use crate::error::from_server;
 use crate::sharing::COLLECTION_TYPE_SHARED;
 
 /// How many collections to ask for at a time.
@@ -75,7 +76,7 @@ async fn list_changes(cm: &CollectionManager, since: Option<&str>) -> Result<Cha
                 .await
                 .map_err(|e| match e {
                     EtebaseError::Connection(detail) => RunError::Unreachable(detail),
-                    e => RunError::Failed(AppError::InvalidArg(format!("list collections: {e}"))),
+                    e => RunError::Failed(from_server("list collections", e)),
                 })?;
             for collection in page.data() {
                 match collection.collection_type().as_deref() {

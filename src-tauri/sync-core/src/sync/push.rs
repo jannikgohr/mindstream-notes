@@ -74,7 +74,7 @@ async fn fetch_existing(
                         continue;
                     }
                     None => {
-                        return Err(AppError::InvalidArg(format!("fetch items to push: {e}")));
+                        return Err(crate::error::from_server("fetch items to push", e));
                     }
                 },
             };
@@ -521,8 +521,12 @@ struct Unseen {
 impl Unseen {
     fn keep<R>(&self, rows: Vec<R>, uid: impl Fn(&R) -> Option<&str>) -> Vec<R> {
         rows.into_iter()
-            .filter(|row| uid(row).is_none_or(|uid| !self.waiting.contains(uid)))
+            .filter(|row| !self.waits(uid(row)))
             .collect()
+    }
+
+    fn waits(&self, uid: Option<&str>) -> bool {
+        uid.is_some_and(|uid| self.waiting.contains(uid))
     }
 }
 
@@ -1234,6 +1238,11 @@ async fn notes_pass(
     if unseen.applied {
         return Ok(Pass::Again);
     }
+    delta.waiting_notes.extend(
+        rows.iter()
+            .filter(|row| unseen.waits(row.etebase_uid.as_deref()))
+            .map(|row| row.id.clone()),
+    );
     let rows = unseen.keep(rows, |row| row.etebase_uid.as_deref());
     if rows.is_empty() {
         return Ok(Pass::Done);
@@ -1427,7 +1436,10 @@ async fn assets_pass(
     delta: &mut SyncDelta,
     scope: Option<&str>,
 ) -> AppResult<Pass> {
-    let rows = load_unpushed_assets(db, scope)?;
+    let mut rows = load_unpushed_assets(db, scope)?;
+    // Another device would pass over an attachment whose note it does not
+    // have, and not ask for it again once the note is back.
+    rows.retain(|row| !delta.waiting_notes.contains(&row.owning_note_id));
     let (rows, named) = first_uploads(im, "asset", rows, |row| {
         (row.id.as_str(), row.etebase_uid.as_deref())
     })

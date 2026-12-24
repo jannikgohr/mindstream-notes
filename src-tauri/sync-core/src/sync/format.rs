@@ -19,7 +19,7 @@ use etebase::{Account, Collection};
 use serde::Serialize;
 
 use crate::db::Db;
-use crate::error::{AppError, AppResult};
+use crate::error::{from_server, AppError, AppResult};
 
 /// The format of the spaces this app reads and writes.
 ///
@@ -153,10 +153,10 @@ pub(super) async fn settle(
         // Raised past this app meanwhile by a newer one.
         Err(EtebaseError::Refused { status: 426, .. }) => return Ok(Standing::AppTooOld),
         Err(err) => {
-            return Err(AppError::InvalidArg(format!(
-                "raise the format of {}: {err}",
-                collection.uid()
-            )))
+            return Err(from_server(
+                format_args!("raise the format of {}", collection.uid()),
+                err,
+            ))
         }
     }
     log::info!(

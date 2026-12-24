@@ -4,97 +4,67 @@ use super::fixtures::*;
 use super::*;
 use crate::sync::collections::switch_to_collection;
 
-#[test]
-fn is_bad_stoken_error_matches_etebase_sdk_message() {
-    // The exact wording the etebase-rs SDK surfaces when the
-    // server returns 400 Bad Request with code='bad_stoken'.
-    // Reproduced from a real failure when signing back in to a
-    // different etebase server with stale local cursors.
-    let folders = AppError::InvalidArg(
-        "list folders: HTTP error 400! Code: 'bad_stoken'. Detail: 'Invalid stoken.'".into(),
-    );
-    let notes = AppError::InvalidArg(
-        "list notes: HTTP error 400! Code: 'bad_stoken'. Detail: 'Invalid stoken.'".into(),
-    );
-    let assets = AppError::InvalidArg(
-        "list assets: HTTP error 400! Code: 'bad_stoken'. Detail: 'Invalid stoken.'".into(),
-    );
-    assert!(is_bad_stoken_error(&folders));
-    assert!(is_bad_stoken_error(&notes));
-    assert!(is_bad_stoken_error(&assets));
+/// The server's answer to a request, as `from_server` passes it on.
+fn answered(err: EtebaseError) -> AppError {
+    crate::error::from_server("list vault", err)
+}
+
+/// A 400 as the client library words it.
+fn http(code: &str) -> AppError {
+    answered(EtebaseError::Http(format!(
+        "HTTP error 400! Code: '{code}'. Detail: 'Invalid stoken.'"
+    )))
+}
+
+fn refused(code: &str) -> AppError {
+    answered(EtebaseError::Refused {
+        status: 401,
+        code: code.into(),
+        detail: "no".into(),
+    })
 }
 
 #[test]
-fn is_bad_stoken_error_rejects_unrelated_errors() {
-    // Adjacent etebase errors must NOT trigger the retry — silently
-    // resetting cursors on, say, a transient 401 would mask the
-    // real failure and cost the user a full re-sync.
-    let unauthorized = AppError::InvalidArg(
-        "list folders: HTTP error 401! Code: 'unauthorized'. Detail: 'Bad token.'".into(),
-    );
-    let not_found = AppError::InvalidArg(
-        "list notes: HTTP error 404! Code: 'not_found'. Detail: 'Collection not found.'".into(),
-    );
-    let bare = AppError::InvalidArg("list folders: connection refused".into());
-    // Substring without the quotes (someone misspelling in a log
-    // message) should not trip either.
-    let prose = AppError::InvalidArg(
-        "list folders: HTTP error 500! the server replied with bad stoken handling".into(),
-    );
-    assert!(!is_bad_stoken_error(&unauthorized));
-    assert!(!is_bad_stoken_error(&not_found));
-    assert!(!is_bad_stoken_error(&bare));
-    assert!(!is_bad_stoken_error(&prose));
+fn only_a_cursor_the_server_does_not_know_is_a_bad_stoken() {
+    assert!(is_bad_stoken_error(&http("bad_stoken")));
+    // Dropping the cursor for anything else would hide the failure and
+    // cost a full pull.
+    for other in [
+        http("bad_request"),
+        answered(EtebaseError::Unauthorized("Invalid token.".into())),
+        answered(EtebaseError::NotFound("Collection not found.".into())),
+        answered(EtebaseError::Connection("connection refused".into())),
+        answered(EtebaseError::ServerError("bad stoken handling".into())),
+    ] {
+        assert!(!is_bad_stoken_error(&other), "{other:?}");
+    }
 }
 
 #[test]
-fn is_auth_error_matches_the_servers_401_detail() {
-    // Verbatim from an Android device whose stored token the server no
-    // longer recognised. etebase-rs maps 401 to `Error::Unauthorized`,
-    // whose Display is the bare DRF detail — so the wrapped message has
-    // no HTTP status or code in it at all, unlike the bad_stoken case.
-    let folders = AppError::InvalidArg("list mindstream.folders: Invalid token.".into());
-    let notes = AppError::InvalidArg("list mindstream.notes: Invalid token.".into());
-    // DRF's other token-auth rejection, for a disabled account.
-    let inactive = AppError::InvalidArg("list folders: User inactive or deleted.".into());
-    assert!(is_auth_error(&folders));
-    assert!(is_auth_error(&notes));
-    assert!(is_auth_error(&inactive));
-}
+fn only_a_session_the_server_ended_is_an_auth_error() {
+    // The calls of the sync itself lose the server's code for a 401.
+    let ended = answered(EtebaseError::Unauthorized("Invalid token.".into()));
+    assert!(is_auth_error(&ended));
+    // Those of the account keep it.
+    assert!(is_auth_error(&refused(etebase::refusal::SESSION_ENDED)));
+    assert!(is_auth_error(&refused(etebase::refusal::USER_DISABLED)));
+    // It signs the device out, so nothing else may count: a wrong password
+    // or code says nothing about the session, and an outage passes.
+    for other in [
+        refused(etebase::refusal::WRONG_PASSWORD),
+        refused(etebase::refusal::CODE_INVALID),
+        http("bad_stoken"),
+        answered(EtebaseError::Connection("connection refused".into())),
+        answered(EtebaseError::NotFound("Collection not found.".into())),
+    ] {
+        assert!(!is_auth_error(&other), "{other:?}");
+    }
 
-#[test]
-fn is_auth_error_rejects_unrelated_errors() {
-    // A dead token is not self-healing: it makes us tell the user to
-    // sign in again. Misfiring on a transient failure would send them
-    // through a needless re-login, so keep the match narrow.
-    let bad_stoken = AppError::InvalidArg(
-        "list folders: HTTP error 400! Code: 'bad_stoken'. Detail: 'Invalid stoken.'".into(),
-    );
-    let offline = AppError::InvalidArg("list folders: connection refused".into());
-    let not_found = AppError::InvalidArg("list notes: Collection not found.".into());
-    assert!(!is_auth_error(&bad_stoken));
-    assert!(!is_auth_error(&offline));
-    assert!(!is_auth_error(&not_found));
-}
-
-#[test]
-fn describe_run_error_replaces_the_opaque_401_detail() {
-    // "Invalid token." tells the user nothing, so the IPC boundary must
-    // carry the actionable wording instead. Other failures pass through
+    // "Invalid token." tells the user nothing. Other failures pass through
     // untouched.
-    let ended = describe_run_error(AppError::InvalidArg(
-        "list mindstream.folders: Invalid token.".into(),
-    ));
-    assert_eq!(ended, SESSION_ENDED_MESSAGE);
-    assert!(!ended.contains("Invalid token"));
-    // Nothing renews a session behind the user's back any more, so the
-    // message must not suggest that something was tried and failed. What
-    // is left to do is sign in.
-    assert!(!ended.contains("automatically"));
-    assert!(ended.contains("sign in again"));
-
-    let other = describe_run_error(AppError::InvalidArg("list folders: timed out".into()));
-    assert_eq!(other, "invalid argument: list folders: timed out");
+    assert_eq!(describe_run_error(ended), SESSION_ENDED_MESSAGE);
+    let other = answered(EtebaseError::Connection("timed out".into()));
+    assert_eq!(describe_run_error(other), "list vault: timed out");
 }
 
 #[test]

@@ -95,6 +95,51 @@ fn a_pull_merges_plugin_data_and_pushes_what_the_server_lacks() {
     assert_eq!(entries(&db, "n", P), merged);
 }
 
+/// Another device's push went over data this one had sent. The data goes up
+/// again, and still counts as no edit of the note.
+#[test]
+fn data_the_server_lost_goes_up_again_and_is_no_edit() {
+    let db = open_memory_for_tests();
+    synced_note(&db, "n");
+    write(&db, "n", P, &[set("here", "1")]);
+    let edited = || -> bool {
+        db.with_conn(|c| {
+            Ok(
+                c.query_row(&format!("SELECT {EDITED} FROM notes"), [], |r| {
+                    r.get::<_, bool>(0)
+                })?,
+            )
+        })
+        .unwrap()
+    };
+    db.with_conn(|c| {
+        c.execute("UPDATE notes SET pushed_rev = rev", [])?;
+        Ok(())
+    })
+    .unwrap();
+
+    let bare = remote_note("n", None, None);
+    apply_note_payload(&db, &bare, "uid", "etag_new", None, true).unwrap();
+    assert_eq!((unsent(&db, "n"), edited()), (true, false));
+
+    // A tag it lost as well is a person's.
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE notes SET tags_state = ?1, pushed_rev = rev",
+            params![tags_crdt::init(&["mine".to_string()])],
+        )?;
+        c.execute(
+            "INSERT INTO note_tags (note_id, tag) VALUES ('n', 'mine')",
+            [],
+        )?;
+        c.execute("UPDATE notes SET pushed_rev = rev", [])?;
+        Ok(())
+    })
+    .unwrap();
+    apply_note_payload(&db, &bare, "uid", "etag_newer", None, true).unwrap();
+    assert!(edited());
+}
+
 #[test]
 fn a_pulled_note_brings_its_data_and_the_index_finds_it() {
     let db = open_memory_for_tests();
@@ -408,15 +453,12 @@ fn a_data_write_on_one_device_keeps_a_rename_and_a_trash_from_the_other() {
     }
 }
 
-/// Reading a note's handwriting is no edit of it, so what another device did
-/// to the note meanwhile stands: its name and its later `modified`, which a
-/// delete made before that edit is held against.
-#[test]
-fn a_pull_takes_the_name_and_time_over_unsent_recognized_text() {
+/// A synced ink note whose one page this device has read since. Returns the
+/// note's state without the text.
+fn note_with_unsent_recognized_text(db: &Db) -> Vec<u8> {
     use mindstream_storage_core::handwriting;
 
-    let db = open_memory_for_tests();
-    synced_note(&db, "n");
+    synced_note(db, "n");
     let state = yrs_doc::ink_note_for_tests(&[("a", vec![vec![(10.0, 10.0)]])]);
     db.with_conn(|c| {
         c.execute(
@@ -439,6 +481,16 @@ fn a_pull_takes_the_name_and_time_over_unsent_recognized_text() {
         Ok(())
     })
     .unwrap();
+    state
+}
+
+/// Reading a note's handwriting is no edit of it, so what another device did
+/// to the note meanwhile stands: its name and its later `modified`, which a
+/// delete made before that edit is held against.
+#[test]
+fn a_pull_takes_the_name_and_time_over_unsent_recognized_text() {
+    let db = open_memory_for_tests();
+    let state = note_with_unsent_recognized_text(&db);
 
     let mut remote = remote_note("n", None, None);
     remote.note_kind = "ink".into();
@@ -458,4 +510,17 @@ fn a_pull_takes_the_name_and_time_over_unsent_recognized_text() {
     assert_eq!((title.as_str(), modified), ("Remote Title", 120_000));
     assert_eq!(yrs_doc::ink_recognized(&merged)["a"].text, "hello");
     assert!(unsent(&db, "n"), "the server lacks the recognized text");
+}
+
+/// Nor does it bring back a note another device deleted for good.
+#[test]
+fn unsent_recognized_text_does_not_revive_a_deleted_note() {
+    let db = open_memory_for_tests();
+    note_with_unsent_recognized_text(&db);
+    db.with_conn(|c| apply_remote_delete(c, "notes", "uid", None, &Fate::for_good()))
+        .unwrap();
+    let left: i64 = db
+        .with_conn(|c| Ok(c.query_row("SELECT COUNT(*) FROM notes", [], |r| r.get(0))?))
+        .unwrap();
+    assert_eq!(left, 0);
 }

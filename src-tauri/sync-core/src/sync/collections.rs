@@ -5,6 +5,7 @@
 //! uses the vault that is there.
 
 use super::*;
+use crate::error::from_server;
 
 /// What [`ensure_vault`] asks of the server: the collection manager, or a
 /// stand-in in tests.
@@ -37,14 +38,14 @@ impl VaultServer for CollectionManager {
     async fn fetch(&self, uid: &str) -> AppResult<Collection> {
         CollectionManager::fetch(self, uid, None)
             .await
-            .map_err(|e| AppError::InvalidArg(format!("fetch {COLLECTION_TYPE_VAULT}: {e}")))
+            .map_err(|e| from_server(format_args!("fetch {COLLECTION_TYPE_VAULT}"), e))
     }
 
     #[maybe_async::maybe_async]
     async fn list(&self) -> AppResult<Vec<Collection>> {
         Ok(CollectionManager::list(self, COLLECTION_TYPE_VAULT, None)
             .await
-            .map_err(|e| AppError::InvalidArg(format!("list {COLLECTION_TYPE_VAULT}: {e}")))?
+            .map_err(|e| from_server(format_args!("list {COLLECTION_TYPE_VAULT}"), e))?
             .data()
             .to_vec())
     }
@@ -62,9 +63,10 @@ impl VaultServer for CollectionManager {
                 log::info!("[sync] the server has a vault for this account already ({detail})");
                 Ok(None)
             }
-            Err(e) => Err(AppError::InvalidArg(format!(
-                "upload {COLLECTION_TYPE_VAULT}: {e}"
-            ))),
+            Err(e) => Err(from_server(
+                format_args!("upload {COLLECTION_TYPE_VAULT}"),
+                e,
+            )),
         }
     }
 }

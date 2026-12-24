@@ -1164,6 +1164,46 @@ fn a_folder_taken_away_leaves_the_notes_with_unpushed_changes() {
     );
 }
 
+/// What a plugin wrote by itself is no change of the member's, so the note
+/// goes with the folder it was in.
+#[test]
+fn a_folder_taken_away_leaves_no_copy_of_a_note_only_a_plugin_wrote_to() {
+    use mindstream_storage_core::plugin_data;
+    let db = crate::db::open_memory_for_tests();
+    db.with_conn(|conn| {
+        insert_shared_root(conn, "root", "scope_1", false);
+        for id in ["scored", "edited"] {
+            insert_note(conn, id, "root", Some("scope_1"));
+            mindstream_storage_core::sync_items::live_for_tests(conn, "notes", id, id, "etag");
+        }
+        Ok(())
+    })
+    .unwrap();
+    for id in ["scored", "edited"] {
+        let writes = [("score".to_string(), Some("3".to_string()))];
+        let outcome = db
+            .with_conn_mut(|c| plugin_data::write(c, "com.example.p", id, &writes))
+            .unwrap();
+        assert_eq!(outcome, plugin_data::WriteOutcome::Written);
+    }
+    db.with_conn(|conn| {
+        conn.execute("UPDATE notes SET body = 'mine' WHERE id = 'edited'", [])?;
+        Ok(())
+    })
+    .unwrap();
+
+    purge_lost_shares(&db, &["scope_1".to_string()]).unwrap();
+
+    let left: Vec<String> = db
+        .with_conn(|conn| {
+            let mut stmt = conn.prepare("SELECT body FROM notes")?;
+            let rows = stmt.query_map([], |r| r.get(0))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+        .unwrap();
+    assert_eq!(left, ["mine"]);
+}
+
 /// A folder of the space `scope_1` with drawings in it: one with a rename
 /// that was not sent, one as the server has it, and one never sent.
 fn shared_drawings(shared_by_me: bool) -> crate::db::Db {

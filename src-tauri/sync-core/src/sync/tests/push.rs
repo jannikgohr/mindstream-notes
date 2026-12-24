@@ -1593,6 +1593,78 @@ fn an_attachment_or_signature_push_keeps_a_revision_put_up_after_the_pull() {
     );
 }
 
+/// 1212-push#1: a note edited here with a new image, which another device
+/// deletes for good between this sync's pull and its push. The note waits for
+/// the next pull, and the image with it: sent ahead, it would name a note no
+/// other device has.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn an_attachment_waits_with_its_note() {
+    use super::quarantine::{new_note, signup, sync};
+    let (account, username) = signup("waiting-image");
+    let here = open_memory_for_tests();
+    new_note(&here, "n");
+    sync(&here, &account, &username).unwrap();
+    let there = open_memory_for_tests();
+    sync(&there, &account, &username).unwrap();
+
+    edit_note(&here, "n", None, Some("![](asset:mindstream/pic)"));
+    here.with_conn(|c| {
+        c.execute(
+            "INSERT INTO assets (id, owning_note_id, mime_type, bytes, size, created, modified,
+                                 content_hash)
+             VALUES ('pic', 'n', 'image/png', x'0102', 2, 1, 1, ?1)",
+            params![crate::assets::content_hash(&[1, 2])],
+        )?;
+        // Goes up before the note, for the other device to come in on.
+        c.execute(
+            "INSERT INTO collections (id, name, created, modified) VALUES ('f', 'F', 1, 1)",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    there
+        .with_conn(|c| mindstream_storage_core::notes::purge(c, "n"))
+        .unwrap();
+    let there = std::rc::Rc::new(there);
+    let account = std::rc::Rc::new(account);
+    before_next_commit({
+        let (there, account, username) = (there.clone(), account.clone(), username.clone());
+        move || {
+            sync(&there, &account, &username).unwrap();
+        }
+    });
+
+    let report = sync(&here, &account, &username).unwrap().report;
+    assert_eq!(
+        (
+            report.folders_pushed,
+            report.notes_pushed,
+            report.assets_pushed
+        ),
+        (1, 0, 0)
+    );
+    sync(&there, &account, &username).unwrap();
+
+    // The edit wins over the delete, and both devices end with the image.
+    let report = sync(&here, &account, &username).unwrap().report;
+    assert_eq!((report.notes_pushed, report.assets_pushed), (1, 1));
+    sync(&there, &account, &username).unwrap();
+    for db in [&here, &*there] {
+        let (notes, images): (i64, i64) = db
+            .with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT (SELECT COUNT(*) FROM notes), (SELECT COUNT(*) FROM assets)",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?)
+            })
+            .unwrap();
+        assert_eq!((notes, images), (1, 1));
+    }
+}
+
 /// Signing in again fetches every note for its room key. A row that is that
 /// revision already is not written, so nothing is indexed or reloaded.
 #[test]

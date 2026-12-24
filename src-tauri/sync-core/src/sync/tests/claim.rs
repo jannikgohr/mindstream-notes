@@ -1930,6 +1930,152 @@ fn a_note_an_unsent_edit_keeps_is_not_deleted() {
     assert!(deleted_notes(&db).is_empty());
 }
 
+/// A plugin's data on the note `id`, as a job or a note event writes it.
+fn plugin_write(db: &Db, id: &str) {
+    use mindstream_storage_core::plugin_data;
+    let writes = [("score".to_string(), Some("3".to_string()))];
+    let outcome = db
+        .with_conn_mut(|c| plugin_data::write(c, "com.example.p", id, &writes))
+        .unwrap();
+    assert_eq!(outcome, plugin_data::WriteOutcome::Written);
+}
+
+/// The folder `id` at the top of the share `scope`, as the item `id`.
+fn folder_in(db: &Db, id: &str, scope: &str) {
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO collections (id, parent_collection_id, name, created, modified,
+                 space_id, pushed_rev)
+             VALUES (?1, ?2, ?1, 1, 1, ?2, 1)",
+            params![id, scope],
+        )?;
+        mindstream_storage_core::sync_items::live_for_tests(c, "collections", id, id, "etag");
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// The note `id` is in the folder `folder`, here and on the server.
+fn file_synced(db: &Db, id: &str, folder: &str) {
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE notes SET parent_collection_id = ?2, rev = rev + 1, pushed_rev = rev + 1
+              WHERE id = ?1",
+            params![id, folder],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A plugin wrote to notes nobody edited here. None of them is brought back
+/// or copied for that: they go as another device left them.
+#[test]
+fn an_unsent_plugin_write_alone_keeps_no_note() {
+    let db = device();
+    for id in ["gone", "away", "ro", "on"] {
+        note(&db, id, Some("G"), Some(id), false, key(10));
+        plugin_write(&db, id);
+    }
+    deleted(&db, "gone", Some("G"), &deleted_for_good("gone", 500));
+    assert_eq!(state(&db, "gone"), None);
+    assert_eq!(deleted_notes(&db), vec![("gone".into(), "G".into())]);
+
+    // Moved where this device cannot follow, at once or a sync later.
+    deleted(&db, "ro", Some("G"), &moved_to("R", "x", key(20)));
+    deleted(&db, "away", Some("G"), &moved_to("elsewhere", "x", key(20)));
+    for _ in 0..2 {
+        db.with_conn_mut(|c| finish_waiting(c, true)).unwrap();
+    }
+    assert_eq!((state(&db, "ro"), state(&db, "away")), (None, None));
+
+    // Moved on, then deleted for good before the item it waits for came.
+    deleted(&db, "on", Some("G"), &moved_to("F", "uid_f", key(20)));
+    assert_eq!(state(&db, "on").unwrap().2, "awaiting");
+    deleted(&db, "uid_f", Some("F"), &deleted_for_good("on", 500));
+    assert_eq!(notes_in(&db, Some("G")), []);
+    assert!(replaced(&db).is_empty());
+
+    // Its folder goes first, which puts it at the top.
+    folder_in(&db, "sub", "G");
+    note(&db, "in", Some("G"), Some("uid_in"), false, key(10));
+    file_synced(&db, "in", "sub");
+    plugin_write(&db, "in");
+    db.with_conn(|c| apply_remote_delete(c, "collections", "sub", Some("G"), &for_good("sub")))
+        .unwrap();
+    assert_eq!(note_parent(&db, "in"), Some(Some("G".into())));
+    deleted(&db, "uid_in", Some("G"), &deleted_for_good("in", 500));
+    assert_eq!(state(&db, "in"), None);
+
+    // Nor does the top of a share come back for it.
+    note(&db, "last", Some("F"), Some("uid_last"), false, key(10));
+    plugin_write(&db, "last");
+    db.with_conn(|c| {
+        mindstream_storage_core::sync_items::live_for_tests(c, "collections", "F", "F", "etag");
+        apply_remote_delete(c, "collections", "F", Some("F"), &for_good("F"))
+    })
+    .unwrap();
+    let top: i64 = db
+        .with_conn(|c| {
+            Ok(
+                c.query_row("SELECT COUNT(*) FROM collections WHERE id = 'F'", [], |r| {
+                    r.get(0)
+                })?,
+            )
+        })
+        .unwrap();
+    assert_eq!((top, state(&db, "last")), (0, None));
+
+    // An edit counts, whichever of the two came first.
+    for (id, first) in [("before", true), ("after", false)] {
+        note(&db, id, Some("G"), Some(id), false, key(10));
+        if first {
+            plugin_write(&db, id);
+        }
+        db.with_conn(|c| {
+            c.execute("UPDATE notes SET body = 'mine' WHERE id = ?1", params![id])?;
+            Ok(())
+        })
+        .unwrap();
+        if !first {
+            plugin_write(&db, id);
+        }
+        deleted(&db, id, Some("G"), &deleted_for_good(id, 500));
+        assert_eq!(state(&db, id), home(Some("G"), None), "{id}");
+    }
+}
+
+/// The data still follows a note that moves where this device can go, also
+/// when the folder it was in went where it cannot.
+#[test]
+fn an_unsent_plugin_write_follows_the_note() {
+    use mindstream_storage_core::plugin_data;
+    let db = device();
+    for scope in ["F", "G"] {
+        let (sub, id) = (format!("sub-{scope}"), format!("in-{scope}"));
+        folder_in(&db, &sub, scope);
+        note(&db, &id, Some(scope), Some(&id), false, key(10));
+        file_synced(&db, &id, &sub);
+        plugin_write(&db, &id);
+        let to = moved_to("R", "uid_rs", key(20));
+        db.with_conn(|c| apply_remote_delete(c, "collections", &sub, Some(scope), &to))
+            .unwrap();
+        assert_eq!(state(&db, &id), home(Some(scope), Some(&id)));
+    }
+
+    note(&db, "n", Some("G"), Some("uid_n"), false, key(10));
+    plugin_write(&db, "n");
+    deleted(&db, "uid_n", Some("G"), &moved_to("F", "uid_f", key(20)));
+    let there = item("n", Some("F"), Some(at("G", "uid_n")), key(20));
+    assert!(pull(&db, &there, "uid_f", Some("F")));
+    assert_eq!(state(&db, "n"), home(Some("F"), Some("uid_f")));
+    let subject = db
+        .with_conn(|c| plugin_data::subject(c, "com.example.p", "n"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(subject.entries["score"], "3");
+}
+
 /// The note `row` moved out of the space at `at`, to a space this device
 /// cannot see.
 fn moved_out(row: &str, at: i64) -> Fate {

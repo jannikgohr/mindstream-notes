@@ -26,7 +26,7 @@ use etebase::managers::{CollectionManager, ItemManager};
 use etebase::{Account, Collection, CollectionAccessLevel};
 use mindstream_storage_core::note_schema;
 use mindstream_storage_core::spaces;
-use mindstream_storage_core::sync_items::UNCHANGED;
+use mindstream_storage_core::sync_items::unchanged;
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::db::Db;
@@ -671,12 +671,13 @@ pub(super) fn mark_top(conn: &Connection, scope: &str, root: &str) -> AppResult<
     // own share it would sit in a folder of its own subtree.
     conn.execute(
         &format!(
-            "UPDATE collections SET parent_collection_id = NULL, {UNCHANGED}
+            "UPDATE collections SET parent_collection_id = NULL, {}
               WHERE id = ?1 AND space_id = ?2 AND anchor = 1
                 AND EXISTS(SELECT 1 FROM collections p
                             WHERE p.id = collections.parent_collection_id
                               AND (p.space_id = ?2
-                                   OR NOT (SELECT shared_by_me FROM spaces WHERE id = ?2)))"
+                                   OR NOT (SELECT shared_by_me FROM spaces WHERE id = ?2)))",
+            unchanged("collections")
         ),
         params![root, scope],
     )?;

@@ -2882,10 +2882,7 @@ pub(crate) fn update_failed(app: &AppHandle, operation_id: Uuid, source: Uuid, e
     if targets.is_empty() {
         use tauri_plugin_dialog::DialogExt;
         app.dialog()
-            .message(
-                native_text(app, "nativeDialog.update.message")
-                    .replace("{error}", &error.to_string()),
-            )
+            .message(native_text(app, "nativeDialog.update.message"))
             .title(native_text(app, "nativeDialog.update.title"))
             .show(|_| {});
     }

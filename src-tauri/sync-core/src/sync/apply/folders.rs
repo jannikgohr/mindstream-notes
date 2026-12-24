@@ -496,9 +496,10 @@ pub(in crate::sync) fn refile(db: &Db, unfiled: &[Unfiled]) -> AppResult<()> {
             }
             tx.execute(
                 &format!(
-                    "UPDATE {} SET parent_collection_id = ?1, {UNCHANGED}
+                    "UPDATE {} SET parent_collection_id = ?1, {}
                       WHERE id = ?2 AND parent_collection_id IS NULL AND rev = pushed_rev",
-                    row.table
+                    row.table,
+                    unchanged(row.table)
                 ),
                 params![row.parent, row.id],
             )?;
@@ -540,8 +541,9 @@ pub(in crate::sync) fn repair_folder_parents(db: &Db, applied: &[FolderPayload])
             };
             tx.execute(
                 &format!(
-                    "UPDATE collections SET parent_collection_id = ?1, {UNCHANGED}
-                     WHERE id = ?2 AND parent_collection_id IS NULL"
+                    "UPDATE collections SET parent_collection_id = ?1, {}
+                     WHERE id = ?2 AND parent_collection_id IS NULL",
+                    unchanged("collections")
                 ),
                 params![parent, p.id],
             )?;

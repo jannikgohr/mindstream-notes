@@ -33,6 +33,7 @@ use std::sync::Mutex;
 use etebase::PrefetchOption;
 
 use super::quarantine::{self, Body};
+use crate::error::from_server;
 
 /// How many items a listing without content asks for at a time. The server
 /// caps what it will send.
@@ -430,7 +431,7 @@ pub(super) async fn whole(im: &ItemManager, item: &Item) -> AppResult<Item> {
     let mut whole = item.clone();
     im.download_content(&mut whole)
         .await
-        .map_err(|e| AppError::InvalidArg(format!("download item {}: {e}", item.uid())))?;
+        .map_err(|e| from_server(format_args!("download item {}", item.uid()), e))?;
     Ok(whole)
 }
 
@@ -484,7 +485,7 @@ impl Applier<'_> {
                     }
                     None => {
                         let what = spaces::id(self.space.scope);
-                        return Err(AppError::InvalidArg(format!("fetch {what} items: {e}")));
+                        return Err(from_server(format_args!("fetch {what} items"), e));
                     }
                 },
             };
@@ -531,7 +532,7 @@ impl Applier<'_> {
             let page = im
                 .list(Some(&opts))
                 .await
-                .map_err(|e| AppError::InvalidArg(format!("list {what}: {e}")))?;
+                .map_err(|e| from_server(format_args!("list {what}"), e))?;
             self.set_aside_unreadable(page.unreadable())?;
             for item in page.data() {
                 let Some(kind) = self.kind(item)? else {

@@ -14,10 +14,10 @@ use crate::server::{REASON_SERVER_FAILED, REASON_TOO_LARGE_FOR_SERVER, REASON_UN
 /// The server's own refusal keeps its code. A limit of the plan becomes
 /// [`AppError::OverLimit`], and so does a body too large for the server or
 /// a proxy in front of it to take, as `too_large_for_server`, so a push
-/// goes on without it. A status the
-/// server did not mean to send is `server_failed`, and not reaching it is
-/// `unreachable`. Anything else is prose for the log, the session ending
-/// among it, see `sync::is_auth_error`.
+/// goes on without it. A session the server ended is `authentication_failed`,
+/// see `sync::is_auth_error`. A status the server did not mean to send is
+/// `server_failed`, and not reaching it is `unreachable`. Anything else is
+/// prose for the log.
 pub fn from_server(doing: impl fmt::Display, err: etebase::error::Error) -> AppError {
     use etebase::error::Error;
     use etebase::refusal::limit;
@@ -42,6 +42,12 @@ pub fn from_server(doing: impl fmt::Display, err: etebase::error::Error) -> AppE
         },
         Error::Refused { code, .. } => AppError::ServerRefused {
             reason: code,
+            message,
+        },
+        // Etebase's own calls drop the code of a 401. Of the server's codes
+        // only a session that is over reaches them.
+        Error::Unauthorized(_) => AppError::ServerRefused {
+            reason: etebase::refusal::SESSION_ENDED.to_string(),
             message,
         },
         Error::Connection(_) => AppError::Refused {
@@ -116,6 +122,12 @@ mod tests {
                 "{err}"
             );
         }
+        // A 401 of a call that keeps no code: the session is over.
+        let ended = from_server("list vault", Error::Unauthorized("Invalid token.".into()));
+        assert!(
+            matches!(&ended, AppError::ServerRefused { reason, .. } if reason == etebase::refusal::SESSION_ENDED),
+            "{ended:?}"
+        );
         let down = from_server("make an invite link", Error::Connection("reset".into()));
         assert!(
             matches!(
