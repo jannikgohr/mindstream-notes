@@ -1,3 +1,4 @@
+import { version } from 'pdfjs-dist/package.json';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { tUi } from '$lib/settings/i18n.svelte';
 
@@ -95,4 +96,14 @@ describe('loadPdfjs on an engine that lacks only Promise.try', () => {
 
     await expect(loadPdfjs()).rejects.toThrow(tUi('pdf.engineTooOld'));
   });
+});
+
+/**
+ * Before you raise this, look for newer functions that the modern `pdf.mjs`,
+ * `pdf.worker.mjs` and `pdf_viewer.mjs` call without a fallback, and add them
+ * to `needsLegacyPdfjs`. The `core-js/modules` named in the legacy files, set
+ * against those of the old version, show most of them.
+ */
+it('was checked against the installed pdf.js', () => {
+  expect(version).toBe('6.0.227');
 });
