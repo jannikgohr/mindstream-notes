@@ -843,6 +843,10 @@ jobs:
             .output/plugin-fixture-cache
           key: fixtures-v2-conformance-${{ runner.os }}-${{ runner.arch }}-${{ steps.fixture_toolchain.outputs.cachekey }}-${{ steps.fixture_node.outputs.node-version }}-${{ hashFiles('pnpm-lock.yaml', 'tsconfig.json', 'plugin-sdk/typescript/tsconfig.json', 'plugin-sdk/**/Cargo.lock', 'plugin-sdk/fixtures.mjs', 'plugin-sdk/fixture-cache.mjs', 'plugin-sdk/wit/**', 'plugin-sdk/typescript/lib/**', 'plugin-sdk/typescript/src/**', 'plugin-sdk/typescript/package.json', 'plugin-sdk/conformance/rust/Cargo.toml', 'plugin-sdk/conformance/rust/src/**', 'plugin-sdk/conformance/typescript/main.ts', 'plugin-sdk/prototypes/templates-rust/Cargo.toml', 'plugin-sdk/prototypes/templates-rust/src/**', 'plugin-sdk/examples/templates-typescript/*.ts', 'plugin-sdk/examples/typst-typescript/*.ts') }}
       - run: cargo install tauri-driver --locked
+        env:
+          # Ten tries over 80 s. The default three give up after 11 s, which
+          # a runner's DNS failure outlasts.
+          CARGO_NET_RETRY: "10"
       - name: Wait for desktop build dependencies
         timeout-minutes: 17
         uses: ./.github/actions/apt-install

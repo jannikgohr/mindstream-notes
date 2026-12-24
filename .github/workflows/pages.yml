@@ -95,6 +95,8 @@ jobs:
         with:
           packages: clang lld ${{ steps.playwright-deps.outputs.packages }}
       - run: cargo install wasm-bindgen-cli --version 0.2.126 --locked
+        env:
+          CARGO_NET_RETRY: "10" # see tauri-driver in test.yml
       - run: pnpm build:demo
       - run: pnpm exec playwright install chromium firefox webkit
       - run: pnpm test:demo
