@@ -327,6 +327,28 @@ fn an_unreachable_server_is_a_transport_error() {
 }
 
 #[test]
+fn a_request_that_fails_with_the_app_hidden_was_cut_off() {
+    let failed = || std::future::ready(Err::<(), _>("reset"));
+    let app = Background::new();
+    assert_eq!(block_on(app.cut_off(failed())), (Err("reset"), false));
+
+    app.set(true);
+    assert_eq!(block_on(app.cut_off(failed())), (Err("reset"), true));
+    let answered = std::future::ready(Ok::<_, &str>(()));
+    assert_eq!(block_on(app.cut_off(answered)), (Ok(()), false));
+
+    // Android may report the cut only once the app is back.
+    app.set(false);
+    let away = async {
+        app.set(true);
+        app.set(false);
+        failed().await
+    };
+    assert_eq!(block_on(app.cut_off(away)), (Err("reset"), true));
+    assert_eq!(block_on(app.cut_off(failed())), (Err("reset"), false));
+}
+
+#[test]
 fn unset_settings_leave_their_headers_out() {
     let mut request = post("http://h/x");
     request.headers = vec![request::SettingHeader {

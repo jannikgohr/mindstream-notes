@@ -234,7 +234,9 @@ Rules:
   kept. Queuing past a limit fails with `queue-full`.
 - Jobs pause while the vault is closed, while the Android app is in the
   background, and in any browser tab that does not own the vault. Running in
-  Android's background scheduler is a separate integration.
+  Android's background scheduler is a separate integration. On Android a
+  request in flight when the app is left may still finish. If the system cuts
+  it, the job goes back to the queue without using a retry.
 - The host draws a "Background work" section in the plugin's settings with
   queued, running and failed counts, each failure's error, Retry, Dismiss and
   Cancel all. Background failures raise no toasts, except one for the first
@@ -392,8 +394,6 @@ Ways to see and undo the state:
 - Showing a retrying job's last error. A request that cannot connect retries
   after 1, 5 and 30 minutes before the job fails, so until then an
   unreachable server shows only as a waiting job, without the toast.
-- Pausing jobs while the Android app is in the background, beyond the vault
-  pausing its work.
 
 A host write is a synced edit like any other: it moves the note's `rev`, so
 the next sync pushes it. Turning recognition on in a vault with existing ink

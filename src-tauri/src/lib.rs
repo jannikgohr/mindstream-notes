@@ -320,7 +320,11 @@ pub fn run() {
             }
         });
     #[cfg(not(desktop))]
-    let app_handle = tauri::Builder::default();
+    let app_handle = tauri::Builder::default().on_window_event(|_, event| match event {
+        tauri::WindowEvent::Suspended => plugins::jobs::BACKGROUND.set(true),
+        tauri::WindowEvent::Resumed => plugins::jobs::BACKGROUND.set(false),
+        _ => {}
+    });
 
     #[cfg(desktop)]
     let app_handle = if environment::os_integrations_enabled() {
