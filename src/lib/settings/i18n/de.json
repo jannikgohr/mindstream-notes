@@ -647,6 +647,7 @@
     "hotkeys.osConflict.tooltip": "Dieses Tastenkürzel wird vom Betriebssystem üblicherweise abgefangen, bevor die App es sieht. Speichern ist möglich, das Kürzel wird jedoch evtl. nicht ausgelöst.",
     "hotkeys.macAltHint.label": "Tipp: zusätzlich ⌘ halten — Option allein erzeugt unter macOS Sonderzeichen",
     "hotkeys.macAltHint.tooltip": "Unter macOS erzeugt Option (Alt) allein Sonderzeichen (Option+A → å). Mit zusätzlich gehaltenem Cmd wird die normale Taste erfasst.",
+    "hotkeys.typingHint": "Wird nicht ausgelöst, während du in einer Notiz oder einem Textfeld tippst.",
     "hotkeys.feedback.invalid": "Diese Taste kann nicht als Tastenkürzel verwendet werden. Füge einen Modifikator wie Strg, Alt oder Umschalt hinzu.",
     "hotkeys.feedback.invalid:macos": "Diese Taste kann nicht als Tastenkürzel verwendet werden. Füge einen Modifikator wie Cmd, Option oder Umschalt hinzu.",
     "hotkeys.feedback.conflict": "Dieses Tastenkürzel wird bereits von {command} verwendet.",
