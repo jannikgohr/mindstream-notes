@@ -25,6 +25,10 @@ export default defineConfig({
     url: 'http://localhost:1450/sqlite-proof/',
     reuseExistingServer: false,
     timeout: 240_000,
-    env: { VITE_BROWSER_MOCKS: '0', VITE_BROWSER_TEST_VAULT: '' }
+    env: {
+      VITE_BROWSER_MOCKS: '0',
+      VITE_BROWSER_TEST_VAULT: '',
+      MINDSTREAM_WEB_CSP: '1'
+    }
   }
 });

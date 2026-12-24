@@ -17,8 +17,12 @@ if (testId && !/^[a-z0-9][a-z0-9-]{0,47}$/.test(testId))
   throw new Error(
     'Test vault names must use 1 to 48 lowercase letters, digits, or hyphens and start with a letter or digit'
   );
+const skipWasm = extra.includes('--skip-wasm');
+// `pnpm build` is also the Tauri app's frontend, which must not carry it.
+const webBuild = action === 'build' && (mode !== 'normal' || !skipWasm);
 const env = {
   ...process.env,
+  MINDSTREAM_WEB_CSP: process.env.MINDSTREAM_WEB_CSP ?? (webBuild ? '1' : '0'),
   VITE_BROWSER_MOCKS: mode === 'fixtures' ? '1' : '0',
   VITE_BROWSER_TEST_VAULT: testId,
   VITE_BROWSER_DEMO: mode === 'demo' ? '1' : '0',
@@ -72,7 +76,6 @@ async function run(args) {
   process.exitCode = stopping ? signals[stopping] : code;
   return process.exitCode === 0;
 }
-const skipWasm = extra.includes('--skip-wasm');
 const built =
   mode === 'fixtures' ||
   skipWasm ||

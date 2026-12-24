@@ -28,6 +28,7 @@ export default function buildAll() {
         stdio: 'inherit',
         env: {
           ...process.env,
+          MINDSTREAM_WEB_CSP: '1',
           VITE_APP_BUILD: `${Date.now()}${name}`,
           BROWSER_BASE_PATH: name === 'sub' ? subpath : ''
         }

@@ -54,6 +54,33 @@ test('the app installs and opens offline with the notes it saved', async ({
   await expect(settings.getByTestId('browser-storage')).toBeVisible();
 });
 
+test('a copy on a host without headers runs no script but its own', async ({
+  page
+}) => {
+  const site = await server();
+  try {
+    // The app draws all of these itself, so seeing one means its scripts ran.
+    const pages = {
+      '': page.getByRole('button').first(),
+      'vault-picker': page.getByRole('button').first(),
+      'no-such-page': page.getByRole('heading', { name: '404' })
+    };
+    for (const [path, drawn] of Object.entries(pages)) {
+      await page.goto(site.url + path);
+      await expect(drawn).toBeVisible();
+      const ran = await page.evaluate(() => {
+        const script = document.createElement('script');
+        script.textContent = 'window.__injected = true';
+        document.head.append(script);
+        return '__injected' in window;
+      });
+      expect(ran, `/${path}`).toBe(false);
+    }
+  } finally {
+    await site.stop();
+  }
+});
+
 test('the first install waits for the storage engine and only revalidates it', async ({
   page
 }) => {

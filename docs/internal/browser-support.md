@@ -96,6 +96,15 @@ Content-Security-Policy modelled on the Tauri one. Excalidraw also lists
 copies under `/excalidraw/` load. To check the hosted app by hand, run the
 server with `MINDSTREAM_WEB_DIR=.output/build` and open it on `localhost`.
 
+A web build also carries that policy in its pages, as a `<meta>` tag, because
+GitHub Pages and most static hosts send no header. Kit writes the tag from
+`scripts/browser/page-policy.mjs`; `pnpm build` leaves it out, since the Tauri
+app sets its own. Where the server hosts the app both apply, so a source has to
+be in both lists. The tag does less than the header: browsers ignore
+`frame-ancestors` in it, and a worker loaded from a file runs under the headers
+of that file alone. Someone who hosts a copy should send the header as well if
+they can.
+
 ## Offline loading and updates
 
 A production browser build registers `src/service-worker.ts` from
