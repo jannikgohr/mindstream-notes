@@ -555,7 +555,8 @@ event delivery keep using Tauri.
 A tab applies **Trash retention** itself, on start and every hour while it is
 open. Signed in, it goes by the account's value as every device does, see
 [server-design.md](server-design.md#trash-retention). The rest of this section
-is about a vault that is signed out.
+is about a vault that never had an account. A signed-out one that did purges
+nothing.
 
 Up to 0.5.1 the web app showed the setting and never purged, so a vault can hold
 trash its user expects to keep. The first sweep that would delete something
@@ -569,7 +570,7 @@ Only **OK** is an answer, kept per vault under
 `notes-app:trash-notice:v1:vault:<id>`. A sweep that finds nothing to purge
 decides nothing, because old trash can still come in. Signing in and restoring
 or merging a backup forget the answer for the same reason. The desktop and
-Android apps always purged and have no such notice while signed out.
+Android apps always purged and have no such notice without an account.
 
 ## Getting data out
 

@@ -531,7 +531,8 @@ the same text see the same ids throughout.
   trashed notes along, and the share dialog says how many.
 - **How long trash is kept belongs to the account.** While signed in a device
   purges by the account's value, and only within an hour of a sync that read
-  it, so one that is offline purges nothing. See
+  it, so one that is offline purges nothing. Nor does a vault that holds an
+  account's data and is signed out. See
   [server-design.md](server-design.md#trash-retention).
 - **The trash has two tabs.** Mine holds the vault's rows and those in
   folders this account shares; Shared holds rows in folders others share with

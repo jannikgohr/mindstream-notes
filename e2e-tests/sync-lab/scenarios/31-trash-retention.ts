@@ -1,6 +1,8 @@
 // How long trash is kept belongs to the account. a keeps its trash forever, b
 // is a new device that never chose. Both hold notes trashed 40 days ago.
 //   Expect b to purge nothing, and to show Forever.
+//   b signs out and sets 30 days: expect it to purge nothing, and to show
+//   Forever again once it is signed in.
 //   a sets 30 days: expect both to purge what is older, and only that.
 //   Both change the value while offline, a to 90 and b to 7, and a syncs
 //   first: expect b to give in, show 90 and keep a note trashed 20 days ago.
@@ -9,7 +11,7 @@ import { findDb, PORT_BASE, type Device } from '../lab.js';
 import { createNote, trash } from '../helpers/data.js';
 import { notes } from '../helpers/read.js';
 import { scenario } from '../helpers/scenario.js';
-import { step, steps } from '../helpers/sync.js';
+import { signIn, signOut, step, steps } from '../helpers/sync.js';
 
 const DAY = 86_400_000;
 const SETTING = 'data.trashRetentionDays';
@@ -31,14 +33,19 @@ function until(d: Device, what: string, fn: () => Promise<boolean> | boolean) {
   });
 }
 
-/** Choose in the settings, and wait until the app has taken note of it. */
-async function choose(d: Device, value: '7' | '30' | '90' | 'forever') {
-  await d.invoke('patch_ui_setting', {
+type Value = '7' | '30' | '90' | 'forever';
+
+const set = (d: Device, value: Value) =>
+  d.invoke('patch_ui_setting', {
     expectedVaultId: vault(d),
     id: SETTING,
     value,
     remove: false
   });
+
+/** Choose in the settings, and wait until the app has taken note of it. */
+async function choose(d: Device, value: Value) {
+  await set(d, value);
   const days = value === 'forever' ? 0 : Number(value);
   await until(
     d,
@@ -69,7 +76,7 @@ const held = (d: Device) =>
 
 await scenario(
   { devices: { a: 'owner', b: 'owner' } },
-  async ({ d: { a, b }, problems }) => {
+  async ({ d: { a, b }, accounts, problems }) => {
     const check = (ok: boolean, what: string) => {
       if (!ok) problems.push(what);
     };
@@ -92,6 +99,18 @@ await scenario(
     await until(b, 'does not show Forever', async () => {
       return (await setting(b)) === 'forever';
     });
+
+    // What b deleted while signed out would go from the account afterwards.
+    await signOut(b);
+    await set(b, '30');
+    await b.restart();
+    const alone = await b.invoke<number>('sweep_trash_retention', { days: 30 });
+    check(alone === 0, `b purged ${alone} notes while signed out`);
+    await signIn(b, accounts.owner);
+    await steps([b, a, b]);
+    for (const d of [a, b])
+      check(held(d) === all, `${d.name} holds after signing in: ${held(d)}`);
+    if (problems.length) return { notes: [] };
 
     await choose(a, '30');
     await step(a);

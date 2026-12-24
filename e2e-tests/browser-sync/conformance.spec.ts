@@ -229,3 +229,55 @@ test('a browser vault keeps trash as long as its account does', async ({
   await settings.getByRole('button', { name: 'Sync now' }).click();
   await expect.poll(() => (native.sync(), native.trashed())).toEqual([]);
 });
+
+test('a signed-out browser vault keeps the trash of its account', async ({
+  page,
+  baseURL
+}) => {
+  const native = new NativeDevice(`${baseURL}/`, newUsername('signedout'));
+  native.signup();
+  native.note('Trashed long ago', 'Still wanted');
+  native.trash('Trashed long ago', 40);
+  native.keepTrash(0);
+  native.sync();
+
+  await observeStorage(page);
+  await openApp(page);
+  let settings = await signIn(page, native.username);
+  await syncNow(settings, /Notes pulled: 1/);
+  await settings.getByRole('button', { name: 'Sign out' }).click();
+  await expect(settings.getByTestId('account-form')).toBeVisible();
+
+  const retention = settings.getByRole('button', { name: 'Trash retention' });
+  const openData = () =>
+    settings.getByRole('button', { name: /^Data/ }).first().click();
+  await openData();
+  await expect(
+    settings.getByText('Old trash stays until you sign in again.')
+  ).toBeVisible();
+  await expect(retention).toContainText('Forever');
+  await retention.click();
+  const heard = await watchVault(page, 'settle_trash_retention');
+  await page.getByRole('option', { name: '30 days' }).click();
+  await heard();
+  // An answer about the trash of a vault without an account.
+  await page.evaluate(() =>
+    localStorage.setItem('notes-app:trash-notice:v1:vault:default', '1')
+  );
+  await page.reload();
+  await openApp(page);
+  settings = await openAccount(page);
+  await openData();
+  await expect(
+    settings.getByText('Old trash stays until you sign in again.')
+  ).toBeVisible();
+  expect(await trashedTitles(page)).toEqual(['Trashed long ago']);
+  await expect(trashNotice(page)).toBeHidden();
+
+  await page.keyboard.press('Escape');
+  settings = await signIn(page, native.username);
+  await settings.getByRole('button', { name: 'Sync now' }).click();
+  await openData();
+  await expect(retention).toContainText('Forever');
+  expect(await trashedTitles(page)).toEqual(['Trashed long ago']);
+});

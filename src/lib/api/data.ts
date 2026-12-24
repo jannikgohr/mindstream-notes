@@ -78,7 +78,7 @@ export async function emptyTrash(): Promise<TrashCounts> {
 
 /**
  * Tell the Rust scheduler this device's retention preference, which counts
- * while signed out. `days = 0` keeps trash (used for the "Forever" option).
+ * in a vault without an account. `days = 0` keeps trash (used for the "Forever" option).
  * No-op outside Tauri: a browser tab sweeps on its own timer.
  */
 export async function setTrashRetention(days: number): Promise<void> {
@@ -98,9 +98,16 @@ export interface AccountRetention {
   pick: number | null;
   /** Whether a sync has read it since the app started. */
   read: boolean;
+  /** Whether the vault holds an account's data, signed in or not. */
+  held: boolean;
 }
 
-const NO_ACCOUNT: AccountRetention = { days: null, pick: null, read: false };
+const NO_ACCOUNT: AccountRetention = {
+  days: null,
+  pick: null,
+  read: false,
+  held: false
+};
 
 /**
  * Hand over this device's own setting, null when the user never chose one.
@@ -353,7 +360,8 @@ function parseAccountRetention(value: unknown): AccountRetention {
   return {
     days: days('days'),
     pick: days('pick'),
-    read: assertBoolean(raw.read, 'account retention.read')
+    read: assertBoolean(raw.read, 'account retention.read'),
+    held: assertBoolean(raw.held, 'account retention.held')
   };
 }
 

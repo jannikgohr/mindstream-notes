@@ -85,10 +85,10 @@ pub(super) fn read(db: &Db, vault: Collection) -> AppResult<Visit> {
 }
 
 impl Visit {
-    /// Write this device's pick, which may be another by now. The server refuses it when another device
-    /// wrote the record since it was read, and the next sync looks again.
-    /// The rest of the sync does not wait on this, so a failure is only
-    /// logged.
+    /// Write this device's pick, which may be another by now. The server
+    /// refuses it when another device wrote the record since it was read, and
+    /// the next sync looks again. The rest of the sync does not wait on this,
+    /// so a failure is only logged.
     #[maybe_async::maybe_async]
     pub(super) async fn write(self, db: &Db, cm: &CollectionManager) -> AppResult<Self> {
         let Visit::Pick(mut vault, record, days) = self else {

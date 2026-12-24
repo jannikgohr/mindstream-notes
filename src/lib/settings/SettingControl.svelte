@@ -25,6 +25,7 @@
     SETTING_ACTIONS
   } from './registry.svelte';
   import { tDescription, tLabel, tUi, tUiFormat, tValue } from './i18n.svelte';
+  import { trashPaused } from '$lib/trash/notice.svelte';
   import { TRASH_RETENTION } from '$lib/trash/setting';
   import SettingSelect from './SettingSelect.svelte';
   import PickerSelect from './PickerSelect.svelte';
@@ -69,7 +70,9 @@
   const description = $derived(
     setting.id === TRASH_RETENTION && authSession.current !== null
       ? tUi('data.trashRetention.account')
-      : tDescription('settings', setting.id)
+      : setting.id === TRASH_RETENTION && trashPaused.on
+        ? tUi('data.trashRetention.signedOut')
+        : tDescription('settings', setting.id)
   );
   const value = $derived(getSettingValue(setting.id));
   /** Changed from the default and worth offering to undo. */

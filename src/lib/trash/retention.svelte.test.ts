@@ -7,6 +7,7 @@ const account = vi.hoisted(() => ({
   days: null as number | null,
   pick: null as number | null,
   read: false,
+  held: false,
   old: 0
 }));
 const api = vi.hoisted(() => ({
@@ -21,6 +22,9 @@ const heard = vi.hoisted(() => ({ sync: () => {} }));
 vi.mock('$lib/api/core', async (original) => ({
   ...(await original<typeof import('$lib/api/core')>()),
   isTauri: () => native.on
+}));
+vi.mock('$lib/browser/commands', () => ({
+  browserStorageEnabled: () => !native.on
 }));
 vi.mock('$lib/api/data', () => ({
   settleTrashRetention: api.settle,
@@ -42,7 +46,10 @@ vi.mock('$lib/api/auth.svelte', () => ({
       return session.current;
     },
     get known() {
-      return session.known;
+      return session.status === 'read';
+    },
+    get state() {
+      return { status: session.status };
     }
   }
 }));
@@ -63,8 +70,8 @@ vi.mock('$lib/settings/store.svelte', () => ({
 
 const session = $state<{
   current: { username: string } | null;
-  known: boolean;
-}>({ current: null, known: true });
+  status: 'loading' | 'unknown' | 'read';
+}>({ current: null, status: 'read' });
 const stored = $state<Record<string, string>>({});
 let stop = () => {};
 let notice: typeof import('./notice.svelte');
@@ -73,7 +80,8 @@ let retention: typeof import('./retention.svelte');
 const state = (): AccountRetention => ({
   days: account.days,
   pick: account.pick,
-  read: account.read
+  read: account.read,
+  held: account.held
 });
 /** A sync reads `days`, or writes what this device picked. */
 function sync(days = account.days) {
@@ -95,12 +103,18 @@ beforeEach(async () => {
   vi.resetModules();
   notice = await import('./notice.svelte');
   retention = await import('./retention.svelte');
-  Object.assign(account, { days: null, pick: null, read: false, old: 0 });
+  Object.assign(account, {
+    days: null,
+    pick: null,
+    read: false,
+    held: false,
+    old: 0
+  });
   delete stored[ID];
   native.on = true;
   Object.assign(saving, { fails: false, tries: 0 });
   session.current = { username: 'someone' };
-  session.known = true;
+  session.status = 'read';
   api.settle.mockReset().mockImplementation(async () => state());
   api.choose.mockReset().mockImplementation(async (days: number) => {
     account.pick = days;
@@ -217,13 +231,39 @@ it('goes by the setting while signed out', async () => {
 
 it('does nothing while a remembered session has not opened', async () => {
   session.current = null;
-  session.known = false;
+  session.status = 'loading';
   start();
   await passes();
   expect(api.settle).not.toHaveBeenCalled();
   expect(api.sweep).not.toHaveBeenCalled();
+  expect(notice.trashPaused.on).toBe(false);
 
-  session.known = true;
+  session.status = 'unknown';
+  await passes();
+  expect(notice.trashPaused.on).toBe(true);
+  expect(api.settle).not.toHaveBeenCalled();
+
+  session.status = 'read';
   flushSync();
   await vi.waitFor(() => expect(api.sweep).toHaveBeenCalledWith(30, false));
+});
+
+it('sweeps nothing in a signed-out vault that holds an account', async () => {
+  Object.assign(account, { held: true, old: 1 });
+  notice.agreeToPurge();
+  for (const tauri of [true, false]) {
+    native.on = tauri;
+    session.current = null;
+    stored[ID] = '7';
+    start();
+    await vi.waitFor(() => expect(notice.trashPaused.on).toBe(true));
+    await passes();
+    expect(api.sweep).not.toHaveBeenCalled();
+    expect(notice.trashNotice.days).toBeNull();
+
+    session.current = { username: 'someone' };
+    flushSync();
+    await vi.waitFor(() => expect(notice.trashPaused.on).toBe(false));
+    stop();
+  }
 });

@@ -73,11 +73,8 @@ pub fn trash_counts(
     db: tauri::State<'_, Db>,
     older_than_days: Option<u32>,
 ) -> CommandResult<TrashCounts> {
-    db.with_conn(|c| match older_than_days {
-        Some(days) => Ok(mindstream_storage_core::trash::expired_counts(c, days)?),
-        None => counts(c),
-    })
-    .map_err(Into::into)
+    db.with_conn(|c| counts(c, older_than_days))
+        .map_err(Into::into)
 }
 
 /// Permanently delete what is in the trash, in the vault and in shared
@@ -87,8 +84,11 @@ pub fn empty_trash(db: tauri::State<'_, Db>) -> CommandResult<TrashCounts> {
     db.with_conn_mut(empty).map_err(Into::into)
 }
 
-fn counts(conn: &Connection) -> AppResult<TrashCounts> {
-    mindstream_storage_core::trash::counts(conn).map_err(Into::into)
+fn counts(conn: &Connection, older_than_days: Option<u32>) -> AppResult<TrashCounts> {
+    Ok(match older_than_days {
+        Some(days) => mindstream_storage_core::trash::expired_counts(conn, days)?,
+        None => mindstream_storage_core::trash::counts(conn)?,
+    })
 }
 fn empty(conn: &mut Connection) -> AppResult<TrashCounts> {
     mindstream_storage_core::trash::empty(conn).map_err(Into::into)
@@ -120,6 +120,20 @@ impl TrashRetentionScheduler {
             days: AtomicU32::new(0),
         }
     }
+
+    fn set(&self, days: u32) {
+        self.enabled.store(days > 0, Ordering::Relaxed);
+        self.days.store(days, Ordering::Relaxed);
+    }
+
+    /// This device's setting, zero while nothing goes by it.
+    fn own_days(&self) -> u32 {
+        if self.enabled.load(Ordering::Relaxed) {
+            self.days.load(Ordering::Relaxed)
+        } else {
+            0
+        }
+    }
 }
 
 impl Default for TrashRetentionScheduler {
@@ -137,12 +151,7 @@ const DISABLED_POLL_SECS: u64 = 60;
 pub fn spawn_retention_sweep(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         loop {
-            let scheduler = app.state::<TrashRetentionScheduler>();
-            let enabled = scheduler.enabled.load(Ordering::Relaxed);
-            let own_days = match enabled {
-                true => scheduler.days.load(Ordering::Relaxed),
-                false => 0,
-            };
+            let own_days = app.state::<TrashRetentionScheduler>().own_days();
             let signed_in = signed_in(&app);
 
             // An import holds the database's write lock until it ends.
@@ -165,28 +174,29 @@ pub fn spawn_retention_sweep(app: AppHandle) {
                 let db = app_for_blocking.state::<Db>();
                 db.with_conn_mut(|c| sweep(c, own_days, signed_in))
             })
-            .await;
-            match result {
-                // Nothing may go now. The next sync can change that.
-                Ok(Ok(None)) => {
-                    tokio::time::sleep(Duration::from_secs(DISABLED_POLL_SECS)).await;
-                    continue;
-                }
-                Ok(Ok(Some(count))) if count > 0 => {
-                    log::info!("[trash-retention] swept {count} old items");
-                }
-                Ok(Ok(_)) => {} // nothing to do, stay quiet
-                Ok(Err(err)) => {
-                    log::warn!("[trash-retention] sweep failed: {err}");
-                }
-                Err(join_err) => {
-                    log::warn!("[trash-retention] sweep task join failed: {join_err}");
-                }
-            }
-
-            tokio::time::sleep(Duration::from_secs(SWEEP_TICK_SECS)).await;
+            .await
+            .unwrap_or_else(|err| Err(err.into()));
+            tokio::time::sleep(wait_after(result)).await;
         }
     });
+}
+
+/// How long until the next sweep after one that ended with `result`.
+fn wait_after(result: AppResult<Option<u32>>) -> Duration {
+    Duration::from_secs(match result {
+        // Nothing may go now. The next sync can change that.
+        Ok(None) => DISABLED_POLL_SECS,
+        Ok(Some(count)) => {
+            if count > 0 {
+                log::info!("[trash-retention] swept {count} old items");
+            }
+            SWEEP_TICK_SECS
+        }
+        Err(err) => {
+            log::warn!("[trash-retention] sweep failed: {err}");
+            SWEEP_TICK_SECS
+        }
+    })
 }
 
 fn sweep(conn: &mut Connection, own_days: u32, signed_in: bool) -> AppResult<Option<u32>> {
@@ -208,8 +218,7 @@ pub fn set_trash_retention(
     scheduler: tauri::State<'_, TrashRetentionScheduler>,
     days: u32,
 ) -> CommandResult<()> {
-    scheduler.enabled.store(days > 0, Ordering::Relaxed);
-    scheduler.days.store(days, Ordering::Relaxed);
+    scheduler.set(days);
     Ok(())
 }
 

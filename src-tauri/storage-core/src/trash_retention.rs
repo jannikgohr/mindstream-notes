@@ -27,9 +27,12 @@ pub struct Retention {
     pub pick: Option<u32>,
     /// Whether a sync has read the value since the app started.
     pub read: bool,
+    /// Whether the vault holds an account's data, signed in or not.
+    pub held: bool,
 }
 
 pub fn get(conn: &Connection) -> AppResult<Retention> {
+    let held = crate::spaces::vault_collection(conn)?.is_some();
     Ok(conn.query_row(
         "SELECT days, pick, read_at IS NOT NULL FROM trash_retention",
         [],
@@ -38,6 +41,7 @@ pub fn get(conn: &Connection) -> AppResult<Retention> {
                 days: r.get(0)?,
                 pick: r.get(1)?,
                 read: r.get(2)?,
+                held,
             })
         },
     )?)
@@ -86,7 +90,9 @@ pub fn choose(conn: &Connection, days: u32, shown: Option<u32>) -> AppResult<Ret
 }
 
 /// How old trash may get before a sweep takes it now, `None` to keep all of
-/// it. `own` is the device's setting, which counts while signed out.
+/// it. `own` is the device's setting, which counts in a vault that never had
+/// an account. Without a session, one that did keeps its trash: what goes here
+/// would go from the account at the next sign-in.
 pub fn in_force(conn: &Connection, own: u32, signed_in: bool) -> AppResult<Option<u32>> {
     let days = if signed_in {
         let now = now_ms();
@@ -97,6 +103,8 @@ pub fn in_force(conn: &Connection, own: u32, signed_in: bool) -> AppResult<Optio
             params![now - READ_LASTS_MS, now],
             |r| r.get(0),
         )?
+    } else if get(conn)?.held {
+        None
     } else {
         Some(own)
     };
@@ -283,6 +291,24 @@ mod tests {
         settle(&conn, Some(7), true).unwrap();
         crate::sync_items::forget_account(&conn).unwrap();
         assert_eq!(for_new_vault(&conn).unwrap(), Some(7), "another account");
+    }
+
+    #[test]
+    fn a_vault_with_an_account_keeps_its_trash_while_there_is_no_session() {
+        let conn = synced(Some(30));
+        conn.execute(
+            "UPDATE spaces SET collection_uid = 'c' WHERE id = 'vault'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(in_force(&conn, 7, true).unwrap(), Some(30));
+        assert!(settle(&conn, Some(7), false).unwrap().held);
+        assert_eq!(in_force(&conn, 7, false).unwrap(), None);
+
+        settle(&conn, Some(7), true).unwrap();
+        found(&conn, Some(30)).unwrap();
+        confirm(&conn).unwrap();
+        assert_eq!(in_force(&conn, 7, true).unwrap(), Some(30));
     }
 
     #[test]

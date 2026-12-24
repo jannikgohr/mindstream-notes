@@ -147,7 +147,9 @@ changed the setting passes it on to the account. Otherwise the first device
 that finds older trash asks you, once for the account, and until you answer
 nothing is deleted.
 
-Signed out, a device goes by its own setting.
+While you're signed out, a vault that has synced with an account deletes no old
+trash. It goes on after you sign in again. You can still empty the trash
+yourself. A vault that never had an account goes by the device's own setting.
 
 ### Items sync can't read
 

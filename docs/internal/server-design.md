@@ -277,7 +277,11 @@ left alone, and trash is kept.
 - **A shared folder follows its owner's account**, since only the owner's
   devices purge it.
 
-Signed out, a device goes by its own setting.
+Without a session, a vault that holds an account's data purges nothing, whoever
+ended the session: the deletes would reach the account at the next sign-in. The
+vault's collection stays known after a sign-out, which tells the two apart
+(`trash_retention::in_force`). A vault that never had an account goes by the
+device's own setting.
 
 ## Formats
 

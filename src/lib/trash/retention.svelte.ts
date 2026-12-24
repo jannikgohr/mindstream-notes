@@ -17,7 +17,8 @@ import {
   askForAccount,
   closeTrashNotice,
   mayPurgeTrash,
-  trashNotice
+  trashNotice,
+  trashPaused
 } from './notice.svelte';
 import { TRASH_RETENTION } from './setting';
 
@@ -41,7 +42,10 @@ let queue: Promise<void> = Promise.resolve();
 async function pass(force: boolean): Promise<void> {
   // A remembered session may open later, and what is deleted here until then
   // would go from the whole account.
-  if (!authSession.known) return;
+  if (!authSession.known) {
+    trashPaused.on = authSession.state.status === 'unknown';
+    return;
+  }
   const signedIn = authSession.current !== null;
   const days = settingDays();
   const shown = seen;
@@ -62,6 +66,7 @@ async function pass(force: boolean): Promise<void> {
   )
     return;
 
+  trashPaused.on = !signedIn && state.held;
   let keeps: number | null = days;
   if (signedIn) {
     keeps = state.read && state.pick === null ? state.days : null;
@@ -91,6 +96,9 @@ async function pass(force: boolean): Promise<void> {
     if (state.read && state.pick === null && state.days === null)
       await askForAccount(days);
     else closeTrashNotice();
+  } else if (state.held) {
+    keeps = null;
+    closeTrashNotice();
   } else if (isTauri()) closeTrashNotice();
   else if (!(await mayPurgeTrash(days))) keeps = null;
 

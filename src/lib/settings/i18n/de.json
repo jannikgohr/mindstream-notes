@@ -29,6 +29,7 @@
     "trash.accountNotice.one": "Im Papierkorb deines Kontos liegen Elemente schon länger als {count} Tag. Jedes angemeldete Gerät löscht solche Elemente jetzt endgültig. Stelle wieder her, was du behalten willst, oder ändere die Einstellung. Nach OK werden die übrigen mit der nächsten Synchronisierung gelöscht.",
     "trash.accountNotice.other": "Im Papierkorb deines Kontos liegen Elemente schon länger als {count} Tage. Jedes angemeldete Gerät löscht solche Elemente jetzt endgültig. Stelle wieder her, was du behalten willst, oder ändere die Einstellung. Nach OK werden die übrigen mit der nächsten Synchronisierung gelöscht.",
     "data.trashRetention.account": "Gilt für dein ganzes Konto. Jedes angemeldete Gerät löscht den Papierkorb nach dieser Zeit. Für Ordner, die andere mit dir teilen, gilt deren Einstellung.",
+    "data.trashRetention.signedOut": "Dieser Tresor gehört zu einem Konto und ist abgemeldet. Alte Elemente bleiben im Papierkorb, bis du dich wieder anmeldest.",
     "ink.pages.title": "Seiten",
     "ink.pages.goTo": "Zu Seite {page}",
     "ink.pages.reorder": "Seite {page} verschieben",

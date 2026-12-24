@@ -19,6 +19,9 @@ export const trashNotice = $state<{ days: number | null; account: boolean }>({
   account: false
 });
 
+/** The vault holds an account's data and has no session, so nothing goes. */
+export const trashPaused = $state({ on: false });
+
 const agreedKey = () =>
   `notes-app:trash-notice:v1:vault:${browserTabVaultId()}`;
 const agreed = () => readAppStorage(agreedKey()) === '1';

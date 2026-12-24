@@ -1,6 +1,7 @@
 use super::*;
 use crate::collections::{create as create_collection, CreateCollection};
 use crate::db::open_memory_for_tests;
+use crate::error::AppError;
 use crate::notes::{create as create_note, CreateNote};
 use crate::tree_batch::TreeItemRef;
 use rusqlite::params;
@@ -62,7 +63,7 @@ fn empty_trash_clears_trashed_rows() {
     let f1 = trashed_folder(&db, "f");
     let keep = make_note(&db, None);
 
-    let before = db.with_conn(counts).unwrap();
+    let before = db.with_conn(|c| counts(c, None)).unwrap();
     assert_eq!(before.notes, 1);
     assert_eq!(before.folders, 1);
 
@@ -70,7 +71,7 @@ fn empty_trash_clears_trashed_rows() {
     assert_eq!(deleted.notes, 1);
     assert_eq!(deleted.folders, 1);
 
-    let after = db.with_conn(counts).unwrap();
+    let after = db.with_conn(|c| counts(c, None)).unwrap();
     assert_eq!(after.notes, 0);
     assert_eq!(after.folders, 0);
 
@@ -91,12 +92,12 @@ fn empty_trash_counts_recursive_descendants() {
     let _direct = make_note(&db, Some(outer.clone()));
     trash(&db, TreeItemRef::Folder { id: outer.clone() });
 
-    let c = db.with_conn(counts).unwrap();
+    let c = db.with_conn(|c| counts(c, None)).unwrap();
     assert_eq!(c.folders, 2, "outer + inner");
     assert_eq!(c.notes, 2, "nested + direct");
 
     db.with_conn_mut(empty).unwrap();
-    let after = db.with_conn(counts).unwrap();
+    let after = db.with_conn(|c| counts(c, None)).unwrap();
     assert_eq!(after.notes, 0);
     assert_eq!(after.folders, 0);
 }
@@ -113,14 +114,31 @@ fn empty_trash_is_noop_when_trash_is_empty() {
 // ---------- Retention sweep ----------
 
 #[test]
-fn retention_scheduler_starts_disabled() {
-    let scheduler = TrashRetentionScheduler::new();
-    assert!(!scheduler.enabled.load(Ordering::Relaxed));
-    assert_eq!(scheduler.days.load(Ordering::Relaxed), 0);
+fn the_scheduler_goes_by_no_setting_until_the_window_tells_it_one() {
+    let scheduler = TrashRetentionScheduler::default();
+    assert_eq!(scheduler.own_days(), 0);
+    for days in [30, 0, 7] {
+        scheduler.set(days);
+        assert_eq!(scheduler.own_days(), days);
+    }
+}
 
-    let defaulted = TrashRetentionScheduler::default();
-    assert!(!defaulted.enabled.load(Ordering::Relaxed));
-    assert_eq!(defaulted.days.load(Ordering::Relaxed), 0);
+#[test]
+fn a_sweep_that_may_delete_nothing_yet_is_tried_again_soon() {
+    let db = open_memory_for_tests();
+    let note = trashed_note(&db);
+    force_trashed_at_note(&db, &note, days_ago(60));
+    let sweep = |signed_in| db.with_conn_mut(|c| sweep(c, 30, signed_in));
+
+    let unread = wait_after(sweep(true));
+    assert_eq!(unread, Duration::from_secs(DISABLED_POLL_SECS));
+    db.with_conn(|c| crate::notes::load(c, &note)).unwrap();
+
+    let hour = Duration::from_secs(SWEEP_TICK_SECS);
+    assert_eq!(wait_after(sweep(false)), hour);
+    assert!(db.with_conn(|c| crate::notes::load(c, &note)).is_err());
+    assert_eq!(wait_after(sweep(false)), hour);
+    assert_eq!(wait_after(Err(AppError::NotFound("db".into()))), hour);
 }
 
 fn trashed_at_of_folder(db: &Db, id: &str) -> Option<i64> {
@@ -184,12 +202,31 @@ fn sweep_purges_only_items_older_than_retention() {
     let long_ago = days_ago(60);
     force_trashed_at_note(&db, &old_note, long_ago);
 
+    let warned_of = db.with_conn(|c| counts(c, Some(30))).unwrap();
+    assert_eq!((warned_of.notes, warned_of.folders), (1, 0));
     let purged = db.with_conn_mut(|c| sweep(c, 30, false)).unwrap();
     assert_eq!(purged, Some(1), "only one item past the cutoff");
 
     assert!(db.with_conn(|c| crate::notes::load(c, &old_note)).is_err());
     db.with_conn(|c| crate::notes::load(c, &new_note)).unwrap();
     db.with_conn(|c| crate::notes::load(c, &untouched)).unwrap();
+}
+
+#[test]
+fn a_vault_with_an_account_sweeps_nothing_without_a_session() {
+    let db = open_memory_for_tests();
+    let note = trashed_note(&db);
+    force_trashed_at_note(&db, &note, days_ago(60));
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE spaces SET collection_uid = 'c' WHERE id = 'vault'",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(db.with_conn_mut(|c| sweep(c, 30, false)).unwrap(), None);
+    db.with_conn(|c| crate::notes::load(c, &note)).unwrap();
 }
 
 #[test]
@@ -386,7 +423,7 @@ fn empty_trash_purges_the_vault_and_owned_folders_only() {
     let db = open_memory_for_tests();
     let (in_vault, in_mine, in_theirs) = trash_in_every_space(&db);
 
-    let counts = db.with_conn(counts).unwrap();
+    let counts = db.with_conn(|c| counts(c, None)).unwrap();
     assert_eq!(counts.notes, 2);
     db.with_conn_mut(empty).unwrap();
 
@@ -431,7 +468,7 @@ fn empty_trash_keeps_a_trashed_folder_holding_someone_elses_share() {
     .unwrap();
     trash(&db, TreeItemRef::Folder { id: holder.clone() });
 
-    assert_eq!(db.with_conn(counts).unwrap().folders, 0);
+    assert_eq!(db.with_conn(|c| counts(c, None)).unwrap().folders, 0);
     db.with_conn_mut(empty).unwrap();
     db.with_conn(|c| crate::collections::get(c, &holder))
         .unwrap();
