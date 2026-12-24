@@ -27,28 +27,15 @@
 
 use super::*;
 
-use std::collections::BTreeSet;
-use std::sync::Mutex;
-
 use etebase::PrefetchOption;
 
 use super::quarantine::{self, Body};
 use crate::error::from_server;
+use mindstream_storage_core::sync_items::kind_of;
 
 /// How many items a listing without content asks for at a time. The server
 /// caps what it will send.
 const HEADER_PAGE: usize = 500;
-
-/// Deletes this process put up itself, as `(collection, uid, etag)`, that
-/// the next pull has not met yet. It applies them again and does not count
-/// them as pulled. After a restart it does.
-static OWN_DELETES: Mutex<BTreeSet<(String, String, String)>> = Mutex::new(BTreeSet::new());
-
-pub(super) fn own_delete(collection: &str, uid: &str, etag: &str) {
-    if let Ok(mut deleted) = OWN_DELETES.lock() {
-        deleted.insert((collection.to_string(), uid.to_string(), etag.to_string()));
-    }
-}
 
 /// The row that went up as the live item `uid` is its revision as it
 /// stands, with nothing merged in that it has not taken. Until a pull has
@@ -274,6 +261,31 @@ pub(super) fn settle_held(db: &Db, held: Vec<Held>, delta: &mut SyncDelta) -> Ap
         save_holds(db, scope.as_deref(), 0)?;
     }
     Ok(())
+}
+
+/// Count the pulled deletes, once every space has been pulled: each folder
+/// and note that was here and is not any more. A row that moved is here again
+/// and counts as the item it moved to, one this device deleted itself was
+/// gone before, and one an edit kept did not go.
+pub(super) fn count_deleted(db: &Db, delta: &mut SyncDelta) -> AppResult<()> {
+    let deleted = std::mem::take(&mut delta.deleted);
+    let report = &mut delta.report;
+    db.with_conn(|c| {
+        for (table, id) in deleted {
+            let count = if table == "collections" {
+                &mut report.folders_pulled
+            } else {
+                &mut report.notes_pulled
+            };
+            let here: bool = c.query_row(
+                &format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE id = ?1)"),
+                params![id],
+                |r| r.get(0),
+            )?;
+            *count += usize::from(!here);
+        }
+        Ok(())
+    })
 }
 
 /// Pull everything that changed in a space since the last pull. Returns the
@@ -550,6 +562,7 @@ impl Applier<'_> {
             }
         }
 
+        self.note_deletes(&listed)?;
         for kind in ItemKind::IN_ORDER {
             // In the order listed, after every kind before it. A delete
             // waits for what came before it: a subfolder moved out of a
@@ -593,13 +606,47 @@ impl Applier<'_> {
                   WHERE space_id = ?1 AND pushed_etag IS NOT NULL",
                 params![what],
             )?;
-            if let Ok(mut deleted) = OWN_DELETES.lock() {
-                let collection = wire_space(c, self.space.scope)?;
-                deleted.retain(|(of, _, _)| *of != collection);
-            }
             Ok(())
         })?;
         Ok(cursor)
+    }
+
+    /// Remember the folders and notes that `listed` deletes and that are here
+    /// now, for [`count_deleted`]. That includes a row this device moved out
+    /// of the item, and one that waits for it. Before anything is applied: a
+    /// folder's delete can take the notes in it.
+    fn note_deletes(&mut self, listed: &[Vec<Listed>]) -> AppResult<()> {
+        let space = spaces::id(self.space.scope);
+        let deleted = &mut self.delta.deleted;
+        self.db.with_conn(|c| {
+            let wire = super::claim::wire_space(c, self.space.scope)?;
+            for (kind, table) in [(ItemKind::Folder, "collections"), (ItemKind::Note, "notes")] {
+                // Read once: no index finds the rows that wait.
+                let waiting: HashMap<String, String> = c
+                    .prepare(&format!(
+                        "SELECT awaits_uid, id FROM {table}
+                          WHERE claim != 'home' AND awaits_space = ?1 AND awaits_uid IS NOT NULL"
+                    ))?
+                    .query_map([&wire], |r| Ok((r.get(0)?, r.get(1)?)))?
+                    .collect::<rusqlite::Result<_>>()?;
+                let mut of_item = c.prepare(&format!(
+                    "SELECT id FROM {table}
+                      WHERE id IN (SELECT row_id FROM sync_items
+                                    WHERE space_id = ?1 AND uid = ?2 AND kind = ?3
+                                      AND deleted_at IS NULL)"
+                ))?;
+                for entry in &listed[kind as usize] {
+                    if let Listed::Deleted(item) = entry {
+                        let id: Option<String> = of_item
+                            .query_row(params![space, item.uid(), kind_of(table)], |r| r.get(0))
+                            .optional()?;
+                        let id = id.or_else(|| waiting.get(item.uid()).cloned());
+                        deleted.extend(id.map(|id| (table, id)));
+                    }
+                }
+            }
+            Ok(())
+        })
     }
 
     /// Whether `etag` of `uid` is a revision this device pushed and the
@@ -767,16 +814,8 @@ impl Applier<'_> {
         let note_waits = self.refused.iter().any(|(of, _)| *of == ItemKind::Note);
         let refused = &mut self.refused;
         let mut refuse = || refused.push((kind, item.clone()));
-        // A delete counts unless it is half of a move, which counts as the
-        // item the row moved to, or one this device pushed, listed again.
-        let mut counted = true;
         if let Body::Deleted = body {
             let fate = Fate::of(&meta);
-            let collection = db.with_conn(|c| wire_space(c, scope))?;
-            let own = OWN_DELETES.lock().is_ok_and(|mut deleted| {
-                deleted.remove(&(collection, uid.to_string(), etag.to_string()))
-            });
-            counted = !own && fate.moved_to.is_none();
             match kind {
                 ItemKind::Folder => {
                     db.with_conn(|c| apply_remote_delete(c, "collections", uid, scope, &fate))?
@@ -792,8 +831,9 @@ impl Applier<'_> {
             }
         }
         match body {
-            Body::Deleted if !counted => {}
-            Body::Deleted | Body::Missing => match kind {
+            // Counted once every space is pulled, see `count_deleted`.
+            Body::Deleted => {}
+            Body::Missing => match kind {
                 ItemKind::Folder => report.folders_pulled += 1,
                 ItemKind::Note => report.notes_pulled += 1,
                 ItemKind::Asset | ItemKind::Signature | ItemKind::Favourite => {}
