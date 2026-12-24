@@ -57,7 +57,8 @@ Filter:
 Farben:
 
 - **Notizen einfärben nach**: nach dem obersten Ordner (Standard), dem
-  alphabetisch ersten Schlagwort oder gar nicht.
+  alphabetisch ersten Schlagwort oder gar nicht. Gibt es nur einen obersten
+  Ordner, zählen stattdessen die Ordner darin.
 - **Verknüpfungen nach Richtung färben**: rund um die Notiz, auf die du zeigst,
   und um die offene Notiz im lokalen Graphen bekommen Notizen, auf die sie
   verweist, Notizen, die auf sie verweisen, und Notizen, die beides tun, je

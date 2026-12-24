@@ -48,7 +48,8 @@ Filters:
 Colours:
 
 - **Colour notes by**: the top-level folder (the default), the first tag in
-  alphabetical order, or nothing.
+  alphabetical order, or nothing. If there is only one top-level folder, the
+  folders inside it count instead.
 - **Colour links by direction**: around the note you point at, and around the
   open note in the local graph, notes it links to, notes that link to it and
   notes that do both each get their own colour. A legend names them.
